@@ -47,6 +47,7 @@ import {
   type AgentToolContentBlock,
   type AgentToolResult,
   type DaemonHelloInfo,
+  type DaemonMediaAuditBatchNotify,
   type DaemonPermissionsStatus,
   IpcRpcError,
   type PersistentIpcClient,
@@ -196,6 +197,7 @@ interface ActiveLease {
   lease: ComputerInputLease;
   timer: NodeJS.Timeout;
   connectionId: string | null;
+  deviceGrantId: string | null;
 }
 
 function parseResolutionPreset(preset: ComputerSettings["isolation"]["virtualDisplayResolution"]): {
@@ -477,6 +479,110 @@ export class ComputerCoordinator {
     this.permissionsCache.clear();
   };
 
+  private readonly onFastPathAuditBatchListener = (batch: DaemonMediaAuditBatchNotify) => {
+    if (this.closed || !Array.isArray(batch?.entries)) return;
+    const now = this.now();
+    for (const entry of batch.entries) {
+      this.touchActivity(entry.sessionId);
+      // Keep sliding lease TTL alive when continuous fast-path human input arrives
+      const active = this.leases.get(entry.sessionId);
+      if (
+        active &&
+        active.lease.holderKind === "human" &&
+        active.lease.id === entry.leaseId &&
+        active.lease.expiresAt - now < DEFAULT_LEASE_TTL_MS / 2
+      ) {
+        clearTimeout(active.timer);
+        const nextExpiresAt = now + DEFAULT_LEASE_TTL_MS;
+        active.lease = { ...active.lease, expiresAt: nextExpiresAt };
+        const nextTimer = setTimeout(() => {
+          if (this.leases.get(entry.sessionId)?.lease.id === active.lease.id) {
+            this.revokeLeaseInternal(entry.sessionId, { kind: "local-operator", actorId: "system" }, "lease.expired");
+          }
+        }, DEFAULT_LEASE_TTL_MS);
+        nextTimer.unref?.();
+        active.timer = nextTimer;
+        const liveSession = this.repo.computerSession(entry.sessionId);
+        if (liveSession && liveSession.state !== "closed") {
+          this.syncHumanLeaseToRust(liveSession, active.lease, active.deviceGrantId);
+        }
+      }
+      if (entry.outcome === "unknown") {
+        this.revokeLeaseInternal(
+          entry.sessionId,
+          { kind: "local-operator", actorId: entry.actorId },
+          "input_unknown",
+          undefined,
+          "unknown",
+        );
+      }
+      const isTransient =
+        entry.eventType === "input.pointer_move" ||
+        entry.eventType === "input.wheel" ||
+        entry.eventType === "input.key_up" ||
+        entry.eventType === "input.pointer_down" ||
+        entry.eventType === "input.pointer_up";
+      if (!isTransient || entry.outcome !== "ok") {
+        this.enqueueHumanAudit({
+          sessionId: entry.sessionId,
+          actor: { kind: entry.deviceGrantId ? "device" : "local-operator", actorId: entry.actorId },
+          eventType: entry.eventType,
+          targetId: entry.targetId,
+          detail: { leaseId: entry.leaseId, fastPath: true, count: entry.count },
+          outcome: entry.outcome === "error" ? "denied" : entry.outcome,
+        });
+      }
+    }
+  };
+
+  private isRustInputFastPathEnabled(): boolean {
+    if (process.env.RAMULUS_RUST_INPUT_FASTPATH === "0") return false;
+    return Boolean(
+      this.ipc.isConnected() &&
+        this.ipc.helloInfo()?.capabilities?.media?.inputFastPath &&
+        typeof this.ipc.mediaLeaseSync === "function",
+    );
+  }
+
+  private syncHumanLeaseToRust(
+    session: ComputerSession,
+    lease: ComputerInputLease,
+    deviceGrantId: string | null,
+  ): void {
+    // Hard security boundary: NEVER mirror autonomous Agent or Pet leases into Rust fast-path.
+    if (lease.holderKind !== "human") return;
+    if (!this.isRustInputFastPathEnabled()) return;
+    void this.ipc
+      .mediaLeaseSync(
+        {
+          leaseId: lease.id,
+          sessionId: session.id,
+          targetId: session.targetId,
+          actorId: lease.holderId,
+          actorKind: "human",
+          deviceGrantId,
+          geometryEpoch: session.target.geometryEpoch,
+          expectedPid: session.target.pid,
+          expectedWidth: session.target.bounds.width,
+          expectedHeight: session.target.bounds.height,
+          expiresAtMs: lease.expiresAt,
+        },
+        AbortSignal.timeout(1_500),
+      )
+      .catch(() => {});
+  }
+
+  private revokeLeaseInRust(params: {
+    sessionId?: string;
+    leaseId?: string;
+    deviceGrantId?: string;
+    reason: string;
+  }): void {
+    if (!this.ipc.isConnected() || typeof this.ipc.mediaLeaseRevoke !== "function") return;
+    if (!this.ipc.helloInfo()?.capabilities?.media?.inputFastPath) return;
+    void this.ipc.mediaLeaseRevoke(params, AbortSignal.timeout(1_500)).catch(() => {});
+  }
+
   private readonly onIpcConnectedListener = () => {
     if (this.closed) return;
     this.targetsCache.clear();
@@ -567,6 +673,7 @@ export class ComputerCoordinator {
     this.ipc.on("permissions.changed", this.onPermissionsChangedListener);
     this.ipc.on("connected", this.onIpcConnectedListener);
     this.ipc.on("disconnected", this.onIpcDisconnectedListener);
+    this.ipc.on("media.audit.batch", this.onFastPathAuditBatchListener);
   }
 
   attachMediaBroker(broker: { closeSession(sessionId: string): void }): void {
@@ -802,6 +909,10 @@ export class ComputerCoordinator {
           updatedAt: this.now(),
         };
         this.repo.write(() => this.repo.saveComputerSession(next));
+        const active = this.leases.get(session.id);
+        if (active && active.lease.holderKind === "human") {
+          this.syncHumanLeaseToRust(next, active.lease, active.deviceGrantId);
+        }
       }
     }
   }
@@ -946,6 +1057,10 @@ export class ComputerCoordinator {
       updatedAt: this.now(),
     };
     this.repo.write(() => this.repo.saveComputerSession(next));
+    const active = this.leases.get(sessionId);
+    if (active && active.lease.holderKind === "human") {
+      this.syncHumanLeaseToRust(next, active.lease, active.deviceGrantId);
+    }
     return next;
   }
 
@@ -1954,10 +2069,12 @@ export class ComputerCoordinator {
     }, ttlMs);
     timer.unref?.();
 
+    const deviceGrantId = actor.kind === "device" ? (actor.deviceGrant?.id ?? null) : null;
     this.leases.set(sessionId, {
       lease,
       timer,
       connectionId: options.connectionId ?? null,
+      deviceGrantId,
     });
 
     const updatedHandoff: ComputerHandoffState | null =
@@ -1989,6 +2106,10 @@ export class ComputerCoordinator {
         outcome: "ok",
       });
     });
+
+    if (holderKind === "human") {
+      this.syncHumanLeaseToRust(updatedSession, lease, deviceGrantId);
+    }
 
     return lease;
   }
@@ -2024,6 +2145,9 @@ export class ComputerCoordinator {
         lastActivityAt: now,
       }),
     );
+    if (active.lease.holderKind === "human") {
+      this.syncHumanLeaseToRust(session, active.lease, active.deviceGrantId);
+    }
     return active.lease;
   }
 
@@ -2078,6 +2202,21 @@ export class ComputerCoordinator {
       clearTimeout(active.timer);
       this.leases.delete(sessionId);
     }
+    const revokeReason =
+      eventType === "lease.session_closed"
+        ? "session_closed"
+        : eventType === "lease.preempted"
+          ? "preempted"
+          : eventType === "lease.expired"
+            ? "expired"
+            : eventType === "lease.disconnect_revoked"
+              ? "disconnect"
+              : eventType;
+    this.revokeLeaseInRust({
+      sessionId,
+      ...(active ? { leaseId: active.lease.id } : {}),
+      reason: revokeReason,
+    });
     const session = existingSession ?? this.repo.computerSession(sessionId);
     if (!session || session.state === "closed") return;
     if (!active && session.controller.kind === "none") return;
@@ -3203,6 +3342,11 @@ export class ComputerCoordinator {
       clearTimeout(active.timer);
       this.leases.delete(sessionId);
     }
+    this.revokeLeaseInRust({
+      sessionId,
+      ...(active ? { leaseId: active.lease.id } : {}),
+      reason: "handoff_requested",
+    });
 
     const handoff: ComputerHandoffState = {
       handoffId: newId("ho"),
@@ -3369,6 +3513,10 @@ export class ComputerCoordinator {
         clearTimeout(active.timer);
         this.leases.delete(session.id);
       }
+      this.revokeLeaseInRust({
+        sessionId: session.id,
+        reason: "emergency_stop",
+      });
       const updated: ComputerSession = {
         ...session,
         state: "stopped",
@@ -3989,6 +4137,7 @@ export class ComputerCoordinator {
     this.ipc.off("permissions.changed", this.onPermissionsChangedListener);
     this.ipc.off("connected", this.onIpcConnectedListener);
     this.ipc.off("disconnected", this.onIpcDisconnectedListener);
+    this.ipc.off("media.audit.batch", this.onFastPathAuditBatchListener);
     this.unsubscribeRepo?.();
     this.flushHumanAudits();
     this.probeCache.clear();

@@ -1070,8 +1070,21 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     cleanups.push(() => new Promise<void>((resolve) => wsServer.close(() => resolve())));
 
     const sent: Array<Record<string, unknown>> = [];
+    const binaryReader = new BrowserFrameReader();
     const clientWs = new WebSocket(`ws://127.0.0.1:${wsPort}${ticket.wsPath}?ticket=${encodeURIComponent(ticket.id)}`);
-    clientWs.on("message", (data) => {
+    clientWs.on("message", (data, isBinary) => {
+      if (isBinary) {
+        const bytes = Buffer.isBuffer(data) ? new Uint8Array(data) : new Uint8Array(Buffer.concat(data as Buffer[]));
+        binaryReader.push(bytes, (jpeg, viewportWidth, viewportHeight) => {
+          sent.push({
+            type: "frame",
+            binaryBytes: jpeg.byteLength,
+            width: viewportWidth,
+            height: viewportHeight,
+          });
+        });
+        return;
+      }
       sent.push(JSON.parse(data.toString("utf8")) as Record<string, unknown>);
     });
     await new Promise<void>((resolve, reject) => {

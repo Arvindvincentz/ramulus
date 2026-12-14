@@ -115,6 +115,7 @@ pub mod interactive_input;
 pub mod ipc;
 pub mod ipc_v2;
 pub mod key_pacing;
+pub mod lease_fastpath;
 pub mod launch_guard;
 pub mod mcp_result;
 pub mod page;

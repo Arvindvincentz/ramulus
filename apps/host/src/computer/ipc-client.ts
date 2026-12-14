@@ -119,6 +119,22 @@ export interface DaemonMediaDirectPoseNotify {
   binaryBase64: string;
 }
 
+export interface DaemonMediaAuditBatchEntry {
+  sessionId: string;
+  leaseId: string;
+  actorId: string;
+  targetId: string;
+  deviceGrantId?: string | null;
+  eventType: string;
+  count: number;
+  outcome: "ok" | "error" | "unknown";
+  atMs: number;
+}
+
+export interface DaemonMediaAuditBatchNotify {
+  entries: DaemonMediaAuditBatchEntry[];
+}
+
 export interface DaemonPermissionsStatus {
   daemon_running?: boolean | undefined;
   accessibility: boolean;
@@ -305,6 +321,7 @@ export interface PersistentIpcEvents {
   "media.direct.state": [DaemonMediaDirectStateNotify];
   "media.direct.control": [DaemonMediaDirectControlNotify];
   "media.direct.pose": [DaemonMediaDirectPoseNotify];
+  "media.audit.batch": [DaemonMediaAuditBatchNotify];
 }
 
 export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
@@ -661,6 +678,9 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       case "media.direct.pose":
         this.emit("media.direct.pose", params as DaemonMediaDirectPoseNotify);
         break;
+      case "media.audit.batch":
+        this.emit("media.audit.batch", params as DaemonMediaAuditBatchNotify);
+        break;
     }
   }
 
@@ -959,6 +979,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       policy: "lan_only" | "public_direct" | "managed_turn_relay_only";
       stunUrl?: string;
       turn?: { urls: string | string[]; username: string; credential: string; expiresAtMs?: number };
+      actorId?: string | null;
       deviceGrantId?: string | null;
       preferHevc?: boolean;
       enableOpus?: boolean;
@@ -1044,6 +1065,73 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
 
   mediaDirectSendControl(params: { connId: string; json: string }, signal?: AbortSignal): Promise<{ sent: boolean }> {
     return this.call("media.direct.send_control", params, signal);
+  }
+
+  mediaBrowserOpen(
+    params:
+      | {
+          mode: "headless_cdp";
+          sessionId: string;
+          cdpWsUrl: string;
+          quality?: number;
+          maxWidth?: number;
+          maxHeight?: number;
+          everyNthFrame?: number;
+        }
+      | { mode: "desktop_ingest"; sessionId: string }
+      | { mode: "virtual_display"; sessionId: string; nativeStreamId: string },
+    signal?: AbortSignal,
+  ): Promise<{ sessionId: string; streamId: string }> {
+    return this.call("media.browser.open", params, signal);
+  }
+
+  mediaBrowserReconfigure(
+    params: {
+      sessionId: string;
+      cdpWsUrl: string;
+      quality?: number;
+      maxWidth?: number;
+      maxHeight?: number;
+      everyNthFrame?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean }> {
+    return this.call("media.browser.reconfigure", params, signal);
+  }
+
+  mediaBrowserClose(params: { sessionId: string }, signal?: AbortSignal): Promise<{ closed: boolean }> {
+    return this.call("media.browser.close", params, signal);
+  }
+
+  mediaLeaseSync(
+    params: {
+      leaseId: string;
+      sessionId: string;
+      targetId: string;
+      actorId: string;
+      actorKind: "human";
+      deviceGrantId?: string | null;
+      geometryEpoch: number;
+      expectedPid?: number | null;
+      expectedWidth?: number;
+      expectedHeight?: number;
+      expiresAtMs: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ synced: boolean; leaseId: string; releasedKeys?: number; releasedButtons?: number }> {
+    return this.call("media.lease.sync", params, signal);
+  }
+
+  mediaLeaseRevoke(
+    params: {
+      sessionId?: string;
+      leaseId?: string;
+      deviceGrantId?: string;
+      reason: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ revoked: boolean; revokedCount?: number; releasedKeys?: number; releasedButtons?: number }> {
+    return this.call("media.lease.revoke", params, signal);
   }
 
   // ── Media Binary Pipe Channel ──

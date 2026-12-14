@@ -566,13 +566,41 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
           const wsUrl = viewerSocketUrl(streamBase, ticket.wsPath);
           wsUrl.searchParams.set("ticket", ticket.id);
           const sock = new WsCtor(wsUrl.toString());
+          sock.binaryType = "arraybuffer";
           ws = sock;
           let opened = false;
+          const binaryParser = new BrowserFrameReader();
           sock.addEventListener("open", () => {
             opened = true;
           });
           sock.addEventListener("message", (ev) => {
             if (stale() || ws !== sock) return;
+            // Unified binary Browser frame path (8-byte BE header + raw JPEG — zero JSON/Base64 overhead).
+            if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
+              const bytes =
+                ev.data instanceof ArrayBuffer
+                  ? new Uint8Array(ev.data)
+                  : new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+              try {
+                binaryParser.push(bytes, (jpeg, viewportWidth, viewportHeight) => {
+                  if (stale() || jpeg.byteLength === 0) return;
+                  const size = probeImageDimensionsFromBytes(jpeg, "image/jpeg");
+                  if (!size) return;
+                  callbacks.onFrame({
+                    jpeg,
+                    mime: "image/jpeg",
+                    width: size.width,
+                    height: size.height,
+                    viewportWidth: viewportWidth || size.width,
+                    viewportHeight: viewportHeight || size.height,
+                    timestamp: Date.now(),
+                  });
+                });
+              } catch {
+                // ignore malformed binary frame
+              }
+              return;
+            }
             try {
               const msg = JSON.parse(String(ev.data));
               if (msg?.type === "frame" && typeof msg.dataBase64 === "string") {
@@ -582,8 +610,8 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
                   mime: msg.mime || "image/jpeg",
                   width: dimensions?.width ?? Number(msg.width ?? 0),
                   height: dimensions?.height ?? Number(msg.height ?? 0),
-                  viewportWidth: Number(msg.width) || undefined,
-                  viewportHeight: Number(msg.height) || undefined,
+                  viewportWidth: Number(msg.viewportWidth ?? msg.width) || undefined,
+                  viewportHeight: Number(msg.viewportHeight ?? msg.height) || undefined,
                   timestamp: Number(msg.timestamp) || Date.now(),
                 });
               } else if (msg?.type === "ready") {

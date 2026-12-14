@@ -18,7 +18,12 @@ use ramulus_computer_core::ipc_v2::{
     DaemonMediaCapabilities, InputKeyParams, InputPointerParams, InputTextParams, IpcV2Backend, IpcV2Server,
     PermissionsStatusResult, RpcError, TargetBounds, TargetSummary, VirtualDisplaySummary,
 };
+use ramulus_computer_core::lease_fastpath::{
+    now_epoch_ms, AuditBatchBuffer, FastPathDecision, HumanLeaseSyncParams, LeaseFastPathTable, LeaseRevokeParams,
+    RevokedHoldState, AUDIT_BATCH_FLUSH_INTERVAL_MS,
+};
 use ramulus_computer_core::stream_engine::{StreamEngine, VideoSourceFactory};
+use ramulus_media_browser::{BrowserMediaManager, BrowserMediaOpenParams, CdpScreencastConfig};
 use ramulus_media_core::{BweConfig, RenditionId, SubscriberCapabilities, TransportKind};
 use ramulus_media_rtc::{IcePolicy, RtcMediaManager, RtcPeerConfig, RtcPeerEvent};
 use ramulus_media_transport::{DirectBindScope, DirectTicketRecord, DirectWsEvent, DirectWsServer, StreamSubscribeFn};
@@ -52,14 +57,26 @@ struct PointerSessionState {
     last_display_window: Option<(i64, u64)>,
 }
 
+#[derive(Clone, Debug)]
+struct RtcPeerMeta {
+    session_id: String,
+    stream_id: String,
+    actor_id: Option<String>,
+    device_grant_id: Option<String>,
+}
+
 pub struct DaemonIpcV2Backend {
     sdk: Arc<SdkAdapter>,
     stream_engine: Arc<StreamEngine>,
     rtc_manager: Arc<RtcMediaManager>,
     rtc_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<RtcPeerEvent>>>,
-    rtc_peer_meta: Arc<Mutex<HashMap<String, (String, String)>>>, // peer_id -> (session_id, stream_id)
+    rtc_peer_meta: Arc<Mutex<HashMap<String, RtcPeerMeta>>>,
     direct_ws: Arc<DirectWsServer>,
     direct_ws_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<DirectWsEvent>>>,
+    browser_media: Arc<BrowserMediaManager>,
+    lease_fastpath: Arc<LeaseFastPathTable>,
+    audit_buffer: Arc<AuditBatchBuffer>,
+    server_ref: Mutex<Option<Weak<IpcV2Server>>>,
     epoch: AtomicU32,
     encoders: Vec<String>,
     pointer_sessions: Mutex<HashMap<String, PointerSessionState>>,
@@ -69,10 +86,21 @@ pub struct DaemonIpcV2Backend {
 impl DaemonIpcV2Backend {
     pub fn new(sdk: Arc<SdkAdapter>, stream_engine: Arc<StreamEngine>, encoders: Vec<String>) -> Arc<Self> {
         let (rtc_manager, rtc_events_rx) = RtcMediaManager::new();
+        let browser_media = Arc::new(BrowserMediaManager::new());
         let se_for_ws = Arc::clone(&stream_engine);
+        let bm_for_ws = Arc::clone(&browser_media);
         let subscribe_fn: StreamSubscribeFn = Arc::new(move |stream_id, caps, device_grant_id, rendition| {
             let se = Arc::clone(&se_for_ws);
-            Box::pin(async move { se.subscribe_media(&stream_id, caps, device_grant_id, rendition).await })
+            let bm = Arc::clone(&bm_for_ws);
+            Box::pin(async move {
+                if let Some(browser_sid) = stream_id.strip_prefix("browser:") {
+                    if let Some(native_id) = bm.native_stream_id(browser_sid).await {
+                        return se.subscribe_media(&native_id, caps, device_grant_id, rendition).await;
+                    }
+                    return bm.subscribe(browser_sid, caps, device_grant_id).await;
+                }
+                se.subscribe_media(&stream_id, caps, device_grant_id, rendition).await
+            })
         });
         let (direct_ws, direct_ws_events_rx) = DirectWsServer::new(subscribe_fn);
         Arc::new(Self {
@@ -83,11 +111,59 @@ impl DaemonIpcV2Backend {
             rtc_peer_meta: Arc::new(Mutex::new(HashMap::new())),
             direct_ws: Arc::new(direct_ws),
             direct_ws_events_rx: Mutex::new(Some(direct_ws_events_rx)),
+            browser_media,
+            lease_fastpath: Arc::new(LeaseFastPathTable::new()),
+            audit_buffer: Arc::new(AuditBatchBuffer::new()),
+            server_ref: Mutex::new(None),
             epoch: AtomicU32::new(1),
             encoders,
             pointer_sessions: Mutex::new(HashMap::new()),
             agent_action_hints: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub fn attach_server(&self, server: &Arc<IpcV2Server>) {
+        *self.server_ref.lock().unwrap_or_else(|p| p.into_inner()) = Some(Arc::downgrade(server));
+    }
+
+    fn release_revoked_holds_via_server(server: &Arc<IpcV2Server>, holds: RevokedHoldState) {
+        if !holds.has_held_inputs() {
+            return;
+        }
+        let session_id = holds.session_id.clone();
+        for op in holds.synthetic_release_ops() {
+            let _ = server.enqueue_session_input_rx(session_id.clone(), op);
+        }
+    }
+
+    fn release_revoked_holds(&self, holds: RevokedHoldState) {
+        if !holds.has_held_inputs() {
+            return;
+        }
+        let server = self
+            .server_ref
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade);
+        if let Some(server) = server {
+            Self::release_revoked_holds_via_server(&server, holds);
+        }
+    }
+
+    pub fn spawn_audit_flush_loop(&self, server: Arc<IpcV2Server>) {
+        let audit_buffer = Arc::clone(&self.audit_buffer);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_millis(AUDIT_BATCH_FLUSH_INTERVAL_MS));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                let entries = audit_buffer.drain();
+                if !entries.is_empty() {
+                    server.emit_notification("media.audit.batch", json!({ "entries": entries }));
+                }
+            }
+        });
     }
 
     pub fn spawn_direct_ws_event_bridge(&self, server: Arc<IpcV2Server>) {
@@ -100,6 +176,9 @@ impl DaemonIpcV2Backend {
             return;
         };
         let stream_engine = Arc::clone(&self.stream_engine);
+        let direct_ws = Arc::clone(&self.direct_ws);
+        let lease_fastpath = Arc::clone(&self.lease_fastpath);
+        let audit_buffer = Arc::clone(&self.audit_buffer);
         tokio::spawn(async move {
             use base64::Engine as _;
             while let Some(ev) = rx.recv().await {
@@ -131,6 +210,10 @@ impl DaemonIpcV2Backend {
                         actor_id,
                         reason,
                     } => {
+                        if let Some(holds) = lease_fastpath.revoke_actor_disconnect(&session_id, Some(&actor_id), None)
+                        {
+                            Self::release_revoked_holds_via_server(&server, holds);
+                        }
                         server.emit_notification(
                             "media.direct.state",
                             json!({
@@ -149,16 +232,112 @@ impl DaemonIpcV2Backend {
                         device_grant_id,
                         text,
                     } => {
-                        server.emit_notification(
-                            "media.direct.control",
-                            json!({
-                                "connId": conn_id,
-                                "sessionId": session_id,
-                                "actorId": actor_id,
-                                "deviceGrantId": device_grant_id,
-                                "text": text,
-                            }),
-                        );
+                        match lease_fastpath.evaluate_control_json(
+                            &session_id,
+                            &actor_id,
+                            device_grant_id.as_deref(),
+                            &text,
+                            now_epoch_ms(),
+                        ) {
+                            FastPathDecision::FallbackToHost => {
+                                server.emit_notification(
+                                    "media.direct.control",
+                                    json!({
+                                        "connId": conn_id,
+                                        "sessionId": session_id,
+                                        "actorId": actor_id,
+                                        "deviceGrantId": device_grant_id,
+                                        "text": text,
+                                    }),
+                                );
+                            }
+                            FastPathDecision::Reject {
+                                seq,
+                                code,
+                                message,
+                                expired_holds,
+                            } => {
+                                if let Some(holds) = expired_holds {
+                                    Self::release_revoked_holds_via_server(&server, holds);
+                                }
+                                let reply = json!({
+                                    "type": "input.result",
+                                    "seq": seq,
+                                    "outcome": { "ok": false, "code": code, "message": message },
+                                })
+                                .to_string();
+                                let _ = direct_ws.send_control_json(&conn_id, reply).await;
+                            }
+                            FastPathDecision::Execute {
+                                seq,
+                                lease_id,
+                                target_id,
+                                action_kind,
+                                input,
+                            } => {
+                                // Enqueue synchronously before spawning reply awaiter so per-session
+                                // FIFO input ordering is strictly preserved without stalling the bridge.
+                                match server.enqueue_session_input_rx(session_id.clone(), input) {
+                                    Ok(reply_rx) => {
+                                        let ws_reply = Arc::clone(&direct_ws);
+                                        let audit_reply = Arc::clone(&audit_buffer);
+                                        let lease_reply = Arc::clone(&lease_fastpath);
+                                        let srv_reply = Arc::clone(&server);
+                                        tokio::spawn(async move {
+                                            let res = reply_rx.await.unwrap_or_else(|_| {
+                                                Err(RpcError::internal("session input worker terminated"))
+                                            });
+                                            let (outcome_json, outcome_label) = match res {
+                                                Ok(_) => (json!({ "ok": true }), "ok"),
+                                                Err(err) => {
+                                                    let code = fast_path_error_code(&err);
+                                                    if code == "input_unknown" {
+                                                        for holds in lease_reply.revoke(&LeaseRevokeParams {
+                                                            session_id: Some(session_id.clone()),
+                                                            lease_id: Some(lease_id.clone()),
+                                                            device_grant_id: None,
+                                                            reason: "input_unknown".to_owned(),
+                                                        }) {
+                                                            Self::release_revoked_holds_via_server(&srv_reply, holds);
+                                                        }
+                                                    }
+                                                    (
+                                                        json!({ "ok": false, "code": code, "message": err.message }),
+                                                        if code == "input_unknown" { "unknown" } else { "error" },
+                                                    )
+                                                }
+                                            };
+                                            audit_reply.record(
+                                                &session_id,
+                                                &lease_id,
+                                                &actor_id,
+                                                &target_id,
+                                                device_grant_id.as_deref(),
+                                                &action_kind,
+                                                outcome_label,
+                                                now_epoch_ms(),
+                                            );
+                                            let reply = json!({
+                                                "type": "input.result",
+                                                "seq": seq,
+                                                "outcome": outcome_json,
+                                            })
+                                            .to_string();
+                                            let _ = ws_reply.send_control_json(&conn_id, reply).await;
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let reply = json!({
+                                            "type": "input.result",
+                                            "seq": seq,
+                                            "outcome": { "ok": false, "code": "input_failed", "message": err.message },
+                                        })
+                                        .to_string();
+                                        let _ = direct_ws.send_control_json(&conn_id, reply).await;
+                                    }
+                                }
+                            }
+                        }
                     }
                     DirectWsEvent::CursorPoseBinary {
                         conn_id,
@@ -191,6 +370,9 @@ impl DaemonIpcV2Backend {
         };
         let stream_engine = Arc::clone(&self.stream_engine);
         let peer_meta = Arc::clone(&self.rtc_peer_meta);
+        let rtc_manager = Arc::clone(&self.rtc_manager);
+        let lease_fastpath = Arc::clone(&self.lease_fastpath);
+        let audit_buffer = Arc::clone(&self.audit_buffer);
         tokio::spawn(async move {
             use base64::Engine as _;
             while let Some(ev) = rx.recv().await {
@@ -200,51 +382,182 @@ impl DaemonIpcV2Backend {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(s, _)| s.clone());
+                            .map(|m| m.session_id.clone());
                         server.emit_notification(
                             "media.rtc.state",
                             json!({ "peerId": peer_id, "sessionId": session_id, "state": "connected" }),
                         );
                     }
                     RtcPeerEvent::Disconnected { peer_id } => {
-                        let session_id = peer_meta
+                        let meta = peer_meta
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(s, _)| s.clone());
+                            .cloned();
+                        if let Some(ref m) = meta {
+                            if let Some(holds) = lease_fastpath.revoke_actor_disconnect(
+                                &m.session_id,
+                                m.actor_id.as_deref(),
+                                m.device_grant_id.as_deref(),
+                            ) {
+                                Self::release_revoked_holds_via_server(&server, holds);
+                            }
+                        }
                         server.emit_notification(
                             "media.rtc.state",
-                            json!({ "peerId": peer_id, "sessionId": session_id, "state": "disconnected" }),
+                            json!({
+                                "peerId": peer_id,
+                                "sessionId": meta.map(|m| m.session_id),
+                                "state": "disconnected",
+                            }),
                         );
                     }
                     RtcPeerEvent::Closed { peer_id, reason } => {
-                        let session_id = peer_meta
+                        let meta = peer_meta
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
-                            .remove(&peer_id)
-                            .map(|(s, _)| s);
+                            .remove(&peer_id);
+                        if let Some(ref m) = meta {
+                            if let Some(holds) = lease_fastpath.revoke_actor_disconnect(
+                                &m.session_id,
+                                m.actor_id.as_deref(),
+                                m.device_grant_id.as_deref(),
+                            ) {
+                                Self::release_revoked_holds_via_server(&server, holds);
+                            }
+                        }
                         server.emit_notification(
                             "media.rtc.state",
-                            json!({ "peerId": peer_id, "sessionId": session_id, "state": "closed", "reason": reason }),
+                            json!({
+                                "peerId": peer_id,
+                                "sessionId": meta.map(|m| m.session_id),
+                                "state": "closed",
+                                "reason": reason,
+                            }),
                         );
                     }
                     RtcPeerEvent::ControlJson { peer_id, text } => {
-                        let session_id = peer_meta
+                        let meta = peer_meta
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(s, _)| s.clone());
-                        server.emit_notification(
-                            "media.rtc.control",
-                            json!({ "peerId": peer_id, "sessionId": session_id, "text": text }),
-                        );
+                            .cloned();
+                        let fast_decision = meta.as_ref().and_then(|m| {
+                            let actor_id = m.actor_id.as_deref()?;
+                            Some((
+                                m.session_id.clone(),
+                                actor_id.to_owned(),
+                                m.device_grant_id.clone(),
+                                lease_fastpath.evaluate_control_json(
+                                    &m.session_id,
+                                    actor_id,
+                                    m.device_grant_id.as_deref(),
+                                    &text,
+                                    now_epoch_ms(),
+                                ),
+                            ))
+                        });
+                        match fast_decision {
+                            Some((session_id, actor_id, device_grant_id, FastPathDecision::Execute {
+                                seq,
+                                lease_id,
+                                target_id,
+                                action_kind,
+                                input,
+                            })) => match server.enqueue_session_input_rx(session_id.clone(), input) {
+                                Ok(reply_rx) => {
+                                    let rtc_reply = Arc::clone(&rtc_manager);
+                                    let audit_reply = Arc::clone(&audit_buffer);
+                                    let lease_reply = Arc::clone(&lease_fastpath);
+                                    let srv_reply = Arc::clone(&server);
+                                    tokio::spawn(async move {
+                                        let res = reply_rx.await.unwrap_or_else(|_| {
+                                            Err(RpcError::internal("session input worker terminated"))
+                                        });
+                                        let (outcome_json, outcome_label) = match res {
+                                            Ok(_) => (json!({ "ok": true }), "ok"),
+                                            Err(err) => {
+                                                let code = fast_path_error_code(&err);
+                                                if code == "input_unknown" {
+                                                    for holds in lease_reply.revoke(&LeaseRevokeParams {
+                                                        session_id: Some(session_id.clone()),
+                                                        lease_id: Some(lease_id.clone()),
+                                                        device_grant_id: None,
+                                                        reason: "input_unknown".to_owned(),
+                                                    }) {
+                                                        Self::release_revoked_holds_via_server(&srv_reply, holds);
+                                                    }
+                                                }
+                                                (
+                                                    json!({ "ok": false, "code": code, "message": err.message }),
+                                                    if code == "input_unknown" { "unknown" } else { "error" },
+                                                )
+                                            }
+                                        };
+                                        audit_reply.record(
+                                            &session_id,
+                                            &lease_id,
+                                            &actor_id,
+                                            &target_id,
+                                            device_grant_id.as_deref(),
+                                            &action_kind,
+                                            outcome_label,
+                                            now_epoch_ms(),
+                                        );
+                                        let reply = json!({
+                                            "type": "input.result",
+                                            "seq": seq,
+                                            "outcome": outcome_json,
+                                        })
+                                        .to_string();
+                                        let _ = rtc_reply.send_control_json(&peer_id, reply).await;
+                                    });
+                                }
+                                Err(err) => {
+                                    let reply = json!({
+                                        "type": "input.result",
+                                        "seq": seq,
+                                        "outcome": { "ok": false, "code": "input_failed", "message": err.message },
+                                    })
+                                    .to_string();
+                                    let _ = rtc_manager.send_control_json(&peer_id, reply).await;
+                                }
+                            },
+                            Some((_, _, _, FastPathDecision::Reject {
+                                seq,
+                                code,
+                                message,
+                                expired_holds,
+                            })) => {
+                                if let Some(holds) = expired_holds {
+                                    Self::release_revoked_holds_via_server(&server, holds);
+                                }
+                                let reply = json!({
+                                    "type": "input.result",
+                                    "seq": seq,
+                                    "outcome": { "ok": false, "code": code, "message": message },
+                                })
+                                .to_string();
+                                let _ = rtc_manager.send_control_json(&peer_id, reply).await;
+                            }
+                            _ => {
+                                server.emit_notification(
+                                    "media.rtc.control",
+                                    json!({
+                                        "peerId": peer_id,
+                                        "sessionId": meta.map(|m| m.session_id),
+                                        "text": text,
+                                    }),
+                                );
+                            }
+                        }
                     }
                     RtcPeerEvent::CursorPoseBinary { peer_id, data } => {
                         let session_id = peer_meta
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(s, _)| s.clone());
+                            .map(|m| m.session_id.clone());
                         let binary_base64 = base64::engine::general_purpose::STANDARD.encode(&data);
                         server.emit_notification(
                             "media.rtc.pose",
@@ -256,7 +569,7 @@ impl DaemonIpcV2Backend {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(_, st)| st.clone());
+                            .map(|m| m.stream_id.clone());
                         if let Some(sid) = stream_id {
                             let _ = stream_engine.request_idr(&sid).await;
                         }
@@ -266,7 +579,7 @@ impl DaemonIpcV2Backend {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(s, _)| s.clone());
+                            .map(|m| m.session_id.clone());
                         server.emit_notification(
                             "media.bwe",
                             json!({ "peerId": peer_id, "sessionId": session_id, "decision": decision }),
@@ -277,7 +590,7 @@ impl DaemonIpcV2Backend {
                             .lock()
                             .unwrap_or_else(|p| p.into_inner())
                             .get(&peer_id)
-                            .map(|(s, _)| s.clone());
+                            .map(|m| m.session_id.clone());
                         server.emit_notification(
                             "media.telemetry",
                             json!({ "peerId": peer_id, "sessionId": session_id, "stats": stats }),
@@ -713,8 +1026,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     hevc_webrtc: self.encoders.iter().any(|e| e == "hevc"),
                     opus_audio: true,
                     direct_ws: true,
-                    browser_media: false,
-                    input_fast_path: false,
+                    browser_media: true,
+                    input_fast_path: true,
                     relay_mux: false,
                 }),
             },
@@ -2541,6 +2854,11 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| RpcError::invalid_params("sdp is required"))?;
+        let actor_id = params
+            .get("actorId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let device_grant_id = params
             .get("deviceGrantId")
             .and_then(Value::as_str)
@@ -2641,7 +2959,15 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         self.rtc_peer_meta
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(peer_id.clone(), (session_id.clone(), stream_id.clone()));
+            .insert(
+                peer_id.clone(),
+                RtcPeerMeta {
+                    session_id: session_id.clone(),
+                    stream_id: stream_id.clone(),
+                    actor_id,
+                    device_grant_id: device_grant_id.clone(),
+                },
+            );
 
         let peer_cfg = RtcPeerConfig {
             peer_id: peer_id.clone(),
@@ -2735,10 +3061,18 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .unwrap_or("session_revoked");
         let closed_peers = self.rtc_manager.close_session(session_id, reason).await;
         let closed_ws = self.direct_ws.revoke_session(session_id, reason).await;
+        for holds in self.lease_fastpath.revoke(&LeaseRevokeParams {
+            session_id: Some(session_id.to_owned()),
+            lease_id: None,
+            device_grant_id: None,
+            reason: reason.to_owned(),
+        }) {
+            self.release_revoked_holds(holds);
+        }
         self.rtc_peer_meta
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|_, (sid, _)| sid != session_id);
+            .retain(|_, meta| meta.session_id != session_id);
         Ok(json!({ "closedPeers": closed_peers, "closedDirectWs": closed_ws }))
     }
 
@@ -2751,6 +3085,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         let closed_peers = self.rtc_manager.revoke_device(device_grant_id).await;
         let closed_ws = self.direct_ws.revoke_device(device_grant_id, reason).await;
         let closed_subs = self.stream_engine.revoke_device_media(device_grant_id).await;
+        for holds in self.lease_fastpath.revoke(&LeaseRevokeParams {
+            session_id: None,
+            lease_id: None,
+            device_grant_id: Some(device_grant_id.to_owned()),
+            reason: reason.to_owned(),
+        }) {
+            self.release_revoked_holds(holds);
+        }
         Ok(json!({
             "closedPeers": closed_peers,
             "closedDirectWs": closed_ws,
@@ -2800,6 +3142,114 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .to_owned();
         let sent = self.direct_ws.send_control_json(conn_id, json_str).await;
         Ok(json!({ "sent": sent }))
+    }
+
+    async fn media_browser_open(&self, params: Value) -> Result<Value, RpcError> {
+        let open: BrowserMediaOpenParams = serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.browser.open params: {e}")))?;
+        let session_id = self
+            .browser_media
+            .open(open)
+            .await
+            .map_err(|e| RpcError::internal(format!("media.browser.open failed: {e}")))?;
+        Ok(json!({
+            "sessionId": session_id,
+            "streamId": format!("browser:{session_id}"),
+        }))
+    }
+
+    async fn media_browser_reconfigure(&self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
+        let cfg: CdpScreencastConfig = serde_json::from_value(params.clone())
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.browser.reconfigure params: {e}")))?;
+        self.browser_media
+            .reconfigure_cdp(session_id, cfg)
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    async fn media_browser_close(&self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
+        let closed = self.browser_media.close(session_id).await;
+        Ok(json!({ "closed": closed }))
+    }
+
+    async fn media_lease_sync(&self, params: Value) -> Result<Value, RpcError> {
+        let sync: HumanLeaseSyncParams = serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.lease.sync params: {e}")))?;
+        let lease_id = sync.lease_id.clone();
+        let prev = self
+            .lease_fastpath
+            .sync_lease(sync)
+            .map_err(RpcError::invalid_params)?;
+        let mut released_keys = 0usize;
+        let mut released_buttons = 0usize;
+        if let Some(holds) = prev {
+            released_keys = holds.held_keys.len();
+            released_buttons = holds.held_buttons.len();
+            self.release_revoked_holds(holds);
+        }
+        Ok(json!({
+            "synced": true,
+            "leaseId": lease_id,
+            "releasedKeys": released_keys,
+            "releasedButtons": released_buttons,
+        }))
+    }
+
+    async fn media_lease_revoke(&self, params: Value) -> Result<Value, RpcError> {
+        let revoke: LeaseRevokeParams = serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.lease.revoke params: {e}")))?;
+        let revoked_list = self.lease_fastpath.revoke(&revoke);
+        let revoked_count = revoked_list.len();
+        let mut released_keys = 0usize;
+        let mut released_buttons = 0usize;
+        for holds in revoked_list {
+            released_keys += holds.held_keys.len();
+            released_buttons += holds.held_buttons.len();
+            self.release_revoked_holds(holds);
+        }
+        Ok(json!({
+            "revoked": revoked_count > 0,
+            "revokedCount": revoked_count,
+            "releasedKeys": released_keys,
+            "releasedButtons": released_buttons,
+        }))
+    }
+}
+
+fn fast_path_error_code(err: &RpcError) -> &'static str {
+    if let Some(code) = err
+        .data
+        .as_ref()
+        .and_then(|d| d.get("code"))
+        .and_then(Value::as_str)
+    {
+        return match code {
+            "stale_epoch" => "stale_epoch",
+            "target_lost" => "target_lost",
+            "input_unknown" => "input_unknown",
+            "lease_inactive" => "lease_inactive",
+            "session_stopped" => "session_stopped",
+            _ => "input_failed",
+        };
+    }
+    let lower = err.message.to_ascii_lowercase();
+    if lower.contains("stale_epoch") || lower.contains("geometryepoch") {
+        "stale_epoch"
+    } else if lower.contains("target_lost") || lower.contains("not found") {
+        "target_lost"
+    } else if lower.contains("unknown") || lower.contains("timed out") {
+        "input_unknown"
+    } else {
+        "input_failed"
     }
 }
 
@@ -3118,8 +3568,10 @@ pub fn build_ipc_v2_hub(sdk: Arc<SdkAdapter>) -> (Arc<StreamEngine>, Arc<IpcV2Se
     let stream_engine = StreamEngine::new(factory);
     let backend = DaemonIpcV2Backend::new(sdk, Arc::clone(&stream_engine), platform_available_encoders());
     let server = IpcV2Server::new(backend.clone(), Arc::clone(&stream_engine));
+    backend.attach_server(&server);
     backend.spawn_rtc_event_bridge(Arc::clone(&server));
     backend.spawn_direct_ws_event_bridge(Arc::clone(&server));
+    backend.spawn_audit_flush_loop(Arc::clone(&server));
     install_cursor_pose_hook(&server, Arc::clone(&backend.agent_action_hints));
     (stream_engine, server, backend)
 }

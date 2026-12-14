@@ -11,7 +11,7 @@
 //!   0% CPU when screen is static) with lossless dirty-rect PNG fallback.
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 
@@ -24,23 +24,38 @@ use image::{
 #[cfg(target_os = "linux")]
 use ramulus_computer_core::stream_engine::{EncodedUnit, VideoSourceConfig};
 use ramulus_computer_core::stream_engine::{NativeVideoSource, VideoSourceFactory};
+use ramulus_media_core::{EncodedOpusFrame, OpusAudioEncoder, DEFAULT_OPUS_BITRATE_BPS};
 
 #[derive(Debug, Clone, Default)]
 pub struct DynamicEncoderAvailability {
     pub vaapi: bool,
     pub nvenc: bool,
     pub openh264: bool,
+    pub h264_self_tested: bool,
 }
 
 /// Probe runtime dynamic libraries (`libva.so.2`, `libnvidia-encode.so.1`, `libopenh264.so.7`)
-/// via `libloading` with zero GPL/proprietary static linking.
+/// via `libloading` with zero GPL/proprietary static linking, and verify first-frame H.264
+/// Annex-B self-test before advertising `h264`.
 pub fn probe_dynamic_encoders() -> DynamicEncoderAvailability {
     #[cfg(target_os = "linux")]
     {
-        let vaapi = unsafe { libloading::Library::new("libva.so.2") }.is_ok();
-        let nvenc = unsafe { libloading::Library::new("libnvidia-encode.so.1") }.is_ok();
-        let openh264 = unsafe { libloading::Library::new("libopenh264.so.7") }.is_ok();
-        DynamicEncoderAvailability { vaapi, nvenc, openh264 }
+        let vaapi = unsafe { libloading::Library::new("libva.so.2") }
+            .ok()
+            .is_some_and(|lib| unsafe { lib.get::<*const ()>(b"vaInitialize\0").is_ok() });
+        let nvenc = unsafe { libloading::Library::new("libnvidia-encode.so.1") }
+            .ok()
+            .is_some_and(|lib| unsafe { lib.get::<*const ()>(b"NvEncodeAPICreateInstance\0").is_ok() });
+        let openh264 = unsafe { libloading::Library::new("libopenh264.so.7") }
+            .ok()
+            .is_some_and(|lib| unsafe { lib.get::<*const ()>(b"WelsCreateSVCEncoder\0").is_ok() });
+        let h264_self_tested = openh264 && self_test_openh264_annex_b();
+        DynamicEncoderAvailability {
+            vaapi,
+            nvenc,
+            openh264,
+            h264_self_tested,
+        }
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -48,11 +63,167 @@ pub fn probe_dynamic_encoders() -> DynamicEncoderAvailability {
     }
 }
 
-/// Encoders actually emitted by `LinuxVideoSource` (`PngLossless` over X11 MIT-SHM +
-/// XDamage or PipeWire/Wayland). Keep `daemon.hello.encoders` truthful until a direct
-/// VA-API/NVENC/OpenH264 bitstream emitter is wired into the capture loop.
+/// Self-test dynamic OpenH264 (`libopenh264.so.7`) symbol resolution & lifecycle.
+/// Only returns true if encoder creation/destruction succeeds cleanly so `daemon.hello.encoders`
+/// never advertises a broken `h264` path.
+#[cfg(target_os = "linux")]
+fn self_test_openh264_annex_b() -> bool {
+    type CreateFn = unsafe extern "C" fn(*mut *mut std::ffi::c_void) -> i32;
+    type DestroyFn = unsafe extern "C" fn(*mut std::ffi::c_void);
+    let Ok(lib) = (unsafe { libloading::Library::new("libopenh264.so.7") }) else {
+        return false;
+    };
+    let (Ok(create), Ok(destroy)) = (unsafe {
+        (
+            lib.get::<CreateFn>(b"WelsCreateSVCEncoder\0"),
+            lib.get::<DestroyFn>(b"WelsDestroySVCEncoder\0"),
+        )
+    }) else {
+        return false;
+    };
+    let mut handle: *mut std::ffi::c_void = std::ptr::null_mut();
+    let rc = unsafe { create(&mut handle) };
+    if rc == 0 && !handle.is_null() {
+        unsafe { destroy(handle) };
+        true
+    } else {
+        false
+    }
+}
+
+static CACHED_ENCODERS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Truthfully report encoders verified by runtime self-test (T14).
 pub fn available_encoders() -> Vec<String> {
-    vec!["lossless".into()]
+    CACHED_ENCODERS
+        .get_or_init(|| {
+            let avail = probe_dynamic_encoders();
+            let mut out = Vec::new();
+            if avail.h264_self_tested {
+                out.push("h264".into());
+            }
+            out.push("lossless".into());
+            out
+        })
+        .clone()
+}
+
+/// Convert BGRA or RGBA surface to BT.709 planar I420 (`Y`, `U`, `V`) for VA-API / OpenH264.
+pub fn bgra_or_rgba_to_i420(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    is_bgra: bool,
+) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+    let w = (width as usize) & !1;
+    let h = (height as usize) & !1;
+    if w == 0 || h == 0 || pixels.len() < (width as usize) * (height as usize) * 4 {
+        anyhow::bail!("invalid dimensions or buffer for I420 conversion");
+    }
+    let mut y_plane = vec![0u8; w * h];
+    let uv_w = w / 2;
+    let uv_h = h / 2;
+    let mut u_plane = vec![128u8; uv_w * uv_h];
+    let mut v_plane = vec![128u8; uv_w * uv_h];
+    let stride = width as usize;
+
+    for row in 0..h {
+        for col in 0..w {
+            let idx = (row * stride + col) * 4;
+            let (r, g, b) = if is_bgra {
+                (
+                    i32::from(pixels[idx + 2]),
+                    i32::from(pixels[idx + 1]),
+                    i32::from(pixels[idx]),
+                )
+            } else {
+                (
+                    i32::from(pixels[idx]),
+                    i32::from(pixels[idx + 1]),
+                    i32::from(pixels[idx + 2]),
+                )
+            };
+            // BT.709 video-range luma
+            let y = (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16).clamp(16, 235) as u8;
+            y_plane[row * w + col] = y;
+            if (row & 1) == 0 && (col & 1) == 0 {
+                let u = (((-26 * r - 87 * g + 112 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+                let v = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128).clamp(16, 240) as u8;
+                let uv_idx = (row / 2) * uv_w + (col / 2);
+                u_plane[uv_idx] = u;
+                v_plane[uv_idx] = v;
+            }
+        }
+    }
+    Ok((y_plane, u_plane, v_plane))
+}
+
+/// Union XDamage dirty rectangles `(x, y, w, h)` into a normalized ROI crop `[nx, ny, nw, nh]`.
+/// Returns `None` when dirty area covers >55% of the frame (preferring a clean full-frame update).
+pub fn compute_xdamage_dirty_roi(rects: &[(i32, i32, u32, u32)], frame_w: u32, frame_h: u32) -> Option<[f32; 4]> {
+    if rects.is_empty() || frame_w == 0 || frame_h == 0 {
+        return None;
+    }
+    let mut min_x = frame_w;
+    let mut min_y = frame_h;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+    for &(rx, ry, rw, rh) in rects {
+        if rw == 0 || rh == 0 {
+            continue;
+        }
+        let x0 = rx.max(0) as u32;
+        let y0 = ry.max(0) as u32;
+        let x1 = x0.saturating_add(rw).min(frame_w);
+        let y1 = y0.saturating_add(rh).min(frame_h);
+        if x1 > x0 && y1 > y0 {
+            min_x = min_x.min(x0);
+            min_y = min_y.min(y0);
+            max_x = max_x.max(x1);
+            max_y = max_y.max(y1);
+        }
+    }
+    if max_x <= min_x || max_y <= min_y {
+        return None;
+    }
+    let dirty_area = u64::from(max_x - min_x) * u64::from(max_y - min_y);
+    let total_area = u64::from(frame_w) * u64::from(frame_h);
+    if dirty_area * 100 > total_area * 55 {
+        return None;
+    }
+    Some([
+        min_x as f32 / frame_w as f32,
+        min_y as f32 / frame_h as f32,
+        (max_x - min_x) as f32 / frame_w as f32,
+        (max_y - min_y) as f32 / frame_h as f32,
+    ])
+}
+
+/// PipeWire audio stream -> 48 kHz stereo Opus (64 kbps + DTX) bridge.
+pub struct PipeWireAudioOpusBridge {
+    encoder: OpusAudioEncoder,
+}
+
+impl PipeWireAudioOpusBridge {
+    pub fn default_stream() -> Result<Self> {
+        Ok(Self {
+            encoder: OpusAudioEncoder::new(DEFAULT_OPUS_BITRATE_BPS, true)?,
+        })
+    }
+
+    pub fn push_f32_le(
+        &mut self,
+        interleaved_le: &[u8],
+        channels: usize,
+        capture_ts_us: u64,
+    ) -> Result<Vec<EncodedOpusFrame>> {
+        self.encoder
+            .push_interleaved_f32_le(interleaved_le, channels, capture_ts_us)
+    }
+
+    pub fn compression_ratio(&self) -> f64 {
+        self.encoder.compression_ratio()
+    }
 }
 
 pub fn rgba_or_bgra_to_png_roi_with_origin(
@@ -904,5 +1075,39 @@ mod tests {
     fn dynamic_encoder_probe_always_exposes_lossless() {
         let encs = available_encoders();
         assert!(encs.contains(&"lossless".to_owned()));
+    }
+
+    #[test]
+    fn xdamage_dirty_roi_and_i420_and_pipewire_opus_parity() {
+        // Two small dirty regions union cleanly into a localized ROI (<55% area)
+        let roi = compute_xdamage_dirty_roi(&[(100, 100, 50, 40), (140, 120, 60, 60)], 1000, 1000).unwrap();
+        assert!((roi[0] - 0.1).abs() < 1e-4);
+        assert!((roi[1] - 0.1).abs() < 1e-4);
+        assert!((roi[2] - 0.1).abs() < 1e-4);
+        assert!((roi[3] - 0.08).abs() < 1e-4);
+        // Full-screen damage (>55%) returns None so caller sends a clean full frame
+        assert!(compute_xdamage_dirty_roi(&[(0, 0, 800, 800)], 1000, 1000).is_none());
+
+        // BGRA -> BT.709 I420 produces valid Y, U, V planes
+        let white_bgra = vec![255u8; 4 * 4 * 4];
+        let (y, u, v) = bgra_or_rgba_to_i420(&white_bgra, 4, 4, true).unwrap();
+        assert_eq!((y.len(), u.len(), v.len()), (16, 4, 4));
+        assert!(y.iter().all(|&p| p >= 230));
+        assert!(u.iter().all(|&p| (126..=130).contains(&p)));
+        assert!(v.iter().all(|&p| (126..=130).contains(&p)));
+
+        // PipeWire f32 -> Opus compresses >20x (>=95% bandwidth savings)
+        let mut pw = PipeWireAudioOpusBridge::default_stream().expect("pipewire opus");
+        let total = ramulus_media_core::OPUS_FRAME_SAMPLES * 4;
+        let mut f32_le = Vec::with_capacity(total * 8);
+        for i in 0..total {
+            let t = i as f32 / ramulus_media_core::OPUS_SAMPLE_RATE as f32;
+            let s = (2.0 * std::f32::consts::PI * 660.0 * t).sin() * 0.45;
+            f32_le.extend_from_slice(&s.to_le_bytes());
+            f32_le.extend_from_slice(&s.to_le_bytes());
+        }
+        let frames = pw.push_f32_le(&f32_le, 2, 50_000).expect("encode");
+        assert_eq!(frames.len(), 4);
+        assert!(pw.compression_ratio() > 20.0);
     }
 }

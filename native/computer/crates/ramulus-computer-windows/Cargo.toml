@@ -15,6 +15,7 @@ async-trait = "0.1"
 ramulus-computer-core = { path = "../ramulus-computer-core" }
 ramulus-computer-contract = { path = "../ramulus-computer-contract" }
 ramulus-computer-overlay = { path = "../ramulus-computer-overlay" }
+ramulus-media-core = { path = "../ramulus-media-core" }
 image = { workspace = true }
 zeroize = { workspace = true }
 getrandom = { workspace = true }

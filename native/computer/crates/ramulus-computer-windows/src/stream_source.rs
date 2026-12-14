@@ -13,7 +13,8 @@
 //!   `SetIsCursorCaptureEnabled(false)`).
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex as StdMutex};
 #[cfg(target_os = "windows")]
 use std::time::Duration;
 
@@ -25,7 +26,74 @@ use image::{
 };
 #[cfg(target_os = "windows")]
 use ramulus_computer_core::stream_engine::{encode_roi_payload, EncodedUnit, VideoSourceConfig};
-use ramulus_computer_core::stream_engine::{NativeVideoSource, VideoSourceFactory};
+use ramulus_computer_core::stream_engine::{NativeVideoSource, StreamPipelineStats, VideoSourceFactory};
+use ramulus_media_core::{EncodedOpusFrame, OpusAudioEncoder, DEFAULT_OPUS_BITRATE_BPS};
+
+/// Portable Windows pipeline telemetry counters (`StreamPipelineStats`).
+#[derive(Default)]
+pub struct WindowsPipelineCounters {
+    pub captured: AtomicU64,
+    pub submitted: AtomicU64,
+    encoded: StdMutex<(u64, u64)>, // (count, total_encode_us)
+}
+
+impl WindowsPipelineCounters {
+    pub fn record_captured(&self) {
+        self.captured.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    pub fn record_submitted(&self) {
+        self.submitted.fetch_add(1, AtomicOrdering::Relaxed);
+    }
+
+    pub fn record_encoded(&self, encode_us: u64) {
+        let mut g = self.encoded.lock().unwrap_or_else(|p| p.into_inner());
+        g.0 = g.0.saturating_add(1);
+        g.1 = g.1.saturating_add(encode_us);
+    }
+
+    pub fn take_stats(&self, seconds: f64) -> StreamPipelineStats {
+        let secs = seconds.max(0.001);
+        let (count, total_us) = std::mem::take(&mut *self.encoded.lock().unwrap_or_else(|p| p.into_inner()));
+        StreamPipelineStats {
+            capture_fps: self.captured.swap(0, AtomicOrdering::Relaxed) as f64 / secs,
+            submitted_fps: self.submitted.swap(0, AtomicOrdering::Relaxed) as f64 / secs,
+            encoded_fps: count as f64 / secs,
+            encode_latency_us: total_us.checked_div(count).unwrap_or(0),
+        }
+    }
+}
+
+/// Pure-Rust WASAPI Loopback -> 48 kHz stereo Opus (64 kbps + DTX) bridge.
+pub struct WasapiOpusBridge {
+    encoder: OpusAudioEncoder,
+}
+
+impl WasapiOpusBridge {
+    pub fn new(bitrate_bps: i32) -> Result<Self> {
+        Ok(Self {
+            encoder: OpusAudioEncoder::new(bitrate_bps, true)?,
+        })
+    }
+
+    pub fn default_stream() -> Result<Self> {
+        Self::new(DEFAULT_OPUS_BITRATE_BPS)
+    }
+
+    pub fn push_wasapi_f32_le(
+        &mut self,
+        interleaved_le: &[u8],
+        channels: usize,
+        capture_ts_us: u64,
+    ) -> Result<Vec<EncodedOpusFrame>> {
+        self.encoder
+            .push_interleaved_f32_le(interleaved_le, channels, capture_ts_us)
+    }
+
+    pub fn compression_ratio(&self) -> f64 {
+        self.encoder.compression_ratio()
+    }
+}
 
 pub fn bgra_to_png_roi_with_origin(
     bgra: &[u8],
@@ -63,15 +131,39 @@ pub fn bgra_to_png_roi_with_origin(
     };
 
     let mut rgb = vec![0u8; (crop_w as usize) * (crop_h as usize) * 3];
+    let stride = width as usize * 4;
+    let cw = crop_w as usize;
     for dy in 0..crop_h as usize {
         let sy = crop_y as usize + dy;
-        for dx in 0..crop_w as usize {
-            let sx = crop_x as usize + dx;
-            let src = (sy * width as usize + sx) * 4;
-            let dst = (dy * crop_w as usize + dx) * 3;
-            rgb[dst] = bgra[src + 2];
-            rgb[dst + 1] = bgra[src + 1];
-            rgb[dst + 2] = bgra[src];
+        let row_start = sy * stride + crop_x as usize * 4;
+        let src_row = &bgra[row_start..row_start + cw * 4];
+        let dst_row = &mut rgb[dy * cw * 3..(dy + 1) * cw * 3];
+        // 4-pixel unrolled BGRA -> RGB (auto-vectorizes to SSE2/AVX2 on Windows x64).
+        let chunks = cw / 4;
+        for c in 0..chunks {
+            let si = c * 16;
+            let di = c * 12;
+            let s = &src_row[si..si + 16];
+            let d = &mut dst_row[di..di + 12];
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[6];
+            d[4] = s[5];
+            d[5] = s[4];
+            d[6] = s[10];
+            d[7] = s[9];
+            d[8] = s[8];
+            d[9] = s[14];
+            d[10] = s[13];
+            d[11] = s[12];
+        }
+        for dx in (chunks * 4)..cw {
+            let si = dx * 4;
+            let di = dx * 3;
+            dst_row[di] = src_row[si + 2];
+            dst_row[di + 1] = src_row[si + 1];
+            dst_row[di + 2] = src_row[si];
         }
     }
 
@@ -497,6 +589,8 @@ mod imp {
         stop_flag: Arc<AtomicBool>,
         arrived_gate: Arc<(Mutex<bool>, Condvar)>,
         unit_rx: mpsc::Receiver<EncodedUnit>,
+        observer_unit_rx: mpsc::Receiver<EncodedUnit>,
+        counters: Arc<WindowsPipelineCounters>,
         worker: Option<std::thread::JoinHandle<()>>,
     }
 
@@ -553,6 +647,8 @@ mod imp {
             session.StartCapture()?;
 
             let (unit_tx, unit_rx) = mpsc::channel(32);
+            let (observer_unit_tx, observer_unit_rx) = mpsc::channel(12);
+            let counters = Arc::new(WindowsPipelineCounters::default());
             let cfg_arc = Arc::new(Mutex::new(config.clone()));
             let latest_tex = Arc::new(Mutex::new(None::<ID3D11Texture2D>));
             let geometry_epoch = Arc::new(AtomicU32::new(1));
@@ -568,6 +664,7 @@ mod imp {
                 let idr_w = Arc::clone(&force_idr);
                 let stop_w = Arc::clone(&stop_flag);
                 let gate_w = Arc::clone(&arrived_gate);
+                let counters_w = Arc::clone(&counters);
 
                 std::thread::Builder::new()
                     .name("ramulus-wgc-stream".into())
@@ -590,6 +687,12 @@ mod imp {
                             config.max_fps,
                         )
                         .ok();
+                        let mut obs_slot: Option<(
+                            ramulus_computer_core::stream_engine::SecondaryRenditionConfig,
+                            VideoScaler,
+                            MfHardwareEncoder,
+                            Instant,
+                        )> = None;
                         let mut last_size: Option<SizeInt32> = Some(item_size);
                         let mut last_emit = Instant::now() - Duration::from_secs(1);
 
@@ -626,6 +729,7 @@ mod imp {
                             if let Ok(surface) = frame.Surface() {
                                 if let Ok(access) = surface.cast::<IDirect3DDxgiInterfaceAccess>() {
                                     if let Ok(tex) = unsafe { access.GetInterface::<ID3D11Texture2D>() } {
+                                        counters_w.record_captured();
                                         *latest_w.lock().unwrap_or_else(|p| p.into_inner()) = Some(tex.clone());
                                         let cfg_snap = cfg_w.lock().unwrap_or_else(|p| p.into_inner()).clone();
                                         let min_interval = Duration::from_nanos(
@@ -680,11 +784,13 @@ mod imp {
                                                 enc.force_keyframe();
                                             }
                                             let enc_started = Instant::now();
+                                            counters_w.record_submitted();
                                             if let Ok(nv12) = sc.bgra_to_nv12(&tex) {
                                                 match enc.encode_nv12(&nv12, pts_us) {
                                                     Ok(Some((bytes, kf))) => {
                                                         last_emit = Instant::now();
                                                         let encode_us = enc_started.elapsed().as_micros() as u64;
+                                                        counters_w.record_encoded(encode_us);
                                                         if unit_tx
                                                             .try_send(EncodedUnit {
                                                                 codec: enc.codec,
@@ -701,6 +807,90 @@ mod imp {
                                                         {
                                                             // Dropped delta breaks prediction chain -> request clean IDR.
                                                             idr_w.store(true, Ordering::Release);
+                                                        }
+                                                        // Dual-rendition single-texture GPU scaling for slow observers (T14).
+                                                        match (&cfg_snap.secondary_rendition, &mut obs_slot) {
+                                                            (Some(spec), slot) => {
+                                                                let rebuild =
+                                                                    slot.as_ref().is_none_or(|(s, sc2, _, _)| {
+                                                                        s != spec
+                                                                            || sc2.in_w != in_w
+                                                                            || sc2.in_h != in_h
+                                                                    });
+                                                                if rebuild {
+                                                                    *slot = VideoScaler::new(
+                                                                        &d3d_w,
+                                                                        in_w,
+                                                                        in_h,
+                                                                        spec.width,
+                                                                        spec.height,
+                                                                    )
+                                                                    .ok()
+                                                                    .and_then(|sc2| {
+                                                                        MfHardwareEncoder::new(
+                                                                            &d3d_w,
+                                                                            spec.width,
+                                                                            spec.height,
+                                                                            spec.preferred_codec,
+                                                                            spec.max_bitrate_bps,
+                                                                            spec.max_fps,
+                                                                        )
+                                                                        .ok()
+                                                                        .map(|e2| {
+                                                                            (
+                                                                                spec.clone(),
+                                                                                sc2,
+                                                                                e2,
+                                                                                Instant::now() - Duration::from_secs(1),
+                                                                            )
+                                                                        })
+                                                                    });
+                                                                }
+                                                                if let Some((s, sc2, e2, last_obs)) = slot.as_mut() {
+                                                                    let obs_iv = Duration::from_nanos(
+                                                                        1_000_000_000
+                                                                            / u64::from(s.max_fps.clamp(1, 120)),
+                                                                    );
+                                                                    if last_obs.elapsed() >= obs_iv {
+                                                                        if force_kf {
+                                                                            e2.force_keyframe();
+                                                                        }
+                                                                        let o_start = Instant::now();
+                                                                        if let Ok(o_nv12) = sc2.bgra_to_nv12(&tex) {
+                                                                            if let Ok(Some((o_bytes, o_kf))) =
+                                                                                e2.encode_nv12(&o_nv12, pts_us)
+                                                                            {
+                                                                                *last_obs = Instant::now();
+                                                                                let _ = observer_unit_tx.try_send(
+                                                                                    EncodedUnit {
+                                                                                        codec: e2.codec,
+                                                                                        is_keyframe: o_kf,
+                                                                                        is_config_change: false,
+                                                                                        width: e2
+                                                                                            .width
+                                                                                            .min(u16::MAX as u32)
+                                                                                            as u16,
+                                                                                        height: e2
+                                                                                            .height
+                                                                                            .min(u16::MAX as u32)
+                                                                                            as u16,
+                                                                                        capture_ts_us: ts_us,
+                                                                                        encode_us: o_start
+                                                                                            .elapsed()
+                                                                                            .as_micros()
+                                                                                            as u64,
+                                                                                        geometry_epoch: cur_epoch,
+                                                                                        data: o_bytes,
+                                                                                    },
+                                                                                );
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            (None, slot) => {
+                                                                *slot = None;
+                                                            }
                                                         }
                                                         continue;
                                                     }
@@ -751,6 +941,8 @@ mod imp {
                 stop_flag,
                 arrived_gate,
                 unit_rx,
+                observer_unit_rx,
+                counters,
                 worker: Some(worker),
             });
             Ok(())
@@ -887,6 +1079,14 @@ mod imp {
                 .unwrap_or(1)
         }
 
+        fn try_recv_observer_unit(&mut self) -> Option<EncodedUnit> {
+            self.active.as_mut()?.observer_unit_rx.try_recv().ok()
+        }
+
+        fn take_pipeline_stats(&mut self, seconds: f64) -> Option<StreamPipelineStats> {
+            Some(self.active.as_ref()?.counters.take_stats(seconds))
+        }
+
         async fn stop(&mut self) -> Result<()> {
             self.stop_sync();
             Ok(())
@@ -945,5 +1145,33 @@ mod tests {
         let (roi_png, rw, rh) = bgra_to_png_roi(&bgra, 4, 4, Some([0.5, 0.5, 0.5, 0.5])).unwrap();
         assert_eq!((rw, rh), (2, 2));
         assert!(roi_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
+    fn windows_pipeline_stats_and_wasapi_opus_bridge_work() {
+        let counters = WindowsPipelineCounters::default();
+        for _ in 0..60 {
+            counters.record_captured();
+            counters.record_submitted();
+            counters.record_encoded(2_400);
+        }
+        let stats = counters.take_stats(1.0);
+        assert_eq!(stats.capture_fps, 60.0);
+        assert_eq!(stats.submitted_fps, 60.0);
+        assert_eq!(stats.encoded_fps, 60.0);
+        assert_eq!(stats.encode_latency_us, 2_400);
+
+        let mut audio = WasapiOpusBridge::default_stream().expect("wasapi opus");
+        let total = ramulus_media_core::OPUS_FRAME_SAMPLES * 4;
+        let mut f32_le = Vec::with_capacity(total * 8);
+        for i in 0..total {
+            let t = i as f32 / ramulus_media_core::OPUS_SAMPLE_RATE as f32;
+            let v = (2.0 * std::f32::consts::PI * 520.0 * t).sin() * 0.4;
+            f32_le.extend_from_slice(&v.to_le_bytes());
+            f32_le.extend_from_slice(&v.to_le_bytes());
+        }
+        let frames = audio.push_wasapi_f32_le(&f32_le, 2, 10_000).expect("encode");
+        assert_eq!(frames.len(), 4);
+        assert!(audio.compression_ratio() > 20.0);
     }
 }

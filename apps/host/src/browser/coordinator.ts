@@ -48,6 +48,7 @@ import {
   type BrowserWaitInput,
   type BrowserWaitResult,
   type DeviceGrant,
+  encodeBrowserFrame,
   isPetPrincipalReadOnly,
   type PetTokenPrincipal,
   probeImageDimensionsFromBytes,
@@ -1838,24 +1839,45 @@ export class BrowserCoordinator {
         const session = this.getSession(sessionId, actor);
         const driver = await this.ensureLiveDriver(session);
         if (closed || ws.readyState !== WebSocket.OPEN) return;
+        const sendBinary = (packet: Uint8Array): boolean => {
+          if (closed || ws.readyState !== WebSocket.OPEN) return false;
+          if (ws.bufferedAmount > 1.5 * 1024 * 1024) return false;
+          ws.send(packet, { binary: true }, () => {});
+          return ws.bufferedAmount < 512 * 1024;
+        };
         const pushFrame = (frame: BrowserScreencastFrame): boolean => {
+          if (frame.mime === "image/jpeg") {
+            const jpegBytes = frame.jpeg ?? (frame.dataBase64 ? Buffer.from(frame.dataBase64, "base64") : null);
+            if (jpegBytes && jpegBytes.byteLength > 0) {
+              const vw = frame.viewportWidth || frame.width || 0;
+              const vh = frame.viewportHeight || frame.height || 0;
+              return sendBinary(encodeBrowserFrame(jpegBytes, vw, vh));
+            }
+          }
           return sendJson({
             type: "frame",
             dataBase64: frame.dataBase64,
             mime: frame.mime,
             width: frame.width,
             height: frame.height,
+            viewportWidth: frame.viewportWidth,
+            viewportHeight: frame.viewportHeight,
             timestamp: frame.timestamp,
           });
         };
         if (driver.subscribeScreencast) {
-          const nextUnsub = await driver.subscribeScreencast(sessionId, { quality: 78 }, pushFrame);
-          if (closed || ws.readyState !== WebSocket.OPEN) {
-            nextUnsub();
-            return;
+          try {
+            const nextUnsub = await driver.subscribeScreencast(sessionId, { quality: 78 }, pushFrame);
+            if (closed || ws.readyState !== WebSocket.OPEN) {
+              nextUnsub();
+              return;
+            }
+            unsub = nextUnsub;
+          } catch {
+            // Fall through to screenshot polling only if the bridge cannot start push subscriptions.
           }
-          unsub = nextUnsub;
-        } else {
+        }
+        if (!unsub) {
           // Adaptive, hash-deduplicated polling for DesktopBridge (<webview> / BrowserWindow):
           // downscales Retina captures, skips identical frames, and backs off while static.
           let inFlight = false;
@@ -2100,7 +2122,14 @@ export class BrowserCoordinator {
       Buffer.from(result.base64.slice(0, 131_072), "base64"),
       result.mime,
     );
-    return { ...result, ...dimensions };
+    const fallbackVp = session.customViewport ?? null;
+    const viewportWidth = result.viewportWidth ?? fallbackVp?.width ?? result.width ?? dimensions?.width;
+    const viewportHeight = result.viewportHeight ?? fallbackVp?.height ?? result.height ?? dimensions?.height;
+    return {
+      ...result,
+      ...dimensions,
+      ...(viewportWidth && viewportHeight ? { viewportWidth, viewportHeight } : {}),
+    };
   }
 
   async waitFor(

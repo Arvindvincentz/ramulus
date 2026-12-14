@@ -7,18 +7,21 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import type {
-  BrowserActInput,
-  BrowserAppearanceOverride,
-  BrowserBackendKind,
-  BrowserConsoleEntry,
-  BrowserCustomViewport,
-  BrowserEvalResult,
-  BrowserNetworkEntry,
-  BrowserRawInputAction,
-  BrowserSnapshotNode,
-  BrowserViewportPreset,
-  BrowserWaitInput,
+import {
+  BROWSER_STREAM_TYPE,
+  type BrowserActInput,
+  type BrowserAppearanceOverride,
+  type BrowserBackendKind,
+  type BrowserConsoleEntry,
+  type BrowserCustomViewport,
+  type BrowserEvalResult,
+  BrowserFrameReader,
+  type BrowserNetworkEntry,
+  type BrowserRawInputAction,
+  type BrowserSnapshotNode,
+  type BrowserViewportPreset,
+  type BrowserWaitInput,
+  probeImageDimensionsFromBytes,
 } from "@ramulus/core";
 import { buildBrowserActScript, buildBrowserSnapshotScript, buildBrowserWaitCheckScript } from "./snapshot-script.ts";
 
@@ -76,9 +79,12 @@ export interface BrowserDriverViewportSpec {
 
 export interface BrowserScreencastFrame {
   dataBase64: string;
+  jpeg?: Uint8Array;
   mime: string;
   width: number;
   height: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
   timestamp: number;
 }
 
@@ -134,7 +140,15 @@ export interface BrowserDriver {
     sessionId: string,
     options?: { format?: "jpeg" | "png"; fullPage?: boolean; quality?: number; maxWidth?: number; maxHeight?: number },
     signal?: AbortSignal,
-  ): Promise<{ base64: string; mime: string; width?: number; height?: number; hash?: string }>;
+  ): Promise<{
+    base64: string;
+    mime: string;
+    width?: number;
+    height?: number;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    hash?: string;
+  }>;
   waitFor(sessionId: string, input: BrowserWaitInput, signal?: AbortSignal): Promise<BrowserDriverWaitResult>;
   dispatchRawInput?(sessionId: string, action: BrowserRawInputAction, signal?: AbortSignal): Promise<void>;
   subscribeScreencast?(
@@ -478,8 +492,89 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
     sessionId: string,
     options?: { format?: "jpeg" | "png"; fullPage?: boolean; quality?: number; maxWidth?: number; maxHeight?: number },
     signal?: AbortSignal,
-  ): Promise<{ base64: string; mime: string; width?: number; height?: number; hash?: string }> {
+  ): Promise<{
+    base64: string;
+    mime: string;
+    width?: number;
+    height?: number;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    hash?: string;
+  }> {
     return this.request("/session/screenshot", { sessionId, ...(options ?? {}) }, signal);
+  }
+
+  async subscribeScreencast(
+    sessionId: string,
+    options: { quality?: number; maxWidth?: number; maxHeight?: number },
+    onFrame: (frame: BrowserScreencastFrame) => boolean,
+    signal?: AbortSignal,
+  ): Promise<() => void> {
+    let candidates = this.resolveCandidates();
+    if (candidates.length === 0) candidates = this.resolveCandidates(true);
+    const ep = candidates[0];
+    if (!ep) throw new Error("Desktop browser bridge is unavailable");
+
+    const ac = new AbortController();
+    const onOuterAbort = () => ac.abort();
+    signal?.addEventListener("abort", onOuterAbort, { once: true });
+
+    const res = await fetch(`${ep.url}/session/stream`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${ep.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        sessionId,
+        ...(options.quality !== undefined ? { quality: options.quality } : {}),
+        ...(options.maxWidth !== undefined ? { maxWidth: options.maxWidth } : {}),
+        ...(options.maxHeight !== undefined ? { maxHeight: options.maxHeight } : {}),
+      }),
+      signal: ac.signal,
+    });
+    if (!res.ok || !res.body || res.headers.get("content-type") !== BROWSER_STREAM_TYPE) {
+      await res.body?.cancel().catch(() => {});
+      signal?.removeEventListener("abort", onOuterAbort);
+      throw new Error(`Desktop frame subscription stream unavailable (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const parser = new BrowserFrameReader();
+    void (async () => {
+      try {
+        while (!ac.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done || ac.signal.aborted) break;
+          if (!value || value.byteLength === 0) continue;
+          parser.push(value, (jpeg, viewportWidth, viewportHeight) => {
+            if (ac.signal.aborted || jpeg.byteLength === 0) return;
+            const dims = probeImageDimensionsFromBytes(jpeg, "image/jpeg");
+            onFrame({
+              dataBase64: "",
+              jpeg,
+              mime: "image/jpeg",
+              width: dims?.width ?? viewportWidth,
+              height: dims?.height ?? viewportHeight,
+              viewportWidth: viewportWidth || dims?.width || 0,
+              viewportHeight: viewportHeight || dims?.height || 0,
+              timestamp: Date.now(),
+            });
+          });
+        }
+      } catch {
+        // Closed or aborted cleanly.
+      } finally {
+        signal?.removeEventListener("abort", onOuterAbort);
+        await reader.cancel().catch(() => {});
+      }
+    })();
+
+    return () => {
+      ac.abort();
+      signal?.removeEventListener("abort", onOuterAbort);
+      void reader.cancel().catch(() => {});
+    };
   }
 
   async dispatchRawInput(sessionId: string, action: BrowserRawInputAction, signal?: AbortSignal): Promise<void> {

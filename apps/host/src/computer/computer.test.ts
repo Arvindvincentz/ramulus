@@ -2160,4 +2160,99 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       code: "direct_capture_consent_unreadable",
     });
   });
+
+  it("syncs human leases to Rust fast-path, never syncs Agent leases, revokes on emergency stop, and persists media.audit.batch", async () => {
+    const daemon = await startFakeDaemon({
+      onRpc: (method, params) => {
+        if (method === "daemon.hello") {
+          return {
+            version: "0.2.0",
+            protocolVersion: 2,
+            platform: "macos",
+            arch: "arm64",
+            encoders: ["videotoolbox", "h264", "hevc", "lossless"],
+            capabilities: {
+              virtualDisplay: true,
+              pointerShape: true,
+              backgroundInput: true,
+              media: {
+                rustWebrtc: true,
+                hevcWebrtc: true,
+                opusAudio: true,
+                directWs: true,
+                browserMedia: true,
+                inputFastPath: true,
+                relayMux: false,
+              },
+            },
+          };
+        }
+        if (method === "media.lease.sync") {
+          return { synced: true, leaseId: params.leaseId, releasedKeys: 0, releasedButtons: 0 };
+        }
+        if (method === "media.lease.revoke") {
+          return { revoked: true, revokedCount: 1, releasedKeys: 0, releasedButtons: 0 };
+        }
+        return undefined;
+      },
+    });
+    const { host, stop } = await startHostServer(daemon);
+    cleanup.push(stop);
+
+    const { agent, principal } = createAgentSession(host);
+    const agentActor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
+    const humanActor = { kind: "local-operator" as const, actorId: "operator-1" };
+    const session = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, agentActor);
+
+    // 1. Agent taking control must NEVER mirror into Rust fast-path
+    host.computer.takeControl(session.id, agentActor);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(daemon.rpcCalls.some((c) => c.method === "media.lease.sync")).toBe(false);
+
+    // 2. Human preempting Agent mirrors human lease to Rust fast-path
+    const humanLease = host.computer.takeControl(session.id, humanActor);
+    await vi.waitFor(() =>
+      expect(
+        daemon.rpcCalls.some(
+          (c) =>
+            c.method === "media.lease.sync" &&
+            c.params.leaseId === humanLease.id &&
+            c.params.actorKind === "human",
+        ),
+      ).toBe(true),
+    );
+
+    // 3. media.audit.batch from Rust records human audits
+    daemon.pushNotify("media.audit.batch", {
+      entries: [
+        {
+          sessionId: session.id,
+          leaseId: humanLease.id,
+          actorId: humanActor.actorId,
+          targetId: session.targetId,
+          eventType: "input.click",
+          count: 1,
+          outcome: "ok",
+          atMs: Date.now(),
+        },
+      ],
+    });
+    await vi.waitFor(() => {
+      const audits = host.repo.computerAuditEvents(session.id);
+      expect(audits.some((a) => a.eventType === "input.click" && a.detail.fastPath === true)).toBe(true);
+    });
+
+    // 4. Emergency stop immediately revokes fast-path lease in Rust
+    await host.computer.emergencyStop(session.id, "panic_test", humanActor);
+    await vi.waitFor(() =>
+      expect(
+        daemon.rpcCalls.some(
+          (c) =>
+            c.method === "media.lease.revoke" &&
+            c.params.sessionId === session.id &&
+            c.params.reason === "emergency_stop",
+        ),
+      ).toBe(true),
+    );
+  });
 });

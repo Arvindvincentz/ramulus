@@ -33,14 +33,20 @@ export function browserLiveFrames(
   const flush = () => {
     if (lifetime.signal.aborted || !readerWaiting || (!next && Date.now() - lastWrite < 15_000)) return;
     if (!canStream()) return close();
-    if (next && (next.mime !== "image/jpeg" || next.dataBase64.length > Math.ceil(BROWSER_FRAME_LIMIT / 3) * 4)) {
+    if (
+      next &&
+      (next.mime !== "image/jpeg" ||
+        (!next.jpeg && next.dataBase64.length > Math.ceil(BROWSER_FRAME_LIMIT / 3) * 4))
+    ) {
       return close();
     }
-    const jpeg = next ? Buffer.from(next.dataBase64, "base64") : new Uint8Array();
+    const jpeg = next ? (next.jpeg ?? Buffer.from(next.dataBase64, "base64")) : new Uint8Array();
     if (jpeg.length > BROWSER_FRAME_LIMIT) return close();
     readerWaiting = false;
     lastWrite = Date.now();
-    controller.enqueue(encodeBrowserFrame(jpeg, next?.width ?? 0, next?.height ?? 0));
+    controller.enqueue(
+      encodeBrowserFrame(jpeg, next?.viewportWidth ?? next?.width ?? 0, next?.viewportHeight ?? next?.height ?? 0),
+    );
     next = null;
   };
 

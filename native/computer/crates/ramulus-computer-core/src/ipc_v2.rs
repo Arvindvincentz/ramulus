@@ -502,7 +502,8 @@ struct PendingPose {
     generation: u64,
 }
 
-enum SessionInputKind {
+#[derive(Debug)]
+pub enum SessionInputKind {
     Pointer(InputPointerParams),
     Key(InputKeyParams),
     Text(InputTextParams),
@@ -842,7 +843,7 @@ impl IpcV2Server {
         );
     }
 
-    fn enqueue_session_input_rx(
+    pub fn enqueue_session_input_rx(
         self: &Arc<Self>,
         queue_key: String,
         kind: SessionInputKind,

@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import {
+  BROWSER_STREAM_TYPE,
   type BrowserActInput,
   type BrowserConsoleEntry,
   type BrowserNetworkEntry,
@@ -16,6 +17,7 @@ import {
   buildBrowserActScript,
   buildBrowserSnapshotScript,
   buildBrowserWaitCheckScript,
+  encodeBrowserFrame,
 } from "@ramulus/core";
 import { BrowserWindow, session, type WebContents } from "electron";
 import { browserPartition } from "./browser.ts";
@@ -46,6 +48,7 @@ const OFFSCREEN_ACTIVE_ROUTES = new Set([
   "/session/eval",
   "/session/viewport",
   "/session/screenshot",
+  "/session/stream",
   "/session/wait",
 ]);
 
@@ -562,11 +565,20 @@ export async function startDesktopBrowserBridge(
     wc: WebContents,
     format: "png" | "jpeg",
     options?: { fullPage?: boolean; quality?: number; maxWidth?: number; maxHeight?: number },
-  ): Promise<{ base64: string; mime: string; width?: number; height?: number; hash?: string }> => {
+  ): Promise<{
+    base64: string;
+    mime: string;
+    width?: number;
+    height?: number;
+    viewportWidth?: number;
+    viewportHeight?: number;
+    hash?: string;
+  }> => {
     const quality =
       typeof options?.quality === "number" && Number.isFinite(options.quality)
         ? Math.max(30, Math.min(95, Math.round(options.quality)))
         : 82;
+    const cachedVp = cachedViewportByWcId.get(wc.id);
     if (options?.fullPage) {
       let attachedHere = false;
       try {
@@ -584,7 +596,11 @@ export async function startDesktopBrowserBridge(
           "Page.captureScreenshot(fullPage)",
         )) as { data?: string };
         if (typeof shot.data === "string" && shot.data.length > 0) {
-          return { base64: shot.data, mime: format === "png" ? "image/png" : "image/jpeg" };
+          return {
+            base64: shot.data,
+            mime: format === "png" ? "image/png" : "image/jpeg",
+            ...(cachedVp ? { viewportWidth: cachedVp.width, viewportHeight: cachedVp.height } : {}),
+          };
         }
       } catch {
         // Fall through to viewport capturePage below.
@@ -597,7 +613,8 @@ export async function startDesktopBrowserBridge(
       }
     }
     let img = await withTimeout(wc.capturePage(), CAPTURE_TIMEOUT_MS, "capturePage");
-    let size = img.getSize?.() ?? { width: 0, height: 0 };
+    const origSize = img.getSize?.() ?? { width: 0, height: 0 };
+    let size = origSize;
     if (
       size.width > 0 &&
       size.height > 0 &&
@@ -615,10 +632,13 @@ export async function startDesktopBrowserBridge(
     }
     const buf = format === "png" ? img.toPNG() : img.toJPEG(quality);
     const hash = createHash("sha1").update(buf).digest("base64url").slice(0, 16);
+    const viewportWidth = cachedVp?.width ?? (origSize.width > 0 ? origSize.width : undefined);
+    const viewportHeight = cachedVp?.height ?? (origSize.height > 0 ? origSize.height : undefined);
     return {
       base64: buf.toString("base64"),
       mime: format === "png" ? "image/png" : "image/jpeg",
       ...(size.width > 0 && size.height > 0 ? { width: size.width, height: size.height } : {}),
+      ...(viewportWidth && viewportHeight ? { viewportWidth, viewportHeight } : {}),
       hash,
     };
   };
@@ -1130,6 +1150,128 @@ export async function startDesktopBrowserBridge(
             ...(maxHeight !== undefined ? { maxHeight } : {}),
           });
           sendJson(res, 200, shot);
+          return;
+        }
+        case "/session/stream": {
+          // Push-based Electron dirty-frame subscription (`webContents.beginFrameSubscription(true, ...)`)
+          // replacing 110–420ms `capturePage()` polling with up to 60 FPS binary JPEG framing (T13).
+          const { wc } = resolveWebContents(sessionId);
+          if (typeof wc.beginFrameSubscription !== "function") {
+            sendJson(res, 501, { error: "frame_subscription_unsupported" });
+            return;
+          }
+          const quality =
+            typeof body.quality === "number" && Number.isFinite(body.quality)
+              ? Math.max(30, Math.min(95, Math.round(body.quality)))
+              : 78;
+          const maxWidth =
+            typeof body.maxWidth === "number" && Number.isFinite(body.maxWidth) && body.maxWidth > 0
+              ? Math.round(body.maxWidth)
+              : 1440;
+          const maxHeight =
+            typeof body.maxHeight === "number" && Number.isFinite(body.maxHeight) && body.maxHeight > 0
+              ? Math.round(body.maxHeight)
+              : 900;
+          res.writeHead(200, {
+            "content-type": BROWSER_STREAM_TYPE,
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          });
+          let streamClosed = false;
+          let lastSentAt = 0;
+          let lastHash = "";
+          const MIN_INTERVAL_MS = 16; // ~60 FPS cap
+
+          const emitNativeImage = (image: Electron.NativeImage) => {
+            if (streamClosed || res.writableEnded || wc.isDestroyed()) return;
+            const now = Date.now();
+            if (now - lastSentAt < MIN_INTERVAL_MS) return;
+            const origSize = image.getSize?.() ?? { width: 0, height: 0 };
+            if (origSize.width <= 0 || origSize.height <= 0) return;
+            let frameImg = image;
+            if (origSize.width > maxWidth || origSize.height > maxHeight) {
+              const scale = Math.min(maxWidth / origSize.width, maxHeight / origSize.height);
+              const nextW = Math.max(1, Math.round(origSize.width * scale));
+              const nextH = Math.max(1, Math.round(origSize.height * scale));
+              if (typeof frameImg.resize === "function") {
+                frameImg = frameImg.resize({ width: nextW, height: nextH, quality: "good" });
+              }
+            }
+            const jpeg = frameImg.toJPEG(quality);
+            if (!jpeg || jpeg.byteLength === 0) return;
+            const hash = createHash("sha1").update(jpeg).digest("base64url").slice(0, 16);
+            if (hash === lastHash) return;
+            lastHash = hash;
+            lastSentAt = now;
+            const vp = cachedViewportByWcId.get(wc.id);
+            const vw = vp?.width ?? origSize.width;
+            const vh = vp?.height ?? origSize.height;
+            try {
+              res.write(encodeBrowserFrame(jpeg, vw, vh));
+            } catch {
+              stopStream();
+            }
+          };
+
+          const heartbeat = setInterval(() => {
+            if (streamClosed || res.writableEnded || wc.isDestroyed()) return;
+            if (Date.now() - lastSentAt >= 12_000) {
+              try {
+                res.write(encodeBrowserFrame(new Uint8Array(0), 0, 0));
+              } catch {
+                stopStream();
+              }
+            }
+          }, 10_000);
+          heartbeat.unref?.();
+
+          const stopStream = () => {
+            if (streamClosed) return;
+            streamClosed = true;
+            clearInterval(heartbeat);
+            try {
+              if (!wc.isDestroyed()) wc.endFrameSubscription?.();
+            } catch {
+              // ignore
+            }
+            if (!res.writableEnded) {
+              try {
+                res.end();
+              } catch {
+                // ignore
+              }
+            }
+          };
+
+          res.once("close", stopStream);
+          req.socket?.once("close", stopStream);
+          wc.once("destroyed", stopStream);
+
+          try {
+            wc.beginFrameSubscription(true, (image) => {
+              emitNativeImage(image);
+            });
+          } catch {
+            stopStream();
+            return;
+          }
+
+          // Seed an immediate initial frame so static tabs paint instantly before the next compositor commit.
+          void wc
+            .capturePage()
+            .then((img) => {
+              if (!streamClosed && lastSentAt === 0) emitNativeImage(img);
+            })
+            .catch(() => {});
+
+          await new Promise<void>((resolve) => {
+            if (streamClosed) {
+              resolve();
+              return;
+            }
+            res.once("close", resolve);
+            res.once("finish", resolve);
+          });
           return;
         }
         case "/session/wait": {

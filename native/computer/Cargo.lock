@@ -3503,6 +3503,7 @@ dependencies = [
  "ramulus-computer-overlay",
  "ramulus-computer-runtime",
  "ramulus-computer-windows",
+ "ramulus-media-browser",
  "ramulus-media-core",
  "ramulus-media-rtc",
  "ramulus-media-transport",
@@ -3599,6 +3600,7 @@ dependencies = [
  "ramulus-computer-contract",
  "ramulus-computer-core",
  "ramulus-computer-overlay",
+ "ramulus-media-core",
  "reis",
  "serde",
  "serde_json",
@@ -3743,6 +3745,7 @@ dependencies = [
  "ramulus-computer-contract",
  "ramulus-computer-core",
  "ramulus-computer-overlay",
+ "ramulus-media-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -3753,6 +3756,22 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "zeroize",
+]
+
+[[package]]
+name = "ramulus-media-browser"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "bytes",
+ "futures-util",
+ "ramulus-media-core",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
 ]
 
 [[package]]

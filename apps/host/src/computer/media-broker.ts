@@ -1925,6 +1925,7 @@ export class MediaBroker {
                 },
               }
             : {}),
+          actorId: actor.actorId,
           ...(deviceGrantId ? { deviceGrantId } : {}),
           preferHevc,
           enableOpus: settings.streaming.audioEnabled,
