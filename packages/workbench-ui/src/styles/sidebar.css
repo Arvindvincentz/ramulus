@@ -2985,7 +2985,95 @@
   border-top: 1px solid var(--hairline);
 }
 
+/* Subtle Project Git Worktree auto-discovery indicators */
+.sb-wt-disc-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 28%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+  color: var(--brand-accent);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard);
+}
+
+.sb-wt-disc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 14px);
+  margin: 6px 6px 4px 8px;
+  padding: 6px 10px 6px 8px;
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 16%, transparent);
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--brand-accent) 6%, transparent);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.sb-wt-disc-row-ic {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+  color: var(--brand-accent);
+}
+
+.sb-wt-disc-row-lbl {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.sb-wt-disc-row-act {
+  flex: none;
+  color: var(--brand-accent);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-micro);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sb-wt-disc-pill:hover {
+    border-color: color-mix(in oklab, var(--brand-accent) 46%, transparent);
+    background: color-mix(in oklab, var(--brand-accent) 18%, transparent);
+  }
+
+  .sb-wt-disc-row:hover {
+    border-color: color-mix(in oklab, var(--brand-accent) 32%, transparent);
+    background: color-mix(in oklab, var(--brand-accent) 11%, transparent);
+    color: var(--text);
+  }
+}
+
+@media (pointer: coarse) {
+  .sb-wt-disc-row {
+    min-height: 36px;
+    padding: 7px 12px 7px 10px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .sb-wt-disc-pill,
+  .sb-wt-disc-row,
   .sb-collapse,
   .sb-collapse-inner,
   .sb-item-reveal,

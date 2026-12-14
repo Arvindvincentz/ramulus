@@ -21,6 +21,7 @@ export function requiredDeviceManagementCapability(type: CommandType): DeviceCap
     case "workspace.move":
     case "workspace.archive":
     case "workspace.setAvatar":
+    case "worktree.adoptBatch":
       return "operate";
     case "workspace.add":
     case "workspace.addBatch":

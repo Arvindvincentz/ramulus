@@ -223,6 +223,19 @@ export const Command = z
       name: z.string().trim().min(1).max(120).nullable().default(null),
       projectId: Id.nullable().default(null),
     }),
+    cmd("worktree.adoptBatch", {
+      projectId: Id,
+      items: z
+        .array(
+          z.object({
+            sourceWorkspaceId: Id,
+            path: z.string().trim().min(1).max(4096),
+            name: z.string().trim().min(1).max(120).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(50),
+    }),
     cmd("worktree.sync", {
       workspaceId: Id,
       fromRef: z.string().trim().min(1).max(200),

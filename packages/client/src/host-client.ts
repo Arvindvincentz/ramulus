@@ -160,6 +160,8 @@ import {
   HostPermissionSettings,
   type HostPermissionUpdate,
   HostProof,
+  HostWorktreeDiscoverySettings,
+  type HostWorktreeDiscoverySettingsUpdate,
   type InviteRequest,
   Item,
   type KnowledgeDomain,
@@ -294,6 +296,8 @@ import {
   WorktreeBootstrapDiscovery,
   WorktreeConflictReport,
   WorktreeDiffResult,
+  WorktreeDiscoverySnapshot,
+  WorktreeDiscoveryStreamEvent,
   WorktreeEntry,
   zodErrorToDecodeIssues,
 } from "@ramulus/core";
@@ -1038,6 +1042,15 @@ export interface HostClient {
     signal?: AbortSignal,
     options?: { hostKey?: string; hostId?: string },
   ): Promise<AutoResumeSettings>;
+  getWorktreeDiscoverySettings?(
+    signal?: AbortSignal,
+    options?: { hostKey?: string; hostId?: string },
+  ): Promise<HostWorktreeDiscoverySettings>;
+  updateWorktreeDiscoverySettings?(
+    settings: HostWorktreeDiscoverySettingsUpdate,
+    signal?: AbortSignal,
+    options?: { hostKey?: string; hostId?: string },
+  ): Promise<HostWorktreeDiscoverySettings>;
   libraryNativeStatus?(signal?: AbortSignal): Promise<NativeSyncStatus>;
   libraryNativeSyncRun?(signal?: AbortSignal): Promise<NativeSyncStatus>;
   libraryNativeSyncResolve?(
@@ -1242,6 +1255,12 @@ export interface HostClient {
     signal?: AbortSignal;
   }): Promise<GitHubRepoListResult>;
   workspaceWorktrees?(workspaceId: string, signal?: AbortSignal): Promise<WorktreeEntry[]>;
+  worktreeDiscovery?(options?: {
+    projectId?: string;
+    refresh?: boolean;
+    hostKey?: string;
+    signal?: AbortSignal;
+  }): Promise<WorktreeDiscoverySnapshot>;
   worktreeBootstrap?(workspaceId: string, signal?: AbortSignal): Promise<WorktreeBootstrapDiscovery>;
   gitBranches?(workspaceId: string, signal?: AbortSignal): Promise<GitBranchListResult>;
   gitPrStatus?(workspaceId: string, options?: { refresh?: boolean; signal?: AbortSignal }): Promise<GitPrStatusResult>;
@@ -1671,6 +1690,7 @@ export interface HostClient {
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
     | McpOAuthStreamEvent
   >;
@@ -3231,6 +3251,14 @@ export function createHostClient(options: HostClientOptions): HostClient {
         body: JSON.stringify(settings),
         signal: signal ?? null,
       }),
+    getWorktreeDiscoverySettings: (signal) =>
+      json(HostWorktreeDiscoverySettings, Routes.hostWorktreeDiscovery, { signal: signal ?? null }),
+    updateWorktreeDiscoverySettings: (settings, signal) =>
+      json(HostWorktreeDiscoverySettings, Routes.hostWorktreeDiscovery, {
+        method: "PUT",
+        body: JSON.stringify(settings),
+        signal: signal ?? null,
+      }),
     libraryNativeStatus: (signal) => json(NativeSyncStatus, Routes.libraryNativeStatus, { signal: signal ?? null }),
     libraryNativeSyncRun: (signal) =>
       json(NativeSyncStatus, Routes.libraryNativeSyncRun, { method: "POST", body: "{}", signal: signal ?? null }),
@@ -3607,6 +3635,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
     },
     workspaceWorktrees: (ws, signal) =>
       json(z.array(WorktreeEntry), Routes.workspaceWorktrees(ws), { signal: signal ?? null }),
+    worktreeDiscovery: (opts) => {
+      const qs = new URLSearchParams();
+      if (opts?.projectId) qs.set("projectId", opts.projectId);
+      if (opts?.refresh) qs.set("refresh", "1");
+      const q = qs.toString();
+      const url = q ? `${Routes.worktreeDiscovery}?${q}` : Routes.worktreeDiscovery;
+      return opts?.refresh
+        ? json(WorktreeDiscoverySnapshot, url, { signal: opts?.signal ?? null })
+        : jsonConditional(WorktreeDiscoverySnapshot, url, { signal: opts?.signal ?? null });
+    },
     worktreeBootstrap: (ws, signal) =>
       json(WorktreeBootstrapDiscovery, Routes.workspaceBootstrap(ws), { signal: signal ?? null }),
     gitBranches: (ws, signal) => json(GitBranchListResult, Routes.workspaceGitBranches(ws), { signal: signal ?? null }),
@@ -5279,6 +5317,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
             continue;
           }
           const ev = WorkspaceChangesStreamEvent.safeParse(data);
+          if (ev.success) yield ev.data;
+        } else if (m.event === "worktree_discovery") {
+          let data: unknown;
+          try {
+            data = JSON.parse(m.data);
+          } catch {
+            continue;
+          }
+          const ev = WorktreeDiscoveryStreamEvent.safeParse(data);
           if (ev.success) yield ev.data;
         } else if (m.event === "history") {
           let data: unknown;

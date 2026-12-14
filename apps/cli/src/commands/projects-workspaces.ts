@@ -1,7 +1,12 @@
 // Project, Workspace, and Git Worktree CLI commands.
 import { resolve } from "node:path";
-import type { ChangeArea } from "@ramulus/core";
-import { flagBool, flagInt, flagStr } from "../framework/args.ts";
+import {
+  type ChangeArea,
+  DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+  type HostWorktreeDiscoverySettings,
+  type HostWorktreeDiscoverySettingsUpdate,
+} from "@ramulus/core";
+import { flagBool, flagInt, flagList, flagStr } from "../framework/args.ts";
 import { resolveSingleTarget, resolveTargets } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
@@ -985,6 +990,243 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
             flagStr(parsed, "command-id"),
           ),
           "worktree adopt",
+        );
+        return { data: receipt.result, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "worktree",
+    subcommand: "discover",
+    summary: "Fast zero-subprocess discovery of unmanaged Git Worktrees across Projects",
+    usage: "ramulus worktree discover [--project <id>] [--refresh] [--json]",
+    flags: [
+      { name: "project", type: "string", description: "Limit discovery to a specific Project ID" },
+      {
+        name: "refresh",
+        type: "boolean",
+        description: "Bypass hot cache and trigger auto-adopt for auto-mode projects",
+      },
+    ],
+    requiredCapabilities: ["workspace.read"],
+    handler: async ({ parsed, env }) => {
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        if (!target.client.worktreeDiscovery) {
+          throw new CliError({
+            exitCode: EXIT_ERROR,
+            code: "unsupported",
+            message: "Connected Host does not support worktree auto-discovery",
+          });
+        }
+        const projectId = flagStr(parsed, "project");
+        const refresh = flagBool(parsed, "refresh");
+        const snap = await target.client.worktreeDiscovery({
+          ...(projectId ? { projectId } : {}),
+          ...(refresh ? { refresh: true } : {}),
+        });
+        return {
+          data: snap,
+          renderText: () => {
+            if (snap.projects.length === 0) return "No eligible Git Projects found.";
+            const lines: string[] = [];
+            for (const p of snap.projects) {
+              lines.push(
+                `${p.projectId}  mode=${snap.settings.mode}  repos=${p.repoCount}  candidates=${p.candidates.length}  ignored=${p.ignored.length}  (${p.scanDurationMs}ms)`,
+              );
+              for (const c of p.candidates) {
+                lines.push(`  + ${c.branch ?? "(detached)"}  ${c.path}`);
+              }
+            }
+            return terminalText(lines.join("\n"));
+          },
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "worktree",
+    subcommand: "discovery-config",
+    summary: "Inspect or update unified Host-wide Worktree auto-discovery settings",
+    usage:
+      "ramulus worktree discovery-config [--mode off|suggest|auto] [--watch on|off] [--detached on|off] [--ignore <path>] [--unignore <path>] [--no-adopt-existing] [--reset] [--json]",
+    flags: [
+      { name: "mode", type: "string", description: "Discovery mode: off | suggest | auto" },
+      { name: "watch", type: "string", description: "Live watcher: on | off" },
+      { name: "detached", type: "string", description: "Include detached HEAD worktrees: on | off" },
+      { name: "ignore", type: "string", description: "Add worktree path(s) to ignored list (repeatable)" },
+      { name: "unignore", type: "string", description: "Restore worktree path(s) from ignored list (repeatable)" },
+      {
+        name: "no-adopt-existing",
+        type: "boolean",
+        description: "When switching to auto, ignore currently discovered worktrees and only auto-add future ones",
+      },
+      { name: "reset", type: "boolean", description: "Reset unified Worktree discovery settings to defaults" },
+    ],
+    mutating: true,
+    requiredCapabilities: ["worktree.manage"],
+    handler: async ({ parsed, env }) => {
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        if (!target.client.getWorktreeDiscoverySettings || !target.client.updateWorktreeDiscoverySettings) {
+          throw new CliError({
+            exitCode: EXIT_ERROR,
+            code: "unsupported",
+            message: "Connected Host does not support worktree discovery settings",
+          });
+        }
+        const modeRaw = flagStr(parsed, "mode");
+        const watchRaw = flagStr(parsed, "watch");
+        const detachedRaw = flagStr(parsed, "detached");
+        const ignorePaths = flagList(parsed, "ignore");
+        const unignorePaths = flagList(parsed, "unignore");
+        const reset = flagBool(parsed, "reset");
+        const noAdoptExisting = flagBool(parsed, "no-adopt-existing");
+
+        const parseOnOff = (raw: string | undefined, name: string): boolean | undefined => {
+          if (raw === undefined) return undefined;
+          if (raw === "on" || raw === "true") return true;
+          if (raw === "off" || raw === "false") return false;
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_flag",
+            message: `Invalid --${name} "${raw}". Expected on | off.`,
+          });
+        };
+
+        const current = await target.client.getWorktreeDiscoverySettings();
+        const hasMutation =
+          modeRaw !== undefined ||
+          watchRaw !== undefined ||
+          detachedRaw !== undefined ||
+          ignorePaths.length > 0 ||
+          unignorePaths.length > 0 ||
+          reset;
+
+        if (!hasMutation) {
+          return {
+            data: current,
+            renderText: () =>
+              terminalText(
+                `mode=${current.mode}  watchLive=${current.watchLive}  includeDetached=${current.includeDetached}  ignored=${current.ignoredPaths.length}`,
+              ),
+          };
+        }
+
+        if (modeRaw && modeRaw !== "off" && modeRaw !== "suggest" && modeRaw !== "auto") {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_mode",
+            message: `Invalid --mode "${modeRaw}". Expected off | suggest | auto.`,
+          });
+        }
+        const watchVal = parseOnOff(watchRaw, "watch");
+        const detachedVal = parseOnOff(detachedRaw, "detached");
+
+        let nextIgnored = current.ignoredPaths;
+        if (ignorePaths.length > 0) {
+          nextIgnored = [...new Set([...nextIgnored, ...ignorePaths.map((p) => resolve(p))])];
+        }
+        if (unignorePaths.length > 0) {
+          const drop = new Set(unignorePaths.map((p) => resolve(p)));
+          nextIgnored = nextIgnored.filter((p) => !drop.has(resolve(p)));
+        }
+
+        const next: HostWorktreeDiscoverySettingsUpdate = reset
+          ? { ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS }
+          : {
+              mode: (modeRaw as HostWorktreeDiscoverySettings["mode"] | undefined) ?? current.mode,
+              watchLive: watchVal !== undefined ? watchVal : current.watchLive,
+              includeDetached: detachedVal !== undefined ? detachedVal : current.includeDetached,
+              ignoredPaths: nextIgnored,
+              ...(noAdoptExisting ? { adoptExisting: false } : {}),
+            };
+        const saved = await target.client.updateWorktreeDiscoverySettings(next);
+        return { data: saved };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "worktree",
+    subcommand: "adopt-batch",
+    summary: "Atomically adopt multiple discovered unmanaged Git Worktrees into a Project",
+    usage: "ramulus worktree adopt-batch --project <id> (--all-discovered | --path <dir> [--path <dir> ...]) [--json]",
+    flags: [
+      { name: "project", type: "string", required: true, description: "Target Project ID" },
+      { name: "path", type: "string", description: "Worktree directory path to adopt (repeatable)" },
+      {
+        name: "all-discovered",
+        type: "boolean",
+        description: "Adopt all currently discovered candidates for this Project",
+      },
+    ],
+    mutating: true,
+    requiredCapabilities: ["worktree.manage"],
+    handler: async ({ parsed, env }) => {
+      const projectId = flagStr(parsed, "project");
+      const allDiscovered = flagBool(parsed, "all-discovered");
+      const explicitPaths = flagList(parsed, "path").map((p) => resolve(p));
+      if (!projectId || (!allDiscovered && explicitPaths.length === 0)) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus worktree adopt-batch --project <id> (--all-discovered | --path <dir> ...)",
+        });
+      }
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        if (!target.client.worktreeDiscovery) {
+          throw new CliError({
+            exitCode: EXIT_ERROR,
+            code: "unsupported",
+            message: "Connected Host does not support worktree auto-discovery",
+          });
+        }
+        const snap = await target.client.worktreeDiscovery({ projectId, refresh: true });
+        const proj = snap.projects[0];
+        if (!proj) {
+          throw new CliError({ exitCode: EXIT_ERROR, code: "not_found", message: `Project ${projectId} not found` });
+        }
+        const allItems = [...proj.candidates, ...proj.ignored];
+        const chosen = allDiscovered
+          ? proj.candidates
+          : explicitPaths.map((p) => {
+              const found = allItems.find((item) => resolve(item.path) === p);
+              if (!found) {
+                throw new CliError({
+                  exitCode: EXIT_ERROR,
+                  code: "not_found",
+                  message: `Discovered worktree not found for path: ${p}`,
+                });
+              }
+              return found;
+            });
+        if (chosen.length === 0) {
+          return { data: { projectId, adoptedCount: "0" }, renderText: () => "No discovered worktrees to adopt." };
+        }
+        const receipt = assertReceiptAccepted(
+          await target.client.command(
+            "worktree.adoptBatch",
+            {
+              projectId,
+              items: chosen.slice(0, 50).map((item) => ({
+                sourceWorkspaceId: item.sourceWorkspaceId,
+                path: item.path,
+                name: item.suggestedName,
+              })),
+            },
+            flagStr(parsed, "command-id"),
+          ),
+          "worktree adopt-batch",
         );
         return { data: receipt.result, receipt };
       } finally {

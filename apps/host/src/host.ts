@@ -71,6 +71,7 @@ import type { WorkspaceDirectory } from "./application/ports.ts";
 import { Scheduler, type SchedulerOptions } from "./application/scheduling/scheduler.ts";
 import { UsageAnalyticsService } from "./application/usage.ts";
 import { WorktreeService } from "./application/worktree.ts";
+import { WorktreeDiscoveryService } from "./application/worktree-discovery.ts";
 import { Auth, loadToken } from "./auth.ts";
 import { BrowserCoordinator } from "./browser/coordinator.ts";
 import type { BrowserDriver } from "./browser/driver.ts";
@@ -127,6 +128,7 @@ import { GitHubAvatarService } from "./workspace/github-avatar.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
 import { Terminals } from "./workspace/terminals.ts";
 import { WorkspaceChangesWatcher } from "./workspace/watcher.ts";
+import { readGitWorktreesFast, readWorktreesDirFingerprint } from "./workspace/worktree.ts";
 
 export const HOST_VERSION = process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1";
 const EVENTS_KEPT = 20_000;
@@ -203,6 +205,7 @@ export interface HostInstance {
   onLibrarySkillSaved: (entryId: string) => void;
   onLibrarySkillRemoved: (entry: import("@ramulus/core").LibraryEntry, putBack: boolean) => void;
   worktrees: WorktreeService;
+  worktreeDiscovery: WorktreeDiscoveryService;
   peers: PeerHostManager;
   orchestration: OrchestrationService;
   setBoundPort(port: number): void;
@@ -517,6 +520,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   let globalWorkspaceEpoch = 0;
   const workspaceEpochs = new Map<string, number>();
   let worktreesRef: WorktreeService | null = null;
+  let worktreeDiscoveryRef: WorktreeDiscoveryService | null = null;
   const invalidateWorkspaceCaches = (workspacePath?: string) => {
     if (!workspacePath) {
       globalWorkspaceEpoch += 1;
@@ -574,6 +578,10 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         if (ev.workspace.archived || ev.workspace.unavailable) {
           workspaceWatcher.dropWorkspace(ev.workspace.id);
         }
+        worktreeDiscoveryRef?.onTopologyMutated({
+          projectIds: [ev.workspace.projectId],
+          repoKey: ev.workspace.git?.repoKey ?? null,
+        });
         break;
       case "workspace.deleted": {
         const cachedWs = scopeCache.workspace(ev.workspaceId);
@@ -585,11 +593,15 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           invalidateChangesCache(cachedWs.path);
         }
         slashCommandsRef?.invalidateWorkspace();
+        worktreeDiscoveryRef?.onTopologyMutated({
+          ...(cachedWs ? { projectIds: [cachedWs.projectId] } : {}),
+        });
         break;
       }
       case "project.deleted":
         scopeCache.removeProject(ev.projectId);
         slashCommandsRef?.invalidateWorkspace();
+        worktreeDiscoveryRef?.onTopologyMutated();
         break;
       case "agent.upserted":
         scopeCache.noteAgent(ev.agent);
@@ -1448,6 +1460,19 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   worktreesRef = worktrees;
+  const worktreeDiscovery = new WorktreeDiscoveryService({
+    repo,
+    hostId,
+    resolveWorkspaceDirectory,
+    scanner: {
+      readWorktreesFast: (gitCommonDir, opts) => readGitWorktreesFast(gitCommonDir, opts),
+      readWorktreesDirFingerprint: (gitCommonDir) => readWorktreesDirFingerprint(gitCommonDir),
+    },
+    invalidateWorkspaceCache: (path) => invalidateWorkspaceCaches(path),
+    invalidateTelemetry: (repoKey) => worktrees.invalidateTelemetry(repoKey),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  worktreeDiscoveryRef = worktreeDiscovery;
   schedulerRef = scheduler;
   const autoResume = new AutoResumeCoordinator({
     repo,
@@ -2032,6 +2057,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   health.runIsolated("startup", "runtime_recover", () => runtime.recover());
   health.runIsolated("startup", "orchestration_recover", () => orchestration.recover());
   health.runIsolated("startup", "worktrees_recover", () => worktrees.recover());
+  health.runIsolated("startup", "worktree_discovery_start", () => worktreeDiscovery.start());
   health.runIsolated("startup", "runtime_sessions_recover", () => {
     const activeAgentRows = db
       .stmt<[], { id: string }>(
@@ -2385,6 +2411,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     onLibrarySkillSaved,
     onLibrarySkillRemoved,
     worktrees,
+    worktreeDiscovery,
     peers,
     orchestration,
     setBoundPort: (port) => {
@@ -2670,6 +2697,13 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
                 () => repo.autoResumeSettings(),
                 () => undefined,
               ),
+          worktreeDiscoverySettings: onlyDeferred
+            ? undefined
+            : health.safeSlice(
+                "worktreeDiscoverySettings",
+                () => repo.worktreeDiscoverySettings(),
+                () => undefined,
+              ),
           pendingPreviews: onlyDeferred
             ? {}
             : health.safeSlice(
@@ -2788,6 +2822,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       cloudAccount.close();
       remoteAccess.close();
       workspaceWatcher.close();
+      worktreeDiscovery.close();
       scopeCache.clear();
       workspaceMetaCache.invalidateAll();
       workspaceTreeCache.clear();

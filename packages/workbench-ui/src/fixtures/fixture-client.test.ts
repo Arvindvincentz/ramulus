@@ -130,6 +130,7 @@ describe("fixture client", () => {
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
+      | { type: "worktree.discovery.updated"; projectIds: string[]; repoKey?: string | null | undefined; at: number }
     )[] = [];
     const reader = (async () => {
       for await (const e of client.observe(0, abort.signal)) seen.push(e);

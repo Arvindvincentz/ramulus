@@ -27,6 +27,7 @@ import { HostPermissionSettings } from "./permission-settings.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
 import { clampText } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
+import { HostWorktreeDiscoverySettings } from "./worktree-discovery.ts";
 
 export type ProtocolDecodeScope = "snapshot" | "event" | "conversation" | "response";
 
@@ -843,6 +844,16 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
     now,
   });
   if (autoResumeSettings !== undefined) snapshot.autoResumeSettings = autoResumeSettings;
+
+  const worktreeDiscoverySettings = decodeOptionalField({
+    scope,
+    slice: "worktreeDiscoverySettings",
+    schema: HostWorktreeDiscoverySettings,
+    raw: raw.worktreeDiscoverySettings,
+    issues,
+    now,
+  });
+  if (worktreeDiscoverySettings !== undefined) snapshot.worktreeDiscoverySettings = worktreeDiscoverySettings;
 
   if (raw.pendingPreviews !== undefined && isRecord(raw.pendingPreviews)) {
     const cleanPreviews: Record<string, AgentPendingPreview> = {};

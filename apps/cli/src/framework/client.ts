@@ -15,6 +15,7 @@ import type {
   StreamDelta,
   StreamDeltaBatch,
   WorkspaceChangesStreamEvent,
+  WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
 import { resolveRamulusHome } from "@ramulus/host-service/paths";
 import { bindingAlias, findHost, readCliDefaultHost } from "../host-bindings.ts";
@@ -270,6 +271,7 @@ export async function waitUntilHostEvent<T>(
         | SoftwareStreamEvent
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
+        | WorktreeDiscoveryStreamEvent
         | HistoryIndexStreamEvent
         | McpOAuthStreamEvent,
     ) => T | null | undefined;

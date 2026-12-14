@@ -75,6 +75,7 @@ import {
   HostMaintenanceCommand,
   HostMaintenanceStatus,
   HostPermissionUpdate,
+  HostWorktreeDiscoverySettingsUpdate,
   Id,
   InviteCode,
   InviteRequest,
@@ -136,6 +137,7 @@ import {
   VoiceRoutes,
   VoiceSynthesizeRequest,
   type WorkspaceChangesStreamEvent,
+  type WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
 import type { MaintenancePort } from "@ramulus/host-service/runtime";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
@@ -181,6 +183,7 @@ import {
   visibleAgent,
   visibleEvent,
   visibleNotification,
+  visibleProject,
   visibleWorkspace,
 } from "./connections/scope.ts";
 import { registerHistoryRoutes } from "./history-routes.ts";
@@ -622,6 +625,7 @@ const hostFrame = (
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
     | McpOAuthStreamEvent,
 ) =>
@@ -635,11 +639,13 @@ const hostFrame = (
           ? frame("commands", e)
           : e.type === "workspace.changes.dirty"
             ? frame("workspace", e)
-            : e.type === "history.index.updated"
-              ? frame("history", e)
-              : e.type === "mcp.oauth.updated"
-                ? frame("mcp_oauth", e)
-                : frame("delta", e);
+            : e.type === "worktree.discovery.updated"
+              ? frame("worktree_discovery", e)
+              : e.type === "history.index.updated"
+                ? frame("history", e)
+                : e.type === "mcp.oauth.updated"
+                  ? frame("mcp_oauth", e)
+                  : frame("delta", e);
 
 /** Builds an SSE `event: host` frame from a raw SQLite JSON payload without JSON.parse/stringify. */
 function rawHostFrame(seq: number, rawData: string): string {
@@ -1091,6 +1097,7 @@ export function createApp(
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
     | McpOAuthStreamEvent;
   type BroadcastListener = (
@@ -2570,6 +2577,7 @@ export function createApp(
                   userPreferences: null,
                   autoResumeSettings: undefined,
                   permissionSettings: undefined,
+                  worktreeDiscoverySettings: undefined,
                 }
               : companionPrincipal
                 ? {
@@ -2580,6 +2588,7 @@ export function createApp(
                     userPreferences: null,
                     autoResumeSettings: undefined,
                     permissionSettings: undefined,
+                    worktreeDiscoverySettings: undefined,
                   }
                 : snapshot;
           if (payload !== snapshot && reportProjection === "latest") {
@@ -3104,6 +3113,33 @@ export function createApp(
     const body = AutoResumeSettings.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid Host auto-resume settings");
     const saved = repo.write(() => repo.saveAutoResumeSettings(body.data));
+    invalidateSnapshotCache();
+    c.header("cache-control", "no-store");
+    return c.json(saved);
+  });
+
+  app.get(Routes.hostWorktreeDiscovery, (c) => {
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent") {
+      return fail(c, 403, "human_only", "Host worktree discovery settings can only be accessed by a client operator");
+    }
+    c.header("cache-control", "no-store");
+    return c.json(repo.worktreeDiscoverySettings());
+  });
+
+  app.put(Routes.hostWorktreeDiscovery, limitBody(32 * 1024), async (c) => {
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent") {
+      return fail(c, 403, "human_only", "Host worktree discovery settings can only be updated by a client operator");
+    }
+    const g = grantOf(c);
+    if (g && !g.capabilities.includes("operate")) {
+      return fail(c, 403, "forbidden", "Device grant does not include worktree discovery configuration permission");
+    }
+    if (!isJson(c)) return fail(c, 400, "bad_request", "Request must be JSON");
+    const body = HostWorktreeDiscoverySettingsUpdate.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return fail(c, 400, "invalid", "Invalid Host worktree discovery settings");
+    const saved = host.worktreeDiscovery.updateSettings(body.data);
     invalidateSnapshotCache();
     c.header("cache-control", "no-store");
     return c.json(saved);
@@ -4392,6 +4428,50 @@ export function createApp(
     return c.json(
       await withGitAbortSignal(c.req.raw.signal, () => host.worktrees.getPrStatus(id, { forceRefresh: refresh })),
     );
+  });
+
+  app.get(Routes.worktreeDiscovery, (c) => {
+    const g = grantOf(c);
+    if (g && !g.capabilities.includes("read")) {
+      return fail(c, 403, "forbidden", "Device grant does not include read permission");
+    }
+    const ap = agentPrincipalOf(c);
+    const projectId = c.req.query("projectId")?.trim() || null;
+    const refresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
+    const canAutoAdopt = refresh && !ap && (!g || g.capabilities.includes("operate"));
+
+    const canSeeProject = (pid: string): boolean => {
+      if (g && !visibleProject(host, g, pid)) return false;
+      if (ap) {
+        return repo
+          .workspaces()
+          .some((w) => w.projectId === pid && !w.archived && host.agentAccess.workspaceVisible(ap, w.id));
+      }
+      return true;
+    };
+
+    if (projectId) {
+      if (!canSeeProject(projectId)) return fail(c, 404, "not_found", "Project not found");
+      const one = host.worktreeDiscovery.scanProject(projectId, { refresh, runAutoAdopt: canAutoAdopt });
+      const payload = {
+        settings: repo.worktreeDiscoverySettings(),
+        projects: [one],
+        scannedAt: one.scannedAt,
+        scanDurationMs: one.scanDurationMs,
+      };
+      return refresh ? c.json(payload) : jsonWithEtag(c, payload);
+    }
+
+    const visibleIds = repo
+      .projects()
+      .filter((p) => !p.personal && canSeeProject(p.id))
+      .map((p) => p.id);
+    const payload = host.worktreeDiscovery.scanAll({
+      projectIds: visibleIds,
+      refresh,
+      runAutoAdopt: canAutoAdopt,
+    });
+    return refresh ? c.json(payload) : jsonWithEtag(c, payload);
   });
 
   app.get(Routes.worktreeDiff, async (c) => {
@@ -6964,6 +7044,7 @@ export function createApp(
         | SoftwareStreamEvent
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
+        | WorktreeDiscoveryStreamEvent
         | HistoryIndexStreamEvent
         | McpOAuthStreamEvent,
     ): boolean => {
@@ -7088,6 +7169,12 @@ export function createApp(
             return;
           }
           if (raw.type !== "item.delta") {
+            if (grant && raw.type === "worktree.discovery.updated") {
+              const scopedIds = raw.projectIds.filter((pid) => visibleProject(host, grant, pid));
+              if (raw.projectIds.length > 0 && scopedIds.length === 0) return;
+              push(hostFrame({ ...raw, projectIds: scopedIds }));
+              return;
+            }
             const serialized = getSerialized();
             push(serialized.value, { bytes: serialized.bytes });
             return;

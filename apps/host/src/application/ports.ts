@@ -34,6 +34,7 @@ import type {
   HostCompanionDefaults,
   HostCredential,
   HostEvent,
+  HostWorktreeDiscoverySettings,
   Item,
   KnowledgeSource,
   LibraryAdoption,
@@ -55,11 +56,34 @@ import type {
   TurnUsage,
   Workspace,
   WorkspaceChangesStreamEvent,
+  WorktreeDiscoveryStreamEvent,
   WorktreeOperation,
 } from "@ramulus/core";
 
 export interface UnitOfWork {
   write<T>(operation: () => T): T;
+}
+
+export interface FastWorktreeScanEntry {
+  path: string;
+  branch: string | null;
+  headCommit: string | null;
+  primary: boolean;
+  detached: boolean;
+  locked: boolean;
+  updatedAt: number | null;
+}
+
+export interface FastWorktreeScanResult {
+  entries: FastWorktreeScanEntry[];
+  prunableCount: number;
+  initializingCount: number;
+  dirFingerprint: string | null;
+}
+
+export interface WorktreeFastScanner {
+  readWorktreesFast(gitCommonDir: string, options?: { primaryPath?: string | null }): FastWorktreeScanResult;
+  readWorktreesDirFingerprint(gitCommonDir: string): string | null;
 }
 
 interface WorkspaceReader {
@@ -137,6 +161,7 @@ interface CompanionStore extends UnitOfWork {
       | SoftwareStreamEvent
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
+      | WorktreeDiscoveryStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
       | CompanionStreamPhase
@@ -291,6 +316,7 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
         | SoftwareStreamEvent
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
+        | WorktreeDiscoveryStreamEvent
         | HistoryIndexStreamEvent
         | McpOAuthStreamEvent
         | CompanionStreamPhase
@@ -332,6 +358,8 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
   worktreeOps(): WorktreeOperation[];
   worktreeOp(id: string): WorktreeOperation | null;
   saveWorktreeOp(op: WorktreeOperation): void;
+  worktreeDiscoverySettings(): HostWorktreeDiscoverySettings;
+  saveWorktreeDiscoverySettings(settings: HostWorktreeDiscoverySettings): HostWorktreeDiscoverySettings;
   assignments(): Assignment[];
   assignmentForTarget(hostId: string, agentId: string): Assignment | null;
   activeTurnAssignments(workspaceId: string): Assignment[];
@@ -471,6 +499,7 @@ export interface AgentRuntimeStore extends UnitOfWork, WorkspaceReader, AgentRec
       | SoftwareStreamEvent
       | SlashCommandsStreamEvent
       | WorkspaceChangesStreamEvent
+      | WorktreeDiscoveryStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
       | CompanionStreamPhase

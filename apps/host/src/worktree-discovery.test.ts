@@ -1,0 +1,471 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DeviceGrant, WorktreeDiscoverySnapshot } from "@ramulus/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { executeCommand } from "./application/commands.ts";
+import type { HostConfig } from "./config.ts";
+import { allowsCommand, scopeSnapshot, visibleEvent } from "./connections/scope.ts";
+import { createHost } from "./host.ts";
+import { createApp } from "./server.ts";
+import { createControlledAdapter } from "./testing/controlled-adapter.ts";
+import { readGitWorktreesFast } from "./workspace/worktree.ts";
+
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose();
+});
+
+function git(cwd: string, args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+function createTempGitRepo(prefix = "ramulus-wt-disc-repo-"): {
+  root: string;
+  repoDir: string;
+  gitCommonDir: string;
+} {
+  const rawRoot = mkdtempSync(join(tmpdir(), prefix));
+  const root = realpathSync(rawRoot);
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const repoDir = join(root, "repo");
+  mkdirSync(repoDir, { recursive: true });
+  git(repoDir, ["init", "-b", "main"]);
+  git(repoDir, ["config", "user.email", "test@ramulus.dev"]);
+  git(repoDir, ["config", "user.name", "Ramulus Test"]);
+  writeFileSync(join(repoDir, "README.md"), "# test\n");
+  git(repoDir, ["add", "README.md"]);
+  git(repoDir, ["commit", "-m", "init"]);
+  const gitCommonDir = realpathSync(join(repoDir, ".git"));
+  return { root, repoDir, gitCommonDir };
+}
+
+function makeHostConfig(): HostConfig {
+  const rawHome = mkdtempSync(join(tmpdir(), "ramulus-wt-disc-host-"));
+  const home = realpathSync(rawHome);
+  cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+  return {
+    home,
+    dataDir: join(home, "host"),
+    personalDir: join(home, "personal"),
+    host: "127.0.0.1",
+    port: 0,
+    webDist: null,
+    hostName: "WorktreeDiscovery Test Host",
+  };
+}
+
+const LOOPBACK_ENV = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+
+function req(app: ReturnType<typeof createApp>, token: string, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (!headers.has("authorization")) headers.set("authorization", `Bearer ${token}`);
+  return app.request(`http://127.0.0.1${path}`, { ...init, headers }, LOOPBACK_ENV);
+}
+
+async function openTestHost(cfg: HostConfig) {
+  const adapter = createControlledAdapter();
+  const host = createHost(cfg, { adapters: [adapter], probeOnStart: false });
+  const close = async () => {
+    if (host.repo.db.open) await host.close();
+  };
+  cleanup.push(close);
+  await host.executors.refresh();
+  const app = createApp(host);
+  return { host, app, adapter, close };
+}
+
+describe("readGitWorktreesFast (zero-subprocess metadata reader)", () => {
+  it("reads primary, linked branch, detached, locked, initializing, and prunable worktrees directly from .git", () => {
+    const { root, repoDir, gitCommonDir } = createTempGitRepo();
+    const featPath = join(root, "wt-feat");
+    const detachedPath = join(root, "wt-detached");
+    const lockedPath = join(root, "wt-locked");
+    const prunablePath = join(root, "wt-prunable");
+
+    git(repoDir, ["worktree", "add", "-b", "feat/fast-scan", featPath]);
+    git(repoDir, ["worktree", "add", "--detach", detachedPath]);
+    git(repoDir, ["worktree", "add", "-b", "feat/locked", lockedPath]);
+    git(repoDir, ["worktree", "lock", lockedPath]);
+    git(repoDir, ["worktree", "add", "-b", "feat/gone", prunablePath]);
+    rmSync(prunablePath, { recursive: true, force: true });
+
+    // Simulate a concurrent `git worktree add` still initializing (must be skipped & flagged hasInitializing)
+    const initAdmin = join(gitCommonDir, "worktrees", "wt-init-pending");
+    mkdirSync(initAdmin, { recursive: true });
+    writeFileSync(join(initAdmin, "locked"), "initializing\n");
+    writeFileSync(join(initAdmin, "gitdir"), join(root, "wt-init-pending", ".git"));
+    writeFileSync(join(initAdmin, "HEAD"), "ref: refs/heads/feat/init\n");
+
+    const started = performance.now();
+    const res = readGitWorktreesFast(gitCommonDir, { primaryPath: repoDir });
+    const elapsed = performance.now() - started;
+
+    expect(elapsed).toBeLessThan(100);
+    expect(res.prunableCount).toBe(1);
+    expect(res.initializingCount).toBe(1);
+
+    const byPath = new Map(res.entries.map((e) => [e.path, e]));
+    expect(byPath.get(repoDir)?.primary).toBe(true);
+    expect(byPath.get(repoDir)?.branch).toBe("main");
+    expect(byPath.get(featPath)?.branch).toBe("feat/fast-scan");
+    expect(byPath.get(featPath)?.detached).toBe(false);
+    expect(byPath.get(detachedPath)?.detached).toBe(true);
+    expect(byPath.get(detachedPath)?.branch).toBeNull();
+    expect(byPath.get(lockedPath)?.locked).toBe(true);
+    expect(byPath.has(prunablePath)).toBe(false);
+    expect(byPath.has(join(root, "wt-init-pending"))).toBe(false);
+  });
+});
+
+describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persistence & access boundaries", () => {
+  it("detects external git worktree add via fs.watch, returns ETag 304, supports rules/ignore/adoptBatch, and persists across Host restart", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const cfg = makeHostConfig();
+    const first = await openTestHost(cfg);
+    first.host.worktreeDiscovery.start();
+
+    const added = await executeCommand(first.host, {
+      type: "workspace.add",
+      commandId: "ws-add-primary",
+      projectId: null,
+      path: repoDir,
+      name: "demo-repo",
+    });
+    expect(added.status).toBe("accepted");
+    const projectId = added.result?.projectId ?? "";
+    const primaryWsId = added.result?.workspaceId ?? "";
+    expect(projectId).toBeTruthy();
+
+    // Listen for live ephemeral `worktree.discovery.updated` notification
+    const liveEvents: Array<{ projectIds: string[] }> = [];
+    const unsub = first.host.repo.subscribe((ev) => {
+      if (ev.type === "worktree.discovery.updated") {
+        liveEvents.push({ projectIds: ev.projectIds });
+      }
+    });
+
+    // External git worktree creation outside Ramulus
+    const wtA = join(root, "wt-alpha");
+    const wtVerify = join(root, "verification", "task-9", "wt");
+    const wtDetached = join(root, "wt-detached");
+    mkdirSync(join(root, "verification", "task-9"), { recursive: true });
+    git(repoDir, ["worktree", "add", "-b", "feat/alpha", wtA]);
+    git(repoDir, ["worktree", "add", "-b", "verify/task-9", wtVerify]);
+    git(repoDir, ["worktree", "add", "--detach", wtDetached]);
+
+    // Real-time watcher should emit an ephemeral update without polling
+    await vi.waitFor(
+      () => {
+        expect(liveEvents.some((e) => e.projectIds.includes(projectId))).toBe(true);
+      },
+      { timeout: 4_000 },
+    );
+    unsub();
+
+    // GET /api/worktrees/discovery returns candidates + filtered detached + weak ETag
+    const res1 = await req(first.app, first.host.token, "/api/worktrees/discovery");
+    expect(res1.status).toBe(200);
+    const etag = res1.headers.get("etag");
+    expect(etag).toMatch(/^W\/"/);
+    const snap1 = (await res1.json()) as WorktreeDiscoverySnapshot;
+    const proj1 = snap1.projects.find((p) => p.projectId === projectId);
+    expect(proj1).toBeTruthy();
+    expect(snap1.settings.mode).toBe("suggest");
+    expect(proj1?.candidates.map((c) => c.path).sort()).toEqual([wtA, wtVerify].sort());
+    expect(proj1?.candidates.some((c) => c.path === wtDetached)).toBe(false);
+
+    // Second request with matching If-None-Match returns 304 Not Modified!
+    const res304 = await req(first.app, first.host.token, "/api/worktrees/discovery", {
+      headers: { "if-none-match": etag ?? "" },
+    });
+    expect(res304.status).toBe(304);
+
+    // Enable includeDetached via unified PUT /api/host/worktree-discovery -> surfaces wtDetached
+    const detRes = await req(first.app, first.host.token, "/api/host/worktree-discovery", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...snap1.settings,
+        includeDetached: true,
+      }),
+    });
+    expect(detRes.status).toBe(200);
+
+    const resAfterDet = await req(
+      first.app,
+      first.host.token,
+      `/api/worktrees/discovery?projectId=${encodeURIComponent(projectId)}`,
+    );
+    const snapAfterDet = (await resAfterDet.json()) as WorktreeDiscoverySnapshot;
+    const projAfterDet = snapAfterDet.projects[0];
+    expect(projAfterDet?.candidates.map((c) => c.path).sort()).toEqual([wtA, wtDetached, wtVerify].sort());
+
+    // Ignore wtA via unified Host settings, verify it moves to ignored, then restore it
+    const ignRes = await req(first.app, first.host.token, "/api/host/worktree-discovery", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...snapAfterDet.settings,
+        includeDetached: false,
+        ignoredPaths: [wtA],
+      }),
+    });
+    expect(ignRes.status).toBe(200);
+    let afterIgn = first.host.worktreeDiscovery.scanProject(projectId);
+    expect(afterIgn.candidates.map((c) => c.path)).toEqual([wtVerify]);
+    expect(afterIgn.ignored.map((i) => i.path)).toEqual([wtA]);
+
+    const restoreRes = await req(first.app, first.host.token, "/api/host/worktree-discovery", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ...snapAfterDet.settings,
+        includeDetached: false,
+        ignoredPaths: [],
+      }),
+    });
+    expect(restoreRes.status).toBe(200);
+    afterIgn = first.host.worktreeDiscovery.scanProject(projectId);
+    expect(afterIgn.candidates.map((c) => c.path).sort()).toEqual([wtA, wtVerify].sort());
+
+    // Batch adopt wtA + wtVerify explicitly
+    const batchRes = await executeCommand(first.host, {
+      type: "worktree.adoptBatch",
+      commandId: "wt-adopt-batch-1",
+      projectId,
+      items: [
+        { sourceWorkspaceId: primaryWsId, path: wtA, name: "feat/alpha" },
+        { sourceWorkspaceId: primaryWsId, path: wtVerify, name: "verify/task-9" },
+      ],
+    });
+    expect(batchRes.status).toBe("accepted");
+    const adoptedIds = (batchRes.result?.adoptedWorkspaceIds ?? "").split(",").filter(Boolean);
+    expect(adoptedIds).toHaveLength(2);
+    const adoptedAlpha = first.host.repo.workspaces().find((w) => w.path === wtA);
+    expect(adoptedAlpha?.originWorkspaceId).toBe(primaryWsId);
+    expect(adoptedAlpha?.branch).toBe("feat/alpha");
+
+    // Update unified Host settings via PUT /api/host/worktree-discovery and verify persistence across Host restart
+    const putSettings = await req(first.app, first.host.token, "/api/host/worktree-discovery", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        mode: "suggest",
+        watchLive: false,
+        includeDetached: true,
+        ignoredPaths: [wtDetached],
+      }),
+    });
+    expect(putSettings.status).toBe(200);
+    await first.close();
+
+    // Restart Host on the same SQLite database and verify everything survived
+    const second = await openTestHost(cfg);
+    const reloadedSnap = second.host.snapshot();
+    expect(reloadedSnap.worktreeDiscoverySettings?.watchLive).toBe(false);
+    expect(reloadedSnap.worktreeDiscoverySettings?.includeDetached).toBe(true);
+    expect(reloadedSnap.worktreeDiscoverySettings?.ignoredPaths).toEqual([wtDetached]);
+  });
+
+  it("supports auto mode with adoptExisting: false backlog safety and never auto-re-adopts archived workspaces", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const cfg = makeHostConfig();
+    const { host, app } = await openTestHost(cfg);
+    host.worktreeDiscovery.start();
+
+    const added = await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "ws-add-auto",
+      projectId: null,
+      path: repoDir,
+      name: "auto-repo",
+    });
+    const projectId = added.result?.projectId ?? "";
+    const primaryWsId = added.result?.workspaceId ?? "";
+
+    // Pre-existing worktree before switching to auto
+    const wtExisting = join(root, "wt-existing");
+    git(repoDir, ["worktree", "add", "-b", "feat/existing", wtExisting]);
+
+    // Switch to `auto` with `adoptExisting: false` -> existing worktree goes to ignoredPaths, NOT auto-adopted!
+    const switchRes = await req(app, host.token, "/api/host/worktree-discovery", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        mode: "auto",
+        watchLive: true,
+        includeDetached: false,
+        ignoredPaths: [],
+        adoptExisting: false,
+      }),
+    });
+    expect(switchRes.status).toBe(200);
+    expect(host.repo.workspaces().some((w) => w.path === wtExisting)).toBe(false);
+    expect(host.worktreeDiscovery.scanProject(projectId).ignored.map((i) => i.path)).toEqual([wtExisting]);
+
+    // Newly created future worktree IS automatically adopted!
+    const wtFuture = join(root, "wt-future");
+    git(repoDir, ["worktree", "add", "-b", "feat/future", wtFuture]);
+
+    await vi.waitFor(
+      () => {
+        expect(host.repo.workspaces().some((w) => w.path === wtFuture && !w.archived)).toBe(true);
+      },
+      { timeout: 4_000 },
+    );
+
+    const futureWs = host.repo.workspaces().find((w) => w.path === wtFuture);
+    expect(futureWs?.originWorkspaceId).toBe(primaryWsId);
+
+    // Archiving `futureWs` must NOT cause auto mode to re-adopt it on refresh!
+    const archRes = await executeCommand(host, {
+      type: "workspace.archive",
+      commandId: "archive-future-wt",
+      workspaceId: futureWs!.id,
+      archived: true,
+    });
+    expect(archRes.status).toBe("accepted");
+
+    const refreshed = host.worktreeDiscovery.scanAll({
+      projectIds: [projectId],
+      refresh: true,
+      runAutoAdopt: true,
+    });
+    expect(refreshed.projects[0]?.candidates.some((c) => c.path === wtFuture)).toBe(false);
+    expect(host.repo.workspaces().filter((w) => w.path === wtFuture)).toHaveLength(1);
+    expect(host.repo.workspaces().find((w) => w.path === wtFuture)?.archived).toBe(true);
+  });
+
+  it("enforces DeviceGrant scope/capabilities and blocks Ramulus-Agent tokens from mutating discovery settings", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const { repoDir: otherRepoDir } = createTempGitRepo("ramulus-wt-disc-other-");
+    const cfg = makeHostConfig();
+    const { host, app } = await openTestHost(cfg);
+
+    const added1 = await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "ws-add-scope-1",
+      projectId: null,
+      path: repoDir,
+      name: "repo-one",
+    });
+    const project1 = added1.result?.projectId ?? "";
+    const ws1 = added1.result?.workspaceId ?? "";
+
+    const added2 = await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "ws-add-scope-2",
+      projectId: null,
+      path: otherRepoDir,
+      name: "repo-two",
+    });
+    const project2 = added2.result?.projectId ?? "";
+
+    const wtOne = join(root, "wt-scope-one");
+    git(repoDir, ["worktree", "add", "-b", "feat/scope-one", wtOne]);
+
+    const readOnlyGrant: DeviceGrant = {
+      id: "dg-ro",
+      name: "Read-only Tablet",
+      expiresAt: Date.now() + 86_400_000,
+      scope: "selected_workspaces",
+      workspaceIds: [ws1],
+      capabilities: ["read"],
+      devicePublicKey: "pk-ro",
+      paths: ["tailscale"],
+      revokedAt: null,
+    };
+    const operateGrant: DeviceGrant = {
+      ...readOnlyGrant,
+      id: "dg-op",
+      capabilities: ["read", "operate"],
+    };
+
+    const batchCmd = {
+      type: "worktree.adoptBatch" as const,
+      commandId: "cmd-scope-batch",
+      projectId: project1,
+      items: [{ sourceWorkspaceId: ws1, path: wtOne, name: "feat/scope-one" }],
+    };
+
+    expect(allowsCommand(host, readOnlyGrant, batchCmd)).toBe(false);
+    expect(allowsCommand(host, operateGrant, batchCmd)).toBe(true);
+    // Out-of-scope project2 is blocked even with operate capability
+    expect(allowsCommand(host, operateGrant, { ...batchCmd, projectId: project2 })).toBe(false);
+
+    // Snapshot preserves unified Host settings; ephemeral discovery events respect workspace grant scope
+    const scopedSnap = scopeSnapshot(host, readOnlyGrant, host.snapshot());
+    expect(scopedSnap.worktreeDiscoverySettings?.mode).toBe("suggest");
+    expect(
+      visibleEvent(host, readOnlyGrant, {
+        type: "worktree.discovery.updated",
+        projectIds: [project2],
+        at: Date.now(),
+      }),
+    ).toBe(false);
+    expect(
+      visibleEvent(host, readOnlyGrant, {
+        type: "worktree.discovery.updated",
+        projectIds: [project1],
+        at: Date.now(),
+      }),
+    ).toBe(true);
+
+    // Ramulus-Agent token is blocked from human-only Host discovery settings PUT
+    const agRes = await executeCommand(host, {
+      type: "agent.create",
+      commandId: "ag-disc-auth",
+      workspaceId: ws1,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "full",
+      parentId: null,
+      text: "Check worktrees",
+      mentions: [],
+    });
+    const agentId = agRes.result?.agentId ?? "";
+    const agentToken = host.agentAccess.issueSessionToken(agentId);
+    expect(agentToken).toBeTruthy();
+
+    const loopbackEnv = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+    const agentPutSettings = await app.request(
+      "http://127.0.0.1/api/host/worktree-discovery",
+      {
+        method: "PUT",
+        headers: {
+          authorization: `Ramulus-Agent ${agentToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          mode: "off",
+          watchLive: false,
+          includeDetached: false,
+          ignoredPaths: [],
+        }),
+      },
+      loopbackEnv,
+    );
+    expect(agentPutSettings.status).toBe(403);
+    const agentPutBody = (await agentPutSettings.json()) as { error?: { code?: string } };
+    expect(agentPutBody.error?.code).toBe("agent_scope_forbidden");
+
+    // Agent CAN read scoped GET /api/worktrees/discovery (sees project1, NOT project2)
+    const agentGet = await app.request(
+      "http://127.0.0.1/api/worktrees/discovery",
+      {
+        headers: { authorization: `Ramulus-Agent ${agentToken}` },
+      },
+      loopbackEnv,
+    );
+    expect(agentGet.status).toBe(200);
+    const agentSnap = (await agentGet.json()) as WorktreeDiscoverySnapshot;
+    expect(agentSnap.projects.map((p) => p.projectId)).toEqual([project1]);
+  });
+});

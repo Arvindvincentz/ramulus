@@ -11334,4 +11334,62 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "builtin.skill.ramulus-core.desc": "Самообнаружение CLI, ссылки ramulus:// и восстановление квитанций",
   "builtin.skill.ramulus-help.title": "Справка по продукту",
   "builtin.skill.ramulus-help.desc": "Справочник по модели работы и архитектуре Ramulus",
+  "wt.disc.title": "Автообнаружение worktree",
+  "wt.disc.menu": "Автообнаружение worktree…",
+  "wt.disc.mode.off": "Выкл",
+  "wt.disc.mode.suggest": "Предлагать",
+  "wt.disc.mode.auto": "Автодобавление",
+  "wt.disc.modeLabel": "Режим обнаружения",
+  "wt.disc.watching": "Отслеживание",
+  "wt.disc.manualScanOnly": "Вручную",
+  "wt.disc.scanNow": "Сканировать",
+  "wt.disc.scanning": "Сканирование…",
+  "wt.disc.offSummary": "Автообнаружение worktree отключено.",
+  "wt.disc.upToDate": "Все Git worktree синхронизированы.",
+  "wt.disc.foundCount":
+    "{n, plural, one {Найден # worktree} few {Найдено # worktree} many {Найдено # worktree} other {Найдено # worktree}}",
+  "wt.disc.sidebarReview": "Просмотр",
+  "wt.disc.sidebarPillTip":
+    "{n, plural, one {Обнаружен # неуправляемый worktree — нажмите для просмотра} few {Обнаружено # неуправляемых worktree — нажмите для просмотра} many {Обнаружено # неуправляемых worktree — нажмите для просмотра} other {Обнаружено # неуправляемых worktree — нажмите для просмотра}}",
+  "wt.disc.reviewAllMenu":
+    "{n, plural, one {Просмотреть # найденный worktree…} few {Просмотреть # найденных worktree…} many {Просмотреть # найденных worktree…} other {Просмотреть # найденных worktree…}}",
+  "wt.disc.addOne": "Добавить",
+  "wt.disc.addAll":
+    "{n, plural, one {Добавить # worktree} few {Добавить все (#)} many {Добавить все (#)} other {Добавить все (#)}}",
+  "wt.disc.addSelected":
+    "{n, plural, one {Добавить # выбранный} few {Добавить # выбранных} many {Добавить # выбранных} other {Добавить # выбранных}}",
+  "wt.disc.ignore": "Скрыть",
+  "wt.disc.ignoreSelected": "Скрыть выбранные",
+  "wt.disc.selectAll": "Выбрать все",
+  "wt.disc.selectedCount": "{n, plural, one {Выбран #} few {Выбрано #} many {Выбрано #} other {Выбрано #}}",
+  "wt.disc.restore": "Восстановить",
+  "wt.disc.ignoredSection": "{n, plural, one {Скрыт (#)} few {Скрыто (#)} many {Скрыто (#)} other {Скрыто (#)}}",
+  "wt.disc.detachedTag": "Detached",
+  "wt.disc.lockedTag": "Заблокирован",
+  "wt.disc.primaryTag": "Основной",
+  "wt.disc.watchLive": "Отслеживать в реальном времени",
+  "wt.disc.watchLiveDesc": "Лёгкое отслеживание метаданных Git worktree без фонового опроса.",
+  "wt.disc.includeDetached": "Включать detached HEAD",
+  "wt.disc.includeDetachedDesc": "Показывать worktree без именованной ветки.",
+  "wt.disc.autoConfirmBanner":
+    "{n, plural, one {На диске уже найден # неуправляемый worktree.} few {На диске уже найдено # неуправляемых worktree.} many {На диске уже найдено # неуправляемых worktree.} other {На диске уже найдено # неуправляемых worktree.}}",
+  "wt.disc.autoConfirmAdd":
+    "{n, plural, one {Включить и добавить #} few {Включить и добавить #} many {Включить и добавить #} other {Включить и добавить #}}",
+  "wt.disc.autoConfirmNewOnly": "Только будущие",
+  "wt.disc.autoCapNotice":
+    "Автодобавление приостановлено на 20 worktree за сканирование. Остальные можно добавить или скрыть ниже.",
+  "wt.disc.adoptedBatchToast":
+    "{n, plural, one {Добавлен # worktree в проект} few {Добавлено # worktree в проект} many {Добавлено # worktree в проект} other {Добавлено # worktree в проект}}",
+  "wt.disc.ignoredToast":
+    "{n, plural, one {Скрыт # worktree} few {Скрыто # worktree} many {Скрыто # worktree} other {Скрыто # worktree}}",
+  "wt.disc.restoredToast": "Worktree возвращён в обнаружение",
+  "wt.disc.scanDoneToast":
+    "{n, plural, one {Сканирование завершено · найден # неуправляемый worktree} few {Сканирование завершено · найдено # неуправляемых worktree} many {Сканирование завершено · найдено # неуправляемых worktree} other {Сканирование завершено · найдено # неуправляемых worktree}}",
+  "wt.disc.scanCleanToast": "Сканирование завершено · Новых worktree не найдено",
+  "set.wtDisc.section": "Автообнаружение worktree",
+  "set.wtDisc.lead": "Единая настройка обнаружения внешних Git worktree для всех проектов на этом Host.",
+  "wt.disc.settingsBtn": "Настройки",
+  "wt.disc.openSettings": "Открыть настройки",
+  "set.wtDisc.modeSub":
+    "Выберите, предлагать ли внешние Git worktree на проверку, добавлять автоматически или только вручную.",
 };

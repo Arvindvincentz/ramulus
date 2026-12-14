@@ -44,6 +44,7 @@ import { HostPermissionSettings } from "./permission-settings.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
 import { boundedTrimmedNullableString } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
+import { HostWorktreeDiscoverySettings } from "./worktree-discovery.ts";
 
 export const UserPreferencesDocument = z.object({
   version: z.literal(1),
@@ -148,6 +149,7 @@ export const Snapshot = z.object({
   userPreferences: UserPreferencesDocument.nullable().optional(),
   autoResumeSettings: AutoResumeSettings.optional(),
   permissionSettings: HostPermissionSettings.optional(),
+  worktreeDiscoverySettings: HostWorktreeDiscoverySettings.optional(),
   /** True when non-critical heavy slices (`library`, `reports`, `runs`, `specChanges`, etc.) were deferred to `GET /api/snapshot/deferred`. */
   deferredSlices: z.boolean().optional(),
   /** Lightweight pending permission/question previews keyed by agentId so Mobile Hub renders 1-tap actions with zero N+1 conversation fetches. */
@@ -219,6 +221,11 @@ export const HostEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number().int(), type: z.literal("preferences.updated"), preferences: UserPreferencesDocument }),
   z.object({ seq: z.number().int(), type: z.literal("host.autoResume.updated"), settings: AutoResumeSettings }),
   z.object({ seq: z.number().int(), type: z.literal("host.permissions.updated"), settings: HostPermissionSettings }),
+  z.object({
+    seq: z.number().int(),
+    type: z.literal("host.worktreeDiscovery.updated"),
+    settings: HostWorktreeDiscoverySettings,
+  }),
   z.object({ seq: z.number().int(), type: z.literal("executors.updated"), executors: z.array(ExecutorInfo) }),
   z.object({ seq: z.number().int(), type: z.literal("project.upserted"), project: Project }),
   z.object({ seq: z.number().int(), type: z.literal("project.deleted"), projectId: Id }),
@@ -385,6 +392,15 @@ export const WorkspaceChangesStreamEvent = z.object({
   at: z.number().int(),
 });
 export type WorkspaceChangesStreamEvent = z.infer<typeof WorkspaceChangesStreamEvent>;
+
+/** Ephemeral signal emitted when Git worktree discovery inventory changes on disk or via policy updates. */
+export const WorktreeDiscoveryStreamEvent = z.object({
+  type: z.literal("worktree.discovery.updated"),
+  projectIds: z.array(Id),
+  repoKey: z.string().nullable().optional(),
+  at: z.number().int(),
+});
+export type WorktreeDiscoveryStreamEvent = z.infer<typeof WorktreeDiscoveryStreamEvent>;
 
 /** Ephemeral pre-publish phase signal pushed over SSE for Companion turns without inflating durable SQLite event logs. */
 export const CompanionStreamPhase = z.object({
@@ -639,6 +655,7 @@ export const Routes = {
   preferences: "/api/preferences",
   hostAutoResume: "/api/host/auto-resume",
   hostPermissionSettings: "/api/host/permission-settings",
+  hostWorktreeDiscovery: "/api/host/worktree-discovery",
   libraryNativeStatus: "/api/library/native-sync/status",
   libraryNativeSyncRun: "/api/library/native-sync/run",
   libraryNativeSyncResolve: "/api/library/native-sync/resolve",
@@ -728,6 +745,7 @@ export const Routes = {
   hostFsScan: "/api/host/fs/scan", // POST { path, maxDepth?, includeHidden? }
   githubRepos: "/api/github/repos", // GET ?query=&limit=30
   workspaceWorktrees: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/worktrees`,
+  worktreeDiscovery: "/api/worktrees/discovery", // GET ?projectId=&refresh=1
   workspaceBootstrap: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/worktree-bootstrap`,
   workspaceGitBranches: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/git/branches`,
   workspaceGitPrStatus: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/git/pr-status`,

@@ -124,6 +124,7 @@ import {
   type WorkspaceFamilyEntry,
   workspaceMoveFlags,
 } from "./model/sidebar-order.ts";
+import { useWorktreeDiscovery } from "./model/worktree-telemetry.ts";
 import { useSettledRecentTimestamps } from "./use-settled-recent.ts";
 
 const SIDEBAR_DRAG_TYPE = "application/x-ramulus-sidebar-item";
@@ -415,6 +416,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   const sbGroupMode = useUi((s) => s.prefs.sbGroupMode);
   const hasSnapshot = useHostTree((s) => s.host !== null || s.connection === "live" || s.projects.length > 0);
   const connection = useHostTree((s) => s.connection);
+  const worktreeDiscovery = useWorktreeDiscovery(true);
   const [archivingIds, setArchivingIds] = useState<Set<string>>(() => new Set());
   const [removingWorktreeIds, setRemovingWorktreeIds] = useState<Set<string>>(() => new Set());
   const [recheckingHosts, setRecheckingHosts] = useState<Set<string>>(() => new Set());
@@ -1952,6 +1954,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
       if (next) commitProjectOrder(visibleProjectIds, next);
     };
 
+    const projDiscovery = !project.personal ? worktreeDiscovery.byProject.get(project.id) : undefined;
+    const discCount = projDiscovery ? projDiscovery.candidates.length : 0;
+
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: HTML5 drag-and-drop reorder target for Project groups
       <div
@@ -2025,6 +2030,24 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
               <span className="sb-ic-badge proj-badge" aria-hidden="true">
                 <ProjectAvatar project={project} workspaces={workspaces} size="md" />
               </span>
+            }
+            signals={
+              !pOpen && discCount > 0 ? (
+                <button
+                  type="button"
+                  className="sb-wt-disc-pill num"
+                  data-tip={t("wt.disc.sidebarPillTip", { n: discCount })}
+                  aria-label={t("wt.disc.sidebarPillTip", { n: discCount })}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void import("./WorktreeDiscoveryDialog.tsx").then((m) =>
+                      m.openWorktreeDiscoveryDialog(api, project),
+                    );
+                  }}
+                >
+                  +{discCount}
+                </button>
+              ) : undefined
             }
             meta={String(wsEntries.length)}
             metaCls="ws-count"
@@ -2797,6 +2820,23 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                   })()}
                 </FlipList>
               )}
+              {!filtering && discCount > 0 ? (
+                <button
+                  type="button"
+                  className="sb-wt-disc-row"
+                  onClick={() => {
+                    void import("./WorktreeDiscoveryDialog.tsx").then((m) =>
+                      m.openWorktreeDiscoveryDialog(api, project),
+                    );
+                  }}
+                >
+                  <span className="sb-wt-disc-row-ic" aria-hidden="true">
+                    <Icon name="branch" cls="xs" />
+                  </span>
+                  <span className="sb-wt-disc-row-lbl ell">{t("wt.disc.foundCount", { n: discCount })}</span>
+                  <span className="sb-wt-disc-row-act">{t("wt.disc.sidebarReview")}</span>
+                </button>
+              ) : null}
             </>
           )}
         </SidebarCollapse>
@@ -3022,6 +3062,14 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
               const openKey = `cp:${bucket.key}`;
               const cpOpen = isOpen(openKey);
               const totalWs = bucket.members.reduce((sum, m) => sum + m.entry.workspaces.length, 0);
+              const memberWithDisc = bucket.members.filter((m) => {
+                const d = worktreeDiscovery.byProject.get(m.entry.project.id);
+                return Boolean(d && d.candidates.length > 0);
+              });
+              const totalDisc = memberWithDisc.reduce(
+                (sum, m) => sum + (worktreeDiscovery.byProject.get(m.entry.project.id)?.candidates.length ?? 0),
+                0,
+              );
               return (
                 <div key={bucket.key} className="sb-proj-group is-composite">
                   <TreeRow
@@ -3037,6 +3085,29 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       <span className="sb-ic-badge proj-badge" aria-hidden="true">
                         <ProjectAvatar project={lead} workspaces={workspaces} size="md" />
                       </span>
+                    }
+                    signals={
+                      !cpOpen && totalDisc > 0 ? (
+                        <button
+                          type="button"
+                          className="sb-wt-disc-pill num"
+                          data-tip={t("wt.disc.sidebarPillTip", { n: totalDisc })}
+                          aria-label={t("wt.disc.sidebarPillTip", { n: totalDisc })}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (memberWithDisc.length === 1 && memberWithDisc[0]) {
+                              const targetProject = memberWithDisc[0].entry.project;
+                              void import("./WorktreeDiscoveryDialog.tsx").then((m) =>
+                                m.openWorktreeDiscoveryDialog(api, targetProject),
+                              );
+                            } else {
+                              api.openTab(`project:${lead.id}`, { dest: "workbench", beside: true });
+                            }
+                          }}
+                        >
+                          +{totalDisc}
+                        </button>
+                      ) : undefined
                     }
                     meta={String(totalWs)}
                     metaCls="ws-count"

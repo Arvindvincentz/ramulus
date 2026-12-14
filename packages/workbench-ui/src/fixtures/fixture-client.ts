@@ -90,14 +90,17 @@ import {
   type ConversationSearchResponse,
   type CustomAcpAgent,
   type CustomAcpProbeResult,
+  classifyDiscoveredWorktrees,
   collectArchivedAncestors,
   collectUnarchivedSubtree,
   companionMessagePreview,
   createDefaultCompanionInstanceConfig,
   DEFAULT_AUTO_RESUME_SETTINGS,
+  DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
   type DeviceCapability,
   type DeviceGrant,
+  type DiscoveredWorktree,
   defaultPermissionPrefs,
   type ExecutorBinding,
   type ExecutorId,
@@ -142,6 +145,8 @@ import {
   type HostCredential,
   type HostEvent,
   type HostInvitation,
+  type HostWorktreeDiscoverySettings,
+  type HostWorktreeDiscoverySettingsUpdate,
   type InviteRequest,
   type Item,
   type ItemOf,
@@ -173,6 +178,7 @@ import {
   normalizeRelativePath,
   type PairCode,
   type ProfilePackage,
+  type ProjectWorktreeDiscovery,
   type PushTokenRegistration,
   parseCompanionFsWorkspaceId,
   parseHistoryQuery,
@@ -206,6 +212,8 @@ import {
   type SuitePreview,
   type SuitePreviewRole,
   type SystemDoctorReport,
+  sanitizeHostWorktreeDiscoverySettings,
+  suggestWorktreeDisplayName,
   type TerminalInfo,
   type ToolOutputChunk,
   type Turn,
@@ -225,6 +233,8 @@ import {
   type VoiceTranscribeResult,
   type WorkspaceCommitDetail,
   type WorktreeConflictReport,
+  type WorktreeDiscoverySnapshot,
+  type WorktreeDiscoveryStreamEvent,
   type WorktreeEntry,
   workspaceNameFromPath,
 } from "@ramulus/core";
@@ -253,7 +263,7 @@ export interface FixtureClientOptions {
 
 export type FixtureClient = HostClient & { readonly synthetic: true; dispose(): void };
 
-type Observed = HostEvent | StreamDelta | HistoryIndexStreamEvent | McpOAuthStreamEvent;
+type Observed = HostEvent | StreamDelta | HistoryIndexStreamEvent | McpOAuthStreamEvent | WorktreeDiscoveryStreamEvent;
 type EventInput = HostEvent extends infer E ? (E extends HostEvent ? Omit<E, "seq"> : never) : never;
 
 interface Channel<T> {
@@ -835,6 +845,151 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
   let userPreferences: UserPreferencesDocument | null = null;
   let permissionSettings = { revision: 0, prefs: defaultPermissionPrefs() };
   let autoResumeSettings: AutoResumeSettings = { ...DEFAULT_AUTO_RESUME_SETTINGS };
+  let worktreeDiscoverySettings: HostWorktreeDiscoverySettings = clone(DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS);
+  const fixtureDiskWorktrees: DiscoveredWorktree[] = [
+    {
+      path: "~/dev/ramulus-hotfix-auth",
+      branch: "fix/session-timeout",
+      headCommit: "c7e912a",
+      primary: false,
+      detached: false,
+      locked: false,
+      repoKey: "aaaa1111bbbb2222",
+      sourceWorkspaceId: "w-main",
+      sourceWorkspaceName: "主检出",
+      suggestedName: "fix/session-timeout",
+      updatedAt: Date.now() - 15 * 60_000,
+    },
+    {
+      path: "~/dev/ramulus-verification/smoke-run/wt",
+      branch: "verify/smoke-run",
+      headCommit: "4f21d0b",
+      primary: false,
+      detached: false,
+      locked: false,
+      repoKey: "aaaa1111bbbb2222",
+      sourceWorkspaceId: "w-main",
+      sourceWorkspaceName: "主检出",
+      suggestedName: "verify/smoke-run",
+      updatedAt: Date.now() - 42 * 60_000,
+    },
+    {
+      path: "~/dev/ramulus-bisect",
+      branch: null,
+      headCommit: "a4b82c1",
+      primary: false,
+      detached: true,
+      locked: false,
+      repoKey: "aaaa1111bbbb2222",
+      sourceWorkspaceId: "w-main",
+      sourceWorkspaceName: "主检出",
+      suggestedName: "ramulus-bisect",
+      updatedAt: Date.now() - 90 * 60_000,
+    },
+  ];
+
+  const adoptFixtureWorktree = (
+    projectId: string,
+    path: string,
+    name: string | null | undefined,
+    sourceWorkspaceId: string,
+    now: number,
+  ) => {
+    const existing = state.workspaces.find((w) => w.path === path && !w.archived);
+    if (existing) return existing;
+    const disk = fixtureDiskWorktrees.find((d) => d.path === path);
+    const source = state.workspaces.find((w) => w.id === sourceWorkspaceId) ?? state.workspaces[0];
+    const id = uid("w-wt");
+    const displayName = name?.trim() || disk?.suggestedName || suggestWorktreeDisplayName(disk?.branch ?? null, path);
+    const w = {
+      id,
+      projectId,
+      hostId: state.host.id,
+      name: displayName,
+      path,
+      branch: disk?.branch ?? "adopted",
+      primary: false,
+      worktree: true,
+      originWorkspaceId: source?.id ?? null,
+      role: null,
+      unavailable: null,
+      archived: false,
+      createdAt: now,
+      ...(source?.git
+        ? {
+            git: {
+              ...source.git,
+              headCommit: disk?.headCommit ?? source.git.headCommit,
+              detached: disk?.detached ?? false,
+            },
+          }
+        : {}),
+    };
+    state.workspaces.push(w);
+    state.files[id] = minimalFiles(displayName);
+    emit({ type: "workspace.upserted", workspace: clone(w) });
+    return w;
+  };
+
+  const computeFixtureDiscovery = (opts?: { projectId?: string; autoAdopt?: boolean }): WorktreeDiscoverySnapshot => {
+    const now = Date.now();
+    const targetProjects = state.projects.filter((p) => !p.personal && (!opts?.projectId || p.id === opts.projectId));
+    const projects: ProjectWorktreeDiscovery[] = [];
+    for (const project of targetProjects) {
+      const projectWs = state.workspaces.filter(
+        (w) => w.projectId === project.id && !w.archived && !w.unavailable && w.hostId === state.host.id,
+      );
+      const repoKeys = new Set(projectWs.map((w) => w.git?.repoKey).filter((k): k is string => Boolean(k)));
+      if (repoKeys.size === 0) continue;
+      if (worktreeDiscoverySettings.mode === "off") {
+        projects.push({
+          projectId: project.id,
+          hostId: state.host.id,
+          candidates: [],
+          ignored: [],
+          prunableCount: 0,
+          repoCount: repoKeys.size,
+          watchingCount: 0,
+          autoAdoptedCount: 0,
+          autoAdoptCapped: false,
+          scannedAt: now,
+          scanDurationMs: 0.2,
+        });
+        continue;
+      }
+      const knownPaths = new Set(state.workspaces.filter((w) => w.hostId === state.host.id).map((w) => w.path));
+      const unmanaged = fixtureDiskWorktrees.filter((d) => repoKeys.has(d.repoKey) && !knownPaths.has(d.path));
+      const classified = classifyDiscoveredWorktrees(unmanaged, worktreeDiscoverySettings);
+      let autoAdoptedCount = 0;
+      let candidates = classified.candidates;
+      if (opts?.autoAdopt && worktreeDiscoverySettings.mode === "auto" && candidates.length > 0) {
+        for (const item of candidates) {
+          adoptFixtureWorktree(project.id, item.path, item.suggestedName, item.sourceWorkspaceId, now);
+          autoAdoptedCount += 1;
+        }
+        candidates = [];
+      }
+      projects.push({
+        projectId: project.id,
+        hostId: state.host.id,
+        candidates,
+        ignored: classified.ignored,
+        prunableCount: 0,
+        repoCount: repoKeys.size,
+        watchingCount: worktreeDiscoverySettings.watchLive ? repoKeys.size : 0,
+        autoAdoptedCount,
+        autoAdoptCapped: false,
+        scannedAt: now,
+        scanDurationMs: 0.4,
+      });
+    }
+    return {
+      settings: clone(worktreeDiscoverySettings),
+      projects,
+      scannedAt: now,
+      scanDurationMs: 0.4,
+    };
+  };
   const libraryRevisionMap = new Map<string, LibraryRevisionItem[]>();
   const recordLibraryRevision = (entry: LibraryEntry) => {
     const list = libraryRevisionMap.get(entry.id) ?? [];
@@ -1873,28 +2028,47 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         return { workspaceId: id, operationId: op.id, path: targetPath };
       }
       case "worktree.adopt": {
-        const id = uid("w-wt");
-        const name = cmd.name?.trim() || workspaceNameFromPath(cmd.path);
         const project =
           (cmd.projectId ? projectOf(cmd.projectId) : state.projects[0]) ?? reject("not_found", "找不到这个项目");
-        const w = {
-          id,
-          projectId: project.id,
-          hostId: state.host.id,
-          name,
-          path: cmd.path,
-          branch: "adopted",
-          primary: false,
-          worktree: true,
-          role: null,
-          unavailable: null,
-          archived: false,
-          createdAt: now,
+        const w = adoptFixtureWorktree(project.id, cmd.path, cmd.name, cmd.sourceWorkspaceId, now);
+        if (worktreeDiscoverySettings.ignoredPaths.includes(cmd.path)) {
+          worktreeDiscoverySettings = sanitizeHostWorktreeDiscoverySettings({
+            ...worktreeDiscoverySettings,
+            ignoredPaths: worktreeDiscoverySettings.ignoredPaths.filter((p) => p !== cmd.path),
+          });
+          emit({ type: "host.worktreeDiscovery.updated", settings: clone(worktreeDiscoverySettings) });
+        }
+        return { workspaceId: w.id, path: w.path };
+      }
+      case "worktree.adoptBatch": {
+        const project = projectOf(cmd.projectId);
+        const adoptedWorkspaceIds: string[] = [];
+        const skippedAlreadyRegistered: string[] = [];
+        const adoptedPaths = new Set<string>();
+        for (const item of cmd.items) {
+          const already = state.workspaces.find((w) => w.path === item.path && !w.archived);
+          if (already) {
+            skippedAlreadyRegistered.push(already.id);
+            continue;
+          }
+          const w = adoptFixtureWorktree(project.id, item.path, item.name, item.sourceWorkspaceId, now);
+          adoptedWorkspaceIds.push(w.id);
+          adoptedPaths.add(item.path);
+        }
+        if (adoptedPaths.size > 0) {
+          const remaining = worktreeDiscoverySettings.ignoredPaths.filter((p) => !adoptedPaths.has(p));
+          if (remaining.length !== worktreeDiscoverySettings.ignoredPaths.length) {
+            worktreeDiscoverySettings = sanitizeHostWorktreeDiscoverySettings({
+              ...worktreeDiscoverySettings,
+              ignoredPaths: remaining,
+            });
+            emit({ type: "host.worktreeDiscovery.updated", settings: clone(worktreeDiscoverySettings) });
+          }
+        }
+        return {
+          adoptedWorkspaceIds: adoptedWorkspaceIds.join(","),
+          skippedAlreadyRegistered: skippedAlreadyRegistered.join(","),
         };
-        state.workspaces.push(w);
-        state.files[id] = minimalFiles(name);
-        emit({ type: "workspace.upserted", workspace: clone(w) });
-        return { workspaceId: id };
       }
       case "worktree.sync":
       case "worktree.merge": {
@@ -8125,6 +8299,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         notifications: state.notifications,
         userPreferences,
         autoResumeSettings: clone(autoResumeSettings),
+        worktreeDiscoverySettings: clone(worktreeDiscoverySettings),
         permissionSettings: clone(permissionSettings),
         assignments: state.assignments,
         reports: state.reports,
@@ -10463,6 +10638,41 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       autoResumeSettings = clone(settings);
       emit({ type: "host.autoResume.updated", settings: clone(autoResumeSettings) });
       return clone(autoResumeSettings);
+    },
+    async getWorktreeDiscoverySettings(): Promise<HostWorktreeDiscoverySettings> {
+      await wait(15);
+      return clone(worktreeDiscoverySettings);
+    },
+    async updateWorktreeDiscoverySettings(
+      input: HostWorktreeDiscoverySettingsUpdate,
+    ): Promise<HostWorktreeDiscoverySettings> {
+      await wait(20);
+      const { adoptExisting, ...raw } = input;
+      let next = sanitizeHostWorktreeDiscoverySettings(raw);
+      if (next.mode === "auto" && adoptExisting === false) {
+        const knownPaths = new Set(state.workspaces.filter((w) => w.hostId === state.host.id).map((w) => w.path));
+        const unmanaged = fixtureDiskWorktrees.filter((d) => !knownPaths.has(d.path));
+        const preview = classifyDiscoveredWorktrees(unmanaged, next);
+        next = sanitizeHostWorktreeDiscoverySettings({
+          ...next,
+          ignoredPaths: [...next.ignoredPaths, ...preview.candidates.map((c) => c.path)],
+        });
+      }
+      worktreeDiscoverySettings = next;
+      emit({ type: "host.worktreeDiscovery.updated", settings: clone(worktreeDiscoverySettings) });
+      if (next.mode === "auto" && adoptExisting !== false) {
+        computeFixtureDiscovery({ autoAdopt: true });
+      }
+      return clone(worktreeDiscoverySettings);
+    },
+    async worktreeDiscovery(opts): Promise<WorktreeDiscoverySnapshot> {
+      await wait(15);
+      return clone(
+        computeFixtureDiscovery({
+          ...(opts?.projectId ? { projectId: opts.projectId } : {}),
+          autoAdopt: Boolean(opts?.refresh),
+        }),
+      );
     },
     async listNotifications(opts?: {
       limit?: number;

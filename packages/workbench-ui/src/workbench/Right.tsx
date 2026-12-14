@@ -83,7 +83,7 @@ import {
 } from "./model/file-sessions.ts";
 import { fileMentionToken } from "./model/mentions.ts";
 import { collectAgentRuntimeSessions } from "./model/runtime-sessions.ts";
-import { useWorktreeFamilyTelemetry } from "./model/worktree-telemetry.ts";
+import { useProjectWorktreeDiscovery, useWorktreeFamilyTelemetry } from "./model/worktree-telemetry.ts";
 import { PERM_ICON } from "./PermPicker.tsx";
 import { SessionsPanel } from "./SessionsPanel.tsx";
 
@@ -184,6 +184,12 @@ export const WorkbenchRight = memo(function WorkbenchRight({
     ws ?? null,
     visible && showWorkspaceCard && Boolean(wsRepoKey) && wtPrimedRepoKey === wsRepoKey,
   );
+  const projDiscovery = useProjectWorktreeDiscovery(ws?.projectId, visible && showWorkspaceCard && Boolean(wsRepoKey));
+  const discoveredForRepo = useMemo(() => {
+    const disc = projDiscovery.discovery;
+    if (!disc || !wsRepoKey) return [];
+    return disc.candidates.filter((c) => c.repoKey === wsRepoKey);
+  }, [projDiscovery.discovery, wsRepoKey]);
   const activeType = activeKey ? keyType(activeKey) : null;
   const contextAgentId = useHostTree((s) =>
     activeKey && activeType === "context" ? (s.agents.find((a) => a.id === keyArg(activeKey))?.id ?? null) : null,
@@ -238,7 +244,48 @@ export const WorkbenchRight = memo(function WorkbenchRight({
         },
       };
     });
-    if (wtTelemetry.unmanaged.length > 0) {
+    const currentProject = hostState.projects.find((p) => p.id === ws.projectId) ?? null;
+    const useDiscoveryList = projDiscovery.discovery !== null;
+    if (useDiscoveryList) {
+      if (discoveredForRepo.length > 3 && currentProject) {
+        items.push(
+          { sep: true },
+          {
+            label: t("wt.disc.reviewAllMenu", { n: discoveredForRepo.length }),
+            icon: "branch",
+            run: () =>
+              void import("./WorktreeDiscoveryDialog.tsx").then((m) =>
+                m.openWorktreeDiscoveryDialog(api, currentProject),
+              ),
+          },
+        );
+      } else if (discoveredForRepo.length > 0) {
+        items.push({ sep: true });
+        for (const cand of discoveredForRepo) {
+          const labelName = cand.suggestedName || cand.branch || formatWorkspacePath(cand.path);
+          items.push({
+            label: `${t("wt.delivery.adopt")} ${labelName}`,
+            sub: formatWorkspacePath(cand.path),
+            icon: "importData",
+            run: () => {
+              void runCommand(api.host, "worktree.adopt", {
+                sourceWorkspaceId: cand.sourceWorkspaceId,
+                path: cand.path,
+                name: cand.suggestedName,
+                projectId: ws.projectId,
+              }).then((r) => {
+                if (r.error) api.overlays.toast(r.error, { kind: "err" });
+                else {
+                  api.overlays.toast(t("wt.delivery.adoptedToast", { name: labelName }), { kind: "ok" });
+                  void projDiscovery.refresh(true);
+                  void wtTelemetry.refresh(true);
+                }
+              });
+            },
+          });
+        }
+      }
+    } else if (wtTelemetry.unmanaged.length > 0) {
       items.push({ sep: true });
       for (const unm of wtTelemetry.unmanaged) {
         const labelName = unm.branch || formatWorkspacePath(unm.path);
@@ -342,6 +389,16 @@ export const WorkbenchRight = memo(function WorkbenchRight({
               m.openWorktreePushPrDialog(api, ws, () => void wtTelemetry.refresh(true)),
             ),
         },
+        ...(currentProject && !currentProject.personal
+          ? [
+              { sep: true as const },
+              {
+                label: t("wt.disc.menu"),
+                icon: "sliders" as const,
+                run: () => api.openSettings("general", "set.wtDisc.section"),
+              },
+            ]
+          : []),
       );
     }
     if (wtOps.length > 0 || (!ws.archived && !ws.unavailable)) {
@@ -409,6 +466,7 @@ export const WorkbenchRight = memo(function WorkbenchRight({
               {ws.git?.repoSubpath ? <span className="tag mono">{ws.git.repoSubpath}</span> : null}
               {hasGitTopology || (ws.worktree && !ws.primary) ? (
                 wtFamily.length > 1 ||
+                discoveredForRepo.length > 0 ||
                 wtTelemetry.unmanaged.length > 0 ||
                 (!ws.archived && !ws.unavailable) ||
                 (ws.worktree && !ws.primary) ? (
