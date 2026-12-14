@@ -2345,6 +2345,8 @@ export function ComputerStageView({
                 : {})}
               onPointerLockChange={setPointerLocked}
               livePointerDrag={isRemoteHost || pointerLocked}
+              isRemoteHost={isRemoteHost}
+              rttMs={liveRttMs}
               smartFocusZoom={Boolean(settings.mobile.smartFocusZoom && localPrefs.smartFocusZoom)}
             />
 

@@ -266,6 +266,10 @@ pub struct VideoSourceConfig {
     pub hide_system_cursor: bool,
     #[serde(default)]
     pub sharp_text: bool,
+    /// Opt-in hardware high-chroma HEVC (4:4:4 / 4:2:2 10-bit on Apple Silicon) when both
+    /// `sharp_text` is enabled and the viewer confirms HEVC Range Extensions decode support.
+    #[serde(default)]
+    pub hevc_high_chroma: bool,
     #[serde(default)]
     pub audio_enabled: bool,
     #[serde(default = "default_audio_opus")]
@@ -287,6 +291,7 @@ impl Default for VideoSourceConfig {
             exclude_overlay: true,
             hide_system_cursor: true,
             sharp_text: false,
+            hevc_high_chroma: false,
             audio_enabled: false,
             audio_opus: true,
             dynamic_smooth_120: false,
@@ -300,6 +305,9 @@ pub struct EncodedUnit {
     pub codec: EncodedCodec,
     pub is_keyframe: bool,
     pub is_config_change: bool,
+    /// True when `data` is prefixed with the 8-byte ROI placement header (`encode_roi_payload`),
+    /// allowing native sources to emit automatic dirty-region lossless crops for static refreshes.
+    pub is_roi: bool,
     pub width: u16,
     pub height: u16,
     pub capture_ts_us: u64,
@@ -359,6 +367,8 @@ pub struct StreamOpenParams {
     #[serde(default)]
     pub chroma_mode: Option<String>,
     #[serde(default)]
+    pub hevc_high_chroma: Option<bool>,
+    #[serde(default)]
     pub audio_enabled: Option<bool>,
     #[serde(default)]
     pub audio_codec: Option<String>,
@@ -393,6 +403,8 @@ pub struct StreamConfigUpdate {
     pub lossless_delay_ms: Option<u64>,
     #[serde(default)]
     pub chroma_mode: Option<String>,
+    #[serde(default)]
+    pub hevc_high_chroma: Option<bool>,
     #[serde(default)]
     pub audio_enabled: Option<bool>,
     #[serde(default)]
@@ -689,6 +701,7 @@ impl StreamEngine {
             exclude_overlay: self.default_capture_exclusion.load(Ordering::Relaxed),
             hide_system_cursor: true,
             sharp_text: params.chroma_mode.as_deref() == Some("444"),
+            hevc_high_chroma: params.hevc_high_chroma.unwrap_or(false),
             audio_enabled: params.audio_enabled.unwrap_or(false),
             audio_opus: params.audio_codec.as_deref() != Some("pcm16"),
             dynamic_smooth_120: params.max_fps.unwrap_or(60) > 60,
@@ -902,6 +915,9 @@ impl StreamEngine {
             }
             if let Some(chroma) = update.chroma_mode.as_deref() {
                 cfg.sharp_text = chroma == "444";
+            }
+            if let Some(high_chroma) = update.hevc_high_chroma {
+                cfg.hevc_high_chroma = high_chroma;
             }
             if let Some(audio) = update.audio_enabled {
                 cfg.audio_enabled = audio;
@@ -1247,7 +1263,7 @@ async fn run_stream_loop(
                     continue;
                 }
                 let mut flags = COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH;
-                if refresh.roi.is_some() {
+                if refresh.roi.is_some() || unit.is_roi {
                     flags |= COMPUTER_FRAME_FLAG_ROI_REFRESH;
                 }
                 let payload_len = unit.data.len() as u64;
@@ -1315,9 +1331,11 @@ async fn run_stream_loop(
                     match refresh {
                         Ok(unit) => {
                             let payload_len = unit.data.len() as u64;
-                            if let Some((pkt, frame)) =
-                                build_stream_packets(&shared, unit, COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH)
-                            {
+                            let mut flags = COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH;
+                            if unit.is_roi {
+                                flags |= COMPUTER_FRAME_FLAG_ROI_REFRESH;
+                            }
+                            if let Some((pkt, frame)) = build_stream_packets(&shared, unit, flags) {
                                 shared.fan_out_async(pkt, Some(frame)).await;
                                 stats_frames += 1;
                                 stats_bytes += payload_len;
@@ -1627,6 +1645,7 @@ mod tests {
             codec: EncodedCodec::PngLossless,
             is_keyframe: true,
             is_config_change: false,
+            is_roi: false,
             width: 800,
             height: 600,
             capture_ts_us: 100,
@@ -1642,6 +1661,7 @@ mod tests {
             codec: EncodedCodec::H264AnnexB,
             is_keyframe: true,
             is_config_change: false,
+            is_roi: false,
             width: 800,
             height: 600,
             capture_ts_us: 1,
@@ -1675,6 +1695,7 @@ mod tests {
                 max_bitrate_bps: None,
                 lossless_delay_ms: Some(40),
                 chroma_mode: None,
+                hevc_high_chroma: None,
                 audio_enabled: None,
                 audio_codec: None,
                 media_channel_id: None,
@@ -1750,6 +1771,7 @@ mod tests {
                 max_bitrate_bps: None,
                 lossless_delay_ms: Some(20),
                 chroma_mode: None,
+                hevc_high_chroma: None,
                 audio_enabled: None,
                 audio_codec: None,
                 media_channel_id: None,
@@ -1807,6 +1829,7 @@ mod tests {
                 max_bitrate_bps: None,
                 lossless_delay_ms: Some(0),
                 chroma_mode: None,
+                hevc_high_chroma: None,
                 audio_enabled: None,
                 audio_codec: None,
                 media_channel_id: None,
@@ -1882,6 +1905,7 @@ mod tests {
                 max_bitrate_bps: None,
                 lossless_delay_ms: Some(0),
                 chroma_mode: None,
+                hevc_high_chroma: None,
                 audio_enabled: None,
                 audio_codec: None,
                 media_channel_id: None,

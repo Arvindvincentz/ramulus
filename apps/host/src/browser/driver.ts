@@ -80,6 +80,8 @@ export interface BrowserDriverViewportSpec {
 export interface BrowserScreencastFrame {
   dataBase64: string;
   jpeg?: Uint8Array;
+  h264?: Uint8Array;
+  isKeyframe?: boolean;
   mime: string;
   width: number;
   height: number;

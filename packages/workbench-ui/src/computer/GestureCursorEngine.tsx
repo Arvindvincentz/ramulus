@@ -34,6 +34,7 @@ import {
   stepInertialVelocity,
 } from "./ballistics.ts";
 import type { ComputerScaleMode } from "./ComputerCanvas.tsx";
+import { CursorPredictor, shouldEnableCursorPrediction } from "./cursor-prediction.ts";
 import { resolveRemoteOsKind } from "./host-helpers.ts";
 import { computerFramePoint, computerFrameRect } from "./viewport-geometry.ts";
 
@@ -121,6 +122,10 @@ export interface GestureCursorEngineProps {
   livePointerDrag?: boolean;
   /** Phone Smart Focus-Follow Zoom gently zooms in to follow active Agent cursor until user pans/pinches manually. */
   smartFocusZoom?: boolean;
+  /** True when controlling a non-local remote Host (activates 0-ms local cursor prediction). */
+  isRemoteHost?: boolean | undefined;
+  /** Current measured network RTT in ms (also activates 0-ms cursor prediction when >= 35 ms). */
+  rttMs?: number | null | undefined;
 }
 
 type PointerViewport = Pick<DOMRectReadOnly, "left" | "top" | "width" | "height">;
@@ -162,6 +167,7 @@ interface RippleVisual {
   nx: number;
   ny: number;
   kind: "left" | "double" | "right";
+  predicted?: boolean | undefined;
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -470,6 +476,8 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       onPointerLockChange,
       livePointerDrag = false,
       smartFocusZoom = false,
+      isRemoteHost = false,
+      rttMs = null,
     },
     ref,
   ) {
@@ -480,6 +488,13 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     const [surfaceSize, setSurfaceSize] = useState({ w: 0, h: 0 });
     const cursorPosRef = useRef({ nx: 0.5, ny: 0.5 });
     const localCursorRef = useRef<HTMLDivElement>(null);
+    const predCursorRef = useRef<HTMLDivElement>(null);
+    const cursorPredictorRef = useRef<CursorPredictor>(new CursorPredictor());
+    const showLocalVectorCursorRef = useRef(false);
+    const isRemoteHostRef = useRef(isRemoteHost);
+    isRemoteHostRef.current = isRemoteHost;
+    const rttMsRef = useRef(rttMs);
+    rttMsRef.current = rttMs;
     const setLocalCursor = useCallback((position: { nx: number; ny: number }) => {
       cursorPosRef.current = position;
       const cursor = localCursorRef.current;
@@ -644,6 +659,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
       modifiers: ComputerModifierKey[] | undefined;
       moved: boolean;
       liveDispatched: boolean;
+      predictedRippleSpawned?: boolean | undefined;
     } | null>(null);
     const pendingTakeOverClickRef = useRef<{
       nx: number;
@@ -750,16 +766,44 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     );
 
     const spawnRipple = useCallback(
-      (nx: number, ny: number, kind: RippleVisual["kind"]) => {
-        if (!mobileSettings.clickRipple) return;
+      (nx: number, ny: number, kind: RippleVisual["kind"], predicted = false) => {
+        if (!predicted && !mobileSettings.clickRipple) return;
         const id = Date.now() + Math.random();
-        setRipples((prev) => [...prev.slice(-5), { id, nx, ny, kind }]);
-        scheduleTimeout(() => {
-          setRipples((prev) => prev.filter((r) => r.id !== id));
-        }, 420);
+        setRipples((prev) => [...prev.slice(-5), { id, nx, ny, kind, ...(predicted ? { predicted: true } : {}) }]);
+        scheduleTimeout(
+          () => {
+            setRipples((prev) => prev.filter((r) => r.id !== id));
+          },
+          predicted ? 280 : 420,
+        );
       },
       [mobileSettings.clickRipple, scheduleTimeout],
     );
+
+    const syncPredictedCursorDom = useCallback((nowMs: number): boolean => {
+      const sample = cursorPredictorRef.current.sample({
+        nowMs,
+        interactive: interactiveRef.current,
+        isRemoteHost: isRemoteHostRef.current,
+        rttMs: rttMsRef.current,
+        suppressForLocalVectorCursor: showLocalVectorCursorRef.current,
+      });
+      const node = predCursorRef.current;
+      if (node) {
+        if (sample.visible) {
+          node.style.left = `${sample.nx * 100}%`;
+          node.style.top = `${sample.ny * 100}%`;
+          node.style.opacity = String(sample.opacity);
+          node.dataset.active = "true";
+          node.dataset.pressed = sample.pressed ? "true" : "false";
+        } else {
+          node.style.opacity = "0";
+          node.dataset.active = "false";
+          node.dataset.pressed = "false";
+        }
+      }
+      return sample.visible;
+    }, []);
 
     const maybeQueryHitTest = useCallback(
       (nx: number, ny: number) => {
@@ -826,7 +870,11 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           let label: string | undefined;
           let actorIndex: number | undefined;
           if ("actorId" in pose) {
-            if (pose.actorKind !== "agent") return;
+            if (pose.actorKind !== "agent") {
+              cursorPredictorRef.current.recordRemotePose(pose.nx, pose.ny, performance.now());
+              if (syncPredictedCursorDom(performance.now())) ensureLoopRunning();
+              return;
+            }
             actorId = pose.actorId;
             label = pose.label;
             actorIndex = pose.actorIndex;
@@ -838,8 +886,12 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
               });
             }
           } else {
-            // actorIndex === 0 is reserved for human input; never render as an Agent cursor.
-            if (pose.actorIndex === 0) return;
+            // actorIndex === 0 is authoritative human remote pose: reconcile local prediction, never render as Agent.
+            if (pose.actorIndex === 0) {
+              cursorPredictorRef.current.recordRemotePose(pose.nx, pose.ny, performance.now());
+              if (syncPredictedCursorDom(performance.now())) ensureLoopRunning();
+              return;
+            }
             actorIndex = pose.actorIndex;
             const dir = actorDirectoryRef.current.get(pose.actorIndex);
             actorId = dir?.actorId ?? `agent-${pose.actorIndex}`;
@@ -1052,6 +1104,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         smartFocusZoom,
         spawnRipple,
         stickyModifiers,
+        syncPredictedCursorDom,
         touchInput,
         triggerHaptic,
       ],
@@ -1287,6 +1340,9 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           }
         }
       }
+
+      // 2.5 Reconcile & fade zero-latency local cursor prediction on remote/high-RTT sessions
+      if (syncPredictedCursorDom(now)) needsMore = true;
 
       return needsMore || pendingDesktopMoveRef.current !== null;
     };
@@ -1773,6 +1829,22 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           clickCount = previousClick.count === 1 ? 2 : 3;
         }
         lastDesktopClickRef.current = null;
+        const nowMs = performance.now();
+        const predictActive = shouldEnableCursorPrediction({
+          interactive: true,
+          isRemoteHost: isRemoteHostRef.current,
+          rttMs: rttMsRef.current,
+          suppressForLocalVectorCursor: showLocalVectorCursorRef.current,
+        });
+        let predictedRippleSpawned = false;
+        if (predictActive) {
+          cursorPredictorRef.current.setPressed(true, nowMs);
+          const ripple = cursorPredictorRef.current.recordClick(point.nx, point.ny, button, clickCount, nowMs);
+          syncPredictedCursorDom(nowMs);
+          spawnRipple(ripple.nx, ripple.ny, ripple.kind, true);
+          predictedRippleSpawned = true;
+          ensureLoopRunning();
+        }
         surfaceRef.current?.setAttribute("data-desktop-pressed", "");
         desktopPressRef.current = {
           id: e.pointerId,
@@ -1791,6 +1863,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           modifiers,
           moved: false,
           liveDispatched: useLiveDrag,
+          predictedRippleSpawned,
         };
         if (useLiveDrag) {
           onSendAction({
@@ -1928,6 +2001,11 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         if (press?.id === e.pointerId) {
           press.lastNx = point.nx;
           press.lastNy = point.ny;
+          if (interactive && point.inside) {
+            const nowMs = performance.now();
+            cursorPredictorRef.current.updateLocalPointer(point.nx, point.ny, nowMs);
+            if (syncPredictedCursorDom(nowMs)) ensureLoopRunning();
+          }
           press.moved ||= pointerLocked
             ? Math.hypot(point.nx - press.nx, point.ny - press.ny) * (fittedVideoRect?.width ?? 0) > 5
             : Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) > 5;
@@ -1945,6 +2023,11 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         }
         if (!interactive) return;
         notifyActivity();
+        if (point.inside) {
+          const nowMs = performance.now();
+          cursorPredictorRef.current.updateLocalPointer(point.nx, point.ny, nowMs);
+          syncPredictedCursorDom(nowMs);
+        }
         maybeQueryHitTest(point.nx, point.ny);
         pendingDesktopMoveRef.current = {
           nx: point.nx,
@@ -2135,6 +2218,8 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
         const press = desktopPressRef.current;
         if (press?.id !== e.pointerId || mouseButtonToComputer(e.button) !== press.button) return;
         desktopPressRef.current = null;
+        cursorPredictorRef.current.setPressed(false, performance.now());
+        if (syncPredictedCursorDom(performance.now())) ensureLoopRunning();
         setDragPreview(null);
         surfaceRef.current?.removeAttribute("data-desktop-pressed");
         const point = pointerPoint(e);
@@ -2159,7 +2244,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           pendingDesktopMoveRef.current = null;
           const endNx = point?.nx ?? press.lastNx;
           const endNy = point?.ny ?? press.lastNy;
-          if (!moved) {
+          if (!moved && !press.predictedRippleSpawned) {
             spawnRipple(
               press.nx,
               press.ny,
@@ -2189,7 +2274,9 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           return;
         } else if (!moved && point.inside) {
           const { clickCount } = press;
-          spawnRipple(press.nx, press.ny, press.button === "right" ? "right" : clickCount >= 2 ? "double" : "left");
+          if (!press.predictedRippleSpawned) {
+            spawnRipple(press.nx, press.ny, press.button === "right" ? "right" : clickCount >= 2 ? "double" : "left");
+          }
           onSendAction({
             kind: "click",
             nx: press.nx,
@@ -2264,6 +2351,7 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
     const showLocalVectorCursor =
       pointerLocked ||
       (usingTouch && (touchMode === "touchpad" || (interactive && (touchMode === "direct" || isDragging))));
+    showLocalVectorCursorRef.current = showLocalVectorCursor;
     const localCursorShape: SystemCursorShapeName = isDragging ? "grabbing" : cursorShape;
     const localCursorHotspot = cursorHotspotOffset(localCursorShape);
     const nativeDesktopCursor = showLocalVectorCursor
@@ -2337,6 +2425,8 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
           if (e.pointerType === "touch" || pointerLocked) return;
           updateDesktopCursor(null);
           pendingDesktopMoveRef.current = null;
+          cursorPredictorRef.current.reset();
+          syncPredictedCursorDom(performance.now());
         }}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
@@ -2421,15 +2511,28 @@ export const GestureCursorEngine = forwardRef<GestureCursorHandle, GestureCursor
               />
             ) : null}
 
-            {/* Click Ripples */}
+            {/* Click Ripples (including 0-ms predicted remote clicks) */}
             {ripples.map((r) => (
               <div
                 key={r.id}
-                className={`comp-ripple is-${r.kind}`}
+                className={`comp-ripple is-${r.kind}${r.predicted ? " is-predicted" : ""}`}
                 style={{ left: `${r.nx * 100}%`, top: `${r.ny * 100}%` }}
                 aria-hidden="true"
               />
             ))}
+
+            {/* Zero-latency local cursor prediction reticle on remote / high-RTT paths */}
+            <div
+              ref={predCursorRef}
+              className="comp-pred-cursor"
+              data-active="false"
+              data-pressed="false"
+              style={{ opacity: 0 }}
+              aria-hidden="true"
+            >
+              <span className="comp-pred-cursor-ring" />
+              <span className="comp-pred-cursor-dot" />
+            </div>
 
             {/* Vector cursor strictly for Touchpad / Touch Direct / Pointer Lock (never collides with native desktop cursor) */}
             {showLocalVectorCursor ? (

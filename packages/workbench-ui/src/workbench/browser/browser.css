@@ -3038,6 +3038,12 @@
   opacity: 0.45;
 }
 
+.wbb-remote-codec {
+  color: var(--brand-accent);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .wbb-remote-err {
   flex: 1;
   min-width: 0;

@@ -123,7 +123,14 @@ extern "C" {
     fn CFArrayGetCount(array: CFArrayRef) -> isize;
     fn CFArrayGetValueAtIndex(array: CFArrayRef, idx: isize) -> *const c_void;
     fn CFBooleanGetValue(boolean: CFBooleanRef) -> u8;
+    fn CFStringCreateWithCString(
+        allocator: CFAllocatorRef,
+        c_str: *const std::ffi::c_char,
+        encoding: u32,
+    ) -> CFStringRef;
 }
+
+const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
 #[link(name = "CoreVideo", kind = "framework")]
 extern "C" {
@@ -184,6 +191,7 @@ extern "C" {
     static kVTCompressionPropertyKey_MaxFrameDelayCount: CFStringRef;
     static kVTCompressionPropertyKey_AllowFrameReordering: CFStringRef;
     static kVTVideoEncoderSpecification_EnableLowLatencyRateControl: CFStringRef;
+    static kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: CFStringRef;
     static kVTCompressionPropertyKey_AverageBitRate: CFStringRef;
     static kVTCompressionPropertyKey_DataRateLimits: CFStringRef;
     static kVTCompressionPropertyKey_ColorPrimaries: CFStringRef;
@@ -304,10 +312,199 @@ struct VtCallbackCtx {
     output: Mutex<EncoderOutputState>,
 }
 
+/// Active HEVC chroma profile selected for Apple Silicon VideoToolbox encoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HevcChromaProfile {
+    /// Apple Silicon hardware HEVC Main 4:4:4 (full-resolution chroma for razor-sharp UI/code text).
+    Main444,
+    /// Apple Silicon hardware HEVC Main 4:2:2 10-bit (2× horizontal chroma resolution).
+    Main42210,
+    /// Standard HEVC Main 8-bit 4:2:0 (universal hardware decode compatibility).
+    Main420,
+}
+
+impl HevcChromaProfile {
+    fn vt_profile_cstr(self) -> Option<&'static std::ffi::CStr> {
+        match self {
+            Self::Main444 => Some(c"HEVC_Main444_AutoLevel"),
+            Self::Main42210 => Some(c"HEVC_Main42210_AutoLevel"),
+            Self::Main420 => None,
+        }
+    }
+}
+
+/// Probe Apple Silicon hardware VideoToolbox for the highest supported HEVC chroma profile
+/// (`HEVC_Main444_AutoLevel` -> `HEVC_Main42210_AutoLevel` -> `HEVC_Main_AutoLevel`), cached once per process.
+pub fn probe_hevc_high_chroma_profile() -> HevcChromaProfile {
+    static CACHED: std::sync::OnceLock<HevcChromaProfile> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        for candidate in [HevcChromaProfile::Main444, HevcChromaProfile::Main42210] {
+            if probe_vt_hevc_profile_supported(candidate) {
+                tracing::info!(profile = ?candidate, "Apple Silicon VideoToolbox hardware high-chroma HEVC supported");
+                return candidate;
+            }
+        }
+        HevcChromaProfile::Main420
+    })
+}
+
+fn probe_vt_hevc_profile_supported(profile: HevcChromaProfile) -> bool {
+    let Some(cstr) = profile.vt_profile_cstr() else {
+        return true;
+    };
+    unsafe {
+        let keys = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder];
+        let values = [kCFBooleanTrue as CFTypeRef];
+        let spec = CFDictionaryCreate(
+            kCFAllocatorDefault,
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
+            ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
+        );
+        let mut session: VTCompressionSessionRef = ptr::null_mut();
+        let create_st = VTCompressionSessionCreate(
+            kCFAllocatorDefault,
+            320,
+            240,
+            K_CM_VIDEO_CODEC_TYPE_HEVC,
+            spec,
+            ptr::null(),
+            kCFAllocatorDefault,
+            None,
+            ptr::null_mut(),
+            &mut session,
+        );
+        if !spec.is_null() {
+            CFRelease(spec as CFTypeRef);
+        }
+        if create_st != 0 || session.is_null() {
+            return false;
+        }
+        let cf_profile = CFStringCreateWithCString(kCFAllocatorDefault, cstr.as_ptr(), K_CF_STRING_ENCODING_UTF8);
+        let ok = if cf_profile.is_null() {
+            false
+        } else {
+            let set_st = VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, cf_profile as CFTypeRef);
+            CFRelease(cf_profile as CFTypeRef);
+            set_st == 0 && VTCompressionSessionPrepareToEncodeFrames(session) == 0
+        };
+        VTCompressionSessionInvalidate(session);
+        CFRelease(session as CFTypeRef);
+        ok
+    }
+}
+
+/// Race-free ScreenCaptureKit dirty-rectangle accumulator for automatic zero-copy ROI
+/// static lossless refreshes. When a full-frame crisp baseline has already been delivered
+/// and subsequent screen changes occupy <= 45% of the frame area (typing, terminal output,
+/// cursor/hover updates), static lossless refreshes crop ONLY the changed IOSurface region
+/// directly from the retained BGRA `CVPixelBuffer`.
+#[derive(Debug, Default)]
+struct DirtyRectTracker {
+    generation: u64,
+    bounds: Option<[f32; 4]>,
+    has_full_baseline: bool,
+}
+
+impl DirtyRectTracker {
+    const AA_PAD_PX: f32 = 8.0;
+    const DEFAULT_MAX_ROI_AREA_RATIO: f32 = 0.45;
+
+    fn record_pixel_rects(&mut self, rects: &[(f64, f64, f64, f64)], frame_w: u32, frame_h: u32) {
+        self.generation = self.generation.wrapping_add(1);
+        if frame_w == 0 || frame_h == 0 || rects.is_empty() {
+            // If SCK omitted dirty-rect metadata, conservatively mark full-frame dirty
+            // so we never skip refreshing a modified region.
+            self.bounds = Some([0.0, 0.0, 1.0, 1.0]);
+            return;
+        }
+        let fw = frame_w as f32;
+        let fh = frame_h as f32;
+        let pad_x = Self::AA_PAD_PX / fw;
+        let pad_y = Self::AA_PAD_PX / fh;
+        let mut min_x = 1.0_f32;
+        let mut min_y = 1.0_f32;
+        let mut max_x = 0.0_f32;
+        let mut max_y = 0.0_f32;
+        let mut any = false;
+
+        for &(x, y, w, h) in rects {
+            if !x.is_finite() || !y.is_finite() || !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+                continue;
+            }
+            // Guard against coordinate-space scale mismatches by falling back to full frame.
+            if x + w > f64::from(fw) * 1.05 || y + h > f64::from(fh) * 1.05 {
+                self.bounds = Some([0.0, 0.0, 1.0, 1.0]);
+                return;
+            }
+            let x0 = ((x as f32) / fw - pad_x).clamp(0.0, 1.0);
+            let y0 = ((y as f32) / fh - pad_y).clamp(0.0, 1.0);
+            let x1 = (((x + w) as f32) / fw + pad_x).clamp(0.0, 1.0);
+            let y1 = (((y + h) as f32) / fh + pad_y).clamp(0.0, 1.0);
+            if x1 > x0 && y1 > y0 {
+                min_x = min_x.min(x0);
+                min_y = min_y.min(y0);
+                max_x = max_x.max(x1);
+                max_y = max_y.max(y1);
+                any = true;
+            }
+        }
+        if !any {
+            self.bounds = Some([0.0, 0.0, 1.0, 1.0]);
+            return;
+        }
+        if let Some([bx, by, bw, bh]) = self.bounds {
+            min_x = min_x.min(bx);
+            min_y = min_y.min(by);
+            max_x = max_x.max((bx + bw).min(1.0));
+            max_y = max_y.max((by + bh).min(1.0));
+        }
+        self.bounds = Some([
+            min_x,
+            min_y,
+            (max_x - min_x).clamp(0.0, 1.0),
+            (max_y - min_y).clamp(0.0, 1.0),
+        ]);
+    }
+
+    fn snapshot_for_static_refresh(&self, max_area_ratio: f32) -> (u64, Option<[f32; 4]>) {
+        if !self.has_full_baseline {
+            return (self.generation, None);
+        }
+        let Some([x, y, w, h]) = self.bounds else {
+            return (self.generation, None);
+        };
+        if w > 0.0 && h > 0.0 && (w * h) <= max_area_ratio {
+            (self.generation, Some([x, y, w, h]))
+        } else {
+            (self.generation, None)
+        }
+    }
+
+    fn acknowledge_captured(&mut self, snapshot_gen: u64, full_frame: bool) {
+        if self.generation == snapshot_gen {
+            self.bounds = None;
+            if full_frame {
+                self.has_full_baseline = true;
+            }
+        }
+    }
+
+    fn reset_baseline(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.bounds = None;
+        self.has_full_baseline = false;
+    }
+}
+
 struct VtEncoder {
     session: VTCompressionSessionRef,
     #[allow(dead_code)]
     codec: EncodedCodec,
+    #[allow(dead_code)]
+    hevc_profile: HevcChromaProfile,
     width: u32,
     height: u32,
     last_live_sample: Option<Instant>,
@@ -318,12 +515,14 @@ unsafe impl Send for VtEncoder {}
 unsafe impl Sync for VtEncoder {}
 
 impl VtEncoder {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         width: u32,
         height: u32,
         codec: EncodedCodec,
         bitrate_bps: u32,
         max_fps: u32,
+        hevc_high_chroma: bool,
         unit_tx: mpsc::Sender<EncodedUnit>,
         pipeline: Arc<PipelineState>,
     ) -> Result<Self> {
@@ -335,6 +534,11 @@ impl VtEncoder {
             EncodedCodec::HevcAnnexB => K_CM_VIDEO_CODEC_TYPE_HEVC,
             _ => K_CM_VIDEO_CODEC_TYPE_H264,
         };
+        let desired_hevc_profile = if normalized_codec == EncodedCodec::HevcAnnexB && hevc_high_chroma {
+            probe_hevc_high_chroma_profile()
+        } else {
+            HevcChromaProfile::Main420
+        };
         let w = (width.max(2) & !1) as i32;
         let h = (height.max(2) & !1) as i32;
         let mut ctx = Box::new(VtCallbackCtx {
@@ -344,7 +548,7 @@ impl VtEncoder {
             output: Mutex::new(EncoderOutputState::default()),
         });
         let ctx_ptr = &mut *ctx as *mut VtCallbackCtx as *mut c_void;
-        let prepare = |specification| unsafe {
+        let prepare = |specification, hevc_profile: HevcChromaProfile| unsafe {
             let mut session: VTCompressionSessionRef = ptr::null_mut();
             let status = VTCompressionSessionCreate(
                 kCFAllocatorDefault,
@@ -398,11 +602,42 @@ impl VtEncoder {
                 kVTCompressionPropertyKey_YCbCrMatrix,
                 kCVImageBufferYCbCrMatrix_ITU_R_709_2 as CFTypeRef,
             );
-            let profile = match normalized_codec {
-                EncodedCodec::HevcAnnexB => kVTProfileLevel_HEVC_Main_AutoLevel,
-                _ => kVTProfileLevel_H264_High_AutoLevel,
-            };
-            let _ = VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, profile as CFTypeRef);
+            let mut actual_hevc_profile = HevcChromaProfile::Main420;
+            match normalized_codec {
+                EncodedCodec::HevcAnnexB => {
+                    let mut applied = false;
+                    if let Some(cstr) = hevc_profile.vt_profile_cstr() {
+                        let cf_prof =
+                            CFStringCreateWithCString(kCFAllocatorDefault, cstr.as_ptr(), K_CF_STRING_ENCODING_UTF8);
+                        if !cf_prof.is_null() {
+                            if VTSessionSetProperty(
+                                session,
+                                kVTCompressionPropertyKey_ProfileLevel,
+                                cf_prof as CFTypeRef,
+                            ) == 0
+                            {
+                                actual_hevc_profile = hevc_profile;
+                                applied = true;
+                            }
+                            CFRelease(cf_prof as CFTypeRef);
+                        }
+                    }
+                    if !applied {
+                        let _ = VTSessionSetProperty(
+                            session,
+                            kVTCompressionPropertyKey_ProfileLevel,
+                            kVTProfileLevel_HEVC_Main_AutoLevel as CFTypeRef,
+                        );
+                    }
+                }
+                _ => {
+                    let _ = VTSessionSetProperty(
+                        session,
+                        kVTCompressionPropertyKey_ProfileLevel,
+                        kVTProfileLevel_H264_High_AutoLevel as CFTypeRef,
+                    );
+                }
+            }
             let clamped_bps = bitrate_bps.clamp(100_000, 100_000_000);
             set_cf_i32(session, kVTCompressionPropertyKey_AverageBitRate, clamped_bps as i32);
             set_data_rate_limits(session, clamped_bps);
@@ -419,44 +654,60 @@ impl VtEncoder {
                     "VTCompressionSessionPrepareToEncodeFrames failed with OSStatus {prep}"
                 ));
             }
-            Ok(session)
+            Ok((session, actual_hevc_profile))
         };
 
         // Enable low-latency rate control for BOTH H.264 and HEVC (with clean fallback
-        // if an older macOS / Intel encoder rejects the specification dictionary).
-        let low_latency = unsafe {
-            let keys = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl];
-            let values = [kCFBooleanTrue as CFTypeRef];
-            let specification = CFDictionaryCreate(
-                kCFAllocatorDefault,
-                keys.as_ptr(),
-                values.as_ptr(),
-                1,
-                ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
-                ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
-            );
-            if specification.is_null() {
-                None
-            } else {
-                let result = prepare(specification);
-                CFRelease(specification as CFTypeRef);
-                match result {
-                    Ok(session) => Some(session),
-                    Err(error) => {
-                        tracing::debug!(%error, codec = ?normalized_codec, "VideoToolbox low-latency mode unavailable");
-                        None
+        // to standard HEVC Main 4:2:0 or non-low-latency if an encoder rejects a spec).
+        let try_open = |hevc_profile: HevcChromaProfile| -> Result<(VTCompressionSessionRef, HevcChromaProfile)> {
+            let low_latency = unsafe {
+                let keys = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl];
+                let values = [kCFBooleanTrue as CFTypeRef];
+                let specification = CFDictionaryCreate(
+                    kCFAllocatorDefault,
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
+                    ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
+                );
+                if specification.is_null() {
+                    None
+                } else {
+                    let result = prepare(specification, hevc_profile);
+                    CFRelease(specification as CFTypeRef);
+                    match result {
+                        Ok(pair) => Some(pair),
+                        Err(error) => {
+                            tracing::debug!(%error, codec = ?normalized_codec, profile = ?hevc_profile, "VideoToolbox low-latency mode unavailable");
+                            None
+                        }
                     }
                 }
+            };
+            match low_latency {
+                Some(pair) => Ok(pair),
+                None => prepare(ptr::null(), hevc_profile),
             }
         };
-        let session = match low_latency {
-            Some(session) => session,
-            None => prepare(ptr::null())?,
+
+        let (session, active_hevc_profile) = match try_open(desired_hevc_profile) {
+            Ok(pair) => pair,
+            Err(err) if desired_hevc_profile != HevcChromaProfile::Main420 => {
+                tracing::debug!(
+                    %err,
+                    desired = ?desired_hevc_profile,
+                    "VideoToolbox high-chroma HEVC unavailable for geometry; falling back to Main 4:2:0"
+                );
+                try_open(HevcChromaProfile::Main420)?
+            }
+            Err(err) => return Err(err),
         };
 
         Ok(Self {
             session,
             codec: normalized_codec,
+            hevc_profile: active_hevc_profile,
             width: w as u32,
             height: h as u32,
             last_live_sample: None,
@@ -752,6 +1003,7 @@ unsafe extern "C" fn vt_output_callback(
         codec: ctx.codec,
         is_keyframe,
         is_config_change: std::mem::take(&mut output.pending_config_change),
+        is_roi: false,
         width: meta.width,
         height: meta.height,
         capture_ts_us: meta.capture_ts_us,
@@ -1296,6 +1548,7 @@ struct StreamSharedState {
     observer_unit_tx: mpsc::Sender<EncodedUnit>,
     audio_tx: mpsc::Sender<EncodedUnit>,
     damage_signal: Option<Arc<DamageSignal>>,
+    dirty_tracker: Arc<Mutex<DirtyRectTracker>>,
     latest_frame: Arc<Mutex<Option<RetainedPixelBuffer>>>,
     pending_config_change: AtomicBool,
     geometry_epoch: AtomicU32,
@@ -1494,6 +1747,7 @@ impl MacVideoSource {
             config.preferred_codec,
             config.max_bitrate_bps,
             config.max_fps,
+            config.sharp_text && config.hevc_high_chroma,
             unit_tx.clone(),
             Arc::clone(&pipeline),
         )?;
@@ -1508,6 +1762,7 @@ impl MacVideoSource {
                 spec.preferred_codec,
                 spec.max_bitrate_bps,
                 spec.max_fps,
+                false,
                 observer_unit_tx.clone(),
                 obs_pipeline,
             )
@@ -1534,6 +1789,7 @@ impl MacVideoSource {
             observer_unit_tx,
             audio_tx,
             damage_signal: display_frame.as_ref().map(|_| Arc::new(DamageSignal::new())),
+            dirty_tracker: Arc::new(Mutex::new(DirtyRectTracker::default())),
             latest_frame: Arc::new(Mutex::new(None)),
             pending_config_change: AtomicBool::new(false),
             geometry_epoch: AtomicU32::new(1),
@@ -1676,7 +1932,15 @@ impl MacVideoSource {
         let enc_rebuild = prev.width != config.width
             || prev.height != config.height
             || prev.preferred_codec != config.preferred_codec
-            || prev.sharp_text != config.sharp_text;
+            || prev.sharp_text != config.sharp_text
+            || prev.hevc_high_chroma != config.hevc_high_chroma;
+        if enc_rebuild || sc_dirty {
+            shared
+                .dirty_tracker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .reset_baseline();
+        }
         if enc_rebuild || fps_changed || prev.max_bitrate_bps != config.max_bitrate_bps {
             let mut enc = shared.encoder.lock().unwrap_or_else(|p| p.into_inner());
             if enc_rebuild {
@@ -1686,6 +1950,7 @@ impl MacVideoSource {
                     config.preferred_codec,
                     config.max_bitrate_bps,
                     config.max_fps,
+                    config.sharp_text && config.hevc_high_chroma,
                     shared.unit_tx.clone(),
                     Arc::clone(&shared.pipeline),
                 )?;
@@ -1710,6 +1975,7 @@ impl MacVideoSource {
                     spec.preferred_codec,
                     spec.max_bitrate_bps,
                     spec.max_fps,
+                    false,
                     shared.observer_unit_tx.clone(),
                     obs_pipeline,
                 ) {
@@ -1825,22 +2091,29 @@ fn handle_sc_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
         }
     }
 
+    // Harvest ScreenCaptureKit dirty rects once per captured frame (zero extra OS call):
+    // feeds both zero-copy automatic ROI lossless sharpening AND armed damage watchers.
+    let sc_dirty_rects: Vec<(f64, f64, f64, f64)> = sample
+        .dirty_rects()
+        .map(|rects| {
+            rects
+                .iter()
+                .map(|r| (r.origin.x, r.origin.y, r.size.width, r.size.height))
+                .collect()
+        })
+        .unwrap_or_default();
+    state
+        .dirty_tracker
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .record_pixel_rects(&sc_dirty_rects, pb_w, pb_h);
+
     if let Some(sig) = state.damage_signal.as_ref().filter(|sig| sig.has_pending_arms()) {
         if let Some(digest) = pixel_buffer_digest(raw_ptr) {
-            let dirty_rects: Vec<Region> = sample
-                .dirty_rects()
-                .map(|rects| {
-                    rects
-                        .iter()
-                        .map(|r| Region {
-                            x: r.origin.x,
-                            y: r.origin.y,
-                            width: r.size.width,
-                            height: r.size.height,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let dirty_rects: Vec<Region> = sc_dirty_rects
+                .iter()
+                .map(|&(x, y, width, height)| Region { x, y, width, height })
+                .collect();
 
             sig.frame(digest, (!dirty_rects.is_empty()).then_some(dirty_rects.as_slice()));
         }
@@ -1946,10 +2219,16 @@ fn submit_buffer_to_encoder(
             cfg.preferred_codec,
             cfg.max_bitrate_bps,
             cfg.max_fps,
+            cfg.sharp_text && cfg.hevc_high_chroma,
             state.unit_tx.clone(),
             Arc::clone(&state.pipeline),
         ) {
             *enc = new_enc;
+            state
+                .dirty_tracker
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .reset_baseline();
             state.geometry_epoch.fetch_add(1, Ordering::AcqRel);
             is_config_change = true;
         }
@@ -2043,6 +2322,7 @@ fn dispatch_sc_audio_input(
                     codec: EncodedCodec::AudioOpus,
                     is_keyframe: false,
                     is_config_change: false,
+                    is_roi: false,
                     width: 1,
                     height: 1,
                     capture_ts_us: frame.capture_ts_us,
@@ -2107,6 +2387,7 @@ fn dispatch_sc_audio_input(
         codec: EncodedCodec::AudioPcm16,
         is_keyframe: false,
         is_config_change: false,
+        is_roi: false,
         width: 1,
         height: 1,
         capture_ts_us,
@@ -2296,10 +2577,30 @@ impl NativeVideoSource for MacVideoSource {
             .shared
             .as_ref()
             .and_then(|s| s.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone());
+        let tracker = self.shared.as_ref().map(|s| Arc::clone(&s.dirty_tracker));
+        let (dirty_snapshot, effective_roi) = match (roi, &tracker) {
+            (Some(explicit), _) => (None, Some(explicit)),
+            (None, Some(tr)) => {
+                let (gen, auto_roi) = tr
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+                (Some((gen, auto_roi.is_none())), auto_roi)
+            }
+            (None, None) => (None, None),
+        };
         let target = self.target;
 
         tokio::task::spawn_blocking(move || {
-            capture_original_bgra_or_latest_lossless(target, latest, roi, capture_ts_us, epoch)
+            let res = capture_original_bgra_or_latest_lossless(target, latest, effective_roi, capture_ts_us, epoch);
+            if res.is_ok() {
+                if let (Some((gen, full_frame)), Some(tr)) = (dirty_snapshot, tracker) {
+                    tr.lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .acknowledge_captured(gen, full_frame);
+                }
+            }
+            res
         })
         .await
         .map_err(|e| anyhow!("lossless capture task failed: {e}"))?
@@ -2308,11 +2609,31 @@ impl NativeVideoSource for MacVideoSource {
     fn start_lossless_refresh(&self, roi: Option<[f32; 4]>) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
         let state = self.shared.as_ref()?;
         let latest = state.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let tracker = Arc::clone(&state.dirty_tracker);
+        let (dirty_snapshot, effective_roi) = match roi {
+            Some(explicit) => (None, Some(explicit)),
+            None => {
+                let (gen, auto_roi) = tracker
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+                (Some((gen, auto_roi.is_none())), auto_roi)
+            }
+        };
         let epoch = self.current_geometry_epoch();
         let capture_ts_us = monotonic_now_us();
         let target = self.target;
         Some(state.runtime.spawn_blocking(move || {
-            capture_original_bgra_or_latest_lossless(target, latest, roi, capture_ts_us, epoch)
+            let res = capture_original_bgra_or_latest_lossless(target, latest, effective_roi, capture_ts_us, epoch);
+            if res.is_ok() {
+                if let Some((gen, full_frame)) = dirty_snapshot {
+                    tracker
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .acknowledge_captured(gen, full_frame);
+                }
+            }
+            res
         }))
     }
 
@@ -2320,6 +2641,11 @@ impl NativeVideoSource for MacVideoSource {
         let Some(shared) = &self.shared else {
             return;
         };
+        shared
+            .dirty_tracker
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .reset_baseline();
         shared.pipeline.force_idr.store(true, Ordering::Release);
         // Prefer the next capture frame during motion. An idle source may not
         // deliver one, so encode the cached surface after a short wait.
@@ -2395,6 +2721,7 @@ fn capture_original_bgra_or_latest_lossless(
                 codec: EncodedCodec::PngLossless,
                 is_keyframe: true,
                 is_config_change: false,
+                is_roi: roi.is_some(),
                 width: crop.crop_w.min(u16::MAX as u32) as u16,
                 height: crop.crop_h.min(u16::MAX as u32) as u16,
                 capture_ts_us,
@@ -2434,6 +2761,7 @@ fn lossless_unit(
         codec: EncodedCodec::PngLossless,
         is_keyframe: true,
         is_config_change: false,
+        is_roi: roi.is_some(),
         width: crop.crop_w.min(u16::MAX as u32) as u16,
         height: crop.crop_h.min(u16::MAX as u32) as u16,
         capture_ts_us,
@@ -2550,8 +2878,17 @@ mod tests {
     fn videotoolbox_encodes_synthetic_nv12_to_annex_b_h264_and_hevc() {
         for codec in [EncodedCodec::H264AnnexB, EncodedCodec::HevcAnnexB] {
             let (tx, mut rx) = mpsc::channel(8);
-            let encoder =
-                VtEncoder::new(320, 240, codec, 1_500_000, 60, tx, Arc::new(PipelineState::default())).unwrap();
+            let encoder = VtEncoder::new(
+                320,
+                240,
+                codec,
+                1_500_000,
+                60,
+                false,
+                tx,
+                Arc::new(PipelineState::default()),
+            )
+            .unwrap();
             let pb = CVPixelBuffer::create(320, 240, 0x3432_3076).unwrap();
             {
                 let mut guard = pb.lock_read_write().unwrap();
@@ -2594,6 +2931,7 @@ mod tests {
             EncodedCodec::H264AnnexB,
             1_500_000,
             60,
+            false,
             tx,
             Arc::clone(&pipeline),
         )
@@ -2866,6 +3204,164 @@ mod tests {
             scalar_us,
             png_us,
             hd_png.len(),
+        );
+    }
+
+    #[test]
+    fn dirty_rect_tracker_unions_pads_falls_back_on_large_area_and_handles_in_flight_generation() {
+        let mut tr = DirtyRectTracker::default();
+        // Before the first full crisp baseline is delivered, static refresh must be full-frame.
+        tr.record_pixel_rects(&[(100.0, 200.0, 200.0, 40.0)], 1920, 1080);
+        let (gen0, roi0) = tr.snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+        assert!(roi0.is_none(), "initial baseline refresh must cover the entire frame");
+        tr.acknowledge_captured(gen0, true);
+        assert!(tr.has_full_baseline);
+
+        // Two small typing dirty rects union into a compact normalized ROI with 8px AA padding.
+        tr.record_pixel_rects(&[(400.0, 500.0, 120.0, 28.0)], 1920, 1080);
+        tr.record_pixel_rects(&[(510.0, 500.0, 90.0, 32.0)], 1920, 1080);
+        let (gen1, roi1) = tr.snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+        let [rx, ry, rw, rh] = roi1.expect("compact dirty region must produce automatic ROI");
+        assert!(rx < 400.0 / 1920.0 && ry < 500.0 / 1080.0);
+        assert!(rw * rh < 0.05);
+
+        // Simulate a new frame arriving while the ROI PNG was encoding: stale ack must NOT wipe new dirt.
+        tr.record_pixel_rects(&[(800.0, 700.0, 100.0, 30.0)], 1920, 1080);
+        tr.acknowledge_captured(gen1, false);
+        let (gen2, roi2) = tr.snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+        let [rx2, ry2, rw2, rh2] = roi2.expect("in-flight dirty region must remain intact for next settle");
+        assert!(rx2 <= rx && ry2 <= ry);
+        assert!(rx2 + rw2 >= 900.0 / 1920.0 && ry2 + rh2 >= 730.0 / 1080.0);
+        tr.acknowledge_captured(gen2, false);
+        assert!(tr.bounds.is_none());
+
+        // Large scroll (>45% frame area) falls back cleanly to full-frame lossless refresh.
+        tr.record_pixel_rects(&[(0.0, 0.0, 1600.0, 900.0)], 1920, 1080);
+        let (_, roi_large) = tr.snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+        assert!(roi_large.is_none(), "large dirty area should fall back to full-frame");
+
+        // Viewer join / IDR reset clears baseline so next settle delivers full frame.
+        tr.reset_baseline();
+        assert!(!tr.has_full_baseline);
+    }
+
+    #[test]
+    fn dirty_roi_lossless_crop_dramatically_shrinks_1080p_bgra_png_and_sets_is_roi() {
+        let pb = CVPixelBuffer::create(1920, 1080, 0x4247_5241).unwrap();
+        {
+            let mut guard = pb.lock_read_write().unwrap();
+            if let Some(buf) = guard.as_slice_mut() {
+                // Fill with realistic colorful code-like pattern so PNG payload is non-trivial.
+                for (i, px) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    px[0] = ((i * 7) % 251) as u8;
+                    px[1] = ((i / 1920) % 251) as u8;
+                    px[2] = ((i * 13) % 251) as u8;
+                    px[3] = 255;
+                }
+            }
+        }
+        let retained = unsafe { RetainedPixelBuffer::retain_raw(pb.as_ptr()).unwrap() };
+
+        let t_full = Instant::now();
+        let full_unit = lossless_unit(retained.clone(), None, 1000, 1).unwrap();
+        let full_us = t_full.elapsed().as_micros();
+        assert!(!full_unit.is_roi);
+        assert_eq!((full_unit.width, full_unit.height), (1920, 1080));
+
+        // Simulate typing a single line (320x48 region) captured via DirtyRectTracker.
+        let mut tr = DirtyRectTracker {
+            has_full_baseline: true,
+            ..DirtyRectTracker::default()
+        };
+        tr.record_pixel_rects(&[(400.0, 520.0, 320.0, 48.0)], 1920, 1080);
+        let (_, roi) = tr.snapshot_for_static_refresh(DirtyRectTracker::DEFAULT_MAX_ROI_AREA_RATIO);
+        let roi = roi.expect("typing dirty rect must resolve to compact ROI");
+
+        let t_roi = Instant::now();
+        let roi_unit = lossless_unit(retained, Some(roi), 2000, 1).unwrap();
+        let roi_us = t_roi.elapsed().as_micros();
+        assert!(roi_unit.is_roi);
+        let (rx, ry, fw, fh) = ramulus_computer_core::stream_engine::decode_roi_header(&roi_unit.data)
+            .expect("ROI payload must carry valid 8-byte header");
+        assert_eq!((fw, fh), (1920, 1080));
+        assert!(rx <= 400 && ry <= 520);
+        assert!(roi_unit.width >= 320 && roi_unit.width < 400);
+        assert!(roi_unit.height >= 48 && roi_unit.height < 100);
+        assert!(
+            roi_unit.data.len() * 10 < full_unit.data.len(),
+            "dirty ROI PNG ({}B) should be >10x smaller than full 1080p PNG ({}B)",
+            roi_unit.data.len(),
+            full_unit.data.len()
+        );
+        eprintln!(
+            "[bench dirty-ROI 1920x1080] full: {}us ({}B) vs dirty-ROI {}x{}: {}us ({}B, {:.1}x smaller)",
+            full_us,
+            full_unit.data.len(),
+            roi_unit.width,
+            roi_unit.height,
+            roi_us,
+            roi_unit.data.len(),
+            full_unit.data.len() as f64 / roi_unit.data.len().max(1) as f64,
+        );
+    }
+
+    #[test]
+    fn videotoolbox_probes_and_encodes_hevc_444_on_bgra_or_falls_back_cleanly() {
+        let probed = probe_hevc_high_chroma_profile();
+        let (tx, mut rx) = mpsc::channel(8);
+        let encoder = VtEncoder::new(
+            320,
+            240,
+            EncodedCodec::HevcAnnexB,
+            2_500_000,
+            60,
+            true,
+            tx,
+            Arc::new(PipelineState::default()),
+        )
+        .expect("VtEncoder high-chroma HEVC must succeed or cleanly fall back to Main");
+        assert_eq!(encoder.codec, EncodedCodec::HevcAnnexB);
+        let pb = CVPixelBuffer::create(320, 240, 0x4247_5241).unwrap();
+        {
+            let mut guard = pb.lock_read_write().unwrap();
+            if let Some(buf) = guard.as_slice_mut() {
+                for (i, px) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    px[0] = (i % 255) as u8;
+                    px[1] = 200;
+                    px[2] = 90;
+                    px[3] = 255;
+                }
+            }
+        }
+        encoder
+            .encode(
+                pb.as_ptr(),
+                16_667,
+                16_667,
+                true,
+                PendingFrameMeta {
+                    width: 320,
+                    height: 240,
+                    capture_ts_us: 16_667,
+                    geometry_epoch: 1,
+                    is_config_change: false,
+                    submitted_at: Instant::now(),
+                },
+            )
+            .unwrap();
+        encoder.flush();
+        let unit = rx
+            .try_recv()
+            .expect("VideoToolbox high-chroma HEVC must emit Annex-B frame");
+        assert_eq!(unit.codec, EncodedCodec::HevcAnnexB);
+        assert!(unit.is_keyframe);
+        assert!(unit.data.starts_with(&[0x00, 0x00, 0x00, 0x01]));
+        eprintln!(
+            "[bench HEVC high-chroma] probed={:?}, active={:?}, frame={}B, encode={}us",
+            probed,
+            encoder.hevc_profile,
+            unit.data.len(),
+            unit.encode_us,
         );
     }
 }

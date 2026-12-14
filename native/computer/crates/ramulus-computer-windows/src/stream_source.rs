@@ -796,6 +796,7 @@ mod imp {
                                                                 codec: enc.codec,
                                                                 is_keyframe: kf,
                                                                 is_config_change: cfg_changed,
+                                                                is_roi: false,
                                                                 width: enc.width.min(u16::MAX as u32) as u16,
                                                                 height: enc.height.min(u16::MAX as u32) as u16,
                                                                 capture_ts_us: ts_us,
@@ -866,6 +867,7 @@ mod imp {
                                                                                         codec: e2.codec,
                                                                                         is_keyframe: o_kf,
                                                                                         is_config_change: false,
+                                                                                        is_roi: false,
                                                                                         width: e2
                                                                                             .width
                                                                                             .min(u16::MAX as u32)
@@ -912,6 +914,7 @@ mod imp {
                                                     codec: EncodedCodec::PngLossless,
                                                     is_keyframe: true,
                                                     is_config_change: cfg_changed,
+                                                    is_roi: false,
                                                     width: pw.min(u16::MAX as u32) as u16,
                                                     height: ph.min(u16::MAX as u32) as u16,
                                                     capture_ts_us: ts_us,
@@ -1021,6 +1024,7 @@ mod imp {
                         codec: EncodedCodec::PngLossless,
                         is_keyframe: true,
                         is_config_change: false,
+                        is_roi: roi.is_some(),
                         width: pw.min(u16::MAX as u32) as u16,
                         height: ph.min(u16::MAX as u32) as u16,
                         capture_ts_us,
@@ -1048,6 +1052,7 @@ mod imp {
                     codec: EncodedCodec::PngLossless,
                     is_keyframe: true,
                     is_config_change: false,
+                    is_roi: roi.is_some(),
                     width: pw.min(u16::MAX as u32) as u16,
                     height: ph.min(u16::MAX as u32) as u16,
                     capture_ts_us,

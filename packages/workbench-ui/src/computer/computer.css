@@ -1098,6 +1098,62 @@ button.comp-hud-stop {
   --comp-click-color: var(--status-attention);
 }
 
+.comp-ripple.is-predicted {
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  border-width: 1.5px;
+  animation-duration: var(--motion-fast, 180ms);
+}
+
+/* Zero-latency local cursor prediction reticle (remote / >=35ms RTT sessions only) */
+.comp-pred-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  margin-top: -8px;
+  pointer-events: none;
+  z-index: 8;
+  will-change: left, top, opacity, transform;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition: transform var(--motion-fast, 120ms) var(--ease-standard);
+}
+
+.comp-pred-cursor[data-active="false"] {
+  visibility: hidden;
+}
+
+.comp-pred-cursor[data-pressed="true"] {
+  transform: translate3d(0, 0, 0) scale(0.78);
+}
+
+.comp-pred-cursor-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-round);
+  border: 1.5px solid var(--brand-accent);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.88),
+    0 1px 4px rgba(0, 0, 0, 0.36);
+}
+
+.comp-pred-cursor-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  margin-top: -2.5px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92);
+}
+
 @keyframes comp-ripple {
   from {
     transform: scale(0.68);
@@ -2238,6 +2294,7 @@ button.comp-hud-stop {
   .comp-fdock-sheet-wrap,
   .comp-fdock-panel,
   .comp-stage-telemetry,
+  .comp-pred-cursor,
   .comp-stage-banners {
     transition: none;
   }

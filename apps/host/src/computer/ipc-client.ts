@@ -935,6 +935,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       maxBitrateBps?: number;
       losslessDelayMs?: number;
       chromaMode?: "420" | "444";
+      hevcHighChroma?: boolean;
       audioEnabled?: boolean;
       audioCodec?: "opus" | "pcm16";
       mediaChannelId?: string;

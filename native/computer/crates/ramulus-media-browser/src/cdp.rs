@@ -26,8 +26,141 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::jpeg_meta::probe_image_dimensions;
 
 const MAX_IN_FLIGHT_CDP_ACKS: usize = 3;
-const MOTION_WINDOW_MS: u128 = 400;
-const MOTION_FRAMES_THRESHOLD: usize = 6; // >= 15 FPS active motion -> flag dynamic video candidate
+const ESCALATE_WINDOW_MS: u64 = 500;
+const ESCALATE_MIN_FRAMES: usize = 5;
+const ESCALATE_MIN_SPAN_MS: u64 = 250;
+const DEESCALATE_IDLE_MS: u64 = 350;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserStreamMode {
+    #[default]
+    StillJpeg,
+    DynamicH264,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BrowserEscalatorTransition {
+    pub mode: BrowserStreamMode,
+    pub changed: bool,
+    pub fps: u32,
+    pub needs_crisp_settle_frame: bool,
+}
+
+/// Hysteresis motion escalator (`StillJpeg` <-> `DynamicH264`) matching
+/// `BrowserMotionEscalator` in `packages/core/src/browser-stream.ts`.
+#[derive(Debug, Default)]
+pub struct BrowserMotionEscalator {
+    frame_timestamps_ms: VecDeque<u64>,
+    wheel_timestamps_ms: VecDeque<u64>,
+    mode: BrowserStreamMode,
+    last_activity_ms: Option<u64>,
+}
+
+impl BrowserMotionEscalator {
+    pub fn current_mode(&self) -> BrowserStreamMode {
+        self.mode
+    }
+
+    pub fn record_wheel(&mut self, now_ms: u64) {
+        self.last_activity_ms = Some(self.last_activity_ms.map_or(now_ms, |prev| prev.max(now_ms)));
+        self.wheel_timestamps_ms.push_back(now_ms);
+        self.prune(now_ms);
+    }
+
+    pub fn record_frame(&mut self, now_ms: u64, client_supports_h264: bool) -> BrowserEscalatorTransition {
+        self.last_activity_ms = Some(self.last_activity_ms.map_or(now_ms, |prev| prev.max(now_ms)));
+        self.frame_timestamps_ms.push_back(now_ms);
+        self.prune(now_ms);
+
+        let fps = self.estimate_fps();
+        if !client_supports_h264 {
+            let changed = self.mode != BrowserStreamMode::StillJpeg;
+            self.mode = BrowserStreamMode::StillJpeg;
+            return BrowserEscalatorTransition {
+                mode: BrowserStreamMode::StillJpeg,
+                changed,
+                fps,
+                needs_crisp_settle_frame: false,
+            };
+        }
+
+        let span_ms = self
+            .frame_timestamps_ms
+            .front()
+            .map_or(0, |first| now_ms.saturating_sub(*first));
+        let sustained_motion = self.frame_timestamps_ms.len() >= ESCALATE_MIN_FRAMES && span_ms >= ESCALATE_MIN_SPAN_MS;
+        let scroll_burst = self.wheel_timestamps_ms.len() >= 2 && self.frame_timestamps_ms.len() >= 2;
+
+        if self.mode == BrowserStreamMode::StillJpeg && (sustained_motion || scroll_burst) {
+            self.mode = BrowserStreamMode::DynamicH264;
+            return BrowserEscalatorTransition {
+                mode: BrowserStreamMode::DynamicH264,
+                changed: true,
+                fps,
+                needs_crisp_settle_frame: false,
+            };
+        }
+
+        BrowserEscalatorTransition {
+            mode: self.mode,
+            changed: false,
+            fps,
+            needs_crisp_settle_frame: false,
+        }
+    }
+
+    pub fn check_idle(&mut self, now_ms: u64) -> BrowserEscalatorTransition {
+        self.prune(now_ms);
+        let fps = self.estimate_fps();
+        if self.mode == BrowserStreamMode::DynamicH264
+            && self
+                .last_activity_ms
+                .is_some_and(|last| now_ms.saturating_sub(last) >= DEESCALATE_IDLE_MS)
+        {
+            self.mode = BrowserStreamMode::StillJpeg;
+            return BrowserEscalatorTransition {
+                mode: BrowserStreamMode::StillJpeg,
+                changed: true,
+                fps: 0,
+                needs_crisp_settle_frame: true,
+            };
+        }
+        BrowserEscalatorTransition {
+            mode: self.mode,
+            changed: false,
+            fps,
+            needs_crisp_settle_frame: false,
+        }
+    }
+
+    fn prune(&mut self, now_ms: u64) {
+        while self
+            .frame_timestamps_ms
+            .front()
+            .is_some_and(|&t| now_ms.saturating_sub(t) > ESCALATE_WINDOW_MS)
+        {
+            self.frame_timestamps_ms.pop_front();
+        }
+        while self
+            .wheel_timestamps_ms
+            .front()
+            .is_some_and(|&t| now_ms.saturating_sub(t) > 250)
+        {
+            self.wheel_timestamps_ms.pop_front();
+        }
+    }
+
+    fn estimate_fps(&self) -> u32 {
+        if self.frame_timestamps_ms.len() < 2 {
+            return 0;
+        }
+        let first = *self.frame_timestamps_ms.front().unwrap_or(&0);
+        let last = *self.frame_timestamps_ms.back().unwrap_or(&0);
+        let span_ms = last.saturating_sub(first).max(1);
+        (((self.frame_timestamps_ms.len() - 1) as u64 * 1000) / span_ms) as u32
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,7 +259,8 @@ pub fn spawn_cdp_screencast(
         }
         rpc_id += 1;
 
-        let mut recent_frames: VecDeque<Instant> = VecDeque::with_capacity(16);
+        let stream_started = Instant::now();
+        let mut escalator = BrowserMotionEscalator::default();
         let mut pending_acks: VecDeque<i64> = VecDeque::with_capacity(8);
 
         loop {
@@ -201,15 +335,9 @@ pub fn spawn_cdp_screencast(
                     let zoom_x1000 = (page_scale.clamp(0.1, 16.0) * 1000.0).round() as u16;
 
                     let (img_w, img_h) = probe_image_dimensions(&raw_jpeg).unwrap_or((css_w.max(1), css_h.max(1)));
-                    let now = Instant::now();
-                    recent_frames.push_back(now);
-                    while recent_frames
-                        .front()
-                        .is_some_and(|t| now.duration_since(*t).as_millis() > MOTION_WINDOW_MS)
-                    {
-                        recent_frames.pop_front();
-                    }
-                    let is_dynamic_motion = recent_frames.len() >= MOTION_FRAMES_THRESHOLD;
+                    let now_ms = stream_started.elapsed().as_millis() as u64;
+                    let esc = escalator.record_frame(now_ms, true);
+                    let is_dynamic_motion = esc.mode == BrowserStreamMode::DynamicH264;
 
                     let seq = frame_seq.fetch_add(1, Ordering::Relaxed);
                     let mut v2 = MediaFrameMeta::new_v2(
@@ -291,4 +419,51 @@ pub fn build_browser_media_frame(input: BrowserFrameInput, seq: u32, generation:
 #[allow(dead_code)]
 fn _keep_duration_used() -> Duration {
     Duration::from_millis(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn motion_escalator_hysteresis_matches_ts_contract() {
+        let mut esc = BrowserMotionEscalator::default();
+        assert_eq!(esc.current_mode(), BrowserStreamMode::StillJpeg);
+        // Legacy client stays in StillJpeg even under sustained 50 FPS
+        for t in (0..=400).step_by(20) {
+            assert_eq!(esc.record_frame(t, false).mode, BrowserStreamMode::StillJpeg);
+        }
+
+        let mut esc = BrowserMotionEscalator::default();
+        assert_eq!(esc.record_frame(100, true).mode, BrowserStreamMode::StillJpeg);
+        assert_eq!(esc.record_frame(160, true).mode, BrowserStreamMode::StillJpeg);
+        let mut escalated = false;
+        for t in [220, 290, 360] {
+            let tr = esc.record_frame(t, true);
+            if tr.changed && tr.mode == BrowserStreamMode::DynamicH264 {
+                escalated = true;
+            }
+        }
+        assert!(escalated);
+        assert_eq!(esc.current_mode(), BrowserStreamMode::DynamicH264);
+
+        // Still active before 350ms quiet
+        assert_eq!(
+            esc.check_idle(360 + DEESCALATE_IDLE_MS - 10).mode,
+            BrowserStreamMode::DynamicH264
+        );
+        // Settles back to crisp StillJpeg after 350ms idle
+        let settled = esc.check_idle(360 + DEESCALATE_IDLE_MS);
+        assert_eq!(settled.mode, BrowserStreamMode::StillJpeg);
+        assert!(settled.changed);
+        assert!(settled.needs_crisp_settle_frame);
+
+        // Scroll burst escalates quickly
+        esc.record_wheel(2000);
+        esc.record_wheel(2030);
+        esc.record_frame(2040, true);
+        let wheel_esc = esc.record_frame(2060, true);
+        assert_eq!(wheel_esc.mode, BrowserStreamMode::DynamicH264);
+        assert!(wheel_esc.changed);
+    }
 }
