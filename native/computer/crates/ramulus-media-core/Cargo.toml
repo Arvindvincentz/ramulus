@@ -11,6 +11,7 @@ description = "Zero-copy media framing, multi-rendition scheduling, BWE, and sub
 [dependencies]
 anyhow = { workspace = true }
 bytes = { workspace = true }
+rusty-opus = { workspace = true }
 serde = { workspace = true }
 tokio = { workspace = true }
 

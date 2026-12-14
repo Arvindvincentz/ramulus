@@ -72,6 +72,18 @@ pub fn set_runtime_tuning(cfg: RuntimeTuningConfig) {
 
 // ── Shared Wire Types ─────────────────────────────────────────────────────────
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonMediaCapabilities {
+    pub rust_webrtc: bool,
+    pub hevc_webrtc: bool,
+    pub opus_audio: bool,
+    pub direct_ws: bool,
+    pub browser_media: bool,
+    pub input_fast_path: bool,
+    pub relay_mux: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonCapabilities {
@@ -80,6 +92,8 @@ pub struct DaemonCapabilities {
     pub targeted_recording: bool,
     pub pointer_shape: bool,
     pub background_input: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<DaemonMediaCapabilities>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -411,6 +425,57 @@ pub trait IpcV2Backend: Send + Sync {
     async fn call_agent_tool(&self, params: AgentToolParams) -> Result<Value, RpcError>;
     async fn cursor_rescue(&self) -> Result<Value, RpcError> {
         Ok(serde_json::json!({ "rescued": false }))
+    }
+
+    // ── Rust Media Engine Control Plane RPCs ──
+
+    async fn media_rtc_offer(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.rtc.offer"))
+    }
+    async fn media_rtc_ice(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.rtc.ice"))
+    }
+    async fn media_rtc_close(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.rtc.close"))
+    }
+    async fn media_rtc_send_control(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.rtc.send_control"))
+    }
+    async fn media_session_revoke(&self, _params: Value) -> Result<Value, RpcError> {
+        Ok(serde_json::json!({ "closedPeers": 0 }))
+    }
+    async fn media_device_revoke(&self, _params: Value) -> Result<Value, RpcError> {
+        Ok(serde_json::json!({ "closedPeers": 0 }))
+    }
+    async fn media_direct_configure(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.direct.configure"))
+    }
+    async fn media_ticket_register(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.ticket.register"))
+    }
+    async fn media_ticket_revoke(&self, _params: Value) -> Result<Value, RpcError> {
+        Ok(serde_json::json!({ "revoked": false }))
+    }
+    async fn media_browser_open(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.browser.open"))
+    }
+    async fn media_browser_reconfigure(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.browser.reconfigure"))
+    }
+    async fn media_browser_close(&self, _params: Value) -> Result<Value, RpcError> {
+        Ok(serde_json::json!({ "closed": false }))
+    }
+    async fn media_lease_sync(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.lease.sync"))
+    }
+    async fn media_lease_revoke(&self, _params: Value) -> Result<Value, RpcError> {
+        Ok(serde_json::json!({ "revoked": false }))
+    }
+    async fn media_relay_configure(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.relay.configure"))
+    }
+    async fn media_relay_status(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.relay.status"))
     }
 }
 
@@ -1236,6 +1301,22 @@ impl IpcV2Server {
                     .map_err(|e| RpcError::invalid_params(format!("invalid agent.tool params: {e}")))?;
                 self.backend.call_agent_tool(tool_params).await
             }
+            "media.rtc.offer" => self.backend.media_rtc_offer(params).await,
+            "media.rtc.ice" => self.backend.media_rtc_ice(params).await,
+            "media.rtc.close" => self.backend.media_rtc_close(params).await,
+            "media.rtc.send_control" => self.backend.media_rtc_send_control(params).await,
+            "media.session.revoke" => self.backend.media_session_revoke(params).await,
+            "media.device.revoke" => self.backend.media_device_revoke(params).await,
+            "media.direct.configure" => self.backend.media_direct_configure(params).await,
+            "media.ticket.register" => self.backend.media_ticket_register(params).await,
+            "media.ticket.revoke" => self.backend.media_ticket_revoke(params).await,
+            "media.browser.open" => self.backend.media_browser_open(params).await,
+            "media.browser.reconfigure" => self.backend.media_browser_reconfigure(params).await,
+            "media.browser.close" => self.backend.media_browser_close(params).await,
+            "media.lease.sync" => self.backend.media_lease_sync(params).await,
+            "media.lease.revoke" => self.backend.media_lease_revoke(params).await,
+            "media.relay.configure" => self.backend.media_relay_configure(params).await,
+            "media.relay.status" => self.backend.media_relay_status(params).await,
             _ => Err(RpcError::method_not_found(method)),
         }
     }
@@ -1727,6 +1808,7 @@ mod tests {
                     targeted_recording: true,
                     pointer_shape: true,
                     background_input: true,
+                    media: None,
                 },
             }
         }
@@ -2210,6 +2292,7 @@ mod tests {
                         targeted_recording: true,
                         pointer_shape: true,
                         background_input: true,
+                        media: None,
                     },
                 }
             }

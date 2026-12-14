@@ -35,6 +35,16 @@ const MAX_BACKOFF_MS = 5_000;
 const MAX_ENOENT_BACKOFF_MS = 60_000;
 const MAX_MEDIA_RECONNECT_ATTEMPT = 10;
 
+export interface DaemonMediaCapabilities {
+  rustWebrtc: boolean;
+  hevcWebrtc: boolean;
+  opusAudio: boolean;
+  directWs: boolean;
+  browserMedia: boolean;
+  inputFastPath: boolean;
+  relayMux: boolean;
+}
+
 export interface DaemonHelloInfo {
   version: string;
   protocolVersion: number;
@@ -46,7 +56,33 @@ export interface DaemonHelloInfo {
     targetedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;
+    media?: DaemonMediaCapabilities;
   };
+}
+
+export interface DaemonMediaRtcStateNotify {
+  peerId: string;
+  sessionId?: string | null;
+  state: "connected" | "disconnected" | "closed";
+  reason?: string;
+}
+
+export interface DaemonMediaRtcControlNotify {
+  peerId: string;
+  sessionId?: string | null;
+  text: string;
+}
+
+export interface DaemonMediaRtcPoseNotify {
+  peerId: string;
+  sessionId?: string | null;
+  binaryBase64: string;
+}
+
+export interface DaemonMediaTelemetryNotify {
+  peerId: string;
+  sessionId?: string | null;
+  stats: Record<string, unknown>;
 }
 
 export interface DaemonPermissionsStatus {
@@ -228,6 +264,10 @@ export interface PersistentIpcEvents {
   "cursor.pose": [DaemonCursorPoseNotify];
   "stream.stats": [DaemonStreamStatsNotify];
   "damage.event": [DaemonDamageNotify];
+  "media.rtc.state": [DaemonMediaRtcStateNotify];
+  "media.rtc.control": [DaemonMediaRtcControlNotify];
+  "media.rtc.pose": [DaemonMediaRtcPoseNotify];
+  "media.telemetry": [DaemonMediaTelemetryNotify];
 }
 
 export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
@@ -563,6 +603,18 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       case "damage.event":
         this.emit("damage.event", params as DaemonDamageNotify);
         break;
+      case "media.rtc.state":
+        this.emit("media.rtc.state", params as DaemonMediaRtcStateNotify);
+        break;
+      case "media.rtc.control":
+        this.emit("media.rtc.control", params as DaemonMediaRtcControlNotify);
+        break;
+      case "media.rtc.pose":
+        this.emit("media.rtc.pose", params as DaemonMediaRtcPoseNotify);
+        break;
+      case "media.telemetry":
+        this.emit("media.telemetry", params as DaemonMediaTelemetryNotify);
+        break;
     }
   }
 
@@ -797,6 +849,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       losslessDelayMs?: number;
       chromaMode?: "420" | "444";
       audioEnabled?: boolean;
+      audioCodec?: "opus" | "pcm16";
       mediaChannelId?: string;
     },
     signal?: AbortSignal,
@@ -849,6 +902,65 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     timeoutMs?: number,
   ): Promise<T> {
     return this.call("agent.tool", params, signal, timeoutMs);
+  }
+
+  mediaRtcOffer(
+    params: {
+      peerId: string;
+      sessionId: string;
+      streamId: string;
+      sdp: string;
+      policy: "lan_only" | "public_direct" | "managed_turn_relay_only";
+      stunUrl?: string;
+      turn?: { urls: string | string[]; username: string; credential: string; expiresAtMs?: number };
+      deviceGrantId?: string | null;
+      preferHevc?: boolean;
+      enableOpus?: boolean;
+      enableLosslessDetail?: boolean;
+      maxBitrateBps?: number;
+      maxFps?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
+    peerId: string;
+    type: "answer";
+    sdp: string;
+    candidates: Array<{ candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }>;
+    codec?: string;
+  }> {
+    return this.call("media.rtc.offer", params, signal);
+  }
+
+  mediaRtcIce(
+    params: {
+      peerId: string;
+      candidate: { candidate: string; sdpMid?: string | null | undefined; sdpMLineIndex?: number | null | undefined };
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean }> {
+    return this.call("media.rtc.ice", params, signal);
+  }
+
+  mediaRtcClose(params: { peerId: string; reason?: string }, signal?: AbortSignal): Promise<{ closed: boolean }> {
+    return this.call("media.rtc.close", params, signal);
+  }
+
+  mediaRtcSendControl(params: { peerId: string; json: string }, signal?: AbortSignal): Promise<{ ok: boolean }> {
+    return this.call("media.rtc.send_control", params, signal);
+  }
+
+  mediaSessionRevoke(
+    params: { sessionId: string; reason?: string },
+    signal?: AbortSignal,
+  ): Promise<{ closedPeers: number }> {
+    return this.call("media.session.revoke", params, signal);
+  }
+
+  mediaDeviceRevoke(
+    params: { deviceGrantId: string; reason?: string },
+    signal?: AbortSignal,
+  ): Promise<{ closedPeers: number; closedSubscribers?: number }> {
+    return this.call("media.device.revoke", params, signal);
   }
 
   // ── Media Binary Pipe Channel ──

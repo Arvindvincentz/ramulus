@@ -15,10 +15,12 @@ use ramulus_computer_core::interactive_input::gestures::{Gesture, GestureFolder}
 use ramulus_computer_core::interactive_input::{InteractiveInputEvent, Modifier, PointerButton, PointerPhase};
 use ramulus_computer_core::ipc_v2::{
     apply_core_daemon_configure, runtime_tuning, AgentToolParams, DaemonCapabilities, DaemonHelloResult,
-    InputKeyParams, InputPointerParams, InputTextParams, IpcV2Backend, IpcV2Server, PermissionsStatusResult, RpcError,
-    TargetBounds, TargetSummary, VirtualDisplaySummary,
+    DaemonMediaCapabilities, InputKeyParams, InputPointerParams, InputTextParams, IpcV2Backend, IpcV2Server,
+    PermissionsStatusResult, RpcError, TargetBounds, TargetSummary, VirtualDisplaySummary,
 };
 use ramulus_computer_core::stream_engine::{StreamEngine, VideoSourceFactory};
+use ramulus_media_core::{BweConfig, RenditionId, SubscriberCapabilities, TransportKind};
+use ramulus_media_rtc::{IcePolicy, RtcMediaManager, RtcPeerConfig, RtcPeerEvent};
 use serde_json::{json, Value};
 
 use crate::sdk_adapter::SdkAdapter;
@@ -52,6 +54,9 @@ struct PointerSessionState {
 pub struct DaemonIpcV2Backend {
     sdk: Arc<SdkAdapter>,
     stream_engine: Arc<StreamEngine>,
+    rtc_manager: Arc<RtcMediaManager>,
+    rtc_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<RtcPeerEvent>>>,
+    rtc_peer_meta: Arc<Mutex<HashMap<String, (String, String)>>>, // peer_id -> (session_id, stream_id)
     epoch: AtomicU32,
     encoders: Vec<String>,
     pointer_sessions: Mutex<HashMap<String, PointerSessionState>>,
@@ -60,14 +65,121 @@ pub struct DaemonIpcV2Backend {
 
 impl DaemonIpcV2Backend {
     pub fn new(sdk: Arc<SdkAdapter>, stream_engine: Arc<StreamEngine>, encoders: Vec<String>) -> Arc<Self> {
+        let (rtc_manager, rtc_events_rx) = RtcMediaManager::new();
         Arc::new(Self {
             sdk,
             stream_engine,
+            rtc_manager: Arc::new(rtc_manager),
+            rtc_events_rx: Mutex::new(Some(rtc_events_rx)),
+            rtc_peer_meta: Arc::new(Mutex::new(HashMap::new())),
             epoch: AtomicU32::new(1),
             encoders,
             pointer_sessions: Mutex::new(HashMap::new()),
             agent_action_hints: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub fn spawn_rtc_event_bridge(&self, server: Arc<IpcV2Server>) {
+        let Some(mut rx) = self.rtc_events_rx.lock().unwrap_or_else(|p| p.into_inner()).take() else {
+            return;
+        };
+        let stream_engine = Arc::clone(&self.stream_engine);
+        let peer_meta = Arc::clone(&self.rtc_peer_meta);
+        tokio::spawn(async move {
+            use base64::Engine as _;
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    RtcPeerEvent::Connected { peer_id } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(s, _)| s.clone());
+                        server.emit_notification(
+                            "media.rtc.state",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "state": "connected" }),
+                        );
+                    }
+                    RtcPeerEvent::Disconnected { peer_id } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(s, _)| s.clone());
+                        server.emit_notification(
+                            "media.rtc.state",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "state": "disconnected" }),
+                        );
+                    }
+                    RtcPeerEvent::Closed { peer_id, reason } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .remove(&peer_id)
+                            .map(|(s, _)| s);
+                        server.emit_notification(
+                            "media.rtc.state",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "state": "closed", "reason": reason }),
+                        );
+                    }
+                    RtcPeerEvent::ControlJson { peer_id, text } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(s, _)| s.clone());
+                        server.emit_notification(
+                            "media.rtc.control",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "text": text }),
+                        );
+                    }
+                    RtcPeerEvent::CursorPoseBinary { peer_id, data } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(s, _)| s.clone());
+                        let binary_base64 = base64::engine::general_purpose::STANDARD.encode(&data);
+                        server.emit_notification(
+                            "media.rtc.pose",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "binaryBase64": binary_base64 }),
+                        );
+                    }
+                    RtcPeerEvent::KeyframeRequested { peer_id } => {
+                        let stream_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(_, st)| st.clone());
+                        if let Some(sid) = stream_id {
+                            let _ = stream_engine.request_idr(&sid).await;
+                        }
+                    }
+                    RtcPeerEvent::BweUpdated { peer_id, decision } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(s, _)| s.clone());
+                        server.emit_notification(
+                            "media.bwe",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "decision": decision }),
+                        );
+                    }
+                    RtcPeerEvent::Telemetry { peer_id, stats } => {
+                        let session_id = peer_meta
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .get(&peer_id)
+                            .map(|(s, _)| s.clone());
+                        server.emit_notification(
+                            "media.telemetry",
+                            json!({ "peerId": peer_id, "sessionId": session_id, "stats": stats }),
+                        );
+                    }
+                }
+            }
+        });
     }
 
     async fn resolve_target(&self, target_id: &str) -> Result<ResolvedTargetInfo, RpcError> {
@@ -490,6 +602,15 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 targeted_recording: false,
                 pointer_shape: ramulus_computer_core::pointer_shape::pointer_shape_backend().is_some(),
                 background_input: true,
+                media: Some(DaemonMediaCapabilities {
+                    rust_webrtc: true,
+                    hevc_webrtc: self.encoders.iter().any(|e| e == "hevc"),
+                    opus_audio: true,
+                    direct_ws: false,
+                    browser_media: false,
+                    input_fast_path: false,
+                    relay_mux: false,
+                }),
             },
         }
     }
@@ -2289,6 +2410,240 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .await
             .map_err(RpcError::internal)
     }
+
+    async fn media_rtc_offer(&self, params: Value) -> Result<Value, RpcError> {
+        let peer_id = params
+            .get("peerId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?
+            .to_owned();
+        let stream_id = params
+            .get("streamId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| RpcError::invalid_params("streamId is required"))?
+            .to_owned();
+        let sdp = params
+            .get("sdp")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| RpcError::invalid_params("sdp is required"))?;
+        let device_grant_id = params
+            .get("deviceGrantId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let prefer_hevc = params.get("preferHevc").and_then(Value::as_bool).unwrap_or(false);
+        let enable_opus = params.get("enableOpus").and_then(Value::as_bool).unwrap_or(true);
+        let enable_lossless_detail = params
+            .get("enableLosslessDetail")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+
+        let ice_policy = match params.get("policy").and_then(Value::as_str).unwrap_or("lan_only") {
+            "public_direct" => {
+                let stun_url = params
+                    .get("stunUrl")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        params
+                            .get("stunUrls")
+                            .and_then(Value::as_array)
+                            .and_then(|arr| arr.first())
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| "stun:stun.cloudflare.com:3478".to_owned());
+                IcePolicy::PublicDirect { stun_url }
+            }
+            "managed_turn_relay_only" => {
+                let turn = params
+                    .get("turn")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| RpcError::invalid_params("turn credentials required for managed_turn_relay_only"))?;
+                let urls: Vec<String> = match turn.get("urls") {
+                    Some(Value::String(s)) => vec![s.clone()],
+                    Some(Value::Array(arr)) => arr.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+                    _ => Vec::new(),
+                };
+                if urls.is_empty() {
+                    return Err(RpcError::invalid_params("turn.urls must be non-empty"));
+                }
+                let username = turn
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::invalid_params("turn.username is required"))?
+                    .to_owned();
+                let credential = turn
+                    .get("credential")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::invalid_params("turn.credential is required"))?
+                    .to_owned();
+                let expires_at_ms = turn
+                    .get("expiresAtMs")
+                    .or_else(|| params.get("turnExpiresAtMs"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or_else(|| {
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64
+                            + 600_000
+                    });
+                IcePolicy::ManagedTurnRelayOnly {
+                    urls,
+                    username,
+                    credential,
+                    expires_at_ms,
+                }
+            }
+            _ => IcePolicy::LanOnly,
+        };
+
+        let mut bwe_config = BweConfig::default();
+        if let Some(max_bps) = params.get("maxBitrateBps").and_then(Value::as_u64) {
+            bwe_config.preset_max_bitrate_bps = (max_bps.clamp(300_000, 100_000_000)) as u32;
+        }
+        if let Some(max_fps) = params.get("maxFps").and_then(Value::as_u64) {
+            bwe_config.preset_max_fps = (max_fps as u32).clamp(1, 120);
+        }
+
+        let caps = SubscriberCapabilities {
+            supports_hevc: prefer_hevc,
+            wants_audio_opus: enable_opus,
+            wants_lossless: enable_lossless_detail,
+            transport: TransportKind::WebRtc,
+            max_fps: bwe_config.preset_max_fps,
+            max_bitrate_bps: bwe_config.preset_max_bitrate_bps,
+            ..SubscriberCapabilities::default()
+        };
+
+        let subscription = self
+            .stream_engine
+            .subscribe_media(&stream_id, caps, device_grant_id.clone(), RenditionId::Primary)
+            .await
+            .map_err(|e| RpcError::internal(format!("failed to subscribe stream {stream_id}: {e}")))?;
+
+        self.rtc_peer_meta
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(peer_id.clone(), (session_id.clone(), stream_id.clone()));
+
+        let peer_cfg = RtcPeerConfig {
+            peer_id: peer_id.clone(),
+            session_id,
+            device_grant_id,
+            ice_policy,
+            prefer_hevc,
+            enable_opus,
+            bwe_config,
+            ..RtcPeerConfig::default()
+        };
+
+        match self.rtc_manager.accept_offer(peer_cfg, sdp, subscription).await {
+            Ok(answer) => {
+                let _ = self.stream_engine.request_idr(&stream_id).await;
+                Ok(json!({
+                    "peerId": answer.peer_id,
+                    "type": "answer",
+                    "sdp": answer.sdp,
+                    "candidates": answer.candidates,
+                    "codec": answer.negotiated_video_codec,
+                    "audioOpus": answer.negotiated_audio_opus,
+                }))
+            }
+            Err(err) => {
+                self.rtc_peer_meta
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&peer_id);
+                Err(RpcError::internal(format!("media.rtc.offer failed: {err}")))
+            }
+        }
+    }
+
+    async fn media_rtc_ice(&self, params: Value) -> Result<Value, RpcError> {
+        let peer_id = params
+            .get("peerId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("peerId is required"))?;
+        let candidate = params
+            .get("candidate")
+            .and_then(|c| c.as_str().or_else(|| c.get("candidate").and_then(Value::as_str)))
+            .ok_or_else(|| RpcError::invalid_params("candidate is required"))?
+            .to_owned();
+        self.rtc_manager
+            .add_ice_candidate(peer_id, candidate)
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    async fn media_rtc_close(&self, params: Value) -> Result<Value, RpcError> {
+        let peer_id = params
+            .get("peerId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("peerId is required"))?;
+        let reason = params.get("reason").and_then(Value::as_str).unwrap_or("host_closed");
+        self.rtc_peer_meta
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(peer_id);
+        let closed = self.rtc_manager.close_peer(peer_id, reason).await;
+        Ok(json!({ "closed": closed }))
+    }
+
+    async fn media_rtc_send_control(&self, params: Value) -> Result<Value, RpcError> {
+        let peer_id = params
+            .get("peerId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("peerId is required"))?;
+        let json_str = params
+            .get("json")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("json string is required"))?
+            .to_owned();
+        self.rtc_manager
+            .send_control_json(peer_id, json_str)
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(json!({ "ok": true }))
+    }
+
+    async fn media_session_revoke(&self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
+        let reason = params
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("session_revoked");
+        let closed_peers = self.rtc_manager.close_session(session_id, reason).await;
+        self.rtc_peer_meta
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .retain(|_, (sid, _)| sid != session_id);
+        Ok(json!({ "closedPeers": closed_peers }))
+    }
+
+    async fn media_device_revoke(&self, params: Value) -> Result<Value, RpcError> {
+        let device_grant_id = params
+            .get("deviceGrantId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("deviceGrantId is required"))?;
+        let closed_peers = self.rtc_manager.revoke_device(device_grant_id).await;
+        let closed_subs = self.stream_engine.revoke_device_media(device_grant_id).await;
+        Ok(json!({ "closedPeers": closed_peers, "closedSubscribers": closed_subs }))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -2606,6 +2961,7 @@ pub fn build_ipc_v2_hub(sdk: Arc<SdkAdapter>) -> (Arc<StreamEngine>, Arc<IpcV2Se
     let stream_engine = StreamEngine::new(factory);
     let backend = DaemonIpcV2Backend::new(sdk, Arc::clone(&stream_engine), platform_available_encoders());
     let server = IpcV2Server::new(backend.clone(), Arc::clone(&stream_engine));
+    backend.spawn_rtc_event_bridge(Arc::clone(&server));
     install_cursor_pose_hook(&server, Arc::clone(&backend.agent_action_hints));
     (stream_engine, server, backend)
 }

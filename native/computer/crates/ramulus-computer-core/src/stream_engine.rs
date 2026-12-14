@@ -241,6 +241,10 @@ pub fn monotonic_now_us() -> u64 {
 
 // ── NativeVideoSource Trait ───────────────────────────────────────────────────
 
+fn default_audio_opus() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VideoSourceConfig {
     pub width: u32,
@@ -254,6 +258,8 @@ pub struct VideoSourceConfig {
     pub sharp_text: bool,
     #[serde(default)]
     pub audio_enabled: bool,
+    #[serde(default = "default_audio_opus")]
+    pub audio_opus: bool,
 }
 
 impl Default for VideoSourceConfig {
@@ -268,6 +274,7 @@ impl Default for VideoSourceConfig {
             hide_system_cursor: true,
             sharp_text: false,
             audio_enabled: false,
+            audio_opus: true,
         }
     }
 }
@@ -334,6 +341,8 @@ pub struct StreamOpenParams {
     #[serde(default)]
     pub audio_enabled: Option<bool>,
     #[serde(default)]
+    pub audio_codec: Option<String>,
+    #[serde(default)]
     pub media_channel_id: Option<String>,
 }
 
@@ -366,6 +375,8 @@ pub struct StreamConfigUpdate {
     pub chroma_mode: Option<String>,
     #[serde(default)]
     pub audio_enabled: Option<bool>,
+    #[serde(default)]
+    pub audio_codec: Option<String>,
     #[serde(default)]
     pub roi: Option<[f32; 4]>,
 }
@@ -658,6 +669,7 @@ impl StreamEngine {
             hide_system_cursor: true,
             sharp_text: params.chroma_mode.as_deref() == Some("444"),
             audio_enabled: params.audio_enabled.unwrap_or(false),
+            audio_opus: params.audio_codec.as_deref() != Some("pcm16"),
         };
         source.start(config.clone()).await?;
         let initial_epoch = source
@@ -827,6 +839,9 @@ impl StreamEngine {
             }
             if let Some(audio) = update.audio_enabled {
                 cfg.audio_enabled = audio;
+            }
+            if let Some(codec) = update.audio_codec.as_deref() {
+                cfg.audio_opus = codec != "pcm16";
             }
             *cfg != previous
         };
@@ -1543,6 +1558,7 @@ mod tests {
                 lossless_delay_ms: Some(40),
                 chroma_mode: None,
                 audio_enabled: None,
+                audio_codec: None,
                 media_channel_id: None,
             })
             .await
@@ -1617,6 +1633,7 @@ mod tests {
                 lossless_delay_ms: Some(20),
                 chroma_mode: None,
                 audio_enabled: None,
+                audio_codec: None,
                 media_channel_id: None,
             })
             .await
@@ -1673,6 +1690,7 @@ mod tests {
                 lossless_delay_ms: Some(0),
                 chroma_mode: None,
                 audio_enabled: None,
+                audio_codec: None,
                 media_channel_id: None,
             })
             .await
@@ -1747,6 +1765,7 @@ mod tests {
                 lossless_delay_ms: Some(0),
                 chroma_mode: None,
                 audio_enabled: None,
+                audio_codec: None,
                 media_channel_id: None,
             })
             .await

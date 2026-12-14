@@ -52,6 +52,10 @@ import {
 } from "./coordinator.ts";
 import type {
   DaemonCursorPoseNotify,
+  DaemonHelloInfo,
+  DaemonMediaRtcControlNotify,
+  DaemonMediaRtcPoseNotify,
+  DaemonMediaRtcStateNotify,
   DaemonStreamStatsNotify,
   MediaPipeFrame,
   PersistentIpcClient,
@@ -134,6 +138,8 @@ interface StreamTicketEntry {
 interface SessionSubscriber {
   id: string;
   transport?: "local_ws" | "webrtc" | "relay_abr";
+  usesRustMediaPlane?: boolean;
+  requiresH264?: boolean;
   relayLite?: boolean;
   directRate?: DirectViewerRate;
   onMedia(frame: MediaPipeFrame, wirePacket: () => Uint8Array, exclusiveWireOwner?: boolean): void;
@@ -183,6 +189,25 @@ interface WebRtcPeerEntry {
   track: MediaStreamTrack<"video">;
   packetizer: H264Packetizer;
   startTsUs: number | null;
+  subscriber: SessionSubscriber;
+  unwatchDevice: (() => void) | undefined;
+  handshakeTimer: NodeJS.Timeout | undefined;
+  disconnectTimer: NodeJS.Timeout | undefined;
+  subscribed: boolean;
+  closed: boolean;
+}
+
+interface RustWebRtcPeerEntry {
+  deviceGrantId: string | null;
+  publicDirect: boolean;
+  managed: boolean;
+  turnTimeout?: NodeJS.Timeout;
+  peerId: string;
+  connectionId: string;
+  actor: ComputerActor;
+  actorId: string;
+  sessionId: string;
+  streamId: string;
   subscriber: SessionSubscriber;
   unwatchDevice: (() => void) | undefined;
   handshakeTimer: NodeJS.Timeout | undefined;
@@ -277,6 +302,7 @@ export class MediaBroker {
     }
   >();
   private readonly webrtcPeers = new Map<string, WebRtcPeerEntry>();
+  private readonly rustWebRtcPeers = new Map<string, RustWebRtcPeerEntry>();
   private readonly actorConnections = new Map<string, Set<string>>();
   private readonly wss = new WebSocketServer({
     noServer: true,
@@ -435,7 +461,92 @@ export class MediaBroker {
     }
   };
 
+  private readonly onRustRtcState = (ev: DaemonMediaRtcStateNotify) => {
+    const entry = this.rustWebRtcPeers.get(ev.peerId);
+    if (!entry || entry.closed) return;
+    if (ev.state === "closed") {
+      this.closeRustWebRtcPeer(ev.peerId, false);
+      return;
+    }
+    if (ev.state === "disconnected") {
+      if (!entry.disconnectTimer) {
+        entry.disconnectTimer = setTimeout(() => {
+          entry.disconnectTimer = undefined;
+          if (!entry.closed) this.closeRustWebRtcPeer(ev.peerId, true);
+        }, WEBRTC_DISCONNECT_GRACE_MS).unref();
+      }
+      return;
+    }
+    if (ev.state === "connected") {
+      if (entry.disconnectTimer) {
+        clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = undefined;
+      }
+      if (!entry.subscribed) {
+        try {
+          if (entry.publicDirect) this.directMediaGrant(entry.sessionId, entry.actor, entry.managed);
+          this.coordinator.assertSessionViewable(this.coordinator.getSession(entry.sessionId, entry.actor), entry.actor);
+        } catch {
+          this.closeRustWebRtcPeer(ev.peerId, true);
+          return;
+        }
+        clearTimeout(entry.handshakeTimer);
+        entry.handshakeTimer = undefined;
+        entry.subscribed = true;
+        this.registerActorConnection(entry.sessionId, entry.actorId, entry.connectionId);
+        this.coordinator.updateSessionTransport(entry.sessionId, "webrtc");
+        // Replay recently active agent cursor identities over the control DataChannel.
+        const fanout = this.fanouts.get(entry.sessionId);
+        if (fanout) {
+          const now = this.now();
+          for (const announced of fanout.announcedActors.values()) {
+            if (now - announced.lastPoseAt > 5_000) continue;
+            const pkt = this.buildAnnouncedControlPacket(announced);
+            const decoded = decodeComputerStreamPacket(pkt);
+            if (decoded && decoded.packetType === COMPUTER_STREAM_PACKET_CONTROL) {
+              void this.ipc
+                .mediaRtcSendControl({ peerId: entry.peerId, json: textDecoder.decode(decoded.payload) })
+                .catch(() => {});
+            }
+          }
+        }
+      }
+    }
+  };
+
+  private readonly onRustRtcControl = (ev: DaemonMediaRtcControlNotify) => {
+    const entry = this.rustWebRtcPeers.get(ev.peerId);
+    if (!entry || entry.closed) return;
+    try {
+      const env = ComputerControlEnvelope.safeParse(JSON.parse(ev.text));
+      if (!env.success) return;
+      void this.dispatchStreamControl(entry.sessionId, env.data, entry.actor, entry.subscriber, (reply) => {
+        if (entry.closed || !this.ipc.isConnected()) return;
+        void this.ipc.mediaRtcSendControl({ peerId: entry.peerId, json: JSON.stringify(reply) }).catch(() => {});
+      });
+    } catch {
+      // ignore malformed control payloads
+    }
+  };
+
+  private readonly onRustRtcPose = (ev: DaemonMediaRtcPoseNotify) => {
+    const entry = this.rustWebRtcPeers.get(ev.peerId);
+    if (!entry || entry.closed) return;
+    try {
+      const bytes = Uint8Array.from(Buffer.from(ev.binaryBase64, "base64"));
+      const pose = decodeCursorPoseBinary(bytes);
+      if (pose) {
+        this.coordinator.notifyPose(entry.sessionId, pose, entry.actor);
+      }
+    } catch {
+      // ignore unauthorized or malformed pose frames
+    }
+  };
+
   private readonly onIpcDisconnected = () => {
+    for (const peerId of [...this.rustWebRtcPeers.keys()]) {
+      this.closeRustWebRtcPeer(peerId, false);
+    }
     for (const fanout of [...this.fanouts.values()]) {
       if (fanout.recoveryIdrTimer) {
         clearTimeout(fanout.recoveryIdrTimer);
@@ -468,6 +579,9 @@ export class MediaBroker {
     });
     this.ipc.on("cursor.pose", this.onCursorPose);
     this.ipc.on("stream.stats", this.onStreamStats);
+    this.ipc.on("media.rtc.state", this.onRustRtcState);
+    this.ipc.on("media.rtc.control", this.onRustRtcControl);
+    this.ipc.on("media.rtc.pose", this.onRustRtcPose);
     this.ipc.on("disconnected", this.onIpcDisconnected);
     if (typeof this.coordinator.repo.subscribe === "function") {
       this.unsubscribeRepo = this.coordinator.repo.subscribe((ev) => {
@@ -483,6 +597,9 @@ export class MediaBroker {
           for (const [id, ticket] of this.directTickets) if (revoked(ticket.managed)) this.directTickets.delete(id);
           for (const peer of this.webrtcPeers.values()) {
             if (peer.publicDirect && revoked(!!peer.managed)) this.closeWebRtcPeer(peer.peerId);
+          }
+          for (const peer of [...this.rustWebRtcPeers.values()]) {
+            if (peer.publicDirect && revoked(peer.managed)) this.closeRustWebRtcPeer(peer.peerId, true);
           }
         }
         if (ev.type === "computer.session.removed") {
@@ -514,6 +631,16 @@ export class MediaBroker {
       if (entry.sessionId === sessionId) {
         this.closeWebRtcPeer(peerId);
       }
+    }
+    let hadRustPeers = false;
+    for (const [peerId, entry] of [...this.rustWebRtcPeers.entries()]) {
+      if (entry.sessionId === sessionId) {
+        hadRustPeers = true;
+        this.closeRustWebRtcPeer(peerId, false);
+      }
+    }
+    if (hadRustPeers && this.ipc.isConnected()) {
+      void this.ipc.mediaSessionRevoke({ sessionId, reason: "session_closed" }).catch(() => {});
     }
     const fanout = this.fanouts.get(sessionId);
     if (!fanout) return;
@@ -1035,6 +1162,97 @@ export class MediaBroker {
     return { directTicket };
   }
 
+  private isRustWebRtcEnabled(hello: DaemonHelloInfo): boolean {
+    const raw = process.env.RAMULUS_RUST_MEDIA_RTC?.trim().toLowerCase();
+    if (raw === "0" || raw === "false") return false;
+    return Boolean(hello.capabilities?.media?.rustWebrtc);
+  }
+
+  private async ensureFanoutStreamId(
+    sessionId: string,
+    actor: ComputerActor,
+    options?: { forceH264?: boolean; signal?: AbortSignal },
+  ): Promise<string> {
+    let fanout = this.fanouts.get(sessionId);
+    if (!fanout) {
+      const sess = this.coordinator.getSessionFast(sessionId);
+      fanout = {
+        sessionId,
+        streamId: null,
+        opening: null,
+        unsubscribeMedia: null,
+        subscribers: new Set(),
+        announcedActors: new Map(),
+        lastRecoveryIdrAt: -Infinity,
+        recoveryIdrTimer: null,
+        bounds: sess?.target.bounds ?? null,
+        controllerKind: sess?.controller.kind ?? "none",
+        controllerActorId: sess?.controller.actorId ?? null,
+        agentId: sess?.agentId ?? null,
+      };
+      this.fanouts.set(sessionId, fanout);
+    }
+    if (fanout.streamId) return fanout.streamId;
+    if (fanout.opening) {
+      await fanout.opening;
+      if (fanout.streamId) return fanout.streamId;
+    }
+    this.coordinator.assertSessionViewable(this.coordinator.getSession(sessionId, actor), actor);
+    options?.signal?.throwIfAborted();
+    const settings = this.coordinator.getSettings();
+    const openPromise = (async () => {
+      if (!this.ipc.isConnected()) {
+        const connected = await this.coordinator.ensureConnected(options?.signal).catch(() => false);
+        if (!connected || !this.ipc.isConnected()) {
+          throw new ComputerError(503, "computer_unavailable", "Ramulus Computer daemon is not connected");
+        }
+      }
+      await this.coordinator.ensureSessionTargetAlive(sessionId);
+      const liveSession = await this.coordinator.refreshSessionTarget(sessionId);
+      const rate = computerStreamRate(liveSession.qualityPreset, settings);
+      const captureSize = computerCaptureSize(
+        liveSession.target.bounds,
+        liveSession.qualityPreset,
+        liveSession.target.pixelScale,
+      );
+      const needsH264 = Boolean(options?.forceH264) || this.fanoutNeedsH264(fanout);
+      const opened = await this.ipc.openStream(
+        {
+          targetId: liveSession.targetId,
+          codec: needsH264 ? "h264" : settings.streaming.encoderPreference,
+          ...captureSize,
+          ...rate,
+          losslessDelayMs: settings.streaming.losslessRefreshEnabled ? settings.streaming.losslessDelayMs : 0,
+          chromaMode: settings.streaming.sharpTextMode ? "444" : "420",
+          audioEnabled: settings.streaming.audioEnabled,
+          audioCodec: "opus",
+        },
+        options?.signal,
+      );
+      fanout.streamId = opened.streamId;
+      this.coordinator.registerSessionStream(
+        sessionId,
+        opened.streamId,
+        rate,
+        liveSession.qualityPreset,
+        captureSize,
+        needsH264,
+        null,
+      );
+      this.syncUdsMediaPipe(fanout);
+    })();
+    fanout.opening = openPromise;
+    try {
+      await openPromise;
+    } finally {
+      if (fanout.opening === openPromise) fanout.opening = null;
+    }
+    if (!fanout.streamId) {
+      throw new ComputerError(503, "computer_unavailable", "Failed to open native computer stream");
+    }
+    return fanout.streamId;
+  }
+
   async handleWebRtcOffer(
     sessionId: string,
     input: { sdp: string; type: "offer"; directTicket?: string | undefined },
@@ -1048,14 +1266,22 @@ export class MediaBroker {
   }> {
     const session = this.coordinator.getSession(sessionId, actor);
     this.coordinator.assertSessionViewable(session, actor);
-    if (this.coordinator.getSettings().streaming.encoderPreference === "hevc") {
-      throw new ComputerError(409, "webrtc_codec_unsupported", "The WebRTC stream requires H.264");
-    }
     if (!this.ipc.isConnected() && !(await this.coordinator.ensureConnected(signal))) {
       throw new ComputerError(503, "computer_unavailable", "Ramulus Computer daemon is not connected");
     }
     const hello = this.ipc.helloInfo() ?? (await this.ipc.hello(signal));
-    if (!hello.encoders.includes("h264")) {
+    const useRust = this.isRustWebRtcEnabled(hello);
+    const settings = this.coordinator.getSettings();
+    const preferHevc =
+      useRust &&
+      settings.streaming.encoderPreference === "hevc" &&
+      Boolean(hello.capabilities?.media?.hevcWebrtc) &&
+      hello.encoders.includes("hevc");
+
+    if (settings.streaming.encoderPreference === "hevc" && !preferHevc) {
+      throw new ComputerError(409, "webrtc_codec_unsupported", "The WebRTC stream requires H.264");
+    }
+    if (!preferHevc && !hello.encoders.includes("h264")) {
       throw new ComputerError(409, "webrtc_codec_unsupported", "This Host cannot encode an H.264 stream");
     }
     signal?.throwIfAborted();
@@ -1081,6 +1307,20 @@ export class MediaBroker {
     }
     const publicDirect = input.directTicket !== undefined;
     const peerId = randomUUID();
+
+    if (useRust) {
+      return this.handleRustWebRtcOffer({
+        peerId,
+        sessionId,
+        sdp: input.sdp,
+        actor,
+        publicDirect,
+        turn,
+        turnExpiry,
+        preferHevc,
+        signal,
+      });
+    }
     const pc = new RTCPeerConnection({
       iceTransportPolicy: turn ? "relay" : "all",
       iceServers: turn ? [turn] : publicDirect ? [{ urls: COMPUTER_DIRECT_STUN_URL }] : [],
@@ -1315,6 +1555,163 @@ export class MediaBroker {
     }
   }
 
+  private async handleRustWebRtcOffer(params: {
+    peerId: string;
+    sessionId: string;
+    sdp: string;
+    actor: ComputerActor;
+    publicDirect: boolean;
+    turn: ComputerTurnCredentials | undefined;
+    turnExpiry: number | undefined;
+    preferHevc: boolean;
+    signal: AbortSignal | undefined;
+  }): Promise<{
+    peerId: string;
+    type: "answer";
+    sdp: string;
+    candidates: Array<{ candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }>;
+  }> {
+    const { peerId, sessionId, sdp, actor, publicDirect, turn, turnExpiry, preferHevc, signal } = params;
+    const settings = this.coordinator.getSettings();
+    const rate = computerStreamRate(this.coordinator.getSession(sessionId, actor).qualityPreset, settings);
+    const streamId = await this.ensureFanoutStreamId(sessionId, actor, {
+      forceH264: !preferHevc,
+      ...(signal ? { signal } : {}),
+    });
+
+    const policy: "lan_only" | "public_direct" | "managed_turn_relay_only" = turn
+      ? "managed_turn_relay_only"
+      : publicDirect
+        ? "public_direct"
+        : "lan_only";
+
+    const subscriber: SessionSubscriber = {
+      id: peerId,
+      transport: "webrtc",
+      usesRustMediaPlane: true,
+      requiresH264: !preferHevc,
+      directRate: this.createDirectRate(),
+      onMedia: () => {
+        // Video/audio/detail flow zero-copy inside the native Rust process; Node never sees media bytes.
+      },
+      onPacket: (packet) => {
+        if (entry.closed || !this.ipc.isConnected()) return;
+        const decoded = decodeComputerStreamPacket(packet);
+        if (decoded && decoded.packetType === COMPUTER_STREAM_PACKET_CONTROL) {
+          void this.ipc
+            .mediaRtcSendControl({ peerId, json: textDecoder.decode(decoded.payload) })
+            .catch(() => {});
+        }
+      },
+      close: () => {
+        this.closeRustWebRtcPeer(peerId, true);
+      },
+    };
+
+    const deviceGrantId = actor.deviceGrant?.id ?? null;
+    const entry: RustWebRtcPeerEntry = {
+      deviceGrantId,
+      publicDirect,
+      managed: Boolean(turn),
+      peerId,
+      connectionId: peerId,
+      actor,
+      actorId: actor.actorId,
+      sessionId,
+      streamId,
+      subscriber,
+      unwatchDevice: actor.deviceGrant
+        ? this.devices.watch(actor.deviceGrant, () => {
+            this.closeRustWebRtcPeer(peerId, true);
+            if (deviceGrantId && this.ipc.isConnected()) {
+              void this.ipc.mediaDeviceRevoke({ deviceGrantId, reason: "device_revoked" }).catch(() => {});
+            }
+          })
+        : undefined,
+      handshakeTimer: undefined,
+      disconnectTimer: undefined,
+      subscribed: false,
+      closed: false,
+    };
+
+    this.rustWebRtcPeers.set(peerId, entry);
+    this.attachSubscriber(sessionId, subscriber);
+    const closePeer = () => this.closeRustWebRtcPeer(peerId, true);
+    if (turnExpiry) {
+      entry.turnTimeout = setTimeout(closePeer, Math.max(0, turnExpiry - this.now())).unref();
+    }
+    entry.handshakeTimer = setTimeout(closePeer, WEBRTC_HANDSHAKE_TIMEOUT_MS).unref();
+    signal?.addEventListener("abort", closePeer, { once: true });
+
+    try {
+      const answer = await this.ipc.mediaRtcOffer(
+        {
+          peerId,
+          sessionId,
+          streamId,
+          sdp,
+          policy,
+          ...(policy === "public_direct" ? { stunUrl: COMPUTER_DIRECT_STUN_URL } : {}),
+          ...(turn
+            ? {
+                turn: {
+                  urls: turn.urls,
+                  username: turn.username,
+                  credential: turn.credential,
+                  ...(turnExpiry !== undefined ? { expiresAtMs: turnExpiry } : {}),
+                },
+              }
+            : {}),
+          ...(deviceGrantId ? { deviceGrantId } : {}),
+          preferHevc,
+          enableOpus: settings.streaming.audioEnabled,
+          enableLosslessDetail: settings.streaming.losslessRefreshEnabled,
+          maxBitrateBps: rate.maxBitrateBps,
+          maxFps: rate.maxFps,
+        },
+        signal,
+      );
+      if (entry.closed) {
+        throw new ComputerError(503, "webrtc_disconnected", "WebRTC negotiation ended before the answer");
+      }
+      return {
+        peerId: answer.peerId,
+        type: "answer",
+        sdp: answer.sdp,
+        candidates: answer.candidates,
+      };
+    } catch (error) {
+      this.closeRustWebRtcPeer(peerId, true);
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", closePeer);
+    }
+  }
+
+  private closeRustWebRtcPeer(peerId: string, notifyDaemon: boolean): void {
+    const entry = this.rustWebRtcPeers.get(peerId);
+    if (!entry || entry.closed) return;
+    entry.closed = true;
+    this.rustWebRtcPeers.delete(peerId);
+    clearTimeout(entry.turnTimeout);
+    clearTimeout(entry.handshakeTimer);
+    clearTimeout(entry.disconnectTimer);
+    entry.disconnectTimer = undefined;
+    entry.unwatchDevice?.();
+    this.detachSubscriber(entry.sessionId, entry.subscriber);
+    if (entry.subscribed) {
+      const remaining = this.unregisterActorConnection(entry.sessionId, entry.actorId, entry.connectionId);
+      this.coordinator.revokeOnDisconnect(entry.sessionId, entry.connectionId, {
+        connectionId: entry.connectionId,
+        actorId: entry.actorId,
+        remainingActorConnections: remaining,
+      });
+    }
+    if (notifyDaemon && this.ipc.isConnected()) {
+      void this.ipc.mediaRtcClose({ peerId, reason: "host_closed" }).catch(() => {});
+    }
+  }
+
   async handleWebRtcIce(
     sessionId: string,
     input: {
@@ -1325,6 +1722,19 @@ export class MediaBroker {
   ): Promise<void> {
     const session = this.coordinator.getSession(sessionId, actor);
     this.coordinator.assertSessionViewable(session, actor);
+    const rustEntry = this.rustWebRtcPeers.get(input.peerId);
+    if (rustEntry) {
+      if (
+        rustEntry.sessionId !== sessionId ||
+        rustEntry.actorId !== actor.actorId ||
+        rustEntry.deviceGrantId !== (actor.deviceGrant?.id ?? null)
+      ) {
+        throw new ComputerError(404, "not_found", "WebRTC peer not found");
+      }
+      if (rustEntry.publicDirect) this.directMediaGrant(sessionId, actor, rustEntry.managed);
+      await this.ipc.mediaRtcIce({ peerId: input.peerId, candidate: input.candidate });
+      return;
+    }
     const entry = this.webrtcPeers.get(input.peerId);
     if (
       !entry ||
@@ -1902,11 +2312,25 @@ export class MediaBroker {
       }
     }
     if (fanout.streamId) {
+      this.syncUdsMediaPipe(fanout);
       this.coordinator.requireSessionStreamH264(sessionId, this.fanoutNeedsH264(fanout));
       // A late viewer cannot use frames sent before it joined, even on an idle desktop.
       void this.ipc.requestIdr({ streamId: fanout.streamId }).catch(() => {});
     } else if (fanout.subscribers.size === 1 && !fanout.opening) {
       this.startFanoutStream(fanout);
+    }
+  }
+
+  private syncUdsMediaPipe(fanout: SessionFanout): void {
+    if (!fanout.streamId) return;
+    const needsUdsPipe = [...fanout.subscribers].some((sub) => !sub.usesRustMediaPlane);
+    if (needsUdsPipe && !fanout.unsubscribeMedia) {
+      fanout.unsubscribeMedia = this.ipc.subscribeMedia(fanout.streamId, (frame) =>
+        this.pushFrame(fanout.sessionId, frame),
+      );
+    } else if (!needsUdsPipe && fanout.unsubscribeMedia) {
+      fanout.unsubscribeMedia();
+      fanout.unsubscribeMedia = null;
     }
   }
 
@@ -1972,9 +2396,7 @@ export class MediaBroker {
       );
       // Viewers can arrive or leave during the asynchronous native open.
       this.syncViewerLimits(fanout);
-      fanout.unsubscribeMedia = this.ipc.subscribeMedia(opened.streamId, (frame) =>
-        this.pushFrame(fanout.sessionId, frame),
-      );
+      this.syncUdsMediaPipe(fanout);
       this.coordinator.requireSessionStreamH264(fanout.sessionId, this.fanoutNeedsH264(fanout));
     })()
       .catch((err) => {
@@ -2004,9 +2426,9 @@ export class MediaBroker {
   }
 
   private fanoutNeedsH264(fanout: SessionFanout): boolean {
-    // WebRTC uses an H.264 packetizer, including when it joins an open stream.
+    // Legacy WebRTC and H.264-only WebRTC peers require H.264, including when joining an open stream.
     for (const subscriber of fanout.subscribers) {
-      if (subscriber.transport === "webrtc") return true;
+      if (subscriber.transport === "webrtc" && subscriber.requiresH264 !== false) return true;
     }
     return false;
   }
@@ -2015,6 +2437,7 @@ export class MediaBroker {
     const fanout = this.fanouts.get(sessionId);
     if (!fanout?.subscribers.delete(subscriber)) return;
     if (fanout.streamId && fanout.subscribers.size > 0) {
+      this.syncUdsMediaPipe(fanout);
       this.coordinator.requireSessionStreamH264(sessionId, this.fanoutNeedsH264(fanout));
     }
     if (fanout.subscribers.size > 0) this.syncViewerLimits(fanout);
@@ -2041,12 +2464,18 @@ export class MediaBroker {
     this.closed = true;
     this.ipc.off("cursor.pose", this.onCursorPose);
     this.ipc.off("stream.stats", this.onStreamStats);
+    this.ipc.off("media.rtc.state", this.onRustRtcState);
+    this.ipc.off("media.rtc.control", this.onRustRtcControl);
+    this.ipc.off("media.rtc.pose", this.onRustRtcPose);
     this.ipc.off("disconnected", this.onIpcDisconnected);
     this.unsubscribeRepo?.();
     this.directTickets.clear();
     const closeStreamPromises: Array<Promise<unknown>> = [];
     for (const peerId of [...this.webrtcPeers.keys()]) {
       this.closeWebRtcPeer(peerId);
+    }
+    for (const peerId of [...this.rustWebRtcPeers.keys()]) {
+      this.closeRustWebRtcPeer(peerId, true);
     }
     for (const fanout of [...this.fanouts.values()]) {
       this.fanouts.delete(fanout.sessionId);

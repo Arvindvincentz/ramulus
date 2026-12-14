@@ -8,6 +8,7 @@ pub mod bwe;
 pub mod capabilities;
 pub mod frame;
 pub mod hub;
+pub mod opus;
 pub mod rendition;
 pub mod scheduler;
 pub mod telemetry;
@@ -24,6 +25,10 @@ pub use frame::{
     COMPUTER_FRAME_VERSION_V1, COMPUTER_FRAME_VERSION_V2, COMPUTER_ROI_HEADER_BYTES,
 };
 pub use hub::{HubDispatchReport, MediaSubscription, SubscriberHub, SubscriberId};
+pub use opus::{
+    EncodedOpusFrame, OpusAudioDecoder, OpusAudioEncoder, DEFAULT_OPUS_BITRATE_BPS, OPUS_CHANNELS,
+    OPUS_FRAME_PCM16_BYTES, OPUS_FRAME_SAMPLES, OPUS_SAMPLE_RATE,
+};
 pub use rendition::{RenditionGraph, RenditionGraphConfig, RenditionPlan, RenditionSpec};
 pub use scheduler::{MotionState, ResolutionFpsScheduler, SchedulerAction, SchedulerConfig, SchedulerMode};
 pub use telemetry::{LimiterReason, PipelineTelemetrySnapshot, StageTimingsUs, SubscriberTelemetry};

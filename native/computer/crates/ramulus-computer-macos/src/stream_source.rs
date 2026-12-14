@@ -1214,6 +1214,7 @@ struct StreamSharedState {
     deferred_frame_changed: Notify,
     first_sample_pts_s: Mutex<Option<f64>>,
     encoder: Mutex<VtEncoder>,
+    opus_encoder: Mutex<Option<ramulus_media_core::OpusAudioEncoder>>,
     unit_tx: mpsc::Sender<EncodedUnit>,
     audio_tx: mpsc::Sender<EncodedUnit>,
     damage_signal: Option<Arc<DamageSignal>>,
@@ -1424,6 +1425,7 @@ impl MacVideoSource {
             first_sample_pts_s: Mutex::new(None),
             config: Mutex::new(config),
             encoder: Mutex::new(encoder),
+            opus_encoder: Mutex::new(None),
             unit_tx,
             audio_tx,
             damage_signal: display_frame.as_ref().map(|_| Arc::new(DamageSignal::new())),
@@ -1823,8 +1825,128 @@ fn submit_buffer_to_encoder(
     }
 }
 
+enum ScAudioInput<'a> {
+    PlanarStereo { left_le: &'a [u8], right_le: &'a [u8] },
+    Interleaved { data_le: &'a [u8], channels: usize },
+}
+
+fn dispatch_sc_audio_input(
+    input: ScAudioInput<'_>,
+    audio_opus: bool,
+    capture_ts_us: u64,
+    geometry_epoch: u32,
+    audio_seq: &AtomicU32,
+    opus_encoder: &Mutex<Option<ramulus_media_core::OpusAudioEncoder>>,
+    audio_tx: &mpsc::Sender<EncodedUnit>,
+) {
+    if audio_opus {
+        let mut guard = opus_encoder.lock().unwrap_or_else(|p| p.into_inner());
+        let enc = match guard.as_mut() {
+            Some(e) => e,
+            None => match ramulus_media_core::OpusAudioEncoder::new(ramulus_media_core::DEFAULT_OPUS_BITRATE_BPS, true)
+            {
+                Ok(e) => guard.insert(e),
+                Err(err) => {
+                    tracing::warn!(%err, "failed to init rusty-opus encoder; dropping audio chunk");
+                    return;
+                }
+            },
+        };
+        let encoded = match input {
+            ScAudioInput::PlanarStereo { left_le, right_le } => {
+                enc.push_planar_f32_le(left_le, right_le, capture_ts_us)
+            }
+            ScAudioInput::Interleaved { data_le, channels } => {
+                enc.push_interleaved_f32_le(data_le, channels, capture_ts_us)
+            }
+        };
+        if let Ok(frames) = encoded {
+            for frame in frames {
+                audio_seq.fetch_add(1, Ordering::Relaxed);
+                // Non-blocking try_send guarantees audio stalls/drops never block video capture or input.
+                let _ = audio_tx.try_send(EncodedUnit {
+                    codec: EncodedCodec::AudioOpus,
+                    is_keyframe: false,
+                    is_config_change: false,
+                    width: 1,
+                    height: 1,
+                    capture_ts_us: frame.capture_ts_us,
+                    encode_us: 0,
+                    geometry_epoch,
+                    data: frame.data.to_vec(),
+                });
+            }
+        }
+        return;
+    }
+
+    // Legacy PCM16 LE path (for older non-Opus subscribers).
+    let mut pcm16: Vec<u8> = Vec::new();
+    let channels: u16;
+    match input {
+        ScAudioInput::PlanarStereo { left_le, right_le } => {
+            channels = 2;
+            let frames = (left_le.len() / 4).min(right_le.len() / 4);
+            if frames == 0 {
+                return;
+            }
+            pcm16.reserve(frames * 4);
+            for (l, r) in left_le
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(right_le.as_chunks::<4>().0.iter())
+            {
+                let li = (f32::from_le_bytes(*l).clamp(-1.0, 1.0) * 32767.0) as i16;
+                let ri = (f32::from_le_bytes(*r).clamp(-1.0, 1.0) * 32767.0) as i16;
+                pcm16.extend_from_slice(&li.to_le_bytes());
+                pcm16.extend_from_slice(&ri.to_le_bytes());
+            }
+        }
+        ScAudioInput::Interleaved { data_le, channels: ch } => {
+            channels = ch.clamp(1, 2) as u16;
+            let samples = data_le.len() / 4;
+            if samples == 0 {
+                return;
+            }
+            pcm16.reserve(samples * 2);
+            for c in data_le.as_chunks::<4>().0 {
+                let si = (f32::from_le_bytes(*c).clamp(-1.0, 1.0) * 32767.0) as i16;
+                pcm16.extend_from_slice(&si.to_le_bytes());
+            }
+        }
+    }
+    if pcm16.is_empty() {
+        return;
+    }
+    let seq = audio_seq.fetch_add(1, Ordering::Relaxed);
+    let mut payload = Vec::with_capacity(16 + pcm16.len());
+    payload.extend_from_slice(&48_000u32.to_le_bytes());
+    payload.extend_from_slice(&channels.to_le_bytes());
+    payload.extend_from_slice(&16u16.to_le_bytes());
+    payload.extend_from_slice(&seq.to_le_bytes());
+    payload.extend_from_slice(&((capture_ts_us / 1000) as u32).to_le_bytes());
+    payload.extend_from_slice(&pcm16);
+
+    let _ = audio_tx.try_send(EncodedUnit {
+        codec: EncodedCodec::AudioPcm16,
+        is_keyframe: false,
+        is_config_change: false,
+        width: 1,
+        height: 1,
+        capture_ts_us,
+        encode_us: 0,
+        geometry_epoch,
+        data: payload,
+    });
+}
+
 fn handle_sc_audio_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
-    let audio_on = state.config.lock().map(|c| c.audio_enabled).unwrap_or(false);
+    let (audio_on, audio_opus) = state
+        .config
+        .lock()
+        .map(|c| (c.audio_enabled, c.audio_opus))
+        .unwrap_or((false, true));
     if !audio_on {
         return;
     }
@@ -1835,70 +1957,38 @@ fn handle_sc_audio_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffe
     if num_bufs == 0 {
         return;
     }
-    // ScreenCaptureKit delivers 48kHz stereo float32 either as 2 non-interleaved planar
-    // buffers (1 channel each) or 1 interleaved stereo buffer. Convert cleanly to PCM16 LE.
-    let mut pcm16: Vec<u8> = Vec::new();
-    let channels: u16;
+    let capture_ts_us = monotonic_now_us();
+    let geometry_epoch = state.geometry_epoch.load(Ordering::Acquire);
     if num_bufs >= 2 {
-        channels = 2;
         let Some(b0) = list.get(0) else { return };
         let Some(b1) = list.get(1) else { return };
-        let d0 = b0.data();
-        let d1 = b1.data();
-        let frames = (d0.len() / 4).min(d1.len() / 4);
-        if frames == 0 {
-            return;
-        }
-        pcm16.reserve(frames * 4);
-        for i in 0..frames {
-            let off = i * 4;
-            let l = f32::from_le_bytes([d0[off], d0[off + 1], d0[off + 2], d0[off + 3]]);
-            let r = f32::from_le_bytes([d1[off], d1[off + 1], d1[off + 2], d1[off + 3]]);
-            let li = (l.clamp(-1.0, 1.0) * 32767.0) as i16;
-            let ri = (r.clamp(-1.0, 1.0) * 32767.0) as i16;
-            pcm16.extend_from_slice(&li.to_le_bytes());
-            pcm16.extend_from_slice(&ri.to_le_bytes());
-        }
+        dispatch_sc_audio_input(
+            ScAudioInput::PlanarStereo {
+                left_le: b0.data(),
+                right_le: b1.data(),
+            },
+            audio_opus,
+            capture_ts_us,
+            geometry_epoch,
+            &state.audio_seq,
+            &state.opus_encoder,
+            &state.audio_tx,
+        );
     } else {
         let Some(b0) = list.get(0) else { return };
-        channels = (b0.number_channels.clamp(1, 2)) as u16;
-        let d0 = b0.data();
-        let samples = d0.len() / 4;
-        if samples == 0 {
-            return;
-        }
-        pcm16.reserve(samples * 2);
-        for i in 0..samples {
-            let off = i * 4;
-            let v = f32::from_le_bytes([d0[off], d0[off + 1], d0[off + 2], d0[off + 3]]);
-            let si = (v.clamp(-1.0, 1.0) * 32767.0) as i16;
-            pcm16.extend_from_slice(&si.to_le_bytes());
-        }
+        dispatch_sc_audio_input(
+            ScAudioInput::Interleaved {
+                data_le: b0.data(),
+                channels: b0.number_channels.clamp(1, 2) as usize,
+            },
+            audio_opus,
+            capture_ts_us,
+            geometry_epoch,
+            &state.audio_seq,
+            &state.opus_encoder,
+            &state.audio_tx,
+        );
     }
-    if pcm16.is_empty() {
-        return;
-    }
-    let capture_ts_us = monotonic_now_us();
-    let seq = state.audio_seq.fetch_add(1, Ordering::Relaxed);
-    let mut payload = Vec::with_capacity(16 + pcm16.len());
-    payload.extend_from_slice(&48_000u32.to_le_bytes());
-    payload.extend_from_slice(&channels.to_le_bytes());
-    payload.extend_from_slice(&16u16.to_le_bytes());
-    payload.extend_from_slice(&seq.to_le_bytes());
-    payload.extend_from_slice(&((capture_ts_us / 1000) as u32).to_le_bytes());
-    payload.extend_from_slice(&pcm16);
-
-    let _ = state.audio_tx.try_send(EncodedUnit {
-        codec: EncodedCodec::AudioPcm16,
-        is_keyframe: false,
-        is_config_change: false,
-        width: 1,
-        height: 1,
-        capture_ts_us,
-        encode_us: 0,
-        geometry_epoch: state.geometry_epoch.load(Ordering::Acquire),
-        data: payload,
-    });
 }
 
 fn pixel_buffer_digest(raw_ptr: CVPixelBufferRef) -> Option<u64> {
@@ -2389,5 +2479,49 @@ mod tests {
             );
             assert!(unit.data[8..].starts_with(b"\x89PNG\r\n\x1a\n"));
         }
+    }
+
+    #[test]
+    fn sc_audio_opus_encodes_non_blocking_with_95_pct_savings() {
+        let (audio_tx, mut audio_rx) = mpsc::channel(2);
+        let audio_seq = AtomicU32::new(0);
+        let opus_encoder = Mutex::new(None);
+
+        let total_samples = ramulus_media_core::OPUS_FRAME_SAMPLES * 5;
+        let mut left = Vec::with_capacity(total_samples * 4);
+        let mut right = Vec::with_capacity(total_samples * 4);
+        for i in 0..total_samples {
+            let t = i as f32 / ramulus_media_core::OPUS_SAMPLE_RATE as f32;
+            let v = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.5;
+            left.extend_from_slice(&v.to_le_bytes());
+            right.extend_from_slice(&v.to_le_bytes());
+        }
+
+        // Capacity is only 2, yet pushing 5 frames must never block (try_send drops excess cleanly).
+        dispatch_sc_audio_input(
+            ScAudioInput::PlanarStereo {
+                left_le: &left,
+                right_le: &right,
+            },
+            true,
+            100_000,
+            1,
+            &audio_seq,
+            &opus_encoder,
+            &audio_tx,
+        );
+
+        let mut received = Vec::new();
+        while let Ok(u) = audio_rx.try_recv() {
+            assert_eq!(u.codec, EncodedCodec::AudioOpus);
+            received.push(u);
+        }
+        assert_eq!(received.len(), 2, "bounded channel drops excess without blocking");
+        let avg_opus_bytes = received.iter().map(|u| u.data.len()).sum::<usize>() as f64 / received.len() as f64;
+        let savings_pct = (1.0 - avg_opus_bytes / ramulus_media_core::OPUS_FRAME_PCM16_BYTES as f64) * 100.0;
+        assert!(
+            savings_pct >= 95.0,
+            "expected >=95% Opus savings, got {savings_pct:.2}%"
+        );
     }
 }

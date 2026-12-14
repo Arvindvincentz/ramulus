@@ -74,16 +74,46 @@ function makeMediaFrame(seq: number, keyframe: boolean, payloadBytes = 64): Medi
 
 class FakeIpc extends EventEmitter {
   encoders = ["h264", "lossless"];
+  mediaCapabilities:
+    | {
+        rustWebrtc: boolean;
+        hevcWebrtc: boolean;
+        opusAudio: boolean;
+        directWs: boolean;
+        browserMedia: boolean;
+        inputFastPath: boolean;
+        relayMux: boolean;
+      }
+    | undefined = undefined;
   openCalls: Array<Record<string, unknown>> = [];
   reconfigureCalls: Array<Record<string, unknown>> = [];
   requestIdrCalls: Array<{ streamId: string }> = [];
+  subscribeMediaCalls: string[] = [];
+  rtcOfferCalls: Array<Record<string, unknown>> = [];
+  rtcIceCalls: Array<Record<string, unknown>> = [];
+  rtcCloseCalls: Array<Record<string, unknown>> = [];
+  rtcSendControlCalls: Array<Record<string, unknown>> = [];
+  sessionRevokeCalls: Array<Record<string, unknown>> = [];
+  deviceRevokeCalls: Array<Record<string, unknown>> = [];
   private mediaListeners = new Map<string, Set<(frame: MediaPipeFrame) => void>>();
 
   isConnected() {
     return true;
   }
   helloInfo() {
-    return { encoders: this.encoders };
+    return {
+      encoders: this.encoders,
+      ...(this.mediaCapabilities
+        ? {
+            capabilities: {
+              virtualDisplay: true,
+              pointerShape: true,
+              backgroundInput: true,
+              media: this.mediaCapabilities,
+            },
+          }
+        : {}),
+    };
   }
   async listTargets() {
     return { targets: [TARGET] };
@@ -105,7 +135,38 @@ class FakeIpc extends EventEmitter {
     this.requestIdrCalls.push(params);
     return {};
   }
+  async mediaRtcOffer(params: Record<string, unknown>) {
+    this.rtcOfferCalls.push(params);
+    return {
+      peerId: String(params.peerId),
+      type: "answer" as const,
+      sdp: "v=0\r\ns=rust-str0m\r\n",
+      candidates: [{ candidate: "candidate:1 1 UDP 2130706431 192.168.1.5 50000 typ host", sdpMid: "0", sdpMLineIndex: 0 }],
+      codec: params.preferHevc ? "hevc_annexb" : "h264_annexb",
+    };
+  }
+  async mediaRtcIce(params: Record<string, unknown>) {
+    this.rtcIceCalls.push(params);
+    return { ok: true };
+  }
+  async mediaRtcClose(params: Record<string, unknown>) {
+    this.rtcCloseCalls.push(params);
+    return { closed: true };
+  }
+  async mediaRtcSendControl(params: Record<string, unknown>) {
+    this.rtcSendControlCalls.push(params);
+    return { ok: true };
+  }
+  async mediaSessionRevoke(params: Record<string, unknown>) {
+    this.sessionRevokeCalls.push(params);
+    return { closedPeers: 1 };
+  }
+  async mediaDeviceRevoke(params: Record<string, unknown>) {
+    this.deviceRevokeCalls.push(params);
+    return { closedPeers: 1 };
+  }
   subscribeMedia(streamId: string, onFrame: (frame: MediaPipeFrame) => void) {
+    this.subscribeMediaCalls.push(streamId);
     let set = this.mediaListeners.get(streamId);
     if (!set) {
       set = new Set();
@@ -1178,5 +1239,117 @@ describe("MediaBroker Path C weak-network resilience", () => {
     expect(decodeComputerFrameHeader(p1!.payload)!.frameSeq).toBe(1);
     expect(decodeComputerFrameHeader(p2!.payload)!.frameSeq).toBe(5);
     await reader.cancel();
+  });
+});
+
+describe("MediaBroker native Rust WebRTC delegation (T7)", () => {
+  it("delegates WebRTC offer/ICE/control to Rust with zero UDS media copy and instant revocation", async () => {
+    const { ipc, broker, coordinator, devices, actor, session } = await setupBroker();
+    ipc.encoders = ["h264", "hevc", "lossless"];
+    ipc.mediaCapabilities = {
+      rustWebrtc: true,
+      hevcWebrtc: true,
+      opusAudio: true,
+      directWs: false,
+      browserMedia: false,
+      inputFastPath: false,
+      relayMux: false,
+    };
+
+    // Enable HEVC + managed TURN + public direct to verify policy & codec propagation
+    const settings = coordinator.getSettings();
+    coordinator.updateSettings(
+      {
+        ...settings,
+        streaming: {
+          ...settings.streaming,
+          encoderPreference: "hevc",
+          remoteAccess: "relay",
+          allowPublicDirect: true,
+          allowManagedTurn: true,
+        },
+      },
+      actor,
+    );
+
+    const viewer = pairedViewer(devices, true);
+    const managed = await broker.prepareManagedMedia(
+      session.id,
+      viewer,
+      async () => ({
+        host: { urls: ["turns:turn.cloudflare.com:5349?transport=tcp"], username: "u", credential: "c" },
+        device: { urls: ["turns:turn.cloudflare.com:5349?transport=tcp"], username: "u", credential: "c" },
+        expiresAt: Date.now() + 120_000,
+        iceTransportPolicy: "relay",
+      }),
+      new AbortController().signal,
+    );
+
+    const ans = await broker.handleWebRtcOffer(
+      session.id,
+      { type: "offer", sdp: "v=0\r\ns=client\r\n", directTicket: managed.directTicket },
+      viewer,
+    );
+
+    expect(ans.sdp).toContain("rust-str0m");
+    expect(ipc.rtcOfferCalls).toHaveLength(1);
+    expect(ipc.rtcOfferCalls[0]).toMatchObject({
+      sessionId: session.id,
+      streamId: "stream-1",
+      policy: "managed_turn_relay_only",
+      preferHevc: true,
+      deviceGrantId: viewer.deviceGrant!.id,
+    });
+    // Zero-UDS-copy guarantee: Node must not subscribe to the binary UDS media pipe when only Rust WebRTC is connected!
+    expect(ipc.subscribeMediaCalls).toHaveLength(0);
+
+    // Trickle ICE forwards to Rust
+    await broker.handleWebRtcIce(
+      session.id,
+      { peerId: ans.peerId, candidate: { candidate: "candidate:2 1 UDP 1 1.2.3.4 5555 typ relay" } },
+      viewer,
+    );
+    expect(ipc.rtcIceCalls).toHaveLength(1);
+
+    // Connected notification transitions session transport & control DC goes through Host auth
+    ipc.emit("media.rtc.state", { peerId: ans.peerId, sessionId: session.id, state: "connected" });
+    expect(coordinator.getSession(session.id, viewer).transport).toBe("webrtc");
+
+    ipc.emit("media.rtc.control", {
+      peerId: ans.peerId,
+      sessionId: session.id,
+      text: JSON.stringify({ type: "stream.ping", id: 42 }),
+    });
+    await vi.waitFor(() => expect(ipc.rtcSendControlCalls.length).toBeGreaterThanOrEqual(1));
+    expect(JSON.parse(String(ipc.rtcSendControlCalls[0]!.json))).toMatchObject({ type: "stream.pong", id: 42 });
+
+    // Revoking device grant immediately closes Rust peer AND invokes media.device.revoke
+    devices.revoke(viewer.deviceGrant!.id);
+    expect(ipc.rtcCloseCalls.some((c) => c.peerId === ans.peerId)).toBe(true);
+    expect(ipc.deviceRevokeCalls.some((c) => c.deviceGrantId === viewer.deviceGrant!.id)).toBe(true);
+  });
+
+  it("enforces lan_only policy with zero external probes when no directTicket is supplied", async () => {
+    const { ipc, broker, actor, session } = await setupBroker();
+    ipc.mediaCapabilities = {
+      rustWebrtc: true,
+      hevcWebrtc: false,
+      opusAudio: true,
+      directWs: false,
+      browserMedia: false,
+      inputFastPath: false,
+      relayMux: false,
+    };
+
+    const ans = await broker.handleWebRtcOffer(session.id, { type: "offer", sdp: "v=0\r\ns=lan\r\n" }, actor);
+    expect(ipc.rtcOfferCalls).toHaveLength(1);
+    expect(ipc.rtcOfferCalls[0]).toMatchObject({ policy: "lan_only", preferHevc: false });
+    expect(ipc.rtcOfferCalls[0]).not.toHaveProperty("stunUrl");
+    expect(ipc.rtcOfferCalls[0]).not.toHaveProperty("turn");
+
+    broker.closeSession(session.id);
+    expect(ipc.sessionRevokeCalls).toHaveLength(1);
+    expect(ipc.sessionRevokeCalls[0]).toMatchObject({ sessionId: session.id });
+    expect(ans.peerId).toBeTruthy();
   });
 });
