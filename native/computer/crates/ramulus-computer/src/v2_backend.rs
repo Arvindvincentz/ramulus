@@ -387,6 +387,21 @@ impl DaemonIpcV2Backend {
                     DirectWsEvent::KeyframeRequested { stream_id, .. } => {
                         let _ = stream_engine.request_idr(&stream_id).await;
                     }
+                    DirectWsEvent::BweUpdated {
+                        conn_id,
+                        session_id,
+                        decision,
+                    } => {
+                        server.emit_notification(
+                            "media.bwe",
+                            json!({
+                                "connId": conn_id,
+                                "sessionId": session_id,
+                                "transport": "direct_ws",
+                                "decision": decision,
+                            }),
+                        );
+                    }
                 }
             }
         });

@@ -203,6 +203,7 @@ export function ComputerStageView({
   const [liveFps, setLiveFps] = useState<number>(0);
   const [liveRttMs, setLiveRttMs] = useState<number | null>(null);
   const [liveTelemetry, setLiveTelemetry] = useState<ComputerStreamTelemetry | null>(null);
+  const [diagHudOpen, setDiagHudOpen] = useState(false);
   const [remotePlatform, setRemotePlatform] = useState<string | null>(null);
   const [hostTargets, setHostTargets] = useState<ComputerTarget[]>([]);
   const [pointerLocked, setPointerLocked] = useState(false);
@@ -2173,7 +2174,12 @@ export function ComputerStageView({
                 const queueMs = Number(((nextStats.bufferFrames ?? 0) * 4).toFixed(1));
                 const networkMs = rtt != null ? Number((rtt / 2).toFixed(1)) : 0;
                 const decodeMs = Number(nextStats.decodeMs.toFixed(1));
-                const presentMs = nextStats.fps > 0 ? Number((500 / Math.max(1, nextStats.fps)).toFixed(1)) : 0;
+                const presentMs =
+                  nextStats.presentWaitMs !== undefined
+                    ? Number(nextStats.presentWaitMs.toFixed(1))
+                    : nextStats.fps > 0
+                      ? Number(Math.min(16.7, 500 / Math.max(1, nextStats.fps)).toFixed(1))
+                      : 0;
                 const playbackLimit = canvasRef.current?.getPlaybackFpsLimit();
                 const limiterReason: NonNullable<ComputerStreamTelemetry["limiterReason"]> = nextStats.idlePaused
                   ? "idle"
@@ -2749,24 +2755,139 @@ export function ComputerStageView({
               </div>
             ) : null}
 
-            {/* Quiet Floating Telemetry Pill */}
+            {/* Interactive Quiet Floating Telemetry Pill + On-Stage Live Diagnostics HUD */}
             {!recovering && !annotating && !(enableTouchInput && localPrefs.dockExpanded) ? (
-              <div className="comp-stage-telemetry" data-quiet={interactive ? "true" : "false"} aria-hidden="true">
-                <span className={`comp-status-dot is-${statusTone}`} />
-                {streamStatus === "preview" ? (
-                  <span>{t(lease ? "computer.inputPaused" : "computer.previewFrames")}</span>
-                ) : !useTouchHud ? (
-                  <span>{t(`computer.state.${sessionState}`)}</span>
+              <>
+                {diagHudOpen && liveTelemetry ? (
+                  <aside
+                    className="comp-stage-diag-pop"
+                    data-testid="computer-stage-diagnostics-pop"
+                    data-computer-swipe-lock="true"
+                    aria-label={t("computer.settings.advanced.telemetry")}
+                  >
+                    <div className="comp-telemetry-head">
+                      <span>{t("computer.settings.advanced.telemetry")}</span>
+                      <button
+                        type="button"
+                        className="ibtn sm"
+                        aria-label={t("common.close")}
+                        onClick={() => setDiagHudOpen(false)}
+                      >
+                        <Icon name="x" cls="xs" />
+                      </button>
+                    </div>
+                    <div className="comp-diag-badges">
+                      <span className="comp-diag-pill">
+                        <small>{t("computer.diagnostics.transport")}</small>
+                        <b>
+                          {liveTelemetry.transport === "local_ws" || liveTelemetry.transport === "direct_ws"
+                            ? t("computer.transport.localWs")
+                            : liveTelemetry.transport === "relay_http" ||
+                                liveTelemetry.transport === "relay_ws" ||
+                                liveTelemetry.transport === "relay_abr"
+                              ? t("computer.transport.relayAbr")
+                              : liveTelemetry.transport === "webrtc_p2p"
+                                ? "WebRTC P2P"
+                                : liveTelemetry.transport === "webrtc_turn"
+                                  ? "WebRTC TURN"
+                                  : liveTelemetry.transport === "webrtc_lan"
+                                    ? "WebRTC LAN"
+                                    : (liveTelemetry.transport ?? "—")}
+                        </b>
+                      </span>
+                      <span className="comp-diag-pill">
+                        <small>{t("computer.diagnostics.render")}</small>
+                        <b>
+                          {liveTelemetry.renderMode
+                            ? t(`computer.diagnostics.render.${liveTelemetry.renderMode}`)
+                            : "—"}
+                        </b>
+                      </span>
+                      <span className="comp-diag-pill">
+                        <small>{t("computer.diagnostics.resolution")}</small>
+                        <b className="num">
+                          {liveTelemetry.width > 0 && liveTelemetry.height > 0
+                            ? `${liveTelemetry.width} × ${liveTelemetry.height}`
+                            : "—"}
+                        </b>
+                      </span>
+                    </div>
+                    <div className="comp-stage-diag-kpis num">
+                      <div>
+                        <small>FPS</small>
+                        <b>{Math.round(liveTelemetry.fps)}</b>
+                      </div>
+                      <div>
+                        <small>RTT</small>
+                        <b>{liveTelemetry.rttMs != null ? `${Math.round(liveTelemetry.rttMs)} ms` : "—"}</b>
+                      </div>
+                      <div>
+                        <small>{t("computer.telemetry.bitrate")}</small>
+                        <b>{`${(liveTelemetry.bitrateBps / 1_000_000).toFixed(1)} Mbps`}</b>
+                      </div>
+                      <div>
+                        <small>{t("computer.telemetry.codec")}</small>
+                        <b>{liveTelemetry.codec}</b>
+                      </div>
+                    </div>
+                    <div className="comp-diag-stages">
+                      <div className="comp-diag-stages-head">
+                        <span>{t("computer.diagnostics.stages")}</span>
+                        <span className="comp-diag-limiter">
+                          <small>{t("computer.diagnostics.limiter")}:</small>{" "}
+                          <b>{t(`computer.diagnostics.limiter.${liveTelemetry.limiterReason ?? "none"}`)}</b>
+                        </span>
+                      </div>
+                      {(
+                        [
+                          ["capture", liveTelemetry.stageMs?.captureMs ?? 0],
+                          ["encode", liveTelemetry.stageMs?.encodeMs ?? 0],
+                          ["queue", liveTelemetry.stageMs?.queueMs ?? 0],
+                          ["network", liveTelemetry.stageMs?.networkMs ?? 0],
+                          ["decode", liveTelemetry.stageMs?.decodeMs ?? liveTelemetry.decodeMs ?? 0],
+                          ["present", liveTelemetry.stageMs?.presentMs ?? 0],
+                        ] as const
+                      ).map(([stageKey, ms]) => {
+                        const pct = Math.min(100, Math.round((ms / 50) * 100));
+                        return (
+                          <div key={stageKey} className="comp-diag-row">
+                            <span>{t(`computer.diagnostics.stage.${stageKey}`)}</span>
+                            <div className="comp-diag-bar" aria-hidden="true">
+                              <i style={{ width: `${pct}%` }} data-warn={ms >= 20 ? "true" : undefined} />
+                            </div>
+                            <span className="num">{`${ms.toFixed(1)} ms`}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </aside>
                 ) : null}
-                {isRemoteHost && hostSource?.name ? <span className="comp-tel-meta">{hostSource.name}</span> : null}
-                {routeLabel ? (
-                  <span className="comp-tel-meta">{[routeLabel, mediaLabel].filter(Boolean).join(" · ")}</span>
-                ) : null}
-                {rttLabel ? <span className="comp-tel-meta mono">{rttLabel}</span> : null}
-                {fpsRounded > 0 ? (
-                  <span className="comp-tel-meta num">{t("computer.fps", { fps: fpsRounded })}</span>
-                ) : null}
-              </div>
+                <button
+                  type="button"
+                  className="comp-stage-telemetry"
+                  data-quiet={interactive && !diagHudOpen ? "true" : "false"}
+                  data-open={diagHudOpen ? "true" : "false"}
+                  data-computer-swipe-lock="true"
+                  aria-expanded={diagHudOpen}
+                  aria-label={t("computer.settings.advanced.telemetry")}
+                  onClick={() => setDiagHudOpen((open) => !open)}
+                >
+                  <span className={`comp-status-dot is-${statusTone}`} aria-hidden="true" />
+                  {streamStatus === "preview" ? (
+                    <span>{t(lease ? "computer.inputPaused" : "computer.previewFrames")}</span>
+                  ) : !useTouchHud ? (
+                    <span>{t(`computer.state.${sessionState}`)}</span>
+                  ) : null}
+                  {isRemoteHost && hostSource?.name ? <span className="comp-tel-meta">{hostSource.name}</span> : null}
+                  {routeLabel ? (
+                    <span className="comp-tel-meta">{[routeLabel, mediaLabel].filter(Boolean).join(" · ")}</span>
+                  ) : null}
+                  {rttLabel ? <span className="comp-tel-meta mono">{rttLabel}</span> : null}
+                  {fpsRounded > 0 ? (
+                    <span className="comp-tel-meta num">{t("computer.fps", { fps: fpsRounded })}</span>
+                  ) : null}
+                </button>
+              </>
             ) : null}
 
             {annotating ? (

@@ -30,6 +30,14 @@ use tokio_rustls::TlsConnector;
 
 const STUN_MAGIC_COOKIE: u32 = 0x2112_a442;
 const STUN_HEADER_LEN: usize = 20;
+/// 2 MiB kernel UDP buffer prevents packet drops during 120 FPS / 20 Mbps IDR bursts.
+const UDP_MEDIA_SOCKET_BUF_BYTES: usize = 2 * 1024 * 1024;
+
+fn tune_media_udp_socket(socket: &UdpSocket) {
+    let sock_ref = socket2::SockRef::from(socket);
+    let _ = sock_ref.set_send_buffer_size(UDP_MEDIA_SOCKET_BUF_BYTES);
+    let _ = sock_ref.set_recv_buffer_size(UDP_MEDIA_SOCKET_BUF_BYTES);
+}
 
 // STUN / TURN message types
 const MSG_BINDING_REQUEST: u16 = 0x0001;
@@ -248,6 +256,7 @@ impl IceDriver {
         match policy {
             IcePolicy::LanOnly => {
                 let socket = Arc::new(UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).await?);
+                tune_media_udp_socket(&socket);
                 let port = socket.local_addr()?.port();
                 let addrs = enumerate_local_ipv4s();
                 let mut candidates = Vec::new();
@@ -266,6 +275,7 @@ impl IceDriver {
             }
             IcePolicy::PublicDirect { stun_url } => {
                 let socket = Arc::new(UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).await?);
+                tune_media_udp_socket(&socket);
                 let port = socket.local_addr()?.port();
                 let addrs = enumerate_local_ipv4s();
                 let mut candidates = Vec::new();
@@ -388,16 +398,19 @@ impl TurnClient {
         let (transport, local_addr) = match url.transport {
             IceServerTransport::Udp => {
                 let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).await?;
+                tune_media_udp_socket(&socket);
                 let local = socket.local_addr()?;
                 (TurnTransport::Udp { socket, server }, local)
             }
             IceServerTransport::Tcp => {
                 let stream = tokio::time::timeout(timeout, TcpStream::connect(server)).await??;
+                let _ = stream.set_nodelay(true);
                 let local = stream.local_addr()?;
                 (TurnTransport::Tcp(Mutex::new(stream)), local)
             }
             IceServerTransport::Tls => {
                 let stream = tokio::time::timeout(timeout, TcpStream::connect(server)).await??;
+                let _ = stream.set_nodelay(true);
                 let local = stream.local_addr()?;
                 let tls_cfg = build_rustls_client_config()?;
                 let connector = TlsConnector::from(Arc::new(tls_cfg));

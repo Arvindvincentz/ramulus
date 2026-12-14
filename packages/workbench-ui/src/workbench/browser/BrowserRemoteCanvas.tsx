@@ -62,12 +62,21 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     didTransform: boolean;
   }>({ mode: "none", lastX: 0, lastY: 0, startDist: 0, startZoom: 1, didTransform: false });
 
-  // Double-buffered off-main-thread frame decode queue (0 React re-renders per frame)
+  // True double-buffered off-main-thread decode-ahead pipeline (0 React re-renders per frame):
+  // Frame N+1 decodes via createImageBitmap while decoded frame N waits for VSync rAF paint.
   const pendingFrameRef = useRef<BrowserStreamFrame | null>(null);
+  const readyPaintRef = useRef<{
+    source: CanvasImageSource | null;
+    srcW: number;
+    srcH: number;
+    cssViewportW?: number | undefined;
+    cssViewportH?: number | undefined;
+    gen: number;
+    onPainted?: (() => void) | undefined;
+  } | null>(null);
   const decodingRef = useRef(false);
   const decodeGenRef = useRef(0);
   const paintRafRef = useRef<number | null>(null);
-  const disposePaintRef = useRef<(() => void) | undefined>(undefined);
   const imageUrlRef = useRef<string | null>(null);
   const hasFrameRef = useRef(false);
   const connectedRef = useRef(false);
@@ -136,49 +145,56 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     const cssViewportW = next.viewportWidth && next.viewportWidth > 0 ? next.viewportWidth : undefined;
     const cssViewportH = next.viewportHeight && next.viewportHeight > 0 ? next.viewportHeight : undefined;
 
+    const flushReadyPaint = () => {
+      paintRafRef.current = null;
+      const ready = readyPaintRef.current;
+      readyPaintRef.current = null;
+      if (!ready) return;
+      if (decodeGenRef.current !== ready.gen) {
+        ready.onPainted?.();
+        return;
+      }
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const w = Math.max(1, ready.srcW);
+        const h = Math.max(1, ready.srcH);
+        const ratioW = ready.cssViewportW ?? w;
+        const ratioH = ready.cssViewportH ?? h;
+        if (canvas.width !== w || canvas.height !== h) {
+          cachedRectRef.current = null;
+          canvas.width = w;
+          canvas.height = h;
+          canvas.style.aspectRatio = `${ratioW} / ${ratioH}`;
+        }
+        if (ready.source) {
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(ready.source, 0, 0, w, h);
+          }
+        }
+      }
+      ready.onPainted?.();
+      if (!hasFrameRef.current) {
+        hasFrameRef.current = true;
+        setHasFrame(true);
+      }
+    };
+
     const commitDrawable = (source: CanvasImageSource | null, srcW: number, srcH: number, onPainted?: () => void) => {
-      disposePaintRef.current = onPainted;
-      const paint = () => {
-        paintRafRef.current = null;
-        disposePaintRef.current = undefined;
-        if (decodeGenRef.current !== gen) {
-          onPainted?.();
-          return;
-        }
-        const canvas = canvasRef.current;
-        if (canvas) {
-          const w = Math.max(1, srcW);
-          const h = Math.max(1, srcH);
-          const ratioW = cssViewportW ?? w;
-          const ratioH = cssViewportH ?? h;
-          if (canvas.width !== w || canvas.height !== h) {
-            cachedRectRef.current = null;
-            canvas.width = w;
-            canvas.height = h;
-            canvas.style.aspectRatio = `${ratioW} / ${ratioH}`;
-          }
-          if (source) {
-            const ctx = canvas.getContext("2d");
-            if (ctx) {
-              ctx.drawImage(source, 0, 0, w, h);
-            }
-          }
-        }
-        onPainted?.();
-        if (!hasFrameRef.current) {
-          hasFrameRef.current = true;
-          setHasFrame(true);
-        }
-        decodingRef.current = false;
-        if (pendingFrameRef.current) {
-          drainNextFrame();
-        }
-      };
+      // Drop any superseded unpresented bitmap immediately so GPU VRAM never grows.
+      readyPaintRef.current?.onPainted?.();
+      readyPaintRef.current = { source, srcW, srcH, cssViewportW, cssViewportH, gen, onPainted };
       if (typeof requestAnimationFrame === "function") {
-        if (paintRafRef.current !== null) cancelAnimationFrame(paintRafRef.current);
-        paintRafRef.current = requestAnimationFrame(paint);
+        if (paintRafRef.current === null) {
+          paintRafRef.current = requestAnimationFrame(flushReadyPaint);
+        }
       } else {
-        paint();
+        flushReadyPaint();
+      }
+      // Pipeline decode-ahead: start decoding the next arrived frame immediately in parallel with VSync!
+      decodingRef.current = false;
+      if (pendingFrameRef.current) {
+        drainNextFrame();
       }
     };
 
@@ -249,8 +265,8 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       cancelAnimationFrame(paintRafRef.current);
       paintRafRef.current = null;
     }
-    disposePaintRef.current?.();
-    disposePaintRef.current = undefined;
+    readyPaintRef.current?.onPainted?.();
+    readyPaintRef.current = null;
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
     imageUrlRef.current = null;
     hasFrameRef.current = false;

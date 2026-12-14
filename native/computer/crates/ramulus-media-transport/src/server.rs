@@ -19,8 +19,8 @@ use anyhow::{anyhow, Result};
 use bytes::{BufMut, Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use ramulus_media_core::{
-    encode_frame_packet_v1, encode_frame_packet_v2, BweConfig, BweController, BweInput, EncodedCodec, MediaFrame,
-    MediaSubscription, RenditionId, SubscriberCapabilities, TransportKind,
+    BweConfig, BweController, BweDecision, BweInput, EncodedCodec, MediaFrame, MediaSubscription, RenditionId,
+    SubscriberCapabilities, TransportKind,
 };
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
@@ -110,6 +110,11 @@ pub enum DirectWsEvent {
     KeyframeRequested {
         session_id: String,
         stream_id: String,
+    },
+    BweUpdated {
+        conn_id: String,
+        session_id: String,
+        decision: BweDecision,
     },
 }
 
@@ -637,6 +642,7 @@ async fn handle_direct_ws_connection(
 
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
     let mut bwe = BweController::new(BweConfig::default());
+    let mut last_bwe = bwe.current_decision();
     let mut in_flight: std::collections::VecDeque<(u32, usize)> = std::collections::VecDeque::new();
     let mut in_flight_bytes: usize = 0;
     let mut waiting_for_keyframe = false;
@@ -648,17 +654,48 @@ async fn handle_direct_ws_connection(
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(OutboundCmd::ControlJson(json)) => {
-                        let pkt = encode_stream_packet(PACKET_TYPE_CONTROL, json.as_bytes());
-                        if ws_tx.send(Message::Binary(pkt.to_vec())).await.is_err() {
+                        let pkt = encode_stream_packet_vec(PACKET_TYPE_CONTROL, json.as_bytes());
+                        if ws_tx.send(Message::Binary(pkt)).await.is_err() {
                             close_reason = "write_failed".into();
                             break;
                         }
                     }
-                    Some(OutboundCmd::CursorPose(pose)) => {
-                        let pkt = encode_stream_packet(PACKET_TYPE_CURSOR_POSE, &pose);
-                        if ws_tx.send(Message::Binary(pkt.to_vec())).await.is_err() {
+                    Some(OutboundCmd::CursorPose(mut latest_pose)) => {
+                        // Coalesce bursty queued cursor poses while preserving any interleaved control/close order.
+                        let mut deferred: Option<OutboundCmd> = None;
+                        while let Ok(next_cmd) = cmd_rx.try_recv() {
+                            match next_cmd {
+                                OutboundCmd::CursorPose(newer) => latest_pose = newer,
+                                other => {
+                                    deferred = Some(other);
+                                    break;
+                                }
+                            }
+                        }
+                        let pkt = encode_stream_packet_vec(PACKET_TYPE_CURSOR_POSE, &latest_pose);
+                        if ws_tx.send(Message::Binary(pkt)).await.is_err() {
                             close_reason = "write_failed".into();
                             break;
+                        }
+                        if let Some(other) = deferred {
+                            match other {
+                                OutboundCmd::ControlJson(json) => {
+                                    let pkt = encode_stream_packet_vec(PACKET_TYPE_CONTROL, json.as_bytes());
+                                    if ws_tx.send(Message::Binary(pkt)).await.is_err() {
+                                        close_reason = "write_failed".into();
+                                        break;
+                                    }
+                                }
+                                OutboundCmd::Close { code, reason } => {
+                                    let _ = ws_tx.send(Message::Close(Some(CloseFrame {
+                                        code: CloseCode::from(code),
+                                        reason: reason.clone().into(),
+                                    }))).await;
+                                    close_reason = reason;
+                                    break;
+                                }
+                                OutboundCmd::CursorPose(_) => {}
+                            }
                         }
                     }
                     Some(OutboundCmd::Close { code, reason }) => {
@@ -683,6 +720,7 @@ async fn handle_direct_ws_connection(
                             &mut in_flight,
                             &mut in_flight_bytes,
                             &mut bwe,
+                            &mut last_bwe,
                         );
                     }
                     Some(Ok(Message::Binary(bin))) => {
@@ -697,6 +735,7 @@ async fn handle_direct_ws_connection(
                                         &mut in_flight,
                                         &mut in_flight_bytes,
                                         &mut bwe,
+                                        &mut last_bwe,
                                     );
                                 }
                             } else if kind == PACKET_TYPE_CURSOR_POSE {
@@ -760,6 +799,7 @@ async fn handle_direct_ws_connection(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_client_control_text(
     text: &str,
     conn_id: &str,
@@ -768,6 +808,7 @@ fn handle_client_control_text(
     in_flight: &mut std::collections::VecDeque<(u32, usize)>,
     in_flight_bytes: &mut usize,
     bwe: &mut BweController,
+    last_bwe: &mut BweDecision,
 ) {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
         if val.get("type").and_then(|v| v.as_str()) == Some("frame_ack") {
@@ -784,7 +825,7 @@ fn handle_client_control_text(
                     .presented_frame_seq
                     .map(|p| ack.frame_seq.saturating_sub(p))
                     .unwrap_or(0);
-                let _ = bwe.observe(&BweInput {
+                let decision = bwe.observe(&BweInput {
                     now_ms: now_epoch_ms(),
                     decode_ms: ack.decode_us.map(|us| f64::from(us) / 1000.0),
                     decode_queue_size: Some(backlog),
@@ -792,6 +833,14 @@ fn handle_client_control_text(
                     had_video_since_last: true,
                     ..Default::default()
                 });
+                if decision != *last_bwe {
+                    *last_bwe = decision;
+                    let _ = events_tx.send(DirectWsEvent::BweUpdated {
+                        conn_id: conn_id.to_owned(),
+                        session_id: ticket.session_id.clone(),
+                        decision,
+                    });
+                }
                 let _ = ack.playback_fps_limit;
                 return;
             }
@@ -806,6 +855,14 @@ fn handle_client_control_text(
     });
 }
 
+fn encode_stream_packet_vec(packet_type: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(PACKET_HEADER_BYTES + payload.len());
+    out.push(packet_type);
+    out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
 fn encode_outbound_media_frame(
     frame: &MediaFrame,
     proto: NegotiatedProtocol,
@@ -817,14 +874,11 @@ fn encode_outbound_media_frame(
 ) -> Option<Vec<u8>> {
     if frame.meta.codec.is_audio() {
         if frame.meta.codec == EncodedCodec::AudioOpus {
-            let framed = if proto.uses_rmc2_v2() {
-                encode_frame_packet_v2(&frame.meta, &frame.payload).ok()?
-            } else {
-                encode_frame_packet_v1(&frame.meta, &frame.payload).ok()?
-            };
-            return Some(encode_stream_packet(PACKET_TYPE_MEDIA, &framed).to_vec());
+            return frame
+                .to_framed_stream_packet(PACKET_TYPE_MEDIA, proto.uses_rmc2_v2())
+                .ok();
         }
-        return Some(encode_stream_packet(PACKET_TYPE_AUDIO, &frame.payload).to_vec());
+        return Some(encode_stream_packet_vec(PACKET_TYPE_AUDIO, &frame.payload));
     }
 
     let is_video = frame.meta.codec.is_video();
@@ -852,18 +906,16 @@ fn encode_outbound_media_frame(
         }
     }
 
-    let raw_rmc2 = if proto.uses_rmc2_v2() {
-        encode_frame_packet_v2(&frame.meta, &frame.payload).ok()?
-    } else {
-        encode_frame_packet_v1(&frame.meta, &frame.payload).ok()?
-    };
-    let wire = encode_stream_packet(PACKET_TYPE_MEDIA, &raw_rmc2);
+    // Single-allocation wire packet ([1B type][4B len][32B/64B RMC2][payload]): eliminates 2 full frame memcpys.
+    let wire = frame
+        .to_framed_stream_packet(PACKET_TYPE_MEDIA, proto.uses_rmc2_v2())
+        .ok()?;
     if proto.uses_flow_ack() && is_video {
         let len = wire.len();
         in_flight.push_back((frame.meta.frame_seq, len));
         *in_flight_bytes += len;
     }
-    Some(wire.to_vec())
+    Some(wire)
 }
 
 fn reject_http(status: StatusCode, body: &'static str) -> ErrorResponse {

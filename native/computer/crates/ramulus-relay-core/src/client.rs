@@ -276,6 +276,7 @@ async fn connect_relay_ws(
         (authority.to_owned(), if is_tls { 443 } else { 80 })
     };
     let tcp = TcpStream::connect((host.as_str(), port)).await?;
+    let _ = tcp.set_nodelay(true);
     let stream = if is_tls {
         let mut roots = rustls::RootCertStore::empty();
         let native = rustls_native_certs::load_native_certs();
@@ -724,8 +725,15 @@ fn drain_scheduled_to_noise(
     transport: &mut NoiseTransport,
     ws_out: &mpsc::UnboundedSender<Message>,
 ) -> Result<()> {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
     loop {
-        let next = scheduler.lock().unwrap_or_else(|p| p.into_inner()).next_frame();
+        let next = scheduler
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .next_frame_at(now_ms);
         let Some(frame) = next else { break };
         let encrypted = transport.encrypt_framed(&frame.wire)?;
         if !encrypted.is_empty() {
@@ -834,11 +842,16 @@ fn spawn_loopback_http_handler(
                                 f = sub.detail_rx.recv() => f,
                             };
                             let Some(frame) = next_frame else { break };
+                            let is_keyframe = frame.meta.is_keyframe() || !frame.meta.codec.is_video();
                             let Ok(encoded) = frame.to_wire_v2() else { continue };
+                            let now_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_millis() as u64;
                             if scheduler
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
-                                .enqueue_data(stream_id, PriorityTier::P2Media, &encoded)
+                                .enqueue_media_data(stream_id, &encoded, now_ms, is_keyframe)
                                 .is_ok()
                             {
                                 direct_media_frames.fetch_add(1, Ordering::Relaxed);
@@ -926,6 +939,7 @@ async fn proxy_loopback_http(
         .unwrap_or(local_http_origin)
         .trim_end_matches('/');
     let mut stream = TcpStream::connect(host_port).await?;
+    let _ = stream.set_nodelay(true);
     let mut req_buf = format!("{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n");
     req_buf.push_str(&format!("X-Ramulus-Relay-Peer-Key: {peer_pub_b64}\r\n"));
     for (k, v) in headers {

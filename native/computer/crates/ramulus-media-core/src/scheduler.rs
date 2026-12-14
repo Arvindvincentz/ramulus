@@ -129,6 +129,40 @@ impl ResolutionFpsScheduler {
         self.active_fps = fps;
     }
 
+    /// Input-boosted motion prediction: when continuous interactive input (scroll wheel /
+    /// pointer drag) arrives in `Smooth` mode with >60 FPS budget, pre-arms `HighRefreshMotion`
+    /// immediately on frame 1 instead of waiting `sustained_motion_ms` (150 ms).
+    pub fn on_input_burst(&mut self, now_ms: u64, continuous: bool) -> Vec<SchedulerAction> {
+        let mut actions = Vec::new();
+        if matches!(self.state, MotionState::Settling | MotionState::SharpStatic) {
+            actions.push(SchedulerAction::CancelPendingLosslessAndClearDetail);
+        }
+        self.last_dirty_ms = Some(now_ms);
+        self.lossless_dispatched_for_dirty = false;
+        self.motion_started_ms.get_or_insert(now_ms);
+
+        if continuous && self.cfg.mode == SchedulerMode::Smooth && self.cfg.preset_max_fps > 60 {
+            self.state = MotionState::HighRefreshMotion;
+            let (target_w, target_h, target_fps) = Self::high_refresh_target(&self.cfg);
+            if (target_w != self.active_width || target_h != self.active_height || target_fps != self.active_fps)
+                && self.can_change_resolution(now_ms)
+            {
+                self.active_width = target_w;
+                self.active_height = target_h;
+                self.active_fps = target_fps;
+                self.last_res_change_ms = Some(now_ms);
+                actions.push(SchedulerAction::ReconfigureEncode {
+                    width: target_w,
+                    height: target_h,
+                    fps: target_fps,
+                });
+            }
+        } else {
+            self.state = MotionState::Motion;
+        }
+        actions
+    }
+
     /// Notify scheduler that a dirty video frame was captured/encoded.
     pub fn on_dirty_frame(&mut self, now_ms: u64, frame_seq: u32) -> Vec<SchedulerAction> {
         let mut actions = Vec::new();
@@ -344,5 +378,32 @@ mod tests {
         let actions = sched.on_idle_tick(1_300, false, 1, 1);
         assert!(actions.is_empty());
         assert_eq!(sched.state(), MotionState::Idle);
+    }
+
+    #[test]
+    fn continuous_input_burst_prearms_120fps_immediately_without_150ms_wait() {
+        let mut sched = ResolutionFpsScheduler::new(SchedulerConfig {
+            mode: SchedulerMode::Smooth,
+            codec: EncodedCodec::H264AnnexB,
+            source_width: 2880,
+            source_height: 1800,
+            preset_max_fps: 120,
+            sustained_motion_ms: 150,
+            settle_delay_ms: 220,
+            resolution_cooldown_ms: 1_500,
+        });
+        assert_eq!(sched.active_encode_target(), (2880, 1800, 60));
+
+        // Continuous wheel/drag input at t=0 unlocks 1728x1080@120 immediately
+        let actions = sched.on_input_burst(0, true);
+        assert_eq!(
+            actions,
+            vec![SchedulerAction::ReconfigureEncode {
+                width: 1728,
+                height: 1080,
+                fps: 120,
+            }]
+        );
+        assert_eq!(sched.state(), MotionState::HighRefreshMotion);
     }
 }

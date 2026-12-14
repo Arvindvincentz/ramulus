@@ -252,6 +252,30 @@ impl MediaFrame {
     pub fn to_wire_v2(&self) -> Result<Bytes> {
         encode_frame_packet_v2(&self.meta, &self.payload)
     }
+
+    /// Single-allocation framed stream packet (`[1B packet_type][4B LE len][32B/64B RMC2][payload]`)
+    /// avoiding intermediate `Bytes` + `Vec` copies on Direct WS fan-out.
+    pub fn to_framed_stream_packet(&self, packet_type: u8, use_v2: bool) -> Result<Vec<u8>> {
+        if use_v2 {
+            let hdr = encode_frame_header_v2(&self.meta)?;
+            let rmc_len = hdr.len() + self.payload.len();
+            let mut out = Vec::with_capacity(5 + rmc_len);
+            out.push(packet_type);
+            out.extend_from_slice(&(rmc_len as u32).to_le_bytes());
+            out.extend_from_slice(&hdr);
+            out.extend_from_slice(&self.payload);
+            Ok(out)
+        } else {
+            let hdr = encode_frame_header_v1(&self.meta)?;
+            let rmc_len = hdr.len() + self.payload.len();
+            let mut out = Vec::with_capacity(5 + rmc_len);
+            out.push(packet_type);
+            out.extend_from_slice(&(rmc_len as u32).to_le_bytes());
+            out.extend_from_slice(&hdr);
+            out.extend_from_slice(&self.payload);
+            Ok(out)
+        }
+    }
 }
 
 fn validate_dimensions(meta: &MediaFrameMeta) -> Result<()> {

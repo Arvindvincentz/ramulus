@@ -43,6 +43,8 @@ export interface ComputerStreamTelemetry {
   pipeline?: ComputerStreamPipelineStats | undefined;
   fps: number;
   decodeMs: number;
+  /** Measured presentation wait from decoder output / RTP receive to display VSync (ms). */
+  presentWaitMs?: number;
   rttMs: number | null;
   codec: string;
   decoderMode?: "hardware" | "software" | "webrtc" | "image";
@@ -329,7 +331,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
   );
 
   const recordRenderedFrame = useCallback(
-    (codecLabel: string, decodeMs: number, width: number, height: number) => {
+    (codecLabel: string, decodeMs: number, width: number, height: number, presentWaitMs?: number) => {
       if (codecLabel !== "preview") playbackRef.current.onStreamFrame?.();
       const now = performance.now();
       const times = frameTimesRef.current;
@@ -342,6 +344,9 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
       emitTelemetry({
         fps: times.length,
         decodeMs: Number(decodeMs.toFixed(2)),
+        ...(presentWaitMs !== undefined
+          ? { presentWaitMs: Number(Math.max(0, Math.min(250, presentWaitMs)).toFixed(1)) }
+          : {}),
         codec: codecLabel,
         decoderMode: decoderModeRef.current,
         renderMode: renderModeRef.current,
@@ -459,6 +464,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
             decodeMs,
             frame.displayWidth || frame.codedWidth,
             frame.displayHeight || frame.codedHeight,
+            Math.max(0, performance.now() - readyAt),
           );
         }
       } finally {
@@ -1247,7 +1253,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
         video.srcObject = mediaStream;
         void video.play?.().catch(() => {});
 
-        const reportVideoFrame = (decodeMs: number) => {
+        const reportVideoFrame = (decodeMs: number, presentWaitMs?: number) => {
           const { videoWidth, videoHeight } = video;
           if (video.readyState < 2 || !videoWidth || !videoHeight) return;
           if (detailLayerMetaRef.current.active) clearDetailOverlay();
@@ -1259,15 +1265,26 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
             videoVisibleRef.current = true;
             setVideoVisible(true);
           }
-          recordRenderedFrame("webrtc", decodeMs, videoWidth, videoHeight);
+          recordRenderedFrame("webrtc", decodeMs, videoWidth, videoHeight, presentWaitMs);
         };
 
         // Let the browser compositor present the track directly. Observe frames for geometry and telemetry.
         if (typeof video.requestVideoFrameCallback === "function") {
-          const onVideoFrame: VideoFrameRequestCallback = (_, metadata) => {
+          const onVideoFrame: VideoFrameRequestCallback = (nowMs, metadata) => {
             if (!current()) return;
             trackRvfcRef.current = null;
-            reportVideoFrame((metadata.processingDuration ?? 0) * 1000);
+            const decodeMs = (metadata.processingDuration ?? 0) * 1000;
+            const rawPresent =
+              typeof metadata.expectedDisplayTime === "number" && typeof metadata.receiveTime === "number"
+                ? metadata.expectedDisplayTime - metadata.receiveTime
+                : typeof metadata.expectedDisplayTime === "number"
+                  ? metadata.expectedDisplayTime - nowMs
+                  : undefined;
+            const presentWaitMs =
+              rawPresent !== undefined && Number.isFinite(rawPresent)
+                ? Math.max(0, Math.min(120, rawPresent))
+                : undefined;
+            reportVideoFrame(decodeMs, presentWaitMs);
             if (current()) trackRvfcRef.current = video.requestVideoFrameCallback(onVideoFrame);
           };
           trackRvfcRef.current = video.requestVideoFrameCallback(onVideoFrame);

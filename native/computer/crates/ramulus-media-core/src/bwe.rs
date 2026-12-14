@@ -91,6 +91,8 @@ pub struct BweController {
     pressure_streak: u32,
     last_probe_seq: Option<u64>,
     rtt_samples: VecDeque<(u64, f64)>,
+    /// Short sliding window (last 8 deduplicated probes) for GCC-style RTT trendline overuse detection.
+    trend_samples: VecDeque<(u64, f64)>,
     last_twcc_bwe_bps: Option<u64>,
 }
 
@@ -108,6 +110,7 @@ impl BweController {
             pressure_streak: 0,
             last_probe_seq: None,
             rtt_samples: VecDeque::with_capacity(64),
+            trend_samples: VecDeque::with_capacity(8),
             last_twcc_bwe_bps: None,
         }
     }
@@ -119,6 +122,7 @@ impl BweController {
 
     pub fn reset_network_state(&mut self) {
         self.rtt_samples.clear();
+        self.trend_samples.clear();
         self.last_probe_seq = None;
         self.last_twcc_bwe_bps = None;
         self.fps_limit = None;
@@ -159,7 +163,8 @@ impl BweController {
         }
 
         // Deduplicate probe_seq so repeated client render reports never re-count one RTT sample.
-        let queue_delay_growing = self.record_rtt_probe(input.now_ms, input.probe_seq, input.rtt_ms);
+        let (queue_delay_growing, trendline_overuse) =
+            self.record_rtt_probe(input.now_ms, input.probe_seq, input.rtt_ms);
 
         let ceiling_fps = self.effective_ceiling_fps();
         let ceiling_bps = self.cfg.preset_max_bitrate_bps;
@@ -218,13 +223,14 @@ impl BweController {
             .encode_latency_us
             .is_some_and(|us| (us as f64 / 1000.0) > (1000.0 / f64::from(current_fps.max(1))) * 1.15);
 
-        let network_congested = high_loss || (queue_delay_growing && (decode_backed_up || dropping));
+        let network_congested =
+            high_loss || trendline_overuse || (queue_delay_growing && (decode_backed_up || dropping));
         let decoder_pressured = slow_decode || decode_backed_up || dropping;
 
         if network_congested {
             self.pressure_streak += 1;
             self.healthy_since_ms = None;
-            if decode_backed_up || high_loss || self.pressure_streak >= 2 {
+            if decode_backed_up || high_loss || trendline_overuse || self.pressure_streak >= 2 {
                 self.step_down_network(input.now_ms, ceiling_fps, ceiling_bps, false);
                 self.pressure_streak = 0;
             }
@@ -311,12 +317,17 @@ impl BweController {
         }
     }
 
-    fn record_rtt_probe(&mut self, now_ms: u64, probe_seq: Option<u64>, rtt_ms: Option<f64>) -> bool {
+    /// Records a deduplicated RTT probe and returns `(queue_delay_growing, trendline_overuse)`.
+    ///
+    /// `trendline_overuse` implements a lightweight GCC-style least-squares slope detector over
+    /// the last 4–8 probes: catches monotonic bufferbloat growth **before** packet loss occurs,
+    /// while remaining 0 on steady high-RTT links (e.g. 220 ms transoceanic path).
+    fn record_rtt_probe(&mut self, now_ms: u64, probe_seq: Option<u64>, rtt_ms: Option<f64>) -> (bool, bool) {
         let (Some(seq), Some(rtt)) = (probe_seq, rtt_ms.filter(|r| r.is_finite() && *r >= 0.0)) else {
-            return false;
+            return (false, false);
         };
         if self.last_probe_seq.is_some_and(|prev| seq <= prev) {
-            return false;
+            return (false, false);
         }
         self.last_probe_seq = Some(seq);
         let cutoff = now_ms.saturating_sub(PROBE_WINDOW_MS);
@@ -325,7 +336,49 @@ impl BweController {
         }
         let baseline = self.baseline_rtt_ms().unwrap_or(rtt);
         self.rtt_samples.push_back((now_ms, rtt));
-        (rtt - baseline) >= (baseline * 0.25).max(30.0)
+
+        if self.trend_samples.len() >= 8 {
+            self.trend_samples.pop_front();
+        }
+        self.trend_samples.push_back((now_ms, rtt));
+
+        let delta = rtt - baseline;
+        let queue_delay_growing = delta >= (baseline * 0.25).max(30.0);
+        let trendline_overuse = delta >= 25.0 && self.rtt_trendline_slope_ms_per_ms().is_some_and(|s| s >= 0.015);
+        (queue_delay_growing, trendline_overuse)
+    }
+
+    fn rtt_trendline_slope_ms_per_ms(&self) -> Option<f64> {
+        let n = self.trend_samples.len();
+        if n < 4 {
+            return None;
+        }
+        let t0 = self.trend_samples.front()?.0;
+        let t_last = self.trend_samples.back()?.0;
+        if t_last.saturating_sub(t0) < 300 {
+            return None;
+        }
+        let n_f = n as f64;
+        let mut sum_x = 0.0;
+        let mut sum_y = 0.0;
+        for &(t, rtt) in &self.trend_samples {
+            sum_x += (t - t0) as f64;
+            sum_y += rtt;
+        }
+        let mean_x = sum_x / n_f;
+        let mean_y = sum_y / n_f;
+        let mut num = 0.0;
+        let mut den = 0.0;
+        for &(t, rtt) in &self.trend_samples {
+            let dx = (t - t0) as f64 - mean_x;
+            num += dx * (rtt - mean_y);
+            den += dx * dx;
+        }
+        if den <= f64::EPSILON {
+            None
+        } else {
+            Some(num / den)
+        }
     }
 
     fn step_down_network(&mut self, now_ms: u64, ceiling_fps: u32, ceiling_bps: u32, also_step_fps: bool) {
@@ -500,5 +553,43 @@ mod tests {
         }
         assert_eq!(last.target_bitrate_bps, 20_000_000);
         assert_eq!(last.limiter_reason, LimiterReason::None);
+    }
+
+    #[test]
+    fn gcc_trendline_proactively_steps_down_on_monotonic_bufferbloat_before_packet_loss() {
+        let mut bwe = BweController::new(BweConfig::default());
+        // Establish 40ms baseline
+        let mut dec = bwe.observe(&BweInput {
+            now_ms: 1_000,
+            probe_seq: Some(1),
+            rtt_ms: Some(40.0),
+            loss_pct: Some(0.0),
+            had_video_since_last: true,
+            ..Default::default()
+        });
+        assert_eq!(dec.target_bitrate_bps, 20_000_000);
+
+        // Monotonically rising queue delay (0% loss, 0 decoder backlog!) -> trendline overuse catches bufferbloat early
+        for (idx, rtt) in [(2u64, 55.0), (3, 72.0), (4, 92.0)] {
+            dec = bwe.observe(&BweInput {
+                now_ms: idx * 1_000,
+                probe_seq: Some(idx),
+                rtt_ms: Some(rtt),
+                loss_pct: Some(0.0),
+                decode_queue_size: Some(0),
+                dropped_frames: Some(0),
+                had_video_since_last: true,
+                ..Default::default()
+            });
+        }
+        assert!(
+            dec.target_bitrate_bps < 20_000_000,
+            "trendline overuse should trim bitrate proactively before packet loss"
+        );
+        assert_eq!(
+            dec.target_fps, 60,
+            "proactive bitrate trim should preserve smooth FPS first"
+        );
+        assert_eq!(dec.limiter_reason, LimiterReason::NetworkBwe);
     }
 }

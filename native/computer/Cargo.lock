@@ -3717,6 +3717,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "sha1 0.10.7",
+ "socket2",
  "str0m",
  "str0m-rust-crypto",
  "tokio",

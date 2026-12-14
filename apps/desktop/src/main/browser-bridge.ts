@@ -1172,18 +1172,20 @@ export async function startDesktopBrowserBridge(
             typeof body.maxHeight === "number" && Number.isFinite(body.maxHeight) && body.maxHeight > 0
               ? Math.round(body.maxHeight)
               : 900;
+          res.socket?.setNoDelay?.(true);
           res.writeHead(200, {
             "content-type": BROWSER_STREAM_TYPE,
             "cache-control": "no-store",
             "x-content-type-options": "nosniff",
           });
           let streamClosed = false;
+          let backpressured = false;
           let lastSentAt = 0;
-          let lastHash = "";
+          let lastJpeg: Buffer | null = null;
           const MIN_INTERVAL_MS = 16; // ~60 FPS cap
 
           const emitNativeImage = (image: Electron.NativeImage) => {
-            if (streamClosed || res.writableEnded || wc.isDestroyed()) return;
+            if (streamClosed || backpressured || res.writableEnded || wc.isDestroyed()) return;
             const now = Date.now();
             if (now - lastSentAt < MIN_INTERVAL_MS) return;
             const origSize = image.getSize?.() ?? { width: 0, height: 0 };
@@ -1199,15 +1201,21 @@ export async function startDesktopBrowserBridge(
             }
             const jpeg = frameImg.toJPEG(quality);
             if (!jpeg || jpeg.byteLength === 0) return;
-            const hash = createHash("sha1").update(jpeg).digest("base64url").slice(0, 16);
-            if (hash === lastHash) return;
-            lastHash = hash;
+            // Exact byte-compare dedupe (exits on first differing byte; ~10-100x faster than SHA-1, zero collisions).
+            if (lastJpeg && lastJpeg.byteLength === jpeg.byteLength && lastJpeg.equals(jpeg)) return;
+            lastJpeg = jpeg;
             lastSentAt = now;
             const vp = cachedViewportByWcId.get(wc.id);
             const vw = vp?.width ?? origSize.width;
             const vh = vp?.height ?? origSize.height;
             try {
-              res.write(encodeBrowserFrame(jpeg, vw, vh));
+              const ok = res.write(encodeBrowserFrame(jpeg, vw, vh));
+              if (!ok && !streamClosed) {
+                backpressured = true;
+                res.once("drain", () => {
+                  backpressured = false;
+                });
+              }
             } catch {
               stopStream();
             }

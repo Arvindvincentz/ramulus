@@ -328,6 +328,8 @@ async fn run_peer_loop(
     let mut video_start_ts_us: Option<u64> = None;
     let mut last_pli_at: Option<Instant> = None;
     let mut pli_count = 0u64;
+    let mut egress_probe_seq = 0u64;
+    let mut last_bwe_decision = bwe.current_decision();
     let mut disconnected_at: Option<Instant> = None;
     let handshake_deadline = Instant::now() + cfg.handshake_timeout;
 
@@ -425,15 +427,37 @@ async fn run_peer_loop(
                             had_video_since_last: true,
                             ..Default::default()
                         });
+                        last_bwe_decision = decision;
                         let _ = event_tx.send(RtcPeerEvent::BweUpdated {
                             peer_id: cfg.peer_id.clone(),
                             decision,
                         });
                     }
                     Event::MediaEgressStats(s) => {
-                        let dec = bwe.current_decision();
                         let rtt_us = s.rtt.map(|d| d.as_micros() as u64).unwrap_or(0);
+                        let rtt_ms = s.rtt.map(|d| d.as_secs_f64() * 1000.0);
                         let loss_pct = s.loss.map(|l| f64::from(l) * 100.0).unwrap_or(0.0);
+                        let probe_seq = if rtt_ms.is_some() {
+                            egress_probe_seq = egress_probe_seq.wrapping_add(1);
+                            Some(egress_probe_seq)
+                        } else {
+                            None
+                        };
+                        let dec = bwe.observe(&BweInput {
+                            now_ms: start_instant.elapsed().as_millis() as u64,
+                            probe_seq,
+                            rtt_ms,
+                            loss_pct: s.loss.map(|l| f64::from(l) * 100.0),
+                            had_video_since_last: s.bytes > 0,
+                            ..Default::default()
+                        });
+                        if dec != last_bwe_decision {
+                            last_bwe_decision = dec;
+                            let _ = event_tx.send(RtcPeerEvent::BweUpdated {
+                                peer_id: cfg.peer_id.clone(),
+                                decision: dec,
+                            });
+                        }
                         let stats = SubscriberTelemetry {
                             subscriber_id: cfg.peer_id.clone(),
                             transport: "webrtc".into(),

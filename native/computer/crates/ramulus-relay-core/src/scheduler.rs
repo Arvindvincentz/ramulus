@@ -21,6 +21,8 @@ use crate::mux::{encode_mux_frame, MuxFrameType, MAX_MUX_PAYLOAD_BYTES};
 pub const DEFAULT_BULK_CHUNK_BYTES: usize = 24 * 1024;
 /// Maximum consecutive higher-priority frames before granting a fairness slot to lower tiers.
 pub const DEFAULT_FAIRNESS_BURST_LIMIT: usize = 8;
+/// CoDel-style sojourn AQM ceiling for non-keyframe `P2Media` frames before Noise encryption.
+pub const DEFAULT_MAX_MEDIA_SOJOURN_MS: u64 = 150;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum PriorityTier {
@@ -63,6 +65,10 @@ pub struct ScheduledFrame {
     pub tier: PriorityTier,
     pub wire: Bytes,
     pub enqueued_order: u64,
+    /// Enqueue timestamp in ms (0 when AQM age tracking is not applied).
+    pub enqueued_ms: u64,
+    /// True for non-keyframe `P2Media` delta frames eligible for pre-encryption sojourn AQM drop.
+    pub droppable: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -71,6 +77,8 @@ pub struct SchedulerStats {
     pub dequeued_by_tier: [u64; 4],
     pub bulk_slices_emitted: u64,
     pub fairness_grants: u64,
+    /// Expired non-keyframe `P2Media` chunks dropped by pre-encryption sojourn AQM.
+    pub media_aqm_drops: u64,
 }
 
 #[derive(Default)]
@@ -92,21 +100,32 @@ impl TierQueue {
         }
     }
 
-    fn pop_round_robin(&mut self) -> Option<ScheduledFrame> {
+    fn pop_round_robin_filtered<F>(&mut self, mut keep: F) -> (Option<ScheduledFrame>, u64)
+    where
+        F: FnMut(&ScheduledFrame) -> bool,
+    {
+        let mut dropped = 0u64;
         while let Some(sid) = self.ring.pop_front() {
             if let Some(q) = self.by_stream.get_mut(&sid) {
-                if let Some(frame) = q.pop_front() {
-                    if !q.is_empty() {
-                        self.ring.push_back(sid);
-                    } else {
-                        self.by_stream.remove(&sid);
+                while let Some(frame) = q.pop_front() {
+                    if keep(&frame) {
+                        if !q.is_empty() {
+                            self.ring.push_back(sid);
+                        } else {
+                            self.by_stream.remove(&sid);
+                        }
+                        return (Some(frame), dropped);
                     }
-                    return Some(frame);
+                    dropped += 1;
                 }
             }
             self.by_stream.remove(&sid);
         }
-        None
+        (None, dropped)
+    }
+
+    fn pop_round_robin(&mut self) -> Option<ScheduledFrame> {
+        self.pop_round_robin_filtered(|_| true).0
     }
 
     fn is_empty(&self) -> bool {
@@ -130,6 +149,7 @@ pub struct RelayPriorityScheduler {
     tiers: [TierQueue; 4],
     bulk_chunk_bytes: usize,
     fairness_burst_limit: usize,
+    max_media_sojourn_ms: u64,
     high_tier_streak: usize,
     seq: u64,
     stats: SchedulerStats,
@@ -152,10 +172,16 @@ impl RelayPriorityScheduler {
             ],
             bulk_chunk_bytes: bulk_chunk_bytes.clamp(16 * 1024, 32 * 1024),
             fairness_burst_limit: fairness_burst_limit.max(1),
+            max_media_sojourn_ms: DEFAULT_MAX_MEDIA_SOJOURN_MS,
             high_tier_streak: 0,
             seq: 0,
             stats: SchedulerStats::default(),
         }
+    }
+
+    pub fn with_max_media_sojourn_ms(mut self, max_ms: u64) -> Self {
+        self.max_media_sojourn_ms = max_ms.max(20);
+        self
     }
 
     pub fn bulk_chunk_bytes(&self) -> usize {
@@ -164,6 +190,17 @@ impl RelayPriorityScheduler {
 
     /// Enqueue a pre-encoded 9-byte `RelayMux` wire frame into its priority tier.
     pub fn enqueue_wire(&mut self, stream_id: u32, tier: PriorityTier, wire: Bytes) {
+        self.enqueue_wire_with_aqm(stream_id, tier, wire, 0, false);
+    }
+
+    fn enqueue_wire_with_aqm(
+        &mut self,
+        stream_id: u32,
+        tier: PriorityTier,
+        wire: Bytes,
+        enqueued_ms: u64,
+        droppable: bool,
+    ) {
         self.seq = self.seq.wrapping_add(1);
         let idx = tier as usize;
         self.stats.enqueued_by_tier[idx] += 1;
@@ -172,7 +209,28 @@ impl RelayPriorityScheduler {
             tier,
             wire,
             enqueued_order: self.seq,
+            enqueued_ms,
+            droppable,
         });
+    }
+
+    /// Enqueue a `P2Media` frame with pre-encryption sojourn AQM metadata.
+    /// Non-keyframe delta frames older than `max_media_sojourn_ms` are dropped before
+    /// Noise encryption during Relay stalls, preserving keyframes and saving quota/CPU.
+    pub fn enqueue_media_data(
+        &mut self,
+        stream_id: u32,
+        payload: &[u8],
+        now_ms: u64,
+        is_keyframe: bool,
+    ) -> anyhow::Result<usize> {
+        let mut count = 0usize;
+        for chunk in payload.chunks(MAX_MUX_PAYLOAD_BYTES) {
+            let wire = encode_mux_frame(stream_id, MuxFrameType::Data, chunk)?;
+            self.enqueue_wire_with_aqm(stream_id, PriorityTier::P2Media, wire, now_ms, !is_keyframe);
+            count += 1;
+        }
+        Ok(count)
     }
 
     /// Enqueue a `DATA` payload; for `P3Bulk`, automatically slices payloads larger
@@ -212,8 +270,14 @@ impl RelayPriorityScheduler {
         &self.stats
     }
 
-    /// Pop the next pre-encryption frame to hand to Noise encryption & WebSocket send.
+    /// Pop the next pre-encryption frame without AQM age expiration.
     pub fn next_frame(&mut self) -> Option<ScheduledFrame> {
+        self.next_frame_at(0)
+    }
+
+    /// Pop the next pre-encryption frame to hand to Noise encryption & WebSocket send,
+    /// applying CoDel-style sojourn AQM to expired droppable `P2Media` delta frames when `now_ms > 0`.
+    pub fn next_frame_at(&mut self, now_ms: u64) -> Option<ScheduledFrame> {
         // P0 control (credit/reset/emergency-stop) ALWAYS preempts immediately.
         if let Some(f) = self.tiers[PriorityTier::P0Control as usize].pop_round_robin() {
             self.stats.dequeued_by_tier[0] += 1;
@@ -241,7 +305,15 @@ impl RelayPriorityScheduler {
             return Some(f);
         }
 
-        if let Some(f) = self.tiers[PriorityTier::P2Media as usize].pop_round_robin() {
+        let max_age = self.max_media_sojourn_ms;
+        let (p2_frame, aqm_dropped) = self.tiers[PriorityTier::P2Media as usize].pop_round_robin_filtered(|f| {
+            if now_ms == 0 || !f.droppable || f.enqueued_ms == 0 {
+                return true;
+            }
+            now_ms.saturating_sub(f.enqueued_ms) <= max_age
+        });
+        self.stats.media_aqm_drops += aqm_dropped;
+        if let Some(f) = p2_frame {
             self.high_tier_streak = self.high_tier_streak.saturating_add(1);
             self.stats.dequeued_by_tier[2] += 1;
             return Some(f);
@@ -354,5 +426,25 @@ mod tests {
         let second = sched.next_frame().unwrap();
         assert_eq!(second.tier, PriorityTier::P3Bulk);
         assert_eq!(second.wire.len(), 9 + 16 * 1024);
+    }
+
+    #[test]
+    fn p2_media_sojourn_aqm_drops_stale_deltas_and_preserves_keyframes() {
+        let mut sched = RelayPriorityScheduler::default().with_max_media_sojourn_ms(120);
+        // Enqueue stale delta at t=1000, stale keyframe at t=1010, fresh delta at t=1200
+        sched.enqueue_media_data(7, &[0x11; 512], 1_000, false).unwrap();
+        sched.enqueue_media_data(7, &[0x22; 512], 1_010, true).unwrap();
+        sched.enqueue_media_data(7, &[0x33; 512], 1_200, false).unwrap();
+
+        // Drain at t=1250: first frame (delta, age=250ms > 120ms) dropped; keyframe (age=240ms) preserved!
+        let f1 = sched.next_frame_at(1_250).unwrap();
+        assert_eq!(sched.stats().media_aqm_drops, 1);
+        assert!(!f1.droppable);
+        assert_eq!(f1.wire[9], 0x22);
+
+        // Fresh delta (age=50ms <= 120ms) delivered cleanly
+        let f2 = sched.next_frame_at(1_250).unwrap();
+        assert_eq!(sched.stats().media_aqm_drops, 1);
+        assert_eq!(f2.wire[9], 0x33);
     }
 }
