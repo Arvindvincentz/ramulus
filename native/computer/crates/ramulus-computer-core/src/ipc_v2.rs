@@ -456,6 +456,9 @@ pub trait IpcV2Backend: Send + Sync {
     async fn media_ticket_revoke(&self, _params: Value) -> Result<Value, RpcError> {
         Ok(serde_json::json!({ "revoked": false }))
     }
+    async fn media_direct_send_control(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("media.direct.send_control"))
+    }
     async fn media_browser_open(&self, _params: Value) -> Result<Value, RpcError> {
         Err(RpcError::method_not_found("media.browser.open"))
     }
@@ -1310,6 +1313,7 @@ impl IpcV2Server {
             "media.direct.configure" => self.backend.media_direct_configure(params).await,
             "media.ticket.register" => self.backend.media_ticket_register(params).await,
             "media.ticket.revoke" => self.backend.media_ticket_revoke(params).await,
+            "media.direct.send_control" => self.backend.media_direct_send_control(params).await,
             "media.browser.open" => self.backend.media_browser_open(params).await,
             "media.browser.reconfigure" => self.backend.media_browser_reconfigure(params).await,
             "media.browser.close" => self.backend.media_browser_close(params).await,

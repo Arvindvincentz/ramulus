@@ -19,6 +19,7 @@ import {
   COMPUTER_WS_FLOW_PROTOCOL,
   type ComputerBinaryFrameMeta,
   ComputerControlEnvelope,
+  type ComputerDirectMediaCandidate,
   ComputerRoutes,
   ComputerStreamFrameAck,
   type ComputerTurnAllocation,
@@ -53,6 +54,10 @@ import {
 import type {
   DaemonCursorPoseNotify,
   DaemonHelloInfo,
+  DaemonMediaDirectCandidate,
+  DaemonMediaDirectControlNotify,
+  DaemonMediaDirectPoseNotify,
+  DaemonMediaDirectStateNotify,
   DaemonMediaRtcControlNotify,
   DaemonMediaRtcPoseNotify,
   DaemonMediaRtcStateNotify,
@@ -303,6 +308,21 @@ export class MediaBroker {
   >();
   private readonly webrtcPeers = new Map<string, WebRtcPeerEntry>();
   private readonly rustWebRtcPeers = new Map<string, RustWebRtcPeerEntry>();
+  private readonly rustDirectConns = new Map<
+    string,
+    {
+      connId: string;
+      sessionId: string;
+      actor: ComputerActor;
+      deviceGrantId: string | null;
+      subscriber: SessionSubscriber;
+      unwatchDevice: (() => void) | undefined;
+      closed: boolean;
+    }
+  >();
+  private readonly directTicketActors = new Map<string, { sessionId: string; actor: ComputerActor; expiresAt: number }>();
+  private directCandidates: DaemonMediaDirectCandidate[] = [];
+  private directConfiguredScopeKey: string | null = null;
   private readonly actorConnections = new Map<string, Set<string>>();
   private readonly wss = new WebSocketServer({
     noServer: true,
@@ -543,7 +563,184 @@ export class MediaBroker {
     }
   };
 
+  private readonly onRustDirectState = (ev: DaemonMediaDirectStateNotify) => {
+    if (ev.state === "disconnected") {
+      this.closeRustDirectConn(ev.connId);
+      return;
+    }
+    const existing = this.rustDirectConns.get(ev.connId);
+    if (existing) return;
+    const actorLookup = this.findDirectActor(ev.sessionId, ev.actorId, ev.deviceGrantId ?? null);
+    if (!actorLookup) return;
+    const subscriber: SessionSubscriber = {
+      id: ev.connId,
+      transport: "local_ws",
+      usesRustMediaPlane: true,
+      requiresH264: false,
+      directRate: this.createDirectRate(),
+      onMedia: () => {},
+      onPacket: (packet) => {
+        if (!this.ipc.isConnected()) return;
+        const decoded = decodeComputerStreamPacket(packet);
+        if (decoded && decoded.packetType === COMPUTER_STREAM_PACKET_CONTROL) {
+          void this.ipc
+            .mediaDirectSendControl({ connId: ev.connId, json: textDecoder.decode(decoded.payload) })
+            .catch(() => {});
+        }
+      },
+      close: () => {
+        this.closeRustDirectConn(ev.connId);
+      },
+    };
+    const deviceGrantId = actorLookup.deviceGrant?.id ?? ev.deviceGrantId ?? null;
+    const entry = {
+      connId: ev.connId,
+      sessionId: ev.sessionId,
+      actor: actorLookup,
+      deviceGrantId,
+      subscriber,
+      unwatchDevice: actorLookup.deviceGrant
+        ? this.devices.watch(actorLookup.deviceGrant, () => {
+            this.closeRustDirectConn(ev.connId);
+            if (deviceGrantId && this.ipc.isConnected()) {
+              void this.ipc.mediaDeviceRevoke({ deviceGrantId, reason: "device_revoked" }).catch(() => {});
+            }
+          })
+        : undefined,
+      closed: false,
+    };
+    this.rustDirectConns.set(ev.connId, entry);
+    this.registerActorConnection(ev.sessionId, actorLookup.actorId, ev.connId);
+    this.coordinator.updateSessionTransport(ev.sessionId, "local_ws");
+    this.attachSubscriber(ev.sessionId, subscriber);
+  };
+
+  private readonly onRustDirectControl = (ev: DaemonMediaDirectControlNotify) => {
+    const entry = this.rustDirectConns.get(ev.connId);
+    if (!entry || entry.closed) return;
+    try {
+      const parsed = ComputerControlEnvelope.safeParse(JSON.parse(ev.text));
+      if (!parsed.success) return;
+      void this.dispatchStreamControl(entry.sessionId, parsed.data, entry.actor, entry.subscriber, (reply) => {
+        if (entry.closed || !this.ipc.isConnected()) return;
+        void this.ipc.mediaDirectSendControl({ connId: entry.connId, json: JSON.stringify(reply) }).catch(() => {});
+      });
+    } catch {
+      // ignore malformed direct WS control JSON
+    }
+  };
+
+  private readonly onRustDirectPose = (ev: DaemonMediaDirectPoseNotify) => {
+    const entry = this.rustDirectConns.get(ev.connId);
+    if (!entry || entry.closed) return;
+    try {
+      const bytes = Uint8Array.from(Buffer.from(ev.binaryBase64, "base64"));
+      const pose = decodeCursorPoseBinary(bytes);
+      if (pose) this.coordinator.notifyPose(entry.sessionId, pose, entry.actor);
+    } catch {
+      // ignore unauthorized pose
+    }
+  };
+
+  private findDirectActor(sessionId: string, actorId: string, deviceGrantId: string | null): ComputerActor | null {
+    const now = this.now();
+    for (const [key, item] of this.directTicketActors) {
+      if (item.expiresAt <= now) {
+        this.directTicketActors.delete(key);
+        continue;
+      }
+      if (
+        item.sessionId === sessionId &&
+        item.actor.actorId === actorId &&
+        (item.actor.deviceGrant?.id ?? null) === deviceGrantId
+      ) {
+        if (deviceGrantId) {
+          const live = this.devices.liveGrant(deviceGrantId);
+          if (!live) return null;
+          return { ...item.actor, deviceGrant: live };
+        }
+        return item.actor;
+      }
+    }
+    return null;
+  }
+
+  private closeRustDirectConn(connId: string): void {
+    const entry = this.rustDirectConns.get(connId);
+    if (!entry || entry.closed) return;
+    entry.closed = true;
+    this.rustDirectConns.delete(connId);
+    entry.unwatchDevice?.();
+    this.detachSubscriber(entry.sessionId, entry.subscriber);
+    const remaining = this.unregisterActorConnection(entry.sessionId, entry.actor.actorId, entry.connId);
+    this.coordinator.revokeOnDisconnect(entry.sessionId, entry.connId, {
+      connectionId: entry.connId,
+      actorId: entry.actor.actorId,
+      remainingActorConnections: remaining,
+    });
+  }
+
+  private isRustDirectWsEnabled(hello: DaemonHelloInfo | null | undefined): boolean {
+    const raw = process.env.RAMULUS_RUST_DIRECT_WS?.trim().toLowerCase();
+    if (raw === "0" || raw === "false") return false;
+    return Boolean(hello?.capabilities?.media?.directWs);
+  }
+
+  async configureDirectMedia(scope: {
+    bindLoopback?: boolean;
+    bindLan?: boolean;
+    bindTailscale?: boolean;
+    allowedOrigins?: string[];
+  }): Promise<ComputerDirectMediaCandidate[]> {
+    const hello = this.ipc.helloInfo();
+    if (!this.ipc.isConnected() || !this.isRustDirectWsEnabled(hello)) {
+      this.directCandidates = [];
+      return [];
+    }
+    const origins = [...new Set([...(scope.allowedOrigins ?? []), ...this.allowedOrigins()])].sort();
+    const scopeKey = JSON.stringify({
+      l: scope.bindLoopback !== false,
+      lan: Boolean(scope.bindLan),
+      ts: Boolean(scope.bindTailscale),
+      o: origins,
+    });
+    if (scopeKey === this.directConfiguredScopeKey && this.directCandidates.length > 0) {
+      return this.mapDirectCandidates(this.directCandidates);
+    }
+    const res = await this.ipc.mediaDirectConfigure({
+      bindLoopback: scope.bindLoopback !== false,
+      bindLan: Boolean(scope.bindLan),
+      bindTailscale: Boolean(scope.bindTailscale),
+      allowedOrigins: origins,
+    });
+    this.directConfiguredScopeKey = scopeKey;
+    this.directCandidates = res.candidates ?? [];
+    return this.mapDirectCandidates(this.directCandidates);
+  }
+
+  private mapDirectCandidates(
+    raw: readonly DaemonMediaDirectCandidate[],
+    filter?: { allowLan: boolean; allowTailscale: boolean },
+  ): ComputerDirectMediaCandidate[] {
+    const out: ComputerDirectMediaCandidate[] = [];
+    for (const c of raw) {
+      if (c.scope === "public") continue;
+      if (c.scope === "lan" && filter && !filter.allowLan) continue;
+      if (c.scope === "tailscale" && filter && !filter.allowTailscale) continue;
+      out.push({
+        kind: c.scope,
+        url: c.url,
+      });
+    }
+    return out;
+  }
+
   private readonly onIpcDisconnected = () => {
+    this.directCandidates = [];
+    this.directConfiguredScopeKey = null;
+    for (const connId of [...this.rustDirectConns.keys()]) {
+      this.closeRustDirectConn(connId);
+    }
     for (const peerId of [...this.rustWebRtcPeers.keys()]) {
       this.closeRustWebRtcPeer(peerId, false);
     }
@@ -582,6 +779,9 @@ export class MediaBroker {
     this.ipc.on("media.rtc.state", this.onRustRtcState);
     this.ipc.on("media.rtc.control", this.onRustRtcControl);
     this.ipc.on("media.rtc.pose", this.onRustRtcPose);
+    this.ipc.on("media.direct.state", this.onRustDirectState);
+    this.ipc.on("media.direct.control", this.onRustDirectControl);
+    this.ipc.on("media.direct.pose", this.onRustDirectPose);
     this.ipc.on("disconnected", this.onIpcDisconnected);
     if (typeof this.coordinator.repo.subscribe === "function") {
       this.unsubscribeRepo = this.coordinator.repo.subscribe((ev) => {
@@ -637,6 +837,12 @@ export class MediaBroker {
       if (entry.sessionId === sessionId) {
         hadRustPeers = true;
         this.closeRustWebRtcPeer(peerId, false);
+      }
+    }
+    for (const [connId, entry] of [...this.rustDirectConns.entries()]) {
+      if (entry.sessionId === sessionId) {
+        hadRustPeers = true;
+        this.closeRustDirectConn(connId);
       }
     }
     if (hadRustPeers && this.ipc.isConnected()) {
@@ -702,6 +908,63 @@ export class MediaBroker {
       expiresAt,
       wsPath: ComputerRoutes.stream(sessionId),
     };
+  }
+
+  async issueStreamTicketWithDirect(
+    sessionId: string,
+    actor: ComputerActor,
+    opts?: { allowLan?: boolean; allowTailscale?: boolean; signal?: AbortSignal },
+  ): Promise<{
+    ticket: string;
+    expiresAt: number;
+    wsPath: string;
+    fallbackWsPath: string;
+    directCandidates?: ComputerDirectMediaCandidate[];
+  }> {
+    const base = this.issueStreamTicket(sessionId, actor);
+    const hello = this.ipc.helloInfo();
+    if (!this.ipc.isConnected() || !this.isRustDirectWsEnabled(hello)) {
+      return { ...base, fallbackWsPath: base.wsPath };
+    }
+    try {
+      const allowLan = Boolean(opts?.allowLan);
+      const allowTailscale = Boolean(opts?.allowTailscale);
+      await this.configureDirectMedia({
+        bindLoopback: true,
+        bindLan: allowLan,
+        bindTailscale: allowTailscale,
+      });
+      const streamId = await this.ensureFanoutStreamId(sessionId, actor, {
+        ...(opts?.signal ? { signal: opts.signal } : {}),
+      });
+      const hash = hashTicket(base.ticket);
+      this.directTicketActors.set(hash, { sessionId, actor, expiresAt: base.expiresAt + 5_000 });
+      const reg = await this.ipc.mediaTicketRegister(
+        {
+          ticketHash: hash,
+          sessionId,
+          streamId,
+          actorId: actor.actorId,
+          deviceGrantId: actor.deviceGrant?.id ?? null,
+          expiresAtMs: base.expiresAt,
+          allowLan,
+          allowTailscale,
+        },
+        opts?.signal,
+      );
+      if (reg.candidates.length > 0) {
+        this.directCandidates = reg.candidates;
+      }
+      const directCandidates = this.mapDirectCandidates(this.directCandidates, { allowLan, allowTailscale });
+      return {
+        ...base,
+        fallbackWsPath: base.wsPath,
+        ...(directCandidates.length > 0 ? { directCandidates } : {}),
+      };
+    } catch {
+      // Never block viewer startup if direct Rust WS probe setup fails; fall back seamlessly to Host wsPath.
+      return { ...base, fallbackWsPath: base.wsPath };
+    }
   }
 
   consumeStreamTicket(sessionId: string, token: string, opts?: { requireDeviceGrant?: boolean }): ComputerActor | null {
@@ -2467,15 +2730,22 @@ export class MediaBroker {
     this.ipc.off("media.rtc.state", this.onRustRtcState);
     this.ipc.off("media.rtc.control", this.onRustRtcControl);
     this.ipc.off("media.rtc.pose", this.onRustRtcPose);
+    this.ipc.off("media.direct.state", this.onRustDirectState);
+    this.ipc.off("media.direct.control", this.onRustDirectControl);
+    this.ipc.off("media.direct.pose", this.onRustDirectPose);
     this.ipc.off("disconnected", this.onIpcDisconnected);
     this.unsubscribeRepo?.();
     this.directTickets.clear();
+    this.directTicketActors.clear();
     const closeStreamPromises: Array<Promise<unknown>> = [];
     for (const peerId of [...this.webrtcPeers.keys()]) {
       this.closeWebRtcPeer(peerId);
     }
     for (const peerId of [...this.rustWebRtcPeers.keys()]) {
       this.closeRustWebRtcPeer(peerId, true);
+    }
+    for (const connId of [...this.rustDirectConns.keys()]) {
+      this.closeRustDirectConn(connId);
     }
     for (const fanout of [...this.fanouts.values()]) {
       this.fanouts.delete(fanout.sessionId);

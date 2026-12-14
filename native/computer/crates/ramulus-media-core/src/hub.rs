@@ -165,6 +165,14 @@ impl SubscriberHub {
         self.slots.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 
+    pub fn capabilities_map(&self) -> HashMap<String, SubscriberCapabilities> {
+        let slots = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        slots
+            .iter()
+            .map(|(id, slot)| (id.to_string(), slot.caps.clone()))
+            .collect()
+    }
+
     pub fn capabilities_snapshot(&self) -> HashMap<String, SubscriberCapabilities> {
         let guard = self.slots.lock().unwrap_or_else(|p| p.into_inner());
         guard.values().map(|s| (s.id.to_string(), s.caps.clone())).collect()

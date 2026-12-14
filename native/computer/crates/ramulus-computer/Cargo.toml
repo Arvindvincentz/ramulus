@@ -26,6 +26,7 @@ ramulus-computer-runtime = { path = "../ramulus-computer-runtime" }
 ramulus-computer-overlay = { path = "../ramulus-computer-overlay" }
 ramulus-media-core = { path = "../ramulus-media-core" }
 ramulus-media-rtc = { path = "../ramulus-media-rtc" }
+ramulus-media-transport = { path = "../ramulus-media-transport" }
 async-trait = "0.1"
 base64 = { workspace = true }
 uuid = { workspace = true }

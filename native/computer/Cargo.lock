@@ -3505,6 +3505,7 @@ dependencies = [
  "ramulus-computer-windows",
  "ramulus-media-core",
  "ramulus-media-rtc",
+ "ramulus-media-transport",
  "rustix",
  "serde",
  "serde_json",
@@ -3783,6 +3784,24 @@ dependencies = [
  "str0m-rust-crypto",
  "tokio",
  "tokio-rustls",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ramulus-media-transport"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "futures-util",
+ "if-addrs",
+ "ramulus-media-core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-tungstenite",
  "tracing",
  "uuid",
 ]

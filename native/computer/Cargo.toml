@@ -13,6 +13,7 @@ members = [
     "crates/ramulus-computer-motion",
     "crates/ramulus-media-core",
     "crates/ramulus-media-rtc",
+    "crates/ramulus-media-transport",
 ]
 
 [workspace.package]

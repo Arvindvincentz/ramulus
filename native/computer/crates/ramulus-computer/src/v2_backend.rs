@@ -21,6 +21,7 @@ use ramulus_computer_core::ipc_v2::{
 use ramulus_computer_core::stream_engine::{StreamEngine, VideoSourceFactory};
 use ramulus_media_core::{BweConfig, RenditionId, SubscriberCapabilities, TransportKind};
 use ramulus_media_rtc::{IcePolicy, RtcMediaManager, RtcPeerConfig, RtcPeerEvent};
+use ramulus_media_transport::{DirectBindScope, DirectTicketRecord, DirectWsEvent, DirectWsServer, StreamSubscribeFn};
 use serde_json::{json, Value};
 
 use crate::sdk_adapter::SdkAdapter;
@@ -57,6 +58,8 @@ pub struct DaemonIpcV2Backend {
     rtc_manager: Arc<RtcMediaManager>,
     rtc_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<RtcPeerEvent>>>,
     rtc_peer_meta: Arc<Mutex<HashMap<String, (String, String)>>>, // peer_id -> (session_id, stream_id)
+    direct_ws: Arc<DirectWsServer>,
+    direct_ws_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<DirectWsEvent>>>,
     epoch: AtomicU32,
     encoders: Vec<String>,
     pointer_sessions: Mutex<HashMap<String, PointerSessionState>>,
@@ -66,17 +69,120 @@ pub struct DaemonIpcV2Backend {
 impl DaemonIpcV2Backend {
     pub fn new(sdk: Arc<SdkAdapter>, stream_engine: Arc<StreamEngine>, encoders: Vec<String>) -> Arc<Self> {
         let (rtc_manager, rtc_events_rx) = RtcMediaManager::new();
+        let se_for_ws = Arc::clone(&stream_engine);
+        let subscribe_fn: StreamSubscribeFn = Arc::new(move |stream_id, caps, device_grant_id, rendition| {
+            let se = Arc::clone(&se_for_ws);
+            Box::pin(async move { se.subscribe_media(&stream_id, caps, device_grant_id, rendition).await })
+        });
+        let (direct_ws, direct_ws_events_rx) = DirectWsServer::new(subscribe_fn);
         Arc::new(Self {
             sdk,
             stream_engine,
             rtc_manager: Arc::new(rtc_manager),
             rtc_events_rx: Mutex::new(Some(rtc_events_rx)),
             rtc_peer_meta: Arc::new(Mutex::new(HashMap::new())),
+            direct_ws: Arc::new(direct_ws),
+            direct_ws_events_rx: Mutex::new(Some(direct_ws_events_rx)),
             epoch: AtomicU32::new(1),
             encoders,
             pointer_sessions: Mutex::new(HashMap::new()),
             agent_action_hints: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub fn spawn_direct_ws_event_bridge(&self, server: Arc<IpcV2Server>) {
+        let Some(mut rx) = self
+            .direct_ws_events_rx
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        else {
+            return;
+        };
+        let stream_engine = Arc::clone(&self.stream_engine);
+        tokio::spawn(async move {
+            use base64::Engine as _;
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    DirectWsEvent::Connected {
+                        conn_id,
+                        session_id,
+                        actor_id,
+                        device_grant_id,
+                        scope,
+                        protocol,
+                    } => {
+                        server.emit_notification(
+                            "media.direct.state",
+                            json!({
+                                "connId": conn_id,
+                                "sessionId": session_id,
+                                "actorId": actor_id,
+                                "deviceGrantId": device_grant_id,
+                                "scope": scope,
+                                "protocol": protocol,
+                                "state": "connected",
+                            }),
+                        );
+                    }
+                    DirectWsEvent::Disconnected {
+                        conn_id,
+                        session_id,
+                        actor_id,
+                        reason,
+                    } => {
+                        server.emit_notification(
+                            "media.direct.state",
+                            json!({
+                                "connId": conn_id,
+                                "sessionId": session_id,
+                                "actorId": actor_id,
+                                "state": "disconnected",
+                                "reason": reason,
+                            }),
+                        );
+                    }
+                    DirectWsEvent::ControlJson {
+                        conn_id,
+                        session_id,
+                        actor_id,
+                        device_grant_id,
+                        text,
+                    } => {
+                        server.emit_notification(
+                            "media.direct.control",
+                            json!({
+                                "connId": conn_id,
+                                "sessionId": session_id,
+                                "actorId": actor_id,
+                                "deviceGrantId": device_grant_id,
+                                "text": text,
+                            }),
+                        );
+                    }
+                    DirectWsEvent::CursorPoseBinary {
+                        conn_id,
+                        session_id,
+                        actor_id,
+                        data,
+                    } => {
+                        let binary_base64 = base64::engine::general_purpose::STANDARD.encode(&data);
+                        server.emit_notification(
+                            "media.direct.pose",
+                            json!({
+                                "connId": conn_id,
+                                "sessionId": session_id,
+                                "actorId": actor_id,
+                                "binaryBase64": binary_base64,
+                            }),
+                        );
+                    }
+                    DirectWsEvent::KeyframeRequested { stream_id, .. } => {
+                        let _ = stream_engine.request_idr(&stream_id).await;
+                    }
+                }
+            }
+        });
     }
 
     pub fn spawn_rtc_event_bridge(&self, server: Arc<IpcV2Server>) {
@@ -606,7 +712,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     rust_webrtc: true,
                     hevc_webrtc: self.encoders.iter().any(|e| e == "hevc"),
                     opus_audio: true,
-                    direct_ws: false,
+                    direct_ws: true,
                     browser_media: false,
                     input_fast_path: false,
                     relay_mux: false,
@@ -2628,11 +2734,12 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .and_then(Value::as_str)
             .unwrap_or("session_revoked");
         let closed_peers = self.rtc_manager.close_session(session_id, reason).await;
+        let closed_ws = self.direct_ws.revoke_session(session_id, reason).await;
         self.rtc_peer_meta
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .retain(|_, (sid, _)| sid != session_id);
-        Ok(json!({ "closedPeers": closed_peers }))
+        Ok(json!({ "closedPeers": closed_peers, "closedDirectWs": closed_ws }))
     }
 
     async fn media_device_revoke(&self, params: Value) -> Result<Value, RpcError> {
@@ -2640,9 +2747,59 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .get("deviceGrantId")
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::invalid_params("deviceGrantId is required"))?;
+        let reason = params.get("reason").and_then(Value::as_str).unwrap_or("device_revoked");
         let closed_peers = self.rtc_manager.revoke_device(device_grant_id).await;
+        let closed_ws = self.direct_ws.revoke_device(device_grant_id, reason).await;
         let closed_subs = self.stream_engine.revoke_device_media(device_grant_id).await;
-        Ok(json!({ "closedPeers": closed_peers, "closedSubscribers": closed_subs }))
+        Ok(json!({
+            "closedPeers": closed_peers,
+            "closedDirectWs": closed_ws,
+            "closedSubscribers": closed_subs,
+        }))
+    }
+
+    async fn media_direct_configure(&self, params: Value) -> Result<Value, RpcError> {
+        let scope: DirectBindScope = serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.direct.configure params: {e}")))?;
+        let candidates = self
+            .direct_ws
+            .configure(scope)
+            .await
+            .map_err(|e| RpcError::internal(format!("media.direct.configure failed: {e}")))?;
+        Ok(json!({ "candidates": candidates }))
+    }
+
+    async fn media_ticket_register(&self, params: Value) -> Result<Value, RpcError> {
+        let record: DirectTicketRecord = serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("invalid media.ticket.register params: {e}")))?;
+        self.direct_ws
+            .register_ticket(record)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        let candidates = self.direct_ws.candidates().await;
+        Ok(json!({ "registered": true, "candidates": candidates }))
+    }
+
+    async fn media_ticket_revoke(&self, params: Value) -> Result<Value, RpcError> {
+        let ticket_hash = params
+            .get("ticketHash")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("ticketHash is required"))?;
+        let revoked = self.direct_ws.revoke_ticket_hash(ticket_hash);
+        Ok(json!({ "revoked": revoked }))
+    }
+
+    async fn media_direct_send_control(&self, params: Value) -> Result<Value, RpcError> {
+        let conn_id = params
+            .get("connId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("connId is required"))?;
+        let json_str = params
+            .get("json")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::invalid_params("json is required"))?
+            .to_owned();
+        let sent = self.direct_ws.send_control_json(conn_id, json_str).await;
+        Ok(json!({ "sent": sent }))
     }
 }
 
@@ -2962,6 +3119,7 @@ pub fn build_ipc_v2_hub(sdk: Arc<SdkAdapter>) -> (Arc<StreamEngine>, Arc<IpcV2Se
     let backend = DaemonIpcV2Backend::new(sdk, Arc::clone(&stream_engine), platform_available_encoders());
     let server = IpcV2Server::new(backend.clone(), Arc::clone(&stream_engine));
     backend.spawn_rtc_event_bridge(Arc::clone(&server));
+    backend.spawn_direct_ws_event_bridge(Arc::clone(&server));
     install_cursor_pose_hook(&server, Arc::clone(&backend.agent_action_hints));
     (stream_engine, server, backend)
 }

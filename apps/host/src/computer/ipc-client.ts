@@ -85,6 +85,40 @@ export interface DaemonMediaTelemetryNotify {
   stats: Record<string, unknown>;
 }
 
+export interface DaemonMediaDirectCandidate {
+  scope: "loopback" | "lan" | "tailscale" | "public";
+  url: string;
+  ip: string;
+  port: number;
+  protocol: string;
+}
+
+export interface DaemonMediaDirectStateNotify {
+  connId: string;
+  sessionId: string;
+  actorId: string;
+  deviceGrantId?: string | null;
+  scope?: "loopback" | "lan" | "tailscale" | "public";
+  protocol?: string;
+  state: "connected" | "disconnected";
+  reason?: string;
+}
+
+export interface DaemonMediaDirectControlNotify {
+  connId: string;
+  sessionId: string;
+  actorId: string;
+  deviceGrantId?: string | null;
+  text: string;
+}
+
+export interface DaemonMediaDirectPoseNotify {
+  connId: string;
+  sessionId: string;
+  actorId: string;
+  binaryBase64: string;
+}
+
 export interface DaemonPermissionsStatus {
   daemon_running?: boolean | undefined;
   accessibility: boolean;
@@ -268,6 +302,9 @@ export interface PersistentIpcEvents {
   "media.rtc.control": [DaemonMediaRtcControlNotify];
   "media.rtc.pose": [DaemonMediaRtcPoseNotify];
   "media.telemetry": [DaemonMediaTelemetryNotify];
+  "media.direct.state": [DaemonMediaDirectStateNotify];
+  "media.direct.control": [DaemonMediaDirectControlNotify];
+  "media.direct.pose": [DaemonMediaDirectPoseNotify];
 }
 
 export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
@@ -615,6 +652,15 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       case "media.telemetry":
         this.emit("media.telemetry", params as DaemonMediaTelemetryNotify);
         break;
+      case "media.direct.state":
+        this.emit("media.direct.state", params as DaemonMediaDirectStateNotify);
+        break;
+      case "media.direct.control":
+        this.emit("media.direct.control", params as DaemonMediaDirectControlNotify);
+        break;
+      case "media.direct.pose":
+        this.emit("media.direct.pose", params as DaemonMediaDirectPoseNotify);
+        break;
     }
   }
 
@@ -959,8 +1005,45 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
   mediaDeviceRevoke(
     params: { deviceGrantId: string; reason?: string },
     signal?: AbortSignal,
-  ): Promise<{ closedPeers: number; closedSubscribers?: number }> {
+  ): Promise<{ closedPeers: number; closedDirectWs?: number; closedSubscribers?: number }> {
     return this.call("media.device.revoke", params, signal);
+  }
+
+  mediaDirectConfigure(
+    params: {
+      bindLoopback?: boolean;
+      bindLan?: boolean;
+      bindTailscale?: boolean;
+      allowedOrigins?: string[];
+      port?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ candidates: DaemonMediaDirectCandidate[] }> {
+    return this.call("media.direct.configure", params, signal);
+  }
+
+  mediaTicketRegister(
+    params: {
+      ticketHash: string;
+      sessionId: string;
+      streamId: string;
+      actorId: string;
+      deviceGrantId?: string | null;
+      expiresAtMs: number;
+      allowLan: boolean;
+      allowTailscale: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ registered: boolean; candidates: DaemonMediaDirectCandidate[] }> {
+    return this.call("media.ticket.register", params, signal);
+  }
+
+  mediaTicketRevoke(params: { ticketHash: string }, signal?: AbortSignal): Promise<{ revoked: boolean }> {
+    return this.call("media.ticket.revoke", params, signal);
+  }
+
+  mediaDirectSendControl(params: { connId: string; json: string }, signal?: AbortSignal): Promise<{ sent: boolean }> {
+    return this.call("media.direct.send_control", params, signal);
   }
 
   // ── Media Binary Pipe Channel ──

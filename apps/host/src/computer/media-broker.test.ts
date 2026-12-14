@@ -95,6 +95,9 @@ class FakeIpc extends EventEmitter {
   rtcSendControlCalls: Array<Record<string, unknown>> = [];
   sessionRevokeCalls: Array<Record<string, unknown>> = [];
   deviceRevokeCalls: Array<Record<string, unknown>> = [];
+  directConfigureCalls: Array<Record<string, unknown>> = [];
+  ticketRegisterCalls: Array<Record<string, unknown>> = [];
+  directSendControlCalls: Array<Record<string, unknown>> = [];
   private mediaListeners = new Map<string, Set<(frame: MediaPipeFrame) => void>>();
 
   isConnected() {
@@ -164,6 +167,28 @@ class FakeIpc extends EventEmitter {
   async mediaDeviceRevoke(params: Record<string, unknown>) {
     this.deviceRevokeCalls.push(params);
     return { closedPeers: 1 };
+  }
+  async mediaDirectConfigure(params: Record<string, unknown>) {
+    this.directConfigureCalls.push(params);
+    return {
+      candidates: [
+        { scope: "loopback" as const, url: "ws://127.0.0.1:49900/media", ip: "127.0.0.1", port: 49900, protocol: "ramulus-computer-flow-v2" },
+        ...(params.bindLan
+          ? [{ scope: "lan" as const, url: "ws://192.168.1.9:49900/media", ip: "192.168.1.9", port: 49900, protocol: "ramulus-computer-flow-v2" }]
+          : []),
+        ...(params.bindTailscale
+          ? [{ scope: "tailscale" as const, url: "ws://100.78.44.9:49900/media", ip: "100.78.44.9", port: 49900, protocol: "ramulus-computer-flow-v2" }]
+          : []),
+      ],
+    };
+  }
+  async mediaTicketRegister(params: Record<string, unknown>) {
+    this.ticketRegisterCalls.push(params);
+    return { registered: true, candidates: [] };
+  }
+  async mediaDirectSendControl(params: Record<string, unknown>) {
+    this.directSendControlCalls.push(params);
+    return { sent: true };
   }
   subscribeMedia(streamId: string, onFrame: (frame: MediaPipeFrame) => void) {
     this.subscribeMediaCalls.push(streamId);
@@ -1351,5 +1376,64 @@ describe("MediaBroker native Rust WebRTC delegation (T7)", () => {
     expect(ipc.sessionRevokeCalls).toHaveLength(1);
     expect(ipc.sessionRevokeCalls[0]).toMatchObject({ sessionId: session.id });
     expect(ans.peerId).toBeTruthy();
+  });
+
+  it("registers single-use direct Rust WS tickets with scoped Loopback/LAN/Tailscale candidates and zero UDS copy (T10)", async () => {
+    const { ipc, broker, devices, session } = await setupBroker();
+    ipc.mediaCapabilities = {
+      rustWebrtc: true,
+      hevcWebrtc: true,
+      opusAudio: true,
+      directWs: true,
+      browserMedia: false,
+      inputFastPath: false,
+      relayMux: false,
+    };
+    const viewer = pairedViewer(devices, true);
+
+    const issued = await broker.issueStreamTicketWithDirect(session.id, viewer, {
+      allowLan: true,
+      allowTailscale: true,
+    });
+    expect(issued.fallbackWsPath).toBe(issued.wsPath);
+    expect(issued.directCandidates).toEqual([
+      { kind: "loopback", url: "ws://127.0.0.1:49900/media" },
+      { kind: "lan", url: "ws://192.168.1.9:49900/media" },
+      { kind: "tailscale", url: "ws://100.78.44.9:49900/media" },
+    ]);
+    expect(ipc.ticketRegisterCalls).toHaveLength(1);
+    expect(ipc.ticketRegisterCalls[0]).toMatchObject({
+      sessionId: session.id,
+      streamId: "stream-1",
+      allowLan: true,
+      allowTailscale: true,
+      deviceGrantId: viewer.deviceGrant!.id,
+    });
+    expect(ipc.subscribeMediaCalls).toHaveLength(0);
+
+    // Simulate Rust Direct WS connected + control ping + instant device revocation
+    ipc.emit("media.direct.state", {
+      connId: "direct-1",
+      sessionId: session.id,
+      actorId: viewer.actorId,
+      deviceGrantId: viewer.deviceGrant!.id,
+      scope: "lan",
+      protocol: "ramulus-computer-flow-v2",
+      state: "connected",
+    });
+    expect(ipc.subscribeMediaCalls).toHaveLength(0);
+
+    ipc.emit("media.direct.control", {
+      connId: "direct-1",
+      sessionId: session.id,
+      actorId: viewer.actorId,
+      deviceGrantId: viewer.deviceGrant!.id,
+      text: JSON.stringify({ type: "stream.ping", id: 77 }),
+    });
+    await vi.waitFor(() => expect(ipc.directSendControlCalls.length).toBeGreaterThanOrEqual(1));
+    expect(JSON.parse(String(ipc.directSendControlCalls[0]!.json))).toMatchObject({ type: "stream.pong", id: 77 });
+
+    devices.revoke(viewer.deviceGrant!.id);
+    expect(ipc.deviceRevokeCalls.some((c) => c.deviceGrantId === viewer.deviceGrant!.id)).toBe(true);
   });
 });

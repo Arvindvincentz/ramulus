@@ -1,6 +1,7 @@
 // HTTP routes for Ramulus Computer V2 mounted at `/api/computer/*`.
 // Stateless L1 handler delegating domain/security/media logic to `ComputerCoordinator` & `MediaBroker`.
 import {
+  ComputerControlBatchRequest,
   ComputerControlEnvelope,
   ComputerHandoffKind,
   ComputerInputAction,
@@ -421,9 +422,17 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
     return c.body(null, 204);
   });
 
-  app.post("/sessions/:id/stream-ticket", (c) => {
+  app.post("/sessions/:id/stream-ticket", async (c) => {
     c.header("cache-control", "no-store");
-    return c.json(mediaBroker.issueStreamTicket(c.req.param("id"), actorFrom(c)), 201);
+    const remoteCfg = host.remoteAccess.getConfig();
+    return c.json(
+      await mediaBroker.issueStreamTicketWithDirect(c.req.param("id"), actorFrom(c), {
+        allowLan: !isRelaySurface && Boolean(remoteCfg.lanEnabled),
+        allowTailscale: !isRelaySurface && Boolean(remoteCfg.tailscaleOrigin),
+        signal: c.req.raw.signal,
+      }),
+      201,
+    );
   });
 
   app.get("/sessions/:id/stream-http", (c) => {
@@ -453,6 +462,55 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
     const parsed = ComputerControlEnvelope.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid computer control envelope");
     return c.json(await computer.dispatchControl(c.req.param("id"), parsed.data, actorFrom(c), c.req.raw.signal));
+  });
+
+  app.post("/sessions/:id/control-batch", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerControlBatchRequest.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid computer control batch payload");
+    const sessionId = c.req.param("id");
+    const actor = actorFrom(c);
+    const results: Array<{
+      seq: number;
+      outcome: { ok: true } | { ok: false; code: string; message: string };
+    }> = [];
+    let lastAppliedSeq: number | null = null;
+    let abortedAtSeq: number | null = null;
+
+    for (const item of parsed.data.items) {
+      const envelope: ComputerControlEnvelope = {
+        type: "input",
+        seq: item.seq,
+        leaseId: item.leaseId,
+        ...(item.preserveHostPointer !== undefined ? { preserveHostPointer: item.preserveHostPointer } : {}),
+        action: item.action,
+      };
+      try {
+        await computer.dispatchControl(sessionId, envelope, actor, c.req.raw.signal);
+        results.push({ seq: item.seq, outcome: { ok: true } });
+        lastAppliedSeq = item.seq;
+      } catch (err) {
+        const code = err instanceof ComputerError ? err.code : "input_failed";
+        const message = err instanceof ComputerError ? err.message : "Computer control failed";
+        results.push({ seq: item.seq, outcome: { ok: false, code, message } });
+        if (
+          code === "input_unknown" ||
+          code === "lease_inactive" ||
+          code === "target_lost" ||
+          code === "session_paused" ||
+          code === "forbidden" ||
+          code === "stale_epoch" ||
+          code === "stale_geometry_epoch"
+        ) {
+          abortedAtSeq = item.seq;
+          break;
+        }
+      }
+    }
+    return c.json({
+      results,
+      lastAppliedSeq,
+      abortedAtSeq,
+    });
   });
 
   app.post("/sessions/:id/webrtc/prepare", limitBody(CONTROL_BODY_BYTES), async (c) => {

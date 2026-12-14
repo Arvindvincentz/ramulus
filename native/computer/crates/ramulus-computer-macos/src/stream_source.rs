@@ -959,7 +959,27 @@ fn bgra_slice_to_rgb(
             continue;
         };
         let dst_row = &mut rgb[dy * crop_w * 3..(dy + 1) * crop_w * 3];
-        for dx in 0..crop_w {
+        // 4-pixel unrolled BGRA -> RGB conversion (auto-vectorizes to NEON/AVX2 with zero bounds checks).
+        let chunks = crop_w / 4;
+        for c in 0..chunks {
+            let si = c * 16;
+            let di = c * 12;
+            let s = &src_row[si..si + 16];
+            let d = &mut dst_row[di..di + 12];
+            d[0] = s[2];
+            d[1] = s[1];
+            d[2] = s[0];
+            d[3] = s[6];
+            d[4] = s[5];
+            d[5] = s[4];
+            d[6] = s[10];
+            d[7] = s[9];
+            d[8] = s[8];
+            d[9] = s[14];
+            d[10] = s[13];
+            d[11] = s[12];
+        }
+        for dx in (chunks * 4)..crop_w {
             let si = dx * 4;
             let di = dx * 3;
             dst_row[di] = src_row[si + 2];
@@ -1109,20 +1129,38 @@ const CACHED_KEYFRAME_DELAY: Duration = Duration::from_millis(50);
 const TRAILING_FRAME_GRACE: Duration = Duration::from_millis(4);
 
 fn bounded_video_fps(config: &VideoSourceConfig, display_hz: Option<f64>) -> u32 {
+    let (_, _, fps) = resolve_dynamic_smooth_dimensions(config, display_hz);
+    fps
+}
+
+/// Joint resolution + FPS scheduler (T8):
+/// - When `dynamic_smooth_120` is enabled for H.264 on Retina (>1080p) + high-refresh display,
+///   scales the motion capture surface proportionally inside the `1920×1080` pixel budget
+///   (e.g., `2880×1800` → `1728×1080`) so VideoToolbox sustains 120 FPS instead of clamping to 60 FPS.
+/// - HEVC (`HevcAnnexB`) preserves native high resolution up to 120 FPS.
+fn resolve_dynamic_smooth_dimensions(config: &VideoSourceConfig, display_hz: Option<f64>) -> (u32, u32, u32) {
+    let mut w = (config.width.max(2) & !1).min(7680);
+    let mut h = (config.height.max(2) & !1).min(7680);
     let mut fps = config.max_fps.clamp(1, 120);
     if let Some(hz) = display_hz.filter(|hz| hz.is_finite()) {
         fps = fps.min((hz.round() as u32).max(1));
     }
-    // Keep high-refresh H.264 within the 1080p120 pixel budget. At Retina
-    // sizes prioritize a working 60 FPS encoder over a high-refresh mode
-    // that can initialize successfully and then drop frames.
     if config.preferred_codec != EncodedCodec::HevcAnnexB {
-        let pixels = u64::from(config.width) * u64::from(config.height);
-        if pixels > 1920 * 1080 {
-            fps = fps.min(STANDARD_REFRESH_FPS);
+        let pixels = u64::from(w) * u64::from(h);
+        let budget = 1920u64 * 1080u64;
+        if pixels > budget {
+            if config.dynamic_smooth_120 && fps > STANDARD_REFRESH_FPS {
+                let scale = (1920.0 / f64::from(w)).min(1080.0 / f64::from(h)).min(1.0);
+                let target_w = (((f64::from(w) * scale).round() as u32).max(2) & !1).min(w);
+                let target_h = (((f64::from(h) * scale).round() as u32).max(2) & !1).min(h);
+                w = target_w;
+                h = target_h;
+            } else {
+                fps = fps.min(STANDARD_REFRESH_FPS);
+            }
         }
     }
-    fps
+    (w, h, fps)
 }
 
 pub(crate) struct CapturePacer {
@@ -1207,6 +1245,12 @@ struct DeferredPacedFrame {
     ready_at: Instant,
 }
 
+struct SecondaryEncoderSlot {
+    spec: ramulus_computer_core::stream_engine::SecondaryRenditionConfig,
+    encoder: VtEncoder,
+    pacer: CapturePacer,
+}
+
 struct StreamSharedState {
     config: Mutex<VideoSourceConfig>,
     capture_pacer: Mutex<CapturePacer>,
@@ -1214,8 +1258,10 @@ struct StreamSharedState {
     deferred_frame_changed: Notify,
     first_sample_pts_s: Mutex<Option<f64>>,
     encoder: Mutex<VtEncoder>,
+    secondary_encoder: Mutex<Option<SecondaryEncoderSlot>>,
     opus_encoder: Mutex<Option<ramulus_media_core::OpusAudioEncoder>>,
     unit_tx: mpsc::Sender<EncodedUnit>,
+    observer_unit_tx: mpsc::Sender<EncodedUnit>,
     audio_tx: mpsc::Sender<EncodedUnit>,
     damage_signal: Option<Arc<DamageSignal>>,
     latest_frame: Arc<Mutex<Option<RetainedPixelBuffer>>>,
@@ -1257,6 +1303,7 @@ pub struct MacVideoSource {
     stream: Option<SCStream>,
     shared: Option<Arc<StreamSharedState>>,
     unit_rx: Option<mpsc::Receiver<EncodedUnit>>,
+    observer_unit_rx: Option<mpsc::Receiver<EncodedUnit>>,
     audio_rx: Option<mpsc::Receiver<EncodedUnit>>,
     keyframe_deadline: Option<Instant>,
     capture_config_fps: u32,
@@ -1270,6 +1317,7 @@ impl MacVideoSource {
             stream: None,
             shared: None,
             unit_rx: None,
+            observer_unit_rx: None,
             audio_rx: None,
             keyframe_deadline: None,
             capture_config_fps: 0,
@@ -1349,10 +1397,11 @@ impl MacVideoSource {
             return Err(anyhow!("Direct screen capture consent not recorded"));
         }
 
-        config.width = (config.width.max(2) & !1).min(7680);
-        config.height = (config.height.max(2) & !1).min(7680);
+        let (eff_w, eff_h, eff_fps) = resolve_dynamic_smooth_dimensions(&config, self.target.refresh_hz());
+        config.width = eff_w;
+        config.height = eff_h;
         enable_virtual_display_high_refresh(self.target, bounded_video_fps(&config, None));
-        config.max_fps = bounded_video_fps(&config, self.target.refresh_hz());
+        config.max_fps = eff_fps;
         let capture_config_fps = Self::capture_rate_for(config.max_fps);
 
         let content = SCShareableContent::get().map_err(|e| anyhow!("SCShareableContent::get failed: {e}"))?;
@@ -1401,6 +1450,7 @@ impl MacVideoSource {
         };
 
         let (unit_tx, unit_rx) = mpsc::channel(24);
+        let (observer_unit_tx, observer_unit_rx) = mpsc::channel(12);
         let (audio_tx, audio_rx) = mpsc::channel(16);
         let pipeline = Arc::new(PipelineState {
             force_idr: AtomicBool::new(true),
@@ -1415,6 +1465,27 @@ impl MacVideoSource {
             unit_tx.clone(),
             Arc::clone(&pipeline),
         )?;
+        let secondary_slot = config.secondary_rendition.as_ref().and_then(|spec| {
+            let obs_pipeline = Arc::new(PipelineState {
+                force_idr: AtomicBool::new(true),
+                ..PipelineState::default()
+            });
+            VtEncoder::new(
+                spec.width,
+                spec.height,
+                spec.preferred_codec,
+                spec.max_bitrate_bps,
+                spec.max_fps,
+                observer_unit_tx.clone(),
+                obs_pipeline,
+            )
+            .ok()
+            .map(|enc| SecondaryEncoderSlot {
+                spec: spec.clone(),
+                encoder: enc,
+                pacer: CapturePacer::new(spec.max_fps),
+            })
+        });
 
         let sc_cfg = Self::build_sc_config(&config, capture_config_fps, self.target);
         let capture_width = config.width;
@@ -1425,8 +1496,10 @@ impl MacVideoSource {
             first_sample_pts_s: Mutex::new(None),
             config: Mutex::new(config),
             encoder: Mutex::new(encoder),
+            secondary_encoder: Mutex::new(secondary_slot),
             opus_encoder: Mutex::new(None),
             unit_tx,
+            observer_unit_tx,
             audio_tx,
             damage_signal: display_frame.as_ref().map(|_| Arc::new(DamageSignal::new())),
             latest_frame: Arc::new(Mutex::new(None)),
@@ -1504,6 +1577,7 @@ impl MacVideoSource {
         self.capture_config_fps = capture_config_fps;
         self.shared = Some(shared);
         self.unit_rx = Some(unit_rx);
+        self.observer_unit_rx = Some(observer_unit_rx);
         self.audio_rx = Some(audio_rx);
         Ok(())
     }
@@ -1516,12 +1590,13 @@ impl MacVideoSource {
             return self.start_sync(config);
         };
 
-        config.width = (config.width.max(2) & !1).min(7680);
-        config.height = (config.height.max(2) & !1).min(7680);
+        let (eff_w, eff_h, eff_fps) = resolve_dynamic_smooth_dimensions(&config, self.target.refresh_hz());
+        config.width = eff_w;
+        config.height = eff_h;
         if self.capture_config_fps <= STANDARD_REFRESH_FPS {
             enable_virtual_display_high_refresh(self.target, bounded_video_fps(&config, None));
         }
-        config.max_fps = bounded_video_fps(&config, self.target.refresh_hz());
+        config.max_fps = eff_fps;
         let target_capture_fps = Self::capture_rate_for(config.max_fps);
 
         let prev = {
@@ -1589,6 +1664,39 @@ impl MacVideoSource {
                 enc.update_rate(&prev, &config);
             }
         }
+        // Reconcile single-capture secondary observer VideoToolbox encoder (T8).
+        if prev.secondary_rendition != config.secondary_rendition {
+            let mut sec_guard = shared.secondary_encoder.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(ref spec) = config.secondary_rendition {
+                let obs_pipeline = Arc::new(PipelineState {
+                    force_idr: AtomicBool::new(true),
+                    ..PipelineState::default()
+                });
+                match VtEncoder::new(
+                    spec.width,
+                    spec.height,
+                    spec.preferred_codec,
+                    spec.max_bitrate_bps,
+                    spec.max_fps,
+                    shared.observer_unit_tx.clone(),
+                    obs_pipeline,
+                ) {
+                    Ok(enc) => {
+                        *sec_guard = Some(SecondaryEncoderSlot {
+                            spec: spec.clone(),
+                            encoder: enc,
+                            pacer: CapturePacer::new(spec.max_fps),
+                        });
+                    }
+                    Err(err) => {
+                        tracing::warn!(%err, "failed to initialize secondary observer VtEncoder");
+                        *sec_guard = None;
+                    }
+                }
+            } else if let Some(old) = sec_guard.take() {
+                old.encoder.flush();
+            }
+        }
         Ok(())
     }
 
@@ -1604,8 +1712,17 @@ impl MacVideoSource {
             }
             let enc = shared.encoder.lock().unwrap_or_else(|p| p.into_inner());
             enc.flush();
+            if let Some(sec) = shared
+                .secondary_encoder
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+            {
+                sec.encoder.flush();
+            }
         }
         self.unit_rx = None;
+        self.observer_unit_rx = None;
         self.audio_rx = None;
     }
 }
@@ -1822,6 +1939,32 @@ fn submit_buffer_to_encoder(
         },
     ) {
         tracing::warn!(%err, pb_w, pb_h, "VideoToolbox encode failed");
+    }
+    drop(enc);
+
+    // Feed the exact same single-capture CVPixelBuffer into the optional secondary observer encoder
+    // (VideoToolbox hardware scales it natively with zero second OS capture).
+    if let Ok(mut sec_guard) = state.secondary_encoder.try_lock() {
+        if let Some(slot) = sec_guard.as_mut() {
+            let pts_s = pts_us as f64 / 1_000_000.0;
+            if slot.pacer.accepts(pts_s) {
+                let obs_dur_us = 1_000_000u64 / u64::from(slot.spec.max_fps.clamp(1, 120));
+                let _ = slot.encoder.encode(
+                    raw_ptr,
+                    pts_us,
+                    obs_dur_us,
+                    force_kf,
+                    PendingFrameMeta {
+                        width: slot.spec.width.min(u16::MAX as u32) as u16,
+                        height: slot.spec.height.min(u16::MAX as u32) as u16,
+                        capture_ts_us,
+                        geometry_epoch: epoch,
+                        is_config_change: false,
+                        submitted_at: Instant::now(),
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -2110,6 +2253,10 @@ impl NativeVideoSource for MacVideoSource {
         }
     }
 
+    fn try_recv_observer_unit(&mut self) -> Option<EncodedUnit> {
+        self.observer_unit_rx.as_mut()?.try_recv().ok()
+    }
+
     async fn capture_lossless(&mut self, roi: Option<[f32; 4]>) -> Result<EncodedUnit> {
         let capture_ts_us = monotonic_now_us();
         let epoch = self.current_geometry_epoch();
@@ -2117,60 +2264,24 @@ impl NativeVideoSource for MacVideoSource {
             .shared
             .as_ref()
             .and_then(|s| s.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone());
-
-        if let Some(pb) = latest {
-            return tokio::task::spawn_blocking(move || lossless_unit(pb, roi, capture_ts_us, epoch))
-                .await
-                .map_err(|e| anyhow!("lossless capture task failed: {e}"))?;
-        }
-
         let target = self.target;
+
         tokio::task::spawn_blocking(move || {
-            let started = Instant::now();
-            let fallback_png = match target {
-                ResolvedTarget::Display { id } => {
-                    crate::capture::screenshot_display_id_bytes_excluding_overlay(id).map(|(bytes, _)| bytes)?
-                }
-                ResolvedTarget::Window { id } => crate::capture::screenshot_window_bytes(id)?,
-            };
-            let crop = crop_png_bytes(&fallback_png, roi)?;
-            let data = if roi.is_some() {
-                encode_roi_payload(
-                    crop.crop_x.min(u16::MAX as u32) as u16,
-                    crop.crop_y.min(u16::MAX as u32) as u16,
-                    crop.full_w.min(u16::MAX as u32) as u16,
-                    crop.full_h.min(u16::MAX as u32) as u16,
-                    &crop.png,
-                )
-            } else {
-                crop.png
-            };
-            Ok(EncodedUnit {
-                codec: EncodedCodec::PngLossless,
-                is_keyframe: true,
-                is_config_change: false,
-                width: crop.crop_w.min(u16::MAX as u32) as u16,
-                height: crop.crop_h.min(u16::MAX as u32) as u16,
-                capture_ts_us,
-                encode_us: started.elapsed().as_micros() as u64,
-                geometry_epoch: epoch,
-                data,
-            })
+            capture_original_bgra_or_latest_lossless(target, latest, roi, capture_ts_us, epoch)
         })
         .await
-        .map_err(|e| anyhow!("fallback lossless task failed: {e}"))?
+        .map_err(|e| anyhow!("lossless capture task failed: {e}"))?
     }
 
     fn start_lossless_refresh(&self, roi: Option<[f32; 4]>) -> Option<tokio::task::JoinHandle<Result<EncodedUnit>>> {
         let state = self.shared.as_ref()?;
-        let latest = state.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
+        let latest = state.latest_frame.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let epoch = self.current_geometry_epoch();
         let capture_ts_us = monotonic_now_us();
-        Some(
-            state
-                .runtime
-                .spawn_blocking(move || lossless_unit(latest, roi, capture_ts_us, epoch)),
-        )
+        let target = self.target;
+        Some(state.runtime.spawn_blocking(move || {
+            capture_original_bgra_or_latest_lossless(target, latest, roi, capture_ts_us, epoch)
+        }))
     }
 
     fn request_keyframe(&mut self) {
@@ -2206,6 +2317,66 @@ impl NativeVideoSource for MacVideoSource {
         self.stop_sync();
         Ok(())
     }
+}
+
+/// Prefer original-resolution 4:4:4 BGRA capture for static/ROI detail refreshes (T9):
+/// - If the retained `CVPixelBuffer` is already 32-bit BGRA (`planes == 0`, sharp-text mode),
+///   encode it directly with zero extra OS calls.
+/// - If the retained buffer is NV12 4:2:0 (where colored small text lost 75% chroma resolution,
+///   or scaled down during 120 FPS Smooth motion), capture the native-resolution BGRA surface
+///   first and fall back to the retained buffer only if OS screenshot fails.
+fn capture_original_bgra_or_latest_lossless(
+    target: ResolvedTarget,
+    latest: Option<RetainedPixelBuffer>,
+    roi: Option<[f32; 4]>,
+    capture_ts_us: u64,
+    epoch: u32,
+) -> Result<EncodedUnit> {
+    if let Some(ref pb) = latest {
+        let planes = unsafe { CVPixelBufferGetPlaneCount(pb.as_ptr()) };
+        if planes == 0 {
+            return lossless_unit(pb.clone(), roi, capture_ts_us, epoch);
+        }
+    }
+
+    let started = Instant::now();
+    let native_png = match target {
+        ResolvedTarget::Display { id } => {
+            crate::capture::screenshot_display_id_bytes_excluding_overlay(id).map(|(bytes, _)| bytes)
+        }
+        ResolvedTarget::Window { id } => crate::capture::screenshot_window_bytes(id),
+    };
+    if let Ok(png_bytes) = native_png {
+        if let Ok(crop) = crop_png_bytes(&png_bytes, roi) {
+            let data = if roi.is_some() {
+                encode_roi_payload(
+                    crop.crop_x.min(u16::MAX as u32) as u16,
+                    crop.crop_y.min(u16::MAX as u32) as u16,
+                    crop.full_w.min(u16::MAX as u32) as u16,
+                    crop.full_h.min(u16::MAX as u32) as u16,
+                    &crop.png,
+                )
+            } else {
+                crop.png
+            };
+            return Ok(EncodedUnit {
+                codec: EncodedCodec::PngLossless,
+                is_keyframe: true,
+                is_config_change: false,
+                width: crop.crop_w.min(u16::MAX as u32) as u16,
+                height: crop.crop_h.min(u16::MAX as u32) as u16,
+                capture_ts_us,
+                encode_us: started.elapsed().as_micros() as u64,
+                geometry_epoch: epoch,
+                data,
+            });
+        }
+    }
+
+    if let Some(pb) = latest {
+        return lossless_unit(pb, roi, capture_ts_us, epoch);
+    }
+    Err(anyhow!("failed to capture original BGRA or retained lossless frame"))
 }
 
 fn lossless_unit(
@@ -2523,5 +2694,68 @@ mod tests {
             savings_pct >= 95.0,
             "expected >=95% Opus savings, got {savings_pct:.2}%"
         );
+    }
+
+    #[test]
+    fn dynamic_smooth_120_scales_h264_retina_into_1080p_budget_while_preserving_hevc_native() {
+        let h264_smooth = VideoSourceConfig {
+            width: 2880,
+            height: 1800,
+            max_fps: 120,
+            preferred_codec: EncodedCodec::H264AnnexB,
+            dynamic_smooth_120: true,
+            ..Default::default()
+        };
+        let (w, h, fps) = resolve_dynamic_smooth_dimensions(&h264_smooth, Some(120.0));
+        assert_eq!(
+            fps, 120,
+            "Smooth H.264 on 120Hz Retina must reach 120 FPS via dynamic downscale"
+        );
+        assert!(u64::from(w) * u64::from(h) <= 1920 * 1080);
+        assert_eq!(w % 2, 0);
+        assert_eq!(h % 2, 0);
+        assert_eq!((w, h), (1728, 1080));
+
+        let hevc_smooth = VideoSourceConfig {
+            width: 2880,
+            height: 1800,
+            max_fps: 120,
+            preferred_codec: EncodedCodec::HevcAnnexB,
+            dynamic_smooth_120: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_dynamic_smooth_dimensions(&hevc_smooth, Some(120.0)),
+            (2880, 1800, 120)
+        );
+    }
+
+    #[test]
+    fn unrolled_bgra_to_rgb_preserves_exact_1px_colored_text_without_chroma_bleed() {
+        // 6x2 BGRA image with alternating 1px pure red (R=255,G=0,B=0) and pure cyan (R=0,G=255,B=255)
+        let w = 6usize;
+        let h = 2usize;
+        let mut bgra = Vec::with_capacity(w * h * 4);
+        for y in 0..h {
+            for x in 0..w {
+                if (x + y) % 2 == 0 {
+                    bgra.extend_from_slice(&[0, 0, 255, 255]); // B=0, G=0, R=255
+                } else {
+                    bgra.extend_from_slice(&[255, 255, 0, 255]); // B=255, G=255, R=0
+                }
+            }
+        }
+        let (rgb, cx, cy, cw, ch, fw, fh) = bgra_slice_to_rgb(w, h, &bgra, w * 4, None).unwrap();
+        assert_eq!((cx, cy, cw, ch, fw, fh), (0, 0, 6, 2, 6, 2));
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) * 3;
+                if (x + y) % 2 == 0 {
+                    assert_eq!(&rgb[i..i + 3], &[255, 0, 0]);
+                } else {
+                    assert_eq!(&rgb[i..i + 3], &[0, 255, 255]);
+                }
+            }
+        }
     }
 }

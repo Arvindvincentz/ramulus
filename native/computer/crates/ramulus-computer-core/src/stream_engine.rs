@@ -16,8 +16,9 @@ use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use bytes::Bytes;
 use ramulus_media_core::{
-    DemandSummary, EncodedCodec as MediaEncodedCodec, MediaFrame, MediaFrameMeta, MediaSubscription, RenditionId,
-    SourceKind, SubscriberCapabilities, SubscriberHub,
+    DemandSummary, EncodedCodec as MediaEncodedCodec, MediaFrame, MediaFrameMeta, MediaSubscription, RenditionGraph,
+    RenditionGraphConfig, RenditionId, SourceKind, SubscriberCapabilities, SubscriberHub,
+    COMPUTER_FRAME_EXT_FLAG_CLEAR_DETAIL,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, Mutex, Notify, RwLock};
@@ -246,6 +247,15 @@ fn default_audio_opus() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecondaryRenditionConfig {
+    pub width: u32,
+    pub height: u32,
+    pub max_fps: u32,
+    pub max_bitrate_bps: u32,
+    pub preferred_codec: EncodedCodec,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VideoSourceConfig {
     pub width: u32,
     pub height: u32,
@@ -260,6 +270,10 @@ pub struct VideoSourceConfig {
     pub audio_enabled: bool,
     #[serde(default = "default_audio_opus")]
     pub audio_opus: bool,
+    #[serde(default)]
+    pub dynamic_smooth_120: bool,
+    #[serde(default)]
+    pub secondary_rendition: Option<SecondaryRenditionConfig>,
 }
 
 impl Default for VideoSourceConfig {
@@ -275,6 +289,8 @@ impl Default for VideoSourceConfig {
             sharp_text: false,
             audio_enabled: false,
             audio_opus: true,
+            dynamic_smooth_120: false,
+            secondary_rendition: None,
         }
     }
 }
@@ -298,6 +314,10 @@ pub trait NativeVideoSource: Send + Sync {
     async fn reconfigure(&mut self, config: VideoSourceConfig) -> Result<()>;
     /// Wait for next dirty frame or timeout; returns `None` if unchanged (VFR 0 FPS).
     async fn next_unit(&mut self, timeout: Duration) -> Result<Option<EncodedUnit>>;
+    /// Drain an available secondary observer rendition unit (if hardware dual-rendition is active).
+    fn try_recv_observer_unit(&mut self) -> Option<EncodedUnit> {
+        None
+    }
     /// Capture a single crisp lossless frame (WebP/PNG) for static 250ms sharpen or ROI refresh.
     async fn capture_lossless(&mut self, roi: Option<[f32; 4]>) -> Result<EncodedUnit>;
     /// Prepare a lossless refresh without preventing the stream from reading new video.
@@ -474,6 +494,7 @@ struct StreamShared {
     subscriber_count: AtomicUsize,
     next_subscriber_id: AtomicU64,
     media_hub: Arc<SubscriberHub>,
+    rendition_graph: std::sync::Mutex<RenditionGraph>,
     wake: Notify,
 }
 
@@ -670,6 +691,8 @@ impl StreamEngine {
             sharp_text: params.chroma_mode.as_deref() == Some("444"),
             audio_enabled: params.audio_enabled.unwrap_or(false),
             audio_opus: params.audio_codec.as_deref() != Some("pcm16"),
+            dynamic_smooth_120: params.max_fps.unwrap_or(60) > 60,
+            secondary_rendition: None,
         };
         source.start(config.clone()).await?;
         let initial_epoch = source
@@ -699,6 +722,7 @@ impl StreamEngine {
             subscriber_count: AtomicUsize::new(0),
             next_subscriber_id: AtomicU64::new(1),
             media_hub: Arc::new(SubscriberHub::new()),
+            rendition_graph: std::sync::Mutex::new(RenditionGraph::new(RenditionGraphConfig::default())),
             wake: Notify::new(),
         });
 
@@ -745,7 +769,48 @@ impl StreamEngine {
         if shared.closed.load(Ordering::Acquire) {
             bail!("stream {stream_id} is closed");
         }
-        let sub = shared.media_hub.subscribe(caps, device_grant_id, rendition);
+        let assigned = {
+            let now_ms = monotonic_now_us() / 1000;
+            let cfg = shared.config.read().await.clone();
+            let (want_secondary, assigned_rendition) = {
+                let mut graph = shared.rendition_graph.lock().unwrap_or_else(|p| p.into_inner());
+                graph.update_config(RenditionGraphConfig {
+                    source_width: cfg.width,
+                    source_height: cfg.height,
+                    host_prefers_hevc: cfg.preferred_codec == EncodedCodec::HevcAnnexB,
+                    ..RenditionGraphConfig::default()
+                });
+                let mut snapshot = shared.media_hub.capabilities_map();
+                let pending_key = "__pending__".to_owned();
+                snapshot.insert(pending_key.clone(), caps.clone());
+                let plan = graph.reconcile(&snapshot, now_ms);
+                let sec = plan.observer.map(|obs| SecondaryRenditionConfig {
+                    width: obs.width,
+                    height: obs.height,
+                    max_fps: obs.max_fps,
+                    max_bitrate_bps: obs.max_bitrate_bps,
+                    preferred_codec: match obs.codec {
+                        MediaEncodedCodec::HevcAnnexB => EncodedCodec::HevcAnnexB,
+                        _ => EncodedCodec::H264AnnexB,
+                    },
+                });
+                let r = if rendition == RenditionId::Primary {
+                    plan.assignments
+                        .get(&pending_key)
+                        .copied()
+                        .unwrap_or(RenditionId::Primary)
+                } else {
+                    rendition
+                };
+                (sec, r)
+            };
+            if cfg.secondary_rendition != want_secondary {
+                shared.config.write().await.secondary_rendition = want_secondary;
+                shared.pending_reconfigure.store(true, Ordering::Release);
+            }
+            assigned_rendition
+        };
+        let sub = shared.media_hub.subscribe(caps, device_grant_id, assigned);
         shared.keyframe_requested.store(true, Ordering::Release);
         shared.wake.notify_one();
         Ok(sub)
@@ -821,6 +886,7 @@ impl StreamEngine {
             let previous = cfg.clone();
             if let Some(fps) = update.max_fps {
                 cfg.max_fps = fps.clamp(1, 120);
+                cfg.dynamic_smooth_120 = cfg.max_fps > 60;
             }
             if let Some(w) = update.max_width {
                 cfg.width = w.clamp(64, u32::from(COMPUTER_FRAME_MAX_DIMENSION));
@@ -1025,6 +1091,46 @@ async fn run_stream_loop(
         let Some(active) = source.as_mut() else {
             continue;
         };
+
+        // Drain any hardware secondary-rendition observer frames directly into SubscriberHub (RenditionId::Observer)
+        // without touching the legacy primary UDS pipe or interrupting the primary controller.
+        while let Some(obs_unit) = active.try_recv_observer_unit() {
+            let mut obs_flags = 0u8;
+            if obs_unit.is_keyframe {
+                obs_flags |= COMPUTER_FRAME_FLAG_KEYFRAME;
+            }
+            if obs_unit.is_config_change {
+                obs_flags |= COMPUTER_FRAME_FLAG_CONFIG_CHANGE;
+            }
+            if let Some((_, obs_frame)) =
+                build_stream_packets_for_rendition(&shared, obs_unit, obs_flags, RenditionId::Observer)
+            {
+                shared.media_hub.dispatch(&obs_frame);
+            }
+        }
+
+        // Reconcile secondary observer rendition lifecycle (10s idle release after last slow observer disconnects).
+        {
+            let now_ms = monotonic_now_us() / 1000;
+            let cfg_snapshot = shared.config.read().await.clone();
+            if cfg_snapshot.secondary_rendition.is_some() {
+                let snapshot = shared.media_hub.capabilities_map();
+                let plan = {
+                    let mut graph = shared.rendition_graph.lock().unwrap_or_else(|p| p.into_inner());
+                    graph.update_config(RenditionGraphConfig {
+                        source_width: cfg_snapshot.width,
+                        source_height: cfg_snapshot.height,
+                        host_prefers_hevc: cfg_snapshot.preferred_codec == EncodedCodec::HevcAnnexB,
+                        ..RenditionGraphConfig::default()
+                    });
+                    graph.reconcile(&snapshot, now_ms)
+                };
+                if plan.observer.is_none() {
+                    shared.config.write().await.secondary_rendition = None;
+                    shared.pending_reconfigure.store(true, Ordering::Release);
+                }
+            }
+        }
 
         if shared.pending_reconfigure.swap(false, Ordering::AcqRel) {
             last_dirty_at = Instant::now();
@@ -1262,6 +1368,15 @@ fn build_stream_packets(
     unit: EncodedUnit,
     flags: u8,
 ) -> Option<(StreamFramePacket, MediaFrame)> {
+    build_stream_packets_for_rendition(shared, unit, flags, RenditionId::Primary)
+}
+
+fn build_stream_packets_for_rendition(
+    shared: &StreamShared,
+    unit: EncodedUnit,
+    flags: u8,
+    rendition_id: RenditionId,
+) -> Option<(StreamFramePacket, MediaFrame)> {
     let payload_len = u32::try_from(unit.data.len()).ok()?;
     let effective_epoch = shared
         .geometry_epoch
@@ -1318,9 +1433,12 @@ fn build_stream_packets(
     v2_meta.generation = generation;
     v2_meta.base_frame_seq = base_frame_seq;
     v2_meta.region_rev = region_rev;
-    v2_meta.rendition_id = RenditionId::Primary;
+    v2_meta.rendition_id = rendition_id;
     v2_meta.source_kind = SourceKind::Computer;
     v2_meta.encode_us = u32::try_from(unit.encode_us).unwrap_or(u32::MAX);
+    if is_lossless {
+        v2_meta.ext_flags |= COMPUTER_FRAME_EXT_FLAG_CLEAR_DETAIL;
+    }
     let media_frame = MediaFrame::new(v2_meta, Bytes::from(unit.data)).ok()?;
     Some((
         StreamFramePacket {
