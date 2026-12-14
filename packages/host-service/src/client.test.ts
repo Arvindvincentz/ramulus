@@ -115,6 +115,8 @@ describe("resolveExecutable", () => {
 });
 
 describe("resolveSupervisorEntryPath", () => {
+  const norm = (p: string) => p.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "");
+
   it("prefers un-asared sibling host/supervisor.mjs over app.asar and module resolution", () => {
     const existing = new Set([
       "/Applications/Ramulus.app/Contents/Resources/host/supervisor.mjs",
@@ -123,12 +125,12 @@ describe("resolveSupervisorEntryPath", () => {
     const resolved = resolveSupervisorEntryPath({
       hostEntry: "/Applications/Ramulus.app/Contents/Resources/host/main.mjs",
       fromUrl: pathToFileURL("/Applications/Ramulus.app/Contents/Resources/app.asar/out/main/index.js").href,
-      exists: (p) => existing.has(p),
+      exists: (p) => existing.has(norm(p)),
       resolveModule: () => {
         throw new Error("must not call import.meta.resolve when packaged supervisor exists");
       },
     });
-    expect(resolved).toBe("/Applications/Ramulus.app/Contents/Resources/host/supervisor.mjs");
+    expect(norm(resolved)).toBe("/Applications/Ramulus.app/Contents/Resources/host/supervisor.mjs");
   });
 
   it("works from packaged CLI chunks without node_modules", () => {
@@ -136,12 +138,12 @@ describe("resolveSupervisorEntryPath", () => {
     const resolved = resolveSupervisorEntryPath({
       hostEntry: "/Applications/Ramulus.app/Contents/Resources/host/main.mjs",
       fromUrl: pathToFileURL("/Applications/Ramulus.app/Contents/Resources/cli/chunks/host-1234.mjs").href,
-      exists: (p) => existing.has(p),
+      exists: (p) => existing.has(norm(p)),
       resolveModule: () => {
         throw new Error("ERR_MODULE_NOT_FOUND");
       },
     });
-    expect(resolved).toBe("/Applications/Ramulus.app/Contents/Resources/host/supervisor.mjs");
+    expect(norm(resolved)).toBe("/Applications/Ramulus.app/Contents/Resources/host/supervisor.mjs");
   });
 
   it("skips .asar supervisor when allowAsar is false and allows it when allowAsar is true", () => {
@@ -154,19 +156,21 @@ describe("resolveSupervisorEntryPath", () => {
         hostEntry: "/Applications/Ramulus.app/Contents/Resources/host/main.mjs",
         fromUrl: pathToFileURL("/Applications/Ramulus.app/Contents/Resources/app.asar/out/main/index.js").href,
         allowAsar: false,
-        exists: (p) => existing.has(p),
+        exists: (p) => existing.has(norm(p)),
         resolveModule: () => devFallback,
       }),
     ).toBe(devFallback);
 
     expect(
-      resolveSupervisorEntryPath({
-        hostEntry: "/Applications/Ramulus.app/Contents/Resources/host/main.mjs",
-        fromUrl: pathToFileURL("/Applications/Ramulus.app/Contents/Resources/app.asar/out/main/index.js").href,
-        allowAsar: true,
-        exists: (p) => existing.has(p),
-        resolveModule: () => devFallback,
-      }),
+      norm(
+        resolveSupervisorEntryPath({
+          hostEntry: "/Applications/Ramulus.app/Contents/Resources/host/main.mjs",
+          fromUrl: pathToFileURL("/Applications/Ramulus.app/Contents/Resources/app.asar/out/main/index.js").href,
+          allowAsar: true,
+          exists: (p) => existing.has(norm(p)),
+          resolveModule: () => devFallback,
+        }),
+      ),
     ).toBe(asarSup);
   });
 

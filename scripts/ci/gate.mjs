@@ -6,7 +6,7 @@ export function verifyGate(plan, results) {
     !plan ||
     results.plan !== "success" ||
     results.check !== "success" ||
-    !["main", "release", "pull_request", "workflow_dispatch", "schedule"].includes(plan.event)
+    !["main", "release", "pull_request", "workflow_dispatch"].includes(plan.event)
   ) {
     throw new Error("No successful integration plan");
   }
@@ -16,9 +16,10 @@ export function verifyGate(plan, results) {
     tests: plan.testShards.length > 0,
     smoke: plan.smoke,
     rust: plan.rust,
+    platform_windows: Boolean(plan.platformWindows),
+    platform_macos: Boolean(plan.platformMacos),
     ios: plan.ios,
     android: plan.android,
-    security: plan.security,
   };
   for (const [name, selected] of Object.entries(expected)) {
     if (typeof selected !== "boolean" || results[name] !== (selected ? "success" : "skipped")) {
@@ -39,9 +40,10 @@ if (import.meta.main) {
         })
         .join(", ")
     : "none";
+  const platforms = [plan?.platformWindows ? "windows" : null, plan?.platformMacos ? "macos" : null].filter(Boolean);
   const lines = [
     `### ${plan?.event ?? "No plan"} · ${plan?.scope ?? "unknown"} · ${process.env.GITHUB_SHA}`,
-    `Builds: ${plan?.builds.join(", ") || "none"} · Test shards: ${shardSummary}`,
+    `Builds: ${plan?.builds.join(", ") || "none"} · Test shards: ${shardSummary} · Platform runtime: ${platforms.join(", ") || "none"}`,
     "",
     "| Job | Result |",
     "| --- | --- |",

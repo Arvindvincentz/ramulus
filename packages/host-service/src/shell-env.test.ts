@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   fallbackToolchainPaths,
@@ -47,11 +47,7 @@ describe("resolveUserShellEnv", () => {
         UNRELATED_SECRET: "ignore-me",
       }),
     });
-    expect(resolved.PATH?.split(delimiter).slice(0, 3)).toEqual([
-      "/opt/homebrew/bin",
-      "/Users/test/.local/bin",
-      "/usr/bin",
-    ]);
+    expect(resolved.PATH?.split(":").slice(0, 3)).toEqual(["/opt/homebrew/bin", "/Users/test/.local/bin", "/usr/bin"]);
     expect(resolved.HTTPS_PROXY).toBe("http://127.0.0.1:7890");
     expect(resolved.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:3425");
     expect(resolved.RAMULUS_HOME).toBe("/custom/home");

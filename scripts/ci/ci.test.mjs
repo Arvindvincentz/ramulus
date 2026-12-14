@@ -1,24 +1,41 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { auditCargoLock, classifyAdvisory, parseCargoLock, parseIgnoredAdvisories } from "./audit-cargo.mjs";
+import {
+  auditCargoLock,
+  classifyAdvisory,
+  formatCargoAuditSummary,
+  parseCargoLock,
+  parseIgnoredAdvisories,
+} from "./audit-cargo.mjs";
+import { formatNpmAuditSummary, summarizeNpmAudit } from "./audit-npm.mjs";
+import { formatBundleSizeSummary, formatBytes, measureDirectory } from "./bundle-sizes.mjs";
 import { verifyGate } from "./gate.mjs";
+import { classifyFailedJobs, verifyNightlyGate } from "./nightly-gate.mjs";
+import { findLastSuccessfulNightlySha, formatNightlyPlanSummary, selectNightlyPlan } from "./nightly-plan.mjs";
 import { changes, eventScope, plan, workspaceAffected } from "./plan.mjs";
 import { isReleaseBranch, requireMainCI, verifyReleaseCI } from "./release.mjs";
+import { formatTimingsSummary } from "./timings.mjs";
 
 const sha = "a".repeat(40);
+const prevSha = "b".repeat(40);
 const diff = (...files) => ({ commit: sha, files });
 const scope = (file, ...affected) => plan("pull_request", diff(file), () => affected.map((s) => `@ramulus/${s}`));
 
 test("selects the event's real comparison, never the last commit of a multi-commit PR", () => {
-  assert.deepEqual(eventScope("push", "refs/heads/main", { before: sha }), ["main", sha]);
-  assert.deepEqual(eventScope("push", "refs/heads/release/0.2", { before: sha }), ["release", sha]);
+  assert.deepEqual(eventScope("push", "refs/heads/main", { before: sha }), ["main", sha, []]);
+  assert.deepEqual(eventScope("push", "refs/heads/release/0.2", { before: sha }), ["release", sha, []]);
   assert.throws(() => eventScope("push", "refs/heads/feat/foo", {}));
-  assert.deepEqual(eventScope("pull_request", "", { pull_request: { base: { sha } } }), ["pull_request", sha]);
-  assert.deepEqual(eventScope("schedule", "", {}), ["schedule", null]);
-  assert.deepEqual(eventScope("workflow_dispatch", "", {}), ["workflow_dispatch", null]);
+  assert.deepEqual(
+    eventScope("pull_request", "", {
+      pull_request: { base: { sha }, labels: [{ name: "test-cross-platform" }] },
+    }),
+    ["pull_request", sha, ["test-cross-platform"]],
+  );
+  assert.deepEqual(eventScope("workflow_dispatch", "", {}), ["workflow_dispatch", null, []]);
+  assert.throws(() => eventScope("schedule", "", {}));
   assert.throws(() => eventScope("pull_request_target", "", {}));
 });
 
@@ -61,17 +78,21 @@ test("unresolved diffs and global/shared files fail over to broad checks", () =>
     assert.equal(p.testShards.length, 7);
     assert.deepEqual(p.builds, ["desktop", "web", "mobile"]);
     assert.equal(p.smoke, true);
-    assert.equal(p.security, false);
   }
+  assert.equal(plan("pull_request", diff("pnpm-lock.yaml"), () => []).platformWindows, true);
+  assert.equal(plan("pull_request", diff("packages/core/src/a.ts"), () => []).platformWindows, false);
 });
 
-test("a documentation PR still runs policy checks but schedules no client or native job", () => {
+test("a documentation PR still runs policy checks but schedules no client, platform or native job", () => {
   const p = scope("docs/en/engineering/releases.md");
   assert.equal(p.verify, false);
   assert.deepEqual(p.builds, []);
   assert.deepEqual(p.shards, []);
   assert.deepEqual(p.testShards, []);
-  assert.equal(p.rust || p.rustMacos || p.rustWindows || p.smoke || p.ios || p.android || p.security, false);
+  assert.equal(
+    p.rust || p.rustMacos || p.rustWindows || p.platformWindows || p.platformMacos || p.smoke || p.ios || p.android,
+    false,
+  );
 });
 
 test("affected consumers drive the build, sharding and smoke selections", () => {
@@ -81,16 +102,43 @@ test("affected consumers drive the build, sharding and smoke selections", () => 
   assert.equal(web.smoke, true);
   assert.deepEqual(web.shards, []);
   assert.deepEqual(web.testShards, []);
+  assert.equal(web.platformWindows || web.platformMacos, false);
   const shared = scope("packages/workbench-ui/src/x.css", "workbench-ui", "mobile", "desktop", "web");
   assert.deepEqual(shared.shards, ["workbench-ui"]);
   assert.equal(shared.testShards.length, 4);
   assert.deepEqual(shared.testShards[0], { package: "workbench-ui", shard: 1, total: 4 });
   assert.deepEqual(shared.builds, ["desktop", "web", "mobile"]);
-  assert.equal(shared.ios || shared.android, false);
+  assert.equal(shared.ios || shared.android || shared.platformWindows || shared.platformMacos, false);
   const hostOnly = scope("apps/host/src/index.ts", "host");
   assert.deepEqual(hostOnly.shards, ["host"]);
   assert.equal(hostOnly.testShards.length, 3);
   assert.deepEqual(hostOnly.testShards[2], { package: "host", shard: 3, total: 3 });
+});
+
+test("PR Windows guard selects windows-latest on platform-sensitive paths and both OSes on opt-in labels or workflow edits", () => {
+  for (const file of [
+    "packages/host-service/src/client.ts",
+    "apps/cli/src/main.ts",
+    "apps/desktop/src/main/bridge.ts",
+    "apps/desktop/scripts/prepare-bundle.ts",
+    "apps/host/src/storage/migrations.ts",
+    "scripts/npm/launcher/update.mjs",
+  ]) {
+    const p = scope(file, "host");
+    assert.equal(p.platformWindows, true, file);
+    assert.equal(p.platformMacos, false, file);
+  }
+  const workflowEdit = scope(".github/workflows/ci-platform.yml");
+  assert.deepEqual(
+    [workflowEdit.platformWindows, workflowEdit.platformMacos, workflowEdit.verify],
+    [true, true, false],
+  );
+  const smokeEdit = scope("scripts/ci/smoke-platform.mjs");
+  assert.deepEqual([smokeEdit.platformWindows, smokeEdit.platformMacos, smokeEdit.verify], [true, true, false]);
+  const labeled = plan("pull_request", diff("apps/web/src/main.ts"), () => ["@ramulus/web"], {
+    labels: ["test-cross-platform"],
+  });
+  assert.deepEqual([labeled.platformWindows, labeled.platformMacos], [true, true]);
 });
 
 test("Rust inputs select platform jobs narrowly when OS-specific and broadly when shared", () => {
@@ -112,8 +160,15 @@ test("policy and platform checks do not force unrelated workspace or Rust jobs",
   const policy = diff(
     "scripts/ci/ci.test.mjs",
     ".github/rulesets/main-ci.json",
+    ".github/dependabot.yml",
     "scripts/ci/protect-main.mjs",
     "scripts/ci/audit-cargo.mjs",
+    "scripts/ci/audit-npm.mjs",
+    "scripts/ci/bundle-sizes.mjs",
+    "scripts/ci/nightly-plan.mjs",
+    "scripts/ci/nightly-gate.mjs",
+    ".github/workflows/nightly.yml",
+    ".github/workflows/codeql.yml",
     ".github/workflows/ci-nightly-alert.yml",
   );
   assert.deepEqual(plan("pull_request", policy), scope("README.md"));
@@ -155,17 +210,18 @@ test("platform inputs select independent native jobs and always produce their bu
   }
 });
 
-test("main and release branches keep full workspace coverage, nightly and manual are cold, native and security-audited", () => {
-  for (const event of ["main", "release", "schedule", "workflow_dispatch"]) {
+test("main and release pushes keep fast full Linux coverage while manual CI dispatch is cold and cross-platform", () => {
+  for (const event of ["main", "release", "workflow_dispatch"]) {
     const p = plan(event, diff("README.md"));
     assert.equal(p.scope, "full");
-    assert.equal(p.cold, ["schedule", "workflow_dispatch"].includes(event));
+    assert.equal(p.cold, event === "workflow_dispatch");
     assert.equal(p.ios, p.cold);
     assert.equal(p.android, p.cold);
     assert.equal(p.rust, p.cold);
     assert.equal(p.rustMacos, p.cold);
     assert.equal(p.rustWindows, p.cold);
-    assert.equal(p.security, p.cold);
+    assert.equal(p.platformWindows, p.cold);
+    assert.equal(p.platformMacos, p.cold);
   }
 });
 
@@ -177,12 +233,13 @@ const passed = {
   tests: "success",
   smoke: "success",
   rust: "success",
+  platform_windows: "success",
+  platform_macos: "success",
   ios: "success",
   android: "success",
-  security: "success",
 };
-test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () => {
-  const all = plan("schedule", null);
+test("CI gate rejects missing, failed, cancelled or unexpectedly skipped work", () => {
+  const all = plan("workflow_dispatch", null);
   verifyGate(all, passed);
   for (const name of Object.keys(passed)) {
     for (const result of [undefined, "failure", "cancelled", "skipped"]) {
@@ -199,12 +256,100 @@ test("gate rejects missing, failed, cancelled or unexpectedly skipped work", () 
   verifyGate(iosOnly, selected);
   assert.throws(() => verifyGate(iosOnly, { ...selected, ios: "skipped" }));
   assert.throws(() => verifyGate(iosOnly, { ...selected, android: "success" }));
-  assert.throws(() => verifyGate(iosOnly, { ...selected, security: "success" }));
+  assert.throws(() => verifyGate(iosOnly, { ...selected, platform_windows: "success" }));
+  assert.throws(() => verifyGate(iosOnly, { ...selected, platform_macos: "success" }));
   assert.throws(() => verifyGate(null, passed));
 });
 
-test("audit-cargo classifies vulnerabilities, informational notices, and deny.toml ignores", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "audit-cargo-"));
+test("nightly-plan switches between full and audit-only modes based on main advancement and manual flags", () => {
+  const unchanged = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: sha });
+  assert.equal(unchanged.mode, "audit-only");
+  assert.equal(unchanged.security, true);
+  assert.equal(
+    unchanged.check || unchanged.verify || unchanged.rust || unchanged.ios || unchanged.platformWindows,
+    false,
+  );
+  assert.match(formatNightlyPlanSummary(unchanged), /audit-only/);
+
+  const advanced = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: prevSha });
+  assert.equal(advanced.mode, "full");
+  assert.equal(advanced.security && advanced.check && advanced.verify && advanced.rust && advanced.android, true);
+  assert.equal(advanced.platformWindows && advanced.platformMacos && advanced.ios, true);
+  assert.equal(advanced.testShards.length, 7);
+
+  const firstRun = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: null });
+  assert.equal(firstRun.mode, "full");
+
+  const manualSelective = selectNightlyPlan({
+    event: "workflow_dispatch",
+    headSha: sha,
+    lastSuccessSha: sha,
+    inputs: { force: "true", includeIos: "false", includeCrossPlatform: "true" },
+  });
+  assert.equal(manualSelective.mode, "full");
+  assert.equal(manualSelective.ios, false);
+  assert.equal(manualSelective.platformWindows && manualSelective.platformMacos, true);
+
+  assert.equal(
+    findLastSuccessfulNightlySha(() => ({
+      workflow_runs: [
+        { event: "pull_request", head_branch: "main", conclusion: "success", head_sha: prevSha },
+        { event: "schedule", head_branch: "main", conclusion: "success", head_sha: sha },
+      ],
+    })),
+    sha,
+  );
+  assert.equal(
+    findLastSuccessfulNightlySha(() => {
+      throw new Error("not found");
+    }),
+    null,
+  );
+  assert.throws(() => selectNightlyPlan({ event: "push", headSha: sha }));
+});
+
+test("nightly-gate enforces every selected check and classifies runner-capacity abandonment separately", () => {
+  const fullPlan = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: null });
+  const fullPass = {
+    plan: "success",
+    security: "success",
+    check: "success",
+    verify: "success",
+    build: "success",
+    tests: "success",
+    smoke: "success",
+    rust: "success",
+    platform_windows: "success",
+    platform_macos: "success",
+    android: "success",
+    ios: "success",
+  };
+  verifyNightlyGate(fullPlan, fullPass);
+  assert.throws(() => verifyNightlyGate(fullPlan, { ...fullPass, ios: "cancelled" }));
+  assert.throws(() => verifyNightlyGate(fullPlan, { ...fullPass, platform_windows: "skipped" }));
+
+  const auditOnlyPlan = selectNightlyPlan({ event: "schedule", headSha: sha, lastSuccessSha: sha });
+  const auditOnlyPass = Object.fromEntries(
+    Object.keys(fullPass).map((name) => [name, name === "plan" || name === "security" ? "success" : "skipped"]),
+  );
+  verifyNightlyGate(auditOnlyPlan, auditOnlyPass);
+  assert.throws(() => verifyNightlyGate(auditOnlyPlan, { ...auditOnlyPass, security: "failure" }));
+  assert.throws(() => verifyNightlyGate(auditOnlyPlan, { ...auditOnlyPass, verify: "success" }));
+
+  const classified = classifyFailedJobs([
+    { name: "Nightly gate", conclusion: "failure", runner_id: 1, steps: [{}] },
+    { name: "ios / iOS Simulator launch", conclusion: "cancelled", runner_id: 0, steps: [], html_url: "u/ios" },
+    { name: "Test host (1/3)", conclusion: "failure", runner_id: 42, steps: [{ name: "run" }], html_url: "u/host" },
+    { name: "Build web", conclusion: "success", runner_id: 9, steps: [{}] },
+  ]);
+  assert.deepEqual(classified.infraCapacity, [
+    { name: "ios / iOS Simulator launch", conclusion: "cancelled", url: "u/ios" },
+  ]);
+  assert.deepEqual(classified.codeFailures, [{ name: "Test host (1/3)", conclusion: "failure", url: "u/host" }]);
+});
+
+test("audit-cargo, audit-npm, bundle-sizes and timings produce clean summaries", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "audit-ci-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const lockPath = join(dir, "Cargo.lock");
   const denyPath = join(dir, "deny.toml");
@@ -301,6 +446,49 @@ test("audit-cargo classifies vulnerabilities, informational notices, and deny.to
   assert.equal(report.warnings[0].informational, "unmaintained");
   assert.equal(report.skipped.length, 1);
   assert.equal(report.skipped[0].id, "RUSTSEC-2026-9999");
+  assert.match(formatCargoAuditSummary(report), /RUSTSEC-2026-0001/);
+  assert.match(formatCargoAuditSummary(report), /Informational notices \(1\)/);
+
+  const npmSummary = summarizeNpmAudit({
+    metadata: { vulnerabilities: { critical: 0, high: 1, moderate: 2, low: 0, info: 0 } },
+    advisories: {
+      1001: {
+        github_advisory_id: "GHSA-xxxx",
+        module_name: "demo",
+        severity: "high",
+        title: "Demo high issue",
+        url: "https://github.com/advisories/GHSA-xxxx",
+      },
+    },
+  });
+  assert.equal(npmSummary.blockingCount, 1);
+  assert.match(formatNpmAuditSummary(npmSummary), /GHSA-xxxx/);
+
+  const distDir = join(dir, "dist");
+  mkdirSync(join(distDir, "assets"), { recursive: true });
+  writeFileSync(join(distDir, "assets/app.js"), "x".repeat(2048));
+  writeFileSync(join(distDir, "assets/app.css"), "y".repeat(512));
+  const stats = measureDirectory(distDir);
+  assert.equal(stats.fileCount, 2);
+  assert.equal(stats.jsBytes, 2048);
+  assert.equal(stats.cssBytes, 512);
+  assert.equal(formatBytes(2048), "2.0 KiB");
+  assert.match(formatBundleSizeSummary("web", stats), /assets\/app\.js/);
+
+  const timingMd = formatTimingsSummary(
+    [
+      {
+        name: "Build web",
+        conclusion: "success",
+        started_at: "2026-12-14T00:00:00Z",
+        completed_at: "2026-12-14T00:01:10Z",
+      },
+    ],
+    [{ run_started_at: "2026-12-13T00:00:00Z", updated_at: "2026-12-13T00:04:00Z" }],
+    "schedule",
+  );
+  assert.match(timingMd, /70 runner seconds/);
+  assert.match(timingMd, /240s median elapsed/);
 });
 
 const run = {
@@ -400,11 +588,12 @@ test("native jobs consume one shared mobile build and have no release credential
   }
 });
 
-test("the required check has no paths filter, enforces hardening contracts, and gates release jobs", () => {
+test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and CodeQL enforce hardening contracts", () => {
   const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   const ci = read("ci");
   assert.match(ci, /pull_request:\s+branches: \[main, "release\/\*"\]/);
   assert.match(ci, /push:\s+branches: \[main, "release\/\*"\]/);
+  assert.doesNotMatch(ci, /schedule:/);
   assert.doesNotMatch(ci, /merge_group:/);
   assert.doesNotMatch(ci, /paths(-ignore)?:/);
   // Plan job must stay lightweight (no pnpm install) so downstream jobs fan out immediately.
@@ -417,10 +606,33 @@ test("the required check has no paths filter, enforces hardening contracts, and 
   assert.match(ci, /GITLEAKS_LOG_OPTS:/);
   assert.match(ci, /install-ffmpeg\.sh/);
   assert.match(ci, /--browser-smoke/);
+  assert.match(ci, /uses: \.\/\.github\/workflows\/ci-platform\.yml/);
   assert.match(
     ci,
-    /name: CI gate\s+needs: \[plan, check, verify, build, tests, smoke, rust, ios, android, security\]\s+if: always\(\)/,
+    /name: CI gate\s+needs: \[plan, check, verify, build, tests, smoke, rust, platform_windows, platform_macos, ios, android\]\s+if: always\(\)/,
   );
+
+  // Standalone Nightly workflow owns scheduled full/audit-only regression and staggers macOS jobs.
+  const nightly = read("nightly");
+  assert.match(nightly, /schedule:\s+- cron: "23 19 \* \* \*"/);
+  assert.match(nightly, /node scripts\/ci\/nightly-plan\.mjs/);
+  assert.match(nightly, /node scripts\/ci\/audit-npm\.mjs/);
+  assert.match(nightly, /node scripts\/ci\/audit-cargo\.mjs/);
+  assert.match(nightly, /node scripts\/ci\/bundle-sizes\.mjs/);
+  assert.match(nightly, /platform_macos:\s+needs: \[plan, rust\]/);
+  assert.match(nightly, /ios:\s+needs: \[plan, build, rust, platform_macos\]/);
+  assert.match(nightly, /CI_WORKFLOW_FILE: nightly\.yml/);
+  assert.match(nightly, /node scripts\/ci\/nightly-gate\.mjs/);
+
+  // Reusable platform workflow covers Windows and macOS native addons, migrations, and optional staging.
+  const platform = read("ci-platform");
+  assert.match(platform, /runs-on: windows-latest/);
+  assert.match(platform, /runs-on: macos-15/);
+  assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
+  assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);
+  assert.match(platform, /src\/storage\/migrations\.test\.ts/);
+  assert.match(platform, /prepare-bundle\.ts --skip-computer/);
+
   // Rust CI enforces fmt and clippy as blocking checks across Linux, macOS, and Windows.
   const rust = read("ci-rust");
   assert.doesNotMatch(rust, /continue-on-error:\s*true/);
@@ -431,13 +643,27 @@ test("the required check has no paths filter, enforces hardening contracts, and 
   );
   assert.match(rust, /rust-macos:/);
   assert.match(rust, /rust-windows:/);
-  // Nightly alert stays strictly isolated from forks and never checks out PR code.
+
+  // Nightly alert tracks ONLY Nightly on main, distinguishes runner capacity, and never checks out code.
   const alert = read("ci-nightly-alert");
+  assert.match(alert, /workflows: \["Nightly"\]/);
   assert.match(
     alert,
-    /github\.repository == 'ramulus-ai\/ramulus' && github\.event\.workflow_run\.event == 'schedule'/,
+    /github\.repository == 'ramulus-ai\/ramulus' && github\.event\.workflow_run\.head_branch == 'main'/,
   );
+  assert.match(alert, /infra-capacity/);
   assert.doesNotMatch(alert, /actions\/checkout/);
+
+  // Supply-chain governance: Dependabot (npm, cargo, github-actions with cooldown) + weekly CodeQL.
+  const dependabot = readFileSync(new URL("../../.github/dependabot.yml", import.meta.url), "utf8");
+  assert.match(dependabot, /package-ecosystem: "github-actions"/);
+  assert.match(dependabot, /package-ecosystem: "npm"/);
+  assert.match(dependabot, /package-ecosystem: "cargo"/);
+  assert.match(dependabot, /default-days: 7/);
+  const codeql = read("codeql");
+  assert.match(codeql, /github\.repository == 'ramulus-ai\/ramulus'/);
+  assert.match(codeql, /languages: javascript-typescript/);
+
   assert.equal(existsSync(new URL("../../.github/workflows/branch.yml", import.meta.url)), false);
   // Release and mobile workflows verify CI gate before signed distribution.
   assert.match(read("release"), /node scripts\/release-candidate\.mjs/);

@@ -16,6 +16,7 @@ import {
   localConfig,
   observe,
   processExists,
+  readJournal,
   readJson,
   readListenOverride,
 } from "./private-state.ts";
@@ -37,21 +38,24 @@ function makeTempHome(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   cleanupFns.push(async () => {
     const disc = readJson<Discovery>(discoveryPath(dir));
-    if (disc?.pid && processExists(disc.pid)) {
+    const journal = readJournal(dir);
+    const pids = [...new Set([disc?.pid, journal.managed?.pid].filter((p): p is number => typeof p === "number"))];
+    for (const pid of pids) {
+      if (!processExists(pid)) continue;
       try {
-        process.kill(disc.pid, "SIGTERM");
+        process.kill(pid, "SIGTERM");
       } catch {
         // Ignore already exited.
       }
-      // Release any testing/host.ts closing gate if present.
-      const closing = join(dir, "closing");
-      const deadline = Date.now() + 5_000;
-      while (processExists(disc.pid) && Date.now() < deadline) {
-        if (existsSync(closing)) writeFileSync(closing, "allow exit");
-        await new Promise((r) => setTimeout(r, 40));
-      }
     }
-    rmSync(dir, { recursive: true, force: true });
+    // Release any testing/host.ts closing gate if present.
+    const closing = join(dir, "closing");
+    const deadline = Date.now() + 5_000;
+    while (pids.some((pid) => processExists(pid)) && Date.now() < deadline) {
+      if (existsSync(closing)) writeFileSync(closing, "allow exit");
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   return dir;
 }

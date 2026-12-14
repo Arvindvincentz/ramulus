@@ -1,38 +1,42 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolveBundledBuiltinsDir, resolveBundledRuntimesDir, resolveLocalHostEntry } from "./host-entry.ts";
 
 describe("resolveLocalHostEntry", () => {
   it("prefers bundled Resources/host/main.mjs when packaged", () => {
+    const packagedHost = resolve("/Applications/Ramulus.app/Contents/Resources/host/main.mjs");
     const entry = resolveLocalHostEntry({
       isPackaged: true,
-      appPath: "/Applications/Ramulus.app/Contents/Resources/app",
-      resourcesPath: "/Applications/Ramulus.app/Contents/Resources",
+      appPath: resolve("/Applications/Ramulus.app/Contents/Resources/app"),
+      resourcesPath: resolve("/Applications/Ramulus.app/Contents/Resources"),
       env: {},
-      exists: (p) => p === "/Applications/Ramulus.app/Contents/Resources/host/main.mjs",
+      exists: (p) => p === packagedHost,
     });
-    expect(entry).toBe("/Applications/Ramulus.app/Contents/Resources/host/main.mjs");
+    expect(entry).toBe(packagedHost);
   });
 
   it("uses monorepo apps/host/src/main.ts when unpackaged", () => {
+    const devHost = resolve("/Users/dev/ramulus/apps/host/src/main.ts");
     const entry = resolveLocalHostEntry({
       isPackaged: false,
-      appPath: "/Users/dev/ramulus/apps/desktop",
-      resourcesPath: "/Users/dev/ramulus/node_modules/electron/dist/Electron.app/Contents/Resources",
+      appPath: resolve("/Users/dev/ramulus/apps/desktop"),
+      resourcesPath: resolve("/Users/dev/ramulus/node_modules/electron/dist/Electron.app/Contents/Resources"),
       env: {},
-      exists: (p) => p === "/Users/dev/ramulus/apps/host/src/main.ts",
+      exists: (p) => p === devHost,
     });
-    expect(entry).toBe("/Users/dev/ramulus/apps/host/src/main.ts");
+    expect(entry).toBe(devHost);
   });
 
   it("honors explicit RAMULUS_HOST_ENTRY override", () => {
+    const override = resolve("/custom/host/main.mjs");
     const entry = resolveLocalHostEntry({
       isPackaged: true,
-      appPath: "/Applications/Ramulus.app/Contents/Resources/app",
-      resourcesPath: "/Applications/Ramulus.app/Contents/Resources",
-      env: { RAMULUS_HOST_ENTRY: "/custom/host/main.mjs" },
+      appPath: resolve("/Applications/Ramulus.app/Contents/Resources/app"),
+      resourcesPath: resolve("/Applications/Ramulus.app/Contents/Resources"),
+      env: { RAMULUS_HOST_ENTRY: override },
       exists: () => false,
     });
-    expect(entry).toBe("/custom/host/main.mjs");
+    expect(entry).toBe(override);
   });
 });
 
@@ -41,26 +45,28 @@ describe("resolveBundledRuntimesDir", () => {
     expect(
       resolveBundledRuntimesDir({
         isPackaged: true,
-        resourcesPath: "/Applications/Ramulus.app/Contents/Resources",
+        resourcesPath: resolve("/Applications/Ramulus.app/Contents/Resources"),
         env: {},
       }),
-    ).toBe("/Applications/Ramulus.app/Contents/Resources/runtimes/bin");
+    ).toBe(resolve("/Applications/Ramulus.app/Contents/Resources/runtimes/bin"));
   });
 
   it("honors RAMULUS_BUNDLED_RUNTIMES_DIR override and returns null unpackaged unless staged", () => {
+    const customRuntimes = resolve("/custom/runtimes/bin");
+    const stagedRuntimes = resolve("/dev/resources/runtimes/bin");
     expect(
       resolveBundledRuntimesDir({
         isPackaged: false,
-        resourcesPath: "/dev/resources",
-        env: { RAMULUS_BUNDLED_RUNTIMES_DIR: "/custom/runtimes/bin" },
+        resourcesPath: resolve("/dev/resources"),
+        env: { RAMULUS_BUNDLED_RUNTIMES_DIR: customRuntimes },
         exists: () => false,
       }),
-    ).toBe("/custom/runtimes/bin");
+    ).toBe(customRuntimes);
 
     expect(
       resolveBundledRuntimesDir({
         isPackaged: false,
-        resourcesPath: "/dev/resources",
+        resourcesPath: resolve("/dev/resources"),
         env: {},
         exists: () => false,
       }),
@@ -69,36 +75,38 @@ describe("resolveBundledRuntimesDir", () => {
     expect(
       resolveBundledRuntimesDir({
         isPackaged: false,
-        resourcesPath: "/dev/resources",
+        resourcesPath: resolve("/dev/resources"),
         env: {},
-        exists: (p) => p === "/dev/resources/runtimes/bin",
+        exists: (p) => p === stagedRuntimes,
       }),
-    ).toBe("/dev/resources/runtimes/bin");
+    ).toBe(stagedRuntimes);
   });
 });
 
 describe("resolveBundledBuiltinsDir", () => {
   it("resolves Resources/builtins when packaged and honors RAMULUS_BUILTINS_DIR override", () => {
+    const customBuiltins = resolve("/custom/builtins");
+    const stagedSkills = resolve("/dev/resources/builtins/skills");
     expect(
       resolveBundledBuiltinsDir({
         isPackaged: true,
-        resourcesPath: "/Applications/Ramulus.app/Contents/Resources",
+        resourcesPath: resolve("/Applications/Ramulus.app/Contents/Resources"),
         env: {},
       }),
-    ).toBe("/Applications/Ramulus.app/Contents/Resources/builtins");
+    ).toBe(resolve("/Applications/Ramulus.app/Contents/Resources/builtins"));
 
     expect(
       resolveBundledBuiltinsDir({
         isPackaged: true,
-        resourcesPath: "/Applications/Ramulus.app/Contents/Resources",
-        env: { RAMULUS_BUILTINS_DIR: "/custom/builtins" },
+        resourcesPath: resolve("/Applications/Ramulus.app/Contents/Resources"),
+        env: { RAMULUS_BUILTINS_DIR: customBuiltins },
       }),
-    ).toBe("/custom/builtins");
+    ).toBe(customBuiltins);
 
     expect(
       resolveBundledBuiltinsDir({
         isPackaged: false,
-        resourcesPath: "/dev/resources",
+        resourcesPath: resolve("/dev/resources"),
         env: {},
         exists: () => false,
       }),
@@ -107,10 +115,10 @@ describe("resolveBundledBuiltinsDir", () => {
     expect(
       resolveBundledBuiltinsDir({
         isPackaged: false,
-        resourcesPath: "/dev/resources",
+        resourcesPath: resolve("/dev/resources"),
         env: {},
-        exists: (p) => p === "/dev/resources/builtins/skills",
+        exists: (p) => p === stagedSkills,
       }),
-    ).toBe("/dev/resources/builtins");
+    ).toBe(resolve("/dev/resources/builtins"));
   });
 });

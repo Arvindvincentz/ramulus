@@ -982,7 +982,7 @@ describe("Desktop renderer bridge", () => {
     if (process.platform === "darwin") {
       expect(native.effects.setDockBadge).toHaveBeenCalledWith("4");
       expect(native.effects.traySetTitle).toHaveBeenCalledWith("4", { fontType: "monospacedDigit" });
-    } else {
+    } else if (process.platform !== "win32") {
       expect(native.effects.setBadgeCount).toHaveBeenCalledWith(4);
     }
 

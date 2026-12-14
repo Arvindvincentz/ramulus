@@ -69,7 +69,8 @@ function digestFile(file: string): string {
 
 function sync(path: string) {
   if (process.platform === "win32" && statSync(path).isDirectory()) return;
-  const fd = openSync(path, "r");
+  // Windows FlushFileBuffers requires GENERIC_WRITE; opening read-only fails with EPERM.
+  const fd = openSync(path, process.platform === "win32" ? "r+" : "r");
   try {
     fsyncSync(fd);
   } finally {

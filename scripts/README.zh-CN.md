@@ -8,7 +8,7 @@
 
 [发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan beta|stable [--scope full|host-npm]` 只读预览版本与变更；`pnpm release prepare <频道或标签> [摘要] [--scope full|host-npm]` 触发统一的 `.github/workflows/release.yml` 构建 GitHub Draft Release。`runtime-pins.json` 统一钉死 5 平台 `uv` 与 `ripgrep` 版本及 SHA-256，供 `stage-release-runtimes.sh` 与 `distribution-notices.mjs` 共用。`release-signing.mjs` 在 `beta` 与 `stable` 的 `full` 发布中均要求 Mac 签名与公证，并在配置齐全时启用 Windows 签名。`release-channels.mjs` 生成并校验 `channels.json` 与 `SHA256SUMS`；人工公开 Draft Release 后，`.github/workflows/post-release.yml` 在不可变标签上调用 `release-publish-npm.mjs` 与 `release-cloudflare.mjs` 经 OIDC 批量打包发布 5 个 npm 包并同步 `releases.ramulus.dev`（边缘路由见 [infra/releases-worker](../infra/releases-worker/README.md)）。
 
-[CI 脚本](ci/)无需 `pnpm install` 即可计算验证范围、核对任务结果、汇总耗时、缓存 Linux `ffmpeg` 安装包（`install-ffmpeg.sh`）、基于 RustSec/OSV 审计 `native/computer/Cargo.lock`（`audit-cargo.mjs`）并校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
+[CI 脚本](ci/)无需 `pnpm install` 即可计算 PR/主干验证范围（`plan.mjs`）与变更感知的 Nightly 范围（`nightly-plan.mjs`）、执行集成与 Nightly 门禁（`gate.mjs`、`nightly-gate.mjs`）、冒烟验证跨平台 SQLite WAL/`VACUUM INTO` 与 `node-pty`（`smoke-platform.mjs`）、汇总客户端产物体积（`bundle-sizes.mjs`）与耗时（`timings.mjs`）、缓存 Linux `ffmpeg` 安装包（`install-ffmpeg.sh`）、输出带摘要的 npm（`audit-npm.mjs`）与 Cargo RustSec/OSV（`audit-cargo.mjs`）漏洞审计并校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
 
 `verify.ts` 通过 Turbo 执行根目录检查（`biome check --error-on-warnings`、架构边界校验与 Knip 死代码/依赖审计）及工作区验证任务；在变更模式（`--changed`）下自动解析 Git merge-base，仅将受影响包及其依赖方传给 Turbo。
 

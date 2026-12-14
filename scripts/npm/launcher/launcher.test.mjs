@@ -116,14 +116,14 @@ test("rejects missing files and renamed platform packages, collects desktop inst
   writeFileSync(join(desktopDir, `Ramulus-${version}-mac-arm64.dmg`), "dmg-fixture");
 
   const name = `@ramulus-ai/host-${platform}`;
-  const tarball = join(dir, `ramulus-ai-host-${platform}-${version}.tgz`);
+  const tarballName = `ramulus-ai-host-${platform}-${version}.tgz`;
   const folder = join(dir, "package");
   function createPackage(pkg, privateArchive = true) {
     writeFileSync(
       join(folder, "package.json"),
       JSON.stringify({ name: pkg, version, private: privateArchive, bin: { "ramulus-host": "./start.mjs" } }),
     );
-    execFileSync("tar", ["-czf", tarball, "package"], { cwd: dir });
+    execFileSync("tar", ["-czf", tarballName, "package"], { cwd: dir });
   }
   mkdirSync(folder);
   createPackage("@ramulus-ai/host-linux-x64-gnu");

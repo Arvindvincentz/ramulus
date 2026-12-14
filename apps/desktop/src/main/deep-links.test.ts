@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv, parseDesktopDeepLink } from "./deep-links.ts";
 
@@ -81,6 +83,7 @@ describe("Desktop deep links, argv extraction, and cold-launch queue", () => {
   });
 
   it("extracts deep links and file/directory paths from packaged and unpackaged argv", () => {
+    const sampleFile = resolve("/Users/tester/notes.md");
     const packaged = extractDeepLinksAndFilesFromArgv([
       "/Applications/Ramulus.app/Contents/MacOS/Ramulus",
       "--allow-file-access-from-files",
@@ -88,18 +91,14 @@ describe("Desktop deep links, argv extraction, and cold-launch queue", () => {
       "ramulus://agent/host_1/agent_9",
       "ramulus://unknown/ignored",
       "/Users/tester/workspace",
-      "file:///Users/tester/notes.md",
+      pathToFileURL(sampleFile).href,
       "C:\\Users\\tester\\project",
       "relative/ignored.txt",
     ]);
     expect(packaged.deepLinks).toEqual([
       { url: "ramulus://agent/host_1/agent_9", hostId: "host_1", agentId: "agent_9" },
     ]);
-    expect(packaged.filePaths).toEqual([
-      "/Users/tester/workspace",
-      "/Users/tester/notes.md",
-      "C:\\Users\\tester\\project",
-    ]);
+    expect(packaged.filePaths).toEqual(["/Users/tester/workspace", sampleFile, "C:\\Users\\tester\\project"]);
 
     const unpackaged = extractDeepLinksAndFilesFromArgv(
       ["/path/to/electron", "/path/to/out/main/index.js", "--dev", "ramulus://pair#xyz", "/tmp/report.pdf"],

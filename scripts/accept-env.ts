@@ -886,12 +886,12 @@ async function teardownState(state: AcceptEnvState, keepArtifacts: boolean): Pro
     stopProcessGroup(state.pids.watchdog, 1_000),
   ]);
   if (!keepArtifacts) {
-    rmSync(state.rootDir, { recursive: true, force: true });
+    rmSync(state.rootDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     return;
   }
   // Keep logs/ and artifacts/, remove state/home/peers/relay/tmp/workspace/bin/fault so no stale sockets or secrets remain.
   for (const sub of ["home", "spaces", "peers", "relay", "tmp", "workspace", "bin", "fault.json", STATE_FILENAME]) {
-    rmSync(join(state.rootDir, sub), { recursive: true, force: true });
+    rmSync(join(state.rootDir, sub), { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
 
@@ -1809,7 +1809,7 @@ async function runHeadlessBrowserSmoke(
       let stderrBuf = "";
       const timer = setTimeout(() => {
         rejectPort(new Error(`Timed out waiting for headless Chrome DevTools port (${stderrBuf.slice(-400)})`));
-      }, 15_000);
+      }, 30_000);
       const onData = (chunk: Buffer) => {
         stderrBuf += chunk.toString("utf8");
         const match = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(stderrBuf);

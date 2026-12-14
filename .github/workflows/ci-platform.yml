@@ -1,0 +1,109 @@
+name: Platform Runtime
+
+on:
+  workflow_call:
+    inputs:
+      windows:
+        description: "Run Windows Node, SQLite/ConPTY, Host/CLI/Desktop unit tests, and optional bundle staging"
+        type: boolean
+        default: false
+      macos:
+        description: "Run macOS Node, SQLite/PTY, Host/CLI/Desktop unit tests, and optional bundle staging"
+        type: boolean
+        default: false
+      desktop_staging:
+        description: "Build Web/Desktop and verify staged Desktop resources + native addons"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows runtime & migrations
+    if: inputs.windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies (locked prebuilds on Windows)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify native SQLite WAL and ConPTY smoke
+        timeout-minutes: 3
+        run: node scripts/ci/smoke-platform.mjs
+      - name: Run launcher tests on Windows
+        run: node --test scripts/npm/launcher/*.test.mjs
+      # Supervisor process-signal tests (supervisor.test.ts, resilience.test.ts) currently rely on
+      # POSIX SIGTERM graceful shutdown; exercise all Windows-compatible host-service suites here.
+      - name: Run host-service tests on Windows
+        run: >-
+          pnpm --filter @ramulus/host-service test
+          src/client.test.ts src/computer-stdio.test.ts src/mac-session.test.ts
+          src/maintenance.test.ts src/maintenance-releases.test.ts src/node-path.test.ts
+          src/paths.test.ts src/private-state.test.ts src/recovery.test.ts src/shell-env.test.ts
+      - name: Run CLI tests on Windows
+        run: pnpm --filter @ramulus/cli test
+      - name: Run Host SQLite migration and startup tests on Windows
+        run: pnpm --filter @ramulus/host test src/storage/migrations.test.ts src/config.test.ts src/main.test.ts
+      - name: Run Desktop main-process tests on Windows
+        run: pnpm --filter @ramulus/desktop test
+      - name: Verify Desktop bundle staging on Windows
+        if: inputs.desktop_staging
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+        run: |
+          set -euo pipefail
+          node apps/desktop/scripts/prepare-bundle.ts --skip-computer --resources-dir "$RUNNER_TEMP/desktop-resources"
+          node scripts/ci/smoke-platform.mjs --resources "$RUNNER_TEMP/desktop-resources"
+
+  macos:
+    name: macOS runtime & migrations
+    if: inputs.macos
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify native SQLite WAL and PTY smoke
+        timeout-minutes: 3
+        run: node scripts/ci/smoke-platform.mjs
+      - name: Run launcher tests on macOS
+        run: node --test scripts/npm/launcher/*.test.mjs
+      - name: Run host-service tests on macOS
+        run: pnpm --filter @ramulus/host-service test
+      - name: Run CLI tests on macOS
+        run: pnpm --filter @ramulus/cli test
+      - name: Run Host SQLite migration and startup tests on macOS
+        run: pnpm --filter @ramulus/host test src/storage/migrations.test.ts src/config.test.ts src/main.test.ts
+      - name: Run Desktop main-process tests on macOS
+        run: pnpm --filter @ramulus/desktop test
+      - name: Verify Desktop bundle staging on macOS
+        if: inputs.desktop_staging
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+        run: |
+          set -euo pipefail
+          node apps/desktop/scripts/prepare-bundle.ts --skip-computer --resources-dir "$RUNNER_TEMP/desktop-resources"
+          node scripts/ci/smoke-platform.mjs --resources "$RUNNER_TEMP/desktop-resources"

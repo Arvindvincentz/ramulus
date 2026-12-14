@@ -34,7 +34,7 @@ it("leaves Host state untouched when the listen port is already in use", { timeo
     expect(existsSync(workspace)).toBe(false);
   } finally {
     occupied.close();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
@@ -160,6 +160,6 @@ it("recovers reviewed operations against a real managed Host and verifies instan
         )
         .toBe(true);
     }
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type CliIo,
@@ -33,7 +34,7 @@ afterEach(async () => {
 
 describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corruption invariants", () => {
   it("anti-corruption: contains zero raw fetch() calls anywhere in apps/cli/src", () => {
-    const srcRoot = new URL(".", import.meta.url).pathname;
+    const srcRoot = fileURLToPath(new URL(".", import.meta.url));
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -2229,7 +2230,7 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
     // Phase 4 CLI commands: workspace scan & workspace add-batch
     const scanOut = await runCli(["workspace", "scan", "/tmp/umbrella", "--depth", "2", "--json"], env);
     expect(scanOut.exitCode, scanOut.stderr).toBe(EXIT_OK);
-    expect(JSON.parse(scanOut.stdout).data).toMatchObject({ rootPath: "/tmp/umbrella" });
+    expect(JSON.parse(scanOut.stdout).data).toMatchObject({ rootPath: resolve("/tmp/umbrella") });
 
     const batchOut = await runCli(
       [
@@ -2249,7 +2250,7 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
     expect(receivedCmds.find((c) => c.type === "workspace.addBatch")).toMatchObject({
       projectId: null,
       createProject: { name: "Umbrella", groupKey: "github:acme/umbrella" },
-      items: [{ path: "/tmp/umbrella/a" }, { path: "/tmp/umbrella/b" }],
+      items: [{ path: resolve("/tmp/umbrella/a") }, { path: resolve("/tmp/umbrella/b") }],
     });
   });
 

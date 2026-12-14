@@ -244,7 +244,8 @@ export function previousDesktopWebAssets(home: string) {
       if (root !== pinned.root || !expected || !/^[a-f0-9]{64}$/.test(expected)) return null;
       const file = join(dirname(pinned.previous.build.entry), "web", "assets", name);
       const stat = await lstat(file);
-      if (!stat.isFile() || stat.size > maxChunkSize || (await realpath(file)) !== file) return null;
+      const expectedCanonical = join(await realpath(dirname(file)), name);
+      if (!stat.isFile() || stat.size > maxChunkSize || (await realpath(file)) !== expectedCanonical) return null;
       const bytes = await readFile(file);
       return createHash("sha256").update(bytes).digest("hex") === expected ? bytes : null;
     } catch {

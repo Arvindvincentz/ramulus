@@ -74,8 +74,9 @@ export function releaseAssets(dir, version, desktopSource) {
     if (!match || !file.name.endsWith(".tgz")) continue;
     if (!file.isFile() || file.name !== `${match[0] + version}.tgz` || seen.has(match[1]))
       throw new Error("Unmatched Host version or platform");
-    const archive = join(dir, file.name);
-    const pkg = JSON.parse(execFileSync("tar", ["-xOzf", archive, "package/package.json"], { encoding: "utf8" }));
+    const pkg = JSON.parse(
+      execFileSync("tar", ["-xOzf", file.name, "package/package.json"], { cwd: dir, encoding: "utf8" }),
+    );
     if (
       pkg.name !== `@ramulus-ai/host-${match[1]}` ||
       pkg.version !== version ||
@@ -86,7 +87,9 @@ export function releaseAssets(dir, version, desktopSource) {
     )
       throw new Error("Unexpected Host package metadata");
     const files = new Set(
-      execFileSync("tar", ["-tzf", archive], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).split(/\r?\n/),
+      execFileSync("tar", ["-tzf", file.name], { cwd: dir, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).split(
+        /\r?\n/,
+      ),
     );
     for (const item of [
       "start.mjs",

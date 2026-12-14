@@ -11,9 +11,13 @@ const rustLinuxOnly =
   /^(native\/computer\/crates\/ramulus-computer-linux\/|scripts\/(linux-driver-source\.sh|licenses\/linux-driver-rebuild\.txt)$)/;
 const rustMacosOnly = /^native\/computer\/crates\/ramulus-computer-macos\//;
 const rustWindowsOnly = /^native\/computer\/crates\/(ramulus-computer-windows|ramulus-computer-uia)\//;
+const platformWorkflowInputs = /^(\.github\/workflows\/ci-platform\.yml|scripts\/ci\/smoke-platform\.mjs)$/;
+const windowsRuntimeInputs =
+  /^(packages\/host-service\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
+const crossPlatformLabels = new Set(["test-cross-platform", "run-full-ci"]);
 // These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
 const supporting =
-  /^(\.github\/rulesets\/|\.github\/workflows\/(ci-(ios|android|rust|nightly-alert)|release|post-release|release-mobile)\.yml$|scripts\/accept-mobile\.ts$|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo)\.mjs$|infra\/releases-worker\/)/;
+  /^(\.github\/(dependabot\.yml$|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly|codeql|release|post-release|release-mobile)\.yml$)|scripts\/accept-mobile\.ts$|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-plan|nightly-gate|smoke-platform)\.mjs$|infra\/releases-worker\/)/;
 const sharedMobile =
   /^(apps\/mobile\/(scripts\/(?!build-android\.ts$)|capacitor\.config\.|package\.json$)|scripts\/accept-mobile\.ts$)/;
 const docs =
@@ -96,14 +100,16 @@ export function changes(
   }
 }
 
-export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAffected(codeFiles)) {
-  const nightly = event === "schedule" || event === "workflow_dispatch";
+export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAffected(codeFiles), options = {}) {
+  const manual = event === "workflow_dispatch";
+  const labels = Array.isArray(options.labels) ? options.labels : [];
+  const crossPlatformOptIn = event === "pull_request" && labels.some((label) => crossPlatformLabels.has(label));
   const files = diff?.files ?? [];
   const unknown = !files.length;
   const code = files.filter((file) => !docs.test(file) && !supporting.test(file));
-  const rust = nightly || unknown || files.some((file) => rustInputs.test(file));
+  const rust = manual || unknown || files.some((file) => rustInputs.test(file));
   const rustShared =
-    nightly ||
+    manual ||
     unknown ||
     files.some(
       (file) =>
@@ -111,7 +117,7 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     );
   const rustMacos = rust && (rustShared || files.some((file) => rustMacosOnly.test(file)));
   const rustWindows = rust && (rustShared || files.some((file) => rustWindowsOnly.test(file)));
-  const both = nightly || unknown || files.some((file) => sharedMobile.test(file));
+  const both = manual || unknown || files.some((file) => sharedMobile.test(file));
   const ios =
     both || files.some((file) => file.startsWith("apps/mobile/ios/") || file === ".github/workflows/ci-ios.yml");
   const android =
@@ -122,8 +128,15 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
         file === "apps/mobile/scripts/build-android.ts" ||
         file === ".github/workflows/ci-android.yml",
     );
+  const platformWorkflow = files.some((file) => platformWorkflowInputs.test(file));
+  const platformWindows =
+    manual ||
+    crossPlatformOptIn ||
+    platformWorkflow ||
+    (event === "pull_request" && (unknown || files.some((file) => windowsRuntimeInputs.test(file))));
+  const platformMacos = manual || crossPlatformOptIn || platformWorkflow;
   let full =
-    nightly ||
+    manual ||
     event === "main" ||
     event === "release" ||
     unknown ||
@@ -168,25 +181,35 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     rust,
     rustMacos,
     rustWindows,
+    platformWindows,
+    platformMacos,
     ios,
     android,
-    security: nightly,
-    cold: nightly,
+    cold: manual,
   };
 }
 
 export function eventScope(event, ref, payload) {
-  if (event === "push" && ref === "refs/heads/main") return ["main", payload.before];
-  if (event === "push" && /^refs\/heads\/release\/[a-zA-Z0-9._-]+$/.test(ref)) return ["release", payload.before];
-  if (event === "pull_request") return [event, payload.pull_request.base.sha];
-  if (event === "workflow_dispatch" || event === "schedule") return [event, null];
+  if (event === "push" && ref === "refs/heads/main") return ["main", payload.before, []];
+  if (event === "push" && /^refs\/heads\/release\/[a-zA-Z0-9._-]+$/.test(ref)) return ["release", payload.before, []];
+  if (event === "pull_request") {
+    const labels = Array.isArray(payload.pull_request?.labels)
+      ? payload.pull_request.labels.map((item) => item?.name).filter((name) => typeof name === "string")
+      : [];
+    return [event, payload.pull_request.base.sha, labels];
+  }
+  if (event === "workflow_dispatch") return [event, null, []];
   throw new Error(`Unexpected CI event: ${event}`);
 }
 
 if (import.meta.main) {
   const { GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_EVENT_PATH, GITHUB_OUTPUT } = process.env;
-  const [event, ref] = eventScope(GITHUB_EVENT_NAME, GITHUB_REF, JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8")));
-  const scope = plan(event, changes(ref));
+  const [event, ref, labels] = eventScope(
+    GITHUB_EVENT_NAME,
+    GITHUB_REF,
+    JSON.parse(readFileSync(GITHUB_EVENT_PATH, "utf8")),
+  );
+  const scope = plan(event, changes(ref), undefined, { labels });
   console.log(scope);
   appendFileSync(GITHUB_OUTPUT, `plan=${JSON.stringify(scope)}\n`);
 }

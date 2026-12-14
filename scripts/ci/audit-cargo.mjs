@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Nightly RustSec vulnerability audit for native/computer/Cargo.lock via OSV.dev.
 // Fails on unignored security vulnerabilities; reports informational advisories (unmaintained/unsound) as warnings.
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const OSV_API = "https://api.osv.dev/v1";
@@ -42,6 +42,39 @@ export function classifyAdvisory(detail, pkgName) {
     summary: detail.summary ?? "",
     aliases: Array.isArray(detail.aliases) ? detail.aliases : [],
   };
+}
+
+export function formatCargoAuditSummary(report) {
+  const lines = [
+    "### Cargo RustSec/OSV Audit",
+    "",
+    `Audited **${report.auditedCrates}** crates: **${report.vulnerabilities.length}** vulnerabilities, **${report.warnings.length}** informational notices, **${report.skipped.length}** ignored.`,
+    "",
+  ];
+  if (report.vulnerabilities.length > 0) {
+    lines.push("| Crate | Advisory | Summary |", "| --- | --- | --- |");
+    for (const vuln of report.vulnerabilities) {
+      const aliases = vuln.aliases.length > 0 ? ` (${vuln.aliases.join(", ")})` : "";
+      lines.push(`| \`${vuln.crate}@${vuln.version}\` | \`${vuln.id}\`${aliases} | ${vuln.summary} |`);
+    }
+    lines.push("");
+  }
+  if (report.warnings.length > 0) {
+    lines.push(
+      "<details>",
+      `<summary>Informational notices (${report.warnings.length})</summary>`,
+      "",
+      "| Kind | Crate | Advisory | Summary |",
+      "| --- | --- | --- | --- |",
+    );
+    for (const notice of report.warnings) {
+      lines.push(
+        `| ${notice.informational} | \`${notice.crate}@${notice.version}\` | \`${notice.id}\` | ${notice.summary} |`,
+      );
+    }
+    lines.push("", "</details>", "");
+  }
+  return lines.join("\n");
 }
 
 export async function auditCargoLock({
@@ -113,6 +146,9 @@ if (import.meta.main) {
   );
   for (const notice of report.warnings) {
     console.log(`  [notice:${notice.informational}] ${notice.crate}@${notice.version} ${notice.id}: ${notice.summary}`);
+  }
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatCargoAuditSummary(report));
   }
   if (report.vulnerabilities.length > 0) {
     console.error("Unresolved Rust security vulnerabilities:");

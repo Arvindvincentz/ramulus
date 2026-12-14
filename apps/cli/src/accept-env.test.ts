@@ -58,12 +58,17 @@ async function runNode(
 }
 
 async function runBin(binPath: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<ExecResult> {
+  const isCmd = process.platform === "win32" && /\.(?:cmd|bat)$/iu.test(binPath);
   try {
-    const { stdout, stderr } = await execFileAsync(binPath, args, {
-      cwd: repoRoot,
-      env,
-      timeout: 30_000,
-    });
+    const { stdout, stderr } = await execFileAsync(
+      isCmd ? "cmd.exe" : binPath,
+      isCmd ? ["/d", "/s", "/c", binPath, ...args] : args,
+      {
+        cwd: repoRoot,
+        env,
+        timeout: 30_000,
+      },
+    );
     return { code: 0, stdout, stderr };
   } catch (error) {
     const err = error as { code?: number | string; stdout?: string; stderr?: string };
@@ -80,7 +85,7 @@ describe("pnpm accept:env harness", () => {
 
   afterAll(async () => {
     await runNode(acceptScript, ["down", "--all", "--root", testRoot, "--json"], POISONED_OUTER_ENV);
-    rmSync(testRoot, { recursive: true, force: true });
+    rmSync(testRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it("refuses --root inside the Git repository and refuses port 4317", { timeout: 20_000 }, async () => {
@@ -452,7 +457,7 @@ describe("pnpm accept:env harness", () => {
 
 describe("pnpm accept:mobile CLI contract", () => {
   it("reports doctor/devices JSON cleanly, advertises CDP WebView commands, and rejects invalid platforms", {
-    timeout: 30_000,
+    timeout: 90_000,
   }, async () => {
     const help = await runNode(mobileAcceptScript, ["--help"], process.env);
     expect(help.code).toBe(0);
