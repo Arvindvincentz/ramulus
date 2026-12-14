@@ -58,8 +58,21 @@ export const AgentAuthOverride = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("host_credential"), credentialId: Id }),
   z.object({ kind: z.literal("isolated_profile"), profileId: Id }),
+  z.object({ kind: z.literal("account_pool"), poolId: Id }),
 ]);
 export type AgentAuthOverride = z.infer<typeof AgentAuthOverride>;
+
+/** Per-conversation sticky pool member lease (decoupled from authBindingOverride so pool failover persists). */
+export const AgentPoolLease = z.object({
+  poolId: Id,
+  memberId: z.string().min(1).max(80),
+  /** Canonical auth target identity (e.g. "profile:<id>", "native_default", "cred:<id>"). */
+  targetKey: z.string().min(1).max(160),
+  label: z.string().max(80).nullable().optional(),
+  pinnedAt: z.number().int(),
+  switchCount: z.number().int().nonnegative().optional(),
+});
+export type AgentPoolLease = z.infer<typeof AgentPoolLease>;
 
 export const WorkspaceGitTopology = z.object({
   /** Canonical realpath of the shared .git common directory identifying one Git repo. */
@@ -282,6 +295,8 @@ export type ContextUsage = z.infer<typeof ContextUsage>;
 export const AgentNativeSession = z.object({
   executor: ExecutorId,
   nativeId: z.string().min(1),
+  /** Optional auth target identity owning this native session (enables same-executor cross-account delta resume). */
+  authTargetKey: z.string().min(1).max(160).nullable().optional(),
   /** Latest real Turn index (1-based) already observed by this native session. */
   lastSyncedTurnIndex: z.number().int().nonnegative(),
   /** Latest real Turn ID associated with `lastSyncedTurnIndex`, when known. */
@@ -444,6 +459,8 @@ export const Agent = z.object({
   fast: z.boolean().optional(),
   permissionMode: PermissionMode,
   authBindingOverride: AgentAuthOverride.nullable().optional(),
+  /** Active sticky account-pool member lease owned by this conversation (protects Prompt Cache). */
+  poolLease: AgentPoolLease.nullable().optional(),
   lastContextUsage: ContextUsageSummary.nullable().optional(),
   parentId: Id.nullable(),
   /** Originating Agent ID when spawned cross-workspace (with `parentId: null`) so recursion depth & tree lineage stay monotonic. */

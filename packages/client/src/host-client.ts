@@ -1,5 +1,8 @@
 // Typed transport to one Host: commands, reads and SSE observation.
 import {
+  AccountPool,
+  type AccountPoolCreateInput,
+  type AccountPoolUpdateInput,
   AccountVaultRoutes,
   AcpRegistryCatalogResponse,
   type AcpRegistryInstallRequest,
@@ -884,6 +887,15 @@ export interface ExecutorBindingsClient {
   remove(id: string): Promise<void>;
 }
 
+export interface AccountPoolsClient {
+  list(executor?: ExecutorId, signal?: AbortSignal): Promise<AccountPool[]>;
+  create(input: AccountPoolCreateInput): Promise<AccountPool>;
+  update(id: string, input: AccountPoolUpdateInput): Promise<AccountPool>;
+  remove(id: string): Promise<void>;
+  probe(id: string, options?: { force?: boolean }, signal?: AbortSignal): Promise<AccountPool>;
+  clearCooldown(id: string, memberId: string): Promise<AccountPool>;
+}
+
 export interface KnowledgeClient {
   listSources(domain?: KnowledgeDomain, signal?: AbortSignal): Promise<KnowledgeSource[]>;
   search(
@@ -968,6 +980,7 @@ export interface HostClient {
   readonly vault?: VaultClient;
   readonly profiles?: AgentProfilesClient;
   readonly bindings?: ExecutorBindingsClient;
+  readonly pools?: AccountPoolsClient;
   readonly computer: ComputerClient;
   readonly browser?: BrowserClient;
   readonly knowledge?: KnowledgeClient;
@@ -4300,6 +4313,29 @@ export function createHostClient(options: HostClientOptions): HostClient {
         async remove(id) {
           await request(AccountVaultRoutes.binding(id), operator(undefined, "DELETE"));
         },
+      },
+      pools: {
+        list: (executor, signal) =>
+          json(
+            z.array(AccountPool),
+            executor
+              ? `${AccountVaultRoutes.pools}?executor=${encodeURIComponent(executor)}`
+              : AccountVaultRoutes.pools,
+            operator(signal),
+          ),
+        create: (input) => json(AccountPool, AccountVaultRoutes.pools, operator(undefined, "POST", input)),
+        update: (id, input) => json(AccountPool, AccountVaultRoutes.pool(id), operator(undefined, "PUT", input)),
+        async remove(id) {
+          await request(AccountVaultRoutes.pool(id), operator(undefined, "DELETE"));
+        },
+        probe: (id, options, signal) =>
+          json(
+            AccountPool,
+            options?.force ? `${AccountVaultRoutes.poolProbe(id)}?force=true` : AccountVaultRoutes.poolProbe(id),
+            operator(signal, "POST", {}),
+          ),
+        clearCooldown: (id, memberId) =>
+          json(AccountPool, AccountVaultRoutes.poolClearCooldown(id, memberId), operator(undefined, "POST", {})),
       },
     }),
     async snapshot(signal, opts) {

@@ -375,4 +375,93 @@ describe("Conversation account stream hygiene & non-stream switching", () => {
     store.stop();
     client.dispose();
   }, 15_000);
+
+  it("renders active pool sticky lease pill and switches pool member via agent.switchAccount", async () => {
+    const base = createFixtureClient({ script: false, latencyMs: 0 });
+    const now = Date.now();
+    const pool = {
+      id: "pool-conv-1",
+      executor: "codex",
+      name: "Codex Team Pool",
+      strategy: "priority" as const,
+      members: [
+        { id: "pm-1", target: { kind: "native_default" as const }, enabled: true, priority: 0, label: "Primary OAuth" },
+        {
+          id: "pm-2",
+          target: { kind: "isolated_profile" as const, profileId: "prof-codex-work" },
+          enabled: true,
+          priority: 1,
+          label: "Backup Work",
+        },
+      ],
+      autoSwitchOnRateLimit: true,
+      autoSwitchOnAuthFailure: true,
+      maxSwitchesPerTurn: 2,
+      health: {},
+      createdAt: now - 1000,
+      updatedAt: now - 1000,
+    };
+    const client = {
+      ...base,
+      snapshot: async (signal?: AbortSignal) => {
+        const snap = await base.snapshot(signal);
+        const target = snap.agents.find((a) => !a.archived && a.executor === "codex" && !a.forkOf);
+        return {
+          ...snap,
+          accountPools: [pool],
+          agents: snap.agents.map((a) =>
+            target && a.id === target.id
+              ? {
+                  ...a,
+                  authBindingOverride: { kind: "account_pool" as const, poolId: pool.id },
+                  poolLease: {
+                    poolId: pool.id,
+                    memberId: "pm-1",
+                    targetKey: "native_default",
+                    label: "Primary OAuth",
+                    pinnedAt: now,
+                    switchCount: 0,
+                  },
+                }
+              : a,
+          ),
+        };
+      },
+    };
+    const commandSpy = vi.spyOn(client, "command");
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+
+    const pooledAgent = store.getState().agents.find((a) => a.poolLease?.poolId === pool.id);
+    expect(pooledAgent).toBeDefined();
+    if (!pooledAgent) return;
+
+    fireEvent.click(await screen.findByText(pooledAgent.title));
+    const poolPill = await screen.findByTestId("conv-pool-pill");
+    expect(poolPill.textContent).toContain("Primary OAuth · Codex Team Pool");
+
+    fireEvent.click(poolPill);
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+    const backupItem = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find((el) =>
+      el.textContent?.includes("Backup Work"),
+    );
+    expect(backupItem).toBeDefined();
+    fireEvent.click(backupItem!);
+
+    await waitFor(() =>
+      expect(commandSpy).toHaveBeenCalledWith(
+        "agent.switchAccount",
+        expect.objectContaining({
+          agentId: pooledAgent.id,
+          poolId: pool.id,
+          memberId: "pm-2",
+        }),
+        expect.any(String),
+      ),
+    );
+
+    store.stop();
+    base.dispose();
+  }, 15_000);
 });

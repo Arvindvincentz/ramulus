@@ -308,5 +308,6 @@ describe("Web/H5 zero-install Remote Relay shell", () => {
     expect(sw).toContain("self.registration.update()");
     expect(viteCfg).not.toContain('chunk.name.startsWith("i18n-")');
     expect(viteCfg).not.toContain('endsWith("/onboarding/Onboarding.tsx")');
+    expect(viteCfg).toMatch(/setHeader\("authorization",\s*`Ramulus-Host \$\{token\}`\)/);
   });
 });

@@ -1,7 +1,7 @@
 // Full enablement of the 13 additional ACP v1 Agents with real login probes,
 // accurate auth methods, and zero fake-ready states.
-import { access, readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   type AccountSummary,
@@ -2202,18 +2202,52 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         return null;
       }
       // `agy usage` accepts only `--json` / `--output-format` (rejects `--gemini-dir` / `--app-data-dir`
-      // both before and after `usage`, and ignores `ANTIGRAVITY_APP_DATA_DIR`). Skip isolated directories
-      // rather than leaking the default host account's quota into an isolated profile.
+      // both before and after `usage`, and ignores `ANTIGRAVITY_APP_DATA_DIR`). For isolated profiles
+      // that actually hold stored OAuth files, isolate via a disposable shim HOME with `.gemini` linked
+      // strictly to the profile's `geminiHome` so `agy usage --json` never reads host credentials.
       const effectiveHomeAppData = resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli");
       const hostHomeAppData = resolve(homedir(), ".gemini", "antigravity-cli");
       const resolvedAppData = resolve(parsedDirs.appDataPath);
-      if (
+      const isIsolatedDir =
         (parsedDirs.hasExplicitArgs && resolvedAppData !== effectiveHomeAppData) ||
         (Boolean(env.ANTIGRAVITY_APP_DATA_DIR?.trim()) &&
           resolvedAppData !== effectiveHomeAppData &&
-          resolvedAppData !== hostHomeAppData)
-      ) {
-        return null;
+          resolvedAppData !== hostHomeAppData);
+
+      if (isIsolatedDir) {
+        const hasIsolatedFiles =
+          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "antigravity-oauth-token"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.geminiHome, "jetski-standalone-oauth-token"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "auth.json"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.geminiHome, "oauth_creds.json"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "user_settings.pb")));
+        if (!hasIsolatedFiles) return null;
+
+        let shimHome: string | null = null;
+        try {
+          shimHome = await mkdtemp(join(tmpdir(), "ramulus-agy-usage-"));
+          await symlink(
+            parsedDirs.geminiHome,
+            join(shimHome, ".gemini"),
+            process.platform === "win32" ? "junction" : "dir",
+          );
+          const isolatedEnv: NodeJS.ProcessEnv = {
+            ...sanitizeAgyChildEnv(env),
+            HOME: shimHome,
+            USERPROFILE: shimHome,
+          };
+          delete isolatedEnv.ANTIGRAVITY_APP_DATA_DIR;
+          const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
+            env: isolatedEnv,
+            timeoutMs: 8_000,
+            ...(signal ? { signal } : {}),
+          });
+          return parseAgyUsageOutput(res.parsed);
+        } catch {
+          return null;
+        } finally {
+          if (shimHome) await rm(shimHome, { recursive: true, force: true }).catch(() => {});
+        }
       }
       const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
         env: sanitizeAgyChildEnv(env),

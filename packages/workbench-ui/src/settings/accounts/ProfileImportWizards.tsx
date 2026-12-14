@@ -148,7 +148,7 @@ export function DiscoverAccountsWizardBody({
                   <span className="set-sub">
                     {r.probe.account?.email ?? r.probe.account?.displayName ?? r.profile.sourceHint ?? ""}
                   </span>
-                  <span className={`set-status ${r.probe.state === "authenticated" ? "ok" : "warn"}`}>
+                  <span className={`set-status ${r.probe.state === "authenticated" ? "ok" : "att"}`}>
                     {r.probe.state === "authenticated" ? "OK" : t("accounts.profileProbe")}
                   </span>
                 </div>
@@ -192,7 +192,11 @@ export function DiscoverAccountsWizardBody({
                   mode="check"
                   selected={selected}
                   disabled={managedAlready || (!cand.hasRefreshToken && cand.sourceKind !== "agy_current_keychain")}
-                  leading={<ExecLogo executor={cand.executor} />}
+                  leading={
+                    <span className="acct-preset-logo">
+                      <ExecLogo executor={cand.executor} />
+                    </span>
+                  }
                   title={cand.suggestedName}
                   description={subParts.join(" · ")}
                   badge={managedAlready ? t("accounts.discoverAlreadyManaged") : (cand.plan ?? undefined)}
@@ -435,7 +439,11 @@ export function ImportCredentialWizardBody({
                     key={item.id}
                     compact
                     selected={executor === item.id}
-                    leading={<ExecLogo executor={item.id} />}
+                    leading={
+                      <span className="acct-preset-logo">
+                        <ExecLogo executor={item.id} />
+                      </span>
+                    }
                     title={item.label}
                     onSelect={() => {
                       setExecutor(item.id);

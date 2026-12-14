@@ -18,10 +18,12 @@ import {
   type Schedule,
 } from "@ramulus/core";
 import { type ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
+import { type AccountPoolService, accountPoolMemberTargetKey } from "../../agents/account-pools.ts";
 import { newId } from "../../util/ids.ts";
 import { CommandError } from "../command-error.ts";
 import type { LibraryCatalogService } from "../library/catalog.ts";
 import type { CommandStore } from "../ports.ts";
+import type { AuthResolver } from "./auth-resolver.ts";
 import { buildCarriedContextBundle, estimateTokens } from "./context-bundle.ts";
 import { collectWorkspaceEnvContext } from "./env-context.ts";
 import { readComposerMemory, resolveExecutionWithRouting, resolveSuitePreview } from "./execution-defaults.ts";
@@ -75,6 +77,11 @@ export function upsertAgentNativeSession(
     list[idx] = {
       ...prev,
       ...entry,
+      ...(entry.authTargetKey !== undefined
+        ? { authTargetKey: entry.authTargetKey }
+        : prev.authTargetKey !== undefined
+          ? { authTargetKey: prev.authTargetKey }
+          : {}),
       lastSyncedTurnIndex: Math.max(prev.lastSyncedTurnIndex, entry.lastSyncedTurnIndex),
       lastSyncedTurnId:
         entry.lastSyncedTurnIndex >= prev.lastSyncedTurnIndex
@@ -98,6 +105,27 @@ function findResumableNativeSession(
   let best: AgentNativeSession | null = null;
   for (const s of sessions) {
     if (s.executor !== executor || s.resumable === false) continue;
+    if (
+      !best ||
+      s.lastSyncedTurnIndex > best.lastSyncedTurnIndex ||
+      (s.lastSyncedTurnIndex === best.lastSyncedTurnIndex && s.updatedAt > best.updatedAt)
+    ) {
+      best = s;
+    }
+  }
+  return best;
+}
+
+export function findResumableNativeSessionByTarget(
+  sessions: readonly AgentNativeSession[] | undefined,
+  executor: ExecutorId,
+  authTargetKey: string,
+): AgentNativeSession | null {
+  if (!sessions || sessions.length === 0) return null;
+  let best: AgentNativeSession | null = null;
+  for (const s of sessions) {
+    if (s.executor !== executor || s.resumable === false) continue;
+    if (s.authTargetKey !== authTargetKey) continue;
     if (
       !best ||
       s.lastSyncedTurnIndex > best.lastSyncedTurnIndex ||
@@ -560,6 +588,183 @@ export function executeAgentSwitchExecutor(
     executor: targetExecutor,
     mode: switchMode,
     itemId: stagedItemId,
+    ...(resumeTargetRef ? { resumedNativeId: resumeTargetRef.nativeId } : {}),
+  };
+}
+
+export interface SwitchAccountRequest {
+  agentId: string;
+  poolId?: string | null | undefined;
+  memberId: string;
+  contextPreset?: ContextCarryPreset | undefined;
+  skipContext?: boolean | undefined;
+}
+
+export interface SwitchAccountDeps {
+  repo: CommandStore;
+  runtime: SwitchExecutorRuntime;
+  executors: Executors;
+  accountPools: AccountPoolService;
+  authResolver: AuthResolver;
+  now: () => number;
+}
+
+/**
+ * Manual same-executor account switch inside a pool-bound conversation.
+ * Preserves per-account native session history (`authTargetKey`) for delta resume on switch-back,
+ * stages carried context when starting a fresh session on the new member, and updates `Agent.poolLease`.
+ */
+export function executeAgentSwitchAccount(deps: SwitchAccountDeps, req: SwitchAccountRequest): Record<string, string> {
+  const { repo, runtime, executors, accountPools, authResolver } = deps;
+  const a = repo.agent(req.agentId);
+  if (!a) throw new CommandError("not_found", "Agent not found");
+  if (isNativeSubagent(a)) {
+    throw new CommandError("unsupported", "Switching account is not supported for native subagents");
+  }
+  if (a.archived) throw new CommandError("archived", "Agent is archived");
+  if (runtime.isActive(a.id) || runtime.isStarting(a.id)) {
+    throw new CommandError("busy", "Wait for the active turn to finish before switching account");
+  }
+  const latestTurn = repo.latestTurn(a.id);
+  if (latestTurn?.status === "unknown") {
+    throw new CommandError("invalid_state", "Reconcile the unknown turn before switching account");
+  }
+
+  const effectivePoolId = req.poolId ?? a.poolLease?.poolId ?? authResolver.effectivePoolIdForTarget(a);
+  if (!effectivePoolId) {
+    throw new CommandError("invalid_state", "This conversation is not bound to an account pool");
+  }
+  const pool = accountPools.get(effectivePoolId);
+  if (!pool) throw new CommandError("not_found", "Account pool not found");
+  if (pool.executor !== a.executor) {
+    throw new CommandError("invalid", "Account pool belongs to a different executor");
+  }
+  const targetMember = pool.members.find((m) => m.id === req.memberId);
+  if (!targetMember) throw new CommandError("not_found", "Target account pool member not found");
+  if (!targetMember.enabled) throw new CommandError("invalid_state", "Target account pool member is disabled");
+
+  const targetKey = accountPoolMemberTargetKey(targetMember.target);
+  const targetLabel = accountPools.describeMember(targetMember);
+  const prevLabel = a.poolLease?.label ?? a.poolLease?.memberId ?? "previous account";
+  if (a.poolLease?.poolId === pool.id && a.poolLease.memberId === targetMember.id) {
+    return { agentId: a.id, poolId: pool.id, memberId: targetMember.id, mode: "noop" };
+  }
+
+  const nowTs = deps.now();
+  runtime.flushLiveState();
+
+  const allTurns = repo.turns(a.id);
+  const realTurns = allTurns.filter((t) => t.index > 0).sort((x, y) => x.index - y.index);
+  const lastRealTurn = realTurns.at(-1) ?? null;
+
+  let nextNativeSessions = a.nativeSessions ? a.nativeSessions.slice() : [];
+  if (a.nativeRef) {
+    nextNativeSessions = upsertAgentNativeSession(nextNativeSessions, {
+      executor: a.nativeRef.executor,
+      nativeId: a.nativeRef.nativeId,
+      authTargetKey: a.poolLease?.targetKey ?? null,
+      lastSyncedTurnIndex: lastRealTurn?.index ?? 0,
+      lastSyncedTurnId: lastRealTurn?.id ?? null,
+      lastContextUsage: a.lastContextUsage ?? null,
+      resumable: true,
+      updatedAt: nowTs,
+    });
+  }
+
+  const canResume = Boolean(executors.info(a.executor)?.capabilities.resume);
+  const savedTarget = canResume ? findResumableNativeSessionByTarget(nextNativeSessions, a.executor, targetKey) : null;
+  const resumeTargetRef: NativeRef | null = savedTarget
+    ? { executor: a.executor, nativeId: savedTarget.nativeId }
+    : null;
+  const latestRealIndex = lastRealTurn?.index ?? 0;
+
+  let switchMode: ExecutorSwitchMode = "fresh";
+  let deltaFromTurnIndex: number | null = null;
+  if (savedTarget && resumeTargetRef) {
+    if (savedTarget.lastSyncedTurnIndex >= latestRealIndex) {
+      switchMode = "resume_exact";
+    } else {
+      switchMode = "resume_delta";
+      deltaFromTurnIndex = savedTarget.lastSyncedTurnIndex + 1;
+    }
+  }
+
+  const skipContext = Boolean(req.skipContext);
+  const preset: ContextCarryPreset = req.contextPreset ?? "standard";
+
+  let noteText = `Switched pool account from ${prevLabel} to ${targetLabel}`;
+  if (switchMode === "resume_exact" || switchMode === "resume_delta") {
+    noteText = `Switched pool account from ${prevLabel} to ${targetLabel} (resuming prior account session)`;
+  }
+
+  repo.write(() => {
+    const latest = repo.agent(a.id);
+    if (!latest) throw new CommandError("not_found", "Agent not found");
+
+    if (lastRealTurn && !skipContext && switchMode !== "resume_exact") {
+      const ws = repo.workspace(latest.workspaceId);
+      const bundle = buildCarriedContextBundle({
+        agent: latest,
+        workspace: ws,
+        turns: realTurns,
+        items: runtime.items(a.id),
+        upToTurnId: lastRealTurn.id,
+        ...(deltaFromTurnIndex !== null ? { fromTurnIndex: deltaFromTurnIndex } : {}),
+        preset,
+        now: nowTs,
+      });
+      if (bundle.markdown.trim().length > 0) {
+        const nextOrder = repo.maxItemOrder(a.id, lastRealTurn.id) + 1;
+        repo.saveItem({
+          id: newId("i"),
+          agentId: a.id,
+          turnId: lastRealTurn.id,
+          order: nextOrder,
+          createdAt: nowTs,
+          kind: "carried_context",
+          bundle,
+          reason: "session_expired",
+          deliveryStatus: "pending",
+          injectedTurnId: null,
+        });
+      }
+      const noteOrder = repo.maxItemOrder(a.id, lastRealTurn.id) + 1;
+      repo.saveItem({
+        id: newId("i"),
+        agentId: a.id,
+        turnId: lastRealTurn.id,
+        order: noteOrder,
+        createdAt: nowTs,
+        kind: "note",
+        text: noteText,
+      });
+    }
+
+    const next: Agent = {
+      ...latest,
+      poolLease: {
+        poolId: pool.id,
+        memberId: targetMember.id,
+        targetKey,
+        label: targetLabel,
+        pinnedAt: nowTs,
+        switchCount: (latest.poolLease?.switchCount ?? 0) + 1,
+      },
+      nativeRef: resumeTargetRef,
+      nativeSessions: nextNativeSessions,
+      lastContextUsage: savedTarget && resumeTargetRef ? (savedTarget.lastContextUsage ?? null) : null,
+      usage: null,
+      updatedAt: nowTs,
+    };
+    repo.saveAgent(next);
+    repo.afterCommit(() => runtime.closeIdle(a.id));
+  });
+
+  return {
+    agentId: a.id,
+    poolId: pool.id,
+    memberId: targetMember.id,
+    mode: switchMode,
     ...(resumeTargetRef ? { resumedNativeId: resumeTargetRef.nativeId } : {}),
   };
 }

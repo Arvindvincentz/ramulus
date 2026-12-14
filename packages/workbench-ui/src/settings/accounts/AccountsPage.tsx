@@ -49,6 +49,7 @@ import { canManageAgentAuth } from "../agents/use-agent-software.ts";
 import { useWebStepUpStatus } from "../agents/use-step-up.ts";
 import { HostPicker, PageHead, SetSection } from "../controls.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
+import { AccountPoolsSection } from "./AccountPoolsSection.tsx";
 import { AccountQuotaList } from "./AccountQuotaList.tsx";
 import { accountQuotaResource } from "./account-quotas.ts";
 import { openDiscoverAccountsWizard, openImportCredentialWizard } from "./ProfileImportWizards.tsx";
@@ -330,6 +331,7 @@ export function AccountsPage({
   const credentials = hostState.vaultCredentials ?? [];
   const profiles = hostState.agentProfiles ?? [];
   const bindings = hostState.executorBindings ?? [];
+  const accountPools = hostState.accountPools ?? [];
   const connected = activeSource ? activeSource.connection === "live" : defaultConnected;
   const local = !activeSource || activeSource.local;
   const hostKind = activeSource ? (activeSource.local ? "local" : "remote") : defaultHostKind;
@@ -2019,6 +2021,22 @@ export function AccountsPage({
           </Disclosure>
         </div>
       )}
+
+      {/* 3b. Account Pools & Auto-Failover */}
+      {accountPools.length > 0 || (canAuth && targetClient.pools) ? (
+        <AccountPoolsSection
+          api={api}
+          targetClient={targetClient}
+          canAuth={canAuth}
+          pools={accountPools}
+          profiles={profiles}
+          credentials={credentials}
+          bindings={bindings}
+          executors={executors}
+          projects={projects}
+          workspaces={workspaces}
+        />
+      ) : null}
 
       {/* 4. Accounts & subscriptions (quota & subscription overview at the bottom) */}
       {showOverviewSection ? (

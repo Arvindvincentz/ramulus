@@ -65,6 +65,7 @@ import { attentionKey, stateKey, useAgentLabel } from "./labels.ts";
 import { ChangesPanel } from "./lazy-surfaces.ts";
 import {
   buildAgentAuthMenuItems,
+  EMPTY_ACCOUNT_POOLS,
   EMPTY_AGENT_PROFILES,
   EMPTY_EXECUTOR_BINDINGS,
   EMPTY_VAULT_CREDENTIALS,
@@ -2038,6 +2039,9 @@ const AgentStructure = memo(function AgentStructure({
   const agentHostBindings = useHostTree(
     (s) => host.directory?.hostState?.(agentHostKey)?.executorBindings ?? s.executorBindings ?? EMPTY_EXECUTOR_BINDINGS,
   );
+  const agentHostPools = useHostTree(
+    (s) => host.directory?.hostState?.(agentHostKey)?.accountPools ?? s.accountPools ?? EMPTY_ACCOUNT_POOLS,
+  );
   const agentAuth = useMemo(() => {
     const canRun =
       !a?.nativeSubagent && (!agentHostSource?.capabilities || agentHostSource.capabilities.includes("operate"));
@@ -2048,6 +2052,7 @@ const AgentStructure = memo(function AgentStructure({
       profiles: agentHostProfiles,
       credentials: agentHostCredentials,
       bindings: agentHostBindings,
+      pools: agentHostPools,
       hostKey: agentHostKey,
       canRun,
       t,
@@ -2057,6 +2062,7 @@ const AgentStructure = memo(function AgentStructure({
     agentHostBindings,
     agentHostCredentials,
     agentHostKey,
+    agentHostPools,
     agentHostProfiles,
     agentHostSource?.capabilities,
     agentWs,

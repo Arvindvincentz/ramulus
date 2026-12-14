@@ -739,4 +739,170 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       base.dispose();
     }
   });
+
+  it("creates an account pool via guided wizard, renders member quota & cooldown status, probes, and clears cooldown", async () => {
+    const base = createFixtureClient({ latencyMs: 0, script: false });
+    const now = Date.now();
+    const profA: AgentProfile = {
+      id: "prof-codex-a",
+      executor: "codex",
+      name: "Codex Main",
+      mode: "managed",
+      directory: "/tmp/codex-a",
+      clonedFromDefault: false,
+      envOverrides: {},
+      lastAccountSummary: {
+        id: "acct-a",
+        provider: "openai",
+        source: "isolated_profile",
+        authKind: "subscription_oauth",
+        status: "active",
+        email: "main@example.com",
+        displayName: "Main",
+        orgOrWorkspace: null,
+        plan: "Plus",
+        endpoint: null,
+        expiresAt: null,
+        rateLimits: {
+          windows: [
+            {
+              id: "5h",
+              label: "5h window",
+              usedPercent: 40,
+              resetsAt: now + 3_600_000,
+              textOnly: false,
+            },
+          ],
+          ordinaryUsageAllowed: true,
+          spendControlReached: false,
+          updatedAt: now,
+        },
+        isActive: true,
+      },
+      createdAt: now - 10_000,
+      updatedAt: now - 10_000,
+    };
+    const profB: AgentProfile = {
+      id: "prof-codex-b",
+      executor: "codex",
+      name: "Codex Backup",
+      mode: "managed",
+      directory: "/tmp/codex-b",
+      clonedFromDefault: false,
+      envOverrides: {},
+      lastAccountSummary: null,
+      createdAt: now - 5_000,
+      updatedAt: now - 5_000,
+    };
+
+    const existingPool = await base.pools!.create({
+      executor: "codex",
+      name: "Primary Codex Pool",
+      strategy: "priority",
+      members: [
+        {
+          id: "pm-a",
+          target: { kind: "isolated_profile", profileId: profA.id },
+          enabled: true,
+          priority: 0,
+          label: "Codex Main",
+        },
+        {
+          id: "pm-b",
+          target: { kind: "isolated_profile", profileId: profB.id },
+          enabled: true,
+          priority: 1,
+          label: "Codex Backup",
+        },
+      ],
+      autoSwitchOnRateLimit: true,
+      autoSwitchOnAuthFailure: true,
+      maxSwitchesPerTurn: 2,
+    });
+    const coolingPool = {
+      ...existingPool,
+      health: {
+        "pm-a": {
+          poolId: existingPool.id,
+          memberId: "pm-a",
+          status: "cooling_down" as const,
+          cooldownUntil: now + 900_000,
+          lastErrorCode: "rate_limited",
+          lastErrorMessage: "429",
+          lastRateLimitedAt: now,
+          consecutiveFailures: 1,
+          lastUsedAt: now,
+          updatedAt: now,
+        },
+      },
+    };
+    const probeSpy = vi.spyOn(base.pools!, "probe").mockResolvedValue(coolingPool);
+    const clearSpy = vi.spyOn(base.pools!, "clearCooldown").mockResolvedValue({ ...coolingPool, health: {} });
+    const createSpy = vi.spyOn(base.pools!, "create");
+
+    const store = createHostStore({
+      ...base,
+      baseUrl: "http://127.0.0.1:4317",
+      snapshot: async (signal) => {
+        const snap = await base.snapshot(signal);
+        return {
+          ...snap,
+          host: { ...snap.host, kind: "local" },
+          agentProfiles: [profA, profB],
+          accountPools: [coolingPool],
+        };
+      },
+    });
+
+    const view = render(<Workbench store={store} platform={{ kind: "desktop" }} storageKey={null} />);
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+      await screen.findByRole("dialog", { name: "设置" });
+      const nav = view.container.querySelector<HTMLElement>(".set-nav");
+      if (!nav) throw new Error("Missing Settings nav");
+      fireEvent.click(within(nav).getByRole("button", { name: "账号与模型" }));
+
+      const poolsSection = await screen.findByTestId("accounts-pools-section");
+      expect(poolsSection.textContent).toContain("Primary Codex Pool");
+      expect(poolsSection.textContent).toContain("Codex Main");
+      expect(poolsSection.textContent).toContain("60%");
+      expect(poolsSection.textContent).toContain("冷却中");
+
+      // Probe & Clear cooldown controls invoke Host pool APIs
+      await act(async () => fireEvent.click(within(poolsSection).getByRole("button", { name: "探测额度" })));
+      expect(probeSpy).toHaveBeenCalledWith(existingPool.id, { force: true });
+
+      await act(async () => fireEvent.click(within(poolsSection).getByRole("button", { name: "解除冷却" })));
+      expect(clearSpy).toHaveBeenCalledWith(existingPool.id, "pm-a");
+
+      // Create Pool Wizard: auto-fills selected agent's pool name, tracks agent switches, and supports Step 1 -> Step 2 save
+      fireEvent.click(screen.getByTestId("accounts-pools-new-btn"));
+      const wiz = await screen.findByRole("dialog", { name: "新建账号池" });
+      const nameInput = within(wiz).getByLabelText<HTMLInputElement>("账号池名称");
+      expect(nameInput.value).toBe("Codex 账号池");
+      fireEvent.click(within(wiz).getByRole("radio", { name: "Antigravity" }));
+      expect(nameInput.value).toBe("Antigravity 账号池");
+      fireEvent.click(within(wiz).getByRole("radio", { name: "Codex" }));
+      expect(nameInput.value).toBe("Codex 账号池");
+      fireEvent.change(nameInput, { target: { value: "Team Overflow" } });
+      const nextBtn = wiz.querySelector<HTMLButtonElement>(".wiz-f .btn.primary");
+      if (!nextBtn) throw new Error("Missing next button");
+      fireEvent.click(nextBtn);
+      expect(wiz.textContent).toContain("池内优先级顺序（2）");
+      const saveBtn = wiz.querySelector<HTMLButtonElement>(".wiz-f .btn.primary");
+      if (!saveBtn) throw new Error("Missing save button");
+      await act(async () => fireEvent.click(saveBtn));
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          executor: "codex",
+          name: "Team Overflow",
+          strategy: "priority",
+        }),
+      );
+    } finally {
+      view.unmount();
+      base.dispose();
+    }
+  });
 });

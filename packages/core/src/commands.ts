@@ -481,6 +481,15 @@ export const Command = z
       /** Revert an unmaterialized mid-conversation executor switch back to the previous executor. */
       revert: z.boolean().optional(),
     }),
+    cmd("agent.switchAccount", {
+      agentId: Id,
+      /** Pool ID to switch within (defaults to the Agent's effective bound pool). */
+      poolId: Id.nullable().optional(),
+      /** Target pool member ID to pin as the conversation's new sticky lease. */
+      memberId: z.string().min(1).max(80),
+      contextPreset: ContextCarryPreset.optional(),
+      skipContext: z.boolean().optional(),
+    }),
     cmd("agent.resetNativeSession", {
       agentId: Id,
       carrySummary: z.boolean().optional(),

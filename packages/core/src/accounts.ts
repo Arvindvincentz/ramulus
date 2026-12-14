@@ -266,6 +266,102 @@ export const AgentProfileUpdateInput = z.object({
 });
 export type AgentProfileUpdateInput = z.infer<typeof AgentProfileUpdateInput>;
 
+// ── Account Pools & Cooldown Health ──
+
+export const AccountPoolStrategy = z.enum(["priority", "highest_headroom", "round_robin"]);
+export type AccountPoolStrategy = z.infer<typeof AccountPoolStrategy>;
+
+export const AccountPoolMemberTarget = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("isolated_profile"), profileId: Id }),
+  z.object({ kind: z.literal("native_default") }),
+  z.object({ kind: z.literal("host_credential"), credentialId: Id }),
+]);
+export type AccountPoolMemberTarget = z.infer<typeof AccountPoolMemberTarget>;
+
+export const AccountPoolMember = z.object({
+  id: z.string().trim().min(1).max(80),
+  target: AccountPoolMemberTarget,
+  enabled: z.boolean().default(true),
+  priority: z.number().int().min(0).default(0),
+  label: z.string().trim().max(80).nullable().optional(),
+});
+export type AccountPoolMember = z.infer<typeof AccountPoolMember>;
+
+export const AccountPoolMemberHealth = z.object({
+  poolId: Id,
+  memberId: z.string().min(1).max(80),
+  status: z.enum(["healthy", "cooling_down", "invalid"]),
+  cooldownUntil: z.number().int().nullable(),
+  lastErrorCode: z.string().max(64).nullable(),
+  lastErrorMessage: z.string().max(512).nullable(),
+  lastRateLimitedAt: z.number().int().nullable(),
+  consecutiveFailures: z.number().int().nonnegative().default(0),
+  lastUsedAt: z.number().int().nullable(),
+  updatedAt: z.number().int(),
+});
+export type AccountPoolMemberHealth = z.infer<typeof AccountPoolMemberHealth>;
+
+export const AccountPool = z.object({
+  configRevision: z.string().optional(),
+  id: Id,
+  executor: ExecutorId,
+  name: z.string().trim().min(1).max(80),
+  strategy: AccountPoolStrategy.default("priority"),
+  members: z.array(AccountPoolMember).min(1).max(32),
+  autoSwitchOnRateLimit: z.boolean().default(true),
+  autoSwitchOnAuthFailure: z.boolean().default(true),
+  maxSwitchesPerTurn: z.number().int().min(1).max(10).default(2),
+  /** Persisted runtime health/cooldown records keyed by memberId. */
+  health: z.record(z.string(), AccountPoolMemberHealth).optional(),
+  createdAt: z.number().int(),
+  updatedAt: z.number().int(),
+});
+export type AccountPool = z.infer<typeof AccountPool>;
+
+export const AccountPoolCreateInput = z.object({
+  executor: ExecutorId,
+  name: z.string().trim().min(1).max(80),
+  strategy: AccountPoolStrategy.default("priority"),
+  members: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(80).optional(),
+        target: AccountPoolMemberTarget,
+        enabled: z.boolean().default(true),
+        priority: z.number().int().min(0).optional(),
+        label: z.string().trim().max(80).nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(32),
+  autoSwitchOnRateLimit: z.boolean().default(true),
+  autoSwitchOnAuthFailure: z.boolean().default(true),
+  maxSwitchesPerTurn: z.number().int().min(1).max(10).default(2),
+});
+export type AccountPoolCreateInput = z.input<typeof AccountPoolCreateInput>;
+
+export const AccountPoolUpdateInput = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  strategy: AccountPoolStrategy.optional(),
+  members: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(80).optional(),
+        target: AccountPoolMemberTarget,
+        enabled: z.boolean().default(true),
+        priority: z.number().int().min(0).optional(),
+        label: z.string().trim().max(80).nullable().optional(),
+      }),
+    )
+    .min(1)
+    .max(32)
+    .optional(),
+  autoSwitchOnRateLimit: z.boolean().optional(),
+  autoSwitchOnAuthFailure: z.boolean().optional(),
+  maxSwitchesPerTurn: z.number().int().min(1).max(10).optional(),
+});
+export type AccountPoolUpdateInput = z.input<typeof AccountPoolUpdateInput>;
+
 export const ExecutorBindingTarget = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("native_default") }),
   z.object({
@@ -275,6 +371,7 @@ export const ExecutorBindingTarget = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("host_credential"), credentialId: Id }),
   z.object({ kind: z.literal("isolated_profile"), profileId: Id }),
+  z.object({ kind: z.literal("account_pool"), poolId: Id }),
 ]);
 export type ExecutorBindingTarget = z.infer<typeof ExecutorBindingTarget>;
 
@@ -455,6 +552,11 @@ export const AccountVaultRoutes = {
   profileProbe: (id: string) => `/api/agent-profiles/${encodeURIComponent(id)}/probe`,
   bindings: "/api/executor-bindings",
   binding: (id: string) => `/api/executor-bindings/${encodeURIComponent(id)}`,
+  pools: "/api/account-pools",
+  pool: (id: string) => `/api/account-pools/${encodeURIComponent(id)}`,
+  poolProbe: (id: string) => `/api/account-pools/${encodeURIComponent(id)}/probe`,
+  poolClearCooldown: (id: string, memberId: string) =>
+    `/api/account-pools/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}/clear-cooldown`,
   executorAccountSwitch: (executor: string) => `/api/executors/${encodeURIComponent(executor)}/account/switch`,
   executorAccountLogout: (executor: string) => `/api/executors/${encodeURIComponent(executor)}/account/logout`,
 } as const;

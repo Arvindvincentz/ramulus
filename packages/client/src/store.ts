@@ -2,6 +2,7 @@
 // unified ResourceCache + local-first IDB v2 hydration + built-in ConnectionMonitor.
 // Framework-neutral (getState/subscribe); the Workbench binds it with useSyncExternalStore.
 import {
+  type AccountPool,
   type Agent,
   type AgentPendingPreview,
   type AgentProfile,
@@ -259,6 +260,7 @@ export interface HostState {
   vaultCredentials?: HostCredential[];
   agentProfiles?: AgentProfile[];
   executorBindings?: ExecutorBinding[];
+  accountPools?: AccountPool[];
   agentSoftware?: AgentSoftwareStatus[];
   agentSoftwareLogs?: Readonly<Record<string, readonly string[]>>;
   mcpOAuthEvent?: McpOAuthStreamEvent | null;
@@ -540,6 +542,7 @@ const initial: HostState = {
   vaultCredentials: [],
   agentProfiles: [],
   executorBindings: [],
+  accountPools: [],
   agentSoftware: [],
   agentSoftwareLogs: {},
   mcpOAuthEvent: null,
@@ -1461,6 +1464,8 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       return { ...s, agentProfiles: e.profiles };
     case "bindings.updated":
       return { ...s, executorBindings: e.bindings };
+    case "pools.updated":
+      return { ...s, accountPools: e.pools };
     case "knowledge.source.upserted":
       return {
         ...s,
@@ -4171,6 +4176,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         break;
       case "executors.updated":
       case "profiles.updated":
+      case "pools.updated":
         invalidateResource("accountQuotas:");
         invalidateResource("slashCommands");
         break;
@@ -4748,6 +4754,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         vaultCredentials: keepHydratedDeferred ? (state.vaultCredentials ?? []) : (snap.vaultCredentials ?? []),
         agentProfiles: keepHydratedDeferred ? (state.agentProfiles ?? []) : (snap.agentProfiles ?? []),
         executorBindings: keepHydratedDeferred ? (state.executorBindings ?? []) : (snap.executorBindings ?? []),
+        accountPools: keepHydratedDeferred ? (state.accountPools ?? []) : (snap.accountPools ?? []),
         knowledgeSources: keepHydratedDeferred ? (state.knowledgeSources ?? []) : (snap.knowledgeSources ?? []),
         specChanges: keepHydratedDeferred ? (state.specChanges ?? []) : (snap.specChanges ?? []),
         notifications: mergedNotifications,
@@ -5090,6 +5097,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 next.vaultCredentials !== state.vaultCredentials ||
                 next.agentProfiles !== state.agentProfiles ||
                 next.executorBindings !== state.executorBindings ||
+                next.accountPools !== state.accountPools ||
                 next.knowledgeSources !== state.knowledgeSources ||
                 next.specChanges !== state.specChanges
               )
@@ -6753,7 +6761,15 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           scheduleDeferredIdleHydration(true);
           return;
         }
-        set({ ...state, ...slices, deferredSlicesHydrated: true }, { treeChanged: true });
+        set(
+          {
+            ...state,
+            ...slices,
+            accountPools: slices.accountPools ?? state.accountPools ?? [],
+            deferredSlicesHydrated: true,
+          },
+          { treeChanged: true },
+        );
         return;
       }
     };

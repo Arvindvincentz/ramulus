@@ -98,6 +98,10 @@ export function verifyLedger(db: Database.Database, version: number, chain: Map<
   if (version >= 26) db.prepare("SELECT modified_files FROM agents LIMIT 0");
   if (version >= 27) db.prepare("SELECT created_by_agent_id FROM workspaces LIMIT 0");
   if (version >= 28) db.prepare("SELECT account_id FROM cloud_binding LIMIT 0");
+  if (version >= 32) {
+    db.prepare("SELECT id, executor, data FROM account_pools LIMIT 0");
+    db.prepare("SELECT pool_id, member_id, cooldown_until FROM account_pool_member_health LIMIT 0");
+  }
 }
 
 export function validateMigrationChain(

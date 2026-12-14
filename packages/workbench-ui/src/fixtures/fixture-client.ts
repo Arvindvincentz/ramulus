@@ -27,6 +27,7 @@ import {
   scanMemorySecrets,
 } from "@ramulus/companion";
 import {
+  type AccountPool,
   type AcpRegistryAgent,
   type AcpRegistryChannel,
   type Agent,
@@ -8013,6 +8014,93 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         emit({ type: "vault.updated", credentials: clone(state.vaultCredentials) });
       },
     },
+    pools: {
+      async list(executor) {
+        await wait();
+        return clone(executor ? state.accountPools.filter((p) => p.executor === executor) : state.accountPools);
+      },
+      async create(input) {
+        await wait();
+        const now = Date.now();
+        const pool: AccountPool = {
+          id: uid("pool"),
+          executor: input.executor,
+          name: input.name,
+          strategy: input.strategy ?? "priority",
+          members: input.members.map((m, i) => ({
+            id: m.id ?? uid("pm"),
+            target: m.target,
+            enabled: m.enabled ?? true,
+            priority: m.priority ?? i,
+            ...(m.label !== undefined ? { label: m.label } : {}),
+          })),
+          autoSwitchOnRateLimit: input.autoSwitchOnRateLimit ?? true,
+          autoSwitchOnAuthFailure: input.autoSwitchOnAuthFailure ?? true,
+          maxSwitchesPerTurn: input.maxSwitchesPerTurn ?? 2,
+          health: {},
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.accountPools = [...state.accountPools, pool];
+        emit({ type: "pools.updated", pools: clone(state.accountPools) });
+        return clone(pool);
+      },
+      async update(id, input) {
+        await wait();
+        const idx = state.accountPools.findIndex((p) => p.id === id);
+        const cur = state.accountPools[idx];
+        if (!cur) throw new HostRequestError(404, "not_found", "Pool not found");
+        const updated: AccountPool = {
+          ...cur,
+          name: input.name ?? cur.name,
+          strategy: input.strategy ?? cur.strategy,
+          members: input.members
+            ? input.members.map((m, i) => ({
+                id: m.id ?? uid("pm"),
+                target: m.target,
+                enabled: m.enabled ?? true,
+                priority: m.priority ?? i,
+                ...(m.label !== undefined ? { label: m.label } : {}),
+              }))
+            : cur.members,
+          autoSwitchOnRateLimit: input.autoSwitchOnRateLimit ?? cur.autoSwitchOnRateLimit,
+          autoSwitchOnAuthFailure: input.autoSwitchOnAuthFailure ?? cur.autoSwitchOnAuthFailure,
+          maxSwitchesPerTurn: input.maxSwitchesPerTurn ?? cur.maxSwitchesPerTurn,
+          updatedAt: Date.now(),
+        };
+        state.accountPools[idx] = updated;
+        emit({ type: "pools.updated", pools: clone(state.accountPools) });
+        return clone(updated);
+      },
+      async remove(id) {
+        await wait();
+        state.accountPools = state.accountPools.filter((p) => p.id !== id);
+        state.executorBindings = state.executorBindings.filter(
+          (b) => !(b.target.kind === "account_pool" && b.target.poolId === id),
+        );
+        emit({ type: "pools.updated", pools: clone(state.accountPools) });
+        emit({ type: "bindings.updated", bindings: clone(state.executorBindings) });
+      },
+      async probe(id) {
+        await wait();
+        const pool = state.accountPools.find((p) => p.id === id);
+        if (!pool) throw new HostRequestError(404, "not_found", "Pool not found");
+        emit({ type: "pools.updated", pools: clone(state.accountPools) });
+        return clone(pool);
+      },
+      async clearCooldown(id, memberId) {
+        await wait();
+        const idx = state.accountPools.findIndex((p) => p.id === id);
+        const cur = state.accountPools[idx];
+        if (!cur) throw new HostRequestError(404, "not_found", "Pool not found");
+        const nextHealth = { ...(cur.health ?? {}) };
+        delete nextHealth[memberId];
+        const updated: AccountPool = { ...cur, health: nextHealth, updatedAt: Date.now() };
+        state.accountPools[idx] = updated;
+        emit({ type: "pools.updated", pools: clone(state.accountPools) });
+        return clone(updated);
+      },
+    },
     agentAuth: {
       async start(input) {
         await wait();
@@ -8212,6 +8300,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         vaultCredentials: state.vaultCredentials,
         agentProfiles: state.agentProfiles,
         executorBindings: state.executorBindings,
+        accountPools: state.accountPools,
         knowledgeSources: knowledge.sources,
         specChanges: knowledge.specChanges,
       });

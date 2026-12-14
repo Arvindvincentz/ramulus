@@ -1,7 +1,7 @@
 // Layered, convergent fault-tolerant decoding for Host read-model payloads (Snapshot, HostEvent, Conversation).
 // Isolates malformed optional/collection records instead of rejecting an entire snapshot or dropping SSE.
 import { z } from "zod";
-import { AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
+import { AccountPool, AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
 import { HostCapacitySnapshot, PeerHostSummary } from "./agent-access.ts";
 import { ExecutorInfo } from "./agent-protocol.ts";
 import { AutoResumeSettings } from "./auto-resume.ts";
@@ -159,6 +159,7 @@ const SNAPSHOT_ARRAY_SCHEMAS = {
   vaultCredentials: z.array(HostCredential),
   agentProfiles: z.array(AgentProfile),
   executorBindings: z.array(ExecutorBinding),
+  accountPools: z.array(AccountPool),
   knowledgeSources: z.array(KnowledgeSource),
   specChanges: z.array(SpecChange),
   notifications: z.array(NotificationRecord),
@@ -398,6 +399,31 @@ function salvageAgent(item: Record<string, unknown>): { candidate: Record<string
   if ("pendingNativeTitle" in item && item.pendingNativeTitle !== null && item.pendingNativeTitle !== undefined) {
     patch.pendingNativeTitle = null;
     paths.push("pendingNativeTitle");
+  }
+  if ("authBindingOverride" in item && item.authBindingOverride !== null && item.authBindingOverride !== undefined) {
+    const override = item.authBindingOverride;
+    if (
+      !isRecord(override) ||
+      (override.kind !== "native_default" &&
+        override.kind !== "isolated_profile" &&
+        override.kind !== "host_credential" &&
+        override.kind !== "account_pool")
+    ) {
+      patch.authBindingOverride = null;
+      paths.push("authBindingOverride");
+    }
+  }
+  if ("poolLease" in item && item.poolLease !== null && item.poolLease !== undefined) {
+    const lease = item.poolLease;
+    if (
+      !isRecord(lease) ||
+      typeof lease.poolId !== "string" ||
+      typeof lease.memberId !== "string" ||
+      !isRecord(lease.target)
+    ) {
+      patch.poolLease = null;
+      paths.push("poolLease");
+    }
   }
   if (paths.length === 0) return null;
   return { candidate: { ...item, ...patch }, path: paths.join(",") };
@@ -777,6 +803,18 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
     now,
   });
   if (executorBindings !== undefined) snapshot.executorBindings = executorBindings;
+
+  const accountPools = decodeArraySlice({
+    scope,
+    slice: "accountPools",
+    schema: AccountPool,
+    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.accountPools,
+    raw: raw.accountPools,
+    required: false,
+    issues,
+    now,
+  });
+  if (accountPools !== undefined) snapshot.accountPools = accountPools;
 
   const knowledgeSources = decodeArraySlice({
     scope,

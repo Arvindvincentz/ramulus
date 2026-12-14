@@ -1147,6 +1147,19 @@ class ClaudeSession implements AgentSession {
         const info = obj(frame.rate_limit_info);
         const resetSec = extractRetryAfterSec(null, info);
         if (resetSec !== null) this.#lastRateLimitResetSec = resetSec;
+        const rlStatus = str(info.status).toLowerCase();
+        if (rlStatus === "rejected" || rlStatus === "allowed_warning" || resetSec !== null) {
+          this.#core.emit({
+            type: "status.notice",
+            level: rlStatus === "rejected" ? "warning" : "info",
+            title: "Claude rate limit",
+            message:
+              str(info.message) ||
+              (rlStatus === "rejected" ? "Claude subscription rate limit reached" : "Claude rate limit status updated"),
+            code: "rate_limited",
+            ...(resetSec !== null ? { retryDelayMs: Math.max(0, Math.trunc(resetSec * 1000)) } : {}),
+          });
+        }
         return;
       }
       case "auth_status": {

@@ -673,6 +673,7 @@ export async function executeAgentFork(
       effort: effectiveEffort,
       ...(effectiveFast !== undefined ? { fast: effectiveFast } : { fast: undefined }),
       ...(effectiveAuthBindingOverride !== undefined ? { authBindingOverride: effectiveAuthBindingOverride } : {}),
+      poolLease: finalPlan.forkMode === "native" && !crossExecutor ? (src.poolLease ?? null) : null,
       permissionMode: effectivePermissionMode,
       allowedPeerHostIds: forkedAllowedPeers && forkedAllowedPeers.length > 0 ? forkedAllowedPeers : undefined,
       parentId: crossWorkspace || isNativeSubagent(src) ? null : src.parentId,
