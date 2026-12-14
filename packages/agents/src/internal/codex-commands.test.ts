@@ -530,21 +530,21 @@ describe("classifyCodexCommand", () => {
         classifyCodexCommand(
           {
             type: "commandExecution",
-            command: "cat /Volumes/WorkSSD/My\\ Dir/spec.md",
+            command: "cat /Volumes/External/My\\ Dir/spec.md",
             cwd: "file:///repo",
             commandActions: [
-              { type: "read", command: "cat spec.md", path: "file:///Volumes/WorkSSD/My%20Dir/spec.md" },
-              { type: "read", command: "cat notes.md", path: "file:/Volumes/WorkSSD/notes.md" },
+              { type: "read", command: "cat spec.md", path: "file:///Volumes/External/My%20Dir/spec.md" },
+              { type: "read", command: "cat notes.md", path: "file:/Volumes/External/notes.md" },
             ],
           },
           cwd,
         ),
       ).toEqual({
         toolKind: "read",
-        title: "Read /Volumes/WorkSSD/My Dir/spec.md, /Volumes/WorkSSD/notes.md",
+        title: "Read /Volumes/External/My Dir/spec.md, /Volumes/External/notes.md",
         locations: [
-          { path: "/Volumes/WorkSSD/My Dir/spec.md", line: null, external: true },
-          { path: "/Volumes/WorkSSD/notes.md", line: null, external: true },
+          { path: "/Volumes/External/My Dir/spec.md", line: null, external: true },
+          { path: "/Volumes/External/notes.md", line: null, external: true },
         ],
       });
     });
