@@ -11,7 +11,7 @@ const visibilityListeners = new Set<() => void>();
 const windowInactiveListeners = new Set<() => void>();
 let windowInactiveState = false;
 
-/** Minimum tick interval (ms) used by `useNow` when the window is visible but unfocused (e.g. second monitor). */
+/** Minimum tick interval (ms) used by `useNow` while a native window is hidden but page visibility has not caught up. */
 export const WINDOW_INACTIVE_TICK_FLOOR_MS = 15_000;
 
 function readPageHidden(): boolean {
@@ -52,9 +52,8 @@ export function subscribeWindowInactive(listener: () => void): () => void {
 }
 
 /**
- * Marks the host window as inactive/unfocused (for example when sitting visible on a secondary monitor
- * while the user works in another app). Syncs `:root[data-window-inactive="true"]` so CSS pauses
- * infinite decorative animations and slows `useNow` clocks without losing live data updates.
+ * Mirror native hide/minimize events for CSS and clocks independently of page visibility.
+ * A visible window stays active even when another window has focus.
  */
 export function setWindowInactive(inactive: boolean): void {
   const next = Boolean(inactive);
@@ -72,7 +71,7 @@ export function usePageHidden(): boolean {
   return useSyncExternalStore(subscribePageHidden, readPageHidden, () => false);
 }
 
-/** Shared window activity state (`true` while the OS window has been unfocused past the idle grace window). */
+/** Shared window activity state (`true` while the native window is hidden or minimized). */
 export function useWindowInactive(): boolean {
   return useSyncExternalStore(subscribeWindowInactive, readWindowInactive, () => false);
 }
@@ -80,7 +79,7 @@ export function useWindowInactive(): boolean {
 /**
  * Share elapsed-time ticks across visible views at the same cadence.
  * Automatically stops background timers whenever the enclosing tab OR the OS window is hidden,
- * slows sub-15s ticks while the window is unfocused, and immediately resynchronizes on return.
+ * slows sub-15s ticks on native hide/minimize, and immediately resynchronizes on return.
  */
 export function useNow(active: boolean, ms = 1000): number {
   const tabHidden = useTabHidden();

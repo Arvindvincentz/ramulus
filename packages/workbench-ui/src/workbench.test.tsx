@@ -92,6 +92,37 @@ it("restarts a stopped unauthorized Host observation after pairing", async () =>
 });
 
 describe("<Workbench> with the fixture client", () => {
+  it("keeps motion active across a long blur and resumes on visibility without focus", () => {
+    vi.useFakeTimers();
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const focused = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const root = document.documentElement.dataset;
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} manageStore={false} />);
+      fireEvent(window, new Event("blur"));
+      act(() => vi.advanceTimersByTime(30_000));
+      expect(root.windowInactive).toBeUndefined();
+      expect(root.pageHidden).toBeUndefined();
+
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(root.pageHidden).toBe("true");
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(root.pageHidden).toBeUndefined();
+      expect(root.windowInactive).toBeUndefined();
+    } finally {
+      cleanup();
+      hidden.mockRestore();
+      focused.mockRestore();
+      store.dispose?.();
+      client.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   it("opens PWA installation on first launch and waits for a click before requesting the browser prompt", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);

@@ -57,7 +57,7 @@ Ramulus Desktop 基于 Electron 运行。
 
 Electron 将其配置档与会话数据保存在 `RAMULUS_HOME`（默认为 `~/.ramulus`）下的 `desktop` 目录中。执行隔离试用时，将 `RAMULUS_HOME` 指向该试用专属目录即可（用户空间也会自动隔离到 `<RAMULUS_HOME>/spaces`；仅在需要单独重定向位置时才传入 `RAMULUS_SPACES_DIR` 或 `RAMULUS_PERSONAL_DIR`）。
 
-macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟随至 `10%`。默认透出真实桌面，四种可选的氛围配色叠加淡色渐变。通过「设置 › 外观 › 氛围底布 › 自定义」可在桌面上叠加一张本机图片。图片的不透明度和模糊度可独立于窗框和主区调节，移除图片后恢复系统桌面。窗框或主区透明度大于零时，`ramulus:set-translucency` 启用原生 `sidebar` 毛玻璃（`visualEffectState: "active"`），失焦时保持透色稳定。窗框和主区分别绘制底色，浮层不再叠加 CSS 背景模糊。两者都调回 `0%` 或系统开启「降低透明度」时，主窗口调用 `setVibrancy(null)` 恢复主题实色，并在下次启动时沿用。主进程同时在失焦 5 秒后或隐藏/最小化时通过 `ramulus:window-activity` 通知渲染进程暂停无限动效并降频后台时钟；桌面浏览器实时桥接（`src/main/browser-bridge.ts`）默认以 `backgroundThrottling: true` 创建离屏 `BrowserWindow`，仅在执行命令期间按引用计数临时解除节流（附 1.5 秒尾随冷却），并将离屏窗口池收敛至最多 3 个、空闲 3 分钟自动回收。
+macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟随至 `10%`。默认透出真实桌面，四种可选的氛围配色叠加淡色渐变。通过「设置 › 外观 › 氛围底布 › 自定义」可在桌面上叠加一张本机图片。图片的不透明度和模糊度可独立于窗框和主区调节，移除图片后恢复系统桌面。窗框或主区透明度大于零时，`ramulus:set-translucency` 启用原生 `sidebar` 毛玻璃（`visualEffectState: "active"`），失焦时保持透色稳定。窗框和主区分别绘制底色，浮层不再叠加 CSS 背景模糊。两者都调回 `0%` 或系统开启「降低透明度」时，主窗口调用 `setVibrancy(null)` 恢复主题实色，并在下次启动时沿用。窗口失焦后只要仍然可见，动画就会继续播放。窗口隐藏或最小化时，主进程通过 `ramulus:window-activity` 通知渲染进程暂停动画并降低时钟更新频率，窗口显示或还原时通知其恢复。桌面浏览器实时桥接（`src/main/browser-bridge.ts`）默认以 `backgroundThrottling: true` 创建离屏 `BrowserWindow`，仅在执行命令期间按引用计数临时解除节流（附 1.5 秒尾随冷却），并将离屏窗口池收敛至最多 3 个、空闲 3 分钟自动回收。
 
 - 主进程入口：`src/main/index.ts`
 - 工作区依赖：`@ramulus/core`、`@ramulus/client`、`@ramulus/host-service`、`@ramulus/workbench-ui`、`@ramulus/i18n`

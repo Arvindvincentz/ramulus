@@ -1153,36 +1153,29 @@ describe("Desktop renderer bridge", () => {
 
     unsub?.();
     expect(removeMock).toHaveBeenCalledWith("ramulus:window-activity", ipcHandler);
+  });
 
-    // Main-process BrowserWindow hide/show and delayed blur emit ramulus:window-activity.
-    const findWinHandler = (eventName: string) =>
-      native.win.on.mock.calls.find(([ev]) => ev === eventName)?.[1] as (() => void) | undefined;
-    const onHide = findWinHandler("hide");
-    const onShow = findWinHandler("show");
-    const onBlur = findWinHandler("blur");
-    const onFocus = findWinHandler("focus");
-    expect(onHide).toBeTypeOf("function");
-    expect(onShow).toBeTypeOf("function");
-    expect(onBlur).toBeTypeOf("function");
-    expect(onFocus).toBeTypeOf("function");
-
-    native.win.webContents.send.mockClear();
-    onHide!();
-    expect(native.win.webContents.send).toHaveBeenCalledWith("ramulus:window-activity", true);
-    onShow!();
-    expect(native.win.webContents.send).toHaveBeenCalledWith("ramulus:window-activity", false);
-
+  it("keeps visible windows animating after blur and only suspends on hide or minimize", () => {
+    const handler = (event: string) => native.win.on.mock.calls.find(([name]) => name === event)?.[1];
+    const send = native.win.webContents.send;
     vi.useFakeTimers();
     try {
-      native.win.webContents.send.mockClear();
+      send.mockClear();
       native.win.isFocused.mockReturnValue(false);
-      onBlur!();
-      vi.advanceTimersByTime(4_999);
-      expect(native.win.webContents.send).not.toHaveBeenCalled();
-      vi.advanceTimersByTime(1);
-      expect(native.win.webContents.send).toHaveBeenCalledWith("ramulus:window-activity", true);
-      onFocus!();
-      expect(native.win.webContents.send).toHaveBeenCalledWith("ramulus:window-activity", false);
+      handler("blur")?.();
+      vi.advanceTimersByTime(30_000);
+      expect(send).not.toHaveBeenCalledWith("ramulus:window-activity", true);
+
+      handler("hide")?.();
+      handler("show")?.();
+      handler("minimize")?.();
+      handler("restore")?.();
+      expect(send.mock.calls.filter(([channel]) => channel === "ramulus:window-activity")).toEqual([
+        ["ramulus:window-activity", true],
+        ["ramulus:window-activity", false],
+        ["ramulus:window-activity", true],
+        ["ramulus:window-activity", false],
+      ]);
     } finally {
       vi.useRealTimers();
     }

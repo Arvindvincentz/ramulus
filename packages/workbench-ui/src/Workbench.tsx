@@ -110,7 +110,7 @@ import { openWorkspaceFile } from "./workbench/model/file-navigation.ts";
 import { clearFileSessions } from "./workbench/model/file-sessions.ts";
 import { ImageLightboxProvider } from "./workbench/rich/ImageLightbox.tsx";
 import { mediaUrlPool } from "./workbench/rich/media-pool.ts";
-import { isWindowInactive, setWindowInactive, subscribeWindowInactive } from "./workbench/use-now.ts";
+import { isWindowInactive, subscribeWindowInactive } from "./workbench/use-now.ts";
 
 export interface WorkbenchProps {
   store: HostStore;
@@ -1981,50 +1981,15 @@ export function Workbench({
       else delete document.documentElement.dataset.pageHidden;
     };
     syncPageHidden();
-    let windowBlurTimer: ReturnType<typeof setTimeout> | null = null;
-    const cancelWindowBlurTimer = () => {
-      if (windowBlurTimer !== null) {
-        clearTimeout(windowBlurTimer);
-        windowBlurTimer = null;
-      }
-    };
     const unsubWindowInactive = subscribeWindowInactive(() => {
       if (isWindowInactive()) mediaUrlPool.trimUnused();
     });
-    // Desktop receives authoritative BrowserWindow focus/blur/hide/minimize events via preload IPC
-    // (avoiding false blurs when focus moves into an embedded <webview> or sandboxed <iframe>).
-    // Web/H5 falls back to window blur/focus with a 5s grace window and iframe focus guard.
-    const useDomBlurFallback = platform.kind !== "desktop";
-    const onWindowBlur = () => {
-      if (typeof document !== "undefined") {
-        const activeTag = document.activeElement?.tagName;
-        if (activeTag === "IFRAME" || activeTag === "WEBVIEW") return;
-      }
-      cancelWindowBlurTimer();
-      windowBlurTimer = setTimeout(() => {
-        windowBlurTimer = null;
-        if (typeof document !== "undefined") {
-          if (document.hasFocus()) return;
-          const activeTag = document.activeElement?.tagName;
-          if (activeTag === "IFRAME" || activeTag === "WEBVIEW") return;
-        }
-        setWindowInactive(true);
-      }, 5_000);
-    };
-    const onWindowFocus = () => {
-      cancelWindowBlurTimer();
-      setWindowInactive(false);
-    };
+    // A visible page can lose focus to another window. Desktop also reports native hide/minimize via IPC.
     const onVis = () => {
       syncPageHidden();
       if (document.hidden) {
-        cancelWindowBlurTimer();
         mediaUrlPool.trimUnused();
       } else {
-        if (typeof document !== "undefined" && document.hasFocus()) {
-          cancelWindowBlurTimer();
-          setWindowInactive(false);
-        }
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
         const st = store.getState();
         if (isRemoteOnly) {
@@ -2039,28 +2004,18 @@ export function Workbench({
     if (isMobilePlatform) {
       window.addEventListener("ramulus:app-resume", onAppResume);
     }
-    if (useDomBlurFallback) {
-      window.addEventListener("blur", onWindowBlur);
-      window.addEventListener("focus", onWindowFocus);
-    }
     document.addEventListener("visibilitychange", onVis);
     return () => {
       if (gcTimer !== null) clearTimeout(gcTimer);
-      cancelWindowBlurTimer();
       unsubWindowInactive();
       unsubPurge?.();
       if (isMobilePlatform) {
         window.removeEventListener("ramulus:app-resume", onAppResume);
       }
-      if (useDomBlurFallback) {
-        window.removeEventListener("blur", onWindowBlur);
-        window.removeEventListener("focus", onWindowFocus);
-        setWindowInactive(false);
-      }
       document.removeEventListener("visibilitychange", onVis);
       if (typeof document !== "undefined") delete document.documentElement.dataset.pageHidden;
     };
-  }, [isMobilePlatform, isRemoteOnly, platform.kind, storageKey, store, ui]);
+  }, [isMobilePlatform, isRemoteOnly, storageKey, store, ui]);
   return (
     <UiContext.Provider value={ui}>
       <I18nProvider i18n={inst}>

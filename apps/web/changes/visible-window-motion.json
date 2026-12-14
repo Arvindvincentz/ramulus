@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "Animations keep running while Ramulus is visible, even when you work in another window.",
+  "zh-CN": "只要 Ramulus 窗口仍然可见，切换到其他窗口工作时动画也会继续播放。"
+}

@@ -1491,15 +1491,7 @@ function createWindow(): BrowserWindow {
   let resizePhaseTimer: ReturnType<typeof setTimeout> | null = null;
   let resizePhaseActive = false;
   let lastWindowResizeAt = 0;
-  const WINDOW_INACTIVE_BLUR_GRACE_MS = 5_000;
   let windowInactive = false;
-  let windowBlurTimer: ReturnType<typeof setTimeout> | null = null;
-  const cancelWindowBlurTimer = () => {
-    if (windowBlurTimer) {
-      clearTimeout(windowBlurTimer);
-      windowBlurTimer = null;
-    }
-  };
   const sendWindowActivity = (inactive: boolean) => {
     if (windowInactive === inactive) return;
     windowInactive = inactive;
@@ -1569,39 +1561,17 @@ function createWindow(): BrowserWindow {
     scheduleBoundsSave();
   });
   win.on?.("focus", () => {
-    cancelWindowBlurTimer();
-    sendWindowActivity(false);
     try {
       win.flashFrame?.(false);
     } catch {
       // Ignore flashFrame clear errors.
     }
   });
-  win.on?.("blur", () => {
-    cancelWindowBlurTimer();
-    windowBlurTimer = setTimeout(() => {
-      windowBlurTimer = null;
-      if (!win.isDestroyed?.() && !win.isFocused?.()) {
-        sendWindowActivity(true);
-      }
-    }, WINDOW_INACTIVE_BLUR_GRACE_MS);
-  });
-  win.on?.("hide", () => {
-    cancelWindowBlurTimer();
-    sendWindowActivity(true);
-  });
-  win.on?.("minimize", () => {
-    cancelWindowBlurTimer();
-    sendWindowActivity(true);
-  });
-  win.on?.("show", () => {
-    cancelWindowBlurTimer();
-    sendWindowActivity(false);
-  });
-  win.on?.("restore", () => {
-    cancelWindowBlurTimer();
-    sendWindowActivity(false);
-  });
+  // A window on another display can stay visible without focus.
+  win.on?.("hide", () => sendWindowActivity(true));
+  win.on?.("minimize", () => sendWindowActivity(true));
+  win.on?.("show", () => sendWindowActivity(false));
+  win.on?.("restore", () => sendWindowActivity(false));
   win.on?.("close", () => {
     if (boundsTimer) {
       clearTimeout(boundsTimer);
@@ -1623,7 +1593,6 @@ function createWindow(): BrowserWindow {
       clearTimeout(resizePhaseTimer);
       resizePhaseTimer = null;
     }
-    cancelWindowBlurTimer();
     resizePhaseActive = false;
     windowInactive = false;
     if (mainWin === win) {
