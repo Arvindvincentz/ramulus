@@ -212,3 +212,39 @@ it("stripHostInternalEnv & resolveAgentLaunch strip Desktop bridge tokens and ra
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("waitForStderr yields for late stderr lines arriving after stdout and stays bounded when silent", async () => {
+  const proc = new AgentProcess(
+    process.execPath,
+    [
+      "-e",
+      `
+      process.stdout.write(JSON.stringify({ ready: true }) + "\\n");
+      setTimeout(() => process.stderr.write("late diagnostic\\n"), 30);
+      setTimeout(() => {}, 10_000);
+      `,
+    ],
+    { cwd: tmpdir(), env: process.env },
+  );
+  try {
+    await new Promise<void>((resolve) => {
+      proc.onFrame((frame) => {
+        if (frame.ready) resolve();
+      });
+    });
+    await proc.waitForStderr(500);
+    expect(proc.stderrTail()).toContain("late diagnostic");
+
+    // Silent wait returns cleanly once the bounded timeout elapses.
+    const t0 = Date.now();
+    await proc.waitForStderr(40);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+  } finally {
+    await proc.terminate(0);
+  }
+
+  // Already-exited process resolves immediately without waiting for maxWaitMs.
+  const tExited = Date.now();
+  await proc.waitForStderr(500);
+  expect(Date.now() - tExited).toBeLessThan(200);
+});

@@ -2394,11 +2394,18 @@ class AcpSession implements AgentSession {
     this.#currentModeId = target;
   }
 
-  #missingModelCatalogError(targetModel: string): AgentError {
-    const stderr = this.#proc.stderrTail(300).trim();
+  async #missingModelCatalogError(targetModel: string): Promise<AgentError> {
+    let stderr = this.#proc.stderrTail(300).trim();
+    let classified = stderr ? classifyFailure(stderr, "model_unavailable") : "model_unavailable";
+    if (classified === "model_unavailable") {
+      // `stdout` and `stderr` are separate OS pipes; yield briefly so a diagnostic
+      // written right before the `session/new` response can finish draining.
+      await this.#proc.waitForStderr(150);
+      stderr = this.#proc.stderrTail(300).trim();
+      classified = stderr ? classifyFailure(stderr, "model_unavailable") : "model_unavailable";
+    }
     const basePrefix = `${this.#config.name} did not return any available models over ACP (cannot select ${targetModel})`;
     if (stderr) {
-      const classified = classifyFailure(stderr, "model_unavailable");
       if (classified !== "model_unavailable") {
         return buildAgentError(stderr, {
           code: classified,
@@ -2462,7 +2469,7 @@ class AcpSession implements AgentSession {
         if (Array.isArray(this.#legacyModels.availableModels)) {
           const ids = arr(this.#legacyModels.availableModels).map((m) => str(obj(m).modelId));
           if (ids.length === 0) {
-            throw this.#missingModelCatalogError(targetWireModel);
+            throw await this.#missingModelCatalogError(targetWireModel);
           }
           if (!ids.includes(targetWireModel))
             throw new AgentError("model_unavailable", `${this.#config.name} does not offer model ${targetWireModel}`);
@@ -2473,7 +2480,7 @@ class AcpSession implements AgentSession {
           this.#legacyModels = { ...this.#legacyModels, currentModelId: targetWireModel };
         } else if (!this.#config.sessionOnlyModel) {
           if (this.#config.modelCatalog) {
-            throw this.#missingModelCatalogError(targetWireModel);
+            throw await this.#missingModelCatalogError(targetWireModel);
           }
           throw new AgentError("model_unavailable", `${this.#config.name} does not support model selection over ACP`);
         }

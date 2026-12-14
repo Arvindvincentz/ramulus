@@ -4282,7 +4282,8 @@ rl.on("line", (line) => {
       result: { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "agy", version: "1.0.0" } },
     }) + "\\n");
   } else if (msg.method === "session/new") {
-    if (process.env.TEST_STDERR_ERROR) {
+    const stderrDelayMs = Number(process.env.TEST_STDERR_DELAY_MS || "0");
+    if (process.env.TEST_STDERR_ERROR && !(stderrDelayMs > 0)) {
       process.stderr.write(process.env.TEST_STDERR_ERROR + "\\n");
     }
     const mode = process.env.TEST_MODELS_MODE || "omitted";
@@ -4292,6 +4293,11 @@ rl.on("line", (line) => {
       ...(mode === "empty_array" ? { models: { currentModelId: "", availableModels: [] } } : {}),
     };
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+    if (process.env.TEST_STDERR_ERROR && stderrDelayMs > 0) {
+      setTimeout(() => {
+        process.stderr.write(process.env.TEST_STDERR_ERROR + "\\n");
+      }, stderrDelayMs);
+    }
   }
 });
 `,
@@ -4310,21 +4316,25 @@ rl.on("line", (line) => {
         message: expect.stringContaining("did not return any available models over ACP"),
       });
 
-      // 2. Empty availableModels array with DNS failure on stderr -> classifies as retryable network_error.
-      const adapterDns = createAcpAdapter(agyCfg, {
-        env: {
-          ...baseEnv,
-          TEST_MODELS_MODE: "empty_array",
-          TEST_STDERR_ERROR: "dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host",
-        },
-      });
-      await expect(
-        adapterDns.start(startOptions(dir, { model: "gemini-3-pro", permissionMode: "ask" })),
-      ).rejects.toMatchObject({
-        code: "network_error",
-        retryable: true,
-        message: expect.stringContaining("no such host"),
-      });
+      // 2. Empty availableModels array with DNS failure on stderr -> classifies as retryable network_error,
+      // even when stdout delivers the session/new reply ahead of the separate stderr pipe.
+      for (const delayMs of ["0", "25"]) {
+        const adapterDns = createAcpAdapter(agyCfg, {
+          env: {
+            ...baseEnv,
+            TEST_MODELS_MODE: "empty_array",
+            TEST_STDERR_ERROR: "dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host",
+            TEST_STDERR_DELAY_MS: delayMs,
+          },
+        });
+        await expect(
+          adapterDns.start(startOptions(dir, { model: "gemini-3-pro", permissionMode: "ask" })),
+        ).rejects.toMatchObject({
+          code: "network_error",
+          retryable: true,
+          message: expect.stringContaining("no such host"),
+        });
+      }
 
       // 3. Non-modelCatalog ACP agent still reports unsupported ACP model selection accurately.
       const noCatalogAdapter = createAcpAdapter(

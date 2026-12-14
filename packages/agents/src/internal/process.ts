@@ -731,6 +731,36 @@ export class AgentProcess {
     return redact(stripAnsiEscapes(this.#stderr)).trim().slice(-maxChars).trim();
   }
 
+  /**
+   * Yield briefly for stderr diagnostics when a `stdout` response arrives ahead
+   * of data written to the separate `stderr` pipe. Resolves as soon as a new
+   * non-empty stderr line arrives, stderr closes, or `maxWaitMs` elapses.
+   */
+  waitForStderr(maxWaitMs = 150): Promise<void> {
+    if (this.#exit || this.child.stderr.destroyed || this.child.stderr.readableEnded) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let added = "";
+      const done = () => {
+        clearTimeout(timer);
+        this.child.stderr.off("data", onData);
+        this.child.stderr.off("end", done);
+        this.child.stderr.off("close", done);
+        resolve();
+      };
+      const onData = (chunk: string | Buffer) => {
+        added += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        if (added.includes("\n") && added.trim().length > 0) done();
+      };
+      const timer = setTimeout(done, maxWaitMs);
+      timer.unref?.();
+      this.child.stderr.on("data", onData);
+      this.child.stderr.once("end", done);
+      this.child.stderr.once("close", done);
+    });
+  }
+
   /** Deliver every parsed JSON line to `handler`; non-JSON lines are ignored. */
   onFrame(handler: (frame: JsonObject) => void): void {
     const reader = createInterface({ input: this.child.stdout, crlfDelay: Number.POSITIVE_INFINITY });
