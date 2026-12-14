@@ -189,7 +189,6 @@ describe("Wizard primitives", () => {
     const onboardingCss = readFileSync(resolve(srcRoot, "onboarding/onboarding.css"), "utf8");
     const agentStoreCss = readFileSync(resolve(srcRoot, "settings/agents/agent-store.css"), "utf8");
     const workbenchCss = readFileSync(resolve(srcRoot, "styles/workbench.css"), "utf8");
-    const petMarketCss = readFileSync(resolve(srcRoot, "pet/pet-market.css"), "utf8");
     const langPickerCss = readFileSync(resolve(srcRoot, "ui/language-picker.css"), "utf8");
     const historyCss = readFileSync(resolve(srcRoot, "destinations/history/history.css"), "utf8");
     const hostConnCss = readFileSync(resolve(srcRoot, "settings/host/host-connections.css"), "utf8");
@@ -209,7 +208,6 @@ describe("Wizard primitives", () => {
     expect(baseCss).toContain(".notice.info {");
     expect(touchCss).toContain(".dlg.is-mobile-sheet .dlg-b[data-scroll-more] .dlg-f");
     expect(browserCss).toContain(".dlg-b[data-scroll-more] .wbb-dlg-actions");
-    expect(petMarketCss).toContain(".ext-wiz-field {");
 
     // Prevent nested double-glass, opaque popover bars, dark-sunken nested cards, and broken/undefined class regressions
     const subheadBlock = /\.avatar-subhead\s*\{[^}]*\}/.exec(baseCss)?.[0] ?? "";

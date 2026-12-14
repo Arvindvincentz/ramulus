@@ -759,7 +759,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     restingCapsule:
       !disabled &&
       ((mobileVisuallyCompact && !compactExpanded) ||
-        (petCapsuleEnabled && !petCapsuleExpanded && !petCapsuleForceExpanded)),
+        (companionCapsuleEnabled && !companionCapsuleExpanded && !companionCapsuleForceExpanded)),
     text,
     onCompactExpand,
   };

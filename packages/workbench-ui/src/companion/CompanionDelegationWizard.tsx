@@ -89,66 +89,66 @@ function CompanionDelegationWizard({
       <div className="wiz-body">
         <WizardHead title={t("companion.delegate.wizardTitle")} sub={t("companion.delegate.wizardSub")} />
 
-      {error ? (
-        <div className="notice err" role="alert">
-          <Icon name="info" cls="xs" />
-          <span>{error}</span>
-        </div>
-      ) : null}
+        {error ? (
+          <div className="notice err" role="alert">
+            <Icon name="info" cls="xs" />
+            <span>{error}</span>
+          </div>
+        ) : null}
 
-      <WizardSection title={t("companion.delegate.title")}>
-        {options.length === 0 ? (
-          <EmptyState surface="rail" scene="companion" title={t("companion.delegate.noTargets")} />
-        ) : (
-          <WizardOptionGroup mode="radio" label={t("companion.delegate.title")}>
-            {options.map((tgt) => {
-              const full = allCompanions.find((c) => c.companionId === tgt.companionId);
-              const hostName = hostGroups.find((g) => g.hostId === tgt.hostId)?.hostName ?? tgt.hostId;
-              const transport = "transportMode" in tgt ? tgt.transportMode : "local";
-              const badge =
-                transport === "local"
-                  ? t("companion.delegate.localBadge")
-                  : `${hostName} · ${t(`companion.delegate.mode.${transport}`)}`;
-              return (
-                <WizardOptionCard
-                  key={`${tgt.hostId}:${tgt.companionId}`}
-                  selected={activeTargetId === tgt.companionId}
-                  onSelect={() => setSelectedTargetId(tgt.companionId)}
-                  leading={
-                    <CompanionAvatar
-                      companionId={full?.companionId}
-                      appearance={full?.appearance ?? DEFAULT_COMPANION_APPEARANCE}
-                      size={32}
-                    />
-                  }
-                  title={tgt.name}
-                  description={badge}
-                  compact
-                />
-              );
-            })}
-          </WizardOptionGroup>
-        )}
-      </WizardSection>
+        <WizardSection title={t("companion.delegate.title")}>
+          {options.length === 0 ? (
+            <EmptyState surface="rail" scene="companion" title={t("companion.delegate.noTargets")} />
+          ) : (
+            <WizardOptionGroup mode="radio" label={t("companion.delegate.title")}>
+              {options.map((tgt) => {
+                const full = allCompanions.find((c) => c.companionId === tgt.companionId);
+                const hostName = hostGroups.find((g) => g.hostId === tgt.hostId)?.hostName ?? tgt.hostId;
+                const transport = "transportMode" in tgt ? tgt.transportMode : "local";
+                const badge =
+                  transport === "local"
+                    ? t("companion.delegate.localBadge")
+                    : `${hostName} · ${t(`companion.delegate.mode.${transport}`)}`;
+                return (
+                  <WizardOptionCard
+                    key={`${tgt.hostId}:${tgt.companionId}`}
+                    selected={activeTargetId === tgt.companionId}
+                    onSelect={() => setSelectedTargetId(tgt.companionId)}
+                    leading={
+                      <CompanionAvatar
+                        companionId={full?.companionId}
+                        appearance={full?.appearance ?? DEFAULT_COMPANION_APPEARANCE}
+                        size={32}
+                      />
+                    }
+                    title={tgt.name}
+                    description={badge}
+                    compact
+                  />
+                );
+              })}
+            </WizardOptionGroup>
+          )}
+        </WizardSection>
 
-      <WizardSection title={t("common.name")}>
-        <input
-          className="input"
-          value={title}
-          placeholder={t("companion.matters.newPlaceholder")}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </WizardSection>
+        <WizardSection title={t("common.name")}>
+          <input
+            className="input"
+            value={title}
+            placeholder={t("companion.matters.newPlaceholder")}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </WizardSection>
 
-      <WizardSection title={t("companion.matters.newPrompt")}>
-        <textarea
-          className="input"
-          rows={4}
-          value={brief}
-          placeholder={t("companion.delegate.briefPlaceholder")}
-          onChange={(e) => setBrief(e.target.value)}
-        />
-      </WizardSection>
+        <WizardSection title={t("companion.matters.newPrompt")}>
+          <textarea
+            className="input"
+            rows={4}
+            value={brief}
+            placeholder={t("companion.delegate.briefPlaceholder")}
+            onChange={(e) => setBrief(e.target.value)}
+          />
+        </WizardSection>
       </div>
 
       <WizardFooter

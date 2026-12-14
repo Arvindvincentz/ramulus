@@ -366,11 +366,9 @@ impl CdpConnection {
 
     async fn connect_within(ws_url: &str, timeout: Duration) -> anyhow::Result<Self> {
         validate_loopback_ws_url(ws_url).map_err(|e| anyhow::anyhow!(e))?;
-        let config = WebSocketConfig {
-            max_frame_size: Some(MAX_CDP_MESSAGE_SIZE),
-            max_message_size: Some(MAX_CDP_MESSAGE_SIZE),
-            ..Default::default()
-        };
+        let config = WebSocketConfig::default()
+            .max_frame_size(Some(MAX_CDP_MESSAGE_SIZE))
+            .max_message_size(Some(MAX_CDP_MESSAGE_SIZE));
         let (ws, _resp) = tokio::time::timeout(
             timeout,
             tokio_tungstenite::connect_async_with_config(ws_url, Some(config), false),
@@ -537,7 +535,7 @@ impl CdpConnection {
         }
         let sent = {
             let mut writer = self.writer.lock().await;
-            writer.send(Message::Text(msg.to_string())).await
+            writer.send(Message::Text(msg.to_string().into())).await
         };
         if let Err(e) = sent {
             self.demux.pending.lock().unwrap().remove(&id);
@@ -1520,7 +1518,7 @@ mod tests {
             }
             for id in ids.iter().rev() {
                 let reply = json!({ "id": id, "result": { "for_id": id } });
-                ws.send(Message::Text(reply.to_string())).await.unwrap();
+                ws.send(Message::Text(reply.to_string().into())).await.unwrap();
             }
         });
 
