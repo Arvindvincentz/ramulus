@@ -14,9 +14,15 @@ import {
   fileRevision,
   HOST_BUILD_MANIFEST_FILENAME,
   processExists,
+  readClosure,
+  readJournal,
   readJson,
   writeJson,
 } from "./private-state.ts";
+import { removeTestDir, stopTestSupervisor } from "./testing/stop-supervisor.ts";
+
+const testHostModuleUrl = new URL("./testing/host.ts", import.meta.url).href;
+const supervisorModuleUrl = new URL("./supervisor.ts", import.meta.url).href;
 
 it("recovers an interrupted restart without launching a replacement after loss of the supervisor", {
   timeout: 20_000,
@@ -67,15 +73,8 @@ it("recovers an interrupted restart without launching a replacement after loss o
     expect(readFileSync(opens, "utf8").trim()).toBe(original.instance?.id);
     expect(await control.status()).toMatchObject({ state: "closed", startup: "suppressed" });
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (existsSync(opens)) {
-      // A failing assertion may leave the controlled Host waiting on the test gate.
-      await expect.poll(() => existsSync(closing)).toBe(true);
-      writeFileSync(closing, "allow exit");
-    }
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
-    rmSync(home, { recursive: true, force: true });
+    await stopTestSupervisor(home);
+    removeTestDir(home);
   }
 });
 
@@ -126,9 +125,6 @@ it("recovers and bootstraps when a prior managed Host died without a closure rec
     RAMULUS_HOST_URL: `http://127.0.0.1:${endpoint.port}`,
     npm_node_execpath: process.execPath,
   });
-  const closing = join(home, "closing");
-  const opens = join(home, "launches");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   try {
     const status = await control.status();
     expect(status.state).toBe("closed");
@@ -141,14 +137,8 @@ it("recovers and bootstraps when a prior managed Host died without a closure rec
     expect(ready.connection).toBe("connected");
     expect(ready.instance?.managed).toBe(true);
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (existsSync(opens)) {
-      await expect.poll(() => existsSync(closing), { timeout: 5000 }).toBe(true);
-      writeFileSync(closing, "allow exit");
-    }
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
-    rmSync(home, { recursive: true, force: true });
+    await stopTestSupervisor(home);
+    removeTestDir(home);
   }
 });
 
@@ -171,7 +161,6 @@ it("reaps a managed Host that stalls in process.exit after recording a clean clo
     npm_node_execpath: process.execPath,
   });
   const closing = join(home, "closing");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
 
   try {
     const start = await control.review("start");
@@ -200,15 +189,8 @@ it("reaps a managed Host that stalls in process.exit after recording a clean clo
       .toBe("complete");
     expect(await control.status()).toMatchObject({ state: "running", connection: "connected" });
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    await expect
-      .poll(() => existsSync(closing), { timeout: 5000 })
-      .toBe(true)
-      .catch(() => {});
-    if (existsSync(closing)) writeFileSync(closing, "allow exit");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
-    rmSync(home, { recursive: true, force: true });
+    await stopTestSupervisor(home);
+    removeTestDir(home);
   }
 });
 
@@ -233,7 +215,6 @@ it("defers restart while Agents are active and restarts automatically once idle 
   });
   const closing = join(home, "closing");
   const activityPath = join(home, "active-agents.json");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   const releaseGate = setInterval(() => {
     if (existsSync(closing)) writeFileSync(closing, "allow exit");
   }, 30);
@@ -310,11 +291,9 @@ it("defers restart while Agents are active and restarts automatically once idle 
     expect(after.instance?.id).toBeTruthy();
     expect(after.instance?.id).not.toBe(originalId);
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(home, { recursive: true, force: true });
+    removeTestDir(home);
   }
 });
 
@@ -383,20 +362,8 @@ it("leaves the running Desktop Host untouched if the candidate supervisor report
     expect(discovery()?.pid).toBe(supervisor);
     expect(existsSync(closing)).toBe(false);
   } finally {
-    const pid = discovery()?.pid;
-    if (pid && processExists(pid)) {
-      process.kill(pid, "SIGTERM");
-      await expect
-        .poll(
-          () => {
-            if (existsSync(closing)) writeFileSync(closing, "allow exit");
-            return !processExists(pid);
-          },
-          { timeout: 5000 },
-        )
-        .toBe(true);
-    }
-    rmSync(root, { recursive: true, force: true });
+    await stopTestSupervisor(home);
+    removeTestDir(root);
   }
 });
 
@@ -408,9 +375,8 @@ it("auto-upgrades via reconcileBuild with busyJobs gating, dismissal memory, idl
   const buildDir = join(root, "host-build");
   mkdirSync(home, { recursive: true });
   mkdirSync(buildDir, { recursive: true });
-  const realHostEntry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
   const entry = join(buildDir, "main.ts");
-  writeFileSync(entry, `import ${JSON.stringify(realHostEntry)};\n`);
+  writeFileSync(entry, `import ${JSON.stringify(testHostModuleUrl)};\n`);
   const manifestPath = join(buildDir, HOST_BUILD_MANIFEST_FILENAME);
   writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, build: "v1" }));
 
@@ -426,7 +392,6 @@ it("auto-upgrades via reconcileBuild with busyJobs gating, dismissal memory, idl
   });
   const closing = join(home, "closing");
   const activityPath = join(home, "active-agents.json");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   const releaseGate = setInterval(() => {
     if (existsSync(closing)) writeFileSync(closing, "allow exit");
   }, 25);
@@ -465,7 +430,7 @@ it("auto-upgrades via reconcileBuild with busyJobs gating, dismissal memory, idl
     expect(skippedDismissed?.skipReason).toBe("dismissed");
 
     // A newer build (v3) automatically unlocks auto-upgrade!
-    writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, build: "v3" }));
+    writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, build: "v3-next" }));
     const armedV3 = await control.reconcileBuild();
     expect(armedV3?.mode).toBe("deferred");
     const deferredV3Id = armedV3?.deferred?.id;
@@ -482,11 +447,9 @@ it("auto-upgrades via reconcileBuild with busyJobs gating, dismissal memory, idl
     expect(upgraded.instance?.id).not.toBe(firstId);
     expect(upgraded.diagnostics?.buildOutdated ?? false).toBe(false);
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
   }
 });
 
@@ -498,9 +461,8 @@ it("records failedRevision circuit breaker when an auto-upgraded Host crashes on
   const buildDir = join(root, "host-build");
   mkdirSync(home, { recursive: true });
   mkdirSync(buildDir, { recursive: true });
-  const realHostEntry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
   const entry = join(buildDir, "main.ts");
-  writeFileSync(entry, `import ${JSON.stringify(realHostEntry)};\n`);
+  writeFileSync(entry, `import ${JSON.stringify(testHostModuleUrl)};\n`);
   const manifestPath = join(buildDir, HOST_BUILD_MANIFEST_FILENAME);
   writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, build: "v1" }));
 
@@ -513,7 +475,6 @@ it("records failedRevision circuit breaker when an auto-upgraded Host crashes on
     npm_node_execpath: process.execPath,
   });
   const closing = join(home, "closing");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   const releaseGate = setInterval(() => {
     if (existsSync(closing)) writeFileSync(closing, "allow exit");
   }, 25);
@@ -540,11 +501,9 @@ it("records failedRevision circuit breaker when an auto-upgraded Host crashes on
     expect(afterFail.autoUpgrade?.failedRevision).toBeTruthy();
     expect(afterFail.autoUpgrade?.failedMessage).toContain("simulated upgraded Host startup crash");
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
   }
 });
 
@@ -558,20 +517,18 @@ it("hands off seamlessly to a newer supervisor script across supervisor.lease wh
   mkdirSync(home, { recursive: true });
   mkdirSync(v1Dir, { recursive: true });
   mkdirSync(v2Dir, { recursive: true });
-  const realHostEntry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
-  const realSupEntry = fileURLToPath(new URL("./supervisor.ts", import.meta.url));
   const hostV1 = join(v1Dir, "main.ts");
   const hostV2 = join(v2Dir, "main.ts");
   const supV1 = join(v1Dir, "supervisor.ts");
   const supV2 = join(v2Dir, "supervisor.ts");
   const envDumpPath = join(root, "v2-env.json");
-  writeFileSync(hostV1, `// host v1\nimport ${JSON.stringify(realHostEntry)};\n`);
+  writeFileSync(hostV1, `// host v1\nimport ${JSON.stringify(testHostModuleUrl)};\n`);
   writeFileSync(
     hostV2,
-    `// host v2\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify({ bridgeUrl: process.env.RAMULUS_DESKTOP_BROWSER_BRIDGE_URL ?? null, bridgeToken: process.env.RAMULUS_DESKTOP_BROWSER_BRIDGE_TOKEN ?? null, ownerPid: process.env.RAMULUS_COMPUTER_OWNER_PID ?? null }));\nimport ${JSON.stringify(realHostEntry)};\n`,
+    `// host v2\nimport { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(envDumpPath)}, JSON.stringify({ bridgeUrl: process.env.RAMULUS_DESKTOP_BROWSER_BRIDGE_URL ?? null, bridgeToken: process.env.RAMULUS_DESKTOP_BROWSER_BRIDGE_TOKEN ?? null, ownerPid: process.env.RAMULUS_COMPUTER_OWNER_PID ?? null }));\nimport ${JSON.stringify(testHostModuleUrl)};\n`,
   );
-  writeFileSync(supV1, `// supervisor v1\nimport ${JSON.stringify(realSupEntry)};\n`);
-  writeFileSync(supV2, `// supervisor v2\nimport ${JSON.stringify(realSupEntry)};\n`);
+  writeFileSync(supV1, `// supervisor v1\nimport ${JSON.stringify(supervisorModuleUrl)};\n`);
+  writeFileSync(supV2, `// supervisor v2\nimport ${JSON.stringify(supervisorModuleUrl)};\n`);
 
   const port = await allocFreePort();
   const baseEnv = {
@@ -654,11 +611,9 @@ it("hands off seamlessly to a newer supervisor script across supervisor.lease wh
       ownerPid: null,
     });
   } finally {
-    const pid = readDisc()?.pid;
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
   }
 });
 
@@ -670,9 +625,8 @@ it("automatically watches and upgrades when autoUpgradeWatch is enabled on packa
   const buildDir = join(root, "host-build");
   mkdirSync(home, { recursive: true });
   mkdirSync(buildDir, { recursive: true });
-  const realHostEntry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
   const entry = join(buildDir, "main.ts");
-  writeFileSync(entry, `import ${JSON.stringify(realHostEntry)};\n`);
+  writeFileSync(entry, `import ${JSON.stringify(testHostModuleUrl)};\n`);
   const manifestPath = join(buildDir, HOST_BUILD_MANIFEST_FILENAME);
   writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, build: "watch-v1" }));
 
@@ -692,7 +646,6 @@ it("automatically watches and upgrades when autoUpgradeWatch is enabled on packa
     { autoUpgradeWatch: true },
   );
   const closing = join(home, "closing");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   const releaseGate = setInterval(() => {
     if (existsSync(closing)) writeFileSync(closing, "allow exit");
   }, 25);
@@ -717,11 +670,9 @@ it("automatically watches and upgrades when autoUpgradeWatch is enabled on packa
       )
       .toBeTruthy();
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
   }
 });
 
@@ -746,7 +697,6 @@ it("extends readiness timeout and reports progress when Host emits migrating IPC
     npm_node_execpath: process.execPath,
   });
   const closing = join(home, "closing");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   const releaseGate = setInterval(() => {
     if (existsSync(closing)) writeFileSync(closing, "allow exit");
   }, 25);
@@ -778,11 +728,9 @@ it("extends readiness timeout and reports progress when Host emits migrating IPC
     expect(status.state).toBe("running");
     expect(status.connection).toBe("connected");
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
   }
 });
 
@@ -794,9 +742,8 @@ it("does not strand startup as suppressed when a restart fails after clean stop,
   const buildDir = join(root, "host-build");
   mkdirSync(home, { recursive: true });
   mkdirSync(buildDir, { recursive: true });
-  const realHostEntry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
   const entry = join(buildDir, "main.ts");
-  writeFileSync(entry, `import ${JSON.stringify(realHostEntry)};\n`);
+  writeFileSync(entry, `import ${JSON.stringify(testHostModuleUrl)};\n`);
   const manifestPath = join(buildDir, HOST_BUILD_MANIFEST_FILENAME);
   writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, build: "v1" }));
 
@@ -809,7 +756,6 @@ it("does not strand startup as suppressed when a restart fails after clean stop,
     npm_node_execpath: process.execPath,
   });
   const closing = join(home, "closing");
-  const supervisor = () => readJson<Discovery>(discoveryPath(home))?.pid ?? null;
   const releaseGate = setInterval(() => {
     if (existsSync(closing)) writeFileSync(closing, "allow exit");
   }, 25);
@@ -848,11 +794,73 @@ it("does not strand startup as suppressed when a restart fails after clean stop,
     expect(recovered.state).toBe("running");
     expect(recovered.connection).toBe("connected");
   } finally {
-    const pid = supervisor();
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
+  }
+});
+
+it("shuts down the supervisor and drains its managed Host cleanly via authenticated POST /shutdown", {
+  timeout: 20_000,
+}, async () => {
+  const home = mkdtempSync(join(tmpdir(), "ramulus-control-shutdown-"));
+  const entry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
+  const port = await allocFreePort();
+  const control = createLocalHostControl(entry, {
+    ...process.env,
+    RAMULUS_HOME: home,
+    RAMULUS_HOST_ENTRY: entry,
+    RAMULUS_HOST_URL: `http://127.0.0.1:${port}`,
+    npm_node_execpath: process.execPath,
+  });
+  const closing = join(home, "closing");
+  const releaseGate = setInterval(() => {
+    if (existsSync(closing)) writeFileSync(closing, "allow exit");
+  }, 25);
+
+  try {
+    const start = await control.review("start");
+    await control.apply(start);
+    await expect.poll(async () => (await control.operation(start.id))?.outcome, { timeout: 6000 }).toBe("complete");
+
+    const before = await control.status();
+    const instance = before.instance;
+    const disc = readJson<Discovery>(discoveryPath(home));
+    expect(instance?.pid).toBeTruthy();
+    expect(disc?.pid).toBeTruthy();
+    if (!instance || !disc) throw new Error("Expected running Host and supervisor discovery");
+
+    const unauth = await fetch(`${disc.baseUrl}/shutdown`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ pid: disc.pid }),
+    });
+    expect(unauth.status).toBe(401);
+
+    const wrongPid = await fetch(`${disc.baseUrl}/shutdown`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${disc.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ pid: disc.pid + 999_999 }),
+    });
+    expect(wrongPid.status).toBe(409);
+    expect(processExists(disc.pid)).toBe(true);
+    expect(processExists(instance.pid!)).toBe(true);
+
+    const res = await fetch(`${disc.baseUrl}/shutdown`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${disc.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ pid: disc.pid }),
+    });
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ shuttingDown: true, pid: disc.pid });
+
+    await expect.poll(() => !processExists(disc.pid) && !processExists(instance.pid!), { timeout: 6000 }).toBe(true);
+    expect(readClosure(home, instance)?.clean).toBe(true);
+    expect(readJournal(home)).toMatchObject({ managed: null, terminalState: "closed" });
+  } finally {
+    await stopTestSupervisor(home);
+    clearInterval(releaseGate);
+    removeTestDir(home);
   }
 });
 
@@ -932,11 +940,9 @@ it("defers legacy supervisor replacement client-side while busy and replaces it 
     expect(finalStatus.connection).toBe("connected");
     expect(finalStatus.diagnostics?.supervisorOutdated ?? false).toBe(false);
   } finally {
-    const pid = readDisc()?.pid;
-    if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-    if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+    await stopTestSupervisor(home);
     clearInterval(releaseGate);
-    rmSync(root, { recursive: true, force: true });
+    removeTestDir(root);
   }
 });
 
@@ -1056,11 +1062,9 @@ it.runIf(process.platform === "darwin")(
       expect(finalStatus.diagnostics?.supervisorSessionMismatch ?? false).toBe(false);
     } finally {
       holdShutdown = false;
-      const pid = readDisc()?.pid;
-      if (pid && processExists(pid)) process.kill(pid, "SIGTERM");
-      if (pid) await expect.poll(() => !processExists(pid), { timeout: 5000 }).toBe(true);
+      await stopTestSupervisor(home);
       clearInterval(releaseGate);
-      rmSync(root, { recursive: true, force: true });
+      removeTestDir(root);
     }
   },
 );

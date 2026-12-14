@@ -461,6 +461,16 @@ export function createLocalHostControl(
 
   let stoppingSupervisor: Discovery | null = null;
 
+  async function requestSupervisorShutdown(found: Discovery): Promise<boolean> {
+    if (!found.baseUrl || !found.token) return false;
+    try {
+      await request<{ shuttingDown?: boolean }>(found, "/shutdown", { pid: found.pid }, 2_000);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function stopManagedSupervisor(expected?: Discovery): Promise<boolean> {
     if (stoppingSupervisor) return false;
     const found = readRawDiscovery();
@@ -472,15 +482,26 @@ export function createLocalHostControl(
       return false;
     }
     if (found) {
-      try {
-        process.kill(found.pid, "SIGTERM");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-      }
       stoppingSupervisor = found;
       invalidateConnection();
       try {
+        const requestedGracefully = await requestSupervisorShutdown(found);
+        if (!requestedGracefully && processExists(found.pid)) {
+          try {
+            process.kill(found.pid, "SIGTERM");
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          }
+        }
         if (!(await waitProcessExit(found.pid, PROCESS_STOP_TIMEOUT_MS))) return false;
+        // On Windows, falling back to SIGTERM hard-terminates a legacy supervisor before its child Host finishes
+        // handling IPC disconnect; wait for that child to release the port and SQLite lease as well.
+        if (!requestedGracefully && process.platform === "win32") {
+          const managedPid = readJournal(config.home).managed?.pid;
+          if (managedPid && processExists(managedPid)) {
+            if (!(await waitProcessExit(managedPid, PROCESS_STOP_TIMEOUT_MS))) return false;
+          }
+        }
       } finally {
         stoppingSupervisor = null;
         // Do not reuse a pre-shutdown observation when bootstrapping the successor.
@@ -547,6 +568,7 @@ export function createLocalHostControl(
     try {
       const child = spawn(runtime.node, [executable, JSON.stringify(supervisorConfig)], {
         detached: true,
+        windowsHide: true,
         stdio: ["ignore", log, log],
         env: {
           ...spawnEnv,
@@ -1162,20 +1184,33 @@ export function createLocalHostControl(
             };
           }
           const primaryPid = occupant.supervisorPid ?? occupant.pid;
-          try {
-            process.kill(primaryPid, "SIGTERM");
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-              const status = await readStatusInternal(true);
-              return {
-                ok: false,
-                strategy,
-                baseUrl: config.baseUrl,
-                previousBaseUrl,
-                operation: null,
-                status,
-                message: error instanceof Error ? error.message : String(error),
-              };
+          let requestedOtherGracefully = false;
+          if (occupant.supervisorPid && occupant.ramulusHome) {
+            try {
+              const otherDisc = readJson<Discovery>(discoveryPath(occupant.ramulusHome));
+              if (otherDisc && otherDisc.pid === occupant.supervisorPid) {
+                requestedOtherGracefully = await requestSupervisorShutdown(otherDisc);
+              }
+            } catch {
+              // Fall back to signaling the occupant PID below.
+            }
+          }
+          if (!requestedOtherGracefully) {
+            try {
+              process.kill(primaryPid, "SIGTERM");
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+                const status = await readStatusInternal(true);
+                return {
+                  ok: false,
+                  strategy,
+                  baseUrl: config.baseUrl,
+                  previousBaseUrl,
+                  operation: null,
+                  status,
+                  message: error instanceof Error ? error.message : String(error),
+                };
+              }
             }
           }
           let freed = await waitPortAbsent(config.baseUrl, 5_000);

@@ -44,14 +44,8 @@ jobs:
         run: node scripts/ci/smoke-platform.mjs
       - name: Run launcher tests on Windows
         run: node --test scripts/npm/launcher/*.test.mjs
-      # Supervisor process-signal tests (supervisor.test.ts, resilience.test.ts) currently rely on
-      # POSIX SIGTERM graceful shutdown; exercise all Windows-compatible host-service suites here.
       - name: Run host-service tests on Windows
-        run: >-
-          pnpm --filter @ramulus/host-service test
-          src/client.test.ts src/computer-stdio.test.ts src/mac-session.test.ts
-          src/maintenance.test.ts src/maintenance-releases.test.ts src/node-path.test.ts
-          src/paths.test.ts src/private-state.test.ts src/recovery.test.ts src/shell-env.test.ts
+        run: pnpm --filter @ramulus/host-service test
       - name: Run CLI tests on Windows
         run: pnpm --filter @ramulus/cli test
       - name: Run Host SQLite migration and startup tests on Windows
