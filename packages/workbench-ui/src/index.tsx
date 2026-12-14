@@ -121,6 +121,7 @@ export {
   PALETTE_CHROME_COLORS,
   popSystemChromeOverride,
   pushSystemChromeOverride,
+  type SyncSystemChromeOptions,
   syncSystemChromeColor,
 } from "./theme-transition.ts";
 export {

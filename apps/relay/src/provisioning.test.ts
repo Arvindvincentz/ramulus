@@ -228,7 +228,7 @@ describe("Relay stateless auto-provisioning & zero-install Web shell", () => {
     mkdirSync(join(webDir, "assets"), { recursive: true });
     writeFileSync(
       join(webDir, "index.html"),
-      "<!doctype html><html><head><title>Ramulus</title></head><body><div id='root'></div></body></html>",
+      "<!doctype html><html><head><title>Ramulus</title><script>window.__boot=1;</script></head><body><div id='root'></div></body></html>",
     );
     writeFileSync(join(webDir, "assets", "app-abc123.js"), "console.log('ramulus');");
 
@@ -253,6 +253,9 @@ describe("Relay stateless auto-provisioning & zero-install Web shell", () => {
     expect(inviteRes.headers.get("x-content-type-options")).toBe("nosniff");
     const html = await inviteRes.text();
     expect(html).toContain('<meta name="ramulus-web-mode" content="remote" />');
+    expect(html.indexOf('<meta name="ramulus-web-mode" content="remote" />')).toBeLessThan(
+      html.indexOf("<script>window.__boot=1;</script>"),
+    );
 
     // Hashed asset receives immutable cache header
     const assetRes = await fetch(`${srv.httpOrigin}/assets/app-abc123.js`);

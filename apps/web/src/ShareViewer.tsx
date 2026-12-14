@@ -595,6 +595,35 @@ function ShareViewerApp({ shareId }: { shareId: string }) {
   const palette = PALETTES[theme];
 
   useEffect(() => {
+    const root = document.documentElement;
+    const colorScheme = theme === "dark" ? "dark" : "only light";
+    root.dataset.appearance = theme;
+    root.style.colorScheme = colorScheme;
+    root.style.backgroundColor = palette.bg;
+
+    if (!document.head) return;
+    let csMeta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (!csMeta) {
+      csMeta = document.createElement("meta");
+      csMeta.name = "color-scheme";
+      document.head.appendChild(csMeta);
+    }
+    csMeta.content = colorScheme;
+
+    const medias: Array<string | null> = ["(prefers-color-scheme: light)", "(prefers-color-scheme: dark)", null];
+    for (const el of Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))) {
+      el.remove();
+    }
+    for (const media of medias) {
+      const meta = document.createElement("meta");
+      meta.name = "theme-color";
+      if (media) meta.setAttribute("media", media);
+      meta.content = palette.bg;
+      document.head.appendChild(meta);
+    }
+  }, [theme, palette.bg]);
+
+  useEffect(() => {
     let active = true;
     const fragmentKey = extractFragmentKey();
     if (!fragmentKey) {
@@ -669,10 +698,11 @@ function ShareViewerApp({ shareId }: { shareId: string }) {
     <div
       data-share-theme={theme}
       style={{
-        minHeight: "100vh",
+        minHeight: "100dvh",
         background: palette.bg,
         color: palette.text,
-        padding: "24px 16px 48px",
+        padding:
+          "max(24px, calc(16px + env(safe-area-inset-top, 0px))) max(16px, env(safe-area-inset-right, 0px)) max(48px, calc(24px + env(safe-area-inset-bottom, 0px))) max(16px, env(safe-area-inset-left, 0px))",
         transition: "background 180ms ease, color 180ms ease",
         fontFamily:
           "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', sans-serif",

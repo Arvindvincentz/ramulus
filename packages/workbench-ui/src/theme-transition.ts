@@ -43,38 +43,142 @@ export function registerSystemChromeBridge(fn: ((opts: SystemChromeOptions) => P
   lastSyncedChromeSignature = null;
 }
 
-/** Updates `<meta name="theme-color">` and native Capacitor StatusBar/NavigationBar to match the active palette or immersive override. */
+export interface SyncSystemChromeOptions {
+  /** Force fresh DOM meta re-insertion and native bridge re-assert even if the target color is unchanged. */
+  force?: boolean;
+}
+
+const LIGHT_SCHEME_MEDIA = "(prefers-color-scheme: light)";
+const DARK_SCHEME_MEDIA = "(prefers-color-scheme: dark)";
+
+function inferInitialMobileViewport(root: HTMLElement | null | undefined): boolean {
+  if (typeof window === "undefined") return false;
+  const zoom = Number.parseFloat(root?.style.zoom || "") || 1;
+  const effW = window.innerWidth / zoom;
+  const effH = window.innerHeight / zoom;
+  return effW < 720 || (effW <= 900 && effH <= 500);
+}
+
+function syncDocumentChromeMeta(
+  doc: Document,
+  statusBarColor: string,
+  resolvedAppearance: ResolvedAppearance,
+  force: boolean,
+): void {
+  if (!doc.head) return;
+
+  const colorScheme = resolvedAppearance === "dark" ? "dark" : "only light";
+  let csMeta = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (!csMeta) {
+    csMeta = doc.createElement("meta");
+    csMeta.name = "color-scheme";
+    doc.head.appendChild(csMeta);
+  }
+  if (csMeta.content !== colorScheme) {
+    csMeta.content = colorScheme;
+  }
+
+  // Keep media-qualified light & dark tags AND an unconditional fallback synchronized to the active color.
+  // - On Light OS + Dark App: `(prefers-color-scheme: light)` matches and supplies the dark status bar color.
+  // - On Dark OS + Light App: `(prefers-color-scheme: dark)` explicitly opts in so Chrome Android Dark Mode
+  //   does not discard a light theme-color as a legacy unadapted value.
+  // - Re-inserting into <head> on change/force flushes Blink & WebKit DidChangeThemeColor IPC reliably across
+  //   iOS Safari, Android Chrome/WebAPK, OS polarity toggles, background resume, and View Transitions.
+  const existing = Array.from(doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  let lightMeta: HTMLMetaElement | null = null;
+  let darkMeta: HTMLMetaElement | null = null;
+  let fallbackMeta: HTMLMetaElement | null = null;
+  const extras: HTMLMetaElement[] = [];
+
+  for (const el of existing) {
+    const media = (el.getAttribute("media") || "").trim();
+    if (media === LIGHT_SCHEME_MEDIA && !lightMeta) lightMeta = el;
+    else if (media === DARK_SCHEME_MEDIA && !darkMeta) darkMeta = el;
+    else if (!media && !fallbackMeta) fallbackMeta = el;
+    else extras.push(el);
+  }
+  for (const extra of extras) extra.remove();
+
+  let changed = extras.length > 0;
+  const ensureMeta = (current: HTMLMetaElement | null, media: string | null): HTMLMetaElement => {
+    if (current) return current;
+    changed = true;
+    const next = doc.createElement("meta");
+    next.name = "theme-color";
+    if (media) next.setAttribute("media", media);
+    return next;
+  };
+
+  lightMeta = ensureMeta(lightMeta, LIGHT_SCHEME_MEDIA);
+  darkMeta = ensureMeta(darkMeta, DARK_SCHEME_MEDIA);
+  fallbackMeta = ensureMeta(fallbackMeta, null);
+
+  const metas = [lightMeta, darkMeta, fallbackMeta];
+  for (const m of metas) {
+    if (m.content !== statusBarColor) {
+      m.content = statusBarColor;
+      changed = true;
+    }
+    if (!m.isConnected) changed = true;
+  }
+
+  if (changed || force) {
+    for (const m of metas) {
+      if (m.parentNode) m.remove();
+      doc.head.appendChild(m);
+    }
+  }
+}
+
+/** Updates `<meta name="theme-color">`, `<meta name="color-scheme">`, root canvas color, and native Capacitor SystemBars. */
 export function syncSystemChromeColor(
   root: HTMLElement | null | undefined,
   theme: Palette,
   appearance: ResolvedAppearance,
   customChrome?: PaletteChromeColorSet | null,
+  options?: SyncSystemChromeOptions,
 ): void {
   const effectiveCustomChrome = customChrome === undefined ? lastThemeState.customChrome : customChrome;
-  lastThemeState = { root: root ?? lastThemeState.root, theme, appearance, customChrome: effectiveCustomChrome };
-  const doc = root?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const targetRoot = root ?? lastThemeState.root;
+  lastThemeState = { root: targetRoot, theme, appearance, customChrome: effectiveCustomChrome };
+  const doc = targetRoot?.ownerDocument ?? (typeof document !== "undefined" ? document : null);
   const topOverride = chromeOverrideStack[chromeOverrideStack.length - 1];
   const paletteSet =
     effectiveCustomChrome ?? PALETTE_CHROME_COLORS[theme]?.[appearance] ?? PALETTE_CHROME_COLORS.neutral[appearance];
-  const tier = root?.dataset.tier;
-  const baseColor = tier === "mobile" ? paletteSet.surface : paletteSet.sidebar;
+  const tier = targetRoot?.dataset.tier;
+  const isMobile = tier === "mobile" || (!tier && inferInitialMobileViewport(targetRoot));
+  const baseColor = isMobile ? paletteSet.surface : paletteSet.sidebar;
   const resolvedAppearance = topOverride?.appearance ?? appearance;
   const statusBarColor = topOverride?.statusBarColor ?? baseColor;
   const navigationBarColor = topOverride?.navigationBarColor ?? paletteSet.surface;
+  const force = options?.force === true;
 
-  if (doc?.head) {
-    let meta = doc.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!meta) {
-      meta = doc.createElement("meta");
-      meta.name = "theme-color";
-      doc.head.appendChild(meta);
+  if (targetRoot) {
+    const colorScheme = resolvedAppearance === "dark" ? "dark" : "only light";
+    if (targetRoot.style.colorScheme !== colorScheme) {
+      targetRoot.style.colorScheme = colorScheme;
     }
-    if (meta.content !== statusBarColor) {
-      meta.content = statusBarColor;
+    if (
+      targetRoot.style.getPropertyValue("--launch-surface") &&
+      targetRoot.style.getPropertyValue("--launch-surface") !== statusBarColor
+    ) {
+      targetRoot.style.setProperty("--launch-surface", statusBarColor);
+    }
+    if (topOverride) {
+      if (targetRoot.style.getPropertyValue("--chrome-canvas-bg") !== statusBarColor) {
+        targetRoot.style.setProperty("--chrome-canvas-bg", statusBarColor);
+      }
+    } else if (targetRoot.style.getPropertyValue("--chrome-canvas-bg")) {
+      targetRoot.style.removeProperty("--chrome-canvas-bg");
     }
   }
 
+  if (doc) {
+    syncDocumentChromeMeta(doc, statusBarColor, resolvedAppearance, force);
+  }
+
   if (activeSystemChromeBridge) {
+    if (force) lastSyncedChromeSignature = null;
     const hidden = topOverride?.hidden;
     const signature = `${resolvedAppearance}|${statusBarColor}|${navigationBarColor}|1|${hidden === undefined ? "" : hidden ? "1" : "0"}`;
     if (signature !== lastSyncedChromeSignature) {
@@ -265,12 +369,13 @@ export function applyThemeAttributes(
   resolvedOverride?: ResolvedAppearance,
   darkTheme?: Palette | null,
   customChrome?: PaletteChromeColorSet | null,
+  options?: SyncSystemChromeOptions,
 ): ResolvedAppearance {
   const resolved = resolvedOverride ?? resolveAppearance(appearance);
   const effectiveTheme = resolveEffectivePalette(theme, darkTheme, resolved);
   if (root.dataset.theme !== effectiveTheme) root.dataset.theme = effectiveTheme;
   if (root.dataset.appearance !== resolved) root.dataset.appearance = resolved;
-  syncSystemChromeColor(root, effectiveTheme, resolved, customChrome ?? null);
+  syncSystemChromeColor(root, effectiveTheme, resolved, customChrome ?? null, options);
   return resolved;
 }
 
@@ -347,6 +452,12 @@ function finishTransition(seq: number, root: HTMLElement) {
   activeAnimation = null;
   activeTransition = null;
   if (root.dataset.themeTransition === "radial") delete root.dataset.themeTransition;
+  // Re-assert system chrome after View Transition compositor snapshot releases so mobile browsers never drop the update.
+  if (lastThemeState.root === root) {
+    syncSystemChromeColor(root, lastThemeState.theme, lastThemeState.appearance, lastThemeState.customChrome, {
+      force: true,
+    });
+  }
 }
 
 function runRadialTransition(

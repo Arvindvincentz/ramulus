@@ -4,11 +4,8 @@
 .ramulus-root {
   height: 100%;
 }
-html {
-  background: var(--wallpaper);
-}
 :root:not([data-desk]):not([data-backdrop-active="true"]) {
-  --wallpaper: var(--sidebar);
+  --wallpaper: linear-gradient(var(--sidebar), var(--sidebar));
 }
 
 /* Default header spacing when the OS controls are outside the Workbench title bar. */
