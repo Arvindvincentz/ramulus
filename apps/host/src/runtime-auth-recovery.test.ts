@@ -62,6 +62,7 @@ function createScriptedAdapter(
     endStream: () => void;
   }) => Promise<void> | void,
   options?: {
+    onStart?: (opts: StartOptions) => Promise<void> | void;
     onResume?: (ref: NativeRef, opts: StartOptions) => void;
   },
 ): { adapter: AgentAdapter; sessions: ControlledSessionHandle[] } {
@@ -147,7 +148,10 @@ function createScriptedAdapter(
       fileAttachment: false,
     }),
     probe: async () => readiness,
-    start: async () => openSession("start", null),
+    start: async (opts) => {
+      await options?.onStart?.(opts);
+      return openSession("start", null);
+    },
     resume: async (ref, opts) => {
       options?.onResume?.(ref, opts);
       return openSession("resume", ref);
@@ -491,5 +495,51 @@ describe("AgentRuntime auth recycling and cross-account recovery", () => {
     await waitUntil(() => host.repo.turn(turnId)?.status === "completed");
     expect(resumeCalled).toBe(false);
     expect(sessions).toHaveLength(1);
+  });
+
+  it("falls back losslessly to start() when resuming an undelivered turn-1 empty thread fails with session_expired", async () => {
+    let startCalls = 0;
+    let resumeCalls = 0;
+    let triggerEpochBump: (() => void) | null = null;
+    const { adapter, sessions } = createScriptedAdapter(
+      "codex",
+      ({ emit, sessionIndex }) => {
+        emit({ type: "text.done", key: `k-${sessionIndex}`, text: `ok-${sessionIndex + 1}` });
+        emit({ type: "turn.done", status: "completed", message: null });
+      },
+      {
+        onStart: () => {
+          startCalls += 1;
+          // Simulate a legitimate Host auth epoch invalidation racing while turn-1 start() is in flight.
+          if (startCalls === 1) {
+            triggerEpochBump?.();
+          }
+        },
+        onResume: (ref) => {
+          resumeCalls += 1;
+          throw new AgentFailure(
+            "session_expired",
+            `Codex could not find native thread ${ref.nativeId}: no rollout found for thread id ${ref.nativeId}`,
+          );
+        },
+      },
+    );
+
+    const { host, wsId } = await bootHost([adapter]);
+    triggerEpochBump = () => host.runtime.invalidateIdleSessionsForExecutor("codex");
+
+    const { agentId, turnId: t1Id } = await createAgentWithTurn(host, wsId, "codex", "first turn");
+    await waitUntil(() => host.repo.turn(t1Id)?.status === "completed");
+
+    expect(resumeCalls).toBe(1);
+    expect(startCalls).toBe(2);
+    expect(sessions).toHaveLength(2);
+    expect(sessions[0]?.closed).toBe(true);
+    expect(sessions[0]?.sentTexts).toEqual([]);
+    expect(sessions[1]?.kind).toBe("start");
+    expect(sessions[1]?.sentTexts).toEqual(["first turn"]);
+    expect(host.repo.agent(agentId)?.nativeRef?.nativeId).toBe("codex-sess-2");
+    expect(host.repo.agent(agentId)?.nativeSessions?.find((s) => s.nativeId === "codex-sess-1")?.resumable).toBe(false);
+    expect(host.repo.items(agentId).some((i) => i.kind === "carried_context")).toBe(false);
   });
 });
