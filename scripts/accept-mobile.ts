@@ -336,7 +336,12 @@ function resolveAvdSearchHomes(explicitAvdHome?: string): string[] {
   return [...new Set(candidates)];
 }
 
-function createEphemeralAndroidAvd(sdkHome: string, avdHome: string, avdName: string): AndroidAvdInfo {
+function createEphemeralAndroidAvd(
+  sdkHome: string,
+  avdHome: string,
+  avdName: string,
+  headlessMac: boolean,
+): AndroidAvdInfo {
   const images = listAndroidSystemImages(sdkHome);
   const preferredAbi = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
   const image = images.find((img) => img.abi === preferredAbi) ?? images[0];
@@ -360,8 +365,8 @@ function createEphemeralAndroidAvd(sdkHome: string, avdHome: string, avdName: st
     `avd.ini.displayname=${avdName}`,
     `abi.type=${image.abi}`,
     `hw.cpu.arch=${cpuArch}`,
-    `hw.cpu.ncore=4`,
-    `hw.ramSize=4096`,
+    `hw.cpu.ncore=${headlessMac ? 2 : 4}`,
+    `hw.ramSize=${headlessMac ? 2048 : 4096}`,
     `vm.heapSize=512`,
     `disk.dataPartition.size=4096M`,
     `hw.lcd.width=1080`,
@@ -768,6 +773,7 @@ async function cmdBoot(parsed: ParsedFlags): Promise<void> {
       return;
     }
 
+    const headlessMac = headless && process.platform === "darwin" && process.arch === "arm64";
     const searchHomes = resolveAvdSearchHomes(explicitAvdHome);
     const inspected = inspectAndroidAvds(searchHomes);
     let chosen = pickDefaultValidAvd(inspected, requested);
@@ -779,7 +785,7 @@ async function cmdBoot(parsed: ParsedFlags): Promise<void> {
           ? resolve(process.env.RAMULUS_ACCEPT_AVD_HOME.trim())
           : join(tmpdir(), "ramulus-accept-avds");
       const avdName = requested ? requested.replace(/[^a-zA-Z0-9_.-]+/g, "_") : "ramulus_accept_phone";
-      chosen = createEphemeralAndroidAvd(sdkHome, targetAvdHome, avdName);
+      chosen = createEphemeralAndroidAvd(sdkHome, targetAvdHome, avdName, headlessMac);
       created = true;
     }
 
@@ -793,6 +799,8 @@ async function cmdBoot(parsed: ParsedFlags): Promise<void> {
       ...(headless
         ? ["-no-window", "-no-audio", "-gpu", process.platform === "darwin" ? "host" : "swiftshader_indirect"]
         : []),
+      // On Apple Silicon the Cuttlefish modem can spin in ChannelMonitor even with the VM paused.
+      ...(headlessMac ? ["-feature", "-ModemSimulator"] : []),
     ];
     const logPath = join(chosen.avdHome, `${chosen.name}.boot.log`);
     mkdirSync(dirname(logPath), { recursive: true });

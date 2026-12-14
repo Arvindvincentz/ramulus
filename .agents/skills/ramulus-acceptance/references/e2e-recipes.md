@@ -172,29 +172,35 @@ Match Cargo work strictly to what changed — `native/computer/` is a 10-crate w
 # 1. Check installed SDKs, AVDs, iOS runtimes, and debug APK freshness
 pnpm -s accept:mobile doctor --json
 
-# 2. Boot an Android Emulator (or --platform ios for iOS Simulator; pass --headless to avoid stealing desktop focus)
-pnpm -s accept:mobile boot --platform android --headless --json
+# 2. Choose a unique AVD name for the task. Keep the serial for the whole run.
+BOOT=$(pnpm -s accept:mobile boot --platform android --headless --device "ramulus-<task>" \
+  --avd-home "$ACCEPT_ROOT/avds" --json) || exit 1
+DEVICE_ID=$(node -p 'JSON.parse(process.argv[1]).deviceId' "$BOOT") || exit 1
+REUSED=$(node -p 'JSON.parse(process.argv[1]).reused' "$BOOT") || exit 1
 
 # 3. Rebuild only when apps/mobile or workbench-ui changed, then install & launch
 pnpm -s accept:mobile build --platform android --json     # optional if APK is already fresh
-pnpm -s accept:mobile install --platform android --json
-pnpm -s accept:mobile launch --platform android --clear-data --json
+pnpm -s accept:mobile install --platform android --device "$DEVICE_ID" --json
+pnpm -s accept:mobile launch --platform android --device "$DEVICE_ID" --clear-data --json
 
 # 4. Bridge straight to an isolated `pnpm accept:env` Host (`adb reverse` + loopback `ramulus://invite#...`)
-pnpm -s accept:mobile connect --platform android --accept-name <task> --root "$ACCEPT_ROOT" --open --json
+pnpm -s accept:mobile connect --platform android --device "$DEVICE_ID" --accept-name <task> --root "$ACCEPT_ROOT" --open --json
 
 # 5. Exercise T3 mobile matrix: light/dark OS bars, 130% font scale, UI tree, Android Debug WebView CDP, logs, screenshots
-pnpm -s accept:mobile appearance --platform android dark --json
-pnpm -s accept:mobile font-scale --platform android 1.3 --json
-pnpm -s accept:mobile ui-tree --platform android --interactive --json
-pnpm -s accept:mobile webview-eval --platform android "document.title" --json
-pnpm -s accept:mobile webview-console --platform android --level error --json
-pnpm -s accept:mobile screenshot --platform android --output "$ARTIFACTS_DIR/android-dark-130.png" --json
-pnpm -s accept:mobile logs --platform android --lines 60 --json
+pnpm -s accept:mobile appearance --platform android --device "$DEVICE_ID" dark --json
+pnpm -s accept:mobile font-scale --platform android --device "$DEVICE_ID" 1.3 --json
+pnpm -s accept:mobile ui-tree --platform android --device "$DEVICE_ID" --interactive --json
+pnpm -s accept:mobile webview-eval --platform android --device "$DEVICE_ID" "document.title" --json
+pnpm -s accept:mobile webview-console --platform android --device "$DEVICE_ID" --level error --json
+pnpm -s accept:mobile screenshot --platform android --device "$DEVICE_ID" --output "$ARTIFACTS_DIR/android-dark-130.png" --json
+pnpm -s accept:mobile logs --platform android --device "$DEVICE_ID" --lines 60 --json
 
-# 6. Restore font scale & shut down cleanly
-pnpm -s accept:mobile font-scale --platform android 1.0 --json
-pnpm -s accept:mobile shutdown --platform android --json
+# 6. Restore font scale and shut down only the emulator this run started.
+# adb emu avd stop keeps QEMU and its memory alive and can leave a CPU busy.
+pnpm -s accept:mobile font-scale --platform android --device "$DEVICE_ID" 1.0 --json
+if [ "$REUSED" = false ]; then
+  pnpm -s accept:mobile shutdown --platform android --device "$DEVICE_ID" --json
+fi
 ```
 
 *(Note: on iOS Simulator, `boot`, `build`, `install`, `launch`, `connect`, `open-url`, `appearance`, `font-scale`, `screenshot`, `logs`, and `shutdown` run natively via `xcrun simctl`, while `ui-tree`, `tap` [coords or `--token`], `swipe`, `type`, and `key` bridge automatically through outer `"$RAMULUS_CLI_BIN" computer` whenever Simulator.app is open. If neither SDK/simulator is installed, explicitly report native mobile verification as `UNRUN`.)*
