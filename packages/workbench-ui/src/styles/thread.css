@@ -168,7 +168,7 @@
     opacity: 1;
   }
 }
-/* Subtle bottom-weighted stagger on cold-load reveal; targets child so .thread-vrow translateY is untouched. */
+/* Stagger the content on cold-load reveal without moving the measured row. */
 .col[data-reveal="fade"] .thread-vrow[data-tail-reveal] > * {
   animation: thread-tail-settle 220ms var(--ease-expo) both;
 }
@@ -531,11 +531,13 @@
 .m.user:first-child {
   margin-top: 0;
 }
-/* Virtualized rows isolate margins inside absolute wrappers; keep spacing pixel-identical to flow layout. */
+/* Contain the virtual window's leading margin and each message's own margins separately. */
+.thread-vlist,
 .thread-vrow {
   display: flow-root;
 }
 .col .thread-vrow {
+  position: relative;
   min-width: 0;
   max-width: 100%;
 }

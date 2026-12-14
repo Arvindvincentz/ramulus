@@ -301,9 +301,12 @@ describe("ThreadViewHandle virtualized scrollToEntry, find attributes & auto-exp
                 Object.defineProperty(node, "scrollHeight", {
                   configurable: true,
                   get: () => {
-                    const child = node.firstElementChild as HTMLElement | null;
-                    const parsed = child ? Number.parseFloat(child.style.height) : Number.NaN;
-                    return Number.isFinite(parsed) && parsed > 0 ? parsed : 10_000;
+                    const rows = Array.from(node.querySelectorAll<HTMLElement>(".thread-vrow"));
+                    const first = rows[0];
+                    if (!first) return 0;
+                    const before = Number.parseFloat(first.style.marginTop);
+                    const after = Number.parseFloat(first.parentElement!.style.paddingBottom);
+                    return before + rows.reduce((height, row) => height + row.offsetHeight, 0) + after;
                   },
                 });
                 Object.defineProperty(node, "offsetHeight", { value: 400, configurable: true });

@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "Worktree cards, activity summaries and replies no longer overlap as content loads or expands in long conversations.",
+  "zh-CN": "修复了长会话中加载或展开内容时，工作树卡片、执行摘要和回复正文相互重叠的问题。"
+}

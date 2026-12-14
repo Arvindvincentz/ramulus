@@ -1443,7 +1443,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     expect(result.prependedIds.has("e5")).toBe(false);
   });
 
-  it("scales height estimates for narrow mobile H5 CJK text and starts paginated ThreadView virtualized at the tail", () => {
+  it("scales height estimates for narrow mobile H5 CJK text", () => {
     const cjkText = "这是一段用于测试手机端 H5 中文换行的长回复内容。".repeat(12);
     const proseItem: Item = {
       id: "p-cjk",
@@ -1463,9 +1463,11 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
     const desktopEst = estimateUnitHeight(cjkUnit, 780);
     const mobileEst = estimateUnitHeight(cjkUnit, 390);
     expect(mobileEst).toBeGreaterThan(desktopEst * 1.4);
+  });
 
-    // A short 10-turn paginated thread (`hasMore: true`, `initialPinned: true`) must mount virtualized immediately
-    // at the tail so Render 1 renders the latest turns and pulling older turns never tears down the DOM tree.
+  it("starts paginated threads at the tail and keeps the reply in flow while a worktree card awaits measurement", () => {
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    const cjkText = "这是一段用于测试手机端 H5 中文换行的长回复内容。".repeat(12);
     const turns: Turn[] = Array.from({ length: 12 }, (_, idx) => ({
       id: `t-${idx + 1}`,
       agentId: "a-tail",
@@ -1490,13 +1492,33 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
         id: `p-${idx}`,
         agentId: "a-tail",
         turnId: turn.id,
-        order: 1,
+        order: 2,
         createdAt: turn.startedAt + 100,
         kind: "agent_message" as const,
         text: cjkText,
         streaming: false,
       },
     ]);
+    const tail = turns.at(-1)!;
+    items.splice(-1, 0, {
+      id: "wt",
+      agentId: tail.agentId,
+      turnId: tail.id,
+      order: 1,
+      createdAt: tail.startedAt + 50,
+      kind: "worktree_op",
+      operationId: "op",
+      opKind: "create",
+      branch: "fix/thread",
+      sourceWorkspaceId: "w1",
+      targetWorkspaceId: "w2",
+      targetPath: "/repo/fix-thread",
+      status: "completed",
+      bootstrapStatus: "needs_trust",
+      bootstrapCommand: "pnpm install --frozen-lockfile",
+      conflictedFiles: [],
+      message: null,
+    });
     const entries = buildEntries(turns, items);
     const actions: ThreadActions = {
       agent: { id: "a-tail", workspaceId: "w1", executor: "codex", title: "Tail" },
@@ -1548,14 +1570,7 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
               if (node) {
                 Object.defineProperty(node, "clientWidth", { value: 390, configurable: true });
                 Object.defineProperty(node, "clientHeight", { value: 600, configurable: true });
-                Object.defineProperty(node, "scrollHeight", {
-                  configurable: true,
-                  get: () => {
-                    const child = node.firstElementChild as HTMLElement | null;
-                    const parsed = child ? Number.parseFloat(child.style.height) : Number.NaN;
-                    return Number.isFinite(parsed) && parsed > 0 ? parsed : 6_000;
-                  },
-                });
+                Object.defineProperty(node, "scrollHeight", { value: 6_000, configurable: true });
                 node.getBoundingClientRect = () =>
                   ({
                     top: 0,
@@ -1595,15 +1610,26 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
       <I18nProvider i18n={i18n}>
         <UiContext.Provider value={ui}>
           <OverlayProvider>
-            <Harness />
+            <HostProvider store={store}>
+              <Harness />
+            </HostProvider>
           </OverlayProvider>
         </UiContext.Provider>
       </I18nProvider>,
     );
-    // Virtualized immediately even though there are only 24 entries (< 36), AND Render 1 mounts the tail row!
-    expect(container.querySelector(".thread-vrow")).toBeTruthy();
-    expect(container.querySelector('[data-find-entry="p-11"]')).toBeTruthy();
+    const reply = container.querySelector('[data-find-entry="p-11"]')?.closest<HTMLElement>(".thread-vrow");
+    expect(reply).toBeTruthy();
     expect(container.querySelector('[data-thread-virtualized="true"]')).toBeTruthy();
+    // No ResizeObserver delivery yet. Only the unmounted history above the window needs a spacer.
+    const card = reply?.previousElementSibling as HTMLElement;
+    expect(card.querySelector(".orch-wt")).toBeTruthy();
+    expect(card.style.position).not.toBe("absolute");
+    expect(reply?.style.position).not.toBe("absolute");
+    expect(reply?.style.transform).toBe("");
+    expect(container.querySelector('[data-find-entry="u-0"]')).toBeNull();
+    const first = container.querySelector<HTMLElement>(".thread-vrow")!;
+    expect(Number.parseFloat(first.style.marginTop)).toBeGreaterThan(0);
+    expect(first.parentElement?.style.paddingBottom).toBe("0px");
 
     store.stop();
     client.dispose();

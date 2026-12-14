@@ -4307,18 +4307,18 @@ const VirtualizedThreadUnits = forwardRef<
         const rectH = el.getBoundingClientRect().height / zoom;
         rawHeight = rectH > 0 ? rectH : (el as HTMLElement).offsetHeight;
       }
-      const rounded = Math.round(rawHeight);
-      if (rounded <= 0) {
+      if (rawHeight <= 0) {
         // Never collapse cached/estimated row sizes to 0px during keep-alive `display:none` hides or unlaid-out synthetic DOMs.
         const idx = instance.indexFromElement(el);
         const key = instance.options.getItemKey(idx);
         return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(idx);
       }
+      // Preserve fractional line heights so the spacer matches the rows it replaces as the window moves.
       const unitKey = (el as HTMLElement).dataset?.unitKey;
       if (unitKey) {
-        setCachedUnitHeight(threadHeightCacheKey(agentIdRef.current, widthBucketRef.current, unitKey), rounded);
+        setCachedUnitHeight(threadHeightCacheKey(agentIdRef.current, widthBucketRef.current, unitKey), rawHeight);
       }
-      return rounded;
+      return rawHeight;
     },
     [],
   );
@@ -4464,9 +4464,15 @@ const VirtualizedThreadUnits = forwardRef<
   const vItems = liveItems.length > 0 ? liveItems : lastValidItemsRef.current.filter((vi) => vi.index < units.length);
   const totalHeight = liveItems.length > 0 ? liveTotalSize : Math.max(liveTotalSize, lastTotalSizeRef.current);
 
+  // Only the unmounted ranges need virtual spacing. Keep the contiguous window in normal flow so
+  // lazy cards, expanding tools and streaming prose push their siblings down before ResizeObserver runs.
+  const first = vItems[0];
+  const last = vItems.at(-1);
+  const before = first ? first.start - scrollMargin : 0;
+  const after = last ? Math.max(0, totalHeight - (last.end - scrollMargin)) : totalHeight;
   const tailRevealStart = Math.max(0, units.length - 4);
   return (
-    <div ref={listRef} style={{ position: "relative", width: "100%", height: `${totalHeight}px` }}>
+    <div ref={listRef} className="thread-vlist" style={{ paddingBottom: after }}>
       {vItems.map((vi) => {
         const unit = units[vi.index];
         if (!unit) return null;
@@ -4486,13 +4492,8 @@ const VirtualizedThreadUnits = forwardRef<
             data-prepended={isPrepended ? "true" : undefined}
             data-tail-reveal={tailSlot}
             ref={virtualizer.measureElement}
-            style={{
-              position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
-              transform: `translateY(${vi.start - virtualizer.options.scrollMargin}px)`,
-            }}
+            // A held prepend correction on iOS can make the first offset negative.
+            style={vi === first ? { marginTop: before } : undefined}
           >
             <ThreadUnitContent
               unit={unit}
