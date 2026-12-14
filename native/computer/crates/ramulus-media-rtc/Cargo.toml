@@ -14,9 +14,8 @@ bytes = { workspace = true }
 hmac = { workspace = true }
 if-addrs = "0.16"
 ramulus-media-core = { path = "../ramulus-media-core" }
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustls-native-certs = "0.8"
-rustls-rustcrypto-azul = "0.1.5"
 serde = { workspace = true }
 sha1 = "0.10"
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }

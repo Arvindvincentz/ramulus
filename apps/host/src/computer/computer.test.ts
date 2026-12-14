@@ -2233,9 +2233,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       expect(
         daemon.rpcCalls.some(
           (c) =>
-            c.method === "media.lease.sync" &&
-            c.params.leaseId === humanLease.id &&
-            c.params.actorKind === "human",
+            c.method === "media.lease.sync" && c.params.leaseId === humanLease.id && c.params.actorKind === "human",
         ),
       ).toBe(true),
     );

@@ -6,13 +6,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import { DirectViewerRate } from "../apps/host/src/computer/viewer-rate.ts";
 import {
   BrowserFrameReader,
   COMPUTER_FRAME_FLAG_KEYFRAME,
   encodeBrowserFrame,
   encodeComputerFrameHeader,
 } from "../packages/core/src/index.ts";
-import { DirectViewerRate } from "../apps/host/src/computer/viewer-rate.ts";
 
 function percentile(values: readonly number[], p: number): number {
   if (values.length === 0) return 0;
@@ -37,7 +37,11 @@ function makeSyntheticAnnexBIdr(sizeBytes: number): Buffer {
 }
 
 async function benchWeriftPacketizer(): Promise<Record<string, unknown>> {
-  let weriftMod: { H264Packetizer?: new (opts: Record<string, unknown>) => { packetize(buf: Buffer, ts: number, opts?: { isKeyframe?: boolean }): unknown[] } } | null = null;
+  let weriftMod: {
+    H264Packetizer?: new (
+      opts: Record<string, unknown>,
+    ) => { packetize(buf: Buffer, ts: number, opts?: { isKeyframe?: boolean }): unknown[] };
+  } | null = null;
   try {
     const req = createRequire(resolve(import.meta.dirname, "../apps/host/package.json"));
     weriftMod = req("werift") as typeof weriftMod;
@@ -66,7 +70,7 @@ async function benchWeriftPacketizer(): Promise<Record<string, unknown>> {
       packetCount = pkts.length;
       if (i >= 5) timesUs.push(elapsedUs);
     }
-    const serializationMsAt8Mbps = Number(((kib * 1024 * 8) / 8_000_000 * 1000).toFixed(2));
+    const serializationMsAt8Mbps = Number((((kib * 1024 * 8) / 8_000_000) * 1000).toFixed(2));
     results[`${kib}KiB`] = {
       packetsPerIdr: packetCount,
       packetizeP50Us: percentile(timesUs, 50),
@@ -118,7 +122,15 @@ function benchDirectViewerRate(): Record<string, unknown> {
     for (let s = 1; s <= 5; s++) {
       rate.noteVideo();
       rate.observe(
-        { type: "stream.telemetry", probeSeq: s, rttMs: 40, decodeMs: 4, renderFps: 60, droppedFrames: 0, bufferFrames: 0 },
+        {
+          type: "stream.telemetry",
+          probeSeq: s,
+          rttMs: 40,
+          decodeMs: 4,
+          renderFps: 60,
+          droppedFrames: 0,
+          bufferFrames: 0,
+        },
         base,
         s * 1_000,
       );
@@ -127,7 +139,15 @@ function benchDirectViewerRate(): Record<string, unknown> {
     for (let s = 6; s <= 9; s++) {
       rate.noteVideo();
       rate.observe(
-        { type: "stream.telemetry", probeSeq: s, rttMs: 130, decodeMs: 6, renderFps: 45, droppedFrames: 4, bufferFrames: 7 },
+        {
+          type: "stream.telemetry",
+          probeSeq: s,
+          rttMs: 130,
+          decodeMs: 6,
+          renderFps: 45,
+          droppedFrames: 4,
+          bufferFrames: 7,
+        },
         base,
         s * 1_000,
       );
@@ -137,7 +157,15 @@ function benchDirectViewerRate(): Record<string, unknown> {
     for (let s = 10; s <= 35; s++) {
       rate.noteVideo();
       rate.observe(
-        { type: "stream.telemetry", probeSeq: s, rttMs: 42, decodeMs: 4, renderFps: 60, droppedFrames: 0, bufferFrames: 0 },
+        {
+          type: "stream.telemetry",
+          probeSeq: s,
+          rttMs: 42,
+          decodeMs: 4,
+          renderFps: 60,
+          droppedFrames: 0,
+          bufferFrames: 0,
+        },
         base,
         s * 1_000,
       );

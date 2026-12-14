@@ -972,7 +972,7 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
 
   it("forwards DesktopBrowserBridgeDriver raw input & downscaled screenshot options and deduplicates unchanged stream frames by hash", async () => {
     const receivedPaths: Array<{ url: string; body: Record<string, unknown> }> = [];
-    let frameVersion = 1;
+    const frameVersion = 1;
     const server = createServer((req, res) => {
       if (req.headers.authorization !== "Bearer tok-stream") {
         res.writeHead(401);

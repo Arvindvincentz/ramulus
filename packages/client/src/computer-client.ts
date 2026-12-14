@@ -1007,8 +1007,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             .then(
               (result) => {
                 const bySeq = new Map(result.results.map((r) => [r.seq, r.outcome]));
-                for (let i = 0; i < batch.length; i++) {
-                  const item = batch[i]!;
+                for (const item of batch) {
                   const outcome = bySeq.get(item.envelope.seq);
                   if (outcome?.ok) {
                     if (gen === inputGen) {
@@ -1021,8 +1020,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
                     item.resolve();
                   } else {
                     const code = outcome && !outcome.ok ? outcome.code : "input_aborted";
-                    const message =
-                      outcome && !outcome.ok ? outcome.message : "Computer control batch aborted";
+                    const message = outcome && !outcome.ok ? outcome.message : "Computer control batch aborted";
                     const err = Object.assign(new Error(message), { code });
                     item.reject(err);
                     if (gen === inputGen) {
@@ -1462,8 +1460,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             ? globalThis.location.protocol
             : "";
         const isHttpsPage = pageProtocol === "https:";
-        const rank = (kind: ComputerDirectMediaCandidate["kind"]) =>
-          kind === "loopback" ? 0 : kind === "lan" ? 1 : 2;
+        const rank = (kind: ComputerDirectMediaCandidate["kind"]) => (kind === "loopback" ? 0 : kind === "lan" ? 1 : 2);
         return [...candidates]
           .filter((c) => {
             // Browsers block ws:// from https:// pages except loopback (RFC / secure context rule).
@@ -1509,20 +1506,18 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           try {
             ws = await Promise.any(
               eligibleDirect.map((cand) =>
-                openWebSocketWithTimeout(cand.url, directProtocols, raceAbort.signal, raceTimeoutMs).then(
-                  (opened) => {
-                    if (raceAbort.signal.aborted) {
-                      try {
-                        opened.close();
-                      } catch {
-                        // ignore
-                      }
-                      throw new Error("Lost direct candidate race");
+                openWebSocketWithTimeout(cand.url, directProtocols, raceAbort.signal, raceTimeoutMs).then((opened) => {
+                  if (raceAbort.signal.aborted) {
+                    try {
+                      opened.close();
+                    } catch {
+                      // ignore
                     }
-                    raceAbort.abort();
-                    return opened;
-                  },
-                ),
+                    throw new Error("Lost direct candidate race");
+                  }
+                  raceAbort.abort();
+                  return opened;
+                }),
               ),
             );
           } catch {

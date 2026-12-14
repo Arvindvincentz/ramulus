@@ -35,8 +35,7 @@ export function browserLiveFrames(
     if (!canStream()) return close();
     if (
       next &&
-      (next.mime !== "image/jpeg" ||
-        (!next.jpeg && next.dataBase64.length > Math.ceil(BROWSER_FRAME_LIMIT / 3) * 4))
+      (next.mime !== "image/jpeg" || (!next.jpeg && next.dataBase64.length > Math.ceil(BROWSER_FRAME_LIMIT / 3) * 4))
     ) {
       return close();
     }

@@ -174,12 +174,7 @@ impl DaemonIpcV2Backend {
     }
 
     pub fn spawn_relay_event_bridge(&self, server: Arc<IpcV2Server>) {
-        let Some(mut rx) = self
-            .relay_events_rx
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .take()
-        else {
+        let Some(mut rx) = self.relay_events_rx.lock().unwrap_or_else(|p| p.into_inner()).take() else {
             return;
         };
         tokio::spawn(async move {
@@ -446,10 +441,7 @@ impl DaemonIpcV2Backend {
                         );
                     }
                     RtcPeerEvent::Closed { peer_id, reason } => {
-                        let meta = peer_meta
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .remove(&peer_id);
+                        let meta = peer_meta.lock().unwrap_or_else(|p| p.into_inner()).remove(&peer_id);
                         if let Some(ref m) = meta {
                             if let Some(holds) = lease_fastpath.revoke_actor_disconnect(
                                 &m.session_id,
@@ -491,13 +483,18 @@ impl DaemonIpcV2Backend {
                             ))
                         });
                         match fast_decision {
-                            Some((session_id, actor_id, device_grant_id, FastPathDecision::Execute {
-                                seq,
-                                lease_id,
-                                target_id,
-                                action_kind,
-                                input,
-                            })) => match server.enqueue_session_input_rx(session_id.clone(), input) {
+                            Some((
+                                session_id,
+                                actor_id,
+                                device_grant_id,
+                                FastPathDecision::Execute {
+                                    seq,
+                                    lease_id,
+                                    target_id,
+                                    action_kind,
+                                    input,
+                                },
+                            )) => match server.enqueue_session_input_rx(session_id.clone(), input) {
                                 Ok(reply_rx) => {
                                     let rtc_reply = Arc::clone(&rtc_manager);
                                     let audit_reply = Arc::clone(&audit_buffer);
@@ -556,12 +553,17 @@ impl DaemonIpcV2Backend {
                                     let _ = rtc_manager.send_control_json(&peer_id, reply).await;
                                 }
                             },
-                            Some((_, _, _, FastPathDecision::Reject {
-                                seq,
-                                code,
-                                message,
-                                expired_holds,
-                            })) => {
+                            Some((
+                                _,
+                                _,
+                                _,
+                                FastPathDecision::Reject {
+                                    seq,
+                                    code,
+                                    message,
+                                    expired_holds,
+                                },
+                            )) => {
                                 if let Some(holds) = expired_holds {
                                     Self::release_revoked_holds_via_server(&server, holds);
                                 }
@@ -2989,18 +2991,15 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .await
             .map_err(|e| RpcError::internal(format!("failed to subscribe stream {stream_id}: {e}")))?;
 
-        self.rtc_peer_meta
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(
-                peer_id.clone(),
-                RtcPeerMeta {
-                    session_id: session_id.clone(),
-                    stream_id: stream_id.clone(),
-                    actor_id,
-                    device_grant_id: device_grant_id.clone(),
-                },
-            );
+        self.rtc_peer_meta.lock().unwrap_or_else(|p| p.into_inner()).insert(
+            peer_id.clone(),
+            RtcPeerMeta {
+                session_id: session_id.clone(),
+                stream_id: stream_id.clone(),
+                actor_id,
+                device_grant_id: device_grant_id.clone(),
+            },
+        );
 
         let peer_cfg = RtcPeerConfig {
             peer_id: peer_id.clone(),
@@ -3218,10 +3217,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         let sync: HumanLeaseSyncParams = serde_json::from_value(params)
             .map_err(|e| RpcError::invalid_params(format!("invalid media.lease.sync params: {e}")))?;
         let lease_id = sync.lease_id.clone();
-        let prev = self
-            .lease_fastpath
-            .sync_lease(sync)
-            .map_err(RpcError::invalid_params)?;
+        let prev = self.lease_fastpath.sync_lease(sync).map_err(RpcError::invalid_params)?;
         let mut released_keys = 0usize;
         let mut released_buttons = 0usize;
         if let Some(holds) = prev {
@@ -3274,12 +3270,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 }
 
 fn fast_path_error_code(err: &RpcError) -> &'static str {
-    if let Some(code) = err
-        .data
-        .as_ref()
-        .and_then(|d| d.get("code"))
-        .and_then(Value::as_str)
-    {
+    if let Some(code) = err.data.as_ref().and_then(|d| d.get("code")).and_then(Value::as_str) {
         return match code {
             "stale_epoch" => "stale_epoch",
             "target_lost" => "target_lost",

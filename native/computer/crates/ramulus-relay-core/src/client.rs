@@ -282,11 +282,12 @@ async fn connect_relay_ws(
         for cert in native.certs {
             let _ = roots.add(cert);
         }
-        let tls_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| anyhow!("rustls protocol versions error: {e}"))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls_cfg =
+            rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+                .with_safe_default_protocol_versions()
+                .map_err(|e| anyhow!("rustls protocol versions error: {e}"))?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
         let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_cfg));
         let server_name = rustls::pki_types::ServerName::try_from(host.clone())
             .map_err(|_| anyhow!("invalid TLS server name: {host}"))?;
@@ -787,16 +788,7 @@ fn spawn_loopback_http_handler(
             .to_owned();
         let headers = parse_header_pairs(head.get("headers"));
 
-        match proxy_loopback_http(
-            &local_http_origin,
-            &method,
-            &path,
-            &headers,
-            &body,
-            &peer_pub_b64,
-        )
-        .await
-        {
+        match proxy_loopback_http(&local_http_origin, &method, &path, &headers, &body, &peer_pub_b64).await {
             Ok((status, status_text, resp_headers, resp_body)) => {
                 // Zero-UDS-copy media fast-path: if Node.js Host authorizes and returns
                 // `x-ramulus-rust-media-stream: <streamId>`, stream directly from Rust media hub!
@@ -822,10 +814,11 @@ fn spawn_loopback_http_handler(
                         MuxFrameType::Head,
                         &serde_json::to_vec(&resp_head).unwrap_or_default(),
                     ) {
-                        scheduler
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .enqueue_wire(stream_id, PriorityTier::P1Interactive, head_wire);
+                        scheduler.lock().unwrap_or_else(|p| p.into_inner()).enqueue_wire(
+                            stream_id,
+                            PriorityTier::P1Interactive,
+                            head_wire,
+                        );
                         sched_notify.notify_one();
                     }
                     let caps = SubscriberCapabilities {
@@ -854,10 +847,11 @@ fn spawn_loopback_http_handler(
                         }
                     }
                     if let Ok(end_wire) = encode_mux_frame(stream_id, MuxFrameType::End, &[]) {
-                        scheduler
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .enqueue_wire(stream_id, PriorityTier::P1Interactive, end_wire);
+                        scheduler.lock().unwrap_or_else(|p| p.into_inner()).enqueue_wire(
+                            stream_id,
+                            PriorityTier::P1Interactive,
+                            end_wire,
+                        );
                         sched_notify.notify_one();
                     }
                     return;
@@ -883,10 +877,11 @@ fn spawn_loopback_http_handler(
                     MuxFrameType::Head,
                     &serde_json::to_vec(&resp_head).unwrap_or_default(),
                 ) {
-                    scheduler
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .enqueue_wire(stream_id, PriorityTier::P1Interactive, head_wire);
+                    scheduler.lock().unwrap_or_else(|p| p.into_inner()).enqueue_wire(
+                        stream_id,
+                        PriorityTier::P1Interactive,
+                        head_wire,
+                    );
                 }
                 if !resp_body.is_empty() {
                     let _ = scheduler
@@ -904,10 +899,11 @@ fn spawn_loopback_http_handler(
             }
             Err(err) => {
                 if let Ok(wire) = encode_mux_frame(stream_id, MuxFrameType::Reset, err.to_string().as_bytes()) {
-                    scheduler
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .enqueue_wire(stream_id, PriorityTier::P0Control, wire);
+                    scheduler.lock().unwrap_or_else(|p| p.into_inner()).enqueue_wire(
+                        stream_id,
+                        PriorityTier::P0Control,
+                        wire,
+                    );
                     sched_notify.notify_one();
                 }
             }
@@ -933,7 +929,10 @@ async fn proxy_loopback_http(
     let mut req_buf = format!("{method} {path} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n");
     req_buf.push_str(&format!("X-Ramulus-Relay-Peer-Key: {peer_pub_b64}\r\n"));
     for (k, v) in headers {
-        if k.eq_ignore_ascii_case("host") || k.eq_ignore_ascii_case("connection") || k.eq_ignore_ascii_case("content-length") {
+        if k.eq_ignore_ascii_case("host")
+            || k.eq_ignore_ascii_case("connection")
+            || k.eq_ignore_ascii_case("content-length")
+        {
             continue;
         }
         req_buf.push_str(&format!("{k}: {v}\r\n"));

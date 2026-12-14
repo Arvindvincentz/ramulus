@@ -558,10 +558,7 @@ pub fn parse_fast_path_input_envelope(raw_text: &str) -> Option<FastPathInputEnv
     }
     let seq = val.get("seq").and_then(Value::as_u64)?;
     let lease_id = val.get("leaseId").and_then(Value::as_str)?.to_owned();
-    let preserve_host_pointer = val
-        .get("preserveHostPointer")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let preserve_host_pointer = val.get("preserveHostPointer").and_then(Value::as_bool).unwrap_or(false);
     let raw_action = val.get("action")?.clone();
     let action_kind = raw_action.get("kind").and_then(Value::as_str)?.to_owned();
     let action_geometry_epoch = raw_action
@@ -584,12 +581,7 @@ fn build_session_input_kind(env: &FastPathInputEnvelope, lease: &ActiveHumanLeas
     let modifiers: Vec<String> = action
         .get("modifiers")
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+        .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default();
 
     match env.action_kind.as_str() {
@@ -612,12 +604,10 @@ fn build_session_input_kind(env: &FastPathInputEnvelope, lease: &ActiveHumanLeas
             let key = action.get("key").and_then(Value::as_str).map(str::to_owned);
             let code = action.get("code").and_then(Value::as_str).map(str::to_owned);
             let repeat = action.get("repeat").and_then(Value::as_bool);
-            let keys = action.get("keys").and_then(Value::as_array).map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            });
+            let keys = action
+                .get("keys")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_owned).collect());
             Some(SessionInputKind::Key(InputKeyParams {
                 target_id: lease.target_id.clone(),
                 session_id: Some(lease.session_id.clone()),
@@ -944,7 +934,16 @@ mod tests {
     fn audit_batch_coalesces_transient_moves_and_keeps_discrete_events() {
         let buf = AuditBatchBuffer::new();
         for i in 0..5 {
-            buf.record("cs-1", "cl-1", "u-1", "display:1", Some("dg-1"), "pointer_move", "ok", 1000 + i);
+            buf.record(
+                "cs-1",
+                "cl-1",
+                "u-1",
+                "display:1",
+                Some("dg-1"),
+                "pointer_move",
+                "ok",
+                1000 + i,
+            );
         }
         buf.record("cs-1", "cl-1", "u-1", "display:1", Some("dg-1"), "click", "ok", 1010);
         buf.record("cs-1", "cl-1", "u-1", "display:1", Some("dg-1"), "click", "ok", 1020);

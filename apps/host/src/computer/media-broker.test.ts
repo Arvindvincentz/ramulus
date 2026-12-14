@@ -143,7 +143,9 @@ class FakeIpc extends EventEmitter {
       peerId: String(params.peerId),
       type: "answer" as const,
       sdp: "v=0\r\ns=rust-str0m\r\n",
-      candidates: [{ candidate: "candidate:1 1 UDP 2130706431 192.168.1.5 50000 typ host", sdpMid: "0", sdpMLineIndex: 0 }],
+      candidates: [
+        { candidate: "candidate:1 1 UDP 2130706431 192.168.1.5 50000 typ host", sdpMid: "0", sdpMLineIndex: 0 },
+      ],
       codec: params.preferHevc ? "hevc_annexb" : "h264_annexb",
     };
   }
@@ -171,12 +173,34 @@ class FakeIpc extends EventEmitter {
     this.directConfigureCalls.push(params);
     return {
       candidates: [
-        { scope: "loopback" as const, url: "ws://127.0.0.1:49900/media", ip: "127.0.0.1", port: 49900, protocol: "ramulus-computer-flow-v2" },
+        {
+          scope: "loopback" as const,
+          url: "ws://127.0.0.1:49900/media",
+          ip: "127.0.0.1",
+          port: 49900,
+          protocol: "ramulus-computer-flow-v2",
+        },
         ...(params.bindLan
-          ? [{ scope: "lan" as const, url: "ws://192.168.1.9:49900/media", ip: "192.168.1.9", port: 49900, protocol: "ramulus-computer-flow-v2" }]
+          ? [
+              {
+                scope: "lan" as const,
+                url: "ws://192.168.1.9:49900/media",
+                ip: "192.168.1.9",
+                port: 49900,
+                protocol: "ramulus-computer-flow-v2",
+              },
+            ]
           : []),
         ...(params.bindTailscale
-          ? [{ scope: "tailscale" as const, url: "ws://100.78.44.9:49900/media", ip: "100.78.44.9", port: 49900, protocol: "ramulus-computer-flow-v2" }]
+          ? [
+              {
+                scope: "tailscale" as const,
+                url: "ws://100.78.44.9:49900/media",
+                ip: "100.78.44.9",
+                port: 49900,
+                protocol: "ramulus-computer-flow-v2",
+              },
+            ]
           : []),
       ],
     };

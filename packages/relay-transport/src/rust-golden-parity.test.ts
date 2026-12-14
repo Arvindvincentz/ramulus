@@ -1,11 +1,12 @@
 // Cross-language golden vector parity test proving 100% wire interoperability
 // between Rust `ramulus-relay-core` (Noise XX + 9B RelayMux + 4B sid + Ed25519 auth)
 // and TypeScript `@ramulus/relay-transport` / `@libp2p/noise`.
-import { describe, expect, it } from "vitest";
+
 import { publicKeyFromRaw } from "@libp2p/crypto/keys";
-import { StreamMessageEvent, TypedEventEmitter } from "@libp2p/interface";
 import type { MessageStream, MessageStreamEvents } from "@libp2p/interface";
+import { StreamMessageEvent, TypedEventEmitter } from "@libp2p/interface";
 import { pureJsCrypto } from "@libp2p/noise/crypto";
+import { describe, expect, it } from "vitest";
 import { importRelayKey, relayPublicKey, signRelayHostChallenge, verifyRelayHostAuth } from "./channel.ts";
 import { RelayMux } from "./mux.ts";
 import { decodeSessionFrame, encodeSessionFrame, RELAY_PROTOCOL } from "./routing.ts";

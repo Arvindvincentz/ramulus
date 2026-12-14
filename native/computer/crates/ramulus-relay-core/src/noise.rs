@@ -319,7 +319,13 @@ impl CipherState {
         let cipher = ChaCha20Poly1305::new(&Key::from(*k));
         let n = noise_nonce(self.nonce);
         let ct = cipher
-            .encrypt(&Nonce::from(n), Payload { msg: plaintext, aad: ad })
+            .encrypt(
+                &Nonce::from(n),
+                Payload {
+                    msg: plaintext,
+                    aad: ad,
+                },
+            )
             .map_err(|_| anyhow!("ChaCha20Poly1305 encrypt failed"))?;
         self.nonce += 1;
         Ok(ct)
@@ -335,7 +341,13 @@ impl CipherState {
         let cipher = ChaCha20Poly1305::new(&Key::from(*k));
         let n = noise_nonce(self.nonce);
         let pt = cipher
-            .decrypt(&Nonce::from(n), Payload { msg: ciphertext, aad: ad })
+            .decrypt(
+                &Nonce::from(n),
+                Payload {
+                    msg: ciphertext,
+                    aad: ad,
+                },
+            )
             .map_err(|_| anyhow!("ChaCha20Poly1305 decrypt authentication failed"))?;
         self.nonce += 1;
         Ok(pt)
@@ -496,7 +508,13 @@ impl NoiseXxHandshake {
     pub fn responder(identity: SigningKey, host_id: &str) -> Result<Self> {
         let s_raw = random_bytes_32()?;
         let prologue = format!("ramulus-relay-v2:{host_id}");
-        Ok(Self::with_static_secret(false, identity, prologue.as_bytes(), s_raw, None))
+        Ok(Self::with_static_secret(
+            false,
+            identity,
+            prologue.as_bytes(),
+            s_raw,
+            None,
+        ))
     }
 
     pub fn initiator(identity: SigningKey, host_id: &str, expected_host_pub: Option<[u8; 32]>) -> Result<Self> {
@@ -615,7 +633,10 @@ impl NoiseXxHandshake {
         if !self.initiator {
             bail!("read_message_b requires initiator role");
         }
-        let e = self.e.as_ref().ok_or_else(|| anyhow!("missing initiator ephemeral key"))?;
+        let e = self
+            .e
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing initiator ephemeral key"))?;
         if message.len() < 32 {
             bail!("Noise message B too short");
         }
@@ -632,7 +653,9 @@ impl NoiseXxHandshake {
             bail!("Noise message B truncated static key");
         }
         let rs_vec = self.ss.decrypt_and_hash(&message[32..32 + s_len])?;
-        let rs: [u8; 32] = rs_vec.try_into().map_err(|_| anyhow!("invalid remote static key length"))?;
+        let rs: [u8; 32] = rs_vec
+            .try_into()
+            .map_err(|_| anyhow!("invalid remote static key length"))?;
         self.rs = Some(rs);
         // es (initiator: dh(e, rs))
         let es = Self::dh(e, &rs);
@@ -682,13 +705,18 @@ impl NoiseXxHandshake {
         if self.initiator {
             bail!("read_message_c requires responder role");
         }
-        let e = self.e.as_ref().ok_or_else(|| anyhow!("missing responder ephemeral key"))?;
+        let e = self
+            .e
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing responder ephemeral key"))?;
         let s_len = 32 + if self.ss.cs.has_key() { NOISE_TAG_BYTES } else { 0 };
         if message.len() < s_len {
             bail!("Noise message C truncated static key");
         }
         let rs_vec = self.ss.decrypt_and_hash(&message[..s_len])?;
-        let rs: [u8; 32] = rs_vec.try_into().map_err(|_| anyhow!("invalid remote static key length"))?;
+        let rs: [u8; 32] = rs_vec
+            .try_into()
+            .map_err(|_| anyhow!("invalid remote static key length"))?;
         self.rs = Some(rs);
         // se (responder: dh(e, rs))
         let se = Self::dh(e, &rs);

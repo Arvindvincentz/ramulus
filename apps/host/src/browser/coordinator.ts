@@ -1908,7 +1908,8 @@ export class BrowserCoordinator {
         }
         if (msg?.type === "back") void this.back(sessionId, actor).catch(() => {});
         else if (msg?.type === "forward") void this.forward(sessionId, actor).catch(() => {});
-        else if (msg?.type === "reload") void this.reload(sessionId, { hard: Boolean(msg.hard) }, actor).catch(() => {});
+        else if (msg?.type === "reload")
+          void this.reload(sessionId, { hard: Boolean(msg.hard) }, actor).catch(() => {});
       } catch {
         // ignore malformed message
       }

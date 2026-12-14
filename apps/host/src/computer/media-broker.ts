@@ -286,7 +286,10 @@ export class MediaBroker {
       closed: boolean;
     }
   >();
-  private readonly directTicketActors = new Map<string, { sessionId: string; actor: ComputerActor; expiresAt: number }>();
+  private readonly directTicketActors = new Map<
+    string,
+    { sessionId: string; actor: ComputerActor; expiresAt: number }
+  >();
   private directCandidates: DaemonMediaDirectCandidate[] = [];
   private directConfiguredScopeKey: string | null = null;
   private readonly actorConnections = new Map<string, Set<string>>();
@@ -471,7 +474,10 @@ export class MediaBroker {
       if (!entry.subscribed) {
         try {
           if (entry.publicDirect) this.directMediaGrant(entry.sessionId, entry.actor, entry.managed);
-          this.coordinator.assertSessionViewable(this.coordinator.getSession(entry.sessionId, entry.actor), entry.actor);
+          this.coordinator.assertSessionViewable(
+            this.coordinator.getSession(entry.sessionId, entry.actor),
+            entry.actor,
+          );
         } catch {
           this.closeRustWebRtcPeer(ev.peerId, true);
           return;
@@ -1592,9 +1598,7 @@ export class MediaBroker {
         if (entry.closed || !this.ipc.isConnected()) return;
         const decoded = decodeComputerStreamPacket(packet);
         if (decoded && decoded.packetType === COMPUTER_STREAM_PACKET_CONTROL) {
-          void this.ipc
-            .mediaRtcSendControl({ peerId, json: textDecoder.decode(decoded.payload) })
-            .catch(() => {});
+          void this.ipc.mediaRtcSendControl({ peerId, json: textDecoder.decode(decoded.payload) }).catch(() => {});
         }
       },
       close: () => {

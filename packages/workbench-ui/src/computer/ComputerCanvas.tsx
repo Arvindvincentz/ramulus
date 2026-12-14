@@ -418,6 +418,23 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
     pendingVideoRef.current = null;
   }, []);
 
+  const clearDetailOverlay = useCallback(() => {
+    const detail = detailCanvasRef.current;
+    if (detail && detail.width > 0 && detail.height > 0) {
+      detail.getContext("2d")?.clearRect?.(0, 0, detail.width, detail.height);
+    }
+    detailLayerMetaRef.current = {
+      generation: generationRef.current,
+      geometryEpoch: incomingEpochRef.current ?? 0,
+      baseFrameSeq: 0,
+      active: false,
+    };
+    if (detailVisibleRef.current) {
+      detailVisibleRef.current = false;
+      setDetailVisible(false);
+    }
+  }, []);
+
   const presentVideoFrame = useCallback(
     ({ frame, codec, decodeMs, readyAt, order, epoch }: PreviewVideoFrame) => {
       try {
@@ -448,7 +465,7 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
         if (snapshotFrameRef.current !== frame) frame.close();
       }
     },
-    [paintSurface, recordRenderedFrame],
+    [clearDetailOverlay, paintSurface, recordRenderedFrame],
   );
 
   const queueVideoFrame = useCallback(
@@ -499,23 +516,6 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
       decoderWaitKeyRef.current = true;
     }
   }, [cancelPendingVideo]);
-
-  const clearDetailOverlay = useCallback(() => {
-    const detail = detailCanvasRef.current;
-    if (detail && detail.width > 0 && detail.height > 0) {
-      detail.getContext("2d")?.clearRect?.(0, 0, detail.width, detail.height);
-    }
-    detailLayerMetaRef.current = {
-      generation: generationRef.current,
-      geometryEpoch: incomingEpochRef.current ?? 0,
-      baseFrameSeq: 0,
-      active: false,
-    };
-    if (detailVisibleRef.current) {
-      detailVisibleRef.current = false;
-      setDetailVisible(false);
-    }
-  }, []);
 
   const paintDetailLayer = useCallback(
     (
@@ -827,7 +827,12 @@ export const ComputerCanvas = forwardRef<ComputerCanvasHandle, ComputerCanvasPro
             paintedOrderRef.current = order;
             const decodeMs = performance.now() - t0;
             playbackRef.current.onFramePresented?.({ frameSeq: stream.meta.frameSeq, decodeMs });
-            recordRenderedFrame(codec, decodeMs, stream.roi ? stream.roi.fullWidth : width, stream.roi ? stream.roi.fullHeight : height);
+            recordRenderedFrame(
+              codec,
+              decodeMs,
+              stream.roi ? stream.roi.fullWidth : width,
+              stream.roi ? stream.roi.fullHeight : height,
+            );
           }
           return paintedDetail;
         }

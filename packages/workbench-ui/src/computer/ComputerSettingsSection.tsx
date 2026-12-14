@@ -790,8 +790,12 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
         <Disclosure
           variant="section"
           className="set-disc-in-group"
-          summary={t("computer.settings.advanced")}
-          trailing={<span className="set-sub">{t("computer.settings.advanced.lead")}</span>}
+          summary={
+            <span className="comp-adv-toggle-copy">
+              <b>{t("computer.settings.advanced")}</b>
+              <span>{t("computer.settings.advanced.lead")}</span>
+            </span>
+          }
         >
           <div className="comp-adv-body">
             {/* Live Stream Telemetry & Full-Stage Diagnostics HUD */}
@@ -806,15 +810,25 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
               <div className="comp-diag-badges">
                 <span className="comp-diag-pill">
                   <small>{t("computer.diagnostics.transport")}</small>
-                  <b>{telemetry?.transport ?? "—"}</b>
+                  <b>
+                    {telemetry?.transport === "local_ws" || telemetry?.transport === "direct_ws"
+                      ? t("computer.transport.localWs")
+                      : telemetry?.transport === "relay_http" ||
+                          telemetry?.transport === "relay_ws" ||
+                          telemetry?.transport === "relay_abr"
+                        ? t("computer.transport.relayAbr")
+                        : telemetry?.transport === "webrtc_p2p"
+                          ? "WebRTC P2P"
+                          : telemetry?.transport === "webrtc_turn"
+                            ? "WebRTC TURN"
+                            : telemetry?.transport === "webrtc"
+                              ? "WebRTC"
+                              : (telemetry?.transport ?? "—")}
+                  </b>
                 </span>
                 <span className="comp-diag-pill">
                   <small>{t("computer.diagnostics.render")}</small>
-                  <b>
-                    {telemetry?.renderMode
-                      ? t(`computer.diagnostics.render.${telemetry.renderMode}`)
-                      : "—"}
-                  </b>
+                  <b>{telemetry?.renderMode ? t(`computer.diagnostics.render.${telemetry.renderMode}`) : "—"}</b>
                 </span>
                 <span className="comp-diag-pill">
                   <small>{t("computer.diagnostics.resolution")}</small>
@@ -868,9 +882,7 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
                   <span>{t("computer.diagnostics.stages")}</span>
                   <span className="comp-diag-limiter">
                     <small>{t("computer.diagnostics.limiter")}:</small>{" "}
-                    <b>
-                      {t(`computer.diagnostics.limiter.${telemetry?.limiterReason ?? "none"}`)}
-                    </b>
+                    <b>{t(`computer.diagnostics.limiter.${telemetry?.limiterReason ?? "none"}`)}</b>
                   </span>
                 </div>
                 {(
@@ -888,10 +900,7 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
                     <div key={stageKey} className="comp-diag-row">
                       <span>{t(`computer.diagnostics.stage.${stageKey}`)}</span>
                       <div className="comp-diag-bar" aria-hidden="true">
-                        <i
-                          style={{ width: `${pct}%` }}
-                          data-warn={ms >= 20 ? "true" : undefined}
-                        />
+                        <i style={{ width: `${pct}%` }} data-warn={ms >= 20 ? "true" : undefined} />
                       </div>
                       <span className="num">{`${ms.toFixed(1)} ms`}</span>
                     </div>

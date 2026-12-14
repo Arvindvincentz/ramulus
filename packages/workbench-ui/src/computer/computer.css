@@ -2039,13 +2039,13 @@ button.comp-hud-stop {
   border-radius: var(--radius-pill);
   background: var(--raised);
   border: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--text-micro);
   line-height: 1.4;
 }
 
 .comp-diag-pill small {
   color: var(--secondary);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
 }
 
 .comp-diag-stages {
@@ -2062,7 +2062,7 @@ button.comp-hud-stop {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
 }
 
@@ -2077,16 +2077,23 @@ button.comp-hud-stop {
 
 .comp-diag-row {
   display: grid;
-  grid-template-columns: 76px 1fr 52px;
+  grid-template-columns: 84px minmax(0, 1fr) 68px;
   gap: 8px;
   align-items: center;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   color: var(--secondary);
+}
+
+.comp-diag-row > span:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .comp-diag-row > span:last-child {
   text-align: right;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .comp-diag-bar {

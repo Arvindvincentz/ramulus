@@ -55,9 +55,36 @@ hmac = "0.12"
 rusty-opus = "1.2"
 
 [profile.release]
+# Optimize control-plane/IPC/handshake crates for binary size ("s") while keeping
+# hot media, codec, audio, and packet-crypto crates at full -O3 below.
+opt-level = "s"
 strip = "symbols"
 lto = "fat"
 codegen-units = 1
+
+[profile.release.package.ramulus-media-core]
+opt-level = 3
+
+[profile.release.package.ramulus-media-rtc]
+opt-level = 3
+
+[profile.release.package.ramulus-media-transport]
+opt-level = 3
+
+[profile.release.package.ramulus-media-browser]
+opt-level = 3
+
+[profile.release.package.ramulus-relay-core]
+opt-level = 3
+
+[profile.release.package.rusty-opus]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
 
 [profile.release.build-override]
 strip = "none"
