@@ -14,6 +14,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
+use bytes::Bytes;
+use ramulus_media_core::{
+    DemandSummary, EncodedCodec as MediaEncodedCodec, MediaFrame, MediaFrameMeta, MediaSubscription, RenditionId,
+    SourceKind, SubscriberCapabilities, SubscriberHub,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, Mutex, Notify, RwLock};
 
@@ -47,6 +52,7 @@ pub enum EncodedCodec {
     PngLossless = 3,
     Jpeg = 4,
     AudioPcm16 = 5,
+    AudioOpus = 6,
 }
 
 impl EncodedCodec {
@@ -58,6 +64,7 @@ impl EncodedCodec {
             Self::PngLossless => "png_lossless",
             Self::Jpeg => "jpeg",
             Self::AudioPcm16 => "audio_pcm16",
+            Self::AudioOpus => "audio_opus",
         }
     }
 
@@ -69,8 +76,25 @@ impl EncodedCodec {
             3 => Some(Self::PngLossless),
             4 => Some(Self::Jpeg),
             5 => Some(Self::AudioPcm16),
+            6 => Some(Self::AudioOpus),
             _ => None,
         }
+    }
+
+    pub const fn to_media_codec(self) -> MediaEncodedCodec {
+        match self {
+            Self::H264AnnexB => MediaEncodedCodec::H264AnnexB,
+            Self::HevcAnnexB => MediaEncodedCodec::HevcAnnexB,
+            Self::WebpLossless => MediaEncodedCodec::WebpLossless,
+            Self::PngLossless => MediaEncodedCodec::PngLossless,
+            Self::Jpeg => MediaEncodedCodec::Jpeg,
+            Self::AudioPcm16 => MediaEncodedCodec::AudioPcm16,
+            Self::AudioOpus => MediaEncodedCodec::AudioOpus,
+        }
+    }
+
+    pub const fn is_audio(self) -> bool {
+        matches!(self, Self::AudioPcm16 | Self::AudioOpus)
     }
 
     pub fn from_preference(pref: &str) -> Self {
@@ -424,7 +448,10 @@ struct StreamShared {
     lossless_delay_ms: AtomicU64,
     idle_encoder_release_s: AtomicU64,
     geometry_epoch: AtomicU32,
+    generation: AtomicU32,
     frame_seq: AtomicU32,
+    last_video_frame_seq: AtomicU32,
+    region_rev: AtomicU32,
     audio_seq: AtomicU32,
     dropped_frames: AtomicU64,
     idle_paused: AtomicBool,
@@ -435,11 +462,35 @@ struct StreamShared {
     subscribers: std::sync::Mutex<Vec<SubscriberSlot>>,
     subscriber_count: AtomicUsize,
     next_subscriber_id: AtomicU64,
+    media_hub: Arc<SubscriberHub>,
     wake: Notify,
 }
 
 impl StreamShared {
-    async fn fan_out_async(&self, packet: StreamFramePacket) {
+    fn total_subscriber_count(&self) -> usize {
+        self.subscriber_count.load(Ordering::Acquire) + self.media_hub.subscriber_count()
+    }
+
+    /// True iff at least one active UDS Media Pipe subscriber or in-process `SubscriberHub`
+    /// subscriber actually consumes static lossless refreshes.
+    fn any_subscriber_wants_lossless(&self) -> bool {
+        if self.subscriber_count.load(Ordering::Acquire) > 0 {
+            return true;
+        }
+        let snap = self.media_hub.capabilities_snapshot();
+        DemandSummary::from_subscribers(snap.values(), false).needs_lossless
+    }
+
+    async fn fan_out_async(&self, packet: StreamFramePacket, media_frame: Option<MediaFrame>) {
+        if let Some(frame) = media_frame {
+            let report = self.media_hub.dispatch(&frame);
+            if report.request_keyframe_primary || report.request_keyframe_observer {
+                self.keyframe_requested.store(true, Ordering::Release);
+            }
+            if report.dropped > 0 {
+                self.dropped_frames.fetch_add(report.dropped as u64, Ordering::Relaxed);
+            }
+        }
         let mut subs = self.subscribers.lock().unwrap_or_else(|p| p.into_inner());
         Self::deliver(
             &mut subs,
@@ -459,8 +510,8 @@ impl StreamShared {
     ) {
         subs.retain(|slot| !slot.video_tx.is_closed());
         subscriber_count.store(subs.len(), Ordering::Release);
-        if packet.meta.codec == EncodedCodec::AudioPcm16 {
-            // Audio rides its own bounded channel so bursty PCM packets can never
+        if packet.meta.codec.is_audio() {
+            // Audio rides its own bounded channel so bursty audio packets can never
             // displace video frames or trigger video IDR recovery storms.
             for slot in subs.iter_mut() {
                 let _ = slot.audio_tx.try_send(packet.clone());
@@ -621,7 +672,10 @@ impl StreamEngine {
             lossless_delay_ms: AtomicU64::new(params.lossless_delay_ms.unwrap_or(DEFAULT_LOSSLESS_DELAY_MS)),
             idle_encoder_release_s: AtomicU64::new(self.default_idle_release_s.load(Ordering::Relaxed)),
             geometry_epoch: AtomicU32::new(initial_epoch),
+            generation: AtomicU32::new(1),
             frame_seq: AtomicU32::new(0),
+            last_video_frame_seq: AtomicU32::new(0),
+            region_rev: AtomicU32::new(0),
             audio_seq: AtomicU32::new(0),
             dropped_frames: AtomicU64::new(0),
             idle_paused: AtomicBool::new(false),
@@ -632,6 +686,7 @@ impl StreamEngine {
             subscribers: std::sync::Mutex::new(Vec::new()),
             subscriber_count: AtomicUsize::new(0),
             next_subscriber_id: AtomicU64::new(1),
+            media_hub: Arc::new(SubscriberHub::new()),
             wake: Notify::new(),
         });
 
@@ -657,6 +712,45 @@ impl StreamEngine {
             codec: config.preferred_codec.as_str().to_owned(),
             geometry_epoch: initial_epoch,
         })
+    }
+
+    /// Subscribe directly in-process via zero-copy `Bytes` (`ramulus-media-core::SubscriberHub`),
+    /// bypassing the UDS Media Pipe for `ramulus-media-rtc`, `ramulus-media-transport`, and `ramulus-relay-core`.
+    pub async fn subscribe_media(
+        &self,
+        stream_id: &str,
+        caps: SubscriberCapabilities,
+        device_grant_id: Option<String>,
+        rendition: RenditionId,
+    ) -> Result<MediaSubscription> {
+        let shared = {
+            let guard = self.streams.lock().await;
+            guard
+                .get(stream_id)
+                .map(|m| Arc::clone(&m.shared))
+                .ok_or_else(|| anyhow!("unknown stream_id: {stream_id}"))?
+        };
+        if shared.closed.load(Ordering::Acquire) {
+            bail!("stream {stream_id} is closed");
+        }
+        let sub = shared.media_hub.subscribe(caps, device_grant_id, rendition);
+        shared.keyframe_requested.store(true, Ordering::Release);
+        shared.wake.notify_one();
+        Ok(sub)
+    }
+
+    /// Instantly revoke every in-process media subscription belonging to `device_grant_id`.
+    pub async fn revoke_device_media(&self, device_grant_id: &str) -> usize {
+        let guard = self.streams.lock().await;
+        let mut total = 0;
+        for managed in guard.values() {
+            let removed = managed.shared.media_hub.revoke_device(device_grant_id);
+            if removed > 0 {
+                total += removed;
+                managed.shared.wake.notify_one();
+            }
+        }
+        total
     }
 
     pub async fn subscribe(&self, stream_id: &str) -> Result<StreamSubscription> {
@@ -740,6 +834,7 @@ impl StreamEngine {
             .lossless_delay_ms
             .is_some_and(|delay| shared.lossless_delay_ms.swap(delay, Ordering::AcqRel) != delay);
         if config_changed || delay_changed {
+            shared.generation.fetch_add(1, Ordering::AcqRel);
             shared.pending_reconfigure.store(true, Ordering::Release);
         }
         if let Some(roi) = update.roi {
@@ -842,7 +937,7 @@ async fn run_stream_loop(
                 last_damage_sent = Some(Instant::now());
             }
         }
-        let sub_count = shared.subscriber_count.load(Ordering::Acquire);
+        let sub_count = shared.total_subscriber_count();
         if sub_count == 0 {
             let since = *zero_viewers_since.get_or_insert_with(Instant::now);
             let release_after = Duration::from_secs(shared.idle_encoder_release_s.load(Ordering::Relaxed));
@@ -947,8 +1042,8 @@ async fn run_stream_loop(
                 } else {
                     match active.capture_lossless(Some(roi)).await {
                         Ok(unit) if shared.geometry_epoch.load(Ordering::Acquire) == geometry_epoch => {
-                            if let Some(pkt) = build_stream_packet(&shared, unit, flags) {
-                                shared.fan_out_async(pkt).await;
+                            if let Some((pkt, frame)) = build_stream_packets(&shared, unit, flags) {
+                                shared.fan_out_async(pkt, Some(frame)).await;
                             }
                         }
                         Ok(_) => {}
@@ -1035,16 +1130,16 @@ async fn run_stream_loop(
                     flags |= COMPUTER_FRAME_FLAG_ROI_REFRESH;
                 }
                 let payload_len = unit.data.len() as u64;
-                if let Some(pkt) = build_stream_packet(&shared, unit, flags) {
-                    shared.fan_out_async(pkt).await;
+                if let Some((pkt, frame)) = build_stream_packets(&shared, unit, flags) {
+                    shared.fan_out_async(pkt, Some(frame)).await;
                     stats_frames += 1;
                     stats_bytes += payload_len;
                 }
             }
             LoopEvent::Unit(Ok(Some(unit))) => {
-                if unit.codec == EncodedCodec::AudioPcm16 {
-                    if let Some(pkt) = build_stream_packet(&shared, unit, 0) {
-                        shared.fan_out_async(pkt).await;
+                if unit.codec.is_audio() {
+                    if let Some((pkt, frame)) = build_stream_packets(&shared, unit, 0) {
+                        shared.fan_out_async(pkt, Some(frame)).await;
                     }
                     continue;
                 }
@@ -1064,8 +1159,8 @@ async fn run_stream_loop(
                 let unit_epoch = unit.geometry_epoch;
                 let payload_len = unit.data.len() as u64;
 
-                if let Some(pkt) = build_stream_packet(&shared, unit, flags) {
-                    shared.fan_out_async(pkt).await;
+                if let Some((pkt, frame)) = build_stream_packets(&shared, unit, flags) {
+                    shared.fan_out_async(pkt, Some(frame)).await;
                     stats_frames += 1;
                     stats_bytes += payload_len;
                     stats_encode_us_sum += encode_us;
@@ -1074,13 +1169,13 @@ async fn run_stream_loop(
             }
             LoopEvent::Unit(Ok(None)) => {
                 // Idle VFR (0 FPS). Trigger static lossless sharpen once the screen settles,
-                // including on 90/120Hz sessions (0 FPS overhead during motion), while skipping
-                // sources that already stream lossless PNG/WebP frames.
+                // ONLY when at least one active subscriber consumes lossless refreshes.
                 let mut refresh = None;
                 if lossless_delay_ms > 0
                     && !already_lossless
                     && !lossless_sent_for_dirty
                     && lossless_refresh.is_none()
+                    && shared.any_subscriber_wants_lossless()
                     && last_dirty_at.elapsed() >= Duration::from_millis(lossless_delay_ms)
                 {
                     lossless_sent_for_dirty = true;
@@ -1099,9 +1194,10 @@ async fn run_stream_loop(
                     match refresh {
                         Ok(unit) => {
                             let payload_len = unit.data.len() as u64;
-                            if let Some(pkt) = build_stream_packet(&shared, unit, COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH)
+                            if let Some((pkt, frame)) =
+                                build_stream_packets(&shared, unit, COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH)
                             {
-                                shared.fan_out_async(pkt).await;
+                                shared.fan_out_async(pkt, Some(frame)).await;
                                 stats_frames += 1;
                                 stats_bytes += payload_len;
                             }
@@ -1146,7 +1242,11 @@ async fn run_stream_loop(
     }
 }
 
-fn build_stream_packet(shared: &StreamShared, unit: EncodedUnit, flags: u8) -> Option<StreamFramePacket> {
+fn build_stream_packets(
+    shared: &StreamShared,
+    unit: EncodedUnit,
+    flags: u8,
+) -> Option<(StreamFramePacket, MediaFrame)> {
     let payload_len = u32::try_from(unit.data.len()).ok()?;
     let effective_epoch = shared
         .geometry_epoch
@@ -1154,28 +1254,66 @@ fn build_stream_packet(shared: &StreamShared, unit: EncodedUnit, flags: u8) -> O
         .max(unit.geometry_epoch);
     // Audio uses a separate queue and can arrive out of order relative to
     // video. A dropped audio packet must never look like a broken video chain.
-    let sequence = if unit.codec == EncodedCodec::AudioPcm16 {
+    let sequence = if unit.codec.is_audio() {
         &shared.audio_seq
     } else {
         &shared.frame_seq
     };
     let frame_seq = sequence.fetch_add(1, Ordering::Relaxed);
+    let is_video = matches!(unit.codec, EncodedCodec::H264AnnexB | EncodedCodec::HevcAnnexB);
+    if is_video {
+        shared.last_video_frame_seq.store(frame_seq, Ordering::Release);
+    }
+    let is_lossless = flags & (COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH | COMPUTER_FRAME_FLAG_ROI_REFRESH) != 0;
+    let base_frame_seq = if is_lossless {
+        shared.last_video_frame_seq.load(Ordering::Acquire)
+    } else {
+        0
+    };
+    let region_rev = if is_lossless {
+        (shared.region_rev.fetch_add(1, Ordering::Relaxed) + 1) as u16
+    } else {
+        0
+    };
+    let generation = shared.generation.load(Ordering::Acquire);
+    let width = unit.width.clamp(1, COMPUTER_FRAME_MAX_DIMENSION);
+    let height = unit.height.clamp(1, COMPUTER_FRAME_MAX_DIMENSION);
     let meta = ComputerBinaryFrameMeta {
         version: COMPUTER_FRAME_VERSION,
         codec: unit.codec,
         flags,
         frame_seq,
         geometry_epoch: effective_epoch,
-        width: unit.width.clamp(1, COMPUTER_FRAME_MAX_DIMENSION),
-        height: unit.height.clamp(1, COMPUTER_FRAME_MAX_DIMENSION),
+        width,
+        height,
         payload_len,
         capture_ts_us: unit.capture_ts_us,
     };
     let packet_bytes = encode_frame_packet(&meta, &unit.data).ok()?;
-    Some(StreamFramePacket {
-        meta,
-        packet_bytes: Arc::new(packet_bytes),
-    })
+    let mut v2_meta = MediaFrameMeta::new_v2(
+        unit.codec.to_media_codec(),
+        flags,
+        frame_seq,
+        effective_epoch,
+        width,
+        height,
+        payload_len,
+        unit.capture_ts_us,
+    );
+    v2_meta.generation = generation;
+    v2_meta.base_frame_seq = base_frame_seq;
+    v2_meta.region_rev = region_rev;
+    v2_meta.rendition_id = RenditionId::Primary;
+    v2_meta.source_kind = SourceKind::Computer;
+    v2_meta.encode_us = u32::try_from(unit.encode_us).unwrap_or(u32::MAX);
+    let media_frame = MediaFrame::new(v2_meta, Bytes::from(unit.data)).ok()?;
+    Some((
+        StreamFramePacket {
+            meta,
+            packet_bytes: Arc::new(packet_bytes),
+        },
+        media_frame,
+    ))
 }
 
 #[cfg(test)]

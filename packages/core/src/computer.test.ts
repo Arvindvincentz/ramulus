@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   COMPUTER_CURSOR_POSE_BYTES,
   COMPUTER_CURSOR_POSE_MAGIC,
+  COMPUTER_FRAME_EXT_FLAG_CLEAR_DETAIL,
   COMPUTER_FRAME_FLAG_CONFIG_CHANGE,
   COMPUTER_FRAME_FLAG_KEYFRAME,
   COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH,
   COMPUTER_FRAME_FLAG_ROI_REFRESH,
   COMPUTER_FRAME_HEADER_BYTES,
+  COMPUTER_FRAME_HEADER_BYTES_V2,
   COMPUTER_FRAME_MAGIC,
   COMPUTER_FRAME_MAX_BYTES,
   COMPUTER_FRAME_MAX_DIMENSION,
@@ -14,6 +16,7 @@ import {
   COMPUTER_STREAM_PACKET_CURSOR_POSE,
   COMPUTER_STREAM_PACKET_MEDIA,
   ComputerAuditEvent,
+  ComputerControlBatchRequest,
   ComputerControlEnvelope,
   ComputerInputAction,
   ComputerRecordingOptions,
@@ -21,13 +24,16 @@ import {
   ComputerRoutes,
   ComputerSession,
   ComputerSettings,
+  ComputerSubscriberTelemetry,
   ComputerTarget,
   ComputerViewerTicket,
   DEFAULT_COMPUTER_SETTINGS,
   decodeComputerFrameHeader,
+  decodeComputerFrameHeaderAny,
   decodeComputerStreamPacket,
   decodeCursorPoseBinary,
   encodeComputerFrameHeader,
+  encodeComputerFrameHeaderV2,
   encodeComputerStreamPacket,
   encodeCursorPoseBinary,
   VirtualDisplayInfo,
@@ -255,6 +261,124 @@ describe("computer binary protocols", () => {
     const badType = mediaPkt.slice();
     badType[0] = 0x7f;
     expect(decodeComputerStreamPacket(badType)).toBeNull();
+  });
+
+  it("encodes and decodes exact 64-byte RMC2 v2 frame headers matching ramulus-media-core", () => {
+    const v2 = encodeComputerFrameHeaderV2({
+      codec: "png_lossless",
+      flags: COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH | COMPUTER_FRAME_FLAG_ROI_REFRESH,
+      frameSeq: 42,
+      geometryEpoch: 7,
+      width: 512,
+      height: 256,
+      payloadLen: 1024,
+      captureTsUs: 1_700_000_000_123,
+      generation: 3,
+      baseFrameSeq: 41,
+      regionRev: 9,
+      renditionId: "primary",
+      sourceKind: "browser_cdp",
+      encodeUs: 2_450,
+      sendQueueUs: 180,
+      viewportW: 1440,
+      viewportH: 900,
+      scrollX: 0,
+      scrollY: 320,
+      zoomX1000: 1250,
+      extFlags: COMPUTER_FRAME_EXT_FLAG_CLEAR_DETAIL,
+    });
+    expect(v2.byteLength).toBe(COMPUTER_FRAME_HEADER_BYTES_V2);
+    expect(Array.from(v2.subarray(0, 6))).toEqual([0x32, 0x43, 0x4d, 0x52, 2, 3]);
+    expect(decodeComputerFrameHeader(v2)).toBeNull();
+    expect(decodeComputerFrameHeaderAny(v2)).toEqual({
+      version: 2,
+      codec: "png_lossless",
+      flags: COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH | COMPUTER_FRAME_FLAG_ROI_REFRESH,
+      frameSeq: 42,
+      geometryEpoch: 7,
+      width: 512,
+      height: 256,
+      payloadLen: 1024,
+      captureTsUs: 1_700_000_000_123,
+      generation: 3,
+      baseFrameSeq: 41,
+      regionRev: 9,
+      renditionId: "primary",
+      sourceKind: "browser_cdp",
+      encodeUs: 2_450,
+      sendQueueUs: 180,
+      viewportW: 1440,
+      viewportH: 900,
+      scrollX: 0,
+      scrollY: 320,
+      zoomX1000: 1250,
+      extFlags: COMPUTER_FRAME_EXT_FLAG_CLEAR_DETAIL,
+    });
+
+    // Opus audio v2 header with 0x0 dimensions
+    const opus = encodeComputerFrameHeaderV2({
+      codec: "audio_opus",
+      flags: 0,
+      frameSeq: 1,
+      geometryEpoch: 1,
+      width: 0,
+      height: 0,
+      payloadLen: 160,
+      captureTsUs: 123_456,
+      generation: 1,
+      baseFrameSeq: 0,
+      regionRev: 0,
+      renditionId: "primary",
+      sourceKind: "computer",
+      encodeUs: 120,
+      sendQueueUs: 20,
+      viewportW: 0,
+      viewportH: 0,
+      scrollX: 0,
+      scrollY: 0,
+      zoomX1000: 1000,
+      extFlags: 0,
+    });
+    expect(decodeComputerFrameHeaderAny(opus)?.codec).toBe("audio_opus");
+
+    // Control batch & subscriber telemetry schemas
+    expect(
+      ComputerControlBatchRequest.parse({
+        items: [
+          { seq: 1, leaseId: "l-1", action: { kind: "key_press", key: "a" } },
+          { seq: 2, leaseId: "l-1", action: { kind: "key_press", key: "b" } },
+        ],
+      }).items,
+    ).toHaveLength(2);
+    expect(
+      ComputerSubscriberTelemetry.parse({
+        subscriberId: "sub-1",
+        transport: "webrtc",
+        renditionId: "primary",
+        fps: 59.8,
+        bweBps: 8_600_000,
+        actualBitrateBps: 7_200_000,
+        rttUs: 42_000,
+        baselineRttUs: 38_000,
+        lossPct: 0.2,
+        nackCount: 1,
+        pliCount: 0,
+        droppedFrames: 0,
+        freezeCount: 0,
+        queueAgeMs: 4,
+        limiterReason: "none",
+        stages: {
+          captureWaitUs: 7500,
+          encodeUs: 3000,
+          sendQueueUs: 1200,
+          pacingDelayUs: 900,
+          networkRttUs: 42000,
+          jitterBufferUs: 8000,
+          decodeUs: 3500,
+          presentWaitUs: 5000,
+        },
+      }).limiterReason,
+    ).toBe("none");
   });
 });
 

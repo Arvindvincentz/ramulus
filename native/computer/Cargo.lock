@@ -2956,6 +2956,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "base64",
+ "bytes",
  "chacha20poly1305",
  "ciborium",
  "coset",
@@ -2971,6 +2972,7 @@ dependencies = [
  "keyring",
  "libc",
  "ramulus-computer-contract",
+ "ramulus-media-core",
  "regex",
  "regorus",
  "rquickjs",
@@ -3171,6 +3173,16 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "zeroize",
+]
+
+[[package]]
+name = "ramulus-media-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "serde",
+ "tokio",
 ]
 
 [[package]]
