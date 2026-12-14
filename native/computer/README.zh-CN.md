@@ -14,7 +14,12 @@
 - `ramulus-computer-uia` — Windows UI Automation 辅助二进制。
 - `ramulus-computer-overlay` 与 `ramulus-computer-motion` — Agent 光标运动曲线与矢量叠层渲染（运行时按系统字体查找，不内嵌 OFL 字体）。
 - `ramulus-computer-runtime` — 纯 Rust 驱动运行时（无 UniFFI / MPL-2.0 绑定）。
-- `ramulus-computer` — 单一自包含守护进程与 CLI 二进制（`serve`、`status`、`stop`、`permissions`、`call`、`list-tools`、`describe`、`revoke`、`manifest`）。
+- `ramulus-media-core` — 基于 `bytes::Bytes` 的零拷贝 `MediaFrame` 分发总线、`RMC2 v2` 64 字节帧头（兼容 v1 32 字节）、统一 `BweController`、`RenditionGraph`、`ResolutionFpsScheduler` 与纯 Rust `rusty-opus` 48 kHz Opus 编码器。
+- `ramulus-media-rtc` — 原生 Rust WebRTC 媒体面（`str0m` + `dimpl` + `str0m-rust-crypto`，H.264/HEVC RTP + 漏桶 Pacing + TWCC/NACK/PLI + Opus 音轨 + `control`/`telemetry`/`detail` 三条 SCTP DataChannel + 强制三态隐私策略 `IceDriver`）。
+- `ramulus-media-transport` — 一步到位直连二进制 WebSocket 服务（Loopback + LAN + Tailscale 私网动态绑定、Host 签发 30 秒单次 SHA-256 票据、`ramulus-computer-flow-v2` 双确认 `frame_ack`、毫秒级撤权断连）。
+- `ramulus-media-browser` — 原生 Rust 浏览器媒体管线（`headless_cdp` 单次解码与 SOF/IHDR 真实尺寸探测、Electron `beginFrameSubscription` 二进制直入、`virtual_display` 原生采集绑定）。
+- `ramulus-relay-core` — Host 侧出站 Relay WSS 客户端、与 `@libp2p/noise` 字节级互通的 `Noise_XX_25519_ChaChaPoly_SHA256`、9 字节 `RelayMux` 与 4 级加密前优先级调度器，支持零 UDS 拷贝直入媒体流。
+- `ramulus-computer` — 单一自包含守护进程与 CLI 二进制（`serve`、`status`、`stop`、`permissions`、`call`、`list-tools`、`describe`、`revoke`、`manifest`），保持 macOS TCC 责任链归属。
 - `helpers/` — 可选的 MIT 许可 Linux 合成器辅助模块（KWin、GNOME Shell Wayland、Hyprland）。
 
 在 macOS 上，目标帧率为 60 FPS 及以上的流会保持 ScreenCaptureKit 按源帧率采集，并在编码前做帧节奏控制；实时流支持按需提高采集帧率。高刷流可在守护进程持有的虚拟显示器上启用 120 Hz 模式，在 macOS 支持对应模式时调整分辨率也会保留当前刷新率。
@@ -39,11 +44,11 @@ macOS 流在 `stream.stats.pipeline` 中上报采集、编码器提交、编码�
 
 PCM 音频拥有独立的队列与帧序号。音频延迟或丢包时，视频解码的预测链仍可继续。局部刷新使用 8 字节小端序头部记录裁剪原点与完整画面尺寸，其后为裁剪后的 PNG。
 
-Linux 视频源当前输出无损帧。X11 会保留刷新请求与脏区通知直至具备下发能力，并在 X 服务器不接受 XDamage 注册时自动轮询变化。X11 与 Wayland 在复制或编码像素前先预留发送容量，并将实时帧适配至请求尺寸；无损区域请求则使用原始源分辨率。
+Linux 视频源通过 `libloading` 运行时动态探测系统 `libva.so.2`、`libnvidia-encode.so.1` 与 `libopenh264.so.7`（仅在编码器自检通过后才广告 `"h264"`），在 X11 上采用 `XDamage` 脏区 ROI 局部裁剪，并将 PipeWire 音频编码为 48 kHz Opus，硬件不可用时平滑回退无损帧。Windows 侧 `ramulus-computer-windows` 提供 D3D11 单纹理双路 GPU 缩放、原像素 BGRA ROI 裁剪、WASAPI Loopback → Opus 与 `StreamPipelineStats`。
 
 ## 构建与验证分层
 
-`pnpm verify` / `pnpm verify:changed` 仅覆盖 JS/TS 工作区，刻意排除了 `native/computer/`。由于该 Cargo 工作区包含 10 个 crate（约 4,500 项单元测试）、未设 `default-members`，且 `[profile.release]` 开启了 `lto = "fat"` 与 `codegen-units = 1`，执行 Cargo 命令时请务必按改动范围收敛：
+`pnpm verify` / `pnpm verify:changed` 仅覆盖 JS/TS 工作区，刻意排除了 `native/computer/`。由于该 Cargo 工作区包含 15 个 crate（约 4,500+ 项单元测试）、未设 `default-members`，且 `[profile.release]` 开启了 `lto = "fat"` 与 `codegen-units = 1`，执行 Cargo 命令时请务必按改动范围收敛：
 
 ```sh
 # 1. 定向单元测试（始终传入 -p <crate>；迭代时附加测试过滤器）

@@ -14,7 +14,12 @@ Cross-platform native desktop observation and background input daemon for Ramulu
 - `ramulus-computer-uia` — Windows UI Automation helper binary.
 - `ramulus-computer-overlay` & `ramulus-computer-motion` — Agent cursor motion curves and vector overlay rendering (runtime OS system font lookup; no embedded OFL fonts).
 - `ramulus-computer-runtime` — Pure-Rust driver runtime (no UniFFI / MPL-2.0 bindings).
-- `ramulus-computer` — Single self-contained daemon and CLI binary (`serve`, `status`, `stop`, `permissions`, `call`, `list-tools`, `describe`, `revoke`, `manifest`).
+- `ramulus-media-core` — Zero-copy `bytes::Bytes` `MediaFrame` hub, `RMC2 v2` 64-byte header framing (v1 32B compatible), unified `BweController`, `RenditionGraph`, `ResolutionFpsScheduler`, and pure-Rust `rusty-opus` 48 kHz Opus encoder.
+- `ramulus-media-rtc` — Native Rust WebRTC media plane (`str0m` + `dimpl` + `str0m-rust-crypto`, H.264/HEVC RTP + Leaky-Bucket Pacing + TWCC/NACK/PLI + Opus track + `control`/`telemetry`/`detail` SCTP DataChannels + strict `LanOnly`/`PublicDirect`/`ManagedTurnRelayOnly` ICE driver).
+- `ramulus-media-transport` — Direct binary WebSocket server (Loopback + LAN + Tailscale private-NIC binding, Host-minted 30s single-use SHA-256 tickets, `ramulus-computer-flow-v2` dual `frame_ack`, instant device/session revocation).
+- `ramulus-media-browser` — Native Rust Browser media pipeline (`headless_cdp` direct single-pass decode + SOF/IHDR size probe, Electron `beginFrameSubscription` binary ingest, and `virtual_display` native capture binding).
+- `ramulus-relay-core` — Host-side outbound Relay WSS client, libp2p-compatible `Noise_XX_25519_ChaChaPoly_SHA256`, exact 9-byte `RelayMux`, and 4-tier pre-encryption priority scheduler with zero-UDS-copy media stream injection.
+- `ramulus-computer` — Single self-contained daemon and CLI binary (`serve`, `status`, `stop`, `permissions`, `call`, `list-tools`, `describe`, `revoke`, `manifest`) preserving macOS TCC responsibility attribution.
 - `helpers/` — Optional MIT-licensed Linux compositor helpers (KWin, GNOME Shell Wayland, Hyprland).
 
 On macOS, streams targeting 60 FPS or higher keep ScreenCaptureKit at the source cadence and pace frames before encoding. A live stream can raise its capture cadence on demand. A high-refresh stream can activate a 120 Hz mode on a virtual display owned by the daemon. Resizing preserves the active refresh rate where macOS supports that mode.
@@ -39,11 +44,11 @@ Each media subscriber has a bounded queue. If its queue drops a video frame, tha
 
 PCM audio has its own queue and frame sequence. Delayed or dropped audio does not interrupt the video decoder's prediction chain. Optional region refreshes include an 8-byte little-endian header with the crop origin and the full source dimensions, followed by the cropped PNG.
 
-The Linux video source currently emits lossless frames. X11 retains refresh requests and damage notifications until it can deliver a frame. It polls for changes when the X server does not accept XDamage registration. X11 and Wayland reserve delivery capacity before copying or encoding pixels and fit the live frame to the requested dimensions. Lossless region requests use the original source resolution.
+The Linux video source dynamically probes system `libva.so.2`, `libnvidia-encode.so.1`, and `libopenh264.so.7` via `libloading` (advertising `"h264"` only after a runtime encoder self-test succeeds), uses `XDamage` dirty-rect ROI cropping on X11, encodes PipeWire audio to 48 kHz Opus, and falls back cleanly to lossless frames. On Windows, `ramulus-computer-windows` provides D3D11 single-texture dual-rendition GPU scaling, original-pixel BGRA ROI crops, WASAPI Loopback → Opus, and `StreamPipelineStats`.
 
 ## Build & Verification Tiers
 
-`pnpm verify` / `pnpm verify:changed` cover the JS/TS workspace only and intentionally exclude `native/computer/`. Because this Cargo workspace contains 10 crates (~4,500 unit tests) with no `default-members` and `[profile.release]` enables `lto = "fat"` with `codegen-units = 1`, always scope Cargo commands to the change:
+`pnpm verify` / `pnpm verify:changed` cover the JS/TS workspace only and intentionally exclude `native/computer/`. Because this Cargo workspace contains 15 crates (~4,500+ unit tests) with no `default-members` and `[profile.release]` enables `lto = "fat"` with `codegen-units = 1`, always scope Cargo commands to the change:
 
 ```sh
 # 1. Scoped unit tests (always pass -p <crate>; add a filter when iterating)

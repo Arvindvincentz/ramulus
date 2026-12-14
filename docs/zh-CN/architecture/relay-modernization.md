@@ -123,12 +123,12 @@ Tailscale 让接收端公布常驻 DERP，发送端按需接入该区域，回�
 
 **切换规则供试验。** 健康时先比连续三个有效窗口，候选的 Host 回显中位数至少改善 20% 且 20 ms，尾延迟不恶化，切后冷却 30 秒。媒体另看可见变化延迟、冻结和文字质量。新通道先拿关键帧并验证尺寸，旧通道短暂只读，原子切换输入所有权并丢弃旧代次回调。硬故障或撤权立即退出，重验租约后才能输入。官方 DO 上相同注册的第二个 Host 会替换前者，区域备路须有独立端点、凭证和签名有效期，禁止同一 DO 双注册。
 
-**Cloudflare Realtime TURN 对照。** 保持 WSS 信令，用已授权的 Host 会话绑定 SDP 指纹、设备、随机数和有效期。后端保管长期密钥，按设备签发短期凭据并限额，过滤下发列表中附带的 STUN 项。两端要求 `iceTransportPolicy: "relay"`，检查实际候选对、收发字节、撤销与过期重连。先测 UDP 3478/443，再测 TLS 5349/443，逐一验证浏览器与当前 `werift` 的兼容性。TLS 回退仍可能受 TCP 排队影响。Cloudflare 中国网络未承载 Realtime，需单测实际出口。 [TURN](https://www.rfc-editor.org/rfc/rfc8656.html) · [服务端口](https://developers.cloudflare.com/realtime/turn/) · [凭据](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [区域与计费](https://developers.cloudflare.com/realtime/turn/faq/)
+**Cloudflare Realtime TURN 与 Rust `IceDriver`。** 保持 WSS 信令，用已授权的 Host 会话绑定 SDP 指纹、设备、随机数和有效期。后端保管长期密钥，按设备签发短期凭据并限额，过滤下发列表中附带的 STUN 项。客户端要求 `iceTransportPolicy: "relay"`，Host 侧由原生 Rust `ramulus-media-rtc`（`str0m` + `IceDriver`，已彻底取代旧版 `werift`）强制 `IcePolicy::ManagedTurnRelayOnly`，同时支持 UDP 3478/443 与 TLS 5349/443（`rustls` + `rustls-native-certs`）。检查实际候选对、零 host/srflx 泄露、撤销与过期重连。Cloudflare 中国网络未承载 Realtime，需单测实际出口。 [TURN](https://www.rfc-editor.org/rfc/rfc8656.html) · [服务端口](https://developers.cloudflare.com/realtime/turn/) · [凭据](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [区域与计费](https://developers.cloudflare.com/realtime/turn/faq/)
 
 ## 用户允许后再尝试打洞
 
 - Host 与设备均提供默认关闭的「允许尝试打洞直连」，说明公网地址可能暴露给对端。双方同意且完成配对才交换直接候选。关闭或撤权马上停探测、销毁候选和直连，回到允许的路径。已有手动地址和私网访问独立保留。TURN 专项试点另行许可，不能随关掉打洞而自动启用。
-- 审计现有 Computer WebRTC。Host 只限制收集时长，安装的 `werift@0.29.2` 默认含公网 STUN 并有默认服务器回填。验证 `iceServers: []` 与 `iceUseDefaultStunServer: false` 组合，浏览器也显式限制。关闭时若无法保证候选范围就选择 WS 或 HTTP。通过 DNS、网络出口和双方候选日志的脱敏测试验证，禁止仅根据配置断言。 [WebRTC 策略](https://www.w3.org/TR/webrtc/)
+- 原生 Rust `IceDriver` 隐私强制（`ramulus-media-rtc/src/stun_turn.rs`）：取代旧版 `werift` 后，`IcePolicy::LanOnly` 仅枚举私网 LAN/Tailscale 接口且零公网 STUN 探测，`IcePolicy::PublicDirect` 仅在双向同意后查询 STUN，`IcePolicy::ManagedTurnRelayOnly` 仅产出 TURN 中继候选（已通过零 host/srflx 泄露单测）。Host 侧 Relay 复用由 `ramulus-relay-core`（`RAMULUS_RUST_RELAY_MUX=1`）执行 Noise XX 与 9 字节 `RelayMux` 及 4 级加密前优先级调度（24 KiB 大流分片），完整保留 Cloudflare DO Hibernation 保活与 Node.js Hono 权威鉴权。 [WebRTC 策略](https://www.w3.org/TR/webrtc/)
 - SDK 在现有远程 Host 路由下管理 Relay 与直连载体，保留一个热中继。直连通过端到端校验且质量足够时，先接入新请求。已有流正常结束或按其恢复语义切换。SSE 用游标，命令用原回执，终端用已有会话恢复能力。用户可看到当前是直连、区域中继还是官方中继。 [现有 SDK 路由生命周期](../../../packages/client/src/remote-host.ts)
 - 验证家庭 NAT、移动网络、双重 NAT、IPv6、封 UDP 办公网与网络切换。试点只统计合资格且同意的会话，记录成功比例、直连持续占比、回退时间及节省的计费量。
 

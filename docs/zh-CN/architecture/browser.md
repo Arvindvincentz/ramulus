@@ -36,9 +36,9 @@ Workbench 浏览器窗格 / CLI（`ramulus browser ...`）
 
 | 路径 | 画面传输 | 输入 |
 | --- | --- | --- |
-| 直连，含同源 Web/H5 | 客户端用会话票据建立 WebSocket。HTTPS 页面连接非回环地址的 HTTP Host 时，跳过票据申请，直接轮询截图。连接建立失败时也回退到截图。 | 连接期间通过 WebSocket 发送输入，回退后改用 HTTP。 |
-| 非计量 Relay 且支持 CDP 采集 | 有会话读取权限的配对设备请求 `GET /api/browser/sessions/:id/stream-http`。页面变化时，Host 推送 JPEG 帧。 | 输入单独走经过认证的 HTTP 请求，无需等待画面更新。 |
-| 计量 Relay 或预算未知 | 客户端每次只请求一张质量为 52 的 JPEG 截图，常规间隔为 2.5 秒。首次认证响应若确认当前线路不计量，客户端会尝试切换到推流。 | 连续输入时，从首个操作完成起计时，250 毫秒后请求刷新。如果已有截图请求在途，等它结束后再刷新。 |
+| 直连，含同源 Web/H5 | 客户端用会话票据建立二进制 WebSocket（`encodeBrowserFrame` 8 字节视口头 + 原始 JPEG，彻底移除 Base64 JSON）。Electron 桌面 `<webview>` 通过 `/session/stream` 上的 `webContents.beginFrameSubscription(onlyDirty=true)` 以最高 60 FPS 推送脏区帧，`ramulus-media-browser` 负责 `headless_cdp` 单次解码与 `virtual_display` 原生采集绑定。HTTPS 页面连接非回环 HTTP Host 时跳过明文 WS。 | 连接期间通过 WebSocket 发送输入，回退后改用 HTTP。 |
+| 非计量 Relay 且支持推流采集 | 有会话读取权限的配对设备请求 `GET /api/browser/sessions/:id/stream-http`。页面变化时，Host 推送二进制 JPEG 帧。 | 输入单独走经过认证的 HTTP 请求，无需等待画面更新。 |
+| 计量 Relay 或预算未知 | 客户端每次只请求一张质量为 52 的 JPEG 截图（透传真实像素尺寸与 CSS 视口尺寸），常规间隔为 2.5 秒。首次认证响应若确认当前线路不计量，客户端会尝试切换到推流。 | 连续输入时，从首个操作完成起计时，250 毫秒后请求刷新。如果已有截图请求在途，等它结束后再刷新。 |
 
 当 Relay 预算或采集驱动不支持推流时，[Host](../../../apps/host/src/browser/http.ts) 返回 `204`。如果串流结束、首帧超过 10 秒仍未到达，或推流过程中连续 35 秒没有数据，SDK 会回退到截图。在非计量 Relay 上，回退后每 750 毫秒轮询一次，输入后 50 毫秒触发刷新。授权失败时停止传输。设备被撤权或会话所属工作区变化时，Host 会关闭串流。
 

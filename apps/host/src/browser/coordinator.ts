@@ -1789,8 +1789,6 @@ export class BrowserCoordinator {
   private attachStreamSocket(ws: WebSocket, sessionId: string, actor: BrowserActor): void {
     this.activeStreamSockets.add(ws);
     let unsub: (() => void) | null = null;
-    let pollTimer: NodeJS.Timeout | null = null;
-    let kickPoll: (() => void) | null = null;
     let closed = false;
 
     const cleanup = () => {
@@ -1802,11 +1800,6 @@ export class BrowserCoordinator {
         set.delete(forceClose);
         if (set.size === 0) this.streamCleanupsBySession.delete(sessionId);
       }
-      if (pollTimer) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
-      }
-      kickPoll = null;
       unsub?.();
       unsub = null;
     };
@@ -1846,96 +1839,42 @@ export class BrowserCoordinator {
           return ws.bufferedAmount < 512 * 1024;
         };
         const pushFrame = (frame: BrowserScreencastFrame): boolean => {
-          if (frame.mime === "image/jpeg") {
-            const jpegBytes = frame.jpeg ?? (frame.dataBase64 ? Buffer.from(frame.dataBase64, "base64") : null);
-            if (jpegBytes && jpegBytes.byteLength > 0) {
-              const vw = frame.viewportWidth || frame.width || 0;
-              const vh = frame.viewportHeight || frame.height || 0;
-              return sendBinary(encodeBrowserFrame(jpegBytes, vw, vh));
-            }
-          }
-          return sendJson({
-            type: "frame",
-            dataBase64: frame.dataBase64,
-            mime: frame.mime,
-            width: frame.width,
-            height: frame.height,
-            viewportWidth: frame.viewportWidth,
-            viewportHeight: frame.viewportHeight,
-            timestamp: frame.timestamp,
-          });
+          const rawBytes = frame.jpeg ?? (frame.dataBase64 ? Buffer.from(frame.dataBase64, "base64") : null);
+          if (!rawBytes || rawBytes.byteLength === 0) return false;
+          const vw = frame.viewportWidth || frame.width || 0;
+          const vh = frame.viewportHeight || frame.height || 0;
+          return sendBinary(encodeBrowserFrame(rawBytes, vw, vh));
         };
         if (driver.subscribeScreencast) {
-          try {
-            const nextUnsub = await driver.subscribeScreencast(sessionId, { quality: 78 }, pushFrame);
-            if (closed || ws.readyState !== WebSocket.OPEN) {
-              nextUnsub();
-              return;
-            }
-            unsub = nextUnsub;
-          } catch {
-            // Fall through to screenshot polling only if the bridge cannot start push subscriptions.
+          const nextUnsub = await driver.subscribeScreencast(sessionId, { quality: 78 }, pushFrame);
+          if (closed || ws.readyState !== WebSocket.OPEN) {
+            nextUnsub();
+            return;
           }
-        }
-        if (!unsub) {
-          // Adaptive, hash-deduplicated polling for DesktopBridge (<webview> / BrowserWindow):
-          // downscales Retina captures, skips identical frames, and backs off while static.
-          let inFlight = false;
-          let lastHash: string | null = null;
-          let idleStreak = 0;
-          const scheduleNext = (delayMs: number) => {
-            if (closed || ws.readyState !== WebSocket.OPEN) return;
-            if (pollTimer) clearTimeout(pollTimer);
-            pollTimer = setTimeout(() => {
-              pollTimer = null;
-              void tick();
-            }, delayMs);
-            pollTimer.unref?.();
-          };
-          const tick = async () => {
-            if (closed || inFlight || ws.readyState !== WebSocket.OPEN) return;
-            if (ws.bufferedAmount > 512 * 1024) {
-              scheduleNext(220);
-              return;
-            }
-            inFlight = true;
-            let changed = false;
-            try {
-              const shot = await driver.screenshot(sessionId, {
-                format: "jpeg",
-                quality: 72,
-                maxWidth: 1280,
-                maxHeight: 800,
+          unsub = nextUnsub;
+        } else {
+          // Single-frame initial binary snapshot for drivers without push screencast (legacy polling loop retired in T19).
+          try {
+            const shot = await driver.screenshot(sessionId, {
+              format: "jpeg",
+              quality: 72,
+              maxWidth: 1280,
+              maxHeight: 800,
+            });
+            if (!closed && shot.base64) {
+              pushFrame({
+                dataBase64: shot.base64,
+                mime: shot.mime,
+                width: shot.width ?? 0,
+                height: shot.height ?? 0,
+                ...(shot.viewportWidth ? { viewportWidth: shot.viewportWidth } : {}),
+                ...(shot.viewportHeight ? { viewportHeight: shot.viewportHeight } : {}),
+                timestamp: Date.now(),
               });
-              if (!closed && shot.base64) {
-                const frameHash = shot.hash ?? null;
-                if (!frameHash || frameHash !== lastHash) {
-                  lastHash = frameHash;
-                  changed = true;
-                  pushFrame({
-                    dataBase64: shot.base64,
-                    mime: shot.mime,
-                    width: shot.width ?? 0,
-                    height: shot.height ?? 0,
-                    timestamp: Date.now(),
-                  });
-                }
-              }
-            } catch {
-              // ignore transient capture failure
-            } finally {
-              inFlight = false;
-              idleStreak = changed ? 0 : Math.min(idleStreak + 1, 10);
-              const nextDelay = idleStreak === 0 ? 110 : idleStreak < 4 ? 180 : 420;
-              scheduleNext(nextDelay);
             }
-          };
-          kickPoll = () => {
-            idleStreak = 0;
-            if (!inFlight) scheduleNext(40);
-          };
-          if (closed || ws.readyState !== WebSocket.OPEN) return;
-          void tick();
+          } catch {
+            // ignore transient capture failure
+          }
         }
         sendJson({ type: "ready", sessionId, backend: driver.kind });
       } catch (err) {
@@ -1958,31 +1897,18 @@ export class BrowserCoordinator {
         if (msg?.type === "input") {
           const parsedAction = BrowserRawInputAction.safeParse(msg.action);
           if (!parsedAction.success) return;
-          void this.dispatchRawInput(sessionId, parsedAction.data, actor)
-            .then(() => kickPoll?.())
-            .catch((err) => {
-              sendJson({ type: "input_error", message: err instanceof Error ? err.message : "Input failed" });
-            });
+          void this.dispatchRawInput(sessionId, parsedAction.data, actor).catch((err) => {
+            sendJson({ type: "input_error", message: err instanceof Error ? err.message : "Input failed" });
+          });
           return;
         }
         if (msg?.type === "navigate" && typeof msg.url === "string") {
-          void this.navigate(sessionId, msg.url, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
+          void this.navigate(sessionId, msg.url, actor).catch(() => {});
           return;
         }
-        if (msg?.type === "back")
-          void this.back(sessionId, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
-        else if (msg?.type === "forward")
-          void this.forward(sessionId, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
-        else if (msg?.type === "reload")
-          void this.reload(sessionId, { hard: Boolean(msg.hard) }, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
+        if (msg?.type === "back") void this.back(sessionId, actor).catch(() => {});
+        else if (msg?.type === "forward") void this.forward(sessionId, actor).catch(() => {});
+        else if (msg?.type === "reload") void this.reload(sessionId, { hard: Boolean(msg.hard) }, actor).catch(() => {});
       } catch {
         // ignore malformed message
       }

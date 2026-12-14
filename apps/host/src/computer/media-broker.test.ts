@@ -20,7 +20,6 @@ import {
   encodeComputerFrameHeader,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RTCPeerConnection } from "werift";
 import { WebSocket } from "ws";
 import { DeviceAccess } from "../connections/devices.ts";
 import { createHostIdentity } from "../connections/identity.ts";
@@ -362,7 +361,16 @@ describe("MediaBroker public direct consent", () => {
 
   it("binds a single-use ticket to its viewer and rejects expiry, invalid tickets and revoked grants before ICE", async () => {
     let clock = 10_000;
-    const { broker, actor, coordinator, devices, session } = await setupBroker({ now: () => clock });
+    const { broker, actor, coordinator, devices, ipc, session } = await setupBroker({ now: () => clock });
+    ipc.mediaCapabilities = {
+      rustWebrtc: true,
+      hevcWebrtc: true,
+      opusAudio: true,
+      directWs: true,
+      browserMedia: true,
+      inputFastPath: true,
+      relayMux: true,
+    };
     const viewer = pairedViewer(devices);
     const other = pairedViewer(devices);
     const settings = coordinator.getSettings();
@@ -371,9 +379,7 @@ describe("MediaBroker public direct consent", () => {
       actor,
     );
     // End the authorized attempt before creating an answer or gathering candidates.
-    const remote = vi
-      .spyOn(RTCPeerConnection.prototype, "setRemoteDescription")
-      .mockRejectedValue(new Error("stop before ICE"));
+    const remote = vi.spyOn(ipc, "mediaRtcOffer").mockRejectedValue(new Error("stop before ICE"));
     cleanups.push(() => remote.mockRestore());
     const offer = (directTicket: string, device = viewer) =>
       broker.handleWebRtcOffer(session.id, { type: "offer", sdp: "", directTicket }, device);
