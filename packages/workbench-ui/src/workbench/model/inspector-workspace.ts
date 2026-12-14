@@ -41,7 +41,8 @@ function useActiveWorkspaceId(activeKey: string | null, enabled = true): string 
     if (!enabled || !activeKey) return null;
     const type = keyType(activeKey);
     const arg = keyArg(activeKey);
-    if (type === "agent" || type === "context") return s.agents.find((a) => a.id === arg)?.workspaceId ?? null;
+    if (type === "agent" || type === "context" || type === "goal")
+      return s.agents.find((a) => a.id === arg)?.workspaceId ?? null;
     if (type === "graph") {
       const asgn = s.assignments?.find((a) => a.coordinationId === arg);
       return asgn?.rootAgent.workspaceId ?? asgn?.targetWorkspaceId ?? null;

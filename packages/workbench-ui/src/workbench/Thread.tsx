@@ -8,6 +8,7 @@ import {
   classifyApprovalRisk,
   type FileDiff,
   type ItemOf,
+  type NativeGoal,
   type ToolOutputChunk,
   type Turn,
   type TurnCheckpoint,
@@ -56,6 +57,7 @@ import type { MenuItem } from "../ui/overlays.tsx";
 import { writeClipboardText } from "./actions.tsx";
 import { CarriedContextCard, ForkMarker } from "./CarriedContextCard.tsx";
 import { CodemodeRow } from "./CodemodeRow.tsx";
+import { extractGoalCommand, formatGoalDuration } from "./GoalDock.tsx";
 import { InlineDiff } from "./InlineDiff.tsx";
 import { agentKey } from "./keys.ts";
 import { LazyComposerEditor as ComposerEditor, type ComposerEditorHandle } from "./LazyComposerEditor.tsx";
@@ -211,6 +213,7 @@ export interface ThreadActions {
   fillComposer?: (text: string, opts?: { append?: boolean }) => void;
   sendComposer?: (text: string) => void;
   revertCheckpoint?: (checkpoint: TurnCheckpoint) => void | Promise<void>;
+  openGoalEditor?: (() => void) | undefined;
   knownFiles?: ReadonlySet<string> | null | undefined;
 }
 
@@ -241,6 +244,7 @@ export interface ThreadMeta {
   findAutoExpandEntryIds?: ReadonlySet<string> | null;
   checkpointsByTurn?: ReadonlyMap<string, TurnCheckpoint> | null;
   turnBranches?: ReadonlyMap<string, TurnBranchInfo> | null;
+  completedGoal?: NativeGoal | null | undefined;
 }
 
 function sameTurnBranch(a: TurnBranchInfo | undefined, b: TurnBranchInfo | undefined): boolean {
@@ -727,6 +731,8 @@ function UserBubble({
   }, [actions, e.item.turnId, editText, submittingEdit]);
 
   const attachments = e.item.attachments ?? [];
+  const goalCmd = extractGoalCommand(e.item.text, e.item.mentions, rawMode);
+  const strippedGoal = goalCmd && !goalCmd.isControl ? goalCmd : null;
   const imageSources = useMemo(
     () => attachmentImageSources(attachments, actions.quoteAttachment),
     [actions.quoteAttachment, attachments],
@@ -874,6 +880,7 @@ function UserBubble({
                 text={e.item.text}
                 mentions={e.item.mentions}
                 rawMode={rawMode}
+                goalCaption="none"
                 forceExpanded={findState === "active" || findState === "match"}
                 workspaceId={actions.agent?.workspaceId}
                 workspacePath={actions.agent?.workspacePath}
@@ -953,6 +960,14 @@ function UserBubble({
               onClose={() => setPreviewAttachment(null)}
               onOpenFile={actions.openFile}
             />
+          ) : null}
+          {strippedGoal ? (
+            <div className="user-goal-caption">
+              <Icon name="goal" cls="xs" />
+              <span>
+                {strippedGoal.name === "goal" ? t("goal.sentAs") : t("goal.sentAsCommand", { cmd: strippedGoal.token })}
+              </span>
+            </div>
           ) : null}
           <div className="user-foot">
             {showBranch && branch && branch.total >= 2 ? (
@@ -3348,6 +3363,7 @@ type ProseEntryProps = {
   actions: ThreadActions;
   checkpoint?: TurnCheckpoint | undefined;
   branch?: TurnBranchInfo | undefined;
+  completedGoal?: NativeGoal | null | undefined;
   fresh: boolean;
   canRestore: boolean;
   findState?: "active" | "match" | undefined;
@@ -3372,6 +3388,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
   actions,
   checkpoint,
   branch,
+  completedGoal,
   fresh,
   canRestore,
   findState,
@@ -3379,6 +3396,7 @@ const ProseEntryBody = memo(function ProseEntryBody({
 }: ProseEntryProps) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const hadFootOnMountRef = useRef(!!e.foot);
   const wasStreamingRef = useRef(e.item.streaming);
   if (e.item.streaming) wasStreamingRef.current = true;
@@ -3512,6 +3530,21 @@ const ProseEntryBody = memo(function ProseEntryBody({
               )
             ) : null}
           </fieldset>
+          {completedGoal ? (
+            <button
+              type="button"
+              className="goal-achieved-receipt"
+              disabled={!actions.openGoalEditor}
+              onClick={() => actions.openGoalEditor?.()}
+            >
+              <Icon name="check" cls="xs" />
+              <span>
+                {completedGoal.timeUsedSeconds > 0
+                  ? t("goal.achievedIn", { duration: formatGoalDuration(completedGoal.timeUsedSeconds, locale) })
+                  : t("goal.achieved")}
+              </span>
+            </button>
+          ) : null}
           {branch && branch.total >= 2 ? <BranchSwitcher branch={branch} onSwitch={actions.switchBranch} /> : null}
           {usage ? (
             <span className="turn-usage-line">
@@ -3589,6 +3622,7 @@ interface EntryViewProps {
   findSubSig: string;
   branch?: TurnBranchInfo | undefined;
   showBranchOnUser?: boolean | undefined;
+  completedGoal?: NativeGoal | null | undefined;
 }
 
 const EntryView = memo(
@@ -3609,6 +3643,7 @@ const EntryView = memo(
     findAutoExpandKey,
     branch,
     showBranchOnUser,
+    completedGoal,
   }: EntryViewProps) {
     const t = useT();
     switch (e.k) {
@@ -3632,6 +3667,7 @@ const EntryView = memo(
             actions={actions}
             checkpoint={meta.checkpointsByTurn?.get(e.item.turnId)}
             branch={branch}
+            completedGoal={completedGoal}
             fresh={fresh}
             canRestore={canRestore}
             findState={findState}
@@ -3804,6 +3840,7 @@ const EntryView = memo(
     prev.findAutoExpandKey === next.findAutoExpandKey &&
     prev.findSubSig === next.findSubSig &&
     prev.showBranchOnUser === next.showBranchOnUser &&
+    prev.completedGoal === next.completedGoal &&
     sameTurnBranch(prev.branch, next.branch) &&
     (next.e.k !== "prose" ||
       prev.meta.checkpointsByTurn?.get(next.e.item.turnId) === next.meta.checkpointsByTurn?.get(next.e.item.turnId)) &&
@@ -3839,6 +3876,13 @@ function renderEntry(
       ? meta.turnBranches?.get(e.item.turnId)
       : undefined;
   const showBranchOnUser = e.k === "user" && !e.optimistic && Boolean(branch) && !turnsWithProseFoot.has(e.item.turnId);
+  const completedGoal =
+    e.k === "prose" &&
+    e.foot &&
+    meta.completedGoal &&
+    (meta.completedGoal.completedTurnId ? e.item.turnId === meta.completedGoal.completedTurnId : e.foot.latest)
+      ? meta.completedGoal
+      : null;
   return (
     <EntryView
       key={stableKey}
@@ -3859,6 +3903,7 @@ function renderEntry(
       findSubSig={findSubSig}
       branch={branch}
       showBranchOnUser={showBranchOnUser}
+      completedGoal={completedGoal}
     />
   );
 }

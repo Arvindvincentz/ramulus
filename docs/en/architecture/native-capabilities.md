@@ -40,25 +40,29 @@ The adapter can receive these events when the native runtime makes the correspon
 
 A goal belongs to one native conversation. The runtime owns its objective, status, token counters, budget and elapsed time. Plans describe steps within work. Scheduled work, orchestration and automatic retries have separate lifecycles.
 
-| Integration | Goal entry point observed in local discovery | Workbench behavior |
+| Integration | Goal entry point & native protocol | Workbench behavior |
 | --- | --- | --- |
-| Codex | `thread/goal/*` on the app server | Native status, usage, budget and controls |
-| Claude Code, Antigravity, OpenCode, Grok Build, CodeBuddy, Goose, Devin, Qoder | Built-in `/goal` | Preserve native arguments, including `/goal off` for Goose and `/goal clear` for CodeBuddy |
-| Pi | Extension-provided `/goal` | With `@schovest/pi-goal`, show the active branch’s confirmed state and issue controls as native commands |
-| Hermes Agent | `/goal` in the 1.0.2 gateway | Offer status, pause, resume and clear only for the verified gateway signature or explicit native support |
-| GitHub Copilot CLI | `/autopilot` | Keep its original command and credit units |
+| Codex | `thread/goal/*` (`get` / `set` / `clear`) + `thread/goal/updated` / `cleared` | Full native status, live elapsed timer, usage, budget, inline pause/resume/clear and split-pane `Edit goal` live editing (`edit` omits `status` to preserve paused state) |
+| Pi | `@schovest/pi-goal` `/goal` extension + branch `goal-state` entries (`get_entries`) | Projects active branch state, live timer, usage, budget and executes native `pause`, `resume` (adopting continuation runs), `clear`, `edit` and `budget` via Pi RPC |
+| Grok Build | Built-in `/goal` + `_x.ai/session/update` `goal_updated` | Projects native status, subagent token totals, turns and deliverable notes; executes native `pause`, `resume`, `clear` and `status` |
+| CodeBuddy | Built-in `/goal` + `clientCapabilities._meta["codebuddy.ai"].goalSnapshotReplay` + `session_info_update` `_meta["codebuddy.ai/goal*"]` | Projects native status, progress, recap and results; executes native `pause`, `resume`, `clear` and live objective updates (`/goal <condition>`) |
+| Devin | Built-in `/goal` + `_meta["cognition.ai/goal"]` | Projects native status and budget when advertised; executes native `pause`, `resume` and `clear` |
+| Goose | Built-in `/goal` and `/grind` | Preserves native arguments and verified `/goal off` / `/grind off` shortcuts |
+| Claude Code, Antigravity, OpenCode, Qoder | Built-in `/goal` | Unified Goal composer mode, `Sent as goal` caption and preserved native arguments/subcommands |
+| Hermes Agent | `/goal` in the 1.0.2 gateway | Offers status, pause, resume and clear only for the verified gateway signature or explicit native support |
+| GitHub Copilot CLI | `/autopilot` | Unified Goal composer mode with `Sent as /autopilot` caption, keeping its original command and credit units |
 | Gemini CLI, Kimi Code, Oh My Pi | No goal command in the observed catalogs | Keep any native tasks and todos separate |
 | Kiro | Sign-in required | Retry after native authentication |
 | Cline, DeepSeek Harness | No command announcement before the deadline | Allow retry and process later updates |
 | Ramulus built-in, Custom ACP | No structured goal adapter | Use advertised native commands if available |
 
-These observations describe the installed command catalogs on 2026-12-12. Results depend on the installed version, extensions, workspace and sign-in. The live catalog takes precedence. Discovery does not prove command execution or status delivery.
+These observations describe local CLI discovery results; the live session catalog always takes precedence. Discovery does not prove command execution or status delivery.
 
-The composer’s **+** menu and command picker share the current catalog. Choosing Goal keeps the command prefix outside the editable objective. A removable Goal chip indicates the mode. Click it or press Escape to keep the text as an ordinary draft. An empty objective cannot be sent. Type the command directly to see native shortcuts and prepare the exact argument for review. The user sends it explicitly and confirms a clear operation. A prompt skill named `goal` stays a skill. Pi can expose `/skill:goal` alongside `/goal`. Automatic work in Pi requires the extension’s goal tools, which read-only mode excludes. Pi can clear a completed goal immediately, so the current bar disappears and the original command remains in history.
+The composer’s **+** menu and command picker share the current catalog. Choosing Goal keeps the command prefix outside the editable objective and shows a quiet hairline-divided Goal mode chip in the composer toolbar. Click it or press Escape to keep the text as an ordinary draft; an empty objective cannot be sent. When sent, the user message bubble shows clean objective prose with a quiet right-aligned `Sent as goal` (or `Sent as /autopilot` / `Sent as /grind`) caption underneath. Type the command directly to see native shortcuts and prepare the exact argument for review; clearing always requires confirmation. A prompt skill named `goal` stays a skill (Pi can expose `/skill:goal` alongside `/goal`).
 
-For Codex, enter `/goal <objective>` in a new or existing conversation. Use `/goal` to refresh, or `/goal pause`, `/goal resume` and `/goal clear`. Prefix a literal control word with `--`, as in `/goal -- pause`. The expandable goal bar shows confirmed native status and usage. Editing a paused goal's budget keeps it paused. Pausing prevents future continuations and can leave the current turn running. Clearing requires confirmation.
+While a structured goal is active, paused or limited, a concentric tucked Goal shelf stacks directly behind the top edge of the composer with live status, truncated objective, ticking elapsed timer and inline circular actions (Clear, Pause/Resume with circular highlight when paused, and Expand). Only actions natively supported by the active runtime (`NativeGoal.controls` or `capabilities.goals`) are enabled. Clicking the shelf or Expand opens a side-by-side `Edit goal` split tab (`goal:<agentId>`) with relative update timestamp, Undo, `Save` (`⌘S`/`Ctrl+S`) for live-editable runtimes (or calm read-only inspection otherwise), and elapsed/token/turn metrics; clearing the goal automatically closes the split tab. When a goal completes, the composer shelf auto-dismisses and the completing assistant reply renders an inline `✓ Goal achieved in <duration>` receipt in its turn footer (clickable to inspect or clear).
 
-The Host admits the initial objective once, binds later changes to the native thread and tracks native continuations without sending another prompt. The adapter refreshes on resume and ignores stale reads or notifications for a different thread. For command-only integrations the composer highlights the command and preserves its wire spelling. It never infers completion from assistant prose.
+The Host admits the initial objective once, binds later changes to the native thread, stamps `completedTurnId` on completion and tracks authorized native continuations without echoing duplicate prompts. Adapters refresh on resume and ignore stale reads or notifications for a different thread. Command-only integrations highlight and preserve their exact wire spelling and never infer completion from assistant prose.
 
 ## Plans
 

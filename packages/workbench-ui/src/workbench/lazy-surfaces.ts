@@ -16,6 +16,9 @@ export const ComputerTabView = deferredSurface(() =>
 export const ContextInspector = deferredSurface(() =>
   import("./ContextInspector.tsx").then((m) => ({ default: m.ContextInspector })),
 );
+export const GoalEditorView = deferredSurface(() =>
+  import("./GoalEditorView.tsx").then((m) => ({ default: m.GoalEditorView })),
+);
 export const GraphView = deferredSurface(() => import("./GraphView.tsx").then((m) => ({ default: m.GraphView })));
 export const ProjectDetail = deferredSurface(() =>
   import("./ProjectDetail.tsx").then((m) => ({ default: m.ProjectDetail })),

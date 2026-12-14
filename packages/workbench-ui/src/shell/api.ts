@@ -1570,7 +1570,9 @@ function destOfKey(key: string): DestId {
     return isPetFsWorkspaceId(ws) ? "pet" : "workbench";
   }
   if (t.startsWith("pet-")) return "pet";
-  if (["agent", "new", "diff", "wtdiff", "term", "browser", "computer", "graph", "context", "project"].includes(t)) {
+  if (
+    ["agent", "new", "diff", "wtdiff", "term", "browser", "computer", "graph", "context", "goal", "project"].includes(t)
+  ) {
     return "workbench";
   }
   if (t === "history") return "history";

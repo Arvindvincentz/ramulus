@@ -75,7 +75,7 @@ import {
 } from "./draft-orch-model.ts";
 import { FollowUpQueue, type QueueOptimisticLaunch } from "./FollowUpQueue.tsx";
 import { HostChip, useWorkspaceHostSource } from "./HostChip.tsx";
-import { agentKey, diffKey, graphKey, wtDiffKey } from "./keys.ts";
+import { agentKey, diffKey, goalKey, graphKey, wtDiffKey } from "./keys.ts";
 import {
   buildAgentAuthMenuItems,
   EMPTY_AGENT_PROFILES,
@@ -3050,6 +3050,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             },
             openDiff: (path, targetWsId) =>
               api.openTab(diffKey(targetWsId ?? wsId, "unstaged", path), { beside: { paneId } }),
+            openGoalEditor: () => api.openTab(goalKey(agentId), { dest: "workbench", beside: { paneId } }),
             readToolOutput: (itemId, offset, limit, signal) => {
               if (!api.host.client.readToolOutput) {
                 return Promise.resolve({ itemId, offset, text: "", totalBytes: 0, hasMore: false });
@@ -3390,6 +3391,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const hasPendingApproval = pendingApprovalCount > 0;
   const hasPendingNativeFork = Boolean(agent?.pendingNativeFork);
   const forkingTurnId = activeFork?.fromTurnId ?? null;
+  const completedGoal =
+    agent?.nativeGoal?.status === "complete" && agent.nativeGoal.nativeId === (agent.nativeRef?.nativeId ?? null)
+      ? agent.nativeGoal
+      : null;
   const meta: ThreadMeta = useMemo(
     () => ({
       unresolvedTurnId: unresolvedRun?.turnId ?? null,
@@ -3405,12 +3410,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       findMatchEntryIds,
       checkpointsByTurn,
       turnBranches,
+      completedGoal,
     }),
     [
       activeFindEntryId,
       busyReq,
       checkingTurn,
       checkpointsByTurn,
+      completedGoal,
       findMatchEntryIds,
       forkingTurnId,
       hasPendingNativeFork,

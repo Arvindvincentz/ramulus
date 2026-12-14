@@ -876,7 +876,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   );
   const armedCommand = resolvedLeading?.command ?? null;
   const nativeGoal = p.nativeGoal?.nativeId === p.nativeId ? p.nativeGoal : null;
-  const goals = useGoalActions(p.agentId, p.nativeId, nativeGoal);
+  const activeGoalShelf = nativeGoal && nativeGoal.status !== "complete" ? nativeGoal : null;
+  const goals = useGoalActions(p.agentId, p.nativeId, nativeGoal, { paneId: p.paneId, openOnRefresh: true });
   const confirmingGoal = useRef(false);
   const canRunArmed = Boolean(
     armedCommand &&
@@ -2211,15 +2212,17 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             </div>
           </section>
         ) : null}
-        {nativeGoal && p.agentId && (exec?.capabilities.goals || exec?.capabilities.goalState) ? (
+        {activeGoalShelf && p.agentId && (exec?.capabilities.goals || exec?.capabilities.goalState) ? (
           <GoalDock
-            goal={nativeGoal}
+            goal={activeGoalShelf}
             actions={goals}
             disabled={!submission.live || Boolean(p.blocked)}
             readOnly={!exec.capabilities.goals}
+            executing={Boolean(p.running && submission.live)}
+            onOpenEditor={goals.openEditor}
           />
         ) : null}
-        {goalDraft && (!nativeGoal || !goalDraft.args || goalToolsUnavailable) ? (
+        {goalDraft && (!activeGoalShelf || !goalDraft.args || goalToolsUnavailable) ? (
           <GoalCommandPreview
             {...goalDraft}
             mode={!!goalMode}
@@ -2249,6 +2252,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           className={`composer${hardBlocked ? " disabled" : ""}${dragOver ? " is-drag" : ""}${editorExpanded ? " is-tall" : ""}`}
           data-target={p.target}
           data-armed-command={armedCommand ? armedCommand.name : undefined}
+          data-goal-mode={goalMode ? "true" : undefined}
           data-start={p.startLabel ? "label" : undefined}
           data-compact={compact && !goalMode && voiceDictation.phase === "idle" ? "auto" : "off"}
           data-expanded={compact && expanded ? "true" : undefined}

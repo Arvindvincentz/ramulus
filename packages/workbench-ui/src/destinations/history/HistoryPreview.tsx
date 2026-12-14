@@ -16,6 +16,7 @@ import { type FileOpenTargetOptions, Markdown } from "../../markdown.tsx";
 import { useShell } from "../../shell/context.ts";
 import { foldSubmenu, type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { SessionIdBadge } from "../../workbench/EntityIdChip.tsx";
+import { extractGoalCommand } from "../../workbench/GoalDock.tsx";
 import {
   isCodemodeToolCall,
   parseCodemodeOutput,
@@ -187,8 +188,10 @@ function ReadOnlyRamulusItem({
 
   switch (item.kind) {
     case "user_message":
-    case "follow_up":
+    case "follow_up": {
       if (item.kind === "follow_up" && (item.status === "withdrawn" || item.action === "compact")) return null;
+      const goalCmd = extractGoalCommand(item.text, item.mentions, false);
+      const strippedGoal = goalCmd && !goalCmd.isControl ? goalCmd : null;
       return (
         <div
           className="hist-msg is-user"
@@ -201,6 +204,7 @@ function ReadOnlyRamulusItem({
               <UserMessageContent
                 text={item.text}
                 mentions={item.mentions}
+                goalCaption="none"
                 forceExpanded={focused || matched}
                 workspaceId={workspaceId}
                 workspacePath={workspacePath}
@@ -210,8 +214,17 @@ function ReadOnlyRamulusItem({
               />
             </RenderedSearchHighlight>
           </div>
+          {strippedGoal ? (
+            <div className="user-goal-caption">
+              <Icon name="goal" cls="xs" />
+              <span>
+                {strippedGoal.name === "goal" ? t("goal.sentAs") : t("goal.sentAsCommand", { cmd: strippedGoal.token })}
+              </span>
+            </div>
+          ) : null}
         </div>
       );
+    }
 
     case "agent_message":
       return (

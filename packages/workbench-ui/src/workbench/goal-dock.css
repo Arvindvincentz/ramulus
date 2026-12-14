@@ -1,31 +1,115 @@
+/* Concentric tucked Goal shelf ("stacked cap"), restrained Composer Goal mode,
+   and quiet message-area goal bookends (Sent as goal + Goal achieved receipt). */
+
 .goal-dock {
   --goal-ink: var(--status-running);
+  --goal-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
+  --goal-seam-bottom: 0px;
   position: relative;
+  z-index: 0;
   container: goal / inline-size;
+  margin: 0 16px 8px;
   color: var(--text);
-  background: color-mix(in oklab, var(--goal-ink) 5%, var(--raised));
-  border: 1px solid color-mix(in oklab, var(--goal-ink) 21%, var(--hairline));
-  border-radius: var(--radius-card);
-  margin-bottom: 8px;
+  background: var(--goal-bg);
+  border: 1px solid color-mix(in oklab, var(--border) 88%, transparent);
+  border-radius: var(--radius-menu);
   font-size: var(--text-control);
+  overflow: hidden;
   transition:
     background var(--motion-surface) var(--ease-standard),
     border-color var(--motion-surface) var(--ease-standard);
+  animation: goal-dock-in 180ms var(--ease-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }
-/* Goal state can stay active between turns. Only sweep while the Agent is executing. */
+
+@keyframes goal-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Tuck seamlessly behind the Composer top edge with concentric inset & zero gap. */
+.goal-dock:has(+ .composer) {
+  --goal-seam-bottom: 14px;
+  margin: 0 18px -14px;
+  padding-bottom: 14px;
+  border-bottom: 0;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+}
+
+.goal-dock:has(+ .composer[data-compact="auto"]) {
+  --goal-seam-bottom: 18px;
+  margin: 0 22px -18px;
+  padding-bottom: 18px;
+}
+
+/* Stack concentrically above another above-composer shelf (queue strip, preview, auto-resume). */
+.goal-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .auto-resume-bar)) {
+  --goal-seam-bottom: 10px;
+  margin: 0 24px -10px;
+  padding-bottom: 10px;
+  border-bottom: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+
+/* When a follow-up queue sits above an active goal shelf, nest it concentrically too. */
+.queue-strip:has(+ .goal-dock) {
+  margin: 0 24px -10px;
+  padding-bottom: 10px;
+  border-bottom: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+
+:root[data-appearance="dark"] .goal-dock {
+  --goal-bg: color-mix(in oklab, var(--text) 3.5%, var(--raised));
+  border-color: color-mix(in oklab, var(--border) 92%, transparent);
+}
+
+:root[data-tier="mobile"] .goal-dock:has(+ .composer) {
+  --goal-seam-bottom: 12px;
+  margin: 0 12px -12px;
+  padding-bottom: 12px;
+}
+
+:root[data-tier="mobile"] .goal-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .auto-resume-bar)) {
+  --goal-seam-bottom: 8px;
+  margin: 0 16px -8px;
+  padding-bottom: 8px;
+}
+
+.goal-dock[data-state="paused"] {
+  --goal-ink: var(--secondary);
+}
+
+.goal-dock[data-state="complete"] {
+  --goal-ink: var(--status-ok);
+}
+
+.goal-dock:is([data-state="blocked"], [data-state="budgetLimited"], [data-state="usageLimited"]) {
+  --goal-ink: var(--status-attention);
+  background: color-mix(in oklab, var(--status-attention) 6%, var(--goal-bg));
+  border-color: color-mix(in oklab, var(--status-attention) 32%, var(--border));
+}
+
+/* Goal state can stay active between turns. Only sweep quietly while the Agent is executing. */
 @media (prefers-reduced-motion: no-preference) and (not (forced-colors: active)) {
   .conv[data-executing="true"] .goal-dock[data-state="active"]::after {
     content: "";
     position: absolute;
     pointer-events: none;
     inset-inline-start: 0;
-    bottom: 0;
-    width: 25%;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, var(--goal-ink), transparent);
-    animation: goal-sweep calc(2 * var(--motion-activity)) linear infinite;
+    bottom: var(--goal-seam-bottom, 0px);
+    width: 24%;
+    height: 1.5px;
+    background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--goal-ink) 58%, transparent), transparent);
+    animation: goal-sweep calc(2.2 * var(--motion-activity)) linear infinite;
   }
 }
+
 @keyframes goal-sweep {
   0% {
     transform: translate3d(0, 0, 0);
@@ -33,26 +117,296 @@
   }
   20%,
   80% {
-    opacity: 0.8;
+    opacity: 0.72;
   }
   100% {
-    transform: translate3d(300%, 0, 0);
+    transform: translate3d(320%, 0, 0);
     opacity: 0;
   }
 }
-.cbar .chip.goal-mode {
-  color: var(--status-running);
-  background: color-mix(in oklab, currentColor 9%, transparent);
-  flex: none;
-  gap: 5px;
+
+/* ── Shelf inner row ────────────────────────────────────────────────────────── */
+.goal-row,
+.goal-summary,
+.goal-trail,
+.goal-icon-acts,
+.goal-details,
+.goal-actions,
+.goal-details > span {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.goal-row {
+  gap: 8px;
+  min-height: 38px;
+  padding: 4px 8px 4px 6px;
+}
+
+.goal-summary {
+  flex: 1 1 auto;
+  overflow: hidden;
+  gap: 7px;
+  min-height: 30px;
+  padding: 2px 6px 2px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
   border-radius: var(--radius-pill);
+  cursor: pointer;
   transition: background var(--motion-feedback) var(--ease-standard);
 }
+
+.goal-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-round);
+  color: var(--goal-ink);
+}
+
+.goal-dock[data-state="paused"] .goal-mark {
+  color: var(--secondary);
+}
+
+.goal-status {
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.goal-dock[data-state="paused"] .goal-status {
+  color: var(--secondary);
+}
+
+.goal-dock:is([data-state="blocked"], [data-state="budgetLimited"], [data-state="usageLimited"]) .goal-status {
+  color: color-mix(in oklab, var(--status-attention) 82%, var(--text));
+}
+
+.goal-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.goal-trail {
+  flex: none;
+  gap: 6px;
+}
+
+.goal-timer {
+  flex: none;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+
+.goal-count {
+  flex: none;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  white-space: nowrap;
+}
+
+.goal-icon-acts {
+  gap: 2px;
+}
+
+.goal-busy-slot {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+
+.goal-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-round);
+  background: transparent;
+  color: var(--secondary);
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+
+.goal-icon-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* Highlighted circular Play / Resume button when goal is paused or waiting. */
+.goal-icon-btn.goal-toggle[data-resume="true"] {
+  color: var(--text);
+  background: color-mix(in oklab, var(--text) 9%, transparent);
+}
+
+:root[data-appearance="dark"] .goal-icon-btn.goal-toggle[data-resume="true"] {
+  background: color-mix(in oklab, var(--text) 13%, transparent);
+}
+
+.goal-icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+/* ── Inline fallback drawer (when GoalDock is rendered standalone) ──────────── */
+.goal-info {
+  margin: 0 12px;
+  padding: 8px 2px 10px;
+  border-top: 1px solid var(--hairline);
+  max-height: min(30dvh, 240px);
+  overflow: auto;
+}
+
+.goal-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  font-size: var(--text-body);
+}
+
+.goal-progress-note {
+  margin-top: 6px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.goal-details {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 8px;
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-details > span {
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.goal-actions {
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+  gap: 4px;
+}
+
+/* ── Goal command preview & shortcut strip ──────────────────────────────────── */
+.goal-shortcuts {
+  margin: 0 18px 6px;
+}
+
+.goal-shortcuts .goal-actions {
+  justify-content: flex-start;
+  margin-inline-start: 0;
+}
+
+.goal-preview {
+  overflow: auto;
+  max-height: min(28dvh, 184px);
+}
+
+.goal-preview > .goal-row {
+  padding: 7px 12px;
+  align-items: flex-start;
+}
+
+.goal-guide {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.goal-guide code {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.goal-hint {
+  color: var(--secondary);
+  margin-top: 2px;
+  font-size: var(--text-caption);
+  line-height: 1.4;
+}
+
+.goal-preview > .goal-actions {
+  padding: 0 10px 8px;
+  justify-content: flex-start;
+  margin-inline-start: 0;
+}
+
+/* ── Restrained Composer Goal input mode ────────────────────────────────────── */
+.composer[data-goal-mode="true"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 30%, var(--border));
+}
+
+.cbar .chip.goal-mode {
+  position: relative;
+  flex: none;
+  gap: 5px;
+  color: var(--text);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-medium);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.cbar .chip.goal-mode > .i:first-child {
+  color: var(--brand-accent);
+}
+
 .cbar .chip.goal-mode .i.xs {
   width: 12px;
   height: 12px;
+  opacity: 0.65;
 }
-/* Give the goal a stable label before compressing the optional toolbar labels. */
+
+/* Quiet vertical hairline divider before Goal mode chip on desktop/tablet composer bar. */
+.cbar:not([data-mobile]) .chip.goal-mode {
+  margin-inline-start: 6px;
+}
+
+.cbar:not([data-mobile]) .chip.goal-mode::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: -5px;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--hairline);
+  pointer-events: none;
+}
+
+/* Give the goal chip a stable label before compressing optional toolbar labels. */
 @container composer (max-width: 800px) {
   .cbar:not([data-mobile]):has(.goal-mode) > .l {
     flex: none;
@@ -68,6 +422,7 @@
     flex: none;
   }
 }
+
 @container composer (max-width: 695px) {
   .cbar:not([data-mobile]):has(.goal-mode) .chip.orch-pick {
     width: 30px;
@@ -79,197 +434,176 @@
     display: none;
   }
 }
+
 @container composer (max-width: 570px) {
   .cbar .chip.goal-mode {
-    padding-inline: 7px;
+    padding-inline: 8px;
   }
 }
+
 @container composer (max-width: 490px) {
   .cbar:not([data-mobile]) .chip.goal-mode span {
     display: none;
   }
 }
-@media (hover: hover) and (pointer: fine) {
-  .cbar .chip.goal-mode:hover {
-    background: color-mix(in oklab, currentColor 15%, transparent);
-  }
-}
-.goal-shortcuts {
-  margin: 0 0 4px;
-}
-.goal-shortcuts .goal-actions {
-  justify-content: flex-start;
-}
-.goal-preview {
-  overflow: auto;
-  max-height: min(28dvh, 184px);
-}
-.goal-preview > .goal-row {
-  padding: 6px 10px;
-}
-.goal-guide {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.goal-hint {
-  color: var(--secondary);
-  margin-top: 3px;
-  line-height: 1.4;
-}
-.goal-preview > .goal-actions {
-  padding: 0 8px 6px;
-  justify-content: flex-start;
-}
-.user-goal-command {
-  display: flex;
+
+/* ── Message-area Goal bookends ─────────────────────────────────────────────── */
+.user-goal-caption {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: var(--secondary);
-  font-weight: 600;
-  font-size: var(--text-control);
-  margin-block-end: 5px;
-}
-.goal-guide code,
-.user-goal-command code {
-  font-weight: 500;
-  color: var(--text);
-}
-.goal-dock[data-state="paused"] {
-  --goal-ink: var(--secondary);
-}
-.goal-dock[data-state="complete"] {
-  --goal-ink: var(--status-ok);
-}
-.goal-dock:is([data-state="blocked"], [data-state="budgetLimited"], [data-state="usageLimited"]) {
-  --goal-ink: var(--status-attention);
-}
-.goal-row,
-.goal-summary,
-.goal-details,
-.goal-actions,
-.goal-details > span {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 8px;
-}
-.goal-row {
-  padding: 4px 8px 4px 5px;
-}
-.goal-summary {
-  flex: 1;
-  padding: 2px 5px 2px 2px;
-  min-height: 34px;
-  color: inherit;
-  text-align: start;
-  border-radius: var(--radius-pill);
-}
-.goal-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-round);
-  color: var(--goal-ink);
-  background: color-mix(in oklab, var(--goal-ink) 11%, transparent);
-}
-.goal-label {
-  font-weight: 600;
-}
-.goal-status {
-  font-weight: 600;
-  color: color-mix(in oklab, var(--goal-ink) 76%, var(--text));
-}
-.goal-summary > .i {
-  flex: none;
-  color: var(--secondary);
-  transition: transform var(--motion-feedback) var(--ease-standard);
-}
-.goal-summary[aria-expanded="true"] > .i {
-  transform: rotate(90deg);
-}
-.goal-title {
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.goal-toggle {
-  flex: none;
-}
-.goal-info {
-  margin: 0 14px;
-  padding: 8px 0;
-  border-top: 1px solid var(--hairline);
-  max-height: min(30dvh, 240px);
-  overflow: auto;
-}
-.goal-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.5;
-  font-size: var(--text-body);
-}
-.goal-count,
-.goal-details {
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 5px;
+  padding-inline-end: 2px;
   color: var(--secondary);
   font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  user-select: none;
 }
-.goal-details {
-  flex-wrap: wrap;
-  gap: 4px 10px;
+
+.user-goal-caption > .i {
+  flex: none;
+  opacity: 0.78;
+}
+
+.user-goal-caption code {
+  font-family: var(--font-mono);
+  font-size: 0.94em;
+  color: var(--text);
+}
+
+.user-msg-body > .user-goal-caption {
+  display: flex;
+  justify-content: flex-end;
   margin-top: 6px;
 }
-.goal-details > span {
-  gap: 4px;
-  overflow-wrap: anywhere;
+
+.goal-achieved-receipt {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  order: 2;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
 }
-.goal-actions {
-  flex-wrap: wrap;
-  margin-inline-start: auto;
-  gap: 4px;
+
+.goal-achieved-receipt::before {
+  content: "";
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  margin-inline-end: 4px;
+  background: var(--hairline);
 }
-@container goal (max-width: 500px) {
+
+.goal-achieved-receipt > .i {
+  color: var(--status-ok);
+  flex: none;
+}
+
+.goal-achieved-receipt:disabled {
+  cursor: default;
+}
+
+/* ── Responsive container & pointer refinements ─────────────────────────────── */
+@container goal (max-width: 520px) {
   .goal-count {
     display: none;
   }
-  .goal-row,
+  .goal-row {
+    gap: 4px;
+    padding-inline: 5px;
+  }
   .goal-summary {
     gap: 5px;
   }
   .goal-status {
-    max-width: 34cqi;
-    overflow-wrap: anywhere;
-  }
-  .goal-toggle.btn {
-    padding-inline: 10px;
-  }
-  .goal-details {
-    gap: 6px 10px;
-  }
-  .goal-actions {
-    flex-basis: 100%;
-    justify-content: flex-end;
+    max-width: 42cqi;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
+
+@container goal (max-width: 360px) {
+  .goal-title {
+    display: none;
+  }
+  .goal-status {
+    flex: 0 1 auto;
+    max-width: none;
+  }
+}
+
+@container goal (max-width: 280px) {
+  .goal-timer {
+    display: none;
+  }
+  .goal-trail {
+    gap: 2px;
+  }
+  .goal-icon-btn {
+    width: 26px;
+    height: 26px;
+  }
+}
+
 @media (hover: hover) and (pointer: fine) {
   .goal-summary:hover {
     background: var(--hover);
   }
+  .goal-icon-btn:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .goal-icon-btn.goal-toggle[data-resume="true"]:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--text) 15%, transparent);
+  }
+  .cbar .chip.goal-mode:hover {
+    background: color-mix(in oklab, var(--text) 11%, transparent);
+  }
+  .goal-achieved-receipt:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
+
 @media (pointer: coarse) {
   .goal-summary,
   .goal-shortcuts .btn,
   .goal-dock .btn {
     min-height: 44px;
   }
+  .goal-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .goal-achieved-receipt {
+    min-height: 36px;
+    padding-inline: 10px;
+  }
 }
+
 @media (prefers-reduced-motion: reduce) {
   .cbar .chip.goal-mode,
   .goal-dock,
-  .goal-summary > .i {
+  .goal-summary,
+  .goal-icon-btn,
+  .goal-achieved-receipt {
     transition: none;
+    animation: none;
   }
 }
