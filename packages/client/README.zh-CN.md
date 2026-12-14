@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+使用 `defaultRouteFetch` 的已配对前台会话在自动模式下可将应用请求与 SSE 从 Relay 切换到已验证的 WebRTC 数据通道。双方默认允许打洞。`directory.setNatTraversal(key, false)` 可为单个 Host 关闭打洞，并保留 LAN 和 Tailscale 自动选路。手动选择 Relay 也会跳过打洞。授权路径仍是 `relay`，`HostSourceSummary.directState` 标记验证中、重试中、不可用或已直连。SDK 在切换前验证双方 Noise 身份、Host 签名、数据代次、运行实例和授权。普通读取在收到响应头前失败可重试一次，命令仍以原 ID 恢复回执。参见[Relay 路由](../../docs/zh-CN/architecture/relay-modernization.md)。
+
 通过 `directory.clientForHost(key)?.maintenance` 维护[指定的 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)。保留原 Host 身份、数据纪元和授权。确认响应丢失后，使用预览 ID 调用 `maintenance({ type: "status", id })`。禁止向其他路径或默认 Host 重放写请求。旧 Host 可能拒绝此接口或未实现它。
 
 `dispatchPushNotification` 测试推送时不会发送邮件。任务邮件只发往已验证的邮箱，且须当前套餐支持、账号持有人已主动开启。
@@ -43,7 +45,11 @@ Host 目录会为每个已授权来源组合一个独立存储，并将共享同
 
 用户给在线 Host 切换线路时，SDK 在验证新地址期间保留原线路。新地址须通过 Host 身份、数据代次、运行实例和设备授权校验。各 Host 独立探测，验证或偏好保存失败时保留当前连接。在自动模式和当前线路之间切换时复用连接。切换成功后，事件流从当前游标续订。尚未收到响应头就因切换取消的普通 GET 或 HEAD 最多重试一次。切换会等待已发出的写请求返回响应头，不会重放写操作。详见[中继路由](../../docs/zh-CN/architecture/relay-modernization.md)和 [Viewer 切换](../../docs/zh-CN/architecture/viewer-streaming.md)。
 
-同一路由类型内以首个通过验证的地址为准。连接延迟展示测量的是访问 Host 身份端点直到收到响应头的耗时。Relay 路由可复用近期 Host 请求数据，覆盖到 Host 的整条路径。免费 Relay 和未上报中继预算的 Host 保持较低的媒体并发，并跳过会话预取。配对路由使用通过签名身份与设备授权校验后的样本；本地连接在配置源上校验回显挑战，并在存储上线、页面变为可见以及大约每 30 秒测量一次。界面显示取最近三个新鲜样本的中位数。在配对路由上，较快的热态样本会替换较慢的初始读数；若样本窗口填充期间出现陡增或与中位数偏差过大，会在 1.5 秒后触发复核。漏采样本会保留上一次有效读数直至过期。暂停、隐藏或离线状态的客户端跳过自动探测。流配置档（stream profile）会结合实测请求响应时间进行自适应，使其同时反映应用负载与传输网络状况；回环 Host 会忽略广域网 `navigator.connection` 提示，避免浏览器保守网络估值将本机回环误降级为 `constrained`。
+同类路由中，首个通过验证的地址优先。Relay 延迟从向已认证的 Mux 提交请求开始，计至收到 Host 响应头，包含排队和 Host 处理时间。WebSocket 与 Noise 建连耗时计入启动总耗时，单独评估。若首读达到 300 毫秒，前台客户端安排 1.5 秒后的复查，也可复用更快的近期响应。直连后，读数来自该通道的签名探测。
+
+如果由快照或事件流读取触发选路，SDK 会在 Relay 握手完成时复查其他候选路径。只有在仅剩这一条 Relay 路径时，才把首次读取与身份验证合并。只有签名、挑战、Host 身份和设备授权均有效才使用响应。暂时挂起后，空闲的 Relay 连接最多保留 60 秒，期间不发心跳。恢复时重新验证，若连接失去响应，只在新连接上重试一次验证或合并的只读请求。断开、切换网络或凭据失效会释放保留的连接。
+
+本地连接校验配置源回显的挑战，在上线、回到前台及约每 30 秒测量，取最近三个有效样本的中位数。配对路由校验 Host 签名和设备授权，最多保留五个热态样本，分别在 3.5 秒和 1.5 秒后复核明显的上升和下降。暂停、隐藏或离线时跳过自动探测。流配置档会依据实际请求的响应时间调整，回环 Host 忽略广域网 `navigator.connection` 提示。免费 Relay 和未上报中继预算的 Host 保持较低的媒体并发，并跳过会话预取。
 
 同源 Web/H5 使用页面源建立经过票据认证的 Browser WebSocket。连接建立失败时回退到截图轮询。在非计量 Relay 上，[浏览器客户端](src/browser-client.ts) 向 Host 请求二进制 JPEG 串流。推流不可用或停滞时，每 750 毫秒轮询一次截图。计量 Relay 或预算未知时，初始截图间隔为 2.5 秒。同一时刻只发起一个截图请求。用户输入可触发提前刷新。文档隐藏时取消 Relay 传输，再次可见时恢复。详见[远程浏览器画面](../../docs/zh-CN/architecture/browser.md)。
 

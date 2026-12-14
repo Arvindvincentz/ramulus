@@ -53,6 +53,7 @@ import {
   canMaintainHost,
   DataPortabilityRoutes,
   type DeviceGrant,
+  DirectOffer,
   ExecutorBindingUpsertInput,
   ExecutorId,
   FileCreateInput,
@@ -105,6 +106,8 @@ import {
   projectReadItem,
   projectReadItems,
   QWEN_PCM_TYPE,
+  RELAY_INITIAL_PROOF,
+  RELAY_INITIAL_READ,
   RecentTabEntry,
   RedeemInvite,
   RelayProvisionInput,
@@ -166,6 +169,7 @@ import { browserHttpRoutes } from "./browser/http.ts";
 import { ComputerError } from "./computer/coordinator.ts";
 import { computerHttpRoutes } from "./computer/http.ts";
 import { CloudAccountError } from "./connections/cloud-account.ts";
+import type { RelayPeer } from "./connections/direct.ts";
 import { isInternalRelayWebhookRequest, markInternalRelayWebhookRequest } from "./connections/relay-runtime.ts";
 import { RemoteAccessError } from "./connections/remote-access.ts";
 import {
@@ -976,7 +980,10 @@ type RequestAccess = {
   agentPrincipal?: AgentPrincipal | null;
   petPrincipal?: PetTokenPrincipal | null;
 };
-type HostEnv = { Variables: { access?: RequestAccess; browserSessionId?: string } };
+type HostEnv = {
+  Bindings: { relayPeer?: RelayPeer | undefined };
+  Variables: { access?: RequestAccess; browserSessionId?: string };
+};
 const grantOf = (c: Context<HostEnv>) => c.get("access")?.grant;
 const agentPrincipalOf = (c: Context<HostEnv>) => c.get("access")?.agentPrincipal ?? null;
 const petPrincipalOf = (c: Context<HostEnv>) => c.get("access")?.petPrincipal ?? null;
@@ -1670,7 +1677,7 @@ export function createApp(
     return next();
   });
 
-  app.get(HostAccessRoutes.proof, (c) => {
+  app.get(HostAccessRoutes.proof, async (c) => {
     const nonce = AccessSecret.safeParse(c.req.query("nonce"));
     if (!nonce.success) return fail(c, 400, "bad_request", "Invalid identity challenge");
     c.header("cache-control", "no-store");
@@ -1686,7 +1693,34 @@ export function createApp(
       const sessionOk = Boolean(
         authorization.startsWith("Ramulus-Device ") && identityHeaderOk && host.devices.check(authorization, relay),
       );
-      payload = { ...proof, sessionOk };
+      payload = {
+        ...proof,
+        sessionOk,
+        ...(relay && sessionOk && c.env?.relayPeer
+          ? { natTraversal: !host.remoteAccess.natTraversalSignal.aborted }
+          : {}),
+      };
+      const first = c.req.header(RELAY_INITIAL_READ);
+      if (
+        relay &&
+        c.env?.relayPeer &&
+        sessionOk &&
+        headerHost === host.hostId &&
+        headerEpoch === host.identity.identity.dataEpoch &&
+        (first === Routes.snapshot || first === Routes.events)
+      ) {
+        // Only a paired Noise peer can combine these reads. Run the ordinary
+        // handler with its own grant checks, scoping, ETag and cursor rules.
+        const target = new URL(c.req.url);
+        target.pathname = first;
+        target.searchParams.delete("nonce");
+        const headers = new Headers(c.req.raw.headers);
+        headers.delete(RELAY_INITIAL_READ);
+        const read = new Request(target, { headers, signal: c.req.raw.signal });
+        const response = await app.fetch(read, c.env);
+        response.headers.set(RELAY_INITIAL_PROOF, Buffer.from(JSON.stringify(payload)).toString("base64url"));
+        return response;
+      }
     }
     const body = JSON.stringify(payload);
     return c.body(body, 200, {
@@ -1856,6 +1890,21 @@ export function createApp(
   app.get(HostAccessRoutes.session, (c) =>
     grantOf(c) ? c.body(null, 204) : fail(c, 403, "device_required", "This operation requires a device grant"),
   );
+  app.post(HostAccessRoutes.directOffer, limitBody(48 * 1024), async (c) => {
+    const peer = relay && c.env?.relayPeer;
+    const grant = grantOf(c);
+    if (!peer || !grant || host.remoteAccess.natTraversalSignal.aborted) {
+      return fail(c, 403, "forbidden", "Direct connection unavailable");
+    }
+    const offer = DirectOffer.safeParse(await c.req.json().catch(() => null));
+    if (!offer.success) return fail(c, 400, "bad_request", "Invalid direct connection offer");
+    const live = host.devices.check(c.req.header("authorization") ?? "", true);
+    if (live?.id !== grant.id) return fail(c, 401, "device_unauthorized", "Device authorization changed");
+    if (offer.data.grantId !== grant.id || offer.data.instanceId !== host.identity.identity.instanceId) {
+      return fail(c, 409, "session_changed", "Host session changed");
+    }
+    return peer.answer(live, peer.key, offer.data.sdp, c.req.raw.signal);
+  });
   app.post(HostAccessRoutes.rotate, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const grant = grantOf(c);
     const authorization = c.req.header("authorization");

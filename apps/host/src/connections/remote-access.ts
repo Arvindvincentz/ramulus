@@ -81,6 +81,7 @@ interface StoredRemoteAccessConfig {
   lanOrigin: string | null;
   tailscaleOrigin: string | null;
   relayMode: RelayMode;
+  allowNatTraversal: boolean;
   relayUrl: string | null;
   relayWebAppUrl: string | null;
   pushGatewayUrl: string | null;
@@ -496,6 +497,7 @@ export class RemoteAccessService {
   private onLanEnabledChanged: ((enabled: boolean) => Promise<void> | void) | undefined;
   private onRelayConfigChanged: (() => Promise<void> | void) | undefined;
   private lanListenerActive: boolean;
+  private natTraversal = new AbortController();
   private relayStatus: {
     state: RelayRuntimeState;
     connected: boolean;
@@ -553,12 +555,18 @@ export class RemoteAccessService {
     this.onLanEnabledChanged = options.onLanEnabledChanged;
     this.onRelayConfigChanged = options.onRelayConfigChanged;
     this.tokens = readStoredRelayTokens(this.dataDir);
+    if (!this.readStored().allowNatTraversal) this.natTraversal.abort();
     this.unregisterRedactor = registerSecretRedactor(() => this.allSecretValues());
   }
 
   setRuntimeHooks(hooks: RemoteAccessRuntimeHooks): void {
     this.onLanEnabledChanged = hooks.onLanEnabledChanged;
     this.onRelayConfigChanged = hooks.onRelayConfigChanged;
+  }
+
+  /** A disabled generation stays aborted even if the operator immediately re-enables traversal. */
+  get natTraversalSignal(): AbortSignal {
+    return this.natTraversal.signal;
   }
 
   /** Re-syncs secondary LAN listeners and publishes fresh routes after OS power-wake or network switch. */
@@ -685,6 +693,7 @@ export class RemoteAccessService {
       lanOrigin: null,
       tailscaleOrigin: null,
       relayMode: "off",
+      allowNatTraversal: true,
       relayUrl: null,
       relayWebAppUrl: null,
       pushGatewayUrl: null,
@@ -707,6 +716,7 @@ export class RemoteAccessService {
         lanOrigin: typeof parsed.lanOrigin === "string" ? parsed.lanOrigin : null,
         tailscaleOrigin: typeof parsed.tailscaleOrigin === "string" ? parsed.tailscaleOrigin : null,
         relayMode,
+        allowNatTraversal: parsed.allowNatTraversal === undefined || parsed.allowNatTraversal === true,
         relayUrl: typeof parsed.relayUrl === "string" ? parsed.relayUrl : null,
         relayWebAppUrl: typeof parsed.relayWebAppUrl === "string" ? parsed.relayWebAppUrl : null,
         pushGatewayUrl: typeof parsed.pushGatewayUrl === "string" ? parsed.pushGatewayUrl : null,
@@ -818,6 +828,7 @@ export class RemoteAccessService {
       relayMode,
       relayUrl,
       relayConfigured: Boolean(relayRuntime),
+      allowNatTraversal: stored.allowNatTraversal,
       pushGatewayUrl,
       pushEnabled: stored.pushEnabled,
     };
@@ -1205,6 +1216,7 @@ export class RemoteAccessService {
     if (patch.lanEnabled !== undefined) {
       next.lanEnabled = patch.lanEnabled;
     }
+    if (patch.allowNatTraversal !== undefined) next.allowNatTraversal = patch.allowNatTraversal;
     if (patch.lanOrigin !== undefined && !locked.lanOrigin) {
       next.lanOrigin = normalizeHttpOrigin(patch.lanOrigin, "LAN origin", false);
     }
@@ -1282,6 +1294,8 @@ export class RemoteAccessService {
     }
 
     this.writeStored(next);
+    if (!next.allowNatTraversal) this.natTraversal.abort();
+    else if (this.natTraversal.signal.aborted) this.natTraversal = new AbortController();
     if (wasLanEnabled !== undefined) {
       const lanEnabled = this.getConfig().lanEnabled;
       if (lanEnabled !== wasLanEnabled || (patch.lanEnabled !== undefined && lanEnabled !== this.lanListenerActive)) {
@@ -1299,6 +1313,7 @@ export class RemoteAccessService {
   }
 
   close(): void {
+    this.natTraversal.abort();
     this.tailscaleCache = null;
     this.tailscaleInFlight = null;
     this.unregisterRedactor?.();

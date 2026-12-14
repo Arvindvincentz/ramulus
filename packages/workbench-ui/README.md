@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+In the device pairing review and in **My Hosts → Routes & Diagnostics → Automatic**, you can disable NAT traversal for one Host. The local operator controls the Host end in Remote access. Both switches default to on. **Direct** and its latency appear only after a verified application handoff. The Relay row still reports the fallback address and its own measurement. See [Relay routing](../../docs/en/architecture/relay-modernization.md). After authorization expires, the sidebar opens the pairing wizard for that Host.
+
 `preloadSavedConversation(store, storageKey)` lets Web and Mobile start a single conversation read before the Workbench mounts. It follows the focused pane in the selected workspace (`workbench@…`) or Pet (`pet@…`), including split layouts and legacy unscoped tabs. Other destinations and non-conversation tabs skip the read.
 
 After a deliberate background suspension, the connection indicator starts its retry window when the page becomes visible. A connection failure that began before suspension keeps its original timer.

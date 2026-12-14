@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+The local operator can turn off **Allow direct connections through NAT** in Remote access. It defaults to on, including for existing settings without a saved choice. Only paired devices on an authenticated Relay session can request a WebRTC application channel. Candidate exchange uses Cloudflare STUN and can reveal IP addresses to the peer. The Host pins the signaling peer’s Noise key and checks the original device grant on each request. Turning the setting off, changing a grant or rotating a token closes the affected channels. This setting leaves Computer video and managed TURN permissions unchanged.
+
+A paired device can combine its first snapshot or event subscription with Relay identity verification. The Host requires an authenticated Relay Noise peer, the matching Host ID and data epoch and a live device credential. The original read handlers enforce scope, validators and cursor recovery. Writes remain separate.
+
 Schema v30 removes cross-device draft storage. The Host still handles read anchors, recent tabs, attachment uploads and command receipts. See [local draft recovery](../../docs/en/architecture/retire-draft-sync.md).
 
 Snapshot, deferred and model responses share a 16 MiB / 16-entry cache including compressed bodies. A deferred read loads only the Agents required for visibility checks. The response cursor travels in `X-Ramulus-Seq` on both 200 and 304. SSE subscribes before capturing the upper replay cursor. Each read stops at 500 rows or after crossing 512 KiB, including the last event in full. A failed periodic checkpoint retries the latest live item. Resending after an interruption reads earlier turns newest first and stops at the first delivery boundary.

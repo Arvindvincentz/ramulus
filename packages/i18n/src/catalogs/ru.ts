@@ -3632,6 +3632,15 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "host.path.lan": "LAN",
   "host.path.tailscale": "Tailscale",
   "host.path.relay": "Relay",
+  "host.direct.checking": "Проверка прямого соединения…",
+  "host.direct.retrying": "Используется Relay. Попытка прямого соединения повторится автоматически.",
+  "host.direct.unavailable": "Хост или устройство не предлагает прямое соединение.",
+  "host.path.direct": "Напрямую",
+  "host.path.directHint":
+    "В автоматическом режиме Cloudflare STUN помогает установить прямое соединение. Устройства могут видеть IP-адреса друг друга.",
+  "remoteAccess.natTraversal": "Разрешить прямое соединение через NAT",
+  "remoteAccess.natTraversalSub":
+    "После сопряжения через Relay с помощью Cloudflare STUN ищется более быстрый путь. Устройства могут видеть IP-адреса друг друга.",
   "host.routeActive": "Активный путь: {path}",
   "host.checkRoutes": "Проверить пути",
   "host.pathReachable": "Доступен",

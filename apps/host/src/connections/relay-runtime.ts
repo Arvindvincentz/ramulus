@@ -7,6 +7,7 @@ import {
   startRelayHost,
 } from "@ramulus/relay-transport";
 import type { HostInstance } from "../host.ts";
+import { createDirectSessions, type RelayPeer } from "./direct.ts";
 import { loadOrCreateRelayKey } from "./relay-key.ts";
 
 const internalRelayWebhookRequests = new WeakSet<Request>();
@@ -70,7 +71,7 @@ async function probeRelayWebAppUrl(relayUrl: string, signal: AbortSignal): Promi
 export async function startConfiguredRelay(
   host: HostInstance,
   env: NodeJS.ProcessEnv = process.env,
-  fetch: (request: Request) => Response | Promise<Response>,
+  fetch: (request: Request, peer?: RelayPeer) => Response | Promise<Response>,
 ) {
   const envUrl = env.RAMULUS_RELAY_URL?.trim();
   const envRegistration = env.RAMULUS_RELAY_REGISTRATION_TOKEN?.trim();
@@ -123,12 +124,13 @@ export async function startConfiguredRelay(
   const listHooks = () => host.pet.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
+  const direct = createDirectSessions(host, privateKey, fetch);
   const connector = startRelayHost({
     relayUrl,
     hostId: host.hostId,
     registrationToken,
     privateKey,
-    fetch,
+    fetch: direct.fetch,
     publicHooks: listHooks(),
     getEntitlementsJwt: () => host.cloudAccount?.getEntitlementsJwt() ?? null,
     onStateChange: (snapshot) => {
@@ -217,7 +219,7 @@ export async function startConfiguredRelay(
       disposed = true;
       infoAbort.abort();
       unsub();
-      await origClose();
+      await Promise.all([origClose(), direct.close()]);
     },
   };
   host.setRelayRoute(route);

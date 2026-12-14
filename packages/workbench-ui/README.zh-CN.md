@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+在设备配对确认页和「我的 Host → 路由与诊断 → 自动」中，可为单个 Host 关闭打洞。本地操作员可在远程访问中控制 Host 端开关。两端默认开启。应用通道验证并切换后才显示「直连」和直连延迟，Relay 行仍显示备用地址及其自身的测量结果。参见[Relay 路由](../../docs/zh-CN/architecture/relay-modernization.md)。 授权失效后，侧栏可直接打开对应 Host 的重新配对向导。
+
 `preloadSavedConversation(store, storageKey)` 让 Web 和移动端在 Workbench 挂载前预取一个会话。它按选中工作区（`workbench@…`）或 Pet（`pet@…`）的焦点窗格查找当前标签页，兼容分屏布局和旧版未分组标签页。在其他页面或选中非会话标签页时跳过预取。
 
 应用主动在后台挂起后，连接指示器从页面重新可见时开始计算重试时间。挂起前就已发生的连接故障保留原来的计时。

@@ -1053,14 +1053,30 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   const renderHostHeader = (src: HostSourceSummary) => {
     const name = sourceDisplayName(src) || src.key;
     const offline = src.connection !== "live";
+    const needsPairing = !src.local && src.connection === "unauthorized";
     const retrying = recheckingHosts.has(src.key);
     return (
       <div className="sb-host-head" data-host-key={src.key} data-conn={src.connection}>
         <span className="ell" title={name}>
           {name}
         </span>
-        {offline ? <span className="sb-host-state">{t(`conn.${src.connection}`)}</span> : null}
-        {offline && api.host.directory ? (
+        {offline ? (
+          <span className="sb-host-state">{t(needsPairing ? "conn.authExpired" : `conn.${src.connection}`)}</span>
+        ) : null}
+        {needsPairing && api.platform.remoteHosts ? (
+          <button
+            type="button"
+            className="btn xs ghost"
+            aria-label={`${t("host.repairShort")} · ${name}`}
+            onClick={() =>
+              void import("../settings/host/HostConnections.tsx").then(({ openPairRemoteHostDialog }) =>
+                openPairRemoteHostDialog(api, { repairHostKey: src.key, repairHostName: name }),
+              )
+            }
+          >
+            {t("host.repairShort")}
+          </button>
+        ) : offline && !needsPairing && api.host.directory ? (
           <button
             type="button"
             className="btn xs ghost"
@@ -1076,7 +1092,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
   };
 
   const renderHostError = (src: HostSourceSummary) =>
-    !src.local && src.connection !== "live" && src.error ? (
+    !src.local && src.connection !== "live" && src.connection !== "unauthorized" && src.error ? (
       <SidebarInlineEmpty d={1} text={formatUserError(src.error, t)} />
     ) : null;
 

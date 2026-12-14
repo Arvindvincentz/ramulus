@@ -2,12 +2,15 @@
 // measured RTT, and optional one-tap connection retry when offline or reconnecting.
 import type { HostSourceSummary } from "@ramulus/client";
 import type { RouteKind } from "@ramulus/core";
-import { rttQuality, sourceDisplayName } from "../host/use-connection-state.ts";
+import { connectionPath, rttQuality, sourceDisplayName } from "../host/use-connection-state.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 
-export function formatRouteLabel(t: ReturnType<typeof useT>, path: RouteKind | null | undefined): string | null {
+export function formatRouteLabel(
+  t: ReturnType<typeof useT>,
+  path: RouteKind | "direct" | null | undefined,
+): string | null {
   if (!path) return null;
   return t(`host.path.${path}`);
 }
@@ -48,7 +51,8 @@ export function HostChip({
   const name = sourceDisplayName(source ?? undefined) || fallbackName || null;
   if (!name) return null;
   const connection = source?.connection ?? "live";
-  const route = formatRouteLabel(t, source?.path);
+  const path = connectionPath(source);
+  const route = formatRouteLabel(t, path);
   const rtt = connection === "live" ? formatRttMs(source?.rttMs) : null;
   const rttState = rtt && typeof source?.rttMs === "number" ? rttQuality(source.rttMs) : undefined;
   const offline = connection !== "live";
@@ -59,7 +63,7 @@ export function HostChip({
     <span
       className={compact ? "host-chip is-compact" : "host-chip"}
       data-conn={connection}
-      data-route={source?.path ?? undefined}
+      data-route={path ?? undefined}
       data-local={source?.local ? "true" : undefined}
       data-remote={source?.local ? undefined : "true"}
       title={[name, route, rtt, offline ? t(`conn.${connection}`) : null].filter(Boolean).join(" · ")}
@@ -67,7 +71,7 @@ export function HostChip({
       <Icon name={source?.local ? "home" : "server"} cls="xs" />
       <span className="host-chip-name ell">{name}</span>
       {showRoute ? (
-        <span className="host-chip-route" data-route={source?.path ?? undefined}>
+        <span className="host-chip-route" data-route={path ?? undefined}>
           {route}
         </span>
       ) : null}

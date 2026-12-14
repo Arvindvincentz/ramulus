@@ -2,6 +2,12 @@
 
 [简体中文](README.zh-CN.md)
 
+`createDirectFetch` runs a separate Noise XX handshake over an ordered, reliable binary WebRTC data channel with the Relay adapter’s device key and pinned Host key. `SocketStream` splits encrypted output into 16 KiB messages for that channel and retains bounded queues and flow control. The original WebSocket remains available for fallback. The Client SDK manages discovery, verification and handoff.
+
+`prepareRelayFetch` completes the shared Noise handshake without opening a Host request. A caller can check the remaining routes before deciding which read to send.
+
+For a short suspension, `suspendRelayFetch` retains only an idle authenticated channel and stops keepalives. The next use checks expiry even if timers were frozen. `closeRelayFetch` also cancels a handshake in progress. `getRelayResponseTime` measures from submission to the authenticated mux through Host response headers, including queueing and processing.
+
 End-to-end HTTP and event-stream transport between a paired device and its Host.
 
 Before Noise encryption, `RelayMux` keeps FIFO order per stream and rotates streams after each record. Up to eight records of 4 KiB or less can pass waiting bulk traffic before its next turn. The 58 KiB payload ceiling and 512 KiB per-stream credit window stay unchanged. Socket backpressure starts with a 128 KiB window, grows on fast drains up to the configured limit, and returns to short bursts on slow drains. Cancelling a request cannot release shared backpressure.

@@ -2,11 +2,15 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { gzipSync } from "node:zlib";
 import {
+  authenticateRelayStream,
   closeRelayFetch,
+  createDirectFetch,
   createRelayFetch,
   generateRelayKey,
   getRelayFetchTelemetry,
+  getRelayResponseTime,
   importRelayKey,
+  prepareRelayFetch,
   RELAY_AUTH_FAILED_CODE,
   RELAY_CHALLENGE_PREFIX,
   RELAY_PATH,
@@ -20,9 +24,12 @@ import {
   type RelayHostConnector,
   type RelayHostOptions,
   RelayIdentityError,
+  RelayMux,
   relayPublicKey,
+  SocketStream,
   signRelayHostChallenge,
   startRelayHost,
+  suspendRelayFetch,
 } from "@ramulus/relay-transport";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocket as WsClient } from "ws";
@@ -88,6 +95,137 @@ async function connectedRelay(
     accessToken: route.accessToken,
   };
 }
+
+it("re-pins both Relay peers on a separate ordered channel, fragments writes and preserves the standby", async () => {
+  const standby = vi.fn(() => new Response("relay"));
+  const { fetch, host, client, hostId } = await connectedRelay(standby);
+  expect(await (await fetch(`${requestOrigin}/api/proof`)).text()).toBe("relay");
+  const sizes: number[] = [];
+  class Channel extends EventTarget {
+    readyState = "open" as const;
+    bufferedAmount = 0;
+    peer!: Channel;
+    send(bytes: Uint8Array<ArrayBuffer>) {
+      sizes.push(bytes.byteLength);
+      queueMicrotask(() => this.peer.dispatchEvent(new MessageEvent("message", { data: bytes.slice().buffer })));
+    }
+    close() {
+      this.dispatchEvent(new Event("close"));
+      this.peer.dispatchEvent(new Event("close"));
+    }
+  }
+  const open = async (signingKey: string) => {
+    const stop = new AbortController();
+    const device = new Channel();
+    const peer = new Channel();
+    device.peer = peer;
+    peer.peer = device;
+    const onClose = vi.fn();
+    const carrier = new SocketStream(peer, "inbound", stop.signal);
+    const server = authenticateRelayStream(
+      carrier,
+      importRelayKey(signingKey),
+      hostId,
+      AbortSignal.timeout(4_000),
+    ).then(({ stream, peerPublicKey }) => {
+      expect(peerPublicKey).toBe(client.publicKey);
+      const mux = new RelayMux(stream);
+      mux.serve(async (request) => new Response(await request.arrayBuffer()));
+    });
+    const direct = createDirectFetch(fetch, device, stop.signal, onClose);
+    const [, send] = await Promise.all([server, direct]);
+    return { send, stop, onClose };
+  };
+  const { send, stop, onClose } = await open(host.privateKey);
+  const body = randomBytes(768 * 1024);
+  const echoed = await send(`${requestOrigin}/api/binary`, { method: "POST", body });
+  expect(Buffer.from(await echoed.arrayBuffer()).equals(body)).toBe(true);
+  expect(Math.max(...sizes)).toBe(16 * 1024);
+  expect(standby).toHaveBeenCalledOnce();
+  stop.abort();
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  await expect(open((await generateRelayKey()).privateKey)).rejects.toThrow();
+  expect(await (await fetch(`${requestOrigin}/api/proof`)).text()).toBe("relay");
+  expect(standby).toHaveBeenCalledTimes(2);
+});
+
+it("reuses the authenticated idle channel for a short suspension and closes it on expiry or explicit stop", async () => {
+  const link = await connectedRelay((req) =>
+    new URL(req.url).pathname === "/api/events"
+      ? new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } })
+      : new Response("ready"),
+  );
+  const upgrades: string[] = [];
+  link.server.server.on("upgrade", (req) => upgrades.push(new URL(req.url!, requestOrigin).searchParams.get("role")!));
+  const events = await link.fetch(`${requestOrigin}/api/events`);
+  expect(suspendRelayFetch(link.fetch, 1_000)).toBe(false);
+  await events.body?.cancel();
+  expect(suspendRelayFetch(link.fetch, 1_000)).toBe(true);
+  const warm = await link.fetch(`${requestOrigin}/api/test`);
+  expect(await warm.text()).toBe("ready");
+  expect(getRelayResponseTime(warm)).toBeGreaterThanOrEqual(0);
+  expect(getRelayResponseTime(new Response())).toBeUndefined();
+  expect(upgrades).toEqual(["device"]);
+  expect(suspendRelayFetch(link.fetch, 50)).toBe(true);
+  await vi.waitFor(() => expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(false));
+  expect(await (await link.fetch(`${requestOrigin}/api/after`)).text()).toBe("ready");
+  expect(upgrades).toEqual(["device", "device"]);
+  expect(suspendRelayFetch(link.fetch, 1_000)).toBe(true);
+  closeRelayFetch(link.fetch);
+  expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(false);
+});
+
+it("prepares a shared Noise session without sending a speculative Host request", async () => {
+  const handler = vi.fn(() => new Response("ready"));
+  const link = await connectedRelay(handler);
+  const upgrades = vi.fn();
+  link.server.server.on("upgrade", upgrades);
+  await expect(prepareRelayFetch(link.fetch, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+  expect(upgrades).not.toHaveBeenCalled();
+  const first = new AbortController();
+  const abandoned = prepareRelayFetch(link.fetch, first.signal);
+  const ready = prepareRelayFetch(link.fetch, new AbortController().signal);
+  first.abort();
+  await expect(abandoned).rejects.toMatchObject({ name: "AbortError" });
+  await ready;
+  expect(getRelayFetchTelemetry(link.fetch)).toMatchObject({ connected: true, activeStreams: 0 });
+  expect(handler).not.toHaveBeenCalled();
+  expect(await (await link.fetch(`${requestOrigin}/api/read`)).text()).toBe("ready");
+  expect(handler).toHaveBeenCalledOnce();
+  expect(upgrades).toHaveBeenCalledOnce();
+});
+
+it("a hard disconnect also cancels an unfinished device handshake", async () => {
+  const handler = vi.fn(() => new Response("ready"));
+  const link = await connectedRelay(handler);
+  const opening = link.fetch(`${requestOrigin}/api/test`);
+  closeRelayFetch(link.fetch);
+  await expect(opening).rejects.toThrow("Relay fetch closed");
+  expect(handler).not.toHaveBeenCalled();
+  const resumed = await link.fetch(`${requestOrigin}/api/test`);
+  expect(await resumed.text()).toBe("ready");
+  expect(handler).toHaveBeenCalledOnce();
+});
+
+it("cancels an abandoned dial but keeps it for another waiting request", async () => {
+  const handler = vi.fn(() => new Response("ready"));
+  const link = await connectedRelay(handler);
+  const first = new AbortController();
+  const cancelled = link.fetch(`${requestOrigin}/api/cancel`, { signal: first.signal });
+  const live = link.fetch(`${requestOrigin}/api/live`);
+  first.abort();
+  await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+  expect(await (await live).text()).toBe("ready");
+  expect(handler).toHaveBeenCalledOnce();
+  closeRelayFetch(link.fetch);
+  const last = new AbortController();
+  const abandoned = link.fetch(`${requestOrigin}/api/cancel`, { signal: last.signal });
+  last.abort();
+  await expect(abandoned).rejects.toMatchObject({ name: "AbortError" });
+  expect(getRelayFetchTelemetry(link.fetch)?.connected).toBe(false);
+  expect(await (await link.fetch(`${requestOrigin}/api/next`)).text()).toBe("ready");
+  expect(handler).toHaveBeenCalledTimes(2);
+});
 
 it("keeps a cancelled stream's session warm until its idle deadline and reconnects afterward", async () => {
   const { fetch } = await connectedRelay(

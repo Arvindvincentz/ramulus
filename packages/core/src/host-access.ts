@@ -155,8 +155,34 @@ export const HostProof = HostIdentity.extend({
   nonce: AccessSecret,
   signature: Key,
   sessionOk: z.boolean().optional(),
+  /** Only advertised inside an authenticated Relay session. Absent on older Hosts. */
+  natTraversal: z.boolean().optional(),
 });
 export type HostProof = z.infer<typeof HostProof>;
+
+export const DIRECT_CHANNEL_LABEL = "ramulus-direct-v1";
+/** Optional headers on the paired Relay identity exchange. Older Hosts return a standalone proof. */
+export const RELAY_INITIAL_READ = "x-ramulus-initial-read";
+export const RELAY_INITIAL_PROOF = "x-ramulus-initial-proof";
+
+/** A data channel does not confer permission to switch either viewer or negotiate another peer. */
+export function supportsDirectTransport(path: string): boolean {
+  return path !== HostAccessRoutes.directOffer && !/^\/api\/(?:computer|browser)(?:\/|$)/.test(path);
+}
+
+// Negotiate only one reliable data channel. Viewer media has separate authorization.
+const directSdp = z
+  .string()
+  .min(1)
+  .max(32 * 1024)
+  .refine((sdp) => {
+    const lines = sdp.split(/\r?\n/);
+    if (lines.length > 256 || lines.filter((line) => line.startsWith("a=candidate:")).length > 64) return false;
+    const media = lines.filter((line) => line.startsWith("m="));
+    return media.length === 1 && /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/.test(media[0] ?? "");
+  });
+export const DirectOffer = z.object({ type: z.literal("offer"), sdp: directSdp, instanceId: Id, grantId: Id });
+export const DirectAnswer = z.object({ type: z.literal("answer"), sdp: directSdp });
 
 export function hostProofPayload(identity: HostIdentity, nonce: string): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(
@@ -280,6 +306,11 @@ export const RedeemInvite = InviteCode.extend({
 });
 export type RedeemInvite = z.infer<typeof RedeemInvite>;
 
+// Device-local routing policy survives an interrupted review. It is excluded
+// from the invitation, the signed device proof and the redeem request.
+const PendingRedemption = RedeemInvite.extend({ allowNatTraversal: z.boolean().optional() });
+export type PendingRedemption = z.infer<typeof PendingRedemption>;
+
 export const RemoteHostBinding = HostInvitation.pick({
   hostId: true,
   dataEpoch: true,
@@ -291,6 +322,7 @@ export const RemoteHostBinding = HostInvitation.pick({
   grant: DeviceGrant,
   token: AccessSecret,
   mode: z.union([z.literal("auto"), RouteKind]),
+  allowNatTraversal: z.boolean().optional(),
 });
 export type RemoteHostBinding = z.infer<typeof RemoteHostBinding>;
 export const RotateDeviceToken = z.object({ token: AccessSecret });
@@ -317,7 +349,7 @@ export const HostBindingsDocument = z.object({
   pending: z
     .object({
       invitation: HostInvitation,
-      input: RedeemInvite,
+      input: PendingRedemption,
       name: z.string().max(120),
       aiSharing: z.boolean().optional(),
     })
@@ -328,7 +360,7 @@ export type HostBindingsDocument = z.infer<typeof HostBindingsDocument>;
 
 const ConnectionReview = z.object({
   invitation: HostInvitation,
-  input: RedeemInvite,
+  input: PendingRedemption,
   preview: InvitePreview,
   alias: z.string().min(1).max(120).optional(),
 });
@@ -500,6 +532,7 @@ export const HostAccessRoutes = {
   sessionGrant: "/api/host/device-session/grant",
   device: (id: string) => `/api/host/devices/${encodeURIComponent(id)}`,
   session: "/api/host/session",
+  directOffer: "/api/host/session/direct",
   rotate: "/api/host/session/rotate",
   receipt: (id: string) => `/api/receipts/${encodeURIComponent(id)}`,
 } as const;

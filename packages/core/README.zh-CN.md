@@ -2,6 +2,10 @@
 
 [English](README.md)
 
+`RemoteAccessConfig.allowNatTraversal` 与 `RemoteHostBinding.allowNatTraversal` 分别控制 Host 和设备两端的应用自动直连，未设置时均默认开启。`PendingRedemption` 在注册期间保留本地选择，线上 `RedeemInvite` 格式不变。设备必须先在已验证的 Relay 会话中收到肯定的 `HostProof.natTraversal`，才能向 `HostAccessRoutes.directOffer` 提交仅含数据通道的 `DirectOffer`。
+
+Relay 身份请求可用 `RELAY_INITIAL_READ` 指定 `Routes.snapshot` 或 `Routes.events`，对应响应头 `RELAY_INITIAL_PROOF` 以无填充 base64url 编码 `HostProof` 的 UTF-8 JSON。旧 Host 返回独立的身份响应，旧客户端不发送该请求头。
+
 `HostMaintenanceCommand` 将 [Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host) 限定为状态查询、检查更新、预览、确认和取消。`HostMaintenanceStatus` v1 不含路径、进程号、凭据和原始诊断信息。设备配对后才可通过授权记录开启 `hostMaintenance`。字段缺失或为假均表示关闭，并且始终需要完整范围和 `admin` 权限。
 
 `HostBindingsDocument` 的可选字段 `aiSharing` 记录本设备的共享选择。待完成的注册可暂存首次选择，直到配对成功。该偏好不授予 Host 操作权限。

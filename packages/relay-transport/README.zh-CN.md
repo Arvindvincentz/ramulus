@@ -2,6 +2,12 @@
 
 [English](README.md)
 
+`createDirectFetch` 在有序、可靠的 WebRTC 二进制数据通道上，使用 Relay 适配器的设备密钥和固定的 Host 公钥独立完成 Noise XX 握手。`SocketStream` 在该通道把加密输出分成 16 KiB 的消息，并保留有界队列和流控。原 WebSocket 留作回退，Client SDK 负责发现、验证与切换。
+
+`prepareRelayFetch` 只完成共享的 Noise 握手。调用方可以在向 Host 发送请求前复查其他路径，再决定是否合并首次读取。
+
+短暂挂起时，`suspendRelayFetch` 只保留空闲的认证连接并停止心跳。恢复时会复查过期时间，即使后台计时器被冻结也生效。`closeRelayFetch` 会立即关闭连接，包括仍在进行的握手。`getRelayResponseTime` 从向已认证的 Mux 提交请求计时至收到 Host 响应头，包含排队和处理时间。
+
 已配对设备与所属 Host 之间的端到端 HTTP 与事件流传输层。
 
 `RelayMux` 在 Noise 加密前按流轮转发送，保留每条流内部的先后顺序。大流等待时最多优先发送八条不超过 4 KiB 的记录。单帧载荷上限仍为 58 KiB，每条流的信用窗口仍为 512 KiB。套接字背压窗口从 128 KiB 起步，快速排空时逐步增加到配置上限，慢速排空时恢复短突发。取消单条请求不会解除共享连接的背压。

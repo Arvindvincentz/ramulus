@@ -3519,6 +3519,15 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "host.path.lan": "LAN",
   "host.path.tailscale": "Tailscale",
   "host.path.relay": "Relay",
+  "host.direct.checking": "직접 연결 확인 중…",
+  "host.direct.retrying": "Relay 사용 중입니다. 자동으로 직접 연결을 다시 시도합니다.",
+  "host.direct.unavailable": "이 호스트 또는 기기에서 직접 연결을 사용할 수 없습니다.",
+  "host.path.direct": "직접 연결",
+  "host.path.directHint":
+    "자동 모드는 Cloudflare STUN을 통해 직접 연결을 시도합니다. 페어링된 기기에서 서로의 IP 주소가 보일 수 있습니다.",
+  "remoteAccess.natTraversal": "NAT 통과를 통한 직접 연결 허용",
+  "remoteAccess.natTraversalSub":
+    "Relay에서 페어링한 후 Cloudflare STUN을 통해 더 빠른 직접 연결을 시도합니다. 서로의 IP 주소가 보일 수 있습니다.",
   "host.routeActive": "현재 경로: {path}",
   "host.checkRoutes": "경로 확인",
   "host.pathReachable": "연결 가능",

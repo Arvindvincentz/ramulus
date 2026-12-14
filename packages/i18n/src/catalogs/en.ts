@@ -3552,6 +3552,15 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.path.lan": "LAN",
   "host.path.tailscale": "Tailscale",
   "host.path.relay": "Relay",
+  "host.direct.checking": "Checking the direct connection…",
+  "host.direct.retrying": "Using Relay. Direct connection will retry automatically.",
+  "host.direct.unavailable": "This Host or device isn’t offering a direct connection.",
+  "host.path.direct": "Direct",
+  "host.path.directHint":
+    "Automatic tries a direct connection using Cloudflare STUN. Paired devices may see each other’s IP address.",
+  "remoteAccess.natTraversal": "Allow direct connections through NAT",
+  "remoteAccess.natTraversalSub":
+    "After pairing over Relay, try a faster path using Cloudflare STUN. Each device may see the other’s IP address.",
   "host.routeActive": "Active path: {path}",
   "host.checkRoutes": "Check paths",
   "host.pathReachable": "Reachable",

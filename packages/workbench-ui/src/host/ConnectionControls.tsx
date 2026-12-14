@@ -21,6 +21,7 @@ import {
   buildConnectionGuidance,
   type ConnectionGuidance,
   type ConnectionPhase,
+  connectionPath,
   type HostDotState,
   isLoopbackUrl,
   routeLabelKey,
@@ -135,7 +136,7 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
       data-phase={phase}
       data-local={isLocalDisplay ? "true" : undefined}
       data-remote={isRemoteDisplay ? "true" : undefined}
-      data-route={displaySource?.path ?? undefined}
+      data-route={connectionPath(displaySource) ?? undefined}
       inert={inert}
       aria-haspopup="dialog"
       aria-label={
@@ -418,7 +419,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
     enabled: boolean;
     name: string;
     status: HostDotState;
-    path: RouteKind | null;
+    path: RouteKind | "direct" | null;
     rttMs: number | null;
     subtitle: string;
     capacityMeta: string | null;
@@ -480,11 +481,19 @@ function ConnectionPopover({ close }: { close: () => void }) {
             enabled: src.enabled,
             name: sourceDisplayName(src) || (src.local ? t("host.localService") : src.key),
             status: rowOfflineNet && status !== "live" && status !== "unauthorized" ? "offline" : status,
-            path: src.path,
+            path: connectionPath(src),
             rttMs: typeof src.rttMs === "number" && Number.isFinite(src.rttMs) ? Math.round(src.rttMs) : null,
             subtitle,
             capacityMeta,
-            routeChips: src.local ? [] : summarizeRouteChips(src.paths, src.observations, src.path, status === "live"),
+            routeChips:
+              src.local || status === "unauthorized"
+                ? []
+                : summarizeRouteChips(
+                    src.paths,
+                    src.observations,
+                    src.directState === "active" ? null : src.path,
+                    status === "live",
+                  ),
             canRetry: src.enabled && status !== "unauthorized",
             canConnect: !src.local && !src.enabled && Boolean(api.host.directory),
           };
@@ -778,6 +787,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
       {api.platform.kind === "web" &&
       env.formFactor === "desktop" &&
       overview.activeSource?.path === "relay" &&
+      !overview.activeSource.directState &&
       phase === "live" ? (
         <div className="conn-pop-relay-tip" role="note">
           <Icon name="info" cls="xs" />

@@ -1,0 +1,307 @@
+import { DIRECT_CHANNEL_LABEL, DIRECT_STUN_URL } from "@ramulus/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDirectPath } from "./direct-path.ts";
+
+vi.mock("@ramulus/relay-transport", () => ({
+  createDirectFetch: async () => async () => new Response("direct"),
+}));
+
+const sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+const cleanup: (() => void)[] = [];
+
+afterEach(() => {
+  for (const close of cleanup.splice(0)) close();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+function setup(open = true) {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  const peerCreated = vi.fn();
+  const peerClosed = vi.fn();
+  const dc = Object.assign(new EventTarget(), { readyState: open ? "open" : "connecting" });
+  const channel = vi.fn(() => dc);
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class extends EventTarget {
+      constructor(options: RTCConfiguration) {
+        super();
+        peerCreated(options);
+      }
+      iceGatheringState = "complete";
+      localDescription = { type: "offer", sdp };
+      createOffer = () => this.localDescription;
+      setLocalDescription = vi.fn();
+      setRemoteDescription = vi.fn();
+      createDataChannel = channel;
+      close = peerClosed;
+    },
+  );
+  const changed = vi.fn();
+  const verify = vi.fn(async () => 20);
+  const relay = vi.fn(async () => Response.json({ type: "answer", sdp }));
+  const confirmFallback = vi.fn(async (): Promise<number | null> => 100);
+  const path = createDirectPath({
+    relay,
+    verify,
+    changed,
+    relayLatency: () => 100,
+    confirmFallback,
+    grantId: "grant",
+    instanceId: "instance",
+    origin: "https://host.invalid",
+    headers: {},
+  });
+  cleanup.push(path.close);
+  return { path, verify, changed, relay, peerCreated, peerClosed, channel, confirmFallback };
+}
+
+describe("automatic direct path", () => {
+  it("postpones checks during live output and stops checking a quiet stream after a short burst", async () => {
+    const { path, verify, confirmFallback } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const link = path.active!;
+    for (let i = 0; i < 100; i++) {
+      path.noteEvent(link);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(verify).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(verify).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(verify).toHaveBeenCalledTimes(5);
+    expect(confirmFallback).not.toHaveBeenCalled();
+    expect(path.active).toBe(link);
+  });
+
+  it.each(["lost", "resumed", "hidden"] as const)(
+    "only hands off a silent stream after a stalled proof and a verified standby (%s)",
+    async (state) => {
+      const { path, verify, confirmFallback } = setup();
+      path.foreground(true);
+      await vi.advanceTimersByTimeAsync(500);
+      const link = path.active!;
+      let finish!: (ms: number) => void;
+      let confirm!: (ms: number) => void;
+      verify.mockReturnValueOnce(
+        new Promise<number>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      confirmFallback.mockReturnValueOnce(
+        new Promise<number>((resolve) => {
+          confirm = resolve;
+        }),
+      );
+      path.noteEvent(link);
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(confirmFallback).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(confirmFallback).toHaveBeenCalledOnce();
+      expect(path.active).toBe(link);
+      if (state === "resumed") path.noteEvent(link);
+      if (state === "hidden") path.foreground(false);
+      confirm(40);
+      await vi.advanceTimersByTimeAsync(1);
+      finish(30);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(path.active).toBe(state === "lost" ? null : link);
+      if (state === "hidden") {
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(verify).toHaveBeenCalledTimes(3);
+      }
+    },
+  );
+
+  it("cancels the quiet interval on backgrounding and ignores events from a previous channel", async () => {
+    const { path, verify } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const old = path.active!;
+    path.noteEvent(old);
+    path.foreground(false);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(verify).toHaveBeenCalledTimes(2);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(1);
+    path.fail(old);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(path.active).toBeTruthy();
+    expect(path.active).not.toBe(old);
+    path.noteEvent(old);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(verify).toHaveBeenCalledTimes(5);
+  });
+
+  it("uses one early proof for a burst of slow responses and requires confirmation before falling back", async () => {
+    const { path, verify, confirmFallback } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const link = path.active!;
+    const done = path.watchRequest(link);
+    done?.();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(verify).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 8; i++) path.watchRequest(link);
+    verify.mockResolvedValue(250);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(verify).toHaveBeenCalledTimes(3);
+    expect(path.active).toBe(link);
+    expect(confirmFallback).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(verify).toHaveBeenCalledTimes(4);
+    expect(confirmFallback).toHaveBeenCalledOnce();
+    expect(path.active).toBeNull();
+  });
+
+  it("does not chase slow Host work or probe a hidden tab", async () => {
+    const { path, verify, confirmFallback } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const link = path.active!;
+    path.watchRequest(link);
+    await vi.advanceTimersByTimeAsync(300);
+    path.watchRequest(link);
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(verify).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(500);
+    path.watchRequest(link);
+    path.foreground(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(confirmFallback).not.toHaveBeenCalled();
+    expect(verify).toHaveBeenCalledTimes(3);
+    expect(path.active).toBe(link);
+  });
+
+  it.each([45, 1_200, null])("tests a stalled channel against a fresh standby of %s ms", async (rtt) => {
+    const { path, verify, confirmFallback } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    const link = path.active!;
+    let finish!: (ms: number) => void;
+    verify.mockImplementationOnce(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    confirmFallback.mockResolvedValue(rtt);
+    path.watchRequest(link);
+    await vi.advanceTimersByTimeAsync(1_199);
+    expect(confirmFallback).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(confirmFallback).toHaveBeenCalledOnce();
+    expect(path.active).toBe(rtt === 45 ? null : link);
+    finish(20);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(path.active).toBe(rtt === 45 ? null : link);
+  });
+
+  it("keeps a functioning channel when the backup is offline or no longer faster", async () => {
+    const { path, verify, confirmFallback } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    verify.mockResolvedValue(215);
+    confirmFallback.mockResolvedValueOnce(null).mockResolvedValueOnce(300);
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(confirmFallback).toHaveBeenCalledTimes(2);
+    expect(path.active?.rttMs).toBe(215);
+  });
+
+  it("waits for two good proofs and ignores a single slow sample before falling back", async () => {
+    const { path, verify, changed, peerCreated, channel } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(peerCreated).toHaveBeenCalledWith({ iceServers: [{ urls: DIRECT_STUN_URL }] });
+    expect(channel).toHaveBeenCalledWith(DIRECT_CHANNEL_LABEL, { ordered: true });
+    expect(path.active).toBeNull();
+    expect(verify).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(path.active?.rttMs).toBe(20);
+    verify.mockResolvedValueOnce(220);
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(path.active?.rttMs).toBe(20);
+    verify.mockResolvedValue(200);
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(path.active).toBeNull();
+    expect(changed.mock.calls.filter(([handoff]) => handoff)).toHaveLength(2);
+  });
+
+  it("declines a slower channel and never continues a stale negotiation", async () => {
+    const { path, changed, peerClosed, verify, relay } = setup();
+    verify.mockResolvedValueOnce(120);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(path.active).toBeNull();
+    expect(peerClosed).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(15_100);
+    expect(relay).toHaveBeenCalledTimes(2);
+    path.close();
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(peerClosed).toHaveBeenCalledTimes(2);
+    expect(changed).not.toHaveBeenCalledWith(true);
+    expect(relay).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off when UDP is blocked and pauses discovery while hidden", async () => {
+    const { path, peerCreated, peerClosed, verify } = setup(false);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(15_150);
+    expect(peerClosed).toHaveBeenCalledOnce();
+    path.foreground(false);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(peerCreated).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    expect(peerClosed).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    path.foreground(false);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(peerCreated).toHaveBeenCalledTimes(3);
+    expect(verify).not.toHaveBeenCalled();
+    expect(path.active).toBeNull();
+  });
+
+  it("allows a single manual retry during backoff", async () => {
+    const { path, relay } = setup();
+    relay.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(path.state).toBe("retrying");
+    path.retry();
+    path.retry();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(path.state).toBe("checking");
+    path.retry();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(path.state).toBe("active");
+    expect(relay).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows one quick recovery for a proven channel, but backs off on repeated loss", async () => {
+    const { path, peerCreated } = setup();
+    path.foreground(true);
+    await vi.advanceTimersByTimeAsync(500);
+    path.fail(path.active!);
+    expect(path.state).toBe("retrying");
+    await vi.advanceTimersByTimeAsync(2_499);
+    expect(peerCreated).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(351);
+    expect(path.state).toBe("active");
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    path.fail(path.active!);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(351);
+    expect(peerCreated).toHaveBeenCalledTimes(3);
+    expect(path.state).toBe("active");
+  });
+});

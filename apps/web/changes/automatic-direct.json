@@ -1,0 +1,5 @@
+{
+  "level": "feature",
+  "en": "Paired Hosts in Automatic mode try a faster direct connection while keeping Relay available. You can switch off NAT traversal during pairing or in My Hosts.",
+  "zh-CN": "自动模式下，已配对的 Host 会尝试更快的打洞直连，并保留 Relay 作为备用。可在配对时或「我的 Host」中关闭打洞。"
+}

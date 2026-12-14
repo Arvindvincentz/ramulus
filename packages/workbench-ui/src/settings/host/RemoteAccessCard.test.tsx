@@ -111,6 +111,23 @@ function Harness({
 }
 
 describe("RemoteAccessCard, StepUpUnlockCard & WebLanQrPairCard", () => {
+  it("saves the Host traversal policy independently of LAN and Relay registration", async () => {
+    const status = makeRemoteStatus();
+    status.config.allowNatTraversal = true;
+    const update = vi.fn(async () => ({ ...status, config: { ...status.config, allowNatTraversal: false } }));
+    render(
+      <Harness clientPatch={{ getRemoteAccess: async () => status, updateRemoteAccess: update }}>
+        <RemoteAccessCard />
+      </Harness>,
+    );
+    const toggle = await screen.findByRole("switch", { name: "Allow direct connections through NAT" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/Cloudflare STUN/)).toBeTruthy();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("false"));
+    expect(update).toHaveBeenCalledWith({ allowNatTraversal: false });
+  });
+
   it("loads remote access config, configures Tailscale HTTPS, LAN origin, and Self-Hosted Relay inside Advanced network, and omits retired controls", async () => {
     let currentStatus = makeRemoteStatus();
     const updateSpy = vi.fn(async (patch) => {

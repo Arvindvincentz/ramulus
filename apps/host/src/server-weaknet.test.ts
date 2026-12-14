@@ -16,6 +16,8 @@ import {
   HostPermissionSettings,
   HostProof,
   hostProofPayload,
+  RELAY_INITIAL_PROOF,
+  RELAY_INITIAL_READ,
   type RedeemInvite,
   Routes,
 } from "@ramulus/core";
@@ -138,6 +140,123 @@ function verifyProofSignature(proof: HostProof): boolean {
 }
 
 describe("Host weak-network HTTP & SSE optimizations", () => {
+  it("combines a paired Relay proof with scoped snapshot, validator or event cursor without bypassing auth", async () => {
+    const { host, relayApp, app, wsId, cmd, repoDir } = await setupHost({ relayRoute: true });
+    const hiddenDir = join(repoDir, "other");
+    mkdirSync(hiddenDir);
+    const project = await cmd("project.create", { name: "Unrelated" });
+    await cmd("workspace.add", { name: "Other", path: hiddenDir, projectId: project.result!.projectId! });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const relayPeer = { key: randomBytes(32).toString("base64url"), answer: vi.fn() };
+    const nonce = randomBytes(32).toString("base64url");
+    const path = `${HostAccessRoutes.proof}?compact=1&deferHeavy=1&nonce=${nonce}`;
+    const headers = { ...device.headers, [RELAY_INITIAL_READ]: Routes.snapshot };
+    const combined = await relayApp.request(path, { headers }, { relayPeer });
+    const decode = (response: Response) =>
+      HostProof.parse(JSON.parse(Buffer.from(response.headers.get(RELAY_INITIAL_PROOF)!, "base64url").toString()));
+    expect(decode(combined)).toMatchObject({ nonce, sessionOk: true, natTraversal: true });
+    expect(verifyProofSignature(decode(combined))).toBe(true);
+    const body = await combined.json();
+    expect(body.workspaces.map((ws: { id: string }) => ws.id)).toEqual([wsId]);
+    expect(body.deferredSlices).toBe(true);
+    const match = await relayApp.request(
+      path,
+      {
+        headers: { ...headers, "if-none-match": combined.headers.get("etag")! },
+      },
+      { relayPeer },
+    );
+    expect(match.status).toBe(304);
+    expect(decode(match).nonce).toBe(nonce);
+    expect(match.headers.get("x-ramulus-seq")).toBe(String(body.seq));
+
+    const events = await relayApp.request(
+      `${path}&since=${body.seq}`,
+      {
+        headers: { ...headers, [RELAY_INITIAL_READ]: Routes.events, accept: "text/event-stream" },
+      },
+      { relayPeer },
+    );
+    expect(events.headers.get("content-type")).toContain("text/event-stream");
+    expect(decode(events).instanceId).toBe(host.identity.identity.instanceId);
+    await events.body?.cancel();
+
+    for (const plain of [
+      await app.request(path, { headers }, { relayPeer }),
+      await relayApp.request(path, { headers }),
+      await relayApp.request(path, { headers: { [RELAY_INITIAL_READ]: Routes.snapshot } }, { relayPeer }),
+      await relayApp.request(path, { headers: { ...headers, [RELAY_INITIAL_READ]: Routes.commands } }, { relayPeer }),
+      await relayApp.request(path, { headers: { ...headers, "x-ramulus-epoch": "wrong" } }, { relayPeer }),
+    ]) {
+      expect(plain.headers.has(RELAY_INITIAL_PROOF)).toBe(false);
+      expect(await plain.json()).toMatchObject({ nonce });
+    }
+    host.devices.revoke(device.grant.id);
+    const denied = await relayApp.request(path, { headers }, { relayPeer });
+    expect(denied.headers.has(RELAY_INITIAL_PROOF)).toBe(false);
+    expect(await denied.json()).toMatchObject({ nonce, sessionOk: false });
+  });
+
+  it("offers traversal only to a paired Relay peer on the current grant and Host instance", async () => {
+    const { host, app, relayApp, wsId } = await setupHost({ relayRoute: true });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const lan = await redeemDevice(host, [wsId]);
+    const peer = {
+      key: randomBytes(32).toString("base64url"),
+      answer: vi.fn(async () => new Response(null, { status: 204 })),
+    };
+    const proof = async (headers: Record<string, string>, bound = true) => {
+      const path = `${HostAccessRoutes.proof}?nonce=${randomBytes(32).toString("base64url")}`;
+      const res = await relayApp.request(path, { headers }, bound ? { relayPeer: peer } : {});
+      return HostProof.parse(await res.json());
+    };
+    expect((await proof({})).natTraversal).toBeUndefined();
+    expect((await proof(lan.headers)).natTraversal).toBeUndefined();
+    expect((await proof(device.headers, false)).natTraversal).toBeUndefined();
+    const verified = await proof(device.headers);
+    expect(verified).toMatchObject({ natTraversal: true, sessionOk: true });
+    expect(verifyProofSignature(verified)).toBe(true);
+    const offer = {
+      type: "offer",
+      sdp: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+      grantId: device.grant.id,
+      instanceId: verified.instanceId,
+    };
+    const init = {
+      method: "POST",
+      headers: { ...device.headers, "content-type": "application/json" },
+      body: JSON.stringify(offer),
+    };
+    const send = (patch: Partial<typeof offer> = {}) =>
+      relayApp.request(
+        HostAccessRoutes.directOffer,
+        { ...init, body: JSON.stringify({ ...offer, ...patch }) },
+        { relayPeer: peer },
+      );
+    expect((await app.request(HostAccessRoutes.directOffer, init, { relayPeer: peer })).status).toBe(403);
+    expect((await relayApp.request(HostAccessRoutes.directOffer, init)).status).toBe(403);
+    expect((await send({ grantId: lan.grant.id })).status).toBe(409);
+    expect((await send({ instanceId: "previous" })).status).toBe(409);
+    expect((await send({ sdp: `${offer.sdp}m=audio 9 UDP/TLS/RTP/SAVPF 0\r\n` })).status).toBe(400);
+    expect((await send({ type: "answer" })).status).toBe(400);
+    expect((await send({ sdp: "x".repeat(50 * 1024) })).status).toBe(413);
+    expect(peer.answer).not.toHaveBeenCalled();
+    expect((await send()).status).toBe(204);
+    expect(peer.answer).toHaveBeenCalledWith(device.grant, peer.key, offer.sdp, expect.any(AbortSignal));
+    const generation = host.remoteAccess.natTraversalSignal;
+    await host.remoteAccess.update({ allowNatTraversal: false });
+    expect(host.remoteAccess.getConfig().allowNatTraversal).toBe(false);
+    expect(generation.aborted).toBe(true);
+    expect((await proof(device.headers)).natTraversal).toBe(false);
+    expect((await send()).status).toBe(403);
+    await host.remoteAccess.update({ allowNatTraversal: true });
+    expect(host.remoteAccess.natTraversalSignal.aborted).toBe(false);
+    expect(generation.aborted).toBe(true);
+    host.devices.revoke(device.grant.id);
+    expect((await send()).status).toBe(401);
+    expect(peer.answer).toHaveBeenCalledOnce();
+  });
+
   it("requires both the relay path and explicit maintenance authority on a full-scope device", async () => {
     const { host, wsId, authHeaders } = await setupHost({ relayRoute: true });
     const maintenance = vi.fn(connectMaintenance(null, "1.0.0"));

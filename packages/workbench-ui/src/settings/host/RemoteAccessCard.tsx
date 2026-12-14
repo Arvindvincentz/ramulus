@@ -1358,6 +1358,23 @@ export function RemoteAccessCard() {
                 ) : null}
               </div>
 
+              {cfg.allowNatTraversal !== undefined ? (
+                <Row
+                  title={t("remoteAccess.natTraversal")}
+                  sub={t("remoteAccess.natTraversalSub")}
+                  saved={savedKey === "natTraversal"}
+                >
+                  <button
+                    type="button"
+                    className="switch"
+                    role="switch"
+                    aria-checked={cfg.allowNatTraversal}
+                    aria-label={t("remoteAccess.natTraversal")}
+                    disabled={savingKey !== null || !effectiveLive}
+                    onClick={() => void applyPatch({ allowNatTraversal: !cfg.allowNatTraversal }, "natTraversal")}
+                  />
+                </Row>
+              ) : null}
               {/* LAN Connections toggle */}
               <Row
                 title={t("remoteAccess.lanEnabled")}

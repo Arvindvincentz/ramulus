@@ -486,10 +486,10 @@ function syncRelayRuntime(): Promise<void> {
 
       try {
         relayApp = createApp(host, { relay: true, maintenance });
-        const connector = await startConfiguredRelay(host, env, (request) => {
+        const connector = await startConfiguredRelay(host, env, (request, relayPeer) => {
           const current = relayApp;
           return current
-            ? dispatch(request, () => current.fetch(request))
+            ? dispatch(request, () => current.fetch(request, { relayPeer }))
             : new Response("Host is starting", { status: 503 });
         });
         if (!connector) {

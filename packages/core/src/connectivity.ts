@@ -6,6 +6,7 @@ import { NotificationKind, NotificationLocale, QuietHoursSchedule } from "./noti
 
 export const RelayMode = z.enum(["off", "official", "self_hosted"]);
 export type RelayMode = z.infer<typeof RelayMode>;
+export const DIRECT_STUN_URL = "stun:stun.cloudflare.com:3478";
 
 export const RemoteAccessConfig = z.object({
   lanEnabled: z.boolean(),
@@ -14,6 +15,8 @@ export const RemoteAccessConfig = z.object({
   relayMode: RelayMode,
   relayUrl: z.string().nullable(),
   relayConfigured: z.boolean(),
+  /** Missing on older Hosts that cannot negotiate direct application traffic. */
+  allowNatTraversal: z.boolean().optional(),
   pushGatewayUrl: z.string().nullable(),
   pushEnabled: z.boolean(),
 });
@@ -24,6 +27,7 @@ export const RemoteAccessConfigUpdate = z.object({
   lanOrigin: z.string().trim().max(512).nullable().optional(),
   tailscaleOrigin: z.string().trim().max(512).nullable().optional(),
   relayMode: RelayMode.optional(),
+  allowNatTraversal: z.boolean().optional(),
   relayUrl: z.string().trim().max(512).nullable().optional(),
   relayRegistrationToken: z.string().trim().max(256).nullable().optional(),
   relayAccessToken: z.string().trim().max(256).nullable().optional(),

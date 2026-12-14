@@ -339,6 +339,16 @@ interface DrainWaiter {
   reject: (error: Error) => void;
 }
 
+/** Common binary surface of WebSocket and a reliable, ordered RTCDataChannel. */
+export interface BinaryChannel {
+  readonly readyState: number | "connecting" | "open" | "closing" | "closed";
+  readonly bufferedAmount: number;
+  send(bytes: Uint8Array<ArrayBuffer>): void;
+  addEventListener(type: "message" | "close" | "error", listener: (event: Event) => void): void;
+  removeEventListener(type: "message" | "close" | "error", listener: (event: Event) => void): void;
+  close(): void;
+}
+
 abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEvents> implements MessageStream {
   readonly log = quiet;
   readonly direction: "inbound" | "outbound";
@@ -359,7 +369,8 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
   protected drainTimer: ReturnType<typeof setTimeout> | null = null;
   protected lastDrainBuffered = 0;
   protected drainStalledSince = 0;
-  protected readonly socket: WebSocket;
+  protected readonly socket: BinaryChannel;
+  protected readonly frameBytes: number;
   protected readonly signal: AbortSignal;
   protected readonly onActivity: (() => void) | undefined;
   protected readonly drainTimeoutMs: number;
@@ -367,13 +378,16 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
   private writeWindow = INITIAL_WRITE_WINDOW;
 
   constructor(
-    socket: WebSocket,
+    socket: BinaryChannel,
     direction: "inbound" | "outbound",
     signal: AbortSignal,
     options: SocketStreamOptions = {},
   ) {
     super();
     this.socket = socket;
+    // SCTP message boundaries are independent of Noise records. Keep each
+    // message small even on peers without SCTP message interleaving.
+    this.frameBytes = typeof socket.readyState === "string" ? 16 * 1024 : RELAY_FRAME_BYTES;
     this.direction = direction;
     this.signal = signal;
     this.onActivity = options.onActivity;
@@ -385,6 +399,10 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
 
   protected abstract encodeWireChunk(chunk: Uint8Array): Uint8Array<ArrayBuffer>;
   protected abstract onTeardown(local: boolean): void;
+
+  private get writable(): boolean {
+    return this.status === "open" && (this.socket.readyState === "open" || this.socket.readyState === 1);
+  }
 
   private get highWaterMark(): number {
     return Math.max(RELAY_FRAME_BYTES, Math.floor(Math.min(this.writeWindow, this.maxWriteBufferLength) * 0.75));
@@ -415,11 +433,11 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
   }
 
   send(data: Parameters<MessageStream["send"]>[0]): boolean {
-    if (this.status !== "open" || this.socket.readyState !== WebSocket.OPEN) throw new Error("Relay channel closed");
+    if (!this.writable) throw new Error("Relay channel closed");
     const bytes = data instanceof Uint8Array ? data : data.subarray();
     if (this.writeQueue.length === 0 && this.socket.bufferedAmount + bytes.byteLength <= this.maxWriteBufferLength) {
-      for (let offset = 0; offset < bytes.length; offset += RELAY_FRAME_BYTES) {
-        this.socket.send(this.encodeWireChunk(bytes.subarray(offset, offset + RELAY_FRAME_BYTES)));
+      for (let offset = 0; offset < bytes.length; offset += this.frameBytes) {
+        this.socket.send(this.encodeWireChunk(bytes.subarray(offset, offset + this.frameBytes)));
       }
       this.onActivity?.();
       if (this.socket.bufferedAmount >= this.highWaterMark) {
@@ -435,8 +453,8 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
       this.abort(error);
       throw error;
     }
-    for (let offset = 0; offset < bytes.length; offset += RELAY_FRAME_BYTES) {
-      const wire = this.encodeWireChunk(bytes.subarray(offset, offset + RELAY_FRAME_BYTES));
+    for (let offset = 0; offset < bytes.length; offset += this.frameBytes) {
+      const wire = this.encodeWireChunk(bytes.subarray(offset, offset + this.frameBytes));
       this.writeQueue.push(wire);
       this.writeBufferLength += wire.byteLength;
     }
@@ -452,7 +470,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
     const started = this.drainStalledSince;
     const poll = () => {
       this.drainTimer = null;
-      if (this.status !== "open" || this.socket.readyState !== WebSocket.OPEN) return;
+      if (!this.writable) return;
       const before = this.socket.bufferedAmount;
       if (before < this.lastDrainBuffered) {
         this.drainStalledSince = Date.now();
@@ -468,7 +486,12 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
         ) {
           writeHead++;
           this.writeBufferLength -= next.byteLength;
-          this.socket.send(next);
+          try {
+            this.socket.send(next);
+          } catch (cause) {
+            this.abort(new Error("Relay channel disconnected", { cause }));
+            return;
+          }
           this.drainStalledSince = Date.now();
           this.onActivity?.();
         } else {
@@ -660,7 +683,7 @@ export class SocketStream extends BaseRelayMessageStream {
   private readonly onTextMessage: ((text: string) => void) | undefined;
 
   constructor(
-    socket: WebSocket,
+    socket: BinaryChannel,
     direction: SocketStream["direction"],
     signal: AbortSignal,
     options: SocketStreamOptions = {},
@@ -677,21 +700,18 @@ export class SocketStream extends BaseRelayMessageStream {
     return chunk.slice();
   }
 
-  private receive = (event: MessageEvent) => {
-    if (typeof event.data === "string" && this.onTextMessage) {
-      this.onTextMessage(event.data);
+  private receive = (event: Event) => {
+    const data = "data" in event ? event.data : null;
+    if (typeof data === "string" && this.onTextMessage) {
+      this.onTextMessage(data);
       return;
     }
-    if (
-      !(event.data instanceof ArrayBuffer) ||
-      event.data.byteLength === 0 ||
-      event.data.byteLength > RELAY_FRAME_BYTES
-    ) {
+    if (!(data instanceof ArrayBuffer) || data.byteLength === 0 || data.byteLength > this.frameBytes) {
       this.abort(new Error("Invalid Relay data frame"));
       return;
     }
     this.onActivity?.();
-    this.push(new Uint8Array(event.data));
+    this.push(new Uint8Array(data));
   };
 
   private disconnected = () => this.finish(false, new Error("Relay channel disconnected"));

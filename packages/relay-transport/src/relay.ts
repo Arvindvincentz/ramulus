@@ -3,10 +3,12 @@ import type { Ed25519PrivateKey } from "@libp2p/interface";
 import {
   authenticateRelay,
   authenticateRelayStream,
+  type BinaryChannel,
   importRelayKey,
   MuxedHostSessionStream,
   openRelaySocket,
   RelayUnavailableError,
+  SocketStream,
 } from "./channel.ts";
 import { RelayMux } from "./mux.ts";
 import {
@@ -77,19 +79,54 @@ export interface RelayFetchTelemetry {
 
 interface RelayFetchControl {
   telemetry(): RelayFetchTelemetry;
+  prepare(signal: AbortSignal): Promise<void>;
+  suspend(graceMs: number): boolean;
+  direct(channel: BinaryChannel, lifetime: AbortSignal, onClose: () => void): Promise<typeof fetch>;
   close(): void;
 }
 
 const relayFetchRegistry = new WeakMap<typeof fetch, RelayFetchControl>();
+const relayResponseTimes = new WeakMap<Response, number>();
+
+/** From submitting to the authenticated mux to receiving Host headers.
+ * Includes queuing at both ends, excludes WebSocket and Noise setup. */
+export function getRelayResponseTime(response: Response): number | undefined {
+  return relayResponseTimes.get(response);
+}
 
 /** Returns live zero-wake edge telemetry for a `createRelayFetch` adapter, or null for non-Relay fetches. */
 export function getRelayFetchTelemetry(fetchImpl: typeof fetch): RelayFetchTelemetry | null {
   return relayFetchRegistry.get(fetchImpl)?.telemetry() ?? null;
 }
 
+/** Finish the shared handshake before deciding which request to send. */
+export async function prepareRelayFetch(fetchImpl: typeof fetch, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  await relayFetchRegistry.get(fetchImpl)?.prepare(signal);
+}
+
 /** Gracefully closes any warm persistent session held by a `createRelayFetch` adapter. */
 export function closeRelayFetch(fetchImpl: typeof fetch): void {
   relayFetchRegistry.get(fetchImpl)?.close();
+}
+
+/** Keep only an idle, authenticated socket across a short app suspension.
+ * No keepalives run until the next request. A hard close still wins. */
+export function suspendRelayFetch(fetchImpl: typeof fetch, graceMs: number): boolean {
+  return relayFetchRegistry.get(fetchImpl)?.suspend(graceMs) ?? false;
+}
+
+/** Open a fresh Noise session with the original Relay pins. The caller owns
+ * path selection, deadlines and the lifetime of the peer connection. */
+export async function createDirectFetch(
+  relay: typeof fetch,
+  channel: BinaryChannel,
+  lifetime: AbortSignal,
+  onClose: () => void,
+): Promise<typeof fetch> {
+  const control = relayFetchRegistry.get(relay);
+  if (!control) throw new Error("No authenticated Relay transport");
+  return control.direct(channel, lifetime, onClose);
 }
 
 export interface RelayFetchOptions {
@@ -134,6 +171,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
     pingTimer: ReturnType<typeof setInterval> | null;
     pongTimer: ReturnType<typeof setTimeout> | null;
     idleTimer: ReturnType<typeof setTimeout> | null;
+    suspendedUntil: number;
     pingSentAt: number | null;
     edgeRttMs: number | null;
     lastPongAt: number | null;
@@ -141,7 +179,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   }
 
   let activeSession: DeviceSession | null = null;
-  let connecting: Promise<DeviceSession> | null = null;
+  let connecting: { promise: Promise<DeviceSession>; stop: AbortController; waiters: number } | null = null;
 
   function clearIdleTimer(session: DeviceSession): void {
     if (session.idleTimer !== null) {
@@ -163,11 +201,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
     unrefTimer(session.idleTimer);
   }
 
-  function disposeSession(session: DeviceSession, reason?: unknown): void {
-    if (session.disposed) return;
-    session.disposed = true;
-    if (activeSession === session) activeSession = null;
-    clearIdleTimer(session);
+  function stopKeepalive(session: DeviceSession): void {
     if (session.pingTimer !== null) {
       clearInterval(session.pingTimer);
       session.pingTimer = null;
@@ -176,6 +210,22 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       clearTimeout(session.pongTimer);
       session.pongTimer = null;
     }
+    session.pingSentAt = null;
+  }
+
+  function startKeepalive(session: DeviceSession): void {
+    if (pingIntervalMs > 0 && Number.isFinite(pingIntervalMs)) {
+      session.pingTimer = setInterval(() => sendKeepalivePing(session), pingIntervalMs);
+      unrefTimer(session.pingTimer);
+    }
+  }
+
+  function disposeSession(session: DeviceSession, reason?: unknown): void {
+    if (session.disposed) return;
+    session.disposed = true;
+    if (activeSession === session) activeSession = null;
+    clearIdleTimer(session);
+    stopKeepalive(session);
     const err = reason instanceof Error ? reason : new Error("Relay channel closed");
     void session.mux.close(err);
     if (!session.stop.signal.aborted) session.stop.abort(err);
@@ -203,10 +253,10 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
     unrefTimer(session.pongTimer);
   }
 
-  async function openSession(): Promise<DeviceSession> {
+  async function openSession(stop: AbortController): Promise<DeviceSession> {
     generatedKey ??= configuredKey ? Promise.resolve(configuredKey) : generateKeyPair("Ed25519");
     const key = await generatedKey;
-    const stop = new AbortController();
+    stop.signal.throwIfAborted();
     const opening = AbortSignal.any([stop.signal, AbortSignal.timeout(connectTimeoutMs)]);
     const socket = await openRelaySocket(endpoint, accessToken, opening);
 
@@ -241,6 +291,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       const { stream } = await authenticateRelay(socket, key, hostId, stop.signal, opening, hostPublicKey, {
         onTextMessage,
       });
+      stop.signal.throwIfAborted();
       const mux = new RelayMux(stream, {
         ioTimeoutMs: inactivityTimeoutMs,
         onClientIdle: () => {
@@ -257,6 +308,7 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         pingTimer: null,
         pongTimer: null,
         idleTimer: null,
+        suspendedUntil: 0,
         pingSentAt: null,
         edgeRttMs: null,
         lastPongAt: null,
@@ -267,9 +319,8 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         once: true,
       });
 
-      if (pingIntervalMs > 0 && Number.isFinite(pingIntervalMs)) {
-        session.pingTimer = setInterval(() => sendKeepalivePing(session), pingIntervalMs);
-        unrefTimer(session.pingTimer);
+      startKeepalive(session);
+      if (session.pingTimer !== null) {
         // Immediate zero-wake edge RTT probe on connect (answered at CF edge without waking DO).
         sendKeepalivePing(session);
       }
@@ -285,24 +336,46 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
   }
 
   async function ensureSession(signal: AbortSignal): Promise<DeviceSession> {
+    // Frozen WebViews can resume long after the timer should have fired.
+    if (activeSession?.suspendedUntil && Date.now() >= activeSession.suspendedUntil) {
+      disposeSession(activeSession);
+    }
     if (
       activeSession &&
       !activeSession.disposed &&
       activeSession.mux.isOpen &&
       activeSession.socket.readyState === WebSocket.OPEN
     ) {
+      if (activeSession.suspendedUntil) {
+        activeSession.suspendedUntil = 0;
+        clearIdleTimer(activeSession);
+        startKeepalive(activeSession);
+      }
       return activeSession;
     }
     if (activeSession) {
       disposeSession(activeSession, new Error("Relay socket no longer open"));
     }
     if (!connecting) {
-      const attempt = openSession().finally(() => {
-        if (connecting === attempt) connecting = null;
+      const stop = new AbortController();
+      const promise = openSession(stop).finally(() => {
+        if (connecting?.stop === stop) connecting = null;
       });
-      connecting = attempt;
+      connecting = { promise, stop, waiters: 0 };
     }
-    return raceAbort(connecting, signal);
+    const attempt = connecting;
+    attempt.waiters++;
+    try {
+      return await raceAbort(attempt.promise, signal);
+    } finally {
+      attempt.waiters--;
+      // A losing route or a stopped client must not leave a late idle
+      // WebSocket behind. Other concurrent callers still own their dial.
+      if (!attempt.waiters && signal.aborted && connecting === attempt) {
+        connecting = null;
+        attempt.stop.abort(signal.reason);
+      }
+    }
   }
 
   const relayFetch: typeof fetch = async (input, init) => {
@@ -310,14 +383,55 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
     request.signal.throwIfAborted();
     const session = await ensureSession(request.signal);
     clearIdleTimer(session);
+    const start = nowMs();
     try {
-      return await session.mux.request(request);
+      const response = await session.mux.request(request);
+      relayResponseTimes.set(response, Math.max(0, Math.round(nowMs() - start)));
+      return response;
     } finally {
       scheduleIdleClose(session);
     }
   };
 
   relayFetchRegistry.set(relayFetch, {
+    async prepare(signal) {
+      const session = await ensureSession(signal);
+      scheduleIdleClose(session);
+    },
+    suspend(graceMs) {
+      const session = activeSession;
+      if (
+        !session?.mux.isOpen ||
+        session.mux.activeStreamCount ||
+        session.disposed ||
+        !Number.isFinite(graceMs) ||
+        graceMs <= 0
+      )
+        return false;
+      if (session.suspendedUntil) return true;
+      stopKeepalive(session);
+      clearIdleTimer(session);
+      const delay = idleSessionTimeoutMs > 0 ? Math.min(idleSessionTimeoutMs, graceMs) : graceMs;
+      session.suspendedUntil = Date.now() + delay;
+      session.idleTimer = setTimeout(() => disposeSession(session), delay);
+      unrefTimer(session.idleTimer);
+      return true;
+    },
+    async direct(channel, lifetime, onClose) {
+      if (!generatedKey) throw new Error("Missing Relay session key");
+      const key = await generatedKey;
+      lifetime.throwIfAborted();
+      const carrier = new SocketStream(channel, "outbound", lifetime);
+      const { stream } = await authenticateRelayStream(
+        carrier,
+        key,
+        hostId,
+        AbortSignal.any([lifetime, AbortSignal.timeout(connectTimeoutMs)]),
+        hostPublicKey,
+      );
+      const mux = new RelayMux(stream, { ioTimeoutMs: inactivityTimeoutMs, onClose });
+      return (input, init) => mux.request(new Request(input, init));
+    },
     telemetry() {
       const s = activeSession;
       return {
@@ -328,6 +442,8 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
       };
     },
     close() {
+      connecting?.stop.abort(new Error("Relay fetch closed"));
+      connecting = null;
       if (activeSession) disposeSession(activeSession, new Error("Relay fetch closed"));
     },
   });

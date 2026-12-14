@@ -10,6 +10,7 @@ import {
   normalizePersistedHostBindingsDocument,
   normalizePersistedHostConnections,
   RemoteHostBinding,
+  supportsDirectTransport,
 } from "./host-access.ts";
 
 function sampleBinding(overrides: Record<string, unknown> = {}) {
@@ -37,6 +38,15 @@ function sampleBinding(overrides: Record<string, unknown> = {}) {
 }
 
 describe("host-access schemas", () => {
+  it("keeps viewer policy and direct signaling independent of the application channel", () => {
+    for (const path of ["/api/host/session/direct", "/api/computer/sessions/1/control", "/api/browser/sessions"]) {
+      expect(supportsDirectTransport(path)).toBe(false);
+    }
+    for (const path of ["/api/host/identity", "/api/events", "/api/commands", "/api/workspaces/w/files"]) {
+      expect(supportsDirectTransport(path)).toBe(true);
+    }
+  });
+
   it("parses RemoteHostBinding and HostBindingsDocument with or without alias", () => {
     const withoutAlias = RemoteHostBinding.parse(sampleBinding());
     expect(withoutAlias.alias).toBeUndefined();

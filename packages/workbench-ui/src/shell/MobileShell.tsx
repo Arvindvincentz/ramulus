@@ -28,7 +28,12 @@ import {
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { openConnectionPopover } from "../host/ConnectionControls.tsx";
 import { RemoteStartSurface } from "../host/RemoteStartSurface.tsx";
-import { buildConnectionGuidance, routeLabelKey, useConnectionOverview } from "../host/use-connection-state.ts";
+import {
+  buildConnectionGuidance,
+  connectionPath,
+  routeLabelKey,
+  useConnectionOverview,
+} from "../host/use-connection-state.ts";
 import { runCommand, useConversation, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { AgentMark, Icon } from "../icons.tsx";
@@ -3073,6 +3078,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
             total: fleet.total,
           })
         : primaryName;
+  const displayPath = connectionPath(conn.displaySource);
   const hostSubtitle = (() => {
     if (isMultiHost) {
       return [
@@ -3089,7 +3095,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
       case "live":
         return [
           t("mobile.hostOnline"),
-          conn.displaySource?.path ? t(routeLabelKey(conn.displaySource.path)) : null,
+          displayPath ? t(routeLabelKey(displayPath)) : null,
           conn.rttMs !== null ? `${conn.rttMs}ms` : null,
           t("mobile.hostWorkspaces", { n: activeWsCount }),
         ]

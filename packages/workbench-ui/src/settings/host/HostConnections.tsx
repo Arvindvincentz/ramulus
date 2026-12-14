@@ -42,7 +42,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { formatRelayRuntimeError, formatUserError } from "../../errors.ts";
-import { rttQuality } from "../../host/use-connection-state.ts";
+import { connectionPath, rttQuality } from "../../host/use-connection-state.ts";
 import { useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon, type IconName } from "../../icons.tsx";
@@ -76,7 +76,7 @@ import {
   WizardToggleRow,
 } from "../../ui/Wizard.tsx";
 import { writeClipboardText } from "../../workbench/actions.tsx";
-import { formatRttMs } from "../../workbench/HostChip.tsx";
+import { formatRouteLabel, formatRttMs } from "../../workbench/HostChip.tsx";
 import { Row, SetSection } from "../controls.tsx";
 import { GitHubMark, GoogleMark, openCloudSignInDialog, startCloudOAuthProvider } from "./CloudSignInDialog.tsx";
 import { HostMaintenanceCard } from "./HostMaintenanceCard.tsx";
@@ -1101,7 +1101,11 @@ export function PairHostFlow({
       setOperation("pair");
       setError("");
       try {
-        const key = askAiSharing ? await remote.pair(inspected, name, shareWithAi) : await remote.pair(inspected, name);
+        const reviewed =
+          inspected.allowNatTraversal === undefined && matchingExistingHost?.allowNatTraversal === false
+            ? { ...inspected, allowNatTraversal: false }
+            : inspected;
+        const key = askAiSharing ? await remote.pair(reviewed, name, shareWithAi) : await remote.pair(reviewed, name);
         if (!mountedRef.current) return;
         const trimmedAlias = alias.trim();
         if (trimmedAlias) {
@@ -1233,7 +1237,7 @@ export function PairHostFlow({
       : liveConnected
         ? t("conn.live")
         : t("host.pair.doneSubReady");
-    const routeText = liveSource?.path ? t(`host.path.${liveSource.path}`) : null;
+    const routeText = formatRouteLabel(t, connectionPath(liveSource));
     const rttText = formatRttMs(liveSource?.rttMs);
 
     return (
@@ -1526,6 +1530,17 @@ export function PairHostFlow({
             </div>
           </div>
 
+          {inspected.invitation.routes.some((route) => route.kind === "relay") ? (
+            <WizardToggleList>
+              <WizardToggleRow
+                title={t("remoteAccess.natTraversal")}
+                description={t("host.path.directHint")}
+                checked={inspected.allowNatTraversal ?? matchingExistingHost?.allowNatTraversal ?? true}
+                disabled={busy}
+                onChange={(allowNatTraversal) => setInspected({ ...inspected, allowNatTraversal })}
+              />
+            </WizardToggleList>
+          ) : null}
           {isTouchFirst && inspectedLanOnly ? (
             <div className="notice att" role="status">
               <Icon name="info" cls="sm" />
@@ -2130,7 +2145,7 @@ function buildRouteDiagnostics(source: HostSourceSummary): RouteMatrixRow[] {
     .map((kind) => ({
       kind,
       origins: endpointMap.get(kind) ?? [],
-      active: source.enabled && source.path === kind,
+      active: source.enabled && source.directState !== "active" && source.path === kind,
       observation: obsMap.get(kind) ?? null,
     }));
 }
@@ -2159,6 +2174,7 @@ function HostDetailSheet({
   const locale = useLocale();
   const workspaces = useHostTree((s) => s.workspaces);
   const dir = api.host.directory;
+  const setNatTraversal = dir?.setNatTraversal;
   const remote = api.platform.remoteHosts;
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const aliasInputId = useId();
@@ -2409,8 +2425,8 @@ function HostDetailSheet({
               <small>{t("host.path")}</small>
               {source.enabled && source.path ? (
                 <span className="host-metric-val">
-                  <span className="host-metric-dot" data-route={source.path} aria-hidden="true" />
-                  <b className="ell">{t(`host.path.${source.path}`)}</b>
+                  <span className="host-metric-dot" data-route={connectionPath(source)} aria-hidden="true" />
+                  <b className="ell">{formatRouteLabel(t, connectionPath(source))}</b>
                 </span>
               ) : (
                 <b className="is-muted">—</b>
@@ -2489,6 +2505,31 @@ function HostDetailSheet({
                     </button>
                   ))}
                 </fieldset>
+                {source.mode === "auto" && source.allowNatTraversal !== undefined && setNatTraversal ? (
+                  <Row
+                    title={t("remoteAccess.natTraversal")}
+                    sub={t("host.path.directHint")}
+                    extra={
+                      source.directState && source.directState !== "active" ? (
+                        <span className="set-sub" role="status">
+                          {t(`host.direct.${source.directState}`)}
+                        </span>
+                      ) : null
+                    }
+                  >
+                    <button
+                      className="switch"
+                      type="button"
+                      role="switch"
+                      aria-label={t("remoteAccess.natTraversal")}
+                      aria-checked={source.allowNatTraversal}
+                      disabled={working}
+                      onClick={() =>
+                        runForHost(source.key, () => setNatTraversal(source.key, !source.allowNatTraversal))
+                      }
+                    />
+                  </Row>
+                ) : null}
               </div>
             ) : null}
 

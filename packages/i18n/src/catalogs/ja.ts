@@ -3561,6 +3561,15 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "host.path.lan": "LAN",
   "host.path.tailscale": "Tailscale",
   "host.path.relay": "Relay",
+  "host.direct.checking": "直接接続を確認中…",
+  "host.direct.retrying": "Relay を使用中です。直接接続を自動で再試行します。",
+  "host.direct.unavailable": "ホストまたは端末で直接接続を利用できません。",
+  "host.path.direct": "直接",
+  "host.path.directHint":
+    "自動モードでは Cloudflare STUN で直接接続を試みます。ペアリングした端末同士で IP アドレスが見える場合があります。",
+  "remoteAccess.natTraversal": "NAT 越えによる直接接続を許可",
+  "remoteAccess.natTraversalSub":
+    "Relay でのペアリング後、Cloudflare STUN でより速い直接接続を試みます。互いの IP アドレスが見える場合があります。",
   "host.routeActive": "現在の経路：{path}",
   "host.checkRoutes": "経路を確認",
   "host.pathReachable": "到達可能",

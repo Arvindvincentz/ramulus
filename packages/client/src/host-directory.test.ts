@@ -1686,6 +1686,10 @@ it("supports remoteOnly mode without local 401 leakage, routes fallbacks to prim
   const summary = store.getState().hostSources![0]!;
   expect(summary.local).toBe(false);
   expect(summary.alias).toBe("My Desk Mac");
+  expect(summary.allowNatTraversal).toBe(true);
+  await store.directory.setNatTraversal?.("host-remote-mobile", false);
+  expect(store.getState().hostSources?.[0]?.allowNatTraversal).toBe(false);
+  expect(savedRowsHistory.at(-1)).toMatchObject([{ binding: { allowNatTraversal: false } }]);
   expect(summary.publicKey).toBe(publicKey);
   expect(summary.routeEndpoints).toEqual([
     { kind: "lan", origin: "https://studio.local:4317" },
@@ -1736,6 +1740,7 @@ it("supports remoteOnly mode without local 401 leakage, routes fallbacks to prim
   await store.directory.add(repairedBinding, true);
   expect(store.getState().hostSources![0]?.alias).toBe("Studio Pro");
   expect(store.getState().hostSources![0]?.mode).toBe("tailscale");
+  expect(store.getState().hostSources![0]?.allowNatTraversal).toBe(false);
 
   // Re-pairing when old mode is no longer in new routes falls back to "auto" while still preserving alias
   const lanOnlyRepair: RemoteHostBinding = {

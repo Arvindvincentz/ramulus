@@ -201,6 +201,30 @@ describe("formatPublicKeyFingerprint", () => {
 });
 
 describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () => {
+  it("labels direct application traffic separately from the standby Relay and offers a per-Host opt-out", async () => {
+    const source = makeSource({
+      key: "desk",
+      name: "Studio",
+      path: "relay",
+      directState: "active",
+      allowNatTraversal: true,
+      observations: [{ kind: "relay", status: "reachable", checkedAt: Date.now(), rttMs: 1650 }],
+    });
+    const setNatTraversal = vi.fn(async () => {});
+    render(
+      <Harness directory={makeDirectory({ setNatTraversal })} sources={[source]}>
+        <HostConnections active={source} sources={[source]} select={vi.fn()} />
+      </Harness>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio" })[0]!);
+    const sheet = await screen.findByRole("dialog", { name: "Studio" });
+    expect(sheet.querySelector(".host-sheet-metrics")?.textContent).toContain("Direct");
+    expect(sheet.querySelector(".host-route-card.is-active")).toBeNull();
+    expect(within(sheet).getByText("1650ms")).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole("switch", { name: "Allow direct connections through NAT" }));
+    await waitFor(() => expect(setNatTraversal).toHaveBeenCalledWith("desk", false));
+  });
+
   it("defaults to idle updates for the selected Web Host and submits only the confirmed operation", async () => {
     const active = makeSource({ key: "active", name: "Laptop" });
     const target = makeSource({

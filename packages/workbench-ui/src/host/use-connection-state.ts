@@ -271,8 +271,12 @@ function useConnectionTracker(
 
 // ── Pure helpers & classification ────────────────────────────────────────────
 
-export function routeLabelKey(path: RouteKind): "host.path.lan" | "host.path.tailscale" | "host.path.relay" {
-  return path === "lan" ? "host.path.lan" : path === "tailscale" ? "host.path.tailscale" : "host.path.relay";
+export function connectionPath(source?: HostSourceSummary | null) {
+  return source?.directState === "active" ? "direct" : (source?.path ?? null);
+}
+
+export function routeLabelKey(path: RouteKind | "direct") {
+  return `host.path.${path}` as const;
 }
 
 export function rttQuality(rttMs: number): "good" | "slow" | "poor" {

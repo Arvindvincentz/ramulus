@@ -1140,6 +1140,7 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     const updated = JSON.parse(putText) as RemoteAccessStatus;
     expect(updated.config).toEqual({
       lanEnabled: true,
+      allowNatTraversal: true,
       lanOrigin: "https://my-mac.local:4317",
       tailscaleOrigin: "https://mac.tail1234.ts.net",
       relayMode: "self_hosted",
@@ -1187,7 +1188,7 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     const officialRes = await fetch(f1.origin + ConnectivityRoutes.remoteAccess, {
       method: "PUT",
       headers: f1.operator,
-      body: JSON.stringify({ relayMode: "official", relayUrl: null }),
+      body: JSON.stringify({ relayMode: "official", relayUrl: null, allowNatTraversal: false }),
     });
     expect(officialRes.status).toBe(200);
     expect(((await officialRes.json()) as RemoteAccessStatus).config.relayUrl).toBe(OFFICIAL_RELAY_URL);
@@ -1210,6 +1211,8 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     expect(lockedStatus.config.lanOrigin).toBe("https://env-locked.lan.invalid");
     expect(lockedStatus.config.tailscaleOrigin).toBe("https://env-locked.ts.net");
     expect(lockedStatus.config.relayUrl).toBe("wss://env-relay.invalid");
+    expect(lockedStatus.config.allowNatTraversal).toBe(false);
+    expect(f2.host.remoteAccess.natTraversalSignal.aborted).toBe(true);
 
     expect(lockedStatus.config.lanEnabled).toBe(true);
     f2.host.remoteAccess.setLanActive(true);

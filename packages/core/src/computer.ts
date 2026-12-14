@@ -590,7 +590,7 @@ const NormalizedRect = z.object({
 });
 
 // Only use after both endpoints have explicitly authorized direct media.
-export const COMPUTER_DIRECT_STUN_URL = "stun:stun.cloudflare.com:3478";
+export { DIRECT_STUN_URL as COMPUTER_DIRECT_STUN_URL } from "./connectivity.ts";
 export const ComputerTurnCredentials = z.object({
   urls: z
     .array(

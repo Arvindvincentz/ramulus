@@ -1,4 +1,5 @@
 export type {
+  BinaryChannel,
   RelayUnavailableReason,
   SignedRelayProvisionRequest,
   SocketStreamOptions,
@@ -38,7 +39,16 @@ export type {
   RelayHostOptions,
   RelayHostStateSnapshot,
 } from "./relay.ts";
-export { closeRelayFetch, createRelayFetch, getRelayFetchTelemetry, startRelayHost } from "./relay.ts";
+export {
+  closeRelayFetch,
+  createDirectFetch,
+  createRelayFetch,
+  getRelayFetchTelemetry,
+  getRelayResponseTime,
+  prepareRelayFetch,
+  startRelayHost,
+  suspendRelayFetch,
+} from "./relay.ts";
 export type {
   RelayCtrlHookDeliverMessage,
   RelayCtrlHookResultMessage,

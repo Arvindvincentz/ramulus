@@ -861,6 +861,13 @@ describe("rebuilt destination sidebars", () => {
       error: "Connection lost",
       rttMs: null,
     };
+    const revokedSource: HostSourceSummary = {
+      ...offlineSource,
+      key: "peer-3",
+      name: "Laptop",
+      connection: "unauthorized",
+      error: "Device authorization is invalid, expired, or revoked",
+    };
     const capacityByHost: Record<string, HostCapacitySnapshot> = {
       "h-local": {
         hostId: "h-local",
@@ -908,7 +915,7 @@ describe("rebuilt destination sidebars", () => {
           projects: cur.projects.map((p) =>
             p.id === "p-essay" || p.id === "p-ramulus" ? { ...p, groupKey: "shared" } : p,
           ),
-          hostSources: [localSource, remoteSource, offlineSource],
+          hostSources: [localSource, remoteSource, offlineSource, revokedSource],
           capacityByHost,
         };
         return lastWrapped;
@@ -916,7 +923,17 @@ describe("rebuilt destination sidebars", () => {
     };
 
     try {
-      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      const platform = webPlatform();
+      platform.remoteHosts = {
+        inspect: vi.fn(),
+        pair: vi.fn(),
+        pending: () => null,
+        pendingRotation: () => null,
+        resume: vi.fn(),
+        discardPending: vi.fn(),
+        rotate: vi.fn(),
+      };
+      render(<Workbench store={store} platform={platform} storageKey={null} synthetic />);
       await waitFor(() => expect(baseStore.getState().connection).toBe("live"));
       const sidebar = document.getElementById("destination-sidebar") as HTMLElement;
 
@@ -933,12 +950,18 @@ describe("rebuilt destination sidebars", () => {
       fireEvent.click(byHostBtn);
 
       await waitFor(() => {
-        expect(sidebar.querySelectorAll(".sb-host-group > .sb-host-head")).toHaveLength(3);
+        expect(sidebar.querySelectorAll(".sb-host-group > .sb-host-head")).toHaveLength(4);
       });
       const headers = [...sidebar.querySelectorAll('.sb-host-head[data-conn="live"]')];
       expect(headers.map((h) => h.textContent)).toEqual(["This Mac", "Studio Linux"]);
       expect(sidebar.querySelector(".host-chip, .host-chip-dot, .sb-host-load")).toBeNull();
       expect(refreshCapacity).not.toHaveBeenCalled();
+      const revoked = sidebar.querySelector<HTMLElement>('.sb-host-group[data-host-key="peer-3"]')!;
+      expect(revoked.textContent).toContain("授权已失效");
+      expect(revoked.textContent).not.toContain("Device authorization");
+      fireEvent.click(within(revoked).getByRole("button", { name: "重新配对 · Laptop" }));
+      expect(await screen.findByRole("dialog", { name: "重新配对" })).toBeTruthy();
+      expect(directory.recheck).toHaveBeenCalledTimes(1);
     } finally {
       baseStore.stop();
       client.dispose();

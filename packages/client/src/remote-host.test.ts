@@ -1,16 +1,23 @@
 import {
   deviceProofPayload,
+  HostAccessRoutes,
+  HostBindingsDocument,
   type HostInvitation,
   type HostRoute,
   hostProofPayload,
+  RELAY_INITIAL_PROOF,
+  RELAY_INITIAL_READ,
   type RemoteHostBinding,
   type RouteKind,
+  Routes,
 } from "@ramulus/core";
+import * as transport from "@ramulus/relay-transport";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostRequestError } from "./host-client.ts";
 import {
   claimHostInvitationByShortCode,
   createRemoteHostConnection,
+  defaultRouteFetch,
   encodeHostInvitation,
   encodeHostInvitationDeepLink,
   inspectHostInvitation,
@@ -18,6 +25,7 @@ import {
   parseHostInviteInput,
   prepareDeviceRedemption,
   type RouteFetch,
+  redeemHostInvitation,
   resolveCandidateHostOrigins,
   routeUnavailable,
 } from "./remote-host.ts";
@@ -123,6 +131,300 @@ describe("routeUnavailable", () => {
 });
 
 describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover & recheck", () => {
+  it.each(["only", "last", "legacy"] as const)(
+    "starts Relay event observation at the signed cursor and retires the opening deadline (%s)",
+    async (scenario) => {
+      const { binding, signProof } = await makeKeyAndBinding(
+        scenario === "last" ? [{ ...ROUTES[0] }, { ...ROUTES[2] }] : [{ ...ROUTES[2] }],
+      );
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      vi.stubGlobal("fetch", async () => {
+        throw new TypeError("fetch failed");
+      });
+      const paths: string[] = [];
+      const signals: AbortSignal[] = [];
+      const relay: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        const headers = new Headers(init?.headers);
+        paths.push(url.pathname);
+        expect(headers.get("authorization")).toBe(`Ramulus-Device ${binding.token}`);
+        expect(url.searchParams.get("since")).toBe("57");
+        expect(url.searchParams.get("streamId")).toBe("stream-a");
+        expect(headers.get("last-event-id")).toBe("cursor-a");
+        const result = new Headers({ "content-type": "text/event-stream", "x-ramulus-instance-id": "inst-1" });
+        if (url.pathname === HostAccessRoutes.proof) {
+          expect(headers.get(RELAY_INITIAL_READ)).toBe(Routes.events);
+          const proof = await signProof(url.searchParams.get("nonce")!, { sessionOk: true });
+          if (scenario === "legacy") return Response.json(proof);
+          result.set(RELAY_INITIAL_PROOF, b64u(new TextEncoder().encode(JSON.stringify(proof))));
+        }
+        signals.push(init!.signal!);
+        return new Response(new ReadableStream(), { headers: result });
+      };
+      vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+      const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+      cleanup.push(() => conn.stop());
+      const stop = new AbortController();
+      const opened = vi.fn();
+      const read = conn.client
+        .observe(57, stop.signal, opened, { streamId: "stream-a", lastEventId: "cursor-a" })
+        .next();
+      try {
+        await vi.waitFor(() => expect(opened).toHaveBeenCalledWith({ instanceId: "inst-1" }));
+        expect(paths).toEqual(
+          scenario === "legacy" ? [HostAccessRoutes.proof, Routes.events] : [HostAccessRoutes.proof],
+        );
+        await vi.advanceTimersByTimeAsync(9_000);
+        expect(signals[0]?.aborted).toBe(false);
+      } finally {
+        stop.abort();
+        await read.catch(() => {});
+      }
+      expect(signals[0]?.aborted).toBe(true);
+    },
+  );
+
+  it.each(["failed", "pending", "won"] as const)(
+    "checks the LAN outcome after the shared handshake before the first Relay read (%s)",
+    async (lan) => {
+      const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[0] }, { ...ROUTES[2] }]);
+      vi.stubGlobal("localStorage", {
+        getItem: () => JSON.stringify({ key: `relay\0${ROUTES[2].origin}`, at: Date.now() }),
+        setItem: vi.fn(),
+      });
+      const dialing = deferred<AbortSignal>();
+      const ready = deferred<void>();
+      vi.spyOn(transport, "prepareRelayFetch").mockImplementation(async (_, signal) => {
+        dialing.resolve(signal);
+        await ready.promise;
+      });
+      const lanResult = deferred<void>();
+      const expired = () => Response.json({ error: { code: "cursor_expired", message: "resync" } }, { status: 410 });
+      vi.stubGlobal("fetch", async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === Routes.events) return expired();
+        await lanResult.promise;
+        if (lan !== "won") throw new TypeError("fetch failed");
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+      });
+      const sent: string[] = [];
+      vi.spyOn(transport, "createRelayFetch").mockReturnValue(async (input, init) => {
+        const url = new URL(String(input));
+        const first = new Headers(init?.headers).get(RELAY_INITIAL_READ);
+        sent.push(first ?? url.pathname);
+        if (url.pathname === Routes.events) return expired();
+        const proof = await signProof(url.searchParams.get("nonce")!, { sessionOk: true });
+        if (!first) return Response.json(proof);
+        const response = expired();
+        response.headers.set(RELAY_INITIAL_PROOF, b64u(new TextEncoder().encode(JSON.stringify(proof))));
+        return response;
+      });
+      const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+      cleanup.push(() => conn.stop());
+      const result = conn.client
+        .observe(57, new AbortController().signal)
+        .next()
+        .catch((error: unknown) => error);
+      const opening = await dialing.promise;
+      if (lan !== "pending") {
+        lanResult.resolve();
+        await vi.waitFor(() => expect(conn.observations().some((o) => o.kind === "lan")).toBe(true));
+      }
+      if (lan === "won") await vi.waitFor(() => expect(opening.aborted).toBe(true));
+      ready.resolve();
+      await expect(result).resolves.toMatchObject({ status: 410 });
+      expect(sent).toEqual(
+        lan === "won" ? [] : lan === "failed" ? [Routes.events] : [HostAccessRoutes.proof, Routes.events],
+      );
+      expect(conn.path()).toBe(lan === "won" ? "lan" : "relay");
+      lanResult.resolve();
+    },
+  );
+
+  it("delivers an authenticated expired cursor to the SSE resync handler", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+    const relay: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      expect(new Headers(init?.headers).get(RELAY_INITIAL_READ)).toBe(Routes.events);
+      const proof = await signProof(url.searchParams.get("nonce")!, { sessionOk: true });
+      return Response.json(
+        { error: { code: "cursor_expired", message: "resync" } },
+        {
+          status: 410,
+          headers: { [RELAY_INITIAL_PROOF]: b64u(new TextEncoder().encode(JSON.stringify(proof))) },
+        },
+      );
+    };
+    vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+    const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+    cleanup.push(() => conn.stop());
+    const onCursorExpired = vi.fn();
+    const open = vi.fn();
+    const events = conn.client.observe(4, new AbortController().signal, open, { onCursorExpired });
+    await expect(events.next()).rejects.toMatchObject({ code: "cursor_expired", status: 410 });
+    expect(open).not.toHaveBeenCalled();
+    expect(onCursorExpired).toHaveBeenCalledOnce();
+    expect(conn.path()).toBe("relay");
+  });
+
+  it("keeps shared route verification alive when the initial snapshot caller cancels", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+    const reads: (string | null)[] = [];
+    const started = deferred<void>();
+    const relay: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname !== HostAccessRoutes.proof) return Response.json([]);
+      const combined = new Headers(init?.headers).get(RELAY_INITIAL_READ);
+      reads.push(combined);
+      if (combined) {
+        const signal = init!.signal!;
+        started.resolve();
+        return new Promise((_, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+        );
+      }
+      return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+    };
+    vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+    const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+    cleanup.push(() => conn.stop());
+    const cancel = new AbortController();
+    const opening = conn.client.snapshot(cancel.signal);
+    await started.promise;
+    const sibling = conn.client.listFiles("w1", "");
+    cancel.abort();
+    await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+    await expect(sibling).resolves.toEqual([]);
+    expect(reads).toEqual([Routes.snapshot, null]);
+  });
+
+  it.each(["malformed", "wrong-nonce", "missing-grant"] as const)(
+    "rejects a %s combined Relay proof before publishing the snapshot",
+    async (scenario) => {
+      const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+      const attempts: string[] = [];
+      const signals: AbortSignal[] = [];
+      const relay: typeof fetch = async (input, init) => {
+        const url = new URL(String(input));
+        attempts.push(url.pathname);
+        signals.push(init!.signal!);
+        expect(new Headers(init?.headers).get(RELAY_INITIAL_READ)).toBe(Routes.snapshot);
+        expect(url.searchParams.get("compact")).toBe("1");
+        const nonce = scenario === "wrong-nonce" ? "Z".repeat(43) : url.searchParams.get("nonce")!;
+        const proof = await signProof(nonce, { sessionOk: scenario !== "missing-grant" });
+        return Response.json(
+          { secret: true },
+          {
+            headers: {
+              [RELAY_INITIAL_PROOF]:
+                scenario === "malformed" ? "*" : b64u(new TextEncoder().encode(JSON.stringify(proof))),
+            },
+          },
+        );
+      };
+      vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+      const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+      cleanup.push(() => conn.stop());
+      await expect(conn.client.snapshot(undefined, { compact: true })).rejects.toMatchObject({
+        status: scenario === "missing-grant" ? 401 : 409,
+      });
+      expect(conn.path()).toBeNull();
+      expect(signals[0]?.aborted).toBe(true);
+      expect(attempts).toEqual([HostAccessRoutes.proof]);
+    },
+  );
+
+  it("never folds a command into a proof and revalidates authorization on resume", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+    let authorized = true;
+    const writes: string[] = [];
+    const relay: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === HostAccessRoutes.proof) {
+        expect(new Headers(init?.headers).has(RELAY_INITIAL_READ)).toBe(false);
+        return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: authorized }));
+      }
+      if (url.pathname === HostAccessRoutes.session) {
+        return Response.json({ error: { code: "device_unauthorized", message: "expired" } }, { status: 401 });
+      }
+      writes.push(url.pathname);
+      return Response.json({ status: "accepted", commandId: "once", result: {}, error: null, at: Date.now() });
+    };
+    vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+    vi.spyOn(transport, "suspendRelayFetch").mockReturnValue(true);
+    const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.command("project.create", { name: "First" }, "once");
+    conn.suspend();
+    authorized = false;
+    conn.start();
+    await expect(conn.client.command("project.create", { name: "No" }, "second")).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(writes).toEqual([Routes.commands]);
+  });
+
+  it("retires a silent retained socket once and re-proves the Host on a fresh one", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+    let proofs = 0;
+    const relay: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== HostAccessRoutes.proof) return Response.json([]);
+      if (++proofs === 2) throw new DOMException("stale", "TimeoutError");
+      return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+    };
+    vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+    vi.spyOn(transport, "suspendRelayFetch").mockReturnValue(true);
+    vi.spyOn(transport, "getRelayFetchTelemetry").mockReturnValue({
+      connected: true,
+      activeStreams: 0,
+      edgeRttMs: null,
+      lastPongAt: null,
+    });
+    const closed = vi.spyOn(transport, "closeRelayFetch");
+    const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.prepareRoute();
+    conn.suspend();
+    expect(closed).not.toHaveBeenCalled();
+    conn.start();
+    await expect(conn.client.listFiles("w1", "")).resolves.toEqual([]);
+    expect(proofs).toBe(3);
+    expect(closed).toHaveBeenCalledOnce();
+    conn.suspend();
+    conn.setNetworkType("cellular");
+    expect(closed).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not accept a network fallback when the retained Host proof changes identity", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+    let proofs = 0;
+    const relay: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      const nonce = ++proofs === 1 ? url.searchParams.get("nonce")! : "x".repeat(43);
+      return Response.json(await signProof(nonce, { sessionOk: true }));
+    };
+    vi.spyOn(transport, "createRelayFetch").mockReturnValue(relay);
+    vi.spyOn(transport, "suspendRelayFetch").mockReturnValue(true);
+    vi.spyOn(transport, "getRelayFetchTelemetry").mockReturnValue({
+      connected: true,
+      activeStreams: 0,
+      edgeRttMs: null,
+      lastPongAt: null,
+    });
+    const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.prepareRoute();
+    conn.suspend();
+    conn.start();
+    await expect(conn.client.prepareRoute()).rejects.toMatchObject({ code: "host_identity_changed" });
+    expect(proofs).toBe(2);
+    expect(conn.path()).toBeNull();
+  });
+
   it("shares the startup identity check with reads and respects stop and revocation", async () => {
     const { binding, signProof } = await makeKeyAndBinding([ROUTES[0]]);
     const paths: string[] = [];
@@ -144,6 +446,141 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     conn.start();
     await expect(conn.client.prepareRoute()).rejects.toMatchObject({ status: 401 });
     expect(paths).toHaveLength(2);
+  });
+
+  it.each(["read", "write", "reject", "mismatch", "manual"] as const)(
+    "uses a verified channel only for automatic paired sessions and handles %s safely",
+    async (scenario) => {
+      const { binding, signProof } = await makeKeyAndBinding([{ ...ROUTES[2] }]);
+      const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+      vi.stubGlobal("document", document);
+      const sdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
+      const closed = vi.fn();
+      const created = vi.fn();
+      vi.stubGlobal(
+        "RTCPeerConnection",
+        class extends EventTarget {
+          iceGatheringState = "complete";
+          localDescription = { type: "offer", sdp };
+          createDataChannel = () => Object.assign(new EventTarget(), { readyState: "open" });
+          createOffer = () => this.localDescription;
+          setLocalDescription = created;
+          setRemoteDescription = vi.fn();
+          close = closed;
+        },
+      );
+      const reads: string[] = [];
+      const writes: string[] = [];
+      let offers = 0;
+      let proofs = 0;
+      let advertised = false;
+      const send =
+        (carrier: string): typeof fetch =>
+        async (input, init) => {
+          const url = new URL(String(input));
+          if (url.pathname === HostAccessRoutes.proof) {
+            const direct = carrier === "direct";
+            if (direct) proofs++;
+            const identity = await signProof(url.searchParams.get("nonce")!, {
+              sessionOk: !direct || scenario !== "reject",
+              instanceId: direct && scenario === "mismatch" ? "elsewhere" : "inst-1",
+            });
+            return Response.json({ ...identity, ...(!direct && advertised ? { natTraversal: true } : {}) });
+          }
+          if (url.pathname === HostAccessRoutes.directOffer) {
+            offers++;
+            expect(carrier).toBe("relay");
+            expect(new Headers(init?.headers).get("authorization")).toBe(`Ramulus-Device ${binding.token}`);
+            expect(JSON.parse(String(init?.body))).toMatchObject({ instanceId: "inst-1", grantId: binding.grant.id });
+            return Response.json({ type: "answer", sdp });
+          }
+          if (init?.method === "POST") {
+            writes.push(carrier);
+            throw new Error("Relay channel disconnected");
+          }
+          reads.push(carrier);
+          if (carrier === "direct" && scenario === "read") throw new Error("Relay channel disconnected");
+          return Response.json([]);
+        };
+      vi.spyOn(transport, "createRelayFetch").mockReturnValue(send("relay"));
+      vi.spyOn(transport, "createDirectFetch").mockResolvedValue(send("direct"));
+      const conn = createRemoteHostConnection(binding, defaultRouteFetch);
+      cleanup.push(() => conn.stop());
+      conn.start();
+      await conn.client.prepareRoute();
+      expect(created).not.toHaveBeenCalled();
+      await conn.setMode("relay");
+      advertised = true;
+      await conn.recheck(true);
+      expect(offers).toBe(0);
+      document.visibilityState = "hidden";
+      await conn.setMode("auto");
+      expect(created).not.toHaveBeenCalled();
+      document.visibilityState = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+      if (scenario === "reject" || scenario === "mismatch") {
+        await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+        expect(conn.directState()).toBe("retrying");
+        expect(proofs).toBe(1);
+        await conn.client.listFiles("w1", "");
+        expect(reads).toEqual(["relay"]);
+        return;
+      }
+      await vi.waitFor(() => expect(conn.directState()).toBe("active"), { timeout: 2_500 });
+      expect(proofs).toBe(2);
+      expect(offers).toBe(1);
+      if (scenario === "read") {
+        await conn.client.listFiles("w1", "");
+        expect(reads).toEqual(["direct", "relay"]);
+      } else if (scenario === "write") {
+        await expect(conn.client.command("project.create", { name: "Scoped" }, "original-id")).rejects.toMatchObject({
+          commandId: "original-id",
+        });
+        expect(writes).toEqual(["direct"]);
+      } else {
+        await conn.client.listFiles("w1", "");
+        await conn.setMode("relay");
+        await conn.client.listFiles("w1", "");
+        expect(reads).toEqual(["direct", "relay"]);
+      }
+      expect(closed).toHaveBeenCalledOnce();
+      expect(conn.path()).toBe("relay");
+      expect(conn.directState()).toBe(scenario === "manual" ? undefined : "retrying");
+    },
+  );
+
+  it("recovers the device opt-out with the pending redemption without sending it to the Host", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[2]]);
+    const invitation = {
+      id: "invite-1",
+      hostId: binding.hostId,
+      dataEpoch: binding.dataEpoch,
+      publicKey: binding.publicKey,
+      code: "C".repeat(43),
+      expiresAt: Date.now() + 60_000,
+      routes: binding.routes,
+    };
+    const fetchRoute: RouteFetch = () => async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === HostAccessRoutes.proof)
+        return Response.json(await signProof(url.searchParams.get("nonce")!));
+      if (url.pathname === HostAccessRoutes.preview)
+        return Response.json({
+          ...binding.grant,
+          id: invitation.id,
+          hostId: binding.hostId,
+          expiresAt: invitation.expiresAt,
+        });
+      expect(url.pathname).toBe(HostAccessRoutes.redeem);
+      const body = JSON.parse(String(init?.body));
+      expect(body).not.toHaveProperty("allowNatTraversal");
+      return Response.json({ ...binding.grant, devicePublicKey: body.devicePublicKey });
+    };
+    const inspected = await inspectHostInvitation(invitation, fetchRoute);
+    const input = await prepareDeviceRedemption({ ...inspected, allowNatTraversal: false }, "Phone");
+    const { pending } = HostBindingsDocument.parse({ hosts: [], pending: { name: "Test", invitation, input } });
+    const paired = await redeemHostInvitation(invitation, pending!.input, fetchRoute);
+    expect(paired).toMatchObject({ mode: "auto", allowNatTraversal: false });
   });
 
   it("uses authenticated Relay responses to update the media and prefetch budget", async () => {
@@ -385,6 +822,49 @@ describe("createRemoteHostConnection Happy Eyeballs, single-RTT probe, failover 
     expect(conn.activeRttMs()).toBeNull();
     expect(conn.activeRouteKind()).toBe("lan");
     await expect(conn.client.listFiles("w1", "")).resolves.toEqual([]);
+  });
+
+  it("replaces a cold Relay handshake with a warm Host measurement, even when punching is unavailable", async () => {
+    const { binding, signProof } = await makeKeyAndBinding([ROUTES[2]]);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("document", document);
+    let now = 0;
+    let probes = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const conn = createRemoteHostConnection(binding, () => async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname !== "/api/host/identity") {
+        now += 93;
+        return Response.json([]);
+      }
+      probes++;
+      now += probes === 1 ? 1632 : 92;
+      return Response.json(await signProof(url.searchParams.get("nonce")!, { sessionOk: true }));
+    });
+    cleanup.push(() => conn.stop());
+    conn.start();
+    await conn.client.prepareRoute();
+    expect(conn.activeRttMs()).toBe(1632);
+    await vi.advanceTimersByTimeAsync(100);
+    await conn.client.listFiles("w1", "");
+    await vi.advanceTimersByTimeAsync(1400);
+    expect(conn.activeRttMs()).toBe(93);
+    expect(conn.observations()).toMatchObject([{ kind: "relay", rttMs: 93 }]);
+    expect(conn.directState()).toBe("unavailable");
+    expect(probes).toBe(1);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(probes).toBe(1);
+    document.visibilityState = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(probes).toBe(1);
+    expect(conn.activeRttMs()).toBeNull();
+    document.visibilityState = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.waitFor(() => expect(conn.activeRttMs()).toBe(92));
+    expect(probes).toBe(2);
   });
 
   it("refreshes the connection reading in the foreground and filters a single slow probe", async () => {

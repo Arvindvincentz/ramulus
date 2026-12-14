@@ -42,7 +42,7 @@ export function resolveAgentSocketPath(dataDir: string, platform: NodeJS.Platfor
 
 export async function startAgentSocketServer(
   socketPath: string,
-  fetchHandler: (request: Request, env?: unknown) => Response | Promise<Response>,
+  fetchHandler: Parameters<typeof getRequestListener>[0],
 ): Promise<AgentSocketServer> {
   mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
   rmSync(socketPath, { force: true });

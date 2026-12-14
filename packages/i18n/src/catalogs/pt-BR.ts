@@ -3608,6 +3608,15 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "host.path.lan": "LAN",
   "host.path.tailscale": "Tailscale",
   "host.path.relay": "Relay",
+  "host.direct.checking": "Verificando a conexão direta…",
+  "host.direct.retrying": "Relay em uso. A conexão direta será testada novamente.",
+  "host.direct.unavailable": "O Host ou dispositivo não oferece conexão direta.",
+  "host.path.direct": "Direta",
+  "host.path.directHint":
+    "O modo automático tenta conectar diretamente com o Cloudflare STUN. Os dispositivos pareados podem ver os endereços IP um do outro.",
+  "remoteAccess.natTraversal": "Permitir conexões diretas via NAT",
+  "remoteAccess.natTraversalSub":
+    "Após o pareamento via Relay, o Cloudflare STUN ajuda a encontrar uma rota mais rápida. Cada dispositivo pode ver o IP do outro.",
   "host.routeActive": "Caminho ativo: {path}",
   "host.checkRoutes": "Verificar caminhos",
   "host.pathReachable": "Alcançável",
