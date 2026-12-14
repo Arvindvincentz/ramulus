@@ -974,7 +974,7 @@ button.kn-pill {
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
 }
 .kn-hist-top {
   display: flex;

@@ -162,9 +162,14 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
     expect(nativeTlBlock).toContain("--chrome-ambient-a: transparent;");
     expect(nativeTlBlock).toContain("--chrome-ambient-b: transparent;");
-    // Sticky wizard footer & dragging bottom sheet must stay opaque when backdrop-filter is absent.
+    // Sticky wizard footer shares .dlg's unified glass surface when unscrolled and turns opaque while scrolled content passes behind it; dragging bottom sheet stays opaque.
     const wizFooterMatch = /\.dlg\.wiz:not\(\.is-mobile-sheet\)\s+\.dlg-f\.wiz-f\s*\{[\s\S]*?\n\}/.exec(baseCss)?.[0];
-    expect(wizFooterMatch).toContain("background: var(--raised);");
+    expect(wizFooterMatch).toContain("background: transparent;");
+    const wizScrollFooterMatch =
+      /\.dlg\.wiz:not\(\.is-mobile-sheet\)\s+\.dlg-b\[data-scroll-more\]\s+\.dlg-f\.wiz-f\s*\{[\s\S]*?\n\}/.exec(
+        baseCss,
+      )?.[0];
+    expect(wizScrollFooterMatch).toContain("background: var(--raised);");
     const touchCss = readFileSync(resolve(SRC_ROOT, "styles/touch.css"), "utf8");
     const rsheetDragMatch = /\.rsheet\[data-dragging="true"\]\s*\{[\s\S]*?\n\}/.exec(touchCss)?.[0];
     expect(rsheetDragMatch).toContain("background: var(--raised);");

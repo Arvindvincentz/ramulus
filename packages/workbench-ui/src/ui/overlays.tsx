@@ -982,6 +982,55 @@ const Dialog = memo(function Dialog({
     };
   }, [mobileTier]);
 
+  // Keep sticky dialog footers seamlessly transparent unless scrolled content actually sits beneath them.
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    let raf = 0;
+    let observedChild: Element | null = null;
+    const sync = () => {
+      raf = 0;
+      const more = el.scrollHeight - el.clientHeight - el.scrollTop > 2;
+      if (more) el.setAttribute("data-scroll-more", "true");
+      else el.removeAttribute("data-scroll-more");
+    };
+    const schedule = () => {
+      if (raf) return;
+      if (typeof requestAnimationFrame === "function") {
+        raf = requestAnimationFrame(sync);
+      } else {
+        sync();
+      }
+    };
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    const syncObservedChild = () => {
+      if (!ro) return;
+      const first = el.firstElementChild;
+      if (first === observedChild) return;
+      if (observedChild) ro.unobserve(observedChild);
+      observedChild = first;
+      if (observedChild) ro.observe(observedChild);
+    };
+    ro?.observe(el);
+    syncObservedChild();
+    sync();
+    el.addEventListener("scroll", schedule, { passive: true });
+    const mo =
+      typeof MutationObserver === "function"
+        ? new MutationObserver(() => {
+            syncObservedChild();
+            schedule();
+          })
+        : null;
+    mo?.observe(el, { childList: true, subtree: true });
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", schedule);
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, []);
+
   const { opts } = entry;
   const closable = opts.closable !== false && !opts.sticky;
 

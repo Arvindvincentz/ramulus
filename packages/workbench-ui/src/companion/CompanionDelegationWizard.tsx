@@ -85,8 +85,9 @@ function CompanionDelegationWizard({
   };
 
   return (
-    <div className="wiz-body">
-      <WizardHead title={t("companion.delegate.wizardTitle")} sub={t("companion.delegate.wizardSub")} />
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardHead title={t("companion.delegate.wizardTitle")} sub={t("companion.delegate.wizardSub")} />
 
       {error ? (
         <div className="notice err" role="alert">
@@ -148,6 +149,7 @@ function CompanionDelegationWizard({
           onChange={(e) => setBrief(e.target.value)}
         />
       </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onCancel}

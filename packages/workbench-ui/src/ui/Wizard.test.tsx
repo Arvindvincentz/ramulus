@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
@@ -177,5 +179,56 @@ describe("Wizard primitives", () => {
     expect(onBack).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onPrimary).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps dialog footers full-bleed and prevents surface fragmentation regressions", () => {
+    const srcRoot = resolve(import.meta.dirname, "..");
+    const baseCss = readFileSync(resolve(srcRoot, "styles/base.css"), "utf8");
+    const touchCss = readFileSync(resolve(srcRoot, "styles/touch.css"), "utf8");
+    const browserCss = readFileSync(resolve(srcRoot, "workbench/browser/browser.css"), "utf8");
+    const onboardingCss = readFileSync(resolve(srcRoot, "onboarding/onboarding.css"), "utf8");
+    const agentStoreCss = readFileSync(resolve(srcRoot, "settings/agents/agent-store.css"), "utf8");
+    const workbenchCss = readFileSync(resolve(srcRoot, "styles/workbench.css"), "utf8");
+    const petMarketCss = readFileSync(resolve(srcRoot, "pet/pet-market.css"), "utf8");
+    const langPickerCss = readFileSync(resolve(srcRoot, "ui/language-picker.css"), "utf8");
+    const historyCss = readFileSync(resolve(srcRoot, "destinations/history/history.css"), "utf8");
+    const hostConnCss = readFileSync(resolve(srcRoot, "settings/host/host-connections.css"), "utf8");
+    const billingTsx = readFileSync(resolve(srcRoot, "settings/host/BillingPlanPanel.tsx"), "utf8");
+    const settingsTsx = readFileSync(resolve(srcRoot, "settings/Settings.tsx"), "utf8");
+
+    // Sticky wizard & dialog footers match regardless of inner wrapper and only show opaque backing when scrolled
+    expect(baseCss).toContain(".dlg.wiz:not(.is-mobile-sheet):not(.library-editor-dialog) .dlg-b .dlg-f.wiz-f");
+    expect(baseCss).toContain(
+      ".dlg:not(.is-mobile-sheet):not(.library-editor-dialog):not(.wiz) .dlg-b[data-scroll-more] .dlg-f",
+    );
+    expect(baseCss).toContain(".dlg.wiz:not(.is-mobile-sheet) .dlg-b[data-scroll-more] .dlg-f.wiz-f");
+    expect(baseCss).toContain(".wiz-shell {");
+    expect(baseCss).toContain(".wiz-err {");
+    expect(baseCss).toContain(".field > .field-label");
+    expect(baseCss).toContain(".sr-only {");
+    expect(baseCss).toContain(".notice.info {");
+    expect(touchCss).toContain(".dlg.is-mobile-sheet .dlg-b[data-scroll-more] .dlg-f");
+    expect(browserCss).toContain(".dlg-b[data-scroll-more] .wbb-dlg-actions");
+    expect(petMarketCss).toContain(".ext-wiz-field {");
+
+    // Prevent nested double-glass, opaque popover bars, dark-sunken nested cards, and broken/undefined class regressions
+    const subheadBlock = /\.avatar-subhead\s*\{[^}]*\}/.exec(baseCss)?.[0] ?? "";
+    expect(subheadBlock).toContain("background: transparent;");
+    expect(subheadBlock).not.toContain("var(--glass-pop)");
+    const routingBlock = /\.ob-routing-card\s*\{[^}]*\}/.exec(onboardingCss)?.[0] ?? "";
+    expect(routingBlock).not.toContain("backdrop-filter:");
+    expect(agentStoreCss).not.toContain(".ag-custom-wiz .dlg-f.wiz-f");
+    const triggerGroupBlock = /\.trigger-pop \.mgroup\.tp-group\s*\{[^}]*\}/.exec(workbenchCss)?.[0] ?? "";
+    expect(triggerGroupBlock).toContain("background: transparent;");
+    expect(triggerGroupBlock).not.toContain("var(--raised)");
+    const langCardBlock = /\.lang-card\s*\{[^}]*\}/.exec(langPickerCss)?.[0] ?? "";
+    expect(langCardBlock).not.toContain("var(--surface)");
+    const whistRowBlock = /\.whist-row\s*\{[^}]*\}/.exec(historyCss)?.[0] ?? "";
+    expect(whistRowBlock).not.toContain("var(--surface)");
+    const hostFleetCardBlock = /\.host-fleet-card\s*\{[^}]*\}/.exec(hostConnCss)?.[0] ?? "";
+    expect(hostFleetCardBlock).not.toContain("var(--surface)");
+    expect(onboardingCss).toContain(".ob-ready-cloud-copy p,");
+    expect(billingTsx).not.toContain("rm-acct-err");
+    expect(settingsTsx).not.toContain("set-nav-plan");
   });
 });

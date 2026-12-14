@@ -691,4 +691,51 @@ describe("Popover scrolling and placement", () => {
       Object.defineProperty(window, "visualViewport", { configurable: true, value: origVV });
     }
   });
+
+  it("toggles data-scroll-more on .dlg-b only while content overflows below the fold", () => {
+    const { api } = mountOverlays();
+    act(() => {
+      api.dialog(() => <div data-testid="scroll-more-body">Long content</div>, { title: "Scrollable", cls: "wiz" });
+    });
+    const body = document.querySelector<HTMLElement>(".dlg-b");
+    expect(body).toBeTruthy();
+    if (!body) return;
+
+    const flushFrame = () =>
+      act(() => {
+        vi.advanceTimersByTime(32);
+      });
+
+    // Non-overflowing dialog has no data-scroll-more
+    let scrollHeight = 260;
+    let clientHeight = 320;
+    let scrollTop = 0;
+    Object.defineProperty(body, "scrollHeight", { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(body, "clientHeight", { configurable: true, get: () => clientHeight });
+    Object.defineProperty(body, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v;
+      },
+    });
+
+    fireEvent.scroll(body);
+    flushFrame();
+    expect(body.hasAttribute("data-scroll-more")).toBe(false);
+
+    // Overflowing dialog sets data-scroll-more="true"
+    scrollHeight = 640;
+    clientHeight = 320;
+    scrollTop = 0;
+    fireEvent.scroll(body);
+    flushFrame();
+    expect(body.getAttribute("data-scroll-more")).toBe("true");
+
+    // Scrolling to the bottom removes data-scroll-more
+    scrollTop = 319;
+    fireEvent.scroll(body);
+    flushFrame();
+    expect(body.hasAttribute("data-scroll-more")).toBe(false);
+  });
 });

@@ -9,7 +9,7 @@
   padding: 5px 11px 5px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   color: var(--text);
   font-size: var(--text-meta);
   font-weight: var(--weight-medium);
@@ -28,7 +28,7 @@
 @media (hover: hover) and (pointer: fine) {
   .lang-trigger:hover {
     border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
-    background: var(--raised);
+    background: color-mix(in oklab, var(--text) 5.5%, transparent);
   }
 }
 
@@ -215,7 +215,7 @@
   padding: 4px 8px 4px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 3.5%, transparent);
   color: var(--secondary);
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
@@ -246,7 +246,7 @@
   padding: 12px 14px;
   border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
-  background: color-mix(in oklab, var(--inset) 62%, var(--surface));
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -338,7 +338,7 @@
   min-height: 58px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -357,7 +357,7 @@
 @media (hover: hover) and (pointer: fine) {
   .lang-card:hover {
     border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
-    background: var(--raised);
+    background: color-mix(in oklab, var(--text) 5.5%, transparent);
   }
 }
 
@@ -367,7 +367,7 @@
 
 .lang-card.is-active {
   border-color: var(--brand-accent);
-  background: color-mix(in oklab, var(--selection) 48%, var(--surface));
+  background: color-mix(in oklab, var(--selection) 52%, transparent);
 }
 
 .lang-card-system {
@@ -378,7 +378,7 @@
   width: 34px;
   height: 34px;
   border-radius: var(--radius-nav);
-  background: color-mix(in oklab, var(--inset) 85%, transparent);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
   border: 1px solid var(--hairline);
   color: var(--secondary);
   display: grid;
@@ -442,7 +442,7 @@
   flex: none;
   padding: 1px 6px;
   border-radius: var(--radius-mark);
-  background: color-mix(in oklab, var(--inset) 85%, transparent);
+  background: color-mix(in oklab, var(--text) 5.5%, transparent);
   color: var(--muted);
   font: 500 var(--text-micro) / 1.45 var(--font-mono);
 }

@@ -127,9 +127,24 @@
 }
 
 .rm-acct-providers {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 8px;
+}
+
+.dlg.wiz .rm-acct-providers {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dlg.wiz .rm-acct-providers > .rm-acct-provider-btn:nth-child(3):last-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 440px) {
+  .rm-acct-providers,
+  .dlg.wiz .rm-acct-providers {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .rm-acct-provider-btn {
@@ -137,27 +152,33 @@
   align-items: center;
   justify-content: center;
   gap: 10px;
-  flex: 1 1 190px;
-  min-height: 44px;
-  padding: 9px 14px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  min-width: 0;
+  min-height: 42px;
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in oklab, var(--border) 86%, transparent);
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
   color: var(--text);
   font: inherit;
-  font-size: var(--text-caption);
-  font-weight: 600;
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     border-color var(--motion-feedback) var(--ease-standard),
-    box-shadow var(--motion-feedback) var(--ease-standard);
+    box-shadow var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+
+:root[data-appearance="dark"] .rm-acct-provider-btn {
+  background: color-mix(in oklab, var(--text) 5%, var(--raised));
+  border-color: color-mix(in oklab, #ffffff 10%, var(--border));
 }
 
 .rm-acct-provider-btn.has-tag {
-  flex: 1 1 240px;
   justify-content: space-between;
 }
 
@@ -170,8 +191,8 @@
 }
 
 .rm-acct-provider-btn.is-active {
-  border-color: color-mix(in oklab, var(--brand-accent) 52%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 10%, var(--surface));
+  border-color: color-mix(in oklab, var(--brand-accent) 48%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--raised));
 }
 
 .rm-acct-provider-btn:disabled {
@@ -179,10 +200,14 @@
   cursor: not-allowed;
 }
 
+.rm-acct-provider-btn:active:not(:disabled) {
+  transform: scale(var(--press-scale-pill, 0.98));
+}
+
 @media (hover: hover) and (pointer: fine) {
   .rm-acct-provider-btn:hover:not(:disabled) {
-    border-color: color-mix(in oklab, var(--brand-accent) 46%, var(--border));
-    background: color-mix(in oklab, var(--brand-accent) 6%, var(--surface));
+    border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
+    background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
   }
 }
 
@@ -204,8 +229,8 @@
   gap: 10px;
   padding: 13px 14px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--inset);
+  border: 1px solid color-mix(in oklab, var(--border) 76%, transparent);
+  background: color-mix(in oklab, var(--text) 3.4%, transparent);
 }
 
 .rm-acct-form-row {
@@ -298,8 +323,8 @@
   flex-wrap: wrap;
   padding: 11px 13px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 76%, transparent);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
 }
 
 .rm-acct-host-meta {
@@ -395,8 +420,8 @@
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in oklab, var(--border) 62%, transparent);
   font-size: var(--text-caption);
   color: var(--secondary);
 }
@@ -404,7 +429,7 @@
 .rm-acct-legal {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
@@ -450,8 +475,13 @@
   gap: 8px;
   padding: 12px 14px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--inset);
+  border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  background: color-mix(in oklab, var(--text) 3.4%, transparent);
+}
+
+:root[data-appearance="dark"] .rm-signin-perks {
+  background: color-mix(in oklab, var(--text) 4.4%, transparent);
+  border-color: color-mix(in oklab, var(--border) 82%, transparent);
 }
 
 .rm-signin-perk {
@@ -460,12 +490,59 @@
   gap: 9px;
   font-size: var(--text-caption);
   color: var(--text);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .rm-signin-perk > .i {
   color: var(--brand-accent);
   flex: none;
+}
+
+.rm-signin-foot-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+.rm-signin-foot-links a {
+  color: var(--secondary);
+  text-decoration: none;
+  transition: color var(--motion-feedback) var(--ease-standard);
+}
+
+.rm-signin-foot-links span {
+  opacity: 0.45;
+  user-select: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rm-signin-foot-links a:hover {
+    color: var(--text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.dlg.is-mobile-sheet .dlg-f.wiz-f:has(.rm-signin-foot-links) {
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 6px;
+}
+
+.dlg.is-mobile-sheet .dlg-f.wiz-f:has(.rm-signin-foot-links) > .sp {
+  display: none;
+}
+
+.dlg.is-mobile-sheet .dlg-f.wiz-f:has(.rm-signin-foot-links) > .btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.dlg.is-mobile-sheet .dlg-f.wiz-f:has(.rm-signin-foot-links) .rm-signin-foot-links {
+  justify-content: center;
 }
 
 .rm-acct-legal-strip {
@@ -482,8 +559,8 @@
   min-height: 28px;
   padding: 2px 10px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
+  background: color-mix(in oklab, var(--text) 3%, transparent);
   color: var(--secondary);
   font: inherit;
   font-size: var(--text-micro);
@@ -523,8 +600,8 @@
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 76%, transparent);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -633,8 +710,8 @@
   min-height: 36px;
   padding: 4px 12px 4px 6px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 76%, transparent);
+  background: color-mix(in oklab, var(--text) 3%, transparent);
   color: var(--text);
   cursor: pointer;
   touch-action: manipulation;
@@ -662,7 +739,95 @@
   background: color-mix(in oklab, var(--status-attention) 8%, var(--inset));
 }
 
+.rm-fleet-reach-title {
+  font-size: var(--text-meta);
+}
+
+/* Billing & quota meters inside Account card */
+.rm-bill-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.rm-bill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rm-bill-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.rm-bill-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.rm-bill-meter {
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: color-mix(in oklab, var(--text) 3.4%, transparent);
+  border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rm-bill-meter-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-caption);
+}
+
+.rm-bill-meter-lbl {
+  color: var(--secondary);
+}
+
+.rm-bill-meter-track {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--border) 75%, transparent);
+  overflow: hidden;
+}
+
+.rm-bill-meter-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width var(--motion-surface) var(--ease-standard);
+}
+
+.rm-bill-tier {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  background: color-mix(in oklab, var(--text) 3.2%, transparent);
+}
+
+.rm-bill-tier-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--text-meta);
+}
+
 @media (pointer: coarse) {
+  .rm-acct-provider-btn,
   .rm-official-pill,
   .rm-acct-quick-tile,
   .rm-fleet-user-chip {

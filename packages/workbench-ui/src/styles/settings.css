@@ -267,22 +267,22 @@
   visibility: hidden;
 }
 .set-grp + .set-grp {
-  margin-top: 8px;
-  padding-top: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px solid var(--hairline, var(--border));
 }
 .set-nav .sh {
-  padding: 4px 10px 5px;
+  padding: 3px 10px 4px;
   font-size: var(--text-micro);
   font-weight: 600;
   letter-spacing: 0.025em;
   color: var(--secondary);
 }
 .set-nav .set-grp:first-child .sh {
-  padding-top: 4px;
+  padding-top: 2px;
 }
 .set-nav .row {
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 10px;
   gap: 9px;
   border-radius: var(--radius-nav);
@@ -883,7 +883,7 @@
   padding: 10px 6px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-menu);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   cursor: pointer;
   font: inherit;
   font-size: var(--text-caption);
@@ -903,7 +903,7 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .brand-opt:hover {
-    background: color-mix(in oklab, var(--surface) 94%, var(--text));
+    background: color-mix(in oklab, var(--text) 5.5%, transparent);
     border-color: color-mix(in oklab, var(--border) 62%, var(--text));
   }
 }
@@ -2813,8 +2813,8 @@ button.set-row.hit:focus-visible {
 .cs-ctx {
   padding: 13px 16px;
   border-radius: var(--radius-card);
-  border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 24%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 7%, transparent);
   display: grid;
   gap: 10px;
 }
@@ -2858,7 +2858,7 @@ button.set-row.hit:focus-visible {
   padding: 14px 16px;
   border-radius: var(--radius-card);
   border: 1px solid var(--hairline, var(--border));
-  background: color-mix(in oklab, var(--raised) 82%, transparent);
+  background: color-mix(in oklab, var(--text) 2.6%, transparent);
 }
 .cs-list {
   display: grid;
@@ -3165,8 +3165,8 @@ button.set-row.hit:focus-visible {
   min-height: 30px;
   padding: 0 11px;
   border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 76%, transparent);
+  background: color-mix(in oklab, var(--text) 3%, transparent);
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: 500;
@@ -3242,14 +3242,14 @@ button.set-row.hit:focus-visible {
 
 /* ── Pinned Ramulus Account Profile Card (Settings Sidebar & Push Root) ──── */
 .set-nav-acct-wrap {
-  padding: 2px 8px 8px;
+  padding: 0 8px 6px;
 }
 
 .set-nav-acct {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px;
+  gap: 6px;
+  padding: 7px 8px;
   border-radius: var(--radius-control);
   border: 1px solid var(--chrome-border, var(--border));
   background: var(--chrome-well, var(--inset));
@@ -3267,9 +3267,9 @@ button.set-row.hit:focus-visible {
 .set-nav-acct-main {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   width: 100%;
-  padding: 2px;
+  padding: 1px 2px;
   border: 0;
   border-radius: var(--radius-nav);
   background: transparent;
@@ -3279,8 +3279,8 @@ button.set-row.hit:focus-visible {
 }
 
 .set-nav-acct-av {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-round);
   flex: none;
   display: inline-grid;
@@ -3398,6 +3398,11 @@ button.set-row.hit:focus-visible {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  padding-top: 2px;
+}
+.set-root-acct-acts > .btn {
+  flex: 1 1 auto;
+  justify-content: center;
 }
 
 /* Official Resources Grid (Settings › About) */
@@ -3414,8 +3419,8 @@ button.set-row.hit:focus-visible {
   gap: 11px;
   padding: 11px 13px;
   border-radius: var(--radius-control);
-  border: 1px solid var(--border);
-  background: var(--surface);
+  border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -3428,7 +3433,7 @@ button.set-row.hit:focus-visible {
 @media (hover: hover) and (pointer: fine) {
   .about-resource-card:hover {
     background: var(--hover);
-    border-color: color-mix(in oklab, var(--brand-accent) 40%, var(--border));
+    border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
   }
 }
 

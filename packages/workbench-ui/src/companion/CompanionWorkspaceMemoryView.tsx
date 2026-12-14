@@ -66,8 +66,9 @@ function WriteMemoryDialog({
   const canSave = Boolean(content.trim() && (memTier === "hot" || topic.trim() || initialRelPath));
 
   return (
-    <div className="wiz-body">
-      {!initialRelPath ? (
+    <div className="wiz-form">
+      <div className="wiz-body">
+        {!initialRelPath ? (
         <WizardSection title={t("companion.memory")}>
           <fieldset className="seg" aria-label={t("companion.memory")}>
             {(["hot", "warm"] as const).map((tierOpt) => (
@@ -143,6 +144,7 @@ function WriteMemoryDialog({
           </div>
         </WizardSection>
       ) : null}
+      </div>
 
       <WizardFooter
         onCancel={onClose}

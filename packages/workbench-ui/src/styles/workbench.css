@@ -739,17 +739,13 @@
   border-top: 1px solid color-mix(in oklab, var(--glass-divider) 65%, transparent);
 }
 .trigger-pop .mgroup.tp-group {
-  position: sticky;
-  top: -6px;
-  z-index: 2;
   padding: 6px 10px 4px;
-  margin: 0 -2px 2px;
+  margin: 0 0 2px;
   font-size: var(--text-micro);
   font-weight: var(--weight-medium);
   letter-spacing: 0.015em;
   color: var(--tertiary);
-  background: var(--raised);
-  border-radius: var(--radius-mark);
+  background: transparent;
 }
 .trigger-pop .tp-empty {
   display: flex;
