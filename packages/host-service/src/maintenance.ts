@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type {
   HostMaintenanceOperation as Operation,
   HostMaintenanceReview as Review,
   HostMaintenanceStatus as Status,
 } from "@ramulus/core";
-import type { LocalHostBuild, LocalHostOperation, LocalHostStatus } from "./index.ts";
+import { DESKTOP_HOST_PROTOCOL, type LocalHostBuild, type LocalHostOperation, type LocalHostStatus } from "./index.ts";
+import { checkRelease, type ReleaseAsset, ReleaseError } from "./maintenance-feed.ts";
 import {
   type ActivityLimit,
   type MaintenanceConfirmation,
@@ -13,34 +15,28 @@ import {
   type MaintenanceResult,
   withinLimit,
 } from "./maintenance-ipc.ts";
-
 import {
-  checkRelease,
+  type BuildSwitch,
   installSource,
+  olderBuild,
   previousBuild,
-  type ReleaseAsset,
-  ReleaseError,
-  type StandaloneBuild,
-  stageStandalone,
-  standaloneBuild,
-  verifyStandalone,
+  snapshotBuild,
+  stageHost,
+  type VerifiedBuild,
+  verifiedHostTarget,
+  verifyBuild,
+  verifySwitch,
 } from "./maintenance-releases.ts";
 import { fileRevision, type Journal, type Observation, type ServiceConfig } from "./private-state.ts";
 
 type Verify = (limit?: ActivityLimit) => Promise<MaintenanceConfirmation>;
 const checkLifetimeMs = 15 * 60_000;
 
-export interface StandaloneSwitch {
-  active: StandaloneBuild;
-  previous: StandaloneBuild;
-  restoring?: boolean;
-}
-
 export interface MaintenanceTarget {
   build: LocalHostBuild;
   supervisor: string;
   supervisorRevision: string;
-  selection?: StandaloneSwitch;
+  selection?: BuildSwitch;
 }
 
 interface Service {
@@ -52,11 +48,23 @@ interface Service {
   current(instanceId: string): boolean;
   available(): boolean;
   observe(): Promise<{ status: LocalHostStatus; observation: Observation }>;
-  preflight(
-    build: LocalHostBuild,
-  ): Promise<{ releaseVersion: string | undefined; maintenanceProtocol: number | undefined } | undefined>;
+  preflight(build: LocalHostBuild, selected?: VerifiedBuild): Promise<Preflight | undefined>;
   dispatch(op: Operation, target: MaintenanceTarget, impact: Review["impact"]): void;
   cancel(id: string): Promise<void>;
+}
+
+interface Preflight {
+  releaseVersion: string | undefined;
+  maintenanceProtocol: number | undefined;
+  desktopHostProtocol?: number | undefined;
+}
+
+export function compatibleTarget(config: ServiceConfig, check: Preflight | undefined, version: string) {
+  return (
+    check?.maintenanceProtocol === 1 &&
+    check.releaseVersion === version &&
+    (!config.desktopEntry || check.desktopHostProtocol === DESKTOP_HOST_PROTOCOL)
+  );
 }
 
 interface Approval {
@@ -67,7 +75,7 @@ interface Approval {
   instanceId: string;
   build: LocalHostBuild;
   supervisorRevision: string;
-  previous?: StandaloneBuild;
+  previous?: VerifiedBuild;
   asset?: ReleaseAsset;
 }
 
@@ -230,10 +238,18 @@ export class Maintenance {
     let asset: ReleaseAsset | undefined;
     if (instance.entryRevision !== build || revision !== this.service.supervisorRevision) {
       const installed = await this.service.preflight(candidate);
-      if (!installed?.releaseVersion || installed.maintenanceProtocol !== 1) throw new ReleaseError("integrity");
+      if (
+        !installed?.releaseVersion ||
+        !compatibleTarget(this.service.config, installed, installed.releaseVersion) ||
+        olderBuild(candidate.entry, instance.version)
+      )
+        throw new ReleaseError("integrity");
       update = { kind: "installed", version: installed.releaseVersion };
     } else if (this.source === "npm" || this.source === "desktop") {
-      const release = await checkRelease(instance.version, this.source);
+      const release = await checkRelease(
+        instance.version,
+        this.service.config.desktopEntry ? "desktop-host" : this.source,
+      );
       if (release) {
         update = { kind: release.kind, version: release.version };
         if (release.kind === "download") asset = release.asset;
@@ -261,7 +277,8 @@ export class Maintenance {
         ? this.checked
         : undefined;
     const outdated = instance?.entryRevision !== candidate?.revision || this.service.supervisorRevision !== supervisor;
-    const previous = this.source === "npm" ? previousBuild(this.service.config) : null;
+    const previous =
+      this.source === "npm" || this.service.config.desktopEntry ? previousBuild(this.service.config) : null;
     const record = this.record(id);
     const op = record ? projectOperation(record, this.service.journal.operations[record.id]) : null;
     const localWait = queued && !id && queued.id !== op?.id;
@@ -346,10 +363,13 @@ export class Maintenance {
         if (this.reviews.size >= 64 || this.checking) return { error: "unavailable" };
         const state = this.describe(status, observation);
         const { version, action, mode } = command;
-        const previous = action === "rollback" && this.source === "npm" ? previousBuild(this.service.config) : null;
+        const previous =
+          action === "rollback" && (this.source === "npm" || this.service.config.desktopEntry)
+            ? previousBuild(this.service.config)
+            : null;
         if (
           (action === "restart" && (version !== instance.version || state.issue === "build_outdated")) ||
-          (action === "rollback" && previous?.version !== version) ||
+          (action === "rollback" && (previous?.version !== version || state.issue === "build_outdated")) ||
           (action === "update" &&
             (state.update?.version !== version ||
               state.update.kind === "desktop" ||
@@ -434,10 +454,15 @@ export class Maintenance {
       supervisorRevision: approval.supervisorRevision,
     };
     if (approval.asset || approval.previous) {
-      const previous = standaloneBuild(config, approval.build.entry, running);
+      // Return the durable operation ID over IPC before hashing either runtime tree.
+      await nextTurn();
+      if (!this.service.current(approval.instanceId) || !this.service.available()) return this.drop(op.id);
+      const previous =
+        verifiedHostTarget(config, approval.build) ?? snapshotBuild(config, approval.build.entry, running);
+      if (previous.version !== running || previous.build.revision !== approval.build.revision) return this.drop(op.id);
       const active = approval.previous
-        ? verifyStandalone(config, approval.previous)
-        : await stageStandalone(
+        ? verifyBuild(config, approval.previous)
+        : await stageHost(
             config,
             approval.asset as ReleaseAsset,
             (completed, total) => {
@@ -458,10 +483,9 @@ export class Maintenance {
       this.sync(op, "waiting");
     } else {
       this.sync(op, "preflight");
-      const metadata = await this.service.preflight(target.build);
-      if (target.selection) verifyStandalone(config, target.selection.active);
-      if (op.action !== "restart" && (metadata?.maintenanceProtocol !== 1 || metadata.releaseVersion !== op.version))
-        return this.drop(op.id);
+      const metadata = await this.service.preflight(target.build, target.selection?.active);
+      if (target.selection) verifySwitch(config, target.selection);
+      if (op.action !== "restart" && !compatibleTarget(config, metadata, op.version)) return this.drop(op.id);
       const { status, observation } = await this.service.observe();
       if (
         !status.actions.includes("restart") ||

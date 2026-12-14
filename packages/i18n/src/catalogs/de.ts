@@ -3427,6 +3427,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "maintenance.legacy": "Zuerst Host und Verwaltungsdienst auf dem Computer aktualisieren, dann erneut prüfen.",
   "maintenance.external": "Dieser Host läuft in einem Terminal. Für die Wartung als verwalteten Dienst starten.",
   "maintenance.offline": "Zum Prüfen erneut verbinden. Einen gestoppten Host auf dem Computer starten.",
+  "maintenance.hostUpdates": "Host-Updates",
+  "maintenance.hostOnly": "Nur die Host-Version ändert sich. Ramulus Desktop behält die aktuelle Version.",
   "maintenance.desktopHint": "Das signierte Update zuerst in Ramulus Desktop auf diesem Computer installieren.",
   "maintenance.source.desktop": "Ramulus Desktop",
   "maintenance.source.npm": "Eigenständiger npm-Dienst",
@@ -3458,6 +3460,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "Start fehlgeschlagen. Die vorherige kompatible Version läuft wieder.",
   "maintenance.interrupted": "Wartung nicht abgeschlossen. Dienstdiagnose auf dem Computer prüfen.",
   "maintenance.installed": "Die installierte Version hat sich geändert. Vor dem Wechsel nach Updates suchen.",
+  "maintenance.noCompatible": "Für diese Desktop-Version ist kein neuerer Host verfügbar",
   "maintenance.noBuild": "Keine neuere Version installiert",
   "maintenance.storage": "Speicherplatz auf dem Host freigeben und erneut versuchen.",
   "maintenance.reconnect": "Verbindung wird wiederhergestellt, um den ursprünglichen Vorgang zu prüfen…",
@@ -3505,7 +3508,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped": "Kein Neustart geplant – der lokale Host ist bereits aktuell oder für diesen Build pausiert.",
   "host.autoUpgrade": "Lokalen Host bei Leerlauf automatisch aktualisieren",
   "host.autoUpgradeDesc":
-    "Wendet neuere installierte Builds automatisch an, sobald aktive Agenten und Hintergrundaufgaben abgeschlossen sind.",
+    "Nach Abschluss aller Agenten und Hintergrundaufgaben zu neueren installierten Versionen wechseln. Downloads erfordern eine Bestätigung.",
   "host.autoUpgradeFailed":
     "Automatisches Upgrade nicht abgeschlossen: {reason}. Du kannst es unten manuell erneut versuchen.",
   "host.autoUpgradeDismissed":

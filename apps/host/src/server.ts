@@ -1001,7 +1001,12 @@ const allowedWorkspace = (c: Context<HostEnv>, host: HostInstance, id: string) =
 
 export function createApp(
   host: HostInstance,
-  options: { relay?: boolean; agentSocket?: boolean; maintenance?: MaintenancePort } = {},
+  options: {
+    relay?: boolean;
+    agentSocket?: boolean;
+    maintenance?: MaintenancePort;
+    previousAsset?: (root: string, relative: string) => Promise<Buffer | null>;
+  } = {},
 ): Hono<HostEnv> {
   const { repo, auth, terminals, config } = host;
   const app = new Hono<HostEnv>();
@@ -7833,6 +7838,7 @@ export function createApp(
 
   // ── Web/H5 assets (single-page app) ──
   const dist = config.webDist;
+  const immutableAsset = "public, max-age=31536000, immutable";
   app.get("*", async (c) => {
     if (relay || agentSocket)
       return fail(
@@ -7857,6 +7863,16 @@ export function createApp(
     let resolved = await resolveWebFile(root, rel);
     if (!resolved) {
       if (isStaticAssetPath(rel)) {
+        const bytes = rel.startsWith(`assets${sep}`) && (await options.previousAsset?.(root, rel));
+        if (bytes) {
+          return new Response(c.req.method === "HEAD" ? null : new Uint8Array(bytes), {
+            headers: {
+              "cache-control": immutableAsset,
+              "content-type": MIME[extname(rel)] ?? "application/octet-stream",
+              "content-length": String(bytes.length),
+            },
+          });
+        }
         c.header("cache-control", "no-store");
         return fail(c, 404, "not_found", "Web/H5 asset not found");
       }
@@ -7864,7 +7880,7 @@ export function createApp(
     }
     if (!resolved) return fail(c, 404, "not_found", "Web/H5 asset not found");
     const immutable = resolved.file.includes(`${sep}assets${sep}`);
-    const cacheControl = immutable ? "public, max-age=31536000, immutable" : "no-cache";
+    const cacheControl = immutable ? immutableAsset : "no-cache";
     const etag = `W/"${resolved.size.toString(16)}-${Math.trunc(resolved.mtimeMs).toString(16)}"`;
     const contentType = MIME[extname(resolved.file)] ?? "application/octet-stream";
     const compressible = resolved.size >= GZIP_MIN_BYTES && isCompressibleContentType(contentType);

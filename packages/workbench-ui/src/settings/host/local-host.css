@@ -415,9 +415,30 @@
 
 /* ── Auto-upgrade preference row (flush inside .svc card) ────────────────── */
 
+.local-host-maintenance,
 .local-host-prefs {
   margin: 0;
   border-top: 1px solid var(--hairline, var(--border));
+}
+
+.local-host-update-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.local-host-maintenance .maint-actions {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+}
+
+.local-host-maintenance .maint-version {
+  font-size: var(--text-caption);
+}
+
+.local-host-maintenance .maint-title b {
+  font-weight: 500;
 }
 
 .local-host-prefs > .wiz-rows {
@@ -433,6 +454,13 @@
   transition: background var(--motion-feedback) var(--ease-standard);
 }
 
+.local-host-update-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.local-host-update-icon,
 .local-host-prefs .wiz-row-ic {
   width: 34px;
   height: 34px;

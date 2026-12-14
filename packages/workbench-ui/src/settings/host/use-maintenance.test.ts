@@ -72,6 +72,36 @@ it("stops polling on revocation and clears sensitive activity immediately", asyn
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+it("keeps a confirmed HTTP receipt while the event stream catches up and resets on a later disconnect", async () => {
+  sessionStorage.setItem(key, id);
+  const request = vi.fn<MaintenanceRequest>(async () => service("complete"));
+  const hook = renderHook((live: boolean) => useMaintenance(request, "source", true, live), { initialProps: false });
+  await waitFor(() => expect(hook.result.current.recovered).toBe(true));
+  expect(hook.result.current.pinned).toBeNull();
+  expect(hook.result.current.status?.operation?.phase).toBe("complete");
+  hook.rerender(true);
+  await waitFor(() => expect(hook.result.current.recovered).toBe(false));
+  hook.rerender(false);
+  expect(hook.result.current.recovered).toBe(false);
+  expect(request.mock.calls.map(([cmd]) => cmd)).toEqual([{ type: "status", id }, { type: "status" }]);
+});
+
+it("drops the previous result while reconnecting to a Host switched by another client", async () => {
+  const request = vi
+    .fn<MaintenanceRequest>()
+    .mockResolvedValueOnce({ ...service("complete"), previousVersion: "0.9.0" })
+    .mockResolvedValueOnce({ ...service(), version: "0.9.0" });
+  const hook = renderHook((live: boolean) => useMaintenance(request, "source", true, live), { initialProps: true });
+  await waitFor(() => expect(hook.result.current.status?.operation?.phase).toBe("complete"));
+  hook.rerender(false);
+  expect(hook.result.current.status).toBeUndefined();
+  expect(hook.result.current.pinned).toBeNull();
+  hook.rerender(true);
+  expect(hook.result.current.status).toBeUndefined();
+  await waitFor(() => expect(hook.result.current.status?.version).toBe("0.9.0"));
+  expect(request.mock.calls.map(([cmd]) => cmd)).toEqual([{ type: "status" }, { type: "status" }]);
+});
+
 it("locks ambiguous receipts until the operator explicitly dismisses them", async () => {
   vi.useFakeTimers();
   sessionStorage.setItem(key, id);

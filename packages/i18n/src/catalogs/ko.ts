@@ -3316,6 +3316,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "maintenance.external":
     "이 Host는 터미널에서 실행 중입니다. 유지 관리를 사용하려면 컴퓨터에서 관리 서비스로 시작하세요.",
   "maintenance.offline": "다시 연결하여 서비스를 확인하세요. Host가 중지된 경우 대상 컴퓨터에서 시작하세요.",
+  "maintenance.hostUpdates": "Host 업데이트",
+  "maintenance.hostOnly": "Host 버전만 변경합니다. Ramulus 데스크톱은 현재 버전을 유지합니다.",
   "maintenance.desktopHint": "먼저 대상 컴퓨터의 Ramulus 데스크톱 앱에서 서명된 업데이트를 설치하세요.",
   "maintenance.source.desktop": "Ramulus 데스크톱",
   "maintenance.source.npm": "npm 독립 서비스",
@@ -3345,6 +3347,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "시작하지 못해 이전 호환 버전으로 복원했습니다.",
   "maintenance.interrupted": "유지 관리가 완료되지 않았습니다. 컴퓨터에서 서비스 진단을 확인하세요.",
   "maintenance.installed": "설치된 빌드가 변경되었습니다. 전환하기 전에 업데이트를 확인하세요.",
+  "maintenance.noCompatible": "이 데스크톱 버전과 호환되는 새 Host가 없습니다",
   "maintenance.noBuild": "더 새로운 빌드가 설치되어 있지 않습니다",
   "maintenance.storage": "Host에서 디스크 공간을 확보하고 다시 시도하세요.",
   "maintenance.reconnect": "다시 연결하여 원래 작업 결과를 확인하는 중…",
@@ -3390,7 +3393,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped":
     "재시작이 예약되지 않았습니다. 로컬 Host가 이미 최신 상태이거나 이 빌드의 자동 업그레이드가 일시 중지되었습니다.",
   "host.autoUpgrade": "대기 상태일 때 로컬 Host 자동 업그레이드",
-  "host.autoUpgradeDesc": "활성 Agent와 백그라운드 작업이 모두 끝나면 새로 설치된 빌드를 자동으로 적용합니다.",
+  "host.autoUpgradeDesc":
+    "Agent와 백그라운드 작업이 끝나면 설치된 새 Host 버전으로 전환합니다. 다운로드하려면 확인이 필요합니다.",
   "host.autoUpgradeFailed":
     "자동 업그레이드를 완료하지 못했습니다: {reason}. 아래에서 수동으로 다시 시도할 수 있습니다.",
   "host.autoUpgradeDismissed":

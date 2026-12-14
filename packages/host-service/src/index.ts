@@ -1,3 +1,6 @@
+/** Bump for incompatible Workbench API, Desktop bridge, or supervisor control/IPC changes. */
+export const DESKTOP_HOST_PROTOCOL = 1;
+
 export type LocalHostAction = "start" | "stop" | "restart";
 
 export type LocalHostIssueCode =

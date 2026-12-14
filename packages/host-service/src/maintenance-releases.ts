@@ -1,128 +1,46 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { HostMaintenanceStatus } from "@ramulus/core";
-import type { LocalHostBuild } from "./index.ts";
+import { DESKTOP_HOST_PROTOCOL, type LocalHostBuild } from "./index.ts";
+import {
+  compareReleases,
+  type ReleaseAsset,
+  ReleaseError,
+  releaseVersionPattern,
+  standaloneName,
+} from "./maintenance-feed.ts";
 import { candidateBuild, fileRevision, readJson, type ServiceConfig, serviceDir, writeJson } from "./private-state.ts";
 
-const releases = "https://api.github.com/repos/ramulus-ai/ramulus/releases?per_page=100";
-const downloads = "https://github.com/ramulus-ai/ramulus/releases/download/";
-const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-beta\.(0|[1-9]\d{0,8}))?$/;
-
-export interface ReleaseAsset {
-  version: string;
-  url: string;
-  size: number;
-  digest: string;
-}
-
-export interface StandaloneBuild {
+export interface VerifiedBuild {
+  /** Only the original Desktop entry can be used as a bundled rollback target. */
+  bundled?: true;
   build: LocalHostBuild;
   version: string;
   supervisorRevision: string;
   treeRevision: string;
+  /** Only hashed, public Web chunks. A tab may lazy-load them long after the service switches. */
+  webAssets?: Record<string, string>;
 }
 
-type Installed = { active: StandaloneBuild; previous: StandaloneBuild; newest: string };
+type Installed = { active: VerifiedBuild; previous: VerifiedBuild; newest: string; schemaAdvanced?: true };
+type DesktopSelection = Installed | { bundledVersion: string };
 
-export class ReleaseError extends Error {
-  readonly reason: "integrity" | "download";
-  constructor(reason: "integrity" | "download") {
-    super(reason);
-    this.reason = reason;
-  }
+export interface BuildSwitch {
+  active: VerifiedBuild;
+  previous: VerifiedBuild;
+  restoring?: boolean;
 }
 
-function compare(a: string, b: string) {
-  const parts = (v: string) => {
-    const match = versionPattern.exec(v);
-    if (!match) throw new ReleaseError("integrity");
-    return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] ? Number(match[4]) : Infinity];
-  };
-  const right = parts(b);
-  for (const [i, n] of parts(a).entries()) if (n !== right[i]) return n - (right[i] ?? 0);
-  return 0;
-}
-
-let name: string | undefined;
-export function standaloneName() {
-  if (name) return name;
-  const header =
-    process.platform === "linux"
-      ? (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header
-      : null;
-  const suffix = header ? (header.glibcVersionRuntime ? "-gnu" : "-musl") : "";
-  name = `@ramulus-ai/host-${process.platform}-${process.arch}${suffix}`;
-  return name;
-}
-
-type Release = {
-  tag_name?: string;
-  draft?: boolean;
-  prerelease?: boolean;
-  immutable?: boolean;
-  assets?: { name: string; size: number; digest: string; browser_download_url: string }[];
-};
-
-/** Same provenance and channel rules as the npm launcher, targeting the native Host archive only. */
-export function selectRelease(feed: Release[], current: string, source: "npm" | "desktop") {
-  const prefix = source === "npm" ? "npm-v" : "v";
-  const newer = feed
-    .flatMap((entry) => {
-      if (
-        entry?.immutable !== true ||
-        entry.draft !== false ||
-        typeof entry.tag_name !== "string" ||
-        !entry.tag_name.startsWith(prefix)
-      )
-        return [];
-      const version = entry.tag_name.slice(prefix.length);
-      if (!versionPattern.test(version) || compare(version, current) <= 0) return [];
-      if (entry.prerelease !== version.includes("-beta.") || (!current.includes("-beta.") && entry.prerelease))
-        return [];
-      return [{ entry, version }];
-    })
-    .sort((a, b) => compare(b.version, a.version))[0];
-  if (!newer) return null;
-  const { entry, version } = newer;
-  if (source === "desktop") return { kind: "desktop" as const, version };
-  const file = `${standaloneName().replace("@ramulus-ai/", "ramulus-ai-")}-${version}.tgz`;
-  const matches = entry.assets?.filter((item) => item?.name === file);
-  const asset = matches?.length === 1 ? matches[0] : null;
-  const url = `${downloads}npm-v${version}/${file}`;
-  if (
-    !asset ||
-    asset.browser_download_url !== url ||
-    !/^sha256:[a-f0-9]{64}$/.test(asset.digest) ||
-    !Number.isSafeInteger(asset.size) ||
-    asset.size <= 0 ||
-    asset.size > 1024 ** 3
-  )
-    throw new ReleaseError("integrity");
-  return {
-    kind: "download" as const,
-    version,
-    asset: { version, url, size: asset.size, digest: asset.digest.slice(7) },
-  };
-}
-
-export async function checkRelease(current: string, source: "npm" | "desktop") {
-  const response = await fetch(releases, { signal: AbortSignal.timeout(15_000), redirect: "error" });
-  if (!response.ok || !response.body) throw new ReleaseError("download");
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > 8 * 1024 ** 2) throw new ReleaseError("integrity");
-    parts.push(chunk);
-  }
-  const feed = JSON.parse(Buffer.concat(parts).toString("utf8"));
-  if (!Array.isArray(feed) || feed.length > 100) throw new ReleaseError("integrity");
-  return selectRelease(feed, current, source);
+/** The running Desktop may have been replaced while downloading or waiting for idle.
+ * Check both trees before reserving activity so a failed start can still be recovered. */
+export function verifySwitch(config: ServiceConfig, selection: BuildSwitch) {
+  verifyBuild(config, selection.active);
+  if (config.desktopEntry) verifyBuild(config, selection.previous);
 }
 
 function packageVersion(entry: string) {
@@ -134,7 +52,7 @@ function packageVersion(entry: string) {
       pkg.os?.[0] === process.platform &&
       pkg.cpu?.[0] === process.arch &&
       typeof pkg.version === "string" &&
-      versionPattern.test(pkg.version)
+      releaseVersionPattern.test(pkg.version)
       ? pkg.version
       : null;
   } catch {
@@ -144,16 +62,67 @@ function packageVersion(entry: string) {
 
 export function installSource(config: ServiceConfig): HostMaintenanceStatus["source"] {
   if (config.entry.endsWith(".ts")) return "development";
-  if (config.electronAsNode) return "desktop";
+  if (config.desktopEntry || config.electronAsNode) return "desktop";
   return packageVersion(config.entry) ? "npm" : "custom";
+}
+
+interface BuildManifest {
+  schemaVersion: number;
+  hostEntry: string;
+  supervisor: string;
+  releaseVersion?: string;
+  distribution?: "desktop" | "npm";
+  desktopHostProtocol?: number;
+}
+
+function manifestOf(entry: string) {
+  return readJson<BuildManifest>(join(dirname(entry), "build-manifest.json"));
+}
+
+/** A file revision identifies a build, never its ordering. Keep unstamped development reloads intact. */
+export function olderBuild(entry: string, running: string | undefined, desktop = false) {
+  if (!running || !releaseVersionPattern.test(running)) return false;
+  if (!entry.endsWith(".mjs")) return desktop;
+  try {
+    const candidate = manifestOf(entry)?.releaseVersion ?? packageVersion(entry);
+    return candidate && releaseVersionPattern.test(candidate) ? compareReleases(candidate, running) < 0 : desktop;
+  } catch {
+    return desktop;
+  }
+}
+
+export function desktopVersion(entry: string) {
+  const manifest = manifestOf(entry);
+  if (
+    entry !== join(dirname(dirname(entry)), "host/main.mjs") ||
+    manifest?.schemaVersion !== 1 ||
+    manifest.distribution !== "desktop" ||
+    manifest.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL ||
+    !manifest.releaseVersion ||
+    !releaseVersionPattern.test(manifest.releaseVersion)
+  )
+    throw new ReleaseError("integrity");
+  return manifest.releaseVersion;
+}
+
+export function desktopBundle(entry: string) {
+  if (!entry.endsWith("main.mjs")) return undefined;
+  try {
+    const path = realpathSync(entry);
+    desktopVersion(path);
+    return path;
+  } catch {
+    return undefined;
+  }
 }
 
 // The release digest authenticates the archive. Pin every unpacked file, including native modules,
 // so a cached directory or a rollback cannot substitute files omitted from the build manifest.
-function treeRevision(root: string): string {
+function treeRevision(root: string, bundled = false, assets?: Record<string, string>): string {
   const hash = createHash("sha256");
   function visit(dir: string, prefix: string) {
-    for (const name of readdirSync(dir).sort()) {
+    const names = bundled && !prefix ? ["builtins", "cli", "host", "runtimes"] : readdirSync(dir).sort();
+    for (const name of names) {
       const file = join(dir, name);
       const stat = lstatSync(file);
       const key = prefix + name;
@@ -161,7 +130,11 @@ function treeRevision(root: string): string {
         hash.update(`D:${key}\0`);
         visit(file, `${key}/`);
       } else if (stat.isFile()) {
-        hash.update(`F:${key}\0${stat.size}\0`).update(readFileSync(file));
+        const bytes = readFileSync(file);
+        hash.update(`F:${key}\0${stat.size}\0`).update(bytes);
+        if (assets && prefix === "host/web/assets/" && webChunk.test(name) && bytes.length <= maxChunkSize) {
+          assets[name] = createHash("sha256").update(bytes).digest("hex");
+        }
       } else throw new ReleaseError("integrity");
     }
   }
@@ -170,11 +143,10 @@ function treeRevision(root: string): string {
 }
 
 function inspectBuild(config: ServiceConfig, entry: string, version: string) {
-  if (packageVersion(entry) !== version) throw new ReleaseError("integrity");
+  const bundled = entry === config.desktopEntry;
+  if ((bundled ? desktopVersion(entry) : packageVersion(entry)) !== version) throw new ReleaseError("integrity");
   const root = dirname(dirname(entry));
-  const manifest = readJson<{ schemaVersion: number; hostEntry: string; supervisor: string }>(
-    join(root, "host/build-manifest.json"),
-  );
+  const manifest = manifestOf(entry);
   const build = candidateBuild({ ...config, entry });
   const supervisorRevision = fileRevision(join(root, "host/supervisor.mjs"));
   if (
@@ -182,11 +154,16 @@ function inspectBuild(config: ServiceConfig, entry: string, version: string) {
     build.entry !== entry ||
     !supervisorRevision ||
     manifest?.schemaVersion !== 1 ||
+    (config.desktopEntry &&
+      (manifest.releaseVersion !== version ||
+        manifest.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL ||
+        manifest.distribution !== (bundled ? "desktop" : "npm"))) ||
     manifest.hostEntry !== fileRevision(entry) ||
     manifest.supervisor !== supervisorRevision ||
     realpathSync(root) !== root
   )
     throw new ReleaseError("integrity");
+  if (bundled) return { build, version, supervisorRevision, bundled: true as const };
   const platform = `${process.platform}-${process.arch}`;
   const sqlite = standaloneName().endsWith("-musl") ? `linuxmusl-${process.arch}` : platform;
   const runtime = readJson<{ platform?: string; arch?: string }>(join(root, "runtimes/manifest.json"));
@@ -209,19 +186,33 @@ function inspectBuild(config: ServiceConfig, entry: string, version: string) {
   return { build, version, supervisorRevision };
 }
 
-export function standaloneBuild(config: ServiceConfig, entry: string, version: string): StandaloneBuild {
+export function snapshotBuild(config: ServiceConfig, entry: string, version: string): VerifiedBuild {
   const metadata = inspectBuild(config, entry, version);
-  return { ...metadata, treeRevision: treeRevision(dirname(dirname(entry))) };
+  const webAssets = config.desktopEntry ? {} : undefined;
+  const revision = treeRevision(dirname(dirname(entry)), metadata.bundled, webAssets);
+  return { ...metadata, treeRevision: revision, ...(webAssets ? { webAssets } : {}) };
 }
 
-export function verifyStandalone(config: ServiceConfig, expected: StandaloneBuild, full = true) {
+export function verifyBuild(config: ServiceConfig, expected: VerifiedBuild, full = true) {
   try {
     const actual = inspectBuild(config, expected.build.entry, expected.version);
+    if (config.desktopEntry && !actual.bundled) {
+      const root = dirname(dirname(actual.build.entry));
+      const dir = join(realpathSync(config.home), "host-service", "builds");
+      const name = basename(root);
+      if (
+        dirname(root) !== dir ||
+        !name.startsWith(`${actual.version}-`) ||
+        !/^[a-f0-9]{64}(?:-[a-f0-9-]{36})?$/.test(name.slice(actual.version.length + 1))
+      )
+        throw new ReleaseError("integrity");
+    }
     if (
+      actual.bundled === expected.bundled &&
       actual.build.revision === expected.build.revision &&
       actual.supervisorRevision === expected.supervisorRevision &&
       /^[a-f0-9]{64}$/.test(expected.treeRevision) &&
-      (!full || treeRevision(dirname(dirname(actual.build.entry))) === expected.treeRevision)
+      (!full || treeRevision(dirname(dirname(actual.build.entry)), actual.bundled) === expected.treeRevision)
     )
       return expected;
   } catch {
@@ -230,29 +221,96 @@ export function verifyStandalone(config: ServiceConfig, expected: StandaloneBuil
   throw new ReleaseError("integrity");
 }
 
-const selectionFile = (config: ServiceConfig) => join(serviceDir(config.home), "standalone.json");
+const selectionFile = (config: ServiceConfig) =>
+  join(serviceDir(config.home), config.desktopEntry || config.electronAsNode ? "desktop.json" : "standalone.json");
 
-export function saveSelection(config: ServiceConfig, active: StandaloneBuild, previous: StandaloneBuild) {
-  const newest = compare(active.version, previous.version) > 0 ? active.version : previous.version;
-  writeJson(selectionFile(config), { active, previous, newest });
+const webChunk = /^[\w][\w.-]*-[\w-]{8}\.(?:js|mjs|css|woff2|wasm)$/;
+const maxChunkSize = 16 * 1024 ** 2;
+
+/** The running Host can serve an old tab's missing immutable chunks without switching its
+ * service worker or reloading unsaved work. Never fall back for HTML, API routes or sw.js. */
+export function previousDesktopWebAssets(home: string) {
+  let pinned: { root: string; previous: VerifiedBuild } | undefined;
+  return async (root: string, relative: string) => {
+    const name = basename(relative);
+    if (!webChunk.test(name) || relative !== join("assets", name)) return null;
+    try {
+      if (!pinned) {
+        const record = readJson<DesktopSelection>(join(serviceDir(home), "desktop.json"));
+        if (!record || !("active" in record) || join(dirname(record.active.build.entry), "web") !== root) return null;
+        pinned = { root, previous: record.previous };
+      }
+      const expected = pinned.previous.webAssets?.[name];
+      if (root !== pinned.root || !expected || !/^[a-f0-9]{64}$/.test(expected)) return null;
+      const file = join(dirname(pinned.previous.build.entry), "web", "assets", name);
+      const stat = await lstat(file);
+      if (!stat.isFile() || stat.size > maxChunkSize || (await realpath(file)) !== file) return null;
+      const bytes = await readFile(file);
+      return createHash("sha256").update(bytes).digest("hex") === expected ? bytes : null;
+    } catch {
+      // A later Desktop installation can legitimately remove the previous bundle.
+      return null;
+    }
+  };
+}
+
+export function saveSelection(
+  config: ServiceConfig,
+  active: VerifiedBuild,
+  previous: VerifiedBuild,
+  schemaAdvanced = false,
+) {
+  const newest = compareReleases(active.version, previous.version) > 0 ? active.version : previous.version;
+  writeJson(selectionFile(config), { active, previous, newest, ...(schemaAdvanced ? { schemaAdvanced: true } : {}) });
+}
+
+/** Once a newer bundled Host has actually started, an older Desktop must not resurrect the cache.
+ * A receipt is only needed for installations which have used independent Host updates. */
+export function confirmBundledUpgrade(config: ServiceConfig, version: string) {
+  if (!config.desktopEntry || config.entry !== config.desktopEntry) return;
+  const file = selectionFile(config);
+  const record = readJson<DesktopSelection>(file);
+  if (
+    record &&
+    compareReleases(version, "bundledVersion" in record ? record.bundledVersion : record.active.version) > 0
+  )
+    writeJson(file, { bundledVersion: version });
+}
+
+/** Validate a reviewed target immediately before execution. A cached Desktop Host must
+ * also match the original receipt on a watchdog or operator restart without a review. */
+export function verifiedHostTarget(config: ServiceConfig, build: LocalHostBuild, selected?: VerifiedBuild) {
+  if (!selected && !config.desktopEntry) return null;
+  // A new Desktop installation can move the resources directory. Never treat the writable
+  // download cache as an installation, even if someone edits its distribution metadata.
+  if (!selected && !build.entry.startsWith(join(realpathSync(config.home), "host-service", "builds") + sep)) {
+    const manifest = inspectBuild({ ...config, desktopEntry: build.entry }, build.entry, desktopVersion(build.entry));
+    if (manifest.build.revision !== build.revision) throw new ReleaseError("integrity");
+    return null;
+  }
+  const expected = selected ?? readJson<Installed>(selectionFile(config))?.active;
+  if (!expected || expected.build.entry !== build.entry || expected.build.revision !== build.revision)
+    throw new ReleaseError("integrity");
+  return verifyBuild(config, expected);
 }
 
 export function previousBuild(config: ServiceConfig) {
   try {
     const record = readJson<Installed>(selectionFile(config));
     if (
-      !record ||
+      !record?.active ||
+      record.schemaAdvanced ||
       record.active.build.entry !== config.entry ||
-      compare(record.previous.version, record.active.version) >= 0
+      compareReleases(record.previous.version, record.active.version) >= 0
     )
       return null;
-    return verifyStandalone(config, record.previous, false);
+    return verifyBuild(config, record.previous, false);
   } catch {
     return null;
   }
 }
 
-export function standaloneEnv(entry: string) {
+export function buildEnv(entry: string) {
   const root = dirname(dirname(entry));
   return {
     RAMULUS_WEB_DIST: join(root, "host/web"),
@@ -261,14 +319,27 @@ export function standaloneEnv(entry: string) {
   };
 }
 
-/** A later launch through an older npm shim must not silently undo the reviewed switch. */
-export function selectedStandalone(config: ServiceConfig, full = false) {
+/** A later launch through an older Desktop or npm shim must not silently undo a reviewed switch. */
+export function selectedHostEntry(config: ServiceConfig, full = false) {
   if (!existsSync(selectionFile(config))) return null;
-  const invoked = packageVersion(config.entry);
-  if (!invoked || config.electronAsNode) return null;
-  const record = readJson<Installed>(selectionFile(config));
-  if (!record || compare(invoked, record.newest) > 0) return null;
-  return verifyStandalone(config, record.active, full).build.entry;
+  // A missing stamp must not silently reactivate an older bundled Host after a reviewed switch.
+  if (config.electronAsNode && !config.desktopEntry) throw new ReleaseError("integrity");
+  const invoked = config.desktopEntry ? desktopVersion(config.desktopEntry) : packageVersion(config.entry);
+  if (!invoked) return null;
+  const record = readJson<DesktopSelection>(selectionFile(config));
+  if (!record) throw new ReleaseError("integrity");
+  if ("bundledVersion" in record) {
+    if (!config.desktopEntry || compareReleases(invoked, record.bundledVersion) < 0)
+      throw new ReleaseError("integrity");
+    return null;
+  }
+  if (config.desktopEntry) {
+    // A newly installed Desktop can supersede the selection. Never let an older bundle undo it.
+    const order = compareReleases(invoked, record.active.version);
+    if (order > 0 || (order === 0 && record.active.bundled)) return null;
+    if (record.active.bundled) throw new ReleaseError("integrity");
+  } else if (compareReleases(invoked, record.newest) > 0) return null;
+  return verifyBuild(config, record.active, full).build.entry;
 }
 
 async function archiveStream(url: string) {
@@ -299,12 +370,12 @@ export function safePackagePath(name: string) {
     .every((part) => part.length > 0 && part !== "." && part !== "..");
 }
 
-export async function stageStandalone(
+export async function stageHost(
   config: ServiceConfig,
   asset: ReleaseAsset,
   progress: (completed: number, total: number) => void,
   verifying: () => void,
-): Promise<StandaloneBuild> {
+): Promise<VerifiedBuild> {
   const dir = resolve(serviceDir(config.home), "builds");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const scratch = realpathSync(await mkdtemp(join(dir, "stage-")));
@@ -346,12 +417,12 @@ export async function stageStandalone(
     if (lines.length !== names.length || lines.some((line) => !/^[-d]/.test(line))) throw new ReleaseError("integrity");
     await run(tar, ["-xzf", archive], opts);
     const root = join(scratch, "package");
-    const staged = standaloneBuild(config, join(root, "host/main.mjs"), asset.version);
+    const staged = snapshotBuild(config, join(root, "host/main.mjs"), asset.version);
     let dest = join(realpathSync(dir), `${asset.version}-${asset.digest}`);
     const target = () => ({ ...staged, build: { ...staged.build, entry: join(dest, "host/main.mjs") } });
     if (existsSync(dest)) {
       try {
-        return verifyStandalone(config, target());
+        return verifyBuild(config, target());
       } catch {
         // A fresh verified download can recover from a damaged cache. Preserve the suspect
         // directory untouched, even if a previous selection still points to it.
@@ -359,7 +430,7 @@ export async function stageStandalone(
       }
     }
     await rename(root, dest);
-    return verifyStandalone(config, target(), false);
+    return verifyBuild(config, target(), false);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

@@ -3437,6 +3437,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Ce Host s’exécute dans un terminal. Lancez-le en tant que service géré pour activer la maintenance.",
   "maintenance.offline":
     "Reconnectez-vous pour vérifier le service. Si le Host est arrêté, démarrez-le sur l’ordinateur.",
+  "maintenance.hostUpdates": "Mises à jour du Host",
+  "maintenance.hostOnly": "Seule la version du Host changera. Ramulus Desktop conservera sa version actuelle.",
   "maintenance.desktopHint": "Installez d’abord la mise à jour signée dans Ramulus Desktop sur cet ordinateur.",
   "maintenance.source.desktop": "Ramulus Desktop",
   "maintenance.source.npm": "Service npm autonome",
@@ -3469,6 +3471,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "Échec du démarrage. La version compatible précédente est de nouveau active.",
   "maintenance.interrupted": "La maintenance n’a pas abouti. Vérifiez le diagnostic du service sur l’ordinateur.",
   "maintenance.installed": "La version installée a changé. Recherchez les mises à jour avant de changer de version.",
+  "maintenance.noCompatible": "Aucune version plus récente de Host n’est disponible pour cette version de bureau",
   "maintenance.noBuild": "Aucune version plus récente installée",
   "maintenance.storage": "Libérez de l’espace sur le Host et réessayez.",
   "maintenance.reconnect": "Reconnexion pour vérifier l’opération initiale…",
@@ -3516,7 +3519,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "host.deferredSkipped": "Aucun redémarrage planifié — le Host local est déjà à jour ou en pause pour cette version.",
   "host.autoUpgrade": "Mettre à niveau automatiquement le Host local lorsqu’il est inactif",
   "host.autoUpgradeDesc":
-    "Applique automatiquement les nouvelles versions installées dès que les Agents actifs et les tâches en arrière-plan sont terminés.",
+    "Passer à la version plus récente déjà installée une fois les agents et les tâches de fond terminés. Les téléchargements demandent confirmation.",
   "host.autoUpgradeFailed":
     "La mise à niveau automatique ne s’est pas terminée : {reason}. Vous pouvez réessayer manuellement ci-dessous.",
   "host.autoUpgradeDismissed":

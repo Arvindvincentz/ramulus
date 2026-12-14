@@ -3399,6 +3399,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "maintenance.external":
     "Este Host é executado em um terminal. Inicie-o como serviço gerenciado para habilitar a manutenção.",
   "maintenance.offline": "Reconecte para verificar o serviço. Se o Host estiver parado, inicie-o no computador.",
+  "maintenance.hostUpdates": "Atualizações do Host",
+  "maintenance.hostOnly": "Somente a versão do Host mudará. O Ramulus Desktop manterá a versão atual.",
   "maintenance.desktopHint": "Primeiro instale a atualização assinada no Ramulus Desktop deste computador.",
   "maintenance.source.desktop": "Ramulus Desktop",
   "maintenance.source.npm": "Serviço npm independente",
@@ -3431,6 +3433,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "Falha na inicialização. A versão compatível anterior está em execução novamente.",
   "maintenance.interrupted": "A manutenção não foi concluída. Consulte o diagnóstico do serviço no computador.",
   "maintenance.installed": "A versão instalada mudou. Procure atualizações antes de trocar.",
+  "maintenance.noCompatible": "Não há um Host mais recente para esta versão do aplicativo para computador",
   "maintenance.noBuild": "Nenhuma versão mais recente instalada",
   "maintenance.storage": "Libere espaço no Host e tente novamente.",
   "maintenance.reconnect": "Reconectando para verificar a operação original…",
@@ -3478,7 +3481,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Nenhuma reinicialização agendada — o Host local já está atualizado ou pausado para este build.",
   "host.autoUpgrade": "Atualizar o Host local automaticamente quando ocioso",
   "host.autoUpgradeDesc":
-    "Aplica automaticamente builds instalados mais recentes assim que Agentes ativos e tarefas em segundo plano terminarem.",
+    "Usar a versão mais recente instalada quando os agentes e as tarefas em segundo plano terminarem. Os downloads exigem confirmação.",
   "host.autoUpgradeFailed":
     "A atualização automática não foi concluída: {reason}. Você pode tentar novamente manualmente abaixo.",
   "host.autoUpgradeDismissed":

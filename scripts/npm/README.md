@@ -47,6 +47,8 @@ The shortcut works on the same computer. Use the same browser profile and allow 
 
 For [Web maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance), use a managed standalone service. Stop a foreground Host in its terminal first. Keep the same port and profile, run `ramulus-ai service install`, review the target and confirm with `ramulus-ai service apply ID`. Enable maintenance for the paired device on the computer. Web updates change the selected native service and its bundled Workbench for that profile. The global npm launcher and ramulus.app update independently.
 
+The native Host archive can also serve a compatible Desktop installation. Publishing its `.desktop-v1.sha256` companion is a [separate platform compatibility decision](../../docs/en/engineering/releases.md#npm-packages). An archive without that declaration remains available to the standalone updater only.
+
 ## Commands and runtime
 
 Run `ramulus-ai web` locally or `ramulus-ai --port 14317 serve` for an independent server. To migrate an existing server, stop the old process and keep its port and profile. On Linux without Node, use the [portable Host](#linux-over-ssh).

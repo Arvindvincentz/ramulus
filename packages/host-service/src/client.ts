@@ -27,7 +27,7 @@ import type {
   LocalHostStatus,
 } from "./index.ts";
 import { hasMacSessionMismatch, readMacSession } from "./mac-session.ts";
-import { selectedStandalone, standaloneEnv } from "./maintenance-releases.ts";
+import { buildEnv, desktopBundle, olderBuild, selectedHostEntry } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
 import {
   candidateBuild,
@@ -244,19 +244,30 @@ export function createLocalHostControl(
   options?: LocalHostControlOptions,
 ): LocalHostControl {
   const config = localConfig(entry, env, options);
-  const initial = { ...config };
+  const overridden = Boolean(env.RAMULUS_HOST_ENTRY?.trim());
+  const bundle = overridden ? undefined : desktopBundle(config.entry);
+  if (bundle) {
+    config.entry = bundle;
+    config.desktopEntry = bundle;
+  }
+  const initial = { ...config, ...(options?.preferBundledNode ? { electronAsNode: true } : {}) };
+  const originalEnv = env;
   function selectInstalled(full: boolean) {
-    if (env.RAMULUS_HOST_ENTRY || options?.preferBundledNode) return;
-    const selected = selectedStandalone(initial, full);
-    if (!selected) return;
-    config.entry = selected;
-    env = { ...env, ...standaloneEnv(selected) };
+    if (overridden) return;
+    const selected = selectedHostEntry(initial, full);
+    config.entry = selected ?? initial.entry;
+    env = selected ? { ...originalEnv, ...buildEnv(selected) } : originalEnv;
   }
-  try {
-    selectInstalled(false);
-  } catch {
-    // Keep diagnostics, stop and original receipts accessible. Launch repeats the full check and fails closed.
+  function refreshSelection() {
+    try {
+      selectInstalled(false);
+      return true;
+    } catch {
+      // Keep stop and original receipts available. Never reconcile or launch an unverified selection.
+      return false;
+    }
   }
+  refreshSelection();
   const tokenPath = join(config.home, "host", "token");
   let autoUpgradeWatchEnabled = Boolean(options?.autoUpgradeWatch);
   let launching: Promise<Discovery> | undefined;
@@ -660,19 +671,32 @@ export function createLocalHostControl(
       }
     }
 
-    const localCandidate = candidateBuild(config);
-    const localSupervisorEntry = resolveSupervisorEntry();
-    const localSupervisorRevision = fileRevision(localSupervisorEntry);
+    // A maintenance switch can complete while this Desktop process stays open.
+    const verified = refreshSelection();
+    const localCandidate = verified ? candidateBuild(config) : null;
+    const older = !!localCandidate && olderBuild(localCandidate.entry, result.instance?.version, !!bundle);
+    if (!verified || (older && result.candidate?.entry === localCandidate?.entry)) {
+      result.candidate = null;
+      result.actions = result.actions.filter((action) => action === "stop");
+    }
+    const localSupervisorEntry = localCandidate && !older ? resolveSupervisorEntry() : null;
+    const localSupervisorRevision = localSupervisorEntry && fileRevision(localSupervisorEntry);
     const entryChanged = Boolean(
-      found?.hostEntry && localCandidate?.entry && safeRealpath(found.hostEntry) !== safeRealpath(localCandidate.entry),
+      !older &&
+        found?.hostEntry &&
+        localCandidate?.entry &&
+        safeRealpath(found.hostEntry) !== safeRealpath(localCandidate.entry),
     );
     if (entryChanged && localCandidate) {
       result.candidate = localCandidate;
     }
     const legacySupervisor = Boolean(found && !found.supervisorRevision);
-    const supervisorSessionMismatch = found !== null && (await hasMacSessionMismatch(found.securitySessionId));
+    const supervisorSessionMismatch =
+      !!localSupervisorEntry && found !== null && (await hasMacSessionMismatch(found.securitySessionId));
     const supervisorOutdated = Boolean(
-      found &&
+      !older &&
+        localCandidate &&
+        found &&
         (legacySupervisor ||
           supervisorSessionMismatch ||
           (found.supervisorRevision &&
@@ -695,6 +719,7 @@ export function createLocalHostControl(
     );
     const needsDiagnostics =
       deepProbe ||
+      !verified ||
       result.connection !== "connected" ||
       result.state !== "running" ||
       buildOutdated ||
@@ -828,6 +853,7 @@ export function createLocalHostControl(
     const target = { instanceId, sessionId: session.id };
     const state = await request<{ active: boolean }>(found, "/agent-session", target);
     if (state.active) return;
+    selectInstalled(true);
     const runtime = resolveSupervisorRuntime(config.node, env, Boolean(options?.preferBundledNode));
     const child = spawn(runtime.node, [resolveSupervisorEntry(runtime.electronAsNode), "--agent-session"], {
       env: {
@@ -882,11 +908,18 @@ export function createLocalHostControl(
       obs.kind !== "connected" ||
       !status.instance?.managed ||
       obs.instance.id !== status.instance.id ||
-      obs.instance.hostId !== status.instance.hostId
+      obs.instance.hostId !== status.instance.hostId ||
+      !opts.localCandidate ||
+      olderBuild(opts.localCandidate.entry, obs.instance.version, !!bundle)
     )
       return null;
     const idle = obs.activeAgents === 0 && obs.pendingAgents === 0 && (obs.busyJobs ?? 0) === 0;
     if (idle) {
+      // A legacy or expired-login supervisor cannot validate the handoff for us.
+      selectInstalled(true);
+      const current = candidateBuild(config);
+      if (current?.entry !== opts.localCandidate.entry || current.revision !== opts.localCandidate.revision)
+        return null;
       const stopped = await stopManagedSupervisor(found);
       if (!stopped) {
         return {
@@ -1398,8 +1431,9 @@ export function createLocalHostControl(
         return null;
       }
       const found = discovery();
-      const localCandidate = candidateBuild(config);
-      if (!found || !localCandidate) return null;
+      const localCandidate = refreshSelection() ? candidateBuild(config) : null;
+      if (!found || !localCandidate || olderBuild(localCandidate.entry, status.instance?.version, !!bundle))
+        return null;
       const localSupervisorEntry = resolveSupervisorEntry();
       const localSupervisorRevision = fileRevision(localSupervisorEntry);
       const legacySupervisor = !found.supervisorRevision;
@@ -1439,6 +1473,7 @@ export function createLocalHostControl(
         });
       }
       const needsHandoff = Boolean(opts?.handoffSupervisor || supervisorOutdated || entryChanged);
+      if (needsHandoff && bundle) selectInstalled(true);
       const builtinsDir = env.RAMULUS_BUILTINS_DIR?.trim();
       const runtimesDir = env.RAMULUS_BUNDLED_RUNTIMES_DIR?.trim();
       return this.deferRestart({

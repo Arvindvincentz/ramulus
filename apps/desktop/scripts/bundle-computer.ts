@@ -22,6 +22,7 @@ import {
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
+import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
 import { distributionNotices, toolVersions } from "../../../scripts/distribution-notices.mjs";
 import { DEFAULT_LOCAL_MAC_SIGNING_IDENTITY, resolveMacSigningIdentity, signMacAppBundle } from "./mac-signing.ts";
 import {
@@ -618,11 +619,20 @@ function hashDirectoryTree(rootDir: string): string | null {
   return hash.digest("hex");
 }
 
-function writeHostBuildManifest(resourcesDir: string, hostOutDir: string, hostEntryOut: string): void {
+function writeHostBuildManifest(
+  resourcesDir: string,
+  hostOutDir: string,
+  hostEntryOut: string,
+  distribution: "desktop" | "npm",
+  releaseVersion: string,
+): void {
   const hashFile = (filePath: string): string | null =>
     existsSync(filePath) ? createHash("sha256").update(readFileSync(filePath)).digest("hex") : null;
   const manifest = {
     schemaVersion: 1,
+    distribution,
+    releaseVersion,
+    desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
     hostEntry: hashFile(hostEntryOut),
     supervisor: hashFile(join(hostOutDir, "supervisor.mjs")),
     mcpWorker: hashFile(join(hostOutDir, "mcp-code-worker.mjs")),
@@ -656,9 +666,8 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
 
   const esmRequireBanner =
     'import { createRequire as __ramulusCreateRequire } from "node:module"; const require = __ramulusCreateRequire(import.meta.url);';
-  const releaseDefines = {
-    "process.env.RAMULUS_RELEASE_VERSION": JSON.stringify(process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1"),
-  };
+  const releaseVersion = process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1";
+  const releaseDefines = { "process.env.RAMULUS_RELEASE_VERSION": JSON.stringify(releaseVersion) };
 
   esbuild.buildSync({
     entryPoints: [join(hostRoot, "src/main.ts")],
@@ -685,6 +694,7 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
       format: "esm",
       target: "node22",
       outfile: supervisorOut,
+      define: releaseDefines,
       banner: { js: esmRequireBanner },
       absWorkingDir: hostServiceRoot,
       logLevel: "warning",
@@ -759,7 +769,7 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
     require("electron");
     distributionNotices("desktop", resourcesDir);
   }
-  writeHostBuildManifest(resourcesDir, hostOutDir, hostEntryOut);
+  writeHostBuildManifest(resourcesDir, hostOutDir, hostEntryOut, options.distribution ?? "desktop", releaseVersion);
 
   console.log(`[bundle-computer] bundled local Host runtime at ${hostEntryOut}`);
   return hostEntryOut;

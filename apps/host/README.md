@@ -44,6 +44,10 @@ On upgrade, only unexpired sessions already recorded by this Host can migrate fr
 
 The [maintenance API](../../docs/en/architecture/host-continuity.md#web-host-maintenance) accepts a local operator, elevated same-origin browser or verified full-scope administrator device with an explicit `hostMaintenance` grant. It checks the Host ID and data epoch on device requests and checks live access again before switching. `Bearer`, Agent and Pet tokens do not authorize maintenance. Existing grants default to off. Removing `admin` clears the opt-in. The optional field lives in the existing grant JSON and requires no schema change.
 
+`--preflight-host-db` also reports the Host release version and Desktop compatibility protocol. The supervisor checks these values against the chosen build before stopping the live Host. A previous build must pass the same database check before recovery.
+
+After a Desktop Host switch, an open same-origin Web tab can still load a missing hashed asset from the previous build. The Host checks the file against the recorded SHA-256 before returning it. The current build always supplies the document and service worker. This fallback ends when the previous files or selection are replaced.
+
 In **Settings › Host & connections › Remote access**, use **Allow LAN connections** to control the Host's LAN listeners. Create a QR code or invitation in **Device pairing**. Open **Advanced network** to configure Tailscale, a self-hosted Relay, or a custom LAN origin. A configured LAN origin can still be included in invitations for clients that connect through a reverse proxy.
 
 Set `RAMULUS_LAN_ORIGIN` and/or `RAMULUS_TAILSCALE_ORIGIN` to the trusted HTTPS origins clients can reach. Terminate TLS at a reverse proxy or Tailscale Serve and forward the Host API and streaming responses to the Host's HTTP listener. Use a certificate trusted by the client, preserve the requested origin for same-origin Web/H5 sessions, and keep the plain HTTP listener on loopback or an explicitly trusted interface. Keep streaming response buffering disabled. The Tailscale origin uses the existing tailnet and its access rules.

@@ -1,6 +1,6 @@
 import { type HostClient, HostProtocolDecodeError, HostRequestError } from "@ramulus/client";
 import type { HostMaintenanceCommand, HostMaintenanceOperation, HostMaintenanceStatus } from "@ramulus/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export type MaintenanceRequest = NonNullable<HostClient["maintenance"]>;
 export type MaintenanceError =
@@ -60,6 +60,8 @@ export function useMaintenance(
   const [pinned, setPinned] = useState(() => original(storageKey));
   const pendingId = useRef(pinned);
   const [status, setStatus] = useState<HostMaintenanceStatus>();
+  // A receipt can arrive over HTTP before the event stream has reconnected.
+  const [recovered, setRecovered] = useState(false);
   const [error, setError] = useState<MaintenanceError | null>(null);
   const [busy, setBusy] = useState<HostMaintenanceCommand["type"] | null>(null);
   const [poll, setPoll] = useState(0);
@@ -94,11 +96,12 @@ export function useMaintenance(
           controller.signal,
         );
         if (controller.signal.aborted) return;
-        setStatus(next);
         if (id && next.operation?.id !== id) {
           failures.current++;
           setError(failures.current < 3 ? "offline" : "unknown");
         } else {
+          setStatus(next);
+          setRecovered(!live && !!id && !inProgress(next.operation));
           if (id && !inProgress(next.operation)) pin(null);
           setError(null);
           failures.current = 0;
@@ -122,12 +125,19 @@ export function useMaintenance(
         }
       }
     },
-    [enabled, pin, request],
+    [enabled, live, pin, request],
   );
+
+  // A different client can switch the Host. Drop the old offer and receipt before
+  // painting the disconnected state, unless we're resolving our own operation by ID.
+  useLayoutEffect(() => {
+    if (!live && !pendingId.current) setStatus(undefined);
+  }, [live]);
 
   useEffect(() => {
     mounted.current = true;
     setBusy(null);
+    if (live) setRecovered(false);
     if (live || pendingId.current) void run();
     return () => {
       mounted.current = false;
@@ -135,6 +145,13 @@ export function useMaintenance(
       active.current = null;
     };
   }, [live, run]);
+
+  useEffect(() => {
+    if (!recovered || live) return;
+    // Do not suppress the normal offline recovery controls on a prolonged stream outage.
+    const timer = setTimeout(() => setRecovered(false), 3000);
+    return () => clearTimeout(timer);
+  }, [live, recovered]);
 
   useEffect(() => {
     if (!enabled || !request || !poll || busy || error === "unknown" || failures.current >= 16) return;
@@ -146,6 +163,7 @@ export function useMaintenance(
 
   return {
     status,
+    recovered,
     error,
     busy,
     run,

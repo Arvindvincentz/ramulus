@@ -1,23 +1,31 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { HostMaintenanceCommand } from "@ramulus/core";
 import { afterEach, expect, it, vi } from "vitest";
+import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
+import { compatibleTarget, Maintenance, type MaintenanceTarget } from "./maintenance.ts";
+import { checkRelease, selectRelease, standaloneName } from "./maintenance-feed.ts";
 import {
-  checkRelease,
+  confirmBundledUpgrade,
+  desktopBundle,
   installSource,
+  olderBuild,
   previousBuild,
+  previousDesktopWebAssets,
   safePackagePath,
   saveSelection,
-  selectedStandalone,
-  selectRelease,
-  stageStandalone,
-  standaloneBuild,
-  standaloneName,
-  verifyStandalone,
+  selectedHostEntry,
+  snapshotBuild,
+  stageHost,
+  verifiedHostTarget,
+  verifyBuild,
+  verifySwitch,
 } from "./maintenance-releases.ts";
-import { type ServiceConfig, serviceDir } from "./private-state.ts";
+import { fileRevision, readJournal, type ServiceConfig, serviceDir } from "./private-state.ts";
+import { serviceStatus } from "./status.ts";
 
 const homes: string[] = [];
 afterEach(() => {
@@ -49,6 +57,58 @@ function release(version: string) {
     ],
   };
 }
+
+function marked(version: string, protocol = DESKTOP_HOST_PROTOCOL, bytes?: Buffer) {
+  const target = release(version);
+  const file = target.assets[0];
+  if (!file) throw new Error("Missing test archive");
+  if (bytes) {
+    file.size = bytes.length;
+    file.digest = `sha256:${sha(bytes)}`;
+  }
+  const checksum = `${file.digest.slice(7)}  ${file.name}\n`;
+  const marker = {
+    name: `${file.name}.desktop-v${protocol}.sha256`,
+    browser_download_url: `${file.browser_download_url}.desktop-v${protocol}.sha256`,
+    size: Buffer.byteLength(checksum),
+    digest: `sha256:${sha(checksum)}`,
+  };
+  return { ...target, assets: [file, marker] };
+}
+
+it("only offers a compatible, explicitly published Desktop Host, with the installer as fallback", () => {
+  const other = [
+    { ...release("5.0.0"), tag_name: "v5.0.0" },
+    release("4.0.0"),
+    marked("3.0.0", DESKTOP_HOST_PROTOCOL + 1),
+    { ...marked("2.2.0"), immutable: false },
+    { ...marked("2.1.0"), draft: true },
+    marked("2.0.0-beta.10"),
+  ];
+  expect(selectRelease(other, "1.0.0", "desktop-host")).toEqual({ kind: "desktop", version: "5.0.0" });
+  const feed = [...other, marked("1.9.0"), marked("1.10.0")];
+  expect(selectRelease(feed, "1.0.0", "desktop-host")).toMatchObject({ kind: "download", version: "1.10.0" });
+  expect(selectRelease(feed, "2.0.0-beta.9", "desktop-host")).toMatchObject({ version: "2.0.0-beta.10" });
+  expect(selectRelease(feed, "1.0.0", "desktop")?.kind).toBe("desktop");
+  expect(selectRelease(feed, "1.0.0", "npm")?.version).toBe("4.0.0");
+  expect(selectRelease([marked("1.2.3")], "1.2.3", "desktop-host")).toBeNull();
+});
+
+it("rejects an invalid or duplicated Desktop compatibility checksum and a substituted archive", () => {
+  const target = marked("1.1.0");
+  const [file, marker] = target.assets;
+  if (!file || !marker) throw new Error("Incomplete test release");
+  for (const assets of [
+    [file, marker, marker],
+    [file, { ...marker, size: marker.size + 1 }],
+    [file, { ...marker, browser_download_url: "https://other.invalid/host" }],
+    [file, { ...marker, digest: file.digest }],
+    [{ ...file, digest: `sha256:${"b".repeat(64)}` }, marker],
+    [marker],
+  ]) {
+    expect(() => selectRelease([{ ...target, assets }], "1.0.0", "desktop-host")).toThrow("integrity");
+  }
+});
 
 it("keeps npm and Desktop channels separate and compares numeric releases", () => {
   const feed = [
@@ -109,16 +169,16 @@ it("cleans up truncated, oversized, mismatched and redirected downloads before e
   const asset = { digest: sha("four"), url: "https://github.com/test", size: 4, version: "1.0.1" };
   for (const body of ["3", "1234", "12345"]) {
     vi.stubGlobal("fetch", async () => new Response(body));
-    await expect(stageStandalone(cfg, asset, vi.fn(), vi.fn())).rejects.toThrow("integrity");
+    await expect(stageHost(cfg, asset, vi.fn(), vi.fn())).rejects.toThrow("integrity");
   }
   const redirect = vi.fn(async () => Response.redirect("https://other.invalid/host"));
   vi.stubGlobal("fetch", redirect);
-  await expect(stageStandalone(cfg, asset, vi.fn(), vi.fn())).rejects.toThrow("integrity");
+  await expect(stageHost(cfg, asset, vi.fn(), vi.fn())).rejects.toThrow("integrity");
   expect(redirect).toHaveBeenCalledOnce();
   expect(readdirSync(join(serviceDir(cfg.home), "builds"))).toEqual([]);
 });
 
-function fixture(path: string, version: string) {
+function fixture(path: string, version: string, metadata: Record<string, unknown> = {}) {
   const platform = `${process.platform}-${process.arch}`;
   const sqlite = standaloneName().endsWith("-musl") ? `linuxmusl-${process.arch}` : platform;
   const file = (name: string, body = version) => {
@@ -131,6 +191,10 @@ function fixture(path: string, version: string) {
     "host/main.mjs",
     "host/supervisor.mjs",
     "host/web/index.html",
+    "host/web/assets/MobileShell-DU-pBqmP.js",
+    "host/web/assets/theme-Rq4bth4P.css",
+    "host/web/assets/stale-DU-pBqmP.html",
+    "host/web/assets/local.js",
     "builtins/test",
     "cli/main.mjs",
     "host/mcp-code-worker.mjs",
@@ -148,7 +212,7 @@ function fixture(path: string, version: string) {
   file("runtimes/manifest.json", JSON.stringify({ platform: process.platform, arch: process.arch }));
   file(
     "host/build-manifest.json",
-    JSON.stringify({ schemaVersion: 1, hostEntry: sha(version), supervisor: sha(version) }),
+    JSON.stringify({ schemaVersion: 1, hostEntry: sha(version), supervisor: sha(version), ...metadata }),
   );
 }
 
@@ -157,28 +221,242 @@ it("stages a verified native tree, persists only a confirmed switch and rechecks
   fixture(cfg.home, "1.0.0");
   expect(installSource(cfg)).toBe("npm");
   expect(installSource({ ...cfg, electronAsNode: true })).toBe("desktop");
-  const previous = standaloneBuild(cfg, cfg.entry, "1.0.0");
+  const previous = snapshotBuild(cfg, cfg.entry, "1.0.0");
   const dir = join(cfg.home, "new");
   fixture(dir, "1.1.0");
   execFileSync("tar", ["-czf", "target.tgz", "package"], { cwd: dir });
   const bytes = readFileSync(join(dir, "target.tgz"));
   const asset = { version: "1.1.0", url: "https://github.com/test", digest: sha(bytes), size: bytes.length };
   vi.stubGlobal("fetch", async () => new Response(bytes));
-  const stage = () => stageStandalone(cfg, asset, vi.fn(), vi.fn());
+  const stage = () => stageHost(cfg, asset, vi.fn(), vi.fn());
   const next = await stage();
-  expect(selectedStandalone(cfg)).toBeNull();
+  expect(verifiedHostTarget(cfg, next.build, next)).toEqual(next);
+  expect(() => verifiedHostTarget(cfg, previous.build, next)).toThrow("integrity");
+  expect(selectedHostEntry(cfg)).toBeNull();
   saveSelection(cfg, next, previous);
-  expect(selectedStandalone(cfg, true)).toBe(next.build.entry);
+  expect(selectedHostEntry(cfg, true)).toBe(next.build.entry);
   const upgraded = { ...cfg, entry: next.build.entry };
   expect(previousBuild(upgraded)).toEqual(previous);
   saveSelection(upgraded, previous, next);
-  expect(selectedStandalone(upgraded)).toBe(cfg.entry);
+  expect(selectedHostEntry(upgraded)).toBe(cfg.entry);
   expect(previousBuild(cfg)).toBeNull();
   writeFileSync(join(dirname(next.build.entry), "web/index.html"), "substituted");
-  expect(() => verifyStandalone(cfg, next)).toThrow("integrity");
+  expect(() => verifiedHostTarget(cfg, next.build, next)).toThrow("integrity");
+  expect(() => verifyBuild(cfg, next)).toThrow("integrity");
   const repaired = await stage();
   expect(repaired.build.entry).not.toBe(next.build.entry);
-  expect(verifyStandalone(cfg, repaired).treeRevision).toBe(next.treeRevision);
-  expect(() => verifyStandalone(cfg, next)).toThrow("integrity");
-  expect(selectedStandalone(upgraded)).toBe(cfg.entry);
+  expect(verifyBuild(cfg, repaired).treeRevision).toBe(next.treeRevision);
+  expect(() => verifyBuild(cfg, next)).toThrow("integrity");
+  expect(selectedHostEntry(upgraded)).toBe(cfg.entry);
+});
+
+function desktopFixture() {
+  const cfg = config();
+  const releaseVersion = "1.0.0";
+  const metadata = { distribution: "desktop", releaseVersion, desktopHostProtocol: DESKTOP_HOST_PROTOCOL };
+  fixture(cfg.home, releaseVersion, metadata);
+  cfg.desktopEntry = cfg.entry;
+  cfg.electronAsNode = true;
+  const previous = snapshotBuild(cfg, cfg.entry, releaseVersion);
+  const native = join(cfg.home, "new");
+  const version = "1.1.0";
+  const archive = (patch: Record<string, unknown> = {}) => {
+    fixture(native, version, { ...metadata, distribution: "npm", releaseVersion: version, ...patch });
+    execFileSync("tar", ["-czf", "target.tgz", "package"], { cwd: native });
+    return readFileSync(join(native, "target.tgz"));
+  };
+  const stage = async (patch: Record<string, unknown> = {}) => {
+    const bytes = archive(patch);
+    const asset = { version, url: "https://github.com/test", digest: sha(bytes), size: bytes.length };
+    vi.stubGlobal("fetch", async () => new Response(bytes));
+    return stageHost(cfg, asset, vi.fn(), vi.fn());
+  };
+  return { cfg, metadata, previous, stage, archive, version };
+}
+
+it("reviews the public version, then stages the exact native archive once for the Desktop supervisor", async () => {
+  const { cfg, previous, archive, version } = desktopFixture();
+  const bytes = archive();
+  const feed = marked(version, DESKTOP_HOST_PROTOCOL, bytes);
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === feed.assets[0]?.browser_download_url) return new Response(bytes);
+    if (url.startsWith("https://api.github.com/")) return Response.json([feed]);
+    throw new Error("Unexpected release request");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const instance = {
+    id: randomUUID(),
+    hostId: randomUUID(),
+    version: previous.version,
+    managed: true,
+    entryRevision: previous.build.revision,
+    pid: 123,
+    startedAt: Date.now(),
+  };
+  const observation = { kind: "connected" as const, instance, activeAgents: 0, pendingAgents: 0, busyJobs: 0 };
+  const journal = readJournal(cfg.home);
+  journal.managed = instance;
+  const supervisor = join(dirname(cfg.entry), "supervisor.mjs");
+  const dispatch = vi.fn((_op: unknown, target: MaintenanceTarget) => target);
+  const preflight = vi.fn(async () => ({
+    releaseVersion: version,
+    maintenanceProtocol: 1,
+    desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
+  }));
+  const manager = new Maintenance({
+    config: cfg,
+    supervisor,
+    supervisorRevision: fileRevision(supervisor),
+    journal,
+    persist: vi.fn(),
+    current: () => true,
+    available: () => true,
+    observe: async () => ({ observation, status: serviceStatus(cfg, journal, observation, instance) }),
+    preflight,
+    dispatch,
+    cancel: vi.fn(),
+  });
+  const run = (command: HostMaintenanceCommand) =>
+    manager.request(
+      { type: "maintenance.request", requestId: randomUUID(), instanceId: instance.id, actor: "operator", command },
+      async () => "approved",
+      vi.fn(),
+    );
+  await run({ type: "status" });
+  expect(fetcher).not.toHaveBeenCalled();
+  const checked = await run({ type: "check" });
+  if (!("status" in checked)) throw new Error("Check failed");
+  expect(checked.status.source).toBe("desktop");
+  expect(checked.status.update).toEqual({ kind: "download", version });
+  const result = await run({ type: "review", action: "update", version, mode: "now" });
+  if (!("status" in result) || !result.status.review) throw new Error("No review");
+  expect(fetcher).toHaveBeenCalledOnce();
+  const id = result.status.review.id;
+  await run({ type: "apply", id });
+  expect(journal.maintenance?.[0]).toMatchObject({ id, version, phase: "downloading" });
+  await run({ type: "apply", id });
+  await expect.poll(() => dispatch.mock.calls.length).toBe(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(preflight).toHaveBeenCalledOnce();
+  const target = dispatch.mock.calls[0]?.[1];
+  expect(target?.selection?.previous).toEqual(previous);
+  expect(target?.selection?.active).toMatchObject({ version, build: target?.build });
+  expect(selectedHostEntry(cfg)).toBeNull();
+});
+
+it("follows only confirmed Desktop selections and keeps Desktop and npm restarts independent", async () => {
+  const { cfg, previous, stage } = desktopFixture();
+  expect(desktopBundle(cfg.entry)).toBe(cfg.entry);
+  expect(verifiedHostTarget(cfg, previous.build)).toBeNull();
+  const active = await stage();
+  expect(desktopBundle(active.build.entry)).toBeUndefined();
+  expect(selectedHostEntry(cfg)).toBeNull();
+  expect(() => verifiedHostTarget(cfg, active.build)).toThrow("integrity");
+  saveSelection(cfg, active, previous);
+  expect(selectedHostEntry(cfg, true)).toBe(active.build.entry);
+  expect(verifiedHostTarget(cfg, active.build)).toEqual(active);
+  const running = { ...cfg, entry: active.build.entry };
+  expect(installSource(running)).toBe("desktop");
+  expect(previousBuild(running)).toEqual(previous);
+  const { desktopEntry: _bundle, electronAsNode: _electron, ...npm } = running;
+  expect(installSource(npm)).toBe("npm");
+  expect(selectedHostEntry(npm, true)).toBeNull();
+  expect(() => selectedHostEntry({ ...npm, electronAsNode: true }, true)).toThrow("integrity");
+  expect(olderBuild(cfg.entry, active.version, true)).toBe(true);
+  expect(olderBuild(active.build.entry, previous.version, true)).toBe(false);
+  expect(olderBuild(join(cfg.home, "missing.mjs"), active.version, true)).toBe(true);
+  saveSelection(running, previous, active);
+  expect(selectedHostEntry(cfg, true)).toBeNull();
+  expect(previousBuild(cfg)).toBeNull();
+});
+
+it("keeps the verified selection but retires the rollback offer after a schema migration", async () => {
+  const { cfg, previous, stage } = desktopFixture();
+  const active = await stage();
+  saveSelection(cfg, active, previous, true);
+  expect(selectedHostEntry(cfg, true)).toBe(active.build.entry);
+  expect(previousBuild({ ...cfg, entry: active.build.entry })).toBeNull();
+});
+
+it("keeps only the previous Desktop's verified lazy assets accessible across update, migration and rollback", async () => {
+  const { cfg, previous, stage } = desktopFixture();
+  const active = await stage();
+  const oldWeb = join(dirname(previous.build.entry), "web");
+  const newWeb = join(dirname(active.build.entry), "web");
+  const chunk = join("assets", "MobileShell-DU-pBqmP.js");
+  const read = previousDesktopWebAssets(cfg.home);
+  expect(await read(newWeb, chunk)).toBeNull();
+  saveSelection(cfg, active, previous, true);
+  expect(await read(oldWeb, chunk)).toBeNull();
+  expect((await read(newWeb, chunk))?.toString()).toBe(previous.version);
+  expect((await read(newWeb, join("assets", "theme-Rq4bth4P.css")))?.toString()).toBe(previous.version);
+  expect(await read(oldWeb, chunk)).toBeNull();
+  for (const name of [
+    "index.html",
+    "sw.js",
+    "assets/local.js",
+    "assets/stale-DU-pBqmP.html",
+    "../assets/MobileShell-DU-pBqmP.js",
+  ]) {
+    expect(await read(newWeb, name)).toBeNull();
+  }
+  writeFileSync(join(oldWeb, chunk), "substituted");
+  expect(await read(newWeb, chunk)).toBeNull();
+  writeFileSync(join(oldWeb, chunk), previous.version);
+  saveSelection(cfg, previous, active);
+  expect((await previousDesktopWebAssets(cfg.home)(oldWeb, chunk))?.toString()).toBe(active.version);
+  expect(await previousDesktopWebAssets(cfg.home)(newWeb, chunk)).toBeNull();
+});
+
+it("blocks incompatible archives and changed cached files, including on a watchdog launch", async () => {
+  const { cfg, previous, stage } = desktopFixture();
+  for (const patch of [
+    { desktopHostProtocol: undefined },
+    { desktopHostProtocol: 2 },
+    { distribution: "desktop" },
+    { releaseVersion: "1.2.0" },
+  ])
+    await expect(stage(patch)).rejects.toThrow("integrity");
+  const active = await stage();
+  saveSelection(cfg, active, previous);
+  writeFileSync(join(dirname(active.build.entry), "../cli/main.mjs"), "substituted");
+  expect(() => selectedHostEntry(cfg, true)).toThrow("integrity");
+  expect(() => verifiedHostTarget(cfg, active.build)).toThrow("integrity");
+  writeFileSync(join(dirname(cfg.entry), "web/index.html"), "substituted");
+  expect(() => verifyBuild(cfg, previous)).toThrow("integrity");
+  writeFileSync(join(serviceDir(cfg.home), "desktop.json"), "{");
+  expect(() => selectedHostEntry(cfg)).toThrow();
+});
+
+it("confirms the actual Desktop protocol and both builds before interrupting the running service", async () => {
+  const { cfg, previous, stage } = desktopFixture();
+  const active = await stage();
+  const check = { releaseVersion: active.version, maintenanceProtocol: 1 };
+  expect(compatibleTarget(cfg, check, active.version)).toBe(false);
+  expect(compatibleTarget(cfg, { ...check, desktopHostProtocol: DESKTOP_HOST_PROTOCOL + 1 }, active.version)).toBe(
+    false,
+  );
+  expect(compatibleTarget(cfg, { ...check, desktopHostProtocol: DESKTOP_HOST_PROTOCOL }, active.version)).toBe(true);
+  expect(compatibleTarget(cfg, { ...check, desktopHostProtocol: DESKTOP_HOST_PROTOCOL }, previous.version)).toBe(false);
+  expect(() => verifySwitch(cfg, { active, previous })).not.toThrow();
+  writeFileSync(join(dirname(cfg.entry), "../cli/main.mjs"), "replaced while waiting");
+  expect(() => verifySwitch(cfg, { active, previous })).toThrow("integrity");
+});
+
+it("lets a newer bundle take over only after authentication, even at a different installation path", async () => {
+  const { cfg, metadata, previous, stage } = desktopFixture();
+  const active = await stage();
+  saveSelection(cfg, active, previous);
+  const next = join(cfg.home, "new-desktop");
+  const entry = join(next, "package/host/main.mjs");
+  const nextConfig = { ...cfg, entry, desktopEntry: entry };
+  fixture(next, "1.2.0", { ...metadata, releaseVersion: "1.2.0" });
+  const bundle = snapshotBuild(nextConfig, entry, "1.2.0");
+  expect(verifiedHostTarget(cfg, bundle.build)).toBeNull();
+  expect(selectedHostEntry(nextConfig)).toBeNull();
+  expect(selectedHostEntry(cfg)).toBe(active.build.entry);
+  confirmBundledUpgrade(nextConfig, "1.2.0");
+  expect(selectedHostEntry(nextConfig)).toBeNull();
+  expect(() => selectedHostEntry(cfg)).toThrow("integrity");
+  expect(previousBuild(nextConfig)).toBeNull();
 });

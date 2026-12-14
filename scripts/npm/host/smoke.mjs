@@ -1,6 +1,7 @@
 // Native release check. Run on the target platform against exactly one packed Host.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   copyFileSync,
@@ -183,6 +184,7 @@ async function pair() {
 
 try {
   mkdirSync(home);
+  let desktopProtocol;
   if (portable) {
     run("tar", ["-xzf", join(packed, files[0])]);
     assert.ok(existsSync(join(pkg, "legal/node-LICENSE.txt")));
@@ -199,10 +201,33 @@ try {
     const args = ["install", "--offline", "--ignore-scripts", "--no-fund", "--no-audit", "./host.tgz"];
     if (windows && existsSync(npm)) run(process.execPath, [npm, ...args]);
     else run("npm", args);
+    const manifest = JSON.parse(readFileSync(join(pkg, "host/build-manifest.json"), "utf8"));
+    desktopProtocol = manifest.desktopHostProtocol;
+    if (desktopProtocol !== undefined) {
+      assert.ok(Number.isSafeInteger(desktopProtocol) && desktopProtocol > 0);
+      assert.equal(manifest.releaseVersion, version);
+      assert.equal(manifest.distribution, "npm");
+      const digest = createHash("sha256")
+        .update(readFileSync(join(cwd, "host.tgz")))
+        .digest("hex");
+      assert.equal(
+        readFileSync(join(packed, `${files[0]}.desktop-v${desktopProtocol}.sha256`), "utf8"),
+        `${digest}  ${files[0]}\n`,
+      );
+    }
   }
   assert.equal(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version, version);
   for (const name of ["uv", "rg"]) run(join(pkg, "runtimes/bin", name + (windows ? ".exe" : "")), ["--version"]);
   await start();
+  if (desktopProtocol !== undefined) {
+    const check = JSON.parse(run(bin, [join(pkg, "host/main.mjs"), "--preflight-host-db"]));
+    assert.equal(check.releaseVersion, version);
+    assert.equal(check.maintenanceProtocol, 1);
+    assert.equal(check.desktopHostProtocol, desktopProtocol);
+    const supervisor = JSON.parse(run(bin, [join(pkg, "host/supervisor.mjs"), "--preflight-desktop-host"]));
+    assert.equal(supervisor.releaseVersion, version);
+    assert.equal(supervisor.desktopHostProtocol, desktopProtocol);
+  }
   if (portable) assert.equal(JSON.parse(run(bin, ["status", "--json"])).connection, "connected");
   const checkSession = await pair();
   await checkSession();

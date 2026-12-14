@@ -45,6 +45,14 @@ export function HostPage({
   const currentHost = local ? local.host : host;
   const connected = local?.connection ?? connection;
   const localScope = local?.reference ?? JSON.stringify([currentHost?.id, currentHost?.dataEpoch]);
+  const maintenance = {
+    scope: localScope,
+    request: (local ? api.host.directory?.clientForHost?.(local.key) : api.host.client)?.maintenance,
+    enabled: local?.enabled !== false,
+    live: connected === "live",
+    name: currentHost?.name ?? local?.name ?? t("set.host.local"),
+    version: currentHost?.version,
+  };
   const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
   const hasNoRemoteHosts = isRemoteOnly && (!sources || sources.length === 0);
   const hasLocalSource = !isRemoteOnly && (!sources || sources.some((source) => source.local));
@@ -111,18 +119,13 @@ export function HostPage({
         </>
       ) : hasLocalSource && api.platform.localHost ? (
         <div className="set-section">
-          <LocalHostCard manager={api.platform.localHost} />
+          <LocalHostCard manager={api.platform.localHost} maintenance={maintenance} />
         </div>
       ) : hasLocalSource && api.platform.kind === "web" ? (
         <HostMaintenanceCard
           key={localScope}
-          scope={localScope}
-          request={(local ? api.host.directory?.clientForHost?.(local.key) : api.host.client)?.maintenance}
+          {...maintenance}
           address={api.host.client.baseUrl || t("set.host.sameOrigin")}
-          enabled={local?.enabled !== false}
-          live={connected === "live"}
-          name={currentHost?.name ?? local?.name ?? t("set.host.local")}
-          version={currentHost?.version}
         />
       ) : hasLocalSource ? (
         <SetSection setting="set.host.service" title={t("set.host.service")}>

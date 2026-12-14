@@ -6,10 +6,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { createLocalHostControl } from "./client.ts";
+import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 import { readMacSession } from "./mac-session.ts";
 import {
   type Discovery,
   discoveryPath,
+  fileRevision,
   HOST_BUILD_MANIFEST_FILENAME,
   processExists,
   readJson,
@@ -325,6 +327,78 @@ async function allocFreePort(): Promise<number> {
   await new Promise<void>((resolve) => portOwner.close(() => resolve()));
   return endpoint.port;
 }
+
+it("leaves the running Desktop Host untouched if the candidate supervisor reports a different release", {
+  timeout: 20_000,
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "ramulus-desktop-preflight-"));
+  const home = join(root, "home");
+  const env = {
+    ...process.env,
+    RAMULUS_HOME: home,
+    RAMULUS_HOST_ENTRY: undefined,
+    RAMULUS_HOST_URL: `http://127.0.0.1:${await allocFreePort()}`,
+    npm_node_execpath: process.execPath,
+  };
+  function desktop(releaseVersion: string) {
+    const dir = join(root, releaseVersion, "host");
+    mkdirSync(dir, { recursive: true });
+    const entry = join(dir, "main.mjs");
+    const supervisor = join(dir, "supervisor.mjs");
+    const metadata = { releaseVersion, desktopHostProtocol: DESKTOP_HOST_PROTOCOL };
+    const check = { ...metadata, maintenanceProtocol: 1, version: 30, target: 30 };
+    writeFileSync(
+      entry,
+      `if (process.argv[2] === "--preflight-host-db") console.log('${JSON.stringify(check)}');
+      else await import(${JSON.stringify(new URL("./testing/host.ts", import.meta.url).href)});`,
+    );
+    // Both distributions contain an intact supervisor, but the second still has the old stamp.
+    writeFileSync(
+      supervisor,
+      `process.env.RAMULUS_RELEASE_VERSION = "0.0.1";
+      await import(${JSON.stringify(new URL("./supervisor.ts", import.meta.url).href)});`,
+    );
+    writeJson(join(dir, HOST_BUILD_MANIFEST_FILENAME), {
+      schemaVersion: 1,
+      distribution: "desktop",
+      ...metadata,
+      hostEntry: fileRevision(entry),
+      supervisor: fileRevision(supervisor),
+    });
+    return createLocalHostControl(entry, env);
+  }
+  const current = desktop("0.0.1");
+  const candidate = desktop("0.0.2");
+  const discovery = () => readJson<Discovery>(discoveryPath(home));
+  const closing = join(home, "closing");
+  try {
+    const start = await current.review("start");
+    await current.apply(start);
+    await expect.poll(async () => (await current.operation(start.id))?.outcome, { timeout: 6000 }).toBe("complete");
+    const before = (await current.status()).instance;
+    const supervisor = discovery()?.pid;
+    const result = await candidate.reconcileBuild();
+    expect(result?.operation).toMatchObject({ outcome: "failed", steps: [{ state: "failed", message: "integrity" }] });
+    expect((await current.status()).instance?.id).toBe(before?.id);
+    expect(discovery()?.pid).toBe(supervisor);
+    expect(existsSync(closing)).toBe(false);
+  } finally {
+    const pid = discovery()?.pid;
+    if (pid && processExists(pid)) {
+      process.kill(pid, "SIGTERM");
+      await expect
+        .poll(
+          () => {
+            if (existsSync(closing)) writeFileSync(closing, "allow exit");
+            return !processExists(pid);
+          },
+          { timeout: 5000 },
+        )
+        .toBe(true);
+    }
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it("auto-upgrades via reconcileBuild with busyJobs gating, dismissal memory, idle dwell, and build-manifest changes", {
   timeout: 30_000,

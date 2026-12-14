@@ -3421,6 +3421,8 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Este Host se ejecuta en un terminal. Inícialo como servicio gestionado para habilitar el mantenimiento.",
   "maintenance.offline":
     "Vuelve a conectarte para comprobar el servicio. Si el Host se ha detenido, inícialo en el equipo.",
+  "maintenance.hostUpdates": "Actualizaciones del Host",
+  "maintenance.hostOnly": "Solo cambiará la versión del Host. Ramulus Desktop conservará la versión actual.",
   "maintenance.desktopHint": "Primero instala la actualización firmada en Ramulus Desktop en este equipo.",
   "maintenance.source.desktop": "Ramulus Desktop",
   "maintenance.source.npm": "Servicio npm independiente",
@@ -3453,6 +3455,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "No se pudo iniciar. Se ha restaurado la versión compatible anterior.",
   "maintenance.interrupted": "No se completó el mantenimiento. Revisa el diagnóstico del servicio en el equipo.",
   "maintenance.installed": "La versión instalada ha cambiado. Busca actualizaciones antes de cambiar.",
+  "maintenance.noCompatible": "No hay un Host más reciente para esta versión de escritorio",
   "maintenance.noBuild": "No se ha instalado ninguna versión más reciente",
   "maintenance.storage": "Libera espacio en el Host e inténtalo de nuevo.",
   "maintenance.reconnect": "Reconectando para comprobar la operación original…",
@@ -3500,7 +3503,7 @@ export const es: Record<keyof typeof zhCN, string> = {
     "No hay reinicio programado — el Host local ya está actualizado o en pausa para esta compilación.",
   "host.autoUpgrade": "Actualizar automáticamente el Host local al quedar inactivo",
   "host.autoUpgradeDesc":
-    "Aplica automáticamente las compilaciones instaladas más recientes cuando terminen los Agentes activos y las tareas en segundo plano.",
+    "Usar la versión más reciente instalada cuando terminen los agentes y las tareas en segundo plano. Las descargas requieren confirmación.",
   "host.autoUpgradeFailed":
     "La actualización automática no se completó: {reason}. Puedes reintentarlo manualmente abajo.",
   "host.autoUpgradeDismissed":

@@ -105,6 +105,8 @@ node scripts/npm/pack.mjs launcher --version "$version" --out "$out"
 3. 核对五个公开 npm 包、五个原生 Host 文件、旧服务器更新文件和两个便携包的许可及摘要。原生 Host 和 `github-only/` 中的旧版更新文件均标记为 `private`，仅用于 GitHub 下载。旧版更新器按文件名查找后者。使用独立用户目录和离线文件测试[启动器](../../../scripts/npm/README.zh-CN.md)，再将附注标签 `npm-v$version` 推到已验证的提交。把输出目录顶层的所有压缩包、便携包校验文件和 `SHA256SUMS` 上传到 GitHub 发行草稿，逐个核对后发布。npm 版本不设为 Latest，测试版标为预发布。
    在桌面电脑上用临时目录和独立端口测试 `ramulus-ai pwa`。先取消一次，再确认启动。核对配对后的安装入口、退出终端、从同一地址重新打开、`pwa --pair` 重新配对和明确停止服务。另行验证常规前台和无图形界面启动。
 
+   **可选的桌面端 Host 分发。** 原生打包工具会在符合条件的 `.tgz` 旁生成 `<archive>.desktop-v1.sha256`。只有在最早受支持的协议 v1 桌面端上验证通过的平台，才将对应的校验文件附加到发行草稿。核对 SHA-256 行的原始字节（小写归档摘要、两个空格、归档文件名、LF 换行），验证桌面端 Electron 中的运行时、保留原有数据启动、旧版工作台和服务控制、重连及回退。未经测试或不兼容的平台不附加声明。普通 npm 发布仍可独立进行。桌面桥接、工作台或服务协议如有不兼容变更，需要使用新的兼容版本。此声明允许通过不可变发行版本下载 Host，桌面端仍单独签名和发布。
+
 4. 用 `gh release verify "npm-v$version"` 验证锁定的发行版本，用 `gh release verify-asset "npm-v$version" "$file"` 逐个验证文件。测试匿名下载和 Host 首次启动。启动器依赖 GitHub 上的文件，确认可用后再分发到 npm。
 5. npm 仅发布 `ramulus-ai`、`@ramulus-ai/sdk`、`@ramulus-ai/relay`、`@ramulus-ai/plugin-sdk` 和 `@ramulus-ai/create-plugin`。为每个包配置只能暂存的可信发布者，指定 `ramulus-ai/ramulus`、`npm-stage.yml` 和 `npm-staging`。在 main 上逐个运行[提交已验证的 npm 包](../../../.github/workflows/npm-stage.yml)。复核人批准后，任务重查附注标签对应提交的主干 CI 和文件证明，再暂存原始归档。仅稳定版使用 `latest`。
 6. 从 `npm stage list --json` 核对包名、版本、标签、发布者和校验值。等待验证结束后[使用双重验证批量批准](https://docs.npmjs.com/staged-publishing/)。逐个检查注册表标签、SHA-512 完整性与原始压缩包是否一致，并测试全新安装。若部分失败，先核对各项结果再重试。

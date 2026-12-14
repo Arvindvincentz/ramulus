@@ -32,10 +32,23 @@ import type {
   LocalHostStatus,
   LocalHostStep,
 } from "./index.ts";
+import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 import { readMacSession } from "./mac-session.ts";
-import { Maintenance, type MaintenanceTarget, type StandaloneSwitch } from "./maintenance.ts";
+import { compatibleTarget, Maintenance, type MaintenanceTarget } from "./maintenance.ts";
+import { ReleaseError } from "./maintenance-feed.ts";
 import { confirmMaintenance, idleLimit, type MaintenanceRequest } from "./maintenance-ipc.ts";
-import { saveSelection, standaloneEnv, verifyStandalone } from "./maintenance-releases.ts";
+import {
+  type BuildSwitch,
+  buildEnv,
+  confirmBundledUpgrade,
+  desktopBundle,
+  desktopVersion,
+  olderBuild,
+  saveSelection,
+  type VerifiedBuild,
+  verifiedHostTarget,
+  verifySwitch,
+} from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable, isVersionedNodePath } from "./node-path.ts";
 import {
   candidateBuild,
@@ -135,7 +148,7 @@ interface HandoffSpec {
 }
 
 interface RestartContext {
-  selection?: StandaloneSwitch;
+  selection?: BuildSwitch;
   maintenanceVersion?: string;
   reason: "build_outdated" | "operator";
   trigger: "auto" | "operator";
@@ -353,6 +366,11 @@ class Supervisor {
   private parentWatchTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(config: ServiceConfig, releaseLease: () => void) {
+    // A supervisor handed off by a pre-feature Desktop has no desktopEntry yet.
+    if (!config.desktopEntry && !process.env.RAMULUS_HOST_ENTRY?.trim()) {
+      const bundle = desktopBundle(config.entry);
+      if (bundle) config.desktopEntry = bundle;
+    }
     this.config = config;
     this.releaseLease = releaseLease;
     this.journal = readJournal(config.home);
@@ -372,7 +390,7 @@ class Supervisor {
         !this.closing,
       available: () => !this.busy && !this.closing && !this.deferredRestart,
       observe: () => this.readStatus(),
-      preflight: (build) => this.checkReplacement(build),
+      preflight: (build, selected) => this.checkReplacement(build, undefined, selected),
       dispatch: (op, target, impact) => this.dispatchMaintenance(op, target, impact),
       cancel: async (id) => {
         if (this.deferredRestart?.id !== id) throw new Error("Deferred restart changed");
@@ -869,37 +887,73 @@ class Supervisor {
 
   // Run the candidate's own read-only check before stopping a working service. Older
   // binaries without the command still perform their authoritative checks under lease.
-  private async checkReplacement(build: LocalHostBuild, expectedHostId?: string) {
+  private async checkReplacement(build: LocalHostBuild, expectedHostId?: string, selected?: VerifiedBuild) {
     const reviewed = this.journal.managed;
     const current = () => candidateBuild({ ...this.config, entry: build.entry })?.revision === build.revision;
     if (!current()) throw new Error("The reviewed replacement entry changed");
-    if (!(await readFile(build.entry)).includes("--preflight-host-db")) return;
+    if (!selected && olderBuild(build.entry, reviewed?.version, !!this.config.desktopEntry))
+      throw new Error("Refusing an older Host build");
+    // A deferred update may have been staged hours ago. Verify the whole selected tree
+    // before executing even the read-only database check.
+    const verified = verifiedHostTarget(this.config, build, selected);
+    const expectedVersion = verified?.version ?? (this.config.desktopEntry ? desktopVersion(build.entry) : undefined);
+    if (!(await readFile(build.entry)).includes("--preflight-host-db")) {
+      if (this.config.desktopEntry || selected) throw new ReleaseError("integrity");
+      return;
+    }
     const env = stripEphemeralDesktopEnv(sanitizeTempDirEnv(process.env));
     const runtime = this.resolveRuntimeNode(env);
-    const { stdout } = await promisify(execFile)(runtime.node, [build.entry, "--preflight-host-db"], {
+    const options = {
       cwd: this.config.home,
       timeout: 15_000,
       maxBuffer: 32 * 1024,
       windowsHide: true,
       env: {
         ...env,
+        ...(selected || this.config.desktopEntry ? buildEnv(build.entry) : {}),
         RAMULUS_HOME: this.config.home,
         RAMULUS_MANAGED_HOST_ID: expectedHostId ?? reviewed?.hostId,
         ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
       },
-    });
+    };
+    // A Host and supervisor are separate entry points. An older Electron must be able to
+    // load both before we give up the working child or the service lease.
+    const nextSupervisor = join(dirname(build.entry), "supervisor.mjs");
+    const probeSupervisor =
+      this.config.desktopEntry &&
+      (nextSupervisor !== this.startupSupervisorEntry ||
+        fileRevision(nextSupervisor) !== this.startupSupervisorRevision);
+    const run = promisify(execFile);
+    const [{ stdout }, supervisor] = await Promise.all([
+      run(runtime.node, [build.entry, "--preflight-host-db"], options),
+      probeSupervisor
+        ? run(runtime.node, [nextSupervisor, "--preflight-desktop-host"], options)
+            .then((result) => JSON.parse(result.stdout.trim()))
+            .catch(() => null)
+        : null,
+    ]);
+    if (
+      probeSupervisor &&
+      (supervisor?.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL || supervisor.releaseVersion !== expectedVersion)
+    )
+      throw new ReleaseError("integrity");
     const check = JSON.parse(stdout.trim());
     if (
       !Number.isSafeInteger(check.version) ||
+      !Number.isSafeInteger(check.target) ||
       check.version > check.target ||
       !current() ||
       this.journal.managed?.id !== reviewed?.id
     )
       throw new Error("The reviewed replacement or database changed during preflight");
-    return {
+    const metadata = {
       releaseVersion: check.releaseVersion as string | undefined,
       maintenanceProtocol: check.maintenanceProtocol as number | undefined,
+      desktopHostProtocol: check.desktopHostProtocol as number | undefined,
     };
+    if (expectedVersion && !compatibleTarget(this.config, metadata, expectedVersion))
+      throw new ReleaseError("integrity");
+    return metadata;
   }
 
   private async confirmIdle(
@@ -910,8 +964,12 @@ class Supervisor {
     schedule?: { id: string; version?: string | undefined },
   ) {
     try {
-      const metadata = await this.checkReplacement(build);
-      if (schedule?.version && (metadata?.maintenanceProtocol !== 1 || metadata.releaseVersion !== schedule.version))
+      const metadata = await this.checkReplacement(
+        build,
+        undefined,
+        schedule ? this.deferredMeta?.selection?.active : undefined,
+      );
+      if (schedule?.version && !compatibleTarget(this.config, metadata, schedule.version))
         throw new Error("Reviewed replacement is incompatible");
     } catch (error) {
       if (trigger === "auto")
@@ -922,7 +980,7 @@ class Supervisor {
     if (schedule && this.deferredRestart?.id !== schedule.id) return false;
     if (!schedule && this.maintenance.pending) return false;
     if (schedule && this.maintenance.pending) {
-      if (this.deferredMeta?.selection) verifyStandalone(this.config, this.deferredMeta.selection.active);
+      if (this.deferredMeta?.selection) verifySwitch(this.config, this.deferredMeta.selection);
       const result = await this.maintenance.confirm(schedule.id, idleLimit);
       if (result === "denied" && this.deferredRestart?.id === schedule.id) {
         this.maintenance.drop(schedule.id, "authorization");
@@ -987,9 +1045,6 @@ class Supervisor {
             return;
           }
           try {
-            // The archive may have been staged hours ago. Check the whole tree before executing
-            // the candidate, including its native modules and other files outside the manifest.
-            if (meta?.selection) verifyStandalone(this.config, meta.selection.active);
             const idle = await this.confirmIdle(owned, nextBuild, trigger, targetRevisionKey, {
               id: scheduledId,
               version: meta?.maintenanceVersion,
@@ -1242,7 +1297,13 @@ class Supervisor {
     const effectiveEntry = nextEntry ?? safeRealpath(this.config.entry);
     const effectiveSupervisorEntry = nextSupervisorEntry ?? this.startupSupervisorEntry;
     const targetBuild = candidateBuild({ ...this.config, entry: effectiveEntry });
-    if (!status.actions.includes("restart") || !targetBuild || observation.kind !== "connected") {
+    if (
+      !status.actions.includes("restart") ||
+      !targetBuild ||
+      observation.kind !== "connected" ||
+      olderBuild(effectiveEntry, status.instance?.version, !!this.config.desktopEntry) ||
+      (this.config.desktopEntry && effectiveSupervisorEntry !== join(dirname(effectiveEntry), "supervisor.mjs"))
+    ) {
       if (trigger === "auto") {
         return { mode: "skipped", skipReason: "not_eligible", status, operation: null, deferred: null };
       }
@@ -1511,10 +1572,15 @@ class Supervisor {
       targetRevisionKey: restartCtx.targetRevisionKey,
       requestedAt: Date.now(),
     };
-    if (handoffRecord.selection) {
+    if (handoffRecord.selection || this.config.desktopEntry) {
       // Draining the old child can take time. Recheck before the new supervisor itself executes.
       try {
-        verifyStandalone(this.config, handoffRecord.selection.active);
+        if (
+          handoff.nextEntry !== build.entry ||
+          handoff.nextSupervisorEntry !== join(dirname(build.entry), "supervisor.mjs")
+        )
+          throw new Error("Unexpected Host supervisor entry");
+        verifiedHostTarget(this.config, build, handoffRecord.selection?.active);
       } catch (error) {
         if (await this.restoreAfterFailedStart(handoffRecord, op)) return;
         throw error;
@@ -1544,8 +1610,10 @@ class Supervisor {
 
     const baseEnv = stripEphemeralDesktopEnv(sanitizeTempDirEnv(process.env));
     const runtime = this.resolveRuntimeNode(baseEnv);
+    const bundle = this.config.desktopEntry && desktopBundle(handoff.nextEntry);
     const nextConfig: ServiceConfig = {
       ...this.config,
+      ...(bundle ? { desktopEntry: bundle } : {}),
       node: runtime.node,
       electronAsNode: runtime.electronAsNode,
       entry: handoff.nextEntry,
@@ -1563,7 +1631,7 @@ class Supervisor {
         env: {
           ...baseEnv,
           RAMULUS_SKIP_SHELL_ENV: "1",
-          ...(restartCtx.selection ? standaloneEnv(build.entry) : {}),
+          ...(restartCtx.selection || nextConfig.desktopEntry ? buildEnv(build.entry) : {}),
           ...(handoff.nextBuiltinsDir ? { RAMULUS_BUILTINS_DIR: handoff.nextBuiltinsDir } : {}),
           ...(handoff.nextBundledRuntimesDir ? { RAMULUS_BUNDLED_RUNTIMES_DIR: handoff.nextBundledRuntimesDir } : {}),
           ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
@@ -1593,7 +1661,6 @@ class Supervisor {
       targetRevisionKey: handoff.targetRevisionKey,
     };
     try {
-      if (handoff.selection) verifyStandalone(this.config, handoff.selection.active);
       await this.start(op, 1, handoff.targetBuild, handoff.expectedHostId, undefined, restartCtx);
     } catch (error) {
       if (await this.restoreAfterFailedStart(handoff, op)) return;
@@ -1631,13 +1698,9 @@ class Supervisor {
     )
       return false;
     try {
-      const active = verifyStandalone(this.config, selection.previous);
-      const check = await this.checkReplacement(active.build, handoff.expectedHostId);
-      if (
-        check?.maintenanceProtocol !== 1 ||
-        check.releaseVersion !== active.version ||
-        (await observe(this.config)).kind !== "absent"
-      )
+      const active = selection.previous;
+      const check = await this.checkReplacement(active.build, handoff.expectedHostId, active);
+      if (!compatibleTarget(this.config, check, active.version) || (await observe(this.config)).kind !== "absent")
         return false;
       this.step(op, 1, { state: "not_requested", instanceId: null, message: "Restoring the previous compatible Host" });
       await this.performSupervisorHandoff(op, active.build, handoff.expectedHostId, {
@@ -1731,6 +1794,9 @@ class Supervisor {
     const currentBuild = freshPreflight ? freshPreflight.build : candidateBuild(this.config);
     if (!build || build.entry !== currentBuild?.entry || build.revision !== currentBuild.revision)
       throw new Error("The reviewed replacement entry changed");
+    const selection = restartCtx?.selection;
+    const verified = verifiedHostTarget(this.config, build, selection?.active);
+    const version = verified?.version ?? (this.config.desktopEntry ? desktopVersion(build.entry) : undefined);
     const id = randomUUID();
     this.step(op, index, { instanceId: id, state: "starting" });
     const owned = this.launch(id, build, expectedHostId);
@@ -1780,14 +1846,14 @@ class Supervisor {
       }
       return;
     }
-    const selection = restartCtx?.selection;
     if (
       (expectedHostId !== undefined && instance.hostId !== expectedHostId) ||
-      (selection && instance.version !== selection.active.version)
+      (version && instance.version !== version)
     ) {
       requestShutdown(owned);
       await waitUntil(() => owned.ended, stopTimeout);
       const clean = owned.ended && this.finalizeExit(owned);
+      if (selection && clean) throw new Error("The replacement reported a different Host identity or version");
       this.step(op, index, {
         state: clean ? "failed" : "unresolved",
         message: "The replacement reported a different Host identity",
@@ -1817,7 +1883,10 @@ class Supervisor {
       this.settle(op, "failed");
       return;
     }
-    if (selection) saveSelection(this.config, selection.active, selection.previous);
+    // The prior Host ran the pre-migration schema. Preserve its identity in the receipt, but do
+    // not offer a rollback that would necessarily fail its read-only database check.
+    if (selection) saveSelection(this.config, selection.active, selection.previous, (owned.migration?.total ?? 0) > 0);
+    else confirmBundledUpgrade(this.config, instance.version);
     this.settle(op, "complete");
   }
 
@@ -2385,7 +2454,15 @@ async function waitUntil(check: () => boolean, timeout: number) {
   while (!check() && performance.now() < end) await delay(40);
 }
 
-if (process.argv[2] === "--agent-session") {
+if (process.argv[2] === "--preflight-desktop-host") {
+  // This path must never acquire a lease, listen, or read or write the product home.
+  process.stdout.write(
+    JSON.stringify({
+      releaseVersion: process.env.RAMULUS_RELEASE_VERSION,
+      desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
+    }),
+  );
+} else if (process.argv[2] === "--agent-session") {
   await runSessionLauncher();
 } else {
   const config = JSON.parse(process.argv[2] ?? "null") as ServiceConfig;

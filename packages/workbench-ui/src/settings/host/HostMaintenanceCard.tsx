@@ -142,6 +142,7 @@ function ReviewDialog({
   action,
   version,
   name,
+  hostOnly,
   close,
   apply,
 }: {
@@ -149,6 +150,7 @@ function ReviewDialog({
   action: Review["action"];
   version: string;
   name: string;
+  hostOnly: boolean;
   close: () => void;
   apply: (id: string) => void;
 }) {
@@ -193,7 +195,7 @@ function ReviewDialog({
   return (
     <div className="wiz-form">
       <div className="wiz-body maint-review">
-        <WizardHead title={name} />
+        <WizardHead title={name} sub={hostOnly ? t("maintenance.hostOnly") : undefined} />
         <WizardOptionGroup label={t("maintenance.permission")}>
           <WizardOptionCard
             icon="clock"
@@ -288,6 +290,20 @@ function Receipt({
   );
 }
 
+export interface MaintenanceConnection {
+  request: MaintenanceRequest | undefined;
+  scope: string;
+  name: string;
+  enabled: boolean;
+  live: boolean;
+  version: string | undefined;
+}
+
+export interface MaintenanceActivity {
+  id: string | null;
+  tracking: boolean;
+}
+
 export function HostMaintenanceCard({
   request,
   scope,
@@ -297,33 +313,42 @@ export function HostMaintenanceCard({
   version,
   address,
   onPendingChange,
-}: {
-  request: MaintenanceRequest | undefined;
-  scope: string;
-  name: string;
-  enabled: boolean;
-  live: boolean;
-  version: string | undefined;
+  local,
+}: MaintenanceConnection & {
   address?: string;
   onPendingChange?: (scope: string | null) => void;
+  local?: {
+    disabled: boolean;
+    reconnecting: boolean;
+    onActivity: (value: MaintenanceActivity) => void;
+  };
 }) {
   const api = useShell();
   const t = useT();
   const locale = useLocale();
-  const { status, error, busy, pinned, paused, run, retry, clearUnknown } = useMaintenance(
+  const { status, error, busy, pinned, paused, recovered, run, retry, clearUnknown } = useMaintenance(
     request,
     scope,
     enabled,
     live,
   );
-  const pending = inProgress(status?.operation) || !!pinned;
+  // The previous receipt is unrelated while the new request is awaiting acknowledgement.
+  const op = pinned && status?.operation?.id !== pinned ? null : status?.operation;
+  const pending = inProgress(op) || !!pinned;
   const tracking = pending && enabled && !paused && error !== "unknown";
-  const reconnecting = tracking && (!live || error === "offline");
+  const reconnecting =
+    (tracking && (!live || error === "offline")) || (!pending && enabled && !live && !recovered && local?.reconnecting);
+  const operationId = pinned ?? op?.id ?? null;
+  const onActivity = local?.onActivity;
+  useEffect(() => {
+    onActivity?.({ id: operationId, tracking });
+  }, [onActivity, operationId, tracking]);
   useEffect(() => {
     onPendingChange?.(tracking ? scope : null);
     return () => onPendingChange?.(null);
   }, [onPendingChange, tracking, scope]);
   const locked =
+    local?.disabled ||
     !enabled ||
     !live ||
     !!busy ||
@@ -342,6 +367,9 @@ export function HostMaintenanceCard({
         <ReviewDialog
           request={request}
           name={name}
+          hostOnly={
+            status?.source === "desktop" && kind !== "restart" && (kind === "rollback" || update?.kind === "download")
+          }
           action={kind}
           version={target}
           close={close}
@@ -351,58 +379,145 @@ export function HostMaintenanceCard({
       { title: t("host.review", { action: actionLabel(t, kind, target) }), cls: "wiz" },
     );
   };
-  const hint = maintenanceHint(status, error, enabled, live || pending, !!request);
+  const hint = maintenanceHint(status, error, enabled, live || pending || recovered, !!request);
   const refresh = (!!error && !failedCheck(error)) || !live || status?.state === "unconfirmed";
   const title = status?.version ?? version;
-  const op = status?.operation;
   const inService = (status?.state === "running" && !pinned) || op?.phase === "waiting";
-  return (
-    <div className="set-section host-sheet-sec maint-section">
-      <div className="sec-h">
-        <span>{t("maintenance.permission")}</span>
-        {enabled && request && (!pending || paused) && (managed || refresh) && (
-          <span className="sec-act">
-            <button
-              type="button"
-              className="btn xs"
-              disabled={!!busy}
-              onClick={() => (refresh || paused ? retry() : void run({ type: "check" }))}
-            >
-              {busy ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-              {t(check ? "updater.checking" : refresh || paused ? "host.diag.recheck" : "updater.check")}
-            </button>
-          </span>
-        )}
-      </div>
-      <div className="set-group maint-card">
-        <div className="maint-main">
-          <div className="maint-line">
-            <div className="maint-title">
-              {address && <b>{name}</b>}
-              {address ? title && <span className="set-sub num">v{title}</span> : <b>{title ? `v${title}` : name}</b>}
-              {status && <span className="set-sub">{t(`maintenance.source.${status.source}`)}</span>}
-            </div>
-            {managed && live && (
-              <span className={`set-status ${inService ? "ok" : "att"}`}>
-                {t(
-                  inService
-                    ? "host.state.running"
-                    : status.state === "unconfirmed"
-                      ? "host.state.unconfirmed"
-                      : "host.operation.pending",
-                )}
-              </span>
+  const checkButton = enabled && request && (!pending || paused) && !recovered && (managed || refresh) && (
+    <button
+      type="button"
+      className={local ? "btn sm" : "btn xs"}
+      disabled={!!busy || (local?.disabled && !refresh && !paused)}
+      onClick={() => (refresh || paused ? retry() : void run({ type: "check" }))}
+    >
+      {busy ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
+      {t(check ? "updater.checking" : refresh || paused ? "host.diag.recheck" : "updater.check")}
+    </button>
+  );
+  const release = managed && status.checkedAt && !pending && !error && !check && (
+    <span className="maint-version" role="status">
+      {!local && <Icon name={update ? "download" : "check"} cls="xs" />}
+      {update?.kind === "desktop"
+        ? `${t("maintenance.source.desktop")} · v${update.version}`
+        : update
+          ? t("updater.available", { version: update.version })
+          : t(
+              status.source === "desktop"
+                ? "maintenance.noCompatible"
+                : status.source === "npm"
+                  ? "updater.upToDate"
+                  : "maintenance.noBuild",
             )}
-          </div>
+    </span>
+  );
+  const actions = managed &&
+    !pending &&
+    status.state === "running" &&
+    status.issue !== "runtime_missing" &&
+    !refresh && (
+      <>
+        {update && update.kind !== "desktop" && (
+          <button
+            type="button"
+            className="btn sm primary"
+            disabled={locked}
+            onClick={() => action("update", update.version)}
+          >
+            {!local && <Icon name="download" cls="xs" />}
+            {t("agentSoftware.upgrade")}
+          </button>
+        )}
+        {!local && status.issue !== "build_outdated" && (
+          <button type="button" className="btn sm" disabled={locked} onClick={() => action("restart", status.version)}>
+            <Icon name="reload" cls="xs" />
+            {t("host.action.restart")}
+          </button>
+        )}
+        {status.issue !== "build_outdated" && status.previousVersion && (
+          <button
+            type="button"
+            className={local && !update ? "btn sm" : "btn sm ghost"}
+            disabled={locked}
+            onClick={() => action("rollback", status.previousVersion ?? "")}
+          >
+            {t("maintenance.rollback", { version: status.previousVersion })}
+          </button>
+        )}
+      </>
+    );
+  return (
+    <div className={local ? "maint-section local-host-maintenance" : "set-section host-sheet-sec maint-section"}>
+      {!local && (
+        <div className="sec-h">
+          <span>{t("maintenance.permission")}</span>
+          {checkButton && <span className="sec-act">{checkButton}</span>}
+        </div>
+      )}
+      <div className={local ? "maint-card" : "set-group maint-card"}>
+        <div className="maint-main">
+          {local ? (
+            <div className="maint-line">
+              <div className="local-host-update-summary">
+                <span className="local-host-update-icon">
+                  <Icon name="download" cls="sm" />
+                </span>
+                <div>
+                  <div className="maint-title">
+                    <b>{t("maintenance.hostUpdates")}</b>
+                    {title && <span className="set-sub num">v{title}</span>}
+                  </div>
+                  {release}
+                </div>
+              </div>
+              <div className="maint-actions">
+                {checkButton}
+                {!pending && (hint === "maintenance.desktopHint" || hint === "maintenance.legacy") && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => api.openSettings("about", "set.desktop.updates")}
+                  >
+                    {t("set.desktop.updates")}
+                  </button>
+                )}
+                {actions}
+              </div>
+            </div>
+          ) : (
+            <div className="maint-line">
+              <div className="maint-title">
+                {address && <b>{name}</b>}
+                {address ? title && <span className="set-sub num">v{title}</span> : <b>{title ? `v${title}` : name}</b>}
+                {status && <span className="set-sub">{t(`maintenance.source.${status.source}`)}</span>}
+              </div>
+              {managed && live && (
+                <span className={`set-status ${inService ? "ok" : "att"}`}>
+                  {t(
+                    inService
+                      ? "host.state.running"
+                      : status.state === "unconfirmed"
+                        ? "host.state.unconfirmed"
+                        : "host.operation.pending",
+                  )}
+                </span>
+              )}
+            </div>
+          )}
           {busy === "status" && !status && !error && (
             <span className="set-sub" role="status">
               {t("host.diag.checking")}
             </span>
           )}
+          {busy === "apply" && !op && !reconnecting && (
+            <span className="maint-result" role="status">
+              <span className="spin" />
+              {t("host.operation.pending")}
+            </span>
+          )}
           {reconnecting ? (
             <div className="maint-result" role="status">
               <span className="spin" />
-              {t("maintenance.reconnect")}
+              {t(tracking ? "maintenance.reconnect" : "conn.reconnecting")}
             </div>
           ) : (
             hint && (
@@ -418,52 +533,8 @@ export function HostMaintenanceCard({
               {t("host.operationClose")}
             </button>
           )}
-          {managed && status.checkedAt && !pending && !error && (
-            <span className="maint-version" role="status">
-              <Icon name={update ? "download" : "check"} cls="xs" />
-              {update
-                ? t("updater.available", { version: update.version })
-                : t(
-                    status.source === "npm" || status.source === "desktop" ? "updater.upToDate" : "maintenance.noBuild",
-                  )}
-            </span>
-          )}
-          {managed && !pending && status.state === "running" && status.issue !== "runtime_missing" && !refresh && (
-            <div className="maint-actions">
-              {update && update.kind !== "desktop" && (
-                <button
-                  type="button"
-                  className="btn sm primary"
-                  disabled={locked}
-                  onClick={() => action("update", update.version)}
-                >
-                  <Icon name="download" cls="xs" />
-                  {t("agentSoftware.upgrade")}
-                </button>
-              )}
-              {status.issue !== "build_outdated" && (
-                <button
-                  type="button"
-                  className="btn sm"
-                  disabled={locked}
-                  onClick={() => action("restart", status.version)}
-                >
-                  <Icon name="reload" cls="xs" />
-                  {t("host.action.restart")}
-                </button>
-              )}
-              {status.previousVersion && (
-                <button
-                  type="button"
-                  className="btn sm ghost"
-                  disabled={locked}
-                  onClick={() => action("rollback", status.previousVersion ?? "")}
-                >
-                  {t("maintenance.rollback", { version: status.previousVersion })}
-                </button>
-              )}
-            </div>
-          )}
+          {!local && release}
+          {!local && actions && <div className="maint-actions">{actions}</div>}
         </div>
         {status && op && !reconnecting && (
           <Receipt
@@ -473,7 +544,7 @@ export function HostMaintenanceCard({
             cancel={() => void run({ type: "cancel", id: op.id })}
           />
         )}
-        {(address || status || pinned) && (
+        {(!local || pinned || op) && (address || status || pinned) && (
           <Disclosure summary={t("host.operationDetails")} className="maint-details">
             {address && (
               <>

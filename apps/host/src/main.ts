@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createAgentAdapters, setAgentSessionLauncher } from "@ramulus/agents";
 import { HOST_MAINTENANCE_PATH } from "@ramulus/core";
+import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
 import {
   acquireServiceLease,
   connectMaintenance,
@@ -18,6 +19,7 @@ import {
   MANAGED_HOST_LIVENESS_VERSION,
   managedHostLivenessReply,
   managedInstanceId,
+  previousDesktopWebAssets,
   readMacSession,
   recordManagedClosure,
   withinLimit,
@@ -106,6 +108,7 @@ if (rawArgs.includes("--preflight-host-db")) {
         ...preflightHostUpgrade(join(config.dataDir, "host.db"), process.env),
         releaseVersion: HOST_VERSION,
         maintenanceProtocol: 1,
+        desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
       }),
     );
   } catch (error) {
@@ -295,7 +298,7 @@ function reserveActivity(limit: typeof idleLimit, expiresAt: number) {
   return true;
 }
 const maintenance = connectMaintenance(managed, HOST_VERSION, reserveActivity);
-app = createApp(host, { maintenance });
+app = createApp(host, { maintenance, ...(managed ? { previousAsset: previousDesktopWebAssets(config.home) } : {}) });
 const resolvedAgentSocketPath = resolveAgentSocketPath(config.dataDir);
 if (resolvedAgentSocketPath) {
   agentApp = createApp(host, { agentSocket: true });

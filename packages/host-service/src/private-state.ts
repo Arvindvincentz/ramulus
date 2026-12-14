@@ -21,7 +21,7 @@ import type {
   LocalHostInstance,
   LocalHostOperation,
 } from "./index.ts";
-import type { StandaloneSwitch } from "./maintenance.ts";
+import type { BuildSwitch } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
 import { resolveRamulusHome } from "./paths.ts";
 
@@ -31,8 +31,10 @@ export interface ServiceConfig {
   defaultBaseUrl?: string;
   pinnedByEnv?: boolean;
   entry: string;
+  /** Original packaged entry. Only an opted-in Desktop installation follows its private Host selection. */
+  desktopEntry?: string;
   node: string;
-  /** True only when falling back to Electron's embedded Node runtime because no system `node` exists on PATH. */
+  /** Use Electron's embedded Node runtime, independently of the shell's Node installation. */
   electronAsNode?: boolean;
   /** Enable lightweight background build-change watching (packaged builds only). */
   autoUpgradeWatch?: boolean;
@@ -293,7 +295,7 @@ export interface Discovery {
 }
 
 export interface JournalHandoff {
-  selection?: StandaloneSwitch;
+  selection?: BuildSwitch;
   operationId: string;
   targetBuild: LocalHostBuild;
   expectedHostId?: string;

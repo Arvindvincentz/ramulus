@@ -3354,6 +3354,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "maintenance.external":
     "This Host runs in a terminal. Start it as a managed service on the computer to enable maintenance.",
   "maintenance.offline": "Reconnect to check the service. If the Host has stopped, start it on the computer.",
+  "maintenance.hostUpdates": "Host updates",
+  "maintenance.hostOnly": "Only the Host will change. Ramulus Desktop will stay on its current version.",
   "maintenance.desktopHint": "Install the signed update in Ramulus Desktop on this computer first.",
   "maintenance.source.desktop": "Ramulus Desktop",
   "maintenance.source.npm": "Standalone npm service",
@@ -3382,6 +3384,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "Startup failed. The previous compatible version is running again.",
   "maintenance.interrupted": "Maintenance did not finish. Check service diagnostics on the computer.",
   "maintenance.installed": "The installed build changed. Check for updates before switching.",
+  "maintenance.noCompatible": "No newer Host is available for this Desktop version",
   "maintenance.noBuild": "No newer build installed",
   "maintenance.storage": "Free up space on the Host and retry.",
   "maintenance.reconnect": "Reconnecting to check the original operation…",
@@ -3425,7 +3428,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "host.deferredCancelled": "Cancelled scheduled idle restart",
   "host.deferredSkipped": "No restart scheduled — local Host is already up to date or paused for this build.",
   "host.autoUpgrade": "Auto-upgrade local Host when idle",
-  "host.autoUpgradeDesc": "Automatically apply newer installed builds once active Agents and background tasks finish.",
+  "host.autoUpgradeDesc":
+    "Switch to newer installed builds when Agents and background tasks finish. Downloads require confirmation.",
   "host.autoUpgradeFailed": "Automatic upgrade did not complete: {reason}. You can retry manually below.",
   "host.autoUpgradeDismissed":
     "Auto-upgrade is paused for this build after cancelling wait. Restart manually whenever ready.",

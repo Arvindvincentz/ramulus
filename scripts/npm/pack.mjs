@@ -111,7 +111,24 @@ function pack(dir, out, version, target) {
     throw new Error(`Unexpected files or missing notices in ${meta.filename}`);
   }
   const digest = hash(path);
-  writeFileSync(`${path}.sha256`, `${digest}  ${meta.filename}\n`);
+  const checksum = `${digest}  ${meta.filename}\n`;
+  writeFileSync(`${path}.sha256`, checksum);
+  if (target === "github" && native.test(meta.filename)) {
+    const manifest = readJson(join(dir, "host/build-manifest.json"));
+    const protocol = manifest.desktopHostProtocol;
+    // Publishing this companion file explicitly opts the exact Host archive into Desktop updates.
+    // A pre-staged, legacy runtime without the compatibility declaration remains standalone only.
+    if (protocol !== undefined) {
+      if (
+        !Number.isSafeInteger(protocol) ||
+        protocol < 1 ||
+        manifest.releaseVersion !== version ||
+        manifest.distribution !== "npm"
+      )
+        throw new Error("Invalid Desktop Host compatibility declaration");
+      writeFileSync(`${path}.desktop-v${protocol}.sha256`, checksum);
+    }
+  }
   console.log(meta.filename, meta.size, digest);
 }
 

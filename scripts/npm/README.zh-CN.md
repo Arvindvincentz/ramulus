@@ -47,6 +47,8 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 要[通过 Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)，请使用托管的独立服务。如果 Host 正在终端前台运行，请先停止它。保留原端口和配置目录，运行 `ramulus-ai service install`，核对目标后用 `ramulus-ai service apply ID` 确认，再在这台电脑上给已配对设备开启维护权限。Web 端更新会切换该配置目录使用的原生服务和随附工作台。全局 npm 启动器和 ramulus.app 各自独立更新。
 
+原生 Host 包也可供兼容的桌面端安装使用。是否随包发布 `.desktop-v1.sha256` 需[按平台单独确认兼容性](../../docs/zh-CN/engineering/releases.md#npm-包)。未附声明的归档仍可供独立服务更新器使用。
+
 ## 命令与运行环境
 
 在本机运行 `ramulus-ai web` 打开工作台。在服务器上运行 `ramulus-ai --port 14317 serve` 启动独立 Host。迁移旧服务时先停止旧进程，保留原端口和数据目录。没有 Node 的 Linux 机器可选用[便携包](#通过-ssh-连接-linux)。

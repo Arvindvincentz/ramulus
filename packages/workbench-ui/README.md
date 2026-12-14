@@ -8,6 +8,8 @@ After a deliberate background suspension, the connection indicator starts its re
 
 The Web shell shows `HostMaintenanceCard` in the selected Host’s details and on a paired same-origin service page. The review defaults to waiting for idle. The tab stores only the pending ID under the source reference and asks the same service for its receipt after reconnection. The operator can grant or remove maintenance under **Device pairing**. [Permissions and recovery](../../docs/en/architecture/host-continuity.md#web-host-maintenance)
 
+Desktop embeds the same review and receipt flow in `LocalHostCard` for a running managed service. It uses the local source’s SDK client even when a remote Host is selected. Host-only updates keep Desktop installed. A Desktop-only offer opens the software update settings on the target computer.
+
 The [Web start screen](../../apps/web/README.md) groups installation and account actions above the local npm command on computers. The first list row pairs an existing computer, using QR scanning where available. Local installation settings offer an optional ramulus.app connection through the platform bridge. Users review permissions before the shell requests an invitation.
 
 Only the native iOS shell offers a single device-wide AI sharing choice in the pairing footer. Users can change it under **Settings → My Hosts**. The [mobile shell](../../apps/mobile/README.md) checks the saved choice before dispatch without prompting in conversations.

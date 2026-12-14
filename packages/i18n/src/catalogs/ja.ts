@@ -3358,6 +3358,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "maintenance.external": "この Host はターミナルで実行中です。メンテナンスには管理サービスとしての起動が必要です。",
   "maintenance.offline":
     "再接続してサービスを確認してください。Host が停止中の場合は対象のコンピューターで起動してください。",
+  "maintenance.hostUpdates": "Host の更新",
+  "maintenance.hostOnly": "Host のバージョンのみを切り替えます。デスクトップ版のバージョンは変わりません。",
   "maintenance.desktopHint":
     "対象のコンピューターの Ramulus デスクトップ版で署名済みの更新をインストールしてください。",
   "maintenance.source.desktop": "Ramulus デスクトップ版",
@@ -3387,6 +3389,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "maintenance.restored": "起動できなかったため、以前の互換バージョンに復元しました。",
   "maintenance.interrupted": "メンテナンスが完了しませんでした。対象のコンピューターでサービス診断を確認してください。",
   "maintenance.installed": "インストール済みのビルドが変わりました。切り替える前に更新を確認してください。",
+  "maintenance.noCompatible": "このデスクトップ版に対応する新しい Host はありません",
   "maintenance.noBuild": "新しいビルドはインストールされていません",
   "maintenance.storage": "Host のディスク容量を確保して再試行してください。",
   "maintenance.reconnect": "再接続して元の操作の結果を確認中…",
@@ -3433,7 +3436,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "再起動は予約されませんでした — ローカル Host はすでに最新か、このビルドでは一時停止されています。",
   "host.autoUpgrade": "待機時にローカル Host を自動アップグレード",
   "host.autoUpgradeDesc":
-    "アクティブな Agent とバックグラウンドタスクが完了したら、新しくインストールされたビルドを自動で適用します。",
+    "Agent とバックグラウンドタスクが終了したら、インストール済みの新しい Host に切り替えます。ダウンロードには確認が必要です。",
   "host.autoUpgradeFailed": "自動アップグレードを完了できませんでした：{reason}。下から手動で再試行できます。",
   "host.autoUpgradeDismissed":
     "待機をキャンセルしたため、このビルドの自動アップグレードは一時停止されています。準備ができたらいつでも手動で再起動してください。",

@@ -11,6 +11,7 @@ export {
   type MaintenanceResult,
   withinLimit,
 } from "./maintenance-ipc.ts";
+export { previousDesktopWebAssets } from "./maintenance-releases.ts";
 export { localObservationPath, localObservationResponse } from "./private-state.ts";
 export { isSessionEndpoint, launchInSession } from "./session-launch.ts";
 

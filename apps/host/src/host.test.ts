@@ -1491,6 +1491,30 @@ exit 7
     },
   );
 
+  it("serves a missing lazy chunk from the previous build without replacing current files or the app shell", async () => {
+    const h = setup();
+    const dist = join(h.dir, "web");
+    mkdirSync(join(dist, "assets"), { recursive: true });
+    writeFileSync(join(dist, "index.html"), "<main>Current</main>");
+    writeFileSync(join(dist, "assets", "current-Rq4bth4P.js"), "current");
+    h.host.config.webDist = dist;
+    const previousAsset = vi.fn(async () => Buffer.from("previous"));
+    const app = createApp(h.host, { previousAsset });
+    expect(await (await app.request("/assets/current-Rq4bth4P.js")).text()).toBe("current");
+    expect(await (await app.request("/")).text()).toBe("<main>Current</main>");
+    expect((await app.request("/sw.js")).status).toBe(404);
+    expect(previousAsset).not.toHaveBeenCalled();
+    const path = "/assets/MobileShell-DU-pBqmP.js";
+    const asset = await app.request(path);
+    expect(asset.headers.get("content-type")).toContain("text/javascript");
+    expect(asset.headers.get("cache-control")).toContain("immutable");
+    expect(await asset.text()).toBe("previous");
+    const head = await app.request(path, { method: "HEAD" });
+    expect(head.headers.get("content-length")).toBe("8");
+    expect(await head.text()).toBe("");
+    expect(previousAsset).toHaveBeenCalledTimes(2);
+  });
+
   it("serves assets from a relative Web/H5 build directory, returns 404 for missing/escaped assets, and keeps SPA fallback for app routes", async () => {
     const h = setup();
     const dist = join(h.dir, "web");

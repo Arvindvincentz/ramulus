@@ -115,6 +115,7 @@ function copyRuntime(source, dir, version) {
   delete tools.generatedAt;
   write(join(dir, entries.runtimes), tools);
   manifest.runtimes = digest(join(dir, entries.runtimes));
+  manifest.distribution = "npm";
   write(join(dir, "host/build-manifest.json"), manifest);
 }
 

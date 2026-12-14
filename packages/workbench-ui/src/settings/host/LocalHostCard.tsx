@@ -24,6 +24,7 @@ import {
   WizardToggleList,
   WizardToggleRow,
 } from "../../ui/Wizard.tsx";
+import { HostMaintenanceCard, type MaintenanceActivity, type MaintenanceConnection } from "./HostMaintenanceCard.tsx";
 
 type Manager = NonNullable<WorkbenchPlatform["localHost"]>;
 
@@ -326,7 +327,7 @@ function OriginalOperation({ manager, id }: { manager: Manager; id: string }) {
   );
 }
 
-export function LocalHostCard({ manager }: { manager: Manager }) {
+export function LocalHostCard({ manager, maintenance }: { manager: Manager; maintenance?: MaintenanceConnection }) {
   const api = useShell();
   const t = useT();
   const ctrl = useLocalHostControl();
@@ -335,6 +336,7 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
   const [dismissedId, setDismissedId] = useState<string | null>(null);
   const [opExpandedId, setOpExpandedId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [activity, setActivity] = useState<MaintenanceActivity>({ id: null, tracking: false });
   const [rechecking, setRechecking] = useState(false);
   const [diagPanelOpen, setDiagPanelOpen] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -410,6 +412,11 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
   }, [ctrl]);
 
   const { refreshStatus } = ctrl;
+  const tracking = useRef(false);
+  useEffect(() => {
+    if (tracking.current && !activity.tracking) refreshStatus(true);
+    tracking.current = activity.tracking;
+  }, [activity.tracking, refreshStatus]);
   const activeOperationId = operation && !operation.settled ? operation.id : null;
   useEffect(() => {
     if (!activeOperationId || activeOperationId === ctrl.status?.operation?.id) return;
@@ -430,7 +437,9 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
     };
   }, [activeOperationId, manager, refreshStatus, ctrl.status?.operation?.id]);
 
-  const deferredRestart = status?.deferredRestart ?? null;
+  // A reviewed update has its own cancellable wait and receipt. The service also reports the
+  // underlying restart with the same ID, which must not offer a second "restart now" action.
+  const deferredRestart = status?.deferredRestart?.id === activity.id ? null : (status?.deferredRestart ?? null);
   const deferredRestartId = deferredRestart?.id ?? null;
   useEffect(() => {
     if (!deferredRestartId) return;
@@ -601,7 +610,21 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
     });
   }
 
-  const busy = pending || ctrl.starting || ctrl.recovering || operation?.settled === false;
+  const localBusy = pending || ctrl.starting || ctrl.recovering || operation?.settled === false;
+  const busy = localBusy || activity.tracking;
+  const managed = status?.state === "running" && status.instance?.managed;
+  // A restart requested by another client temporarily suppresses startup while stopping the old Host.
+  const restarting =
+    status?.operation?.action === "restart" && !status.operation.settled && status.instance?.managed !== false;
+  // During handoff the service probe can still report an absent process when the maintenance
+  // endpoint has already authenticated the new Host. Keep its receipt mounted across that gap.
+  const keepReceipt =
+    activity.id &&
+    status?.startup !== "suppressed" &&
+    (status?.state === "starting" ||
+      status?.state === "stopping" ||
+      status?.state === "unconfirmed" ||
+      !status?.instance);
   const actions = status?.actions ?? [];
   const diagnostics = ctrl.diagnostics;
   const occupantLine = ctrl.describeOccupant();
@@ -620,7 +643,9 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
   const showDiagnosticsPanel = Boolean(diagnostics && (autoShowDiagnostics || diagPanelOpen));
 
   const isDismissibleOp = Boolean(operation?.settled && operation.outcome === "complete");
-  const showOpStrip = Boolean(operation && (!isDismissibleOp || operation.id !== dismissedId));
+  const showOpStrip = Boolean(
+    operation && operation.id !== activity.id && (!isDismissibleOp || operation.id !== dismissedId),
+  );
   const opExpanded = Boolean(operation && opExpandedId === operation.id);
   const locale = useLocale();
   const opTime = operation ? formatClockTime(operation.updatedAt, locale) : null;
@@ -680,7 +705,7 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
     !canRecheckStorage && (actions.length > 0 || (status && actions.length === 0 && operation?.settled !== false)),
   );
   const showImpactNote = Boolean(status?.state === "running" && operation?.settled !== false);
-  const showHiddenReceiptLink = Boolean(operation?.settled && !showOpStrip);
+  const showHiddenReceiptLink = Boolean(operation?.settled && operation.id !== activity.id && !showOpStrip);
   const showStartupSuppressed = Boolean(
     status?.startup === "suppressed" && operation?.settled !== false && !ctrl.isRuntimeMissing,
   );
@@ -1071,6 +1096,18 @@ export function LocalHostCard({ manager }: { manager: Manager }) {
             </div>
           )}
         </div>
+      )}
+
+      {maintenance && (managed || restarting || activity.tracking || keepReceipt) && (
+        <HostMaintenanceCard
+          key={maintenance.scope}
+          {...maintenance}
+          local={{
+            disabled: !managed || localBusy || !!deferredRestart,
+            reconnecting: restarting || status?.connection === "connected",
+            onActivity: setActivity,
+          }}
+        />
       )}
 
       {desktop && (
