@@ -20,6 +20,8 @@ import type { OpenBesideOption, ShellApi } from "../shell/api.ts";
 import { agentKey, browserKey, computerKey, diffKey, fileKey, graphKey, termKey } from "../workbench/keys.ts";
 import { requestFileJump } from "../workbench/model/file-sessions.ts";
 import { parsePathWithLocation } from "../workbench/rich/workspace-href.ts";
+import { lookupNativeSession } from "./native-sessions.ts";
+import { nativeSessionsForNavigation } from "./ramulus-entities.ts";
 
 export function findDeepLinkAgent(store: HostStore, agentId: string, hostId?: string) {
   const agents = store.getState().agents;
@@ -116,40 +118,6 @@ export interface OpenRamulusUriOptions {
   onPreviewArtifact?: ((artifact: PetArtifact) => void) | undefined;
 }
 
-function findAgentByNativeSession(store: HostStore, executor: string, nativeId: string, hostId?: string) {
-  const execLower = executor.toLowerCase();
-  const agents = store.getState().agents;
-  const hostMatches = (wsId: string): boolean => {
-    if (!hostId) return true;
-    const src = store.directory?.sourceForWorkspace(wsId);
-    if (!src) return true;
-    return src.key === hostId || src.host?.id === hostId;
-  };
-
-  // 1. Active `nativeRef`
-  const active = agents.find(
-    (a) =>
-      a.nativeRef?.nativeId === nativeId &&
-      a.nativeRef.executor.toLowerCase() === execLower &&
-      hostMatches(a.workspaceId),
-  );
-  if (active) return active;
-
-  // 2. Projected native subagent
-  const sub = agents.find(
-    (a) =>
-      a.nativeSubagent?.nativeId === nativeId && a.executor.toLowerCase() === execLower && hostMatches(a.workspaceId),
-  );
-  if (sub) return sub;
-
-  // 3. Prior native session after mid-conversation executor switch
-  return agents.find(
-    (a) =>
-      hostMatches(a.workspaceId) &&
-      (a.nativeSessions ?? []).some((s) => s.nativeId === nativeId && s.executor.toLowerCase() === execLower),
-  );
-}
-
 /**
  * Navigates to any `ramulus://...` or `artifact:...` target inside the Workbench.
  * Returns `true` when the URI was recognized and dispatched.
@@ -197,25 +165,15 @@ export function openRamulusUri(
         return true;
       }
 
-      // Managed Agent match first
-      const managedAgent = findAgentByNativeSession(store, sess.executor, sess.nativeId, sess.hostId);
-      if (managedAgent) {
-        api.openTab(agentKey(managedAgent.id), { dest: stageDest, beside: besideOpt });
+      const owner = lookupNativeSession(nativeSessionsForNavigation(state), sess);
+      if (owner?.kind === "agent") {
+        api.openTab(agentKey(owner.agent.id), { dest: stageDest, beside: besideOpt });
         return true;
       }
-
-      // Managed Pet match second
-      const allPets = state.allPets ?? state.pets ?? [];
-      for (const pet of allPets) {
-        const cfg = state.petConfigs?.[pet.petId] ?? state.petConfigs?.[unscopeIdentifier(pet.petId)];
-        if (
-          cfg?.nativeRef?.nativeId === sess.nativeId &&
-          cfg.nativeRef.executor.toLowerCase() === sess.executor.toLowerCase()
-        ) {
-          api.ui.getState().set(() => ({ selectedPetRef: toPetRef(pet) }));
-          openPetViewTab(api, "talk", { petId: pet.petId });
-          return true;
-        }
+      if (owner?.kind === "pet") {
+        api.ui.getState().set(() => ({ selectedPetRef: toPetRef(owner.pet) }));
+        openPetViewTab(api, "talk", { petId: owner.pet.petId });
+        return true;
       }
 
       // Unlinked native session -> jump to History searching by nativeId

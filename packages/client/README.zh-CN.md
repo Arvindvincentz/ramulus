@@ -6,6 +6,8 @@
 
 `dispatchPushNotification` 测试推送时不会发送邮件。任务邮件只发往已验证的邮箱，且须当前套餐支持、账号持有人已主动开启。
 
+Host 目录在工作区树、Agent 详情和会话读取中，为当前会话、已保存会话、待切换和待分叉会话引用里的执行器标识加上来源前缀。原生会话 ID 保留运行时提供的原值。导入带前缀的引用时，客户端先核对来源是否与目标工作区的 Host 一致，再发送本机执行器标识。历史摘要保留 Host ID 和本机执行器标识，供跨 Host 筛选使用。
+
 移动外壳可为 `createHostDirectoryStore` 注册 `beforeRemoteCommand`。SDK 在远程命令发出前提供当前投影与命令参数，离线 Pet 发件箱重试也会经过检查。拒绝或等待期间连接被替换会阻止本次命令。查询和文件上传使用独立接口。
 
 `HostClient` 与 `HostDirectory` 暴露了 `createFileStreamTicket`、`createAttachmentStreamTicket`、`probeFilePreview`、`probeAttachment`、`readFilePreviewRange`、`readAttachmentRange`、`pet.artifactRange`、`readFileThumbnail`（支持 ETag `304` 复用）、`HostStore.isLocalResource` 与 `HostStore.routeKindForResource`，使视频、音频和 PDF 查看器可以直接通过 HTTP Range `206` 流式读取，而无需将大体积 Blob 缓冲进 32 MiB 的 `ResourceCache`（经由 Relay 时 PDF 也可按需进行 Range `206` 分片流式加载，旧版 Host 平滑回退为 Blob 读取）；本地回环 Host 直接提供原始无损的 Workspace/附件图片，远程 Host 则按需获取适配 DPR 的缩略图。

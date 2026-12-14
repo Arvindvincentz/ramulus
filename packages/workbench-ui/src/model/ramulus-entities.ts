@@ -40,20 +40,14 @@ import { useHistoryUi } from "../destinations/history/store.ts";
 import { HostContext } from "../host.tsx";
 import { useTabHidden } from "../shell/context.ts";
 import type { InlineTokenIconKind } from "../workbench/inline-token-icons.tsx";
+import {
+  indexNativeSessions,
+  lookupNativeSession,
+  type NativeSessionIndex,
+  nativeSessionKey,
+} from "./native-sessions.ts";
 
 export type EntityStatusTone = "run" | "ok" | "att" | "err" | "muted";
-
-export interface ManagedNativeSessionBinding {
-  ownerKind: "agent" | "pet";
-  executor: string;
-  nativeId: string;
-  agent?: Agent | undefined;
-  pet?: PetSummary | undefined;
-  /** True when the native ID belongs to a historical `agent.nativeSessions` entry after executor switch. */
-  isPrior: boolean;
-  /** True when the native ID belongs to a projected native subagent (`agent.nativeSubagent`). */
-  isSubagent: boolean;
-}
 
 export interface CoordinationIndexEntry {
   coordinationId: string;
@@ -84,12 +78,7 @@ export interface RamulusEntityIndex {
   computerSessions: ReadonlyMap<string, ComputerSession>;
   terminals: ReadonlyMap<string, TerminalInfo>;
   browserSessions: ReadonlyMap<string, BrowserSession>;
-  /** `${executor.toLowerCase()}:${nativeId}` -> managed Agent or Pet binding. */
-  nativeByKey: ReadonlyMap<string, ManagedNativeSessionBinding>;
-  /** Bare `nativeId` -> managed Agent or Pet binding (verified exact match only). */
-  nativeByBareId: ReadonlyMap<string, ManagedNativeSessionBinding>;
-  /** Optional cached History sessions (e.g. unimported native sessions) keyed by `key` and `${exec}:${nativeId}`. */
-  historyByNativeKey: ReadonlyMap<string, HistorySessionSummary>;
+  nativeSessions: NativeSessionIndex;
 }
 
 export interface ResolvedRamulusEntity {
@@ -132,9 +121,7 @@ export const EMPTY_ENTITY_INDEX: RamulusEntityIndex = {
   computerSessions: EMPTY_MAP,
   terminals: EMPTY_MAP,
   browserSessions: EMPTY_MAP,
-  nativeByKey: EMPTY_MAP,
-  nativeByBareId: EMPTY_MAP,
-  historyByNativeKey: EMPTY_MAP,
+  nativeSessions: EMPTY_MAP,
 };
 
 function setWithUnscoped<T>(map: Map<string, T>, id: string | null | undefined, value: T): void {
@@ -318,12 +305,15 @@ function computeEntityIndexTag(
     );
     if (agent.nativeRef?.nativeId) nativeKeyCount++;
     if (agent.nativeSubagent?.nativeId) nativeKeyCount++;
-    if (agent.nativeSessions?.length) nativeKeyCount += agent.nativeSessions.length;
+    for (const ref of agent.nativeSessions ?? []) {
+      nativeKeyCount++;
+      sigParts.push(nativeSessionKey(ref));
+    }
   }
   let wsCount = 0;
   for (const ws of state?.workspaces ?? []) {
     wsCount++;
-    sigParts.push(`w:${ws.id}:${ws.name}:${ws.branch ?? ""}:${ws.path}`);
+    sigParts.push(`w:${ws.id}:${ws.hostId}:${ws.name}:${ws.branch ?? ""}:${ws.path}`);
   }
   for (const p of state?.projects ?? []) {
     sigParts.push(`p:${p.id}:${p.name}`);
@@ -354,7 +344,9 @@ function computeEntityIndexTag(
   }
   for (const pet of state?.allPets ?? state?.pets ?? []) {
     const cfg = state?.petConfigs?.[pet.petId] ?? state?.petConfigs?.[unscopeIdentifier(pet.petId)];
-    sigParts.push(`pet:${pet.petId}:${pet.name}:${pet.slug ?? ""}:${cfg?.nativeRef?.nativeId ?? ""}`);
+    sigParts.push(
+      `pet:${pet.petId}:${pet.hostId}:${pet.name}:${pet.slug ?? ""}:${cfg?.nativeRef?.executor ?? ""}:${cfg?.nativeRef?.nativeId ?? ""}`,
+    );
   }
   for (const list of Object.values(state?.petMatters ?? {})) {
     for (const m of list ?? []) {
@@ -376,7 +368,7 @@ function computeEntityIndexTag(
   for (const hs of extraHistorySessions ?? []) {
     if (hs.nativeRef?.nativeId) {
       histCount++;
-      sigParts.push(`hn:${hs.nativeRef.executor.toLowerCase()}:${hs.nativeRef.nativeId}:${hs.title}`);
+      sigParts.push(`hn:${hs.hostId}:${hs.key}:${hs.nativeRef.executor}:${hs.nativeRef.nativeId}:${hs.title}`);
     }
   }
   return `e${fnv1a(sigParts.join("|"))}:${agentCount}:${wsCount}:${nativeKeyCount}:${histCount}`;
@@ -407,58 +399,10 @@ export function buildRamulusEntityIndex(
   }
 
   const agents = new Map<string, Agent>();
-  const nativeByKey = new Map<string, ManagedNativeSessionBinding>();
-  const nativeByBareId = new Map<string, ManagedNativeSessionBinding>();
   const coordMap = new Map<string, CoordinationIndexEntry>();
-
-  const registerNative = (binding: ManagedNativeSessionBinding) => {
-    const unscopedExec = unscopeIdentifier(binding.executor);
-    const key = `${unscopedExec.toLowerCase()}:${binding.nativeId}`;
-    const existingKey = nativeByKey.get(key);
-    // Prefer active non-prior binding over historical prior session binding.
-    if (!existingKey || (existingKey.isPrior && !binding.isPrior)) {
-      nativeByKey.set(key, binding);
-    }
-    const existingBare = nativeByBareId.get(binding.nativeId);
-    if (!existingBare || (existingBare.isPrior && !binding.isPrior)) {
-      nativeByBareId.set(binding.nativeId, binding);
-    }
-  };
 
   for (const agent of state?.agents ?? []) {
     setWithUnscoped(agents, agent.id, agent);
-    if (agent.nativeRef?.nativeId) {
-      registerNative({
-        ownerKind: "agent",
-        executor: agent.nativeRef.executor,
-        nativeId: agent.nativeRef.nativeId,
-        agent,
-        isPrior: false,
-        isSubagent: false,
-      });
-    }
-    if (agent.nativeSubagent?.nativeId) {
-      registerNative({
-        ownerKind: "agent",
-        executor: agent.executor,
-        nativeId: agent.nativeSubagent.nativeId,
-        agent,
-        isPrior: false,
-        isSubagent: true,
-      });
-    }
-    for (const prior of agent.nativeSessions ?? []) {
-      if (!prior.nativeId) continue;
-      const isActive = agent.nativeRef?.executor === prior.executor && agent.nativeRef?.nativeId === prior.nativeId;
-      registerNative({
-        ownerKind: "agent",
-        executor: prior.executor,
-        nativeId: prior.nativeId,
-        agent,
-        isPrior: !isActive,
-        isSubagent: false,
-      });
-    }
     if (agent.coordinationId) {
       const cid = unscopeIdentifier(agent.coordinationId);
       const cur = coordMap.get(cid);
@@ -551,17 +495,6 @@ export function buildRamulusEntityIndex(
   for (const pet of allPets) {
     setWithUnscoped(pets, pet.petId, pet);
     if (pet.slug && !pets.has(pet.slug)) pets.set(pet.slug, pet);
-    const cfg = state?.petConfigs?.[pet.petId] ?? state?.petConfigs?.[unscopeIdentifier(pet.petId)];
-    if (cfg?.nativeRef?.nativeId) {
-      registerNative({
-        ownerKind: "pet",
-        executor: cfg.nativeRef.executor,
-        nativeId: cfg.nativeRef.nativeId,
-        pet,
-        isPrior: false,
-        isSubagent: false,
-      });
-    }
   }
 
   const petMatters = new Map<string, PetMatter>();
@@ -587,14 +520,6 @@ export function buildRamulusEntityIndex(
     setWithUnscoped(browserSessions, br.id, br);
   }
 
-  const historyByNativeKey = new Map<string, HistorySessionSummary>();
-  for (const hs of extraHistorySessions ?? []) {
-    if (hs.nativeRef?.nativeId) {
-      const k = `${hs.nativeRef.executor.toLowerCase()}:${hs.nativeRef.nativeId}`;
-      if (!historyByNativeKey.has(k)) historyByNativeKey.set(k, hs);
-    }
-  }
-
   const tag = precomputedTag ?? computeEntityIndexTag(state, extraHistorySessions);
 
   return {
@@ -618,9 +543,7 @@ export function buildRamulusEntityIndex(
     computerSessions,
     terminals,
     browserSessions,
-    nativeByKey,
-    nativeByBareId,
-    historyByNativeKey,
+    nativeSessions: indexNativeSessions(state, extraHistorySessions),
   };
 }
 
@@ -770,6 +693,10 @@ function getCachedIndexForHostState(
   byHist.set(knownSessions, built);
   rememberLastSnapshot(state, knownSessions, built);
   return built;
+}
+
+export function nativeSessionsForNavigation(state: HostState): NativeSessionIndex {
+  return getCachedIndexForHostState(state, useHistoryUi.getState().knownSessions).nativeSessions;
 }
 
 const noopUnsub = () => {};
@@ -1044,11 +971,10 @@ export function resolveRamulusUriTarget(
       }
 
       // Native Session ID: Managed Agent/Pet -> Cached History Native Session -> Calm Fallback
-      const key = `${sess.executor.toLowerCase()}:${sess.nativeId}`;
-      const managed = index.nativeByKey.get(key) ?? index.nativeByBareId.get(sess.nativeId);
-      const execName = executorDisplayName(index, sess.executor);
+      const managed = lookupNativeSession(index.nativeSessions, sess);
+      const execName = executorDisplayName(index, managed?.executor ?? sess.executor);
 
-      if (managed?.ownerKind === "agent" && managed.agent) {
+      if (managed?.kind === "agent") {
         const agent = managed.agent;
         const label = pickLabel(explicitLabel, agent.title, sess.nativeId);
         const badge = managed.isPrior ? `${execName} · prior` : execName;
@@ -1077,7 +1003,7 @@ export function resolveRamulusUriTarget(
         };
       }
 
-      if (managed?.ownerKind === "pet" && managed.pet) {
+      if (managed?.kind === "pet") {
         const pet = managed.pet;
         const label = pickLabel(explicitLabel, pet.name, sess.nativeId);
         return {
@@ -1094,7 +1020,7 @@ export function resolveRamulusUriTarget(
         };
       }
 
-      const hist = index.historyByNativeKey.get(key);
+      const hist = managed?.kind === "history" ? managed.session : undefined;
       const uri = formatNativeSessionUri(sess.executor, sess.nativeId, sess.hostId);
       const label = pickLabel(explicitLabel, hist?.title, sess.nativeId);
       return {
@@ -1596,7 +1522,7 @@ export function resolveInlineRamulusIdentifier(
   }
 
   // 4. Bare Native Session ID (e.g. UUID / `thread_*` / `ses_*`) — STRICTLY exact match against live HostStore!
-  const managedNative = index.nativeByBareId.get(withoutAt);
+  const managedNative = lookupNativeSession(index.nativeSessions, withoutAt);
   if (managedNative) {
     return resolveRamulusUriTarget(
       {
@@ -1604,7 +1530,8 @@ export function resolveInlineRamulusIdentifier(
         session: {
           kind: "native",
           executor: managedNative.executor,
-          nativeId: managedNative.nativeId,
+          nativeId: withoutAt,
+          ...(managedNative.source ? { sourceScope: managedNative.source } : {}),
         },
       },
       index,

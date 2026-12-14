@@ -31,6 +31,7 @@ import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { AgentMark, Icon, Kbd } from "../icons.tsx";
+import { agentMatchesNativeSession } from "../model/native-sessions.ts";
 import {
   type AgentIndex,
   agentForList,
@@ -190,8 +191,9 @@ function pointerDropSide(e: DragEvent<HTMLElement>): DropSide {
   return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
 }
 
-function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, query: string): boolean {
-  if (!query) return true;
+function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, text: string): boolean {
+  if (!text) return true;
+  const query = text.toLowerCase();
   if (
     agent.title.toLowerCase().includes(query) ||
     agent.id.toLowerCase().includes(query) ||
@@ -206,7 +208,7 @@ function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, qu
   ) {
     return true;
   }
-  const uri = query.startsWith("ramulus://") ? parseRamulusUri(query) : null;
+  const uri = query.startsWith("ramulus://") ? parseRamulusUri(text) : null;
   if (uri?.kind === "agent") {
     return unscopeIdentifier(agent.id).toLowerCase() === unscopeIdentifier(uri.agentId).toLowerCase();
   }
@@ -214,20 +216,12 @@ function matchesWorkbenchQuery(agent: Agent, ws: Workspace, project: Project, qu
     uri?.kind === "session"
       ? uri.session
       : query.includes(":")
-        ? parseSessionIdentifier(query, { allowBareAgentId: false, allowUnknownExecutorPrefix: true })
+        ? parseSessionIdentifier(text, { allowBareAgentId: false, allowUnknownExecutorPrefix: true })
         : null;
   if (sess?.kind === "ramulus") {
     return unscopeIdentifier(agent.id).toLowerCase() === unscopeIdentifier(sess.agentId).toLowerCase();
   }
-  if (sess?.kind === "native") {
-    const targetId = sess.nativeId.toLowerCase();
-    return (
-      agent.nativeRef?.nativeId.toLowerCase() === targetId ||
-      agent.nativeSubagent?.nativeId?.toLowerCase() === targetId ||
-      (agent.nativeSessions ?? []).some((s) => s.nativeId.toLowerCase() === targetId)
-    );
-  }
-  return false;
+  return sess?.kind === "native" && agentMatchesNativeSession(agent, ws.hostId, sess);
 }
 
 export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
@@ -244,7 +238,8 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
   const showArchived = useUi((s) => s.showArchived);
   const newAgentKbd = useShortcutChord("new-agent");
   const openFolderKbd = useShortcutChord("open-folder");
-  const query = q.trim().toLowerCase();
+  const filterText = q.trim();
+  const query = filterText.toLowerCase();
 
   const hasNeeds = useMemo(() => {
     const projectsById = new Map(projects.map((project) => [project.id, project]));
@@ -254,7 +249,7 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
       if ((!showArchived && agent.archived) || agentStatusFilter(agent) !== "needs") return false;
       const ws = workspacesById.get(displayWorktrees?.get(agent.id) ?? agent.workspaceId);
       const project = ws && projectsById.get(ws.projectId);
-      return Boolean(ws && !ws.archived && project && matchesWorkbenchQuery(agent, ws, project, query));
+      return Boolean(ws && !ws.archived && project && matchesWorkbenchQuery(agent, ws, project, filterText));
     });
     if (agentNeeds) return true;
     const matchesSessionQuery = (
@@ -292,7 +287,7 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
         (c.state === "handoff_waiting" || c.state === "stopped") &&
         matchesSessionQuery(c.workspaceId, [c.id, c.name, c.target.label, c.target.appName, c.target.detail]),
     );
-  }, [agents, browserSessions, computerSessions, projects, query, showArchived, terminals, workspaces]);
+  }, [agents, browserSessions, computerSessions, filterText, projects, query, showArchived, terminals, workspaces]);
 
   const segs: SegmentOption<StatusFilter>[] = useMemo(
     () => [
@@ -485,8 +480,9 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     }
     return { outgoing, incoming };
   }, [assignments]);
-  const rawQ = useUi((s) => (s.filter.workbench ?? "").trim().toLowerCase());
-  const q = useDeferredValue(rawQ);
+  const rawQ = useUi((s) => (s.filter.workbench ?? "").trim());
+  const filterText = useDeferredValue(rawQ);
+  const q = filterText.toLowerCase();
   const status = useUi((s) => s.wbStatus);
   const sort = useUi((s) => s.wbSort);
   const sidebarOrder = useUi((s) => s.prefs.sidebarOrder);
@@ -1121,7 +1117,8 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         if (filtering) {
           filteredRows = flatAgents(idx, ws.id, showArchived).filter(
             ({ agent }) =>
-              (status === "all" || agentStatusFilter(agent) === status) && matchesWorkbenchQuery(agent, ws, project, q),
+              (status === "all" || agentStatusFilter(agent) === status) &&
+              matchesWorkbenchQuery(agent, ws, project, filterText),
           );
           const wsNameMatched = Boolean(
             q && status === "all" && (ws.name.toLowerCase().includes(q) || project.name.toLowerCase().includes(q)),
@@ -1173,6 +1170,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     runtimeSessionsByWs,
     filtering,
     status,
+    filterText,
     q,
   ]);
 

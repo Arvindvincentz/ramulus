@@ -1,6 +1,6 @@
 // Reusable generous-radius capsule chips for Ramulus entities and Native Session IDs
 // (shared by Inspector Right sidebar, HistoryPreview header, CarriedContextCard, and Orchestration cards).
-import { shortenIdentifier } from "@ramulus/core";
+import { shortenIdentifier, unscopeIdentifier } from "@ramulus/core";
 import { useState } from "react";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, Icon } from "../icons.tsx";
@@ -49,7 +49,8 @@ export function SessionIdBadge({
   const [copied, setCopied] = useState(false);
   const isRow = variant === "row";
   const shortId = shortenIdentifier(nativeId, isRow ? 18 : compact ? 11 : 16);
-  const execLabel = executorName || (executor.startsWith("custom:") ? executor.slice("custom:".length) : executor);
+  const execLabel =
+    executorName && executorName !== executor ? executorName : unscopeIdentifier(executor).replace(/^custom:/, "");
   const fullTooltip = openHint ? `${execLabel} · ${nativeId} · ${openHint}` : `${execLabel} · ${nativeId}`;
 
   const copyId = async () => {

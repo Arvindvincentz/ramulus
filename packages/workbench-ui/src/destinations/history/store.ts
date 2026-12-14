@@ -46,6 +46,16 @@ function saveRecentSearches(list: readonly string[]): void {
   }
 }
 
+export function sameHistoryNativeSession(a: HistorySessionSummary | null, b: HistorySessionSummary) {
+  return Boolean(
+    a?.nativeRef &&
+      b.nativeRef &&
+      a.hostId === b.hostId &&
+      a.nativeRef.nativeId === b.nativeRef.nativeId &&
+      a.nativeRef.executor.toLowerCase() === b.nativeRef.executor.toLowerCase(),
+  );
+}
+
 export interface HistoryPreviewJump {
   turnIndex?: number | null;
   itemId?: string | null;
@@ -247,10 +257,7 @@ export const useHistoryUi = create<HistoryUiState>((set) => ({
   syncSelectedSession: (session) =>
     set((s) => {
       const matchesKey = s.selectedKey === session.key;
-      const matchesNative =
-        Boolean(session.nativeRef) &&
-        s.selectedSession?.nativeRef?.nativeId === session.nativeRef?.nativeId &&
-        s.selectedSession?.nativeRef?.executor.toLowerCase() === session.nativeRef?.executor.toLowerCase();
+      const matchesNative = sameHistoryNativeSession(s.selectedSession, session);
       if (!matchesKey && !matchesNative) return s;
       return { selectedKey: session.key, selectedSession: session };
     }),
@@ -267,7 +274,10 @@ export const useHistoryUi = create<HistoryUiState>((set) => ({
           prev.updatedAt !== sess.updatedAt ||
           prev.title !== sess.title ||
           prev.turnCount !== sess.turnCount ||
-          prev.workspaceId !== sess.workspaceId
+          prev.workspaceId !== sess.workspaceId ||
+          prev.hostId !== sess.hostId ||
+          prev.nativeRef?.executor !== sess.nativeRef?.executor ||
+          prev.nativeRef?.nativeId !== sess.nativeRef?.nativeId
         ) {
           next[sess.key] = sess;
           changed = true;

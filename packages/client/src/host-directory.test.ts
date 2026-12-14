@@ -1196,7 +1196,10 @@ it("routes readAgentContextBundle, scopes fork/carried_context items & Agent for
   expect(a2!.forkOf).toBe(a1!.id);
   expect(a2!.forkMode).toBe("native");
   expect(a2!.forkSourceTurnId).toBe(`${localPrefix}~t-1`);
-  expect(a2!.pendingNativeFork).toEqual(pendingFork);
+  expect(a2!.pendingNativeFork).toEqual({
+    ...pendingFork,
+    sourceNativeRef: { executor: a2!.executor, nativeId: "sess-1" },
+  });
 
   // 2. readAgentContextBundle unwraps scoped agentId/upToTurnId/targetExecutor and re-scopes returned IDs!
   const bundle = await store.client.readAgentContextBundle!(a1!.id, {
@@ -1750,6 +1753,99 @@ it("supports remoteOnly mode without local 401 leakage, routes fallbacks to prim
   expect(store.getState().hostSources![0]?.alias).toBeUndefined();
   expect(savedRowsHistory.length).toBeGreaterThanOrEqual(4);
   unsub();
+});
+
+it("projects one native session identity across cached trees, snapshots, details and conversations", async () => {
+  const nativeId = "thread~42/%25:AbC";
+  const current = { executor: "custom:review", nativeId };
+  const prior = { executor: "codex", nativeId };
+  const agent: Agent = {
+    id: "a-review",
+    workspaceId: "same-workspace",
+    title: "Review",
+    executor: current.executor,
+    model: null,
+    effort: null,
+    permissionMode: "ask",
+    parentId: null,
+    forkOf: null,
+    state: "idle",
+    attention: null,
+    unread: false,
+    archived: false,
+    pinned: false,
+    createdAt: 1,
+    updatedAt: 2,
+    nativeRef: current,
+    nativeSessions: [current, prior].map((ref) => ({ ...ref, lastSyncedTurnIndex: 1, updatedAt: 2, resumable: true })),
+    pendingExecutorSwitch: {
+      fromExecutor: prior.executor,
+      fromModel: null,
+      fromEffort: null,
+      fromPermissionMode: "ask",
+      fromNativeRef: prior,
+      resumeTargetRef: current,
+      itemId: "i-switch",
+      createdAt: 2,
+      fromPendingNativeFork: { sourceNativeRef: prior, targetSessionId: "target", capturedTurnCount: 1, createdAt: 1 },
+    },
+  };
+  const local = source("first");
+  const remote = source("second");
+  remote.cached!.tree.agents = [agent];
+  const posted: unknown[] = [];
+  const client = createHostClient({
+    baseUrl: "https://local.invalid",
+    fetch: async (input, init) => {
+      switch (new URL(String(input)).pathname) {
+        case "/api/snapshot":
+          return Response.json({ ...local.cached!.tree, agents: [agent], seq: 1, library: [] });
+        case "/api/agents/a-review":
+          return Response.json(agent);
+        case "/api/agents/a-review/conversation":
+          return Response.json({ agentId: agent.id, agent, turns: [], items: [], seq: 1 });
+        case "/api/events":
+          return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+        case "/api/commands": {
+          const command = JSON.parse(String(init?.body));
+          posted.push(command);
+          return Response.json({ commandId: command.commandId, status: "accepted", result: {}, error: null, at: 4 });
+        }
+        default:
+          return new Response(null, { status: 404 });
+      }
+    },
+  });
+  const store = createHostDirectoryStore(client, () => fetch, { initialHosts: [remote] });
+  cleanup.push(() => store.dispose?.());
+  store.start();
+  await vi.waitFor(() => expect(store.getState().agents).toHaveLength(2));
+  const [first, second] = store.getState().agents;
+  expect(first!.executor).not.toEqual(second!.executor);
+  const detail = await store.client.agentById!(first!.id);
+  const conversation = await store.client.conversation(first!.id);
+  for (const a of [first!, second!, detail, conversation.agent!]) {
+    const prefix = a.id.split("~")[0];
+    expect(a.executor).toBe(`${prefix}~custom%3Areview`);
+    expect(a.nativeRef).toEqual({ executor: a.executor, nativeId });
+    expect(a.nativeSessions?.[0]).toMatchObject(a.nativeRef!);
+    const old = { executor: `${prefix}~codex`, nativeId };
+    expect(a.nativeSessions?.[1]).toMatchObject(old);
+    expect(a.pendingExecutorSwitch).toMatchObject({
+      fromExecutor: old.executor,
+      fromNativeRef: old,
+      resumeTargetRef: a.nativeRef,
+      fromPendingNativeFork: { sourceNativeRef: old, targetSessionId: "target" },
+    });
+  }
+  expect(agent.nativeRef?.executor).toBe("custom:review");
+  const input = { workspaceId: first!.workspaceId, nativeRef: detail.nativeRef!, permissionMode: "ask" as const };
+  await store.command("agent.importNativeSession", input);
+  expect(posted).toMatchObject([{ workspaceId: agent.workspaceId, nativeRef: current }]);
+  await expect(
+    store.command("agent.importNativeSession", { ...input, nativeRef: second!.nativeRef! }),
+  ).rejects.toMatchObject({ code: "cross_host_resource" });
+  expect(posted).toHaveLength(1);
 });
 
 it("scopes nativeSubagent.ownerAgentId and subagent item childAgentId for remote Hosts", async () => {

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import type { HostState, HostStore } from "@ramulus/client";
+import { formatNativeSessionUri, type HistorySessionSummary } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { Profiler } from "react";
@@ -12,6 +13,7 @@ import type { ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { EntityIdChip, SessionIdBadge } from "../workbench/EntityIdChip.tsx";
 import { UserMessageContent } from "../workbench/UserMessageContent.tsx";
+import { agentMatchesNativeSession, agentNativeSessions } from "./native-sessions.ts";
 import {
   buildRamulusEntityIndex,
   resolveInlineRamulusIdentifier,
@@ -258,6 +260,118 @@ describe("Ramulus unified entity & Native Session rendering", () => {
     expect(openRamulusUri(fakeApi, "ramulus://session/native/codex/thread_ext_42")).toBe(true);
     expect(go).toHaveBeenCalledWith("history");
     expect(useHistoryUi.getState().submittedQuery).toBe("thread_ext_42");
+  });
+
+  it("uses the full scoped executor and opaque ID for current, subagent and prior rows", () => {
+    const current = { executor: "one~codex", nativeId: "thread/1" };
+    const prior = { executor: "one~custom%3Areview", nativeId: current.nativeId };
+    const other = { executor: current.executor, nativeId: "thread/2" };
+    const nativeSessions = [current, prior, prior, other].map((ref) => ({
+      ...ref,
+      updatedAt: 1,
+      lastSyncedTurnIndex: 1,
+    }));
+    const agent = { ...sampleState!.agents![0]!, executor: current.executor, nativeRef: current, nativeSessions };
+    const target = {
+      kind: "native" as const,
+      executor: "custom:review",
+      nativeId: current.nativeId,
+      hostId: "host-one",
+    };
+    expect(agentMatchesNativeSession(agent, "host-one", target)).toBe(true);
+    expect(agentMatchesNativeSession(agent, "host-two", target)).toBe(false);
+    expect(agentMatchesNativeSession(agent, "host-one", { ...target, executor: "two~codex" })).toBe(false);
+    expect(agentMatchesNativeSession(agent, "host-one", { ...target, nativeId: "Thread/1" })).toBe(false);
+    expect(agentNativeSessions(agent).prior).toEqual([nativeSessions[1], nativeSessions[3]]);
+    const child = {
+      ...agent,
+      nativeRef: null,
+      nativeSubagent: {
+        nativeId: current.nativeId,
+        ownerAgentId: "one~parent",
+        parentToolCallId: "tool",
+        role: "reviewer",
+      },
+    };
+    expect(agentNativeSessions(child)).toEqual({
+      current,
+      role: "reviewer",
+      prior: [nativeSessions[1], nativeSessions[3]],
+    });
+    expect(agentNativeSessions({ ...agent, nativeRef: null }).prior).toHaveLength(3);
+  });
+
+  it("resolves and opens the same scoped owner without guessing across Hosts or executors", () => {
+    useHistoryUi.getState().resetForTest();
+    const nativeId = "thread_42";
+    const state = {
+      ...sampleState,
+      workspaces: ["one", "two"].map((source) => ({
+        ...sampleState!.workspaces![0]!,
+        id: `${source}~w`,
+        hostId: source,
+      })),
+      agents: ["one", "two"].map((source) => ({
+        ...sampleState!.agents![0]!,
+        id: `${source}~a`,
+        workspaceId: `${source}~w`,
+        executor: `${source}~codex`,
+        nativeRef: { executor: `${source}~codex`, nativeId },
+        nativeSessions: [
+          { executor: `${source}~custom%3Areview`, nativeId: "old/42", lastSyncedTurnIndex: 1, updatedAt: 1 },
+        ],
+      })),
+    } as HostState;
+    const index = buildRamulusEntityIndex(state);
+    const openTab = vi.fn();
+    const go = vi.fn();
+    const api = { host: { getState: () => state }, ui: { getState: () => ({}) }, openTab, go } as unknown as ShellApi;
+    for (const link of [
+      formatNativeSessionUri("codex", nativeId, "two"),
+      formatNativeSessionUri("two~custom%3Areview", "old/42"),
+      "native:two~codex%3Athread_42",
+    ]) {
+      const entity = resolveInlineRamulusIdentifier(link, index);
+      expect(entity?.target).toEqual({ kind: "agent", agentId: "two~a" });
+      openRamulusUri(api, link.startsWith("native:") ? entity!.target : link);
+      expect(openTab).toHaveBeenLastCalledWith("agent:two~a", expect.anything());
+    }
+    expect(openTab).toHaveBeenCalledTimes(3);
+    expect(resolveInlineRamulusIdentifier(nativeId, index)).toBeNull();
+    for (const link of [
+      formatNativeSessionUri("codex", nativeId),
+      formatNativeSessionUri("claude", nativeId, "one"),
+      formatNativeSessionUri("two~codex", nativeId, "one"),
+      formatNativeSessionUri("codex", nativeId, "missing"),
+    ]) {
+      expect(resolveInlineRamulusIdentifier(link, index)?.found).toBe(false);
+      openRamulusUri(api, link);
+      expect(go).toHaveBeenLastCalledWith("history");
+    }
+    expect(openTab).toHaveBeenCalledTimes(3);
+    const single = { ...state, agents: state.agents.slice(0, 1) };
+    api.host.getState = () => single;
+    openRamulusUri(api, formatNativeSessionUri("codex", nativeId));
+    expect(openTab).toHaveBeenLastCalledWith("agent:one~a", expect.anything());
+    useHistoryUi.getState().resetForTest();
+  });
+
+  it("keeps History preview on the selected Host and invalidates changed native references", () => {
+    const history = useHistoryUi.getState();
+    history.resetForTest();
+    const first = {
+      key: "ramulus:one~a",
+      hostId: "one",
+      nativeRef: { executor: "codex", nativeId: "same" },
+    } as HistorySessionSummary;
+    const second = { ...first, key: "ramulus:two~a", hostId: "two" };
+    history.selectPreview(first);
+    history.syncSelectedSession(second);
+    expect(useHistoryUi.getState().selectedKey).toBe(first.key);
+    history.cacheSessions([first]);
+    history.cacheSessions([{ ...first, nativeRef: null }]);
+    expect(useHistoryUi.getState().knownSessions[first.key]?.nativeRef).toBeNull();
+    history.resetForTest();
   });
 
   it("renders SessionIdBadge with shortened ID, executor name, and copy button", () => {

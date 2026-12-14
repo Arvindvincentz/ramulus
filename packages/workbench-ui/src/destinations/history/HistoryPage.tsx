@@ -29,7 +29,13 @@ import { HistoryFilterBar } from "./HistoryFilterBar.tsx";
 import { HistoryList, type HistorySessionActions } from "./HistoryList.tsx";
 import { HistoryPreview } from "./HistoryPreview.tsx";
 import { HistoryBody, HistorySearchBox } from "./HistorySidebar.tsx";
-import { type HistoryPreviewJump, type HistorySeg, triggerTextDownload, useHistoryUi } from "./store.ts";
+import {
+  type HistoryPreviewJump,
+  type HistorySeg,
+  sameHistoryNativeSession,
+  triggerTextDownload,
+  useHistoryUi,
+} from "./store.ts";
 
 import { useHistoryPages } from "./use-history-pages.ts";
 
@@ -151,11 +157,7 @@ export function HistoryPage() {
     const selected = sessions.find((item) => item.key === ui.selectedKey);
     if (selected) syncSelectedSession(selected);
     else if ("items" in first && ui.selectedSession?.nativeRef) {
-      const { nativeId, executor } = ui.selectedSession.nativeRef;
-      const matched = sessions.find(
-        (item) =>
-          item.nativeRef?.nativeId === nativeId && item.nativeRef?.executor.toLowerCase() === executor.toLowerCase(),
-      );
+      const matched = sessions.find((item) => sameHistoryNativeSession(ui.selectedSession, item));
       if (matched) selectPreview(matched);
     }
   }, [first, selectPreview, setFacetsAndHostStates, syncSelectedSession]);

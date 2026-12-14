@@ -124,6 +124,8 @@ async function mountHistory() {
   );
 
   await waitFor(() => expect(useHistoryUi.getState().facets?.total).toBeGreaterThan(0), { timeout: 15_000 });
+  // The sidebar loads independently of the page that publishes the facets.
+  await within(screen.getByTestId("sidebar")).findByLabelText("Search history, messages or paths…");
   return {
     ...utils,
     fixture,

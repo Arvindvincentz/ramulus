@@ -1,0 +1,5 @@
+{
+  "level": "quiet",
+  "en": "The Agent inspector now lists each native session once. Session links respect the selected Host and executor.",
+  "zh-CN": "Agent 详情中的原生会话不再重复显示，打开会话链接时会匹配指定的 Host 和执行器。"
+}

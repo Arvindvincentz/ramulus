@@ -28,6 +28,7 @@ import { formatUserError } from "../errors.ts";
 import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { AgentMark, FileIcon, Icon, ProviderLogo } from "../icons.tsx";
+import { agentNativeSessions, nativeSessionKey } from "../model/native-sessions.ts";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { findWorktreeParent, formatWorkspacePath, indexAgents, isRemote, rootOf } from "../model/tree.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
@@ -2212,18 +2213,7 @@ const AgentStructure = memo(function AgentStructure({
   const showTreeCard = rows.length > 1 || Boolean(relatedAsgn);
   const showAccountRow =
     !a.nativeSubagent && (agentAuth.hasExplicitOverride || agentAuth.canSwitch || agentAuth.hasKnownDefaultAccount);
-  const currentNative = a.nativeRef
-    ? { executor: a.nativeRef.executor, nativeId: a.nativeRef.nativeId, tag: undefined as string | undefined }
-    : a.nativeSubagent?.nativeId
-      ? {
-          executor: a.executor,
-          nativeId: a.nativeSubagent.nativeId,
-          tag: a.nativeSubagent.role || undefined,
-        }
-      : null;
-  const priorSessions = (a.nativeSessions ?? []).filter(
-    (s) => !currentNative || s.executor !== currentNative.executor || s.nativeId !== currentNative.nativeId,
-  );
+  const { current: currentNative, prior: priorSessions, role: nativeRole } = agentNativeSessions(a);
   const totalNativeSessions = (currentNative ? 1 : 0) + priorSessions.length;
 
   const owned = collectAgentRuntimeSessions({ terminals, browserSessions, computerSessions }, a.id, t);
@@ -2599,14 +2589,14 @@ const AgentStructure = memo(function AgentStructure({
                   executor={currentNative.executor}
                   executorName={label.execName(currentNative.executor)}
                   nativeId={currentNative.nativeId}
-                  tag={currentNative.tag ?? (priorSessions.length > 0 ? t("right.sessionCurrent") : undefined)}
-                  tagTone={currentNative.tag ? "muted" : "ok"}
+                  tag={nativeRole ?? (priorSessions.length > 0 ? t("right.sessionCurrent") : undefined)}
+                  tagTone={nativeRole ? "muted" : "ok"}
                   active
                 />
               ) : null}
               {priorSessions.map((s) => (
                 <SessionIdBadge
-                  key={`${s.executor}:${s.nativeId}`}
+                  key={nativeSessionKey(s)}
                   variant="row"
                   executor={s.executor}
                   executorName={label.execName(s.executor)}

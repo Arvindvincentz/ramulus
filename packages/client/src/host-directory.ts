@@ -50,10 +50,12 @@ import {
   isHostFsWorkspaceId,
   isPetFsWorkspaceId,
   type KnowledgeSource,
+  type NativeRef,
   type NotificationClearInput,
   type NotificationListResponse,
   type NotificationReadAllInput,
   type NotificationRecord,
+  type PendingNativeFork,
   type PetArtifact,
   type PetCompactionProposal,
   type PetDelegation,
@@ -600,6 +602,7 @@ function mapResourceFields(
           key === "target" ||
           key === "patch" ||
           key === "behavior" ||
+          key === "nativeRef" ||
           key === "carriedContext" ||
           key === "createWorktree") &&
         field !== null &&
@@ -1095,14 +1098,40 @@ export function createHostDirectoryStore(
     };
   }
 
+  // Keep runtime-owned IDs opaque. Only the executor belongs to the directory namespace.
+  function scopeNativeRef<T extends NativeRef>(ref: T, source: string): T {
+    return { ...ref, executor: scoped(source, ref.executor) };
+  }
+
+  function scopeNativeFork(fork: PendingNativeFork, source: string): PendingNativeFork {
+    return { ...fork, sourceNativeRef: scopeNativeRef(fork.sourceNativeRef, source) };
+  }
+
   function scopeAgent(a: Agent, source: string): Agent {
     const id = (v: string) => scoped(source, v);
+    const pending = a.pendingExecutorSwitch;
     return {
       ...a,
       id: id(a.id),
       workspaceId: id(a.workspaceId),
       executor: id(a.executor),
       parentId: a.parentId && id(a.parentId),
+      nativeRef: a.nativeRef && scopeNativeRef(a.nativeRef, source),
+      ...(a.nativeSessions ? { nativeSessions: a.nativeSessions.map((s) => scopeNativeRef(s, source)) } : {}),
+      ...(a.pendingNativeFork ? { pendingNativeFork: scopeNativeFork(a.pendingNativeFork, source) } : {}),
+      ...(pending
+        ? {
+            pendingExecutorSwitch: {
+              ...pending,
+              fromExecutor: id(pending.fromExecutor),
+              fromNativeRef: pending.fromNativeRef && scopeNativeRef(pending.fromNativeRef, source),
+              ...(pending.fromPendingNativeFork
+                ? { fromPendingNativeFork: scopeNativeFork(pending.fromPendingNativeFork, source) }
+                : {}),
+              ...(pending.resumeTargetRef ? { resumeTargetRef: scopeNativeRef(pending.resumeTargetRef, source) } : {}),
+            },
+          }
+        : {}),
       ...(a.nativeSubagent
         ? { nativeSubagent: { ...a.nativeSubagent, ownerAgentId: id(a.nativeSubagent.ownerAgentId) } }
         : {}),
@@ -1281,55 +1310,7 @@ export function createHostDirectoryStore(
     const projectAgent = (a: Agent): Agent => {
       const hit = agentCache.get(a);
       if (hit) return hit;
-      const next: Agent = {
-        ...a,
-        id: id(a.id),
-        workspaceId: id(a.workspaceId),
-        executor: id(a.executor),
-        parentId: a.parentId && id(a.parentId),
-        ...(a.nativeSubagent
-          ? { nativeSubagent: { ...a.nativeSubagent, ownerAgentId: id(a.nativeSubagent.ownerAgentId) } }
-          : {}),
-        forkOf: a.forkOf && id(a.forkOf),
-        ...(a.forkSourceTurnId ? { forkSourceTurnId: id(a.forkSourceTurnId) } : {}),
-        ...(a.autoResumeState
-          ? { autoResumeState: { ...a.autoResumeState, rootTurnId: id(a.autoResumeState.rootTurnId) } }
-          : {}),
-        ...(a.coordinationId ? { coordinationId: id(a.coordinationId) } : {}),
-        ...(a.assignmentId ? { assignmentId: id(a.assignmentId) } : {}),
-        ...(a.nativeSessions
-          ? {
-              nativeSessions: a.nativeSessions.map((s) => ({
-                ...s,
-                executor: id(s.executor),
-              })),
-            }
-          : {}),
-        ...(a.pendingExecutorSwitch
-          ? {
-              pendingExecutorSwitch: {
-                ...a.pendingExecutorSwitch,
-                fromExecutor: id(a.pendingExecutorSwitch.fromExecutor),
-                ...(a.pendingExecutorSwitch.fromNativeRef
-                  ? {
-                      fromNativeRef: {
-                        ...a.pendingExecutorSwitch.fromNativeRef,
-                        executor: id(a.pendingExecutorSwitch.fromNativeRef.executor),
-                      },
-                    }
-                  : {}),
-                ...(a.pendingExecutorSwitch.resumeTargetRef
-                  ? {
-                      resumeTargetRef: {
-                        ...a.pendingExecutorSwitch.resumeTargetRef,
-                        executor: id(a.pendingExecutorSwitch.resumeTargetRef.executor),
-                      },
-                    }
-                  : {}),
-              },
-            }
-          : {}),
-      };
+      const next = scopeAgent(a, source);
       agentCache.set(a, next);
       return next;
     };

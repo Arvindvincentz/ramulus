@@ -1,7 +1,7 @@
 // Component & anti-corruption tests for M4 Workbench orchestration cards,
 // standalone interactive GraphView, Worktree Family switcher, and full Library activation.
 
-import { createHostStore } from "@ramulus/client";
+import { createHostDirectoryStore, createHostStore } from "@ramulus/client";
 import type { Item, Turn } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -924,7 +924,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
         ),
       };
     };
-    const store = createHostStore(client);
+    const store = createHostDirectoryStore(client, () => fetch);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
 
@@ -961,6 +961,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
         expect(rightSidebar.querySelector('.struct-perm-pill[data-perm="full"]')).not.toBeNull();
         const sessionRows = rightSidebar.querySelectorAll(".rm-session-badge.is-row");
         expect(sessionRows).toHaveLength(2);
+        expect(sessionRows[0]?.querySelector(".rm-session-badge-exec")?.textContent).toBe("Codex");
         expect(within(rightSidebar).getByText("当前")).toBeTruthy();
         expect(within(rightSidebar).getByText("可续接")).toBeTruthy();
         expect(within(rightSidebar).getByText("7200eb2a…223f")).toBeTruthy();
@@ -969,7 +970,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
         expect(within(rightSidebar).queryByText("访问权限与配额")).toBeNull();
       });
     } finally {
-      store.stop();
+      store.dispose?.();
       client.dispose();
     }
   }, 30_000);
