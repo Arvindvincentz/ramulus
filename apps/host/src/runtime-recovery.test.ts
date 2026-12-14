@@ -953,3 +953,232 @@ it("persists structured error diagnostics, live retryNotice lifecycle, failed tu
   await expect.poll(() => host.repo.items(agentId).filter((i) => i.kind === "error")).toHaveLength(3);
   expect(host.executors.list().find((e) => e.id === adapter.id)?.readiness.status).toBe("ready");
 });
+
+it("recovers seamlessly from session_expired on an unmaterialized 0-turn session while still surfacing session_expired for real history and imported sessions", async () => {
+  const cfg = config();
+  const { host, adapter, create } = await open(cfg);
+  const wsId = create.workspaceId;
+
+  let startCalls = 0;
+  let resumeCalls = 0;
+  const origStart = adapter.start;
+  adapter.start = async (opts) => {
+    startCalls++;
+    return origStart(opts);
+  };
+  adapter.resume = async (ref) => {
+    resumeCalls++;
+    throw new AgentError("session_expired", `Codex could not find native thread ${ref.nativeId}: no rollout found`);
+  };
+
+  // (a) 0-turn agent with an unmaterialized nativeRef (lastSyncedTurnIndex: 0) reopened before Turn 1:
+  //     resume() fails with session_expired -> seamlessly clears stale nativeRef, falls back to start(), and completes Turn 1.
+  const zeroTurnAgentId = "a-zero-turn-unmaterialized";
+  const now = Date.now();
+  host.repo.write(() => {
+    host.repo.saveAgent({
+      id: zeroTurnAgentId,
+      workspaceId: wsId,
+      title: "Prewarmed 0-Turn Agent",
+      executor: adapter.id,
+      model: null,
+      effort: null,
+      permissionMode: "ask",
+      parentId: null,
+      forkOf: null,
+      state: "idle",
+      attention: null,
+      unread: false,
+      archived: false,
+      archivedAt: null,
+      pinned: false,
+      nativeRef: { executor: adapter.id, nativeId: "stale-unmaterialized-0" },
+      nativeSessions: [
+        {
+          executor: adapter.id,
+          nativeId: "stale-unmaterialized-0",
+          lastSyncedTurnIndex: 0,
+          lastSyncedTurnId: null,
+          resumable: true,
+          updatedAt: now,
+        },
+      ],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const sendZeroTurn = await executeCommand(host, {
+    type: "agent.send",
+    commandId: "send-zero-turn-1",
+    agentId: zeroTurnAgentId,
+    text: "Hello Turn 1",
+    mentions: [],
+    mode: "queue",
+  });
+  expect(sendZeroTurn.status).toBe("accepted");
+  const recoveredSession = await adapter.waitForSend(1);
+  expect(resumeCalls).toBe(1);
+  expect(startCalls).toBe(1);
+  expect(recoveredSession.resumedFrom).toBeNull();
+  expect(recoveredSession.sent).toEqual([{ text: "Hello Turn 1", mentions: [] }]);
+
+  recoveredSession.emit({ type: "text.done", key: "m1", text: "Recovered cleanly!" });
+  recoveredSession.emit({ type: "turn.done", status: "completed", message: null });
+  await expect.poll(() => host.repo.agent(zeroTurnAgentId)?.state).toBe("idle");
+  const afterZeroTurn = host.repo.agent(zeroTurnAgentId);
+  expect(afterZeroTurn?.nativeRef).toEqual(recoveredSession.nativeRef());
+  expect(afterZeroTurn?.nativeSessions?.some((s) => s.nativeId === "stale-unmaterialized-0")).toBe(false);
+  expect(
+    afterZeroTurn?.nativeSessions?.some(
+      (s) => s.nativeId === recoveredSession.nativeRef()?.nativeId && s.lastSyncedTurnIndex === 1,
+    ),
+  ).toBe(true);
+
+  // (b1) Agent WITH a prior real turn (Turn 1 completed above): closing idle session and sending Turn 2
+  //      MUST surface session_expired and MUST NOT silently call start() or drop real history!
+  await recoveredSession.close();
+  await expect.poll(() => host.runtime.warmIdleSessionCount()).toBe(0);
+  const startCallsBeforeTurn2 = startCalls;
+  const sendTurn2 = await executeCommand(host, {
+    type: "agent.send",
+    commandId: "send-turn-2-expired",
+    agentId: zeroTurnAgentId,
+    text: "Follow-up after real history",
+    mentions: [],
+    mode: "queue",
+  });
+  expect(sendTurn2.status).toBe("accepted");
+  await expect.poll(() => host.repo.agent(zeroTurnAgentId)?.state).toBe("failed");
+  expect(startCalls).toBe(startCallsBeforeTurn2);
+  expect(host.repo.items(zeroTurnAgentId)).toContainEqual(
+    expect.objectContaining({ kind: "error", code: "session_expired" }),
+  );
+
+  // (b2) Imported native session (even when 0 local turns were hydrated) MUST ALSO surface session_expired!
+  adapter.readNativeHistory = async () => [];
+  const imported = await host.runtime.importNativeSession(wsId, adapter.id, "imported-native-thread-1", "Imported");
+  const startCallsBeforeImported = startCalls;
+  const sendImported = await executeCommand(host, {
+    type: "agent.send",
+    commandId: "send-imported-expired",
+    agentId: imported.agentId,
+    text: "Continue imported thread",
+    mentions: [],
+    mode: "queue",
+  });
+  expect(sendImported.status).toBe("accepted");
+  await expect.poll(() => host.repo.agent(imported.agentId)?.state).toBe("failed");
+  expect(startCalls).toBe(startCallsBeforeImported);
+  expect(host.repo.items(imported.agentId)).toContainEqual(
+    expect.objectContaining({ kind: "error", code: "session_expired" }),
+  );
+  expect(host.repo.agent(imported.agentId)?.nativeRef).toEqual({
+    executor: adapter.id,
+    nativeId: "imported-native-thread-1",
+  });
+
+  // (a2) Raced setting change during Turn 1 cold start before send(): initial start() persists nativeRef
+  //      with lastSyncedTurnIndex: 0; reopen calls resume() -> session_expired -> seamlessly starts fresh and completes Turn 1.
+  const resumeCallsBeforeRaced = resumeCalls;
+  const startCallsBeforeRaced = startCalls;
+  let racedTriggered = false;
+  const wrappedStart = adapter.start;
+  adapter.start = async (opts) => {
+    const s = await wrappedStart(opts);
+    if (!racedTriggered) {
+      const target = host.repo.agents().find((a) => a.title === "Raced Turn 1 prompt");
+      if (target) {
+        racedTriggered = true;
+        host.repo.write(() => host.repo.saveAgent({ ...target, model: "gpt-6-luna" }));
+      }
+    }
+    return s;
+  };
+  const racedAgentId = admitted(
+    await executeCommand(host, {
+      ...create,
+      commandId: "create-raced-turn-1",
+      text: "Raced Turn 1 prompt",
+    }),
+  );
+  await expect.poll(() => host.repo.agent(racedAgentId)?.state).toBe("running");
+  await expect.poll(() => startCalls).toBe(startCallsBeforeRaced + 2);
+  expect(racedTriggered).toBe(true);
+  expect(resumeCalls).toBe(resumeCallsBeforeRaced + 1);
+  const racedSession = await adapter.waitForSend(adapter.sessions.length);
+  expect(racedSession.sent).toEqual([{ text: "Raced Turn 1 prompt", mentions: [] }]);
+  racedSession.emit({ type: "text.done", key: "raced-1", text: "Raced Turn 1 done" });
+  racedSession.emit({ type: "turn.done", status: "completed", message: null });
+  await expect.poll(() => host.repo.agent(racedAgentId)?.state).toBe("idle");
+});
+
+it("does not kill a brand-new 0-turn session when the CLI updates its own watched config during startup, and keeps lastSyncedTurnIndex=0 on pre-send session.ref", async () => {
+  const codexHome = mkdtempSync(join(tmpdir(), "ramulus-codex-self-write-"));
+  cleanup.push(() => rmSync(codexHome, { recursive: true, force: true }));
+  const configPath = join(codexHome, "config.toml");
+  writeFileSync(configPath, 'model = "gpt-6-luna"\n');
+
+  const cfg = config();
+  const adapter = createControlledAdapter("codex");
+  const prevCodexHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = codexHome;
+  cleanup.push(() => {
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = prevCodexHome;
+  });
+
+  let startCalls = 0;
+  let resumeCalls = 0;
+  const origStart = adapter.start;
+  adapter.start = async (opts) => {
+    startCalls++;
+    // Simulate Codex writing workspace trust into `~/.codex/config.toml` during `thread/start`.
+    writeFileSync(
+      configPath,
+      `${readFileSync(configPath, "utf8")}\n[projects."/ws/${startCalls}"]\ntrust_level = "trusted"\n`,
+    );
+    const s = (await origStart(opts)) as ControlledSession;
+    // Emit `session.ref` immediately upon open (as real CodexSession does) before `send()`.
+    const ref = s.nativeRef();
+    if (ref) s.emit({ type: "session.ref", ref });
+    return s;
+  };
+  adapter.resume = async (ref) => {
+    resumeCalls++;
+    throw new AgentError("session_expired", `Codex could not find native thread ${ref.nativeId}: no rollout found`);
+  };
+
+  const host = createHost(cfg, { adapters: [adapter], probeOnStart: false });
+  cleanup.push(async () => {
+    if (host.repo.db.open) await host.close();
+  });
+  await host.executors.refresh();
+  const ws = host.repo.workspaces().find((w) => w.role === "home");
+  if (!ws) throw new Error("Missing personal Workspace");
+  const wsId = ws.id;
+
+  const agentId = admitted(
+    await executeCommand(host, {
+      type: "agent.create",
+      commandId: "create-self-write",
+      workspaceId: wsId,
+      executor: "codex",
+      model: "auto/gpt-6-luna",
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "First turn after config self-write",
+      mentions: [],
+    }),
+  );
+
+  // Must deliver Turn 1 on the very first session without killing it or calling resume().
+  const session = await adapter.waitForSend(1);
+  expect(startCalls).toBe(1);
+  expect(resumeCalls).toBe(0);
+  expect(host.repo.agent(agentId)?.nativeSessions?.[0]?.lastSyncedTurnIndex).toBe(0);
+  session.emit({ type: "text.done", key: "k1", text: "Delivered cleanly on Turn 1" });
+  session.emit({ type: "turn.done", status: "completed", message: null });
+  await expect.poll(() => host.repo.agent(agentId)?.state).toBe("idle");
+});

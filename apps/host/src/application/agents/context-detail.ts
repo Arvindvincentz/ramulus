@@ -6,6 +6,7 @@ import { resolve, sep } from "node:path";
 import { redact } from "@ramulus/agents";
 import {
   type Agent,
+  type AgentCapabilities,
   type AgentContextDetail,
   type AgentContextView,
   type ContextCarriedEvent,
@@ -23,6 +24,7 @@ import {
 } from "@ramulus/core";
 import { type LibraryCatalogService, resolveEntryResource } from "../library/catalog.ts";
 import type { CommandStore } from "../ports.ts";
+import type { Executors } from "./executors.ts";
 
 const MAX_MENTION_STAT_BYTES = 2 * 1024 * 1024;
 const IMAGE_ATTACHMENT_TOKEN_ESTIMATE = 1000;
@@ -118,7 +120,25 @@ function extractTrailingExtraInstructions(adoption: LibraryAdoption | null): str
   return "";
 }
 
-function resolveInstructionDelivery(executor: string): NonNullable<AgentContextDetail["instructionDelivery"]> {
+export function resolveInstructionDelivery(
+  executor: string,
+  capabilities?: Pick<AgentCapabilities, "skillInjectionMode"> | null,
+): NonNullable<AgentContextDetail["instructionDelivery"]> {
+  switch (capabilities?.skillInjectionMode) {
+    case "builtin":
+      return "builtin_system_prompt";
+    case "native-root":
+    case "native-flag":
+      return "native_system_append";
+    case "native-config":
+    case "isolated-home":
+      return "native_config";
+    case "acp-meta":
+      return "acp_meta";
+    case "prompt-fallback":
+    case "env-only":
+      return "prompt_fallback";
+  }
   if (executor === "claude" || executor === "codex" || executor === "pi") return "native_system_append";
   if (executor === "opencode" || executor === "gemini") return "native_config";
   if (executor === "agy" || executor === "grok") return "acp_meta";
@@ -144,6 +164,8 @@ function extractFrozenLibraryInstructions(adoption: LibraryAdoption | null): str
 export interface BuildAgentContextDetailDeps {
   repo: CommandStore;
   libraryCatalog: LibraryCatalogService;
+  executors?: Pick<Executors, "info" | "adapter"> | undefined;
+  capabilities?: Pick<AgentCapabilities, "skillInjectionMode"> | null | undefined;
   mcpHealth?: { getAllHealth(): McpHealthReport[] } | undefined;
   now?: (() => number) | undefined;
 }
@@ -591,11 +613,17 @@ export function buildAgentContextDetail(
   const observableTotal = instructionsTokens + carriedContextTokens + conversationTokens + toolOutputsTokens;
   const externalRuntimeTokens = rawWindowUsed > observableTotal ? rawWindowUsed - observableTotal : 0;
 
+  const capabilities =
+    deps.capabilities ??
+    deps.executors?.info(agent.executor)?.capabilities ??
+    deps.executors?.adapter(agent.executor)?.capabilities() ??
+    null;
+
   return {
     base,
     capturedAt: now(),
     isBuiltInExecutor,
-    instructionDelivery: resolveInstructionDelivery(agent.executor),
+    instructionDelivery: resolveInstructionDelivery(agent.executor, capabilities),
     snapshotAdoptedAt: adoptionRaw?.adoptedAt ?? agent.createdAt,
     snapshotDrifted,
     accounting: {

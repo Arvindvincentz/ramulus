@@ -221,10 +221,23 @@ function mcpUsesEnvPlaceholders(server: LibraryMcp): boolean {
 function formatJsonMcpEntry(
   format: NonNullable<NativeSyncTargetSpec["mcp"]>["format"],
   server: LibraryMcp,
-  options: { overrideUrl?: string; supportsDisabledTools?: boolean; supportsEnvPlaceholder?: boolean } = {},
+  options: {
+    executor?: string;
+    overrideUrl?: string;
+    supportsDisabledTools?: boolean;
+    supportsStartupTimeout?: boolean;
+    supportsEnvPlaceholder?: boolean;
+  } = {},
 ): Record<string, unknown> {
+  const isPi = options.executor === "pi";
   const supportsDisabledTools = options.supportsDisabledTools ?? format === "gemini";
+  const supportsStartupTimeout = options.supportsStartupTimeout ?? false;
   const supportsEnvPlaceholder = options.supportsEnvPlaceholder ?? true;
+  const piToolExposure =
+    isPi && supportsDisabledTools && server.disabledTools?.length
+      ? Object.fromEntries(server.disabledTools.map((tool) => [tool, "hidden"]))
+      : undefined;
+  const piTimeout = isPi && supportsStartupTimeout && server.startupTimeoutSec ? server.startupTimeoutSec : undefined;
 
   if (options.overrideUrl) {
     if (format === "opencode") return { type: "remote", url: options.overrideUrl, enabled: true };
@@ -258,8 +271,13 @@ function formatJsonMcpEntry(
     if (format === "gemini" && server.disabledTools?.length) {
       base.excludeTools = server.disabledTools;
     }
-    if (format === "standard" && supportsDisabledTools && server.disabledTools?.length) {
+    if (piToolExposure) {
+      base.toolExposure = piToolExposure;
+    } else if (format === "standard" && supportsDisabledTools && server.disabledTools?.length) {
       base.disabledTools = server.disabledTools;
+    }
+    if (piTimeout) {
+      base.timeout = piTimeout;
     }
     return base;
   }
@@ -312,9 +330,12 @@ function formatJsonMcpEntry(
     type: server.transport,
     url: server.url,
     ...(Object.keys(headers).length ? { headers } : {}),
-    ...(format === "standard" && supportsDisabledTools && server.disabledTools?.length
-      ? { disabledTools: server.disabledTools }
-      : {}),
+    ...(piToolExposure
+      ? { toolExposure: piToolExposure }
+      : format === "standard" && supportsDisabledTools && server.disabledTools?.length
+        ? { disabledTools: server.disabledTools }
+        : {}),
+    ...(piTimeout ? { timeout: piTimeout } : {}),
   };
 }
 
@@ -2692,8 +2713,10 @@ export class NativeSyncService {
 
     for (const item of directEntries) {
       const formatted = formatJsonMcpEntry(mcpSpec.format, item.server, {
+        executor: spec.executor,
         ...(item.overrideUrl ? { overrideUrl: item.overrideUrl } : {}),
         supportsDisabledTools: mcpSpec.supportsDisabledTools,
+        supportsStartupTimeout: mcpSpec.supportsStartupTimeout,
         supportsEnvPlaceholder: mcpSpec.supportsEnvPlaceholder,
       });
       const formattedHash = sha256Hex(JSON.stringify(formatted));

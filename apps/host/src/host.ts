@@ -12,7 +12,6 @@ import {
 import {
   type Agent,
   type AgentAdapter,
-  type AgentCapabilities,
   type AttentionKind,
   type BrowserSession,
   type ComputerSession,
@@ -122,7 +121,11 @@ import { LocalVoiceManager, type VoiceExecFileFn } from "./voice/stt-manager.ts"
 import type { EdgeSynthesizeFn } from "./voice/tts-service.ts";
 import { invalidateChangesCache } from "./workspace/changes-cache.ts";
 import { CheckpointService } from "./workspace/checkpoints.ts";
-import { createWorkspaceMetadataCache, resolveWorkspaceDirectory } from "./workspace/directory.ts";
+import {
+  createWorkspaceMetadataCache,
+  readWorkspaceDetails,
+  resolveWorkspaceDirectory,
+} from "./workspace/directory.ts";
 import { GitHubAvatarService } from "./workspace/github-avatar.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
 import { Terminals } from "./workspace/terminals.ts";
@@ -1136,6 +1139,10 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     profileCatalog,
     hostId,
     hostName: config.hostName,
+    resolveWritableRoots: (dir) => {
+      const details = readWorkspaceDetails(dir);
+      return details.worktree && details.git?.gitCommonDir ? [details.git.gitCommonDir] : undefined;
+    },
     dataEpoch: identity.identity.dataEpoch,
     dataDir: config.dataDir,
     companionsDir,
@@ -1753,9 +1760,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         return item;
       };
 
-      const probedCaps = executors.info(agent.executor)?.capabilities as
-        | (AgentCapabilities & { mcpCapabilities?: { http?: boolean; sse?: boolean } })
-        | undefined;
+      const probedCaps = executors.info(agent.executor)?.capabilities;
       const nativeSyncSpec = getNativeSyncSpec(agent.executor);
       const executorSupportsHttpMcp =
         probedCaps?.mcpCapabilities?.http === false

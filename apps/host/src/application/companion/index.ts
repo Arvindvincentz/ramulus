@@ -157,6 +157,7 @@ export function createCompanionHostModule(options: {
   mcpRouter?: McpRouterService | null;
   skillsSource?: SkillsSourceService | null;
   getLocalHostBaseUrl?: () => string | null;
+  resolveWritableRoots?: (dir: string) => string[] | undefined;
   fetchImpl?: typeof fetch;
   now?: () => number;
   privateWakeCoalesceMs?: number;
@@ -206,6 +207,7 @@ export function createCompanionHostModule(options: {
     hostId: options.hostId,
     dataDir: options.dataDir,
     ...(options.getLocalHostBaseUrl ? { getLocalHostBaseUrl: options.getLocalHostBaseUrl } : {}),
+    ...(options.resolveWritableRoots ? { resolveWritableRoots: options.resolveWritableRoots } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.privateWakeCoalesceMs !== undefined ? { privateWakeCoalesceMs: options.privateWakeCoalesceMs } : {}),
   });

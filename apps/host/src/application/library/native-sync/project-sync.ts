@@ -225,10 +225,17 @@ function resolveEffectiveProjectMcp(server: LibraryMcp): LibraryMcp {
 function formatProjectMcpJson(
   format: NonNullable<NativeSyncTargetSpec["mcp"]>["format"],
   rawServer: LibraryMcp,
-  options: { supportsDisabledTools?: boolean } = {},
+  options: { executor?: string; supportsDisabledTools?: boolean; supportsStartupTimeout?: boolean } = {},
 ): Record<string, unknown> {
   const server = resolveEffectiveProjectMcp(rawServer);
+  const isPi = options.executor === "pi";
   const supportsDisabledTools = options.supportsDisabledTools ?? format === "gemini";
+  const supportsStartupTimeout = options.supportsStartupTimeout ?? false;
+  const piToolExposure =
+    isPi && supportsDisabledTools && server.disabledTools?.length
+      ? Object.fromEntries(server.disabledTools.map((tool) => [tool, "hidden"]))
+      : undefined;
+  const piTimeout = isPi && supportsStartupTimeout && server.startupTimeoutSec ? server.startupTimeoutSec : undefined;
   if (server.transport === "stdio") {
     const envObj: Record<string, string> = {};
     for (const e of server.env) {
@@ -248,9 +255,12 @@ function formatProjectMcpJson(
       args: server.args,
       ...(Object.keys(envObj).length ? { env: envObj } : {}),
       ...(format === "gemini" && server.disabledTools?.length ? { excludeTools: server.disabledTools } : {}),
-      ...(format === "standard" && supportsDisabledTools && server.disabledTools?.length
-        ? { disabledTools: server.disabledTools }
-        : {}),
+      ...(piToolExposure
+        ? { toolExposure: piToolExposure }
+        : format === "standard" && supportsDisabledTools && server.disabledTools?.length
+          ? { disabledTools: server.disabledTools }
+          : {}),
+      ...(piTimeout ? { timeout: piTimeout } : {}),
     };
   }
   const headers: Record<string, string> = {};
@@ -276,9 +286,12 @@ function formatProjectMcpJson(
     type: server.transport,
     url: server.url,
     ...(Object.keys(headers).length ? { headers } : {}),
-    ...(format === "standard" && supportsDisabledTools && server.disabledTools?.length
-      ? { disabledTools: server.disabledTools }
-      : {}),
+    ...(piToolExposure
+      ? { toolExposure: piToolExposure }
+      : format === "standard" && supportsDisabledTools && server.disabledTools?.length
+        ? { disabledTools: server.disabledTools }
+        : {}),
+    ...(piTimeout ? { timeout: piTimeout } : {}),
   };
 }
 
@@ -745,6 +758,7 @@ export class ProjectSyncService {
     // 2. JSON project MCP files (`.mcp.json`, `opencode.json`, `.gemini/settings.json`, `.pi/mcp.json`, etc.)
     const containerKey = mcpSpec.format === "opencode" ? "mcp" : "mcpServers";
     const supportsDisabledTools = spec.mcp?.supportsDisabledTools === true;
+    const supportsStartupTimeout = spec.mcp?.supportsStartupTimeout === true;
     const openCodeDesiredDeny = new Map<string, string>();
     if (mcpSpec.format === "opencode") {
       for (const { entry, resource } of items) {
@@ -772,7 +786,11 @@ export class ProjectSyncService {
         for (const { resource } of items) {
           const prev = prevServerRecs.find((r) => r.entryKey === resource.name);
           if (Object.hasOwn(container, resource.name) && !prev) continue; // never overwrite repo's own server
-          container[resource.name] = formatProjectMcpJson(mcpSpec.format, resource.server, { supportsDisabledTools });
+          container[resource.name] = formatProjectMcpJson(mcpSpec.format, resource.server, {
+            executor: spec.executor,
+            supportsDisabledTools,
+            supportsStartupTimeout,
+          });
         }
         if (Object.keys(container).length > 0) {
           root[containerKey] = container;
