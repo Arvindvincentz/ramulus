@@ -1819,6 +1819,19 @@ export function AccountsPage({
                 b.target.profileId === prof.id,
             );
             const exec = executors.find((e) => rawExecId(e.id) === prof.executor);
+            const execInstalled = Boolean(exec && exec.readiness.status !== "not-installed");
+            const profAcct = prof.lastAccountSummary;
+            const profSignedIn = Boolean(profAcct && profAcct.status !== "expired" && profAcct.status !== "invalid");
+            const profStatusBadge =
+              profAcct?.status === "expired"
+                ? { cls: "err", label: t("accounts.statusExpired") }
+                : profAcct?.status === "invalid"
+                  ? { cls: "err", label: t("accounts.poolStatusInvalid") }
+                  : profAcct?.status === "rate_limited"
+                    ? { cls: "att", label: t("accounts.statusRateLimited") }
+                    : profSignedIn
+                      ? { cls: "ok", label: t("set.agents.ready") }
+                      : null;
             const profileScopedBindings = bindings.filter(
               (b) =>
                 b.executor === prof.executor &&
@@ -1928,13 +1941,16 @@ export function AccountsPage({
                 <div className="rt">
                   <div className="rt-title">
                     <b>{prof.name}</b>
+                    {profStatusBadge ? (
+                      <span className={`set-status ${profStatusBadge.cls}`}>{profStatusBadge.label}</span>
+                    ) : null}
                     <span className={`ag-prov-badge${prof.mode === "managed" ? " is-native" : ""}`}>
                       {prof.mode === "managed" ? t("accounts.profileManaged") : t("accounts.profileExternal")}
                     </span>
                     {prof.vaultSecretBacked ? (
                       <span className="ag-prov-badge is-native">{t("accounts.profileVaultBadge")}</span>
                     ) : null}
-                    {isDefault ? <span className="set-status ok">{t("accounts.profileBindDefault")}</span> : null}
+                    {isDefault ? <span className="set-status ok">{t("accounts.scopeDefault")}</span> : null}
                   </div>
                   <span className="set-sub mono" style={{ overflowWrap: "anywhere" }}>
                     {prof.lastAccountSummary?.displayName ??
@@ -1973,10 +1989,10 @@ export function AccountsPage({
                 </div>
                 {canAuth ? (
                   <div className="ctl" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                    {exec ? (
+                    {exec && execInstalled ? (
                       <button
                         type="button"
-                        className="btn xs primary"
+                        className={`btn xs${profSignedIn || prof.vaultSecretBacked ? "" : " primary"}`}
                         onClick={() =>
                           openAuthWizard(api, {
                             executor: exec,
@@ -1986,7 +2002,7 @@ export function AccountsPage({
                           })
                         }
                       >
-                        {t("accounts.profileLogin")}
+                        {profSignedIn ? t("accounts.relogin") : t("accounts.profileLogin")}
                       </button>
                     ) : null}
                     <button
@@ -2033,6 +2049,7 @@ export function AccountsPage({
           credentials={credentials}
           bindings={bindings}
           executors={executors}
+          quotas={quotas.data ?? []}
           projects={projects}
           workspaces={workspaces}
         />

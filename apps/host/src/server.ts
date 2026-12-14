@@ -6758,6 +6758,7 @@ export function createApp(
     const input = ProfileImportRequest.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import format");
     const result = await host.profileImport.import(input.data, c.req.raw.signal);
+    host.usage.invalidateQuotas();
     invalidateBinding(result.profile.executor, isDefaultProfile(result.profile.executor, result.profile.id));
     return c.json(result, result.updatedExisting ? 200 : 201);
   });
@@ -6788,7 +6789,9 @@ export function createApp(
     return ok ? c.json({ ok: true }) : fail(c, 404, "not_found", "Isolated account profile not found");
   });
   app.post(`${AccountVaultRoutes.profiles}/:id/probe`, async (c) => {
-    return c.json(await host.profiles.probe(c.req.param("id"), c.req.raw.signal));
+    const probed = await host.profiles.probe(c.req.param("id"), c.req.raw.signal);
+    host.usage.invalidateQuotas();
+    return c.json(probed);
   });
 
   app.get(AccountVaultRoutes.bindings, (c) => c.json(repo.executorBindings(c.req.query("executor") || undefined)));
@@ -6866,7 +6869,9 @@ export function createApp(
   });
   app.post(`${AccountVaultRoutes.pools}/:id/probe`, async (c) => {
     const force = c.req.query("force") === "true";
-    return c.json(await host.accountPools.probeAll(c.req.param("id"), c.req.raw.signal, { force }));
+    const probed = await host.accountPools.probeAll(c.req.param("id"), c.req.raw.signal, { force });
+    host.usage.invalidateQuotas();
+    return c.json(probed);
   });
   app.post(`${AccountVaultRoutes.pools}/:id/members/:memberId/clear-cooldown`, (c) => {
     return c.json(host.accountPools.clearCooldown(c.req.param("id"), c.req.param("memberId")));

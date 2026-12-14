@@ -3852,7 +3852,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     return this.parseRow<AgentProfile>(row, "agent_profiles");
   }
 
-  saveAgentProfile(profile: AgentProfile) {
+  saveAgentProfile(profile: AgentProfile, opts: { emit?: boolean } = {}) {
     this.db
       .stmt<[string, string, string, number, number]>(
         `INSERT INTO agent_profiles (id, executor, data, created_at, updated_at)
@@ -3860,12 +3860,20 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
          ON CONFLICT(id) DO UPDATE SET executor = excluded.executor, data = excluded.data, updated_at = excluded.updated_at`,
       )
       .run(profile.id, profile.executor, JSON.stringify(profile), profile.createdAt, profile.updatedAt);
-    this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    if (opts.emit !== false) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
   }
 
-  deleteAgentProfile(id: string) {
+  deleteAgentProfile(id: string, opts: { emit?: boolean } = {}) {
     const r = this.db.stmt<[string]>("DELETE FROM agent_profiles WHERE id = ?").run(id);
-    if (r.changes) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    if (r.changes && opts.emit !== false) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+  }
+
+  emitProfilesUpdated() {
+    if (this.pending) {
+      this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    } else {
+      this.write(() => this.emit({ type: "profiles.updated", profiles: this.agentProfiles() }));
+    }
   }
 
   // ── executor bindings ──
@@ -4118,6 +4126,14 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       .stmt<[string, string]>("DELETE FROM account_pool_member_health WHERE pool_id = ? AND member_id = ?")
       .run(poolId, memberId);
     if (r.changes) this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  emitAccountPoolsUpdated() {
+    if (this.pending) {
+      this.emit({ type: "pools.updated", pools: this.accountPools() });
+    } else {
+      this.write(() => this.emit({ type: "pools.updated", pools: this.accountPools() }));
+    }
   }
 
   // ── knowledge sources and spec ──

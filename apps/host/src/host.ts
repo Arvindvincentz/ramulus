@@ -1245,6 +1245,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     repo,
     profiles,
     vault,
+    executors,
+    onNativeRateLimit: (executor, rateLimits) => usage.seedExecutorRateLimit(executor, rateLimits),
+    onProbeComplete: () => usage.invalidateQuotas(),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   authResolver.setAccountPoolService(accountPools);

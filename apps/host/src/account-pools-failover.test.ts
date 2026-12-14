@@ -677,4 +677,49 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
     const snapJson = (await snapResp.json()) as { accountPools?: unknown[] };
     expect(snapJson.accountPools ?? []).toEqual([]);
   });
+
+  it("probes native_default members during pool probeAll and marks exhausted native defaults as cooling_down", async () => {
+    const h = await startPoolFixture({ executor: "codex" });
+    const adapter = h.host.executors.adapter("codex");
+    expect(adapter).toBeTruthy();
+    const resetsAt = Date.now() + 3_600_000;
+    const prevAuth = adapter!.auth;
+    (adapter as { auth?: typeof prevAuth }).auth = {
+      ...prevAuth,
+      probeProfile: async () => ({
+        state: "authenticated",
+        account: {
+          id: "native-codex",
+          provider: "openai",
+          source: "native_store",
+          authKind: "subscription_oauth",
+          status: "rate_limited",
+          email: "native@openai.test",
+          displayName: "Native Codex",
+          orgOrWorkspace: null,
+          plan: "Plus",
+          endpoint: null,
+          expiresAt: null,
+          rateLimits: {
+            windows: [{ id: "primary", label: "5-hour window", usedPercent: 100, resetsAt, textOnly: false }],
+            ordinaryUsageAllowed: false,
+            spendControlReached: false,
+            updatedAt: Date.now(),
+          },
+          isActive: true,
+        },
+      }),
+    };
+
+    const pool = await h.client.pools.create({
+      executor: "codex",
+      name: "Native Probe Pool",
+      strategy: "highest_headroom",
+      members: [{ target: { kind: "native_default" }, enabled: true, priority: 0, label: "Native Default" }],
+    });
+    const probed = await h.client.pools.probe(pool.id, { force: true });
+    const memberId = pool.members[0]!.id;
+    expect(probed.health?.[memberId]?.status).toBe("cooling_down");
+    expect(probed.health?.[memberId]?.cooldownUntil).toBe(resetsAt);
+  });
 });

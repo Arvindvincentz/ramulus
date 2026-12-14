@@ -103,7 +103,7 @@ export class ProfileService {
     return this.#repo.agentProfile(id);
   }
 
-  async create(input: AgentProfileCreateInput): Promise<AgentProfile> {
+  async create(input: AgentProfileCreateInput, opts: { emit?: boolean } = {}): Promise<AgentProfile> {
     const manifest = getAgentManifest(input.executor);
     if (!manifest || !manifest.profile.supported) {
       throw new ProfileError(
@@ -164,7 +164,7 @@ export class ProfileService {
       createdAt: now,
       updatedAt: now,
     };
-    this.#repo.write(() => this.#repo.saveAgentProfile(profile));
+    this.#repo.write(() => this.#repo.saveAgentProfile(profile, opts));
     return profile;
   }
 
@@ -251,7 +251,7 @@ export class ProfileService {
     return next;
   }
 
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string, opts: { emit?: boolean } = {}): Promise<boolean> {
     const existing = this.#repo.agentProfile(id);
     if (!existing) return false;
 
@@ -262,7 +262,7 @@ export class ProfileService {
           this.#repo.deleteExecutorBinding(binding.id);
         }
       }
-      this.#repo.deleteAgentProfile(id);
+      this.#repo.deleteAgentProfile(id, opts);
     });
     this.#probes.invalidate(id);
 
@@ -291,7 +291,7 @@ export class ProfileService {
     return true;
   }
 
-  async probe(id: string, signal?: AbortSignal): Promise<ProfileProbeResult> {
+  async probe(id: string, signal?: AbortSignal, opts: { emit?: boolean } = {}): Promise<ProfileProbeResult> {
     const profile = this.#repo.agentProfile(id);
     if (!profile) throw new ProfileError(404, "not_found", "Isolated account profile not found");
     const auth = this.#executors.adapter(profile.executor)?.auth;
@@ -320,7 +320,7 @@ export class ProfileService {
           ) {
             throw new ProfileError(409, "profile_changed", "Isolated account profile changed during the probe");
           }
-          this.#repo.saveAgentProfile({ ...current, lastAccountSummary: account, updatedAt: Date.now() });
+          this.#repo.saveAgentProfile({ ...current, lastAccountSummary: account, updatedAt: Date.now() }, opts);
         });
         return { state: result.state, account };
       },

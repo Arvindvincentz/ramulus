@@ -149,7 +149,7 @@ export function DiscoverAccountsWizardBody({
                     {r.probe.account?.email ?? r.probe.account?.displayName ?? r.profile.sourceHint ?? ""}
                   </span>
                   <span className={`set-status ${r.probe.state === "authenticated" ? "ok" : "att"}`}>
-                    {r.probe.state === "authenticated" ? "OK" : t("accounts.profileProbe")}
+                    {r.probe.state === "authenticated" ? t("set.agents.ready") : t("accounts.profileProbe")}
                   </span>
                 </div>
               ))}
@@ -173,7 +173,14 @@ export function DiscoverAccountsWizardBody({
 
   return (
     <WizardStep stepKey="select">
-      <WizardHead title={t("accounts.discoverTitle")} sub={t("accounts.discoverSub")} />
+      <WizardHead
+        title={
+          selectable.length > 0
+            ? t("accounts.discoverBannerTitle", { count: selectable.length })
+            : t("accounts.discoverBtn")
+        }
+        sub={t("accounts.discoverSub")}
+      />
       {candidates.length === 0 ? (
         <div className="notice" style={{ marginTop: 8 }}>
           <Icon name="info" cls="sm" />
@@ -321,6 +328,7 @@ export function ImportCredentialWizardBody({
     try {
       const text = await file.text();
       setRawPayload(text);
+      setPreview(null);
       setError(null);
     } catch (err) {
       setError(formatUserError(err, t));
@@ -464,7 +472,10 @@ export function ImportCredentialWizardBody({
                 id="acct-import-target"
                 className="input"
                 value={targetProfileId ?? ""}
-                onChange={(e) => setTargetProfileId(e.target.value || null)}
+                onChange={(e) => {
+                  setTargetProfileId(e.target.value || null);
+                  setPreview(null);
+                }}
               >
                 <option value="">{t("accounts.importTargetNew")}</option>
                 {managedForExecutor.map((p) => (
@@ -501,6 +512,7 @@ export function ImportCredentialWizardBody({
               placeholder={t("accounts.importPayloadPlaceholder")}
               onChange={(e) => {
                 setRawPayload(e.target.value);
+                setPreview(null);
                 setError(null);
               }}
             />

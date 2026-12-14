@@ -12,6 +12,8 @@ import {
   type HostCredential,
   isExecutorCompatibleWithProvider,
   type Project,
+  type UsageExecutorQuota,
+  usageExecutorDisplayName,
   type Workspace,
 } from "@ramulus/core";
 import { useMemo, useState } from "react";
@@ -68,12 +70,24 @@ function formatCooldownClock(ts: number | null | undefined, locale: string): str
   }
 }
 
+function execDisplayName(execId: string, executors: readonly ExecutorInfo[]): string {
+  return executors.find((e) => rawExecId(e.id) === execId)?.name ?? usageExecutorDisplayName(execId);
+}
+
+function nativeAccountSubtitle(execId: string, executors: readonly ExecutorInfo[]): string {
+  const ex = executors.find((e) => rawExecId(e.id) === execId);
+  const activeAcct = ex?.auth?.accounts.find((a) => a.isActive) ?? ex?.auth?.accounts[0];
+  return activeAcct?.email ?? activeAcct?.displayName ?? execDisplayName(execId, executors);
+}
+
 function describeTarget(
   target: AccountPoolMemberTarget,
   profiles: readonly AgentProfile[],
   credentials: readonly HostCredential[],
   t: T,
   explicitLabel?: string | null,
+  executorId?: string,
+  executors?: readonly ExecutorInfo[],
 ): { title: string; subtitle: string; kindLabel: string; profile: AgentProfile | null } {
   if (target.kind === "isolated_profile") {
     const prof = profiles.find((p) => p.id === target.profileId) ?? null;
@@ -101,16 +115,20 @@ function describeTarget(
       profile: null,
     };
   }
+  const nativeTitle = explicitLabel?.trim() || t("accounts.poolMemberNativeDefault");
+  const nativeSub =
+    executorId && executors ? nativeAccountSubtitle(executorId, executors) : t("accounts.poolMemberNativeDefault");
   return {
-    title: explicitLabel?.trim() || t("accounts.poolMemberNativeDefault"),
-    subtitle: t("accounts.poolMemberNativeDefault"),
+    title: nativeTitle,
+    subtitle: nativeSub,
     kindLabel: t("accounts.poolMemberNativeDefault"),
     profile: null,
   };
 }
 
-function memberQuotaSummary(prof: AgentProfile | null): { usedPercent: number; windowLabel: string } | null {
-  const windows = prof?.lastAccountSummary?.rateLimits?.windows ?? [];
+function pickWorstQuotaWindow(
+  windows: readonly { label: string; usedPercent: number; textOnly?: boolean | undefined }[],
+): { usedPercent: number; remainingPercent: number; windowLabel: string } | null {
   const pctWindows = windows.filter((w) => !w.textOnly && Number.isFinite(w.usedPercent));
   if (pctWindows.length === 0) return null;
   let worst = pctWindows[0];
@@ -118,10 +136,44 @@ function memberQuotaSummary(prof: AgentProfile | null): { usedPercent: number; w
   for (const w of pctWindows) {
     if (w.usedPercent > worst.usedPercent) worst = w;
   }
+  const usedPercent = Math.max(0, Math.min(100, Math.round(worst.usedPercent)));
   return {
-    usedPercent: Math.max(0, Math.min(100, Math.round(worst.usedPercent))),
+    usedPercent,
+    remainingPercent: Math.max(0, Math.min(100, 100 - usedPercent)),
     windowLabel: worst.label,
   };
+}
+
+function memberQuotaSummary(
+  member: AccountPoolMember,
+  poolExecutor: string,
+  prof: AgentProfile | null,
+  executors: readonly ExecutorInfo[],
+  quotas?: readonly UsageExecutorQuota[],
+): { usedPercent: number; remainingPercent: number; windowLabel: string } | null {
+  if (member.target.kind === "isolated_profile") {
+    const targetProfileId = member.target.profileId;
+    const fromProfile = pickWorstQuotaWindow(prof?.lastAccountSummary?.rateLimits?.windows ?? []);
+    if (fromProfile) return fromProfile;
+    const matchedQuota = quotas?.find((q) => q.profileId === targetProfileId);
+    return pickWorstQuotaWindow(matchedQuota?.windows ?? []);
+  }
+  if (member.target.kind === "native_default") {
+    const matchedQuota = quotas?.find(
+      (q) =>
+        q.executor === poolExecutor &&
+        q.profileId === null &&
+        q.gatewayLabel === null &&
+        q.source !== "host_vault" &&
+        q.windows.some((w) => !w.textOnly),
+    );
+    const fromQuota = pickWorstQuotaWindow(matchedQuota?.windows ?? []);
+    if (fromQuota) return fromQuota;
+    const ex = executors.find((e) => rawExecId(e.id) === poolExecutor);
+    const activeAcct = ex?.auth?.accounts.find((a) => a.isActive) ?? ex?.auth?.accounts[0];
+    return pickWorstQuotaWindow(activeAcct?.rateLimits?.windows ?? []);
+  }
+  return null;
 }
 
 function effectiveHealthStatus(
@@ -172,23 +224,40 @@ function AccountPoolWizard({
   const isEdit = Boolean(existing);
 
   const executorChoices = useMemo(() => {
-    const map = new Map<string, { id: string; name: string }>();
+    const profileExecs = new Set(profiles.map((p) => p.executor));
+    const map = new Map<string, { id: string; name: string; installed: boolean; hasProfiles: boolean }>();
     for (const ex of executors) {
+      if (ex.kind !== "external") continue;
       const id = rawExecId(ex.id);
-      if (!map.has(id)) map.set(id, { id, name: ex.name });
+      const installed = ex.readiness.status !== "not-installed";
+      if (!map.has(id)) {
+        map.set(id, { id, name: ex.name, installed, hasProfiles: profileExecs.has(id) });
+      }
     }
     for (const p of profiles) {
-      if (!map.has(p.executor)) map.set(p.executor, { id: p.executor, name: p.executor });
+      if (!map.has(p.executor)) {
+        map.set(p.executor, {
+          id: p.executor,
+          name: usageExecutorDisplayName(p.executor),
+          installed: false,
+          hasProfiles: true,
+        });
+      }
     }
     for (const fallback of [
       { id: "codex", name: "Codex" },
       { id: "claude", name: "Claude Code" },
       { id: "agy", name: "Antigravity" },
     ]) {
-      if (!map.has(fallback.id)) map.set(fallback.id, fallback);
+      if (!map.has(fallback.id)) {
+        map.set(fallback.id, { ...fallback, installed: false, hasProfiles: profileExecs.has(fallback.id) });
+      }
     }
     const preferredOrder = ["codex", "claude", "agy"];
     return [...map.values()].sort((a, b) => {
+      const aActive = a.installed || a.hasProfiles ? 1 : 0;
+      const bActive = b.installed || b.hasProfiles ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
       const ai = preferredOrder.indexOf(a.id);
       const bi = preferredOrder.indexOf(b.id);
       if (ai >= 0 && bi >= 0) return ai - bi;
@@ -221,7 +290,8 @@ function AccountPoolWizard({
         id: m.id,
         target: m.target,
         enabled: m.enabled,
-        label: m.label ?? describeTarget(m.target, profiles, credentials, t).title,
+        label:
+          m.label ?? describeTarget(m.target, profiles, credentials, t, undefined, existing.executor, executors).title,
       }));
     }
     return profiles
@@ -256,7 +326,7 @@ function AccountPoolWizard({
       list.push({
         target: nativeTarget,
         title: t("accounts.poolMemberNativeDefault"),
-        subtitle: executor,
+        subtitle: nativeAccountSubtitle(executor, executors),
         kindLabel: t("accounts.poolMemberNativeDefault"),
       });
     }
@@ -268,7 +338,7 @@ function AccountPoolWizard({
       list.push({ target, title: info.title, subtitle: info.subtitle, kindLabel: info.kindLabel });
     }
     return list;
-  }, [credentials, executor, profiles, selectedKeys, t]);
+  }, [credentials, executor, executors, profiles, selectedKeys, t]);
 
   const switchExecutor = (nextExec: string) => {
     if (isEdit || nextExec === executor) return;
@@ -372,10 +442,7 @@ function AccountPoolWizard({
       <WizardRail steps={railSteps} current={step} />
       {step === 0 ? (
         <WizardStep stepKey="basics">
-          <WizardHead
-            title={isEdit ? t("accounts.poolWizardTitleEdit") : t("accounts.poolWizardTitleNew")}
-            sub={t("accounts.poolWizardBasicsSub")}
-          />
+          <WizardHead title={t("accounts.poolWizardStepBasics")} sub={t("accounts.poolWizardBasicsSub")} />
           {!isEdit ? (
             <div className="field">
               <span className="field-l">{t("accounts.poolExecutorLabel")}</span>
@@ -448,10 +515,7 @@ function AccountPoolWizard({
         </WizardStep>
       ) : (
         <WizardStep stepKey="members">
-          <WizardHead
-            title={isEdit ? t("accounts.poolWizardTitleEdit") : t("accounts.poolWizardTitleNew")}
-            sub={t("accounts.poolWizardMembersSub")}
-          />
+          <WizardHead title={t("accounts.poolWizardStepMembers")} sub={t("accounts.poolWizardMembersSub")} />
           <div className="field">
             <span className="field-l">{t("accounts.poolMembersSelected", { count: members.length })}</span>
             {members.length === 0 ? (
@@ -463,7 +527,7 @@ function AccountPoolWizard({
               <div className="acct-wiz-member-list">
                 {members.map((m, idx) => {
                   const key = memberTargetKey(m.target);
-                  const info = describeTarget(m.target, profiles, credentials, t, m.label);
+                  const info = describeTarget(m.target, profiles, credentials, t, m.label, executor, executors);
                   return (
                     <div className="acct-wiz-member-row" key={key}>
                       <span className="acct-pool-rank">#{idx + 1}</span>
@@ -637,6 +701,7 @@ export interface AccountPoolsSectionProps {
   credentials: readonly HostCredential[];
   bindings: readonly ExecutorBinding[];
   executors: readonly ExecutorInfo[];
+  quotas?: readonly UsageExecutorQuota[];
   projects: readonly Project[];
   workspaces: readonly Workspace[];
 }
@@ -650,6 +715,7 @@ export function AccountPoolsSection({
   credentials,
   bindings,
   executors,
+  quotas,
   projects,
   workspaces,
 }: AccountPoolsSectionProps) {
@@ -681,6 +747,7 @@ export function AccountPoolsSection({
 
   const toggleDefaultPool = async (pool: AccountPool, isDefault: boolean) => {
     if (!targetClient.bindings) return;
+    const execName = execDisplayName(pool.executor, executors);
     try {
       if (isDefault) {
         const existing = bindings.find(
@@ -691,14 +758,14 @@ export function AccountPoolsSection({
             b.target.poolId === pool.id,
         );
         if (existing) await targetClient.bindings.remove(existing.id);
-        api.overlays.toast(t("accounts.poolUnboundDefaultToast", { executor: pool.executor }), { kind: "ok" });
+        api.overlays.toast(t("accounts.poolUnboundDefaultToast", { executor: execName }), { kind: "ok" });
       } else {
         await targetClient.bindings.upsert({
           executor: pool.executor,
           scope: { kind: "executor_default" },
           target: { kind: "account_pool", poolId: pool.id },
         });
-        api.overlays.toast(t("accounts.poolBoundDefaultToast", { name: pool.name, executor: pool.executor }), {
+        api.overlays.toast(t("accounts.poolBoundDefaultToast", { name: pool.name, executor: execName }), {
           kind: "ok",
         });
       }
@@ -884,7 +951,7 @@ export function AccountPoolsSection({
                       <span className="ag-prov-badge">
                         {t("accounts.poolMemberCount", { count: pool.members.length })}
                       </span>
-                      {isDefault ? <span className="set-status ok">{t("accounts.profileBindDefault")}</span> : null}
+                      {isDefault ? <span className="set-status ok">{t("accounts.scopeDefault")}</span> : null}
                     </div>
                     {scopedBindings.length > 0 ? (
                       <div className="acct-scope-chips" style={{ marginTop: 6 }}>
@@ -938,10 +1005,18 @@ export function AccountPoolsSection({
                 </div>
                 <div className="acct-pool-members">
                   {pool.members.map((member, idx) => {
-                    const info = describeTarget(member.target, profiles, credentials, t, member.label);
+                    const info = describeTarget(
+                      member.target,
+                      profiles,
+                      credentials,
+                      t,
+                      member.label,
+                      pool.executor,
+                      executors,
+                    );
                     const health = pool.health?.[member.id];
                     const status = effectiveHealthStatus(member, health, now);
-                    const quota = memberQuotaSummary(info.profile);
+                    const quota = memberQuotaSummary(member, pool.executor, info.profile, executors, quotas);
                     const cooldownKey = `${pool.id}:${member.id}`;
                     return (
                       <div className="acct-pool-member" key={member.id} data-pool-member-id={member.id}>
@@ -951,14 +1026,17 @@ export function AccountPoolsSection({
                           <span className="acct-pool-member-sub">{info.subtitle}</span>
                         </div>
                         {quota ? (
-                          <div className="acct-pool-quota-mini" title={`${quota.windowLabel}: ${quota.usedPercent}%`}>
+                          <div
+                            className="acct-pool-quota-mini"
+                            title={`${quota.windowLabel}: ${quota.remainingPercent}%`}
+                          >
                             <span className="acct-pool-quota-track" aria-hidden="true">
                               <span
-                                className={`acct-pool-quota-fill${quota.usedPercent >= 90 ? " is-crit" : quota.usedPercent >= 70 ? " is-warn" : ""}`}
-                                style={{ width: `${quota.usedPercent}%` }}
+                                className={`acct-pool-quota-fill${quota.remainingPercent <= 10 ? " is-crit" : quota.remainingPercent <= 30 ? " is-warn" : ""}`}
+                                style={{ width: `${quota.remainingPercent}%` }}
                               />
                             </span>
-                            <span className="acct-pool-quota-pct mono">{100 - quota.usedPercent}%</span>
+                            <span className="acct-pool-quota-pct mono">{quota.remainingPercent}%</span>
                           </div>
                         ) : null}
                         <div className="acct-pool-member-status">

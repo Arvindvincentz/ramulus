@@ -2239,7 +2239,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           delete isolatedEnv.ANTIGRAVITY_APP_DATA_DIR;
           const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
             env: isolatedEnv,
-            timeoutMs: 8_000,
+            timeoutMs: 16_000,
             ...(signal ? { signal } : {}),
           });
           return parseAgyUsageOutput(res.parsed);
@@ -2251,7 +2251,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       }
       const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
         env: sanitizeAgyChildEnv(env),
-        timeoutMs: 8_000,
+        timeoutMs: 16_000,
         ...(signal ? { signal } : {}),
       });
       return parseAgyUsageOutput(res.parsed);

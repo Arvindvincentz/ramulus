@@ -8,7 +8,9 @@ import type {
   AccountPoolMemberTarget,
   AccountPoolUpdateInput,
   AgentPoolLease,
+  RateLimitSummary,
 } from "@ramulus/core";
+import type { Executors } from "../application/agents/executors.ts";
 import type { SecretVault } from "../security/vault.ts";
 import type { Repo } from "../storage/repo.ts";
 import { newId } from "../util/ids.ts";
@@ -58,6 +60,9 @@ export interface AccountPoolServiceDeps {
   repo: Repo;
   profiles: ProfileService;
   vault: SecretVault;
+  executors?: Executors;
+  onNativeRateLimit?: (executor: string, rateLimits: RateLimitSummary) => void;
+  onProbeComplete?: () => void;
   now?: () => number;
 }
 
@@ -65,6 +70,10 @@ export class AccountPoolService {
   readonly #repo: Repo;
   readonly #profiles: ProfileService;
   readonly #vault: SecretVault;
+  readonly #executors: Executors | null;
+  readonly #onNativeRateLimit: ((executor: string, rateLimits: RateLimitSummary) => void) | null;
+  readonly #onProbeComplete: (() => void) | null;
+  readonly #nativeRateLimits = new Map<string, RateLimitSummary>();
   readonly #now: () => number;
   readonly #probeInFlight = new Map<string, Promise<AccountPool>>();
   readonly #lastProbeAt = new Map<string, number>();
@@ -73,6 +82,9 @@ export class AccountPoolService {
     this.#repo = deps.repo;
     this.#profiles = deps.profiles;
     this.#vault = deps.vault;
+    this.#executors = deps.executors ?? null;
+    this.#onNativeRateLimit = deps.onNativeRateLimit ?? null;
+    this.#onProbeComplete = deps.onProbeComplete ?? null;
     this.#now = deps.now ?? Date.now;
   }
 
@@ -283,10 +295,28 @@ export class AccountPoolService {
     return true;
   }
 
-  #headroomScore(member: AccountPoolMember): number {
+  #headroomScore(member: AccountPoolMember, executor?: AccountPool["executor"]): number {
     if (member.target.kind === "isolated_profile") {
       const profile = this.#repo.agentProfile(member.target.profileId);
       const rl = profile?.lastAccountSummary?.rateLimits;
+      if (rl) {
+        if (rl.ordinaryUsageAllowed === false) return 0;
+        const pctWindows = rl.windows.filter((w) => !w.textOnly);
+        if (pctWindows.length > 0) {
+          const maxUsed = Math.max(...pctWindows.map((w) => w.usedPercent));
+          return Math.max(0, 100 - maxUsed);
+        }
+      }
+      return 50;
+    }
+    if (member.target.kind === "native_default" && executor) {
+      const exInfo = this.#executors?.list().find((e) => e.id === executor);
+      const activeAcct = exInfo?.auth?.accounts.find((a) => a.isActive) ?? exInfo?.auth?.accounts[0];
+      const seeded = this.#nativeRateLimits.get(executor);
+      const rl =
+        seeded && (!activeAcct?.rateLimits || seeded.updatedAt >= activeAcct.rateLimits.updatedAt)
+          ? seeded
+          : activeAcct?.rateLimits;
       if (rl) {
         if (rl.ordinaryUsageAllowed === false) return 0;
         const pctWindows = rl.windows.filter((w) => !w.textOnly);
@@ -345,7 +375,7 @@ export class AccountPoolService {
       const activeCount = (memberId: string) => opts.activeLeaseCounts?.get(memberId) ?? 0;
       candidates.sort((a, b) => {
         if (pool.strategy === "highest_headroom") {
-          const diff = this.#headroomScore(b.member) - this.#headroomScore(a.member);
+          const diff = this.#headroomScore(b.member, pool.executor) - this.#headroomScore(a.member, pool.executor);
           if (diff !== 0) return diff;
           const loadDiff = activeCount(a.member.id) - activeCount(b.member.id);
           if (loadDiff !== 0) return loadDiff;
@@ -498,50 +528,95 @@ export class AccountPoolService {
 
     const run = (async () => {
       try {
-        for (const member of pool.members) {
-          if (signal?.aborted) break;
-          if (!member.enabled) continue;
-          if (member.target.kind === "isolated_profile") {
-            try {
-              const res = await this.#profiles.probe(member.target.profileId, signal);
-              if (res.state === "unauthenticated") {
-                this.recordFailure(poolId, member.id, {
-                  code: "auth_required",
-                  message: "Profile is not signed in",
-                });
-              } else if (res.account?.rateLimits?.ordinaryUsageAllowed === false) {
-                const resets = res.account.rateLimits.windows
-                  .map((w) => w.resetsAt)
-                  .filter((ts): ts is number => ts !== null && ts > this.#now());
-                this.recordFailure(poolId, member.id, {
-                  code: "rate_limited",
-                  resetsAtMs: resets.length > 0 ? Math.min(...resets) : null,
-                  message: "Rate limit reached",
-                });
-              } else if (res.state === "authenticated") {
-                const prev = this.#repo.accountPoolHealth(poolId)[member.id];
-                if (prev?.status === "invalid") {
-                  this.recordSuccess(poolId, member.id);
+        let probedProfile = false;
+        let probedNative = false;
+        await Promise.all(
+          pool.members.map(async (member) => {
+            if (signal?.aborted || !member.enabled) return;
+            if (member.target.kind === "isolated_profile") {
+              try {
+                const res = await this.#profiles.probe(member.target.profileId, signal, { emit: false });
+                probedProfile = true;
+                if (res.state === "unauthenticated") {
+                  this.recordFailure(poolId, member.id, {
+                    code: "auth_required",
+                    message: "Profile is not signed in",
+                  });
+                } else if (res.account?.rateLimits?.ordinaryUsageAllowed === false) {
+                  const resets = res.account.rateLimits.windows
+                    .map((w) => w.resetsAt)
+                    .filter((ts): ts is number => ts !== null && ts > this.#now());
+                  this.recordFailure(poolId, member.id, {
+                    code: "rate_limited",
+                    resetsAtMs: resets.length > 0 ? Math.min(...resets) : null,
+                    message: "Rate limit reached",
+                  });
+                } else if (res.state === "authenticated") {
+                  const prev = this.#repo.accountPoolHealth(poolId)[member.id];
+                  if (prev?.status === "invalid") {
+                    this.recordSuccess(poolId, member.id);
+                  }
                 }
+              } catch {
+                // ignore transient probe errors
               }
-            } catch {
-              // ignore transient probe errors
-            }
-          } else if (member.target.kind === "host_credential") {
-            try {
-              const res = await this.#vault.verify(member.target.credentialId, signal);
-              if (!res.ok && res.status === "invalid") {
-                this.recordFailure(poolId, member.id, { code: "auth_required", message: res.message });
-              } else if (res.ok) {
-                const prev = this.#repo.accountPoolHealth(poolId)[member.id];
-                if (prev?.status === "invalid") {
-                  this.recordSuccess(poolId, member.id);
+            } else if (member.target.kind === "host_credential") {
+              try {
+                const res = await this.#vault.verify(member.target.credentialId, signal);
+                if (!res.ok && res.status === "invalid") {
+                  this.recordFailure(poolId, member.id, { code: "auth_required", message: res.message });
+                } else if (res.ok) {
+                  const prev = this.#repo.accountPoolHealth(poolId)[member.id];
+                  if (prev?.status === "invalid") {
+                    this.recordSuccess(poolId, member.id);
+                  }
                 }
+              } catch {
+                // ignore transient verify errors
               }
-            } catch {
-              // ignore transient verify errors
+            } else if (member.target.kind === "native_default" && this.#executors) {
+              try {
+                const adapter = this.#executors.adapter(pool.executor);
+                const runtimeEnv = this.#executors.runtimeEnv();
+                if (adapter?.auth?.probeProfile) {
+                  const res = await adapter.auth.probeProfile(runtimeEnv, undefined, signal);
+                  probedNative = true;
+                  if (res.account?.rateLimits) {
+                    this.#nativeRateLimits.set(pool.executor, res.account.rateLimits);
+                    this.#onNativeRateLimit?.(pool.executor, res.account.rateLimits);
+                  }
+                  if (res.state === "unauthenticated") {
+                    this.recordFailure(poolId, member.id, {
+                      code: "auth_required",
+                      message: "Native default login is not signed in",
+                    });
+                  } else if (res.account?.rateLimits?.ordinaryUsageAllowed === false) {
+                    const resets = res.account.rateLimits.windows
+                      .map((w) => w.resetsAt)
+                      .filter((ts): ts is number => ts !== null && ts > this.#now());
+                    this.recordFailure(poolId, member.id, {
+                      code: "rate_limited",
+                      resetsAtMs: resets.length > 0 ? Math.min(...resets) : null,
+                      message: "Rate limit reached",
+                    });
+                  } else if (res.state === "authenticated") {
+                    const prev = this.#repo.accountPoolHealth(poolId)[member.id];
+                    if (prev?.status === "invalid") {
+                      this.recordSuccess(poolId, member.id);
+                    }
+                  }
+                }
+              } catch {
+                // ignore transient native probe errors
+              }
             }
-          }
+          }),
+        );
+        this.#onProbeComplete?.();
+        if (probedProfile) {
+          this.#repo.emitProfilesUpdated();
+        } else if (probedNative) {
+          this.#repo.emitAccountPoolsUpdated();
         }
         this.#lastProbeAt.set(poolId, this.#now());
         return this.#repo.accountPool(poolId) ?? pool;

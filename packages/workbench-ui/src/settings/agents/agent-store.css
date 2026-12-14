@@ -2761,7 +2761,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
   background: var(--raised);
 }
@@ -2774,8 +2774,8 @@
   height: 22px;
   padding: 0 7px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
-  color: var(--ink-2);
+  background: color-mix(in oklab, var(--text) 7%, transparent);
+  color: var(--secondary);
   font-size: var(--text-micro);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
@@ -2793,7 +2793,7 @@
 .acct-pool-member-title {
   font-size: var(--text-control);
   font-weight: var(--weight-medium);
-  color: var(--ink);
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2801,7 +2801,7 @@
 
 .acct-pool-member-sub {
   font-size: var(--text-caption);
-  color: var(--ink-3);
+  color: var(--secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2815,10 +2815,11 @@
 }
 
 .acct-pool-quota-track {
+  display: block;
   width: 54px;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: color-mix(in oklab, var(--text) 10%, transparent);
   overflow: hidden;
 }
 
@@ -2826,8 +2827,8 @@
   display: block;
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--accent);
-  transition: width 220ms var(--ease-out);
+  background: var(--brand-accent);
+  transition: width var(--motion-surface) var(--ease-standard);
 }
 
 .acct-pool-quota-fill.is-warn {
@@ -2840,9 +2841,10 @@
 
 .acct-pool-quota-pct {
   font-size: var(--text-micro);
-  color: var(--ink-2);
+  color: var(--secondary);
   min-width: 30px;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .acct-pool-member-status {
@@ -2863,7 +2865,7 @@
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-control);
   border: 1px solid var(--hairline);
   background: var(--raised);
 }
@@ -2934,5 +2936,11 @@
   .acct-wiz-member-acts > .ibtn.xs {
     width: 38px;
     height: 38px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acct-pool-quota-fill {
+    transition: none;
   }
 }

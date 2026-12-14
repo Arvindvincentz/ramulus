@@ -987,21 +987,25 @@ export class ProfileImportService {
         };
       }
 
-      const created = await this.#profiles.create({
-        mode: "external",
-        executor: candidate.executor,
-        name: (input.name ?? candidate.suggestedName).slice(0, 80),
-        directory: absPath,
-      });
+      const created = await this.#profiles.create(
+        {
+          mode: "external",
+          executor: candidate.executor,
+          name: (input.name ?? candidate.suggestedName).slice(0, 80),
+          directory: absPath,
+        },
+        { emit: false },
+      );
       const enriched: AgentProfile = {
         ...created,
         origin: "discovered",
         sourceHint: candidate.pathHint,
         updatedAt: Date.now(),
       };
-      this.#repo.write(() => this.#repo.saveAgentProfile(enriched));
+      this.#repo.write(() => this.#repo.saveAgentProfile(enriched, { emit: false }));
 
       if (input.skipProbe) {
+        this.#repo.emitProfilesUpdated();
         return {
           profile: enriched,
           probe: { state: "unknown", account: enriched.lastAccountSummary },
@@ -1011,6 +1015,7 @@ export class ProfileImportService {
       }
 
       const probe = await this.#probeOrRollbackNew(enriched.id, warnings, signal);
+      this.#repo.emitProfilesUpdated();
       return {
         profile: this.#repo.agentProfile(enriched.id) ?? enriched,
         probe,
@@ -1170,12 +1175,15 @@ export class ProfileImportService {
       previousVaultSecret = this.#vault.readInternalSecret(PROFILE_OAUTH_VAULT_NAMESPACE, targetExisting.id);
       profile = targetExisting;
     } else {
-      profile = await this.#profiles.create({
-        mode: "managed",
-        executor: parsed.executor,
-        name: opts.name.slice(0, 80),
-        cloneBaseConfig: opts.cloneBaseConfig,
-      });
+      profile = await this.#profiles.create(
+        {
+          mode: "managed",
+          executor: parsed.executor,
+          name: opts.name.slice(0, 80),
+          cloneBaseConfig: opts.cloneBaseConfig,
+        },
+        { emit: false },
+      );
     }
 
     try {
@@ -1198,21 +1206,22 @@ export class ProfileImportService {
         authCredentialHint: parsed.credentialHint,
         updatedAt: Date.now(),
       };
-      this.#repo.write(() => this.#repo.saveAgentProfile(nextProfile));
+      this.#repo.write(() => this.#repo.saveAgentProfile(nextProfile, { emit: false }));
       profile = nextProfile;
     } catch (err) {
       if (updatedExisting && previousProfileSnapshot) {
         await restoreCredentialFiles(fileBackups);
         this.#vault.setInternalSecret(PROFILE_OAUTH_VAULT_NAMESPACE, profile.id, previousVaultSecret);
-        this.#repo.write(() => this.#repo.saveAgentProfile(previousProfileSnapshot));
+        this.#repo.write(() => this.#repo.saveAgentProfile(previousProfileSnapshot, { emit: false }));
       } else {
-        await this.#profiles.remove(profile.id).catch(() => {});
+        await this.#profiles.remove(profile.id, { emit: false }).catch(() => {});
         await rm(profile.directory, { recursive: true, force: true }).catch(() => {});
       }
       throw err;
     }
 
     if (opts.skipProbe) {
+      this.#repo.emitProfilesUpdated();
       return {
         profile,
         probe: { state: "unknown", account: profile.lastAccountSummary },
@@ -1222,15 +1231,15 @@ export class ProfileImportService {
     }
 
     try {
-      const probe = await this.#profiles.probe(profile.id, opts.signal);
+      const probe = await this.#profiles.probe(profile.id, opts.signal, { emit: false });
       if (probe.state === "unauthenticated") {
         // Definite rejection: roll back atomically so dead credentials never pollute profiles.
         if (updatedExisting && previousProfileSnapshot) {
           await restoreCredentialFiles(fileBackups);
           this.#vault.setInternalSecret(PROFILE_OAUTH_VAULT_NAMESPACE, profile.id, previousVaultSecret);
-          this.#repo.write(() => this.#repo.saveAgentProfile(previousProfileSnapshot));
+          this.#repo.write(() => this.#repo.saveAgentProfile(previousProfileSnapshot, { emit: false }));
         } else {
-          await this.#profiles.remove(profile.id).catch(() => {});
+          await this.#profiles.remove(profile.id, { emit: false }).catch(() => {});
         }
         throw new ProfileError(
           422,
@@ -1241,6 +1250,7 @@ export class ProfileImportService {
       if (probe.state === "unknown") {
         opts.warnings.add("verify_deferred");
       }
+      this.#repo.emitProfilesUpdated();
       return {
         profile: this.#repo.agentProfile(profile.id) ?? profile,
         probe,
@@ -1251,6 +1261,7 @@ export class ProfileImportService {
       if (err instanceof ProfileError) throw err;
       // Network/timeout error during probe: keep saved profile and signal deferred verification.
       opts.warnings.add("verify_deferred");
+      this.#repo.emitProfilesUpdated();
       return {
         profile: this.#repo.agentProfile(profile.id) ?? profile,
         probe: { state: "unknown", account: profile.lastAccountSummary },
@@ -1281,9 +1292,9 @@ export class ProfileImportService {
     signal?: AbortSignal,
   ): Promise<ProfileProbeResult> {
     try {
-      const res = await this.#profiles.probe(profileId, signal);
+      const res = await this.#profiles.probe(profileId, signal, { emit: false });
       if (res.state === "unauthenticated") {
-        await this.#profiles.remove(profileId).catch(() => {});
+        await this.#profiles.remove(profileId, { emit: false }).catch(() => {});
         throw new ProfileError(
           422,
           "credential_invalid",

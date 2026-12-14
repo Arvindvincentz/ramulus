@@ -868,6 +868,12 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       expect(poolsSection.textContent).toContain("Codex Main");
       expect(poolsSection.textContent).toContain("60%");
       expect(poolsSection.textContent).toContain("冷却中");
+      // Verified profile row shows ready status + secondary relogin action, and pool quota bar fill matches remaining %
+      const profRow = view.container.querySelector<HTMLElement>('[data-od-id="profile.prof-codex-a"]');
+      expect(profRow?.textContent).toContain("可用");
+      expect(within(profRow!).getByRole("button", { name: "重新登录" })).toBeTruthy();
+      const quotaFill = poolsSection.querySelector<HTMLElement>(".acct-pool-quota-fill");
+      expect(quotaFill?.style.width).toBe("60%");
 
       // Probe & Clear cooldown controls invoke Host pool APIs
       await act(async () => fireEvent.click(within(poolsSection).getByRole("button", { name: "探测额度" })));
