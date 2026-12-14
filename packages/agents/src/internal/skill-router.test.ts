@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LibrarySkill } from "@ramulus/core";
@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildSkillRouterDescription,
   buildSystemSkillRouterDescription,
+  cleanupClaudeCommandStubs,
   isBuiltinSystemSkill,
   isSkillRoutable,
   SKILL_ROUTER_NAME,
@@ -266,6 +267,66 @@ describe("Skill Router staging", () => {
       const computerMd = await readFile(withComputer!.routerSkillPath, "utf8");
       expect(computerMd).toContain("screen recording");
       expect(computerMd).toContain("ramulus-computer");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("prunes stale Ramulus-managed .claude/commands stubs on skill removal/rename/disable while preserving non-Ramulus files", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ramulus-claude-cmd-cleanup-"));
+    const skillsRoot = join(root, "skills");
+    const commandsDir = join(root, "commands");
+    try {
+      await stageSkillsWithRouter({
+        executor: "claude",
+        skills: [makeSkill("alpha-tool"), makeSkill("beta-tool")],
+        skillsRoot,
+        claudeCommandsDir: commandsDir,
+        generateSlashStubs: true,
+      });
+      // Plant a custom non-Ramulus markdown command alongside the generated stubs.
+      const customCmd = join(commandsDir, "custom-user.md");
+      await writeFile(customCmd, "# Custom user command\nDo something manual.\n", "utf8");
+      expect(existsSync(join(commandsDir, "alpha-tool.md"))).toBe(true);
+      expect(existsSync(join(commandsDir, "beta-tool.md"))).toBe(true);
+
+      // 1. Rename/remove alpha-tool -> gamma-tool: alpha-tool.md pruned, beta-tool.md & gamma-tool.md present, custom preserved.
+      await stageSkillsWithRouter({
+        executor: "claude",
+        skills: [makeSkill("beta-tool"), makeSkill("gamma-tool")],
+        skillsRoot,
+        claudeCommandsDir: commandsDir,
+        generateSlashStubs: true,
+      });
+      expect(existsSync(join(commandsDir, "alpha-tool.md"))).toBe(false);
+      expect(existsSync(join(commandsDir, "beta-tool.md"))).toBe(true);
+      expect(existsSync(join(commandsDir, "gamma-tool.md"))).toBe(true);
+      expect(existsSync(customCmd)).toBe(true);
+
+      // 2. Toggle generateSlashStubs off -> all Ramulus stubs pruned even on restage, custom preserved.
+      await stageSkillsWithRouter({
+        executor: "claude",
+        skills: [makeSkill("beta-tool"), makeSkill("gamma-tool")],
+        skillsRoot,
+        claudeCommandsDir: commandsDir,
+        generateSlashStubs: false,
+      });
+      expect(existsSync(join(commandsDir, "beta-tool.md"))).toBe(false);
+      expect(existsSync(join(commandsDir, "gamma-tool.md"))).toBe(false);
+      expect(existsSync(customCmd)).toBe(true);
+
+      // 3. Re-enable stubs, then simulate skillRouter.enabled = false via cleanupClaudeCommandStubs().
+      await stageSkillsWithRouter({
+        executor: "claude",
+        skills: [makeSkill("delta-tool")],
+        skillsRoot,
+        claudeCommandsDir: commandsDir,
+        generateSlashStubs: true,
+      });
+      expect(existsSync(join(commandsDir, "delta-tool.md"))).toBe(true);
+      await cleanupClaudeCommandStubs(commandsDir);
+      expect(existsSync(join(commandsDir, "delta-tool.md"))).toBe(false);
+      expect(existsSync(customCmd)).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

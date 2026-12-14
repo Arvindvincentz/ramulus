@@ -2,7 +2,7 @@
 // One long-lived process per session: stream-json input carries every turn, so the native
 // session, its caches and its permission rules stay warm between turns.
 import { randomUUID } from "node:crypto";
-import { open, readdir, readFile, stat } from "node:fs/promises";
+import { open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import {
@@ -27,6 +27,7 @@ import {
   type QuestionSpec,
   type Readiness,
   type RequestAnswer,
+  type ResolvedAttachment,
   type SkillDiscoveryEntry,
   type SlashCommand,
   type StartOptions,
@@ -43,6 +44,7 @@ import {
 } from "./internal/approval.ts";
 import { composeTurnText, readImageBase64 } from "./internal/attachments.ts";
 import { ClaudeTaskPlan } from "./internal/claude-tasks.ts";
+import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationForm } from "./internal/elicitation.ts";
 import { AgentError, buildAgentError, errorMessage, transportLost } from "./internal/errors.ts";
 import { arr, contentText, type JsonObject, num, obj, str } from "./internal/json.ts";
 import { stageClaudeLibrary } from "./internal/library.ts";
@@ -52,6 +54,7 @@ import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
 import { AgentProcess, resolveAgentLaunch, resolveSafeTempDir, runCommand, withTimeout } from "./internal/process.ts";
 import { SessionCore } from "./internal/session.ts";
+import { cleanupClaudeCommandStubs, isBuiltinSystemSkill } from "./internal/skill-router.ts";
 import { mergeClaudeSkillEntries, parseClaudeCommandsWithSkills, stripScopeSuffix } from "./internal/slash-commands.ts";
 import { compactSubagentSummary, detectSubagentToolCall } from "./internal/subagent-detect.ts";
 import { discoverDiskNativeSessions, readDiskNativeHistoryPage, resolveClaudeProjectsRoot } from "./native-history.ts";
@@ -79,12 +82,135 @@ const claudeCapabilities: AgentCapabilities = {
   fileAttachment: true,
   compact: true,
   attachments: { images: true, files: false },
+  fastTier: true,
   nativeSessions: true,
   subagents: true,
   slashCommands: true,
   nativeTitles: true,
   renameNativeSession: true,
+  mcpCapabilities: { http: true, sse: true },
 };
+
+const MAX_INLINE_PDF_BYTES = 20 * 1024 * 1024;
+
+function isPdfAttachment(att: ResolvedAttachment): boolean {
+  const mime = att.mime.split(";")[0]?.trim().toLowerCase() ?? "";
+  return mime === "application/pdf";
+}
+
+async function readPdfBase64(att: ResolvedAttachment): Promise<{ data: string; mimeType: "application/pdf" } | null> {
+  if (!isPdfAttachment(att) || !att.filePath) return null;
+  try {
+    const info = await stat(att.filePath);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_INLINE_PDF_BYTES) return null;
+    const buf = await readFile(att.filePath);
+    if (buf.byteLength <= 0 || buf.byteLength > MAX_INLINE_PDF_BYTES) return null;
+    return { data: buf.toString("base64"), mimeType: "application/pdf" };
+  } catch {
+    return null;
+  }
+}
+
+function formatResetDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total >= 3600) {
+    const hours = Math.floor(total / 3600);
+    const mins = Math.floor((total % 3600) / 60);
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+  if (total >= 60) {
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  return `${total}s`;
+}
+
+function formatClaudeRateLimitWindow(rawType: string): string {
+  switch (rawType) {
+    case "five_hour":
+      return "5-hour";
+    case "seven_day":
+      return "7-day";
+    case "seven_day_opus":
+      return "7-day Opus";
+    case "seven_day_sonnet":
+      return "7-day Sonnet";
+    case "overage":
+      return "overage";
+    default:
+      return rawType ? rawType.replaceAll("_", " ") : "";
+  }
+}
+
+function isServerToolResultBlock(blockType: string): boolean {
+  return (
+    blockType === "web_search_tool_result" ||
+    blockType === "web_fetch_tool_result" ||
+    (blockType !== "tool_result" && blockType.endsWith("_tool_result"))
+  );
+}
+
+function serverToolResultFallbackMeta(blockType: string): { toolKind: ToolKind; title: string } {
+  switch (blockType) {
+    case "web_search_tool_result":
+      return { toolKind: "search", title: "web_search" };
+    case "web_fetch_tool_result":
+      return { toolKind: "fetch", title: "web_fetch" };
+    case "code_execution_tool_result":
+    case "bash_code_execution_tool_result":
+      return { toolKind: "execute", title: blockType.replace(/_tool_result$/, "") };
+    case "text_editor_code_execution_tool_result":
+      return { toolKind: "edit", title: "text_editor_code_execution" };
+    default:
+      return { toolKind: "other", title: blockType.replace(/_tool_result$/, "") || "server_tool" };
+  }
+}
+
+function formatServerToolResult(block: JsonObject): { output: string | null; failed: boolean } {
+  let failed = block.is_error === true;
+  const rawContent = block.content;
+  if (Array.isArray(rawContent)) {
+    const lines: string[] = [];
+    for (const item of rawContent) {
+      const rec = obj(item);
+      const itemType = str(rec.type);
+      if (itemType.endsWith("_error") || str(rec.error_code)) {
+        failed = true;
+        lines.push(str(rec.message) || str(rec.error_code) || "Server tool error");
+      } else if (itemType === "web_search_result") {
+        const title = str(rec.title).trim();
+        const url = str(rec.url).trim();
+        if (title && url) lines.push(`${title} (${url})`);
+        else if (url || title) lines.push(url || title);
+      } else {
+        const txt = contentText(item).trim();
+        if (txt) lines.push(txt);
+      }
+    }
+    return { output: lines.length > 0 ? lines.join("\n") : null, failed };
+  }
+  const contentObj = obj(rawContent);
+  const contentType = str(contentObj.type);
+  if (contentType.endsWith("_error") || str(contentObj.error_code)) {
+    return {
+      output: str(contentObj.message) || str(contentObj.error_code) || "Server tool error",
+      failed: true,
+    };
+  }
+  if (contentType === "web_fetch_result") {
+    const url = str(contentObj.url).trim();
+    const doc = obj(contentObj.content);
+    const title = str(doc.title).trim();
+    const src = obj(doc.source);
+    const body = src.type === "text" ? str(src.data).trim() : contentText(doc).trim();
+    const header = title && url ? `${title} (${url})` : url || title;
+    const parts = [header, body].filter(Boolean);
+    return { output: parts.length > 0 ? parts.join("\n\n") : null, failed };
+  }
+  const fallback = contentText(rawContent).trim();
+  return { output: fallback || null, failed };
+}
 
 export const claudeAuthMethods: AuthMethodDescriptor[] = [
   {
@@ -203,6 +329,11 @@ export function claudeArgs(
     "--permission-mode",
     claudePermissionMode(options.permissionMode).flag,
   ];
+  // Enable live switching into bypassPermissions without activating it by default;
+  // keep read-only sessions strict without bypass capability.
+  if (options.permissionMode !== "read-only") {
+    args.push("--allow-dangerously-skip-permissions");
+  }
   if (options.model) args.push("--model", options.model);
   if (options.effort) args.push("--effort", options.effort);
   const seenRoots = new Set<string>(options.cwd ? [resolve(options.cwd)] : []);
@@ -299,6 +430,12 @@ export function toClaudeModels(value: unknown): ModelOption[] {
       const { efforts } = normalizeCanonicalEfforts(rawEfforts, null);
       const resolved = str(model.resolvedModel);
       const label = id === "default" ? resolveDefaultLabel(model, entries) : str(model.displayName) || id;
+      const supportsFast =
+        model.supportsFastMode === true || model.supportsFast === true
+          ? true
+          : model.supportsFastMode === false || model.supportsFast === false
+            ? false
+            : undefined;
       return {
         id,
         label,
@@ -306,6 +443,7 @@ export function toClaudeModels(value: unknown): ModelOption[] {
         efforts,
         defaultEffort: null,
         ...(efforts.length === 0 ? { effortsKnown: true } : {}),
+        ...(supportsFast !== undefined ? { supportsFast } : {}),
         isDefault: id === "default",
       };
     })
@@ -591,6 +729,9 @@ async function probeClaudeLogin(
 export function claudeToolKind(name: string): ToolKind {
   if (name.startsWith("mcp__")) return "mcp";
   switch (name) {
+    case "ReadMcpResource":
+    case "ListMcpResources":
+      return "mcp";
     case "Read":
     case "NotebookRead":
     case "LS":
@@ -599,20 +740,29 @@ export function claudeToolKind(name: string): ToolKind {
     case "Glob":
     case "ToolSearch":
     case "WebSearch":
+    case "web_search":
+    case "LSP":
       return "search";
     case "Bash":
     case "PowerShell":
     case "BashOutput":
     case "KillShell":
     case "Monitor":
+    case "TaskOutput":
+    case "TaskStop":
+    case "REPL":
+    case "code_execution":
+    case "bash_code_execution":
       return "execute";
     case "Edit":
     case "MultiEdit":
     case "NotebookEdit":
+    case "text_editor_code_execution":
       return "edit";
     case "Write":
       return "write";
     case "WebFetch":
+    case "web_fetch":
       return "fetch";
     case "Agent":
     case "Task":
@@ -623,30 +773,66 @@ export function claudeToolKind(name: string): ToolKind {
 }
 
 function toolTitle(name: string, input: JsonObject, cwd = ""): string {
+  if (name === "LS") {
+    const dir = str(input.path);
+    return dir ? `${name}: ${normalizeWorkspacePath(dir, cwd).path}` : name;
+  }
+  if (name === "Skill") {
+    const skill = str(input.skill);
+    return skill ? `${name}: ${skill}` : name;
+  }
+  if (name === "TaskCreate") {
+    const subject = str(input.subject);
+    return subject ? `${name}: ${subject}` : name;
+  }
+  if (name === "TaskUpdate") {
+    const detail = str(input.subject) || str(input.taskId);
+    return detail ? `${name}: ${detail}` : name;
+  }
+  if (name === "ExitPlanMode") {
+    const planLine = str(input.plan)
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^#+\s*/, "").trim())
+      .find(Boolean);
+    if (planLine) {
+      const compact = planLine.length > 80 ? `${planLine.slice(0, 79).trimEnd()}…` : planLine;
+      return `${name}: ${compact}`;
+    }
+    return name;
+  }
   const file = str(input.file_path) || str(input.notebook_path);
+  const rawPath = str(input.path);
   const detail =
     str(input.command) ||
     (file ? normalizeWorkspacePath(file, cwd).path : "") ||
     str(input.pattern) ||
     str(input.url) ||
     str(input.query) ||
-    str(input.description);
+    str(input.description) ||
+    (rawPath ? normalizeWorkspacePath(rawPath, cwd).path : "");
   return detail ? `${name}: ${detail}` : name;
 }
 
-function toolLocations(input: JsonObject, cwd = ""): { path: string; line: number | null; external?: boolean }[] {
-  const raw = str(input.file_path) || str(input.notebook_path);
+function toolLocations(
+  name: string,
+  input: JsonObject,
+  cwd = "",
+): { path: string; line: number | null; external?: boolean }[] {
+  const raw =
+    str(input.file_path) ||
+    str(input.notebook_path) ||
+    (name === "LS" || name === "Grep" || name === "Glob" ? str(input.path) : "");
   if (!raw) return [];
   const norm = normalizeWorkspacePath(raw, cwd);
-  const line = num(input.offset);
+  const line = name === "NotebookEdit" ? num(input.cell_number) : num(input.offset);
   return [
     { path: norm.path, line: line === null ? null : Math.trunc(line), ...(norm.external ? { external: true } : {}) },
   ];
 }
 
-/** Diffs from the native edit inputs (Edit/MultiEdit/Write). */
-export function claudeDiffs(name: string, input: JsonObject, cwd = ""): FileDiff[] | null {
-  const raw = str(input.file_path);
+/** Diffs from the native edit inputs (Edit/MultiEdit/Write/NotebookEdit). */
+export function claudeDiffs(name: string, input: JsonObject, cwd = "", result?: JsonObject): FileDiff[] | null {
+  const raw = name === "NotebookEdit" ? str(input.notebook_path) || str(input.file_path) : str(input.file_path);
   if (!raw) return null;
   const norm = normalizeWorkspacePath(raw, cwd);
   const base = { path: norm.path, ...(norm.external ? { external: true } : {}) };
@@ -661,7 +847,38 @@ export function claudeDiffs(name: string, input: JsonObject, cwd = ""): FileDiff
       newText: str(obj(e).new_string),
     }));
   }
-  if (name === "Write") return [{ ...base, changeKind: "create", oldText: null, newText: str(input.content) }];
+  if (name === "NotebookEdit") {
+    const editMode = str(input.edit_mode).toLowerCase();
+    const origSource =
+      typeof result?.original_source === "string"
+        ? result.original_source
+        : typeof result?.old_source === "string"
+          ? result.old_source
+          : null;
+    if (editMode === "delete") {
+      return [{ ...base, changeKind: "edit", oldText: origSource, newText: "" }];
+    }
+    if (editMode === "insert") {
+      return [{ ...base, changeKind: "edit", oldText: "", newText: str(input.new_source) }];
+    }
+    return [{ ...base, changeKind: "edit", oldText: origSource, newText: str(input.new_source) }];
+  }
+  if (name === "Write") {
+    const matchingResult =
+      result && (!str(result.filePath) || normalizeWorkspacePath(str(result.filePath), cwd).path === norm.path)
+        ? result
+        : undefined;
+    const hasOriginal = typeof matchingResult?.originalFile === "string";
+    const isUpdate = matchingResult?.type === "update" || hasOriginal;
+    return [
+      {
+        ...base,
+        changeKind: isUpdate ? "edit" : "create",
+        oldText: hasOriginal ? (matchingResult.originalFile as string) : null,
+        newText: str(input.content),
+      },
+    ];
+  }
   return null;
 }
 
@@ -679,9 +896,24 @@ function claudeTodoPlan(input: JsonObject): PlanEntry[] | null {
   });
 }
 
+type ClaudeElicitationField = ElicitationFieldMeta & { required: boolean };
+
 type Pending =
   | { kind: "permission"; input: JsonObject; suggestions: unknown[] }
-  | { kind: "question"; input: JsonObject; questionIds: Map<string, string> };
+  | { kind: "question"; input: JsonObject; questionIds: Map<string, string> }
+  | {
+      kind: "elicitation_form";
+      elicitationId: string | null;
+      serverName: string | null;
+      fields: ClaudeElicitationField[];
+    }
+  | {
+      kind: "elicitation";
+      mode: "form" | "url";
+      elicitationId: string | null;
+      serverName: string | null;
+      canAccept: boolean;
+    };
 
 interface Block {
   kind: "text" | "thinking" | "tool";
@@ -689,6 +921,7 @@ interface Block {
   text: string;
   toolName: string;
   subagentId: string | null;
+  initialInput?: JsonObject;
 }
 
 interface ClaudeForkOptions {
@@ -703,6 +936,8 @@ class ClaudeSession implements AgentSession {
   readonly #proc: AgentProcess;
   readonly #control: ControlChannel;
   readonly #sourceSessionId: string | null;
+  readonly #launchedPermissionMode: PermissionMode;
+  readonly #initialFast: boolean | undefined;
   #sessionId: string;
   #forkIdentityRejected = false;
   readonly #cwd: string;
@@ -720,6 +955,7 @@ class ClaudeSession implements AgentSession {
       reported?: boolean;
     }
   >();
+  #completedTools = new Set<string>();
   #taskPlans = new Map<string | null, ClaudeTaskPlan>();
   #activeSubagents = new Set<string>();
   #backgroundSubagents = new Set<string>();
@@ -753,6 +989,7 @@ class ClaudeSession implements AgentSession {
     message: string | null;
   } | null = null;
   #lastRateLimitResetSec: number | null = null;
+  #lastRateLimitNoticeKey: string | null = null;
   #lastAuthError: string | null = null;
 
   constructor(
@@ -764,6 +1001,8 @@ class ClaudeSession implements AgentSession {
     forkOpts?: ClaudeForkOptions,
   ) {
     this.#sourceSessionId = forkOpts?.sourceSessionId ?? null;
+    this.#launchedPermissionMode = options.permissionMode;
+    this.#initialFast = options.fast;
     this.#sessionId = forkOpts ? (forkOpts.targetSessionId ?? randomUUID()) : (resumeId ?? randomUUID());
     this.#cwd = options.cwd;
     const sessionArg = forkOpts
@@ -797,6 +1036,12 @@ class ClaudeSession implements AgentSession {
       }
       // Startup barrier: a resume of an unknown session fails here instead of on first send.
       const initResponse = await this.#control.request({ subtype: "initialize" }, 30_000);
+      if (this.#initialFast !== undefined) {
+        await this.#control.request({
+          subtype: "apply_flag_settings",
+          settings: { fastMode: Boolean(this.#initialFast) },
+        });
+      }
       if (!this.#sourceSessionId) {
         this.#core.setNativeId(this.#sessionId);
       }
@@ -839,18 +1084,49 @@ class ClaudeSession implements AgentSession {
     this.#lastAssistantUsage = null;
     this.#lastAssistantError = null;
     this.#lastRateLimitResetSec = null;
+    this.#lastRateLimitNoticeKey = null;
     this.#lastAuthError = null;
+    this.#completedTools.clear();
     try {
       const content: JsonObject[] = [];
+      const attachments = input.attachments ?? [];
+      const [encodedImages, encodedPdfs] = await Promise.all([
+        Promise.all(attachments.map((att) => readImageBase64(att))),
+        Promise.all(attachments.map((att) => readPdfBase64(att))),
+      ]);
+      const fallbackAttachments: ResolvedAttachment[] = [];
+      const attachedPdfNotes: string[] = [];
+      for (let i = 0; i < attachments.length; i++) {
+        const att = attachments[i];
+        if (!att) continue;
+        if (encodedPdfs[i]) {
+          const pathPart = att.filePath ? ` (${att.filePath})` : "";
+          const summaryPart = att.extractedSummary ? ` — ${att.extractedSummary}` : "";
+          attachedPdfNotes.push(`[Attached PDF: ${att.name}${pathPart}${summaryPart}]`);
+        } else {
+          fallbackAttachments.push(att);
+        }
+      }
       const baseText = formatPromptText({ text: input.text, mentions: input.mentions });
-      const text = composeTurnText(baseText, input.attachments);
+      const composedText = composeTurnText(baseText, fallbackAttachments);
+      const text =
+        attachedPdfNotes.length > 0
+          ? [composedText.trim(), ...attachedPdfNotes].filter(Boolean).join("\n\n")
+          : composedText;
       if (text) content.push({ type: "text", text });
-      const encodedImages = await Promise.all((input.attachments ?? []).map((att) => readImageBase64(att)));
       for (const img of encodedImages) {
         if (img) {
           content.push({
             type: "image",
             source: { type: "base64", media_type: img.mimeType, data: img.data },
+          });
+        }
+      }
+      for (const pdf of encodedPdfs) {
+        if (pdf) {
+          content.push({
+            type: "document",
+            source: { type: "base64", media_type: pdf.mimeType, data: pdf.data },
           });
         }
       }
@@ -893,6 +1169,7 @@ class ClaudeSession implements AgentSession {
     this.#lastAssistantUsage = null;
     this.#lastAssistantError = null;
     this.#lastRateLimitResetSec = null;
+    this.#lastRateLimitNoticeKey = null;
     this.#lastAuthError = null;
 
     let resolveCompact!: () => void;
@@ -945,11 +1222,24 @@ class ClaudeSession implements AgentSession {
     }
   }
 
-  async setPermissionMode(mode: PermissionMode): Promise<void> {
+  async setPermissionMode(mode: PermissionMode): Promise<boolean> {
+    if (
+      (this.#launchedPermissionMode === "read-only" && mode !== "read-only") ||
+      (this.#launchedPermissionMode !== "read-only" && mode === "read-only")
+    ) {
+      // Transitioning into or out of read-only changes whether `--allow-dangerously-skip-permissions`
+      // was supplied at launch; ask the Host to recycle and resume cleanly with the updated CLI flags.
+      return false;
+    }
     try {
       await this.#control.request({ subtype: "set_permission_mode", mode: claudePermissionMode(mode).control });
+      return true;
     } catch (error) {
-      throw new AgentError("unsupported", `Claude Code rejected permission mode change: ${errorMessage(error)}`);
+      if (this.#proc.hasExited) {
+        throw transportLost(NAME, this.#proc.stderrTail(300) || errorMessage(error));
+      }
+      // Unsupported transitions (such as `bypass_not_launched`) fall back to Host recycle+resume.
+      return false;
     }
   }
 
@@ -983,16 +1273,23 @@ class ClaudeSession implements AgentSession {
   }
 
   async configureModel(selection: ModelSelection, previous: ModelSelection): Promise<boolean> {
+    const resetToDefault = selection.model !== previous.model && selection.model === null;
     const settings: JsonObject = {
-      ...(selection.model !== previous.model ? { model: selection.model } : {}),
+      ...(selection.model !== previous.model && selection.model !== null ? { model: selection.model } : {}),
       ...(selection.effort !== previous.effort ? { effortLevel: selection.effort } : {}),
+      ...(selection.fast !== previous.fast ? { fastMode: Boolean(selection.fast) } : {}),
     };
-    if (Object.keys(settings).length === 0) return true;
+    if (!resetToDefault && Object.keys(settings).length === 0) return true;
     try {
-      await this.#control.request({
-        subtype: "apply_flag_settings",
-        settings,
-      });
+      if (resetToDefault) {
+        await this.#control.request({ subtype: "set_model", model: "default" });
+      }
+      if (Object.keys(settings).length > 0) {
+        await this.#control.request({
+          subtype: "apply_flag_settings",
+          settings,
+        });
+      }
       return true;
     } catch (error) {
       throw new AgentError("model_unavailable", `Claude Code failed to apply model settings: ${errorMessage(error)}`);
@@ -1015,6 +1312,30 @@ class ClaudeSession implements AgentSession {
         Object.keys(answers).length > 0
           ? { behavior: "allow", updatedInput: { ...pending.input, answers } }
           : { behavior: "deny", message: "The user skipped this question." };
+    } else if (pending.kind === "elicitation_form") {
+      if (answer.kind === "permission") {
+        if (answer.optionId === "decline" || answer.optionId === "cancel") {
+          response = { action: answer.optionId };
+        } else {
+          throw new AgentError("protocol_error", "This MCP form request requires filling fields or declining");
+        }
+      } else {
+        const content = buildElicitationContent(pending.fields, answer.answers);
+        const missingRequired = pending.fields.some(
+          (f) => f.required && !(f.key in content) && !(f.otherKey && f.otherKey in content),
+        );
+        response = missingRequired ? { action: "decline" } : { action: "accept", content };
+      }
+    } else if (pending.kind === "elicitation") {
+      if (answer.kind !== "permission")
+        throw new AgentError("protocol_error", "This request requires a permission option");
+      if (answer.optionId === "accept" && pending.canAccept) {
+        response = pending.mode === "url" ? { action: "accept" } : { action: "accept", content: {} };
+      } else if (answer.optionId === "decline" || answer.optionId === "cancel") {
+        response = { action: answer.optionId };
+      } else {
+        throw new AgentError("protocol_error", `Claude Code does not offer option ${answer.optionId}`);
+      }
     } else {
       if (answer.kind !== "permission")
         throw new AgentError("protocol_error", "This request requires a permission option");
@@ -1135,6 +1456,69 @@ class ClaudeSession implements AgentSession {
           });
           return;
         }
+        if (frame.subtype === "elicitation_complete") {
+          const elicitationId = str(frame.elicitation_id) || str(frame.elicitationId);
+          const reqIdField = str(frame.request_id) || str(frame.requestId);
+          const serverName = str(frame.mcp_server_name) || str(frame.server_name) || str(frame.serverName);
+          for (const [reqId, pending] of [...this.#core.pending.entries()]) {
+            if (pending.kind !== "elicitation" && pending.kind !== "elicitation_form") continue;
+            if (elicitationId) {
+              if (pending.elicitationId === elicitationId || reqId === elicitationId) {
+                this.#core.withdraw(reqId);
+              }
+            } else if (reqIdField) {
+              if (reqId === reqIdField) this.#core.withdraw(reqId);
+            } else if (serverName && pending.serverName === serverName) {
+              this.#core.withdraw(reqId);
+            }
+          }
+          return;
+        }
+        if (frame.subtype === "status") {
+          if (str(frame.status) === "compacting") {
+            this.#core.emit({
+              type: "status.notice",
+              level: "info",
+              title: "Compacting context",
+              message: str(frame.message) || "Compacting conversation context…",
+            });
+          }
+          return;
+        }
+        if (frame.subtype === "model_fallback") {
+          const fromModel = str(frame.from_model) || str(frame.original_model) || str(frame.requested_model);
+          const toModel = str(frame.to_model) || str(frame.fallback_model) || str(frame.model);
+          const reason = str(frame.reason) || str(frame.message);
+          const message =
+            fromModel && toModel
+              ? `Model fell back from ${fromModel} to ${toModel}${reason ? `: ${reason}` : ""}`
+              : toModel
+                ? `Model fell back to ${toModel}${reason ? `: ${reason}` : ""}`
+                : reason || "Claude Code switched to a fallback model";
+          this.#core.emit({
+            type: "status.notice",
+            level: "warning",
+            title: "Model fallback",
+            message,
+          });
+          return;
+        }
+        if (frame.subtype === "local_command_output") {
+          const raw = (str(frame.content) || str(frame.output) || str(frame.text) || str(frame.message))
+            .replace(/^<local-command-(?:stdout|stderr)>\s*/i, "")
+            .replace(/\s*<\/local-command-(?:stdout|stderr)>$/i, "")
+            .trim();
+          if (raw) {
+            const cmd = str(frame.command).trim();
+            this.#core.emit({
+              type: "status.notice",
+              level: "info",
+              ...(cmd ? { title: cmd } : {}),
+              message: raw,
+            });
+          }
+          return;
+        }
         if (
           frame.subtype === "task_started" ||
           frame.subtype === "task_progress" ||
@@ -1143,10 +1527,65 @@ class ClaudeSession implements AgentSession {
           this.#onTaskSystemFrame(frame, subagentId);
         }
         return;
+      case "tool_progress": {
+        if (this.#forkIdentityRejected || (this.#compacting && !subagentId)) return;
+        const callId = str(frame.tool_use_id) || str(frame.call_id);
+        if (!callId) return;
+        const tool = this.#tools.get(callId);
+        const toolName = str(frame.tool_name) || tool?.name || "";
+        const elapsedSec = num(frame.elapsed_time_seconds);
+        const progressText =
+          str(frame.output) || str(frame.progress) || str(frame.message) || str(frame.status) || null;
+        const title =
+          str(frame.title) ||
+          (toolName && elapsedSec !== null && elapsedSec >= 0
+            ? `${tool ? toolTitle(tool.name, tool.input, this.#cwd) : toolName} (${Math.round(elapsedSec)}s)`
+            : null);
+        if (!progressText && !title) return;
+        const ownerSub = subagentId ?? tool?.subagentId ?? null;
+        this.#core.emit({
+          type: "tool.updated",
+          callId,
+          title,
+          outputDelta: progressText,
+          diffs: null,
+          ...(ownerSub ? { subagentId: ownerSub } : {}),
+        });
+        return;
+      }
       case "rate_limit_event": {
         const info = obj(frame.rate_limit_info);
         const resetSec = extractRetryAfterSec(null, info);
         if (resetSec !== null) this.#lastRateLimitResetSec = resetSec;
+        const status = str(info.status).trim().toLowerCase();
+        if (status === "allowed") {
+          this.#lastRateLimitNoticeKey = null;
+          return;
+        }
+        if (status === "rejected" || status === "allowed_warning") {
+          const rateLimitType = str(info.rateLimitType).trim() || str(info.rate_limit_type).trim();
+          const noticeKey = `${status}:${rateLimitType}`;
+          if (this.#lastRateLimitNoticeKey !== noticeKey) {
+            this.#lastRateLimitNoticeKey = noticeKey;
+            const windowLabel = formatClaudeRateLimitWindow(rateLimitType);
+            const windowPart = windowLabel ? `${windowLabel} ` : "";
+            const utilization = num(info.utilization);
+            const pct =
+              utilization !== null && utilization > 0 && utilization <= 1 ? `${Math.round(utilization * 100)}%` : null;
+            const resetText = resetSec !== null ? formatResetDuration(resetSec) : null;
+            const message =
+              status === "rejected"
+                ? `Claude Code ${windowPart}rate limit reached${resetText ? ` (resets in ${resetText})` : ""}.`
+                : `Approaching Claude Code ${windowPart}rate limit${pct ? ` (${pct} used)` : ""}${resetText ? `, resets in ${resetText}` : ""}.`;
+            this.#core.emit({
+              type: "status.notice",
+              level: "warning",
+              title: status === "rejected" ? "Rate limit reached" : "Rate limit warning",
+              message,
+              code: "rate_limited",
+            });
+          }
+        }
         return;
       }
       case "auth_status": {
@@ -1225,19 +1664,23 @@ class ClaudeSession implements AgentSession {
         this.#onAssistant(obj(frame.message), subagentId);
         return;
       }
-      case "user":
+      case "user": {
         if (this.#forkIdentityRejected) return;
         if (this.#compacting && !subagentId && (frame.isCompactSummary === true || this.#compacting.sawBoundary)) {
           const txt = contentText(obj(frame.message).content).trim();
           if (txt) this.#compacting.summaryBody = txt;
           return;
         }
+        const frameSessionId = str(frame.session_id);
+        const sessionMatches = !frameSessionId || frameSessionId === this.#sessionId;
         this.#onToolResults(
           obj(frame.message),
           subagentId,
-          frame.session_id === this.#sessionId ? obj(frame.tool_use_result) : {},
+          sessionMatches ? frame.tool_use_result : undefined,
+          sessionMatches,
         );
         return;
+      }
       case "result":
         if (this.#forkIdentityRejected) return;
         this.#onResult(frame);
@@ -1249,6 +1692,79 @@ class ClaudeSession implements AgentSession {
 
   #onControlRequest(requestId: string, request: JsonObject, frameSubagentId: string | null = null) {
     if (!requestId || this.#core.pending.has(requestId)) return;
+    const taskId = str(request.task_id);
+    const agentId = str(request.agent_id);
+    const subagentId =
+      frameSubagentId ||
+      str(request.parent_tool_use_id) ||
+      (taskId ? (this.#taskToSubagent.get(taskId) ?? null) : null) ||
+      (agentId ? (this.#taskToSubagent.get(agentId) ?? (this.#activeSubagents.has(agentId) ? agentId : null)) : null) ||
+      null;
+    const subProp = subagentId ? { subagentId } : {};
+    if (request.subtype === "elicitation") {
+      const serverName = str(request.mcp_server_name) || str(request.server_name) || str(request.serverName) || null;
+      const message =
+        str(request.message) || (serverName ? `${serverName} requested input` : "MCP server requested input");
+      const elicitationId = str(request.elicitation_id) || str(request.elicitationId) || null;
+      const url = str(request.url) || null;
+      const schema = obj(request.requested_schema ?? request.requestedSchema);
+      const rawMode = str(request.mode).toLowerCase();
+      const mode: "form" | "url" =
+        rawMode === "url" || (!rawMode && Boolean(url) && Object.keys(obj(schema.properties)).length === 0)
+          ? "url"
+          : "form";
+      if (mode === "form") {
+        const { questions, fields } = parseElicitationForm(schema, {
+          header: serverName || str(schema.title).trim() || null,
+          message,
+        });
+        if (questions.length > 0) {
+          const requiredKeys = new Set(arr(schema.required).map(str));
+          const fieldsWithRequired: ClaudeElicitationField[] = fields.map((field, idx) => ({
+            ...field,
+            required: questions[idx]?.required ?? requiredKeys.has(field.key),
+          }));
+          this.#core.pending.set(requestId, {
+            kind: "elicitation_form",
+            elicitationId,
+            serverName,
+            fields: fieldsWithRequired,
+          });
+          this.#core.emit({ type: "question.requested", requestId, questions, ...subProp });
+          return;
+        }
+      }
+      const canAccept = mode === "url" || (mode === "form" && arr(schema.required).length === 0);
+      const options: PermissionOption[] = [];
+      if (canAccept) {
+        options.push({ id: "accept", label: mode === "url" ? "Completed" : "Allow once", kind: "allow_once" });
+      }
+      options.push(
+        { id: "decline", label: "Deny", kind: "reject_once" },
+        { id: "cancel", label: "Cancel", kind: "reject_once" },
+      );
+      this.#core.pending.set(requestId, { kind: "elicitation", mode, elicitationId, serverName, canAccept });
+      const title = serverName ? `${serverName}: ${message}` : message;
+      const detail = mode === "url" ? url : null;
+      const riskView = buildApprovalRiskView({
+        title,
+        detail,
+        toolKind: mode === "url" ? "fetch" : "mcp",
+        cwd: this.#cwd,
+        rawPayload: request,
+      });
+      this.#core.emit({
+        type: "permission.requested",
+        requestId,
+        toolCallId: null,
+        title,
+        detail,
+        options,
+        riskView,
+        ...subProp,
+      });
+      return;
+    }
     if (request.subtype !== "can_use_tool") {
       void this.#proc
         .write({
@@ -1262,15 +1778,6 @@ class ClaudeSession implements AgentSession {
         .catch(() => {});
       return;
     }
-    const taskId = str(request.task_id);
-    const agentId = str(request.agent_id);
-    const subagentId =
-      frameSubagentId ||
-      str(request.parent_tool_use_id) ||
-      (taskId ? (this.#taskToSubagent.get(taskId) ?? null) : null) ||
-      (agentId ? (this.#taskToSubagent.get(agentId) ?? (this.#activeSubagents.has(agentId) ? agentId : null)) : null) ||
-      null;
-    const subProp = subagentId ? { subagentId } : {};
     const toolName = str(request.tool_name);
     const input = obj(request.input);
     if (toolName === "AskUserQuestion") {
@@ -1321,9 +1828,16 @@ class ClaudeSession implements AgentSession {
     );
     this.#core.pending.set(requestId, { kind: "permission", input, suggestions });
     const title = str(request.title) || toolTitle(str(request.display_name) || toolName, input, this.#cwd);
-    const detail = [str(request.description), str(request.decision_reason), str(request.blocked_path)]
+    const baseDetail = [str(request.description), str(request.decision_reason), str(request.blocked_path)]
       .filter(Boolean)
       .join("\n");
+    const planText = toolName === "ExitPlanMode" ? str(input.plan).trim() : "";
+    const detail =
+      planText && !baseDetail.includes(planText)
+        ? baseDetail
+          ? `${baseDetail}\n\n${planText}`
+          : planText
+        : baseDetail;
     const toolKind = normalizeApprovalToolKind(claudeToolKind(toolName), toolName);
     const command = extractApprovalCommand(input);
     const cwd = extractApprovalCwd(input) ?? this.#cwd;
@@ -1373,14 +1887,22 @@ class ClaudeSession implements AgentSession {
           this.#blocks.set(blockMapKey, { kind: "text", key, text: "", toolName: "", subagentId });
         } else if (block.type === "thinking") {
           this.#blocks.set(blockMapKey, { kind: "thinking", key, text: "", toolName: "", subagentId });
-        } else if (block.type === "tool_use") {
+        } else if (block.type === "redacted_thinking") {
+          // Opaque encrypted safety-thinking payload — intentionally ignored.
+        } else if (block.type === "tool_use" || block.type === "server_tool_use") {
+          const initialInput = obj(block.input);
           this.#blocks.set(blockMapKey, {
             kind: "tool",
             key: str(block.id),
             text: "",
             toolName: str(block.name),
             subagentId,
+            ...(Object.keys(initialInput).length > 0 ? { initialInput } : {}),
           });
+        } else if (isServerToolResultBlock(str(block.type))) {
+          if (block.content !== undefined) {
+            this.#onServerToolResult(block, subagentId);
+          }
         }
         return;
       }
@@ -1408,11 +1930,13 @@ class ClaudeSession implements AgentSession {
         } else if (block.kind === "thinking") {
           this.#core.emit({ type: "reasoning.done", key: block.key, text: block.text, ...subProp });
         } else {
-          let input: JsonObject = {};
-          try {
-            input = obj(JSON.parse(block.text || "{}"));
-          } catch {
-            input = {};
+          let input: JsonObject = block.initialInput ?? {};
+          if (block.text.trim()) {
+            try {
+              input = obj(JSON.parse(block.text));
+            } catch {
+              input = block.initialInput ?? {};
+            }
           }
           this.#toolStarted(block.key, block.toolName, input, block.subagentId);
         }
@@ -1542,13 +2066,33 @@ class ClaudeSession implements AgentSession {
       toolKind: claudeToolKind(name),
       title: toolTitle(name, input, this.#cwd),
       input,
-      locations: toolLocations(input, this.#cwd),
+      locations: toolLocations(name, input, this.#cwd),
       ...(subagentId ? { subagentId } : {}),
     });
     if (name === "TodoWrite") {
       const entries = claudeTodoPlan(input);
       if (entries) this.#core.emit({ type: "plan.updated", entries, ...(subagentId ? { subagentId } : {}) });
     }
+  }
+
+  #onServerToolResult(block: JsonObject, subagentId: string | null) {
+    const callId = str(block.tool_use_id);
+    if (!callId || this.#completedTools.has(callId)) return;
+    this.#completedTools.add(callId);
+    const { output, failed } = formatServerToolResult(block);
+    const knownTool = this.#tools.get(callId);
+    const fallbackMeta = knownTool ? null : serverToolResultFallbackMeta(str(block.type));
+    const ownerSub = subagentId ?? knownTool?.subagentId ?? null;
+    this.#core.emit({
+      type: "tool.done",
+      callId,
+      status: failed ? "failed" : "completed",
+      ...(fallbackMeta ? { details: { toolKind: fallbackMeta.toolKind, title: fallbackMeta.title, input: {} } } : {}),
+      output,
+      exitCode: null,
+      diffs: null,
+      ...(ownerSub ? { subagentId: ownerSub } : {}),
+    });
   }
 
   #onAssistant(message: JsonObject, subagentId: string | null) {
@@ -1570,48 +2114,76 @@ class ClaudeSession implements AgentSession {
     const subProp = subagentId ? { subagentId } : {};
     arr(message.content).forEach((b, index) => {
       const block = obj(b);
-      if (block.type === "tool_use") {
+      const blockType = str(block.type);
+      if (blockType === "tool_use" || blockType === "server_tool_use") {
         this.#toolStarted(str(block.id), str(block.name), obj(block.input), subagentId);
         return;
       }
+      if (isServerToolResultBlock(blockType)) {
+        this.#onServerToolResult(block, subagentId);
+        return;
+      }
+      if (blockType === "redacted_thinking") return;
       if (streamed) return;
       const key = `${messageId || randomUUID()}:${index}`;
-      if (block.type === "text" && str(block.text)) {
+      if (blockType === "text" && str(block.text)) {
         this.#core.emit({ type: "text.delta", key, delta: str(block.text), ...subProp });
         this.#core.emit({ type: "text.done", key, text: str(block.text), ...subProp });
-      } else if (block.type === "thinking" && str(block.thinking)) {
+      } else if (blockType === "thinking" && str(block.thinking)) {
         this.#core.emit({ type: "reasoning.delta", key, delta: str(block.thinking), ...subProp });
         this.#core.emit({ type: "reasoning.done", key, text: str(block.thinking), ...subProp });
       }
     });
   }
 
-  #onToolResults(message: JsonObject, subagentId: string | null, result: JsonObject) {
+  #onToolResults(message: JsonObject, subagentId: string | null, rawFrameResult: unknown, sessionMatches: boolean) {
     const content = arr(message.content);
+    const frameResultArray = Array.isArray(rawFrameResult) ? rawFrameResult : null;
+    const frameResultObj = obj(rawFrameResult);
+    const toolResultCount = content.filter((b) => obj(b).type === "tool_result").length;
+    let toolResultIdx = 0;
+    let latestPlanEntries: PlanEntry[] | null = null;
     for (const b of content) {
       const block = obj(b);
       if (block.type !== "tool_result") continue;
+      const idx = toolResultIdx++;
       const callId = str(block.tool_use_id);
       const tool = this.#tools.get(callId);
       const failed = block.is_error === true;
+      let output = contentText(block.content) || null;
+      if (!failed && tool?.name === "ExitPlanMode") {
+        const planText = str(tool.input.plan).trim();
+        if (planText) {
+          output = output ? (output.includes(planText) ? output : `${output}\n\n${planText}`) : planText;
+        }
+      }
+      const blockOwnResult = obj(block.tool_use_result);
+      const blockResult: JsonObject =
+        Object.keys(blockOwnResult).length > 0
+          ? blockOwnResult
+          : frameResultArray
+            ? obj(frameResultArray[idx])
+            : toolResultCount === 1
+              ? frameResultObj
+              : {};
       if (
+        sessionMatches &&
         tool &&
         tool.subagentId === subagentId &&
-        content.length === 1 &&
         (tool.name === "TaskCreate" || tool.name === "TaskList" || tool.name === "TaskUpdate")
       ) {
-        if (tool.reported) continue;
-        tool.reported = true;
-        if (!failed) {
-          const plan = this.#taskPlans.get(subagentId) ?? new ClaudeTaskPlan();
-          const entries = plan.apply(tool.name, tool.input, result);
-          if (entries) {
-            this.#taskPlans.set(subagentId, plan);
-            this.#core.emit({ type: "plan.updated", entries, ...(subagentId ? { subagentId } : {}) });
+        if (!tool.reported) {
+          tool.reported = true;
+          if (!failed) {
+            const plan = this.#taskPlans.get(subagentId) ?? new ClaudeTaskPlan();
+            const entries = plan.apply(tool.name, tool.input, blockResult, output ?? "");
+            if (entries) {
+              this.#taskPlans.set(subagentId, plan);
+              latestPlanEntries = entries;
+            }
           }
         }
       }
-      const output = contentText(block.content) || null;
       if (tool?.isSubagent) {
         if ((!tool.background || failed) && this.#activeSubagents.has(callId)) {
           this.#activeSubagents.delete(callId);
@@ -1634,15 +2206,25 @@ class ClaudeSession implements AgentSession {
           });
         }
       }
+      let exitCode: number | null = null;
+      if (tool && (tool.name === "Bash" || tool.name === "PowerShell")) {
+        const rawExit = num(blockResult.exitCode ?? blockResult.exit_code ?? blockResult.exitStatus);
+        if (rawExit !== null && Number.isFinite(rawExit)) {
+          exitCode = Math.trunc(rawExit);
+        }
+      }
       this.#core.emit({
         type: "tool.done",
         callId,
         status: failed ? "failed" : "completed",
         output,
-        exitCode: null,
-        diffs: tool && !failed ? claudeDiffs(tool.name, tool.input, this.#cwd) : null,
+        exitCode,
+        diffs: tool && !failed ? claudeDiffs(tool.name, tool.input, this.#cwd, blockResult) : null,
         ...(subagentId ? { subagentId } : {}),
       });
+    }
+    if (latestPlanEntries) {
+      this.#core.emit({ type: "plan.updated", entries: latestPlanEntries, ...(subagentId ? { subagentId } : {}) });
     }
   }
 
@@ -1655,6 +2237,7 @@ class ClaudeSession implements AgentSession {
       const lastUsage = this.#lastAssistantUsage;
       this.#lastAssistantUsage = null;
       this.#tools.clear();
+      this.#completedTools.clear();
       this.#blocks.clear();
       this.#messageIds.clear();
       this.#streamedMessages.clear();
@@ -1663,6 +2246,7 @@ class ClaudeSession implements AgentSession {
       this.#lastAssistantError = null;
       this.#lastAuthError = null;
       this.#lastRateLimitResetSec = null;
+      this.#lastRateLimitNoticeKey = null;
 
       const errorsText = arr(frame.errors).map(str).filter(Boolean).join("; ");
       const resultText = (str(frame.result) || compacting.textParts.join("")).trim();
@@ -1758,6 +2342,7 @@ class ClaudeSession implements AgentSession {
       });
     }
     this.#tools.clear();
+    this.#completedTools.clear();
     this.#blocks.clear();
     this.#messageIds.clear();
     this.#streamedMessages.clear();
@@ -1777,14 +2362,52 @@ class ClaudeSession implements AgentSession {
         summary: null,
       });
     }
-    if (interrupted) return this.#core.endTurn("interrupted");
-    if (succeeded) return this.#core.endTurn("completed");
+    if (interrupted) {
+      this.#lastRateLimitNoticeKey = null;
+      return this.#core.endTurn("interrupted");
+    }
+    if (succeeded) {
+      this.#lastRateLimitNoticeKey = null;
+      const rawDenials = arr(frame.permission_denials);
+      if (rawDenials.length > 0) {
+        const deniedOrder: string[] = [];
+        const deniedCounts = new Map<string, number>();
+        for (const entry of rawDenials) {
+          const name =
+            typeof entry === "string"
+              ? entry.trim()
+              : str(obj(entry).tool_name).trim() || str(obj(entry).name).trim() || "tool";
+          if (!name) continue;
+          if (!deniedCounts.has(name)) deniedOrder.push(name);
+          deniedCounts.set(name, (deniedCounts.get(name) ?? 0) + 1);
+        }
+        if (deniedOrder.length > 0) {
+          const formatted = deniedOrder
+            .map((name) => {
+              const count = deniedCounts.get(name) ?? 1;
+              return count > 1 ? `${name} (×${count})` : name;
+            })
+            .join(", ");
+          this.#core.emit({
+            type: "status.notice",
+            level: "warning",
+            title: "Permission denied",
+            message:
+              rawDenials.length === 1
+                ? `Claude Code was blocked from running ${formatted}.`
+                : `Claude Code was blocked from running ${rawDenials.length} tool calls: ${formatted}.`,
+          });
+        }
+      }
+      return this.#core.endTurn("completed");
+    }
     const lastErr = this.#lastAssistantError;
     const lastAuthErr = this.#lastAuthError;
     const rateLimitReset = this.#lastRateLimitResetSec;
     this.#lastAssistantError = null;
     this.#lastAuthError = null;
     this.#lastRateLimitResetSec = null;
+    this.#lastRateLimitNoticeKey = null;
 
     const rawSubtype = str(frame.subtype);
     const nonSuccessSubtype = rawSubtype && rawSubtype !== "success" ? rawSubtype : null;
@@ -1851,6 +2474,7 @@ interface CachedClaudeSessionMeta {
   title: string | null;
   preview: string | null;
   turnCount: number;
+  pureSidechain: boolean;
 }
 
 const claudeSessionMetaCache = new Map<string, CachedClaudeSessionMeta>();
@@ -1862,6 +2486,21 @@ interface ClaudeScannedLines {
   aiTitle: string | null;
   summary: string | null;
   agentName: string | null;
+  sidechainMessages: number;
+  mainMessages: number;
+}
+
+function emptyClaudeScan(): ClaudeScannedLines {
+  return {
+    preview: null,
+    turnCount: 0,
+    customTitle: null,
+    aiTitle: null,
+    summary: null,
+    agentName: null,
+    sidechainMessages: 0,
+    mainMessages: 0,
+  };
 }
 
 function extractClaudeUserTurnText(entry: JsonObject): string | null {
@@ -1889,64 +2528,79 @@ function extractClaudeUserTurnText(entry: JsonObject): string | null {
   return userParts.length > 0 ? userParts.join("\n") : null;
 }
 
-function scanJsonlUserLines(lines: readonly string[], needPreview: boolean): ClaudeScannedLines {
-  let preview: string | null = null;
-  let turnCount = 0;
-  let customTitle: string | null = null;
-  let aiTitle: string | null = null;
-  let summary: string | null = null;
-  let agentName: string | null = null;
-  for (const line of lines) {
-    if (
-      !line ||
-      (!line.includes('"user"') &&
-        !line.includes('"custom-title"') &&
-        !line.includes('"ai-title"') &&
-        !line.includes('"summary"') &&
-        !line.includes('"agent-name"'))
-    ) {
-      continue;
-    }
-    try {
-      const entry = obj(JSON.parse(line));
-      if (entry.isSidechain === true) continue;
-      if (entry.type === "user") {
-        const userText = extractClaudeUserTurnText(entry);
-        if (userText) {
-          turnCount += 1;
-          if (needPreview && !preview) {
-            preview = userText.slice(0, 120) || null;
-          }
-        }
-      } else if (entry.type === "custom-title") {
-        const val = sanitizeNativeTitle(str(entry.customTitle));
-        if (val) customTitle = val;
-      } else if (entry.type === "ai-title") {
-        const val = sanitizeNativeTitle(str(entry.aiTitle));
-        if (val) aiTitle = val;
-      } else if (entry.type === "summary") {
-        const val = sanitizeNativeTitle(str(entry.summary));
-        if (val) summary = val;
-      } else if (entry.type === "agent-name") {
-        const val = sanitizeNativeTitle(str(entry.agentName));
-        if (val) agentName = val;
-      }
-    } catch {
-      // skip malformed line
-    }
+function scanJsonlLineInto(acc: ClaudeScannedLines, line: string, needPreview: boolean): void {
+  if (
+    !line ||
+    (!line.includes('"user"') &&
+      !line.includes('"assistant"') &&
+      !line.includes('"isSidechain"') &&
+      !line.includes('"custom-title"') &&
+      !line.includes('"ai-title"') &&
+      !line.includes('"summary"') &&
+      !line.includes('"agent-name"'))
+  ) {
+    return;
   }
-  return { preview, turnCount, customTitle, aiTitle, summary, agentName };
+  try {
+    const entry = obj(JSON.parse(line));
+    if (entry.isSidechain === true) {
+      if (entry.type === "user" || entry.type === "assistant") acc.sidechainMessages += 1;
+      return;
+    }
+    if (entry.type === "user") {
+      acc.mainMessages += 1;
+      const userText = extractClaudeUserTurnText(entry);
+      if (userText) {
+        acc.turnCount += 1;
+        if (needPreview && !acc.preview) {
+          acc.preview = userText.slice(0, 120) || null;
+        }
+      }
+    } else if (entry.type === "assistant") {
+      acc.mainMessages += 1;
+    } else if (entry.type === "custom-title") {
+      const val = sanitizeNativeTitle(str(entry.customTitle));
+      if (val) acc.customTitle = val;
+    } else if (entry.type === "ai-title") {
+      const val = sanitizeNativeTitle(str(entry.aiTitle));
+      if (val) acc.aiTitle = val;
+    } else if (entry.type === "summary") {
+      const val = sanitizeNativeTitle(str(entry.summary));
+      if (val) acc.summary = val;
+    } else if (entry.type === "agent-name") {
+      const val = sanitizeNativeTitle(str(entry.agentName));
+      if (val) acc.agentName = val;
+    }
+  } catch {
+    // skip malformed line
+  }
 }
 
-function resolveClaudeScannedTitle(head: ClaudeScannedLines, tail?: ClaudeScannedLines): string | null {
+function scanJsonlUserLines(lines: readonly string[], needPreview: boolean): ClaudeScannedLines {
+  const acc = emptyClaudeScan();
+  for (const line of lines) {
+    scanJsonlLineInto(acc, line, needPreview);
+  }
+  return acc;
+}
+
+function resolveClaudeScannedTitle(
+  head: ClaudeScannedLines,
+  middle?: ClaudeScannedLines,
+  tail?: ClaudeScannedLines,
+): string | null {
   return (
     tail?.customTitle ??
+    middle?.customTitle ??
     head.customTitle ??
     tail?.aiTitle ??
+    middle?.aiTitle ??
     head.aiTitle ??
     tail?.summary ??
+    middle?.summary ??
     head.summary ??
     tail?.agentName ??
+    middle?.agentName ??
     head.agentName ??
     null
   );
@@ -1973,13 +2627,20 @@ async function readClaudeSessionMeta(
     return cached;
   }
   if (size <= 0) {
-    const empty: CachedClaudeSessionMeta = { mtimeMs, size, title: null, preview: null, turnCount: 0 };
+    const empty: CachedClaudeSessionMeta = {
+      mtimeMs,
+      size,
+      title: null,
+      preview: null,
+      turnCount: 0,
+      pureSidechain: false,
+    };
     putClaudeSessionCache(fullPath, empty);
     return empty;
   }
 
   const fh = await open(fullPath, "r").catch(() => null);
-  if (!fh) return { mtimeMs, size, title: null, preview: null, turnCount: 0 };
+  if (!fh) return { mtimeMs, size, title: null, preview: null, turnCount: 0, pureSidechain: false };
   try {
     if (size <= CLAUDE_HEAD_BYTES + CLAUDE_TAIL_BYTES) {
       const buf = Buffer.allocUnsafe(size);
@@ -1992,6 +2653,7 @@ async function readClaudeSessionMeta(
         title: resolveClaudeScannedTitle(scan),
         preview: scan.preview,
         turnCount: scan.turnCount,
+        pureSidechain: scan.sidechainMessages > 0 && scan.mainMessages === 0,
       };
       putClaudeSessionCache(fullPath, meta);
       return meta;
@@ -2022,30 +2684,19 @@ async function readClaudeSessionMeta(
 
     let preview = headScan.preview ?? tailScan.preview;
     let turnCount: number;
+    let middleScan: ClaudeScannedLines | undefined;
 
     const middleStart = headCompleteBytes;
     const middleEnd = tailOffset + tailStartInBuf;
     if (middleEnd <= middleStart) {
       turnCount = headScan.turnCount + tailScan.turnCount;
     } else if (size <= CLAUDE_EXACT_STREAM_MAX_BYTES) {
-      // Stream middle bytes line-by-line in bounded 64 KiB chunks so sidechain/tool_result frames never inflate turns.
-      let middleTurns = 0;
-      let middlePreview: string | null = null;
+      // Stream middle bytes line-by-line in bounded 64 KiB chunks so sidechain/tool_result frames never inflate turns
+      // and middle-section title records (`custom-title`/`ai-title`/`summary`/`agent-name`) are never missed.
+      middleScan = emptyClaudeScan();
       const chunkBuf = Buffer.allocUnsafe(CLAUDE_STREAM_CHUNK_BYTES);
       let pos = middleStart;
       let carry = "";
-      const processLine = (rawLine: string) => {
-        if (!rawLine || !rawLine.includes('"user"')) return;
-        try {
-          const userText = extractClaudeUserTurnText(obj(JSON.parse(rawLine)));
-          if (userText) {
-            middleTurns += 1;
-            if (!headScan.preview && !middlePreview) middlePreview = userText.slice(0, 120) || null;
-          }
-        } catch {
-          // skip malformed line
-        }
-      };
       while (pos < middleEnd) {
         const toRead = Math.min(CLAUDE_STREAM_CHUNK_BYTES, middleEnd - pos);
         const { bytesRead } = await fh.read(chunkBuf, 0, toRead, pos);
@@ -2054,11 +2705,11 @@ async function readClaudeSessionMeta(
         const text = carry + chunkBuf.subarray(0, bytesRead).toString("utf8");
         const parts = text.split(/\r?\n/);
         carry = parts.pop() ?? "";
-        for (const line of parts) processLine(line);
+        for (const line of parts) scanJsonlLineInto(middleScan, line, !headScan.preview);
       }
-      if (carry) processLine(carry);
-      if (!headScan.preview && middlePreview) preview = middlePreview;
-      turnCount = headScan.turnCount + middleTurns + tailScan.turnCount;
+      if (carry) scanJsonlLineInto(middleScan, carry, !headScan.preview);
+      if (!headScan.preview && middleScan.preview) preview = middleScan.preview;
+      turnCount = headScan.turnCount + middleScan.turnCount + tailScan.turnCount;
     } else {
       const sampledTurns = headScan.turnCount + tailScan.turnCount;
       const sampledBytes = headCompleteBytes + tailCompleteBytes;
@@ -2070,12 +2721,16 @@ async function readClaudeSessionMeta(
             : sampledTurns;
     }
 
+    const totalSidechain =
+      headScan.sidechainMessages + (middleScan?.sidechainMessages ?? 0) + tailScan.sidechainMessages;
+    const totalMain = headScan.mainMessages + (middleScan?.mainMessages ?? 0) + tailScan.mainMessages;
     const meta: CachedClaudeSessionMeta = {
       mtimeMs,
       size,
-      title: resolveClaudeScannedTitle(headScan, tailScan),
+      title: resolveClaudeScannedTitle(headScan, middleScan, tailScan),
       preview,
       turnCount,
+      pureSidechain: totalSidechain > 0 && totalMain === 0,
     };
     putClaudeSessionCache(fullPath, meta);
     return meta;
@@ -2090,11 +2745,30 @@ function claudeProjectDir(cwd: string, env: NodeJS.ProcessEnv): string {
   return join(configDir, "projects", slug);
 }
 
+async function resolveClaudeProjectDirs(cwd: string, env: NodeJS.ProcessEnv): Promise<string[]> {
+  const realCwd = await realpath(cwd).catch(() => cwd);
+  const dirs = [claudeProjectDir(realCwd, env)];
+  if (realCwd !== cwd) {
+    const rawDir = claudeProjectDir(cwd, env);
+    if (!dirs.includes(rawDir)) dirs.push(rawDir);
+  }
+  return dirs;
+}
+
 export function createClaudeAdapter(options: AdapterOptions): AgentAdapter {
+  const cleanupDisabledCommandStubs = (library: StartOptions["library"]) => {
+    if (!library) return Promise.resolve();
+    const hasRoutedUserSkills = Boolean(
+      library.skillRouter?.enabled && library.skills.some((s) => !isBuiltinSystemSkill(s)),
+    );
+    if (hasRoutedUserSkills) return Promise.resolve();
+    return cleanupClaudeCommandStubs(join(library.directory, ".claude", "commands"));
+  };
   const open = async (opts: StartOptions, resumeId: string | null, forkOpts?: ClaudeForkOptions) => {
     const [launch, libraryArgs] = await Promise.all([
       resolveAgentLaunch(ID, "claude", options, opts.binaryOverride),
       opts.library ? stageClaudeLibrary(opts.library) : Promise.resolve([]),
+      cleanupDisabledCommandStubs(opts.library),
     ]);
     if (!launch) throw new AgentError("unsupported", "Claude Code (claude) was not found");
     const env: NodeJS.ProcessEnv = {
@@ -2161,7 +2835,12 @@ export function createClaudeAdapter(options: AdapterOptions): AgentAdapter {
     async listCommands(cwd, opts): Promise<SlashCommand[]> {
       const launch = await resolveAgentLaunch(ID, "claude", options, opts?.binaryOverride);
       if (!launch) return [];
-      const libraryArgs = opts?.library ? await stageClaudeLibrary(opts.library) : [];
+      // Stage only skills/subagents/instructions for command discovery — strip hooks and MCP servers
+      // so stageClaudeLibrary never appends a second `--settings` that would overwrite `disableAllHooks: true`.
+      const [libraryArgs] = await Promise.all([
+        opts?.library ? stageClaudeLibrary({ ...opts.library, hooks: [], servers: [] }) : Promise.resolve([]),
+        cleanupDisabledCommandStubs(opts?.library),
+      ]);
       const env: NodeJS.ProcessEnv = {
         ...launch.env,
         ...(opts?.env ?? {}),
@@ -2217,9 +2896,11 @@ export function createClaudeAdapter(options: AdapterOptions): AgentAdapter {
           preview: session.preview,
         }));
       }
-      const dir = claudeProjectDir(cwd, env);
-      try {
-        const names = (await readdir(dir)).filter((n) => n.endsWith(".jsonl"));
+      const dirs = await resolveClaudeProjectDirs(cwd, env);
+      const candidatesById = new Map<string, { name: string; full: string; mtimeMs: number; size: number }>();
+      for (const dir of dirs) {
+        if (opts?.signal?.aborted) return [];
+        const names = (await readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith(".jsonl"));
         const withStats = await Promise.all(
           names.map(async (name) => {
             if (opts?.signal?.aborted) return null;
@@ -2228,15 +2909,26 @@ export function createClaudeAdapter(options: AdapterOptions): AgentAdapter {
             return info?.isFile() ? { name, full, mtimeMs: info.mtimeMs, size: info.size } : null;
           }),
         );
-        const sorted = withStats
-          .filter((x): x is NonNullable<typeof x> => x !== null)
-          .sort((a, b) => b.mtimeMs - a.mtimeMs)
-          .slice(0, limit);
-
-        const out = await Promise.all(
-          sorted.map(async (item): Promise<NativeSessionSummary | null> => {
+        for (const item of withStats) {
+          if (!item) continue;
+          const nativeId = basename(item.name, ".jsonl");
+          const existing = candidatesById.get(nativeId);
+          if (!existing || item.mtimeMs > existing.mtimeMs) {
+            candidatesById.set(nativeId, item);
+          }
+        }
+      }
+      const sorted = [...candidatesById.values()].sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const out: NativeSessionSummary[] = [];
+      const batchSize = 16;
+      for (let i = 0; i < sorted.length && out.length < limit; i += batchSize) {
+        if (opts?.signal?.aborted) break;
+        const batch = sorted.slice(i, i + batchSize);
+        const metas = await Promise.all(
+          batch.map(async (item) => {
             if (opts?.signal?.aborted) return null;
             const meta = await readClaudeSessionMeta(item.full, item.mtimeMs, item.size);
+            if (meta.pureSidechain) return null;
             const nativeId = basename(item.name, ".jsonl");
             return {
               executor: ID,
@@ -2246,13 +2938,14 @@ export function createClaudeAdapter(options: AdapterOptions): AgentAdapter {
               updatedAt: Math.trunc(item.mtimeMs),
               turnCount: meta.turnCount,
               preview: meta.preview,
-            };
+            } satisfies NativeSessionSummary;
           }),
         );
-        return out.filter((x): x is NativeSessionSummary => x !== null);
-      } catch {
-        return [];
+        for (const summary of metas) {
+          if (summary && out.length < limit) out.push(summary);
+        }
       }
+      return out;
     },
     async readNativeHistory(ref, cwd, envOverride): Promise<NativeHistoryTurn[]> {
       const env = envOverride ? { ...options.env, ...envOverride } : options.env;
