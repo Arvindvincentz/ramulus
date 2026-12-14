@@ -640,6 +640,33 @@ export function NativeSyncModal({
         </div>
       );
     }
+    if (cliStatus.ramulus.status === "shadowed") {
+      const hintText = cliStatus.pathHint;
+      return (
+        <div className="lib-cli-prereq is-warn" role="status">
+          <Icon name="info" cls="sm" />
+          <div className="lib-cli-prereq-copy">
+            <strong>{t("sys.cli.banner.shadowedTitle")}</strong>
+            {cliStatus.ramulus.resolvedPath ? <small className="dim">{cliStatus.ramulus.resolvedPath}</small> : null}
+            {hintText ? <code className="mono">{hintText}</code> : null}
+          </div>
+          {hintText ? (
+            <button
+              type="button"
+              className="btn xs"
+              onClick={() =>
+                void copyClientText(hintText, api.platform).then((ok) => {
+                  if (ok) api.overlays.toast(t("sys.cli.action.copied"), { kind: "ok" });
+                })
+              }
+            >
+              <Icon name="copy" cls="xs" />
+              <span>{t("common.copy")}</span>
+            </button>
+          ) : null}
+        </div>
+      );
+    }
     return (
       <div className="lib-cli-prereq is-warn" role="status">
         <Icon name="term" cls="sm" />

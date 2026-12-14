@@ -6759,6 +6759,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sys.runtimeSource.missing": "미설치",
   "sys.action.install": "설치",
   "sys.action.repair": "복구",
+  "sys.action.reinstall": "재설치",
   "sys.action.installing": "설치 중…",
   "sys.installSuccess": "{runtime} 준비 완료.",
   "sys.installFailed": "{runtime} 설치 실패: {message}",
@@ -7851,6 +7852,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sys.cli.summary.pathReady": "PATH 사용 준비 완료",
   "sys.cli.summary.pathPending": "PATH 설정 필요",
   "sys.cli.summary.needsRepair": "확인 필요",
+  "sys.cli.summary.shadowed": "PATH 우선순위",
   "sys.cli.banner.inAppTitle": "Ramulus 내부에 기본 내장되어 바로 사용할 수 있습니다",
   "sys.cli.banner.inAppDesc":
     "앱 내 Agent, Worktree, 컴퓨터 자동화는 자동으로 작동합니다. 외부 터미널이나 독립 실행형 Agent에서 사용해야 할 때만 두 명령어를 전역 PATH에 추가하세요 (shell 설정 파일은 수정하지 않습니다).",
@@ -7866,7 +7868,12 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.repairTitle": "전역 CLI 심 복구 필요",
   "sys.cli.banner.conflictTitle": "CLI 대상 경로에 파일 충돌 발생",
   "sys.cli.banner.repairDesc":
-    "기존 전역 심이 오래되었거나 PATH에서 다른 파일에 가려졌거나 충돌하고 있습니다. 앱 내 기능은 정상 작동하며, 클릭 한 번으로 복구할 수 있습니다.",
+    "기존 전역 심이 이전 Ramulus 런타임 또는 진입점을 가리키고 있습니다. 앱 내 기능은 정상 작동하며, 클릭 한 번으로 업데이트할 수 있습니다.",
+  "sys.cli.banner.conflictDesc":
+    "CLI 대상 경로에 다른 파일이 이미 있습니다. 앱 내 기능은 정상 작동하며, 아래 경로를 확인한 뒤 교체할 수 있습니다.",
+  "sys.cli.banner.shadowedTitle": "PATH에서 다른 명령어가 우선 실행됩니다",
+  "sys.cli.banner.shadowedDesc":
+    "앱 내 기능에는 영향이 없습니다. 아래 표시된 파일을 제거하거나 {dir}을(를) 셸 PATH의 앞쪽에 배치하세요:",
   "sys.cli.banner.syncComputerTitle": "ramulus 준비 완료 — ramulus-computer를 PATH에 동기화하세요",
   "sys.cli.banner.syncComputerDesc":
     "앱 내 컴퓨터 자동화는 정상적으로 작동합니다. 동기화하면 네이티브 ramulus-computer 드라이버도 {dir}에 함께 연결됩니다.",

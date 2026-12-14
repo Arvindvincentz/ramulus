@@ -6941,6 +6941,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.runtimeSource.missing": "Ausente",
   "sys.action.install": "Instalar",
   "sys.action.repair": "Reparar",
+  "sys.action.reinstall": "Reinstalar",
   "sys.action.installing": "Instalando…",
   "sys.installSuccess": "{runtime} está pronto.",
   "sys.installFailed": "Falha ao instalar {runtime}: {message}",
@@ -8066,6 +8067,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.cli.summary.pathReady": "Pronto no PATH",
   "sys.cli.summary.pathPending": "Falta o PATH",
   "sys.cli.summary.needsRepair": "Requer atenção",
+  "sys.cli.summary.shadowed": "Ordem do PATH",
   "sys.cli.banner.inAppTitle": "Integrado e pronto dentro do Ramulus",
   "sys.cli.banner.inAppDesc":
     "Agentes no app, Worktrees e a automação de Computador funcionam automaticamente. Adicione ambos os comandos ao PATH global apenas para terminais externos ou Agentes independentes (sem editar a configuração do shell).",
@@ -8082,7 +8084,12 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.repairTitle": "O atalho global da CLI precisa de reparo",
   "sys.cli.banner.conflictTitle": "Conflito de arquivo no caminho de destino da CLI",
   "sys.cli.banner.repairDesc":
-    "Um atalho global existente está desatualizado, encoberto no PATH ou em conflito com outro arquivo. Os recursos no app não são afetados; repare com um clique.",
+    "Um atalho global existente aponta para um runtime ou ponto de entrada antigo do Ramulus. Os recursos no app não são afetados; atualize com um clique.",
+  "sys.cli.banner.conflictDesc":
+    "Outro arquivo já existe neste caminho de destino da CLI. Os recursos no app não são afetados; revise o caminho abaixo antes de substituí-lo.",
+  "sys.cli.banner.shadowedTitle": "Outro comando tem prioridade no PATH",
+  "sys.cli.banner.shadowedDesc":
+    "Os recursos no app não são afetados. Remova o executável mostrado abaixo ou coloque {dir} antes no seu PATH:",
   "sys.cli.banner.syncComputerTitle": "ramulus está pronto — sincronize ramulus-computer com o PATH",
   "sys.cli.banner.syncComputerDesc":
     "A automação de Computador no app funciona normalmente; sincronize para também vincular o driver nativo ramulus-computer em {dir}.",

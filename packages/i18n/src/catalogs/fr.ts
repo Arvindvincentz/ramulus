@@ -7049,6 +7049,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "sys.runtimeSource.missing": "Manquant",
   "sys.action.install": "Installer",
   "sys.action.repair": "Réparer",
+  "sys.action.reinstall": "Réinstaller",
   "sys.action.installing": "Installation…",
   "sys.installSuccess": "{runtime} est prêt.",
   "sys.installFailed": "Échec de l’installation de {runtime} : {message}",
@@ -8192,6 +8193,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "sys.cli.summary.pathReady": "Prêt dans le PATH",
   "sys.cli.summary.pathPending": "Étape PATH restante",
   "sys.cli.summary.needsRepair": "Action requise",
+  "sys.cli.summary.shadowed": "Priorité PATH",
   "sys.cli.banner.inAppTitle": "Intégré et prêt dans Ramulus",
   "sys.cli.banner.inAppDesc":
     "Les Agents, les Worktrees et le contrôle Ordinateur intégrés fonctionnent automatiquement. Ajoutez ces deux commandes au PATH global uniquement pour les terminaux externes ou les Agents autonomes (sans modifier la configuration shell).",
@@ -8208,7 +8210,12 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.repairTitle": "Le lanceur CLI global doit être réparé",
   "sys.cli.banner.conflictTitle": "Conflit de fichier sur le chemin cible de la CLI",
   "sys.cli.banner.repairDesc":
-    "Un lanceur global existant est obsolète, masqué dans le PATH ou en conflit avec un autre fichier. Les fonctions intégrées ne sont pas affectées ; réparez-le en un clic.",
+    "Un lanceur global existant pointe vers un ancien runtime ou point d’entrée Ramulus. Les fonctions intégrées ne sont pas affectées ; actualisez-le en un clic.",
+  "sys.cli.banner.conflictDesc":
+    "Un autre fichier existe déjà sur ce chemin cible de la CLI. Les fonctions intégrées ne sont pas affectées ; vérifiez le chemin ci-dessous avant de le remplacer.",
+  "sys.cli.banner.shadowedTitle": "Une autre commande a la priorité dans PATH",
+  "sys.cli.banner.shadowedDesc":
+    "Les fonctions intégrées ne sont pas affectées. Supprimez l’exécutable affiché ci-dessous ou placez {dir} plus tôt dans votre PATH :",
   "sys.cli.banner.syncComputerTitle": "ramulus est prêt — synchronisez ramulus-computer dans le PATH",
   "sys.cli.banner.syncComputerDesc":
     "Le contrôle Ordinateur intégré fonctionne normalement ; synchronisez pour lier également le pilote natif ramulus-computer dans {dir}.",

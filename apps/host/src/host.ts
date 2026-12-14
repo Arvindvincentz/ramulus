@@ -90,6 +90,8 @@ import {
   type CliInstallServiceOptions,
   inspectCliInstallStatus,
   installCliToPath,
+  isSourceDevCliEntry,
+  reconcileManagedCliShims,
   uninstallCliFromPath,
 } from "./runtime/cli-install.ts";
 import { RuntimeManager, type RuntimeManagerOptions } from "./runtime/manager.ts";
@@ -114,7 +116,7 @@ import { SchedulingRepo } from "./storage/scheduling.ts";
 import { ToolOutputStore } from "./storage/tool-outputs.ts";
 import { runMaintenanceCheckpoint, startWalCheckpoints } from "./storage/wal-checkpoints.ts";
 import { CachedFetcher } from "./util/cached-fetcher.ts";
-import { ensureHostCliShim } from "./util/cli-shim.ts";
+import { ensureHostCliShim, resolveCliEntry } from "./util/cli-shim.ts";
 import { newId } from "./util/ids.ts";
 import { LocalVoiceManager, type VoiceExecFileFn } from "./voice/stt-manager.ts";
 import type { EdgeSynthesizeFn } from "./voice/tts-service.ts";
@@ -337,6 +339,8 @@ export interface HostOptions {
   health?: HostHealthRegistry;
   /** Optional override directory for pre-migration SQLite rolling backups. */
   dbBackupDir?: string;
+  /** Explicitly enable/disable silent startup reconciliation of already-managed global CLI shims. */
+  autoReconcileCli?: boolean;
   allowInsecureLocalAcpRegistry?: boolean;
 }
 
@@ -2293,6 +2297,27 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     profileCatalog,
     ...(options.cliInstallDir ? { installDir: options.cliInstallDir } : {}),
   });
+
+  const defaultProductHome = resolve(nativeSyncHome, ".ramulus");
+  const usingDefaultProductHome =
+    runtimeManager.platform === "win32" || runtimeManager.platform === "darwin"
+      ? config.home.toLowerCase() === defaultProductHome.toLowerCase()
+      : config.home === defaultProductHome;
+  const shouldAutoReconcileCli =
+    options.autoReconcileCli === true ||
+    (options.autoReconcileCli !== false &&
+      !process.env.VITEST &&
+      env.NODE_ENV !== "test" &&
+      env.RAMULUS_CLI_AUTO_RECONCILE !== "0" &&
+      !options.env &&
+      !explicitNativeSyncHome &&
+      (usingDefaultProductHome || Boolean(options.cliInstallDir || env.RAMULUS_CLI_INSTALL_DIR?.trim())) &&
+      !isSourceDevCliEntry(resolveCliEntry(nativeSyncEnv)));
+  if (shouldAutoReconcileCli) {
+    health.runIsolated("startup", "cli_path_reconcile", () => {
+      reconcileManagedCliShims(cliInstallOptions());
+    });
+  }
 
   let cachedCliStatus: { value: ReturnType<typeof inspectCliInstallStatus>; at: number } | null = null;
   const CLI_STATUS_CACHE_TTL_MS = 15_000;

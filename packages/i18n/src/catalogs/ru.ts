@@ -6964,6 +6964,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.runtimeSource.missing": "Отсутствует",
   "sys.action.install": "Установить",
   "sys.action.repair": "Восстановить",
+  "sys.action.reinstall": "Переустановить",
   "sys.action.installing": "Установка…",
   "sys.installSuccess": "{runtime} готов к работе.",
   "sys.installFailed": "Не удалось установить {runtime}: {message}",
@@ -8087,6 +8088,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.cli.summary.pathReady": "Готово в PATH",
   "sys.cli.summary.pathPending": "Осталось настроить PATH",
   "sys.cli.summary.needsRepair": "Требует внимания",
+  "sys.cli.summary.shadowed": "Приоритет PATH",
   "sys.cli.banner.inAppTitle": "Встроено и готово к работе в Ramulus",
   "sys.cli.banner.inAppDesc":
     "Встроенные Агенты, Worktree и управление Компьютером работают автоматически. Добавляйте обе команды в глобальный PATH только для внешних терминалов или отдельных Агентов (без правки конфигурации оболочки).",
@@ -8103,7 +8105,12 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.repairTitle": "Глобальный адаптер CLI требует исправления",
   "sys.cli.banner.conflictTitle": "Конфликт файлов по целевому пути CLI",
   "sys.cli.banner.repairDesc":
-    "Существующий глобальный адаптер устарел, перекрыт в PATH или конфликтует с другим файлом. Работа внутри приложения не затронута; исправьте это в один клик.",
+    "Существующий глобальный адаптер указывает на старую среду выполнения или точку входа Ramulus. Работа внутри приложения не затронута; обновите его в один клик.",
+  "sys.cli.banner.conflictDesc":
+    "По этому пути CLI уже существует другой файл. Работа внутри приложения не затронута; проверьте путь ниже перед заменой.",
+  "sys.cli.banner.shadowedTitle": "Другая команда имеет приоритет в PATH",
+  "sys.cli.banner.shadowedDesc":
+    "Встроенные функции не затронуты. Удалите перекрывающий файл ниже или поставьте {dir} раньше в PATH:",
   "sys.cli.banner.syncComputerTitle": "ramulus готов — добавьте ramulus-computer в PATH",
   "sys.cli.banner.syncComputerDesc":
     "Управление Компьютером внутри приложения работает как обычно; синхронизируйте, чтобы также добавить ссылку на нативный драйвер ramulus-computer в {dir}.",

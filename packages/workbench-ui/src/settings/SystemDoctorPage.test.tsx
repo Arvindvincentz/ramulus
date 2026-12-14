@@ -398,4 +398,82 @@ describe("SystemDoctorPage & Settings › System", () => {
       fixture.dispose();
     }
   });
+
+  it("hides Repair on healthy bundled/system runtimes, uses quiet Reinstall only on managed runtimes, and guides PATH precedence without a looping Repair CLI button when shadowed", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const client: HostClient = {
+      ...fixture,
+      async getSystemDoctor(opts) {
+        const base = await fixture.getSystemDoctor(opts);
+        return {
+          ...base,
+          runtimes: base.runtimes.map((rt) =>
+            rt.id === "bun"
+              ? { ...rt, status: "ready" as const, source: "system" as const, installable: true }
+              : rt.id === "uv"
+                ? { ...rt, status: "ready" as const, source: "bundled" as const, installable: true }
+                : rt.id === "rg"
+                  ? { ...rt, status: "ready" as const, source: "managed" as const, installable: true }
+                  : rt,
+          ),
+          cli: base.cli
+            ? {
+                ...base.cli,
+                installDirOnPath: true,
+                pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+                ramulus: {
+                  ...base.cli.ramulus,
+                  status: "shadowed",
+                  managedByRamulus: true,
+                  resolvedPath: "/usr/local/bin/ramulus",
+                  detail: "Shadowed by /usr/local/bin/ramulus earlier on PATH",
+                },
+              }
+            : undefined,
+          checks: [
+            ...base.checks.filter((c) => c.id !== "cli.ramulus"),
+            {
+              id: "cli.ramulus",
+              category: "cli",
+              status: "warn",
+              code: "cli_shadowed",
+              detail: "Shadowed by /usr/local/bin/ramulus earlier on PATH",
+              action: null,
+              runtimeId: null,
+            },
+          ],
+        };
+      },
+    };
+
+    const app = mountWithClient(client);
+    try {
+      const dlg = await openSystemSettings();
+      await within(dlg).findByText("PATH 中存在更高优先级的同名命令");
+
+      // Healthy system (bun) and bundled (uv) runtimes show NO Repair / Reinstall button at all
+      const bunRow = dlg.querySelector<HTMLElement>('[data-runtime="bun"]');
+      const uvRow = dlg.querySelector<HTMLElement>('[data-runtime="uv"]');
+      const rgRow = dlg.querySelector<HTMLElement>('[data-runtime="rg"]');
+      if (!bunRow || !uvRow || !rgRow) throw new Error("Expected bun, uv, and rg rows");
+
+      expect(within(bunRow).queryByRole("button")).toBeNull();
+      expect(within(uvRow).queryByRole("button")).toBeNull();
+
+      // Healthy managed runtime (rg) shows quiet "重新安装" instead of scary "修复"
+      expect(within(rgRow).getByRole("button", { name: "重新安装" })).toBeTruthy();
+      expect(within(rgRow).queryByRole("button", { name: "修复" })).toBeNull();
+
+      // Shadowed CLI shows actionable PATH precedence hint, NEVER a looping "修复 CLI" button
+      const cliSection = dlg.querySelector<HTMLElement>('[data-setting="sys.cli.section"]');
+      if (!cliSection) throw new Error("Expected CLI section");
+      expect(within(cliSection).getByText("PATH 被遮蔽")).toBeTruthy();
+      expect(within(cliSection).queryByRole("button", { name: "修复 CLI" })).toBeNull();
+      expect(cliSection.querySelector('[data-cli-path-hint="true"]')).not.toBeNull();
+      expect(within(cliSection).getByText('export PATH="$HOME/.local/bin:$PATH"')).toBeTruthy();
+    } finally {
+      app.dispose();
+      fixture.dispose();
+    }
+  });
 });

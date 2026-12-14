@@ -6993,6 +6993,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "sys.runtimeSource.missing": "Falta",
   "sys.action.install": "Instalar",
   "sys.action.repair": "Reparar",
+  "sys.action.reinstall": "Reinstalar",
   "sys.action.installing": "Instalando…",
   "sys.installSuccess": "{runtime} está listo.",
   "sys.installFailed": "No se pudo instalar {runtime}: {message}",
@@ -8127,6 +8128,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "sys.cli.summary.pathReady": "Listo en PATH",
   "sys.cli.summary.pathPending": "Falta paso de PATH",
   "sys.cli.summary.needsRepair": "Requiere atención",
+  "sys.cli.summary.shadowed": "Orden de PATH",
   "sys.cli.banner.inAppTitle": "Integrado y listo dentro de Ramulus",
   "sys.cli.banner.inAppDesc":
     "Los Agentes, Worktrees y la automatización de Equipo dentro de la app funcionan automáticamente. Añade ambos comandos al PATH global solo para terminales externos o Agentes independientes (sin editar la configuración del shell).",
@@ -8143,7 +8145,12 @@ export const es: Record<keyof typeof zhCN, string> = {
   "sys.cli.banner.repairTitle": "El shim global de la CLI necesita reparación",
   "sys.cli.banner.conflictTitle": "Conflicto de archivos en la ruta de destino de la CLI",
   "sys.cli.banner.repairDesc":
-    "Un shim global existente está desactualizado, ocultado en PATH o entra en conflicto con otro archivo. Las funciones dentro de la app no se ven afectadas; repáralo en un clic.",
+    "Un shim global existente apunta a un entorno o punto de entrada anterior de Ramulus. Las funciones dentro de la app no se ven afectadas; actualízalo en un clic.",
+  "sys.cli.banner.conflictDesc":
+    "Ya existe otro archivo en esta ruta de destino de la CLI. Las funciones dentro de la app no se ven afectadas; revisa la ruta abajo antes de reemplazarlo.",
+  "sys.cli.banner.shadowedTitle": "Otro comando tiene prioridad en PATH",
+  "sys.cli.banner.shadowedDesc":
+    "Las funciones dentro de la app no se ven afectadas. Elimina el ejecutable mostrado abajo o coloca {dir} antes en tu PATH:",
   "sys.cli.banner.syncComputerTitle": "ramulus está listo: sincroniza ramulus-computer con PATH",
   "sys.cli.banner.syncComputerDesc":
     "La automatización de Equipo dentro de la app funciona con normalidad; sincroniza para enlazar también el controlador nativo ramulus-computer en {dir}.",

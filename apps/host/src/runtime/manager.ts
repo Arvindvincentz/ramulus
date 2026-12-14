@@ -824,6 +824,10 @@ export class RuntimeManager {
     ManagedRuntimeId,
     { path: string; mtimeMs: number; size: number; error: string }
   >();
+  readonly #unhealthyManaged = new Map<
+    ManagedRuntimeId,
+    { path: string; mtimeMs: number; size: number; error: string }
+  >();
   #hasManagedPrependCandidate = false;
 
   constructor(options: RuntimeManagerOptions) {
@@ -889,6 +893,40 @@ export class RuntimeManager {
     }
   }
 
+  #getKnownUnhealthyManagedReason(id: ManagedRuntimeId, managedPath: string): string | null {
+    const staticReason = detectUnusableRuntimeShim(managedPath, this.managedBinDir, this.platform);
+    if (staticReason) return staticReason;
+
+    const recorded = this.#unhealthyManaged.get(id);
+    if (!recorded) return null;
+    const fp = this.#fingerprintFile(managedPath);
+    if (
+      fp &&
+      normalizeComparePath(recorded.path, this.platform) === normalizeComparePath(managedPath, this.platform) &&
+      recorded.mtimeMs === fp.mtimeMs &&
+      recorded.size === fp.size
+    ) {
+      return recorded.error;
+    }
+    this.#unhealthyManaged.delete(id);
+    return null;
+  }
+
+  #markManagedUnhealthy(id: ManagedRuntimeId, managedPath: string, error: string): void {
+    const fp = this.#fingerprintFile(managedPath);
+    if (!fp) return;
+    const prev = this.#unhealthyManaged.get(id);
+    const unchanged =
+      prev &&
+      normalizeComparePath(prev.path, this.platform) === normalizeComparePath(managedPath, this.platform) &&
+      prev.mtimeMs === fp.mtimeMs &&
+      prev.size === fp.size;
+    this.#unhealthyManaged.set(id, { path: managedPath, mtimeMs: fp.mtimeMs, size: fp.size, error });
+    if (!unchanged) {
+      this.syncShims();
+    }
+  }
+
   /** Synchronously locates the highest-precedence override/bundled/managed binary for `id` (no subprocess I/O). */
   private locateManagedCandidate(id: ManagedRuntimeId): {
     source: "override" | "bundled" | "managed" | null;
@@ -916,7 +954,7 @@ export class RuntimeManager {
 
     const managedDir = join(this.runtimesDir, id);
     const managedPath = findBinaryInRoot(managedDir, id, spec.command, this.platform, this.#baseEnv);
-    if (managedPath && !detectUnusableRuntimeShim(managedPath, this.managedBinDir, this.platform)) {
+    if (managedPath && !this.#getKnownUnhealthyManagedReason(id, managedPath)) {
       return { source: "managed", path: managedPath, bundledAvailable };
     }
 
@@ -1201,10 +1239,14 @@ export class RuntimeManager {
     if (managedPath) {
       const managedShimErr = detectUnusableRuntimeShim(managedPath, this.managedBinDir, this.platform);
       if (managedShimErr) {
+        this.#markManagedUnhealthy(id, managedPath, managedShimErr);
         firstError ??= { source: "managed", path: managedPath, error: managedShimErr };
       } else {
         const probe = await probeBinaryVersion(id, managedPath, spec.versionArgs, options.signal);
         if (probe.ok) {
+          if (this.#unhealthyManaged.delete(id)) {
+            this.syncShims();
+          }
           return save({
             id,
             command: spec.command,
@@ -1223,6 +1265,7 @@ export class RuntimeManager {
         if (probe.aborted || options.signal?.aborted) {
           throw createAbortError();
         }
+        this.#markManagedUnhealthy(id, managedPath, probe.error);
         firstError ??= { source: "managed", path: managedPath, error: probe.error };
       }
     }
@@ -1466,6 +1509,7 @@ export class RuntimeManager {
         rmSync(backupDir, { recursive: true, force: true });
       }
 
+      this.#unhealthyManaged.delete(id);
       this.invalidate(id);
       this.syncShims();
       const fresh = await this.#inspectInternal(id, { fresh: true, ...(signal ? { signal } : {}) }, true);

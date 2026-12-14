@@ -146,11 +146,8 @@ function resolveCliSectionPresentation(cli: CliInstallStatus): CliSectionPresent
   const ramulusConflict = cli.ramulus.status === "conflict";
   const computerConflict = cli.computer.status === "conflict";
   const hasConflict = ramulusConflict || computerConflict;
-  const hasRepairable =
-    cli.ramulus.status === "outdated" ||
-    cli.ramulus.status === "shadowed" ||
-    cli.computer.status === "outdated" ||
-    cli.computer.status === "shadowed";
+  const hasOutdated = cli.ramulus.status === "outdated" || cli.computer.status === "outdated";
+  const hasShadowed = cli.ramulus.status === "shadowed" || cli.computer.status === "shadowed";
   const ramulusInstalled = cli.ramulus.status === "installed";
   const computerBundled = Boolean(cli.computer.sourcePath);
   const computerInstalled = cli.computer.status === "installed";
@@ -165,7 +162,7 @@ function resolveCliSectionPresentation(cli: CliInstallStatus): CliSectionPresent
       bannerTone: "err",
       bannerIcon: "info",
       bannerTitleKey: "sys.cli.banner.conflictTitle",
-      bannerDescKey: "sys.cli.banner.repairDesc",
+      bannerDescKey: "sys.cli.banner.conflictDesc",
       primaryAction: "replace",
       showCopyDoctor: false,
       showRemove: canRemove,
@@ -173,7 +170,7 @@ function resolveCliSectionPresentation(cli: CliInstallStatus): CliSectionPresent
     };
   }
 
-  if (hasRepairable) {
+  if (hasOutdated) {
     return {
       summaryTone: "att",
       summaryKey: "sys.cli.summary.needsRepair",
@@ -186,6 +183,22 @@ function resolveCliSectionPresentation(cli: CliInstallStatus): CliSectionPresent
       showCopyDoctor: false,
       showRemove: canRemove,
       showPathCmd: false,
+    };
+  }
+
+  if (hasShadowed) {
+    return {
+      summaryTone: "att",
+      summaryKey: "sys.cli.summary.shadowed",
+      summaryIcon: "info",
+      bannerTone: "att",
+      bannerIcon: "term",
+      bannerTitleKey: "sys.cli.banner.shadowedTitle",
+      bannerDescKey: "sys.cli.banner.shadowedDesc",
+      primaryAction: null,
+      showCopyDoctor: false,
+      showRemove: canRemove,
+      showPathCmd: Boolean(cli.pathHint),
     };
   }
 
@@ -722,7 +735,9 @@ export function SystemDoctorPage({
                   ? t("sys.cli.action.installing")
                   : check.code === "cli_missing"
                     ? t("sys.checks.installCli")
-                    : t("sys.checks.repairCli")}
+                    : check.code === "cli_conflict"
+                      ? t("sys.cli.action.replace")
+                      : t("sys.checks.repairCli")}
               </span>
             </button>
           ) : check.action === "open_settings" && onNavigate ? (
@@ -1119,9 +1134,11 @@ export function SystemDoctorPage({
                         {isInstalling ? <span className="spin" aria-hidden="true" /> : null}
                         {t(`sys.runtimeStatus.${effectiveStatus}`)}
                       </span>
-                      <span className="sys-src-pill" data-source={rt.source}>
-                        {t(sourceKey)}
-                      </span>
+                      {rt.source !== "missing" ? (
+                        <span className="sys-src-pill" data-source={rt.source}>
+                          {t(sourceKey)}
+                        </span>
+                      ) : null}
                       <span className="sys-req-tag">
                         {rt.required ? t("sys.runtime.required") : t("sys.runtime.optional")}
                       </span>
@@ -1167,17 +1184,17 @@ export function SystemDoctorPage({
                           <Icon name={rt.status === "error" ? "wrench" : "download"} cls="xs" />
                           <span>{rt.status === "error" ? t("sys.action.repair") : t("sys.action.install")}</span>
                         </button>
-                      ) : (
+                      ) : rt.source === "managed" ? (
                         <button
                           type="button"
                           className="btn sm ghost"
                           disabled={installingId !== null}
                           onClick={() => void handleInstall(rt.id, true)}
                         >
-                          <Icon name="wrench" cls="xs" />
-                          <span>{t("sys.action.repair")}</span>
+                          <Icon name="reload" cls="xs" />
+                          <span>{t("sys.action.reinstall")}</span>
                         </button>
-                      )
+                      ) : null
                     ) : needsInstall ? (
                       <span className="set-status">{t("sys.runtime.notInstallable")}</span>
                     ) : null}

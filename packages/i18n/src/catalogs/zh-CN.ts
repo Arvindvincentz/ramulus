@@ -6635,6 +6635,7 @@ export const zhCN = {
   "sys.runtimeSource.missing": "未安装",
   "sys.action.install": "一键安装",
   "sys.action.repair": "修复",
+  "sys.action.reinstall": "重新安装",
   "sys.action.installing": "正在安装…",
   "sys.installSuccess": "{runtime} 已就绪。",
   "sys.installFailed": "安装 {runtime} 失败：{message}",
@@ -7712,6 +7713,7 @@ export const zhCN = {
   "sys.cli.summary.pathReady": "已加入 PATH",
   "sys.cli.summary.pathPending": "待配置 PATH",
   "sys.cli.summary.needsRepair": "需要处理",
+  "sys.cli.summary.shadowed": "PATH 被遮蔽",
   "sys.cli.banner.inAppTitle": "应用内已内置就绪，无需手动安装",
   "sys.cli.banner.inAppDesc":
     "桌面端内的 Agent、工作树与桌面操控已自动可用。如需在系统终端或外部 Agent 中调用，可一键同时将两项加入全局 PATH（不改动 shell 配置）。",
@@ -7725,7 +7727,11 @@ export const zhCN = {
     "入口已写入 {dir}。因 Ramulus 不自动修改 shell 配置，将下面命令加入 shell 配置文件或粘贴到终端即可使用：",
   "sys.cli.banner.repairTitle": "全局 CLI 入口需要修复",
   "sys.cli.banner.conflictTitle": "CLI 安装路径存在文件冲突",
-  "sys.cli.banner.repairDesc": "已有全局入口过期、被其他路径遮蔽或与现有文件冲突；应用内运行不受影响，可点击右侧修复。",
+  "sys.cli.banner.repairDesc": "已有全局入口指向旧版 Ramulus 运行时或路径；应用内运行不受影响，可点击右侧一键更新。",
+  "sys.cli.banner.conflictDesc": "目标路径已存在非 Ramulus 文件；应用内运行不受影响，确认下方路径后可覆盖安装。",
+  "sys.cli.banner.shadowedTitle": "PATH 中存在更高优先级的同名命令",
+  "sys.cli.banner.shadowedDesc":
+    "应用内运行不受影响。移除下方显示的同名文件，或将 {dir} 放到 shell PATH 更靠前的位置即可生效：",
   "sys.cli.banner.syncComputerTitle": "ramulus 已就绪，可同步补齐 ramulus-computer",
   "sys.cli.banner.syncComputerDesc": "应用内桌面操控不受影响；点击同步即可一并把原生 ramulus-computer 驱动加入 {dir}。",
   "sys.cli.badge.builtinReady": "应用内已内置",

@@ -732,4 +732,115 @@ describe("System Doctor & Runtime Install HTTP routes", () => {
     });
     expect(relayRes.status).toBe(403);
   }, 15_000);
+
+  it("evicts broken managed runtime shims so child processes cleanly fall back to a healthy system binary", async () => {
+    const root = makeTempDir("ramulus-rt-unhealthy-managed-");
+    const runtimesDir = join(root, "runtimes");
+    const systemDir = join(root, "sysbin");
+    const managedBun = writeFakeBinary(join(runtimesDir, "bun"), "bun", "broken", 1);
+    const systemBun = writeFakeBinary(systemDir, "bun", "1.4.2-system", 0);
+
+    const mgr = new RuntimeManager({
+      runtimesDir,
+      bundledRuntimesDir: null,
+      env: { PATH: systemDir },
+    });
+    const ext = process.platform === "win32" ? ".cmd" : "";
+    // Before probing, syncShims staged a shim pointing to the managed binary.
+    expect(existsSync(join(mgr.managedBinDir, `bun${ext}`))).toBe(true);
+
+    // Probing discovers the managed copy fails and falls back to the healthy system binary,
+    // immediately clearing the broken managed shim from `<runtimesDir>/bin/`.
+    const entry = await mgr.inspect("bun", { fresh: true });
+    expect(entry.status).toBe("ready");
+    expect(entry.source).toBe("system");
+    expect(entry.path).toBe(systemBun);
+    expect(entry.version).toBe("1.4.2-system");
+    expect(existsSync(join(mgr.managedBinDir, `bun${ext}`))).toBe(false);
+    expect(mgr.getManagedBinaryPath("bun")).toBeNull();
+    expect(existsSync(managedBun)).toBe(true);
+  });
+
+  it("does not emit an install_cli action when ramulus is shadowed earlier on PATH", async () => {
+    const root = makeTempDir("ramulus-doctor-shadow-");
+    const runtimesDir = join(root, "runtimes");
+    const dataDir = join(root, "data");
+    mkdirSync(dataDir, { recursive: true });
+    const mgr = new RuntimeManager({ runtimesDir, bundledRuntimesDir: null, env: { PATH: "" } });
+    const report = await buildDoctorReport({
+      runtimeManager: mgr,
+      dataDir,
+      vaultSecurityLevel: "os_keychain",
+      cliStatus: {
+        installDir: "/Users/test/.local/bin",
+        installDirOnPath: true,
+        pathHint: 'export PATH="$HOME/.local/bin:$PATH"',
+        ramulus: {
+          command: "ramulus",
+          status: "shadowed",
+          targetPath: "/Users/test/.local/bin/ramulus",
+          resolvedPath: "/usr/local/bin/ramulus",
+          sourcePath: "/Applications/Ramulus.app/Contents/Resources/cli/main.mjs",
+          managedByRamulus: true,
+          onPath: true,
+          version: null,
+          detail: "Shadowed by /usr/local/bin/ramulus earlier on PATH",
+        },
+        computer: {
+          command: "ramulus-computer",
+          status: "installed",
+          targetPath: "/Users/test/.local/bin/ramulus-computer",
+          resolvedPath: "/Users/test/.local/bin/ramulus-computer",
+          sourcePath: "/Applications/Ramulus.app/Contents/Resources/bin/ramulus-computer",
+          managedByRamulus: true,
+          onPath: true,
+          version: null,
+          detail: null,
+        },
+        builtins: { skills: 12, profiles: 5, suites: 3, topics: 8, dir: null },
+      },
+    });
+    const cliCheck = report.checks.find((c) => c.id === "cli.ramulus");
+    expect(cliCheck?.code).toBe("cli_shadowed");
+    expect(cliCheck?.status).toBe("warn");
+    expect(cliCheck?.action).toBeNull();
+  });
+
+  it("auto-reconciles outdated managed CLI shims on Host startup when enabled", () => {
+    const root = makeTempDir("ramulus-host-auto-reconcile-");
+    const home = join(root, "home");
+    const dataDir = join(root, "data");
+    const installDir = join(home, ".local", "bin");
+    mkdirSync(installDir, { recursive: true });
+    writeFileSync(
+      join(installDir, "ramulus"),
+      "#!/bin/sh\n# ramulus-managed-cli-shim\nexec '/opt/homebrew/Cellar/node/24.1.0/bin/node' '/deleted/cli/main.mjs' \"$@\"\n",
+    );
+    chmodSync(join(installDir, "ramulus"), 0o755);
+
+    const host = createHost(
+      {
+        home: join(home, ".ramulus"),
+        dataDir,
+        personalDir: join(root, "personal"),
+        host: "127.0.0.1",
+        port: 0,
+        webDist: null,
+        hostName: "AutoReconcileHost",
+      },
+      {
+        adapters: [createControlledAdapter("claude")],
+        probeOnStart: false,
+        nativeSyncHome: home,
+        cliInstallDir: installDir,
+        autoReconcileCli: true,
+        env: { HOME: home, PATH: `${installDir}:/usr/bin:/bin` },
+      },
+    );
+    cleanups.push(() => host.close());
+
+    const cliStatus = host.getCliInstallStatus(true);
+    expect(cliStatus.ramulus.status).toBe("installed");
+    expect(readFileSync(join(installDir, "ramulus"), "utf8")).not.toContain("/deleted/cli/main.mjs");
+  });
 });

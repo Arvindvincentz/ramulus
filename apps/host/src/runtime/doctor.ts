@@ -204,7 +204,7 @@ export async function buildDoctorReport(options: BuildDoctorReportOptions): Prom
       status: "warn",
       code: "cli_shadowed",
       detail: cli.ramulus.detail ?? cli.ramulus.resolvedPath,
-      action: "install_cli",
+      action: null,
       runtimeId: null,
     });
   } else if (cli.ramulus.status === "conflict") {

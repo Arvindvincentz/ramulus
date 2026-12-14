@@ -6539,6 +6539,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "sys.runtimeSource.missing": "未安裝",
   "sys.action.install": "安裝",
   "sys.action.repair": "修復",
+  "sys.action.reinstall": "重新安裝",
   "sys.action.installing": "安裝中…",
   "sys.installSuccess": "{runtime} 已就緒。",
   "sys.installFailed": "安裝 {runtime} 失敗：{message}",
@@ -7595,6 +7596,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "sys.cli.summary.pathReady": "PATH 已就緒",
   "sys.cli.summary.pathPending": "尚待設定 PATH",
   "sys.cli.summary.needsRepair": "需要處理",
+  "sys.cli.summary.shadowed": "PATH 被遮蔽",
   "sys.cli.banner.inAppTitle": "已內建於 Ramulus 且可立即使用",
   "sys.cli.banner.inAppDesc":
     "應用程式內的 Agent、Worktree 與電腦自動化皆可自動運作。僅當需要在外部終端機或獨立 Agent 使用時，才需將這兩項指令加入全域 PATH（不會修改 shell 設定檔）。",
@@ -7608,8 +7610,11 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
     "指令捷徑已寫入 {dir}。Ramulus 不會改動您的 shell 設定檔，請將下方指令加入 shell 設定檔或貼到終端機執行：",
   "sys.cli.banner.repairTitle": "全域 CLI 捷徑需要修復",
   "sys.cli.banner.conflictTitle": "CLI 目標路徑發生檔案衝突",
-  "sys.cli.banner.repairDesc":
-    "現有的全域捷徑已過舊、在 PATH 中被其他項目遮蔽，或與其他檔案衝突。應用程式內功能不受影響，可一鍵修復。",
+  "sys.cli.banner.repairDesc": "現有的全域捷徑指向舊版 Ramulus 執行環境或入口。應用程式內功能不受影響，可一鍵更新。",
+  "sys.cli.banner.conflictDesc": "目標路徑已存在非 Ramulus 檔案。應用程式內功能不受影響，確認下方路徑後可覆蓋安裝。",
+  "sys.cli.banner.shadowedTitle": "PATH 中存在較高優先順序的同名指令",
+  "sys.cli.banner.shadowedDesc":
+    "應用程式內功能不受影響。移除下方顯示的同名檔案，或將 {dir} 置於 shell PATH 較前位置即可生效：",
   "sys.cli.banner.syncComputerTitle": "ramulus 已就緒 — 可將 ramulus-computer 同步至 PATH",
   "sys.cli.banner.syncComputerDesc":
     "應用程式內的電腦自動化可正常運作；同步後即可一併將原生 ramulus-computer 驅動程式連結至 {dir}。",
