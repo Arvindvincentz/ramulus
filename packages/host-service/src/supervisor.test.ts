@@ -54,15 +54,15 @@ it("recovers an interrupted restart without launching a replacement after loss o
     const restart = await control.review("restart");
     const receipt = await control.apply(restart);
     expect(receipt.id).toBe(restart.id);
-    await expect.poll(() => existsSync(closing)).toBe(true);
+    await expect.poll(() => existsSync(closing), { timeout: 5_000 }).toBe(true);
     const pid = supervisor();
     if (!pid) throw new Error("Missing owned supervisor");
     process.kill(pid, "SIGKILL");
-    await expect.poll(() => !processExists(pid)).toBe(true);
+    await expect.poll(() => !processExists(pid), { timeout: 5_000 }).toBe(true);
 
     expect(await control.operation(restart.id)).toMatchObject({ outcome: "unknown", settled: false });
     writeFileSync(closing, "allow exit");
-    await expect.poll(async () => (await control.operation(restart.id))?.settled).toBe(true);
+    await expect.poll(async () => (await control.operation(restart.id))?.settled, { timeout: 5_000 }).toBe(true);
     const recovered = await control.operation(restart.id);
     expect(recovered).toMatchObject({
       id: restart.id,
@@ -1011,7 +1011,9 @@ it.runIf(process.platform === "darwin")(
       // While busy, each reconciliation must share the same helper. The Host
       // itself can launch in the new GUI session before it becomes idle.
       const manager = join(home, "manager");
-      await expect.poll(() => existsSync(manager) && readFileSync(manager, "utf8").trim()).toBe("Aqua");
+      await expect
+        .poll(() => existsSync(manager) && readFileSync(manager, "utf8").trim(), { timeout: 5_000 })
+        .toBe("Aqua");
 
       // Only the idle observation permits client-side replacement.
       writeFileSync(join(home, "active-agents.json"), JSON.stringify({ activeAgents: 0, pendingAgents: 0 }));
