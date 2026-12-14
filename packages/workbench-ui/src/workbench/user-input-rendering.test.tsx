@@ -132,24 +132,38 @@ describe("UserMessageContent — structured prompt rendering, HTML safety, menti
     expect(onOpenFile).toHaveBeenCalledWith("src/my_file_name.ts");
   });
 
-  it("labels only leading catalog-backed goal commands and keeps raw text intact", () => {
-    const show = (text: string, kind: "command" | "skill", rawMode = false) => (
+  it("labels only leading catalog-backed goal commands with a quiet caption and keeps raw text intact", () => {
+    const show = (
+      text: string,
+      kind: "command" | "skill",
+      ref: "autopilot" | "goal" | "grind" = "autopilot",
+      rawMode = false,
+    ) => (
       <I18nProvider i18n={createI18n("en")}>
-        <UserMessageContent text={text} mentions={[{ kind, ref: "autopilot", label: "autopilot" }]} rawMode={rawMode} />
+        <UserMessageContent text={text} mentions={[{ kind, ref, label: ref }]} rawMode={rawMode} />
       </I18nProvider>
     );
     const text = "/autopilot --max-ai-credits 5 **Verify**";
     const ui = render(show(text, "command"));
-    expect(ui.container.querySelector(".user-goal-command")?.textContent).toContain("/autopilot");
+    expect(ui.container.querySelector(".user-goal-caption")?.textContent).toContain("Sent as /autopilot");
     expect(ui.container.querySelector(".prose-u strong")?.textContent).toBe("Verify");
-    expect(ui.container.textContent?.match(/\/autopilot/g)).toHaveLength(1);
-    ui.rerender(show(text, "command", true));
-    expect(ui.container.querySelector(".user-goal-command")).toBeNull();
+    expect(ui.container.querySelector(".prose-u")?.textContent).not.toContain("/autopilot");
+    ui.rerender(show("/goal Ship the tucked shelf", "command", "goal"));
+    expect(ui.container.querySelector(".user-goal-caption")?.textContent).toContain("Sent as goal");
+    expect(ui.container.querySelector(".prose-u")?.textContent?.trim()).toBe("Ship the tucked shelf");
+    ui.rerender(show("/grind Fix failing specs", "command", "grind"));
+    expect(ui.container.querySelector(".user-goal-caption")?.textContent).toContain("Sent as /grind");
+    expect(ui.container.querySelector(".prose-u")?.textContent?.trim()).toBe("Fix failing specs");
+    // Control subcommands stay verbatim without a "Sent as goal" caption.
+    ui.rerender(show("/goal status", "command", "goal"));
+    expect(ui.container.querySelector(".user-goal-caption")).toBeNull();
+    ui.rerender(show(text, "command", "autopilot", true));
+    expect(ui.container.querySelector(".user-goal-caption")).toBeNull();
     expect(ui.container.textContent).toContain("**Verify**");
     ui.rerender(show(text, "skill"));
-    expect(ui.container.querySelector(".user-goal-command")).toBeNull();
+    expect(ui.container.querySelector(".user-goal-caption")).toBeNull();
     ui.rerender(show(`Explain ${text}`, "command"));
-    expect(ui.container.querySelector(".user-goal-command")).toBeNull();
+    expect(ui.container.querySelector(".user-goal-caption")).toBeNull();
   });
 
   it("keeps detailed multi-point prompts uncollapsed and only folds extreme walls of text without slicing DOM text", () => {

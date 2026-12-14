@@ -41,6 +41,7 @@ import { WorkspaceFileLookupContext } from "../model/workspace-files.ts";
 import { ShellContext } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
+import { extractGoalCommand } from "./GoalDock.tsx";
 import { InlineTokenIcon, renderInlineTokenSvgHtml, tokenIconKind } from "./inline-token-icons.tsx";
 import { fileMentionToken, unscopeHostId } from "./model/mentions.ts";
 import { CodeBlock } from "./rich/CodeBlock.tsx";
@@ -550,6 +551,8 @@ export interface UserMessageContentProps {
   onOpenWorkspace?: ((workspaceId: string) => void) | undefined;
   onLink?: ((href: string) => void) | undefined;
   onCopy?: ((text: string) => void) | undefined;
+  /** Controls whether a leading goal command renders its quiet caption inside this component ("below") or externally ("none"). */
+  goalCaption?: "below" | "none" | undefined;
   className?: string | undefined;
 }
 
@@ -569,6 +572,7 @@ export const UserMessageContent = memo(function UserMessageContent({
   onOpenWorkspace,
   onLink,
   onCopy,
+  goalCaption = "below",
   className = "",
 }: UserMessageContentProps) {
   const t = useT();
@@ -734,13 +738,9 @@ export const UserMessageContent = memo(function UserMessageContent({
     [],
   );
 
-  const prefix = rawMode ? null : /^\/(goal|autopilot)(?=\s|$)/.exec(text);
-  const goalToken =
-    prefix &&
-    mentions.some((m) => m.kind === "command" && m.ref === prefix[1] && (!m.invokeText || m.invokeText === prefix[0]))
-      ? prefix[0]
-      : null;
-  const body = goalToken ? text.slice(goalToken.length).trimStart() : text;
+  const goalCmd = extractGoalCommand(text, mentions, rawMode);
+  const strippedGoal = goalCmd && !goalCmd.isControl ? goalCmd : null;
+  const body = strippedGoal ? strippedGoal.body : text;
   const { protectedText, slots } = useMemo(() => {
     const res = protectMentionsOutsideCode(body, mentions, workspaces);
     return { protectedText: res.text, slots: res.slots };
@@ -894,13 +894,6 @@ export const UserMessageContent = memo(function UserMessageContent({
             : undefined
         }
       >
-        {goalToken ? (
-          <div className="user-goal-command">
-            <Icon name="goal" cls="sm" />
-            <span>{t("goal.nativeCommand")}</span>
-            <code dir="ltr">{goalToken}</code>
-          </div>
-        ) : null}
         {rawMode ? (
           <div className={modeChanged ? "user-mode-in" : undefined}>
             <RawMentionText
@@ -1034,6 +1027,14 @@ export const UserMessageContent = memo(function UserMessageContent({
           </div>
         )}
       </div>
+      {strippedGoal && goalCaption !== "none" ? (
+        <div className="user-goal-caption">
+          <Icon name="goal" cls="xs" />
+          <span>
+            {strippedGoal.name === "goal" ? t("goal.sentAs") : t("goal.sentAsCommand", { cmd: strippedGoal.token })}
+          </span>
+        </div>
+      ) : null}
       {showFoldControl ? (
         <div className="user-fold-bar" data-collapsed={isCollapsed ? "true" : undefined}>
           <button

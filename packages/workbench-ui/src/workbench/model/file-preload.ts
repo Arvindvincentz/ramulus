@@ -12,6 +12,7 @@ import {
   Conversation,
   DiffView,
   FileView,
+  GoalEditorView,
   GraphView,
   NewAgentDraft,
   ProjectDetail,
@@ -232,6 +233,9 @@ function preloadWorkbenchTabSurface(tabKey: string): void {
       break;
     case "context":
       void ContextInspector.preload();
+      break;
+    case "goal":
+      void GoalEditorView.preload();
       break;
     case "graph":
       void GraphView.preload();

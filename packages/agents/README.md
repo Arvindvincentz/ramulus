@@ -140,7 +140,7 @@ The composer chip (Always ask `ask` / Auto `auto` / Full access `full`) selects 
 
 ## Capabilities
 
-Codex maps `thread/goal/get`, `set`, `clear` and the two change notifications to [session goals](../../docs/en/architecture/native-capabilities.md#session-goals). Goal commands discovered through Claude Code, Pi and ACP go through the normal native prompt path. Each runtime defines its own controls and extensions.
+Codex maps `thread/goal/get`, `set` (including status-preserving `edit`), `clear` and the two change notifications to [session goals](../../docs/en/architecture/native-capabilities.md#session-goals). Pi (`@schovest/pi-goal`) and ACP runtimes with structured goal telemetry (`grok` `_x.ai/session/update` `goal_updated`, `codebuddy` `goalSnapshotReplay` + `session_info_update` `_meta["codebuddy.ai/goal*"]`, and `devin` `_meta["cognition.ai/goal"]`) project native `NativeGoal` snapshots with per-action `controls` and execute supported `updateGoal` actions natively over RPC / ACP. Prompt-only goal commands (`/goal`, `/autopilot`, Goose `/grind`) discovered through Claude Code and ACP go through the normal native prompt path. Each runtime defines its own controls and extensions.
 
 Pi reads `@schovest/pi-goal` state from the current branch of `get_entries` and defers publishing a new session reference until Pi persists the file. Claude Code projects confirmed task-tool results as plans. ACP keeps explicit empty catalogs distinct from authentication failures and timeouts. The Hermes 1.0.2 gateway additionally exposes its verified `/goal` route when its editor menu omits it.
 

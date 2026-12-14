@@ -23,6 +23,8 @@ import {
   type ModelEffortOptions,
   type ModelOption,
   type ModelSelection,
+  type NativeGoal,
+  type NativeGoalAction,
   type NativeHistoryTurn,
   type NativeRef,
   type NativeSessionSummary,
@@ -63,6 +65,12 @@ import {
   sanitizeAgyChildEnv,
   stageAgyApiKeyHome,
 } from "./internal/acp-discovery.ts";
+import {
+  acpGoalCommandForAction,
+  parseCodeBuddyGoalMeta,
+  parseDevinGoalMeta,
+  parseGrokGoalUpdate,
+} from "./internal/acp-goal.ts";
 import { AgySubagentTracker } from "./internal/agy-subagents.ts";
 import {
   buildApprovalRiskView,
@@ -221,6 +229,8 @@ export interface AcpAgentConfig {
   ) => Promise<ProbeLoginReport>;
   /** True when this ACP CLI natively exposes `/compact` via `session/prompt` (verified against the real CLI). */
   supportsCompactSlash?: boolean;
+  /** True when this ACP CLI natively emits structured goal state updates over ACP (e.g. Grok Build, CodeBuddy, Devin). */
+  supportsGoalState?: boolean;
   /** Optional live quota / rate-limit reader (e.g. `agy usage --json`). */
   readRateLimits?: (
     binary: string,
@@ -805,6 +815,7 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
     imageInput: true,
     fileAttachment: true,
     ...(config.supportsCompactSlash ? { compact: true } : {}),
+    ...(config.supportsGoalState ? { goalState: true } : {}),
     ...(config.modelEffortOptions ? { modelEffortOptions: true } : {}),
     ...(config.id === "grok" || config.id === "agy" ? { nativeSessions: true } : {}),
     attachments: { images: true, files: false },
@@ -1413,6 +1424,13 @@ class AcpSession implements AgentSession {
   #titleSyncSeq = 0;
   /** Buffers `available_commands_update` frames emitted before `session/new` resolves (e.g. Copilot CLI). */
   #pendingCommands = new Map<string, ParsedAcpCommands>();
+  /** Latest confirmed native goal state for this ACP session (Grok Build, CodeBuddy, Devin). */
+  #goal: NativeGoal | null | undefined;
+  #lastGoalJson: string | undefined;
+  /** Buffers goal state emitted prior to `session/new` resolving or during `session/load` replay. */
+  #pendingGoals = new Map<string, NativeGoal | null>();
+  #updatingGoal = false;
+  #goalResumeSeq = 0;
   #hermesGateway = false;
   #discoveredSkills: SkillDiscoveryEntry[] = [];
   #offersCompact: boolean | null = null;
@@ -1524,9 +1542,16 @@ class AcpSession implements AgentSession {
       if (msg.method === "_x.ai/session/update" && msg.id === undefined) {
         const params = obj(msg.params);
         const upd = obj(params.update);
-        if (str(upd.sessionUpdate) === "turn_completed") {
+        const kind = str(upd.sessionUpdate);
+        if (kind === "turn_completed") {
           const normalized = normalizeAcpPromptUsage(upd.usage, this.executor);
           if (normalized) this.#grokTurnUsage = normalized;
+        } else if (kind === "goal_updated") {
+          const sid = str(params.sessionId) || this.#sessionId;
+          if (sid) {
+            const parsed = parseGrokGoalUpdate(upd, sid, this.#goal ?? null);
+            if (parsed !== undefined) this.#recordNativeGoal(sid, parsed);
+          }
         }
         return;
       }
@@ -1598,6 +1623,7 @@ class AcpSession implements AgentSession {
       session: { notices: {}, compaction: {}, configOptions: { boolean: {} } },
       subagents: {},
       ...(this.executor === "opencode" ? { _meta: { "opencode/child-session-updates": true } } : {}),
+      ...(this.executor === "codebuddy" ? { _meta: { "codebuddy.ai": { goalSnapshotReplay: true } } } : {}),
     } as unknown as acp.ClientCapabilities;
     const init = await withTimeout(
       this.#conn.agent.request("initialize", {
@@ -2258,6 +2284,13 @@ class AcpSession implements AgentSession {
       } else if (resumeId && this.#supportsSessionList) {
         void this.#syncTitleFromSessionList(false);
       }
+      if (this.#pendingGoals.has(this.#sessionId)) {
+        const bufferedGoal = this.#pendingGoals.get(this.#sessionId) ?? null;
+        this.#pendingGoals.clear();
+        this.#publishGoal(bufferedGoal);
+      } else {
+        this.#pendingGoals.clear();
+      }
       this.#modes = (modes?.availableModes ?? []).map((m) => m.id);
       this.#currentModeId = modes?.currentModeId ?? null;
       this.#configOptions = configOptions ?? [];
@@ -2733,6 +2766,117 @@ class AcpSession implements AgentSession {
     }
   }
 
+  #recordNativeGoal(sessionId: string, goal: NativeGoal | null): void {
+    if (!this.#sessionId || this.#replaying) {
+      this.#pendingGoals.set(sessionId, goal);
+      return;
+    }
+    if (sessionId !== this.#sessionId) return;
+    this.#publishGoal(goal);
+  }
+
+  #publishGoal(goal: NativeGoal | null): void {
+    if (this.#core.closing || !this.#sessionId) return;
+    const serialized = JSON.stringify(goal);
+    if (this.#lastGoalJson === serialized) return;
+    this.#lastGoalJson = serialized;
+    this.#goal = goal;
+    this.#core.emit({ type: "goal.updated", nativeId: this.#sessionId, goal });
+  }
+
+  async updateGoal(action: NativeGoalAction): Promise<NativeGoal | null> {
+    if (!this.#config.supportsGoalState) {
+      throw new AgentError("unsupported", `${this.#config.name} does not support native goal controls`);
+    }
+    if (!this.#sessionId || this.#proc.hasExited || this.#conn.signal.aborted) {
+      throw transportLost(this.#config.name, `${this.#config.name} session is closed`);
+    }
+    const cmdText = acpGoalCommandForAction(this.executor, action);
+    if (!cmdText) {
+      throw new AgentError("unsupported", `${this.#config.name} does not support this goal action`);
+    }
+    if (this.#updatingGoal || this.#compacting || (this.#core.turnActive && this.executor !== "codebuddy")) {
+      throw new AgentError(
+        "invalid_request",
+        `Wait for the current ${this.#config.name} turn to finish before updating the goal`,
+      );
+    }
+    if (action.kind === "resume" && !this.#core.turnActive) {
+      const nativeTurnId = `acp-goal-${++this.#goalResumeSeq}`;
+      const sessionId = this.#sessionId;
+      this.#core.beginTurn();
+      this.#core.emit({ type: "turn.nativeAnchor", nativeTurnId, goalContinuation: true });
+      this.#updatingGoal = true;
+      void this.#conn.agent
+        .request("session/prompt", {
+          sessionId,
+          prompt: [{ type: "text", text: cmdText }],
+        })
+        .then(
+          (result) => {
+            const rawMeta = obj(obj(result)._meta);
+            if (this.executor === "devin") {
+              const parsed = parseDevinGoalMeta(rawMeta, sessionId, this.#goal ?? null);
+              if (parsed !== undefined) this.#publishGoal(parsed);
+            }
+            if (this.#core.turnActive) {
+              const stopReason = str(obj(result).stopReason);
+              this.#core.endTurn(stopReason === "cancelled" ? "interrupted" : "completed");
+            }
+          },
+          (error) => {
+            if (!this.#core.turnActive) return;
+            if (this.#proc.hasExited || this.#conn.signal.aborted) {
+              this.#core.failTurn(transportLost(this.#config.name, this.#proc.stderrTail(300) || errorMessage(error)));
+              return;
+            }
+            this.#core.failTurn(
+              buildAcpRequestError(error, {
+                executor: this.executor,
+                name: this.#config.name,
+                activeSessionId: sessionId,
+                fallback: "internal",
+              }),
+            );
+          },
+        )
+        .finally(() => {
+          this.#updatingGoal = false;
+        });
+      return this.#goal ?? null;
+    }
+    this.#updatingGoal = true;
+    try {
+      const result = await withTimeout(
+        this.#conn.agent.request("session/prompt", {
+          sessionId: this.#sessionId,
+          prompt: [{ type: "text", text: cmdText }],
+        }),
+        60_000,
+        `${this.#config.name} goal ${action.kind}`,
+      );
+      const rawMeta = obj(obj(result)._meta);
+      if (this.executor === "devin") {
+        const parsed = parseDevinGoalMeta(rawMeta, this.#sessionId, this.#goal ?? null);
+        if (parsed !== undefined) this.#publishGoal(parsed);
+      }
+      return this.#goal ?? null;
+    } catch (error) {
+      if (error instanceof AgentError) throw error;
+      if (this.#proc.hasExited || this.#conn.signal.aborted) {
+        throw transportLost(this.#config.name, this.#proc.stderrTail(300) || errorMessage(error));
+      }
+      throw buildAcpRequestError(error, {
+        executor: this.executor,
+        name: this.#config.name,
+        activeSessionId: this.#sessionId,
+        fallback: "internal",
+      });
+    } finally {
+      this.#updatingGoal = false;
+    }
+  }
+
   async #promptSettled(turn: number, result: acp.PromptResponse) {
     if (turn !== this.#turn || this.#core.closing) return;
     const stopReason = result.stopReason as string;
@@ -2748,6 +2892,10 @@ class AcpSession implements AgentSession {
     }
     this.#closeAllSegments();
     const rawResult = obj(result);
+    if (this.executor === "devin" && this.#sessionId) {
+      const parsedDevinGoal = parseDevinGoalMeta(obj(rawResult._meta), this.#sessionId, this.#goal ?? null);
+      if (parsedDevinGoal !== undefined) this.#publishGoal(parsedDevinGoal);
+    }
     const promptUsage =
       normalizeAcpPromptUsage(rawResult.usage ?? obj(rawResult._meta).usage, this.executor) ?? this.#grokTurnUsage;
     this.#grokTurnUsage = null;
@@ -3651,14 +3799,26 @@ class AcpSession implements AgentSession {
       return;
     }
 
-    // Handle `session_info_update` before `#sessionId` and `#replaying` guards so titles emitted
-    // prior to `session/new` settling or during `session/load` replay (e.g. Oh My Pi, Antigravity)
-    // are captured rather than dropped. Ignore partial `_meta`-only frames where `title` is absent.
+    // Handle `session_info_update` before `#sessionId` and `#replaying` guards so titles and
+    // native goal updates emitted prior to `session/new` settling or during `session/load` replay
+    // are captured rather than dropped.
     if (updateKind === "session_info_update") {
-      const cleanTitle = typeof rawUpdate.title === "string" ? sanitizeNativeTitle(rawUpdate.title) : null;
-      if (!cleanTitle) return;
       const updateMetaEarly = obj(rawUpdate._meta);
       const notifMetaEarly = obj((params as { _meta?: unknown })._meta);
+      if (this.#config.supportsGoalState && params.sessionId) {
+        const mergedGoalMeta = { ...notifMetaEarly, ...updateMetaEarly };
+        const parsedGoal =
+          this.executor === "codebuddy"
+            ? parseCodeBuddyGoalMeta(mergedGoalMeta, params.sessionId, this.#goal ?? null)
+            : this.executor === "devin"
+              ? parseDevinGoalMeta(mergedGoalMeta, params.sessionId, this.#goal ?? null)
+              : undefined;
+        if (parsedGoal !== undefined) {
+          this.#recordNativeGoal(params.sessionId, parsedGoal);
+        }
+      }
+      const cleanTitle = typeof rawUpdate.title === "string" ? sanitizeNativeTitle(rawUpdate.title) : null;
+      if (!cleanTitle) return;
       const openCodeChildEarly = obj(
         updateMetaEarly["opencode/child-session"] ?? notifMetaEarly["opencode/child-session"],
       );

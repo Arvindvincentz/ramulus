@@ -62,7 +62,19 @@ describe("codex adapter", () => {
       status: "paused",
       tokenBudget: null,
     });
-    expect(await session.updateGoal!({ kind: "refresh" })).toMatchObject({ objective: "ship", status: "paused" });
+    expect(await session.updateGoal!({ kind: "edit", objective: "ship v2" })).toMatchObject({
+      status: "paused",
+      objective: "ship v2",
+      controls: {
+        edit: true,
+        pause: true,
+        resume: true,
+        clear: true,
+        budget: true,
+        refresh: true,
+      },
+    });
+    expect(await session.updateGoal!({ kind: "refresh" })).toMatchObject({ objective: "ship v2", status: "paused" });
     await session.updateGoal!({ kind: "resume" });
     await EventLog.until(() => events.of("turn.done").length === 2);
     expect(await session.updateGoal!({ kind: "clear" })).toBeNull();
@@ -76,6 +88,7 @@ describe("codex adapter", () => {
       { ...user, status: "active", objective: "ship", tokenBudget: 5000 },
       { ...user, status: "paused" },
       { ...user, tokenBudget: null },
+      { ...user, objective: "ship v2" },
       { threadId },
       { ...user, status: "active" },
       user,

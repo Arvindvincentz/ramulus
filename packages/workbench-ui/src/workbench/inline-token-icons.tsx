@@ -686,7 +686,7 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
 
 /** Preserve the wire command and never reinterpret a same-named skill. */
 export function tokenIconKind<T extends string>(kind: T, ref: string): T | "goal" {
-  return kind === "command" && (ref === "goal" || ref === "autopilot") ? "goal" : kind;
+  return kind === "command" && (ref === "goal" || ref === "autopilot" || ref === "grind") ? "goal" : kind;
 }
 
 function resolveKind(kind: string): InlineTokenIconKind {

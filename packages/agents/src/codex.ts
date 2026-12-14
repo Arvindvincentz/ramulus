@@ -1272,7 +1272,32 @@ class CodexSession implements AgentSession {
   #readGoal(raw: unknown): NativeGoal | null {
     const value = obj(raw);
     if (!this.#threadId || value.threadId !== this.#threadId) return null;
-    const parsed = NativeGoal.safeParse({ ...value, nativeId: this.#threadId, tokenBudget: value.tokenBudget ?? null });
+    const rawCreated = num(value.createdAt);
+    const rawUpdated = num(value.updatedAt);
+    const createdAt =
+      rawCreated !== null && rawCreated > 0
+        ? Math.floor(rawCreated < 1e12 ? rawCreated * 1000 : rawCreated)
+        : undefined;
+    const updatedAt =
+      rawUpdated !== null && rawUpdated > 0
+        ? Math.floor(rawUpdated < 1e12 ? rawUpdated * 1000 : rawUpdated)
+        : undefined;
+    const parsed = NativeGoal.safeParse({
+      ...value,
+      nativeId: this.#threadId,
+      tokenBudget: value.tokenBudget ?? null,
+      ...(createdAt !== undefined ? { createdAt } : {}),
+      ...(updatedAt !== undefined ? { updatedAt } : {}),
+      ...(value.status === "complete" && updatedAt !== undefined ? { completedAt: updatedAt } : {}),
+      controls: {
+        edit: true,
+        pause: true,
+        resume: true,
+        clear: true,
+        budget: true,
+        refresh: true,
+      },
+    });
     return parsed.success ? parsed.data : null;
   }
 
@@ -1310,6 +1335,7 @@ class CodexSession implements AgentSession {
   async #applyGoal(action: NativeGoalAction): Promise<NativeGoal | null> {
     const threadId = this.#threadId;
     const revision = ++this.#goalRevision;
+    const preserveStatus = action.kind === "edit" || (action.kind === "budget" && !action.resume);
     const result =
       action.kind === "refresh"
         ? await this.#call("thread/goal/get", { threadId })
@@ -1318,10 +1344,8 @@ class CodexSession implements AgentSession {
           : await this.#call("thread/goal/set", {
               threadId,
               origin: "user",
-              ...(action.kind === "budget" && !action.resume
-                ? {}
-                : { status: action.kind === "pause" ? "paused" : "active" }),
-              ...(action.kind === "set" ? { objective: action.objective } : {}),
+              ...(preserveStatus ? {} : { status: action.kind === "pause" ? "paused" : "active" }),
+              ...(action.kind === "set" || action.kind === "edit" ? { objective: action.objective } : {}),
               ...("tokenBudget" in action && action.tokenBudget !== undefined
                 ? { tokenBudget: action.tokenBudget }
                 : {}),
