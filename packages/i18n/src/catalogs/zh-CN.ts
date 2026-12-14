@@ -1427,6 +1427,7 @@ export const zhCN = {
   "effort.xhigh": "超高",
   "effort.max": "极高",
   "effort.ultra": "Ultra",
+  "effort.persistent": "持久",
 
   // new-agent draft
   "draft.headPre": "想在 ",

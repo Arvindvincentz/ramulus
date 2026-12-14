@@ -55,7 +55,8 @@ const CODEX_EXEC: ExecutorInfo = {
 };
 
 const SEVEN_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
-const SEVEN_LABELS = ["Low", "Medium", "High", "Extra high", "Max", "Ultra", "persistent"];
+const SEVEN_FULL_LABELS = ["Low", "Medium", "High", "Extra high", "Max", "Ultra", "Persistent"];
+const SEVEN_STOP_LABELS = ["Low", "Med", "High", "XHigh", "Max", "Ultra", "Persist"];
 const SEVEN_LEVEL_EXEC: ExecutorInfo = {
   ...CODEX_EXEC,
   readiness: {
@@ -156,26 +157,54 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(document.querySelector(".effort-panel")?.getAttribute("data-tier")).toBe("medium");
   });
 
-  it("keeps all seven native levels in sync with the slider and preserves their full labels", () => {
+  it("compacts long stop labels on 7-level scales while preserving full live badge, tooltip, and accessible names", () => {
     const onPick = vi.fn();
     render(<Harness exec={SEVEN_LEVEL_EXEC} locale="en" onPick={onPick} />);
     fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
 
+    const control = document.querySelector(".effort-control");
+    expect(control?.getAttribute("data-dense")).toBe("true");
     const slider = screen.getByRole("slider", { name: "Reasoning effort" }) as HTMLInputElement;
     const stops = screen.getByRole("group", { name: "Reasoning effort" }).querySelectorAll("button");
-    expect(Array.from(stops, (button) => button.textContent)).toEqual(SEVEN_LABELS);
+    const badge = () => document.querySelector(".effort-section-head .effort-badge-val")?.textContent;
+    expect(Array.from(stops, (button) => button.textContent)).toEqual(SEVEN_STOP_LABELS);
     expect(slider.max).toBe("6");
     stops.forEach((button, index) => {
+      const fullLabel = SEVEN_FULL_LABELS[index]!;
       fireEvent.click(button);
       expect(slider.valueAsNumber).toBe(index);
-      expect(slider.getAttribute("aria-valuetext")).toBe(button.textContent);
+      expect(slider.getAttribute("aria-valuetext")).toBe(fullLabel);
+      expect(badge()).toBe(fullLabel);
       expect(button.getAttribute("aria-pressed")).toBe("true");
+      if (SEVEN_STOP_LABELS[index] !== fullLabel) {
+        expect(button.getAttribute("aria-label")).toBe(fullLabel);
+        expect(button.getAttribute("data-shortened")).toBe("true");
+      } else {
+        expect(button.getAttribute("aria-label")).toBeNull();
+      }
       expect(onPick).toHaveBeenLastCalledWith({ model: "gemini-4-hydrogen", effort: SEVEN_EFFORTS[index] });
     });
     fireEvent.click(screen.getByRole("button", { name: "Reset to default" }));
     expect(slider.value).toBe("1");
+    expect(badge()).toBe("Medium");
     expect(stops[1]?.getAttribute("aria-pressed")).toBe("true");
     expect(stops[6]?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("preserves full stop labels on compact 4-level scales without unnecessary abbreviation", () => {
+    const fourExec: ExecutorInfo = {
+      ...CODEX_EXEC,
+      readiness: {
+        ...CODEX_EXEC.readiness,
+        models: [{ ...CODEX_EXEC.readiness.models[0]!, efforts: ["low", "medium", "high", "xhigh"] }],
+      },
+    };
+    render(<Harness exec={fourExec} locale="en" />);
+    fireEvent.click(screen.getByRole("button", { name: /Gemini 4 Hydrogen/ }));
+
+    expect(document.querySelector(".effort-control")?.getAttribute("data-dense")).toBeNull();
+    const stops = screen.getByRole("group", { name: "Reasoning effort" }).querySelectorAll("button");
+    expect(Array.from(stops, (button) => button.textContent)).toEqual(["Low", "Medium", "High", "Extra high"]);
   });
 
   it("shows only the live effort on phones and commits a swipe once on release", () => {
@@ -199,7 +228,7 @@ describe("<ModelChip> & ModelPopover", () => {
     expect(current()?.textContent).toBe("Medium");
 
     fireEvent.pointerDown(slider);
-    for (const [index, label] of SEVEN_LABELS.entries()) {
+    for (const [index, label] of SEVEN_FULL_LABELS.entries()) {
       fireEvent.change(slider, { target: { value: String(index) } });
       expect(current()?.textContent).toBe(label);
       expect(current()?.getAttribute("data-dir")).toBe("none");

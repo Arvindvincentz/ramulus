@@ -8792,11 +8792,11 @@ button.fv-wt-pill:active {
 }
 
 .pop.model-pop {
-  /* Budget one row of labels plus the panel insets. Keep the same width
-     while switching between the model list and the effort view. */
+  /* Budget one compact row of stops plus panel insets so the popover stays in
+     proportion with AgentPicker/PermPicker across effort and model-list views. */
   --effort-label-size: var(--text-micro);
-  width: min(calc(39 * var(--effort-label-size) + 28px), calc(var(--vp-w) - 24px));
-  padding: 8px;
+  width: min(calc(28 * var(--effort-label-size) + 24px), calc(var(--vp-w) - 24px));
+  padding: 7px;
   border-radius: var(--radius-card);
   display: flex;
   flex-direction: column;
@@ -8805,7 +8805,7 @@ button.fv-wt-pill:active {
   animation: model-pop-in 190ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 :root[data-form-factor="tablet"] .pop.model-pop {
-  --effort-label-size: var(--text-caption);
+  --effort-label-size: calc((var(--text-micro) + var(--text-caption)) / 2);
 }
 @keyframes model-pop-in {
   from {
@@ -9716,8 +9716,8 @@ button.fv-wt-pill:active {
   flex: none;
   align-items: center;
   gap: 2px;
-  padding: 4px;
-  border-radius: calc(var(--radius-card) - 8px);
+  padding: 3px;
+  border-radius: calc(var(--radius-card) - 7px);
   background: color-mix(in oklab, var(--text) 4.5%, transparent);
 }
 .model-view[data-view="browse"] .mv-selection {
@@ -9730,10 +9730,11 @@ button.fv-wt-pill:active {
   align-items: center;
   flex: 1 1 0;
   min-width: 0;
-  gap: 9px;
-  padding: 5px 6px;
+  gap: 8px;
+  padding: 4px 6px;
   min-height: var(--mv-target);
   border-radius: var(--radius-nav);
+  font-size: var(--text-meta);
   text-align: left;
 }
 .mv-trigger {
@@ -9752,9 +9753,9 @@ button.fv-wt-pill:active {
 .mv-trigger-mark {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-nav);
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
   background: var(--raised);
   box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 10%, transparent);
   flex: none;
@@ -9762,7 +9763,7 @@ button.fv-wt-pill:active {
 .mv-trigger-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1.5px;
   flex: 1;
   min-width: 0;
 }
@@ -9793,17 +9794,17 @@ button.fv-wt-pill:active {
   flex: none;
 }
 /* Give the model name and executor priority over the switch hint and mark. */
-@container model-identity (width < 19em) {
+@container model-identity (width < 13.5em) {
   .mv-switch-hint {
     display: none;
   }
 }
-@container model-identity (width < 16em) {
+@container model-identity (width < 10.5em) {
   .mv-trigger-mark {
     display: none;
   }
 }
-@container model-identity (width < 9em) {
+@container model-identity (width < 8em) {
   .mv-def-pill {
     display: none;
   }
@@ -9825,6 +9826,7 @@ button.fv-wt-pill:active {
 /* Reasoning effort instrument */
 .effort-panel {
   container: effort / inline-size;
+  --effort-head-height: 28px;
   font-size: var(--effort-label-size);
   display: flex;
   flex-direction: column;
@@ -9833,23 +9835,23 @@ button.fv-wt-pill:active {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  gap: 4px;
-  padding: 8px 4px 2px;
+  gap: 2px;
+  padding: 6px 3px 2px;
 }
 .effort-section-head {
   display: grid;
   grid-template-columns: fit-content(48%) minmax(0, 1fr) auto;
   flex: none;
   align-items: center;
-  min-height: var(--mv-target);
-  gap: 8px;
-  padding: 0 2px;
+  min-height: var(--effort-head-height);
+  gap: 6px;
+  padding: 0 3px;
   overflow-wrap: anywhere;
 }
 .effort-title {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   color: var(--secondary);
@@ -9862,7 +9864,7 @@ button.fv-wt-pill:active {
 .effort-default-tag {
   grid-column: 3;
 }
-@container effort (width < 26em) {
+@container effort (width < 23em) {
   .effort-reset > span,
   .effort-default-tag > span {
     display: none;
@@ -10023,16 +10025,17 @@ button.fv-wt-pill:active {
 
 /* Tactile multi-color kinetic effort slider */
 .effort-control {
-  --effort-target: 28px;
-  --effort-track-size: 26px;
-  --effort-thumb-size: 20px;
+  --effort-target: 26px;
+  --effort-stop-height: 26px;
+  --effort-track-size: 24px;
+  --effort-thumb-size: 18px;
   --effort-inset: calc((var(--effort-track-size) - var(--effort-thumb-size)) / 2);
   --effort-track-pad: max(0px, calc((var(--effort-target) - var(--effort-track-size)) / 2));
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 5px;
-  padding: 0 2px;
+  gap: 2px;
+  padding: 0 1px;
 }
 .effort-slider {
   --effort-travel: var(--motion-overlay) var(--ease-expo);
@@ -10462,12 +10465,12 @@ button.fv-wt-pill:active {
 .effort-stops {
   display: none;
 }
-@container effort (min-width: 39em) {
+@container effort (min-width: 26em) {
   .effort-control:has(.effort-stops):not(:has(.effort-stop:nth-child(8))) {
-    /* Spread short scales across the track, even with just two levels. */
-    --effort-cell: min(7em, 100% / var(--effort-count));
+    /* Spread short scales across the track while keeping dense 5–7 stop scales tight. */
+    --effort-cell: min(6em, 100% / var(--effort-count));
     .effort-slider {
-      margin-inline: calc((var(--effort-cell) - var(--effort-track-size)) / 2);
+      margin-inline: max(0px, calc((var(--effort-cell) - var(--effort-track-size)) / 2));
     }
     .effort-stops {
       display: grid;
@@ -10481,32 +10484,38 @@ button.fv-wt-pill:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: min(100%, var(--effort-target));
-  min-height: var(--effort-target);
-  padding: 5px 2px 7px;
+  min-width: 0;
+  min-height: var(--effort-stop-height, var(--effort-target));
+  padding: 3px 2px 6px;
   border-radius: var(--radius-pill);
   background: transparent;
   font-size: inherit;
   font-weight: var(--weight-medium);
-  line-height: 1.25;
+  line-height: 1.2;
   color: var(--secondary);
   text-align: center;
-  overflow-wrap: anywhere;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
 }
+.effort-control[data-dense="true"] .effort-stop {
+  padding-inline: 1px;
+  letter-spacing: -0.015em;
+}
 .effort-stop-lbl {
   min-width: 0;
-  text-wrap: balance;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .effort-stop-def {
   position: absolute;
-  bottom: 3px;
+  bottom: 2px;
   left: 50%;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
+  width: 3.5px;
+  height: 3.5px;
+  margin-left: -1.75px;
   border-radius: var(--radius-round);
   background: color-mix(in oklab, currentColor 65%, transparent);
 }
@@ -10532,7 +10541,7 @@ button.fv-wt-pill:active {
   padding: 2px;
 }
 .effort-skel-track {
-  height: 26px;
+  height: 24px;
   border-radius: var(--radius-pill);
 }
 .effort-skel-stops {
@@ -10579,13 +10588,14 @@ button.fv-wt-pill:active {
   outline-offset: -2px;
 }
 .effort-reset {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: var(--mv-target);
-  min-width: var(--mv-target);
-  padding: 0 10px;
+  min-height: var(--effort-head-height, var(--mv-target));
+  min-width: var(--effort-head-height, var(--mv-target));
+  padding: 0 9px;
   border-radius: var(--radius-pill);
   color: var(--secondary);
   font-size: var(--text-caption);
@@ -10628,11 +10638,12 @@ button.fv-wt-pill:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-width: var(--mv-target);
-  padding-inline: 8px;
+  gap: 4px;
+  min-width: var(--effort-head-height, var(--mv-target));
+  padding-inline: 6px;
   color: var(--secondary);
   font-size: var(--text-caption);
+  white-space: nowrap;
 }
 
 /* ── Model browser view ────────────────────────────────────────────────────────── */
@@ -10884,12 +10895,27 @@ button.fv-wt-pill:active {
     --mv-target: 44px;
   }
   .pop.model-pop {
-    --effort-label-size: var(--text-caption);
+    --effort-label-size: calc((var(--text-micro) + var(--text-caption)) / 2);
+  }
+  .effort-panel {
+    --effort-head-height: 34px;
+    padding-bottom: 5px;
   }
   .effort-control {
     --effort-target: 44px;
-    --effort-track-size: 34px;
-    --effort-thumb-size: 26px;
+    --effort-stop-height: 34px;
+    --effort-track-size: 30px;
+    --effort-thumb-size: 24px;
+    gap: 0;
+  }
+  .effort-control:has(.effort-stops) .effort-slider {
+    margin-bottom: 3px;
+  }
+  .effort-stop::after,
+  .effort-reset::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
   }
   .pp-foot-btn {
     min-height: 40px;
@@ -10923,12 +10949,27 @@ button.fv-wt-pill:active {
     --mv-target: 44px;
   }
   .pop.model-pop {
-    --effort-label-size: var(--text-caption);
+    --effort-label-size: calc((var(--text-micro) + var(--text-caption)) / 2);
+  }
+  .effort-panel {
+    --effort-head-height: 34px;
+    padding-bottom: 5px;
   }
   .effort-control {
     --effort-target: 44px;
-    --effort-track-size: 34px;
-    --effort-thumb-size: 26px;
+    --effort-stop-height: 34px;
+    --effort-track-size: 30px;
+    --effort-thumb-size: 24px;
+    gap: 0;
+  }
+  .effort-control:has(.effort-stops) .effort-slider {
+    margin-bottom: 3px;
+  }
+  .effort-stop::after,
+  .effort-reset::after {
+    content: "";
+    position: absolute;
+    inset: -5px 0;
   }
   .pp-foot-btn {
     min-height: 40px;

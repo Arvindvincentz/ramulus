@@ -48,6 +48,7 @@ const TIER_BY_ALIAS: Record<string, EffortTier> = {
   peak: "max",
   highest: "max",
   full: "max",
+  persistent: "max",
 };
 
 const COMPACT_EN: Record<string, string> = {
@@ -60,6 +61,31 @@ const COMPACT_EN: Record<string, string> = {
   very_high: "XHigh",
   maximum: "Max",
 };
+
+const COMPACT_STOP_EN: Record<string, string> = {
+  ...COMPACT_EN,
+  disabled: "Off",
+  balanced: "Bal",
+  standard: "Std",
+  extended: "Ext",
+  persistent: "Persist",
+};
+
+const CJK_OR_WIDE_RE = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/;
+const NARROW_CHAR_RE = /[iljtfrI1.\s-]/;
+const WIDE_CHAR_RE = /[mwMWЖШЩ]/;
+const ASCII_PRINTABLE_RE = /^[\u0020-\u007E]*$/;
+
+function estimateLabelUnits(label: string): number {
+  let units = 0;
+  for (const ch of label) {
+    if (CJK_OR_WIDE_RE.test(ch)) units += 1.65;
+    else if (NARROW_CHAR_RE.test(ch)) units += 0.55;
+    else if (WIDE_CHAR_RE.test(ch)) units += 1.3;
+    else units += 0.95;
+  }
+  return units;
+}
 
 function normalizeId(effortId: string | null | undefined): string {
   return (effortId ?? "")
@@ -88,7 +114,7 @@ export function effortTierLevel(tier: EffortTier): number {
   return EFFORT_TIERS.indexOf(tier);
 }
 
-/** Short form for narrow composer chips. The picker always shows the full label. */
+/** Short form for narrow composer chips. */
 export function effortCompactLabel(fullLabel: string, effortId: string): string {
   const key = normalizeId(effortId);
   if (key.endsWith("_fast")) {
@@ -99,4 +125,31 @@ export function effortCompactLabel(fullLabel: string, effortId: string): string 
   }
   if (fullLabel.length <= 5) return fullLabel;
   return COMPACT_EN[key] ?? fullLabel;
+}
+
+/**
+ * Stop label shown beneath the effort slider. Short scales (≤ 4 stops) keep full
+ * labels whenever they fit; denser scales gracefully shorten long ASCII labels
+ * (e.g. `Medium` → `Med`, `Extra high` → `XHigh`, `Persistent` → `Persist`) so
+ * the popover stays compact while the live badge and ARIA retain the full label.
+ */
+export function effortStopLabel(fullLabel: string, effortId: string, stopCount: number): string {
+  const budget = stopCount <= 4 ? 8.8 : stopCount === 5 ? 6.4 : stopCount === 6 ? 5.8 : 5.4;
+  if (estimateLabelUnits(fullLabel) <= budget) return fullLabel;
+  const key = normalizeId(effortId);
+  if (key.endsWith("_fast")) {
+    const baseKey = key.slice(0, -5);
+    const stripped = fullLabel.replace(/\s*fast$/i, "").trim();
+    const baseCompact =
+      estimateLabelUnits(stripped) <= budget - 1.4
+        ? stripped
+        : ASCII_PRINTABLE_RE.test(stripped)
+          ? (COMPACT_STOP_EN[baseKey] ?? stripped)
+          : stripped;
+    return `${baseCompact}⚡`;
+  }
+  if (ASCII_PRINTABLE_RE.test(fullLabel)) {
+    return COMPACT_STOP_EN[key] ?? fullLabel;
+  }
+  return fullLabel;
 }

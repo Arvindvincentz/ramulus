@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effortCompactLabel, effortTierLevel, resolveEffortTier } from "./effort-tier.ts";
+import { effortCompactLabel, effortStopLabel, effortTierLevel, resolveEffortTier } from "./effort-tier.ts";
 
 describe("effort tier mapping", () => {
   it("maps canonical and routed native effort IDs to semantic visual tiers", () => {
@@ -16,6 +16,7 @@ describe("effort tier mapping", () => {
     expect(resolveEffortTier("extra-high")).toBe("xhigh");
     expect(resolveEffortTier("max")).toBe("max");
     expect(resolveEffortTier("ultra")).toBe("max");
+    expect(resolveEffortTier("persistent")).toBe("max");
   });
 
   it("distributes unrecognized native effort names smoothly by position", () => {
@@ -39,5 +40,41 @@ describe("effort tier mapping", () => {
     expect(effortCompactLabel("persistent", "persistent")).toBe("persistent");
     expect(effortCompactLabel("超高", "xhigh")).toBe("超高");
     expect(effortCompactLabel("最少", "minimal")).toBe("最少");
+  });
+
+  it("keeps short-scale stop labels full and degrades long English labels on dense scales", () => {
+    // 4-stop scale keeps full labels
+    expect(effortStopLabel("Low", "low", 4)).toBe("Low");
+    expect(effortStopLabel("Medium", "medium", 4)).toBe("Medium");
+    expect(effortStopLabel("Extra high", "xhigh", 4)).toBe("Extra high");
+    expect(effortStopLabel("Persistent", "persistent", 4)).toBe("Persistent");
+
+    // 5-stop scale keeps moderate words and degrades only very long words
+    expect(effortStopLabel("Minimal", "minimal", 5)).toBe("Minimal");
+    expect(effortStopLabel("Medium", "medium", 5)).toBe("Medium");
+    expect(effortStopLabel("Extra high", "xhigh", 5)).toBe("XHigh");
+    expect(effortStopLabel("Persistent", "persistent", 5)).toBe("Persist");
+
+    // 7-stop dense scale compacts long English words while keeping short & CJK labels intact
+    expect(
+      [
+        ["Low", "low"],
+        ["Medium", "medium"],
+        ["High", "high"],
+        ["Extra high", "xhigh"],
+        ["Max", "max"],
+        ["Ultra", "ultra"],
+        ["Persistent", "persistent"],
+      ].map(([full, id]) => effortStopLabel(full!, id!, 7)),
+    ).toEqual(["Low", "Med", "High", "XHigh", "Max", "Ultra", "Persist"]);
+    expect(effortStopLabel("Minimal", "minimal", 7)).toBe("Min");
+    expect(effortStopLabel("Default", "default", 7)).toBe("Def");
+    expect(effortStopLabel("Medium Fast", "medium-fast", 6)).toBe("Med⚡");
+    expect(effortStopLabel("高 Fast", "high-fast", 4)).toBe("高 Fast");
+
+    // CJK and non-ASCII localized labels stay in their own language
+    expect(effortStopLabel("超高", "xhigh", 7)).toBe("超高");
+    expect(effortStopLabel("持久", "persistent", 7)).toBe("持久");
+    expect(effortStopLabel("Очень высокий", "xhigh", 7)).toBe("Очень высокий");
   });
 });

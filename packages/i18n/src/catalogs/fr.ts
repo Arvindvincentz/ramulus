@@ -1452,6 +1452,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "effort.xhigh": "Très élevé",
   "effort.max": "Max",
   "effort.ultra": "Ultra",
+  "effort.persistent": "Persistant",
   "draft.headPre": "Sur quoi allons-nous travailler dans ",
   "draft.headPost": " ?",
   "draft.where": "Où le créer",

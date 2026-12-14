@@ -21,7 +21,13 @@ import { useOverlays } from "../ui/overlays.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { catalogStatus } from "./model/catalog-status.ts";
 import { defaultModel, matchCatalogEffort, modelHasKnownEfforts, modelSupportsFast } from "./model/composer.ts";
-import { type EffortTier, effortCompactLabel, effortTierLevel, resolveEffortTier } from "./model/effort-tier.ts";
+import {
+  type EffortTier,
+  effortCompactLabel,
+  effortStopLabel,
+  effortTierLevel,
+  resolveEffortTier,
+} from "./model/effort-tier.ts";
 import { useActiveExecutorCatalog } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 import { useModelEffortOptions } from "./use-model-effort-options.ts";
@@ -714,7 +720,11 @@ function ModelPopover(p: ModelPopoverProps) {
           ) : null}
 
           {last > 0 ? (
-            <div className="effort-control" style={{ "--effort-count": efforts.length } as CSSProperties}>
+            <div
+              className="effort-control"
+              data-dense={efforts.length >= 6 ? "true" : undefined}
+              style={{ "--effort-count": efforts.length } as CSSProperties}
+            >
               <div className="effort-slider">
                 <span className="effort-track-bg" aria-hidden="true" />
                 <i className="effort-fill" aria-hidden="true">
@@ -768,6 +778,8 @@ function ModelPopover(p: ModelPopoverProps) {
                 <fieldset className="effort-stops" aria-label={t("model.effort")}>
                   {efforts.map((e, n) => {
                     const full = effortLabel(t, e);
+                    const display = effortStopLabel(full, e, efforts.length);
+                    const isShortened = display !== full;
                     const stopTier = resolveEffortTier(e, n, efforts.length);
                     const isCurrent = n === activeIndex;
                     const isDefault = e === defaultEffort;
@@ -778,12 +790,14 @@ function ModelPopover(p: ModelPopoverProps) {
                         className="effort-stop"
                         data-active={isCurrent ? "true" : undefined}
                         data-default={isDefault ? "true" : undefined}
+                        data-shortened={isShortened ? "true" : undefined}
                         data-tier={stopTier}
+                        aria-label={isShortened ? full : undefined}
                         aria-pressed={isCurrent}
                         title={isDefault ? `${full} · ${t("model.defaultBadge")}` : full}
                         onClick={() => selectEffortIndex(n)}
                       >
-                        <span className="effort-stop-lbl">{full}</span>
+                        <span className="effort-stop-lbl">{display}</span>
                         {isDefault ? <span className="effort-stop-def" aria-hidden="true" /> : null}
                       </button>
                     );

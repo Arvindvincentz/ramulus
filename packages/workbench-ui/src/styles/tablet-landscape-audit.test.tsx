@@ -146,15 +146,18 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     );
   });
 
-  it("scales the picker with the labels and keeps a single row of targets aligned with the slider", () => {
+  it("keeps the picker compact and aligns a single row of non-wrapping stop labels with the slider", () => {
     const threadCss = readFileSync(resolve(SRC_ROOT, "styles/thread.css"), "utf8");
     const stops = /^\.effort-stops\s*\{[^}]*\}/m.exec(threadCss)?.[0];
     const stop = /^\.effort-stop\s*\{[^}]*\}/m.exec(threadCss)?.[0];
-    expect(threadCss).toContain("calc(39 * var(--effort-label-size) + 28px)");
+    const stopLbl = /^\.effort-stop-lbl\s*\{[^}]*\}/m.exec(threadCss)?.[0];
+    expect(threadCss).toContain("calc(28 * var(--effort-label-size) + 24px)");
     expect(stops).toContain("display: none");
-    expect(threadCss).toContain("@container effort (min-width: 39em)");
-    expect(stop).toContain("min-height: var(--effort-target)");
+    expect(threadCss).toContain("@container effort (min-width: 26em)");
+    expect(stop).toContain("min-height: var(--effort-stop-height, var(--effort-target))");
     expect(stop).not.toMatch(/position:\s*absolute|translateX|\bleft:/);
+    expect(stopLbl).toContain("white-space: nowrap;");
+    expect(stopLbl).toContain("text-overflow: ellipsis;");
     expect(threadCss).toContain("grid-template-columns: repeat(var(--effort-count), var(--effort-cell))");
   });
 

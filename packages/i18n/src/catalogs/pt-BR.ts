@@ -1440,6 +1440,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "effort.xhigh": "Extra alto",
   "effort.max": "Máximo",
   "effort.ultra": "Ultra",
+  "effort.persistent": "Persistente",
   "draft.headPre": "No que vamos trabalhar em ",
   "draft.headPost": "?",
   "draft.where": "Onde criar",

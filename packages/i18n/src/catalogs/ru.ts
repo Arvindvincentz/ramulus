@@ -1466,6 +1466,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "effort.xhigh": "Очень высокий",
   "effort.max": "Макс.",
   "effort.ultra": "Ультра",
+  "effort.persistent": "Постоянный",
   "draft.headPre": "Над чем поработаем в ",
   "draft.headPost": "?",
   "draft.where": "Где создать",

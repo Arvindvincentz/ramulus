@@ -1433,6 +1433,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "effort.xhigh": "超高",
   "effort.max": "最大",
   "effort.ultra": "Ultra",
+  "effort.persistent": "永続",
   "draft.headPre": "これから ",
   "draft.headPost": " で何に取り組みますか？",
   "draft.where": "作成先",

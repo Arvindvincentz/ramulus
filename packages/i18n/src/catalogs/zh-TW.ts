@@ -1408,6 +1408,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "effort.xhigh": "超高",
   "effort.max": "最高",
   "effort.ultra": "Ultra",
+  "effort.persistent": "持久",
   "draft.headPre": "要在 ",
   "draft.headPost": " 進行什麼？",
   "draft.where": "要在哪裡建立",

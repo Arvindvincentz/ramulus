@@ -1423,6 +1423,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "effort.xhigh": "매우 높음",
   "effort.max": "최대",
   "effort.ultra": "Ultra",
+  "effort.persistent": "지속",
   "draft.headPre": "지금 ",
   "draft.headPost": "에서 어떤 작업을 할까요?",
   "draft.where": "생성 위치",
