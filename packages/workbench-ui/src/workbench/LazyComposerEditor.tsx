@@ -75,7 +75,17 @@ export const LazyComposerEditor = forwardRef<ComposerEditorHandle, ComposerEdito
             return;
           }
           wantFocusRef.current = true;
-          textareaRef.current?.focus();
+          const ta = textareaRef.current;
+          if (ta) {
+            ta.focus({ preventScroll: true });
+            const end = ta.value.length;
+            try {
+              ta.setSelectionRange(end, end);
+            } catch {
+              // Ignore unsupported selection range on disabled/detached inputs.
+            }
+            if (ta.scrollHeight > ta.clientHeight) ta.scrollTop = ta.scrollHeight;
+          }
         },
         blur() {
           wantFocusRef.current = false;

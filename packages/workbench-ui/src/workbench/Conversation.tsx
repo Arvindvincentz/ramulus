@@ -2129,6 +2129,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       setReturningLatest(false);
     }
   }, [agentId, api.host, cancelWindowJump, pinToLatest, returningLatest, t]);
+  const onCompactExpand = useCallback(() => {
+    if (conv?.hasNewer) {
+      void handleReturnToLatest();
+      return;
+    }
+    jumpToLatest();
+  }, [conv?.hasNewer, handleReturnToLatest, jumpToLatest]);
+
   useEffect(() => {
     if (returningLatest && convReady && !conv?.hasNewer) pinToLatest();
   }, [conv?.hasNewer, convReady, pinToLatest, returningLatest]);
@@ -5037,6 +5045,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           onSwitchExecutor={isPreSendSwitch ? undefined : onSwitchExecutor}
           onAnswer={onAnswer}
           onEditorFocus={onComposerFocus}
+          onCompactExpand={onCompactExpand}
         />
       )}
     </div>

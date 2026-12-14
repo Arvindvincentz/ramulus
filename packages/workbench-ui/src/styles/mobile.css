@@ -6,6 +6,15 @@
    and warm palette tokens across all Light/Dark palettes and reduced-transparency fallbacks. */
 
 :root[data-tier="mobile"] {
+  --mob-top-pill-h: 38px;
+  --mob-top-pad-b: 5px;
+  /* When the OS supplies a tall status-bar / Dynamic Island / live-capsule safe area (>= 48px,
+     which already includes 11–18px of system cushion), trim up to 5px so floating capsules nestle
+     snugly below the bar instead of drooping with double padding; keep 6px on zero-inset H5 browsers. */
+  --mob-top-pad-t: max(6px, calc(var(--sat-eff) - min(5px, max(0px, calc(var(--sat-eff) - 48px)))));
+  --mob-top-h: 48px;
+  --mob-top-total: calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) + var(--mob-top-pad-b));
+  --mob-bnav-h: 56px;
   --mob-glass-bg: var(--glass-bnav);
   --mob-glass-bg-strong: var(--glass-pop);
   --mob-glass-blur: var(--glass-blur);
@@ -58,8 +67,6 @@
 }
 
 .app[data-tier="mobile"] {
-  --mob-top-h: 54px;
-  --mob-bnav-h: 56px;
   display: flex;
   flex-direction: column;
   height: var(--vp-h, 100dvh);
@@ -333,8 +340,8 @@
   container-name: shelltop;
   container-type: inline-size;
   flex: none;
-  min-height: calc(var(--mob-top-h) + var(--sat-eff));
-  padding: calc(var(--sat-eff) + 7px) calc(var(--sar) + max(14px, var(--corner-tr-x))) 7px
+  min-height: var(--mob-top-total);
+  padding: var(--mob-top-pad-t) calc(var(--sar) + max(14px, var(--corner-tr-x))) var(--mob-top-pad-b)
     calc(var(--sal) + max(14px, var(--corner-tl-x)));
   display: flex;
   align-items: center;
@@ -431,7 +438,7 @@
 
 /* Floating detail header (Conversation / New Agent / Companion): match the glass controls on both sides. */
 .mob-top[data-mode="detail"][data-floating="true"] .mob-title-btn {
-  padding: 3px 12px;
+  padding: 2px 11px;
   background: var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
@@ -447,7 +454,7 @@
   transform: scale(0.975);
 }
 .mob-top[data-mode="detail"][data-floating="true"] .mob-title-static {
-  min-height: 40px;
+  min-height: var(--mob-top-pill-h);
   display: inline-flex;
   align-items: center;
   padding: 0 14px;
@@ -477,50 +484,57 @@
   mask-image: linear-gradient(to bottom, var(--thread-dock-fade));
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .conv .scroll-stage > .scroll {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent var(--mob-top-pad-t),
+    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    #000 calc(var(--mob-top-total) + 6px),
+    var(--thread-dock-fade, #000 100%)
+  );
   mask-image: linear-gradient(
     to bottom,
-    transparent var(--sat-eff),
-    rgb(0 0 0 / 0.25) calc(var(--sat-eff) + var(--mob-top-h) * 0.65),
-    #000 calc(var(--sat-eff) + var(--mob-top-h) + 8px),
+    transparent var(--mob-top-pad-t),
+    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    #000 calc(var(--mob-top-total) + 6px),
     var(--thread-dock-fade, #000 100%)
   );
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage > .scroll {
-  scroll-padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 10px);
+  scroll-padding-top: calc(var(--mob-top-total) + 8px);
 }
 .app[data-tier="mobile"] :is(.conv, .mob-create-stage) .col {
   padding-inline: calc(12px + var(--sal)) calc(12px + var(--sar));
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .col {
-  padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 14px);
+  padding-top: calc(var(--mob-top-total) + 12px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .conv-swr-bar {
-  top: calc(var(--mob-top-h) + var(--sat-eff));
+  top: var(--mob-top-total);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .conv-findbar {
-  top: calc(var(--mob-top-h) + var(--sat-eff) + 6px);
+  top: calc(var(--mob-top-total) + 4px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .stage > .conn-tag {
-  top: calc(var(--mob-top-h) + var(--sat-eff) + 6px);
+  top: calc(var(--mob-top-total) + 4px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"]:not([data-keyboard-viewport]) .conv-swr-bar {
-  top: calc(var(--mob-top-h) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)));
+  top: calc(var(--mob-top-total) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)));
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"]:not([data-keyboard-viewport]) .conv-findbar {
-  top: calc(var(--mob-top-h) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
+  top: calc(var(--mob-top-total) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 4px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"]:not([data-keyboard-viewport]) .stage > .conn-tag {
-  top: calc(var(--mob-top-h) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
+  top: calc(var(--mob-top-total) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 4px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .newwrap {
-  padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 12px);
+  padding-top: calc(var(--mob-top-total) + 10px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .companion-stream-scroll {
-  padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 14px);
-  scroll-padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 10px);
+  padding-top: calc(var(--mob-top-total) + 12px);
+  scroll-padding-top: calc(var(--mob-top-total) + 8px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] .companion-matter-banner {
-  margin-top: calc(var(--mob-top-h) + var(--sat-eff) + 2px);
+  margin-top: calc(var(--mob-top-total) + 2px);
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"]
   .companion-matter-banner
@@ -550,7 +564,7 @@
 
 /* Smooth slide-away when a Computer screen session enters Mobile Immersive Fullscreen */
 .app[data-tier="mobile"][data-computer-immersive="true"] .mob-top {
-  margin-top: calc((var(--mob-top-h) + var(--sat-eff)) * -1);
+  margin-top: calc(var(--mob-top-total) * -1);
   transform: translateY(-6px);
   opacity: 0;
   pointer-events: none;
@@ -599,8 +613,8 @@
 }
 
 .mob-top[data-floating="true"] .mob-hub-title {
-  height: 40px;
-  padding: 0 14px;
+  height: var(--mob-top-pill-h);
+  padding: 0 13px;
   border-radius: var(--radius-pill);
   display: inline-flex;
   align-items: center;
@@ -626,7 +640,7 @@
   align-items: center;
   gap: 7px;
   max-width: min(226px, 56vw);
-  height: 40px;
+  height: var(--mob-top-pill-h);
   padding: 0 12px 0 11px;
   border-radius: var(--radius-pill);
   background: var(--mob-glass-bg);
@@ -709,8 +723,8 @@
 
 /* Archetype A: Standalone Floating Liquid Glass Orb (Back ←, Sheet Close ×) */
 .mob-ibtn.glass {
-  width: 40px;
-  height: 40px;
+  width: var(--mob-top-pill-h);
+  height: var(--mob-top-pill-h);
   background: var(--mob-glass-bg);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
@@ -764,7 +778,7 @@
 /* Archetype A2: Unified Floating Liquid Glass Capsule Cluster (2–3 topbar icons inside ONE continuous glass pill) */
 .mob-gcluster {
   flex: none;
-  height: 40px;
+  height: var(--mob-top-pill-h);
   padding: 2px;
   border-radius: var(--radius-pill);
   background: var(--mob-glass-bg);
@@ -790,10 +804,10 @@
 
 .mob-gcluster > .mob-ibtn,
 .mob-gcluster .mob-top-actions > .ibtn {
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: calc(var(--mob-top-pill-h) - 4px);
+  height: calc(var(--mob-top-pill-h) - 4px);
+  min-width: calc(var(--mob-top-pill-h) - 4px);
+  min-height: calc(var(--mob-top-pill-h) - 4px);
   aspect-ratio: 1 / 1;
   border: 0;
   border-radius: var(--radius-round);
@@ -840,7 +854,7 @@
 /* Dedicated Hub Host Connection control (compact icon inside .mob-gcluster, or crisp inline pill when multi-Host) */
 .mob-host-btn.is-pill {
   flex: none;
-  height: 34px;
+  height: calc(var(--mob-top-pill-h) - 6px);
   padding: 0 9px 0 8px;
   margin-left: 1px;
   border-radius: var(--radius-pill);
@@ -971,7 +985,7 @@
   min-width: 0;
   font-size: var(--text-micro);
   color: var(--secondary);
-  line-height: 1.25;
+  line-height: 1.15;
 }
 
 .mob-badge {
@@ -998,11 +1012,11 @@
   position: relative;
   isolation: isolate;
   min-width: 0;
-  min-height: 40px;
+  min-height: var(--mob-top-pill-h);
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   text-align: left;
   transition: background var(--motion-feedback) var(--ease-standard);
@@ -1038,7 +1052,7 @@
 .mob-title-copy > b {
   font-size: var(--text-control);
   font-weight: var(--weight-semibold);
-  line-height: 1.2;
+  line-height: 1.15;
   color: var(--text);
 }
 
@@ -1149,11 +1163,33 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: calc(var(--mob-top-h) + var(--sat-eff) + 6px) calc(14px + var(--sar))
-    calc(var(--mob-bnav-h) + var(--sab-eff) + 28px) calc(14px + var(--sal));
+  padding: calc(var(--mob-top-total) + 6px) calc(14px + var(--sar)) calc(var(--mob-bnav-h) + var(--sab-eff) + 28px)
+    calc(14px + var(--sal));
   display: flex;
   flex-direction: column;
   gap: 9px;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent var(--mob-top-pad-t),
+    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    #000 calc(var(--mob-top-total) + 6px),
+    #000 calc(100% - var(--sab-eff) - 26px),
+    rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--mob-top-pad-t),
+    rgb(0 0 0 / 0.25) calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) * 0.65),
+    #000 calc(var(--mob-top-total) + 6px),
+    #000 calc(100% - var(--sab-eff) - 26px),
+    rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
+    transparent 100%
+  );
+}
+
+.mob-hub-scroll > .ptr-indicator {
+  top: calc(var(--mob-top-total) + 4px);
 }
 
 .mob-hub-scroll > * {
@@ -2183,7 +2219,7 @@
 
 /* Clip scrolling content below the floating header, including during a lift. */
 .mob-create-stage:not(.is-sending) > .mob-create-scroll {
-  margin-top: calc(var(--mob-top-h) + var(--sat-eff));
+  margin-top: var(--mob-top-total);
 }
 
 .mob-create-stage.is-sending > .mob-create-scroll {
@@ -2456,27 +2492,9 @@
 
 /* ── More & Settings Hub ─────────────────────────────────────────────────── */
 .mob-more > .mob-hub-scroll {
-  padding: calc(var(--mob-top-h) + var(--sat-eff) + 10px) calc(14px + var(--sar))
-    calc(var(--mob-bnav-h) + var(--sab-eff) + 34px) calc(14px + var(--sal));
+  padding: calc(var(--mob-top-total) + 8px) calc(14px + var(--sar)) calc(var(--mob-bnav-h) + var(--sab-eff) + 34px)
+    calc(14px + var(--sal));
   gap: 10px;
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    rgb(0 0 0 / 0.28) calc(var(--sat-eff) + 4px),
-    black calc(var(--sat-eff) + 22px),
-    black calc(100% - var(--sab-eff) - 26px),
-    rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    transparent 0,
-    rgb(0 0 0 / 0.28) calc(var(--sat-eff) + 4px),
-    black calc(var(--sat-eff) + 22px),
-    black calc(100% - var(--sab-eff) - 26px),
-    rgb(0 0 0 / 0.28) calc(100% - var(--sab-eff) - 6px),
-    transparent 100%
-  );
 }
 
 .mob-more .mob-sec-h {
@@ -4369,7 +4387,7 @@
 /* ── Mobile Top-Center Frosted Capsule Toasts & Keyboard-Aware Mention Pop ── */
 /* Anchored cleanly below .mob-top so toasts NEVER collide with FAB, BottomNav, Composer, QueueDock, TerminalAccessoryBar, or Keyboard. */
 :root[data-tier="mobile"] .toast-host {
-  top: calc(var(--mob-top-h, 50px) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 10px);
+  top: calc(var(--mob-top-total) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 8px);
   bottom: auto;
 }
 
@@ -4881,11 +4899,8 @@
   mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
 }
 
-/* Coarse-pointer touch ergonomics: visual circles stay sleek (36–40px) while ::after pads guarantee ≥44×44px hit areas */
+/* Coarse-pointer touch ergonomics: visual circles stay sleek (34–38px) while ::after pads guarantee ≥44×44px hit areas */
 @media (pointer: coarse) {
-  .app[data-tier="mobile"] {
-    --mob-top-h: 54px;
-  }
   .mob-tab-act,
   .mob-tab-x,
   .mob-ws-ctx-av {
@@ -4929,29 +4944,17 @@
 }
 /* Size phone chrome against the unoccluded viewport. A keyboard can shrink
    a portrait browser to landscape dimensions without a device rotation. */
+:root[data-tier="mobile"][data-short-viewport] {
+  --mob-top-pill-h: 34px;
+  --mob-top-pad-b: 4px;
+  --mob-top-pad-t: max(4px, var(--sat-eff));
+  --mob-top-h: 42px;
+  --mob-top-total: calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) + var(--mob-top-pad-b));
+  --mob-bnav-h: 42px;
+}
 :where(:root[data-short-viewport]) {
-  .app[data-tier="mobile"] {
-    --mob-top-h: 44px;
-    --mob-bnav-h: 42px;
-  }
-  .app[data-tier="mobile"] .mob-top {
-    padding-top: calc(var(--sat-eff) + 4px);
-    padding-bottom: 4px;
-  }
-  .app[data-tier="mobile"] .mob-scope-pill,
-  .app[data-tier="mobile"] .mob-gcluster,
-  .app[data-tier="mobile"] .mob-ibtn.glass {
-    height: 36px;
-  }
-  .app[data-tier="mobile"] .mob-ibtn.glass {
-    width: 36px;
-  }
-  .app[data-tier="mobile"] .mob-gcluster > .mob-ibtn,
-  .app[data-tier="mobile"] .mob-gcluster .mob-top-actions > .ibtn {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
+  .app[data-tier="mobile"] .mob-title-subrow {
+    display: none;
   }
   .app[data-tier="mobile"] .mob-substrip {
     margin-top: 0;
@@ -4985,7 +4988,7 @@
     height: 16px;
   }
   .app[data-tier="mobile"] .mob-hub-scroll {
-    padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 4px);
+    padding-top: calc(var(--mob-top-total) + 4px);
     padding-bottom: calc(var(--mob-bnav-h) + var(--sab-eff) + 16px);
     gap: 5px;
   }
@@ -5089,7 +5092,7 @@
   }
 }
 :root[data-tier="mobile"]:where([data-short-viewport]) .toast-host {
-  top: calc(var(--mob-top-h, 44px) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
+  top: calc(var(--mob-top-total) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
   bottom: auto;
 }
 

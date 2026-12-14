@@ -4738,7 +4738,8 @@ html.touch-dragging * {
   max-width: 172px;
 }
 .mob-top .btn.update-entry {
-  width: 44px;
+  width: var(--mob-top-pill-h, 38px);
+  height: var(--mob-top-pill-h, 38px);
   padding: 0;
   border-radius: var(--radius-round);
 }
@@ -4751,7 +4752,7 @@ html.touch-dragging * {
   }
 }
 .app[data-tier="mobile"] .update-notice.is-floating {
-  --update-top: calc(var(--sat-eff) + var(--mob-top-h, 54px) + 8px);
+  --update-top: calc(var(--mob-top-total, calc(var(--sat-eff) + var(--mob-top-h, 48px))) + 6px);
   --update-bottom: calc(var(--sab-eff) + var(--mob-bnav-h) + 22px);
   right: calc(12px + var(--sar));
   max-width: calc(100% - 24px - var(--sar) - var(--sal));

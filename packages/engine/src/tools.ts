@@ -368,7 +368,7 @@ export const BUILTIN_TOOL_DEFINITIONS: EngineToolDefinition[] = [
         html: {
           type: "string",
           description:
-            'Self-contained HTML fragment or document (<= 512 KiB). Use Ramulus CSS tokens (--surface, --raised, --text, --secondary, --border, --brand-accent, --chart-1..6, --radius-card, etc.) and .rm-* native classes; never use 100vh or external CDN URLs. For local images/videos/audio, ALWAYS pass exact absolute filesystem paths in data-rm-img / data-src / data-before / data-rm-video / data-rm-audio (NEVER raw <img src>, <video src>, file://, ./, ../, or bare filenames). For workspace files/data, use data-rm-code / data-rm-diff / ramulus.readFile / ramulus.readJson with workspace-root-relative or absolute paths (NEVER fetch("./...") or raw <a href="./...">).',
+            'Self-contained HTML fragment or document (<= 512 KiB). Use Ramulus CSS tokens (--surface, --raised, --text, --secondary, --border, --brand-accent, --chart-1..6, --radius-card, etc.) and .rm-* native classes; never use 100vh or external CDN URLs. For icons, prefer <i data-rm-ic="check" data-size="14"></i> (auto-hydrates on static and JS-inserted DOM); window.ramulus.icon() returns an SVG HTML string (use inside HTML/innerHTML/outerHTML, NEVER replaceWith/appendChild/textContent). For local images/videos/audio, ALWAYS pass exact absolute filesystem paths in data-rm-img / data-src / data-before / data-rm-video / data-rm-audio (NEVER raw <img src>, <video src>, file://, ./, ../, or bare filenames). For workspace files/data, use data-rm-code / data-rm-diff / ramulus.readFile / ramulus.readJson with workspace-root-relative or absolute paths (NEVER fetch("./...") or raw <a href="./...">).',
         },
         summary: {
           type: "string",

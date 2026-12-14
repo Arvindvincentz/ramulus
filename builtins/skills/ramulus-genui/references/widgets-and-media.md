@@ -9,6 +9,7 @@ GenUI runs in `sandbox="allow-scripts allow-forms"` (`img-src`/`media-src: data:
 | Video / audio | `<div data-rm-video="/abs/path/flow.mp4">` or `<div data-rm-audio="/abs/path/clip.mp3">` | `<video src="...">`, `<video data-rm-video data-src="...">`, relative paths |
 | Workspace files / links | `data-path="packages/core/src/genui.ts"`, `data-file="src/App.tsx"`, `ramulus.openFile("src/App.tsx", 42)` | `<a href="./src/App.tsx">`, `./...`, `../...` |
 | Local JSON / text | `await window.ramulus.readJson("data/bench.json")` / `readFile(...)` | `fetch("./...")`, external `<script src>` / `<link href>` |
+| Native icons | `<i data-rm-ic="check" data-size="14"></i>` or `el.innerHTML = window.ramulus.icon("check")` | `el.replaceWith(ramulus.icon(...))`, `el.appendChild(ramulus.icon(...))`, `el.textContent = ramulus.icon(...)` |
 
 > Always pass **exact absolute filesystem paths** for local images/video/audio so previews and `genui publish` / `create_genui` archival work across subdirs, `/tmp`, Companion turns, and History replay.
 
