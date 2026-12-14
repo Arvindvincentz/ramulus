@@ -12,6 +12,8 @@
 
 单一构建适配全浏览器：桌面浏览器呈现 Web 形态，手机浏览器呈现 H5 形态，不依赖任何原生特权。详见[客户端](../../docs/zh-CN/architecture/clients.md)。
 
+两个 H5 入口均声明 `interactive-widget=resizes-content`。支持该设置的浏览器会在软键盘弹出时缩小布局视口，让光标保持可见，顶栏无需跟随页面平移。在忽略该设置的浏览器中，工作台仍会跟随视觉视口调整。在 iPhone 和 iPad 上，每次轻点输入框都会在 Safari 平移页面之前通过 `preventScroll` 聚焦，光标仍由系统根据轻点位置放置。
+
 支持两种自动启动模式：
 - **同源 Host 模式**：由 Host 直接托管（`/` 或 `/pair#<code>`）时，通过同源 HTTP/SSE 连接该 Host。
 - **零安装远程 Relay 模式**：由 `@ramulus/relay` 托管（`<meta name="ramulus-web-mode" content="remote">`）、使用 `VITE_RAMULUS_WEB_MODE=remote` 构建或经通用邀请链接（`/invite#<payload>`）打开时，在浏览器内挂载 `createHostDirectoryStore` + `defaultRouteFetch`（`@ramulus/relay-transport`），无需安装 Tailscale 或原生手机 App 即可经由局域网、Tailscale 或 Relay 端到端加密通信。尚未配对时，入口页提供 PWA 安装、账号登录、电脑上的 npm 启动命令、设备配对、桌面下载与演示。演示按需加载样例数据，仅保存在内存。

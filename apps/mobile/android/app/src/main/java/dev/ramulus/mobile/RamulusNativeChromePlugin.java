@@ -32,7 +32,7 @@ import java.util.Locale;
  * Single-owner guarantees:
  * 1. Keeps decorView padding permanently at 0 so soft-keyboard transitions never resize 100dvh.
  * 2. Streams real WindowInsetsAnimationCompat IME frames to JS (`imeChanged`) with durationMs=0 on API 30+,
- *    giving 1:1 parity with H5 `interactive-widget=resizes-visual` and iOS keyboard physics.
+ *    so the Workbench can follow the system keyboard without resizing the WebView.
  * 3. Synchronizes top status bar + bottom navigation bar icon polarity and decorView/WebView canvas color
  *    together so Material default windowBackground (#FAFAFA/#303030) never bleeds through.
  * 4. Pins WebView textZoom to 100% and disables redundant native scrollbars & overscroll glow.

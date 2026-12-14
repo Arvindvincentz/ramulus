@@ -12,6 +12,8 @@ Browser Web/H5 build of the shared Workbench.
 
 One build: desktop browsers get Web, phone browsers get H5. No native privileges. See [Clients](../../docs/en/architecture/clients.md).
 
+Both H5 entry points request `interactive-widget=resizes-content`. In browsers that support it, the soft keyboard resizes the layout viewport so the browser can reveal the caret without panning the header. The Workbench still follows the visual viewport in browsers that ignore this setting. On iPhone and iPad, each tap focuses the composer with `preventScroll` before Safari can pan the page. Native text selection still places the caret.
+
 Supports two automatic boot modes:
 - **Same-origin Host mode**: when served directly by the Host (`/` or `/pair#<code>`), connects to that Host over same-origin HTTP/SSE.
 - **Zero-install Remote Relay mode**: when served by `@ramulus/relay` (`<meta name="ramulus-web-mode" content="remote">`), built with `VITE_RAMULUS_WEB_MODE=remote`, or opened via a universal invite URL (`/invite#<payload>`), mounts `createHostDirectoryStore` + `defaultRouteFetch` (`@ramulus/relay-transport`) in the browser and communicates end-to-end encrypted over LAN, Tailscale, or Relay without installing Tailscale or a native mobile app. The empty Workbench offers PWA installation, account sign-in, a local npm command on computers, pairing, Desktop download and a demo. The demo loads fixtures on demand and stores sample data in memory.

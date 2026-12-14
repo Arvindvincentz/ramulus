@@ -464,13 +464,24 @@
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage::before {
   display: none;
 }
-/* Fade the messages themselves into the stage behind the dock. A painted
-   surface strip leaves a rectangular edge against the ambient backdrop. */
+/* Fade the messages themselves behind the floating controls. A single mask
+   keeps moving text out of the system status bar and preserves the backdrop. */
 .app[data-tier="mobile"] .conv .scroll-stage::after {
   display: none;
 }
 .app[data-tier="mobile"] .conv .scroll-stage[data-scroll-bottom="true"] > .scroll {
-  mask-image: linear-gradient(to top, transparent, rgb(0 0 0 / 0.25) 12px, rgb(0 0 0 / 0.85) 30px, #000 42px);
+  --thread-dock-fade:
+    #000 calc(100% - 42px), rgb(0 0 0 / 0.85) calc(100% - 30px), rgb(0 0 0 / 0.25) calc(100% - 12px), transparent;
+  mask-image: linear-gradient(to bottom, var(--thread-dock-fade));
+}
+.app[data-tier="mobile"][data-mob-top-floating="true"] .conv .scroll-stage > .scroll {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--sat-eff),
+    rgb(0 0 0 / 0.25) calc(var(--sat-eff) + var(--mob-top-h) * 0.65),
+    #000 calc(var(--sat-eff) + var(--mob-top-h) + 8px),
+    var(--thread-dock-fade, #000 100%)
+  );
 }
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage > .scroll {
   scroll-padding-top: calc(var(--mob-top-h) + var(--sat-eff) + 10px);
@@ -4547,6 +4558,95 @@
 .app[data-tier="mobile"][data-kb-open="true"] .composer {
   --composer-reserved: 158px;
 }
+/* Reserve a native keyboard inset once for the entire split. Subtracting
+   it inside every pane can push the lower editor entirely behind the IME.
+   Fitted web shells already consume the inset and pass zero here. */
+.app[data-kb-open="true"]:not([data-tier="mobile"]) .grp[data-multi="true"],
+.app[data-kb-open="true"] .grp[data-mobile-pair="row"] {
+  container: split-panes / size;
+  margin-bottom: var(--kb-inset, 0px);
+  --split-visible-height: calc(var(--vp-h) - var(--kb-inset, 0px));
+  & > .split {
+    --kb-inset: 0px;
+    --vp-h: var(--split-visible-height);
+  }
+}
+.app[data-kb-open="true"] .grp[data-mobile-pair="row"] {
+  padding-block: 0;
+}
+/* In a short phone split the page header already identifies the focused
+   pane. Keep the editable row in view without replacing either editor or
+   changing the saved divider. */
+@container split-panes (height < 112px) {
+  .split-row.is-mobile-pair:has(.composer:focus-within) {
+    & > :not(:focus-within),
+    & .mob-pane-bar,
+    & .newwrap > :not(.dock) {
+      display: none;
+    }
+    & .pane.is-mobile-pair {
+      grid-column: 1 / -1;
+      border: 0;
+      box-shadow: none;
+    }
+    & .newwrap,
+    & .conv .dock {
+      padding-block: 0;
+    }
+    & .newwrap .composer:not(.is-tall) :is(textarea, .composer-editor) {
+      padding-block: 3px;
+      min-height: calc(1lh + 6px);
+      max-height: calc(1lh + 6px);
+    }
+  }
+}
+/* Below two editor heights, keep the other tab strip and give the rest
+   to the focused pane. Dismissal restores the stored divider ratio. */
+@container split-panes (height < 416px) {
+  .split.split-col:focus-within {
+    display: flex;
+    flex-direction: column;
+    & > .divider {
+      flex: 0 0 var(--pane-gap);
+    }
+    & > .pane-slot {
+      display: flex;
+    }
+    & > :is(.pane-slot, .split) {
+      flex: 0 0 auto;
+      &:focus-within {
+        flex: 1;
+        min-height: 0;
+      }
+    }
+    & .pane-body {
+      container-type: size;
+    }
+    & .tabs .strip {
+      --tab-rows: 1;
+    }
+    & .conv:focus-within {
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      & .composer {
+        --composer-room: 100cqh;
+        --composer-reserved: 72px;
+      }
+    }
+  }
+}
+@container split-panes (height < 208px) {
+  .split-col:focus-within .tabs {
+    padding-block: 0;
+  }
+}
+/* Two tab strips and the divider leave less than one composer here.
+   Keep both panes mounted while the keyboard covers the inactive one. */
+@container split-panes (height < 184px) {
+  .split.split-col:focus-within > :not(:focus-within) {
+    display: none;
+  }
+}
 /* Keep a wrapped draft at the same height across the keyboard handoff.
    Only crop it further when the header and action row need that space. */
 .app[data-tier="mobile"] .conv .composer[data-compact="auto"]:not(.is-tall) :is(textarea, .composer-editor) {
@@ -4568,6 +4668,25 @@
    space for the send row, attached tray and (when expanded) formatting bar. */
 .app[data-kb-open="true"] .new-agent-scroll {
   container-type: size;
+}
+/* A stacked pane can still be short after dismissal. Leave room for the
+   workspace picker and send row when the original divider returns. */
+.app:not([data-tier="mobile"]) .split-col .new-agent-scroll,
+.app .grp[data-mobile-pair="row"] .new-agent-scroll {
+  container: split-draft / size;
+}
+@container split-draft (height < 360px) {
+  .newwrap {
+    padding-block: 12px;
+  }
+  .newwrap > .newwrap-mascot {
+    display: none;
+  }
+}
+@container split-draft (height < 260px) {
+  .newwrap > h2 {
+    display: none;
+  }
 }
 /* Fade the welcome mark and heading as they cross the tab strip. Keep their
    space so scrolling back reveals them without shifting the focused editor. */
@@ -4794,7 +4913,7 @@
   }
 }
 
-/* Short phone landscape: tighten top bar, slim horizontal bottom nav, responsive multi-column grids */
+/* Inspector scrolling follows the space currently available above the keyboard. */
 @media (max-height: 500px) {
   .mob-insp-sheet > .rsheet-body {
     overflow-y: auto;
@@ -4805,6 +4924,10 @@
   .mob-insp-sheet .ftree {
     min-height: 132px;
   }
+}
+/* Size phone chrome against the unoccluded viewport. A keyboard can shrink
+   a portrait browser to landscape dimensions without a device rotation. */
+:where(:root[data-short-viewport]) {
   .app[data-tier="mobile"] {
     --mob-top-h: 44px;
     --mob-bnav-h: 42px;
@@ -4962,19 +5085,26 @@
     min-height: 26px;
     line-height: 1.35;
   }
-  :root[data-tier="mobile"] .toast-host {
-    top: calc(var(--mob-top-h, 44px) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
-    bottom: auto;
-  }
+}
+:root[data-tier="mobile"]:where([data-short-viewport]) .toast-host {
+  top: calc(var(--mob-top-h, 44px) + var(--sat-eff) + calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1)) + 6px);
+  bottom: auto;
 }
 
 /* In phone landscape the IME can leave less than 140px including system
-   bars. Keep the editor and controls side by side before and after focus. */
-@media (max-height: 500px) and (orientation: landscape) {
-  .app[data-tier="mobile"] .mob-create-stage > .dock {
+   bars. An expanded reply must fit below the floating title, too. Leave
+   the resting one-line capsule to its own grid. */
+:where(:root[data-short-viewport]) .app[data-tier="mobile"]:where(:not([data-portrait])) {
+  .mob-create-stage > .dock {
     --create-keyboard-gap: 6px;
   }
-  .app[data-tier="mobile"] .mob-create-stage .composer:not(.is-tall) {
+  .mob-create-stage .composer:not(.is-tall),
+  .grp[data-mobile-pair="row"] .newwrap .composer:not(.is-tall),
+  .conv
+    .composer:not(
+      .is-tall,
+      [data-compact="auto"]:not([data-expanded], [data-morphing], [data-has-blocked], [data-has-materials])
+    ) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) min(46%, 390px);
     align-items: center;
@@ -4987,65 +5117,88 @@
       margin-top: 0;
       min-width: 0;
     }
-    & :is(textarea, .composer-editor) {
-      max-height: calc(2lh + 4px);
-    }
+  }
+  .mob-create-stage .composer:not(.is-tall) :is(textarea, .composer-editor) {
+    max-height: calc(2lh + 4px);
   }
 }
-@media (max-height: 360px) and (orientation: landscape) {
-  .app[data-tier="mobile"][data-mobile-view="hub"][data-mobile-tab="create"][data-kb-open="true"] {
-    & > .mob-top[data-floating="true"] {
-      transform: translateY(-100%);
-      opacity: 0;
-      transition:
-        transform var(--motion-overlay) var(--ease-expo),
-        opacity var(--motion-surface) var(--ease-standard);
-    }
-    & .mob-create-stage:not(.is-sending) > .mob-create-scroll {
-      margin-top: var(--sat-eff);
+/* An iPhone in Safari can have just one row between the address bar and
+   the keyboard. Fade in place so a floating title cannot cover the caret. */
+:where(:root[data-short-viewport="single-row"]) .app[data-tier="mobile"]:not([data-portrait])[data-kb-open="true"] {
+  & > .mob-top[data-floating="true"],
+  &:has(.grp[data-mobile-pair="row"] .composer:focus-within) > .mob-top {
+    position: absolute;
+    inset-inline: 0;
+    top: 0;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity var(--motion-feedback) var(--ease-standard),
+      visibility var(--motion-feedback);
+  }
+  & .mob-create-stage:not(.is-sending) > .mob-create-scroll {
+    margin-top: var(--sat-eff);
+  }
+  /* Safari can report less than a line with the tab strip and keyboard
+     accessory bar visible. Keep the 36px controls and two 1px borders,
+     sharing any spare height between the outer dock and the composer. */
+  &[data-keyboard-viewport] {
+    --composer-row-min: 38px;
+    min-height: var(--composer-row-min);
+  }
+  &[data-keyboard-viewport] :is(.mob-create-stage, .conv, .newwrap) .dock {
+    --row-padding: clamp(0px, (var(--vp-h) - var(--composer-row-min)) / 4, 5px);
+    padding-block: var(--row-padding);
+    & .composer:not(.is-tall) {
+      padding-block: var(--row-padding);
+      & :is(textarea, .composer-editor) {
+        max-height: max(36px, min(2lh + 4px, var(--vp-h) - 22px));
+      }
     }
   }
 }
 
-@media (max-height: 500px) and (min-width: 600px) {
-  .app[data-tier="mobile"] .mob-card-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .app[data-tier="mobile"] .mob-more-hero {
-    display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-    align-items: stretch;
-    gap: 8px;
-  }
-  .app[data-tier="mobile"] .mob-more-hero .mob-guide-copy > small {
-    display: none;
-  }
-  .app[data-tier="mobile"] .mob-dest-deck {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .app[data-tier="mobile"] .mob-plan-grid,
-  .app[data-tier="mobile"] .mob-dest-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .app[data-tier="mobile"] .mob-plan-tile,
-  .app[data-tier="mobile"] .mob-dest-tile {
-    padding: 10px;
-    gap: 6px;
-  }
-  .app[data-tier="mobile"] .mob-dest-grid > .mob-dest-tile:last-child:nth-child(odd) {
-    grid-column: auto;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-  .app[data-tier="mobile"] .mob-dest-copy > small,
-  .app[data-tier="mobile"] .mob-dest-tile > small {
-    display: none;
+@media (min-width: 600px) {
+  :where(:root[data-short-viewport]) .app[data-tier="mobile"] {
+    .mob-card-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .mob-more-hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      align-items: stretch;
+      gap: 8px;
+    }
+    .mob-more-hero .mob-guide-copy > small {
+      display: none;
+    }
+    .mob-dest-deck {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .mob-plan-grid,
+    .mob-dest-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .mob-plan-tile,
+    .mob-dest-tile {
+      padding: 10px;
+      gap: 6px;
+    }
+    .mob-dest-grid > .mob-dest-tile:last-child:nth-child(odd) {
+      grid-column: auto;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 6px;
+    }
+    .mob-dest-copy > small,
+    .mob-dest-tile > small {
+      display: none;
+    }
   }
 }
 

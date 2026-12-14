@@ -76,10 +76,11 @@ const FULL_KEYBOARD_THRESHOLD_PX = 100;
 const ACCESSORY_BAR_MIN_PX = 36;
 const LAYOUT_WIDTH_TOLERANCE_PX = 20;
 
-/** A visual viewport event can precede the shell's resize frame. Never use
- * the next orientation's height with the previous orientation's width. */
+/** The IME can report zero occlusion while the shell still has the previous,
+ * shrunken height until its next resize frame. Keep the unoccluded height
+ * on dismissal, but never carry it across a turn into a different width. */
 export function keyboardLayoutHeight(kb: KeyboardState, width: number): number {
-  return kb.rawHeight > 0 && Math.abs(width - kb.stableWidth) <= LAYOUT_WIDTH_TOLERANCE_PX ? kb.stableHeight : 0;
+  return Math.abs(width - kb.stableWidth) <= LAYOUT_WIDTH_TOLERANCE_PX ? kb.stableHeight : 0;
 }
 
 function roundSubpixel(value: number): number {
@@ -174,7 +175,9 @@ function readViewport() {
   const innerH = window.innerHeight;
   const vv = window.visualViewport;
   const scale = vv?.scale || 1;
-  const visualHeight = vv ? Math.min(innerH, Math.round(vv.height * scale)) : innerH;
+  // Safari can briefly report a negative height with its landscape tab
+  // strip and keyboard accessory bar both visible.
+  const visualHeight = vv ? Math.max(0, Math.min(innerH, Math.round(vv.height * scale))) : innerH;
   const vvOffsetTop = vv && Math.abs(scale - 1) < 0.01 ? Math.max(0, Math.round(vv.offsetTop)) : 0;
   return { innerW, innerH, visualHeight, vvOffsetTop };
 }
@@ -207,8 +210,8 @@ function computeNext(): void {
       : Math.max(innerH, state.stableHeight);
   const shrunkAfterBaseline = Math.max(0, stableHeight - innerH);
 
-  // Deduplicated net occlusion: if the OS already shrank window.innerHeight (Android adjustResize / legacy resizes-content),
-  // deduct that shrink from native keyboardHeight so we NEVER apply double keyboard padding!
+  // Deduct any layout shrink (adjustResize or resizes-content) from the
+  // native keyboard height so the composer only clears the keyboard once.
   const effectiveNativeRaw = nativeRaw > 0 ? Math.max(0, nativeRaw - shrunkAfterBaseline) : 0;
 
   let vvNetRaw = 0;
@@ -560,17 +563,24 @@ export function useKeyboardStyles(
           }
         }
       }
+      // Size phone chrome against the unoccluded viewport. In short landscape,
+      // reserve the last row for typing if the 44px header and 60px dock
+      // cannot both fit. Start fading before the dock finishes its lift.
+      if (appEl) {
+        const short = kb.stableHeight <= 500;
+        const band = visible && kb.viewportHeight / zoom < 104 ? "single-row" : "regular";
+        if (short && el.dataset.shortViewport !== band) el.dataset.shortViewport = band;
+        if (!short && el.hasAttribute("data-short-viewport")) delete el.dataset.shortViewport;
+      }
       // A metadata-only write must not consume the pending geometry or easing.
       if (opts?.stateOnly) return;
-      // Resizes-content browsers can become wider than tall while typing.
-      // Keep portrait controls sized against the unoccluded tablet.
       if (appEl && (previous?.stableWidth !== kb.stableWidth || previous.stableHeight !== kb.stableHeight)) {
         appEl.toggleAttribute("data-portrait", kb.stableWidth < kb.stableHeight);
       }
-      // resizes-content browsers and fitted visual-viewport Web shells move the layout itself.
-      // Release bottom navigation and home-indicator clearance there as well as on overlay-keyboard platforms.
+      // A fitted browser can lose height to its own toolbar while the editor
+      // stays focused. Only release space when the navigation actually hides.
       const viewportLoss = fitViewport
-        ? kb.open || kb.rawHeight > 0 || kb.phase === "opening" || kb.phase === "closing"
+        ? visible
           ? Math.max(0, Math.round((kb.stableHeight - kb.viewportHeight) / zoom))
           : 0
         : Math.max(0, Math.round(kb.rawHeight / zoom) - kb.inset);
@@ -666,10 +676,28 @@ export function useKeyboardStyles(
     };
     document.addEventListener("focusin", onFocusInReveal, true);
     document.addEventListener("focusout", stopDraftObserver, true);
+    // WebKit can pan the whole page before the first visualViewport event.
+    // Focus before the tap's default action, leaving native caret placement
+    // intact. iPadOS can keep activeElement after hiding the keyboard, so
+    // repeat preventScroll even when the user taps the same draft again.
+    const webKitShell = fitViewport && isAppleTouchUA() ? appTarget?.current : null;
+    const focusDraft = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return;
+      const editor = event.target.closest<HTMLElement>("[contenteditable], textarea");
+      if (
+        editor?.matches(
+          '.composer-editor[contenteditable="true"], textarea.composer-editor-pm:not([disabled], [readonly])',
+        )
+      ) {
+        editor.focus({ preventScroll: true });
+      }
+    };
+    webKitShell?.addEventListener("mousedown", focusDraft, true);
     return () => {
       disposed = true;
       unsubscribe();
       cancelAnimationFrame(revealRaf);
+      webKitShell?.removeEventListener("mousedown", focusDraft, true);
       document.removeEventListener("focusin", onFocusInReveal, true);
       document.removeEventListener("focusout", stopDraftObserver, true);
       stopDraftObserver();
@@ -686,6 +714,7 @@ export function useKeyboardStyles(
       }
       delete el.dataset.kbState;
       delete el.dataset.kbOpen;
+      delete el.dataset.shortViewport;
       const appEl = appTarget?.current ?? null;
       if (appEl) {
         delete appEl.dataset.portrait;

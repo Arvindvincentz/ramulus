@@ -287,9 +287,11 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     // Only release the field that actually opened a keyboard. A smaller
     // suggestion bar or a focus handoff must leave the new selection alone.
     let keyboardEditor: HTMLElement | null = null;
+    let keyboardWidth = 0;
     const stopKeyboardState = subscribeKeyboard((kb) => {
       if (kb.open && (kb.phase === "opening" || kb.phase === "open")) {
         const field = document.activeElement;
+        keyboardWidth = kb.stableWidth;
         keyboardEditor =
           field instanceof HTMLElement && composer.contains(field) && field.matches(".composer-editor, textarea")
             ? field
@@ -297,7 +299,13 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       } else if (keyboardEditor && (kb.phase === "closed" || (kb.phase === "closing" && kb.targetHeight === 0))) {
         const field = keyboardEditor;
         keyboardEditor = null;
-        if (field === document.activeElement && !composer.querySelector(openOverlay)) {
+        // Safari can report the new layout width before updating its visual
+        // viewport on rotation. That zero-inset frame is not a dismissal.
+        if (
+          kb.stableWidth === keyboardWidth &&
+          field === document.activeElement &&
+          !composer.querySelector(openOverlay)
+        ) {
           field.blur();
           reconcile(true);
           return;

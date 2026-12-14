@@ -68,6 +68,7 @@ import { requestHistoryFocus } from "../workbench/model/conversation-jump.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
 import { keyArg, keyType } from "./api.ts";
 import {
+  canKeyboardAffectTier,
   clampSidebarWidth,
   computeSeats,
   type FormTier,
@@ -163,9 +164,7 @@ function useSeats(keyboardAware = false): Seats {
   const { cssZoom } = resolveDisplayScale(zoom, Boolean(api.platform.window?.setZoomFactor));
   const effW = w / cssZoom;
   const effH = h / cssZoom;
-  // Only subscribe to stableHeight when a layout-resizing soft keyboard has actually pushed a tablet
-  // into the short-landscape zone (`720 <= w <= 900 && h <= 500`), avoiding full-Shell re-renders on every IME toggle.
-  const needsStableHeight = keyboardAware && effW >= 720 && effW <= 900 && effH <= 500;
+  const needsStableHeight = keyboardAware && canKeyboardAffectTier(effW, effH);
   const stableHeight = useKeyboardValue(needsStableHeight, cssZoom, (kb) => keyboardLayoutHeight(kb, w));
   const sbw = useUi((s) => s.sbw);
   const rbw = useUi((s) => s.rbw);
@@ -178,8 +177,8 @@ function useSeats(keyboardAware = false): Seats {
   const hasSidebar = !!dest.SidebarBody;
   const hasRight = !!dest.right;
   const prevTier = useRef<FormTier | undefined>(undefined);
-  const kbOpen = stableHeight > 0;
-  const kbStableH = stableHeight ? stableHeight / cssZoom : undefined;
+  const kbOpen = needsStableHeight && stableHeight > h;
+  const kbStableH = kbOpen ? stableHeight / cssZoom : undefined;
   return useMemo(() => {
     const next = computeSeats(effW, effH, {
       sbw,

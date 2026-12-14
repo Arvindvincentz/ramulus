@@ -403,6 +403,48 @@ describe("useCompactComposer responsive sizing", () => {
     }
   });
 
+  it("keeps the reply focused between Safari's layout and visual viewport rotation frames", () => {
+    vi.useFakeTimers();
+    const viewport = Object.assign(new EventTarget(), { width: 402, height: 714, offsetTop: 0, scale: 1 });
+    const resize = () => act(() => void window.dispatchEvent(new Event("resize")));
+    try {
+      vi.stubGlobal("visualViewport", viewport);
+      vi.stubGlobal("innerWidth", 402);
+      vi.stubGlobal("innerHeight", 714);
+      const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+      const editor = getByTestId("editor");
+      editor.className = "composer-editor";
+      resize();
+      act(() => editor.focus());
+      viewport.height = 376;
+      resize();
+      act(() => vi.advanceTimersByTime(500));
+
+      // The old visual viewport is taller than the new landscape window.
+      vi.stubGlobal("innerWidth", 874);
+      vi.stubGlobal("innerHeight", 292);
+      resize();
+      expect(document.activeElement).toBe(editor);
+      viewport.width = 874;
+      viewport.height = 60;
+      resize();
+      act(() => vi.advanceTimersByTime(500));
+      expect(document.activeElement).toBe(editor);
+      expect(getByTestId("composer").dataset.expanded).toBe("true");
+
+      viewport.height = 292;
+      resize();
+      act(() => vi.advanceTimersByTime(500));
+      expect(document.activeElement).not.toBe(editor);
+      expect(getByTestId("composer").dataset.expanded).toBe("false");
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      resize();
+      vi.useRealTimers();
+    }
+  });
+
   it("folds on Android Back with focus retained, without consuming the next tap or a toolbar handoff", () => {
     const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
     const editor = getByTestId("editor");

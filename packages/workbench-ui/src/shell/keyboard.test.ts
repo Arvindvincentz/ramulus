@@ -49,6 +49,13 @@ it("accounts for browser pan separately from keyboard height, tolerates fraction
   expect(resize(800, 400, 100, 2)).toMatchObject({ open: false, viewportHeight: 800, viewportOffsetTop: 0, inset: 0 });
 });
 
+it("bounds a negative Safari visual height when the keyboard and tab bar meet in landscape", () => {
+  const { resize } = tabletViewport();
+  vi.stubGlobal("innerWidth", 874);
+  expect(resize(292, -12)).toMatchObject({ open: true, viewportHeight: 0, rawHeight: 292, inset: 292 });
+  expect(resize(292, 292)).toMatchObject({ open: false, viewportHeight: 292, rawHeight: 0, inset: 0 });
+});
+
 it("follows incremental layout resizes without a second animation or losing the pre-keyboard height on blur", () => {
   const { resize, input } = tabletViewport();
   vi.advanceTimersByTime(400);

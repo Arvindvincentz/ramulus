@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { ShellApi } from "./api.ts";
-import { useKeyboardInset } from "./keyboard.ts";
+import { getKeyboardState, keyboardLayoutHeight, useKeyboardInset } from "./keyboard.ts";
 
 export { useKeyboardInset };
 
@@ -264,20 +264,24 @@ export function resolveStageSplitCapability(w: number, h: number, tier: FormTier
   return w >= 640 ? CAP_MOBILE_FOLDABLE : CAP_MOBILE_PORTRAIT_COL;
 }
 
+function viewportSplitCapability(tier: FormTier, zoom: number): StageSplitCapability {
+  if (tier !== "mobile") return CAP_FULL;
+  // Let Stage fold the other pane while typing. Switching the split to
+  // single or horizontal here would replace the focused pane mid-gesture.
+  const stable = size.h / zoom <= SHORT_LANDSCAPE_H ? keyboardLayoutHeight(getKeyboardState(), size.w) : 0;
+  return resolveStageSplitCapability(size.w / zoom, Math.max(size.h, stable) / zoom, tier);
+}
+
 export function currentStageSplitCapability(zoom?: number, api?: ShellApi | null): StageSplitCapability {
   const z = typeof zoom === "number" && Number.isFinite(zoom) && zoom > 0 ? zoom : activeCssZoom;
   const tier = currentFormTier(z, api);
-  return resolveStageSplitCapability(size.w / z, size.h / z, tier);
+  return viewportSplitCapability(tier, z);
 }
 
 export function useStageSplitCapability(): StageSplitCapability {
   const tier = useFormTier();
   const subscribe = tier === "mobile" ? subscribeViewportAndZoom : noopSubscribe;
-  const getCap = useCallback((): StageSplitCapability => {
-    if (tier !== "mobile") return CAP_FULL;
-    const z = activeCssZoom > 0 ? activeCssZoom : 1;
-    return resolveStageSplitCapability(size.w / z, size.h / z, tier);
-  }, [tier]);
+  const getCap = useCallback(() => viewportSplitCapability(tier, activeCssZoom), [tier]);
   return useSyncExternalStore(subscribe, getCap, getCap);
 }
 
@@ -328,6 +332,12 @@ export interface ResolveFormTierOptions {
   /** When the soft keyboard is open, pass the pre-keyboard stable height so tablets don't flip to `mobile` mid-typing. */
   keyboardOpen?: boolean;
   stableHeight?: number;
+}
+
+/** Subscribe only where a height change could turn a tablet into a phone.
+ * Include the full range in which a narrowing tablet retains its sheets. */
+export function canKeyboardAffectTier(w: number, h: number): boolean {
+  return w >= MEDIUM_SHEET_MIN - HYSTERESIS_PX && w <= SHORT_LANDSCAPE_W && h <= SHORT_LANDSCAPE_H;
 }
 
 export function resolveFormTier(w: number, h: number, prevTier?: FormTier, opts?: ResolveFormTierOptions): FormTier {

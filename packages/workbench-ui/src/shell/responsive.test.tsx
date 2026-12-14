@@ -1,5 +1,6 @@
 import { createHostStore, type HostSourceSummary, type HostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
@@ -8,11 +9,14 @@ import { Workbench } from "../Workbench.tsx";
 import {
   clampSidebarWidth,
   computeSeats,
+  currentStageSplitCapability,
+  getViewport,
   RAIL,
   RB_FLOOR,
   SB_FLOOR,
   STAGE_DUAL_MIN,
   useKeyboardInset,
+  useStageSplitCapability,
 } from "./context.ts";
 import { dispatchNativeKeyboardEvent, keyboardVisible, useKeyboardStyles, useKeyboardValue } from "./keyboard.ts";
 import { chooseDestinationMenuItem } from "./navigation.test-support.ts";
@@ -538,6 +542,160 @@ describe("responsive shell transitions and mobile-native UX", () => {
       store.stop();
       client.dispose();
     }
+  });
+
+  it("keeps the tablet dock and sheets across keyboard resizes, including the pending dismissal frame", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Android");
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    try {
+      setViewport(860, 640);
+      const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      const app = container.querySelector<HTMLElement>(".app")!;
+      const filter = app.querySelector<HTMLInputElement>(".sb-filter input")!;
+      act(() => filter.focus());
+      act(() => setViewport(860, 254));
+      expect(app.dataset.tier).toBe("medium-dock");
+      expect(app.dataset.kbOpen).toBe("true");
+
+      // Browser resizes are coalesced into rAF. The IME reports zero occlusion immediately.
+      act(() => {
+        window.innerHeight = 640;
+        window.dispatchEvent(Object.defineProperty(new Event("resize"), "isTrusted", { value: true }));
+      });
+      expect(getViewport().h).toBe(254);
+      expect(app.dataset.kbOpen).toBeUndefined();
+      expect(app.dataset.tier).toBe("medium-dock");
+      expect(document.activeElement).toBe(filter);
+      await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      expect(getViewport().h).toBe(640);
+      expect(app.dataset.tier).toBe("medium-dock");
+      expect(document.activeElement).toBe(filter);
+
+      // A tablet narrowed to 715px still has a sheet until it crosses the 8px hysteresis band.
+      act(() => setViewport(715, 640));
+      expect(app.dataset.tier).toBe("medium-sheet");
+      fireEvent.click(app.querySelector('[data-act="toggle-left"]')!);
+      const sheetFilter = app.querySelector<HTMLInputElement>(".sb-filter input")!;
+      act(() => sheetFilter.focus());
+      act(() => setViewport(715, 254));
+      expect(app.dataset.tier).toBe("medium-sheet");
+      expect(document.activeElement).toBe(sheetFilter);
+      act(() => setViewport(715, 640));
+      expect(app.dataset.tier).toBe("medium-sheet");
+      act(() => setViewport(711, 640));
+      expect(app.dataset.tier).toBe("mobile");
+    } finally {
+      ua.mockRestore();
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("focuses the Safari composer without panning even when dismissal left the editor active", () => {
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("iPhone");
+    function Probe({ web }: { web: boolean }) {
+      const app = useRef<HTMLDivElement>(null);
+      useKeyboardStyles(true, 1, web, undefined, app);
+      return (
+        <div ref={app}>
+          <div className="composer-editor" contentEditable suppressContentEditableWarning>
+            <p>Draft</p>
+            <span contentEditable={false}>Token</span>
+          </div>
+          <textarea className="composer-editor-pm" />
+        </div>
+      );
+    }
+    try {
+      const { rerender } = render(<Probe web />);
+      const line = screen.getByText("Draft");
+      const editor = line.parentElement!;
+      const focus = vi.spyOn(editor, "focus");
+      expect(fireEvent.mouseDown(line)).toBe(true);
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      expect(document.activeElement).toBe(editor);
+      fireEvent.mouseDown(line);
+      expect(focus).toHaveBeenCalledTimes(2);
+      fireEvent.mouseDown(screen.getByText("Token"));
+      fireEvent.mouseDown(line, { button: 2 });
+      expect(focus).toHaveBeenCalledTimes(2);
+      const fallback = vi.spyOn(screen.getByRole("textbox"), "focus");
+      fireEvent.mouseDown(screen.getByRole("textbox"));
+      expect(fallback).toHaveBeenCalledWith({ preventScroll: true });
+      rerender(<Probe web={false} />);
+      fireEvent.mouseDown(line);
+      expect(focus).toHaveBeenCalledTimes(2);
+    } finally {
+      ua.mockRestore();
+    }
+  });
+
+  it("keeps phone chrome and stacked splits stable when the keyboard resizes the layout", () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const root = document.documentElement;
+    function Probe() {
+      const app = useRef<HTMLDivElement>(null);
+      const split = useStageSplitCapability();
+      useKeyboardStyles(true, 1, true, undefined, app);
+      return (
+        <div ref={app} data-split={split.mode === "single" ? "single" : split.defaultDir}>
+          <textarea />
+        </div>
+      );
+    }
+    setViewport(390, 844);
+    const { container, unmount } = render(<Probe />);
+    const app = container.firstElementChild!;
+    const input = screen.getByRole("textbox");
+    try {
+      input.focus();
+      // Chrome may restore its bars after rotation while keeping the draft
+      // focused. The visible bottom navigation still needs its clearance.
+      act(() => setViewport(390, 772));
+      expect(root.dataset.kbOpen).toBeUndefined();
+      expect(root.style.getPropertyValue("--kb-viewport-loss")).toBe("0px");
+      for (const height of [491, 320]) {
+        act(() => setViewport(390, height));
+        expect(app.hasAttribute("data-portrait")).toBe(true);
+        expect(root.dataset.shortViewport).toBeUndefined();
+        expect(root.dataset.kbOpen).toBe("true");
+        expect(root.style.getPropertyValue("--keyboard-viewport-height")).toBe(`${height}px`);
+        expect(root.style.getPropertyValue("--kb-viewport-loss")).toBe(`${844 - height}px`);
+        expect(root.style.getPropertyValue("--kb-inset")).toBe("0px");
+        expect(currentStageSplitCapability().allowCol).toBe(true);
+        expect(app.getAttribute("data-split")).toBe("col");
+      }
+      input.blur();
+      act(() => setViewport(390, 491));
+      expect(root.dataset.shortViewport).toBeUndefined();
+      act(() => setViewport(390, 844));
+      expect(root.dataset.kbOpen).toBeUndefined();
+
+      act(() => setViewport(844, 390));
+      input.focus();
+      act(() => setViewport(844, 160));
+      expect(app.hasAttribute("data-portrait")).toBe(false);
+      expect(root.dataset.shortViewport).toBe("regular");
+      expect(currentStageSplitCapability().allowRow).toBe(true);
+      expect(app.getAttribute("data-split")).toBe("row");
+      act(() => setViewport(866, 275));
+      for (const height of [109, 104, 103, 60, 38, 16, 104]) {
+        act(() => setViewport(866, height));
+        expect(root.dataset.shortViewport).toBe(height < 104 ? "single-row" : "regular");
+      }
+      act(() => setViewport(866, 275));
+      expect(root.dataset.shortViewport).toBe("regular");
+    } finally {
+      unmount();
+      setViewport(prevW, prevH);
+    }
+    expect(root.dataset.shortViewport).toBeUndefined();
   });
 
   it("updates geometry on every native frame without rendering the React consumer again", () => {
