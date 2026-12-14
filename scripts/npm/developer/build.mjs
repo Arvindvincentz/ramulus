@@ -71,11 +71,13 @@ export async function buildDeveloper({ root, dir, version }) {
       type: "module",
       license: "Apache-2.0",
       homepage: "https://ramulus.dev",
+      bugs: { url: "https://github.com/ramulus-ai/ramulus/issues" },
       repository: {
         type: "git",
         url: "git+https://github.com/ramulus-ai/ramulus.git",
         directory: `scripts/npm/developer/${id}`,
       },
+      keywords: ["ramulus", "ai", "coding-agent", "acp", id],
       engines: { node: ">=24.22.2" },
       publishConfig: { access: "public" },
       files: ["LICENSE", "legal", "index.mjs", ...files],

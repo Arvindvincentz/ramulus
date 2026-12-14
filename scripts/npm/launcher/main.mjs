@@ -7,7 +7,7 @@ import { createInterface } from "node:readline/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { openDesktop } from "../desktop/app.mjs";
 import { connectionHint, headless, pairingLink, resolveProfile, runtimeEnv, target } from "../host/start.mjs";
-import { fetchAsset, installHost, t, zh } from "./assets.mjs";
+import { channelsManifestUrl, fetchAsset, installHost, t, validateAsset, zh } from "./assets.mjs";
 import { installUrl, startForPwa } from "./pwa.mjs";
 import { update } from "./update.mjs";
 
@@ -300,6 +300,30 @@ async function service(port, args) {
   return runCli(["host", ...command, ...rest], serviceEnv, join(dir, "cli/main.mjs"));
 }
 
+async function desktopAssets() {
+  if (!process.env.RAMULUS_NPM_OFFLINE_DIR) {
+    try {
+      const res = await fetch(channelsManifestUrl, { signal: AbortSignal.timeout(4000), redirect: "error" });
+      if (res.ok) {
+        const manifest = await res.json();
+        const channel = version.includes("-beta.") ? "beta" : "stable";
+        const installers =
+          manifest?.channels?.[channel]?.desktop?.installers ?? manifest?.channels?.stable?.desktop?.installers;
+        if (installers && typeof installers === "object") {
+          const list = Object.values(installers);
+          if (list.length > 0) {
+            for (const item of list) validateAsset(item);
+            return list;
+          }
+        }
+      }
+    } catch {
+      // Fall back to the release assets bundled with this launcher.
+    }
+  }
+  return assets;
+}
+
 async function main(args) {
   const flag = args[0] === "--port";
   const port = flag ? args.splice(0, 2)[1] : (process.env.RAMULUS_NPM_PORT ?? "14317");
@@ -316,7 +340,7 @@ async function main(args) {
     return runCli(cmd === "cli" ? rest : args, process.env);
   }
   if (!/^[1-9]\d{3,4}$/.test(port) || +port < 1024 || +port > 65535 || port === "4317") throw new Error(usage);
-  if (cmd === "app") return openDesktop({ args: rest, assets, fetchAsset, zh, bin });
+  if (cmd === "app") return openDesktop({ args: rest, assets: await desktopAssets(), fetchAsset, zh, bin });
   if (cmd === "update") return update(name, version, rest);
   if (cmd === "service") return service(port, rest);
   if (cmd === "pwa") {

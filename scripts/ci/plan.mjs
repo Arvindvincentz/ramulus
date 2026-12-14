@@ -13,7 +13,7 @@ const rustMacosOnly = /^native\/computer\/crates\/ramulus-computer-macos\//;
 const rustWindowsOnly = /^native\/computer\/crates\/(ramulus-computer-windows|ramulus-computer-uia)\//;
 // These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
 const supporting =
-  /^(\.github\/rulesets\/|\.github\/workflows\/ci-(ios|android|rust|nightly-alert)\.yml$|scripts\/accept-mobile\.ts$|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo)\.mjs$)/;
+  /^(\.github\/rulesets\/|\.github\/workflows\/(ci-(ios|android|rust|nightly-alert)|release|post-release|release-mobile)\.yml$|scripts\/accept-mobile\.ts$|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo)\.mjs$|infra\/releases-worker\/)/;
 const sharedMobile =
   /^(apps\/mobile\/(scripts\/(?!build-android\.ts$)|capacitor\.config\.|package\.json$)|scripts\/accept-mobile\.ts$)/;
 const docs =
@@ -125,6 +125,7 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
   let full =
     nightly ||
     event === "main" ||
+    event === "release" ||
     unknown ||
     code.some(
       (file) =>
@@ -176,6 +177,7 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
 
 export function eventScope(event, ref, payload) {
   if (event === "push" && ref === "refs/heads/main") return ["main", payload.before];
+  if (event === "push" && /^refs\/heads\/release\/[a-zA-Z0-9._-]+$/.test(ref)) return ["release", payload.before];
   if (event === "pull_request") return [event, payload.pull_request.base.sha];
   if (event === "workflow_dispatch" || event === "schedule") return [event, null];
   throw new Error(`Unexpected CI event: ${event}`);

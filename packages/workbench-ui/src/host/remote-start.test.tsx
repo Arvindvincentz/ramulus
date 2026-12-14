@@ -190,9 +190,9 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
       const download = document.querySelector<HTMLButtonElement>('[data-act="stage-get-desktop"]');
       expect(download).toBeTruthy();
       fireEvent.click(download!);
-      expect(openExternal).toHaveBeenLastCalledWith("https://github.com/ramulus-ai/ramulus/releases/tag/v0.1.0-beta.1");
+      expect(openExternal).toHaveBeenLastCalledWith("https://ramulus.dev/zh-CN/download/");
 
-      const command = "npx --yes --ignore-scripts ramulus-ai@beta web --pair";
+      const command = "npx --yes --ignore-scripts ramulus-ai web --pair";
       expect(screen.getByText(command).closest("details")).toBeNull();
       expect(watchLocalPairing).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: i18n.t("remoteStart.cliCopy") }));

@@ -2,7 +2,7 @@
 // Put local startup alongside the existing-device path. Phone and tablet users
 // can install the client and pair without being asked to run a terminal.
 import "./remote-start.css";
-import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
+import { officialWebAppChannel, RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon } from "../icons.tsx";
@@ -15,13 +15,19 @@ import { useWebAppInstallation } from "../shell/window-actions.ts";
 import { CloudSandboxCard } from "./CloudSandboxCard.tsx";
 import { RemoteStartIcon } from "./RemoteStartIcon.tsx";
 
-// `web --pair` works in the published beta and re-pairs the current browser
-// even when the launcher previously opened a different browser profile.
-const START_COMMAND = "npx --yes --ignore-scripts ramulus-ai@beta web --pair";
+// `web --pair` re-pairs the current browser even when the launcher previously opened a different profile.
+// Default to the stable npm package (`ramulus-ai`); switch to `@beta` on official preview origins (`beta.ramulus.app`).
+function localStartCommand(): string {
+  const channel = typeof window !== "undefined" ? officialWebAppChannel(window.location?.hostname) : null;
+  return channel === "beta"
+    ? "npx --yes --ignore-scripts ramulus-ai@beta web --pair"
+    : "npx --yes --ignore-scripts ramulus-ai web --pair";
+}
 
 function LocalStart({ guide }: { guide: string }) {
   const api = useShell();
   const t = useT();
+  const startCommand = localStartCommand();
   const [attempt, setAttempt] = useState<{ result: "copied" | "manual" } | null>(null);
   const result = attempt?.result;
   const watch = api.platform.webApp?.watchLocalPairing;
@@ -30,7 +36,7 @@ function LocalStart({ guide }: { guide: string }) {
   }, [attempt, watch]);
   const copy = async () => {
     triggerHaptic(api.platform, api.ui, "selection");
-    setAttempt({ result: (await copyClientText(START_COMMAND, api.platform)) ? "copied" : "manual" });
+    setAttempt({ result: (await copyClientText(startCommand, api.platform)) ? "copied" : "manual" });
   };
   return (
     <section className="rs-local" data-remote-path="npm" aria-label={t("remoteStart.runHere")}>
@@ -41,7 +47,7 @@ function LocalStart({ guide }: { guide: string }) {
         </button>
       </div>
       <div className="rs-command">
-        <code onCopy={() => setAttempt({ result: "copied" })}>{START_COMMAND}</code>
+        <code onCopy={() => setAttempt({ result: "copied" })}>{startCommand}</code>
         <button
           type="button"
           className="btn sm"
@@ -101,7 +107,7 @@ export function RemoteStartSurface({ variant }: RemoteStartSurfaceProps) {
     env.os === "macos" ? "macOS" : env.os === "windows" ? "Windows" : env.os === "linux" ? "Linux" : "Desktop";
   const isMobileForm =
     api.platform.kind === "mobile" || env.formFactor !== "desktop" || env.os === "ios" || env.os === "android";
-  const downloadUrl = RAMULUS_URLS.githubInstallers;
+  const downloadUrl = ramulusSiteUrl("/download/", locale);
   const quickstartUrl = ramulusSiteUrl("/docs/getting-started/quickstart/", locale);
   const websiteUrl = ramulusSiteUrl("/", locale);
 

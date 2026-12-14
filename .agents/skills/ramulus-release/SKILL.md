@@ -1,27 +1,45 @@
 ---
 name: ramulus-release
-description: "Plan, rehearse, verify or publish a Ramulus release for Desktop and Web, Mobile or npm. Use for version tags, signing, artifact checks, deployment handoff and release recovery. Publication needs explicit human authorization."
+description: "Plan, rehearse, prepare, verify or recover a Ramulus release across the unified vX.Y.Z train (Desktop, Host, Portable Linux, npm CLI/SDKs, releases.ramulus.dev), hosted Web (ramulus.app / beta.ramulus.app), website (ramulus.dev), and Mobile (iOS/Android). Public promotion needs explicit human action."
 ---
 
 # Release Ramulus
 
-Identify the requested channel, version, commit and destination. Distinguish a readiness check, a packaging rehearsal, a public release and a deployment. A request to prepare a release authorizes preparation only. Keep it read-only unless the user requested a build or other action. Use the [release guide](../../../docs/en/engineering/releases.md) for the commands and the [publication review](../../../docs/en/engineering/publication.md) for distribution checks.
+Identify the requested track, scope, channel, version, commit and destination. Distinguish a read-only readiness check, an unsigned packaging rehearsal, a Draft Release candidate, and public promotion. A request to prepare a release authorizes building a Draft candidate only — never click **Publish release**, approve `mobile-store`, or promote `ramulus.app` production yourself. Use the [release guide](../../../docs/en/engineering/releases.md) for commands and [publication review](../../../docs/en/engineering/publication.md) for distribution checks.
 
 ## Establish the candidate
 
-Use the upstream repository and a clean checkout at the current `origin/main`. Use [ramulus-ci](../ramulus-ci/SKILL.md) to confirm the latest successful main push and its unique `CI gate` for the exact revision. Check [acceptance](../ramulus-acceptance/SKILL.md), compatibility, migration and recovery notes, licenses and signing readiness. Keep credentials and private logs out of the public repository. Use `node scripts/release-environments.mjs` for a read-only check with administrator access.
+Use the upstream repository (`ramulus-ai/ramulus`) and a clean checkout on `main` or a `release/*` hotfix branch. Confirm the commit passed `.github/workflows/ci.yml`'s `CI gate` using [ramulus-ci](../ramulus-ci/SKILL.md) (advancing `main` later does not invalidate an already-verified commit, and `release/*` hotfix branches are first-class). Check [acceptance](../ramulus-acceptance/SKILL.md), compatibility, SQLite migration/recovery notes, `scripts/runtime-pins.json`, licenses and signing readiness. Keep credentials and private logs out of the repository.
 
-For a tagged Desktop release, run `pnpm release plan beta` or `pnpm release plan stable`. An explicit unused `vMAJOR.MINOR.PATCH[-beta.N]` can select a different version. Review the SHA, changelog, channel and summary with maintainers. In Actions, `operation=plan` performs the same preview on main. A successful preview creates no tag or release.
+Run a read-only version & changelog preview:
+
+```sh
+pnpm release plan beta
+pnpm release plan stable
+pnpm release plan beta --scope host-npm
+```
+
+An explicit unused `vMAJOR.MINOR.PATCH[-beta.N]` selects a specific version. A preview creates no tag, Draft, or release.
 
 ## Select the operation
 
-- **Hosted Web.** Follow the [independent Web procedure](../../../docs/en/engineering/releases.md#hosted-web) for `ramulus.app`. Use the exact upstream main push, its unique gate and matching `web-candidate-<attempt>` receipt. Check visible changes, bilingual notes, released Host compatibility, PWA upgrade and rollback. Report the loopback preview, verified local backup and frozen digests. Require a maintainer to confirm the exact release in the private checkout. Recovery requires separate human confirmation. Keep Desktop, npm, site, API and Relay independent unless the owner explicitly requests coordination.
-- **Packaging rehearsal.** Use the [manual rehearsal](../../../docs/en/engineering/releases.md#rehearse-the-full-release-without-publishing) with `operation=rehearsal`. Leave both signing options off for routine checks. Unsigned builds use faster compilation and compression. Sign once at candidate time. For explicit signing tests on main, `sign_macos` requests signing and notarization and `require_signing` requests both Mac and Windows signing. Match the run SHA, Web receipt, package matrix and checksums. Rehearsals cannot be promoted.
-- **Desktop and Web.** Only on an explicit request for a signed candidate, run `pnpm release prepare "$tag" "$summary"` on the reviewed main SHA. Follow the [Desktop checklist](../../../docs/en/engineering/releases.md#desktop-checklist). Candidates require Mac app signing and notarization. With all Windows settings absent, expect an unsigned installer. Configured Windows signing and explicit `require_signing` must pass verification. Report the run link, tag, SHA, per-platform signing status and `candidate.json` digest for human review. Never submit an environment approval, push a Desktop tag, edit a draft or replace assets yourself. The `desktop-release` job creates the annotated tag and publishes the approved bytes. Track the separate public download and updater verification job.
-- **Mobile.** [Release Mobile](../../../.github/workflows/release-mobile.yml) is independent. A `mobile-v*` tag only builds. A requested `upload_testflight=true` dispatch on main exports the signed IPA for `testflight` review. Verify the IPA digest and App Store Connect processing separately.
-- **npm.** Follow the [npm procedure](../../../docs/en/engineering/releases.md#npm-packages). Verify the annotated `npm-v*` commit and immutable assets. Only stage authorized packages through `npm-staging`. Registry approval with 2FA belongs to a human.
-- **Site and Cloud.** Use `pnpm release stage "$tag" "$new_directory"` for local preparation. Dispatch [handoff](../../../.github/workflows/release-handoff.yml) only for an authorized target. Each destination has its own review. Keep betas in preview. A handoff never deploys a service.
+- **Packaging rehearsal (`scope=rehearsal`).** Dispatch [Release](../../../.github/workflows/release.yml) on any branch with `scope=rehearsal` (signing flags off by default for fast unsigned builds). Use `sign_macos=true` or `require_signing=true` on `main`/`release/*` only when explicitly rehearsing signing certificates. Rehearsals never create a Draft Release.
+- **Unified release candidate (`scope=full` or `scope=host-npm`).** Only on explicit maintainer request, run `pnpm release prepare <beta|stable|vX.Y.Z> "<summary>" [--scope full|host-npm]` (or dispatch `release.yml`).
+  - `scope=full` builds and signs Desktop (**both `beta` and `stable`** enforce Apple Developer ID signing + notarization + stapling on macOS; Windows unsigned by default with verified `install.ps1` / per-user NSIS UX, or signed when configured; Linux + LGPL driver source), 5 native Host archives, 2 Portable Linux archives, and `ramulus-ai` (while validating the 4 developer SDKs without cluttering GitHub Releases with SDK tarballs or per-file `.sha256` sidecars), generates SLSA build provenance attestations (`actions/attest-build-provenance`), assembles `channels.json` + updater manifests + `SHA256SUMS`, and creates/updates a **GitHub Draft Release (`vX.Y.Z`)** with a human-first Download Table and asset guide.
+  - `scope=host-npm` skips Desktop installer packaging to ship a fast Host + Portable Linux + npm patch under the same `vX.Y.Z` namespace with `desktopHostProtocol` declared in `channels.json` so compatible Desktop clients update their local Host directly.
+  - Report the workflow URL, Draft Release URL, tag, SHA, per-platform signing status, and any verification notes. Leave clicking **Publish release** strictly to a human maintainer.
+- **Post-release distribution (`post-release.yml`).** When a maintainer publishes the Draft Release, GitHub seals it as immutable and automatically triggers [Post-Release Distribution](../../../.github/workflows/post-release.yml) on `refs/tags/vX.Y.Z` under the tag-protected `release` environment:
+  1. Verifies `ramulus-ai-<ver>.tgz` against `SHA256SUMS`, packs the 4 pure-JS developer SDKs directly from the immutable release tag, and publishes all 5 public npm packages via OIDC Trusted Publishing (`npm publish --provenance`, no `NPM_TOKEN`, idempotent skip if already published).
+  2. Syncs `channels.json` (deriving `stable.json` / `beta.json` in memory) to Cloudflare KV (`releases.ramulus.dev`) when configured and triggers the `ramulus.dev` deploy hook.
+  3. Verifies npm dist-tags and GitHub Release checksums.
+- **Hosted Web (`ramulus.app` & `beta.ramulus.app`).** Continuous independent track (`YYYY.MM.DD.n`). `ci.yml` uploads `web-candidate-<attempt>` (credential-free) on `main` pushes with bilingual `apps/web/changes/*.json` notes. Preview on `https://beta.ramulus.app` across real devices, verify released Host compatibility and two-tab upgrade, and leave production promotion and rollback to a human maintainer.
+- **Website (`ramulus.dev`).** Independent Cloudflare Pages/Workers deployment reading `https://releases.ramulus.dev/channels.json` dynamically and syncing `docs/site/` from the repository. No manual `site-handoff` archive is required.
+- **Mobile (`release-mobile.yml`).** Asynchronous store track sharing the same `vX.Y.Z` version string (passed via `version` input; no `mobile-v*` tags). Dispatch `release-mobile.yml` on `main` or `release/*` with `require_signing=true`; set `upload_testflight=true` only on explicit request and leave `mobile-store` environment approval to a human.
 
 ## Recover and report
 
-Check the remote tag, draft, run attempt and published assets before retrying. Follow [recovery](../../../docs/en/engineering/releases.md#recovery). Rerun only the failed job with the same artifacts when safe. If main moved, a digest changed or artifacts expired, reassess the new candidate and seek fresh review. Separate published, verified, pending and untested outcomes by destination.
+Check the GitHub Release state (draft vs immutable), `post-release.yml` run, npm registry versions, and `releases.ramulus.dev/channels.json` before retrying.
+- If a Draft Release has a defect before publication, fix on the branch and re-run `release.yml` to replace the Draft cleanly.
+- If `post-release.yml` failed mid-way (e.g., transient npm or Cloudflare error), re-run `post-release.yml` via `workflow_dispatch` on the exact published tag (`gh workflow run post-release.yml --ref vX.Y.Z -f tag=vX.Y.Z`) — npm publishing and Cloudflare KV updates are idempotent.
+- If a published release has a bug, never delete or move `v*` tags; ship a higher patch version from `main` or a `release/*` hotfix branch.
+- Always separate published, verified, pending, and untested outcomes per surface.

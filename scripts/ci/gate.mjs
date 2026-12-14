@@ -6,7 +6,7 @@ export function verifyGate(plan, results) {
     !plan ||
     results.plan !== "success" ||
     results.check !== "success" ||
-    !["main", "pull_request", "workflow_dispatch", "schedule"].includes(plan.event)
+    !["main", "release", "pull_request", "workflow_dispatch", "schedule"].includes(plan.event)
   ) {
     throw new Error("No successful integration plan");
   }

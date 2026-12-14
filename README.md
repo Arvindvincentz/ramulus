@@ -10,17 +10,17 @@ Start a task on your laptop, review the changes on your tablet, and approve the 
 
 - **npm + local PWA** — Run the command below to open the local Workbench. Choose **Settings → General → Install Ramulus** and confirm in the browser to launch it from its own icon.
 - **[ramulus.app](https://ramulus.app) + npm** — Open the web app or install its PWA first. Then [start and connect this computer with npm](scripts/npm/README.md#connect-this-computer-from-ramulusapp). If Ramulus is already running, choose **Pair a computer** and use its invitation.
-- **[Download Desktop or Android](https://github.com/ramulus-ai/ramulus/releases)** — Desktop includes the Host and CLI. Android pairs with your computer.
+- **[Download Desktop or Android](https://ramulus.dev/download/)** — Desktop includes the Host and CLI. Android pairs with your computer.
 
 Run this on a computer with Node.js 24.x (24.22.2 or later) and `tar`.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 Keep the terminal open while the Host runs in the foreground. Projects, terminals and Agents run on your computer.
 
-[PWA and background setup](scripts/npm/README.md#install-the-workbench-as-a-pwa) · [Headless Linux](https://github.com/ramulus-ai/ramulus/releases) · [Run from source](#develop-locally) · [Browser demo](https://ramulus.app/?demo=1)
+[PWA and background setup](scripts/npm/README.md#install-the-workbench-as-a-pwa) · [Headless Linux](https://ramulus.dev/download/#portable-linux) · [Run from source](#develop-locally) · [Browser demo](https://ramulus.app/?demo=1)
 
 <p>
   <picture>
@@ -83,8 +83,8 @@ See the [Host README](apps/host/README.md) for the default directories and liste
 ### From development to release
 
 1. Run `pnpm verify:changed` locally and exercise the affected workflow. Use the [verification guide](docs/en/engineering/verification.md#daily-workflow) to choose additional tests or run the full workspace locally.
-2. Push a task branch and open a PR to `main` to start [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). Keep the branch current with `main`, resolve review threads and wait for `CI gate`. Only the final main push supplies release evidence. [CI scope and merge policy](docs/en/engineering/verification.md#what-ci-covers)
-3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Maintainers preview versions with `pnpm release plan beta` or `pnpm release plan stable`. Actions builds candidates with signed and notarized Mac apps and optional Windows signing, publishes the same files after human approval and verifies the public downloads.
+2. Push a task branch and open a PR to `main` (or `release/*` for hotfixes) to start [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml). Keep the branch current, resolve review threads and wait for `CI gate`. [CI scope and merge policy](docs/en/engineering/verification.md#what-ci-covers)
+3. For a release, follow the [publication review](docs/en/engineering/publication.md) and [release guide](docs/en/engineering/releases.md). Maintainers preview versions with `pnpm release plan beta` or `pnpm release plan stable`. Actions builds the unified release train (`vX.Y.Z`: Desktop, 5-platform Host, Portable Linux, and all 5 npm packages) into a GitHub Draft Release with SLSA provenance; clicking **Publish release** seals the immutable release, publishes npm via OIDC (`--provenance`), and syncs `releases.ramulus.dev/channels.json` and `ramulus.dev`.
 
 ## Repository map
 

@@ -177,16 +177,17 @@ describe("documentation i18n parity and link integrity", () => {
     expect(zhFiles).toEqual(enFiles);
   });
 
-  it("keeps installation instructions on the release channel across site locales and launcher guides", () => {
+  it("keeps installation instructions on the unified stable release channel across site locales and launcher guides", () => {
     const guides = ["README.md", "README.zh-CN.md", "scripts/npm/README.md", "scripts/npm/README.zh-CN.md"];
     for (const locale of readdirSync(join(REPO_ROOT, "docs/site"), { withFileTypes: true })) {
       if (locale.isDirectory()) guides.push(`docs/site/${locale.name}/getting-started/quickstart.md`);
     }
     for (const file of guides) {
       const guide = readFileSync(join(REPO_ROOT, file), "utf8");
-      expect(guide, file).toContain("npx --yes --ignore-scripts ramulus-ai@beta");
+      expect(guide, file).toContain("npx --yes --ignore-scripts ramulus-ai");
+      expect(guide, file).not.toContain("npx --yes --ignore-scripts ramulus-ai@beta");
       expect(guide, file).not.toMatch(
-        /(?:beta|bêta|베타|бета|β)[.\s-]*\d|\/releases\/(?:tag|download)\/|\/ramulus-ai\/v\/\d/iu,
+        /(?:beta|bêta|베타|бета|β)[.\s-]*\d|\/releases\/(?:tag|download)\/|\/ramulus-ai\/v\/\d|npm-v\d/iu,
       );
     }
   });

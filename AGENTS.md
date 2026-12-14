@@ -6,7 +6,7 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md) and the README o
 
 - **Ramulus is a public open-source project maintained by multiple contributors for long-term use.** Read [CONTRIBUTING.md](CONTRIBUTING.md). Base changes on this repository's design, documented decisions and maintainer review. Keep proposed changes focused. Protect concurrent work and credit contributors.
 - **Resolve open questions with the maintainers.** For a public contract, migration or cross-package design decision, summarize the impact and alternatives in an issue or PR. Keep vulnerability reports private using [SECURITY.md](SECURITY.md). Keep credentials, private data, machine paths and local agent sessions such as `.pi/` out of public changes.
-- **Keep parallel changes isolated.** Give each task a short-lived branch and each concurrent writer a separate worktree. Main requires an up-to-date PR, resolved review conversations and a passing `CI gate`. Follow the [integration policy](docs/en/engineering/verification.md#merge-policy-and-recovery) for authorized pushes and merges. If main advances, update the branch and verify the new revision before merging. Record the tested PR revision and the final main push separately. Only the latter supplies release evidence.
+- **Keep parallel changes isolated.** Give each task a short-lived branch and each concurrent writer a separate worktree. `main` and `release/*` hotfix branches require an up-to-date PR, resolved review conversations and a passing `CI gate`. Follow the [integration policy](docs/en/engineering/verification.md#merge-policy-and-recovery) for authorized pushes and merges. If the target branch advances, update the PR branch and verify the new revision before merging. Record the tested PR revision and the merged commit separately.
 
 ## Repository skills
 
@@ -81,8 +81,8 @@ Treat released SDKs, plugins, CLI behavior, documented configuration, Host and C
 
 ## Contributions and releases
 
-- Keep fork CI read-only and free of signing, publishing and live-provider credentials. Never run untrusted PR code with a privileged token.
-- A routine push or merge grants no release authority. Use `pnpm release plan beta` or `pnpm release plan stable` for readiness. Only request a signed candidate with explicit authorization. Leave approval to a human in the relevant GitHub Environment. Never approve on a maintainer's behalf, push a Desktop tag, rebuild approved packages or publish from a fork. Follow the [release procedure](docs/en/engineering/releases.md) for independent npm, TestFlight, site and Cloud operations.
+- **Keep fork CI read-only and credential-free.** Never run untrusted PR code with signing, publishing, Cloudflare, or live-provider credentials.
+- **Unified release train with a single public-promotion gate.** Routine pushes and merges grant no publication authority. Desktop, 5-platform standalone Host, Portable Linux Host, `ramulus-ai`, and the 4 `@ramulus-ai/*` SDKs share one unified `vX.Y.Z` / `vX.Y.Z-beta.N` train ([release.yml](.github/workflows/release.yml)) supporting `scope=full`, fast `scope=host-npm`, and `scope=rehearsal` from `main` or `release/*` hotfix branches. Use `pnpm release plan beta|stable` for read-only readiness checks; request a Draft candidate (`pnpm release prepare ...`) only on explicit maintainer request. Leave the final public promotion switch (**Publish release** on the GitHub Draft Release, which triggers [post-release.yml](.github/workflows/post-release.yml) for OIDC `npm publish --provenance` + `releases.ramulus.dev/channels.json` sync + `ramulus.dev` refresh; `ramulus.app` promotion from `beta.ramulus.app`; and `mobile-store` uploads) strictly to a human. Never publish a Draft Release, approve a store upload, or push release tags on a maintainer's behalf. Follow the [release procedure](docs/en/engineering/releases.md).
 
 ## Checks and acceptance
 

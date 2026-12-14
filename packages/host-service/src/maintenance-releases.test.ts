@@ -7,7 +7,7 @@ import type { HostMaintenanceCommand } from "@ramulus/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 import { compatibleTarget, Maintenance, type MaintenanceTarget } from "./maintenance.ts";
-import { checkRelease, selectRelease, standaloneName } from "./maintenance-feed.ts";
+import { checkRelease, selectChannelRelease, selectRelease, standaloneName } from "./maintenance-feed.ts";
 import {
   confirmBundledUpgrade,
   desktopBundle,
@@ -40,10 +40,10 @@ function config(): ServiceConfig {
 }
 
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
-function release(version: string) {
+function release(version: string, prefix: "v" | "npm-v" = "v") {
   const name = `${standaloneName().replace("@ramulus-ai/", "ramulus-ai-")}-${version}.tgz`;
   return {
-    tag_name: `npm-v${version}`,
+    tag_name: `${prefix}${version}`,
     immutable: true,
     draft: false,
     prerelease: version.includes("-beta."),
@@ -52,14 +52,31 @@ function release(version: string) {
         name,
         size: 1024,
         digest: `sha256:${"a".repeat(64)}`,
-        browser_download_url: `https://github.com/ramulus-ai/ramulus/releases/download/npm-v${version}/${name}`,
+        browser_download_url: `https://github.com/ramulus-ai/ramulus/releases/download/${prefix}${version}/${name}`,
       },
     ],
   };
 }
 
-function marked(version: string, protocol = DESKTOP_HOST_PROTOCOL, bytes?: Buffer) {
-  const target = release(version);
+function desktopOnlyRelease(version: string) {
+  return {
+    tag_name: `v${version}`,
+    immutable: true,
+    draft: false,
+    prerelease: version.includes("-beta."),
+    assets: [
+      {
+        name: `Ramulus-${version}-mac-arm64.dmg`,
+        size: 1024,
+        digest: `sha256:${"c".repeat(64)}`,
+        browser_download_url: `https://github.com/ramulus-ai/ramulus/releases/download/v${version}/Ramulus-${version}-mac-arm64.dmg`,
+      },
+    ],
+  };
+}
+
+function marked(version: string, protocol = DESKTOP_HOST_PROTOCOL, bytes?: Buffer, prefix: "v" | "npm-v" = "v") {
+  const target = release(version, prefix);
   const file = target.assets[0];
   if (!file) throw new Error("Missing test archive");
   if (bytes) {
@@ -76,17 +93,90 @@ function marked(version: string, protocol = DESKTOP_HOST_PROTOCOL, bytes?: Buffe
   return { ...target, assets: [file, marker] };
 }
 
+it("selects unified channels.json releases for desktop, standalone npm, and fast desktop-host patches", () => {
+  const targetKey = standaloneName().replace("@ramulus-ai/host-", "");
+  const file = (v: string) => `ramulus-ai-host-${targetKey}-${v}.tgz`;
+  const manifest = {
+    schema: 1,
+    channels: {
+      stable: {
+        version: "0.2.1",
+        tag: "v0.2.1",
+        desktop: { version: "0.2.0", tag: "v0.2.0", desktopHostProtocol: DESKTOP_HOST_PROTOCOL },
+        host: {
+          version: "0.2.1",
+          tag: "v0.2.1",
+          desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
+          targets: {
+            [targetKey]: {
+              name: file("0.2.1"),
+              url: `https://github.com/ramulus-ai/ramulus/releases/download/v0.2.1/${file("0.2.1")}`,
+              fallbackUrl: `https://releases.ramulus.dev/v0.2.1/${file("0.2.1")}`,
+              size: 4096,
+              sha256: "a".repeat(64),
+            },
+          },
+        },
+      },
+      beta: {
+        version: "0.3.0-beta.2",
+        tag: "v0.3.0-beta.2",
+        desktop: { version: "0.3.0-beta.2", tag: "v0.3.0-beta.2", desktopHostProtocol: DESKTOP_HOST_PROTOCOL },
+        host: {
+          version: "0.3.0-beta.2",
+          tag: "v0.3.0-beta.2",
+          desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
+          targets: {
+            [targetKey]: {
+              name: file("0.3.0-beta.2"),
+              url: `https://releases.ramulus.dev/v0.3.0-beta.2/${file("0.3.0-beta.2")}`,
+              size: 4096,
+              sha256: "b".repeat(64),
+            },
+          },
+        },
+      },
+    },
+  };
+
+  expect(selectChannelRelease(manifest, "0.2.0", "desktop-host")).toMatchObject({
+    kind: "download",
+    version: "0.2.1",
+    asset: {
+      version: "0.2.1",
+      url: `https://github.com/ramulus-ai/ramulus/releases/download/v0.2.1/${file("0.2.1")}`,
+      fallbackUrl: `https://releases.ramulus.dev/v0.2.1/${file("0.2.1")}`,
+    },
+  });
+  expect(selectChannelRelease(manifest, "0.2.0", "desktop")).toBeNull();
+  expect(selectChannelRelease(manifest, "0.1.0", "desktop")).toEqual({ kind: "desktop", version: "0.2.0" });
+  expect(selectChannelRelease(manifest, "0.2.0", "npm")?.version).toBe("0.2.1");
+  expect(selectChannelRelease(manifest, "0.3.0-beta.1", "desktop-host")?.version).toBe("0.3.0-beta.2");
+
+  // Incompatible desktopHostProtocol falls back to the desktop installer version.
+  const bumpedProtocol = structuredClone(manifest);
+  bumpedProtocol.channels.stable.host.desktopHostProtocol = DESKTOP_HOST_PROTOCOL + 1;
+  expect(selectChannelRelease(bumpedProtocol, "0.1.0", "desktop-host")).toEqual({ kind: "desktop", version: "0.2.0" });
+  expect(selectChannelRelease(bumpedProtocol, "0.2.0", "desktop-host")).toBeNull();
+
+  // Untrusted URL or bad schema fails closed with integrity error.
+  const tampered = structuredClone(manifest);
+  tampered.channels.stable.host.targets[targetKey]!.url = "https://evil.invalid/host.tgz";
+  expect(() => selectChannelRelease(tampered, "0.2.0", "npm")).toThrow("integrity");
+  expect(() => selectChannelRelease({ schema: 99, channels: {} }, "0.2.0", "npm")).toThrow("integrity");
+});
+
 it("only offers a compatible, explicitly published Desktop Host, with the installer as fallback", () => {
   const other = [
-    { ...release("5.0.0"), tag_name: "v5.0.0" },
-    release("4.0.0"),
+    desktopOnlyRelease("5.0.0"),
+    release("4.0.0", "npm-v"),
     marked("3.0.0", DESKTOP_HOST_PROTOCOL + 1),
     { ...marked("2.2.0"), immutable: false },
     { ...marked("2.1.0"), draft: true },
     marked("2.0.0-beta.10"),
   ];
   expect(selectRelease(other, "1.0.0", "desktop-host")).toEqual({ kind: "desktop", version: "5.0.0" });
-  const feed = [...other, marked("1.9.0"), marked("1.10.0")];
+  const feed = [...other, marked("1.9.0", DESKTOP_HOST_PROTOCOL, undefined, "npm-v"), marked("1.10.0")];
   expect(selectRelease(feed, "1.0.0", "desktop-host")).toMatchObject({ kind: "download", version: "1.10.0" });
   expect(selectRelease(feed, "2.0.0-beta.9", "desktop-host")).toMatchObject({ version: "2.0.0-beta.10" });
   expect(selectRelease(feed, "1.0.0", "desktop")?.kind).toBe("desktop");
@@ -110,16 +200,16 @@ it("rejects an invalid or duplicated Desktop compatibility checksum and a substi
   }
 });
 
-it("keeps npm and Desktop channels separate and compares numeric releases", () => {
+it("supports unified v* and legacy npm-v* releases and compares numeric releases", () => {
   const feed = [
     { ...release("9.0.0"), immutable: false },
     { ...release("8.0.0"), draft: true },
-    { ...release("7.0.0"), tag_name: "v7.0.0" },
+    desktopOnlyRelease("7.0.0"),
     release("02.0.0"),
     release("1.3.0-beta.9"),
     release("1.3.0-beta.10"),
-    release("1.1.0"),
-    release("1.2.0"),
+    release("1.1.0", "npm-v"),
+    release("1.2.0", "v"),
   ];
   expect(selectRelease(feed, "1.1.0", "npm")).toMatchObject({ kind: "download", version: "1.2.0" });
   expect(selectRelease(feed, "1.3.0-beta.8", "npm")).toMatchObject({ version: "1.3.0-beta.10" });
@@ -144,6 +234,61 @@ it("fails closed on an ambiguous, incomplete, or substituted platform asset", as
   expect(() => selectRelease([{ ...target, assets: [asset, asset] }], "1.0.0", "npm")).toThrow("integrity");
   vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
   await expect(checkRelease("1.0.0", "npm")).rejects.toThrow("download");
+});
+
+it("falls back to GitHub Release channels.json (SHA-256 verified) when releases.ramulus.dev is unreachable", async () => {
+  const targetKey = standaloneName().replace("@ramulus-ai/host-", "");
+  const file = `ramulus-ai-host-${targetKey}-0.2.1.tgz`;
+  const manifest = {
+    schema: 1,
+    channels: {
+      stable: {
+        version: "0.2.1",
+        tag: "v0.2.1",
+        desktop: { version: "0.2.0", tag: "v0.2.0", desktopHostProtocol: DESKTOP_HOST_PROTOCOL },
+        host: {
+          version: "0.2.1",
+          tag: "v0.2.1",
+          desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
+          targets: {
+            [targetKey]: {
+              name: file,
+              url: `https://github.com/ramulus-ai/ramulus/releases/download/v0.2.1/${file}`,
+              size: 4096,
+              sha256: "a".repeat(64),
+            },
+          },
+        },
+      },
+    },
+  };
+  const body = JSON.stringify(manifest);
+  const channelsUrl = "https://github.com/ramulus-ai/ramulus/releases/download/v0.2.1/channels.json";
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url === "https://releases.ramulus.dev/channels.json") return new Response(null, { status: 503 });
+    if (url.startsWith("https://api.github.com/repos/ramulus-ai/ramulus/releases")) {
+      return Response.json([
+        {
+          tag_name: "v0.2.1",
+          immutable: true,
+          draft: false,
+          prerelease: false,
+          assets: [
+            {
+              name: "channels.json",
+              size: Buffer.byteLength(body),
+              digest: `sha256:${sha(body)}`,
+              browser_download_url: channelsUrl,
+            },
+          ],
+        },
+      ]);
+    }
+    if (url === channelsUrl) return new Response(body);
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+  const update = await checkRelease("0.2.0", "desktop-host");
+  expect(update).toMatchObject({ kind: "download", version: "0.2.1" });
 });
 
 it("only extracts relative files below package", () => {
@@ -274,14 +419,39 @@ function desktopFixture() {
   return { cfg, metadata, previous, stage, archive, version };
 }
 
-it("reviews the public version, then stages the exact native archive once for the Desktop supervisor", async () => {
+it("reviews the public version via channels.json, then stages the exact native archive once for the Desktop supervisor", async () => {
   const { cfg, previous, archive, version } = desktopFixture();
   const bytes = archive();
-  const feed = marked(version, DESKTOP_HOST_PROTOCOL, bytes);
+  const targetKey = standaloneName().replace("@ramulus-ai/host-", "");
+  const file = `${standaloneName().replace("@ramulus-ai/", "ramulus-ai-")}-${version}.tgz`;
+  const downloadUrl = `https://github.com/ramulus-ai/ramulus/releases/download/v${version}/${file}`;
+  const channels = {
+    schema: 1,
+    channels: {
+      stable: {
+        version,
+        tag: `v${version}`,
+        desktop: { version, tag: `v${version}`, desktopHostProtocol: DESKTOP_HOST_PROTOCOL },
+        host: {
+          version,
+          tag: `v${version}`,
+          desktopHostProtocol: DESKTOP_HOST_PROTOCOL,
+          targets: {
+            [targetKey]: {
+              name: file,
+              url: downloadUrl,
+              size: bytes.length,
+              sha256: sha(bytes),
+            },
+          },
+        },
+      },
+    },
+  };
   const fetcher = vi.fn(async (url: string) => {
-    if (url === feed.assets[0]?.browser_download_url) return new Response(bytes);
-    if (url.startsWith("https://api.github.com/")) return Response.json([feed]);
-    throw new Error("Unexpected release request");
+    if (url === downloadUrl) return new Response(bytes);
+    if (url === "https://releases.ramulus.dev/channels.json") return Response.json(channels);
+    throw new Error(`Unexpected release request: ${url}`);
   });
   vi.stubGlobal("fetch", fetcher);
   const instance = {

@@ -1,0 +1,660 @@
+name: Release
+
+run-name: >-
+  Release · ${{ inputs.scope }} · ${{ inputs.channel }}
+  ${{ inputs.version != '' && format('· v{0}', inputs.version) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "full (Desktop+Host+npm), host-npm (fast Host+CLI+SDK patch), or rehearsal (unsigned check)"
+        type: choice
+        default: rehearsal
+        options: [rehearsal, full, host-npm]
+      channel:
+        description: "Release channel"
+        type: choice
+        default: stable
+        options: [stable, beta]
+      version:
+        description: "Optional version without v prefix (e.g. 0.2.0 or 0.2.0-beta.1). Leave empty to auto-increment."
+        type: string
+      summary:
+        description: "One-line in-app release summary (prefix [important] for high-impact updates)"
+        type: string
+      sign_macos:
+        description: "Rehearsal only — test macOS signing and notarization"
+        type: boolean
+        default: false
+      require_signing:
+        description: "Require both macOS and Windows signing (full releases always sign macOS and sign Windows when configured)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: release-${{ inputs.scope }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  ELECTRON_BUILDER_VERSION: "26.18.1"
+
+jobs:
+  preflight:
+    name: Validate release revision, version, and signing plan
+    outputs:
+      tag: ${{ steps.candidate.outputs.tag }}
+      version: ${{ steps.candidate.outputs.version }}
+      previous: ${{ steps.candidate.outputs.previous }}
+      summary: ${{ steps.candidate.outputs.summary }}
+      branch: ${{ steps.candidate.outputs.branch }}
+      signing: ${{ steps.signing.outputs.signing }}
+    environment: ${{ (inputs.scope == 'full' || inputs.sign_macos || inputs.require_signing) && 'release-signing' || 'unsigned-build' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify branch scope and full secret history
+        env:
+          SCOPE: ${{ inputs.scope }}
+          SIGNING: ${{ inputs.sign_macos || inputs.require_signing }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == branch ]]
+          if [[ "$SCOPE" != rehearsal || "$SIGNING" == true ]]; then
+            [[ "$GITHUB_REPOSITORY" == ramulus-ai/ramulus ]]
+            [[ "$GITHUB_REF_NAME" == main || "$GITHUB_REF_NAME" =~ ^release/[a-zA-Z0-9._-]+$ ]]
+            bash scripts/scan-release-history.sh
+          fi
+      - name: Select version and verify commit CI gate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SCOPE: ${{ inputs.scope }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_SUMMARY: ${{ inputs.summary }}
+        run: |
+          set -euo pipefail
+          if [[ "$INPUT_SCOPE" == rehearsal ]]; then
+            ver=$([[ "$INPUT_CHANNEL" == beta ]] && echo "0.0.0-beta.0" || echo "0.0.0")
+            {
+              echo "tag=v$ver"
+              echo "version=$ver"
+              echo "previous="
+              echo "summary=${INPUT_SUMMARY:-Packaging rehearsal}"
+              echo "branch=$GITHUB_REF_NAME"
+            } >> "$GITHUB_OUTPUT"
+          else
+            node scripts/release-candidate.mjs
+          fi
+      - name: Compute signing plan
+        id: signing
+        env:
+          SCOPE: ${{ inputs.scope }}
+          SIGN_MACOS: ${{ inputs.sign_macos }}
+          REQUIRE_SIGNING: ${{ inputs.require_signing }}
+          MAC_CONFIGURED: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+          WIN_CERT_CONFIGURED: ${{ secrets.WIN_CSC_LINK != '' }}
+          WIN_PASSWORD_CONFIGURED: ${{ secrets.WIN_CSC_KEY_PASSWORD != '' }}
+          WIN_SIGNER_SHA256: ${{ vars.WIN_SIGNER_SHA256 }}
+        run: node scripts/release-signing.mjs
+
+  shared-js:
+    needs: preflight
+    name: Build shared Web, Desktop JS, and developer npm packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:licenses
+      - run: node --test scripts/release*.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs
+      - name: Stamp release metadata
+        env:
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: node apps/desktop/scripts/release-metadata.mjs stamp
+      - name: Build same-origin Web and Desktop JS
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          if [[ "$SCOPE" == host-npm ]]; then
+            pnpm --filter @ramulus/web build
+          else
+            pnpm --filter @ramulus/web --filter @ramulus/desktop --parallel build
+            node scripts/ci/desktop-clients.mjs stage
+          fi
+      - name: Verify developer npm packages build cleanly (packed from immutable tag in post-release)
+        env:
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: node scripts/npm/pack.mjs developer --version "$VERSION" --out "$RUNNER_TEMP/developer-npm"
+      - uses: actions/upload-artifact@v7
+        if: inputs.scope != 'host-npm'
+        with:
+          name: desktop-clients-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-clients/
+          compression-level: 1
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: host-web-${{ github.run_attempt }}
+          path: apps/web/dist/
+          compression-level: 1
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop:
+    needs: preflight
+    if: inputs.scope != 'host-npm'
+    environment: ${{ fromJSON(needs.preflight.outputs.signing)[matrix.platform] && 'release-signing' || 'unsigned-build' }}
+    name: Desktop (${{ matrix.platform }}-${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.platform == 'mac' && fromJSON(needs.preflight.outputs.signing).mac && 150 || 90 }}
+    env:
+      REQUIRE_SIGNING: ${{ fromJSON(needs.preflight.outputs.signing)[matrix.platform] && 'true' || 'false' }}
+      FAST_REHEARSAL: ${{ inputs.scope == 'rehearsal' && !inputs.sign_macos && !inputs.require_signing }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            runtime_target: darwin-arm64
+            eb_flags: "--mac --arm64"
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            runtime_target: darwin-x64
+            eb_flags: "--mac --x64"
+          - os: windows-latest
+            platform: win
+            arch: x64
+            runtime_target: win32-x64
+            eb_flags: "--win --x64"
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            runtime_target: linux-x64-gnu
+            eb_flags: "--linux --x64"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Select newest Xcode with Metal SDK
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          developer=$(find /Applications -maxdepth 1 -name 'Xcode_[0-9]*.app' | sort -V | tail -1)
+          test -n "$developer"
+          export DEVELOPER_DIR="$developer/Contents/Developer"
+          xcodebuild -version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - name: Install Linux native build and packaging dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libx11-xcb-dev libxi-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev libdbus-1-dev libsecret-1-dev pkg-config rpm fakeroot
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies (locked prebuilds on macOS/Windows)
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            pnpm install --frozen-lockfile
+          else
+            pnpm install --frozen-lockfile --ignore-scripts
+          fi
+      - name: Stamp release version
+        env:
+          RAMULUS_CANDIDATE_TAG: ${{ needs.preflight.outputs.tag }}
+          CANDIDATE_SUMMARY: ${{ needs.preflight.outputs.summary }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: node apps/desktop/scripts/release-metadata.mjs stamp
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/computer
+          key: ${{ env.FAST_REHEARSAL == 'true' && 'unsigned-v1' || '' }}
+      - run: pnpm computer:check-licenses
+      - name: Build Computer driver and Windows UIA helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$FAST_REHEARSAL" == true ]]; then
+            export CARGO_PROFILE_RELEASE_LTO=off
+            export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+            export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            export MACOSX_DEPLOYMENT_TARGET=13.0
+          fi
+          bins=(--bin ramulus-computer)
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bins+=(--bin ramulus-computer-uia)
+          fi
+          cargo build --locked --release --manifest-path native/computer/Cargo.toml "${bins[@]}"
+      - name: Stage pinned uv, uvx, and ripgrep from runtime-pins.json
+        shell: bash
+        env:
+          RUNTIME_TARGET: ${{ matrix.runtime_target }}
+        run: bash scripts/stage-release-runtimes.sh
+      - name: Reuse shared Desktop/Web clients if already built
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-clients-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-clients
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Prepare Desktop bundle resources
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+          RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
+          RAMULUS_STAGE_RUNTIMES_DIR: ${{ runner.temp }}/ramulus-runtimes
+        run: node scripts/ci/desktop-clients.mjs prepare
+      - name: Verify Mac driver Swift runtime path
+        if: matrix.platform == 'mac'
+        shell: bash
+        run: |
+          driver=apps/desktop/resources/bin/ramulus-computer
+          paths=$(otool -l "$driver" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }')
+          if [[ "$paths" != /usr/lib/swift ]]; then
+            echo "::error::Expected only /usr/lib/swift, found $paths"
+            exit 1
+          fi
+      - name: Smoke-test staged driver, SQLite, and PTY
+        timeout-minutes: 3
+        run: node apps/desktop/scripts/smoke-native.mjs apps/desktop/resources
+      - name: Install electron-builder under short path on Windows
+        if: matrix.platform == 'win'
+        shell: bash
+        run: |
+          npm install --prefix C:/eb --no-fund --no-audit --ignore-scripts "electron-builder@${ELECTRON_BUILDER_VERSION}"
+          test -f C:/eb/node_modules/app-builder-lib/templates/nsis/include/StdUtils.nsh
+      - name: Build installers with electron-builder
+        working-directory: apps/desktop
+        shell: bash
+        env:
+          CSC_LINK: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && env.REQUIRE_SIGNING == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ matrix.platform == 'win' && env.REQUIRE_SIGNING == 'true' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && env.REQUIRE_SIGNING == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          RAMULUS_REQUIRE_BUNDLED_RUNTIMES: "1"
+          EB_FLAGS: ${{ matrix.eb_flags }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ "$FAST_REHEARSAL" == true ]]; then
+            if [[ "$PLATFORM" == linux ]]; then
+              EXTRA_ARGS+=("--config.deb.compression=gz" "--config.rpm.compression=gzip")
+            else
+              export ELECTRON_BUILDER_COMPRESSION_LEVEL=1
+            fi
+          fi
+          if [[ "$REQUIRE_SIGNING" == true && "$PLATFORM" != linux ]]; then
+            if [[ "$PLATFORM" == mac ]]; then
+              : "${CSC_LINK:?Missing CSC_LINK}" "${CSC_KEY_PASSWORD:?Missing CSC_KEY_PASSWORD}"
+              : "${APPLE_ID:?Missing APPLE_ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}" "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+              EXTRA_ARGS+=("--config.dmg.sign=true" "--config.dmg.writeUpdateInfo=false")
+              export DEBUG=electron-notarize,electron-notarize:staple
+            else
+              : "${WIN_CSC_LINK:?Missing WIN_CSC_LINK}" "${WIN_CSC_KEY_PASSWORD:?Missing WIN_CSC_KEY_PASSWORD}"
+            fi
+            EXTRA_ARGS+=("--config.forceCodeSigning=true")
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            if [[ "$PLATFORM" == mac ]]; then
+              EXTRA_ARGS+=("--config.mac.notarize=false")
+            fi
+          fi
+          REPO_OWNER="${GITHUB_REPOSITORY%%/*}"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          EXTRA_ARGS+=("--config.publish.owner=${REPO_OWNER}" "--config.publish.repo=${REPO_NAME}")
+          if [[ "$PLATFORM" == win ]]; then
+            builder=(node C:/eb/node_modules/electron-builder/cli.js)
+          else
+            builder=(pnpm dlx "electron-builder@${ELECTRON_BUILDER_VERSION}")
+          fi
+          # shellcheck disable=SC2086
+          "${builder[@]}" ${EB_FLAGS} --config electron-builder.yml --publish never "${EXTRA_ARGS[@]}"
+      - name: Verify release signatures
+        if: fromJSON(needs.preflight.outputs.signing)[matrix.platform]
+        env:
+          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_SIGNER_SHA256: ${{ matrix.platform == 'win' && vars.WIN_SIGNER_SHA256 || '' }}
+        run: node apps/desktop/scripts/verify-release-signatures.mjs ${{ matrix.platform }} ${{ matrix.arch }}
+      - name: Exercise unsigned Mac ZIP and DMG
+        if: matrix.platform == 'mac' && inputs.scope == 'rehearsal' && !inputs.require_signing && !inputs.sign_macos
+        shell: bash
+        run: node apps/desktop/scripts/mac-archives.mjs apps/desktop/dist/*.zip apps/desktop/dist/*.dmg
+      - name: Exercise unsigned Windows installer
+        if: matrix.platform == 'win' && env.REQUIRE_SIGNING != 'true'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path "apps/desktop/dist/Ramulus-${env:RAMULUS_RELEASE_VERSION}-win-x64.exe").Path
+          $dir = Join-Path $env:RUNNER_TEMP "Ramulus-$([guid]::NewGuid())"
+          $app = Join-Path $dir 'Ramulus.exe'
+          if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'NotSigned') { throw 'Expected unsigned installer' }
+          $install = Start-Process $installer -ArgumentList '/S', '/currentuser', "/D=$dir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Install failed with exit code $($install.ExitCode)" }
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          & $app apps/desktop/scripts/smoke-native.mjs "$dir/resources" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'Installed native smoke test failed' }
+          $uninstall = Start-Process (Join-Path $dir 'Uninstall Ramulus.exe') -ArgumentList '/S', '/currentuser' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath $app)) { throw 'Uninstall failed' }
+      - name: Package Linux driver LGPL compliance source archive
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          cargo fetch --locked --manifest-path native/computer/Cargo.toml
+          bash scripts/linux-driver-source.sh apps/desktop/dist/Ramulus-computer-source.tar.gz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ramulus-desktop-${{ matrix.platform }}-${{ matrix.arch }}-${{ inputs.channel }}
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
+          path: |
+            apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/*.rpm
+            apps/desktop/dist/*.blockmap
+            apps/desktop/dist/Ramulus-computer-source.tar.gz
+
+  host:
+    needs: [preflight, shared-js]
+    name: Host (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-x64
+          - os: windows-latest
+            target: win32-x64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64-gnu
+          - os: ubuntu-24.04
+            target: linux-x64-gnu
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies and verify native addons
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            node_root=$(node -p "require('node:path').resolve(process.execPath, '../..')")
+            test -f "$node_root/include/node/node.h"
+            export npm_config_nodedir="$node_root"
+          fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            pnpm install --frozen-lockfile --ignore-scripts
+          else
+            pnpm install --frozen-lockfile
+          fi
+          node --input-type=module <<'JS'
+          import { createRequire } from "node:module";
+          const load = createRequire(new URL("./apps/host/package.json", import.meta.url));
+          load("node-pty");
+          const Database = load("better-sqlite3");
+          new Database(":memory:").close();
+          JS
+      - name: Reuse shared same-origin Web build
+        uses: actions/download-artifact@v8
+        with:
+          name: host-web-${{ github.run_attempt }}
+          path: apps/web/dist
+      - name: Setup Rust toolchain for static PCRE2 ripgrep on macOS arm64
+        if: matrix.target == 'darwin-arm64'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Stage pinned uv, uvx, and ripgrep from runtime-pins.json
+        env:
+          RUNTIME_TARGET: ${{ matrix.target }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.target == 'darwin-arm64' && '13.0' || '' }}
+        run: bash scripts/stage-release-runtimes.sh
+      - name: Pack native Host archive and smoke-test offline install
+        env:
+          NODE_OPTIONS: --max-old-space-size=5120
+          RAMULUS_STAGE_RUNTIMES_DIR: ${{ runner.temp }}/ramulus-runtimes
+        run: |
+          set -euo pipefail
+          node scripts/npm/pack.mjs host --version "$VERSION" --out "$RUNNER_TEMP/packed"
+          node scripts/npm/host/smoke.mjs "$RUNNER_TEMP/packed"
+      - name: Pack and smoke-test portable Linux Host
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          node_version=$(cat .node-version)
+          archive="node-v$node_version-linux-$(node -p 'process.arch').tar.xz"
+          curl -fsSL --retry 4 --max-time 180 "https://nodejs.org/dist/v$node_version/$archive" -o "$RUNNER_TEMP/$archive"
+          node scripts/npm/host/portable.mjs "$RUNNER_TEMP/packed" "$VERSION" "$RUNNER_TEMP/$archive"
+          node scripts/npm/host/smoke.mjs "$RUNNER_TEMP/packed" --portable
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ramulus-host-${{ matrix.target }}
+          path: ${{ runner.temp }}/packed/ramulus-ai-host-${{ matrix.target }}-${{ needs.preflight.outputs.version }}.*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  assemble-draft:
+    name: Assemble release set, attest provenance, and prepare Draft Release
+    needs: [preflight, shared-js, desktop, host]
+    if: >-
+      !failure() && !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.shared-js.result == 'success' &&
+      needs.host.result == 'success' &&
+      (inputs.scope == 'host-npm' || needs.desktop.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+      CHANNEL: ${{ inputs.channel }}
+      SCOPE: ${{ inputs.scope }}
+      SUMMARY: ${{ needs.preflight.outputs.summary }}
+      SIGNING: ${{ needs.preflight.outputs.signing }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ramulus-*
+          path: ${{ runner.temp }}/release-inputs
+      - name: Assemble launcher, updater manifests, channels.json, and SHA256SUMS
+        id: assemble
+        env:
+          PREVIOUS: ${{ needs.preflight.outputs.previous }}
+        run: |
+          set -euo pipefail
+          inputs="$RUNNER_TEMP/release-inputs"
+          stage="$RUNNER_TEMP/release-final"
+          hosts="$RUNNER_TEMP/hosts-flat"
+          mkdir -p "$stage" "$hosts"
+
+          find "$inputs"/ramulus-host-* -type f -exec cp {} "$hosts"/ \;
+          find "$inputs"/ramulus-host-* -type f -exec cp {} "$stage"/ \;
+
+          if [[ "$SCOPE" != host-npm ]]; then
+            find "$inputs"/ramulus-desktop-* -type f -exec cp {} "$stage"/ \;
+            desktop_source="$stage"
+          else
+            curl -fsSL "https://releases.ramulus.dev/channels.json" -o "$RUNNER_TEMP/existing-channels.json" || true
+            desktop_source="$RUNNER_TEMP/existing-channels.json"
+          fi
+
+          node scripts/npm/pack.mjs launcher \
+            --version "$VERSION" \
+            --hosts "$hosts" \
+            --desktop "$desktop_source" \
+            --out "$stage"
+
+          # Keep GitHub Releases crisp: remove redundant per-file .sha256 sidecars
+          # (consolidated into SHA256SUMS; Worker serves individual .sha256 links from channels.json).
+          find "$stage" -maxdepth 1 -type f -name '*.sha256' -delete
+
+          if [[ "$SCOPE" != host-npm ]]; then
+            RAMULUS_CANDIDATE_TAG="$TAG" CANDIDATE_SUMMARY="$SUMMARY" INPUT_CHANNEL="$CHANNEL" \
+              node apps/desktop/scripts/release-metadata.mjs assemble "$inputs" "$stage"
+          fi
+
+          # Exercise channels.json, SHA256SUMS, and release-notes generation on rehearsals too
+          # so manifest or naming regressions fail before any real release candidate.
+          existing_arg=()
+          if [[ -f "$RUNNER_TEMP/existing-channels.json" ]]; then
+            existing_arg=(--existing "$RUNNER_TEMP/existing-channels.json")
+          elif [[ "$SCOPE" != rehearsal ]]; then
+            existing_arg=(--existing "https://releases.ramulus.dev/channels.json")
+          fi
+          manifest_scope=$([[ "$SCOPE" == host-npm ]] && echo "host-npm" || echo "full")
+          important_flag=()
+          if [[ "$SUMMARY" == "[important] "* ]]; then important_flag=(--important); fi
+          node scripts/release-channels.mjs assemble \
+            --dir "$stage" \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --scope "$manifest_scope" \
+            --summary "$SUMMARY" \
+            --signing "$SIGNING" \
+            "${important_flag[@]}" \
+            "${existing_arg[@]}" \
+            --out "$stage"
+
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          node --input-type=module - "$notes_file" <<'JS'
+          import { writeFileSync } from "node:fs";
+          import { formatReleaseNotes } from "./scripts/release-candidate.mjs";
+          const body = formatReleaseNotes({
+            version: process.env.VERSION,
+            tag: process.env.TAG,
+            channel: process.env.CHANNEL,
+            scope: process.env.SCOPE === "host-npm" ? "host-npm" : "full",
+            revision: process.env.GITHUB_SHA,
+            previous: process.env.PREVIOUS || "",
+            summary: process.env.SUMMARY,
+            signing: JSON.parse(process.env.SIGNING),
+          });
+          writeFileSync(process.argv[2], `${body}\n`);
+          JS
+
+          {
+            echo "subjects<<SUBJECTS_EOF"
+            find "$stage" -maxdepth 1 -type f ! -name 'SHA256SUMS' | sort
+            echo "SUBJECTS_EOF"
+          } >> "$GITHUB_OUTPUT"
+          ls -la "$stage"
+      - name: Generate GitHub native SLSA build provenance attestations
+        if: inputs.scope != 'rehearsal' && github.repository == 'ramulus-ai/ramulus'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ steps.assemble.outputs.subjects }}
+      - name: Create or update GitHub Draft Release
+        if: inputs.scope != 'rehearsal' && github.repository == 'ramulus-ai/ramulus'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/release-final"
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          prerelease_args=()
+          if [[ "$CHANNEL" == beta ]]; then prerelease_args=(--prerelease); fi
+
+          existing_id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\" and .draft == true) | .id" | head -n 1 || true)
+          if [[ -n "$existing_id" ]]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$existing_id"
+          fi
+
+          release_title=$([[ "$SUMMARY" == "[important] "* ]] && echo "[important] $TAG" || echo "$TAG")
+          draft_url=$(gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$release_title" \
+            --notes-file "$notes_file" \
+            --draft \
+            "${prerelease_args[@]}" \
+            "$stage"/*)
+
+          {
+            echo "## Draft Release ready: [$TAG]($draft_url)"
+            echo ""
+            echo "- Commit: \`$GITHUB_SHA\` · Scope: \`$SCOPE\` · Channel: \`$CHANNEL\`"
+            echo "- **Next step (single human gate):** Review the Draft Release and click **Publish release** on GitHub."
+            echo "- Publishing automatically seals the Immutable Release, publishes all 5 npm packages via OIDC (\`--provenance\`), updates \`releases.ramulus.dev/channels.json\`, and triggers \`ramulus.dev\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ramulus-release-bundle-${{ needs.preflight.outputs.tag }}
+          path: ${{ runner.temp }}/release-final/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

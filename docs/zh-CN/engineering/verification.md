@@ -9,7 +9,7 @@
 1. **本地开发**时按[本地开发指南](../../../README.zh-CN.md#本地开发)启动项目。修改过程中先跑相关测试文件，想快速检查 lint 规则时用 `pnpm lint`。
 2. **提交前**运行 `pnpm verify:changed`，并按影响范围完成[对应验收](#验收分级)。这条命令包含 `pnpm check`，还会对相关包做类型检查和测试。共享契约或工具链改动范围较大、或 CI 不可用时，在本地运行 `pnpm verify` 检查全工作区。
 3. **检查提交内容**时先看 `git status --short`，只暂存本次改动，再运行 `git diff --cached` 和 `git diff --cached --check`。不要提交本地会话、日志和凭据。
-4. **推送短期任务分支，向 main 提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接和待验收项。合并后，按[发版指南](releases.md)核对新的主干 SHA。
+4. **推送短期任务分支，向 `main`（热修向 `release/*`）提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接和待验收项。合并后，确认目标提交已通过 `CI gate`，再按[发版指南](releases.md)操作。
 
 ### CI 覆盖范围
 
@@ -17,8 +17,8 @@
 
 | 触发时机 | 执行内容与证据 |
 | --- | --- |
-| [向 main 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：gitleaks 历史扫描、零警告 Biome、架构边界、Knip 死代码与依赖审计、许可证、CI/发布契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试、受影响的 Linux 产物构建、恢复加无头浏览器挂载冒烟，以及命中的 Rust 和移动原生专项检查。新版本取代上次 PR 检查。 |
-| 推送主干 | 在实际合入的提交上执行工作区回归（并回写共享 Turbo 缓存）、三端构建、恢复加无头浏览器冒烟和适用的 Rust 与原生检查。每个主干提交保留独立记录。主干出错时暂停发布，通过 PR 修复或回退。 |
+| [向 `main` 或 `release/*` 提交 PR](../../../.github/workflows/ci.yml) | 先运行无需 `pnpm install` 的轻量 `plan` 任务，随后并行展开策略校验（`check`：PR 增量 gitleaks 密钥扫描、零警告 Biome、架构边界、Knip 死代码与依赖审计、许可证、CI/发布/运行时钉死契约和双语链接）、受影响包验证（只读恢复 Turbo 缓存）、Host（×3）与 Workbench（×4）分片测试、受影响的 Linux 产物构建、恢复加无头浏览器挂载冒烟，以及命中的 Rust 和移动原生专项检查。新版本取代上次 PR 检查。 |
+| 推送 `main` 或 `release/*` | 执行全历史密钥扫描、工作区回归（并回写共享 Turbo 缓存）、三端构建、恢复加无头浏览器冒烟和适用的 Rust 与原生检查。凡在 `main` 或 `release/*` 上通过 `CI gate` 的提交均可供 `release.yml` 发版，不受后续新提交打断。 |
 | 每日 UTC 19:23（北京时间次日 03:23）或手动触发 CI | 不恢复 Turbo 任务缓存，执行全部工作区测试、三端构建、恢复加无头浏览器冒烟、Linux/macOS/Windows 三端 Rust 检查、两个移动原生任务，以及 npm 与 RustSec/OSV 依赖漏洞审计。保留依赖缓存。运行摘要列出最慢任务与近期耗时中位数；[夜间失败告警](../../../.github/workflows/ci-nightly-alert.yml)会自动登记定时失败的 Issue 并在恢复后关闭。对夜间发现的问题记录复现步骤、负责人和修复结果。 |
 
 [验证范围计算脚本](../../../scripts/ci/plan.mjs)无需安装依赖即可对 PR 使用基准 SHA、对主干推送使用推送前的提交，同时检查文件重命名的新旧路径，并直接基于 `package.json` 清单解析受影响包及传递依赖方（与 Turbo 的 `transit` 测试/README 边界保持一致）。共享 Core、包清单、测试夹具、内置资源或未分类的根目录输入变化时，扩大到整个工作区。无法确定差异时运行全部检查。只改文档或 CI 规则测试时，仅运行范围计算、基础检查和最终门禁。只改 Web 时执行 Web 测试、Web 构建和 Host/H5 冒烟，修改 Workbench 则还会构建使用它的其他客户端。可运行 `pnpm verify:changed --dry=json` 查看本地任务选择。
@@ -29,7 +29,7 @@
 
 ### 合并规则与故障恢复
 
-[主干规则集](../../../.github/rulesets/main-ci.json)要求通过 PR 合并，分支须同步最新主干、解决审查对话并通过唯一必需的 GitHub Actions 检查 `CI gate`。该检查逐项对照计划与结果，缺少证据、取消、失败或意外跳过都会阻止合并。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发布审批](releases.md)。
+[主干规则集](../../../.github/rulesets/main-ci.json)与[热修分支规则集](../../../.github/rulesets/release-branches.json)要求通过 PR 合并，分支须同步最新目标分支、解决审查对话并通过唯一必需的 GitHub Actions 检查 `CI gate`；[发布标签规则集](../../../.github/rulesets/release-tags.json)防止删除或篡改已公开的 `v*` 标签。该检查逐项对照计划与结果，缺少证据、取消、失败或意外跳过都会阻止合并。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发版指南](releases.md)。
 
 按[生效的主干规则](https://github.com/ramulus-ai/ramulus/rules/29388277)核对 PR 提交和必需检查。如果主干前进，在 GitHub 更新分支或在本地合并最新主干并重新推送。重新审核新提交并等待检查通过。获准压缩合并后，将 `PR` 设为编号，`SHA` 设为审核过的完整分支提交。
 
@@ -46,7 +46,7 @@ gh pr checks "$PR" --required --watch &&
 | --- | --- |
 | Web 测试 | `pnpm --filter @ramulus/web test` |
 | 文档 | `pnpm --filter @ramulus/i18n test src/docs-i18n.test.ts` |
-| CI 与分发契约 | `node --test scripts/ci/*.test.mjs scripts/release.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` |
+| CI 与分发契约 | `node --test scripts/ci/*.test.mjs scripts/release*.test.mjs scripts/distribution-notices.test.mjs scripts/npm/*/*.test.mjs` |
 | 传输、重启与无头首屏挂载 | `pnpm accept:env smoke --skip-screenshots --browser-smoke --json` |
 
 任务失败时，先在同一提交上复现失败的命令。遇到超时，先单跑相关文件，再降低并发重跑完整套件，例如 `VITEST_MAX_WORKERS=2 pnpm verify --concurrency=1`。记录两次结果。修改代码后，核对新提交的 CI。

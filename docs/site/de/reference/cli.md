@@ -16,7 +16,7 @@ Die **`ramulus`-CLI** (`@ramulus/cli`) ist ein vollwertiger Client auf Basis von
 Nach der [Installation](../getting-started/quickstart.md#npm) ersetzen Sie in den folgenden Beispielen den Befehl `ramulus` durch `ramulus-ai cli`. Das npm-Paket `ramulus` gehört zu einem anderen Projekt.
 
 ```sh
-npm install -g --ignore-scripts ramulus-ai@beta
+npm install -g --ignore-scripts ramulus-ai
 ```
 
 Führen Sie den ersten Befehl in einem Terminal aus und die beiden anderen in einem zweiten. Geben Sie den Kopplungslink nicht weiter.

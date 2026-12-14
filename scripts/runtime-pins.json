@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "uv": {
+    "version": "0.8.3",
+    "targets": {
+      "darwin-arm64": {
+        "target": "aarch64-apple-darwin",
+        "sha256": "9ebfe9f3b51187932ef97270b689da48261acacadd6ea7018d2cc62719c86ffe"
+      },
+      "darwin-x64": {
+        "target": "x86_64-apple-darwin",
+        "sha256": "77eac9622f76ad89a8c59b31a96277aa61eb290d2949c69ab2061076471aeda2"
+      },
+      "win32-x64": {
+        "target": "x86_64-pc-windows-msvc",
+        "sha256": "4ca84e28b08f48255f95156c5987d61a5e4c51a43372708bc6d84e994eeb7bdb"
+      },
+      "linux-x64-gnu": {
+        "target": "x86_64-unknown-linux-gnu",
+        "sha256": "427c27ed5f87bf91aa045cf459ea34d348ed6377c62c3c054f1b4046b2f83fe2"
+      },
+      "linux-arm64-gnu": {
+        "target": "aarch64-unknown-linux-gnu",
+        "sha256": "e82b5a3eb19e5087a6ea92800b0402f60378bd395e3483acd0b46124128ab71f"
+      }
+    }
+  },
+  "rg": {
+    "version": "14.1.1",
+    "targets": {
+      "darwin-arm64": {
+        "target": "source",
+        "sha256": "f77b8032dc584527975f34aa5a897d0ef5a785573fda778771a614ff9da501d9",
+        "note": "The upstream arm64 archive links against Homebrew PCRE2. Build the pinned crate with static PCRE2."
+      },
+      "darwin-x64": {
+        "target": "x86_64-apple-darwin",
+        "sha256": "fc87e78f7cb3fea12d69072e7ef3b21509754717b746368fd40d88963630e2b3"
+      },
+      "win32-x64": {
+        "target": "x86_64-pc-windows-msvc",
+        "sha256": "d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1"
+      },
+      "linux-x64-gnu": {
+        "target": "x86_64-unknown-linux-musl",
+        "sha256": "4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e"
+      },
+      "linux-arm64-gnu": {
+        "target": "aarch64-unknown-linux-gnu",
+        "sha256": "c827481c4ff4ea10c9dc7a4022c8de5db34a5737cb74484d62eb94a95841ab2f"
+      }
+    }
+  }
+}

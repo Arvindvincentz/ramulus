@@ -10,17 +10,17 @@
 
 - **npm + 本地 PWA**。在电脑上运行下方命令，浏览器会打开本机工作台。在「设置 → 通用」选择「安装 Ramulus」，确认后就能从应用图标打开。
 - **[ramulus.app](https://ramulus.app) + npm**。打开网页版或先安装 PWA，再[用 npm 启动并连接这台电脑](scripts/npm/README.zh-CN.md#从-ramulusapp-连接本机)。如果电脑上已运行 Ramulus，选择「配对电脑」并使用邀请即可。
-- **下载 [桌面版或 Android 版](https://github.com/ramulus-ai/ramulus/releases)**。桌面版自带 Host 和 CLI，Android 版与电脑配对。
+- **下载 [桌面版或 Android 版](https://ramulus.dev/zh-CN/download/)**。桌面版自带 Host 和 CLI，Android 版与电脑配对。
 
 在装有 Node.js 24.x（最低 24.22.2）和 `tar` 的电脑上运行
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 前台运行时请保留终端。项目、终端和 Agent 都在你的电脑上运行。
 
-[安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://github.com/ramulus-ai/ramulus/releases) · [从源码启动](#本地开发) · [在线演示](https://ramulus.app/?demo=1)
+[安装 PWA 与后台运行](scripts/npm/README.zh-CN.md#把工作台安装为-pwa) · [无头 Linux](https://ramulus.dev/zh-CN/download/#portable-linux) · [从源码启动](#本地开发) · [在线演示](https://ramulus.app/?demo=1)
 
 <p>
   <picture>
@@ -83,8 +83,8 @@ pnpm dev
 ### 从开发到发版
 
 1. 本地运行 `pnpm verify:changed`，实际走一遍受影响的流程。需要补测或在本地跑全量时，按[验证指南](docs/zh-CN/engineering/verification.md#日常流程)选择命令。
-2. 推送任务分支，向 `main` 提交 PR 以启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。合并前同步最新主干、解决审查对话并等待 `CI gate` 通过。发布只认实际合入主干后触发的检查。详见 [CI 覆盖范围与合并规则](docs/zh-CN/engineering/verification.md#ci-覆盖范围)。
-3. 准备发版时，按[公开发布检查](docs/zh-CN/engineering/publication.md)和[发版指南](docs/zh-CN/engineering/releases.md)操作。维护者用 `pnpm release plan beta` 或 `pnpm release plan stable` 预览版本。Actions 构建候选包，经人工批准后原样发布并回验下载。Mac 应用必须签名和公证，Windows 签名可选。
+2. 推送任务分支，向 `main`（热修向 `release/*`）提交 PR 以启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。合并前同步最新目标分支、解决审查对话并等待 `CI gate` 通过。详见 [CI 覆盖范围与合并规则](docs/zh-CN/engineering/verification.md#ci-覆盖范围)。
+3. 准备发版时，按[公开发布检查](docs/zh-CN/engineering/publication.md)和[发版指南](docs/zh-CN/engineering/releases.md)操作。维护者用 `pnpm release plan beta` 或 `pnpm release plan stable` 预览版本。Actions 将统一版本列车（`vX.Y.Z`：桌面端、5 平台 Host、便携 Linux 与 5 个 npm 包）构建并附带 SLSA 来源证明上传至 GitHub Draft Release；人工审核后点击 **Publish release** 自动锁定不可变发布、经 OIDC 发布 npm 并同步 `releases.ramulus.dev/channels.json` 与官网。
 
 ## 仓库结构
 

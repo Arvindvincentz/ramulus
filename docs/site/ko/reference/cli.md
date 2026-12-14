@@ -16,7 +16,7 @@ order: 1
 [빠른 시작](../getting-started/quickstart.md#npm)에 따라 설치한 후 아래 예제의 첫 단어 `ramulus`를 `ramulus-ai cli`로 바꾸세요. npm의 `ramulus` 패키지는 다른 프로젝트입니다.
 
 ```sh
-npm install -g --ignore-scripts ramulus-ai@beta
+npm install -g --ignore-scripts ramulus-ai
 ```
 
 첫 번째 명령을 실행한 뒤 다른 터미널에서 나머지 두 명령을 실행하세요. 페어링 링크는 공유하지 마세요.

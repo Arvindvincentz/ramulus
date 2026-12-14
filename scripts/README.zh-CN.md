@@ -6,7 +6,7 @@
 
 仓库级构建、检查、打包、测试与验证脚本。当根目录 `package.json` 中的脚本逻辑超出单行命令时，应沉淀到此目录。
 
-[发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan beta` 或 `pnpm release plan stable` 只读预览。`pnpm release prepare <频道或标签>` 请求构建候选包。`release-signing.mjs` 要求 Mac 签名与公证，并在配置齐全时启用 Windows 签名。`promote.mjs` 在人工批准后发布同一批文件并验证下载。`pnpm release stage <标签> <目录>` 在本地准备官网和 Web 文件。
+[发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan beta|stable [--scope full|host-npm]` 只读预览版本与变更；`pnpm release prepare <频道或标签> [摘要] [--scope full|host-npm]` 触发统一的 `.github/workflows/release.yml` 构建 GitHub Draft Release。`runtime-pins.json` 统一钉死 5 平台 `uv` 与 `ripgrep` 版本及 SHA-256，供 `stage-release-runtimes.sh` 与 `distribution-notices.mjs` 共用。`release-signing.mjs` 在 `beta` 与 `stable` 的 `full` 发布中均要求 Mac 签名与公证，并在配置齐全时启用 Windows 签名。`release-channels.mjs` 生成并校验 `channels.json` 与 `SHA256SUMS`；人工公开 Draft Release 后，`.github/workflows/post-release.yml` 在不可变标签上调用 `release-publish-npm.mjs` 与 `release-cloudflare.mjs` 经 OIDC 批量打包发布 5 个 npm 包并同步 `releases.ramulus.dev`（边缘路由见 [infra/releases-worker](../infra/releases-worker/README.md)）。
 
 [CI 脚本](ci/)无需 `pnpm install` 即可计算验证范围、核对任务结果、汇总耗时、缓存 Linux `ffmpeg` 安装包（`install-ffmpeg.sh`）、基于 RustSec/OSV 审计 `native/computer/Cargo.lock`（`audit-cargo.mjs`）并校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
 

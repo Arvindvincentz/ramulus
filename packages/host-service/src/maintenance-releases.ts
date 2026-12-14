@@ -342,24 +342,42 @@ export function selectedHostEntry(config: ServiceConfig, full = false) {
   return verifyBuild(config, record.active, full).build.entry;
 }
 
-async function archiveStream(url: string) {
+const TRUSTED_REDIRECT_ORIGINS = new Set([
+  "https://releases.ramulus.dev",
+  "https://github.com",
+  "https://release-assets.githubusercontent.com",
+  "https://objects.githubusercontent.com",
+]);
+
+async function openArchiveStream(url: string) {
   const signal = AbortSignal.timeout(300_000);
-  let response = await fetch(url, { redirect: "manual", signal });
-  if ([301, 302, 303, 307, 308].includes(response.status)) {
-    await response.body?.cancel();
-    const location = new URL(response.headers.get("location") ?? "", url);
-    if (
-      !["https://release-assets.githubusercontent.com", "https://objects.githubusercontent.com"].includes(
-        location.origin,
-      ) ||
-      location.username ||
-      location.password
-    )
-      throw new ReleaseError("integrity");
-    response = await fetch(location, { redirect: "error", signal });
+  let current = url;
+  for (let hop = 0; hop < 3; hop += 1) {
+    const response = await fetch(current, { redirect: "manual", signal });
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
+      const location = new URL(response.headers.get("location") ?? "", current);
+      if (!TRUSTED_REDIRECT_ORIGINS.has(location.origin) || location.username || location.password)
+        throw new ReleaseError("integrity");
+      current = location.toString();
+      continue;
+    }
+    if (!response.ok || !response.body) throw new ReleaseError("download");
+    return response.body;
   }
-  if (!response.ok || !response.body) throw new ReleaseError("download");
-  return response.body;
+  throw new ReleaseError("integrity");
+}
+
+async function archiveStream(asset: ReleaseAsset) {
+  try {
+    return await openArchiveStream(asset.url);
+  } catch (error) {
+    if (error instanceof ReleaseError && error.reason === "integrity") throw error;
+    if (asset.fallbackUrl && asset.fallbackUrl !== asset.url) {
+      return await openArchiveStream(asset.fallbackUrl);
+    }
+    throw error instanceof ReleaseError ? error : new ReleaseError("download");
+  }
 }
 
 export function safePackagePath(name: string) {
@@ -384,7 +402,7 @@ export async function stageHost(
     const hash = createHash("sha256");
     let size = 0;
     await pipeline(
-      await archiveStream(asset.url),
+      await archiveStream(asset),
       async function* (body) {
         for await (const chunk of body) {
           size += chunk.length;

@@ -16,7 +16,7 @@ Le **CLI `ramulus`** (`@ramulus/cli`) est un client de première classe reposant
 Après [installation](../getting-started/quickstart.md#npm), remplacez `ramulus` par `ramulus-ai cli` au début des exemples suivants. Le paquet npm nommé `ramulus` appartient à un autre projet.
 
 ```sh
-npm install -g --ignore-scripts ramulus-ai@beta
+npm install -g --ignore-scripts ramulus-ai
 ```
 
 Lancez la première commande dans un terminal et les deux autres dans un second terminal. Gardez les liens d’appairage confidentiels.

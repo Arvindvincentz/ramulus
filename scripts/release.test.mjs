@@ -19,8 +19,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { artifactBuildCompleted, artifactBuildStarted } from "../apps/desktop/scripts/dmg.mjs";
 import { verifyReleaseSignatures } from "../apps/desktop/scripts/verify-release-signatures.mjs";
-import { distributionNotices } from "./distribution-notices.mjs";
-import { verifyBundle, webDigest } from "./release.mjs";
+import { checkWeb, webDigest } from "./release.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 test("only stable and numbered beta releases share the Desktop version grammar", () => {
@@ -286,70 +285,19 @@ test("signed Windows builds require the approved Authenticode certificate on bot
   assert.throws(() => verify(valid, valid), /Expected one/);
 });
 
-test("Web delivery binds the archive, directory, shell and annotated source tag", (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), "release-"));
+test("Web digest and shell/service-worker validation bind HTML, worker, and assets", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "release-web-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const source = join(cwd, "apps/web/dist");
+  const source = join(cwd, "dist");
   mkdirSync(join(source, "assets"), { recursive: true });
-  const git = (...args) =>
-    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=test@example.org", ...args], {
-      cwd,
-      encoding: "utf8",
-    }).trim();
-  git("init", "--quiet");
-  git("commit", "--allow-empty", "-m", "fixture");
-  const revision = git("rev-parse", "HEAD");
-  const tag = "v1.2.3-beta.4";
-  git("tag", "-a", tag, "-m", "Fixture");
-  const version = releaseVersion(tag);
-  const build = { id: "one", assets: ["/assets/app.js"], release: { version } };
+  const build = { id: "one", assets: ["/assets/app.js"], release: { version: "" } };
   writeFileSync(join(source, "sw.js"), `const build = ${JSON.stringify(build)};`);
   writeFileSync(join(source, "assets/app.js"), "fixture");
-  const dir = join(cwd, "handoff");
-  const bundle = () =>
-    execFileSync(process.execPath, [fileURLToPath(new URL("./release.mjs", import.meta.url)), "bundle", dir], {
-      cwd,
-      stdio: "pipe",
-      env: { ...process.env, GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: tag, RAMULUS_RELEASE_VERSION: version },
-    });
   writeFileSync(join(source, "index.html"), '<meta name="ramulus-shell" content="old">');
-  assert.throws(bundle, /must match/);
+  assert.throws(() => checkWeb(source, ""), /must match/);
   writeFileSync(join(source, "index.html"), '<meta name="ramulus-shell" content="one">');
-  assert.throws(bundle, /ENOENT.*legal/);
-  distributionNotices("web", source);
-  bundle();
-  assert.throws(() => verifyBundle(dir, tag, "wrong"), /source revision/);
-  assert.throws(() => verifyBundle(dir, "v1.2.3", revision), /source revision/);
-  assert.equal(verifyBundle(dir, tag, revision), webDigest(source));
-  const receipt = join(dir, "ramulus-release.json");
-  const record = JSON.parse(readFileSync(receipt, "utf8"));
-  rmSync(join(dir, "web"), { recursive: true });
-  writeFileSync(receipt, JSON.stringify({ ...record, digest: "wrong" }));
-  assert.throws(() => verifyBundle(dir, tag, revision), /Extracted/);
-  writeFileSync(join(dir, "Ramulus-web.tar.gz"), "wrong");
-  assert.throws(() => verifyBundle(dir, tag, revision), /checksum/);
-
-  // Branch rehearsals have no tag, even if a release has the same numeric version.
-  const preview = join(cwd, "preview");
-  const command = (...args) =>
-    execFileSync(process.execPath, [fileURLToPath(new URL("./release.mjs", import.meta.url)), ...args], {
-      cwd,
-      stdio: "pipe",
-      env: { ...process.env, GITHUB_REF_TYPE: "branch", RAMULUS_RELEASE_VERSION: "0.0.0-beta.0" },
-    });
-  const planned = join(cwd, "planned");
-  git("tag", "-d", tag);
-  execFileSync(process.execPath, [fileURLToPath(new URL("./release.mjs", import.meta.url)), "bundle", planned], {
-    cwd,
-    env: { ...process.env, GITHUB_REF_TYPE: "branch", RAMULUS_CANDIDATE_TAG: tag, RAMULUS_RELEASE_VERSION: version },
-  });
-  assert.equal(verifyBundle(planned, tag, revision), webDigest(source));
-
-  build.release.version = "0.0.0-beta.0";
-  writeFileSync(join(source, "sw.js"), `const build = ${JSON.stringify(build)};`);
-  command("bundle", preview);
-  assert.throws(() => command("verify-preview", "stable", preview), /source revision/);
-  assert.throws(() => verifyBundle(preview, "v0.0.0-beta.0", revision), /source revision/);
-  command("verify-preview", "beta", preview);
-  assert.equal(webDigest(join(preview, "web")), webDigest(source));
+  assert.equal(checkWeb(source, ""), "one");
+  const digestA = webDigest(source);
+  writeFileSync(join(source, "assets/app.js"), "changed");
+  assert.notEqual(webDigest(source), digestA);
 });

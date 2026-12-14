@@ -1,4 +1,4 @@
-import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
+import { isOfficialWebAppHost, RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import { useMemo, useState } from "react";
 import { useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
@@ -225,7 +225,7 @@ export function Peers() {
               <Icon name="link" cls="xs" />
               <span>{t(showBrowserQr ? "peers.scenarioWebCtaHide" : "peers.scenarioWebCtaShow")}</span>
             </button>
-            {typeof window === "undefined" || window.location?.hostname?.toLowerCase() !== "ramulus.app" ? (
+            {typeof window === "undefined" || !isOfficialWebAppHost(window.location?.hostname) ? (
               <button
                 type="button"
                 className="btn sm ghost"

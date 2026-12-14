@@ -1,5 +1,5 @@
 // Settings › About & updates: app version, Desktop auto-updater, changelog highlights, and help resources.
-import { RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
+import { isOfficialWebAppHost, RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import { useEffect, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useLocale, useT } from "../i18n.tsx";
@@ -19,8 +19,7 @@ const PAUSE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 function isAlreadyOnOfficialWebApp(): boolean {
   if (typeof window === "undefined") return false;
-  const host = window.location?.hostname?.toLowerCase();
-  return host === "ramulus.app" || host === "www.ramulus.app";
+  return isOfficialWebAppHost(window.location?.hostname);
 }
 
 export function AboutPage({

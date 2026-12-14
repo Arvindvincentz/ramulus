@@ -1,7 +1,28 @@
 #!/usr/bin/env bash
-# Desktop and standalone Host ship the same checksum-pinned native tools.
+# Desktop and standalone Host ship the same checksum-pinned native tools from scripts/runtime-pins.json.
 set -euo pipefail
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -n "${RUNTIME_TARGET:-}" ]]; then
+  eval "$(
+    node --input-type=module - "$repo_root/scripts/runtime-pins.json" "$RUNTIME_TARGET" <<'JS'
+import { readFileSync } from "node:fs";
+const [file, target] = process.argv.slice(2);
+const pins = JSON.parse(readFileSync(file, "utf8"));
+const uv = pins.uv?.targets?.[target];
+const rg = pins.rg?.targets?.[target];
+if (!uv || !rg) throw new Error(`Unknown runtime pin target: ${target}`);
+const q = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
+console.log(`export UV_VERSION=${q(pins.uv.version)}`);
+console.log(`export RIPGREP_VERSION=${q(pins.rg.version)}`);
+console.log(`export UV_TARGET=${q(uv.target)}`);
+console.log(`export UV_SHA256=${q(uv.sha256)}`);
+console.log(`export RG_TARGET=${q(rg.target)}`);
+console.log(`export RG_SHA256=${q(rg.sha256)}`);
+JS
+  )"
+fi
 cd "$RUNNER_TEMP"
+rm -rf ramulus-runtimes uv-tools rg-tools rg-build
 mkdir ramulus-runtimes
 fetch_checked() {
   curl -fsSL --retry 4 --max-time 180 "$1" -o "$2"

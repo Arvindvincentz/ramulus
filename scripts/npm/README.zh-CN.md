@@ -2,13 +2,13 @@
 
 # 通过 npm 使用 Ramulus
 
-准备好 Node.js 24.x（最低 24.22.2）和 `tar`，运行 [npm 上的 Ramulus](https://www.npmjs.com/package/ramulus-ai) 即可在浏览器中打开本地工作台。请保留 `@beta` 标签。名为 `ramulus` 的包属于其他项目。想先查看可用命令，可以在末尾加上 `--help`。
+准备好 Node.js 24.x（最低 24.22.2）和 `tar`，运行 [npm 上的 Ramulus](https://www.npmjs.com/package/ramulus-ai) 即可在浏览器中打开本地工作台。仅需体验测试版时再附加 `@beta`。名为 `ramulus` 的包属于其他项目。想先查看可用命令，可以在末尾加上 `--help`。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
-工作台和服务器共用一个 npm 包。长期使用可运行 `npm install -g --ignore-scripts ramulus-ai@beta`。桌面版自带命令行工具。
+工作台和服务器共用一个 npm 包。长期使用可运行 `npm install -g --ignore-scripts ramulus-ai`。桌面版自带命令行工具。
 
 ## 把工作台安装为 PWA
 
@@ -19,7 +19,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 要在后台运行，先按 Ctrl+C 停止前台 Host，再执行下方命令。已全局安装启动器时，也可运行 `ramulus-ai pwa`。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta pwa
+npx --yes --ignore-scripts ramulus-ai pwa
 ```
 
 1. 核对 Host 目录和地址，输入 `y` 启动后台 Host，直接回车可取消。启动器会复用已验证的独立 Host，保留桌面版的运行状态。如果提示正在复用前台 Host，请保留其终端，或停止前台进程后重新执行命令。
@@ -35,7 +35,7 @@ npx --yes --ignore-scripts ramulus-ai@beta pwa
 在电脑上打开 [ramulus.app](https://ramulus.app)，也可以从已安装的网页应用进入。已有运行中的 Host 时，直接用它的设备邀请配对。第一次在这台电脑上使用时，在本机终端运行
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 浏览器会打开本机工作台。请保留前台服务的终端，首次使用可先在本机添加项目文件夹。
@@ -47,13 +47,13 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 要[通过 Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host)，请使用托管的独立服务。如果 Host 正在终端前台运行，请先停止它。保留原端口和配置目录，运行 `ramulus-ai service install`，核对目标后用 `ramulus-ai service apply ID` 确认，再在这台电脑上给已配对设备开启维护权限。Web 端更新会切换该配置目录使用的原生服务和随附工作台。全局 npm 启动器和 ramulus.app 各自独立更新。
 
-原生 Host 包也可供兼容的桌面端安装使用。是否随包发布 `.desktop-v1.sha256` 需[按平台单独确认兼容性](../../docs/zh-CN/engineering/releases.md#npm-包)。未附声明的归档仍可供独立服务更新器使用。
+当 `channels.json` 声明了匹配的 `desktopHostProtocol` 时，原生 Host 包也可供兼容的桌面端直接热更新安装（见[发布范围](../../docs/zh-CN/engineering/releases.md#发布范围scope)）。未匹配桌面协议的版本仍可供独立服务更新器使用。
 
 ## 命令与运行环境
 
 在本机运行 `ramulus-ai web` 打开工作台。在服务器上运行 `ramulus-ai --port 14317 serve` 启动独立 Host。迁移旧服务时先停止旧进程，保留原端口和数据目录。没有 Node 的 Linux 机器可选用[便携包](#通过-ssh-连接-linux)。
 
-独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux（ARM64 或 x64）。若无法访问 npm 注册表，可从 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 的 `npm-v` 发行版下载 `ramulus-ai-<版本号>.tgz`。对照同一版本的 `SHA256SUMS` 核对 SHA-256，再把 `FILE` 替换为实际文件名，运行 `npm install -g --ignore-scripts ./FILE`。
+独立 Host 支持搭载 Apple 芯片或 Intel 处理器的 Mac、Windows x64 和使用 glibc 的 Linux（ARM64 或 x64）。若无法访问 npm 注册表，可从 [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) 的统一 `v*` 发行版（或 `https://releases.ramulus.dev/channels.json`）下载 `ramulus-ai-<版本号>.tgz`。对照同一版本的 `SHA256SUMS` 核对 SHA-256，再把 `FILE` 替换为实际文件名，运行 `npm install -g --ignore-scripts ./FILE`。
 
 | 命令 | 功能 |
 | --- | --- |
@@ -67,7 +67,7 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 | `ramulus-ai service install` | 准备独立 Host 并核对后台服务启动请求。使用 `ramulus-ai service apply ID` 确认。不会添加系统登录项。 |
 | `ramulus-ai service status` | 检查独立服务。使用 `service start`、`service stop` 或 `service restart` 核对操作后再确认。 |
 | `ramulus-ai doctor` | 检查本机环境。用 `ramulus-ai cli --help` 查看项目、终端和 Agent 等命令。 |
-| `ramulus-ai update` | 查询 GitHub 已锁定的 npm 发行版本。已使用 npm 全局安装时可用 `update --install` 更新。桌面应用单独升级。 |
+| `ramulus-ai update` | 查询 `releases.ramulus.dev/channels.json`（自动回退至 GitHub 不可变发行版）。已使用 npm 全局安装时可用 `update --install` 更新。桌面应用单独升级。 |
 
 使用 `ramulus-ai --port 15317 serve` 明确选择独立目录。后续命令前也要指定同一端口。独立数据默认位于 `~/.ramulus-host-preview/14317`。可通过 `RAMULUS_NPM_HOME` 指定独立、私有的绝对目录。独立 Host 仅监听本机。前台模式下按 Ctrl+C 停止。关闭复用服务的客户端会保留已有的服务。第三方 Agent 的账号和用量需要自行配置。
 
@@ -75,7 +75,7 @@ npx --yes --ignore-scripts ramulus-ai@beta web --pair
 
 如果 `doctor` 提示 `runtime_missing`，请检查独立 Host 是否已经启动。运行 `ramulus-ai serve` 即可按需获取并启动。若你曾主动停止后台服务，请运行 `ramulus-ai service start` 核对启动操作。
 
-桌面下载使用入口包内已核对的指定版本。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases)了解平台限制，包括 Apple 公证与 Windows 签名状态。
+桌面下载会通过 `releases.ramulus.dev/channels.json`（离线或不可达时回退到入口包内钉死清单）校验精确的 SHA-256。未安装 Node 的 Windows 设备也可直接运行 `irm https://releases.ramulus.dev/install.ps1 | iex` 完成 SHA-256 校验并启动用户级安装程序（无浏览器 SmartScreen 拦截）。请查看[发行说明](https://github.com/ramulus-ai/ramulus/releases)了解 Apple 公证与 Windows 签名状态。
 
 ## 通过 SSH 连接 Linux
 
@@ -86,13 +86,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 在另一个 SSH 终端执行以下命令。仅在自己的浏览器打开以 `http://127.0.0.1:14317/pair#` 开头的一次性链接。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 保持隧道开启，无需放行公网端口。之后用同一浏览器访问 <http://127.0.0.1:14317>。保持前台服务运行，按 Ctrl+C 停止。

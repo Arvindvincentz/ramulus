@@ -16,12 +16,12 @@ order: 2
 准备好 Node.js 24.x（最低 24.22.2）和 `tar` 后，运行 [npm 启动器](https://www.npmjs.com/package/ramulus-ai)，即可在浏览器中打开工作台。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 启动器会复用已连接的本机 Host，或按需下载并校验对应平台的 Host。支持 macOS（arm64 或 x64）、Windows x64 和使用 glibc 的 Linux（arm64 或 x64）。Host 在前台运行时，请保持终端开启。
 
-**安装本地 PWA**。在「设置 → 通用」选择「安装 Ramulus」，按浏览器提示确认。下次使用同一浏览器资料和端口。需要在后台运行时，先按 Ctrl+C 停止前台 Host，再运行 `npx --yes --ignore-scripts ramulus-ai@beta pwa`，核对地址并确认。
+**安装本地 PWA**。在「设置 → 通用」选择「安装 Ramulus」，按浏览器提示确认。下次使用同一浏览器资料和端口。需要在后台运行时，先按 Ctrl+C 停止前台 Host，再运行 `npx --yes --ignore-scripts ramulus-ai pwa`，核对地址并确认。
 
 在命令末尾加 `serve` 可只启动服务。加 `app .` 可用桌面版打开当前目录，若尚未安装则打开安装程序。
 
@@ -30,7 +30,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 在浏览器中打开 [ramulus.app](https://ramulus.app)，也可以先安装为 PWA。已有邀请时，选择「配对电脑」。第一次在这台电脑上使用时，复制下方命令，在本机终端运行。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 浏览器会打开本机工作台，首次使用可以先在这里添加项目文件夹。
@@ -66,13 +66,13 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 [服务器指南](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.zh-CN.md)
 
-[desktop]: https://github.com/ramulus-ai/ramulus/releases
-[android]: https://github.com/ramulus-ai/ramulus/releases
-[linux]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[desktop]: https://ramulus.dev/zh-CN/download/
+[android]: https://releases.ramulus.dev/download/stable/android-apk
+[linux]: https://ramulus.dev/zh-CN/download/#portable-linux
+[linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
+[linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256
+[linux-x64]: https://releases.ramulus.dev/download/stable/portable-linux-x64
+[linux-x64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-x64.sha256
 
 ## 通过 SSH 连接 Linux
 
@@ -83,13 +83,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 在另一个 SSH 终端执行以下命令。仅在自己的浏览器打开以 `http://127.0.0.1:14317/pair#` 开头的一次性链接。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 保持隧道开启，无需放行公网端口。之后用同一浏览器访问 <http://127.0.0.1:14317>。保持前台服务运行，按 Ctrl+C 停止。

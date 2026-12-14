@@ -6,7 +6,7 @@ import test from "node:test";
 import { auditCargoLock, classifyAdvisory, parseCargoLock, parseIgnoredAdvisories } from "./audit-cargo.mjs";
 import { verifyGate } from "./gate.mjs";
 import { changes, eventScope, plan, workspaceAffected } from "./plan.mjs";
-import { npmRevision, requireMainCI } from "./release.mjs";
+import { isReleaseBranch, requireMainCI, verifyReleaseCI } from "./release.mjs";
 
 const sha = "a".repeat(40);
 const diff = (...files) => ({ commit: sha, files });
@@ -14,6 +14,7 @@ const scope = (file, ...affected) => plan("pull_request", diff(file), () => affe
 
 test("selects the event's real comparison, never the last commit of a multi-commit PR", () => {
   assert.deepEqual(eventScope("push", "refs/heads/main", { before: sha }), ["main", sha]);
+  assert.deepEqual(eventScope("push", "refs/heads/release/0.2", { before: sha }), ["release", sha]);
   assert.throws(() => eventScope("push", "refs/heads/feat/foo", {}));
   assert.deepEqual(eventScope("pull_request", "", { pull_request: { base: { sha } } }), ["pull_request", sha]);
   assert.deepEqual(eventScope("schedule", "", {}), ["schedule", null]);
@@ -154,8 +155,8 @@ test("platform inputs select independent native jobs and always produce their bu
   }
 });
 
-test("main keeps full workspace coverage, nightly and manual are cold, native and security-audited", () => {
-  for (const event of ["main", "schedule", "workflow_dispatch"]) {
+test("main and release branches keep full workspace coverage, nightly and manual are cold, native and security-audited", () => {
+  for (const event of ["main", "release", "schedule", "workflow_dispatch"]) {
     const p = plan(event, diff("README.md"));
     assert.equal(p.scope, "full");
     assert.equal(p.cold, ["schedule", "workflow_dispatch"].includes(event));
@@ -313,26 +314,37 @@ const run = {
   html_url: "run/42",
 };
 const gate = { name: "CI gate", conclusion: "success", head_sha: sha };
-function evidence(runs, jobs) {
-  return requireMainCI(sha, (path) => {
-    if (path === "actions/runs/42/jobs?filter=latest&per_page=100") return { jobs };
-    assert.equal(path, `actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=1`);
-    return { workflow_runs: runs };
-  });
+function evidence(runs, jobs, branch = "main") {
+  return verifyReleaseCI(
+    sha,
+    (path) => {
+      if (path === "actions/runs/42/jobs?filter=latest&per_page=100") return { jobs };
+      assert.equal(
+        path,
+        `actions/workflows/ci.yml/runs?branch=${encodeURIComponent(branch)}&head_sha=${sha}&per_page=10`,
+      );
+      return { workflow_runs: runs };
+    },
+    branch,
+  );
 }
-test("release requires the latest matching main run and its unique successful gate", () => {
+test("release requires a matching CI run and its unique successful gate on main or release/*", () => {
   assert.equal(evidence([run], [gate]), run.html_url);
+  assert.equal(evidence([{ ...run, head_branch: "release/0.2" }], [gate], "release/0.2"), run.html_url);
+  assert.equal(isReleaseBranch("main"), true);
+  assert.equal(isReleaseBranch("release/0.2"), true);
+  assert.equal(isReleaseBranch("feat/other"), false);
   assert.throws(() => evidence([], []));
   for (const change of [
     { path: "other" },
     { head_sha: "other" },
-    { event: "workflow_dispatch" },
+    { event: "pull_request" },
     { head_branch: "topic" },
     { status: "in_progress" },
     { conclusion: "failure" },
     { conclusion: "cancelled" },
   ]) {
-    assert.throws(() => evidence([{ ...run, ...change }, run], [gate]));
+    assert.throws(() => evidence([{ ...run, ...change }], [gate]));
   }
   for (const jobs of [[], [gate, gate], [{ ...gate, head_sha: "wrong" }], [{ ...gate, conclusion: "skipped" }]])
     assert.throws(() => evidence([run], jobs));
@@ -345,17 +357,15 @@ test("release requires the latest matching main run and its unique successful ga
   );
 });
 
-test("npm staging verifies the annotated tag's commit independently of dispatch HEAD", () => {
-  assert.equal(
-    npmRevision("1.2.3", (path) =>
-      path === "git/ref/tags/npm-v1.2.3"
-        ? { object: { type: "tag", sha } }
-        : { tag: "npm-v1.2.3", object: { type: "commit", sha } },
-    ),
-    sha,
+test("release rulesets protect main, release/* hotfix branches, and v* tags", () => {
+  const releaseBranches = JSON.parse(
+    readFileSync(new URL("../../.github/rulesets/release-branches.json", import.meta.url), "utf8"),
   );
-  assert.throws(() => npmRevision("1.2.3", () => ({ object: { type: "commit", sha } })));
-  assert.throws(() => npmRevision("../main", () => null));
+  assert.deepEqual(releaseBranches.conditions.ref_name, { include: ["refs/heads/release/*"], exclude: [] });
+  const releaseTags = JSON.parse(
+    readFileSync(new URL("../../.github/rulesets/release-tags.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(releaseTags.conditions.ref_name, { include: ["refs/tags/v*"], exclude: [] });
 });
 
 test("main requires an up-to-date PR, resolved reviews and the GitHub Actions gate", () => {
@@ -393,17 +403,18 @@ test("native jobs consume one shared mobile build and have no release credential
 test("the required check has no paths filter, enforces hardening contracts, and gates release jobs", () => {
   const read = (name) => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
   const ci = read("ci");
-  assert.match(ci, /pull_request:\s+branches: \[main\]/);
-  assert.match(ci, /push:\s+branches: \[main\]/);
+  assert.match(ci, /pull_request:\s+branches: \[main, "release\/\*"\]/);
+  assert.match(ci, /push:\s+branches: \[main, "release\/\*"\]/);
   assert.doesNotMatch(ci, /merge_group:/);
   assert.doesNotMatch(ci, /paths(-ignore)?:/);
   // Plan job must stay lightweight (no pnpm install) so downstream jobs fan out immediately.
   const planSection = ci.slice(ci.indexOf("  plan:"), ci.indexOf("  check:"));
   assert.doesNotMatch(planSection, /\.\/\.github\/actions\/setup/);
-  // PR verify restores Turbo cache read-only; only main writes back.
+  // PR verify restores Turbo cache read-only; main and release branches write back.
   assert.match(ci, /actions\/cache\/restore@v6/);
-  // Gitleaks and ffmpeg caches plus browser smoke are wired into CI.
-  assert.match(ci, /GITLEAKS_CACHE_DIR=/);
+  // Gitleaks (incremental on PRs) and ffmpeg caches plus browser smoke are wired into CI.
+  assert.match(ci, /GITLEAKS_CACHE_DIR="\$HOME\/\.cache\/ramulus-ci\/gitleaks"/);
+  assert.match(ci, /GITLEAKS_LOG_OPTS:/);
   assert.match(ci, /install-ffmpeg\.sh/);
   assert.match(ci, /--browser-smoke/);
   assert.match(
@@ -428,12 +439,7 @@ test("the required check has no paths filter, enforces hardening contracts, and 
   );
   assert.doesNotMatch(alert, /actions\/checkout/);
   assert.equal(existsSync(new URL("../../.github/workflows/branch.yml", import.meta.url)), false);
-  for (const [file, job] of [
-    ["release-desktop", "preflight"],
-    ["release-mobile", "web-bundle"],
-    ["npm-stage", "stage"],
-  ]) {
-    assert.ok(read(file).includes(`  ${job}:\n    needs: revision`));
-    assert.ok(read(file).includes("uses: ./.github/workflows/require-ci.yml"));
-  }
+  // Release and mobile workflows verify CI gate before signed distribution.
+  assert.match(read("release"), /node scripts\/release-candidate\.mjs/);
+  assert.match(read("release-mobile"), /node scripts\/ci\/release\.mjs/);
 });

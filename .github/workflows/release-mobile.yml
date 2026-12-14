@@ -1,11 +1,12 @@
 name: Release Mobile
 
 on:
-  push:
-    tags:
-      - "mobile-v*"
   workflow_dispatch:
     inputs:
+      version:
+        description: "Unified release version without v prefix (e.g. 0.2.0 or 0.2.0-beta.1). Leave empty for unsigned rehearsal."
+        type: string
+        default: ""
       platform:
         description: "Target mobile platform to build"
         type: choice
@@ -35,22 +36,21 @@ env:
   GRADLE_VERSION: "8.14.3"
 
 jobs:
-  revision:
-    uses: ./.github/workflows/require-ci.yml
-    with:
-      distributing: ${{ github.event_name == 'push' || inputs.require_signing || inputs.upload_testflight }}
-
   web-bundle:
-    needs: revision
     name: Build & Verify @ramulus/mobile Web Bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      marketing_version: ${{ steps.version.outputs.marketing }}
     steps:
-      - name: Require main for signed builds
+      - name: Require main or release/* for signed builds
         if: inputs.require_signing || inputs.upload_testflight
-        run: '[[ "$GITHUB_REPOSITORY" == ramulus-ai/ramulus && "$GITHUB_REF" == refs/heads/main ]]'
+        run: |
+          [[ "$GITHUB_REPOSITORY" == ramulus-ai/ramulus ]]
+          [[ "$GITHUB_REF_NAME" == main || "$GITHUB_REF_NAME" =~ ^release/[a-zA-Z0-9._-]+$ ]]
       - name: Validate TestFlight target
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_testflight == true && inputs.platform == 'android' }}
+        if: ${{ inputs.upload_testflight == true && inputs.platform == 'android' }}
         run: |
           echo "::error::TestFlight upload requires the iOS or all target."
           exit 1
@@ -60,7 +60,33 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify commit CI gate for signed builds
+        if: inputs.require_signing || inputs.upload_testflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: node scripts/ci/release.mjs
+      - name: Resolve unified mobile version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_VERSION" ]]; then
+            node --input-type=module - "$INPUT_VERSION" <<'JS'
+            import { releaseVersion } from "./scripts/release-version.mjs";
+            releaseVersion(`v${process.argv[2]}`);
+            JS
+            ver="$INPUT_VERSION"
+          else
+            ver="0.0.0-dev"
+          fi
+          marketing="${ver%%-*}"
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "marketing=$marketing" >> "$GITHUB_OUTPUT"
+          echo "VITE_RAMULUS_RELEASE_VERSION=$ver" >> "$GITHUB_ENV"
       - name: Scan release history for credentials
+        if: inputs.require_signing || inputs.upload_testflight
         run: bash scripts/scan-release-history.sh
 
       - name: Setup pnpm
@@ -105,6 +131,7 @@ jobs:
         with:
           name: ramulus-mobile-web-dist
           if-no-files-found: error
+          overwrite: true
           retention-days: 7
           path: apps/mobile/dist
 
@@ -112,7 +139,7 @@ jobs:
     environment: ${{ inputs.require_signing && 'release-signing' || 'unsigned-build' }}
     name: Build Android (APK / AAB)
     needs: web-bundle
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android' }}
+    if: inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -204,7 +231,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ inputs.require_signing && secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_KEY_PASSWORD: ${{ inputs.require_signing && secrets.ANDROID_KEY_PASSWORD || '' }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
-          ANDROID_VERSION_NAME: ${{ github.ref_name }}
+          ANDROID_VERSION_NAME: ${{ needs.web-bundle.outputs.version }}
         run: |
           set -euo pipefail
           GRADLE_CMD="gradle"
@@ -245,6 +272,13 @@ jobs:
             done
           fi
           node scripts/verify-package.mjs android/app/build/outputs/{apk/**/*.apk,bundle/**/*.aab}
+          if [ "${ANDROID_SIGNING_READY}" = "true" ] && [ "${{ needs.web-bundle.outputs.version }}" != "0.0.0-dev" ]; then
+            rel_dir="android/app/build/outputs/release-named"
+            mkdir -p "${rel_dir}"
+            cp "${APK[0]}" "${rel_dir}/Ramulus-${{ needs.web-bundle.outputs.version }}-android.apk"
+            cp "${AAB[0]}" "${rel_dir}/Ramulus-${{ needs.web-bundle.outputs.version }}-android.aab"
+            (cd "${rel_dir}" && sha256sum "Ramulus-${{ needs.web-bundle.outputs.version }}-android.apk" "Ramulus-${{ needs.web-bundle.outputs.version }}-android.aab" > SHA256SUMS)
+          fi
 
       - name: Clean up temporary Android keystore
         if: always()
@@ -255,10 +289,12 @@ jobs:
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ramulus-mobile-android-${{ env.ARTIFACT_REF }}
-          if-no-files-found: warn
+          name: ramulus-mobile-android-${{ needs.web-bundle.outputs.version }}
+          if-no-files-found: error
+          overwrite: true
           retention-days: 14
           path: |
+            apps/mobile/android/app/build/outputs/release-named/*
             apps/mobile/android/app/build/outputs/apk/**/*.apk
             apps/mobile/android/app/build/outputs/bundle/**/*.aab
             apps/mobile/android/app/build/outputs/android-release-dependencies.txt
@@ -269,7 +305,7 @@ jobs:
       ipa_sha256: ${{ steps.export.outputs.sha256 }}
     name: Build iOS (Simulator / Signed Archive)
     needs: web-bundle
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'ios' }}
+    if: inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -395,6 +431,7 @@ jobs:
               -destination "generic/platform=iOS" \
               -archivePath "${OUT_DIR}/Ramulus.xcarchive" \
               DEVELOPMENT_TEAM="${APPLE_TEAM_ID}" \
+              MARKETING_VERSION="${{ needs.web-bundle.outputs.marketing_version }}" \
               CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
               CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
               RAMULUS_PROFILE_App="${IOS_PROFILE_APP}" \
@@ -477,8 +514,9 @@ jobs:
       - name: Upload iOS artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ramulus-mobile-ios-${{ env.ARTIFACT_REF }}
+          name: ramulus-mobile-ios-${{ needs.web-bundle.outputs.version }}
           if-no-files-found: error
+          overwrite: true
           retention-days: 14
           path: |
             ${{ runner.temp }}/ios-out/export/*.ipa
@@ -486,9 +524,9 @@ jobs:
             ${{ runner.temp }}/ios-out/DerivedData/Build/Products/**/*.app
 
   testflight:
-    needs: ios
-    if: inputs.upload_testflight && github.ref == 'refs/heads/main' && github.repository == 'ramulus-ai/ramulus'
-    environment: testflight
+    needs: [web-bundle, ios]
+    if: inputs.upload_testflight && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')) && github.repository == 'ramulus-ai/ramulus'
+    environment: mobile-store
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -499,15 +537,14 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - name: Confirm TestFlight approval and main CI
+      - name: Verify commit CI gate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/promote.mjs approval testflight
-          node scripts/ci/release.mjs
+          RELEASE_BRANCH: ${{ github.ref_name }}
+        run: node scripts/ci/release.mjs
       - uses: actions/download-artifact@v8
         with:
-          name: ramulus-mobile-ios-main
+          name: ramulus-mobile-ios-${{ needs.web-bundle.outputs.version }}
           path: ${{ runner.temp }}/ios-download
       - name: Verify the reviewed IPA
         env:

@@ -1,0 +1,94 @@
+name: Post-Release Distribution
+
+run-name: Post-Release · ${{ github.event.release.tag_name || inputs.tag }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to retry or resync (e.g. v0.2.0)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: post-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  distribute:
+    name: Publish npm (OIDC), sync Cloudflare channels.json, and verify
+    if: github.repository == 'ramulus-ai/ramulus'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # Do NOT set `registry-url:` here: setup-node writes `_authToken=${NODE_AUTH_TOKEN}`
+      # into ~/.npmrc, which breaks npm 11 OIDC Trusted Publishing when NODE_AUTH_TOKEN is unset.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Verify tag grammar and published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          gh release verify "$RELEASE_TAG" -R "$GITHUB_REPOSITORY"
+      - name: Install workspace dependencies for immutable-tag SDK packing
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Publish all 5 public npm packages via OIDC Trusted Publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-publish-npm.mjs "$RELEASE_TAG"
+      - name: Sync channels.json to Cloudflare KV and notify ramulus.dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_RELEASES_KV_NAMESPACE_ID: ${{ secrets.CLOUDFLARE_RELEASES_KV_NAMESPACE_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SITE_DEPLOY_HOOK_URL: ${{ secrets.SITE_DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/channels"
+          mkdir -p "$dir"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir "$dir" \
+            --pattern "channels.json"
+          node scripts/release-cloudflare.mjs "$dir"
+      - name: Verify published npm dist-tags, OIDC attestations, and releases.ramulus.dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_CONFIGURED: ${{ secrets.CLOUDFLARE_ACCOUNT_ID != '' && secrets.CLOUDFLARE_RELEASES_KV_NAMESPACE_ID != '' && secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          dist_tag=$([[ "$version" == *-beta.* ]] && echo "beta" || echo "latest")
+          channel=$([[ "$version" == *-beta.* ]] && echo "beta" || echo "stable")
+          for pkg in ramulus-ai @ramulus-ai/sdk @ramulus-ai/relay @ramulus-ai/plugin-sdk @ramulus-ai/create-plugin; do
+            observed=$(npm view "${pkg}@${version}" version --registry=https://registry.npmjs.org/)
+            [[ "$observed" == "$version" ]]
+            tag_ver=$(npm view "${pkg}" "dist-tags.${dist_tag}" --registry=https://registry.npmjs.org/)
+            [[ "$tag_ver" == "$version" ]]
+            attest_url=$(npm view "${pkg}@${version}" dist.attestations.url --registry=https://registry.npmjs.org/)
+            [[ "$attest_url" == https://* ]]
+          done
+          if [[ "$CLOUDFLARE_CONFIGURED" == true ]]; then
+            live_ver=$(curl -fsSL --retry 3 "https://releases.ramulus.dev/${channel}.json" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(d.version ?? "");')
+            [[ "$live_ver" == "$version" ]]
+          fi
+          echo "Verified ${RELEASE_TAG}: all 5 npm packages published on @${dist_tag} with OIDC provenance, GitHub Release immutable, and releases.ramulus.dev/${channel}.json live." >> "$GITHUB_STEP_SUMMARY"

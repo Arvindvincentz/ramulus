@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Linux x64 CI. Keep the scanner outside the source tree and verify before execution.
+# Scans full history (HEAD) by default; set GITLEAKS_LOG_OPTS="<base>..HEAD" for incremental PR scans.
 set -euo pipefail
-if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
+log_opts="${GITLEAKS_LOG_OPTS:-HEAD}"
+if [[ "$log_opts" == "HEAD" && $(git rev-parse --is-shallow-repository) != false ]]; then
   echo "History scan requires a full checkout" >&2
   exit 1
 fi
@@ -30,14 +32,15 @@ fi
 tar -xzf "$scan_dir/gitleaks.tgz" -C "$scan_dir" gitleaks
 # The root cannot record its own commit ID. Bind reviewed findings to its exact
 # file contents before materializing normal, commit-specific fingerprints.
-root=$(git rev-list --max-parents=0 --first-parent HEAD)
 ignore="$scan_dir/.gitleaksignore"
 cp .gitleaksignore "$ignore"
-while IFS=: read -r marker path rule line; do
-  [[ "$marker" == "# root-blob "* ]] || continue
-  blob=$(git rev-parse --verify "$root:$path")
-  if [[ "$marker" == "# root-blob $blob" ]]; then
-    printf '%s:%s:%s:%s\n' "$root" "$path" "$rule" "$line" >> "$ignore"
-  fi
-done < .gitleaksignore
-"$scan_dir/gitleaks" git --gitleaks-ignore-path "$ignore" --no-banner --redact=100 --log-opts=HEAD .
+if root=$(git rev-list --max-parents=0 --first-parent HEAD 2>/dev/null) && [[ -n "$root" ]]; then
+  while IFS=: read -r marker path rule line; do
+    [[ "$marker" == "# root-blob "* ]] || continue
+    blob=$(git rev-parse --verify "$root:$path" 2>/dev/null || true)
+    if [[ -n "$blob" && "$marker" == "# root-blob $blob" ]]; then
+      printf '%s:%s:%s:%s\n' "$root" "$path" "$rule" "$line" >> "$ignore"
+    fi
+  done < .gitleaksignore
+fi
+"$scan_dir/gitleaks" git --gitleaks-ignore-path "$ignore" --no-banner --redact=100 --log-opts="$log_opts" .

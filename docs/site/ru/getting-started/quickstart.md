@@ -16,12 +16,12 @@ order: 2
 Установите Node.js 24.x (начиная с 24.22.2) и `tar`, затем выполните команду для [пакета npm](https://www.npmjs.com/package/ramulus-ai), чтобы открыть рабочую среду в браузере.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 Программа использует уже подключённый локальный Host или загружает и проверяет сборку для macOS (arm64 или x64), Windows x64 или Linux (arm64 или x64) с glibc. Пока Host работает на переднем плане, оставьте терминал открытым.
 
-**Установите локальное PWA.** Выберите «Настройки → Общие → Установить Ramulus» и подтвердите установку в браузере. Используйте тот же профиль браузера и порт. Чтобы перейти в фоновый режим, остановите Host на переднем плане сочетанием Ctrl+C, выполните `npx --yes --ignore-scripts ramulus-ai@beta pwa`, проверьте адрес и подтвердите запуск.
+**Установите локальное PWA.** Выберите «Настройки → Общие → Установить Ramulus» и подтвердите установку в браузере. Используйте тот же профиль браузера и порт. Чтобы перейти в фоновый режим, остановите Host на переднем плане сочетанием Ctrl+C, выполните `npx --yes --ignore-scripts ramulus-ai pwa`, проверьте адрес и подтвердите запуск.
 
 Добавьте `serve` в конце команды, чтобы запустить Host без браузера. С параметром `app .` откроется текущая папка в настольном приложении или запустится установщик.
 
@@ -30,7 +30,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 Откройте [ramulus.app](https://ramulus.app) в браузере или как установленное PWA. Если есть приглашение, выберите «Подключить компьютер». Для первого запуска на этом компьютере скопируйте команду в терминал.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 В локальном окне добавьте папку проекта.
@@ -66,13 +66,13 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 [Руководство по серверу](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
-[desktop]: https://github.com/ramulus-ai/ramulus/releases
-[android]: https://github.com/ramulus-ai/ramulus/releases
-[linux]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[desktop]: https://ramulus.dev/ru/download/
+[android]: https://releases.ramulus.dev/download/stable/android-apk
+[linux]: https://ramulus.dev/ru/download/#portable-linux
+[linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
+[linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256
+[linux-x64]: https://releases.ramulus.dev/download/stable/portable-linux-x64
+[linux-x64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-x64.sha256
 
 ## Linux через SSH
 
@@ -83,13 +83,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 В другом сеансе SSH выполните команду ниже. В личном браузере откройте только одноразовую ссылку, начинающуюся с `http://127.0.0.1:14317/pair#`.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 Оставьте туннель открытым, а публичный порт закрытым. Затем заходите на <http://127.0.0.1:14317> в том же браузере. Для остановки службы переднего плана нажмите Ctrl+C.

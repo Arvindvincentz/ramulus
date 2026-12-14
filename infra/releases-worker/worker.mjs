@@ -1,0 +1,194 @@
+// Cloudflare Worker for `releases.ramulus.dev`.
+// Phase 1: serves `channels.json` / `stable.json` / `beta.json` from Cloudflare KV (falling back
+// to the latest GitHub Release if KV has not been populated yet) and 302-redirects `/download/*`
+// and `/v<version>/<file>` to GitHub Releases.
+// Future Phase 2: bind an R2 bucket as `RELEASES_R2` to stream `/v<version>/<file>` directly with
+// zero egress fees — zero client or URL changes required.
+
+const REPO = "ramulus-ai/ramulus";
+const GITHUB_DOWNLOADS = `https://github.com/${REPO}/releases/download/`;
+const JSON_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "public, max-age=60, stale-while-revalidate=300",
+  "access-control-allow-origin": "*",
+};
+
+async function readChannels(env) {
+  if (env.RELEASES_KV) {
+    const stored = await env.RELEASES_KV.get("channels.json");
+    if (stored) return JSON.parse(stored);
+  }
+  const latest = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+    headers: { "user-agent": "ramulus-releases-worker", accept: "application/vnd.github+json" },
+  });
+  if (!latest.ok) return null;
+  const release = await latest.json();
+  const asset = release.assets?.find((a) => a.name === "channels.json");
+  if (!asset?.browser_download_url) return null;
+  const res = await fetch(asset.browser_download_url, {
+    headers: { "user-agent": "ramulus-releases-worker" },
+  });
+  if (!res.ok) return null;
+  return await res.json();
+}
+
+function resolveDownloadAsset(entry, rawTarget) {
+  if (!entry) return null;
+  const isChecksum = rawTarget.endsWith(".sha256");
+  const target = isChecksum ? rawTarget.slice(0, -7) : rawTarget;
+
+  let asset = null;
+  if (target === "linux-driver-source") {
+    asset = entry.desktop?.linuxDriverSource ?? null;
+  } else if (entry.desktop?.installers?.[target]) {
+    asset = entry.desktop.installers[target];
+  } else if (target.startsWith("portable-")) {
+    asset = entry.host?.portable?.[target.slice("portable-".length)] ?? null;
+  } else if (target.startsWith("host-")) {
+    asset = entry.host?.targets?.[target.slice("host-".length)] ?? null;
+  } else if (target === "android-apk") {
+    asset = entry.mobile?.android?.apk ?? null;
+  } else if (target === "ios-testflight" && !isChecksum) {
+    const url = entry.mobile?.ios?.testflightUrl ?? entry.mobile?.ios?.appStoreUrl ?? null;
+    return url ? { kind: "redirect", location: url } : null;
+  }
+
+  if (!asset?.url) return null;
+  if (isChecksum) {
+    if (typeof asset.sha256 === "string" && /^[a-f0-9]{64}$/.test(asset.sha256) && typeof asset.name === "string") {
+      return { kind: "checksum", body: `${asset.sha256}  ${asset.name}\n` };
+    }
+    return { kind: "redirect", location: `${GITHUB_DOWNLOADS}${entry.tag}/SHA256SUMS` };
+  }
+  return { kind: "redirect", location: asset.url };
+}
+
+function renderWindowsInstallScript(defaultChannel = "stable") {
+  const safeChannel = defaultChannel === "beta" ? "beta" : "stable";
+  return [
+    `param([ValidateSet("stable", "beta")][string]$Channel = "${safeChannel}")`,
+    '$ErrorActionPreference = "Stop"',
+    "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12",
+    '$manifest = Invoke-RestMethod -Uri "https://releases.ramulus.dev/channels.json" -TimeoutSec 20',
+    "$entry = $manifest.channels.$Channel",
+    'if (-not $entry -or -not $entry.desktop -or -not $entry.desktop.installers."win-x64") {',
+    '  throw "No Windows installer found for channel: $Channel"',
+    "}",
+    '$asset = $entry.desktop.installers."win-x64"',
+    'if ($asset.name -notmatch "^Ramulus-[0-9]+\\.[0-9]+\\.[0-9]+(?:-beta\\.[0-9]+)?-win-x64\\.exe$") {',
+    '  throw "Unexpected Windows installer filename: $($asset.name)"',
+    "}",
+    'if ($asset.url -notmatch "^https://(github\\.com/ramulus-ai/ramulus/releases/download|releases\\.ramulus\\.dev)/") {',
+    '  throw "Untrusted Windows installer URL: $($asset.url)"',
+    "}",
+    'if ($asset.sha256 -notmatch "^[a-f0-9]{64}$") { throw "Invalid SHA-256 digest in release manifest" }',
+    "$dest = Join-Path $env:TEMP $asset.name",
+    'Write-Host "Downloading $($asset.name) ($Channel)..."',
+    "Invoke-WebRequest -Uri $asset.url -OutFile $dest -UseBasicParsing",
+    "try {",
+    "  $actualSize = (Get-Item -LiteralPath $dest).Length",
+    '  if ($actualSize -ne [int64]$asset.size) { throw "Size mismatch: expected $($asset.size), got $actualSize" }',
+    "  $actualHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash.ToLowerInvariant()",
+    '  if ($actualHash -ne $asset.sha256.ToLowerInvariant()) { throw "SHA-256 verification failed for $($asset.name)" }',
+    "} catch {",
+    "  Remove-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue",
+    "  throw",
+    "}",
+    'Write-Host "SHA-256 verified ($actualHash). Launching Ramulus installer..."',
+    "Start-Process -FilePath $dest",
+    "",
+  ].join("\n");
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: { "access-control-allow-origin": "*", "access-control-allow-methods": "GET, HEAD, OPTIONS" },
+      });
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (path === "/channels.json" || path === "/stable.json" || path === "/beta.json") {
+      const manifest = await readChannels(env);
+      if (!manifest) return new Response(JSON.stringify({ error: "Release manifest unavailable" }), { status: 503, headers: JSON_HEADERS });
+      if (path === "/channels.json") {
+        return new Response(JSON.stringify(manifest, null, 2), { status: 200, headers: JSON_HEADERS });
+      }
+      const channel = path === "/beta.json" ? "beta" : "stable";
+      const data = manifest.channels?.[channel];
+      if (!data) return new Response(JSON.stringify({ error: `No ${channel} release` }), { status: 404, headers: JSON_HEADERS });
+      return new Response(
+        JSON.stringify({ schema: 1, updatedAt: manifest.updatedAt, channel, ...data }, null, 2),
+        { status: 200, headers: JSON_HEADERS },
+      );
+    }
+
+    if (path === "/install.ps1") {
+      const requested = url.searchParams.get("channel") === "beta" ? "beta" : "stable";
+      return new Response(request.method === "HEAD" ? null : renderWindowsInstallScript(requested), {
+        status: 200,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          "access-control-allow-origin": "*",
+        },
+      });
+    }
+
+    const dlMatch = /^\/download\/(stable|beta)\/([a-z0-9._-]+)$/.exec(path);
+    if (dlMatch) {
+      const [, channel, target] = dlMatch;
+      const manifest = await readChannels(env);
+      const resolved = resolveDownloadAsset(manifest?.channels?.[channel], target);
+      if (!resolved) return new Response("Download target not found", { status: 404 });
+      if (resolved.kind === "checksum") {
+        return new Response(request.method === "HEAD" ? null : resolved.body, {
+          status: 200,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "public, max-age=60, stale-while-revalidate=300",
+            "access-control-allow-origin": "*",
+          },
+        });
+      }
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: resolved.location,
+          "cache-control": "public, max-age=60, stale-while-revalidate=300",
+        },
+      });
+    }
+
+    const assetMatch = /^\/(v\d+\.\d+\.\d+(?:-beta\.\d+)?)\/([a-zA-Z0-9][a-zA-Z0-9._-]+)$/.exec(path);
+    if (assetMatch) {
+      const [, tag, filename] = assetMatch;
+      if (env.RELEASES_R2) {
+        const obj = await env.RELEASES_R2.get(`${tag}/${filename}`);
+        if (obj) {
+          const headers = new Headers();
+          obj.writeHttpMetadata(headers);
+          headers.set("etag", obj.httpEtag);
+          headers.set("cache-control", "public, max-age=31536000, immutable");
+          return new Response(request.method === "HEAD" ? null : obj.body, { status: 200, headers });
+        }
+      }
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: `${GITHUB_DOWNLOADS}${tag}/${filename}`,
+          "cache-control": "public, max-age=300",
+        },
+      });
+    }
+
+    return new Response("Not Found", { status: 404 });
+  },
+};

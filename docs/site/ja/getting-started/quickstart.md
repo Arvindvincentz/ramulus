@@ -16,12 +16,12 @@ order: 2
 Node.js 24.x（24.22.2 以降）と `tar` を用意し、[npm ランチャー](https://www.npmjs.com/package/ramulus-ai) を実行すると、ブラウザーでワークベンチが開きます。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 接続済みのローカル Host があれば再利用し、なければ対応する Host をダウンロードして検証します。対応環境は macOS（arm64 または x64）、Windows x64、glibc 版 Linux（arm64 または x64） です。Host がフォアグラウンドで動作している間は、ターミナルを開いたままにしてください。
 
-**ローカル PWA のインストール**。「設定 → 一般 → Ramulus をインストール」を選び、ブラウザーで確認します。次回も同じブラウザープロファイルとポートを使用してください。バックグラウンドで実行するには、Ctrl+C でフォアグラウンドの Host を停止し、`npx --yes --ignore-scripts ramulus-ai@beta pwa` を実行して、表示されたアドレスを確認してから承認します。
+**ローカル PWA のインストール**。「設定 → 一般 → Ramulus をインストール」を選び、ブラウザーで確認します。次回も同じブラウザープロファイルとポートを使用してください。バックグラウンドで実行するには、Ctrl+C でフォアグラウンドの Host を停止し、`npx --yes --ignore-scripts ramulus-ai pwa` を実行して、表示されたアドレスを確認してから承認します。
 
 コマンドの末尾に `serve` を付けると、ブラウザーを開かずに起動します。`app .` を付けるとデスクトップ版で現在のフォルダーを開き、未インストールの場合はインストーラーを起動します。
 
@@ -30,7 +30,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 [ramulus.app](https://ramulus.app) をブラウザーまたはインストール済みの PWA で開きます。招待がある場合は「パソコンをペアリング」を選びます。このパソコンで初めて使う場合は次のコマンドをターミナルで実行します。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 開いたローカルのワークベンチでプロジェクトフォルダーを追加します。
@@ -66,13 +66,13 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 [サーバーガイド](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
-[desktop]: https://github.com/ramulus-ai/ramulus/releases
-[android]: https://github.com/ramulus-ai/ramulus/releases
-[linux]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[desktop]: https://ramulus.dev/ja/download/
+[android]: https://releases.ramulus.dev/download/stable/android-apk
+[linux]: https://ramulus.dev/ja/download/#portable-linux
+[linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
+[linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256
+[linux-x64]: https://releases.ramulus.dev/download/stable/portable-linux-x64
+[linux-x64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-x64.sha256
 
 ## SSH 経由で Linux に接続
 
@@ -83,13 +83,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 別の SSH セッションで次のコマンドを実行します。自分のブラウザで `http://127.0.0.1:14317/pair#` から始まる使い捨てリンクだけを開きます。
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 トンネルを維持し、外部にポートを公開しないでください。次回から同じブラウザで <http://127.0.0.1:14317> を開きます。Ctrl+C でフォアグラウンドサービスを停止できます。

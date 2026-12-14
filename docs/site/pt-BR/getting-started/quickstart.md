@@ -16,12 +16,12 @@ Você pode [iniciar um PWA local com npm](#npm), parear um computador em [ramulu
 Com Node.js 24.x (a partir de 24.22.2) e `tar`, execute o [iniciador do npm](https://www.npmjs.com/package/ramulus-ai) para abrir o ambiente de trabalho no navegador.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 O iniciador reutiliza um Host local conectado ou baixa e verifica a versão para macOS (arm64 ou x64), Windows x64 ou Linux (arm64 ou x64) com glibc. Mantenha o terminal aberto enquanto o Host estiver em primeiro plano.
 
-**Instale o PWA local.** Selecione **Configurações → Geral → Instalar o Ramulus** e confirme no navegador. Use o mesmo perfil e a mesma porta nas próximas vezes. Para executar em segundo plano, pare o Host em primeiro plano com Ctrl+C, execute `npx --yes --ignore-scripts ramulus-ai@beta pwa` e confira o endereço antes de confirmar.
+**Instale o PWA local.** Selecione **Configurações → Geral → Instalar o Ramulus** e confirme no navegador. Use o mesmo perfil e a mesma porta nas próximas vezes. Para executar em segundo plano, pare o Host em primeiro plano com Ctrl+C, execute `npx --yes --ignore-scripts ramulus-ai pwa` e confira o endereço antes de confirmar.
 
 Acrescente `serve` ao fim do comando para iniciar o Host sem abrir o navegador. Use `app .` para abrir a pasta atual no aplicativo para desktop ou iniciar o instalador.
 
@@ -30,7 +30,7 @@ Acrescente `serve` ao fim do comando para iniciar o Host sem abrir o navegador. 
 Abra [ramulus.app](https://ramulus.app) no navegador ou no PWA instalado. Se já tiver um convite, selecione **Parear um computador**. Para começar neste computador, copie o comando a seguir e execute-o no terminal.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 Adicione a pasta do projeto na janela local.
@@ -66,13 +66,13 @@ Encaminhe a porta 14317 com o comando SSH abaixo. Na primeira conexão, execute 
 
 [Guia do servidor](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
-[desktop]: https://github.com/ramulus-ai/ramulus/releases
-[android]: https://github.com/ramulus-ai/ramulus/releases
-[linux]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[desktop]: https://ramulus.dev/pt-BR/download/
+[android]: https://releases.ramulus.dev/download/stable/android-apk
+[linux]: https://ramulus.dev/pt-BR/download/#portable-linux
+[linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
+[linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256
+[linux-x64]: https://releases.ramulus.dev/download/stable/portable-linux-x64
+[linux-x64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-x64.sha256
 
 ## Linux via SSH
 
@@ -83,13 +83,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 Em outra sessão SSH, execute o comando abaixo. No seu navegador pessoal, abra apenas o link de uso único que começa com `http://127.0.0.1:14317/pair#`.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 Mantenha o túnel aberto e a porta pública fechada. Depois, acesse <http://127.0.0.1:14317> no mesmo navegador. Ctrl+C encerra o serviço em primeiro plano.

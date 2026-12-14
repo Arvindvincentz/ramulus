@@ -1,14 +1,18 @@
 import { createHash } from "node:crypto";
+import { RAMULUS_URLS } from "@ramulus/core";
 import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 
+const channelsFeed = RAMULUS_URLS.channelsManifest;
 const releases = "https://api.github.com/repos/ramulus-ai/ramulus/releases?per_page=100";
-const downloads = "https://github.com/ramulus-ai/ramulus/releases/download/";
+const githubDownloads = "https://github.com/ramulus-ai/ramulus/releases/download/";
+const releasesDownloads = `${RAMULUS_URLS.releases}/`;
 export const releaseVersionPattern =
   /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-beta\.(0|[1-9]\d{0,8}))?$/;
 
 export interface ReleaseAsset {
   version: string;
   url: string;
+  fallbackUrl?: string;
   size: number;
   digest: string;
 }
@@ -44,12 +48,48 @@ export function standaloneName() {
   return name;
 }
 
+function targetKey() {
+  return standaloneName().replace("@ramulus-ai/host-", "");
+}
+
 type Release = {
   tag_name?: string;
   draft?: boolean;
   prerelease?: boolean;
   immutable?: boolean;
   assets?: { name: string; size: number; digest: string; browser_download_url: string }[];
+};
+
+type ChannelAssetEntry = {
+  name?: unknown;
+  url?: unknown;
+  fallbackUrl?: unknown;
+  size?: unknown;
+  sha256?: unknown;
+};
+
+type ChannelEntry = {
+  version?: unknown;
+  tag?: unknown;
+  desktop?: {
+    version?: unknown;
+    tag?: unknown;
+    desktopHostProtocol?: unknown;
+  };
+  host?: {
+    version?: unknown;
+    tag?: unknown;
+    desktopHostProtocol?: unknown;
+    targets?: Record<string, ChannelAssetEntry>;
+  };
+};
+
+export type ChannelsManifest = {
+  schema?: unknown;
+  channels?: {
+    stable?: ChannelEntry | null;
+    beta?: ChannelEntry | null;
+  };
 };
 
 type ReleaseSource = "npm" | "desktop" | "desktop-host";
@@ -63,38 +103,130 @@ function desktopChecksum(file: string) {
   return `${file}.desktop-v${DESKTOP_HOST_PROTOCOL}.sha256`;
 }
 
-/** Desktop Host releases require an explicit, immutable, per-platform compatibility declaration.
- * An unmarked npm release is never an offer to replace the Desktop-managed Host. */
+export function isTrustedDownloadUrl(url: string, version: string, file: string): boolean {
+  return (
+    url === `${releasesDownloads}v${version}/${file}` ||
+    url === `${githubDownloads}v${version}/${file}` ||
+    url === `${githubDownloads}npm-v${version}/${file}`
+  );
+}
+
+function parseTag(tagName: string, allowedPrefixes: readonly string[]): { prefix: string; version: string } | null {
+  for (const prefix of allowedPrefixes) {
+    if (!tagName.startsWith(prefix)) continue;
+    const version = tagName.slice(prefix.length);
+    if (releaseVersionPattern.test(version)) return { prefix, version };
+  }
+  return null;
+}
+
+function validateChannelAsset(entry: ChannelAssetEntry | undefined, version: string, file: string): ReleaseAsset {
+  if (
+    !entry ||
+    entry.name !== file ||
+    typeof entry.url !== "string" ||
+    !isTrustedDownloadUrl(entry.url, version, file) ||
+    typeof entry.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(entry.sha256) ||
+    typeof entry.size !== "number" ||
+    !Number.isSafeInteger(entry.size) ||
+    entry.size <= 0 ||
+    entry.size > 1024 ** 3
+  )
+    throw new ReleaseError("integrity");
+  let fallbackUrl: string | undefined;
+  if (entry.fallbackUrl !== undefined && entry.fallbackUrl !== null) {
+    if (typeof entry.fallbackUrl !== "string" || !isTrustedDownloadUrl(entry.fallbackUrl, version, file))
+      throw new ReleaseError("integrity");
+    fallbackUrl = entry.fallbackUrl;
+  }
+  return {
+    version,
+    url: entry.url,
+    ...(fallbackUrl ? { fallbackUrl } : {}),
+    size: entry.size,
+    digest: entry.sha256,
+  };
+}
+
+/** Primary release selector backed by `https://releases.ramulus.dev/channels.json`. */
+export function selectChannelRelease(
+  manifest: ChannelsManifest | null | undefined,
+  current: string,
+  source: ReleaseSource,
+): Update | null {
+  if (!manifest || manifest.schema !== 1 || typeof manifest.channels !== "object" || manifest.channels === null) {
+    throw new ReleaseError("integrity");
+  }
+  const allowBeta = current.includes("-beta.");
+  const entries: Array<{ channel: "stable" | "beta"; data: ChannelEntry }> = [];
+  if (manifest.channels.stable) entries.push({ channel: "stable", data: manifest.channels.stable });
+  if (allowBeta && manifest.channels.beta) entries.push({ channel: "beta", data: manifest.channels.beta });
+
+  const pickDesktop = (): { kind: "desktop"; version: string } | null => {
+    const candidates = entries.flatMap(({ channel, data }) => {
+      const version = data.desktop?.version;
+      if (typeof version !== "string") return [];
+      if (!releaseVersionPattern.test(version) || (channel === "stable" && version.includes("-beta.")))
+        throw new ReleaseError("integrity");
+      if (compareReleases(version, current) <= 0) return [];
+      return [version];
+    });
+    const best = candidates.sort((a, b) => compareReleases(b, a))[0];
+    return best ? { kind: "desktop", version: best } : null;
+  };
+
+  if (source === "desktop") return pickDesktop();
+
+  const hostCandidates = entries.flatMap(({ channel, data }) => {
+    const host = data.host;
+    if (!host || typeof host.version !== "string") return [];
+    const version = host.version;
+    if (!releaseVersionPattern.test(version) || (channel === "stable" && version.includes("-beta.")))
+      throw new ReleaseError("integrity");
+    if (compareReleases(version, current) <= 0) return [];
+    if (source === "desktop-host" && host.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL) return [];
+    return [{ version, host }];
+  });
+
+  const bestHost = hostCandidates.sort((a, b) => compareReleases(b.version, a.version))[0];
+  if (!bestHost) return source === "desktop-host" ? pickDesktop() : null;
+
+  const file = archiveName(bestHost.version);
+  const raw = bestHost.host.targets?.[targetKey()];
+  const asset = validateChannelAsset(raw, bestHost.version, file);
+  return { kind: "download", version: bestHost.version, asset };
+}
+
+/** GitHub Releases fallback selector supporting unified `v*` and legacy `npm-v*` releases. */
 export function selectRelease(feed: Release[], current: string, source: ReleaseSource): Update | null {
-  const prefix = source === "desktop" ? "v" : "npm-v";
+  const prefixes = source === "desktop" ? (["v"] as const) : (["v", "npm-v"] as const);
   const newer = feed
     .flatMap((entry) => {
-      if (
-        entry?.immutable !== true ||
-        entry.draft !== false ||
-        typeof entry.tag_name !== "string" ||
-        !entry.tag_name.startsWith(prefix)
-      )
-        return [];
-      const version = entry.tag_name.slice(prefix.length);
-      if (!releaseVersionPattern.test(version) || compareReleases(version, current) <= 0) return [];
+      if (entry?.immutable !== true || entry.draft !== false || typeof entry.tag_name !== "string") return [];
+      const parsed = parseTag(entry.tag_name, prefixes);
+      if (!parsed) return [];
+      const { prefix, version } = parsed;
+      if (compareReleases(version, current) <= 0) return [];
       if (entry.prerelease !== version.includes("-beta.") || (!current.includes("-beta.") && entry.prerelease))
         return [];
-      if (
-        source === "desktop-host" &&
-        !entry.assets?.some((item) => item?.name === desktopChecksum(archiveName(version)))
-      )
-        return [];
-      return [{ entry, version }];
+      const file = archiveName(version);
+      if (source === "npm" && prefix === "v" && !entry.assets?.some((item) => item?.name?.endsWith(".tgz"))) return [];
+      if (source === "desktop-host" && !entry.assets?.some((item) => item?.name === desktopChecksum(file))) return [];
+      return [{ entry, prefix, version }];
     })
-    .sort((a, b) => compareReleases(b.version, a.version))[0];
+    .sort((a, b) => {
+      const order = compareReleases(b.version, a.version);
+      if (order !== 0) return order;
+      return a.prefix === "v" ? -1 : 1;
+    })[0];
   if (!newer) return source === "desktop-host" ? selectRelease(feed, current, "desktop") : null;
-  const { entry, version } = newer;
+  const { entry, prefix, version } = newer;
   if (source === "desktop") return { kind: "desktop" as const, version };
   const file = archiveName(version);
   const matches = entry.assets?.filter((item) => item?.name === file);
   const asset = matches?.length === 1 ? matches[0] : null;
-  const url = `${downloads}npm-v${version}/${file}`;
+  const url = `${githubDownloads}${prefix}${version}/${file}`;
   if (
     !asset ||
     asset.browser_download_url !== url ||
@@ -124,17 +256,102 @@ export function selectRelease(feed: Release[], current: string, source: ReleaseS
   };
 }
 
-export async function checkRelease(current: string, source: ReleaseSource) {
-  const response = await fetch(releases, { signal: AbortSignal.timeout(15_000), redirect: "error" });
-  if (!response.ok || !response.body) throw new ReleaseError("download");
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    size += chunk.length;
-    if (size > 8 * 1024 ** 2) throw new ReleaseError("integrity");
-    parts.push(chunk);
+async function fetchBytesBounded(
+  url: string,
+  timeoutMs: number,
+  maxBytes: number,
+  allowTrustedRedirect = false,
+): Promise<Buffer> {
+  let currentUrl = url;
+  for (let hop = 0; hop < 3; hop += 1) {
+    const response = await fetch(currentUrl, {
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: allowTrustedRedirect ? "manual" : "error",
+    });
+    if (allowTrustedRedirect && response.status >= 300 && response.status < 400) {
+      const next = response.headers.get("location");
+      if (!next) throw new ReleaseError("integrity");
+      const parsed = new URL(next, currentUrl);
+      if (
+        parsed.protocol !== "https:" ||
+        !["github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"].includes(
+          parsed.hostname,
+        )
+      ) {
+        throw new ReleaseError("integrity");
+      }
+      currentUrl = parsed.toString();
+      continue;
+    }
+    if (!response.ok || !response.body) throw new ReleaseError("download");
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > maxBytes) throw new ReleaseError("integrity");
+      parts.push(chunk);
+    }
+    return Buffer.concat(parts);
   }
-  const feed = JSON.parse(Buffer.concat(parts).toString("utf8"));
+  throw new ReleaseError("integrity");
+}
+
+async function fetchJsonBounded(url: string, timeoutMs: number, maxBytes: number): Promise<unknown> {
+  const bytes = await fetchBytesBounded(url, timeoutMs, maxBytes, false);
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new ReleaseError("integrity");
+  }
+}
+
+async function fetchReleaseChannelsAsset(feed: Release[], current: string): Promise<ChannelsManifest | null> {
+  const allowBeta = current.includes("-beta.");
+  const candidates = feed
+    .flatMap((entry) => {
+      if (entry?.immutable !== true || entry.draft !== false || typeof entry.tag_name !== "string") return [];
+      const parsed = parseTag(entry.tag_name, ["v"]);
+      if (!parsed) return [];
+      if (entry.prerelease !== parsed.version.includes("-beta.") || (!allowBeta && entry.prerelease)) return [];
+      const asset = entry.assets?.find((item) => item?.name === "channels.json");
+      if (!asset) return [];
+      return [{ tag: entry.tag_name, version: parsed.version, asset }];
+    })
+    .sort((a, b) => compareReleases(b.version, a.version));
+  const newest = candidates[0];
+  if (!newest) return null;
+  const { tag, asset } = newest;
+  if (
+    asset.browser_download_url !== `${githubDownloads}${tag}/channels.json` ||
+    !/^sha256:[a-f0-9]{64}$/.test(asset.digest) ||
+    !Number.isSafeInteger(asset.size) ||
+    asset.size <= 0 ||
+    asset.size > 2 * 1024 ** 2
+  ) {
+    throw new ReleaseError("integrity");
+  }
+  const bytes = await fetchBytesBounded(asset.browser_download_url, 10_000, 2 * 1024 ** 2, true);
+  if (bytes.length !== asset.size || createHash("sha256").update(bytes).digest("hex") !== asset.digest.slice(7)) {
+    throw new ReleaseError("integrity");
+  }
+  try {
+    return JSON.parse(bytes.toString("utf8")) as ChannelsManifest;
+  } catch {
+    throw new ReleaseError("integrity");
+  }
+}
+
+export async function checkRelease(current: string, source: ReleaseSource) {
+  try {
+    const manifest = (await fetchJsonBounded(channelsFeed, 8_000, 2 * 1024 ** 2)) as ChannelsManifest;
+    return selectChannelRelease(manifest, current, source);
+  } catch (error) {
+    if (error instanceof ReleaseError && error.reason === "integrity") throw error;
+    // Fall back to GitHub Releases when channels.json is unavailable or not yet deployed.
+  }
+  const feed = await fetchJsonBounded(releases, 15_000, 8 * 1024 ** 2);
   if (!Array.isArray(feed) || feed.length > 100) throw new ReleaseError("integrity");
-  return selectRelease(feed, current, source);
+  const fromRelease = await fetchReleaseChannelsAsset(feed as Release[], current);
+  if (fromRelease) return selectChannelRelease(fromRelease, current, source);
+  return selectRelease(feed as Release[], current, source);
 }

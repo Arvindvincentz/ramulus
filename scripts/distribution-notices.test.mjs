@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { distributionNotices, npmNotices } from "./distribution-notices.mjs";
+import { distributionNotices, npmNotices, toolVersions } from "./distribution-notices.mjs";
 
 import { isExpressionAllowed, reviewedException } from "./license-policy.mjs";
 
@@ -140,4 +140,21 @@ test("SPDX choices preserve grouping, mandatory terms, exact exceptions and synt
   assert.ok(reviewedException("elkjs@0.12.2", "EPL-2.0 OR GPL-3.0-or-later"));
   assert.equal(reviewedException("khroma@2.1.0", "GPL-3.0"), null);
   assert.equal(reviewedException("elkjs@0.12.3", "EPL-2.0 OR GPL-3.0-or-later"), null);
+});
+
+test("runtime-pins.json stays aligned with distribution notices and license supplements", () => {
+  const pins = JSON.parse(readFileSync(new URL("./runtime-pins.json", import.meta.url), "utf8"));
+  assert.equal(pins.uv.version, toolVersions.uv);
+  assert.equal(pins.rg.version, toolVersions.rg);
+  assert.ok(existsSync(new URL(`./licenses/uv-${pins.uv.version}.txt`, import.meta.url)));
+  assert.ok(existsSync(new URL(`./licenses/ripgrep-${pins.rg.version}.txt`, import.meta.url)));
+  const expectedTargets = ["darwin-arm64", "darwin-x64", "linux-arm64-gnu", "linux-x64-gnu", "win32-x64"];
+  for (const tool of ["uv", "rg"]) {
+    assert.deepEqual(Object.keys(pins[tool].targets).sort(), expectedTargets);
+    for (const target of expectedTargets) {
+      const entry = pins[tool].targets[target];
+      assert.ok(typeof entry.target === "string" && entry.target.length > 0);
+      assert.match(entry.sha256, /^[a-f0-9]{64}$/);
+    }
+  }
 });

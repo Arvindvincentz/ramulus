@@ -2,13 +2,13 @@
 
 # Ramulus for npm
 
-With Node.js 24.x (24.22.2 or later) and `tar`, run [Ramulus on npm](https://www.npmjs.com/package/ramulus-ai) to open the local Workbench in your browser. Keep the `@beta` tag. The package named `ramulus` belongs to a different project. Add `--help` to inspect the commands first.
+With Node.js 24.x (24.22.2 or later) and `tar`, run [Ramulus on npm](https://www.npmjs.com/package/ramulus-ai) to open the local Workbench in your browser. Use `@beta` only if you want prerelease builds. The package named `ramulus` belongs to a different project. Add `--help` to inspect the commands first.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
-One npm package covers the Workbench and server. For a persistent command, run `npm install -g --ignore-scripts ramulus-ai@beta`. Desktop includes its own CLI.
+One npm package covers the Workbench and server. For a persistent command, run `npm install -g --ignore-scripts ramulus-ai`. Desktop includes its own CLI.
 
 ## Install the Workbench as a PWA
 
@@ -19,7 +19,7 @@ Choose **Settings → General → Install Ramulus** in the Workbench and confirm
 For background operation, stop the foreground Host with Ctrl+C and run the command below. With a global install you can also run `ramulus-ai pwa`.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta pwa
+npx --yes --ignore-scripts ramulus-ai pwa
 ```
 
 1. Check the displayed Host directory and address. Type `y` to start the background Host. Pressing Enter cancels. The launcher reuses an existing verified standalone Host and leaves Desktop alone. If it reports a foreground Host, keep that Host's terminal open or stop it and repeat the command.
@@ -35,7 +35,7 @@ Use `ramulus-ai service status` to check the Host. Review `ramulus-ai service st
 Open [ramulus.app](https://ramulus.app) on your computer or launch its installed PWA. If your Host is already running, pair using its device invitation. To get started on this computer, run the following in a local terminal.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 The browser opens the local Workbench. Leave the foreground Host's terminal open. On first use, add your project folder locally.
@@ -47,13 +47,13 @@ The shortcut works on the same computer. Use the same browser profile and allow 
 
 For [Web maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance), use a managed standalone service. Stop a foreground Host in its terminal first. Keep the same port and profile, run `ramulus-ai service install`, review the target and confirm with `ramulus-ai service apply ID`. Enable maintenance for the paired device on the computer. Web updates change the selected native service and its bundled Workbench for that profile. The global npm launcher and ramulus.app update independently.
 
-The native Host archive can also serve a compatible Desktop installation. Publishing its `.desktop-v1.sha256` companion is a [separate platform compatibility decision](../../docs/en/engineering/releases.md#npm-packages). An archive without that declaration remains available to the standalone updater only.
+The native Host archive can also serve a compatible Desktop installation when `channels.json` declares a matching `desktopHostProtocol` ([release scopes](../../docs/en/engineering/releases.md#release-scopes)). An archive without a Desktop protocol match remains available to the standalone updater only.
 
 ## Commands and runtime
 
 Run `ramulus-ai web` locally or `ramulus-ai --port 14317 serve` for an independent server. To migrate an existing server, stop the old process and keep its port and profile. On Linux without Node, use the [portable Host](#linux-over-ssh).
 
-The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and glibc Linux on ARM64 or x64. If the npm registry is unavailable, get `ramulus-ai-<version>.tgz` from an `npm-v` release on [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases). Verify SHA-256 against `SHA256SUMS` from that release, then run `npm install -g --ignore-scripts ./FILE` with the downloaded filename in place of `FILE`.
+The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and glibc Linux on ARM64 or x64. If the npm registry is unavailable, get `ramulus-ai-<version>.tgz` from the unified `v*` release on [GitHub Releases](https://github.com/ramulus-ai/ramulus/releases) (or `https://releases.ramulus.dev/channels.json`). Verify SHA-256 against `SHA256SUMS` from that release, then run `npm install -g --ignore-scripts ./FILE` with the downloaded filename in place of `FILE`.
 
 | Command | Effect |
 | --- | --- |
@@ -67,7 +67,7 @@ The standalone Host supports macOS on Apple silicon and Intel, Windows x64 and g
 | `ramulus-ai service install` | Stage a standalone Host and review starting the background service. Confirm with `ramulus-ai service apply ID`. This does not register a system login item. |
 | `ramulus-ai service status` | Inspect the independent service. Use `service start`, `service stop` or `service restart` to review changes before applying them. |
 | `ramulus-ai doctor` | Inspect the local environment. Run `ramulus-ai cli --help` for project, terminal and Agent commands. |
-| `ramulus-ai update` | Check immutable npm releases on GitHub. Use `update --install` for an existing global npm install. Desktop updates separately. |
+| `ramulus-ai update` | Check `releases.ramulus.dev/channels.json` (with immutable GitHub Releases fallback). Use `update --install` for an existing global npm install. Desktop updates separately. |
 
 Use `ramulus-ai --port 15317 serve` to explicitly select a separate profile. Repeat the same option before other commands. Default standalone data lives at `~/.ramulus-host-preview/14317`. Use a dedicated private absolute directory in `RAMULUS_NPM_HOME` to override it. Standalone Host listens on loopback. Stop it with Ctrl+C in foreground mode. Closing an already connected client leaves an existing service running. No Agent accounts or credits are included.
 
@@ -75,7 +75,7 @@ The launcher downloads a matching release archive only on demand, checks size an
 
 If `doctor` reports `runtime_missing`, check whether the standalone Host is running. Use `ramulus-ai serve` to fetch and start it on demand. If you explicitly stopped a background service, review `ramulus-ai service start` instead.
 
-Desktop downloads are pinned to the reviewed installer version in the package. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases) for platform limits, including Apple notarization and Windows signing status.
+Desktop downloads verify exact SHA-256 digests from `releases.ramulus.dev/channels.json` (falling back to the pinned release assets in the package). On Windows without Node, `irm https://releases.ramulus.dev/install.ps1 | iex` also downloads and SHA-256-verifies the per-user installer directly without browser Mark-of-the-Web prompts. Check the [release notes](https://github.com/ramulus-ai/ramulus/releases) for Apple notarization and Windows signing status.
 
 ## Linux over SSH
 
@@ -86,13 +86,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 In another SSH session, run the command below. Open only the one-time link starting with `http://127.0.0.1:14317/pair#` in your own browser.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 Keep the tunnel open. Leave the public port closed. Return to <http://127.0.0.1:14317> in the same browser. Keep the foreground service running until you stop it with Ctrl+C.

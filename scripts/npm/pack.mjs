@@ -5,6 +5,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -25,11 +26,48 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const writeJson = (path, data) => writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const native = /^ramulus-ai-host-(darwin-(?:arm64|x64)|win32-(?:arm64|x64)|linux-(?:arm64|x64)-(?:gnu|musl))-/;
+const installerPattern = /^Ramulus-[\w.-]+\.(?:dmg|exe|AppImage|rpm|deb)$/;
 
-export function releaseAssets(dir, version, desktop) {
-  const assets = readJson(desktop);
-  if (!assets.length || !assets.every((a) => /^Ramulus-[\w.-]+\.(?:dmg|exe|AppImage|rpm|deb)$/.test(a.name)))
-    throw new Error("Expected Desktop installers");
+function loadDesktopAssets(desktopSource, version) {
+  if (!desktopSource) return [];
+  const resolved = resolve(desktopSource);
+  if (!existsSync(resolved)) return [];
+  if (lstatSync(resolved).isDirectory()) {
+    const found = [];
+    const visit = (dir) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) visit(full);
+        else if (entry.isFile() && installerPattern.test(entry.name) && entry.name.startsWith(`Ramulus-${version}-`)) {
+          const bytes = readFileSync(full);
+          found.push({
+            name: entry.name,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+            size: bytes.length,
+            url: `${downloads}v${version}/${entry.name}`,
+          });
+        }
+      }
+    };
+    visit(resolved);
+    return found;
+  }
+  const parsed = readJson(resolved);
+  if (Array.isArray(parsed)) {
+    if (!parsed.every((a) => installerPattern.test(a.name))) throw new Error("Expected Desktop installers");
+    return parsed;
+  }
+  if (parsed?.schema === 1 && parsed?.channels) {
+    const channel = version.includes("-beta.") ? "beta" : "stable";
+    const installers =
+      parsed.channels?.[channel]?.desktop?.installers ?? parsed.channels?.stable?.desktop?.installers ?? {};
+    return Object.values(installers);
+  }
+  throw new Error("Unexpected Desktop asset source");
+}
+
+export function releaseAssets(dir, version, desktopSource) {
+  const assets = loadDesktopAssets(desktopSource, version);
   const seen = new Set();
   for (const file of readdirSync(dir, { withFileTypes: true })) {
     const match = file.name.match(native);
@@ -66,7 +104,7 @@ export function releaseAssets(dir, version, desktop) {
       name: file.name,
       sha256: createHash("sha256").update(bytes).digest("hex"),
       size: bytes.length,
-      url: `${downloads}npm-v${version}/${file.name}`,
+      url: `${downloads}v${version}/${file.name}`,
     });
   }
   if (!seen.size) throw new Error("Build and smoke-test native Host archives before the launcher");
@@ -116,8 +154,7 @@ function pack(dir, out, version, target) {
   if (target === "github" && native.test(meta.filename)) {
     const manifest = readJson(join(dir, "host/build-manifest.json"));
     const protocol = manifest.desktopHostProtocol;
-    // Publishing this companion file explicitly opts the exact Host archive into Desktop updates.
-    // A pre-staged, legacy runtime without the compatibility declaration remains standalone only.
+    // Companion checksum lets GitHub-only fallback verify Desktop Host compatibility offline.
     if (protocol !== undefined) {
       if (
         !Number.isSafeInteger(protocol) ||
@@ -181,7 +218,9 @@ async function buildLauncher(stage, version, assets) {
     type: "module",
     license: "Apache-2.0",
     homepage: "https://ramulus.dev",
+    bugs: { url: "https://github.com/ramulus-ai/ramulus/issues" },
     repository: { type: "git", url: "git+https://github.com/ramulus-ai/ramulus.git", directory: "scripts/npm" },
+    keywords: ["ramulus", "ai", "coding-agent", "workbench", "cli", "acp", "local-first"],
     engines: { node: ">=24.22.2" },
     bin: { "ramulus-ai": "./launcher/main.mjs" },
     publishConfig: { access: "public" },
@@ -219,27 +258,9 @@ async function main() {
       await buildDeveloper({ root, dir: stage, version });
       for (const folder of readdirSync(stage)) pack(join(stage, folder), out, version, "npm");
     } else {
-      const assets = releaseAssets(
-        resolve(values.hosts ?? out),
-        version,
-        values.desktop ?? join(base, "desktop-assets.json"),
-      );
+      const assets = releaseAssets(resolve(values.hosts ?? out), version, values.desktop);
       const dir = await buildLauncher(stage, version, assets);
       pack(dir, out, version, "npm");
-      // Installed Beta 2 servers look up this exact filename on GitHub for offline updates.
-      // Reuse the compiled launcher and keep the private update archive out of npm staging.
-      const file = join(dir, "package.json");
-      const pkg = readJson(file);
-      delete pkg.publishConfig;
-      writeJson(file, {
-        ...pkg,
-        name: "@ramulus-ai/host",
-        private: true,
-        bin: { "ramulus-host": "./launcher/main.mjs" },
-      });
-      const updates = join(out, "github-only");
-      mkdirSync(updates, { recursive: true });
-      pack(dir, updates, version, "github");
     }
   } finally {
     if (existsSync(stage)) rmSync(stage, { recursive: true, force: true });

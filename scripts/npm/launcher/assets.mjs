@@ -15,6 +15,8 @@ export const zh = /^(zh|yue)/i.test(
 );
 export const t = (en, cn) => (zh ? cn : en);
 export const downloads = "https://github.com/ramulus-ai/ramulus/releases/download/";
+export const releasesOrigin = "https://releases.ramulus.dev/";
+export const channelsManifestUrl = `${releasesOrigin}channels.json`;
 export const cacheRoot = process.env.RAMULUS_NPM_CACHE || join(homedir(), ".ramulus-ai");
 
 export async function privateDir(dir) {
@@ -26,8 +28,20 @@ export async function privateDir(dir) {
   }
 }
 
-export function validateAsset({ name, sha256, size, url }) {
-  const tag = url?.slice(downloads.length).split("/")[0];
+export function isTrustedAssetUrl(url, name) {
+  if (typeof url !== "string") return false;
+  if (url.startsWith(downloads)) {
+    const tag = url.slice(downloads.length).split("/")[0];
+    return /^(npm-)?v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag) && url === `${downloads}${tag}/${name}`;
+  }
+  if (url.startsWith(releasesOrigin)) {
+    const tag = url.slice(releasesOrigin.length).split("/")[0];
+    return /^v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag) && url === `${releasesOrigin}${tag}/${name}`;
+  }
+  return false;
+}
+
+export function validateAsset({ name, sha256, size, url, fallbackUrl }) {
   if (
     typeof name !== "string" ||
     !/^[a-zA-Z0-9][\w.-]+$/.test(name) ||
@@ -35,8 +49,8 @@ export function validateAsset({ name, sha256, size, url }) {
     !Number.isSafeInteger(size) ||
     size <= 0 ||
     size > 1024 ** 3 ||
-    !/^(npm-)?v\d+\.\d+\.\d+(-beta\.\d+)?$/.test(tag) ||
-    url !== `${downloads}${tag}/${name}`
+    !isTrustedAssetUrl(url, name) ||
+    (fallbackUrl !== undefined && fallbackUrl !== null && !isTrustedAssetUrl(fallbackUrl, name))
   ) {
     throw new Error(t("Invalid release manifest.", "发行清单无效。"));
   }
@@ -50,14 +64,25 @@ async function matches(path, asset) {
   return hash.digest("hex") === asset.sha256;
 }
 
+async function fetchUrlBody(url) {
+  const result = await fetch(url, { signal: AbortSignal.timeout(300000) });
+  if (!result.ok || !result.url.startsWith("https://")) throw new Error(`HTTP ${result.status}`);
+  return result.body;
+}
+
 async function source(asset, dir) {
   if (dir) {
     if (!isAbsolute(dir)) throw new Error(t("Use an absolute offline directory.", "请提供离线文件的绝对目录。"));
     return createReadStream(join(dir, asset.name));
   }
-  const result = await fetch(asset.url, { signal: AbortSignal.timeout(300000) });
-  if (!result.ok || !result.url.startsWith("https://")) throw new Error(`HTTP ${result.status}`);
-  return result.body;
+  try {
+    return await fetchUrlBody(asset.url);
+  } catch (error) {
+    if (asset.fallbackUrl && asset.fallbackUrl !== asset.url) {
+      return await fetchUrlBody(asset.fallbackUrl);
+    }
+    throw error;
+  }
 }
 
 export async function fetchAsset(asset, root = cacheRoot, dir = process.env.RAMULUS_NPM_OFFLINE_DIR) {

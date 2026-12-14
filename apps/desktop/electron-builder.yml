@@ -100,6 +100,7 @@ dmg:
 
 win:
   icon: ../../design/assets/brand/ramulus.ico
+  requestedExecutionLevel: asInvoker
   target: [nsis]
 
 # Assisted per-user installer by default (no UAC prompt), with optional directory change

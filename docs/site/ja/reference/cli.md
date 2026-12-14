@@ -16,7 +16,7 @@ order: 1
 [クイックスタート](../getting-started/quickstart.md#npm)に従ってインストールしたら、以下の例の先頭にある `ramulus` を `ramulus-ai cli` に置き換えてください。npm の `ramulus` は別のプロジェクトです。
 
 ```sh
-npm install -g --ignore-scripts ramulus-ai@beta
+npm install -g --ignore-scripts ramulus-ai
 ```
 
 最初のコマンドを実行したまま、別のターミナルで残りの 2 つを実行します。ペアリングリンクは共有しないでください。

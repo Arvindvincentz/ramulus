@@ -12,7 +12,8 @@ const json = (file) => JSON.parse(text(file));
 const supplement = (file) => text(join(import.meta.dirname, "licenses", file));
 
 // Upstream archive tags and license files must move together.
-export const toolVersions = { uv: "0.8.3", rg: "14.1.1" };
+const runtimePins = json(join(import.meta.dirname, "runtime-pins.json"));
+export const toolVersions = { uv: runtimePins.uv.version, rg: runtimePins.rg.version };
 
 // Some published archives omit the monorepo license. Keep grants scoped to
 // reviewed versions. MIT's permission and warranty text accompanies every build.

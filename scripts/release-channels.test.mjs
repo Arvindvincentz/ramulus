@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import worker from "../infra/releases-worker/worker.mjs";
+import {
+  buildChannelsManifest,
+  PUBLIC_NPM_PACKAGES,
+  updateMobileChannel,
+  validateChannelsManifest,
+  writeSha256Sums,
+} from "./release-channels.mjs";
+
+function populateReleaseDir(dir, version, includeDesktop = true) {
+  const files = new Map();
+  const add = (name, content = `fixture:${name}`) => {
+    const full = join(dir, name);
+    writeFileSync(full, content);
+    files.set(name, full);
+  };
+  if (includeDesktop) {
+    for (const suffix of [
+      "-mac-arm64.dmg",
+      "-mac-x64.dmg",
+      "-win-x64.exe",
+      "-linux-x86_64.AppImage",
+      "-linux-amd64.deb",
+      "-linux-x86_64.rpm",
+    ]) {
+      add(`Ramulus-${version}${suffix}`);
+    }
+    add("Ramulus-computer-source.tar.gz");
+  }
+  for (const target of ["darwin-arm64", "darwin-x64", "win32-x64", "linux-x64-gnu", "linux-arm64-gnu"]) {
+    add(`ramulus-ai-host-${target}-${version}.tgz`);
+  }
+  for (const portable of ["linux-x64", "linux-arm64"]) {
+    add(`ramulus-ai-host-${portable}-gnu-${version}.tar.gz`);
+  }
+  add(`ramulus-ai-${version}.tgz`);
+  return files;
+}
+
+test("buildChannelsManifest assembles full releases, preserves Desktop on host-npm fast patches, and updates mobile", (t) => {
+  const fullDir = mkdtempSync(join(tmpdir(), "channels-full-"));
+  const patchDir = mkdtempSync(join(tmpdir(), "channels-patch-"));
+  const apkDir = mkdtempSync(join(tmpdir(), "channels-apk-"));
+  t.after(() => {
+    rmSync(fullDir, { recursive: true, force: true });
+    rmSync(patchDir, { recursive: true, force: true });
+    rmSync(apkDir, { recursive: true, force: true });
+  });
+
+  const fullFiles = populateReleaseDir(fullDir, "0.2.0", true);
+  const fullManifest = buildChannelsManifest({
+    version: "0.2.0",
+    channel: "stable",
+    scope: "full",
+    summary: "Unified release pipeline",
+    signing: { mac: true, win: false },
+    desktopHostProtocol: 1,
+    filesMap: fullFiles,
+  });
+
+  assert.equal(fullManifest.schema, 1);
+  assert.equal(fullManifest.channels.stable.tag, "v0.2.0");
+  assert.equal(fullManifest.channels.stable.desktop.version, "0.2.0");
+  assert.equal(
+    fullManifest.channels.stable.desktop.installers["mac-arm64"].url,
+    "https://github.com/ramulus-ai/ramulus/releases/download/v0.2.0/Ramulus-0.2.0-mac-arm64.dmg",
+  );
+  assert.equal(fullManifest.channels.stable.host.version, "0.2.0");
+  assert.equal(fullManifest.channels.stable.host.desktopHostProtocol, 1);
+  assert.deepEqual(fullManifest.channels.stable.npm.packages, PUBLIC_NPM_PACKAGES);
+  assert.equal(fullManifest.channels.stable.npm.distTag, "latest");
+
+  // Fast host-npm patch bumps host + npm to 0.2.1 while retaining Desktop 0.2.0.
+  const patchFiles = populateReleaseDir(patchDir, "0.2.1", false);
+  const patched = buildChannelsManifest({
+    existing: fullManifest,
+    version: "0.2.1",
+    channel: "stable",
+    scope: "host-npm",
+    summary: "Fast Host fix",
+    desktopHostProtocol: 1,
+    filesMap: patchFiles,
+  });
+  assert.equal(patched.channels.stable.version, "0.2.1");
+  assert.equal(patched.channels.stable.desktop.version, "0.2.0");
+  assert.equal(patched.channels.stable.host.version, "0.2.1");
+  assert.equal(patched.channels.stable.npm.version, "0.2.1");
+
+  // Mobile update attaches Android APK + TestFlight without disturbing Desktop/Host/npm.
+  const apkPath = join(apkDir, "Ramulus-0.2.0-android.apk");
+  writeFileSync(apkPath, "apk-bytes");
+  const withMobile = updateMobileChannel({
+    existing: patched,
+    version: "0.2.0",
+    channel: "stable",
+    apkPath,
+    testflightUrl: "https://testflight.apple.com/join/example",
+  });
+  assert.equal(withMobile.channels.stable.mobile.android.version, "0.2.0");
+  assert.equal(
+    withMobile.channels.stable.mobile.android.apk.url,
+    "https://github.com/ramulus-ai/ramulus/releases/download/v0.2.0/Ramulus-0.2.0-android.apk",
+  );
+  assert.equal(withMobile.channels.stable.mobile.ios.testflightUrl, "https://testflight.apple.com/join/example");
+  assert.equal(withMobile.channels.stable.host.version, "0.2.1");
+
+  // Channel/version mismatches fail closed.
+  assert.throws(() =>
+    buildChannelsManifest({
+      version: "0.2.0-beta.1",
+      channel: "stable",
+      scope: "host-npm",
+      filesMap: patchFiles,
+    }),
+  );
+  assert.throws(() => validateChannelsManifest({ schema: 2, channels: {} }));
+
+  // SHA256SUMS skips nested .sha256 files and stays deterministic.
+  writeFileSync(join(fullDir, "ignored.sha256"), "skip");
+  const sumPath = join(fullDir, "SHA256SUMS");
+  const count = writeSha256Sums(fullDir, sumPath);
+  assert.equal(count, fullFiles.size);
+  const sumsText = readFileSync(sumPath, "utf8");
+  assert.ok(sumsText.includes("Ramulus-0.2.0-mac-arm64.dmg"));
+  assert.ok(!sumsText.includes("ignored.sha256"));
+});
+
+test("releases.ramulus.dev Cloudflare Worker serves channels.json, split feeds, and download redirects", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "worker-fixture-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = populateReleaseDir(dir, "0.2.0", true);
+  const manifest = buildChannelsManifest({
+    version: "0.2.0",
+    channel: "stable",
+    scope: "full",
+    filesMap: files,
+  });
+
+  const env = {
+    RELEASES_KV: {
+      async get(key) {
+        return key === "channels.json" ? JSON.stringify(manifest) : null;
+      },
+    },
+  };
+
+  const resChannels = await worker.fetch(new Request("https://releases.ramulus.dev/channels.json"), env);
+  assert.equal(resChannels.status, 200);
+  assert.equal(resChannels.headers.get("access-control-allow-origin"), "*");
+  assert.equal((await resChannels.json()).channels.stable.version, "0.2.0");
+
+  const resStable = await worker.fetch(new Request("https://releases.ramulus.dev/stable.json"), env);
+  assert.equal(resStable.status, 200);
+  assert.equal((await resStable.json()).tag, "v0.2.0");
+
+  const resBeta = await worker.fetch(new Request("https://releases.ramulus.dev/beta.json"), env);
+  assert.equal(resBeta.status, 404);
+
+  const resMac = await worker.fetch(new Request("https://releases.ramulus.dev/download/stable/mac-arm64"), env);
+  assert.equal(resMac.status, 302);
+  assert.equal(
+    resMac.headers.get("location"),
+    "https://github.com/ramulus-ai/ramulus/releases/download/v0.2.0/Ramulus-0.2.0-mac-arm64.dmg",
+  );
+
+  const resPortableSha = await worker.fetch(
+    new Request("https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256"),
+    env,
+  );
+  assert.equal(resPortableSha.status, 200);
+  assert.match(resPortableSha.headers.get("content-type") ?? "", /^text\/plain/);
+  assert.equal(
+    await resPortableSha.text(),
+    `${manifest.channels.stable.host.portable["linux-arm64"].sha256}  ramulus-ai-host-linux-arm64-gnu-0.2.0.tar.gz\n`,
+  );
+
+  const resWinSha = await worker.fetch(new Request("https://releases.ramulus.dev/download/stable/win-x64.sha256"), env);
+  assert.equal(resWinSha.status, 200);
+  assert.equal(
+    await resWinSha.text(),
+    `${manifest.channels.stable.desktop.installers["win-x64"].sha256}  Ramulus-0.2.0-win-x64.exe\n`,
+  );
+
+  const resPs1 = await worker.fetch(new Request("https://releases.ramulus.dev/install.ps1"), env);
+  assert.equal(resPs1.status, 200);
+  const ps1Text = await resPs1.text();
+  assert.match(ps1Text, /\$Channel = "stable"/);
+  assert.match(ps1Text, /Get-FileHash -LiteralPath \$dest -Algorithm SHA256/);
+
+  const resPs1Beta = await worker.fetch(new Request("https://releases.ramulus.dev/install.ps1?channel=beta"), env);
+  assert.equal(resPs1Beta.status, 200);
+  assert.match(await resPs1Beta.text(), /\$Channel = "beta"/);
+
+  const resAsset = await worker.fetch(
+    new Request("https://releases.ramulus.dev/v0.2.0/Ramulus-0.2.0-mac-arm64.dmg"),
+    env,
+  );
+  assert.equal(resAsset.status, 302);
+  assert.equal(
+    resAsset.headers.get("location"),
+    "https://github.com/ramulus-ai/ramulus/releases/download/v0.2.0/Ramulus-0.2.0-mac-arm64.dmg",
+  );
+});

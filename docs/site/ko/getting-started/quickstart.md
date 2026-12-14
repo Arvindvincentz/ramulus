@@ -16,12 +16,12 @@ order: 2
 Node.js 24.x(24.22.2 이상)와 `tar`를 준비하고 [npm 실행기](https://www.npmjs.com/package/ramulus-ai)를 실행하면 브라우저에서 워크벤치가 열립니다.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta
+npx --yes --ignore-scripts ramulus-ai
 ```
 
 실행기는 연결된 로컬 Host를 재사용하거나 운영 체제에 맞는 Host를 다운로드하고 검증합니다. macOS(arm64 또는 x64), Windows x64, glibc 기반 Linux(arm64 또는 x64)를 지원합니다. Host가 포그라운드에서 실행되는 동안 터미널을 열어 두세요.
 
-**로컬 PWA 설치**. 설정 → 일반 → Ramulus 설치를 선택하고 브라우저에서 확인하세요. 다음에도 같은 브라우저 프로필과 포트를 사용하세요. 백그라운드에서 실행하려면 Ctrl+C로 포그라운드 Host를 중지하고 `npx --yes --ignore-scripts ramulus-ai@beta pwa`를 실행한 다음 주소를 검토하고 승인하세요.
+**로컬 PWA 설치**. 설정 → 일반 → Ramulus 설치를 선택하고 브라우저에서 확인하세요. 다음에도 같은 브라우저 프로필과 포트를 사용하세요. 백그라운드에서 실행하려면 Ctrl+C로 포그라운드 Host를 중지하고 `npx --yes --ignore-scripts ramulus-ai pwa`를 실행한 다음 주소를 검토하고 승인하세요.
 
 명령 끝에 `serve`를 추가하면 브라우저를 열지 않고 실행합니다. `app .`을 추가하면 데스크톱 앱에서 현재 폴더를 열거나, 앱이 없으면 설치 프로그램을 실행합니다.
 
@@ -30,7 +30,7 @@ npx --yes --ignore-scripts ramulus-ai@beta
 브라우저나 설치된 PWA에서 [ramulus.app](https://ramulus.app)을 여세요. 초대가 있으면 컴퓨터 연결을 선택하세요. 이 컴퓨터에서 처음 시작한다면 아래 명령을 복사해 로컬 터미널에서 실행하세요.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta web --pair
+npx --yes --ignore-scripts ramulus-ai web --pair
 ```
 
 열린 로컬 워크벤치에서 프로젝트 폴더를 추가하세요.
@@ -66,13 +66,13 @@ sha256sum -c *.tar.gz.sha256 && tar -xzf ./*.tar.gz && cd ramulus-host && ./ramu
 
 [서버 가이드](https://github.com/ramulus-ai/ramulus/blob/main/scripts/npm/host/README.md)
 
-[desktop]: https://github.com/ramulus-ai/ramulus/releases
-[android]: https://github.com/ramulus-ai/ramulus/releases
-[linux]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-arm64.sha256]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64]: https://github.com/ramulus-ai/ramulus/releases
-[linux-x64.sha256]: https://github.com/ramulus-ai/ramulus/releases
+[desktop]: https://ramulus.dev/ko/download/
+[android]: https://releases.ramulus.dev/download/stable/android-apk
+[linux]: https://ramulus.dev/ko/download/#portable-linux
+[linux-arm64]: https://releases.ramulus.dev/download/stable/portable-linux-arm64
+[linux-arm64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-arm64.sha256
+[linux-x64]: https://releases.ramulus.dev/download/stable/portable-linux-x64
+[linux-x64.sha256]: https://releases.ramulus.dev/download/stable/portable-linux-x64.sha256
 
 ## SSH로 Linux 연결
 
@@ -83,13 +83,13 @@ ssh -o ExitOnForwardFailure=yes -L 127.0.0.1:14317:127.0.0.1:14317 user@server
 ```
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 serve
+npx --yes --ignore-scripts ramulus-ai --port 14317 serve
 ```
 
 다른 SSH 세션에서 아래 명령을 실행하세요. 본인 브라우저에서 `http://127.0.0.1:14317/pair#`로 시작하는 일회용 링크만 여세요.
 
 ```sh
-npx --yes --ignore-scripts ramulus-ai@beta --port 14317 host pair
+npx --yes --ignore-scripts ramulus-ai --port 14317 host pair
 ```
 
 터널을 유지하고 외부에 포트를 열지 마세요. 다음부터 같은 브라우저에서 <http://127.0.0.1:14317>에 접속하세요. Ctrl+C로 포그라운드 서비스를 중지할 수 있습니다.
