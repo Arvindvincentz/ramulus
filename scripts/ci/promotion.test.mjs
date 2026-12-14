@@ -121,18 +121,24 @@ test("unified release workflows enforce Draft -> Publish OIDC flow, SLSA attesta
   assert.match(release, /actions\/attest-build-provenance@v2/);
   assert.match(release, /subject-path: \$\{\{ steps\.assemble\.outputs\.subjects \}\}/);
   assert.match(release, /--draft/);
+  assert.match(
+    release,
+    /draft_review_url="\$\{draft_url\/\\\/releases\\\/tag\\\/untagged-\/\/releases\/edit\/untagged-\}"/,
+  );
   assert.match(release, /-name '\*\.sha256' -delete/);
   assert.doesNotMatch(release, /ramulus-developer-npm/);
   assert.doesNotMatch(release, /npm publish/);
   assert.match(release, /formatReleaseNotes/);
 
-  // post-release.yml checks out the immutable release tag, avoids setup-node registry-url OIDC trap, packs developer SDKs cleanly, uses environment: release + OIDC id-token: write, and verifies attestations + Cloudflare.
+  // post-release.yml checks out the immutable release tag, avoids setup-node registry-url OIDC trap, packs developer SDKs cleanly, uses environment: release + OIDC id-token: write, and verifies attestations (with async polling) + Cloudflare.
+  const publishScript = readFileSync(new URL("../release-publish-npm.mjs", import.meta.url), "utf8");
   assert.match(post, /release:\s+types: \[published\]/);
   assert.match(post, /ref: \$\{\{ env\.RELEASE_TAG \}\}/);
   assert.match(post, /environment: release/);
   assert.match(post, /id-token: write/);
   assert.doesNotMatch(post, /^\s*registry-url:/m);
-  assert.match(post, /dist\.attestations\.url/);
+  assert.match(post, /release-publish-npm\.mjs --verify "\$RELEASE_TAG"/);
+  assert.match(publishScript, /dist\?\.attestations\?\.url/);
   assert.match(post, /release-publish-npm\.mjs/);
   assert.match(post, /release-cloudflare\.mjs/);
   assert.doesNotMatch(post, /^\s*(?:NPM_TOKEN|NODE_AUTH_TOKEN):/m);

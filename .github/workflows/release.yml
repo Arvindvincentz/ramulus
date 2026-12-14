@@ -642,12 +642,16 @@ jobs:
             --notes-file "$notes_file" \
             --draft \
             "${prerelease_args[@]}" \
-            "$stage"/*)
+            "$stage"/* | tr -d '\r\n')
+          # GitHub's `/releases/tag/untagged-...` URL renders "The release is empty" for drafts;
+          # rewrite it to `/releases/edit/untagged-...` so maintainers open the review & publish view directly.
+          draft_review_url="${draft_url/\/releases\/tag\/untagged-//releases/edit/untagged-}"
 
           {
-            echo "## Draft Release ready: [$TAG]($draft_url)"
+            echo "## Draft Release ready: [$TAG]($draft_review_url)"
             echo ""
             echo "- Commit: \`$GITHUB_SHA\` · Scope: \`$SCOPE\` · Channel: \`$CHANNEL\`"
+            echo "- Review & publish: [$draft_review_url]($draft_review_url) · [All Releases](https://github.com/$GITHUB_REPOSITORY/releases)"
             echo "- **Next step (single human gate):** Review the Draft Release and click **Publish release** on GitHub."
             echo "- Publishing automatically seals the Immutable Release, publishes all 5 npm packages via OIDC (\`--provenance\`), updates \`releases.ramulus.dev/channels.json\`, and triggers \`ramulus.dev\`."
           } >> "$GITHUB_STEP_SUMMARY"

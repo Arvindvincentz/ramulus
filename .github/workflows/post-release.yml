@@ -26,7 +26,7 @@ jobs:
     if: github.repository == 'ramulus-ai/ramulus'
     environment: release
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -79,16 +79,18 @@ jobs:
           version="${RELEASE_TAG#v}"
           dist_tag=$([[ "$version" == *-beta.* ]] && echo "beta" || echo "latest")
           channel=$([[ "$version" == *-beta.* ]] && echo "beta" || echo "stable")
-          for pkg in ramulus-ai @ramulus-ai/sdk @ramulus-ai/relay @ramulus-ai/plugin-sdk @ramulus-ai/create-plugin; do
-            observed=$(npm view "${pkg}@${version}" version --registry=https://registry.npmjs.org/)
-            [[ "$observed" == "$version" ]]
-            tag_ver=$(npm view "${pkg}" "dist-tags.${dist_tag}" --registry=https://registry.npmjs.org/)
-            [[ "$tag_ver" == "$version" ]]
-            attest_url=$(npm view "${pkg}@${version}" dist.attestations.url --registry=https://registry.npmjs.org/)
-            [[ "$attest_url" == https://* ]]
-          done
           if [[ "$CLOUDFLARE_CONFIGURED" == true ]]; then
-            live_ver=$(curl -fsSL --retry 3 "https://releases.ramulus.dev/${channel}.json" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(d.version ?? "");')
-            [[ "$live_ver" == "$version" ]]
+            live_ver=""
+            for _ in $(seq 1 18); do
+              live_ver=$(curl -fsSL --retry 2 "https://releases.ramulus.dev/${channel}.json?nocache=$(date +%s)" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(d.version ?? "");' || true)
+              if [[ "$live_ver" == "$version" ]]; then break; fi
+              sleep 5
+            done
+            if [[ "$live_ver" != "$version" ]]; then
+              echo "Expected releases.ramulus.dev/${channel}.json version ${version}, got '${live_ver}'" >&2
+              exit 1
+            fi
           fi
+          node scripts/release-publish-npm.mjs --verify "$RELEASE_TAG" \
+            ramulus-ai @ramulus-ai/sdk @ramulus-ai/relay @ramulus-ai/plugin-sdk @ramulus-ai/create-plugin
           echo "Verified ${RELEASE_TAG}: all 5 npm packages published on @${dist_tag} with OIDC provenance, GitHub Release immutable, and releases.ramulus.dev/${channel}.json live." >> "$GITHUB_STEP_SUMMARY"

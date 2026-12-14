@@ -11,6 +11,7 @@ import {
   validateChannelsManifest,
   writeSha256Sums,
 } from "./release-channels.mjs";
+import { checkRegistryPackage, isAlreadyPublishedConflict, waitForPublishedPackages } from "./release-publish-npm.mjs";
 
 function populateReleaseDir(dir, version, includeDesktop = true) {
   const files = new Map();
@@ -204,5 +205,126 @@ test("releases.ramulus.dev Cloudflare Worker serves channels.json, split feeds, 
   assert.equal(
     resAsset.headers.get("location"),
     "https://github.com/ramulus-ai/ramulus/releases/download/v0.2.0/Ramulus-0.2.0-mac-arm64.dmg",
+  );
+});
+
+test("release-publish-npm detects idempotent conflicts and polls npm async processing until OIDC attestations appear", async () => {
+  assert.equal(isAlreadyPublishedConflict("npm error code EPUBLISHCONFLICT"), true);
+  assert.equal(
+    isAlreadyPublishedConflict(
+      "npm error 403 You cannot publish over the previously published versions: 0.1.1-beta.1.",
+    ),
+    true,
+  );
+  assert.equal(isAlreadyPublishedConflict("npm error code ENEEDAUTH"), false);
+  assert.equal(isAlreadyPublishedConflict("npm error 403 Forbidden - permission denied"), false);
+
+  const jsonResponse = (body, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    async json() {
+      return body;
+    },
+  });
+
+  // Single-package validation covers 404, async lag, dist-tag lag, missing attestation, and ready state.
+  assert.deepEqual(
+    await checkRegistryPackage({
+      pkg: "ramulus-ai",
+      version: "0.1.1-beta.1",
+      distTag: "beta",
+      fetchImpl: async () => jsonResponse({}, 404),
+    }),
+    { ok: false, exists: false, reason: "HTTP 404" },
+  );
+  assert.deepEqual(
+    await checkRegistryPackage({
+      pkg: "ramulus-ai",
+      version: "0.1.1-beta.1",
+      distTag: "beta",
+      fetchImpl: async () => jsonResponse({ "dist-tags": { beta: "0.1.0-beta.4" }, versions: { "0.1.0-beta.4": {} } }),
+    }),
+    { ok: false, exists: false, reason: "version not yet visible" },
+  );
+  assert.deepEqual(
+    await checkRegistryPackage({
+      pkg: "ramulus-ai",
+      version: "0.1.1-beta.1",
+      distTag: "beta",
+      fetchImpl: async () => jsonResponse({ "dist-tags": { beta: "0.1.0-beta.4" }, versions: { "0.1.1-beta.1": {} } }),
+    }),
+    { ok: false, exists: true, reason: "dist-tags.beta=0.1.0-beta.4" },
+  );
+  assert.deepEqual(
+    await checkRegistryPackage({
+      pkg: "ramulus-ai",
+      version: "0.1.1-beta.1",
+      distTag: "beta",
+      fetchImpl: async () => jsonResponse({ "dist-tags": { beta: "0.1.1-beta.1" }, versions: { "0.1.1-beta.1": {} } }),
+    }),
+    { ok: false, exists: true, reason: "missing OIDC attestation URL" },
+  );
+
+  // Polling handles staggered async completion and stops querying packages once verified.
+  let clock = 1_000;
+  const calls = new Map();
+  const fetchStaggered = async (url) => {
+    const pkg = decodeURIComponent(new URL(url).pathname.slice(1));
+    const count = (calls.get(pkg) ?? 0) + 1;
+    calls.set(pkg, count);
+    const readyAt = pkg === "ramulus-ai" ? 3 : 1;
+    if (count < readyAt) {
+      return jsonResponse({ "dist-tags": { beta: "0.1.0-beta.4" }, versions: {} });
+    }
+    return jsonResponse({
+      "dist-tags": { beta: "0.1.1-beta.1" },
+      versions: {
+        "0.1.1-beta.1": {
+          dist: {
+            attestations: {
+              url: `https://registry.npmjs.org/-/npm/v1/attestations/${encodeURIComponent(pkg)}@0.1.1-beta.1`,
+            },
+          },
+        },
+      },
+    });
+  };
+  const logs = [];
+  const verified = await waitForPublishedPackages({
+    packages: ["ramulus-ai", "@ramulus-ai/sdk"],
+    version: "0.1.1-beta.1",
+    distTag: "beta",
+    timeoutMs: 60_000,
+    intervalMs: 10_000,
+    fetchImpl: fetchStaggered,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(verified.size, 2);
+  assert.equal(calls.get("@ramulus-ai/sdk"), 1);
+  assert.equal(calls.get("ramulus-ai"), 3);
+  assert.ok(logs.some((line) => line.includes("Waiting for npm async processing (1/2 live")));
+
+  // Timeout fails clearly with the pending package names and last reasons.
+  let timeoutClock = 0;
+  await assert.rejects(
+    () =>
+      waitForPublishedPackages({
+        packages: ["ramulus-ai"],
+        version: "0.1.1-beta.1",
+        distTag: "beta",
+        timeoutMs: 15_000,
+        intervalMs: 10_000,
+        fetchImpl: async () => jsonResponse({ "dist-tags": {}, versions: {} }),
+        now: () => timeoutClock,
+        sleep: async (ms) => {
+          timeoutClock += ms;
+        },
+        log: () => {},
+      }),
+    /Timed out waiting for npm packages.*ramulus-ai \(version not yet visible\)/,
   );
 });
