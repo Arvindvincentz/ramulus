@@ -40,19 +40,21 @@ function CreateMatterDialog({
   const [busy, setBusy] = useState(false);
 
   return (
-    <div className="wiz-body">
-      <WizardSection title={t("common.name")}>
-        <input
-          className="input"
-          placeholder={t("pet.matters.newPlaceholder")}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </WizardSection>
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardSection title={t("common.name")}>
+          <input
+            className="input"
+            placeholder={t("pet.matters.newPlaceholder")}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </WizardSection>
 
-      <WizardSection title={t("pet.matters.newPrompt")}>
-        <textarea className="input" rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("pet.matters.newPrompt")}>
+          <textarea className="input" rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onClose}
@@ -86,14 +88,16 @@ function StartWorkerDialog({
   const [busy, setBusy] = useState(false);
 
   return (
-    <div className="wiz-body">
-      <WizardSection title={t("common.name")}>
-        <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
-      </WizardSection>
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardSection title={t("common.name")}>
+          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </WizardSection>
 
-      <WizardSection title={t("pet.worker.title")}>
-        <textarea className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("pet.worker.title")}>
+          <textarea className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} />
+        </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onClose}
@@ -134,33 +138,35 @@ function StartDelegationDialog({
   const selected = options.find((o) => o.petId === selectedTargetId) ?? options[0] ?? null;
 
   return (
-    <div className="wiz-body">
-      <WizardSection title={t("common.name")}>
-        <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
-      </WizardSection>
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardSection title={t("common.name")}>
+          <input className="input" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </WizardSection>
 
-      <WizardSection title={t("pet.delegate.title")}>
-        <WizardOptionGroup mode="radio" label={t("pet.delegate.title")}>
-          {options.map((tgt) => {
-            const fullPet = allPets.find((p) => p.petId === tgt.petId);
-            return (
-              <WizardOptionCard
-                key={tgt.petId}
-                selected={selectedTargetId === tgt.petId}
-                onSelect={() => setSelectedTargetId(tgt.petId)}
-                leading={<PetAvatar appearance={fullPet?.appearance ?? DEFAULT_PET_APPEARANCE} size={28} />}
-                title={tgt.name}
-                description={tgt.hostId}
-                compact
-              />
-            );
-          })}
-        </WizardOptionGroup>
-      </WizardSection>
+        <WizardSection title={t("pet.delegate.title")}>
+          <WizardOptionGroup mode="radio" label={t("pet.delegate.title")}>
+            {options.map((tgt) => {
+              const fullPet = allPets.find((p) => p.petId === tgt.petId);
+              return (
+                <WizardOptionCard
+                  key={tgt.petId}
+                  selected={selectedTargetId === tgt.petId}
+                  onSelect={() => setSelectedTargetId(tgt.petId)}
+                  leading={<PetAvatar appearance={fullPet?.appearance ?? DEFAULT_PET_APPEARANCE} size={28} />}
+                  title={tgt.name}
+                  description={tgt.hostId}
+                  compact
+                />
+              );
+            })}
+          </WizardOptionGroup>
+        </WizardSection>
 
-      <WizardSection title={t("pet.matters.newPrompt")}>
-        <textarea className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("pet.matters.newPrompt")}>
+          <textarea className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} />
+        </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onClose}

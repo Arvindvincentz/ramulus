@@ -398,13 +398,13 @@
   padding: 8px 10px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   font-size: var(--text-meta);
 }
 
 .mkt-preflight-item.is-conflict {
   border-color: color-mix(in oklab, var(--status-error) 45%, var(--border));
-  background: color-mix(in oklab, var(--status-error) 7%, var(--surface));
+  background: color-mix(in oklab, var(--status-error) 9%, transparent);
 }
 
 .mkt-preflight-item.is-reused {
@@ -428,6 +428,21 @@
   color: var(--secondary);
   font-size: var(--text-meta);
   margin: 0;
+}
+
+.ext-wiz-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ext-wiz-field > span {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.ext-wiz-field > span > b {
+  font-weight: 500;
+  color: var(--text);
 }
 
 /* ── Pet Market Quick Connectors Strip ── */

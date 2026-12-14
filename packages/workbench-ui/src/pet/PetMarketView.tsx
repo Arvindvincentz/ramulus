@@ -1518,14 +1518,13 @@ function MarketPreflightWizardBody({
             {error}
           </div>
         ) : null}
-
-        <WizardFooter
-          onCancel={close}
-          cancelDisabled={busy}
-          primaryLabel={t("pet.market.install")}
-          primaryDisabled={busy || loadingPreflight || !canInstall}
-        />
       </WizardStep>
+      <WizardFooter
+        onCancel={close}
+        cancelDisabled={busy}
+        primaryLabel={t("pet.market.install")}
+        primaryDisabled={busy || loadingPreflight || !canInstall}
+      />
     </form>
   );
 }
@@ -1890,14 +1889,13 @@ function LocalDropPreflightWizardBody({
             {error}
           </div>
         ) : null}
-
-        <WizardFooter
-          onCancel={close}
-          cancelDisabled={busy}
-          primaryLabel={t("pet.market.install")}
-          primaryDisabled={busy || !canInstall}
-        />
       </WizardStep>
+      <WizardFooter
+        onCancel={close}
+        cancelDisabled={busy}
+        primaryLabel={t("pet.market.install")}
+        primaryDisabled={busy || !canInstall}
+      />
     </form>
   );
 }
@@ -2082,13 +2080,13 @@ function ExportTemplateWizardBody({
             {error}
           </div>
         ) : null}
-        <WizardFooter
-          onCancel={close}
-          cancelDisabled={busy}
-          primaryLabel={t("pet.market.exportBtn")}
-          primaryDisabled={busy || !title.trim()}
-        />
       </WizardStep>
+      <WizardFooter
+        onCancel={close}
+        cancelDisabled={busy}
+        primaryLabel={t("pet.market.exportBtn")}
+        primaryDisabled={busy || !title.trim()}
+      />
     </form>
   );
 }

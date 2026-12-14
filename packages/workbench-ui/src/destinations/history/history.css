@@ -10,6 +10,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  gap: 4px;
   width: 100%;
 }
 
@@ -1736,7 +1737,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-control);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   cursor: pointer;
   transition:
     background var(--motion-feedback) var(--ease-standard),
@@ -1748,17 +1749,17 @@
 @media (hover: hover) and (pointer: fine) {
   .whist-row:hover {
     border-color: color-mix(in oklab, var(--text) 16%, var(--border));
-    background: color-mix(in oklab, var(--text) 2%, var(--raised));
+    background: color-mix(in oklab, var(--text) 5.5%, transparent);
   }
 }
 
 .whist-row[data-archived="true"]:not([data-selected="true"]) {
-  background: color-mix(in srgb, var(--surface) 84%, var(--inset));
+  background: color-mix(in oklab, var(--text) 1.5%, transparent);
 }
 
 .whist-row[data-selected="true"] {
   border-color: color-mix(in oklab, var(--brand-accent) 54%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 6.5%, var(--raised));
+  background: color-mix(in oklab, var(--brand-accent) 9%, transparent);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand-accent) 18%, transparent);
 }
 
@@ -1774,7 +1775,7 @@
   width: 32px;
   height: 32px;
   border-radius: var(--radius-nav);
-  background: color-mix(in oklab, var(--text) 4%, var(--inset));
+  background: color-mix(in oklab, var(--text) 5%, transparent);
   border: 1px solid var(--hairline);
   display: inline-grid;
   place-items: center;
@@ -1896,7 +1897,7 @@
   padding: 28px 18px;
   border-radius: var(--radius-control);
   border: 1px dashed var(--border);
-  background: color-mix(in srgb, var(--surface) 72%, var(--inset));
+  background: color-mix(in oklab, var(--text) 2%, transparent);
 }
 
 .whist-empty-ic {
@@ -1955,7 +1956,7 @@
   max-width: 220px;
   font-size: var(--text-caption);
   font-weight: 500;
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 3.5%, transparent);
   color: var(--text);
 }
 

@@ -794,7 +794,7 @@
   padding: 10px 12px;
   border-radius: var(--radius-nav);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
 }
 
 .local-host-active-head {
@@ -876,7 +876,7 @@
 .local-host-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
-  background: var(--surface);
+  background: color-mix(in oklab, var(--text) 2.8%, transparent);
   overflow: hidden;
 }
 

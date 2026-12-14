@@ -54,44 +54,51 @@ function UpsertMemoryDialog({
   const [busy, setBusy] = useState(false);
 
   return (
-    <div className="wiz-body">
-      <WizardSection title={t("pet.memory")}>
-        <fieldset className="seg" aria-label={t("pet.memory")}>
-          {MEMORY_TIERS.map((tierOpt) => (
-            <button key={tierOpt} type="button" aria-pressed={memTier === tierOpt} onClick={() => setMemTier(tierOpt)}>
-              {t(`pet.memory.tier.${tierOpt}`)}
-            </button>
-          ))}
-        </fieldset>
-      </WizardSection>
+    <div className="wiz-form">
+      <div className="wiz-body">
+        <WizardSection title={t("pet.memory")}>
+          <fieldset className="seg" aria-label={t("pet.memory")}>
+            {MEMORY_TIERS.map((tierOpt) => (
+              <button
+                key={tierOpt}
+                type="button"
+                aria-pressed={memTier === tierOpt}
+                onClick={() => setMemTier(tierOpt)}
+              >
+                {t(`pet.memory.tier.${tierOpt}`)}
+              </button>
+            ))}
+          </fieldset>
+        </WizardSection>
 
-      <WizardSection title={t("pet.memory.namePlaceholder")}>
-        <input className="input" value={topic} onChange={(e) => setTopic(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("pet.memory.namePlaceholder")}>
+          <input className="input" value={topic} onChange={(e) => setTopic(e.target.value)} />
+        </WizardSection>
 
-      <WizardSection title={t("pet.memory.contentPlaceholder")}>
-        <textarea className="input" rows={4} value={text} onChange={(e) => setText(e.target.value)} />
-      </WizardSection>
+        <WizardSection title={t("pet.memory.contentPlaceholder")}>
+          <textarea className="input" rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+        </WizardSection>
 
-      <WizardSection title={t("pet.memory.imp.normal")}>
-        <fieldset className="seg" aria-label={t("pet.memory.imp.normal")}>
-          {MEMORY_IMPORTANCE.map((imp) => (
-            <button key={imp} type="button" aria-pressed={importance === imp} onClick={() => setImportance(imp)}>
-              {t(`pet.memory.imp.${imp}`)}
-            </button>
-          ))}
-        </fieldset>
-      </WizardSection>
+        <WizardSection title={t("pet.memory.imp.normal")}>
+          <fieldset className="seg" aria-label={t("pet.memory.imp.normal")}>
+            {MEMORY_IMPORTANCE.map((imp) => (
+              <button key={imp} type="button" aria-pressed={importance === imp} onClick={() => setImportance(imp)}>
+                {t(`pet.memory.imp.${imp}`)}
+              </button>
+            ))}
+          </fieldset>
+        </WizardSection>
 
-      <WizardSection title={t("pet.memory.conf.user_confirmed")}>
-        <fieldset className="seg" aria-label={t("pet.memory.conf.user_confirmed")}>
-          {MEMORY_CONFIDENCE.map((conf) => (
-            <button key={conf} type="button" aria-pressed={confidence === conf} onClick={() => setConfidence(conf)}>
-              {t(`pet.memory.conf.${conf}`)}
-            </button>
-          ))}
-        </fieldset>
-      </WizardSection>
+        <WizardSection title={t("pet.memory.conf.user_confirmed")}>
+          <fieldset className="seg" aria-label={t("pet.memory.conf.user_confirmed")}>
+            {MEMORY_CONFIDENCE.map((conf) => (
+              <button key={conf} type="button" aria-pressed={confidence === conf} onClick={() => setConfidence(conf)}>
+                {t(`pet.memory.conf.${conf}`)}
+              </button>
+            ))}
+          </fieldset>
+        </WizardSection>
+      </div>
 
       <WizardFooter
         onCancel={onClose}

@@ -102,27 +102,19 @@ export function BillingPlanPanel({ cloud, ensureAccessToken, initialPlan }: Bill
       open={open}
       onToggle={setOpen}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 10 }}>
+      <div className="rm-bill-stack">
         {error ? (
-          <div className="rm-acct-err" role="alert">
+          <div className="rm-acct-alert" role="alert">
             {error}
           </div>
         ) : null}
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 8,
-            flexWrap: "wrap",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div className="rm-bill-head">
+          <div className="rm-bill-head-meta">
             <span className={`rm-acct-badge ${currentPlan !== "free" ? "is-live" : ""}`}>
               {t(`cloudBilling.plan.${currentPlan}`)}
             </span>
-            <span className="rm-acct-sub" style={{ margin: 0 }}>
+            <span className="rm-acct-sub">
               {subStatus === "past_due"
                 ? t("cloudBilling.statusPastDue")
                 : subStatus === "trialing"
@@ -150,49 +142,23 @@ export function BillingPlanPanel({ cloud, ensureAccessToken, initialPlan }: Bill
         </div>
 
         {meters.length > 0 ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-              gap: 8,
-            }}
-          >
+          <div className="rm-bill-meters">
             {meters.map((m) => {
               const ratio = m.limit > 0 ? Math.min(1, m.current / m.limit) : 0;
               return (
-                <div
-                  key={m.id}
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 14,
-                    background: "var(--inset)",
-                    border: "1px solid var(--border)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
-                    <span style={{ color: "var(--secondary)" }}>{m.label}</span>
-                    <strong>
+                <div key={m.id} className="rm-bill-meter">
+                  <div className="rm-bill-meter-row">
+                    <span className="rm-bill-meter-lbl">{m.label}</span>
+                    <strong className="num">
                       {m.current} / {m.limit}
                     </strong>
                   </div>
-                  <div
-                    style={{
-                      height: 6,
-                      borderRadius: "var(--radius-pill)",
-                      background: "color-mix(in oklab, var(--border) 75%, transparent)",
-                      overflow: "hidden",
-                    }}
-                  >
+                  <div className="rm-bill-meter-track">
                     <div
+                      className="rm-bill-meter-fill"
                       style={{
                         width: `${Math.max(4, Math.round(ratio * 100))}%`,
-                        height: "100%",
-                        borderRadius: "var(--radius-pill)",
                         background: meterColor(ratio),
-                        transition: "width var(--motion-surface) var(--ease-standard)",
                       }}
                     />
                   </div>
@@ -203,7 +169,7 @@ export function BillingPlanPanel({ cloud, ensureAccessToken, initialPlan }: Bill
         ) : null}
 
         {hasMainland && (
-          <div className="rm-acct-acts" style={{ flexWrap: "wrap" }}>
+          <div className="rm-acct-acts">
             {(["cn", "global"] as const).map((region) => (
               <button
                 key={region}
@@ -224,13 +190,10 @@ export function BillingPlanPanel({ cloud, ensureAccessToken, initialPlan }: Bill
           </span>
         )}
         {displayPlans.map((tier) => (
-          <section
-            key={tier.plan}
-            style={{ background: "var(--inset)", padding: 14, borderRadius: "var(--radius-control)" }}
-          >
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
+          <section key={tier.plan} className="rm-bill-tier">
+            <div className="rm-bill-tier-head">
               <strong>{t(`cloudBilling.plan.${tier.plan}`)}</strong>
-              <span>
+              <span className="num">
                 {tier.price === null
                   ? t("cloudBilling.custom")
                   : new Intl.NumberFormat(locale, {

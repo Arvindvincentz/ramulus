@@ -765,12 +765,10 @@ export function Settings() {
                         <b>
                           {cloudUser ? cloudUser.displayName : t("set.account")}
                           {cloudUser ? (
-                            <span className={`set-nav-plan${cloudUser.plan !== "free" ? " is-pro" : ""}`}>
+                            <span className={`set-nav-acct-plan${cloudUser.plan !== "free" ? " is-pro" : ""}`}>
                               {cloudUser.plan.toUpperCase()}
                             </span>
-                          ) : (
-                            <span className="set-nav-ver">{t("cloudAccount.optionalBadge")}</span>
-                          )}
+                          ) : null}
                         </b>
                         <small>
                           {cloudUser ? (cloudUser.email ?? t("set.rootSub.account")) : t("set.rootSub.account")}

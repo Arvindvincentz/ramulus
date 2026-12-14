@@ -3185,9 +3185,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
                         <span className={`mob-acct-pill${moreCloudUser.plan !== "free" ? " is-pro" : ""}`}>
                           {moreCloudUser.plan.toUpperCase()}
                         </span>
-                      ) : (
-                        <span className="mob-acct-pill">{t("cloudAccount.optionalBadge")}</span>
-                      )}
+                      ) : null}
                     </span>
                     <small className="ell">
                       {moreCloudUser

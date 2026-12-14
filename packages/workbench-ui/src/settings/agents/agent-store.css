@@ -2359,17 +2359,38 @@
 }
 
 /* ── Custom ACP Wizard & Official ACP Registry Browser ── */
-.ag-custom-wiz .dlg-f.wiz-f {
-  background: var(--glass-sheen-pop), var(--glass-pop);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
 .wiz-opts.grid.ag-wiz-presets-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 8px;
+  padding: 11px 12px;
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt .wiz-opt-ic {
+  grid-column: 1;
+  grid-row: 1;
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt .wiz-radio {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+}
+.wiz-opts.grid.ag-wiz-presets-3 .wiz-opt .wiz-opt-t {
+  grid-column: 1 / -1;
+  grid-row: 2;
 }
 @media (max-width: 600px) {
   .wiz-opts.grid.ag-wiz-presets-3 {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .wiz-opts.grid.ag-wiz-presets-3 .wiz-opt {
+    display: flex;
+    align-items: center;
+    gap: 11px;
   }
 }
 .ag-wiz-field {
