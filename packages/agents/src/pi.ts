@@ -58,6 +58,7 @@ import {
   withTimeout,
 } from "./internal/process.ts";
 import { SessionCore } from "./internal/session.ts";
+import { sessionEnv } from "./internal/session-env.ts";
 import { parsePiCommands } from "./internal/slash-commands.ts";
 import { compactSubagentSummary, detectSubagentToolCall, isNonSpawnToolName } from "./internal/subagent-detect.ts";
 import {
@@ -2489,7 +2490,7 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
     }
     const launch = await resolveAgentLaunch(ID, "pi", options, opts.binaryOverride);
     if (!launch) throw new AgentError("unsupported", "Pi (pi) was not found");
-    let env: NodeJS.ProcessEnv = opts.env ? { ...launch.env, ...opts.env } : launch.env;
+    let env = sessionEnv(launch.env, opts.env);
     const stagedLibrary =
       !fork?.forkOnly && opts.library
         ? opts.permissionMode === "read-only"

@@ -136,6 +136,7 @@ import {
   withTimeout,
 } from "./internal/process.ts";
 import { SessionCore } from "./internal/session.ts";
+import { sessionEnv } from "./internal/session-env.ts";
 import { type ParsedAcpCommands, parseAcpCommandsWithSkills } from "./internal/slash-commands.ts";
 import { compactSubagentSummary, detectSubagentToolCall, isNonSpawnToolName } from "./internal/subagent-detect.ts";
 import {
@@ -5448,7 +5449,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     }
     const launch = await resolveAgentLaunch(config.id, config.command, options, opts.binaryOverride);
     if (!launch) throw new AgentError("unsupported", `${config.name} (${config.command}) was not found`);
-    let env = opts.env ? { ...launch.env, ...opts.env } : launch.env;
+    let env = sessionEnv(launch.env, opts.env, config.defaultEnv);
     let extraArgs = opts.extraArgs ? [...opts.extraArgs] : [];
     let ownedTempDir: string | null = null;
     let grokPluginDir: string | null = null;

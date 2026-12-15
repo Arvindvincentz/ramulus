@@ -63,6 +63,7 @@ import {
   runCommand,
 } from "./internal/process.ts";
 import { SessionCore } from "./internal/session.ts";
+import { sessionEnv } from "./internal/session-env.ts";
 import { parseCodexSkills } from "./internal/slash-commands.ts";
 import { compactSubagentSummary } from "./internal/subagent-detect.ts";
 import {
@@ -3743,8 +3744,7 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
     const launch = await resolveAgentLaunch(ID, "codex", options, opts.binaryOverride);
     if (!launch) throw new AgentError("unsupported", "Codex (codex) was not found");
     const env: NodeJS.ProcessEnv = {
-      ...launch.env,
-      ...(opts.env ?? {}),
+      ...sessionEnv(launch.env, opts.env),
       ...(!forkOpts?.forkOnly && opts.library?.skills.length
         ? { RAMULUS_SKILLS_DIR: join(opts.library.directory, "skills") }
         : {}),
