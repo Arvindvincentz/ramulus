@@ -71,6 +71,7 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
+import { hoverCard } from "../ui/HoverCard.tsx";
 import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
@@ -89,6 +90,7 @@ import {
   toggleArchive,
   workspaceMenuItems,
 } from "./actions.tsx";
+import { AgentSidebarHoverPeek } from "./HoverPeeks.tsx";
 import { agentKey, graphKey, keyArg, keyType, termKey } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import {
@@ -1618,12 +1620,30 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
           if (e.pointerType === "mouse" && agentCluster && worktreeLinkedClusters.has(agentCluster)) {
             activateClusters(new Set([agentCluster]));
           }
+          if (e.pointerType !== "touch") {
+            const anchor = e.currentTarget;
+            hoverCard.schedule({
+              key: `sb-agent-peek:${agent.id}`,
+              anchor,
+              side: "right",
+              size: "compact",
+              ariaLabel: agent.title,
+              openDelayMs: 440,
+              render: (ctx) => (
+                <AgentSidebarHoverPeek agent={agent} onOpen={() => api.openTab(key, { dest: "workbench" })} ctx={ctx} />
+              ),
+            });
+          }
         }}
         onPointerLeave={(e) => {
           if (!isSelfActive) cancelAgentPrefetch();
           if (e.pointerType === "mouse") clearConstellation();
+          if (e.pointerType !== "touch") hoverCard.scheduleClose(`sb-agent-peek:${agent.id}`);
         }}
-        onPointerDown={isSelfActive ? undefined : () => scheduleAgentPrefetch(agent.id, true)}
+        onPointerDown={(e) => {
+          if (!isSelfActive) scheduleAgentPrefetch(agent.id, true);
+          if (e.pointerType !== "touch") hoverCard.close(`sb-agent-peek:${agent.id}`);
+        }}
         onDragOver={(e) => {
           const active = dragRef.current;
           if (

@@ -9,15 +9,21 @@ import { useShell } from "../shell/context.ts";
 import { formatDictationDuration, type VoiceDictationController } from "./use-voice-dictation.ts";
 
 const BAR_SLOTS = [
-  { id: "w0", weight: 0.58 },
-  { id: "w1", weight: 0.78 },
-  { id: "w2", weight: 0.94 },
-  { id: "w3", weight: 1.0 },
+  { id: "w0", weight: 0.42 },
+  { id: "w1", weight: 0.58 },
+  { id: "w2", weight: 0.74 },
+  { id: "w3", weight: 0.88 },
   { id: "w4", weight: 0.96 },
   { id: "w5", weight: 1.0 },
-  { id: "w6", weight: 0.92 },
-  { id: "w7", weight: 0.76 },
-  { id: "w8", weight: 0.56 },
+  { id: "w6", weight: 0.95 },
+  { id: "w7", weight: 1.0 },
+  { id: "w8", weight: 0.95 },
+  { id: "w9", weight: 1.0 },
+  { id: "w10", weight: 0.94 },
+  { id: "w11", weight: 0.86 },
+  { id: "w12", weight: 0.72 },
+  { id: "w13", weight: 0.56 },
+  { id: "w14", weight: 0.42 },
 ] as const;
 
 export function VoiceDictationButton({
@@ -43,11 +49,11 @@ export function VoiceDictationButton({
       type="button"
       className={`chip icon voice-btn${listening ? " on is-listening" : busy ? " is-transcribing" : voice.phase === "error" ? " is-error" : ""}`}
       data-voice-state={voice.phase}
-      disabled={disabled || voice.phase === "transcribing"}
+      disabled={listening ? false : disabled || busy}
       aria-pressed={listening}
       aria-busy={busy || undefined}
       aria-label={label}
-      data-tip={label}
+      data-tip={listening ? undefined : label}
       onMouseDown={(e) => e.preventDefault()}
       onClick={voice.toggle}
     >
@@ -94,6 +100,91 @@ export function VoiceDictationBar({
         ? voice.interimText || (voice.silenceWarning ? t("chat.dictateSilenceHint") : t("chat.dictating"))
         : (voice.error?.message ?? "");
 
+  const doneLabel = voice.mode === "os_dictation" ? t("chat.dictateStop") : t("chat.dictateDone");
+
+  const waveNode = (
+    <span className="voice-wave" aria-hidden="true">
+      {BAR_SLOTS.map((slot, idx) => {
+        const lvl = voice.levels[idx] ?? 0;
+        const scaled = Math.max(0.18, Math.min(1, 0.18 + lvl * slot.weight * 0.92));
+        return (
+          <span
+            key={slot.id}
+            className="voice-wave-bar"
+            style={{ "--bar-level": scaled.toFixed(3) } as React.CSSProperties}
+          />
+        );
+      })}
+    </span>
+  );
+
+  // Mobile / compact active dictation: dedicated single-row acoustic capsule with Cancel on the far left,
+  // live waveform + timer centered, and primary Done pill on the far right (zero accidental cross-taps).
+  if (compact && !isError) {
+    const showCaption = isListening && Boolean(voice.interimText || voice.silenceWarning);
+    return (
+      <div
+        className="composer-voice-status voice-dock is-compact is-mobile-stage"
+        data-state={voice.phase}
+        data-silence={voice.silenceWarning ? "true" : undefined}
+        role="status"
+        aria-live="polite"
+      >
+        {showCaption ? (
+          <div className={`voice-dock-caption${voice.interimText ? " is-interim" : ""}`}>
+            <span className="voice-dock-caption-text">{statusText}</span>
+          </div>
+        ) : null}
+        <div className="voice-dock-row">
+          <button
+            type="button"
+            className="voice-dock-cancel"
+            aria-label={t("chat.dictateCancel")}
+            data-tip={t("chat.dictateCancel")}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={voice.cancel}
+          >
+            <Icon name="x" cls="sm" />
+          </button>
+
+          <div className="voice-dock-stage">
+            {isListening ? (
+              <>
+                <span className="voice-pulse-dot" aria-hidden="true" />
+                {waveNode}
+                <span className="voice-dock-timer num">{formatDictationDuration(voice.elapsedMs)}</span>
+                <span className="sr-only">{statusText}</span>
+              </>
+            ) : (
+              <>
+                <span className="spin voice-dock-spin" aria-hidden="true" />
+                <span className="voice-dock-text">{statusText}</span>
+                {isTranscribing && voice.elapsedMs >= 1000 ? (
+                  <span className="voice-dock-timer num">{formatDictationDuration(voice.elapsedMs)}</span>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          {isListening ? (
+            <button
+              type="button"
+              className="btn xs primary voice-dock-done"
+              aria-label={doneLabel}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={voice.finish}
+            >
+              <Icon name="check" cls="xs" />
+              <span>{doneLabel}</span>
+            </button>
+          ) : (
+            <span className="voice-dock-spacer" aria-hidden="true" />
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`composer-voice-status voice-dock${compact ? " is-compact" : ""}`}
@@ -121,19 +212,7 @@ export function VoiceDictationBar({
         {isListening ? (
           <>
             <span className="voice-pulse-dot" aria-hidden="true" />
-            <span className="voice-wave" aria-hidden="true">
-              {BAR_SLOTS.map((slot, idx) => {
-                const lvl = voice.levels[idx] ?? 0;
-                const scaled = Math.max(0.18, Math.min(1, 0.18 + lvl * slot.weight * 0.92));
-                return (
-                  <span
-                    key={slot.id}
-                    className="voice-wave-bar"
-                    style={{ "--bar-level": scaled.toFixed(3) } as React.CSSProperties}
-                  />
-                );
-              })}
-            </span>
+            {waveNode}
             <span className="voice-dock-timer num">{formatDictationDuration(voice.elapsedMs)}</span>
           </>
         ) : isStarting || isTranscribing ? (
@@ -179,7 +258,7 @@ export function VoiceDictationBar({
               onClick={voice.finish}
             >
               <Icon name="check" cls="xs" />
-              <span>{voice.mode === "os_dictation" ? t("chat.dictateStop") : t("chat.dictateDone")}</span>
+              <span>{doneLabel}</span>
             </button>
           </>
         ) : isStarting || isTranscribing ? (

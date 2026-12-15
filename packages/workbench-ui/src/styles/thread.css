@@ -1310,9 +1310,9 @@ button.inline-material:active {
 .draft-material:not(.is-image) {
   height: 28px;
   padding-right: 4px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: color-mix(in oklab, var(--inset) 52%, var(--raised));
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard),
@@ -1831,14 +1831,37 @@ button.inline-material:active {
   margin: 14px 0 6px;
 }
 .prose-a blockquote {
-  padding: 5px 12px 5px 14px;
-  border-left: 2.5px solid color-mix(in oklab, var(--brand-accent) 32%, var(--border));
-  border-radius: 0 var(--radius-nav) var(--radius-nav) 0;
+  position: relative;
+  margin: 8px 0;
+  padding: 6px 14px 6px 18px;
+  border-left: 0;
+  border-radius: var(--radius-nav);
   background: color-mix(in oklab, var(--text) 2.2%, transparent);
   color: var(--secondary);
+  line-height: 1.62;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+.prose-a blockquote::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 22%, var(--border));
+}
+.prose-a blockquote > :first-child {
+  margin-top: 0;
+}
+.prose-a blockquote > :last-child {
+  margin-bottom: 0;
+}
+.prose-a blockquote blockquote {
+  margin-top: 6px;
+  background: color-mix(in oklab, var(--text) 2.4%, transparent);
 }
 .prose-a hr {
   border: 0;
@@ -11265,20 +11288,35 @@ button.fv-wt-pill:active {
   }
 }
 
-/* a sent message that replied to or quoted an earlier one: the excerpt sits above the bubble and jumps back */
+/* a sent message that replied to or quoted an earlier one: calm ChatGPT-inspired excerpt above the bubble */
 .msg-quote {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   max-width: min(78%, 520px);
-  margin: 0 0 4px;
-  padding: 3px 10px 3px 9px;
-  border-left: 2px solid color-mix(in oklab, var(--brand-accent) 55%, var(--border));
+  margin: 0 0 6px;
+  padding: 6px 12px 6px 16px;
+  border-left: 0;
   text-align: left;
   font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--secondary);
-  border-radius: 0 6px 6px 0;
+  background: color-mix(in oklab, var(--text) 3.4%, transparent);
+  border-radius: var(--radius-nav);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+.msg-quote::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 24%, var(--border));
 }
 @media (hover: hover) and (pointer: fine) {
   .msg-quote:hover {

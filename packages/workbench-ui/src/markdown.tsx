@@ -26,6 +26,7 @@ import {
   type MouseEvent,
   memo,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   Suspense,
   useCallback,
   useContext,
@@ -52,6 +53,8 @@ import { WorkspaceFileLookupContext } from "./model/workspace-files.ts";
 import { copyClientText } from "./platform-io.ts";
 import type { ShellApi } from "./shell/api.ts";
 import { ShellContext } from "./shell/context.ts";
+import { hoverCard } from "./ui/HoverCard.tsx";
+import { FileChipHoverPeek } from "./workbench/FileChipPeek.tsx";
 import { renderInlineTokenSvgHtml } from "./workbench/inline-token-icons.tsx";
 import { CodeBlock } from "./workbench/rich/CodeBlock.tsx";
 import { useImageLightbox } from "./workbench/rich/ImageLightbox.tsx";
@@ -2681,6 +2684,99 @@ const MarkdownBody = memo(function MarkdownBody({
     onLink?.(href);
   };
 
+  const resolveHoverFileTarget = useCallback(
+    (a: HTMLAnchorElement): { filePath: string; targetWs: string; line?: number; endLine?: number } | null => {
+      const directPath = a.getAttribute("data-file-path");
+      if (directPath && !directPath.startsWith("/")) {
+        const targetWs = a.getAttribute("data-file-ws") || workspaceId;
+        if (!targetWs) return null;
+        const rawLine = a.getAttribute("data-file-line");
+        const rawEndLine = a.getAttribute("data-file-end-line");
+        const line = rawLine ? Number.parseInt(rawLine, 10) : undefined;
+        const endLine = rawEndLine ? Number.parseInt(rawEndLine, 10) : undefined;
+        return {
+          filePath: directPath,
+          targetWs,
+          ...(line && Number.isFinite(line) && line > 0 ? { line } : {}),
+          ...(endLine && Number.isFinite(endLine) && endLine > 0 ? { endLine } : {}),
+        };
+      }
+      const href = a.getAttribute("data-file-href");
+      if (!href) return null;
+      const resolved = resolveFileTarget({
+        href,
+        activeWorkspaceId: workspaceId ?? "__inline__",
+        activeWorkspacePath: fileCtx?.workspacePath,
+        workspaces: fileCtx?.workspaces,
+      });
+      if (resolved.kind === "workspace" && resolved.path && !resolved.path.endsWith("/")) {
+        if (!resolved.workspaceId || resolved.workspaceId === "__inline__") return null;
+        return {
+          filePath: resolved.path,
+          targetWs: resolved.workspaceId,
+          ...(resolved.line ? { line: resolved.line } : {}),
+          ...(resolved.endLine ? { endLine: resolved.endLine } : {}),
+        };
+      }
+      if (resolved.kind === "external-local" && resolved.absPath && !resolved.absPath.endsWith("/")) {
+        const hostFs = hostFsLocation(resolved.absPath, pickHostScopeId(fileCtx?.hostScopeId, workspaceId));
+        if (!hostFs) return null;
+        return {
+          filePath: hostFs.path,
+          targetWs: hostFs.workspaceId,
+          ...(resolved.line ? { line: resolved.line } : {}),
+          ...(resolved.endLine ? { endLine: resolved.endLine } : {}),
+        };
+      }
+      return null;
+    },
+    [fileCtx?.hostScopeId, fileCtx?.workspacePath, fileCtx?.workspaces, workspaceId],
+  );
+
+  const onPointerOver = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === "touch" || !onOpenFile) return;
+      const a = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[data-file-path], a[data-file-href]");
+      if (!a) return;
+      const target = resolveHoverFileTarget(a);
+      if (!target) return;
+      const key = `file-chip:${target.targetWs}:${target.filePath}:${target.line ?? ""}`;
+      hoverCard.schedule({
+        key,
+        anchor: a,
+        side: "auto",
+        size: "default",
+        ariaLabel: target.filePath,
+        openDelayMs: 360,
+        render: (ctx) => (
+          <FileChipHoverPeek
+            path={target.filePath}
+            line={target.line}
+            endLine={target.endLine}
+            workspaceId={target.targetWs}
+            onOpenFile={onOpenFile}
+            ctx={ctx}
+          />
+        ),
+      });
+    },
+    [onOpenFile, resolveHoverFileTarget],
+  );
+
+  const onPointerOut = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === "touch") return;
+      const a = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[data-file-path], a[data-file-href]");
+      if (!a) return;
+      const rel = e.relatedTarget as Node | null;
+      if (rel && a.contains(rel)) return;
+      const target = resolveHoverFileTarget(a);
+      if (!target) return;
+      hoverCard.scheduleClose(`file-chip:${target.targetWs}:${target.filePath}:${target.line ?? ""}`);
+    },
+    [resolveHoverFileTarget],
+  );
+
   const openRichBlobLightbox = useMemo(
     () =>
       lightbox
@@ -2854,6 +2950,8 @@ const MarkdownBody = memo(function MarkdownBody({
         className={`md ${cls}`}
         data-streaming={effectiveStreaming ? "true" : undefined}
         onClick={onClick}
+        onPointerOver={onPointerOver}
+        onPointerOut={onPointerOut}
         onContextMenu={(e) => {
           openEntityChipContextMenu(e, shellApi, workspaceId, t);
         }}
@@ -2884,6 +2982,8 @@ const MarkdownBody = memo(function MarkdownBody({
       className={`md ${cls}`}
       data-streaming={effectiveStreaming ? "true" : undefined}
       onClick={onClick}
+      onPointerOver={onPointerOver}
+      onPointerOut={onPointerOut}
       onContextMenu={(e) => {
         openEntityChipContextMenu(e, shellApi, workspaceId);
       }}

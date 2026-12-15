@@ -46,6 +46,7 @@ import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { type ApprovalActionOption, ApprovalRequestCard } from "../ui/ApprovalRequestCard.tsx";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
+import { useHoverCard } from "../ui/HoverCard.tsx";
 import { deferredSurface, lazyModule } from "../ui/lazy-chunk.tsx";
 import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 
@@ -58,6 +59,7 @@ import { writeClipboardText } from "./actions.tsx";
 import { CarriedContextCard, ForkMarker } from "./CarriedContextCard.tsx";
 import { CodemodeRow } from "./CodemodeRow.tsx";
 import { extractGoalCommand, formatGoalDuration } from "./GoalDock.tsx";
+import { extractExecuteInput, LiveActivityHoverPeek, ThinkHoverPeek, ToolCallHoverPeek } from "./HoverPeeks.tsx";
 import { InlineDiff } from "./InlineDiff.tsx";
 import { agentKey } from "./keys.ts";
 import { LazyComposerEditor as ComposerEditor, type ComposerEditorHandle } from "./LazyComposerEditor.tsx";
@@ -1117,6 +1119,7 @@ const DiffRow = memo(function DiffRow({
   diffIndex,
   diff,
   allDiffs,
+  toolItem,
   detailOmitted,
   actions,
   fresh,
@@ -1126,6 +1129,7 @@ const DiffRow = memo(function DiffRow({
   diffIndex: number;
   diff: FileDiff;
   allDiffs?: readonly FileDiff[];
+  toolItem?: ToolCallItem | undefined;
   detailOmitted?: boolean | undefined;
   actions: ThreadActions;
   fresh?: boolean | undefined;
@@ -1139,6 +1143,15 @@ const DiffRow = memo(function DiffRow({
     false,
     autoExpandKey,
   );
+  const { triggerProps: diffHoverProps } = useHoverCard({
+    key: `diff-peek:${itemId}:${diffIndex}`,
+    disabled: open || !toolItem,
+    side: "auto",
+    size: "wide",
+    ariaLabel: diff.path,
+    render: (ctx) =>
+      toolItem ? <ToolCallHoverPeek item={toolItem} actions={actions} onExpandInline={toggle} ctx={ctx} /> : null,
+  });
   const detailHydration = useItemDetailHydration(
     itemId,
     Boolean(open && detailOmitted && actions.loadItemDetail),
@@ -1166,7 +1179,7 @@ const DiffRow = memo(function DiffRow({
   return (
     <div className="tool-wrap" data-fresh={fresh ? "true" : undefined}>
       <div className="tool-row-shell">
-        <button type="button" className="tool tool-diff" aria-expanded={open} onClick={toggle}>
+        <button type="button" className="tool tool-diff" aria-expanded={open} onClick={toggle} {...diffHoverProps}>
           <span className="tool-ico">
             <ThreadIcon kind={isCreate ? "write" : "edit"} />
           </span>
@@ -1177,7 +1190,7 @@ const DiffRow = memo(function DiffRow({
               <span>{resolvedTarget.workspaceLabel}</span>
             </span>
           ) : null}
-          <span className="tg diff-path" title={diff.path}>
+          <span className="tg diff-path" title={open ? diff.path : undefined}>
             <span className="diff-base">{base}</span>
             {dir ? <span className="diff-dir">{dir}</span> : null}
           </span>
@@ -1395,6 +1408,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
     actions.loadItemDetail,
   );
   const isExec = item.toolKind === "execute";
+  const executeInput = useMemo(() => (open && isExec ? extractExecuteInput(item) : null), [isExec, item, open]);
   const verb = isExec ? "" : t(verbKey(item.toolKind));
   const displayTitle = isExec ? item.title : stripLeadingVerb(item.title, verb);
   const showVerb = !isExec && displayTitle.toLowerCase() !== verb.toLowerCase();
@@ -1402,6 +1416,16 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
     !running && item.completedAt && item.completedAt > item.createdAt
       ? Math.max(0, Math.round((item.completedAt - item.createdAt) / 1000))
       : null;
+  const { triggerProps: toolHoverProps } = useHoverCard({
+    key: `tool-peek:${item.id}`,
+    disabled: open || isCodemode || rendersStandaloneDiffs,
+    side: "auto",
+    size: isExec ? "wide" : "default",
+    ariaLabel: item.title,
+    render: (ctx) => (
+      <ToolCallHoverPeek item={item} actions={actions} onExpandInline={expandable ? toggle : undefined} ctx={ctx} />
+    ),
+  });
 
   if (rendersStandaloneDiffs) {
     const grouped = groupDiffsByPath(item.diffs);
@@ -1414,6 +1438,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
             diffIndex={idx}
             diff={g.primary}
             allDiffs={g.all}
+            toolItem={item}
             detailOmitted={Boolean(item.detailOmitted)}
             actions={actions}
             fresh={fresh}
@@ -1528,6 +1553,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
         aria-expanded={expandable ? open : undefined}
         data-status={running ? "running" : failed ? "failed" : undefined}
         onClick={expandable ? toggle : undefined}
+        {...toolHoverProps}
       >
         <span className="tool-ico" data-running={running ? "true" : undefined}>
           <ThreadIcon kind={item.toolKind} live={running} failed={failed} />
@@ -1537,7 +1563,7 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
             <ActivityLabel active={running && live}>{verb}</ActivityLabel>
           </span>
         ) : null}
-        <span className={`tg${isExec ? " is-cmd" : ""}`} title={item.title}>
+        <span className={`tg${isExec ? " is-cmd" : ""}`} title={open ? item.title : undefined}>
           <ActivityLabel active={!showVerb && running && live}>{displayTitle}</ActivityLabel>
         </span>
         {argPreview ? <span className="tool-arg ell">{argPreview}</span> : null}
@@ -1620,6 +1646,12 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
                 })()}
               </div>
             ) : null}
+            {executeInput?.command ? (
+              <pre className="tool-in">
+                {executeInput.cwd ? `# ${executeInput.cwd}\n` : ""}$ {executeInput.command}
+              </pre>
+            ) : null}
+            {executeInput?.extraJson ? <ToolJsonInput text={executeInput.extraJson} /> : null}
             {formattedInput && !isExec ? <ToolJsonInput text={formattedInput} /> : null}
             {renderedOutput ? <AnsiOutput text={renderedOutput} /> : null}
             {item.diffs.length > 0 && !running
@@ -1784,6 +1816,16 @@ const ThinkBody = memo(function ThinkBody({
     : e.seconds !== null
       ? t("think.doneDur", { dur: formatHumanDuration(t, e.seconds) })
       : t("think.doneShort");
+  const { triggerProps: thinkHoverProps } = useHoverCard({
+    key: `think-peek:${e.id}`,
+    disabled: o || !item.text.trim(),
+    side: "auto",
+    size: "default",
+    ariaLabel: heading,
+    render: (ctx) => (
+      <ThinkHoverPeek item={item} seconds={e.seconds} actions={actions} onExpandInline={toggle} ctx={ctx} />
+    ),
+  });
   return (
     <div
       className={nested ? "think-wrap" : "m tight"}
@@ -1798,6 +1840,7 @@ const ThinkBody = memo(function ThinkBody({
         className={`act-line${live ? " is-live" : ""}`}
         aria-expanded={o}
         onClick={toggle}
+        {...thinkHoverProps}
       >
         <span className="act-ico">
           <ThreadIcon kind="think" live={live} />
@@ -2477,12 +2520,20 @@ function CompactNote({
 }
 
 /** Rich single-line live execution strip: settled phase icon & label, active target, progress stats & 0s+ clock. */
-function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
+function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: ThreadActions | undefined }) {
   const t = useT();
   const a = useSettledActivity(e.activity);
   const reasoning = useStreamingItem(e.reasoning, a.kind === "thinking");
   const waiting = a.kind === "approval" || a.kind === "question";
   const replying = a.kind === "replying";
+  const { triggerProps: liveHoverProps } = useHoverCard({
+    key: `live-peek:${e.turn.id}`,
+    disabled: Boolean(!actions || e.optimistic || replying),
+    side: "auto",
+    size: "wide",
+    ariaLabel: t("live.working"),
+    render: (ctx) => (actions ? <LiveActivityHoverPeek entry={e} actions={actions} ctx={ctx} /> : null),
+  });
 
   let verbLabel: string;
   let phaseIcon: ThreadIconKind;
@@ -2552,6 +2603,7 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
       data-optimistic={e.optimistic ? "true" : undefined}
       role="status"
       aria-label={ariaLabel}
+      {...liveHoverProps}
     >
       {waiting ? (
         <span className="live-beacon">
@@ -3799,7 +3851,7 @@ const EntryView = memo(
           />
         );
       case "live":
-        return <Live e={e} />;
+        return <Live e={e} actions={actions} />;
     }
   },
   (prev, next) =>

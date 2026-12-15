@@ -35,11 +35,13 @@ import { useTouchDragLongPress } from "../shell/touch-drag.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
+import { hoverCard, useHoverCard } from "../ui/HoverCard.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { openAgentDraftWithContext, writeClipboardText } from "./actions.tsx";
+import { ChangeFileHoverPeek, CommitHoverPeek } from "./HoverPeeks.tsx";
 import { InspectorLoading } from "./InspectorLoading.tsx";
 import { commitDiffKey, diffKey, diffTarget, fileKey } from "./keys.ts";
 import {
@@ -1828,7 +1830,6 @@ const ChangeFileRow = memo(function ChangeFileRow({
       className={`row frow cfile is-file${menuOpen ? " menu-open" : ""}${busy ? " is-busy" : ""}`}
       aria-selected={selected}
       aria-label={description}
-      data-tip={description}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.setData(TAB_DRAG_TYPE, rowKey);
@@ -1841,10 +1842,37 @@ const ChangeFileRow = memo(function ChangeFileRow({
           hoverTimerRef.current = null;
           prefetchWorkspaceDiff(api.host, rowWsId, file.primary.area, file.path, { priority: "hover" });
         }, HOVER_PREFETCH_DELAY_MS);
+        const anchor = event.currentTarget;
+        hoverCard.schedule({
+          key: `chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`,
+          anchor,
+          side: "left",
+          size: "wide",
+          ariaLabel: file.path,
+          openDelayMs: 380,
+          render: (ctx) => (
+            <ChangeFileHoverPeek
+              wsId={rowWsId}
+              path={file.path}
+              area={file.primary.area}
+              statusLabel={statusLabel}
+              additions={file.additions}
+              deletions={file.deletions}
+              onOpenDiff={() => onOpen(rowKey)}
+              ctx={ctx}
+            />
+          ),
+        });
       }}
-      onPointerLeave={cancelHoverPrefetch}
+      onPointerLeave={(event) => {
+        cancelHoverPrefetch();
+        if (event.pointerType !== "touch") {
+          hoverCard.scheduleClose(`chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`);
+        }
+      }}
       onPointerDown={(event) => {
         if ((event.target as Element | null)?.closest(".frow-acts, .cfile-sel")) return;
+        hoverCard.close(`chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`);
         if (event.button === 0) {
           cancelHoverPrefetch();
           prefetchWorkspaceDiff(api.host, rowWsId, file.primary.area, file.path, { priority: "commit" });
@@ -2178,6 +2206,24 @@ const CommitListRow = memo(function CommitListRow({
     });
   }, [api.overlays, api.platform, api.ui, commit.hash, t]);
 
+  const { triggerProps: commitHoverProps } = useHoverCard({
+    key: `commit-peek:${ws}:${commit.hash}`,
+    disabled: expanded,
+    side: "left",
+    size: "default",
+    ariaLabel: commit.subject,
+    openDelayMs: 380,
+    render: (ctx) => (
+      <CommitHoverPeek
+        wsId={ws}
+        commit={commit}
+        onOpenFileDiff={(filePath) => onOpenFileDiff(commitDiffKey(ws, commit.hash, filePath))}
+        onCopyHash={copyHash}
+        ctx={ctx}
+      />
+    ),
+  });
+
   return (
     <li className={`ccomm-item${expanded ? " is-open" : ""}`}>
       <button
@@ -2188,6 +2234,7 @@ const CommitListRow = memo(function CommitListRow({
           triggerHaptic(api.platform, api.ui, "selection");
           onToggle(commit.hash);
         }}
+        {...commitHoverProps}
       >
         <span className="tw" data-open={String(expanded)} aria-hidden="true">
           <Icon name="chev" />
