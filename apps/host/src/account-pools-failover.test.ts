@@ -340,6 +340,16 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
       exitCode: 0,
       diffs: null,
     });
+    await waitUntil(
+      () =>
+        h.host.repo
+          .items(agentId)
+          .some(
+            (item) => item.kind === "tool_call" && item.title === "Edit src/config.ts" && item.status === "completed",
+          ),
+      4000,
+      "completed tool output persisted before failover",
+    );
     s1.emit({ type: "text.delta", key: "m-partial", delta: "I updated src/config.ts; now running tests..." });
     s1.emit({
       type: "error",
