@@ -38,6 +38,8 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 
 `permission-settings.ts` 定义 Host 的 Agent 默认权限、工作区记忆、「完全访问」确认状态与版本化更新。客户端通过快照与事件解码读取这些设置。
 
+`HostWorktreeDiscoverySettings` 默认开启实时监听并自动纳管 Git 工作树，包括 HEAD 处于游离状态的工作树。Host 对缺失的字段使用默认值，并保留已保存的选择和忽略路径。
+
 定时调度契约描述绑定到 Workspace 的自动化任务、运行记录及其变更操作。日历模块针对给定周期、参考时刻与 IANA 时区确定性地计算触发时间。
 
 `McpHealthReport` 的账号摘要限于该服务器的 MCP OAuth 账号和已配置的请求头账号。
@@ -49,6 +51,8 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 `UsageExecutorQuota` 描述单个账号、Profile 或网关条目，额度列表与用量摘要共享这一契约。
 
 [浏览器串流](src/browser-stream.ts) 在 JPEG 数据前使用 8 字节大端序帧头，依次记录 32 位载荷长度、16 位视口宽度和 16 位视口高度。视口尺寸以 CSS 像素为单位。长度为零表示心跳。`BrowserFrameReader` 可以处理拆分或连续到达的数据包，在分配内存前拒绝超过 8 MiB 的载荷。[图片尺寸探测](src/image-dimensions.ts) 单独读取编码图像的尺寸。
+
+`ComputerOpenSession` 要求传入已有目标的 ID。`ComputerTargetKind` 支持窗口和显示器，`BrowserBackendKind` 标识桌面桥接、无头 CDP 或后端不可用。旧版 `smart` 输入模式解析为 `background_only`。参见[目标选择与升级](../../docs/zh-CN/architecture/computer-control.md#目标选择与升级)。
 
 Computer 契约包含二进制媒体帧格式，以及用于限制接收窗口的直连 WebSocket 帧确认消息；确认消息可附带查看器的 60 或 90 FPS 播放上限。
 

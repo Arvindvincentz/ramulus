@@ -26,8 +26,6 @@ export interface BrowserMenuProps {
   profiles: BrowserProfile[];
   activeProfileId: string;
   devToolsOpen: boolean;
-  canEscalate?: boolean;
-  linkedComputerSessionId?: string | null;
   loadExtensions?: () => Promise<BrowserExtensionInfo[]>;
   onImportCookies(): void;
   onSelectProfile(profileId: string): void;
@@ -43,8 +41,6 @@ export interface BrowserMenuProps {
   onHardReload(): void;
   onToggleDevTools(): void;
   onToggleCopilot?(): void;
-  onEscalate?(): void;
-  onOpenLinkedComputer?(): void;
   onOpenExternal(): void;
   onShowPasskeys(): void;
   onLoadExtension(): Promise<void>;
@@ -356,34 +352,6 @@ export function BrowserMenu(p: BrowserMenuProps) {
           <span className="r">{profileLabel}</span>
           <Icon name="chev" cls="sm mi-more" />
         </button>
-        {p.linkedComputerSessionId && p.onOpenLinkedComputer ? (
-          <button
-            type="button"
-            className="mi"
-            role="menuitem"
-            onClick={() => {
-              const fn = p.onOpenLinkedComputer;
-              if (fn) runAndClose(fn);
-            }}
-          >
-            <Icon name="monitor" cls="sm" />
-            <span className="grow ell">{t("browser.remote.openDesktop")}</span>
-          </button>
-        ) : p.canEscalate && p.onEscalate ? (
-          <button
-            type="button"
-            className="mi"
-            role="menuitem"
-            aria-disabled={!p.hasPage || undefined}
-            onClick={() => {
-              const fn = p.onEscalate;
-              if (p.hasPage && fn) runAndClose(fn);
-            }}
-          >
-            <Icon name="deck" cls="sm" />
-            <span className="grow ell">{t("browser.remote.escalate")}</span>
-          </button>
-        ) : null}
         <button
           type="button"
           className="mi"

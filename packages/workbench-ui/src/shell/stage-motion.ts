@@ -347,9 +347,15 @@ export function animateDividerReset(splitEl: HTMLElement | null, prevRatio: numb
   const delta = (prevRatio - nextRatio) * 32;
   const secondBranch = splitEl.lastElementChild;
   if (!(secondBranch instanceof HTMLElement)) return;
-  const target = secondBranch.classList.contains("pane")
+  let target = secondBranch.classList.contains("pane")
     ? secondBranch
     : secondBranch.querySelector<HTMLElement>(".pane");
+  if (!target) {
+    const slotPaneId =
+      secondBranch.dataset.slotPane ?? secondBranch.querySelector<HTMLElement>("[data-slot-pane]")?.dataset.slotPane;
+    const grpEl = splitEl.closest<HTMLElement>(".grp");
+    if (slotPaneId && grpEl) target = findPaneElement(grpEl, slotPaneId);
+  }
   if (!target || hasEmbeddedSurface(target)) return;
   const dx = isCol ? 0 : clamp(delta, -28, 28);
   const dy = isCol ? clamp(delta, -24, 24) : 0;

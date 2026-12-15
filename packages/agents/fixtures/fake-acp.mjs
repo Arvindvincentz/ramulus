@@ -849,8 +849,11 @@ function scenario(text, promptId) {
   } else if (text === "title-updates") {
     // 1. OpenCode _meta-only session_info_update (no title field) — must be ignored.
     update({ sessionUpdate: "session_info_update", _meta: { opencode: { retry: 1 } } });
-    // 2. Placeholder title — must be ignored.
+    // 2. Placeholder & injected prompt titles — must be ignored.
     update({ sessionUpdate: "session_info_update", title: "New session - 2026-12-04T02:00:00.000Z" });
+    update({ sessionUpdate: "session_info_update", title: "<ramulus-library-context>\n## Ramulus Environment" });
+    update({ sessionUpdate: "session_info_update", title: "## Ramulus Environment" });
+    update({ sessionUpdate: "session_info_update", title: "New thread" });
     // 3. Real root title with quotes — must be sanitized and emitted once.
     update({ sessionUpdate: "session_info_update", title: '  "Fix Streaming Parser"  ' });
     // 4. Duplicate identical title — must be deduplicated.
@@ -1201,8 +1204,12 @@ onFrames((frame) => {
       return result(id, {});
     case "session/list": {
       listCalls += 1;
+      if (process.env.FAKE_ACP_LIST_REQUIRE_NO_CWD && params?.cwd) {
+        return result(id, { sessions: [] });
+      }
       const delayed = process.env.FAKE_ACP_LIST_DELAYED_TITLE;
-      const title = delayed ? (listCalls === 1 ? "New session - 2026-12-04T02:00:00.000Z" : delayed) : sessionTitle;
+      const firstTitle = process.env.FAKE_ACP_LIST_FIRST_TITLE || "New session - 2026-12-04T02:00:00.000Z";
+      const title = delayed ? (listCalls === 1 ? firstTitle : delayed) : sessionTitle;
       return result(id, {
         sessions: [
           {

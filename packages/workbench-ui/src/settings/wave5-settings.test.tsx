@@ -394,14 +394,14 @@ describe("Wave 5 Settings Pages (Voice, Usage, Data Portability & About)", () =>
       expect(within(restoreRes).getByText("备份恢复完成。")).toBeTruthy();
 
       // About & updates is pinned in the desktop Settings sidebar footer
-      expect(within(dlg).queryByRole("button", { name: "查看更新亮点" })).toBeNull();
+      expect(within(dlg).queryByRole("button", { name: "本版亮点" })).toBeNull();
       const aboutBtn = within(dlg).getAllByRole("button", { name: /关于与更新/ })[0];
       if (!aboutBtn) throw new Error("Expected About & updates nav button");
       fireEvent.click(aboutBtn);
       await within(dlg).findByRole("heading", { name: "关于与更新" });
 
       // Open About changelog dialog
-      fireEvent.click(within(dlg).getByRole("button", { name: "查看更新亮点" }));
+      fireEvent.click(within(dlg).getByRole("button", { name: "本版亮点" }));
       const changelogDlg = await screen.findByRole("dialog", { name: "更新日志" });
       expect(within(changelogDlg).getByText("Ramulus 近期更新亮点")).toBeTruthy();
       fireEvent.click(within(changelogDlg).getByRole("button", { name: "完成" }));

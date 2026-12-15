@@ -1706,7 +1706,7 @@ mod tests {
 
     #[test]
     fn topmost_layer0_window_on_display_filters_by_display_bounds() {
-        let vd = WindowBounds {
+        let secondary = WindowBounds {
             x: 2560.0,
             y: 0.0,
             width: 1920.0,
@@ -1728,17 +1728,17 @@ mod tests {
             desc(12, 300, 0, 2600.0, 40.0, 1200.0, 800.0), // frontmost layer-0 on virtual
             desc(13, 301, 0, 2620.0, 60.0, 1200.0, 800.0), // behind 12 on virtual
         ];
-        let hit = topmost_layer0_window_on_display_in(&list, &vd, 999).unwrap();
+        let hit = topmost_layer0_window_on_display_in(&list, &secondary, 999).unwrap();
         assert_eq!((hit.pid, hit.window_id), (300, 12));
 
-        // Peer cursor-overlay daemons spanning the entire virtual display must be skipped.
+        // Peer cursor-overlay daemons spanning the entire display must be skipped.
         let overlay_only = vec![
             WindowDescription {
                 window_id: 20,
                 pid: 60100,
                 app_name: "ramulus-computer".into(),
                 title: String::new(),
-                bounds: vd.clone(),
+                bounds: secondary.clone(),
                 layer: 0,
                 is_on_screen: true,
                 alpha: 1.0,
@@ -1748,13 +1748,13 @@ mod tests {
                 pid: 1157,
                 app_name: "Cua Driver".into(),
                 title: String::new(),
-                bounds: vd.clone(),
+                bounds: secondary.clone(),
                 layer: 0,
                 is_on_screen: true,
                 alpha: 1.0,
             },
         ];
-        assert!(topmost_layer0_window_on_display_in(&overlay_only, &vd, 999).is_none());
+        assert!(topmost_layer0_window_on_display_in(&overlay_only, &secondary, 999).is_none());
         assert!(topmost_window_at_point_in(&overlay_only, 2700.0, 200.0, 999).is_none());
     }
 }

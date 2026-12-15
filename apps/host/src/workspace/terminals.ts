@@ -2,22 +2,39 @@
 // Supports monotonic scrollback cursors (zero-duplication SSE reconnect & incremental CLI reads),
 // live OSC 0/2 title + OSC 7 cwd tracking, named reusable sessions, ownership metadata,
 // atomic restart, signal delivery, exited-session reaping, and Host lifecycle event hooks.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { accessSync, chmodSync, constants, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import type { RuntimeSessionLifecycle, RuntimeSessionOwnerKind, TerminalBuffer, TerminalInfo } from "@ramulus/core";
+import type {
+  DoctorCheckItem,
+  RuntimeSessionLifecycle,
+  RuntimeSessionOwnerKind,
+  TerminalActivity,
+  TerminalActivityState,
+  TerminalBuffer,
+  TerminalInfo,
+} from "@ramulus/core";
+import type { PtyHolderConfiguredMode, PtyHolderStatus } from "@ramulus/host-service/pty-holder";
+import {
+  EXITED_TERMINAL_TTL_MS,
+  type TerminalModes,
+  type TerminalReplayResult,
+  TerminalScrollback,
+  trimScrollback,
+} from "@ramulus/host-service/pty-vt";
 import type { IPty } from "node-pty";
 import { newId } from "../util/ids.ts";
+import { PtyHolderClient, type PtyHolderEvent } from "./pty-holder-client.ts";
+
+export { EXITED_TERMINAL_TTL_MS, TerminalScrollback, trimScrollback };
 
 const require = createRequire(import.meta.url);
-const SCROLLBACK_LENGTH = 256 * 1024;
 const MAX_TERMINALS = 32;
-const ESC_LOOKBACK = 128;
 const OSC_TAIL_LIMIT = 512;
 const METADATA_DEBOUNCE_MS = 200;
 const OUTPUT_COALESCE_MS = 4;
 const OUTPUT_COALESCE_MAX_CHARS = 16 * 1024;
-export const EXITED_TERMINAL_TTL_MS = 15 * 60_000;
 
 export class TerminalUnavailableError extends Error {}
 
@@ -54,48 +71,6 @@ export function terminalEnv(
     env.LANG = "en_US.UTF-8";
   }
   return env;
-}
-
-/** Trims scrollback without cutting a UTF-16 surrogate pair or an in-flight CSI/OSC sequence. */
-export function trimScrollback(buffer: string, maxLength = SCROLLBACK_LENGTH): string {
-  if (buffer.length <= maxLength) return buffer;
-  let cut = buffer.length - maxLength;
-  const lookbackStart = Math.max(0, cut - ESC_LOOKBACK);
-  const esc = buffer.lastIndexOf("\x1b", cut - 1);
-  if (esc >= lookbackStart) {
-    const next = buffer[esc + 1];
-    if (next === "[") {
-      // Advance past CSI final byte if the sequence crosses `cut`.
-      let i = esc + 2;
-      while (i < buffer.length) {
-        const code = buffer.charCodeAt(i);
-        if (code >= 0x40 && code <= 0x7e) {
-          if (i >= cut) cut = i + 1;
-          break;
-        }
-        i += 1;
-      }
-    } else if (next === "]") {
-      // Advance past OSC terminator (BEL or ST) if the sequence crosses `cut`.
-      let i = esc + 2;
-      while (i < buffer.length) {
-        if (buffer[i] === "\x07") {
-          if (i >= cut) cut = i + 1;
-          break;
-        }
-        if (buffer[i] === "\x1b" && buffer[i + 1] === "\\") {
-          if (i + 1 >= cut) cut = i + 2;
-          break;
-        }
-        i += 1;
-      }
-    }
-  }
-  if (cut < buffer.length) {
-    const first = buffer.charCodeAt(cut);
-    if (first >= 0xdc00 && first <= 0xdfff) cut += 1;
-  }
-  return buffer.slice(cut);
 }
 
 /** Strips ANSI CSI/OSC/single-char escapes and resolves carriage-return / backspace overwrites cleanly. */
@@ -144,117 +119,6 @@ function parseOsc7Cwd(raw: string): string | null {
   }
 }
 
-/** Keeps prior output in small blocks with a monotonic UTF-16 offset cursor for incremental replay. */
-export class TerminalScrollback {
-  private blocks: string[] = [];
-  private head = 0;
-  private length = 0;
-  private totalWritten = 0;
-
-  private readonly maxLength: number;
-
-  constructor(maxLength = SCROLLBACK_LENGTH) {
-    this.maxLength = maxLength;
-  }
-
-  /** Total UTF-16 code units appended since terminal start (or last clear/restart). */
-  get cursor(): number {
-    return this.totalWritten;
-  }
-
-  /** Earliest UTF-16 offset still retained in memory. */
-  get startOffset(): number {
-    return this.totalWritten - this.length;
-  }
-
-  append(data: string): void {
-    if (!data) return;
-    const last = this.blocks.length - 1;
-    const lastBlock = this.blocks[last];
-    if (last >= this.head && lastBlock !== undefined && lastBlock.length + data.length <= 4096) {
-      this.blocks[last] = lastBlock + data;
-    } else {
-      this.blocks.push(data);
-    }
-    this.length += data.length;
-    this.totalWritten += data.length;
-    if (this.length <= this.maxLength) return;
-    // Keep the existing trim grammar, but inspect only the text around the cutoff for
-    // ordinary output. A long, open CSI/OSC can require consulting later blocks.
-    this.discard(Math.max(0, this.length - this.maxLength - ESC_LOOKBACK));
-    const excess = this.length - this.maxLength;
-    let prefix = "";
-    for (let i = this.head; i < this.blocks.length && prefix.length < excess + ESC_LOOKBACK; i++) {
-      prefix += this.blocks[i]?.slice(0, excess + ESC_LOOKBACK - prefix.length) ?? "";
-    }
-    const escapeIndex = prefix.lastIndexOf("\x1b", excess - 1);
-    const seq = escapeIndex < 0 ? "" : prefix.slice(escapeIndex);
-    const needsRemainder =
-      prefix.length < this.length &&
-      ((seq.startsWith("\x1b[") && !/[@-~]/.test(seq.slice(2))) ||
-        (seq.startsWith("\x1b]") && !seq.includes("\x07") && !seq.includes("\x1b\\")));
-    const boundary = needsRemainder ? this.text() : prefix;
-    const retained = trimScrollback(boundary, boundary.length - excess);
-    this.discard(boundary.length - retained.length);
-  }
-
-  /** Returns retained output written at or after `sinceCursor`. */
-  sliceSince(sinceCursor: number): string {
-    if (!Number.isFinite(sinceCursor) || sinceCursor <= this.startOffset) {
-      return this.text();
-    }
-    if (sinceCursor >= this.totalWritten) return "";
-    const skip = Math.max(0, Math.floor(sinceCursor - this.startOffset));
-    if (skip === 0) return this.text();
-    let remaining = skip;
-    const parts: string[] = [];
-    for (let i = this.head; i < this.blocks.length; i++) {
-      const block = this.blocks[i];
-      if (!block) continue;
-      if (remaining >= block.length) {
-        remaining -= block.length;
-        continue;
-      }
-      if (remaining > 0) {
-        parts.push(block.slice(remaining));
-        remaining = 0;
-      } else {
-        parts.push(block);
-      }
-    }
-    return parts.join("");
-  }
-
-  reset(): void {
-    this.blocks = [];
-    this.head = 0;
-    this.length = 0;
-    this.totalWritten = 0;
-  }
-
-  private discard(units: number): void {
-    this.length -= units;
-    while (units > 0) {
-      const block = this.blocks[this.head];
-      if (block === undefined) throw new Error("Scrollback length exceeds buffered output");
-      if (units < block.length) {
-        this.blocks[this.head] = block.slice(units);
-        break;
-      }
-      units -= block.length;
-      this.blocks[this.head++] = "";
-    }
-    if (this.head >= 64 && this.head * 2 >= this.blocks.length) {
-      this.blocks = this.blocks.slice(this.head);
-      this.head = 0;
-    }
-  }
-
-  text(): string {
-    return this.blocks.slice(this.head).join("");
-  }
-}
-
 export type TerminalStreamMessage =
   | { type: "data"; data: string; cursor: number }
   | { type: "exit"; exitCode: number | null; cursor: number };
@@ -277,15 +141,36 @@ export interface TerminalCreateOptions {
   reuse?: boolean | undefined;
 }
 
+export interface TerminalsHolderOptions {
+  mode?: PtyHolderConfiguredMode;
+  serviceDir: string;
+  hostId: string;
+  dataEpoch: string;
+  instanceId: string;
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  entryPath?: string;
+  tmpRoot?: string;
+  idleExitMs?: number;
+  /** Optional filter applied when adopting surviving terminals from a previous Host instance. */
+  isWorkspaceValid?: (workspaceId: string) => boolean;
+}
+
 export interface TerminalsOptions {
   now?: () => number;
   onChange?: (event: TerminalChangeEvent) => void;
+  holder?: TerminalsHolderOptions;
+  /** Optional loopback base URL (e.g. `http://127.0.0.1:4317`) for opt-in terminal activity hook callbacks. */
+  getActivityBaseUrl?: () => string | null;
 }
 
 interface Term {
   info: TerminalInfo;
   cwd: string;
   pty: IPty | null;
+  heldByHolder: boolean;
+  holderPid: number | null;
+  activityToken: string;
   scrollback: TerminalScrollback;
   readonly buffer: string;
   listeners: Set<Listener>;
@@ -298,6 +183,8 @@ interface Term {
   lastEmitAt: number;
   backpressureTokens: Set<symbol>;
   paused: boolean;
+  sizeOwnerId: string | null;
+  sizeOwnerUpdatedAt: number;
   disposePty: (() => void) | null;
 }
 
@@ -337,12 +224,256 @@ export class Terminals {
   private readonly closing = new Set<Term>();
   private readonly now: () => number;
   private onChange: ((event: TerminalChangeEvent) => void) | null;
+  private readonly holderOptions: TerminalsHolderOptions | null;
+  private readonly getActivityBaseUrl: (() => string | null) | null;
+  private readonly configuredHolderMode: PtyHolderConfiguredMode;
+  private holderClient: PtyHolderClient | null = null;
+  private holderInitPromise: Promise<PtyHolderStatus> | null = null;
+  private holderFallbackReason: string | null = null;
+  private adoptedCount = 0;
   private helperChecked = false;
   private closed = false;
 
   constructor(options: TerminalsOptions = {}) {
     this.now = options.now ?? Date.now;
     this.onChange = options.onChange ?? null;
+    this.holderOptions = options.holder ?? null;
+    this.getActivityBaseUrl = options.getActivityBaseUrl ?? null;
+    this.configuredHolderMode = options.holder ? (options.holder.mode ?? "auto") : "off";
+    if (this.configuredHolderMode === "off" && options.holder) {
+      this.holderFallbackReason = "disabled_by_config";
+    }
+  }
+
+  private getOrCreateHolderClient(): PtyHolderClient | null {
+    if (!this.holderOptions || this.configuredHolderMode !== "auto") return null;
+    if (!this.holderClient) {
+      this.holderClient = new PtyHolderClient({
+        serviceDir: this.holderOptions.serviceDir,
+        hostId: this.holderOptions.hostId,
+        dataEpoch: this.holderOptions.dataEpoch,
+        instanceId: this.holderOptions.instanceId,
+        ...(this.holderOptions.env ? { env: this.holderOptions.env } : {}),
+        ...(this.holderOptions.platform ? { platform: this.holderOptions.platform } : {}),
+        ...(this.holderOptions.entryPath ? { entryPath: this.holderOptions.entryPath } : {}),
+        ...(this.holderOptions.tmpRoot ? { tmpRoot: this.holderOptions.tmpRoot } : {}),
+        ...(this.holderOptions.idleExitMs !== undefined ? { idleExitMs: this.holderOptions.idleExitMs } : {}),
+        onEvent: (event) => this.handleHolderEvent(event),
+        onDisconnect: (reason) => this.handleHolderDisconnect(reason),
+      });
+    }
+    return this.holderClient;
+  }
+
+  private handleHolderEvent(event: PtyHolderEvent): void {
+    const term = this.terms.get(event.id);
+    if (!term || !term.heldByHolder) return;
+    if (event.event === "data") {
+      if (!event.data) return;
+      term.scrollback.append(event.data);
+      const cursor = Math.max(term.scrollback.cursor, event.cursor);
+      term.info.lastActivityAt = event.lastActivityAt;
+      term.info.cursor = cursor;
+      for (const l of term.listeners) l({ type: "data", data: event.data, cursor });
+      return;
+    }
+    if (event.event === "meta") {
+      term.info = {
+        ...term.info,
+        ...(event.oscTitle !== undefined ? { oscTitle: event.oscTitle } : {}),
+        ...(event.cwd !== undefined ? { cwd: event.cwd } : {}),
+        updatedAt: event.updatedAt,
+      };
+      this.scheduleMetadataEmit(term);
+      return;
+    }
+    if (event.event === "exit") {
+      this.clearBackpressure(term);
+      term.info = {
+        ...term.info,
+        running: false,
+        exitCode: event.exitCode,
+        exitedAt: event.exitedAt,
+        updatedAt: event.exitedAt,
+        lastActivityAt: event.exitedAt,
+        cursor: Math.max(term.scrollback.cursor, event.cursor),
+      };
+      term.holderPid = null;
+      if (term.metaTimer) {
+        clearTimeout(term.metaTimer);
+        term.metaTimer = null;
+      }
+      const cursor = term.info.cursor ?? term.scrollback.cursor;
+      for (const l of term.listeners) l({ type: "exit", exitCode: event.exitCode, cursor });
+      term.listeners.clear();
+      if (this.terms.get(term.info.id) === term) {
+        this.emitChange({ kind: "upserted", terminal: this.snapshotInfo(term) });
+      }
+      return;
+    }
+    if (event.event === "removed") {
+      if (term.metaTimer) {
+        clearTimeout(term.metaTimer);
+        term.metaTimer = null;
+      }
+      this.terms.delete(event.id);
+      this.emitChange({ kind: "removed", terminalId: event.id });
+    }
+  }
+
+  private handleHolderDisconnect(reason: string): void {
+    if (this.closed) return;
+    const exitTs = this.now();
+    for (const term of this.terms.values()) {
+      if (!term.heldByHolder || !term.info.running) continue;
+      term.backpressureTokens.clear();
+      term.paused = false;
+      term.holderPid = null;
+      term.info = {
+        ...term.info,
+        running: false,
+        exitCode: null,
+        exitedAt: exitTs,
+        updatedAt: exitTs,
+        lastActivityAt: exitTs,
+        cursor: term.scrollback.cursor,
+      };
+      if (term.metaTimer) {
+        clearTimeout(term.metaTimer);
+        term.metaTimer = null;
+      }
+      const cursor = term.scrollback.cursor;
+      for (const l of term.listeners) l({ type: "exit", exitCode: null, cursor });
+      term.listeners.clear();
+      this.emitChange({ kind: "upserted", terminal: this.snapshotInfo(term) });
+    }
+    this.holderFallbackReason = `holder_disconnected:${reason}`;
+  }
+
+  /**
+   * Probes for an already-running PTY Holder at Host startup and adopts any surviving terminals
+   * without spawning an idle daemon when none exists yet.
+   */
+  initHolder(): Promise<PtyHolderStatus> {
+    if (this.holderInitPromise) return this.holderInitPromise;
+    this.holderInitPromise = this.initHolderInternal().catch((err) => {
+      this.holderFallbackReason = err instanceof Error ? err.message : String(err);
+      return this.holderStatus();
+    });
+    return this.holderInitPromise;
+  }
+
+  private async initHolderInternal(): Promise<PtyHolderStatus> {
+    const client = this.getOrCreateHolderClient();
+    if (!client) return this.holderStatus();
+    const attached = await client.connectIfRunning();
+    if (!attached) return this.holderStatus();
+
+    const adopted = await client.adoptAll();
+    this.holderFallbackReason = null;
+    for (const item of adopted) {
+      const info = item.snapshot.info;
+      if (this.holderOptions?.isWorkspaceValid && !this.holderOptions.isWorkspaceValid(info.workspaceId)) {
+        client.closeTerminal(info.id);
+        continue;
+      }
+      if (this.terms.has(info.id)) continue;
+      let replayText = item.replay;
+      let replayCursor = item.snapshot.cursor;
+      let replayModes = item.snapshot.modes;
+      if (item.replayDeferred) {
+        const fetched = await client.readReplay(info.id).catch(() => null);
+        if (fetched) {
+          replayText = fetched.replay;
+          replayCursor = fetched.cursor;
+          replayModes = fetched.modes ?? replayModes;
+        }
+      }
+      const scrollback = new TerminalScrollback();
+      scrollback.hydrate(replayText, replayCursor, replayModes);
+      const term: Term = {
+        info: { ...info, cursor: scrollback.cursor },
+        cwd: info.cwd ?? process.cwd(),
+        pty: null,
+        heldByHolder: true,
+        holderPid: item.snapshot.pid,
+        // Preserve the original per-terminal hook secret injected into the surviving PTY environment.
+        activityToken: item.activityToken || randomBytes(24).toString("hex"),
+        scrollback,
+        get buffer() {
+          return scrollback.text();
+        },
+        listeners: new Set(),
+        exited: Promise.resolve(),
+        oscTail: "",
+        metaTimer: null,
+        pendingOutput: [],
+        pendingOutputLen: 0,
+        flushTimer: null,
+        lastEmitAt: info.lastActivityAt ?? this.now(),
+        backpressureTokens: new Set(),
+        paused: false,
+        sizeOwnerId: null,
+        sizeOwnerUpdatedAt: 0,
+        disposePty: null,
+      };
+      this.terms.set(info.id, term);
+      this.adoptedCount += 1;
+      this.emitChange({ kind: "upserted", terminal: this.snapshotInfo(term) });
+    }
+    return this.holderStatus();
+  }
+
+  holderStatus(): PtyHolderStatus {
+    const activeHolder =
+      this.configuredHolderMode === "auto" && this.holderOptions !== null && this.holderFallbackReason === null;
+    const connected = Boolean(this.holderClient?.isConnected());
+    return {
+      mode: activeHolder ? "holder" : "in-process",
+      configuredMode: this.configuredHolderMode,
+      connected,
+      holderPid: connected ? (this.holderClient?.holderPid ?? null) : null,
+      protocolVersion: connected ? (this.holderClient?.protocolVersion ?? null) : null,
+      endpointPath: this.holderClient?.endpointPath ?? null,
+      adoptedCount: this.adoptedCount,
+      fallbackReason: this.holderFallbackReason,
+    };
+  }
+
+  /** True when terminals are managed by a healthy persistent PTY Holder rather than Host-in-process. */
+  isPersistent(): boolean {
+    return this.holderStatus().mode === "holder";
+  }
+
+  /** Diagnostics check surfaced by `GET /api/system/doctor`. */
+  toDoctorCheck(): DoctorCheckItem {
+    const status = this.holderStatus();
+    if (status.mode === "holder") {
+      const detail = status.connected
+        ? `holder v${status.protocolVersion ?? 1} · pid ${status.holderPid ?? "?"}${status.adoptedCount > 0 ? ` · adopted ${status.adoptedCount}` : ""}`
+        : "holder ready (lazy start on first terminal)";
+      return {
+        id: "runtime.pty_holder",
+        category: "runtime",
+        status: "ok",
+        code: "runtime.pty_holder.active",
+        detail,
+        action: null,
+        runtimeId: null,
+      };
+    }
+    return {
+      id: "runtime.pty_holder",
+      category: "runtime",
+      status: status.configuredMode === "off" ? "ok" : "warn",
+      code: status.configuredMode === "off" ? "runtime.pty_holder.disabled" : "runtime.pty_holder.fallback",
+      detail:
+        status.configuredMode === "off"
+          ? "in-process (RAMULUS_PTY_HOLDER=off)"
+          : `in-process fallback (${status.fallbackReason ?? "unavailable"})`,
+      action: null,
+      runtimeId: null,
+    };
   }
 
   setChangeListener(listener: ((event: TerminalChangeEvent) => void) | null): void {
@@ -400,6 +531,10 @@ export class Terminals {
     term.backpressureTokens.clear();
     if (term.paused) {
       term.paused = false;
+      if (term.heldByHolder) {
+        this.holderClient?.resume(term.info.id);
+        return;
+      }
       try {
         if (term.pty && typeof term.pty.resume === "function") term.pty.resume();
       } catch {
@@ -411,15 +546,21 @@ export class Terminals {
   /** Reference-counted flow control so slow subscribers pause the underlying PTY without dropping output. */
   setBackpressure(id: string, token: symbol, paused: boolean): void {
     const term = this.terms.get(id);
-    if (!term || !term.pty) return;
+    if (!term || (!term.pty && !term.heldByHolder)) return;
     if (paused) {
       term.backpressureTokens.add(token);
-      if (!term.paused && typeof term.pty.pause === "function") {
-        term.paused = true;
-        try {
-          term.pty.pause();
-        } catch {
-          term.paused = false;
+      if (!term.paused) {
+        if (term.heldByHolder) {
+          if (this.holderClient?.pause(id)) term.paused = true;
+          return;
+        }
+        if (term.pty && typeof term.pty.pause === "function") {
+          term.paused = true;
+          try {
+            term.pty.pause();
+          } catch {
+            term.paused = false;
+          }
         }
       }
       return;
@@ -427,7 +568,11 @@ export class Terminals {
     if (!term.backpressureTokens.delete(token)) return;
     if (term.backpressureTokens.size === 0 && term.paused) {
       term.paused = false;
-      if (typeof term.pty.resume === "function") {
+      if (term.heldByHolder) {
+        this.holderClient?.resume(id);
+        return;
+      }
+      if (term.pty && typeof term.pty.resume === "function") {
         try {
           term.pty.resume();
         } catch {
@@ -505,7 +650,7 @@ export class Terminals {
       cwd,
       cols: Math.max(2, cols),
       rows: Math.max(2, rows),
-      env: terminalEnv(),
+      env: this.buildSpawnEnv(term, process.env, process.platform),
     });
     const ts = this.now();
     term.pty = pty;
@@ -619,9 +764,12 @@ export class Terminals {
       if (existing) return existing;
     }
 
-    const { spawn: _check } = (await import("node-pty")) as typeof import("node-pty");
-    void _check;
-    // Recheck after the import so shutdown and concurrent creates cannot race admission.
+    const useHolder = this.configuredHolderMode === "auto" && this.holderOptions !== null;
+    if (!useHolder) {
+      const { spawn: _check } = (await import("node-pty")) as typeof import("node-pty");
+      void _check;
+    }
+    // Recheck after async checks so shutdown and concurrent creates cannot race admission.
     signal?.throwIfAborted();
     if (this.closed) throw new TerminalUnavailableError("Host is shutting down");
     let recyclable: Term | undefined;
@@ -659,6 +807,9 @@ export class Terminals {
       info: initialInfo,
       cwd,
       pty: null,
+      heldByHolder: false,
+      holderPid: null,
+      activityToken: randomBytes(24).toString("hex"),
       scrollback,
       get buffer() {
         return scrollback.text();
@@ -673,15 +824,64 @@ export class Terminals {
       lastEmitAt: 0,
       backpressureTokens: new Set(),
       paused: false,
+      sizeOwnerId: null,
+      sizeOwnerUpdatedAt: 0,
       disposePty: null,
     };
     if (recyclable) {
+      if (recyclable.heldByHolder) this.holderClient?.closeTerminal(recyclable.info.id);
       this.terms.delete(recyclable.info.id);
       this.emitChange({ kind: "removed", terminalId: recyclable.info.id });
     }
     this.terms.set(id, term);
     try {
-      await this.spawnPtyInto(term, cwd, options.cols, options.rows, options.command);
+      let spawnedViaHolder = false;
+      const client = this.getOrCreateHolderClient();
+      if (client) {
+        const baseEnv = this.holderOptions?.env ?? process.env;
+        const plat = this.holderOptions?.platform ?? process.platform;
+        const shell = terminalShell(baseEnv, plat);
+        const args = terminalShellArgs(baseEnv, plat);
+        const env = this.buildSpawnEnv(term, baseEnv, plat);
+        try {
+          await client.ensureConnected();
+          term.heldByHolder = true;
+          const snapshot = await client.spawn({
+            info: initialInfo,
+            cwd,
+            cols: options.cols,
+            rows: options.rows,
+            shell,
+            args,
+            env,
+            command: options.command ?? null,
+            activityToken: term.activityToken,
+          });
+          term.holderPid = snapshot.pid;
+          // Preserve exit state if an immediate exit event arrived in-flight while awaiting spawn RPC.
+          if (term.info.running) {
+            term.info = {
+              ...snapshot.info,
+              cursor: Math.max(term.scrollback.cursor, snapshot.cursor),
+            };
+          }
+          this.holderFallbackReason = null;
+          spawnedViaHolder = true;
+        } catch (err) {
+          term.heldByHolder = false;
+          const reason = err instanceof Error ? err.message : String(err);
+          if (reason === "Too many open terminals") {
+            throw new TerminalUnavailableError(reason);
+          }
+          if (this.holderFallbackReason !== reason) {
+            console.warn(`[host] PTY holder unavailable (${reason}); falling back to in-process PTYs`);
+          }
+          this.holderFallbackReason = reason;
+        }
+      }
+      if (!spawnedViaHolder) {
+        await this.spawnPtyInto(term, cwd, options.cols, options.rows, options.command);
+      }
     } catch (err) {
       this.terms.delete(id);
       throw err;
@@ -715,12 +915,20 @@ export class Terminals {
   rename(id: string, patch: { customTitle?: string | null; name?: string | null }): TerminalInfo | null {
     const term = this.terms.get(id);
     if (!term) return null;
+    const customTitle = patch.customTitle !== undefined ? normalizeCustomTitle(patch.customTitle) : undefined;
+    const name = patch.name !== undefined ? normalizeName(patch.name) : undefined;
     term.info = {
       ...term.info,
-      ...(patch.customTitle !== undefined ? { customTitle: normalizeCustomTitle(patch.customTitle) } : {}),
-      ...(patch.name !== undefined ? { name: normalizeName(patch.name) } : {}),
+      ...(customTitle !== undefined ? { customTitle } : {}),
+      ...(name !== undefined ? { name } : {}),
       updatedAt: this.now(),
     };
+    if (term.heldByHolder) {
+      this.holderClient?.updateMeta(id, {
+        ...(customTitle !== undefined ? { customTitle } : {}),
+        ...(name !== undefined ? { name } : {}),
+      });
+    }
     const snap = this.snapshotInfo(term);
     this.emitChange({ kind: "upserted", terminal: snap });
     return snap;
@@ -732,6 +940,49 @@ export class Terminals {
   ): Promise<TerminalInfo | null> {
     const term = this.terms.get(id);
     if (!term) return null;
+    const cols = options.cols ?? term.info.cols ?? 120;
+    const rows = options.rows ?? term.info.rows ?? 32;
+    const nextCmd = options.command !== undefined ? options.command : term.info.command;
+
+    if (term.heldByHolder && this.holderClient) {
+      const baseEnv = this.holderOptions?.env ?? process.env;
+      const plat = this.holderOptions?.platform ?? process.platform;
+      const shell = terminalShell(baseEnv, plat);
+      const args = terminalShellArgs(baseEnv, plat);
+      const env = this.buildSpawnEnv(term, baseEnv, plat);
+      try {
+        await this.holderClient.ensureConnected();
+        const snapshot = await this.holderClient.restart({
+          id,
+          cwd: term.cwd,
+          cols,
+          rows,
+          shell,
+          args,
+          env,
+          command: nextCmd ?? null,
+          activityToken: term.activityToken,
+        });
+        if (snapshot) {
+          this.clearPendingOutput(term);
+          this.clearBackpressure(term);
+          term.scrollback.reset();
+          term.holderPid = snapshot.pid;
+          term.info = { ...snapshot.info, cursor: Math.max(term.scrollback.cursor, snapshot.cursor) };
+          const snap = this.snapshotInfo(term);
+          this.emitChange({ kind: "upserted", terminal: snap });
+          return snap;
+        }
+        // Terminal was missing/pruned in Holder — drop holder flag cleanly before in-process fallback.
+        term.heldByHolder = false;
+        term.holderPid = null;
+      } catch (err) {
+        this.holderFallbackReason = err instanceof Error ? err.message : String(err);
+        term.heldByHolder = false;
+        term.holderPid = null;
+      }
+    }
+
     const oldPty = term.pty;
     if (oldPty) {
       term.pty = null;
@@ -746,18 +997,124 @@ export class Terminals {
     this.clearPendingOutput(term);
     this.clearBackpressure(term);
     term.scrollback.reset();
-    const cols = options.cols ?? term.info.cols ?? 120;
-    const rows = options.rows ?? term.info.rows ?? 32;
-    const nextCmd = options.command !== undefined ? options.command : term.info.command;
     await this.spawnPtyInto(term, term.cwd, cols, rows, nextCmd);
     const snap = this.snapshotInfo(term);
     this.emitChange({ kind: "upserted", terminal: snap });
     return snap;
   }
 
+  private buildSpawnEnv(term: Term, baseEnv: NodeJS.ProcessEnv, plat: NodeJS.Platform): Record<string, string> {
+    const env = terminalEnv(baseEnv, plat);
+    env.RAMULUS_TERMINAL_ID = term.info.id;
+    env.RAMULUS_ACTIVITY_TOKEN = term.activityToken;
+    const baseUrl = this.getActivityBaseUrl?.()?.replace(/\/+$/, "");
+    if (baseUrl) {
+      env.RAMULUS_ACTIVITY_URL = `${baseUrl}/api/terminals/${encodeURIComponent(term.info.id)}/activity`;
+    }
+    return env;
+  }
+
+  /** Constant-time verification of a per-terminal activity hook token. */
+  verifyActivityToken(id: string, candidate: string): boolean {
+    const term = this.terms.get(id);
+    if (!term || !candidate || candidate.length !== term.activityToken.length) return false;
+    const a = Buffer.from(candidate, "utf8");
+    const b = Buffer.from(term.activityToken, "utf8");
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Returns the per-terminal activity token (for internal diagnostics/tests only). */
+  getActivityToken(id: string): string | null {
+    return this.terms.get(id)?.activityToken ?? null;
+  }
+
+  /** Updates coarse interactive agent activity state (`running` / `needs-input` / `idle`) for a terminal. */
+  reportActivity(
+    id: string,
+    input: { state: TerminalActivityState; source?: string | null | undefined; summary?: string | null | undefined },
+  ): TerminalInfo | null {
+    const term = this.terms.get(id);
+    if (!term || !term.info.running) return null;
+    const prev = term.info.activity ?? null;
+    const ts = this.now();
+    const wasBusy = prev?.state === "running" || prev?.state === "needs-input";
+    const nextUnread =
+      input.state === "needs-input" ? true : input.state === "idle" ? wasBusy || Boolean(prev?.unread) : false;
+    const cleanSource = input.source?.trim().slice(0, 40) || prev?.source || null;
+    const cleanSummary =
+      input.summary !== undefined ? input.summary?.trim().slice(0, 160) || null : (prev?.summary ?? null);
+    const nextActivity: TerminalActivity = {
+      state: input.state,
+      ...(cleanSource ? { source: cleanSource } : {}),
+      ...(cleanSummary ? { summary: cleanSummary } : {}),
+      updatedAt: ts,
+      unread: nextUnread,
+    };
+    term.info = {
+      ...term.info,
+      activity: nextActivity,
+      updatedAt: ts,
+      lastActivityAt: ts,
+    };
+    if (term.heldByHolder) {
+      this.holderClient?.updateMeta(id, { activity: nextActivity });
+    }
+    const snap = this.snapshotInfo(term);
+    this.emitChange({ kind: "upserted", terminal: snap });
+    return snap;
+  }
+
+  /** Clears the terminal's unread attention badge when the user focuses or interacts with the tab. */
+  markActivityRead(id: string): TerminalInfo | null {
+    const term = this.terms.get(id);
+    if (!term) return null;
+    const prev = term.info.activity;
+    if (!prev || !prev.unread) return this.snapshotInfo(term);
+    const ts = this.now();
+    const nextActivity = { ...prev, unread: false };
+    term.info = {
+      ...term.info,
+      activity: nextActivity,
+      updatedAt: ts,
+    };
+    if (term.heldByHolder) {
+      this.holderClient?.updateMeta(id, { activity: nextActivity });
+    }
+    const snap = this.snapshotInfo(term);
+    this.emitChange({ kind: "upserted", terminal: snap });
+    return snap;
+  }
+
+  private clearBusyActivityOnInterrupt(term: Term): void {
+    const prev = term.info.activity;
+    if (!prev || (prev.state !== "running" && prev.state !== "needs-input")) return;
+    const ts = this.now();
+    const nextActivity: TerminalActivity = {
+      state: "idle",
+      ...(prev.source ? { source: prev.source } : {}),
+      updatedAt: ts,
+      unread: false,
+    };
+    term.info = {
+      ...term.info,
+      activity: nextActivity,
+      updatedAt: ts,
+    };
+    if (term.heldByHolder) {
+      this.holderClient?.updateMeta(term.info.id, { activity: nextActivity });
+    }
+    this.emitChange({ kind: "upserted", terminal: this.snapshotInfo(term) });
+  }
+
   sendSignal(id: string, signal: "SIGINT" | "SIGTERM" | "SIGKILL"): boolean {
     const term = this.terms.get(id);
-    if (!term?.pty) return false;
+    if (!term) return false;
+    if (signal === "SIGINT") this.clearBusyActivityOnInterrupt(term);
+    if (term.heldByHolder) {
+      if (!term.info.running) return false;
+      return this.holderClient?.signal(id, signal) ?? false;
+    }
+    if (!term.pty) return false;
     if (signal === "SIGINT") {
       term.pty.write("\x03");
       return true;
@@ -802,35 +1159,121 @@ export class Terminals {
     return count;
   }
 
-  /** Replays buffered scrollback (optionally since `sinceCursor`), then streams live output. */
+  /** Running terminals that will NOT survive a Host restart (i.e. in-process fallback PTYs). */
+  nonPersistentActiveCount(): number {
+    // Always consult `activeCount()` first so an unreadable terminal inventory fails closed.
+    const total = this.activeCount();
+    if (total === 0) return 0;
+    let count = 0;
+    for (const term of this.terms.values()) {
+      if (term.info.running && !term.heldByHolder) count++;
+    }
+    return count;
+  }
+
+  /** Returns the active VT mode snapshot for a terminal (if found). */
+  getModes(id: string): TerminalModes | null {
+    const term = this.terms.get(id);
+    if (!term) return null;
+    this.flushPendingOutput(term);
+    return term.scrollback.modes;
+  }
+
+  /** Builds a query-sanitized replay payload with DEC/xterm/kitty mode rehydration when needed. */
+  readReplay(id: string, since?: number): TerminalReplayResult | null {
+    const term = this.terms.get(id);
+    if (!term) return null;
+    this.flushPendingOutput(term);
+    return term.scrollback.readReplay(since);
+  }
+
+  /** Replays query-sanitized scrollback (+ mode rehydration on full attach), then streams live output. */
   attach(id: string, l: Listener, options: { since?: number } = {}): () => void {
     const t = this.terms.get(id);
     if (!t) throw new Error("terminal not found");
     this.flushPendingOutput(t);
-    const cursor = t.scrollback.cursor;
-    const replay = options.since !== undefined ? t.scrollback.sliceSince(options.since) : t.buffer;
-    if (replay) l({ type: "data", data: replay, cursor });
+    const replay = t.scrollback.readReplay(options.since);
+    const combined = replay.rehydratePrefix ? `${replay.rehydratePrefix}${replay.data}` : replay.data;
+    if (combined) l({ type: "data", data: combined, cursor: replay.cursor });
     if (t.info.running) t.listeners.add(l);
-    else l({ type: "exit", exitCode: t.info.exitCode, cursor });
+    else l({ type: "exit", exitCode: t.info.exitCode, cursor: replay.cursor });
     return () => t.listeners.delete(l);
+  }
+
+  /** Transfers multi-device PTY size ownership to `clientId` (e.g. on user focus or keyboard input). */
+  claimSize(id: string, clientId: string): boolean {
+    const term = this.terms.get(id);
+    if (!term || !clientId) return false;
+    term.sizeOwnerId = clientId;
+    term.sizeOwnerUpdatedAt = this.now();
+    return true;
+  }
+
+  /** Releases size ownership when the owning client disconnects so remaining viewers can seamlessly take over. */
+  releaseSizeOwner(id: string, clientId: string): void {
+    const term = this.terms.get(id);
+    if (!term || !clientId) return;
+    if (term.sizeOwnerId === clientId) {
+      term.sizeOwnerId = null;
+      term.sizeOwnerUpdatedAt = this.now();
+    }
+  }
+
+  /** Returns the current size owner client ID (or null if unclaimed). */
+  getSizeOwner(id: string): string | null {
+    return this.terms.get(id)?.sizeOwnerId ?? null;
   }
 
   write(id: string, data: string): boolean {
     const term = this.terms.get(id);
-    const pty = term?.pty;
+    if (!term) return false;
+    // Standalone Ctrl-C (`\x03`) or Escape (`\x1b`) clears stuck interactive terminal-agent status.
+    if (data === "\x03" || data === "\x1b") {
+      this.clearBusyActivityOnInterrupt(term);
+    }
+    if (term.heldByHolder) {
+      if (!term.info.running) return false;
+      const sent = this.holderClient?.write(id, data) ?? false;
+      if (sent) term.info.lastActivityAt = this.now();
+      return sent;
+    }
+    const pty = term.pty;
     if (!pty) return false;
     pty.write(data);
     term.info.lastActivityAt = this.now();
     return true;
   }
 
-  resize(id: string, cols: number, rows: number): boolean {
+  resize(
+    id: string,
+    cols: number,
+    rows: number,
+    options?: { clientId?: string | undefined; claim?: boolean | undefined },
+  ): boolean {
     const term = this.terms.get(id);
     if (!term) return false;
+    const clientId = options?.clientId;
+    const claim = options?.claim ?? true;
+    if (clientId) {
+      if (claim || term.sizeOwnerId === null || term.sizeOwnerId === clientId) {
+        term.sizeOwnerId = clientId;
+        term.sizeOwnerUpdatedAt = this.now();
+      } else {
+        // Passive non-owner resize (`claim: false`, e.g. idle phone/background tab): keep active owner's PTY size intact.
+        return true;
+      }
+    } else if (!claim && term.sizeOwnerId !== null) {
+      // Passive resize without explicit `clientId` (e.g. legacy SSE/Relay caller) must still NEVER hijack an active owner!
+      return true;
+    }
     const c = Math.max(2, Math.min(1000, Math.round(cols)));
     const r = Math.max(1, Math.min(1000, Math.round(rows)));
     if (term.info.cols === c && term.info.rows === r) return true;
-    term.pty?.resize(c, r);
+    if (term.heldByHolder) {
+      this.holderClient?.resize(id, c, r);
+    } else {
+      term.pty?.resize(c, r);
+    }
     term.info = { ...term.info, cols: c, rows: r };
     return true;
   }
@@ -844,7 +1287,9 @@ export class Terminals {
     }
     this.clearPendingOutput(t);
     this.clearBackpressure(t);
-    if (t.pty) {
+    if (t.heldByHolder) {
+      this.holderClient?.closeTerminal(id);
+    } else if (t.pty) {
       this.closing.add(t);
       try {
         t.pty.kill();
@@ -901,7 +1346,38 @@ export class Terminals {
     return closed;
   }
 
-  async closeAll() {
+  /**
+   * Disconnects from the PTY Holder WITHOUT killing held PTYs (for Host restarts and upgrades),
+   * while cleanly terminating any in-process fallback PTYs.
+   */
+  async detachAll(): Promise<void> {
+    this.closed = true;
+    const failures: unknown[] = [];
+    for (const [id, term] of [...this.terms.entries()]) {
+      if (term.metaTimer) {
+        clearTimeout(term.metaTimer);
+        term.metaTimer = null;
+      }
+      this.clearPendingOutput(term);
+      term.listeners.clear();
+      if (term.heldByHolder) {
+        this.terms.delete(id);
+        continue;
+      }
+      try {
+        this.close(id);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    await Promise.all([
+      ...[...this.closing].map((terminal) => terminal.exited),
+      this.holderClient ? this.holderClient.detach() : Promise.resolve(),
+    ]);
+    if (failures.length) throw new AggregateError(failures, "Terminal detach failed");
+  }
+
+  async closeAll(options: { killHolder?: boolean } = {}): Promise<void> {
     this.closed = true;
     const failures: unknown[] = [];
     for (const id of [...this.terms.keys()]) {
@@ -911,7 +1387,14 @@ export class Terminals {
         failures.push(error);
       }
     }
-    await Promise.all([...this.closing].map((terminal) => terminal.exited));
+    await Promise.all([
+      ...[...this.closing].map((terminal) => terminal.exited),
+      options.killHolder && this.holderClient
+        ? this.holderClient.shutdownHolder(true)
+        : this.holderClient
+          ? this.holderClient.detach()
+          : Promise.resolve(),
+    ]);
     if (failures.length) throw new AggregateError(failures, "Terminal shutdown failed");
   }
 }

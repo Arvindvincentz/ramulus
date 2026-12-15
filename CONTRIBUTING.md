@@ -41,6 +41,8 @@ pnpm check:licenses   # Verify workspace dependency licenses
 
 For `native/computer/`, use the [Rust checks for the affected crates](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer). Include the [relevant acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
 
+Attach scrubbed visual evidence in the PR whenever it helps verify or explain the change: preferably a short video or screen recording for animations, complex interactions, multi-step interaction flows, or dynamic visual effects; relevant screenshots (and before/after comparisons when fixing visual defects) for frontend, layout, theme, or styling changes; and supporting images whenever they help reviewers understand the context, reproduction, or design faster.
+
 Use a short-lived branch per task. Open a PR to start CI and link the acceptance evidence. Wait for `CI gate` on the PR merge result. If main advances, update the branch and verify the new revision. After merging, check the main push run. See [CI scope and recovery](docs/en/engineering/verification.md#what-ci-covers). Release rehearsals and publication follow the separate [release guide](docs/en/engineering/releases.md).
 
 ## Key Engineering Standards

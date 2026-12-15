@@ -659,7 +659,6 @@ export function WebLanQrPairCard() {
       const next = await client.updateRemoteAccess({ lanEnabled: true });
       if (!mountedRef.current) return;
       primeRemoteAccessStatus(api.host, next);
-      void remoteRes.refresh(true);
       triggerHaptic(api.platform, api.ui, "success");
       api.overlays.toast(t("remoteAccess.saved"), { kind: "ok" });
     } catch (err) {

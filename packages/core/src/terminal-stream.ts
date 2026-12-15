@@ -28,7 +28,7 @@ export type TerminalServerPacket =
 
 export type TerminalClientPacket =
   | { type: "input"; data: string }
-  | { type: "resize"; cols: number; rows: number }
+  | { type: "resize"; cols: number; rows: number; claim?: boolean }
   | { type: "ack"; chars: number }
   | { type: "ping" }
   | { type: "pong" };
@@ -89,12 +89,15 @@ export function encodeTerminalInputPacket(data: string): Uint8Array<ArrayBuffer>
   return out;
 }
 
-export function encodeTerminalResizePacket(cols: number, rows: number): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(5);
+export function encodeTerminalResizePacket(cols: number, rows: number, claim = true): Uint8Array<ArrayBuffer> {
+  // 6-byte wire format: `[kind, cols_u16le, rows_u16le, flags]` (bit 0 = claim size ownership).
+  // Backwards-compatible with older 5-byte decoders (which ignore trailing flags) and legacy 5-byte encoders.
+  const out = new Uint8Array(6);
   const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
   out[0] = TERMINAL_WS_PKT_RESIZE;
   view.setUint16(1, Math.max(1, Math.min(1000, Math.round(cols))), true);
   view.setUint16(3, Math.max(1, Math.min(1000, Math.round(rows))), true);
+  out[5] = claim ? 1 : 0;
   return out;
 }
 
@@ -120,7 +123,8 @@ export function decodeTerminalClientPacket(raw: Uint8Array, maxInputBytes: numbe
     const cols = view.getUint16(1, true);
     const rows = view.getUint16(3, true);
     if (cols < 1 || cols > 1000 || rows < 1 || rows > 1000) return null;
-    return { type: "resize", cols, rows };
+    const claim = raw.byteLength >= 6 ? ((raw[5] ?? 1) & 0x01) !== 0 : true;
+    return { type: "resize", cols, rows, claim };
   }
   if (kind === TERMINAL_WS_PKT_ACK) {
     if (raw.byteLength < 5) return null;

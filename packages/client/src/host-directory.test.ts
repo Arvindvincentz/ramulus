@@ -1364,7 +1364,7 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
           daemonRunning: true,
           encoder: "videotoolbox",
           permissions: { accessibility: "granted", screenRecording: "granted" },
-          capabilities: { virtualDisplay: true, webrtc: true, h265: true, overlay: true },
+          capabilities: { webrtc: true, h265: true, overlay: true },
         });
       }
       return new Response("not found", { status: 404 });
@@ -1394,11 +1394,11 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
 
   const remoteSession = {
     id: "cs-remote-1",
-    targetId: "vd-1",
+    targetId: "display:2",
     target: {
-      id: "vd-1",
-      kind: "virtual_display",
-      label: "Studio Virtual Display",
+      id: "display:2",
+      kind: "display",
+      label: "Studio Display",
       detail: "1920×1080",
       appName: null,
       pid: null,
@@ -1463,7 +1463,7 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
         daemonRunning: true,
         encoder: "videotoolbox",
         permissions: { accessibility: "granted", screenRecording: "granted" },
-        capabilities: { virtualDisplay: true, webrtc: true, h265: true, overlay: true },
+        capabilities: { webrtc: true, h265: true, overlay: true },
       });
     }
     if (url.pathname === "/api/computer/targets") {
@@ -1514,14 +1514,14 @@ it("routes multi-Host Computer sessions, computerForHost, sourceForComputerSessi
   expect(store.directory.computerForHost!(remoteKey)).toBe(scopedComp); // WeakMap cached
   const remoteTargets = await scopedComp!.listTargets();
   expect(remoteTargets).toHaveLength(1);
-  expect(remoteTargets[0]!.label).toBe("Studio Virtual Display");
+  expect(remoteTargets[0]!.label).toBe("Studio Display");
 
-  const openedViaScoped = await scopedComp!.openSession("vd-1");
+  const openedViaScoped = await scopedComp!.openSession("display:2");
   expect(openedViaScoped.id).toContain("~cs-remote-2");
   expect(localCalls).not.toContain("/api/computer/sessions");
 
   // 3. openSession({ hostKey }) via root store.client.computer routes cleanly to the remote Host
-  const openedViaHostKey = await store.client.computer.openSession("vd-1", { hostKey: remoteKey });
+  const openedViaHostKey = await store.client.computer.openSession("display:2", { hostKey: remoteKey });
   expect(openedViaHostKey.id).toContain("~cs-remote-2");
 
   // 4. Bidirectional clipboard routes unscoped session ID strictly to owning remote Host

@@ -21,6 +21,7 @@
 - [Clients](architecture/clients.md) — Desktop, Mobile, Web/H5 and CLI over one contract
 - [Local drafts and recovery](architecture/retire-draft-sync.md) — local editing, offline delivery and upgrades
 - [Host stability, upgrades and recovery](architecture/host-continuity.md) — proposal for outage prevention, guided recovery, multi-Host handoff and safe database migrations
+- [Host execution layer and process continuity](architecture/host-execution-layer.md) — atomic IPC endpoint ownership, independent PTY Execution Holder, multi-Host/remote/multi-OS execution boundaries, and Phase 2/3 roadmap
 - [Touch navigation and gestures](architecture/touch-gestures.md) — reading areas, panel gestures, drag cancellation and regression checks
 - [Relay and Viewer streaming modernization](architecture/relay-modernization.md) — Cloudflare deployment audit, latency, image quality, media relays, and opt-in NAT traversal
 - [Viewer streaming redesign](architecture/viewer-streaming.md) — Source detail, responsive takeover, shared viewing, and managed service boundaries
@@ -29,7 +30,7 @@
 - [Multi-source Project import, multi-level Worktree transfer & cross-Host workflows](architecture/project-worktree-workflows.md) — multi-folder / root-folder / GitHub Project import, recursive stacked sub-worktrees, Main → Worktree transfer with dirty-change carry & trusted bootstrap, Open-Beside cross-tree orchestration & inline approval, Cross-Host `CompositeProject` organization & remote scheduling UX, Push & Create PR Delivery Hub (3-minute TTL refresh), and CLI/Skill parity
 - [Host extensions](architecture/host-extensions.md) — versioned Agent and Computer capabilities
 - [Computer control](architecture/computer-control.md) — V2 cross-platform MIT native driver, 3-path media streaming, mobile gesture cursor, and Agent closed-loop control
-- [Browser architecture](architecture/browser.md) — Host-managed Browser coordinator, desktop/headless/virtual-display CDP backends, `@eN` snapshots, batching, telemetry, and live human handoff
+- [Browser architecture](architecture/browser.md) — Host-managed Browser coordinator, Desktop bridge and headless CDP backends, `@eN` snapshots, batching, telemetry, and live human handoff
 - [Spec architecture](architecture/spec.md) — lightweight generic + enhanced Spec workflow, Planning Boundary inline review, and global + project dual-mode storage
 - [Conversation fork and context carry](architecture/fork-and-context-carry.md) — native fork matrix across built-in and ACP executors, context-carried fork fallback, right-click Copy Context foundation and dedicated UI rendering
 - [History and full-stack search](architecture/history-and-search.md) — SQLite promoted indexes (schema v25) and external-content FTS5 hybrid search, zero-process streaming native session scanning and deduplication, multi-Host federation with offline fallback, three-actor authorization, and unified UI/CLI surfaces

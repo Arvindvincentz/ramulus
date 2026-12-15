@@ -41,10 +41,10 @@ function isAbortError(err: unknown, signal?: AbortSignal): boolean {
 
 function isEntryStale<T>(entry: ResourceEntry<T> | null, staleTimeMs?: number): boolean {
   if (!entry) return true;
+  // Delegate positive staleness windows to ResourceCache (`entry.stale`), which scales them
+  // by `staleMultiplier` (e.g. 2.5x on Relay/constrained links) to prevent SWR thrash.
   if (entry.stale) return true;
-  if (staleTimeMs !== undefined && staleTimeMs >= 0) {
-    return Date.now() - entry.updatedAt >= staleTimeMs;
-  }
+  if (staleTimeMs === 0) return true;
   return false;
 }
 

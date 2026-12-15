@@ -1884,4 +1884,124 @@ describe("native-history", () => {
       }
     }
   });
+
+  it("strips injected Ramulus prompt envelopes from discovered disk titles across Claude, Codex, Pi, and Grok", async () => {
+    const root = await makeTempDir();
+    const claudeProjects = join(root, "claude", "projects", "-repo");
+    const codexHome = join(root, "codex");
+    const codexDay = join(codexHome, "sessions", "2026", "12", "15");
+    const piDir = join(root, "pi", "sessions", "--repo--");
+    const grokDir = join(root, "grok", "sessions", encodeURIComponent("/repo/app"), "grok-injected");
+    await Promise.all([
+      mkdir(claudeProjects, { recursive: true }),
+      mkdir(codexDay, { recursive: true }),
+      mkdir(piDir, { recursive: true }),
+      mkdir(grokDir, { recursive: true }),
+    ]);
+
+    const injectedUserPrompt =
+      "<ramulus-library-context>\n## Ramulus Environment\n- Env: Host This Mac\n</ramulus-library-context>\n\nFix OAuth token refresh timeout";
+
+    // Claude: first user message starts with <ramulus-library-context>
+    const claudeId = "55555555-5555-4555-8555-555555555555";
+    await writeFile(
+      join(claudeProjects, `${claudeId}.jsonl`),
+      `${JSON.stringify({
+        type: "user",
+        sessionId: claudeId,
+        cwd: "/repo/app",
+        timestamp: "2026-12-15T10:00:00.000Z",
+        message: { role: "user", content: injectedUserPrompt },
+      })}\n`,
+      "utf8",
+    );
+
+    // Codex: session_index.jsonl has an injected prompt title -> rejected, falls back to clean user text
+    const codexId = "66666666-6666-4666-8666-666666666666";
+    await writeFile(
+      join(codexHome, "session_index.jsonl"),
+      `${JSON.stringify({
+        id: codexId,
+        thread_name: "<ramulus-library-context> ## Ramulus Environment",
+        updated_at: "2026-12-15T10:00:05.000Z",
+      })}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(codexDay, `rollout-2026-12-15T10-00-00-${codexId}.jsonl`),
+      `${[
+        JSON.stringify({ type: "session_meta", payload: { id: codexId, cwd: "/repo/app" } }),
+        JSON.stringify({
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "user",
+            content: [{ type: "input_text", text: injectedUserPrompt }],
+          },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    // Pi: session_info has an injected name -> rejected, falls back to clean first user text
+    const piId = "77777777-7777-4777-8777-777777777777";
+    await writeFile(
+      join(piDir, `2026-12-15T10-00-00-000Z_${piId}.jsonl`),
+      `${[
+        JSON.stringify({
+          type: "session",
+          version: 3,
+          id: piId,
+          timestamp: "2026-12-15T10:00:00.000Z",
+          cwd: "/repo/app",
+        }),
+        JSON.stringify({ type: "session_info", name: "## Ramulus Environment - Env: Host This Mac" }),
+        JSON.stringify({
+          type: "message",
+          timestamp: "2026-12-15T10:00:01.000Z",
+          message: { role: "user", content: injectedUserPrompt },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    // Grok: summary.json has an injected generated_title -> rejected, falls back to clean user_message_chunk
+    await writeFile(
+      join(grokDir, "summary.json"),
+      JSON.stringify({
+        info: { id: "grok-injected", cwd: "/repo/app" },
+        generated_title: "## Ramulus Environment",
+        created_at: "2026-12-15T10:00:00.000Z",
+        updated_at: "2026-12-15T10:00:02.000Z",
+      }),
+      "utf8",
+    );
+    await writeFile(
+      join(grokDir, "updates.jsonl"),
+      `${JSON.stringify({
+        method: "session/update",
+        params: {
+          sessionId: "grok-injected",
+          update: {
+            sessionUpdate: "user_message_chunk",
+            content: { type: "text", text: injectedUserPrompt },
+          },
+        },
+      })}\n`,
+      "utf8",
+    );
+
+    const discovered = await discoverDiskNativeSessions([
+      { executor: "claude", rootDir: join(root, "claude", "projects") },
+      { executor: "codex", rootDir: codexHome },
+      { executor: "pi", rootDir: join(root, "pi", "sessions") },
+      { executor: "grok", rootDir: join(root, "grok", "sessions") },
+    ]);
+
+    const byExecutor = new Map(discovered.map((s) => [s.executor, s]));
+    expect(byExecutor.get("claude")?.title).toBe("Fix OAuth token refresh timeout");
+    expect(byExecutor.get("codex")?.title).toBe("Fix OAuth token refresh timeout");
+    expect(byExecutor.get("pi")?.title).toBe("Fix OAuth token refresh timeout");
+    expect(byExecutor.get("grok")?.title).toBe("Fix OAuth token refresh timeout");
+  });
 });

@@ -473,7 +473,7 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
         if (!canceled) {
           const cur = prefsRef.current;
           const customChrome = applyCustomThemeToDocument(root, cur, resolved);
-          applyThemeAttributes(root, cur.theme, appearance, resolved, cur.darkTheme, customChrome);
+          applyThemeAttributes(root, cur.theme, appearance, resolved, cur.darkTheme, customChrome, { force: true });
         }
       })
       .catch(() => {});
@@ -503,14 +503,17 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) syncChrome(true);
     };
+    const onAppResume = () => syncChrome(true);
     window.addEventListener("ramulus:tier-change", onTierChange);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("ramulus:app-resume", onAppResume);
     if (root.dataset.tier) syncChrome(false);
     return () => {
       window.removeEventListener("ramulus:tier-change", onTierChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("ramulus:app-resume", onAppResume);
     };
   }, []);
 
@@ -2029,6 +2032,9 @@ export function Workbench({
         mediaUrlPool.trimUnused();
       } else {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        // Remote shells (Web remote-shell / Mobile) own foreground visibility resume & recheck;
+        // avoid a competing `resetBackoff: false` recheck that coalesces away their resume flags.
+        if (isRemoteOnly && !manageStore) return;
         const st = store.getState();
         if (isRemoteOnly) {
           if (!st.hostSources?.some((s) => s.enabled)) return;
@@ -2053,7 +2059,7 @@ export function Workbench({
       document.removeEventListener("visibilitychange", onVis);
       if (typeof document !== "undefined") delete document.documentElement.dataset.pageHidden;
     };
-  }, [isMobilePlatform, isRemoteOnly, storageKey, store, ui]);
+  }, [isMobilePlatform, isRemoteOnly, manageStore, storageKey, store, ui]);
   return (
     <UiContext.Provider value={ui}>
       <I18nProvider i18n={inst}>

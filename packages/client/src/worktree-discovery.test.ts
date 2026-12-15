@@ -151,7 +151,7 @@ describe("@ramulus/client worktree discovery", () => {
     cleanup.push(() => store.dispose?.());
     store.start();
     await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
-    expect(store.getState().worktreeDiscoverySettings?.mode).toBe("suggest");
+    expect(store.getState().worktreeDiscoverySettings).toEqual(DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS);
 
     // Seed ResourceCache under `worktreeDiscovery:all`
     await store.resources!.read("worktreeDiscovery:all", () => client.worktreeDiscovery!(), { staleTimeMs: 60_000 });
@@ -177,11 +177,12 @@ describe("@ramulus/client worktree discovery", () => {
       type: "host.worktreeDiscovery.updated",
       settings: {
         ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
-        mode: "auto",
+        mode: "suggest",
+        includeDetached: false,
       },
     };
     sseController!.enqueue(encoder.encode(`event: host\nid: 2\ndata: ${JSON.stringify(updatedEvent)}\n\n`));
-    await vi.waitFor(() => expect(store.getState().worktreeDiscoverySettings?.mode).toBe("auto"));
+    await vi.waitFor(() => expect(store.getState().worktreeDiscoverySettings).toEqual(updatedEvent.settings));
   });
 
   it("scopes multi-Host worktreeDiscovery() snapshots and unscopes worktree.adoptBatch items in HostDirectory", async () => {

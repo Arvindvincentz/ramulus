@@ -1,10 +1,10 @@
-# Capture and replay UI motion
+# Capture and replay UI motion and interactions
 
-Choose the lightest way to show what the user wants to judge. A short replay helps with timing, easing, focus changes and interrupted transitions. A still comparison can show a change in spacing. If capture is unavailable, share the frames or observations you have and say what remains unverified.
+Choose the lightest way to show what the user wants to judge. A short replay helps with animations, complex interactions, multi-step UI flows, dynamic visual effects, timing, easing, focus changes, and interrupted transitions. A still screenshot or before/after comparison works well for static frontend/styling changes or spacing, and supporting images help whenever visuals speed up understanding. If capture is unavailable, share the frames or observations you have and say what remains unverified.
 
 ## Choose a capture method
 
-- **Live recording** works well for gestures, keyboard movement, canvas animation and perceived responsiveness. For macOS, follow the `ramulus-computer` recording workflow on a task-owned HiDPI display. With `capabilities.targetedRecording`, use `ramulus computer record start <sessionId> --fps 60 --quality high --json`, then `ramulus computer record stop <sessionId> --json`. Use the final `path` and report the measured `video.averageFps`. Capture a little stillness around the action. Try reversing midway when interruption matters.
+- **Live recording** works well for gestures, keyboard movement, canvas animation and perceived responsiveness. For macOS, follow the `ramulus-computer` recording workflow on the exact task-owned window at its native resolution. With `capabilities.targetedRecording`, use `ramulus computer record start <sessionId> --fps 60 --quality high --json`, then `ramulus computer record stop <sessionId> --json`. Use the final `path` and report the measured `video.averageFps`. Capture a little stillness around the action. Try reversing midway when interruption matters.
 - **Sampled browser frames** let you inspect a brief CSS transition or Web Animation at precise points. They show how the rendered states change over the animation timeline. Only a live run can reveal an input delay or dropped frame. Label the result as a sampled replay.
 
 Use a safe scene with no private content. Keep the same viewport, theme and crop across a comparison. Leave enough context to see the moving edges, shadows and nearby controls.

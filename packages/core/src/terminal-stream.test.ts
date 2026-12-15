@@ -63,6 +63,24 @@ describe("terminal binary stream protocol", () => {
       type: "resize",
       cols: 142,
       rows: 48,
+      claim: true,
+    });
+
+    const passiveResize = encodeTerminalResizePacket(60, 20, false);
+    expect(decodeTerminalClientPacket(passiveResize, 1024)).toEqual({
+      type: "resize",
+      cols: 60,
+      rows: 20,
+      claim: false,
+    });
+
+    // Legacy 5-byte resize packets from older clients still decode cleanly with `claim: true`.
+    const legacyResize = resize.subarray(0, 5);
+    expect(decodeTerminalClientPacket(legacyResize, 1024)).toEqual({
+      type: "resize",
+      cols: 142,
+      rows: 48,
+      claim: true,
     });
 
     const ack = encodeTerminalAckPacket(65536);

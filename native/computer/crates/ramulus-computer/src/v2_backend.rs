@@ -3,7 +3,7 @@
 
 //! Concrete [`IpcV2Backend`] bridging Control JSON-RPC 2.0 & Binary Media Pipe
 //! in `ramulus-computer` to the platform adapters, `SdkAdapter`, `StreamEngine`,
-//! `ramulus-computer-overlay`, and virtual display lifecycle.
+//! and `ramulus-computer-overlay`.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -16,7 +16,7 @@ use ramulus_computer_core::interactive_input::{InteractiveInputEvent, Modifier, 
 use ramulus_computer_core::ipc_v2::{
     apply_core_daemon_configure, runtime_tuning, AgentToolParams, DaemonCapabilities, DaemonHelloResult,
     DaemonMediaCapabilities, InputKeyParams, InputPointerParams, InputTextParams, IpcV2Backend, IpcV2Server,
-    PermissionsStatusResult, RpcError, TargetBounds, TargetSummary, VirtualDisplaySummary,
+    PermissionsStatusResult, RpcError, TargetBounds, TargetSummary,
 };
 use ramulus_computer_core::lease_fastpath::{
     now_epoch_ms, AuditBatchBuffer, FastPathDecision, HumanLeaseSyncParams, LeaseFastPathTable, LeaseRevokeParams,
@@ -43,15 +43,12 @@ struct PointerSessionState {
     modifiers: Vec<String>,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     held_button: Option<String>,
-    /// Active background window captured at `pointer_down` for zero-warp live dragging.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    active_bg_drag: Option<(i32, u32, TargetBounds)>,
     /// Sub-pixel scroll accumulators for silky smooth trackpad wheel delivery.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     scroll_res_x: f64,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     scroll_res_y: f64,
-    /// Last normal app window hit on a display / virtual-display session so
+    /// Last normal app window hit on a display session so
     /// subsequent display-scoped keyboard input routes directly to that window
     /// in the background instead of falling through to global HID.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -97,9 +94,6 @@ impl DaemonIpcV2Backend {
             let bm = Arc::clone(&bm_for_ws);
             Box::pin(async move {
                 if let Some(browser_sid) = stream_id.strip_prefix("browser:") {
-                    if let Some(native_id) = bm.native_stream_id(browser_sid).await {
-                        return se.subscribe_media(&native_id, caps, device_grant_id, rendition).await;
-                    }
                     return bm.subscribe(browser_sid, caps, device_grant_id).await;
                 }
                 se.subscribe_media(&stream_id, caps, device_grant_id, rendition).await
@@ -694,7 +688,7 @@ impl DaemonIpcV2Backend {
             } else {
                 Some(id.strip_prefix("display:")?.parse::<u32>().ok()?)
             };
-            let bounds = ramulus_computer_macos::virtual_display::input_display_geometry(display_id)?;
+            let bounds = ramulus_computer_macos::display::input_display_geometry(display_id)?;
             (
                 "display",
                 None,
@@ -762,30 +756,6 @@ impl DaemonIpcV2Backend {
         )
     }
 
-    #[cfg(target_os = "macos")]
-    fn build_virtual_display_summary(
-        info: ramulus_computer_macos::virtual_display::DisplayInfo,
-        name: String,
-    ) -> VirtualDisplaySummary {
-        VirtualDisplaySummary {
-            display_id: info.display_id,
-            name,
-            width: info.width.round() as u32,
-            height: info.height.round() as u32,
-            x: info.x,
-            y: info.y,
-            scale: info.scale,
-            owner_session_id: None,
-            placement: Some(
-                ramulus_computer_macos::virtual_display::current_placement()
-                    .as_str()
-                    .to_owned(),
-            ),
-            cursor_guard_active: Some(ramulus_computer_macos::cursor_fence::is_active()),
-            physical_display_count: Some(ramulus_computer_macos::virtual_display::physical_display_count() as u32),
-        }
-    }
-
     fn target_xy(target: &TargetSummary, nx: f64, ny: f64) -> (f64, f64) {
         let offset = |unit: f64, length: f64| (unit.clamp(0.0, 1.0) * length).min((length - 0.5).max(0.0));
         let x = offset(nx, target.bounds.width);
@@ -796,13 +766,6 @@ impl DaemonIpcV2Backend {
         } else {
             ((target.bounds.x + x) * scale, (target.bounds.y + y) * scale)
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn is_virtual_target(target: &TargetSummary) -> bool {
-        target
-            .display_id
-            .is_some_and(ramulus_computer_macos::virtual_display::is_virtual_display)
     }
 
     #[cfg(target_os = "macos")]
@@ -826,8 +789,7 @@ impl DaemonIpcV2Backend {
             app_name: Some(hit.app_name),
             pid: Some(i64::from(hit.pid)),
             window_id: Some(u64::from(hit.window_id)),
-            display_id: display_id
-                .or_else(|| ramulus_computer_macos::virtual_display::display_id_for_bounds(&hit.bounds)),
+            display_id: display_id.or_else(|| ramulus_computer_macos::display::display_id_for_bounds(&hit.bounds)),
             bounds: TargetBounds {
                 x: hit.bounds.x,
                 y: hit.bounds.y,
@@ -904,9 +866,7 @@ impl DaemonIpcV2Backend {
     }
 
     /// Resolve the active/topmost normal (`layer == 0`) app window residing on
-    /// `target`'s display so keyboard input on a virtual display (or Agent
-    /// display session) delivers directly to `(pid, window_id)` in background
-    /// instead of hitting global HID.
+    /// `target`'s display so Agent keyboard input stays window-scoped.
     #[cfg(target_os = "macos")]
     fn resolve_display_keyboard_window(&self, target: &TargetSummary, session_key: &str) -> Option<TargetSummary> {
         let display_bounds = ramulus_computer_macos::windows::WindowBounds {
@@ -1064,7 +1024,6 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             arch: std::env::consts::ARCH.to_owned(),
             encoders: self.encoders.clone(),
             capabilities: DaemonCapabilities {
-                virtual_display: cfg!(target_os = "macos"),
                 #[cfg(target_os = "macos")]
                 targeted_recording: ramulus_computer_macos::video_sckit::supports_targeted_recording(),
                 #[cfg(not(target_os = "macos"))]
@@ -1093,30 +1052,6 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .set_default_idle_encoder_release_s(tuning.idle_encoder_release_s);
         self.stream_engine
             .set_default_capture_exclusion(tuning.capture_exclusion);
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(raw_placement) = params
-                .get("virtualDisplayPlacement")
-                .or_else(|| params.get("virtual_display_placement"))
-                .and_then(Value::as_str)
-            {
-                if let Some(parsed) =
-                    ramulus_computer_macos::virtual_display::VirtualDisplayPlacement::parse(raw_placement)
-                {
-                    let _ = tokio::task::spawn_blocking(move || {
-                        ramulus_computer_macos::virtual_display::set_placement(parsed);
-                    })
-                    .await;
-                }
-            }
-            if let Some(guard_enabled) = params
-                .get("cursorGuard")
-                .or_else(|| params.get("cursor_guard"))
-                .and_then(Value::as_bool)
-            {
-                ramulus_computer_macos::cursor_fence::set_enabled(guard_enabled);
-            }
-        }
         Ok(serde_json::to_value(tuning).unwrap_or_else(|_| json!({})))
     }
 
@@ -1158,11 +1093,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         #[cfg(target_os = "macos")]
         {
             let mut out = Vec::new();
-            let virtual_ids: std::collections::HashSet<u32> = ramulus_computer_macos::virtual_display::list()
-                .into_iter()
-                .map(|d| d.display_id)
-                .collect();
-            let main_id = unsafe {
+            unsafe {
                 extern "C" {
                     fn CGMainDisplayID() -> u32;
                     fn CGGetOnlineDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
@@ -1173,20 +1104,14 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 let _ = CGGetOnlineDisplayList(32, ids.as_mut_ptr(), &mut count);
                 let slice = &ids[..count.min(32) as usize];
                 for &did in slice {
-                    let Some(b) = ramulus_computer_macos::virtual_display::input_display_geometry(Some(did)) else {
+                    let Some(b) = ramulus_computer_macos::display::input_display_geometry(Some(did)) else {
                         continue;
                     };
-                    let is_virtual = virtual_ids.contains(&did);
-                    let (id_str, kind, label) = display_target_descriptor(
-                        did,
-                        main,
-                        is_virtual,
-                        b.width.round() as u32,
-                        b.height.round() as u32,
-                    );
+                    let (id_str, label) =
+                        display_target_descriptor(did, main, b.width.round() as u32, b.height.round() as u32);
                     out.push(TargetSummary {
                         id: id_str,
-                        kind: kind.into(),
+                        kind: "display".into(),
                         label,
                         detail: Some(format!("{}x{}", b.width as u32, b.height as u32)),
                         app_name: None,
@@ -1199,20 +1124,17 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                             width: b.width,
                             height: b.height,
                         },
-                        pixel_scale: Some(if is_virtual {
-                            b.scale
-                        } else {
-                            ramulus_computer_macos::display_backing_scale_at(b.x + b.width * 0.5, b.y + b.height * 0.5)
-                        }),
+                        pixel_scale: Some(ramulus_computer_macos::display_backing_scale_at(
+                            b.x + b.width * 0.5,
+                            b.y + b.height * 0.5,
+                        )),
                         space_id: None,
                         on_current_space: Some(true),
                         background_capable: true,
                         geometry_epoch: epoch,
                     });
                 }
-                main
-            };
-            let _ = main_id;
+            }
 
             let own_pid = std::process::id() as i32;
             let mut bg_capable_cache: HashMap<i32, bool> = HashMap::new();
@@ -1245,7 +1167,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     app_name: Some(w.app_name),
                     pid: Some(i64::from(w.pid)),
                     window_id: Some(u64::from(w.window_id)),
-                    display_id: ramulus_computer_macos::virtual_display::display_id_for_bounds(&w.bounds),
+                    display_id: ramulus_computer_macos::display::display_id_for_bounds(&w.bounds),
                     bounds: TargetBounds {
                         x: w.bounds.x,
                         y: w.bounds.y,
@@ -1362,124 +1284,13 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         Ok((resolved.summary.bounds, resolved.summary.geometry_epoch))
     }
 
-    async fn display_create(
-        &self,
-        width: u32,
-        height: u32,
-        name: Option<&str>,
-    ) -> Result<VirtualDisplaySummary, RpcError> {
-        self.display_create_with_scale(width, height, None, name).await
-    }
-
-    async fn display_create_with_scale(
-        &self,
-        width: u32,
-        height: u32,
-        scale: Option<f64>,
-        name: Option<&str>,
-    ) -> Result<VirtualDisplaySummary, RpcError> {
-        #[cfg(target_os = "macos")]
-        {
-            let display_name = name.unwrap_or("Ramulus Virtual Display").to_owned();
-            let create_name = display_name.clone();
-            let requested_scale = scale.unwrap_or(2.0);
-            let info = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::create_with_scale(width, height, requested_scale, &create_name)
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(RpcError::invalid_params)?;
-            let next_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-            self.stream_engine.sync_geometry_epoch(next_epoch).await;
-            Ok(Self::build_virtual_display_summary(info, display_name))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (width, height, scale, name);
-            Err(RpcError::method_not_found("display.create"))
-        }
-    }
-
-    async fn display_list(&self) -> Result<Vec<VirtualDisplaySummary>, RpcError> {
-        #[cfg(target_os = "macos")]
-        {
-            let list = ramulus_computer_macos::virtual_display::list();
-            Ok(list
-                .into_iter()
-                .map(|info| {
-                    let name = format!("Virtual Display {}", info.display_id);
-                    Self::build_virtual_display_summary(info, name)
-                })
-                .collect())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok(Vec::new())
-        }
-    }
-
-    async fn display_resize(
-        &self,
-        display_id: u32,
-        width: u32,
-        height: u32,
-    ) -> Result<VirtualDisplaySummary, RpcError> {
-        self.display_resize_with_scale(display_id, width, height, None).await
-    }
-
-    async fn display_resize_with_scale(
-        &self,
-        display_id: u32,
-        width: u32,
-        height: u32,
-        scale: Option<f64>,
-    ) -> Result<VirtualDisplaySummary, RpcError> {
-        #[cfg(target_os = "macos")]
-        {
-            let info = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::resize_with_scale(display_id, width, height, scale)
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(RpcError::invalid_params)?;
-            let next_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-            self.stream_engine.sync_geometry_epoch(next_epoch).await;
-            let name = format!("Virtual Display {}", info.display_id);
-            Ok(Self::build_virtual_display_summary(info, name))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (display_id, width, height, scale);
-            Err(RpcError::method_not_found("display.resize"))
-        }
-    }
-
-    async fn display_remove(&self, display_id: u32) -> Result<(), RpcError> {
-        #[cfg(target_os = "macos")]
-        {
-            tokio::task::spawn_blocking(move || ramulus_computer_macos::virtual_display::remove(display_id))
-                .await
-                .map_err(|e| RpcError::internal(e.to_string()))?
-                .map_err(RpcError::invalid_params)?;
-            let next_epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-            self.stream_engine.sync_geometry_epoch(next_epoch).await;
-            Ok(())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = display_id;
-            Err(RpcError::method_not_found("display.remove"))
-        }
-    }
-
     async fn display_windows(&self, display_id: u32) -> Result<Value, RpcError> {
         #[cfg(target_os = "macos")]
         {
-            let windows = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::windows_on_display(display_id)
-            })
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?;
+            let windows =
+                tokio::task::spawn_blocking(move || ramulus_computer_macos::display::windows_on_display(display_id))
+                    .await
+                    .map_err(|e| RpcError::internal(e.to_string()))?;
             let items: Vec<Value> = windows
                 .into_iter()
                 .map(|w| {
@@ -1511,7 +1322,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         #[cfg(target_os = "macos")]
         {
             let bounds = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::move_window_to_display(pid, window_id, display_id)
+                ramulus_computer_macos::display::move_window_to_display(pid, window_id, display_id)
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
@@ -1545,7 +1356,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             let url_owned = url.map(str::to_owned);
             let launched = app_owned.as_deref().or(url_owned.as_deref()).unwrap_or("").to_owned();
             let (pid, window_id, moved) = tokio::task::spawn_blocking(move || {
-                ramulus_computer_macos::virtual_display::launch_on_display(
+                ramulus_computer_macos::display::launch_on_display(
                     display_id,
                     app_owned.as_deref(),
                     url_owned.as_deref(),
@@ -1685,23 +1496,6 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         }
     }
 
-    async fn cursor_rescue(&self) -> Result<Value, RpcError> {
-        #[cfg(target_os = "macos")]
-        {
-            let rescued = tokio::task::spawn_blocking(|| {
-                ramulus_computer_macos::input::mouse::current_desktop_pointer_position()
-                    .is_some_and(|(x, y)| ramulus_computer_macos::cursor_fence::rescue_cursor_if_stranded(x, y))
-            })
-            .await
-            .unwrap_or(false);
-            Ok(json!({ "rescued": rescued }))
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            Ok(json!({ "rescued": false }))
-        }
-    }
-
     async fn input_pointer(&self, params: InputPointerParams) -> Result<Value, RpcError> {
         let resolved = self.resolve_target(&params.target_id).await?;
         let target = resolved.summary;
@@ -1737,24 +1531,11 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         let mods = parse_modifiers(&params.modifiers);
         let btn = parse_button(params.button.as_deref());
 
-        // macOS display / virtual-display pointer path:
-        // - For Agents on any display and same-host Human viewers (`preserve_host_pointer`)
-        //   on a virtual display, hit-test the topmost normal app window at `(lx, ly)` and
-        //   route directly as a window-targeted background gesture (zero hardware cursor
-        //   warp, zero OS focus theft from the user's physical display or Ramulus Desktop).
-        // - When no background-capable layer-0 window covers `(lx, ly)` (empty desktop,
-        //   popup menu, menu bar, or titlebar/resize drag), run the fast HID path wrapped
-        //   in `ViewerPointerRestore` + `VirtualDisplayFocusRestore` so neither the
-        //   physical pointer nor OS keyboard focus ever strands on the virtual display.
         #[cfg(target_os = "macos")]
         if target.window_id.is_none() {
             let is_agent = params.actor_kind.as_deref() == Some("agent");
-            let is_human = !is_agent;
-            let is_virtual = Self::is_virtual_target(&target);
             let (lx, ly) = Self::logical_display_xy(&target, params.nx, params.ny);
             let preserve = is_agent || params.preserve_host_pointer;
-            let prefer_bg_window = is_agent || (is_virtual && params.preserve_host_pointer);
-            let restore_focus_on_hid = is_agent || (is_virtual && params.preserve_host_pointer);
             let button_str = match btn {
                 PointerButton::Right => "right",
                 PointerButton::Middle => "middle",
@@ -1767,40 +1548,6 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             match params.action.as_str() {
                 "move" | "pointer_move" => {
                     if preserve {
-                        if is_human && is_virtual {
-                            let active_drag = {
-                                let sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
-                                sessions
-                                    .get(session_key)
-                                    .and_then(|s| Some((s.active_bg_drag.clone()?, s.held_button.clone()?)))
-                            };
-                            if let Some(((pid, wid, bounds), held_btn)) = active_drag {
-                                let (wlx, wly) = Self::window_local_logical_xy(&bounds, lx, ly);
-                                tokio::task::spawn_blocking(move || {
-                                    let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                    ramulus_computer_macos::input::mouse::human_drag_step_window(
-                                        pid, wid, lx, ly, wlx, wly, &held_btn, &mod_refs,
-                                    )
-                                })
-                                .await
-                                .map_err(|e| RpcError::internal(e.to_string()))?
-                                .map_err(|e| RpcError::internal(e.to_string()))?;
-                            } else if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly)
-                            {
-                                if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                    let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
-                                    tokio::task::spawn_blocking(move || {
-                                        let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                        ramulus_computer_macos::input::mouse::human_move_window(
-                                            pid as i32, wid as u32, lx, ly, wlx, wly, &mod_refs,
-                                        )
-                                    })
-                                    .await
-                                    .map_err(|e| RpcError::internal(e.to_string()))?
-                                    .map_err(|e| RpcError::internal(e.to_string()))?;
-                                }
-                            }
-                        }
                         return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                     }
                     let held = {
@@ -1836,46 +1583,23 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     } else {
                         usize::from(params.click_count.unwrap_or(1).max(1))
                     };
-                    let hit_win = if prefer_bg_window || is_virtual {
-                        self.resolve_display_pointer_window(&target, session_key, lx, ly)
-                    } else {
-                        None
-                    };
-                    if prefer_bg_window {
-                        if let Some(win) = hit_win {
-                            if is_human {
-                                if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                    if !is_window_chrome_point(&win.bounds, lx, ly) {
-                                        let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
-                                        tokio::task::spawn_blocking(move || {
-                                            let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                            ramulus_computer_macos::input::mouse::human_click_window(
-                                                pid as i32, wid as u32, lx, ly, wlx, wly, eff_btn, count, &mod_refs,
-                                            )
-                                        })
-                                        .await
-                                        .map_err(|e| RpcError::internal(e.to_string()))?
-                                        .map_err(|e| RpcError::internal(e.to_string()))?;
-                                        return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                                    }
-                                }
-                            } else {
-                                let (wx, wy) = Self::window_local_xy(&win, lx, ly);
-                                self.invoke_gesture(
-                                    &win,
-                                    params.session_id.as_deref(),
-                                    actor_opt,
-                                    "click",
-                                    click_args(wx, wy, eff_btn_enum, count as u64, &mods),
-                                )
-                                .await?;
-                                return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                            }
+                    if is_agent {
+                        if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
+                            let (wx, wy) = Self::window_local_xy(&win, lx, ly);
+                            self.invoke_gesture(
+                                &win,
+                                params.session_id.as_deref(),
+                                actor_opt,
+                                "click",
+                                click_args(wx, wy, eff_btn_enum, count as u64, &mods),
+                            )
+                            .await?;
+                            return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                         }
                     }
                     tokio::task::spawn_blocking(move || {
-                        let _focus = if restore_focus_on_hid {
-                            ramulus_computer_macos::input::mouse::VirtualDisplayFocusRestore::capture()
+                        let _focus = if is_agent {
+                            ramulus_computer_macos::input::mouse::AgentFocusRestore::capture()
                         } else {
                             None
                         };
@@ -1902,42 +1626,25 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                     }
                     let smooth = params.smooth.unwrap_or(true);
-                    if prefer_bg_window {
+                    if is_agent {
                         if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
-                            if is_human {
-                                if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                    let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
-                                    tokio::task::spawn_blocking(move || {
-                                        let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                        ramulus_computer_macos::input::mouse::human_scroll_window(
-                                            pid as i32, wid as u32, lx, ly, wlx, wly, dx, dy, smooth, &mod_refs,
-                                        )
-                                    })
-                                    .await
-                                    .map_err(|e| RpcError::internal(e.to_string()))?
-                                    .map_err(|e| RpcError::internal(e.to_string()))?;
-                                    return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                                }
+                            let (direction, mag) = if dy.abs() >= dx.abs() {
+                                (if dy >= 0.0 { "down" } else { "up" }, dy.abs())
                             } else {
-                                let (direction, mag) = if dy.abs() >= dx.abs() {
-                                    (if dy >= 0.0 { "down" } else { "up" }, dy.abs())
-                                } else {
-                                    (if dx >= 0.0 { "right" } else { "left" }, dx.abs())
-                                };
-                                let clicks = (mag / 80.0).round().clamp(1.0, 4.0) as i64;
-                                let (wx, wy) = Self::window_local_xy(&win, lx, ly);
-                                let mut map = serde_json::Map::new();
-                                map.insert("direction".into(), json!(direction));
-                                map.insert("amount".into(), json!(clicks));
-                                map.insert("x".into(), json!(wx));
-                                map.insert("y".into(), json!(wy));
-                                self.invoke_gesture(&win, params.session_id.as_deref(), actor_opt, "scroll", map)
-                                    .await?;
-                                return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                            }
+                                (if dx >= 0.0 { "right" } else { "left" }, dx.abs())
+                            };
+                            let clicks = (mag / 80.0).round().clamp(1.0, 4.0) as i64;
+                            let (wx, wy) = Self::window_local_xy(&win, lx, ly);
+                            let mut map = serde_json::Map::new();
+                            map.insert("direction".into(), json!(direction));
+                            map.insert("amount".into(), json!(clicks));
+                            map.insert("x".into(), json!(wx));
+                            map.insert("y".into(), json!(wy));
+                            self.invoke_gesture(&win, params.session_id.as_deref(), actor_opt, "scroll", map)
+                                .await?;
+                            return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                         }
                     }
-                    // Scrolling never transfers macOS foreground app focus, so skip VirtualDisplayFocusRestore.
                     tokio::task::spawn_blocking(move || {
                         let _restore = if preserve {
                             ramulus_computer_macos::input::mouse::ViewerPointerRestore::capture(lx, ly)
@@ -1960,51 +1667,27 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         params.to_nx.unwrap_or(params.nx),
                         params.to_ny.unwrap_or(params.ny),
                     );
-                    if prefer_bg_window {
+                    if is_agent {
                         if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
                             if !is_window_chrome_point(&win.bounds, lx, ly) {
-                                if is_human {
-                                    if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                        let from_local = Self::window_local_logical_xy(&win.bounds, lx, ly);
-                                        let to_local = Self::window_local_logical_xy(&win.bounds, to_lx, to_ly);
-                                        tokio::task::spawn_blocking(move || {
-                                            let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                            ramulus_computer_macos::input::mouse::human_drag_window(
-                                                pid as i32,
-                                                wid as u32,
-                                                (lx, ly),
-                                                from_local,
-                                                (to_lx, to_ly),
-                                                to_local,
-                                                button_str,
-                                                &mod_refs,
-                                            )
-                                        })
-                                        .await
-                                        .map_err(|e| RpcError::internal(e.to_string()))?
-                                        .map_err(|e| RpcError::internal(e.to_string()))?;
-                                        return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                                    }
-                                } else {
-                                    let (fx, fy) = Self::window_local_xy(&win, lx, ly);
-                                    let (tx, ty) = Self::window_local_xy(&win, to_lx, to_ly);
-                                    let mut map = serde_json::Map::new();
-                                    map.insert("from_x".into(), json!(fx));
-                                    map.insert("from_y".into(), json!(fy));
-                                    map.insert("to_x".into(), json!(tx));
-                                    map.insert("to_y".into(), json!(ty));
-                                    map.insert("duration_ms".into(), json!(120));
-                                    map.insert("steps".into(), json!(10));
-                                    self.invoke_gesture(&win, params.session_id.as_deref(), actor_opt, "drag", map)
-                                        .await?;
-                                    return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                                }
+                                let (fx, fy) = Self::window_local_xy(&win, lx, ly);
+                                let (tx, ty) = Self::window_local_xy(&win, to_lx, to_ly);
+                                let mut map = serde_json::Map::new();
+                                map.insert("from_x".into(), json!(fx));
+                                map.insert("from_y".into(), json!(fy));
+                                map.insert("to_x".into(), json!(tx));
+                                map.insert("to_y".into(), json!(ty));
+                                map.insert("duration_ms".into(), json!(120));
+                                map.insert("steps".into(), json!(10));
+                                self.invoke_gesture(&win, params.session_id.as_deref(), actor_opt, "drag", map)
+                                    .await?;
+                                return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
                             }
                         }
                     }
                     tokio::task::spawn_blocking(move || {
-                        let _focus = if restore_focus_on_hid {
-                            ramulus_computer_macos::input::mouse::VirtualDisplayFocusRestore::capture()
+                        let _focus = if is_agent {
+                            ramulus_computer_macos::input::mouse::AgentFocusRestore::capture()
                         } else {
                             None
                         };
@@ -2026,17 +1709,11 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                 "down" | "pointer_down" | "up" | "pointer_up" => {
                     let is_down = matches!(params.action.as_str(), "down" | "pointer_down");
                     let click_count = i64::from(params.click_count.unwrap_or(1).max(1));
-                    if is_human && !preserve {
-                        if is_down && is_virtual {
-                            let _ = self.resolve_display_pointer_window(&target, session_key, lx, ly);
-                        }
+                    if !preserve {
                         {
                             let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
                             let state = sessions.entry(session_key.to_owned()).or_default();
                             state.held_button = is_down.then(|| button_str.to_owned());
-                            if !is_down {
-                                state.active_bg_drag = None;
-                            }
                         }
                         tokio::task::spawn_blocking(move || {
                             let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
@@ -2053,75 +1730,6 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                         .map_err(|e| RpcError::internal(e.to_string()))?
                         .map_err(|e| RpcError::internal(e.to_string()))?;
                         return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                    }
-                    // Local Virtual Display with `preserve_host_pointer`: deliver live `down`/`move`/`up`
-                    // directly to background app windows with zero hardware mouse warp and real-time drag!
-                    if is_human && is_virtual && preserve {
-                        if is_down {
-                            if let Some(win) = self.resolve_display_pointer_window(&target, session_key, lx, ly) {
-                                if !is_window_chrome_point(&win.bounds, lx, ly) {
-                                    if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                        let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, lx, ly);
-                                        {
-                                            let mut sessions =
-                                                self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
-                                            let state = sessions.entry(session_key.to_owned()).or_default();
-                                            state.held_button = Some(button_str.to_owned());
-                                            state.active_bg_drag = Some((pid as i32, wid as u32, win.bounds.clone()));
-                                        }
-                                        tokio::task::spawn_blocking(move || {
-                                            let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                            ramulus_computer_macos::input::mouse::human_pointer_button_window(
-                                                pid as i32,
-                                                wid as u32,
-                                                lx,
-                                                ly,
-                                                wlx,
-                                                wly,
-                                                button_str,
-                                                true,
-                                                click_count,
-                                                &mod_refs,
-                                            )
-                                        })
-                                        .await
-                                        .map_err(|e| RpcError::internal(e.to_string()))?
-                                        .map_err(|e| RpcError::internal(e.to_string()))?;
-                                        return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                                    }
-                                }
-                            }
-                        } else {
-                            let active_drag = {
-                                let mut sessions = self.pointer_sessions.lock().unwrap_or_else(|p| p.into_inner());
-                                sessions.get_mut(session_key).and_then(|s| {
-                                    s.held_button = None;
-                                    s.active_bg_drag.take()
-                                })
-                            };
-                            if let Some((pid, wid, bounds)) = active_drag {
-                                let (wlx, wly) = Self::window_local_logical_xy(&bounds, lx, ly);
-                                tokio::task::spawn_blocking(move || {
-                                    let mod_refs: Vec<&str> = mod_strings.iter().map(String::as_str).collect();
-                                    ramulus_computer_macos::input::mouse::human_pointer_button_window(
-                                        pid,
-                                        wid,
-                                        lx,
-                                        ly,
-                                        wlx,
-                                        wly,
-                                        button_str,
-                                        false,
-                                        click_count,
-                                        &mod_refs,
-                                    )
-                                })
-                                .await
-                                .map_err(|e| RpcError::internal(e.to_string()))?
-                                .map_err(|e| RpcError::internal(e.to_string()))?;
-                                return Ok(json!({ "ok": true, "geometryEpoch": target.geometry_epoch }));
-                            }
-                        }
                     }
                     // Same-host chrome / empty-desktop / Agent mode: fold down->up into atomic click/drag.
                     let phase = if is_down { PointerPhase::Down } else { PointerPhase::Up };
@@ -2158,25 +1766,10 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                 };
                                 let mstrs = modifiers_to_strings(&modifiers);
                                 let count = usize::from(params.click_count.unwrap_or(1).max(1));
-                                if prefer_bg_window {
+                                if is_agent {
                                     if let Some(win) =
                                         self.resolve_display_pointer_window(&target, session_key, clx, cly)
                                     {
-                                        if is_human && !is_window_chrome_point(&win.bounds, clx, cly) {
-                                            if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                                let (wlx, wly) = Self::window_local_logical_xy(&win.bounds, clx, cly);
-                                                tokio::task::spawn_blocking(move || {
-                                                    let mrefs: Vec<&str> = mstrs.iter().map(String::as_str).collect();
-                                                    ramulus_computer_macos::input::mouse::human_click_window(
-                                                        pid as i32, wid as u32, clx, cly, wlx, wly, bstr, count, &mrefs,
-                                                    )
-                                                })
-                                                .await
-                                                .map_err(|e| RpcError::internal(e.to_string()))?
-                                                .map_err(|e| RpcError::internal(e.to_string()))?;
-                                                continue;
-                                            }
-                                        }
                                         let (wx, wy) = Self::window_local_xy(&win, clx, cly);
                                         self.invoke_gesture(
                                             &win,
@@ -2190,8 +1783,8 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                     }
                                 }
                                 tokio::task::spawn_blocking(move || {
-                                    let _focus = if restore_focus_on_hid {
-                                        ramulus_computer_macos::input::mouse::VirtualDisplayFocusRestore::capture()
+                                    let _focus = if is_agent {
+                                        ramulus_computer_macos::input::mouse::AgentFocusRestore::capture()
                                     } else {
                                         None
                                     };
@@ -2220,61 +1813,35 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                                     PointerButton::Left => "left",
                                 };
                                 let mstrs = modifiers_to_strings(&modifiers);
-                                if prefer_bg_window {
+                                if is_agent {
                                     if let Some(win) =
                                         self.resolve_display_pointer_window(&target, session_key, flx, fly)
                                     {
                                         if !is_window_chrome_point(&win.bounds, flx, fly) {
-                                            if is_human {
-                                                if let (Some(pid), Some(wid)) = (win.pid, win.window_id) {
-                                                    let from_local =
-                                                        Self::window_local_logical_xy(&win.bounds, flx, fly);
-                                                    let to_local = Self::window_local_logical_xy(&win.bounds, tlx, tly);
-                                                    tokio::task::spawn_blocking(move || {
-                                                        let mrefs: Vec<&str> =
-                                                            mstrs.iter().map(String::as_str).collect();
-                                                        ramulus_computer_macos::input::mouse::human_drag_window(
-                                                            pid as i32,
-                                                            wid as u32,
-                                                            (flx, fly),
-                                                            from_local,
-                                                            (tlx, tly),
-                                                            to_local,
-                                                            bstr,
-                                                            &mrefs,
-                                                        )
-                                                    })
-                                                    .await
-                                                    .map_err(|e| RpcError::internal(e.to_string()))?
-                                                    .map_err(|e| RpcError::internal(e.to_string()))?;
-                                                    continue;
-                                                }
-                                            } else {
-                                                let (fx, fy) = Self::window_local_xy(&win, flx, fly);
-                                                let (tx, ty) = Self::window_local_xy(&win, tlx, tly);
-                                                let mut map = serde_json::Map::new();
-                                                map.insert("from_x".into(), json!(fx));
-                                                map.insert("from_y".into(), json!(fy));
-                                                map.insert("to_x".into(), json!(tx));
-                                                map.insert("to_y".into(), json!(ty));
-                                                map.insert("duration_ms".into(), json!(120));
-                                                map.insert("steps".into(), json!(10));
-                                                self.invoke_gesture(
-                                                    &win,
-                                                    params.session_id.as_deref(),
-                                                    actor_opt,
-                                                    "drag",
-                                                    map,
-                                                )
-                                                .await?;
-                                                continue;
-                                            }
+                                            let (fx, fy) = Self::window_local_xy(&win, flx, fly);
+                                            let (tx, ty) = Self::window_local_xy(&win, tlx, tly);
+                                            let mut map = serde_json::Map::new();
+                                            map.insert("from_x".into(), json!(fx));
+                                            map.insert("from_y".into(), json!(fy));
+                                            map.insert("to_x".into(), json!(tx));
+                                            map.insert("to_y".into(), json!(ty));
+                                            map.insert("duration_ms".into(), json!(120));
+                                            map.insert("steps".into(), json!(10));
+                                            self.invoke_gesture(
+                                                &win,
+                                                params.session_id.as_deref(),
+                                                actor_opt,
+                                                "drag",
+                                                map,
+                                            )
+                                            .await?;
+                                            continue;
                                         }
                                     }
                                 }
                                 tokio::task::spawn_blocking(move || {
-                                    let _focus = if restore_focus_on_hid {
-                                        ramulus_computer_macos::input::mouse::VirtualDisplayFocusRestore::capture()
+                                    let _focus = if is_agent {
+                                        ramulus_computer_macos::input::mouse::AgentFocusRestore::capture()
                                     } else {
                                         None
                                     };
@@ -2592,10 +2159,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             });
 
         #[cfg(target_os = "macos")]
-        if target.window_id.is_none()
-            && !is_bare_modifier
-            && (Self::is_virtual_target(&target) || actor_opt == Some("agent"))
-        {
+        if target.window_id.is_none() && !is_bare_modifier && actor_opt == Some("agent") {
             if let Some(win) = self.resolve_display_keyboard_window(&target, session_key) {
                 target = win;
             } else if params.op != "up" {
@@ -2784,7 +2348,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
         let actor_opt = params.actor_kind.as_deref();
 
         #[cfg(target_os = "macos")]
-        if target.window_id.is_none() && (Self::is_virtual_target(&target) || actor_opt == Some("agent")) {
+        if target.window_id.is_none() && actor_opt == Some("agent") {
             if let Some(win) = self.resolve_display_keyboard_window(&target, session_key) {
                 target = win;
             } else {
@@ -3440,15 +3004,9 @@ pub fn default_media_socket_path(control_socket: &str) -> String {
     }
 }
 
-pub fn restore_platform_virtual_displays_on_exit() {
+pub fn clear_privacy_curtains_on_exit() {
     #[cfg(target_os = "macos")]
-    {
-        ramulus_computer_macos::curtain::clear_all();
-        let restored = ramulus_computer_macos::virtual_display::restore_windows_on_exit();
-        if restored > 0 {
-            tracing::info!(restored, "restored windows from virtual displays before exit");
-        }
-    }
+    ramulus_computer_macos::curtain::clear_all();
 }
 
 struct SessionActionHintGuard {
@@ -3508,19 +3066,15 @@ fn fallback_screen_norm(x: f64, y: f64) -> (f64, f64) {
             width: 1.0,
             height: 1.0,
         };
-        let display_id =
-            ramulus_computer_macos::virtual_display::display_id_for_bounds(&pt_bounds).unwrap_or_else(|| unsafe {
-                extern "C" {
-                    fn CGMainDisplayID() -> u32;
-                }
-                CGMainDisplayID()
-            });
-        let b = ramulus_computer_macos::virtual_display::bounds_of(display_id);
-        if b.width > 0.0 && b.height > 0.0 {
-            return (
-                ((x - b.x) / b.width).clamp(0.0, 1.0),
-                ((y - b.y) / b.height).clamp(0.0, 1.0),
-            );
+        if let Some(bounds) = ramulus_computer_macos::display::input_display_geometry(
+            ramulus_computer_macos::display::display_id_for_bounds(&pt_bounds),
+        ) {
+            if bounds.width > 0.0 && bounds.height > 0.0 {
+                return (
+                    ((x - bounds.x) / bounds.width).clamp(0.0, 1.0),
+                    ((y - bounds.y) / bounds.height).clamp(0.0, 1.0),
+                );
+            }
         }
     }
     let _ = (x, y);
@@ -3637,31 +3191,11 @@ pub fn idle_release_timeout() -> Duration {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn display_target_descriptor(
-    did: u32,
-    main_id: u32,
-    is_virtual: bool,
-    width: u32,
-    height: u32,
-) -> (String, &'static str, String) {
-    if is_virtual {
-        (
-            format!("display:{did}"),
-            "virtual_display",
-            format!("Virtual Display {did} ({width}x{height})"),
-        )
-    } else if did == main_id {
-        (
-            "primary".to_owned(),
-            "display",
-            format!("Primary Display ({width}x{height})"),
-        )
+fn display_target_descriptor(did: u32, main_id: u32, width: u32, height: u32) -> (String, String) {
+    if did == main_id {
+        ("primary".to_owned(), format!("Primary Display ({width}x{height})"))
     } else {
-        (
-            format!("display:{did}"),
-            "display",
-            format!("Display {did} ({width}x{height})"),
-        )
+        (format!("display:{did}"), format!("Display {did} ({width}x{height})"))
     }
 }
 
@@ -3744,26 +3278,14 @@ mod permissions_status_tests {
     }
 
     #[test]
-    fn classifies_primary_secondary_and_virtual_displays_accurately() {
+    fn classifies_primary_and_secondary_displays() {
         assert_eq!(
-            super::display_target_descriptor(1, 1, false, 1710, 1112),
-            (
-                "primary".to_owned(),
-                "display",
-                "Primary Display (1710x1112)".to_owned()
-            )
+            super::display_target_descriptor(1, 1, 1710, 1112),
+            ("primary".to_owned(), "Primary Display (1710x1112)".to_owned())
         );
         assert_eq!(
-            super::display_target_descriptor(2, 1, false, 2560, 1440),
-            ("display:2".to_owned(), "display", "Display 2 (2560x1440)".to_owned())
-        );
-        assert_eq!(
-            super::display_target_descriptor(47, 1, true, 1440, 900),
-            (
-                "display:47".to_owned(),
-                "virtual_display",
-                "Virtual Display 47 (1440x900)".to_owned()
-            )
+            super::display_target_descriptor(2, 1, 2560, 1440),
+            ("display:2".to_owned(), "Display 2 (2560x1440)".to_owned())
         );
     }
 

@@ -2140,90 +2140,159 @@
   margin: 8px 0 0;
 }
 .about-release {
-  background: var(--raised);
   margin-top: 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
+  background: var(--raised);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
+  container: release / inline-size;
 }
-.about-installed,
-.about-history,
+.about-installed {
+  display: flex;
+  align-items: center;
+  padding: 20px 24px;
+  gap: 14px;
+}
+.about-build {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.about-build strong,
+.about-highlights,
+.about-update-row,
 .about-update-status {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 18px;
-}
-.about-installed {
-  background: linear-gradient(135deg, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 70%);
-}
-.about-build {
-  display: grid;
-  flex: 1 1 148px;
-  gap: 4px;
-  font-size: var(--text-nav);
-  color: var(--secondary);
-  overflow-wrap: anywhere;
 }
 .about-build strong {
-  font-size: var(--text-title);
   color: var(--text);
-  font-weight: 600;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 .about-build .num {
-  font-size: var(--text-control);
-  font-weight: 500;
-  margin-inline-start: 4px;
+  font-size: var(--text-nav);
+  font-weight: var(--weight-medium);
+  letter-spacing: normal;
+  color: var(--secondary);
 }
-.about-update-status {
-  padding-top: 0;
-  align-items: flex-start;
-  gap: 8px;
+.about-build-meta {
+  grid-column: 1;
   font-size: var(--text-nav);
   color: var(--secondary);
 }
-.about-update-status > div {
-  flex: 1;
+.about-highlights {
+  grid-area: 1 / 2 / 3;
+  font-size: var(--text-nav);
+  color: var(--brand-accent);
+  font-weight: var(--weight-medium);
+  gap: 3px;
+  min-height: 28px;
+  border-radius: var(--radius-pill);
+}
+.about-update {
+  border-top: 1px solid var(--hairline);
+}
+.update-recheck {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  min-width: 32px;
+  gap: 8px;
+  max-width: 46%;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-meta);
+  color: var(--secondary);
+}
+.update-recheck .i {
+  flex: none;
+}
+.about-update-row {
+  gap: 12px;
+  padding: 16px 24px;
+  flex-wrap: wrap;
+}
+.about-update-info {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  color: var(--secondary);
+  font-size: var(--text-nav);
   overflow-wrap: anywhere;
 }
-.about-update-status[data-error] {
+.about-update-status {
+  gap: 8px;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+.about-update-status .i {
+  flex: none;
+}
+.about-update-row[data-current] .about-update-status .i {
+  color: var(--status-accepted);
+}
+.about-update-row[data-error] .about-update-status {
   color: var(--status-error);
 }
-.about-history {
-  padding: 8px 18px 8px 10px;
-  border-top: 1px solid var(--hairline);
-  justify-content: space-between;
-}
-@container settings (max-width: 440px) {
-  .about-installed > .btn {
-    width: 100%;
+@media (hover: hover) and (pointer: fine) {
+  .update-recheck:hover {
+    color: var(--text);
   }
-  .about-history {
-    gap: 4px;
+  .about-highlights:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+@container release (max-width: 520px) {
+  .update-recheck span {
+    display: none;
+  }
+  .about-installed {
+    padding: 16px;
+    gap: 12px;
+  }
+  .about-installed .brand-mark {
+    width: 40px;
+    height: 40px;
+  }
+  .about-build {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .about-build strong {
+    flex-basis: 100%;
+  }
+  .about-update-row {
+    padding: 12px 16px;
+  }
+}
+@container release (max-width: 370px) {
+  .about-update-row > .btn {
+    flex: 1 0 auto;
   }
 }
 @media (pointer: coarse) {
-  .about-release .btn {
+  .update-recheck {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .about-highlights {
     min-height: 44px;
   }
-}
-.desk-upd-progress {
-  margin-top: 8px;
-  width: 100%;
-  max-width: 260px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 10%, transparent);
-  overflow: hidden;
-}
-.desk-upd-progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--brand-accent);
-  transition: width var(--motion-surface) var(--ease-standard);
 }
 .sys-diag-row {
   align-items: flex-start;
@@ -5449,6 +5518,18 @@
   }
   .sysperm-env-head > .set-status {
     margin-left: 48px;
+  }
+  .sysperm-action-note {
+    align-items: flex-start;
+  }
+  .sysperm-action-note > .ic {
+    margin-top: 2px;
+  }
+  .sysperm-action-note > .grow2 {
+    flex: 1 1 200px;
+  }
+  .sysperm-action-note > .btn {
+    margin-left: auto;
   }
   .sysperm-guide-bar {
     flex-direction: column;

@@ -469,8 +469,12 @@
 .collapsible[data-open="true"] > .collapsible-inner {
   transform: translateY(0);
 }
+.collapsible[data-open="true"][data-settled="true"] > .collapsible-inner {
+  overflow: visible;
+}
 .tail-collapse > .collapsible-inner,
-.peek-collapse > .collapsible-inner {
+.peek-collapse > .collapsible-inner,
+.spotlight-collapse > .collapsible-inner {
   transform: none;
 }
 .fork-marker {
@@ -1916,10 +1920,11 @@ button.inline-material:active {
   min-height: 28px;
   font-size: var(--text-meta);
   color: var(--secondary);
-  width: 100%;
+  width: calc(100% + 8px);
   border-radius: var(--radius-nav);
   padding: 0 4px;
   margin: 0 -4px;
+  text-align: left;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
@@ -1946,20 +1951,27 @@ button.act-line:active {
   width: 15px;
   height: 15px;
 }
+.act-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
 .act-line .chv {
   flex: none;
-  opacity: 0;
+  opacity: 0.42;
   transition:
     opacity var(--motion-feedback) var(--ease-standard),
     transform 220ms var(--ease-spring);
 }
 .act-line:focus-visible .chv,
 .act-line[aria-expanded="true"] .chv {
-  opacity: 1;
+  opacity: 0.9;
 }
 @media (hover: hover) and (pointer: fine) {
   .act-line:hover .chv {
-    opacity: 1;
+    opacity: 0.9;
   }
 }
 @media (hover: none), (pointer: coarse) {
@@ -2211,13 +2223,14 @@ button.compact-pill:active {
   }
 }
 
-/* ── Level-0 Turn Work Summary (`Worked for ...`) & Level-2 Step Clusters ── */
+/* ── Unified 2-Level Process Group (`Worked for ...` / live spotlight) ── */
 .turn-group {
   margin-bottom: 12px;
   contain: layout style;
 }
 .work-head {
   min-height: 32px;
+  width: calc(100% + 12px);
   padding: 2px 6px;
   margin: 0 -6px;
   border-radius: var(--radius-nav);
@@ -2227,10 +2240,6 @@ button.compact-pill:active {
   color: var(--text);
   background: color-mix(in oklab, var(--text) 3.5%, transparent);
   margin-bottom: 4px;
-}
-.turn-group[data-open="true"] > .work-head .work-digest,
-.turn-group[data-open="true"] > .work-head .work-badges {
-  display: none;
 }
 .work-dur {
   flex: 0 1 auto;
@@ -2242,7 +2251,8 @@ button.compact-pill:active {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.turn-group[data-open="true"] > .work-head .work-dur {
+.turn-group[data-open="true"] > .work-head .work-dur,
+.turn-group[data-active="true"] > .work-head .work-dur {
   color: var(--text);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -2251,7 +2261,7 @@ button.compact-pill:active {
   }
 }
 .work-digest {
-  flex: 0 999 auto;
+  flex: 1 1 0%;
   min-width: 0;
   font-size: var(--text-caption);
   color: color-mix(in oklab, var(--secondary) 78%, transparent);
@@ -2289,45 +2299,36 @@ button.compact-pill:active {
 .live-digest .diffn .m {
   margin-left: 0;
 }
-.work-head .chv,
-.cluster-line .chv {
-  opacity: 0.65;
+.work-head .chv {
+  opacity: 0.56;
 }
-.work-body {
+.proc-spotlight {
+  min-width: 0;
+  max-width: 100%;
+  margin: 2px 0 6px 7px;
+  padding: 2px 0 2px 15px;
+  border-left: 1px solid color-mix(in oklab, var(--status-running) 30%, var(--hairline));
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 4px 0 8px 2px;
+  gap: 2px;
 }
-.work-commentary {
-  min-width: 0;
-  max-width: 100%;
-  padding: 4px 0 6px;
-}
-.work-commentary .prose-a {
-  font-size: var(--text-control);
-  line-height: 1.62;
-  color: color-mix(in oklab, var(--text) 90%, var(--secondary));
-}
-.work-cluster {
-  position: relative;
-  min-width: 0;
-  max-width: 100%;
-}
-.cluster-line {
-  min-height: 28px;
-}
-.cluster-body {
+.proc-body {
   min-width: 0;
   max-width: 100%;
   margin: 2px 0 6px 7px;
   padding-left: 15px;
-  border-left: 1px solid var(--hairline);
+  border-left: 1px solid color-mix(in oklab, var(--hairline) 82%, transparent);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+}
+.think-wrap {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+.think-wrap[data-fresh="true"] {
+  animation: act-row-in 220ms var(--ease-soft) both;
 }
 :root[data-pointer="coarse"] {
   --thread-hit-size: 44px;
@@ -2370,11 +2371,13 @@ button.compact-pill:active {
   gap: 8px;
   min-height: 28px;
   font-size: var(--text-meta);
-  width: 100%;
+  flex: none;
+  width: calc(100% + 14px);
   min-width: 0;
   border-radius: var(--radius-nav);
   padding: 0 7px;
   margin: 0 -7px;
+  text-align: left;
   transition:
     background 220ms var(--ease-standard),
     box-shadow 220ms var(--ease-standard),
@@ -2500,7 +2503,7 @@ button.compact-pill:active {
 }
 .tool .chv {
   flex: none;
-  opacity: 0;
+  opacity: 0.42;
   color: var(--secondary);
   transition:
     opacity var(--motion-feedback) var(--ease-standard),
@@ -2508,26 +2511,26 @@ button.compact-pill:active {
 }
 .tool:focus-visible .chv,
 .tool[aria-expanded="true"] .chv {
-  opacity: 0.85;
+  opacity: 0.88;
 }
 @media (hover: hover) and (pointer: fine) {
   .tool:hover .chv {
-    opacity: 0.85;
+    opacity: 0.88;
   }
 }
 .tool[aria-expanded="true"] .chv {
   transform: rotate(90deg);
 }
 /* Quick actions sit inside the row's own pill, after the chevron, so hover and
-   focus read as one surface. The 22px circle keeps a 3px concentric inset in the 28px row. */
+   focus read as one surface. The 22px circle keeps a 3px concentric inset inside
+   `.tool`'s symmetrical +7px right bleed (`-7 + 3 = -4px`). */
 .tool-row-shell:has(> .tool-quick) > .tool {
   padding-right: 30px;
 }
 .tool-quick {
   position: absolute;
   inset-block: 0;
-  /* .tool keeps width: 100% and is pulled left by its 7px bleed, so its pill ends 7px short. */
-  right: 10px;
+  right: -4px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -3526,7 +3529,7 @@ button.compact-pill:active {
 /* Living execution stage: persistent orbital presence mark, gentle icon crossfade,
    quiet activity ticker, silk-soft luminance sweep and smooth log-tail disclosure.
    Offset -4.5px so the 24px halo/beacon centers on the same 7.5px spine as `.act-ico`,
-   `.act-body`, `.cluster-body`, `.think-peek` and `.activity-stack` connectors.
+   `.act-body`, `.proc-body`, `.proc-spotlight`, `.think-peek` and `.activity-stack` connectors.
    Under reduced motion, loops pause while keeping crisp static/color state feedback. */
 .live-mark {
   position: relative;
@@ -3670,9 +3673,13 @@ button.compact-pill:active {
 }
 @container pane (max-width: 540px) {
   .live-digest,
-  .work-digest,
   .act-preview,
   .tool-arg {
+    display: none;
+  }
+}
+@container pane (max-width: 340px) {
+  .work-digest {
     display: none;
   }
 }
@@ -4542,17 +4549,15 @@ button.compact-pill:active {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 8px 12px 8px 10px;
-  list-style: none;
+  text-align: left;
   cursor: pointer;
   font-size: var(--text-caption);
   color: var(--secondary);
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
-}
-.q-answered-sum::-webkit-details-marker {
-  display: none;
 }
 @media (hover: hover) and (pointer: fine) {
   .q-answered-sum:hover {
@@ -4582,10 +4587,22 @@ button.compact-pill:active {
 }
 .q-answered-sum .chv {
   flex: none;
+  opacity: 0.56;
   color: var(--secondary);
-  transition: transform var(--motion-surface) var(--ease-expo);
+  transition:
+    opacity var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-surface) var(--ease-expo);
 }
-.q-answered[open] .q-answered-sum .chv {
+@media (hover: hover) and (pointer: fine) {
+  .q-answered-sum:hover .chv {
+    opacity: 0.9;
+  }
+}
+.q-answered-sum:focus-visible .chv,
+.q-answered-sum[aria-expanded="true"] .chv {
+  opacity: 0.9;
+}
+.q-answered-sum[aria-expanded="true"] .chv {
   transform: rotate(90deg);
 }
 .q-answered-list {
@@ -7468,6 +7485,7 @@ button.compact-pill:active {
   .ctx-entry-pill,
   .act-line,
   .act-line .chv,
+  .q-answered-sum .chv,
   .collapsible,
   .collapsible-inner,
   .jump-dock,
@@ -7491,6 +7509,7 @@ button.compact-pill:active {
   .m.user[data-fresh="true"] > .message-materials,
   .m.prose[data-fresh="true"],
   .m.tight[data-fresh="true"],
+  .think-wrap[data-fresh="true"],
   .turn-group[data-fresh="true"],
   .turn-foot[data-fresh-foot="true"],
   .tool-wrap[data-fresh="true"],
@@ -12130,10 +12149,9 @@ button.switch-divider-pill:active {
 .m.user[data-find-hit="match"] > .bubble,
 .m.prose[data-find-hit="match"],
 .m.tight[data-find-hit="match"],
+.think-wrap[data-find-hit="match"],
 .tool-wrap[data-find-hit="match"],
 .tool-diff-group[data-find-hit="match"],
-.work-cluster[data-find-hit="match"],
-.work-commentary[data-find-hit="match"],
 .plan[data-find-hit="match"],
 .card[data-find-hit="match"],
 .decided[data-find-hit="match"],
@@ -12144,10 +12162,9 @@ button.switch-divider-pill:active {
   border-radius: var(--radius-control);
 }
 .m.tight[data-find-hit="match"],
+.think-wrap[data-find-hit="match"],
 .tool-wrap[data-find-hit="match"],
 .tool-diff-group[data-find-hit="match"],
-.work-cluster[data-find-hit="match"],
-.work-commentary[data-find-hit="match"],
 .decided[data-find-hit="match"] {
   border-radius: var(--radius-nav);
 }
@@ -12160,10 +12177,9 @@ button.switch-divider-pill:active {
 .m.user[data-find-hit="active"] > .bubble,
 .m.prose[data-find-hit="active"],
 .m.tight[data-find-hit="active"],
+.think-wrap[data-find-hit="active"],
 .tool-wrap[data-find-hit="active"],
 .tool-diff-group[data-find-hit="active"],
-.work-cluster[data-find-hit="active"],
-.work-commentary[data-find-hit="active"],
 .plan[data-find-hit="active"],
 .card[data-find-hit="active"],
 .decided[data-find-hit="active"],
@@ -12176,10 +12192,9 @@ button.switch-divider-pill:active {
   border-radius: var(--radius-control);
 }
 .m.tight[data-find-hit="active"],
+.think-wrap[data-find-hit="active"],
 .tool-wrap[data-find-hit="active"],
 .tool-diff-group[data-find-hit="active"],
-.work-cluster[data-find-hit="active"],
-.work-commentary[data-find-hit="active"],
 .decided[data-find-hit="active"] {
   border-radius: var(--radius-nav);
 }

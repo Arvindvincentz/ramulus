@@ -51,6 +51,7 @@ import {
   type StreamDelta,
   sameLibraryHook,
   sanitizeNativeTitle,
+  stripInjectedPromptEnvelopes,
   stripRedundantEditToolInput,
   type ToolOutputChunk,
   type Turn,
@@ -306,12 +307,19 @@ export interface TurnStartMeta {
   poolTriedMemberIds?: string[];
 }
 
+export interface CommandOutputSink {
+  append(agentId: string, toolUseId: string, chunk: string): unknown;
+  complete(agentId: string, toolUseId: string, exitCode?: number | null): unknown;
+  snapshot?(agentId: string, toolUseId: string): unknown;
+}
+
 export interface RuntimeOptions {
   libraryRoot?: string;
   /** Optional path to persist a clean-shutdown marker so restart recovery distinguishes graceful restart from crash. */
   shutdownMarkerPath?: string;
   attachments?: AttachmentStore;
   toolOutputs?: ToolOutputStore;
+  commandOutputs?: CommandOutputSink;
   checkpoints?: CheckpointService;
   now?: () => number;
   /** How often streamed items are checkpointed to SQLite while they grow. */
@@ -365,6 +373,7 @@ export class AgentRuntime {
   private readonly executors: Executors;
   private readonly attachments: AttachmentStore | undefined;
   private readonly toolOutputs: ToolOutputStore | undefined;
+  private readonly commandOutputs: CommandOutputSink | undefined;
   private readonly checkpoints: CheckpointService | undefined;
   private readonly runs = new Map<string, Run>();
   /** Fast lookup from projected child Agent ID → owning ActiveSubagent record. */
@@ -421,6 +430,7 @@ export class AgentRuntime {
     this.shutdownMarkerPath = options.shutdownMarkerPath;
     this.attachments = options.attachments;
     this.toolOutputs = options.toolOutputs;
+    this.commandOutputs = options.commandOutputs;
     this.checkpoints = options.checkpoints;
     this.executors = executors;
     this.now = options.now ?? Date.now;
@@ -2793,12 +2803,12 @@ export class AgentRuntime {
       const pendingAdoptionRefreshAt = currentAdoption?.promptContextRefreshPending
         ? (currentAdoption.adoptedAt ?? null)
         : null;
-      const inlineAdoptionPrefix =
+      const inlineAdoptionContext =
         currentAdoption?.promptContextRefreshPending &&
         r.sessionAdoptionFingerprint !== null &&
         r.sessionAdoptionFingerprint !== currentAdoptionFp &&
         currentAdoption.instructions.trim().length > 0
-          ? `<ramulus-library-context>\n${currentAdoption.instructions.trim()}\n</ramulus-library-context>\n\n`
+          ? `<ramulus-library-context>\n${currentAdoption.instructions.trim()}\n</ramulus-library-context>`
           : "";
       const carriedBoundaryTurnId = carriedToInject?.bundle.upToTurnId ?? speculativeBundle?.upToTurnId ?? null;
       const priorCarryPlan = selectPriorInterruptedTurns({
@@ -2844,7 +2854,11 @@ export class AgentRuntime {
           ? formatCarriedContextEnvelope(speculativeBundle, userPromptWithPrior)
           : userPromptWithPrior;
       const turnInput: TurnInput = {
-        text: inlineAdoptionPrefix ? `${inlineAdoptionPrefix}${baseTurnText}` : baseTurnText,
+        text: inlineAdoptionContext
+          ? baseTurnText
+            ? `${baseTurnText}\n\n${inlineAdoptionContext}`
+            : inlineAdoptionContext
+          : baseTurnText,
         mentions: input.mentions,
         ...(combinedAttachments.length ? { attachments: combinedAttachments } : {}),
       };
@@ -2860,7 +2874,7 @@ export class AgentRuntime {
       if (r.turn === active && !active.undeliveredFromAdapter) {
         active.nativeDelivered = true;
       }
-      if (inlineAdoptionPrefix && r.session === session) {
+      if (inlineAdoptionContext && r.session === session) {
         r.sessionAdoptionFingerprint = currentAdoptionFp;
       }
       const markStarted = !this.closing && r.turn === active && Boolean(this.scheduling);
@@ -4509,14 +4523,13 @@ export class AgentRuntime {
           ? "auto"
           : (info.capabilities.permissionModes[0] ?? "ask");
     const importedNativeTitle = sanitizeNativeTitle(title) ?? sanitizeNativeTitle(historyPageTitle);
+    const fallbackHistoryTitle = history[0]?.userText
+      ? stripInjectedPromptEnvelopes(history[0].userText).replace(/\s+/gu, " ").trim().slice(0, 60)
+      : "";
     const agent: Agent = {
       id: agentId,
       workspaceId,
-      title:
-        importedNativeTitle ||
-        title?.trim() ||
-        history[0]?.userText.slice(0, 60) ||
-        `${info.name} ${nativeId.slice(0, 8)}`,
+      title: importedNativeTitle || fallbackHistoryTitle || `${info.name} ${nativeId.slice(0, 8)}`,
       titleSource: importedNativeTitle ? "native" : "default",
       executor,
       model: history.find((h) => h.model)?.model ?? null,
@@ -5060,6 +5073,7 @@ export class AgentRuntime {
   private async grow(item: Item, field: "text" | "output", delta: string) {
     if (!delta) return;
     if (field === "output" && item.kind === "tool_call") {
+      this.commandOutputs?.append(item.agentId, item.id, delta);
       const existingSpill = this.toolSpills.get(item.id);
       if (existingSpill) {
         const totalBytes = await existingSpill.spill.append(delta);
@@ -5797,11 +5811,12 @@ export class AgentRuntime {
           );
           return { userText: u?.text ?? null, assistantText: a?.text ?? null };
         })();
-    if (!firstUserText) return;
+    const cleanUserText = firstUserText ? stripInjectedPromptEnvelopes(firstUserText).trim() : "";
+    if (!cleanUserText && !assistantPreview) return;
 
     this.generatingTitles.add(agentId);
     try {
-      const generated = await session.generateTitle(firstUserText, assistantPreview);
+      const generated = await session.generateTitle(cleanUserText, assistantPreview);
       if (!generated || this.closing) return;
       const latest = this.repo.agent(agentId);
       if (
@@ -6481,6 +6496,9 @@ export class AgentRuntime {
           void activeSpill.spill.finish().catch(() => {});
         } else {
           const rawFull = ev.output ?? cur.output;
+          if (rawFull && !this.commandOutputs?.snapshot?.(resolved.targetAgentId, cur.id)) {
+            this.commandOutputs?.append(resolved.targetAgentId, cur.id, rawFull);
+          }
           const result = truncateToolOutput(rawFull);
           preview = result.preview;
           truncated = result.truncated;
@@ -6491,6 +6509,7 @@ export class AgentRuntime {
             void activeSpill.spill.finish().catch(() => {});
           }
         }
+        this.commandOutputs?.complete(resolved.targetAgentId, cur.id, ev.status === "completed" ? 0 : 1);
         const finalNestedCalls =
           ev.nestedCalls != null
             ? ev.nestedCalls

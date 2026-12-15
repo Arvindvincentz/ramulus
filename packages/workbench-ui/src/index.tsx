@@ -1,6 +1,7 @@
 // Public entry for @ramulus/workbench-ui. Responsibilities and boundaries: ../README.md
 export { completePairing, pairCodeFromLocation } from "./connection-helpers.ts";
 export {
+  type AppCodeSignatureKind,
   type BrowserActivity,
   type BrowserActivityAction,
   type BrowserAppearanceOverride,
@@ -48,7 +49,9 @@ export {
   type SystemPermissionActionResult,
   type SystemPermissionEntry,
   type SystemPermissionId,
+  type SystemPermissionResetResult,
   type SystemPermissionStatus,
+  type SystemPermissionsCodeSignature,
   type SystemPermissionsSnapshot,
   type SystemPrivacyPane,
   type WebAppInstallation,
@@ -130,7 +133,7 @@ export {
   type WebChunkRecoveryOptions,
 } from "./ui/lazy-chunk.tsx";
 export { preloadConversation } from "./workbench/lazy-surfaces.ts";
-export { preloadSavedConversation } from "./workbench/saved-conversation.ts";
+export { preloadSavedConversation, readSavedPriorityHostKey } from "./workbench/saved-conversation.ts";
 export { setWindowInactive } from "./workbench/use-now.ts";
 export async function decodeQrFromFile(file: File | Blob): Promise<import("./ui/qr-decode.ts").QrDecodeResult> {
   const { decodeQrFromFile: decode } = await import("./ui/qr-decode.ts");

@@ -18,7 +18,7 @@ order: 1
 - **네이티브·저침투 Agent 연동** — **18개의 내장 외부 Agent**(Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI, Grok Build, GitHub Copilot CLI, Kiro, Kimi Code, CodeBuddy, Hermes Agent, Cline, Oh My Pi, Goose, Devin, Qoder, DeepSeek Harness)를 위한 퍼스트클래스 어댑터와 **Custom ACP Agent** 및 공식 **ACP Registry**를 지원합니다. 사용자가 Native Sync를 명시적으로 활성화하지 않는 한 `~/.claude`, `~/.codex` 또는 코드 저장소를 절대 수정하지 않습니다.
 - **단일 Host 권한, 네 가지 클라이언트 표면** — Electron Desktop, Capacitor iOS/Android Mobile, Vite PWA Web/H5, `ramulus` CLI 등 모든 클라이언트가 동일한 타입 안전 `@ramulus/client` SDK를 통해 HTTP 및 Server-Sent Events(SSE)로 **Host**와 통신합니다.
 - **단순 채팅 탭이 아닌 진짜 오케스트레이션** — `Project → Workspace / Worktree → Agent` 구조로 작업을 구성하고, 재귀 자식 Agent와 DAG를 생성하며, Coordination Graph에서 의존성을 시각화하고, 대화를 네이티브 방식이나 컨텍스트 전달 방식으로 포크(Fork)하며, Plans에서 무인 실행을 예약할 수 있습니다.
-- **내장 실행 환경** — **Ramulus Browser**(`@eN` 스냅샷, Co-Pilot, 모바일 캔버스 핸드오프)로 웹 앱을 검사·자동화하고, MIT 라이선스의 Rust 기반 **Ramulus Computer** 드라이버로 가상 HiDPI 디스플레이에서 네이티브 GUI 앱을 제어합니다.
+- **내장 실행 환경** — **Ramulus Browser**(`@eN` 스냅샷, Co-Pilot, 모바일 캔버스 핸드오프)로 웹 앱을 검사·자동화하고, MIT 라이선스의 Rust 기반 **Ramulus Computer** 드라이버로 기존 창과 디스플레이를 제어합니다.
 - **기본값부터 로컬 우선과 프라이버시 보장** — 코드, 대화 기록, SQLite 데이터베이스(`host.db`), OS 키체인 기반 `SecretVault`는 모두 사용자 머신에 유지됩니다. 원격 액세스는 LAN, Tailscale 또는 중계 서버가 평문 트래픽을 절대 볼 수 없는 자체 호스팅 Noise 종단간 암호화 Relay를 통해 동작합니다.
 
 ## 시작 경로 선택

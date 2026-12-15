@@ -133,6 +133,7 @@ import {
   HostRequestError,
   newCommandId,
 } from "./host-client.ts";
+import type { LinkQualitySummary, LowBandwidthMode } from "./link-quality.ts";
 import {
   type CachedCompanionHotMemoryRecord,
   type CompanionLocalDraft,
@@ -144,6 +145,7 @@ import {
 } from "./local-cache.ts";
 import {
   createRemoteHostConnection,
+  type DirectPathDiagnostics,
   type RemoteHostBinding,
   type RouteFetch,
   type RouteObservation,
@@ -204,6 +206,8 @@ export interface HostSourceSummary {
   path: RouteKind | null;
   /** Only "active" moves application traffic off the authorized Relay path. */
   directState?: "checking" | "active" | "retrying" | "unavailable";
+  /** Structured Direct P2P diagnostics (failure reason, transport mode, RTT comparison, retry countdown). */
+  directDiagnostics?: DirectPathDiagnostics | undefined;
   allowNatTraversal?: boolean;
   observations: RouteObservation[];
   observedAt: number | null;
@@ -221,6 +225,10 @@ export interface HostSourceSummary {
   error: string | null;
   syncWarnings?: readonly HostSyncWarning[];
   rttMs?: number | null;
+  /** RFC 6298 link quality snapshot (SRTT, jitter, loss rate, weak-net grade, hedged rescue count). */
+  linkQuality?: LinkQualitySummary | undefined;
+  /** Epoch timestamp of the most recent live Host response or SSE event for this Host. */
+  lastSyncedAt?: number | null | undefined;
 }
 
 export interface HostDirectory {
@@ -230,6 +238,12 @@ export interface HostDirectory {
   connect(key: string, enabled: boolean): Promise<void>;
   setMode(key: string, mode: RouteKind | "auto"): Promise<void>;
   setNatTraversal?(key: string, enabled: boolean): Promise<void>;
+  /** Triggers an immediate Direct P2P upgrade retry on a Relay-connected Host. */
+  retryDirect?(key: string): void;
+  /** Marks which Host keys currently have visible foreground tabs; idle sibling Hosts pause DirectPath punches after 60s. */
+  setActiveHostKeys?(keys: readonly string[]): void;
+  /** Hints which Host key should occupy slot #0 during cold-boot/resume staggering (e.g. saved active tab's Host). */
+  setPriorityHostKey?(key: string | null): void;
   setAlias(key: string, alias: string | null): Promise<void>;
   /** Auto-heals stale LAN/Tailscale/Relay routes for already-paired Hosts whose Ed25519 identity matches the Cloud Host Directory. */
   reconcileCloudHostRoutes?(cloudHosts: readonly CloudHostDirectoryEntry[]): Promise<number>;
@@ -240,6 +254,8 @@ export interface HostDirectory {
   resume?(): boolean | void;
   /** Notifies remote transports of native connection type (e.g. cellular skips doomed LAN upgrade probes). */
   setNetworkType?(type: "wifi" | "cellular" | "none" | "unknown"): void;
+  /** Applies weak-network data-saver preference across all connected remote Hosts and stores. */
+  setLowBandwidthMode?(mode: LowBandwidthMode): void;
   lastActivityAt?(key: string): number | null;
   commandOn<T extends CommandType>(
     key: string,
@@ -893,6 +909,11 @@ export function createHostDirectoryStore(
   let suspended = false;
   let disposed = false;
   let currentNetworkType: "wifi" | "cellular" | "none" | "unknown" = "unknown";
+  let currentLowBandwidthMode: LowBandwidthMode = "auto";
+  let priorityHostKey: string | null = null;
+  let activeHostKeys: ReadonlySet<string> | null = null;
+  const idleBgTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const IDLE_SIBLING_BG_MS = 60_000;
   let bindingChanges = Promise.resolve();
   let localLatency: { origin: string; at: number; ms: number; samples: number[] } | null = null;
   let localLatencyTimer: ReturnType<typeof setInterval> | undefined;
@@ -924,7 +945,10 @@ export function createHostDirectoryStore(
     const drain = async () => {
       while (chosen.length > 0 && !disposed && !suspended && !options.signal?.aborted) {
         const primary = activePrimaryEntry();
-        const preferred = chosen.findIndex((entry) => entry === primary || Boolean(lastObservedByEntry.get(entry)));
+        const preferred =
+          (priorityHostKey ? chosen.findIndex((entry) => entry.key === priorityHostKey) : -1) >= 0
+            ? chosen.findIndex((entry) => entry.key === priorityHostKey)
+            : chosen.findIndex((entry) => entry === primary || Boolean(lastObservedByEntry.get(entry)));
         const [entry] = chosen.splice(Math.max(0, preferred), 1);
         if (!entry?.enabled || entries.get(entry.key) !== entry) continue;
         try {
@@ -1095,7 +1119,6 @@ export function createHostDirectoryStore(
       id: id(sess.id),
       workspaceId: sess.workspaceId && id(sess.workspaceId),
       agentId: sess.agentId && id(sess.agentId),
-      ...(sess.computerSessionId ? { computerSessionId: id(sess.computerSessionId) } : {}),
       handoff: sess.handoff ? { ...sess.handoff, agentId: id(sess.handoff.agentId) } : null,
     };
   }
@@ -1702,6 +1725,7 @@ export function createHostDirectoryStore(
     const host = project(entry).host;
     const path = entry.transport?.path() ?? null;
     const directState = entry.transport?.directState();
+    const directDiagnostics = entry.transport?.directDiagnostics?.();
     const observations = entry.transport?.observations() ?? NO_OBSERVATIONS;
     const observedAt = entry.cached?.observedAt ?? null;
     const connection = entry.enabled
@@ -1717,6 +1741,11 @@ export function createHostDirectoryStore(
       : connection === "live" && localLatency?.origin === localClient.baseUrl
         ? localLatency.ms
         : null;
+    const linkQuality = entry.transport?.linkQuality?.();
+    const storeLastActivity = entry.store.lastActivityAt?.() ?? 0;
+    const transportLastActivity = entry.transport?.lastActivityAt?.() ?? 0;
+    const syncedCandidate = Math.max(storeLastActivity, transportLastActivity, linkQuality?.lastSyncedAt ?? 0);
+    const lastSyncedAt = syncedCandidate > 0 ? syncedCandidate : observedAt;
     return memo(
       [
         entry.key,
@@ -1726,6 +1755,22 @@ export function createHostDirectoryStore(
         entry.binding,
         path,
         directState,
+        directDiagnostics?.state,
+        directDiagnostics?.reason,
+        directDiagnostics?.natProfile,
+        directDiagnostics?.transportMode,
+        directDiagnostics?.directRttMs,
+        directDiagnostics?.jitterMs,
+        directDiagnostics?.discoLossRate,
+        directDiagnostics?.hedgedFallbackCount,
+        directDiagnostics?.retryAt,
+        linkQuality?.grade,
+        linkQuality?.srttMs,
+        linkQuality?.jitterMs,
+        linkQuality?.lossRate,
+        linkQuality?.constrained,
+        linkQuality?.reason,
+        linkQuality?.hedgedFallbacks,
         observations,
         observedAt,
         connection,
@@ -1750,6 +1795,9 @@ export function createHostDirectoryStore(
         mode: entry.binding?.mode ?? "auto",
         path,
         ...(directState ? { directState } : {}),
+        ...(directDiagnostics ? { directDiagnostics } : {}),
+        ...(linkQuality ? { linkQuality } : {}),
+        ...(lastSyncedAt !== null ? { lastSyncedAt } : {}),
         ...(entry.binding?.routes.some((r) => r.kind === "relay") && {
           allowNatTraversal: entry.binding.allowNatTraversal !== false,
         }),
@@ -2874,7 +2922,8 @@ export function createHostDirectoryStore(
       if (!t) return;
       if (handoff) void entry.store.recheck?.({ routeChanged: true });
       const obs = t.observations();
-      const healthSig = `${t.path() ?? ""}|${t.directState() ?? ""}|${obs.map((o) => `${o.kind}:${o.status}:${o.error ?? ""}`).join(",")}`;
+      const diag = t.directDiagnostics?.();
+      const healthSig = `${t.path() ?? ""}|${t.directState() ?? ""}|${diag?.reason ?? ""}|${diag?.transportMode ?? ""}|${diag?.retryAt ?? ""}|${obs.map((o) => `${o.kind}:${o.status}:${o.error ?? ""}`).join(",")}`;
       const rtt = t.activeRttMs();
       const rttChanged =
         (rtt === null) !== (lastTransportRtt === null) ||
@@ -2918,8 +2967,13 @@ export function createHostDirectoryStore(
         }
       : transport.client;
     if (currentNetworkType !== "unknown") transport.setNetworkType?.(currentNetworkType);
+    if (currentLowBandwidthMode !== "auto") transport.setLowBandwidthMode?.(currentLowBandwidthMode);
     const prior = validCache(binding, cached);
-    let remoteProfile: StreamProfile = detectStreamProfile(transport.path() ?? "lan", null, null, { loopback: false });
+    const defaultColdKind = (): RouteKind =>
+      binding.routes.length > 0 && binding.routes.every((r) => r.kind === "relay") ? "relay" : "lan";
+    let remoteProfile: StreamProfile = detectStreamProfile(transport.path() ?? defaultColdKind(), null, null, {
+      loopback: false,
+    });
     const entry: Entry = {
       key,
       binding,
@@ -2937,9 +2991,23 @@ export function createHostDirectoryStore(
         ...(options.sharedSse ? { sharedSseKey: `remote:${binding.hostId}|${binding.grant.id}` } : {}),
         cache,
         grantId: binding.grant.id,
+        initialScope: { hostId: binding.hostId, dataEpoch: binding.dataEpoch, grantId: binding.grant.id },
         getProfile: () => {
+          if (currentLowBandwidthMode === "on") {
+            remoteProfile = "constrained";
+            return remoteProfile;
+          }
+          if (currentLowBandwidthMode === "off") {
+            remoteProfile = "lan";
+            return remoteProfile;
+          }
+          const q = transport.linkQuality?.();
+          if (q?.constrained) {
+            remoteProfile = "constrained";
+            return remoteProfile;
+          }
           remoteProfile = detectStreamProfile(
-            transport.path() ?? "lan",
+            transport.path() ?? defaultColdKind(),
             transport.client.observedRttMs(),
             remoteProfile,
             {
@@ -3367,6 +3435,51 @@ export function createHostDirectoryStore(
     };
   }
 
+  function sameBindingAuthority(a: RemoteHostBinding, b: RemoteHostBinding): boolean {
+    if (
+      a.hostId !== b.hostId ||
+      a.dataEpoch !== b.dataEpoch ||
+      a.publicKey !== b.publicKey ||
+      a.token !== b.token ||
+      a.grant.id !== b.grant.id ||
+      a.grant.scope !== b.grant.scope ||
+      a.grant.revokedAt !== b.grant.revokedAt ||
+      b.grant.revokedAt !== null
+    ) {
+      return false;
+    }
+    return (
+      JSON.stringify(a.grant.workspaceIds) === JSON.stringify(b.grant.workspaceIds) &&
+      JSON.stringify(a.grant.capabilities) === JSON.stringify(b.grant.capabilities) &&
+      JSON.stringify(a.grant.paths) === JSON.stringify(b.grant.paths)
+    );
+  }
+
+  function syncBackgroundIdleTimers(): void {
+    for (const [key, entry] of entries) {
+      if (!entry.transport) continue;
+      const isActive = activeHostKeys === null || activeHostKeys.has(key) || Boolean(lastObservedByEntry.get(entry));
+      const existingTimer = idleBgTimers.get(key);
+      if (isActive) {
+        if (existingTimer !== undefined) {
+          clearTimeout(existingTimer);
+          idleBgTimers.delete(key);
+        }
+        entry.transport.setBackgroundIdle?.(false);
+      } else if (existingTimer === undefined && !disposed) {
+        idleBgTimers.set(
+          key,
+          setTimeout(() => {
+            idleBgTimers.delete(key);
+            if (!disposed && entries.get(key) === entry) {
+              entry.transport?.setBackgroundIdle?.(true);
+            }
+          }, IDLE_SIBLING_BG_MS),
+        );
+      }
+    }
+  }
+
   const directory: HostDirectory = {
     replaceBindings(rows) {
       return changeBindings(async () => {
@@ -3375,10 +3488,7 @@ export function createHostDirectoryStore(
         for (const [key, entry] of entries) {
           if (!entry.binding) continue;
           const row = next.get(key);
-          if (
-            row?.binding.dataEpoch === entry.binding.dataEpoch &&
-            JSON.stringify(row.binding.grant) === JSON.stringify(entry.binding.grant)
-          ) {
+          if (row && sameBindingAuthority(entry.binding, row.binding)) {
             continue;
           }
           mutated = true;
@@ -3394,6 +3504,32 @@ export function createHostDirectoryStore(
           if (key === local.key || key === local.store.getState().host?.id) continue;
           const entry = entries.get(key);
           if (entry?.enabled === row.enabled && JSON.stringify(entry.binding) === JSON.stringify(row.binding)) continue;
+          // In-place update when Host identity, token, and grant authority are unchanged:
+          // preserves live Noise/SSE sessions and IndexedDB cache across alias, route, mode, or sliding expiresAt updates!
+          if (entry?.binding && entry.transport && sameBindingAuthority(entry.binding, row.binding)) {
+            mutated = true;
+            const prev = entry.binding;
+            entry.binding = row.binding;
+            if (prev.allowNatTraversal !== row.binding.allowNatTraversal) {
+              entry.transport.setNatTraversal(row.binding.allowNatTraversal !== false);
+            }
+            if (JSON.stringify(prev.routes) !== JSON.stringify(row.binding.routes)) {
+              entry.transport.updateRoutes(row.binding.routes);
+            }
+            if (prev.mode !== row.binding.mode) {
+              void entry.transport.setMode(row.binding.mode).catch(() => {});
+            }
+            if (entry.enabled !== row.enabled) {
+              entry.enabled = row.enabled;
+              entry.store.stop();
+              entry.transport.stop();
+              if (running && row.enabled && !suspended) {
+                entry.transport.start();
+                entry.store.start();
+              }
+            }
+            continue;
+          }
           mutated = true;
           restore(row.binding, row.enabled, row.cached ?? entry?.cached);
         }
@@ -3499,6 +3635,26 @@ export function createHostDirectoryStore(
         entry.transport.setNatTraversal(enabled);
         publish();
       });
+    },
+    retryDirect(key) {
+      const entry = entries.get(key);
+      entry?.transport?.retryDirect?.();
+    },
+    setActiveHostKeys(keys) {
+      activeHostKeys = new Set(keys);
+      syncBackgroundIdleTimers();
+    },
+    setLowBandwidthMode(mode) {
+      if (currentLowBandwidthMode === mode) return;
+      currentLowBandwidthMode = mode;
+      for (const entry of entries.values()) {
+        entry.transport?.setLowBandwidthMode?.(mode);
+        entry.store.setLowBandwidthMode?.(mode);
+      }
+      publish();
+    },
+    setPriorityHostKey(key) {
+      priorityHostKey = key;
     },
     setAlias(key, alias) {
       return changeBindings(async () => {
@@ -3804,9 +3960,6 @@ export function createHostDirectoryStore(
       reconnect: (signal) => (raw.reconnect ? raw.reconnect(signal) : raw.status(signal, { fresh: true })),
       listTargets: (opts) => raw.listTargets(opts),
       displays: raw.displays,
-      ...(raw.rescueCursor
-        ? { rescueCursor: (signal?: AbortSignal) => raw.rescueCursor?.(signal) ?? Promise.resolve({ rescued: false }) }
-        : {}),
       async listSessions(signal) {
         const list = await raw.listSessions(signal);
         const src = sourceId(entry.store.getState(), entry.binding);
@@ -3985,11 +4138,6 @@ export function createHostDirectoryStore(
     },
     listTargets: (opts) => primaryEntry().store.client.computer.listTargets(opts),
     displays: {
-      list: (signal) => primaryEntry().store.client.computer.displays.list(signal),
-      create: (input, signal) => primaryEntry().store.client.computer.displays.create(input, signal),
-      resize: (displayId, input, signal) =>
-        primaryEntry().store.client.computer.displays.resize(displayId, input, signal),
-      remove: (displayId, signal) => primaryEntry().store.client.computer.displays.remove(displayId, signal),
       windows: (displayId, signal) => {
         const fn = primaryEntry().store.client.computer.displays.windows;
         return fn ? fn(displayId, signal) : Promise.resolve([]);
@@ -4019,10 +4167,6 @@ export function createHostDirectoryStore(
         }
         return fn(displayId, active, signal);
       },
-    },
-    rescueCursor: (signal) => {
-      const fn = primaryEntry().store.client.computer.rescueCursor;
-      return fn ? fn(signal) : Promise.resolve({ rescued: false });
     },
     async listSessions(signal) {
       const liveEntries = [...entries.values()].filter(
@@ -4298,7 +4442,6 @@ export function createHostDirectoryStore(
           backend: "unavailable",
           desktopBridgeConnected: false,
           headlessAvailable: false,
-          virtualDisplayAvailable: false,
           headlessExecutable: null,
           activeSessions: 0,
           message: "Browser API unavailable on this Host",
@@ -4491,20 +4634,6 @@ export function createHostDirectoryStore(
     async wait(sessionId, input, signal) {
       const resolved = resolveBrowserSession(sessionId);
       return resolved.browser.wait(resolved.sessionId, input, signal);
-    },
-    async escalate(sessionId, opts, signal) {
-      const resolved = resolveBrowserSession(sessionId);
-      if (!resolved.browser.escalate) {
-        throw new HostRequestError(404, "browser_unavailable", "Browser escalate unavailable on this Host");
-      }
-      const res = await resolved.browser.escalate(resolved.sessionId, opts, signal);
-      return resolved.source
-        ? {
-            ...res,
-            session: scopeBrowserSession(res.session, resolved.source),
-            computerSessionId: res.computerSessionId ? scoped(resolved.source, res.computerSessionId) : null,
-          }
-        : res;
     },
     async emergencyStop(sessionId, reason, signal) {
       const resolved = resolveBrowserSession(sessionId);
@@ -8297,6 +8426,8 @@ export function createHostDirectoryStore(
       if (disposed) return;
       disposed = true;
       suspended = false;
+      for (const timer of idleBgTimers.values()) clearTimeout(timer);
+      idleBgTimers.clear();
       stop();
       for (const entry of [...entries.values()]) {
         entry.dispose();

@@ -1,6 +1,6 @@
 # Host 稳定性、升级与恢复设计
 
-[English](../../en/architecture/host-continuity.md) · [文档](../index.md) · [客户端](clients.md) · [Agent 接入](agent-integration.md)
+[English](../../en/architecture/host-continuity.md) · [文档](../index.md) · [执行层架构](host-execution-layer.md) · [客户端](clients.md) · [Agent 接入](agent-integration.md)
 
 **状态 · 已落地的改动与恢复目标。** 本次改动沿用现有 SDK、监督进程和 Host 进程。常驻转发入口和独立 Agent 进程留作后续选项。
 

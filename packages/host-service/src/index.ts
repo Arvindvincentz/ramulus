@@ -86,6 +86,7 @@ export interface LocalHostBuild {
 
 export interface LocalHostStep {
   failure?: "storage_full" | "database_check";
+  space?: { requiredMiB: number; availableMiB: number };
   migration?: { phase: "backup" | "step" | "committed" | "verifying" | "done"; completed: number; total: number };
   action: "start" | "stop";
   state: "not_requested" | "acknowledged" | "starting" | "stopping" | "closed" | "ready" | "failed" | "unresolved";
@@ -164,6 +165,8 @@ export interface LocalHostStatus {
   diagnostics?: LocalHostDiagnostics;
   deferredRestart?: LocalHostDeferredRestart | null;
   autoUpgrade?: LocalHostAutoUpgradeState | null;
+  /** A client-side check stopped a legacy handoff before any operation was admitted. */
+  upgradeBlock?: Pick<LocalHostStep, "failure" | "space">;
 }
 
 export interface LocalHostReview {

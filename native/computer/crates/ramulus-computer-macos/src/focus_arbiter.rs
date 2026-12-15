@@ -283,7 +283,6 @@ struct UserSwitchSignals {
     watch_age_s: f64,
     since_mouse_down_s: Option<f64>,
     since_synthetic_mouse_s: Option<f64>,
-    cursor_on_virtual_display: bool,
     /// `(pid, layer)` of the topmost visible window under the real pointer.
     cursor_topmost_window: Option<(i32, i32)>,
     cmd_tab_active: bool,
@@ -312,9 +311,6 @@ fn evaluate_user_switch(signals: UserSwitchSignals) -> bool {
         if since_synth.is_finite() && since_click + SYNTHETIC_SKEW_S >= since_synth {
             return false;
         }
-    }
-    if signals.cursor_on_virtual_display {
-        return false;
     }
     // If the user's physical cursor is still over a normal window of their own
     // app (`restore_to`), their recent click was inside their own app — not on
@@ -349,28 +345,18 @@ fn user_switched_for(armed_at: Instant, activated_pid: Option<i32>, restore_to: 
     // candidate, keeping the common idle/typing path zero-allocation.
     let needs_pointer_check = since_mouse_down_s
         .is_some_and(|since| since < USER_MOUSE_SWITCH_WINDOW_S && since <= watch_age_s + PRE_ARM_GRACE_S);
-    let (cursor_on_virtual_display, cursor_topmost_window) = if needs_pointer_check {
-        match crate::input::mouse::current_desktop_pointer_position() {
-            Some((cx, cy)) => {
-                let on_vd = crate::cursor_fence::is_on_virtual_display(cx, cy);
-                let top = if on_vd {
-                    None
-                } else {
-                    crate::windows::topmost_window_at_point(cx, cy).map(|w| (w.pid, w.layer))
-                };
-                (on_vd, top)
-            }
-            None => (false, None),
-        }
+    let cursor_topmost_window = if needs_pointer_check {
+        crate::input::mouse::current_desktop_pointer_position()
+            .and_then(|(cx, cy)| crate::windows::topmost_window_at_point(cx, cy))
+            .map(|window| (window.pid, window.layer))
     } else {
-        (false, None)
+        None
     };
 
     evaluate_user_switch(UserSwitchSignals {
         watch_age_s,
         since_mouse_down_s,
         since_synthetic_mouse_s,
-        cursor_on_virtual_display,
         cursor_topmost_window,
         cmd_tab_active,
         activated_pid,
@@ -387,7 +373,6 @@ mod tests {
             watch_age_s: 0.20,
             since_mouse_down_s: None,
             since_synthetic_mouse_s: None,
-            cursor_on_virtual_display: false,
             cursor_topmost_window: None,
             cmd_tab_active: false,
             activated_pid: Some(200),
@@ -495,16 +480,5 @@ mod tests {
             ..base_signals()
         };
         assert!(evaluate_user_switch(cmd_tab));
-    }
-
-    #[test]
-    fn virtual_display_pointer_never_counts_as_physical_user_switch() {
-        let s = UserSwitchSignals {
-            watch_age_s: 0.25,
-            since_mouse_down_s: Some(0.04),
-            cursor_on_virtual_display: true,
-            ..base_signals()
-        };
-        assert!(!evaluate_user_switch(s));
     }
 }

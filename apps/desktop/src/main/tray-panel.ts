@@ -1488,9 +1488,9 @@ export function buildTrayPanelHtml(options: {
           if (key && presetMap[key]) btn.textContent = presetMap[key];
         }
 
-        if (update && update.state === "downloaded" && update.shouldNotify !== false) {
+        if (update && (update.state === "available" || update.state === "downloaded") && update.shouldNotify !== false) {
           const ver = (update.availableVersion || "").replace(/^v/i, "");
-          el.updateLabel.textContent = c.updateReady(ver);
+          el.updateLabel.textContent = update.state === "available" ? "Ramulus v" + ver : c.updateReady(ver);
           el.updateView.textContent = c.viewUpdate;
           el.updateBar.classList.add("visible");
         } else {

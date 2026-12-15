@@ -298,6 +298,8 @@ describe("stageManagedRuntimes", () => {
     writeFileSync(join(resDir, "host", "main.mjs"), "export {};\n");
     writeFileSync(join(resDir, "host", "supervisor.mjs"), "export {};\n");
     writeFileSync(join(resDir, "host", "wal-checkpoint-worker.mjs"), "export {};\n");
+    writeFileSync(join(resDir, "host", "pty-holder.mjs"), "export {};\n");
+    writeFileSync(join(resDir, "host", "agent-holder.mjs"), "export {};\n");
     writeFileSync(join(resDir, "host", "package.json"), '{"type":"module"}\n');
     writeFileSync(join(resDir, "host", "build-manifest.json"), '{"schemaVersion":1}\n');
     writeFileSync(join(resDir, "host", "node_modules", "better-sqlite3", "package.json"), "{}\n");
@@ -607,6 +609,20 @@ describe("verifyPackagedResources self-contained JS bundles", () => {
     expect(() => verifyPackagedResources(resDir, { platform: "darwin", arch: "arm64" })).toThrow(/@ramulus\/core/);
 
     writeFileSync(walWorker, 'import Database from "better-sqlite3";\nvoid Database;\n');
+    expect(() => verifyPackagedResources(resDir, { platform: "darwin", arch: "arm64" })).toThrow(/PTY holder/i);
+
+    const ptyHolder = join(resDir, "host", "pty-holder.mjs");
+    writeFileSync(ptyHolder, 'import { x } from "@ramulus/core";\nvoid x;\n');
+    expect(() => verifyPackagedResources(resDir, { platform: "darwin", arch: "arm64" })).toThrow(/@ramulus\/core/);
+
+    writeFileSync(ptyHolder, 'import pty from "node-pty";\nvoid pty;\n');
+    expect(() => verifyPackagedResources(resDir, { platform: "darwin", arch: "arm64" })).toThrow(/Agent holder/i);
+
+    const agentHolder = join(resDir, "host", "agent-holder.mjs");
+    writeFileSync(agentHolder, 'import { x } from "@ramulus/core";\nvoid x;\n');
+    expect(() => verifyPackagedResources(resDir, { platform: "darwin", arch: "arm64" })).toThrow(/@ramulus\/core/);
+
+    writeFileSync(agentHolder, "export {};\n");
     expect(() => verifyPackagedResources(resDir, { platform: "darwin", arch: "arm64" })).not.toThrow();
 
     // Unbundled import inside cli chunk must fail

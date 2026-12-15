@@ -1,6 +1,6 @@
 ---
 title: Ramulus Browser 与 Computer 桌面控制
-description: 使用 Host 托管的内嵌浏览器做快照自动化与协同接管，并通过 MIT 开源 Rust 驱动在虚拟 HiDPI 显示器上安全控制原生桌面应用。
+description: 通过 Ramulus Browser 操作网页，或通过 Ramulus Computer 控制已有窗口和显示器。
 section: guides
 order: 5
 ---
@@ -13,11 +13,10 @@ order: 5
 
 ## Ramulus Browser（托管浏览器）
 
-Host 浏览器协调器根据运行环境自动提供三种后端：
+Host 根据运行环境选择以下两种浏览器后端之一：
 
-- **`desktop_webview`**：桌面端内置的沙箱 Electron `<webview>`（独立 `persist:ramulus-browser-*` 分区、剥离 preload、零 Node 权限），支持 DevTools、隔离世界元素拾取、本地开发服务器自动发现与 Cookie/书签导入。
+- **`desktop_bridge`**：桌面端内置的沙箱 Electron `<webview>`（独立 `persist:ramulus-browser-*` 分区、剥离 preload、零 Node 权限），支持 DevTools、隔离世界元素拾取、本地开发服务器自动发现与 Cookie/书签导入。
 - **`headless_cdp`**：适合无头服务器、自动化界面回归、DOM/控制台/网络抓包与截图的轻量隔离 CDP 会话。
-- **`virtual_display_cdp`**：运行在虚拟显示器中的完整可视化浏览器，既能真图验证又不抢占你的前台工作窗口。
 
 Workbench 与 `ramulus browser` CLI 共享以下能力：
 
@@ -28,9 +27,9 @@ Workbench 与 `ramulus browser` CLI 共享以下能力：
 
 **Ramulus Computer**（`native/computer/`，基于 [`trycua/cua`](https://github.com/trycua/cua) 的 `libs/cua-driver/rust` 核心独立 Fork 并保持 MIT 许可）为 Agent 与远程配对设备提供跨 macOS、Windows 与 Linux 的结构化原生界面控制：
 
-- **HiDPI 虚拟显示器优先**：在独立虚拟显示器中启动和驱动目标应用，Agent 在后台干活，完全不抢占你的物理屏幕、键盘和鼠标。
+- **先选择目标**：运行 `ramulus computer targets --json`，通过应用、标题和 ID 核对窗口。只有需要共享全部内容时才选择整块屏幕。
 - **后台无障碍（AX）优先**：优先通过快照绑定的无障碍元素令牌、原生菜单和精确窗口坐标执行操作，尽量避免切前台输入。
-- **三路低延迟实时串流**：支持最高 120 FPS（H.264 / WebSocket / ABR HTTP）画面传输，在桌面端、Web/H5 与手机端（配备专属**移动端手势光标**）流畅操控远程画面。
+- **三路低延迟实时串流**：支持最高 120 FPS（H.264 / WebSocket / ABR HTTP）画面传输，在桌面端、Web/H5 与手机端（配备专属**移动端手势光标**）查看并操控选定窗口或显示器。
 - **硬性安全护栏**：
   - 租约制控制权管理（`ramulus computer control take` / `release`）与 `geometryEpoch` 几何防误点守卫。
   - 密码/敏感输入框自动拦截，以及仅限人类开关的物理屏隐私幕布。

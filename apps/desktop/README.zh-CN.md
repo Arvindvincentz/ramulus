@@ -53,7 +53,7 @@ Ramulus Desktop 基于 Electron 运行。
 
 打包后的 CLI 将其 `cli/main.mjs` 入口与 `cli/chunks/` 分包模块一并置于桌面端资源目录下，由 Host 管理的 CLI 垫片脚本指向该入口。
 
-本地 macOS 打包（`pnpm --filter @ramulus/desktop package:local`）前，请先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`，在登录钥匙串中创建并信任自签名的 `"Ramulus Local"` 代码签名证书。`package:local` 会自动发现 `"Ramulus Local"`（也可通过 `APPLE_SIGNING_IDENTITY` 覆盖，或传 `APPLE_SIGNING_IDENTITY=-` 强制 ad-hoc 签名），并按由内而外顺序签署嵌套的 Mach-O 二进制、框架、辅助进程与外层 `.app` 应用包，从而保证 macOS TCC 权限（辅助功能、录屏、本地网络、麦克风/相机）与钥匙串 ACL（`Ramulus Safe Storage`）在多次重建之间保持稳定。
+本地 macOS 打包（`pnpm --filter @ramulus/desktop package:local`）前，请先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`，在登录钥匙串中创建并信任自签名的 `"Ramulus Local"` 代码签名证书。若本机已安装的 `/Applications/Ramulus.app`（或 `APPLE_TEAM_ID`）对应钥匙串中存在的 Developer ID Application 证书，`package:local` 会优先复用该 Developer ID 与 Hardened Runtime，确保本地打包与官方正式版保持完全一致的 macOS TCC Designated Requirement；否则自动发现 `"Ramulus Local"`（也可通过 `APPLE_SIGNING_IDENTITY` 覆盖，或传 `APPLE_SIGNING_IDENTITY=-` 强制 ad-hoc 签名），并按由内而外顺序签署嵌套的 Mach-O 二进制、框架、辅助进程与外层 `.app` 应用包，从而保证 macOS TCC 权限（辅助功能、录屏、本地网络、麦克风/相机）与钥匙串 ACL（`Ramulus Safe Storage`）在多次重建之间保持稳定。在 macOS 上，`systemPermissions`（`src/main/system-permissions.ts`）通过短命子进程实时探测辅助功能、屏幕录制与完全磁盘访问状态（避免 Electron 主进程 `CGPreflightScreenCaptureAccess()` 负缓存污染），跨启动检测签名与版本变更、要求 mDNS 测试收到真实局域网对端响应，并仅对打包后的自身 Bundle ID 提供白名单 `tccutil reset` 清理入口。
 
 Electron 将其配置档与会话数据保存在 `RAMULUS_HOME`（默认为 `~/.ramulus`）下的 `desktop` 目录中。执行隔离试用时，将 `RAMULUS_HOME` 指向该试用专属目录即可（用户空间也会自动隔离到 `<RAMULUS_HOME>/spaces`；仅在需要单独重定向位置时才传入 `RAMULUS_SPACES_DIR` 或 `RAMULUS_PERSONAL_DIR`）。
 
@@ -67,11 +67,11 @@ macOS 主窗口的浅色和深色透明度默认均为 `30%`，主区自动跟�
 
 ## 软件更新
 
-在「设置 › 关于与更新」中，可选择稳定版或测试版，以及三种更新方式。自动模式在退出应用时安装已下载的安装包。下载后提醒模式在后台下载，等你主动确认重启后再安装。手动模式只在你主动检查时运行。也可暂停自动更新七天，期间仍可在设置中主动检查。退出桌面端后，托管 Host 继续运行，并通过现有的空闲升级流程切换到新安装包内的 Host。
+在「设置 › 关于与更新」中，点击「检查更新」只查询新版本。即使选择了自动模式或暂停自动更新七天，也可以先查看版本、更新说明和可用的安装包大小，再点击「下载」。重启前请保存文件。桌面端退出后，托管 Host 继续运行，空闲时单独升级。
 
-后台检查至少在启动一分钟后开始。稳定版每 12 小时最多检查一次，测试版每 6 小时最多一次。常规更新下载后等待 24 小时再提醒，重要更新下载完成后立即提醒。关闭提醒后，设置页仍保留该版本的安装入口。
+新配置默认选择「有更新时提醒」，后台发现新版本后立即提醒。「自动」会下载定时检查发现的新版本，退出应用时安装。「手动」只在你主动检查时查询。已保存的更新方式保持不变。选择「稍后」会隐藏该通道、版本和重要级别的提醒，同时取消退出时自动安装。可随时从设置或托盘查看详情。
 
-从托盘检查或查看更新时，会打开「关于与更新」页面，显示检查进度或已下载版本的详情。已关闭的提醒不会在托盘面板重复出现。更新卡片提供更新说明链接，保存编辑中的文件后即可重启更新。
+首次后台检查最早在启动一分钟后进行。稳定版通常每四小时检查一次，测试版每两小时一次。检查失败后十五分钟重试。若上次有待处理的更新，启动后会重新核实。手动检查发现的版本在后续轮询时仍需主动下载。
 
 Vite 将桌面端依赖打包到 `out/`。打包前，electron-builder 钩子检查入口及其导入，随后跳过向 `app.asar` 复制工作区依赖树的步骤。Host 从 `resources/host/node_modules` 加载原生模块。
 

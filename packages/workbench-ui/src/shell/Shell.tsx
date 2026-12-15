@@ -34,7 +34,7 @@ import {
   startCloudOAuthProvider,
 } from "../settings/host/cloud-signin-lazy.tsx";
 import { preloadSettingsPage } from "../settings/SettingsPages.tsx";
-import { activeKey as groupActiveKey, panes } from "../state/layout.ts";
+import { type Group, activeKey as groupActiveKey, type LayoutNode, panes } from "../state/layout.ts";
 import {
   DEST_SHORTCUT_ID,
   isMacPlatform,
@@ -1946,12 +1946,29 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
 });
 
 const PRIMARY_KEEP_ALIVE_DESTS: readonly DestId[] = ["workbench", "companion"];
-const MAX_KEEP_ALIVE_SCOPES = 3;
+const MAX_KEEP_ALIVE_SCOPES = 5;
+const MAX_COMPACT_KEEP_ALIVE_SCOPES = 2;
+const MAX_PINNED_BROWSER_SCOPES = 4;
+
+function groupHasBrowserTab(node: LayoutNode): boolean {
+  if (node.kind === "pane") return node.tabs.some((tab) => tab.startsWith("browser:"));
+  return groupHasBrowserTab(node.a) || groupHasBrowserTab(node.b);
+}
+
+function browserScopesSignature(groups: Record<string, Group>): string {
+  const scopes: string[] = [];
+  for (const [scopeKey, grp] of Object.entries(groups)) {
+    if (groupHasBrowserTab(grp.root)) scopes.push(scopeKey);
+  }
+  scopes.sort();
+  return scopes.join("\0");
+}
 
 /**
  * Keeps the active Stage scope plus up to 4 recently visited scopes mounted in stable DOM order
- * with `content-visibility: hidden` when inactive (or `display: none` during mode-fade layers),
- * preserving Blink layout caches, live browser tabs, terminals and drafts across switches.
+ * with `content-visibility: hidden` when inactive (or `content-visibility: visible; opacity: 0`
+ * for scopes holding live Browser tabs so embedded `<webview>` OOPIFs never collapse/flash),
+ * prioritizing scopes with open Browser tabs so switching workspaces or destinations never reloads them.
  */
 const KeepAliveStage = memo(function KeepAliveStage({
   animateModeSwitch,
@@ -1966,6 +1983,7 @@ const KeepAliveStage = memo(function KeepAliveStage({
   useHostTree((s) => (s.allCompanions ?? s.companions ?? [])[0]?.companionId ?? s.primaryCompanionId ?? null);
   const scope = useUi((s) => api.scope(s));
   const destId = useUi((s) => s.dest);
+  const browserScopesSig = useUi((s) => browserScopesSignature(s.groups));
   const mruRef = useRef<{ scope: string; destId: DestId }[]>([]);
   const mountedRef = useRef<{ scope: string; destId: DestId }[]>([]);
   const reduceMotion = usePrefersReducedMotion();
@@ -2008,17 +2026,41 @@ const KeepAliveStage = memo(function KeepAliveStage({
     return null;
   }
 
-  const maxScopes = compact ? 1 : MAX_KEEP_ALIVE_SCOPES;
-  const nextMru = mruRef.current.filter(
+  const browserScopeSet = new Set(browserScopesSig ? browserScopesSig.split("\0") : []);
+  const maxScopes = compact ? MAX_COMPACT_KEEP_ALIVE_SCOPES : MAX_KEEP_ALIVE_SCOPES;
+  const maxPinnedBrowsers = compact ? MAX_COMPACT_KEEP_ALIVE_SCOPES : MAX_PINNED_BROWSER_SCOPES;
+  const candidateMru = mruRef.current.filter(
     (entry) =>
       entry.scope !== scope &&
       (entry.scope === visit.leaving || (entry.scope !== "workbench@-" && entry.scope !== "companion@-")),
   );
-  nextMru.unshift({ scope, destId });
-  if (nextMru.length > maxScopes) nextMru.length = maxScopes;
-  mruRef.current = nextMru;
+  candidateMru.unshift({ scope, destId });
 
-  const keepMap = new Map(nextMru.map((entry) => [entry.scope, entry.destId]));
+  const keepMap = new Map<string, DestId>();
+  const keepEntry = (entry: { scope: string; destId: DestId }) => {
+    if (!keepMap.has(entry.scope)) keepMap.set(entry.scope, entry.destId);
+  };
+  // Always keep active scope and any active mode-fade leaving layer.
+  keepEntry({ scope, destId });
+  if (visit.leaving) {
+    const leavingEntry = candidateMru.find((e) => e.scope === visit.leaving);
+    if (leavingEntry) keepEntry(leavingEntry);
+  }
+  // Pin recently visited scopes that still hold open Browser tabs before evicting them.
+  let pinnedBrowsers = browserScopeSet.has(scope) ? 1 : 0;
+  for (const entry of candidateMru) {
+    if (keepMap.size >= maxScopes || pinnedBrowsers >= maxPinnedBrowsers) break;
+    if (keepMap.has(entry.scope) || !browserScopeSet.has(entry.scope)) continue;
+    keepEntry(entry);
+    pinnedBrowsers += 1;
+  }
+  // Fill remaining keep-alive slots by recency.
+  for (const entry of candidateMru) {
+    if (keepMap.size >= maxScopes) break;
+    keepEntry(entry);
+  }
+  mruRef.current = candidateMru.filter((entry) => keepMap.has(entry.scope));
+
   const nextMounted: { scope: string; destId: DestId }[] = [];
   for (const entry of mountedRef.current) {
     const keptDest = keepMap.get(entry.scope);
@@ -2037,12 +2079,14 @@ const KeepAliveStage = memo(function KeepAliveStage({
       {nextMounted.map((entry) => {
         const isHidden = entry.scope !== scope;
         const isModeLayer = Boolean(visit.leaving && (!isHidden || visit.leaving === entry.scope));
+        const hasBrowser = browserScopeSet.has(entry.scope);
         return (
           <div
             key={entry.scope}
             ref={isHidden ? undefined : activeStage}
             data-stage-scope={entry.scope}
             data-stage-active={isHidden ? "false" : "true"}
+            data-has-browser={hasBrowser ? "true" : undefined}
             data-mode-layer={isModeLayer ? "" : undefined}
             aria-hidden={isHidden ? true : undefined}
             inert={isHidden ? true : undefined}

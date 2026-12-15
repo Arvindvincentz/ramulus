@@ -1,4 +1,4 @@
-// Shared multi-Host resolution, capability checks, and virtual-display sizing helpers
+// Shared multi-Host resolution and capability checks
 // for both the dedicated Computer destination and Workbench split-pane Computer tabs.
 import type { ComputerClient, HostSourceSummary, HostStore } from "@ramulus/client";
 import type { ComputerSession } from "@ramulus/core";
@@ -37,25 +37,10 @@ export function hostCanViewComputer(source: HostSourceSummary | null | undefined
   return source.capabilities.includes("computer");
 }
 
-/** Whether the paired DeviceGrant (or local operator) allows opening sessions, creating displays, and sending input. */
+/** Whether the paired DeviceGrant (or local operator) allows opening sessions and sending input. */
 export function hostCanControlComputer(source: HostSourceSummary | null | undefined): boolean {
   if (!source || source.local || !source.capabilities) return true;
   return source.capabilities.includes("computer");
-}
-
-/** Preserves the viewport aspect ratio within the virtual display's supported size range. */
-export function clampVirtualDisplaySize(width: number, height: number): { width: number; height: number } {
-  const w = width > 0 && Number.isFinite(width) ? width : 1440;
-  const h = height > 0 && Number.isFinite(height) ? height : 900;
-  const scale = Math.min(Math.max(1, 640 / w, 480 / h), 3840 / w, 2160 / h);
-  const even = (n: number, min: number, max: number) => {
-    const clamped = Math.max(min, Math.min(max, Math.round(n)));
-    return clamped - (clamped % 2);
-  };
-  return {
-    width: even(w * scale, 640, 3840),
-    height: even(h * scale, 480, 2160),
-  };
 }
 
 export type RemoteOsKind = "macos" | "windows" | "linux";

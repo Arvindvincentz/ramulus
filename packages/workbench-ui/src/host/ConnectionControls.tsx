@@ -1,6 +1,6 @@
 // Shared ConnectionTag pill and ConnectionPopover / mobile bottom-sheet with truthful,
 // non-jittering status and platform-aware pairing & recovery guidance.
-import type { RouteObservation } from "@ramulus/client";
+import type { HostSourceSummary, LowBandwidthMode, RouteObservation } from "@ramulus/client";
 import { type CloudHostDirectoryEntry, RAMULUS_URLS, type RouteKind } from "@ramulus/core";
 import type { LocalHostRecoveryOption } from "@ramulus/host-service";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,8 +15,10 @@ import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { getDefaultDeviceName, useDeviceEnvironment } from "../shell/environment.ts";
 import { panes } from "../state/layout.ts";
+import { useAllOutboxAnswers, useAllOutboxMessages } from "../state/outbox-store.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
+import { agentKey } from "../workbench/keys.ts";
 import {
   buildConnectionGuidance,
   type ConnectionGuidance,
@@ -91,6 +93,7 @@ export function openConnectionPopover(api: ShellApi, anchor: HTMLElement, opts?:
 
 export function ConnectionTag({ compact = false, inert = false }: { compact?: boolean; inert?: boolean }) {
   const api = useShell();
+  const t = useT();
   const overview = useConnectionOverview();
   const {
     phase,
@@ -100,6 +103,10 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
     isRemoteActive,
     isBusy,
     isDegraded,
+    isWeakNet,
+    linkQuality,
+    lowBandwidthMode,
+    pendingOutboxCount,
     graceElapsed,
     displayName,
     statusText,
@@ -112,10 +119,12 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
   if (compact && !isDegraded) return null;
   const inlineStorageIssue =
     phase === "local_failed" && overview.localCtrl.status?.operation?.steps.some((step) => step.failure);
+  const inSilentGrace = Boolean(displaySource?.silentReconnectGrace);
   const preparing =
     phase === "local_starting" ||
     inlineStorageIssue ||
-    ((phase === "connecting" || phase === "reconnecting") && (overview.hasCachedContent || !knownHost));
+    (phase === "connecting" && !knownHost) ||
+    ((phase === "connecting" || phase === "reconnecting") && overview.hasCachedContent && inSilentGrace);
   // Keep an existing machine selector stable and usable throughout remote recovery.
   if (preparing && (compact || (!isMultiHost && !isRemoteActive))) return null;
 
@@ -128,19 +137,35 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
   const isLocalDisplay = Boolean(displaySource?.local);
   const isRemoteDisplay = Boolean(displaySource && !displaySource.local);
   const showSeparateState = !preparing && phase !== "no_host" && (isRemoteActive || !!displaySource) && isDegraded;
+  const calmSuffix =
+    !compact && !showSeparateState && !preparing && phase !== "no_host"
+      ? pendingOutboxCount > 0
+        ? t("conn.outboxPendingBadge", { count: pendingOutboxCount })
+        : isWeakNet
+          ? t(lowBandwidthMode === "on" && linkQuality?.grade !== "poor" ? "conn.saverTag" : "conn.weakTag")
+          : null
+      : null;
   return (
     <button
       type="button"
-      className={`host-chip conn-tag is-interactive${isDegraded ? " is-degraded" : ""}`}
+      className={`host-chip conn-tag is-interactive${isDegraded ? " is-degraded" : ""}${isWeakNet ? " is-weak" : ""}`}
       data-conn={dotState}
       data-phase={phase}
+      data-quality={phase === "live" ? linkQuality?.grade : undefined}
+      data-weak={isWeakNet ? "true" : undefined}
       data-local={isLocalDisplay ? "true" : undefined}
       data-remote={isRemoteDisplay ? "true" : undefined}
       data-route={connectionPath(displaySource) ?? undefined}
       inert={inert}
       aria-haspopup="dialog"
       aria-label={
-        phase === "no_host" ? statusText : showSeparateState ? [displayName, statusText].join(" · ") : displayName
+        phase === "no_host"
+          ? statusText
+          : showSeparateState
+            ? [displayName, statusText].join(" · ")
+            : calmSuffix
+              ? [displayName, calmSuffix].join(" · ")
+              : displayName
       }
       data-tip={tipText}
       onClick={(e) => openConnectionPopover(api, e.currentTarget, { align: compact ? "start" : "end" })}
@@ -148,7 +173,13 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
       {isBusy && !preparing ? (
         <span className="spin" aria-hidden="true" />
       ) : (
-        <span className="host-chip-dot" data-conn={dotState} data-phase={phase} aria-hidden="true" />
+        <span
+          className="host-chip-dot"
+          data-conn={dotState}
+          data-phase={phase}
+          data-quality={phase === "live" ? linkQuality?.grade : undefined}
+          aria-hidden="true"
+        />
       )}
       <span className="host-chip-name ell">
         {phase === "no_host" ? statusText : isRemoteActive || displaySource ? displayName : statusText}
@@ -159,6 +190,13 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
             ·
           </span>
           <span className="host-chip-state">{statusText}</span>
+        </>
+      ) : calmSuffix ? (
+        <>
+          <span className="host-chip-sep" aria-hidden="true">
+            ·
+          </span>
+          <span className={`host-chip-state${pendingOutboxCount > 0 ? " is-outbox" : " is-weak"}`}>{calmSuffix}</span>
         </>
       ) : null}
     </button>
@@ -174,9 +212,53 @@ function ConnectionPopover({ close }: { close: () => void }) {
   const connectionError = useHostTree((s) => s.connectionError);
   const capacityByHost = useHostTree((s) => s.capacityByHost);
   const localCapacity = useHostTree((s) => s.capacity);
+  const agents = useHostTree((s) => s.agents);
   const showTips = useUi((s) => s.prefs.showConnectionTips);
+  const lowBandwidthMode = useUi((s) => s.prefs.lowBandwidthMode);
+  const outboxByAgent = useAllOutboxMessages();
+  const outboxAnswersByAgent = useAllOutboxAnswers();
   const overview = useConnectionOverview();
   const { phase, hostSources, isRemoteOnly, online, localCtrl, syncWarnings, fleetSummary } = overview;
+
+  const pendingOutboxItems = useMemo(() => {
+    const titleByAgent = new Map(agents.map((a) => [a.id, a.title || a.id]));
+    const items: {
+      id: string;
+      agentId: string;
+      agentTitle: string;
+      preview: string;
+      status: "queued" | "sending" | "failed" | "checking" | "unconfirmed";
+      queuedAt: number;
+    }[] = [];
+    for (const [agentId, list] of Object.entries(outboxByAgent)) {
+      const agentTitle = titleByAgent.get(agentId) ?? agentId;
+      for (const msg of list) {
+        items.push({
+          id: `msg:${msg.id}`,
+          agentId,
+          agentTitle,
+          preview: msg.text.trim() || "—",
+          status: msg.status,
+          queuedAt: msg.queuedAt,
+        });
+      }
+    }
+    for (const [agentId, list] of Object.entries(outboxAnswersByAgent)) {
+      const agentTitle = titleByAgent.get(agentId) ?? agentId;
+      for (const ans of list) {
+        items.push({
+          id: `ans:${ans.id}`,
+          agentId,
+          agentTitle,
+          preview: ans.summaryLabel || "—",
+          status: ans.status,
+          queuedAt: ans.queuedAt,
+        });
+      }
+    }
+    items.sort((a, b) => a.queuedAt - b.queuedAt);
+    return items;
+  }, [agents, outboxAnswersByAgent, outboxByAgent]);
   const cloudAcct = useCloudAccountState();
   const cloudUser = activeCloudUser(cloudAcct);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -254,6 +336,27 @@ function ConnectionPopover({ close }: { close: () => void }) {
     }
   };
 
+  const runSetMode = async (key: string, mode: HostSourceSummary["mode"]) => {
+    if (!api.host.directory || busyKey || localCtrl.starting) return;
+    setBusyKey(`mode:${key}:${mode}`);
+    try {
+      await api.host.directory.setMode(key, mode);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const runRetryDirect = async (key: string) => {
+    const retryDirect = api.host.directory?.retryDirect;
+    if (!retryDirect || busyKey || localCtrl.starting) return;
+    setBusyKey(`direct:${key}`);
+    try {
+      await retryDirect(key);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const runForgetHost = async (key: string, name: string) => {
     const directory = api.host.directory;
     if (!directory || busyKey || localCtrl.starting) return;
@@ -286,6 +389,35 @@ function ConnectionPopover({ close }: { close: () => void }) {
   };
 
   const guidance = buildConnectionGuidance(overview, api.platform.kind, canPairRemote, t);
+  const lowBandwidthPreference = (
+    <fieldset className="conn-pop-bw" aria-label={t("conn.lowBandwidth")}>
+      <span className="conn-pop-bw-lbl">
+        <Icon name="bolt" cls="xs" />
+        <span>{t("conn.lowBandwidth")}</span>
+      </span>
+      <div className="conn-pop-bw-seg">
+        {(["auto", "on", "off"] as const).map((bwMode: LowBandwidthMode) => {
+          const active = lowBandwidthMode === bwMode;
+          return (
+            <button
+              key={bwMode}
+              type="button"
+              className={`conn-pop-mode-pill${active ? " is-active" : ""}`}
+              aria-pressed={active}
+              onClick={() =>
+                api.ui.getState().set((s) => ({
+                  prefs: { ...s.prefs, lowBandwidthMode: bwMode },
+                }))
+              }
+            >
+              {t(`conn.lowBandwidth.${bwMode}`)}
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+
   const tipsPreference = (
     <label className="mi conn-pop-pref">
       <Icon name="info" cls="sm" />
@@ -426,6 +558,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
     routeChips: { kind: RouteKind; status: RouteChipStatus }[];
     canRetry: boolean;
     canConnect: boolean;
+    source?: HostSourceSummary;
   }[] =
     hostSources && hostSources.length > 0
       ? hostSources.map((src) => {
@@ -496,6 +629,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
                   ),
             canRetry: src.enabled && status !== "unauthorized",
             canConnect: !src.local && !src.enabled && Boolean(api.host.directory),
+            source: src,
           };
         })
       : isRemoteOnly && (Array.isArray(hostSources) || !host)
@@ -690,6 +824,23 @@ function ConnectionPopover({ close }: { close: () => void }) {
                   {row.rttMs !== null && row.status === "live" ? (
                     <span className="host-chip-rtt num" data-quality={rttQuality(row.rttMs)}>
                       {row.rttMs}ms
+                      {row.source?.linkQuality?.jitterMs != null && row.source.linkQuality.jitterMs >= 30
+                        ? ` ±${row.source.linkQuality.jitterMs}`
+                        : ""}
+                    </span>
+                  ) : null}
+                  {!row.local &&
+                  row.status === "live" &&
+                  (row.source?.linkQuality?.grade === "poor" ||
+                    row.source?.linkQuality?.grade === "degraded" ||
+                    lowBandwidthMode === "on") ? (
+                    <span
+                      className="conn-pop-quality-pill"
+                      data-quality={row.source?.linkQuality?.grade ?? (lowBandwidthMode === "on" ? "degraded" : "good")}
+                    >
+                      {row.source?.linkQuality?.grade === "poor" || row.source?.linkQuality?.grade === "degraded"
+                        ? t(`conn.quality.${row.source.linkQuality.grade}`)
+                        : t("conn.saverTag")}
                     </span>
                   ) : null}
                 </div>
@@ -765,6 +916,83 @@ function ConnectionPopover({ close }: { close: () => void }) {
               </div>
               <div className="conn-pop-copy">
                 <small>{row.capacityMeta ? `${row.subtitle} · ${row.capacityMeta}` : row.subtitle}</small>
+                {!row.local &&
+                row.status === "live" &&
+                row.source?.directState &&
+                row.source.paths.includes("relay") &&
+                row.source.allowNatTraversal !== false ? (
+                  <div className="conn-pop-direct" data-direct={row.source.directState}>
+                    {row.source.directState === "checking" ? (
+                      <span className="conn-pop-direct-pill">
+                        <span className="spin" aria-hidden="true" />
+                        <span>{t("conn.directChecking")}</span>
+                      </span>
+                    ) : row.source.directState === "active" ? (
+                      <>
+                        <span className="conn-pop-direct-pill is-active">
+                          <span>
+                            {t(
+                              row.source.directDiagnostics?.transportMode === "dtls-bound"
+                                ? "conn.directActiveFast"
+                                : "conn.directActive",
+                            )}
+                          </span>
+                        </span>
+                        {row.source.directDiagnostics?.hedgedFallbackCount ? (
+                          <span className="conn-pop-direct-pill is-muted">
+                            <span>
+                              {t("conn.netcheck.hedged", {
+                                count: row.source.directDiagnostics.hedgedFallbackCount,
+                              })}
+                            </span>
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <span className="conn-pop-direct-pill is-muted">
+                          <span>
+                            {row.source.directDiagnostics?.reason
+                              ? t(`conn.directReason.${row.source.directDiagnostics.reason}`)
+                              : t("conn.directRetrying")}
+                          </span>
+                        </span>
+                        {api.host.directory?.retryDirect ? (
+                          <button
+                            type="button"
+                            className="btn xs ghost conn-pop-direct-retry"
+                            disabled={busyKey !== null || startingLocal}
+                            onClick={() => void runRetryDirect(row.key)}
+                          >
+                            {busyKey === `direct:${row.key}` ? <span className="spin" /> : null}
+                            <span>{t("conn.directRetryNow")}</span>
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                ) : null}
+                {!row.local && row.source && row.source.paths.length > 1 && api.host.directory ? (
+                  <Disclosure variant="pill" className="conn-pop-route-disc" summary={t("conn.switchRoute")}>
+                    <div className="conn-pop-route-modes">
+                      {(["auto", ...row.source.paths] as HostSourceSummary["mode"][]).map((mode) => {
+                        const activeMode = row.source?.mode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={`conn-pop-mode-pill${activeMode ? " is-active" : ""}`}
+                            aria-pressed={activeMode}
+                            disabled={busyKey !== null || startingLocal}
+                            onClick={() => void runSetMode(row.key, mode)}
+                          >
+                            {mode === "auto" ? t("host.path.auto") : t(routeLabelKey(mode))}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Disclosure>
+                ) : null}
                 {!row.local && row.status !== "live" && row.routeChips.length > 0 ? (
                   <div className="conn-pop-routes">
                     {row.routeChips.map((chip) => (
@@ -787,7 +1015,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
       {api.platform.kind === "web" &&
       env.formFactor === "desktop" &&
       overview.activeSource?.path === "relay" &&
-      !overview.activeSource.directState &&
+      overview.activeSource.directState !== "active" &&
       phase === "live" ? (
         <div className="conn-pop-relay-tip" role="note">
           <Icon name="info" cls="xs" />
@@ -1018,7 +1246,48 @@ function ConnectionPopover({ close }: { close: () => void }) {
           {startError}
         </div>
       ) : null}
+      {pendingOutboxItems.length > 0 ? (
+        <section className="conn-pop-outbox" aria-label={t("conn.outboxTitle", { count: pendingOutboxItems.length })}>
+          <div className="conn-pop-outbox-head">
+            <Icon name="clock" cls="xs" />
+            <span>{t("conn.outboxTitle", { count: pendingOutboxItems.length })}</span>
+          </div>
+          <div className="conn-pop-outbox-list">
+            {pendingOutboxItems.slice(0, 3).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="conn-pop-outbox-row"
+                title={t("conn.outboxOpenAgent")}
+                onClick={() => {
+                  close();
+                  api.openTab(agentKey(item.agentId), { dest: "workbench" });
+                }}
+              >
+                <span className="conn-pop-outbox-copy">
+                  <b className="ell">{item.agentTitle}</b>
+                  <small className="ell">{item.preview}</small>
+                </span>
+                <span className={`outbox-state is-${item.status}`}>
+                  {t(
+                    item.status === "unconfirmed"
+                      ? "turn.unknownBadge"
+                      : item.status === "checking"
+                        ? "composer.checkingSend"
+                        : item.status === "sending"
+                          ? "outbox.statusSending"
+                          : item.status === "failed"
+                            ? "outbox.statusFailed"
+                            : "outbox.statusQueued",
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <hr className="msep" />
+      {rows.some((row) => !row.local) ? lowBandwidthPreference : null}
       {tipsPreference}
       {canPairRemote && phase !== "unauthorized" ? (
         <button type="button" className="mi" onClick={() => openPair()}>

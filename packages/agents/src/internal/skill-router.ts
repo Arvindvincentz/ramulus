@@ -242,7 +242,7 @@ export async function stageSystemSkillRouter(
     })),
   });
   const digest = hashStageInputs({
-    v: 3,
+    v: 4,
     skillsRoot: options.skillsRoot,
     contentDigest,
     sharedCacheRoot: options.sharedCacheRoot ?? null,
@@ -295,12 +295,12 @@ export async function stageSystemSkillRouter(
   const decisionSteps: string[] = ["1. **Code / files / single-tree git / CLI tests** → use your native tools first."];
   if (hasBrowser) {
     decisionSteps.push(
-      `${decisionSteps.length + 1}. **Web pages, local dev servers, DOM \`@eN\` controls, Console/Network/HAR, responsive themes** → **always use \`ramulus-browser\` first** (supports \`batch\` & \`escalate\`; never install Playwright or pixel-click ordinary web pages).`,
+      `${decisionSteps.length + 1}. **Web pages, local dev servers, DOM \`@eN\` controls, Console/Network/HAR, responsive themes** → **always use \`ramulus-browser\` first** (use \`snapshot\` and \`batch\`; never install Playwright or pixel-click ordinary web pages).`,
     );
   }
   if (hasComputer) {
     decisionSteps.push(
-      `${decisionSteps.length + 1}. **Native apps, screen recording, OS file/print/Passkey dialogs, or escalated browser gates** → use \`ramulus-computer\` (isolate on a **HiDPI Virtual Display** first via \`display create\` or \`session open --create-virtual-display\`, never disturb the user's primary display unnecessarily).`,
+      `${decisionSteps.length + 1}. **Native apps, OS dialogs and screen recording** → use \`ramulus-computer\`. Match an existing window in \`targets\` and prefer background input. Never substitute the primary display or move windows without permission.`,
     );
   }
   if (hasBrowser || hasComputer) {

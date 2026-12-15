@@ -3,7 +3,8 @@ import {
   classifyDiscoveredWorktrees,
   DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   type DiscoveredWorktree,
-  type HostWorktreeDiscoverySettings,
+  HostWorktreeDiscoverySettings,
+  HostWorktreeDiscoverySettingsUpdate,
   sanitizeHostWorktreeDiscoverySettings,
   suggestWorktreeDisplayName,
 } from "./worktree-discovery.ts";
@@ -25,6 +26,20 @@ function makeWorktree(partial: Partial<DiscoveredWorktree> & { path: string }): 
 }
 
 describe("worktree-discovery core logic (unified Host settings without pattern rules)", () => {
+  it("defaults to live auto-add including detached HEAD unless the Host has saved a choice", () => {
+    const defaults = { mode: "auto", watchLive: true, includeDetached: true, ignoredPaths: [] };
+    expect(DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS).toEqual(defaults);
+    expect(HostWorktreeDiscoverySettings.parse({})).toEqual(defaults);
+    expect(HostWorktreeDiscoverySettingsUpdate.parse({})).toEqual(defaults);
+    expect(sanitizeHostWorktreeDiscoverySettings(undefined)).toEqual(defaults);
+    expect(sanitizeHostWorktreeDiscoverySettings({ watchLive: false })).toEqual({ ...defaults, watchLive: false });
+    expect(sanitizeHostWorktreeDiscoverySettings({ mode: "suggest", includeDetached: false })).toEqual({
+      ...defaults,
+      mode: "suggest",
+      includeDetached: false,
+    });
+  });
+
   it("sanitizes unified Host settings and unwraps legacy defaults shape", () => {
     const clean = sanitizeHostWorktreeDiscoverySettings({
       mode: "auto",
@@ -63,11 +78,11 @@ describe("worktree-discovery core logic (unified Host settings without pattern r
       ignoredPaths: ["/Users/dev/wt-ignored"],
     };
 
-    const hiddenDetached = classifyDiscoveredWorktrees(entries, settings);
+    const hiddenDetached = classifyDiscoveredWorktrees(entries, { ...settings, includeDetached: false });
     expect(hiddenDetached.candidates.map((c) => c.path)).toEqual(["/Users/dev/wt-a"]);
     expect(hiddenDetached.ignored.map((i) => i.path)).toEqual(["/Users/dev/wt-ignored"]);
 
-    const shownDetached = classifyDiscoveredWorktrees(entries, { ...settings, includeDetached: true });
+    const shownDetached = classifyDiscoveredWorktrees(entries, settings);
     expect(shownDetached.candidates.map((c) => c.path)).toEqual(["/Users/dev/wt-a", "/Users/dev/wt-detached"]);
     expect(shownDetached.ignored.map((i) => i.path)).toEqual(["/Users/dev/wt-ignored"]);
   });

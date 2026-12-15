@@ -32,6 +32,7 @@ import {
   type SlashCommand,
   type StartOptions,
   sanitizeNativeTitle,
+  stripInjectedPromptEnvelopes,
   type ToolKind,
   type TurnInput,
 } from "@ramulus/core";
@@ -961,6 +962,7 @@ class ClaudeSession implements AgentSession {
   #backgroundSubagents = new Set<string>();
   #taskToSubagent = new Map<string, string>();
   #lastTitle: string | null = null;
+  #titleEpoch = 0;
   #discoveredSkills: SkillDiscoveryEntry[] = [];
   #interrupting = false;
   #lastContextTokens: number | null = null;
@@ -1246,6 +1248,7 @@ class ClaudeSession implements AgentSession {
   async setTitle(title: string): Promise<boolean> {
     const clean = title.trim();
     if (!clean) return false;
+    this.#titleEpoch += 1;
     try {
       await this.#control.request({ subtype: "rename_session", title: clean, source: "host" }, 10_000);
       this.#lastTitle = clean;
@@ -1257,15 +1260,18 @@ class ClaudeSession implements AgentSession {
   }
 
   async generateTitle(prompt: string): Promise<string | null> {
-    const description = prompt.trim();
+    const description = stripInjectedPromptEnvelopes(prompt).trim();
     if (!description || this.#proc.hasExited || this.#core.closing) return null;
+    const startEpoch = this.#titleEpoch;
     try {
       const response = await this.#control.request(
         { subtype: "generate_session_title", description, persist: true },
         15_000,
       );
       const title = sanitizeNativeTitle(str(response.title));
-      if (title) this.#lastTitle = title;
+      if (!title || this.#proc.hasExited || this.#core.closing || this.#titleEpoch !== startEpoch) return null;
+      this.#lastTitle = title;
+      this.#titleEpoch += 1;
       return title;
     } catch {
       return null;
@@ -1407,6 +1413,7 @@ class ClaudeSession implements AgentSession {
           const title = sanitizeNativeTitle(str(frame.title));
           if (title && title !== this.#lastTitle) {
             this.#lastTitle = title;
+            this.#titleEpoch += 1;
             const givenBy = str(frame.given_by);
             this.#core.emit({
               type: "session.title",
@@ -2564,7 +2571,8 @@ function scanJsonlLineInto(acc: ClaudeScannedLines, line: string, needPreview: b
       if (userText) {
         acc.turnCount += 1;
         if (needPreview && !acc.preview) {
-          acc.preview = userText.slice(0, 120) || null;
+          const cleaned = stripInjectedPromptEnvelopes(userText).replace(/\s+/gu, " ").trim();
+          acc.preview = (cleaned || userText).slice(0, 120) || null;
         }
       }
     } else if (entry.type === "assistant") {

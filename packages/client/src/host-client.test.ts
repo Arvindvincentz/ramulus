@@ -249,7 +249,7 @@ describe("Computer V2 client", () => {
         platform: "darwin",
         arch: "arm64",
         encoders: ["videotoolbox"],
-        capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+        capabilities: { pointerShape: true, backgroundInput: true },
         activeSessions: 0,
       });
     });

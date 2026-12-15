@@ -9,6 +9,7 @@ import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { ReleaseNotes, UpdateNotice, useWebUpdate } from "../shell/UpdateNotice.tsx";
+import { Disclosure } from "../ui/Disclosure.tsx";
 import { WizardFooter, WizardHead, WizardStep } from "../ui/Wizard.tsx";
 import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import type { SettingPageId } from "./registry.ts";
@@ -62,6 +63,7 @@ export function AboutPage({
   useEffect(() => {
     if (!desktop) return;
     let alive = true;
+    let receivedStatus = false;
     void desktop
       .getPreferences()
       .then((initial) => {
@@ -73,13 +75,14 @@ export function AboutPage({
     void desktop.updater
       .status()
       .then((st) => {
-        if (alive) {
+        if (alive && !receivedStatus) {
           ABOUT_UPDATE_STATUS_CACHE.set(desktop, st);
           setUpdateStatus(st);
         }
       })
       .catch(() => {});
     const unsub = desktop.updater.onStatus((next) => {
+      receivedStatus = true;
       if (alive) {
         ABOUT_UPDATE_STATUS_CACHE.set(desktop, next);
         setUpdateStatus(next);
@@ -139,17 +142,12 @@ export function AboutPage({
   const updState = updateStatus?.state ?? "idle";
   const paused = (updatePrefs?.updatePausedUntil ?? 0) > Date.now();
   const prefsDisabled = !updatePrefs || savingPrefs || updState === "unsupported";
-  const availableVersion = (updateStatus?.availableVersion ?? "").replace(/^v/i, "");
-  const downloadPercent =
-    typeof updateStatus?.progressPercent === "number" && Number.isFinite(updateStatus.progressPercent)
-      ? Math.max(0, Math.min(100, Math.round(updateStatus.progressPercent)))
-      : 0;
-
-  const pending = Boolean(web?.release) || updState === "downloaded";
+  const pending =
+    Boolean(web?.release) || updState === "downloaded" || updState === "available" || updState === "downloading";
   const checking = web?.state === "checking" || updState === "checking" || checkingUpdate;
   const checkFailed = web?.state === "checkFailed" || updState === "error";
   const upToDate = web?.state === "current" || updState === "not_available";
-  const mode = updatePrefs?.updateMode ?? "auto";
+  const mode = updatePrefs?.updateMode ?? "notify";
   const pauseEnd = updatePrefs?.updatePausedUntil;
   const statusText = (() => {
     if (web?.state === "checking") return t("updater.checking");
@@ -158,22 +156,28 @@ export function AboutPage({
     switch (updState) {
       case "checking":
         return t("updater.checking");
-      case "available":
-        return t("updater.available", { version: availableVersion || version });
-      case "downloading":
-        return t("updater.downloading", { percent: downloadPercent });
       case "not_available":
         return t("updater.upToDate");
       case "unsupported":
         return updateStatus?.message || t("updater.unsupported");
       case "error":
-        return updateStatus?.message
-          ? t("updater.error", { message: updateStatus.message })
-          : t("updater.errorGeneric");
+        return t("updater.errorGeneric");
       default:
         return null;
     }
   })();
+
+  const checkedAt = updateStatus?.checkedAt;
+  const checkedLabel = checkedAt
+    ? t("updater.lastChecked", {
+        date: new Intl.DateTimeFormat(locale, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(checkedAt),
+      })
+    : null;
 
   const openChangelog = () => {
     api.overlays.dialog(
@@ -192,7 +196,7 @@ export function AboutPage({
                 </>
               )}
             </ul>
-            <ReleaseNotes hosted={hosted} />
+            <ReleaseNotes version={version} hosted={hosted} />
           </WizardStep>
           <WizardFooter primaryLabel={t("wizard.done")} primaryType="button" onPrimary={close} />
         </div>
@@ -206,61 +210,82 @@ export function AboutPage({
       <PageHead title={t("set.about")} />
       <section className="about-release" data-setting="about.versionSection" aria-label={t("about.versionSection")}>
         <div className="about-installed" data-setting="about.version" tabIndex={-1}>
-          <BrandMark size={40} />
+          <BrandMark size={46} />
           <div className="about-build">
             <strong>
               Ramulus <span className="num">{versionLabel}</span>
             </strong>
-            <span>
+            <span className="about-build-meta">
               {t(`about.platform.${api.platform.kind}`)}
               {hosted && ` · ${hosted.revision.slice(0, 8)}`}
             </span>
+            {(!hosted || hosted.notes.length > 0) && (
+              <button
+                type="button"
+                className="about-highlights"
+                data-setting="about.changelogTitle"
+                onClick={openChangelog}
+              >
+                {t("about.changelogOpen")}
+                <Icon name="chev" cls="xs" />
+              </button>
+            )}
           </div>
-          {!pending && (web || desktop) && updState !== "unsupported" && (
-            <button
-              type="button"
-              className="btn"
-              disabled={checking || updState === "downloading"}
-              aria-busy={checking || undefined}
-              onClick={web ? api.platform.webUpdates?.check : handleCheckUpdates}
-            >
-              {checking ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-              {t(checkFailed ? "common.retry" : "updater.check")}
-            </button>
-          )}
         </div>
-        <div data-setting="set.desktop.updates" tabIndex={-1}>
+        <div className="about-update" data-setting="set.desktop.updates" tabIndex={-1}>
           {pending ? (
-            <UpdateNotice placement="settings" desktopStatus={updateStatus} />
-          ) : statusText ? (
-            <div className="about-update-status" role="status" data-error={checkFailed || undefined}>
-              <Icon name={upToDate ? "check" : updState === "downloading" ? "download" : "info"} cls="sm" />
-              <div>
-                {statusText}
-                {updState === "downloading" && (
-                  <div
-                    className="desk-upd-progress"
-                    role="progressbar"
-                    aria-label={t("set.desktop.updates")}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={downloadPercent}
+            <UpdateNotice
+              placement="settings"
+              desktopStatus={updateStatus}
+              checkAgain={
+                updState === "available" ? (
+                  <button
+                    type="button"
+                    className="update-recheck"
+                    aria-label={t("updater.check")}
+                    data-tip={t("updater.check")}
+                    disabled={checking}
+                    onClick={handleCheckUpdates}
                   >
-                    <span className="desk-upd-progress-fill" style={{ width: `${downloadPercent}%` }} />
+                    {checkedLabel && <span>{checkedLabel}</span>}
+                    <Icon name="reload" cls="sm" />
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div
+              className="about-update-row"
+              data-error={checkFailed || undefined}
+              data-current={upToDate || undefined}
+            >
+              <div className="about-update-info">
+                {statusText && (
+                  <div className="about-update-status" role="status">
+                    {checking ? <span className="spin" /> : <Icon name={upToDate ? "check" : "info"} cls="sm" />}
+                    <span>{statusText}</span>
                   </div>
                 )}
+                {checkedLabel && !checking && <span className="about-checked">{checkedLabel}</span>}
+                {checkFailed && updateStatus?.message && (
+                  <Disclosure summary={t("error.details")}>{updateStatus.message}</Disclosure>
+                )}
+                {!statusText && !checkedLabel && <ReleaseNotes version={version} hosted={hosted} />}
               </div>
+              {(web || desktop) && updState !== "unsupported" && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={checking}
+                  aria-busy={checking || undefined}
+                  onClick={web ? api.platform.webUpdates?.check : handleCheckUpdates}
+                >
+                  <Icon name="reload" cls="xs" />
+                  {t(checkFailed ? "common.retry" : "updater.check")}
+                </button>
+              )}
             </div>
-          ) : null}
-        </div>
-        <div className="about-history" data-setting="about.changelogTitle" tabIndex={-1}>
-          {(!hosted || hosted.notes.length > 0) && (
-            <button type="button" className="btn sm ghost" onClick={openChangelog}>
-              <Icon name="sparkles" cls="xs" />
-              {t("about.changelogOpen")}
-            </button>
           )}
-          {!pending && <ReleaseNotes hosted={hosted} />}
         </div>
       </section>
 

@@ -34,6 +34,8 @@ const entries = {
   supervisor: "host/supervisor.mjs",
   mcpWorker: "host/mcp-code-worker.mjs",
   walCheckpointWorker: "host/wal-checkpoint-worker.mjs",
+  ptyHolder: "host/pty-holder.mjs",
+  agentHolder: "host/agent-holder.mjs",
   runtimes: "runtimes/manifest.json",
 };
 

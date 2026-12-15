@@ -184,7 +184,7 @@ export function ComputerSingleStage() {
 
   const handleSwitchHost = (hostKey: string) => {
     const entry = hosts.find((h) => h.source.key === hostKey);
-    if (entry) void enterHostDesktop(entry, "smart");
+    if (entry) void enterHostDesktop(entry);
   };
 
   const mountedIds =

@@ -10,6 +10,7 @@ import {
   type Assignment,
   AutoResumeSettings,
   assignmentReportIds,
+  BrowserBackendKind,
   type BrowserHandoffState,
   type BrowserSession,
   type CompanionArtifact,
@@ -32,6 +33,7 @@ import {
   type CompanionWorkerSession,
   type ComputerAuditEvent,
   type ComputerHandoffState,
+  ComputerScope,
   type ComputerSession,
   ComputerSettings,
   type CrossAgentQuestion,
@@ -179,6 +181,37 @@ export interface TurnsWindowResult {
 }
 
 type DataRow = { data: string };
+
+function supportedComputerSession(session: ComputerSession): boolean {
+  return (
+    (session.target?.kind === "display" || session.target?.kind === "window") &&
+    !("ownedVirtualDisplayId" in session && session.ownedVirtualDisplayId != null)
+  );
+}
+
+function supportedBrowserSession(session: BrowserSession): boolean {
+  return BrowserBackendKind.safeParse(session.backend).success;
+}
+
+function readComputerSettings(raw: unknown): ComputerSettings {
+  if (!raw || typeof raw !== "object") return DEFAULT_COMPUTER_SETTINGS;
+  const isolation = "isolation" in raw && raw.isolation && typeof raw.isolation === "object" ? raw.isolation : {};
+  const safety = "safety" in raw && raw.safety && typeof raw.safety === "object" ? raw.safety : {};
+  const needsReview =
+    ("mode" in isolation && isolation.mode === "virtual_display") ||
+    ("scopeMode" in safety && safety.scopeMode === "virtual_display_only");
+  const parsed = ComputerSettings.safeParse(
+    needsReview
+      ? {
+          ...raw,
+          isolation: { mode: "background_only" },
+          safety: { ...safety, scopeMode: "disabled" },
+        }
+      : raw,
+  );
+  if (parsed.success) return parsed.data;
+  return needsReview ? ComputerSettings.parse({ safety: { scopeMode: "disabled" } }) : DEFAULT_COMPUTER_SETTINGS;
+}
 
 interface ProjectRow {
   id: string;
@@ -1414,7 +1447,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const quietHoursOverride = raw.quietHoursOverride ?? "inherit";
     const workspaceGrants = Array.isArray(raw.workspaceGrants) ? raw.workspaceGrants : [];
     const libraryBindings = Array.isArray(raw.libraryBindings) ? raw.libraryBindings : [];
-    const computerScope = raw.computerScope ?? null;
+    const parsedScope = raw.computerScope ? ComputerScope.safeParse(raw.computerScope) : null;
+    const computerScope = parsedScope?.success ? parsedScope.data : null;
     const nativeSessionState = raw.nativeSessionState ?? "dormant";
     const rawRef = raw.nativeRef;
     const nativeRef =
@@ -3549,11 +3583,12 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       this.db.stmt<[], DataRow>("SELECT data FROM computer_sessions ORDER BY updated_at DESC").all(),
       "computer_sessions",
       (s) => this.normalizeComputerSession(s),
-    );
+    ).filter(supportedComputerSession);
   }
   computerSession(id: string): ComputerSession | null {
     const r = this.db.stmt<[string], DataRow>("SELECT data FROM computer_sessions WHERE id = ?").get(id);
-    return this.parseRow<ComputerSession>(r, "computer_sessions", (s) => this.normalizeComputerSession(s));
+    const session = this.parseRow<ComputerSession>(r, "computer_sessions", (s) => this.normalizeComputerSession(s));
+    return session && supportedComputerSession(session) ? session : null;
   }
   saveComputerSession(rawSession: ComputerSession) {
     const session = this.normalizeComputerSession(rawSession);
@@ -3609,11 +3644,14 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       this.db.stmt<[], DataRow>("SELECT data FROM runtime_browser_sessions ORDER BY updated_at DESC").all(),
       "runtime_browser_sessions",
       (s) => this.normalizeBrowserSession(s),
-    );
+    ).filter(supportedBrowserSession);
   }
   browserSession(id: string): BrowserSession | null {
     const r = this.db.stmt<[string], DataRow>("SELECT data FROM runtime_browser_sessions WHERE id = ?").get(id);
-    return this.parseRow<BrowserSession>(r, "runtime_browser_sessions", (s) => this.normalizeBrowserSession(s));
+    const session = this.parseRow<BrowserSession>(r, "runtime_browser_sessions", (s) =>
+      this.normalizeBrowserSession(s),
+    );
+    return session && supportedBrowserSession(session) ? session : null;
   }
   saveBrowserSession(rawSession: BrowserSession) {
     const session = this.normalizeBrowserSession(rawSession);
@@ -3693,8 +3731,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   computerSettings(): ComputerSettings {
     const r = this.db.stmt<[], DataRow>("SELECT data FROM computer_settings WHERE slot = 1").get();
     const raw = r ? this.parseJson<unknown>(r.data, "computer_settings") : null;
-    const parsed = raw ? ComputerSettings.safeParse(raw) : null;
-    return parsed?.success ? parsed.data : DEFAULT_COMPUTER_SETTINGS;
+    return readComputerSettings(raw);
   }
   saveComputerSettings(settings: ComputerSettings) {
     const parsed = ComputerSettings.parse(settings);

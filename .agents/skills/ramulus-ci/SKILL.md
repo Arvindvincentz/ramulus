@@ -20,6 +20,8 @@ For outside contributions, push to the contributor's fork and open a PR targetin
 
 Use a task branch and PR targeting `main` or a `release/*` hotfix branch. Read [integration CI](../../../.github/workflows/ci.yml) and [verification coverage](../../../docs/en/engineering/verification.md#what-ci-covers). A plain feature branch push has no CI run. Opening or updating a PR to `main` or `release/*` starts checks on its merge result, including for documentation-only changes. The [planner](../../../scripts/ci/plan.mjs) selects work by impact, and PR secret scanning runs incrementally over PR commits while pushes and nightly runs scan full history. Check expected skips and the latest `CI gate` for the reviewed PR head.
 
+When opening or updating a PR, include the tested revision, acceptance summary, and scrubbed visual media where helpful: prefer a short video for animations, complex interactions, multi-step interaction flows, or dynamic visual effects; attach relevant screenshots (or before/after views) for frontend and styling changes; and include supporting images whenever they make the change or review context easier to understand.
+
 ```sh
 repo=ramulus-ai/ramulus
 gh run list --repo "$repo" --workflow ci.yml --commit "$sha" --event pull_request \

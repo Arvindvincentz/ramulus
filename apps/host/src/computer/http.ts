@@ -6,12 +6,10 @@ import {
   ComputerControlEnvelope,
   ComputerHandoffKind,
   ComputerInputAction,
-  ComputerIsolationMode,
-  ComputerQualityPreset,
+  ComputerOpenSession,
   ComputerRecordingOptions,
   ComputerSettings,
   type DeviceGrant,
-  RuntimeSessionLifecycle,
 } from "@ramulus/core";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -47,44 +45,10 @@ const SCRIPT_BODY_BYTES = 512 * 1024;
 const CLIPBOARD_BODY_BYTES = 10 * 1024 * 1024;
 const FILE_UPLOAD_BODY_BYTES = 34 * 1024 * 1024;
 
-const OpenSessionBody = z.object({
-  targetId: z.string().min(1).max(160),
-  workspaceId: z.string().min(1).nullable().optional(),
-  agentId: z.string().min(1).nullable().optional(),
-  name: z.string().trim().max(80).nullable().optional(),
-  customTitle: z.string().trim().max(160).nullable().optional(),
-  lifecycle: RuntimeSessionLifecycle.optional(),
-  reuse: z.boolean().optional(),
-  qualityPreset: ComputerQualityPreset.optional(),
-  isolationMode: ComputerIsolationMode.optional(),
-  createVirtualDisplay: z
-    .object({
-      width: z.number().int().min(320).max(4096).optional(),
-      height: z.number().int().min(240).max(4096).optional(),
-      scale: z.number().positive().max(4).optional(),
-      name: z.string().min(1).max(120).optional(),
-    })
-    .nullable()
-    .optional(),
-});
-
 const UpdateSessionBody = z.object({
   workspaceId: z.string().min(1).nullable().optional(),
   name: z.string().trim().max(80).nullable().optional(),
   customTitle: z.string().trim().max(160).nullable().optional(),
-});
-
-const DisplayCreateBody = z.object({
-  width: z.number().int().min(320).max(4096).optional(),
-  height: z.number().int().min(240).max(4096).optional(),
-  name: z.string().min(1).max(120).optional(),
-  scale: z.number().positive().max(4).optional(),
-});
-
-const DisplayResizeBody = z.object({
-  width: z.number().int().min(320).max(4096),
-  height: z.number().int().min(240).max(4096),
-  scale: z.number().positive().max(4).optional(),
 });
 
 const DisplayMoveWindowBody = z.object({
@@ -248,57 +212,6 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
     return c.json(await computer.listTargets(filter, actorFrom(c), c.req.raw.signal));
   });
 
-  app.get("/displays", async (c) => {
-    c.header("cache-control", "no-store");
-    return c.json(await computer.listDisplays(actorFrom(c), c.req.raw.signal));
-  });
-
-  app.post("/displays", limitBody(CONTROL_BODY_BYTES), async (c) => {
-    const parsed = DisplayCreateBody.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid virtual display parameters");
-    return c.json(
-      await computer.createDisplay(
-        {
-          ...(parsed.data.width !== undefined ? { width: parsed.data.width } : {}),
-          ...(parsed.data.height !== undefined ? { height: parsed.data.height } : {}),
-          ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
-          ...(parsed.data.scale !== undefined ? { scale: parsed.data.scale } : {}),
-        },
-        actorFrom(c),
-        c.req.raw.signal,
-      ),
-      201,
-    );
-  });
-
-  const handleDisplayResize = async (c: Context<ComputerEnv>) => {
-    const displayId = Number.parseInt(c.req.param("id") ?? "", 10);
-    if (!Number.isFinite(displayId)) return fail(c, 400, "bad_request", "Invalid display ID");
-    const parsed = DisplayResizeBody.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid display dimensions");
-    return c.json(
-      await computer.resizeDisplay(
-        displayId,
-        {
-          width: parsed.data.width,
-          height: parsed.data.height,
-          ...(parsed.data.scale !== undefined ? { scale: parsed.data.scale } : {}),
-        },
-        actorFrom(c),
-        c.req.raw.signal,
-      ),
-    );
-  };
-  app.put("/displays/:id", limitBody(CONTROL_BODY_BYTES), handleDisplayResize);
-  app.patch("/displays/:id", limitBody(CONTROL_BODY_BYTES), handleDisplayResize);
-
-  app.delete("/displays/:id", async (c) => {
-    const displayId = Number.parseInt(c.req.param("id"), 10);
-    if (!Number.isFinite(displayId)) return fail(c, 400, "bad_request", "Invalid display ID");
-    await computer.removeDisplay(displayId, actorFrom(c), c.req.raw.signal);
-    return c.body(null, 204);
-  });
-
   app.get("/displays/:id/windows", async (c) => {
     c.header("cache-control", "no-store");
     const displayId = Number.parseInt(c.req.param("id"), 10);
@@ -343,18 +256,13 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
     return c.json(await computer.setDisplayCurtain(displayId, parsed.data.active, actorFrom(c), c.req.raw.signal));
   });
 
-  app.post("/cursor/rescue", async (c) => {
-    c.header("cache-control", "no-store");
-    return c.json(await computer.rescueCursor(actorFrom(c), c.req.raw.signal));
-  });
-
   app.get("/sessions", (c) => {
     c.header("cache-control", "no-store");
     return c.json(computer.listSessions(actorFrom(c)));
   });
 
   app.post("/sessions", limitBody(CONTROL_BODY_BYTES), async (c) => {
-    const parsed = OpenSessionBody.safeParse(await c.req.json().catch(() => null));
+    const parsed = ComputerOpenSession.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid session open payload");
     const session = await computer.openSession(
       {
@@ -367,26 +275,6 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
         ...(parsed.data.reuse !== undefined ? { reuse: parsed.data.reuse } : {}),
         ...(parsed.data.qualityPreset !== undefined ? { qualityPreset: parsed.data.qualityPreset } : {}),
         ...(parsed.data.isolationMode !== undefined ? { isolationMode: parsed.data.isolationMode } : {}),
-        ...(parsed.data.createVirtualDisplay !== undefined
-          ? {
-              createVirtualDisplay: parsed.data.createVirtualDisplay
-                ? {
-                    ...(parsed.data.createVirtualDisplay.width !== undefined
-                      ? { width: parsed.data.createVirtualDisplay.width }
-                      : {}),
-                    ...(parsed.data.createVirtualDisplay.height !== undefined
-                      ? { height: parsed.data.createVirtualDisplay.height }
-                      : {}),
-                    ...(parsed.data.createVirtualDisplay.scale !== undefined
-                      ? { scale: parsed.data.createVirtualDisplay.scale }
-                      : {}),
-                    ...(parsed.data.createVirtualDisplay.name !== undefined
-                      ? { name: parsed.data.createVirtualDisplay.name }
-                      : {}),
-                  }
-                : null,
-            }
-          : {}),
       },
       actorFrom(c),
       c.req.raw.signal,

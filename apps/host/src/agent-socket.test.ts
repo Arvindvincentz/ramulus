@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createFakeAdapter, fakeText } from "@ramulus/agents";
+import { IpcEndpointOccupiedError, probeUnixSocketLiveness } from "@ramulus/host-service/ipc-endpoint";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveAgentSocketPath, startAgentSocketServer } from "./agent-socket.ts";
 import { createHost } from "./host.ts";
@@ -212,8 +213,21 @@ describe("Host Agent Unix socket & CLI UDS transport", () => {
     expect(waitRes.exitCode, `${waitRes.stdout}\n${waitRes.stderr}`).toBe(0);
     expect((JSON.parse(waitRes.stdout) as { ok: boolean }).ok).toBe(true);
 
-    // 5. Closing the socket server removes the socket file cleanly.
+    // 5. Competing start against live socket fails closed without disturbing incumbent;
+    // closing transitions endpoint to dead (without unlinking canonical path) so a replacement takes over cleanly.
+    await expect(startAgentSocketServer(sockPath, (req, ctx) => agentApp.fetch(req, ctx))).rejects.toThrow(
+      IpcEndpointOccupiedError,
+    );
+    expect(await probeUnixSocketLiveness(sockPath)).toBe("live");
+
     await sockServer.close();
-    expect(existsSync(sockPath)).toBe(false);
+    expect(await probeUnixSocketLiveness(sockPath)).toBe("dead");
+
+    const replacement = await startAgentSocketServer(sockPath, (req, ctx) => agentApp.fetch(req, ctx));
+    cleanups.push(() => replacement.close());
+    expect(await probeUnixSocketLiveness(sockPath)).toBe("live");
+    // Late close on the retired handle must not disturb the replacement listener.
+    await sockServer.close();
+    expect(await probeUnixSocketLiveness(sockPath)).toBe("live");
   }, 15_000);
 });

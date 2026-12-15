@@ -469,3 +469,17 @@ export function useOutboxAnswersForAgent(agentId: string | undefined): OutboxAns
 export function useAllOutboxAnswers(): Record<string, OutboxAnswer[]> {
   return useStore(outboxStore, (s) => s.answersByAgent);
 }
+
+export function useAllOutboxMessages(): Record<string, OutboxMessage[]> {
+  return useStore(outboxStore, (s) => s.byAgent);
+}
+
+/** Reactive total count of pending/unconfirmed/failed messages + answers across all agents. */
+export function useOutboxTotalCount(): number {
+  return useStore(outboxStore, (s) => {
+    let total = 0;
+    for (const list of Object.values(s.byAgent)) total += list.length;
+    for (const list of Object.values(s.answersByAgent)) total += list.length;
+    return total;
+  });
+}

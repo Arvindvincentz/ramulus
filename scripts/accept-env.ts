@@ -876,12 +876,33 @@ async function checkEnvHealth(state: AcceptEnvState): Promise<{
   return { hostAlive, hostHealthy, webAlive, webHealthy, desktopAlive, relayAlive, relayHealthy, peers, expired };
 }
 
+function readDetachedHolderPids(homeDir: string): number[] {
+  const holderDir = join(homeDir, "host-service", "holder");
+  const pids: number[] = [];
+  for (const name of ["pty-holder.pid", "agent-holder.pid"]) {
+    const file = join(holderDir, name);
+    if (!existsSync(file)) continue;
+    try {
+      const parsed = Number.parseInt(readFileSync(file, "utf8").trim(), 10);
+      if (Number.isInteger(parsed) && parsed > 1) pids.push(parsed);
+    } catch {
+      // Ignore unreadable PID marker during teardown.
+    }
+  }
+  return pids;
+}
+
 async function teardownState(state: AcceptEnvState, keepArtifacts: boolean): Promise<void> {
+  const holderPids = [
+    ...readDetachedHolderPids(state.homeDir),
+    ...state.peers.flatMap((peer) => readDetachedHolderPids(peer.homeDir)),
+  ];
   await Promise.all([
     stopProcessGroup(state.pids.desktop),
     stopProcessGroup(state.pids.web),
     stopProcessGroup(state.pids.host),
     ...state.peers.map((peer) => stopProcessGroup(peer.pid)),
+    ...holderPids.map((pid) => stopProcessGroup(pid, 2_000)),
     stopProcessGroup(state.relay?.pid ?? state.pids.relay),
     stopProcessGroup(state.pids.watchdog, 1_000),
   ]);

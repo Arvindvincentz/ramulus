@@ -672,6 +672,9 @@ onFrames((frame) => {
           id,
           error: { code: -32600, message: "failed to load configuration: Failed to synchronize managed preferences" },
         });
+      if (process.env.FAKE_CODEX_PRE_TITLE) {
+        notify("thread/name/updated", { threadId, threadName: process.env.FAKE_CODEX_PRE_TITLE });
+      }
       return reply({
         thread: { id: threadId, ...(threadName ? { name: threadName } : {}) },
         model: params.model ?? "m-a",
@@ -754,6 +757,27 @@ onFrames((frame) => {
       reply({});
       notify("thread/name/updated", { threadId: params.threadId ?? threadId, threadName: params.name });
       return;
+    case "thread/sample": {
+      if (process.env.FAKE_CODEX_SAMPLE_REJECT_EFFORT && params.effort) {
+        return send({ id, error: { code: -32602, message: "unsupported reasoning effort for model" } });
+      }
+      if (!process.env.FAKE_CODEX_SAMPLE_TITLE) {
+        return send({ id, error: { code: -32601, message: "method not found: thread/sample" } });
+      }
+      const delayMs = Number(process.env.FAKE_CODEX_SAMPLE_DELAY_MS || "0");
+      const respond = () =>
+        reply({
+          responseId: "resp-sample-1",
+          sourceTurnId: params.expectedTurnId ?? activeTurn ?? "turn-1",
+          text: process.env.FAKE_CODEX_SAMPLE_TITLE,
+          inputTokens: 120,
+          cachedInputTokens: 100,
+          outputTokens: 8,
+        });
+      if (delayMs > 0) setTimeout(respond, delayMs);
+      else respond();
+      return;
+    }
     case "thread/list":
       return reply({
         data: [

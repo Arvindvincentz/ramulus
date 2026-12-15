@@ -1,12 +1,16 @@
 // Entry point: `node apps/host/src/main.ts [--port 4317] [--listen 127.0.0.1]`.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createAgentAdapters, setAgentSessionLauncher } from "@ramulus/agents";
 import { HOST_MAINTENANCE_PATH } from "@ramulus/core";
 import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
+import { parseAgentHolderMode } from "@ramulus/host-service/agent-relay";
+import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
+import { parsePtyHolderMode } from "@ramulus/host-service/pty-holder";
 import {
   acquireServiceLease,
   connectMaintenance,
@@ -40,6 +44,7 @@ import { attachServerUpgrade, createApp } from "./server.ts";
 import { compactHostDatabase } from "./storage/compaction.ts";
 import { preflightHostUpgrade } from "./storage/db.ts";
 import { ensureHostCliShim } from "./util/cli-shim.ts";
+import { isLoopbackRemoteAddress } from "./workspace/service-proxy.ts";
 
 const rawArgs = process.argv.slice(2);
 if (rawArgs.includes("--compact-db")) {
@@ -101,6 +106,7 @@ if (rawArgs.includes("--compact-db")) {
 const bootStart = performance.now();
 const health = new HostHealthRegistry();
 const config = loadConfig(process.env, rawArgs);
+let hangWatchdog: ReturnType<typeof installHangWatchdog> = null;
 if (rawArgs.includes("--preflight-host-db")) {
   try {
     console.log(
@@ -154,8 +160,8 @@ const server = serve({
   fetch(request, context) {
     if (!app) return new Response("Host is starting", { status: 503 });
     const url = new URL(request.url);
+    const remote = context.incoming.socket.remoteAddress ?? "127.0.0.1";
     if (request.method === "GET" && url.pathname === localObservationPath) {
-      const remote = context.incoming.socket.remoteAddress;
       if (remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1") {
         return new Response(null, { status: 404 });
       }
@@ -176,6 +182,12 @@ const server = serve({
       });
     }
     const current = app;
+    const rawHostHeader = request.headers.get("host") ?? url.host;
+    if (isLoopbackRemoteAddress(remote) && host.serviceProxy.matchHost(rawHostHeader)) {
+      return host.serviceProxy
+        .handleFetch(request, remote)
+        .then((proxied) => proxied ?? dispatch(request, () => current.fetch(request, context)));
+    }
     return dispatch(request, () => current.fetch(request, context));
   },
   hostname: config.host,
@@ -272,6 +284,27 @@ const host = createHost(config, {
   computerMediaSocketPath: computerDaemon.mediaSocketPath,
   ensureComputerDaemon: (signal) => computerDaemon.ensureRunning(signal),
   computerExtensions: ({ ipcClient }) => [createComputerExtension({ env: computerEnv, ipcClient })],
+  ptyHolder: {
+    mode: parsePtyHolderMode(env.RAMULUS_PTY_HOLDER),
+    serviceDir: join(config.home, "host-service"),
+  },
+  agentHolder: {
+    mode: parseAgentHolderMode(env.RAMULUS_AGENT_HOLDER),
+    serviceDir: join(config.home, "host-service"),
+  },
+});
+await Promise.all([host.waitForPtyHolderReady(), host.waitForAgentHolderReady()]);
+hangWatchdog = installHangWatchdog({
+  role: "host",
+  reportDir: join(config.dataDir, "diagnostics", "hang-reports"),
+  onStallRecovered(ev) {
+    console.warn(
+      `[host] Main event loop stalled for ${ev.stallMs}ms${ev.lastBlockingCall ? ` during ${ev.lastBlockingCall}` : ""}`,
+    );
+  },
+  onHangRecorded(ev) {
+    console.error(`[host] Hang watchdog wrote report (${ev.elapsedMs}ms): ${ev.reportPath}`);
+  },
 });
 void computerDaemon
   .ensureRunning()
@@ -443,7 +476,9 @@ function desiredRelayConfigKey(): { key: string | null; hasAnyEnv: boolean } {
   );
   const cfg = host.remoteAccess.getRelayRuntimeConfig();
   if (!cfg) return { key: null, hasAnyEnv };
-  return { key: `${cfg.relayUrl}\0${cfg.registrationToken}\0${cfg.accessToken}`, hasAnyEnv };
+  const entitlementsJwt = host.cloudAccount?.getEntitlementsJwt()?.trim() ?? "";
+  const entHash = entitlementsJwt ? createHash("sha256").update(entitlementsJwt).digest("base64url").slice(0, 16) : "";
+  return { key: `${cfg.relayUrl}\0${cfg.registrationToken}\0${cfg.accessToken}\0${entHash}`, hasAnyEnv };
 }
 
 function syncRelayRuntime(): Promise<void> {
@@ -524,7 +559,40 @@ function syncRelayRuntime(): Promise<void> {
 host.remoteAccess.setRuntimeHooks({
   onLanEnabledChanged: (enabled) => syncLanListeners(enabled),
   onRelayConfigChanged: () => syncRelayRuntime(),
+  onRelayPowerWake: () => {
+    void relay?.probeNow(3_000).catch(() => {});
+  },
 });
+
+// Lightweight network-interface + clock-drift watcher so both Desktop and headless/server Hosts
+// detect OS sleep/wake and Wi-Fi/VPN/Ethernet changes in ~3s instead of waiting 70s for keepalive timeout.
+const netFingerprint = (): string => {
+  const ifaces = networkInterfaces();
+  const entries: string[] = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    for (const addr of list ?? []) {
+      if (addr.internal) continue;
+      entries.push(`${name}:${addr.family}:${addr.address}`);
+    }
+  }
+  entries.sort();
+  return entries.join("|");
+};
+let lastNetFingerprint = netFingerprint();
+let lastNetTickAt = Date.now();
+const NET_WATCH_INTERVAL_MS = 15_000;
+const netWatcherTimer = setInterval(() => {
+  if (closing) return;
+  const now = Date.now();
+  const drifted = now - lastNetTickAt > NET_WATCH_INTERVAL_MS + 10_000;
+  lastNetTickAt = now;
+  const nextFingerprint = netFingerprint();
+  if (drifted || nextFingerprint !== lastNetFingerprint) {
+    lastNetFingerprint = nextFingerprint;
+    host.remoteAccess.refreshRuntimeOnPowerWake();
+  }
+}, NET_WATCH_INTERVAL_MS);
+netWatcherTimer.unref?.();
 
 // Restore persisted LAN listener & Relay runtimes in the background after local HTTP is mounted.
 if (host.remoteAccess.getConfig().lanEnabled && isPrimaryLoopback) {
@@ -569,6 +637,7 @@ async function shutdown(signal: string, fatal = false) {
   hardWatchdog.unref?.();
   stopSelfHotWatcher?.();
   stopSelfHotWatcher = null;
+  clearInterval(netWatcherTimer);
   detachUpgrade();
   app = undefined;
   relayApp = undefined;
@@ -581,6 +650,7 @@ async function shutdown(signal: string, fatal = false) {
   });
   if ("closeAllConnections" in server) server.closeAllConnections();
   try {
+    await hangWatchdog?.stop();
     const results = await Promise.allSettled([listenerClosed, closeAllLanListeners(), agentSocketClosed, closeRelay()]);
     await host.close();
     await computerDaemon.stop().catch(() => {});

@@ -1174,8 +1174,10 @@ const ENVELOPE_RULES: readonly EnvelopeRule[] = [
   { tag: "user_instructions", policy: "hide", defaultLabel: "User Instructions" },
   { tag: "collaboration_mode", policy: "hide", defaultLabel: "Collaboration Mode" },
   { tag: "local-command-caveat", policy: "hide", defaultLabel: "Local Command Caveat" },
+  { tag: "turn-context", policy: "hide", defaultLabel: "Turn Context" },
   // Collapsible runtime notices
   { tag: "carried_context", policy: "collapse", defaultLabel: "Carried Context" },
+  { tag: "interrupted_prior_turns", policy: "collapse", defaultLabel: "Interrupted Prior Turns" },
   { tag: "system-reminder", policy: "collapse", defaultLabel: "System Reminder" },
   { tag: "task-notification", policy: "collapse", defaultLabel: "Task Notification" },
   { tag: "teammate-message", policy: "collapse", defaultLabel: "Teammate Message" },
@@ -1194,7 +1196,7 @@ const HUMAN_START_LINE_RE = /^[ \t]*<!--\s*ramulus:human:start(?::([a-zA-Z0-9_-]
 const HUMAN_END_LINE_RE = /^[ \t]*<!--\s*ramulus:human:end\s*-->[ \t]*$/i;
 
 const OPEN_XML_ENVELOPE_RE =
-  /^[ \t]*<(ramulus-library-context|ramulus-env-reminder|environment_context|permissions instructions|INSTRUCTIONS|user_instructions|collaboration_mode|local-command-caveat|carried_context|system-reminder|task-notification|teammate-message|turn_aborted|command-name|command-message|command-args|local-command-stdout)(\s+[^>\r\n]*)?>/i;
+  /^[ \t]*<(ramulus-library-context|ramulus-env-reminder|environment_context|permissions instructions|INSTRUCTIONS|user_instructions|collaboration_mode|local-command-caveat|turn-context|carried_context|interrupted_prior_turns|system-reminder|task-notification|teammate-message|turn_aborted|command-name|command-message|command-args|local-command-stdout)(\s+[^>\r\n]*)?>/i;
 
 function parseXmlTagAttrs(rawAttrs: string): Record<string, string> {
   const attrs: Record<string, string> = {};
@@ -1241,11 +1243,20 @@ export function isExternalBootstrapEnvelope(text: string): boolean {
   if (trimmed.startsWith("# AGENTS.md instructions")) return true;
   const open = OPEN_XML_ENVELOPE_RE.exec(trimmed);
   if (!open?.[1]) return false;
-  const rule = ENVELOPE_RULE_BY_LOWER.get(open[1].toLowerCase());
+  const tagLower = open[1].toLowerCase();
+  const rule = ENVELOPE_RULE_BY_LOWER.get(tagLower);
   if (!rule) return false;
-  if (rule.policy === "hide") return true;
-  if (open[1].toLowerCase() === "turn_aborted" && trimmed.endsWith("</turn_aborted>")) return true;
-  return false;
+  if (tagLower === "turn_aborted" && trimmed.endsWith("</turn_aborted>")) return true;
+  if (rule.policy !== "hide") return false;
+  // Unclosed hide-policy envelopes (e.g. truncated bootstrap previews) contain only bootstrap noise.
+  if (!trimmed.toLowerCase().includes(`</${tagLower}>`)) return true;
+  // When closed, treat the message as pure bootstrap only if no visible text follows the hidden envelope(s).
+  return extractProtocolEnvelopes(trimmed).every(
+    (seg) =>
+      (seg.kind === "envelope" &&
+        (seg.envelope.policy === "hide" || seg.envelope.tag.toLowerCase() === "turn_aborted")) ||
+      (seg.kind === "markdown" && seg.text.trim().length === 0),
+  );
 }
 
 /**
@@ -1260,7 +1271,7 @@ export function extractProtocolEnvelopes(src: string): ProtocolEnvelopeSegment[]
   }
   const hasKnownTag =
     src.includes("ramulus:human:start") ||
-    /<(?:ramulus-library-context|ramulus-env-reminder|environment_context|permissions instructions|INSTRUCTIONS|user_instructions|collaboration_mode|local-command-caveat|carried_context|system-reminder|task-notification|teammate-message|turn_aborted|command-name|command-message|command-args|local-command-stdout)\b/i.test(
+    /<(?:ramulus-library-context|ramulus-env-reminder|environment_context|permissions instructions|INSTRUCTIONS|user_instructions|collaboration_mode|local-command-caveat|turn-context|carried_context|interrupted_prior_turns|system-reminder|task-notification|teammate-message|turn_aborted|command-name|command-message|command-args|local-command-stdout)\b/i.test(
       src,
     );
   if (!hasKnownTag) {

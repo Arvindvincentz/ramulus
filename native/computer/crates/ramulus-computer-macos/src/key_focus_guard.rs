@@ -145,27 +145,6 @@ pub fn menu_open_would_raise(pid: i32, window_id: u32) -> bool {
         return false;
     }
     let windows = crate::windows::on_screen_windows_any_layer();
-    // A window hosted on a daemon-owned virtual display sits off the physical
-    // monitors, so opening its menu only risks covering another app if that
-    // other app's window also lives on the same virtual display.
-    if let Some(target) = windows
-        .iter()
-        .find(|w| w.window_id == window_id && w.pid == pid && w.is_on_screen)
-    {
-        if let Some(target_vd) = crate::virtual_display::display_id_for_bounds(&target.bounds)
-            .filter(|id| crate::virtual_display::is_virtual_display(*id))
-        {
-            return windows.iter().any(|w| {
-                w.pid != pid
-                    && w.layer == 0
-                    && w.is_on_screen
-                    && w.bounds.width > 1.0
-                    && w.bounds.height > 1.0
-                    && w.z_index > target.z_index
-                    && crate::virtual_display::display_id_for_bounds(&w.bounds) == Some(target_vd)
-            });
-        }
-    }
     window_below_another_app(&windows, pid, window_id)
 }
 

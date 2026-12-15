@@ -1,18 +1,11 @@
 # Ramulus Computer Workflows
 
-## 1. Isolated Setup (HiDPI Virtual Display / Background First)
-- Prefer targets with `backgroundCapable: true` so the human operator's active focus stays undisturbed.
-- For multi-window flows, native app testing, or apps needing an isolated desktop surface:
-  1. Create a HiDPI virtual display (or open a session directly with `--create-virtual-display`):
-     `ramulus computer display create --width 1440 --height 900 --scale 2 --name verify-ui --json`
-     *(or shortcut: `ramulus computer session open virtual_display --lifecycle task --json`)*
-  2. Launch an app or URL directly onto that virtual display without stealing main-screen focus:
-     `ramulus computer display launch <displayId> --app "Safari" --url "http://localhost:5173" --json`
-  3. Inspect resident windows on the virtual display or move an existing window in/out:
-     `ramulus computer display windows <displayId> --json`
-     `ramulus computer display move-window <displayId> --pid <pid> --window-id <wid> --json`
-- Ramulus automatically parks virtual displays at an isolated outer corner with a cursor fence (physical pointer never accidentally wanders in). Use `ramulus computer cursor rescue --json` if a pointer ever needs returning to the primary monitor.
-- Virtual displays automatically restore surviving windows to the primary monitor on close. Always close temporary `--lifecycle task` sessions when done.
+## 1. Choose an existing window
+
+1. Check `ramulus computer status --json`, then `ramulus computer targets --app <name> --json`. Match the exact app, window title, PID and target ID. Prefer `backgroundCapable: true`. If multiple candidates remain, ask which one to use.
+2. If a session is already bound to the requested target, keep its ID. Otherwise open `ramulus computer session open <targetId> --name verify-ui --lifecycle task --isolation background_only --json`. Use the returned session ID for subsequent actions.
+3. For multiple windows, discover and verify each one separately. Do not change the monitor layout, reposition windows or switch to full-screen capture to work around a missing window. If background delivery is unavailable, pause for handoff rather than taking focus silently.
+4. Stop your recordings and close only sessions you opened: `ramulus computer session close <sessionId> --json`. Leave the user's apps, windows and sessions intact.
 
 ## 2. Token-Minimal Observe → Act → Verify Loop
 1. Baseline AX tree without pixels:
@@ -35,9 +28,10 @@
    `ramulus computer wait <target> --until text --text "Saved" --timeout 15s --json`
    Exit `5` means timeout/conflict; re-inspect before deciding whether to retry.
 
-## 3. Browser ↔ Computer Escalation & Attachment
-- **Escalate from Browser**: If `ramulus-browser` hits an OS file chooser, macOS Passkey/Keychain dialog, print dialog, or anti-bot gate, run `ramulus browser escalate <browserSessionId> --json` to move it into an isolated `virtual_display_cdp` session with a linked `computerSessionId`.
-- **Attach Browser from Computer**: If a Computer session is inspecting a CDP browser window, link DOM/Console/Network inspection via `ramulus computer session attach-browser <computerSessionId> --json` so ordinary DOM edits stay fast and token-cheap.
+## 3. Browser and native dialogs
+
+- Keep DOM, console and network actions in the original Browser session. To associate a known Browser with a Computer session, use `ramulus computer session attach-browser <computerSessionId> --browser <browserSessionId> --json`. This does not move the window or transfer credentials.
+- For a native file chooser or print dialog, use Computer only if the dialog is visible in `targets` and you can verify its owner. Otherwise request a Browser handoff. The person completes login, passkey, 2FA and CAPTCHA prompts in the original session. Wait for explicit resumption.
 
 ## 4. Sensitive Boundaries, Self-Healing Errors & Handoff
 - Check `error.nextAction` on CLI failures:

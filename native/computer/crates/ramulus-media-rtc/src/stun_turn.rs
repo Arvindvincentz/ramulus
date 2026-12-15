@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Ramulus contributors
 
-//! Socket-level ICE Privacy Driver (`IceDriver`), RFC 5389 STUN Binding client,
-//! and RFC 8656 TURN Relay client (UDP + TCP + TLS with `rustls-native-certs`).
+//! Socket-level ICE Privacy Driver (`IceDriver`), RFC 5389 STUN Binding client
+//! (with RTO retransmits & stray packet filtering), and RFC 8656 TURN Relay client
+//! (UDP + split-half TCP/TLS with `rustls-native-certs`, periodic Refresh / CreatePermission,
+//! 438 Stale Nonce recovery, and 4-byte ChannelBind / ChannelData framing).
 //!
 //! Privacy invariants enforced at the socket boundary:
 //! - `IcePolicy::LanOnly`: enumerates only local private/loopback NICs, opens zero STUN/TURN sockets.
-//! - `IcePolicy::PublicDirect`: adds STUN `srflx` only when Host + Device consent is explicitly granted.
+//! - `IcePolicy::PublicDirect`: adds public NICs + STUN `srflx` only when Host + Device consent is granted.
 //! - `IcePolicy::ManagedTurnRelayOnly`: never enumerates local NICs or injects `host`/`srflx` candidates;
 //!   all packets flow strictly through the authenticated TURN allocation until expiry.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use hmac::{Hmac, Mac};
@@ -22,7 +24,7 @@ use rustls::{ClientConfig, RootCertStore};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use str0m::Candidate;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf};
 use tokio::net::{lookup_host, TcpStream, UdpSocket};
 use tokio::sync::Mutex;
 use tokio_rustls::client::TlsStream;
@@ -46,15 +48,22 @@ const MSG_ALLOCATE_REQUEST: u16 = 0x0003;
 const MSG_ALLOCATE_SUCCESS: u16 = 0x0103;
 const MSG_ALLOCATE_ERROR: u16 = 0x0113;
 const MSG_REFRESH_REQUEST: u16 = 0x0004;
+const MSG_REFRESH_SUCCESS: u16 = 0x0104;
+const MSG_REFRESH_ERROR: u16 = 0x0114;
 const MSG_SEND_INDICATION: u16 = 0x0016;
 const MSG_DATA_INDICATION: u16 = 0x0017;
 const MSG_CREATE_PERMISSION_REQUEST: u16 = 0x0008;
 const MSG_CREATE_PERMISSION_SUCCESS: u16 = 0x0108;
+const MSG_CREATE_PERMISSION_ERROR: u16 = 0x0118;
+const MSG_CHANNEL_BIND_REQUEST: u16 = 0x0009;
+const MSG_CHANNEL_BIND_SUCCESS: u16 = 0x0109;
+const MSG_CHANNEL_BIND_ERROR: u16 = 0x0119;
 
 // STUN / TURN attributes
 const ATTR_USERNAME: u16 = 0x0006;
 const ATTR_MESSAGE_INTEGRITY: u16 = 0x0008;
 const ATTR_ERROR_CODE: u16 = 0x0009;
+const ATTR_CHANNEL_NUMBER: u16 = 0x000c;
 const ATTR_LIFETIME: u16 = 0x000d;
 const ATTR_XOR_PEER_ADDRESS: u16 = 0x0012;
 const ATTR_DATA: u16 = 0x0013;
@@ -65,8 +74,14 @@ const ATTR_REQUESTED_TRANSPORT: u16 = 0x0019;
 const ATTR_XOR_MAPPED_ADDRESS: u16 = 0x0020;
 const ATTR_FINGERPRINT: u16 = 0x8028;
 
-const DEFAULT_STUN_TIMEOUT: Duration = Duration::from_millis(350);
+const DEFAULT_STUN_TIMEOUT: Duration = Duration::from_millis(450);
 const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(3);
+/// Refresh TURN permissions before the RFC 8656 300s expiry.
+const TURN_PERMISSION_REFRESH_INTERVAL: Duration = Duration::from_secs(240);
+/// Refresh TURN allocation before the RFC 8656 600s default expiry.
+const TURN_ALLOCATION_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+/// First valid TURN ChannelData channel number (`0x4000..=0x7fff`).
+const TURN_CHANNEL_BASE: u16 = 0x4000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -154,34 +169,48 @@ pub fn parse_ice_url(raw: &str) -> Result<ParsedIceUrl> {
     })
 }
 
-/// Enumerate local IPv4 addresses suitable for host ICE candidates (private/Tailscale/loopback).
+/// Enumerate local private/Tailscale/loopback IPv4 addresses (preserves `LanOnly` privacy invariant).
 pub fn enumerate_local_ipv4s() -> Vec<Ipv4Addr> {
+    enumerate_local_ipv4s_filtered(false)
+}
+
+/// Enumerate local IPv4 addresses; when `include_public` is true (`PublicDirect`), also includes
+/// directly-routable public unicast IPv4 interfaces (e.g. cloud VMs / dual-homed servers).
+pub fn enumerate_local_ipv4s_filtered(include_public: bool) -> Vec<Ipv4Addr> {
     let mut private = Vec::new();
+    let mut public = Vec::new();
     let mut loopback = Vec::new();
     if let Ok(ifaces) = if_addrs::get_if_addrs() {
         for iface in ifaces {
             if let IpAddr::V4(v4) = iface.ip() {
-                if v4.is_unspecified() || v4.is_link_local() || v4.is_multicast() {
+                if v4.is_unspecified() || v4.is_link_local() || v4.is_multicast() || v4.is_broadcast() {
                     continue;
                 }
                 if v4.is_loopback() {
                     if !loopback.contains(&v4) {
                         loopback.push(v4);
                     }
-                } else if is_private_or_tailscale_v4(v4) && !private.contains(&v4) {
-                    private.push(v4);
+                } else if is_private_or_tailscale_v4(v4) {
+                    if !private.contains(&v4) {
+                        private.push(v4);
+                    }
+                } else if include_public && !public.contains(&v4) {
+                    public.push(v4);
                 }
             }
         }
     }
-    if private.is_empty() {
+    let mut out = Vec::with_capacity(private.len() + public.len());
+    out.extend(private);
+    out.extend(public);
+    if out.is_empty() {
         if loopback.is_empty() {
             vec![Ipv4Addr::LOCALHOST]
         } else {
             loopback
         }
     } else {
-        private
+        out
     }
 }
 
@@ -277,7 +306,7 @@ impl IceDriver {
                 let socket = Arc::new(UdpSocket::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))).await?);
                 tune_media_udp_socket(&socket);
                 let port = socket.local_addr()?.port();
-                let addrs = enumerate_local_ipv4s();
+                let addrs = enumerate_local_ipv4s_filtered(true);
                 let mut candidates = Vec::new();
                 for ip in &addrs {
                     let addr = SocketAddr::new(IpAddr::V4(*ip), port);
@@ -287,7 +316,7 @@ impl IceDriver {
                 }
                 let primary_addr = SocketAddr::new(IpAddr::V4(addrs[0]), port);
 
-                // Best-effort RFC 5389 STUN discovery within tight timeout.
+                // Best-effort RFC 5389 STUN discovery with RTO retransmits within tight timeout.
                 if let Ok(parsed) = parse_ice_url(stun_url) {
                     if let Ok(mapped) =
                         stun_binding_discover(&socket, &parsed.host, parsed.port, DEFAULT_STUN_TIMEOUT).await
@@ -344,37 +373,92 @@ impl IceDriver {
     }
 }
 
-// ── RFC 5389 STUN Binding Discovery ───────────────────────────────────────────
+// ── RFC 5389 STUN Binding Discovery (with RTO retransmit + stray packet skip) ─
 
 pub async fn stun_binding_discover(socket: &UdpSocket, host: &str, port: u16, timeout: Duration) -> Result<SocketAddr> {
-    let server = lookup_host((host, port))
-        .await?
-        .find(|a| a.is_ipv4())
-        .ok_or_else(|| anyhow!("no IPv4 address resolved for STUN {host}:{port}"))?;
+    let deadline = tokio::time::Instant::now() + timeout;
+    let prefer_v6 = socket.local_addr().is_ok_and(|a| a.is_ipv6());
+
+    let resolved = tokio::time::timeout_at(deadline, lookup_host((host, port)))
+        .await
+        .context("STUN DNS lookup timed out")??;
+    let server = resolved
+        .into_iter()
+        .find(|a| a.is_ipv6() == prefer_v6)
+        .ok_or_else(|| anyhow!("no matching IP address resolved for STUN {host}:{port}"))?;
 
     let tx_id = random_tx_id();
     let req = encode_stun_message(MSG_BINDING_REQUEST, tx_id, &[], None, false);
-    socket.send_to(&req, server).await?;
-
+    let mut rto = Duration::from_millis(100);
     let mut buf = [0u8; 1500];
-    let (n, _) = tokio::time::timeout(timeout, socket.recv_from(&mut buf))
-        .await
-        .context("STUN binding discovery timed out")??;
-    let parsed = decode_stun_message(&buf[..n])?;
-    if parsed.msg_type != MSG_BINDING_SUCCESS || parsed.tx_id != tx_id {
-        bail!("unexpected STUN response type=0x{:04x}", parsed.msg_type);
+
+    loop {
+        socket.send_to(&req, server).await?;
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            bail!("STUN binding discovery timed out");
+        }
+        let step_deadline = (now + rto).min(deadline);
+        loop {
+            match tokio::time::timeout_at(step_deadline, socket.recv_from(&mut buf)).await {
+                Ok(Ok((n, _))) => {
+                    if let Ok(parsed) = decode_stun_message(&buf[..n]) {
+                        if parsed.msg_type == MSG_BINDING_SUCCESS && parsed.tx_id == tx_id {
+                            return parsed
+                                .xor_mapped_addr
+                                .ok_or_else(|| anyhow!("STUN binding success missing XOR-MAPPED-ADDRESS"));
+                        }
+                    }
+                    // Ignore stray UDP packets or mismatched transaction IDs and keep listening!
+                }
+                Ok(Err(err)) => return Err(err.into()),
+                Err(_) => break, // RTO expired -> retransmit until overall deadline
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("STUN binding discovery timed out");
+        }
+        rto = (rto * 2).min(Duration::from_millis(400));
     }
-    parsed
-        .xor_mapped_addr
-        .ok_or_else(|| anyhow!("STUN binding success missing XOR-MAPPED-ADDRESS"))
 }
 
-// ── RFC 8656 TURN Client (UDP / TCP / TLS) ────────────────────────────────────
+// ── RFC 8656 TURN Client (UDP / split-half TCP & TLS + ChannelBind/ChannelData) ─
 
 enum TurnTransport {
-    Udp { socket: UdpSocket, server: SocketAddr },
-    Tcp(Mutex<TcpStream>),
-    Tls(Box<Mutex<TlsStream<TcpStream>>>),
+    Udp {
+        socket: UdpSocket,
+        server: SocketAddr,
+    },
+    Tcp {
+        reader: Mutex<ReadHalf<TcpStream>>,
+        writer: Mutex<WriteHalf<TcpStream>>,
+    },
+    Tls {
+        reader: Mutex<ReadHalf<TlsStream<TcpStream>>>,
+        writer: Mutex<WriteHalf<TlsStream<TcpStream>>>,
+    },
+}
+
+#[derive(Default)]
+struct TurnChannelState {
+    next_channel: u16,
+    /// Pending ChannelBind requests keyed by STUN transaction ID -> (channel_num, peer).
+    pending_binds: HashMap<[u8; 12], (u16, SocketAddr)>,
+    /// Peers with an active confirmed ChannelBind -> channel number.
+    peer_to_channel: HashMap<SocketAddr, (u16, Instant)>,
+    /// Confirmed channel number -> peer address for inbound ChannelData demux.
+    channel_to_peer: HashMap<u16, SocketAddr>,
+    /// Peers for which a ChannelBind has already been initiated (prevents bind storms).
+    bind_requested: HashMap<SocketAddr, Instant>,
+}
+
+impl TurnChannelState {
+    fn new() -> Self {
+        Self {
+            next_channel: TURN_CHANNEL_BASE,
+            ..Self::default()
+        }
+    }
 }
 
 pub struct TurnClient {
@@ -385,13 +469,17 @@ pub struct TurnClient {
     realm: String,
     nonce: Mutex<String>,
     integrity_key: [u8; 16],
-    permitted_peers: Mutex<HashSet<IpAddr>>,
+    permitted_peers: Mutex<HashMap<IpAddr, Instant>>,
+    allocation_refreshed_at: Mutex<Instant>,
+    channels: Mutex<TurnChannelState>,
 }
 
 impl TurnClient {
     pub async fn allocate(url: &ParsedIceUrl, username: &str, credential: &str, timeout: Duration) -> Result<Self> {
-        let server = lookup_host((url.host.as_str(), url.port))
-            .await?
+        let deadline = tokio::time::Instant::now() + timeout;
+        let server = tokio::time::timeout_at(deadline, lookup_host((url.host.as_str(), url.port)))
+            .await
+            .context("TURN DNS lookup timed out")??
             .find(|a| a.is_ipv4())
             .ok_or_else(|| anyhow!("no IPv4 resolved for TURN {}:{}", url.host, url.port))?;
 
@@ -403,21 +491,35 @@ impl TurnClient {
                 (TurnTransport::Udp { socket, server }, local)
             }
             IceServerTransport::Tcp => {
-                let stream = tokio::time::timeout(timeout, TcpStream::connect(server)).await??;
+                let stream = tokio::time::timeout_at(deadline, TcpStream::connect(server)).await??;
                 let _ = stream.set_nodelay(true);
                 let local = stream.local_addr()?;
-                (TurnTransport::Tcp(Mutex::new(stream)), local)
+                let (reader, writer) = tokio::io::split(stream);
+                (
+                    TurnTransport::Tcp {
+                        reader: Mutex::new(reader),
+                        writer: Mutex::new(writer),
+                    },
+                    local,
+                )
             }
             IceServerTransport::Tls => {
-                let stream = tokio::time::timeout(timeout, TcpStream::connect(server)).await??;
+                let stream = tokio::time::timeout_at(deadline, TcpStream::connect(server)).await??;
                 let _ = stream.set_nodelay(true);
                 let local = stream.local_addr()?;
-                let tls_cfg = build_rustls_client_config()?;
-                let connector = TlsConnector::from(Arc::new(tls_cfg));
+                let tls_cfg = shared_turn_tls_config()?;
+                let connector = TlsConnector::from(tls_cfg);
                 let server_name = ServerName::try_from(url.host.clone())
                     .map_err(|_| anyhow!("invalid TLS SNI host: {}", url.host))?;
-                let tls_stream = tokio::time::timeout(timeout, connector.connect(server_name, stream)).await??;
-                (TurnTransport::Tls(Box::new(Mutex::new(tls_stream))), local)
+                let tls_stream = tokio::time::timeout_at(deadline, connector.connect(server_name, stream)).await??;
+                let (reader, writer) = tokio::io::split(tls_stream);
+                (
+                    TurnTransport::Tls {
+                        reader: Mutex::new(reader),
+                        writer: Mutex::new(writer),
+                    },
+                    local,
+                )
             }
         };
 
@@ -431,7 +533,7 @@ impl TurnClient {
             true,
         );
         Self::raw_send(&transport, &req1).await?;
-        let resp1 = tokio::time::timeout(timeout, Self::raw_recv(&transport)).await??;
+        let resp1 = tokio::time::timeout_at(deadline, Self::raw_recv(&transport)).await??;
         let msg1 = decode_stun_message(&resp1)?;
         if msg1.msg_type == MSG_ALLOCATE_SUCCESS {
             let relayed = msg1
@@ -445,7 +547,9 @@ impl TurnClient {
                 realm: String::new(),
                 nonce: Mutex::new(String::new()),
                 integrity_key: [0u8; 16],
-                permitted_peers: Mutex::new(HashSet::new()),
+                permitted_peers: Mutex::new(HashMap::new()),
+                allocation_refreshed_at: Mutex::new(Instant::now()),
+                channels: Mutex::new(TurnChannelState::new()),
             });
         }
         if msg1.msg_type != MSG_ALLOCATE_ERROR || msg1.error_code != Some(401) {
@@ -456,47 +560,57 @@ impl TurnClient {
             );
         }
         let realm = msg1.realm.ok_or_else(|| anyhow!("TURN 401 missing REALM"))?;
-        let nonce = msg1.nonce.ok_or_else(|| anyhow!("TURN 401 missing NONCE"))?;
+        let mut nonce = msg1.nonce.ok_or_else(|| anyhow!("TURN 401 missing NONCE"))?;
         let key = md5_digest(format!("{username}:{realm}:{credential}").as_bytes());
 
-        // 2. Authenticated Allocate with USERNAME + REALM + NONCE + MESSAGE-INTEGRITY.
-        let tx2 = random_tx_id();
-        let req2 = encode_stun_message(
-            MSG_ALLOCATE_REQUEST,
-            tx2,
-            &[
-                (ATTR_REQUESTED_TRANSPORT, &[17, 0, 0, 0]),
-                (ATTR_USERNAME, username.as_bytes()),
-                (ATTR_REALM, realm.as_bytes()),
-                (ATTR_NONCE, nonce.as_bytes()),
-            ],
-            Some(&key),
-            true,
-        );
-        Self::raw_send(&transport, &req2).await?;
-        let resp2 = tokio::time::timeout(timeout, Self::raw_recv(&transport)).await??;
-        let msg2 = decode_stun_message(&resp2)?;
-        if msg2.msg_type != MSG_ALLOCATE_SUCCESS {
+        // 2. Authenticated Allocate (with 1 automatic 438 Stale Nonce retry).
+        for attempt in 0..2 {
+            let tx2 = random_tx_id();
+            let req2 = encode_stun_message(
+                MSG_ALLOCATE_REQUEST,
+                tx2,
+                &[
+                    (ATTR_REQUESTED_TRANSPORT, &[17, 0, 0, 0]),
+                    (ATTR_USERNAME, username.as_bytes()),
+                    (ATTR_REALM, realm.as_bytes()),
+                    (ATTR_NONCE, nonce.as_bytes()),
+                ],
+                Some(&key),
+                true,
+            );
+            Self::raw_send(&transport, &req2).await?;
+            let resp2 = tokio::time::timeout_at(deadline, Self::raw_recv(&transport)).await??;
+            let msg2 = decode_stun_message(&resp2)?;
+            if msg2.msg_type == MSG_ALLOCATE_SUCCESS {
+                let relayed_addr = msg2
+                    .xor_relayed_addr
+                    .ok_or_else(|| anyhow!("TURN Allocate success missing XOR-RELAYED-ADDRESS"))?;
+                return Ok(Self {
+                    transport,
+                    local_addr,
+                    relayed_addr,
+                    username: username.to_owned(),
+                    realm,
+                    nonce: Mutex::new(nonce),
+                    integrity_key: key,
+                    permitted_peers: Mutex::new(HashMap::new()),
+                    allocation_refreshed_at: Mutex::new(Instant::now()),
+                    channels: Mutex::new(TurnChannelState::new()),
+                });
+            }
+            if attempt == 0 && msg2.error_code == Some(438) {
+                if let Some(fresh_nonce) = msg2.nonce {
+                    nonce = fresh_nonce;
+                    continue;
+                }
+            }
             bail!(
                 "TURN authenticated Allocate rejected: type=0x{:04x} code={:?}",
                 msg2.msg_type,
                 msg2.error_code
             );
         }
-        let relayed_addr = msg2
-            .xor_relayed_addr
-            .ok_or_else(|| anyhow!("TURN Allocate success missing XOR-RELAYED-ADDRESS"))?;
-
-        Ok(Self {
-            transport,
-            local_addr,
-            relayed_addr,
-            username: username.to_owned(),
-            realm,
-            nonce: Mutex::new(nonce),
-            integrity_key: key,
-            permitted_peers: Mutex::new(HashSet::new()),
-        })
+        unreachable!()
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -507,10 +621,45 @@ impl TurnClient {
         self.relayed_addr
     }
 
+    /// Refresh allocation lifetime if `TURN_ALLOCATION_REFRESH_INTERVAL` has elapsed.
+    async fn maybe_refresh_allocation(&self) -> Result<()> {
+        let should_refresh = {
+            let mut last = self.allocation_refreshed_at.lock().await;
+            if last.elapsed() >= TURN_ALLOCATION_REFRESH_INTERVAL {
+                *last = Instant::now();
+                true
+            } else {
+                false
+            }
+        };
+        if !should_refresh {
+            return Ok(());
+        }
+        let tx = random_tx_id();
+        let nonce = self.nonce.lock().await.clone();
+        let lifetime = 600u32.to_be_bytes();
+        let req = encode_stun_message(
+            MSG_REFRESH_REQUEST,
+            tx,
+            &[
+                (ATTR_LIFETIME, &lifetime),
+                (ATTR_USERNAME, self.username.as_bytes()),
+                (ATTR_REALM, self.realm.as_bytes()),
+                (ATTR_NONCE, nonce.as_bytes()),
+            ],
+            Some(&self.integrity_key),
+            true,
+        );
+        Self::raw_send(&self.transport, &req).await
+    }
+
     pub async fn ensure_permission(&self, peer_ip: IpAddr) -> Result<()> {
         {
             let guard = self.permitted_peers.lock().await;
-            if guard.contains(&peer_ip) {
+            if guard
+                .get(&peer_ip)
+                .is_some_and(|at| at.elapsed() < TURN_PERMISSION_REFRESH_INTERVAL)
+            {
                 return Ok(());
             }
         }
@@ -530,12 +679,79 @@ impl TurnClient {
             true,
         );
         Self::raw_send(&self.transport, &req).await?;
-        self.permitted_peers.lock().await.insert(peer_ip);
+        self.permitted_peers.lock().await.insert(peer_ip, Instant::now());
         Ok(())
     }
 
+    /// Initiate or refresh a ChannelBind for `peer` so subsequent packets use 4-byte ChannelData framing.
+    async fn maybe_request_channel_bind(&self, peer: SocketAddr) -> Option<u16> {
+        let mut ch_to_bind: Option<(u16, [u8; 12])> = None;
+        let confirmed_channel = {
+            let mut state = self.channels.lock().await;
+            if let Some(&(ch, bound_at)) = state.peer_to_channel.get(&peer) {
+                if bound_at.elapsed() >= TURN_PERMISSION_REFRESH_INTERVAL
+                    && state
+                        .bind_requested
+                        .get(&peer)
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+                {
+                    let tx = random_tx_id();
+                    state.pending_binds.insert(tx, (ch, peer));
+                    state.bind_requested.insert(peer, Instant::now());
+                    ch_to_bind = Some((ch, tx));
+                }
+                Some(ch)
+            } else {
+                if state
+                    .bind_requested
+                    .get(&peer)
+                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+                    && state.next_channel <= 0x7ffe
+                {
+                    let ch = state.next_channel;
+                    state.next_channel += 1;
+                    let tx = random_tx_id();
+                    state.pending_binds.insert(tx, (ch, peer));
+                    state.bind_requested.insert(peer, Instant::now());
+                    ch_to_bind = Some((ch, tx));
+                }
+                None
+            }
+        };
+
+        if let Some((ch, tx)) = ch_to_bind {
+            let ch_attr = [(ch >> 8) as u8, (ch & 0xff) as u8, 0, 0];
+            let peer_attr = encode_xor_addr(peer, tx);
+            let nonce = self.nonce.lock().await.clone();
+            let req = encode_stun_message(
+                MSG_CHANNEL_BIND_REQUEST,
+                tx,
+                &[
+                    (ATTR_CHANNEL_NUMBER, &ch_attr),
+                    (ATTR_XOR_PEER_ADDRESS, &peer_attr),
+                    (ATTR_USERNAME, self.username.as_bytes()),
+                    (ATTR_REALM, self.realm.as_bytes()),
+                    (ATTR_NONCE, nonce.as_bytes()),
+                ],
+                Some(&self.integrity_key),
+                true,
+            );
+            let _ = Self::raw_send(&self.transport, &req).await;
+        }
+        confirmed_channel
+    }
+
     pub async fn send_to_peer(&self, peer: SocketAddr, payload: &[u8]) -> Result<()> {
+        let _ = self.maybe_refresh_allocation().await;
         self.ensure_permission(peer.ip()).await?;
+        // Use 4-byte ChannelData once ChannelBind is confirmed; fall back to SendIndication immediately before.
+        if let Some(channel) = self.maybe_request_channel_bind(peer).await {
+            if payload.len() <= u16::MAX as usize {
+                let pad_to_4 = !matches!(self.transport, TurnTransport::Udp { .. });
+                let pkt = encode_channel_data(channel, payload, pad_to_4);
+                return Self::raw_send(&self.transport, &pkt).await;
+            }
+        }
         let tx = random_tx_id();
         let peer_attr = encode_xor_addr(peer, tx);
         let msg = encode_stun_message(
@@ -551,17 +767,58 @@ impl TurnClient {
     pub async fn recv_from_peer(&self, out_buf: &mut [u8]) -> Result<(usize, SocketAddr)> {
         loop {
             let raw = Self::raw_recv(&self.transport).await?;
+            // Fast-path 4-byte RFC 8656 ChannelData (`01` in top two bits)
+            if raw.len() >= 4 && (raw[0] & 0xc0) == 0x40 {
+                let channel = u16::from_be_bytes([raw[0], raw[1]]);
+                let data_len = u16::from_be_bytes([raw[2], raw[3]]) as usize;
+                if 4 + data_len <= raw.len() {
+                    let peer = { self.channels.lock().await.channel_to_peer.get(&channel).copied() };
+                    if let Some(peer) = peer {
+                        let n = data_len.min(out_buf.len());
+                        out_buf[..n].copy_from_slice(&raw[4..4 + n]);
+                        return Ok((n, peer));
+                    }
+                }
+                continue;
+            }
+
             let Ok(msg) = decode_stun_message(&raw) else {
                 continue;
             };
-            if msg.msg_type == MSG_DATA_INDICATION {
-                if let (Some(peer), Some(data)) = (msg.xor_peer_addr, msg.data) {
-                    let n = data.len().min(out_buf.len());
-                    out_buf[..n].copy_from_slice(&data[..n]);
-                    return Ok((n, peer));
+            match msg.msg_type {
+                MSG_DATA_INDICATION => {
+                    if let (Some(peer), Some(data)) = (msg.xor_peer_addr, msg.data) {
+                        let n = data.len().min(out_buf.len());
+                        out_buf[..n].copy_from_slice(&data[..n]);
+                        return Ok((n, peer));
+                    }
                 }
-            } else if msg.msg_type == MSG_CREATE_PERMISSION_SUCCESS {
-                continue;
+                MSG_CHANNEL_BIND_SUCCESS => {
+                    let mut state = self.channels.lock().await;
+                    if let Some((ch, peer)) = state.pending_binds.remove(&msg.tx_id) {
+                        state.peer_to_channel.insert(peer, (ch, Instant::now()));
+                        state.channel_to_peer.insert(ch, peer);
+                    }
+                }
+                MSG_CREATE_PERMISSION_SUCCESS | MSG_REFRESH_SUCCESS => {}
+                MSG_CREATE_PERMISSION_ERROR | MSG_REFRESH_ERROR | MSG_CHANNEL_BIND_ERROR => {
+                    // Capture refreshed nonce on 438 Stale Nonce so next Refresh/Permission/Bind succeeds!
+                    if msg.error_code == Some(438) {
+                        if let Some(fresh_nonce) = msg.nonce {
+                            *self.nonce.lock().await = fresh_nonce;
+                        }
+                        if msg.msg_type == MSG_CREATE_PERMISSION_ERROR {
+                            self.permitted_peers.lock().await.clear();
+                        }
+                        if msg.msg_type == MSG_CHANNEL_BIND_ERROR {
+                            let mut state = self.channels.lock().await;
+                            if let Some((_, peer)) = state.pending_binds.remove(&msg.tx_id) {
+                                state.bind_requested.remove(&peer);
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -591,14 +848,14 @@ impl TurnClient {
                 socket.send_to(packet, server).await?;
                 Ok(())
             }
-            TurnTransport::Tcp(stream) => {
-                let mut s = stream.lock().await;
+            TurnTransport::Tcp { writer, .. } => {
+                let mut s = writer.lock().await;
                 s.write_all(packet).await?;
                 s.flush().await?;
                 Ok(())
             }
-            TurnTransport::Tls(stream) => {
-                let mut s = stream.lock().await;
+            TurnTransport::Tls { writer, .. } => {
+                let mut s = writer.lock().await;
                 s.write_all(packet).await?;
                 s.flush().await?;
                 Ok(())
@@ -614,42 +871,77 @@ impl TurnClient {
                 buf.truncate(n);
                 Ok(buf)
             }
-            TurnTransport::Tcp(stream) => {
-                let mut s = stream.lock().await;
-                read_framed_stun_stream(&mut *s).await
+            TurnTransport::Tcp { reader, .. } => {
+                let mut s = reader.lock().await;
+                read_framed_turn_stream(&mut *s).await
             }
-            TurnTransport::Tls(stream) => {
-                let mut s = stream.lock().await;
-                read_framed_stun_stream(&mut *s).await
+            TurnTransport::Tls { reader, .. } => {
+                let mut s = reader.lock().await;
+                read_framed_turn_stream(&mut *s).await
             }
         }
     }
 }
 
-async fn read_framed_stun_stream<S: AsyncReadExt + Unpin>(stream: &mut S) -> Result<Vec<u8>> {
-    let mut hdr = [0u8; STUN_HEADER_LEN];
-    stream.read_exact(&mut hdr).await?;
-    let body_len = u16::from_be_bytes([hdr[2], hdr[3]]) as usize;
+fn encode_channel_data(channel: u16, payload: &[u8], pad_to_4: bool) -> Vec<u8> {
+    let padded_len = if pad_to_4 {
+        (payload.len() + 3) & !3
+    } else {
+        payload.len()
+    };
+    let mut out = Vec::with_capacity(4 + padded_len);
+    out.extend_from_slice(&channel.to_be_bytes());
+    out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    out.extend_from_slice(payload);
+    if pad_to_4 {
+        out.resize(4 + padded_len, 0);
+    }
+    out
+}
+
+/// Reads either an RFC 5389 STUN/TURN message (`00` prefix) or an RFC 8656 ChannelData frame (`01` prefix)
+/// over a framed TCP/TLS stream.
+async fn read_framed_turn_stream<S: AsyncReadExt + Unpin>(stream: &mut S) -> Result<Vec<u8>> {
+    let mut prefix = [0u8; 4];
+    stream.read_exact(&mut prefix).await?;
+    if (prefix[0] & 0xc0) == 0x40 {
+        let body_len = u16::from_be_bytes([prefix[2], prefix[3]]) as usize;
+        let padded = (body_len + 3) & !3;
+        let mut out = Vec::with_capacity(4 + padded);
+        out.extend_from_slice(&prefix);
+        out.resize(4 + padded, 0);
+        stream.read_exact(&mut out[4..]).await?;
+        out.truncate(4 + body_len);
+        return Ok(out);
+    }
+    let body_len = u16::from_be_bytes([prefix[2], prefix[3]]) as usize;
     let padded = (body_len + 3) & !3;
     let mut out = Vec::with_capacity(STUN_HEADER_LEN + padded);
-    out.extend_from_slice(&hdr);
+    out.extend_from_slice(&prefix);
     out.resize(STUN_HEADER_LEN + padded, 0);
-    stream.read_exact(&mut out[STUN_HEADER_LEN..]).await?;
+    stream.read_exact(&mut out[4..]).await?;
     Ok(out)
 }
 
-fn build_rustls_client_config() -> Result<ClientConfig> {
+fn shared_turn_tls_config() -> Result<Arc<ClientConfig>> {
+    static TLS_CFG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+    if let Some(cached) = TLS_CFG.get() {
+        return Ok(Arc::clone(cached));
+    }
     let mut roots = RootCertStore::empty();
     let native = rustls_native_certs::load_native_certs();
     for cert in native.certs {
         let _ = roots.add(cert);
     }
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let cfg = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| anyhow!("rustls protocol versions failed: {e}"))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let cfg = Arc::new(
+        ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| anyhow!("rustls protocol versions failed: {e}"))?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+    let _ = TLS_CFG.set(Arc::clone(&cfg));
     Ok(cfg)
 }
 
@@ -951,8 +1243,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stun_binding_retransmits_on_loss_and_ignores_stray_packets() {
+        let srv = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let srv_addr = srv.local_addr().unwrap();
+        let expected_mapped: SocketAddr = "203.0.113.42:54321".parse().unwrap();
+
+        let srv_task = tokio::spawn(async move {
+            let mut buf = [0u8; 1500];
+            // 1. Receive first request, drop it, and send a stray garbage packet to test resilience!
+            let (_, from1) = srv.recv_from(&mut buf).await.unwrap();
+            srv.send_to(b"not-a-stun-packet", from1).await.unwrap();
+            // 2. Receive RTO retransmit and reply with valid Binding Success!
+            let (n2, from2) = srv.recv_from(&mut buf).await.unwrap();
+            let req = decode_stun_message(&buf[..n2]).unwrap();
+            let mapped = encode_xor_addr(expected_mapped, req.tx_id);
+            let resp = encode_stun_message(
+                MSG_BINDING_SUCCESS,
+                req.tx_id,
+                &[(ATTR_XOR_MAPPED_ADDRESS, &mapped)],
+                None,
+                false,
+            );
+            srv.send_to(&resp, from2).await.unwrap();
+        });
+
+        let client_sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let got = stun_binding_discover(&client_sock, "127.0.0.1", srv_addr.port(), Duration::from_millis(800))
+            .await
+            .expect("STUN recovered via RTO retransmit");
+        assert_eq!(got, expected_mapped);
+        let _ = srv_task.await;
+    }
+
+    #[tokio::test]
     async fn managed_turn_relay_only_allocates_and_relays_with_zero_host_or_srflx_candidates() {
-        // Local mock RFC 8656 TURN UDP server
+        // Local mock RFC 8656 TURN UDP server supporting both Send/Data Indication AND ChannelBind/ChannelData
         let mock_srv = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let srv_addr = mock_srv.local_addr().unwrap();
         let relay_ip: SocketAddr = "127.0.0.1:45555".parse().unwrap();
@@ -960,8 +1285,17 @@ mod tests {
         let srv_task = tokio::spawn(async move {
             let mut buf = [0u8; 2048];
             let mut authed = false;
-            for _ in 0..4 {
-                let (n, from) = mock_srv.recv_from(&mut buf).await.unwrap();
+            for _ in 0..8 {
+                let Ok(Ok((n, from))) =
+                    tokio::time::timeout(Duration::from_secs(2), mock_srv.recv_from(&mut buf)).await
+                else {
+                    break;
+                };
+                if n >= 4 && (buf[0] & 0xc0) == 0x40 {
+                    // Echo ChannelData back directly!
+                    mock_srv.send_to(&buf[..n], from).await.unwrap();
+                    break;
+                }
                 let msg = decode_stun_message(&buf[..n]).unwrap();
                 match msg.msg_type {
                     MSG_ALLOCATE_REQUEST if !authed => {
@@ -995,8 +1329,11 @@ mod tests {
                         let resp = encode_stun_message(MSG_CREATE_PERMISSION_SUCCESS, msg.tx_id, &[], None, false);
                         mock_srv.send_to(&resp, from).await.unwrap();
                     }
+                    MSG_CHANNEL_BIND_REQUEST => {
+                        let resp = encode_stun_message(MSG_CHANNEL_BIND_SUCCESS, msg.tx_id, &[], None, false);
+                        mock_srv.send_to(&resp, from).await.unwrap();
+                    }
                     MSG_SEND_INDICATION => {
-                        // Echo back as Data Indication from peer
                         let peer = msg.xor_peer_addr.unwrap();
                         let data = msg.data.unwrap();
                         let peer_attr = encode_xor_addr(peer, msg.tx_id);
@@ -1027,11 +1364,21 @@ mod tests {
         assert!(!sdp.contains(" typ host") && !sdp.contains(" typ srflx"));
 
         let peer: SocketAddr = "198.51.100.7:9999".parse().unwrap();
+        // 1st send triggers CreatePermission + ChannelBind + SendIndication
         bound.send_to(b"hello-turn", peer).await.expect("send via turn");
         let mut rx = [0u8; 64];
         let (n, from) = bound.recv_from(&mut rx).await.expect("recv via turn");
         assert_eq!(from, peer);
         assert_eq!(&rx[..n], b"hello-turn");
+
+        // 2nd send uses 4-byte ChannelData framing once ChannelBind confirmation is received!
+        bound
+            .send_to(b"fast-channel-data", peer)
+            .await
+            .expect("send via channeldata");
+        let (n2, from2) = bound.recv_from(&mut rx).await.expect("recv via channeldata");
+        assert_eq!(from2, peer);
+        assert_eq!(&rx[..n2], b"fast-channel-data");
         let _ = srv_task.await;
     }
 }

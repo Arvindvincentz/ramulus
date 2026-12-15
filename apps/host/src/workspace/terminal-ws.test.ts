@@ -236,4 +236,110 @@ describe("Terminal full-duplex binary WebSocket", () => {
     await vi.waitFor(() => expect(resumeSpy).toHaveBeenCalled(), { timeout: 5_000 });
     sock.close();
   });
+
+  it("arbitrates multi-device size ownership (claim vs passive update) and rehydrates VT modes without replaying device queries", async () => {
+    const { host, client, wsId, wsBase } = await startHostServer();
+    const term = await client.createTerminal(wsId, { cols: 100, rows: 30 });
+
+    const ticketA = await client.createTerminalStreamTicket!(term.id);
+    const ticketB = await client.createTerminalStreamTicket!(term.id);
+
+    const openSocket = (ticket: { wsPath: string; ticket: string }) =>
+      new Promise<WebSocket>((resolve, reject) => {
+        const s = new WebSocket(`${wsBase}${ticket.wsPath}`, [
+          TERMINAL_WS_PROTOCOL,
+          `${TERMINAL_WS_TICKET_PREFIX}${ticket.ticket}`,
+        ]);
+        s.once("open", () => resolve(s));
+        s.once("error", reject);
+      });
+
+    const sockA = await openSocket(ticketA);
+    const sockB = await openSocket(ticketB);
+
+    // 1. Desktop (sockA) claims 120x36.
+    sockA.send(encodeTerminalResizePacket(120, 36, true));
+    await vi.waitFor(
+      () => {
+        const info = host.terminals.info(term.id);
+        expect(info?.cols).toBe(120);
+        expect(info?.rows).toBe(36);
+      },
+      { timeout: 3_000 },
+    );
+    const ownerA = host.terminals.getSizeOwner(term.id);
+    expect(ownerA).toBeTruthy();
+
+    // 2. Passive mobile viewer (sockB, claim=false) must NOT hijack Desktop's PTY dimensions.
+    sockB.send(encodeTerminalResizePacket(44, 18, false));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(host.terminals.info(term.id)?.cols).toBe(120);
+    expect(host.terminals.info(term.id)?.rows).toBe(36);
+    expect(host.terminals.getSizeOwner(term.id)).toBe(ownerA);
+
+    // 3. Explicit claim from sockB transfers ownership cleanly.
+    sockB.send(encodeTerminalResizePacket(64, 22, true));
+    await vi.waitFor(
+      () => {
+        const info = host.terminals.info(term.id);
+        expect(info?.cols).toBe(64);
+        expect(info?.rows).toBe(22);
+      },
+      { timeout: 3_000 },
+    );
+    expect(host.terminals.getSizeOwner(term.id)).not.toBe(ownerA);
+
+    // 4. Run a live TUI-like child that enters alt-screen + bracketed-paste + emits DA1/CPR queries and stays open.
+    sockA.send(
+      encodeTerminalInputPacket(
+        `node -e 'process.stdout.write("\\x1b[?1049h\\x1b[?2004h\\x1b[6n\\x1b[cALT_SCREEN_BODY"); setInterval(()=>{}, 5000)'\r`,
+      ),
+    );
+    await vi.waitFor(
+      () => {
+        expect(host.terminals.getModes(term.id)?.alternateScreen).toBe(true);
+        expect(host.terminals.getModes(term.id)?.bracketedPaste).toBe(true);
+      },
+      { timeout: 4_000 },
+    );
+
+    const ticketC = await client.createTerminalStreamTicket!(term.id);
+    const sockC = new WebSocket(`${wsBase}${ticketC.wsPath}`, [
+      TERMINAL_WS_PROTOCOL,
+      `${TERMINAL_WS_TICKET_PREFIX}${ticketC.ticket}`,
+    ]);
+    const replayed = await new Promise<string>((resolve, reject) => {
+      let acc = "";
+      const timer = setTimeout(() => resolve(acc), 3_000);
+      sockC.on("error", reject);
+      sockC.on("message", (raw) => {
+        const pkt = decodeTerminalServerPacket(Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer));
+        if (pkt?.type === "data") {
+          acc += pkt.data;
+          if (acc.includes("ALT_SCREEN_BODY")) {
+            clearTimeout(timer);
+            resolve(acc);
+          }
+        }
+      });
+    });
+
+    expect(replayed).toContain("\x1b[?1049h");
+    expect(replayed).toContain("\x1b[?2004h");
+    expect(replayed).toContain("ALT_SCREEN_BODY");
+    expect(replayed).not.toContain("\x1b[6n");
+    expect(replayed).not.toContain("\x1b[c");
+
+    // 5. Closing active owner releases size ownership.
+    const currentOwner = host.terminals.getSizeOwner(term.id);
+    sockA.close();
+    sockB.close();
+    sockC.close();
+    await vi.waitFor(
+      () => {
+        expect(host.terminals.getSizeOwner(term.id)).not.toBe(currentOwner);
+      },
+      { timeout: 3_000 },
+    );
+  }, 15_000);
 });

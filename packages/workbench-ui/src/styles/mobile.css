@@ -4750,7 +4750,7 @@
 }
 /* A stacked pane can still be short after dismissal. Leave room for the
    workspace picker and send row when the original divider returns. */
-.app:not([data-tier="mobile"]) .split-col .new-agent-scroll,
+.app:not([data-tier="mobile"]) :is(.split-col, .pane[data-split-col="true"]) .new-agent-scroll,
 .app .grp[data-mobile-pair="row"] .new-agent-scroll {
   container: split-draft / size;
 }
@@ -5456,11 +5456,13 @@
 }
 
 :root[data-tier="mobile"] .ob-routing-card {
+  margin-top: 0;
   padding: 12px 14px;
 }
 
 :root[data-tier="mobile"] .ob-routing-grid {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
 }
 
 @media (pointer: coarse) {

@@ -358,7 +358,6 @@ describe("Companion v2.0 Security Boundaries & Edge Regression Suite (Host)", ()
         blockedApps: [],
         blockPasswordFields: true,
         maxActionsPerMinute: 30,
-        virtualDisplayOnly: false,
       },
     });
 
@@ -408,7 +407,7 @@ describe("Companion v2.0 Security Boundaries & Edge Regression Suite (Host)", ()
       },
       {
         type: "computer.session.open",
-        payload: { targetId: "screen:0", workspaceId: ws.id, isolationMode: "virtual_display" },
+        payload: { targetId: "screen:0", workspaceId: ws.id, isolationMode: "background_only" },
       },
     ];
     for (const c of blockedCmds) {

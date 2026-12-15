@@ -7,6 +7,7 @@ import { NotificationKind, NotificationLocale, QuietHoursSchedule } from "./noti
 export const RelayMode = z.enum(["off", "official", "self_hosted"]);
 export type RelayMode = z.infer<typeof RelayMode>;
 export const DIRECT_STUN_URL = "stun:stun.cloudflare.com:3478";
+export const DIRECT_STUN_URLS = [DIRECT_STUN_URL, "stun:stun.l.google.com:19302"] as const;
 
 export const RemoteAccessConfig = z.object({
   lanEnabled: z.boolean(),

@@ -35,8 +35,8 @@ Suite 内嵌的只读 `templates/`（如示例 `AGENTS.md`）仅供用户显式�
 | **`default`** | 标准交互式工作台会话（未指定 Suite/Profile 的 `agent.create`） | 常规单仓代码编辑、检索与单树 git 优先用原生工具；涉及 Ramulus 产品能力时查阅 `ramulus-env` 并调用 `"$RAMULUS_CLI_BIN"` |
 | **`spec`** | Spec 问答与行内批注修订会话（`spec.change.ask` / `spec.reviseWithAgent`） | 优先经 `ramulus-env` 使用 `ramulus-spec`；在修改源码前严格遵守激活中的 Planning Boundary（`allowCodeWrite=false`） |
 | **`orchestration`** | Suite/Profile 会话、递归子任务派发（`launchLocalAssignment`）及 `spec.task.dispatch` | 经 `ramulus-env` 协同使用 `ramulus-orchestration` 与 `ramulus-worktree`；并行写操作使用兄弟 Worktree，并通过 `ramulus agent report` 提交结构化结论 |
-| **`browser`** | Browser Co-Pilot 侧抽屉会话（`BrowserCoPilotDrawer.tsx`） | 优先经 `ramulus-env` 使用 `ramulus-browser`（`snapshot`/`batch`/`console`/`network`）操作当前实时会话；仅在遇到 OS 级弹窗或反爬验证时升级至 `ramulus-computer` |
-| **`computer`** | Computer Co-Pilot 侧抽屉会话（`ComputerCoPilotDrawer.tsx`） | 优先经 `ramulus-env` 使用 `ramulus-computer`（虚拟屏优先、`inspect`/`act`/`batch`，遇到登录/验证码转人工 `handoff`）；普通网页操作优先使用 `ramulus-browser` |
+| **`browser`** | Browser Co-Pilot 侧抽屉会话（`BrowserCoPilotDrawer.tsx`） | 优先经 `ramulus-env` 使用 `ramulus-browser`（`snapshot`/`batch`/`console`/`network`）操作当前实时会话；用 `ramulus-computer` 操作已确认的系统对话框，登录和验证码交由用户完成 |
+| **`computer`** | Computer Co-Pilot 侧抽屉会话（`ComputerCoPilotDrawer.tsx`） | 优先经 `ramulus-env` 使用 `ramulus-computer`（优先在已有窗口后台操作、`inspect`/`act`/`batch`，遇到登录/验证码转人工 `handoff`）；普通网页操作优先使用 `ramulus-browser` |
 | **`companion`** | Companion 轮次（`main`、`worker`、`delegate`） | 严格遵循当前角色对应的 `ramulus-companion-<role>` Skill，在会话启动/恢复时直接注入私有 `MEMORY.md`，并遵守激活中的 Companion 角色、单伙伴严格私有记忆与授权边界 |
 
 ### 四层渐进披露（L0–L3）与双路由器隔离

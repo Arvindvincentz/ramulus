@@ -1,11 +1,11 @@
 // Dedicated Computer destination tests: Device Deck, Cinema Immersion, Co-Pilot drawer,
-// Phone and tablet touch input, landscape auto-immersion, and Virtual Display helpers.
+// Phone and tablet touch input and landscape auto-immersion.
 
 import { CommandOutcomeUnknownError, createHostStore } from "@ramulus/client";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clampVirtualDisplaySize, resolveRemoteOsKind } from "../../computer/host-helpers.ts";
+import { resolveRemoteOsKind } from "../../computer/host-helpers.ts";
 import { createFixtureClient } from "../../fixtures/fixture-client.ts";
 import { webPlatform } from "../../platform.ts";
 import { chooseDestinationMenuItem } from "../../shell/navigation.test-support.ts";
@@ -66,9 +66,8 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     store.stop();
   });
 
-  it("recovers a lost close response with the original command and ends a browser's linked desktop", async () => {
+  it("recovers a lost browser close receipt without closing Computer sessions", async () => {
     const client = createFixtureClient({ latencyMs: 0 });
-    const linked = await client.browser!.escalate!("bs-fx-docs");
     const store = createHostStore(client);
     await store.start();
     const command = vi.spyOn(store, "command");
@@ -84,7 +83,7 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     const card = within(browser.closest("article")!);
     fireEvent.click(card.getByRole("button", { name: "关闭浏览器" }));
     const dialog = await view.findByRole("dialog", { name: "关闭「anomalyco/opencode」？" });
-    expect(dialog.textContent).toContain("结束关联的桌面会话");
+    expect(dialog.textContent).not.toContain("结束关联的桌面会话");
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭浏览器" }));
 
     const retry = await card.findByRole("button", { name: "重试" });
@@ -95,7 +94,7 @@ describe("Dedicated Computer Destination and touch viewer", () => {
       sessionId: "bs-fx-docs",
       commandId: originalId,
     });
-    expect(store.getState().computerSessions?.some((s) => s.id === linked.computerSessionId)).toBe(true);
+    expect(store.getState().computerSessions?.map((session) => session.id)).toEqual(["cs-fx-1"]);
     fireEvent.click(retry);
     await waitFor(() => expect(browser.isConnected).toBe(false));
     expect(command).toHaveBeenLastCalledWith("browser.session.close", { sessionId: "bs-fx-docs" }, originalId);
@@ -104,13 +103,26 @@ describe("Dedicated Computer Destination and touch viewer", () => {
     store.stop();
   });
 
-  it("preserves the viewport aspect ratio when rounding and clamping virtual display sizes", () => {
-    expect(clampVirtualDisplaySize(1441, 901)).toEqual({ width: 1440, height: 900 });
-    expect(clampVirtualDisplaySize(390, 844)).toEqual({ width: 640, height: 1384 });
-    expect(clampVirtualDisplaySize(844, 390)).toEqual({ width: 1038, height: 480 });
-    expect(clampVirtualDisplaySize(5000, 3000)).toEqual({ width: 3600, height: 2160 });
+  it("opens the target picker rather than starting a full-screen session on a fresh Host", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    await client.computer.closeSession("cs-fx-1");
+    const start = vi.spyOn(client.computer, "openSession");
+    const store = createHostStore(client);
+    await store.start();
+    const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
+    chooseDestinationMenuItem(/^电脑/);
+    const action = await waitFor(() => {
+      const button = container.querySelector<HTMLButtonElement>(".comp-deck-actions .btn.primary");
+      expect(button?.disabled).toBe(false);
+      return button!;
+    });
+    fireEvent.click(action);
+    expect(await screen.findByRole("radio", { name: /Ramulus Preview/i })).toBeTruthy();
+    expect(start).not.toHaveBeenCalled();
+    store.stop();
+  });
 
-    // Regression: "darwin" contains "win" and MUST resolve to macos, never windows
+  it("resolves the remote platform independently of the local OS", () => {
     expect(resolveRemoteOsKind("darwin")).toBe("macos");
     expect(resolveRemoteOsKind("macOS")).toBe("macos");
     expect(resolveRemoteOsKind("win32")).toBe("windows");
@@ -257,7 +269,7 @@ describe("Dedicated Computer Destination and touch viewer", () => {
       platform: "darwin",
       arch: "arm64",
       encoders: ["videotoolbox"],
-      capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+      capabilities: { pointerShape: true, backgroundInput: true },
       permissions: { accessibility: ready, screenRecording: true },
       activeSessions: 0,
     });
@@ -307,7 +319,7 @@ describe("Dedicated Computer Destination and touch viewer", () => {
       platform: "darwin",
       arch: "arm64",
       encoders: ready ? ["videotoolbox"] : [],
-      capabilities: { virtualDisplay: true, pointerShape: ready, backgroundInput: ready },
+      capabilities: { pointerShape: ready, backgroundInput: ready },
       activeSessions: 0,
     });
     const client = {

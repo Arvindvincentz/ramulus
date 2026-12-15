@@ -999,6 +999,7 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
 
   it("discovers unregistered sibling Git worktrees in workspaceLocate and enforces scoped device roots", async () => {
     const { root, repoDir, host, app, client, workspaceId } = await setupHostWithGitRepo();
+    host.worktreeDiscovery.updateSettings({ ...host.repo.worktreeDiscoverySettings(), mode: "suggest" });
 
     // 1. Registered workspace file locate returns exact relativePath
     const appFile = join(repoDir, "app.ts");

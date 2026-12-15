@@ -864,6 +864,51 @@ it("shuts down the supervisor and drains its managed Host cleanly via authentica
   }
 });
 
+it("keeps the original Host serving when a versioned legacy supervisor cannot preflight the replacement", {
+  timeout: 20_000,
+}, async () => {
+  const home = mkdtempSync(join(tmpdir(), "ramulus-space-handoff-"));
+  const entry = join(home, "main.mjs");
+  writeFileSync(entry, `import ${JSON.stringify(testHostModuleUrl)};`);
+  const control = createLocalHostControl(entry, {
+    ...process.env,
+    RAMULUS_HOME: home,
+    RAMULUS_HOST_ENTRY: entry,
+    RAMULUS_HOST_URL: `http://127.0.0.1:${await allocFreePort()}`,
+    npm_node_execpath: process.execPath,
+  });
+  try {
+    const start = await control.review("start");
+    await control.apply(start);
+    await expect.poll(async () => (await control.operation(start.id))?.outcome, { timeout: 6000 }).toBe("complete");
+    const before = await control.status();
+    const discovery = readJson<Discovery>(discoveryPath(home))!;
+    delete discovery.hostDbPreflight;
+    writeJson(discoveryPath(home), discovery);
+    writeFileSync(
+      entry,
+      `if(process.argv[2]==="--preflight-host-db") {
+      console.error("Insufficient disk space for SQLite migration (need 510 MiB, available 500 MiB).");
+      process.exit(1);
+    } else await import(${JSON.stringify(testHostModuleUrl)});`,
+    );
+    await expect(control.reconcileBuild()).rejects.toThrow(/Insufficient disk space/);
+    const restart = await control.review("restart");
+    await expect(control.apply(restart)).rejects.toThrow(/Insufficient disk space/);
+    expect(await control.status()).toMatchObject({
+      state: "running",
+      connection: "connected",
+      instance: { id: before.instance!.id },
+      upgradeBlock: { failure: "storage_full", space: { requiredMiB: 510, availableMiB: 500 } },
+    });
+    expect(existsSync(join(home, "closing"))).toBe(false);
+    expect(readJson<Discovery>(discoveryPath(home))?.pid).toBe(discovery.pid);
+  } finally {
+    await stopTestSupervisor(home);
+    removeTestDir(home);
+  }
+});
+
 it("defers legacy supervisor replacement client-side while busy and replaces it cleanly once idle", {
   timeout: 25_000,
 }, async () => {

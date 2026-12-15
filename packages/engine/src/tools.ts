@@ -360,7 +360,7 @@ export const BUILTIN_TOOL_DEFINITIONS: EngineToolDefinition[] = [
   {
     name: "create_genui",
     description:
-      'Publish a persisted, interactive, Ramulus-themed HTML visual surface (ramulus-genui: chart, architecture/flow diagram, trade-off matrix, timeline, calculator, report, screenshot/video showcase, or interactive decision card) directly inside the conversation. Read-only and zero-approval; auto-archives local images/videos so history & mobile never break. Use when a visual gives clear clarity (>=3-option trade-off, metrics/trends, flows, >=2 screenshots/recordings, or clickable decision); skip for brief prose, 1-3 simple bullets, or plain edits, and avoid repeating card contents in prose. Place the returned `ref` line (`::genui{id="..." title="..."}`) on its own line outside code fences.',
+      'Publish a persisted, interactive, Ramulus-themed HTML visual surface (ramulus-genui: chart, architecture/flow diagram, trade-off matrix, timeline, calculator, report, screenshot/video showcase, or interactive decision card) directly inside the conversation. Read-only and zero-approval; auto-archives local images/videos so history & mobile never break. Use when a visual gives clear clarity (>=3-option trade-off, metrics/trends, flows, short video replays for animations or complex interactive flows, screenshots/comparisons for frontend or style changes, supporting images when visuals aid understanding, or clickable decision); skip for brief prose, 1-3 simple bullets, or plain edits, and avoid repeating card contents in prose. Place the returned `ref` line (`::genui{id="..." title="..."}`) on its own line outside code fences.',
     inputSchema: {
       type: "object",
       properties: {

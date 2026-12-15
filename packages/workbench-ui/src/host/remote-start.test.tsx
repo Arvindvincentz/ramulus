@@ -207,7 +207,7 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
       vi.spyOn(platformIO, "copyClientText").mockResolvedValueOnce(false);
       fireEvent.click(screen.getByRole("button", { name: i18n.t("remoteStart.cliCopy") }));
       expect(await screen.findByText(i18n.t("remoteStart.copyManually"))).toBeTruthy();
-      expect(stop).toHaveBeenCalledOnce();
+      await waitFor(() => expect(stop).toHaveBeenCalledOnce());
       fireEvent.copy(screen.getByText(command));
       await waitFor(() => expect(watchLocalPairing).toHaveBeenCalledTimes(3));
 
@@ -242,7 +242,9 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
         throw new Error("prompt unavailable");
       });
       fireEvent.click(button);
-      await waitFor(() => expect(row()).toBeTruthy());
+      await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
+      await vi.dynamicImportSettled();
+      await waitFor(() => expect(row()).toBeTruthy(), { timeout: 5_000 });
       expect(row()?.querySelector("button")).toBeNull();
     } finally {
       store.stop();

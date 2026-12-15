@@ -13,6 +13,7 @@ import {
   RELAY_CHALLENGE_PREFIX,
   RELAY_CTRL_PREFIX,
   RELAY_FRAME_BYTES,
+  RELAY_HOST_AUTH_HEADER,
   RELAY_HOST_FRAME_BYTES,
   RELAY_HOST_OFFLINE_CODE,
   RELAY_HOST_SESSIONS,
@@ -27,6 +28,7 @@ import {
   RELAY_TOKEN_PROTOCOL,
   type RelayRole,
   verifyRelayHostAuth,
+  verifyRelayHostFastAuth,
 } from "@ramulus/relay-transport";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import { RelayProvisioning, type RelayProvisioningOptions } from "./provisioning.ts";
@@ -81,6 +83,7 @@ interface DeviceLink {
   owner: Registration;
   device: WebSocket;
   deviceBp: DirectionBackpressure;
+  outboundBp: DirectionBackpressure;
   lastSeen: number;
   closed: boolean;
 }
@@ -155,17 +158,23 @@ function rawDataToString(data: RawData): string {
 
 function rawDataToUint8Array(data: RawData): Uint8Array<ArrayBuffer> {
   if (Buffer.isBuffer(data)) {
+    if (data.buffer instanceof ArrayBuffer) {
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
     const out = new Uint8Array(data.byteLength);
     out.set(data);
     return out;
   }
   if (Array.isArray(data)) {
     const joined = Buffer.concat(data);
+    if (joined.buffer instanceof ArrayBuffer) {
+      return new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength);
+    }
     const out = new Uint8Array(joined.byteLength);
     out.set(joined);
     return out;
   }
-  return new Uint8Array(data.slice(0));
+  return new Uint8Array(data);
 }
 
 function normalizePublicWebAppUrl(raw: string | null | undefined): string | null {
@@ -377,6 +386,7 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     if (link.closed) return;
     link.closed = true;
     clearBackpressure(link.deviceBp);
+    clearBackpressure(link.outboundBp);
     if (link.owner.devices.delete(link.sid)) {
       totalDeviceLinks = Math.max(0, totalDeviceLinks - 1);
     }
@@ -463,6 +473,63 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     }
   }
 
+  /**
+   * Forwards a Host frame to one Device without ever pausing the shared Host control WebSocket.
+   * Each Device tracks its own outbound stall monitor so one slow Device cannot deadlock siblings or pings.
+   */
+  function forwardToDevice(link: DeviceLink, wire: Uint8Array) {
+    const to = link.device;
+    if (to.readyState !== WebSocket.OPEN) {
+      closeDeviceLink(link, true, "device_write_stalled");
+      return;
+    }
+    if (to.bufferedAmount + wire.byteLength > hardBufferCap) {
+      closeDeviceLink(link, true, "device_write_stalled");
+      return;
+    }
+    const bp = link.outboundBp;
+    to.send(wire, { binary: true }, (error) => {
+      if (error) {
+        closeDeviceLink(link, true, "device_write_stalled");
+        return;
+      }
+      if (bp.paused && to.readyState === WebSocket.OPEN && to.bufferedAmount <= lowWaterMark) {
+        clearBackpressure(bp);
+      }
+    });
+    if (to.bufferedAmount >= highWaterMark) {
+      if (!bp.paused) {
+        bp.paused = true;
+        bp.lastBuffered = to.bufferedAmount;
+        bp.stalledSince = Date.now();
+      }
+      if (bp.timer === null) {
+        const poll = () => {
+          bp.timer = null;
+          if (link.closed || link.owner.closed || to.readyState !== WebSocket.OPEN) {
+            bp.paused = false;
+            return;
+          }
+          const buffered = to.bufferedAmount;
+          if (buffered <= lowWaterMark) {
+            bp.paused = false;
+            return;
+          }
+          if (buffered < bp.lastBuffered) {
+            bp.stalledSince = Date.now();
+          }
+          bp.lastBuffered = buffered;
+          if (Date.now() - bp.stalledSince >= backpressureTimeoutMs) {
+            closeDeviceLink(link, true, "device_write_stalled");
+            return;
+          }
+          bp.timer = setTimeout(poll, backpressurePollMs).unref();
+        };
+        bp.timer = setTimeout(poll, backpressurePollMs).unref();
+      }
+    }
+  }
+
   function registerHost(
     registrationKey: string,
     hostId: string,
@@ -491,156 +558,194 @@ export function createRelayServer(options: RelayServerOptions = {}) {
     };
     socket.once("close", onCloseBeforeAuth);
 
-    socket.once("message", (raw, binary) => {
-      if (settled) return;
-      if (binary) {
-        failAuth("invalid host auth");
+    const activateHost = (verifiedKey: string) => {
+      if (settled || socket.readyState !== WebSocket.OPEN) return;
+      if (pinnedPublicKey && pinnedPublicKey !== verifiedKey) {
+        failAuth("host key mismatch");
         return;
       }
-      const message = rawDataToString(raw);
-      void verifyRelayHostAuth(hostId, nonce, message)
+      const existing = registrations.get(registrationKey);
+      if (existing && existing.publicKey !== verifiedKey) {
+        failAuth("host key mismatch");
+        return;
+      }
+      settled = true;
+      clearTimeout(authTimer);
+      socket.off("close", onCloseBeforeAuth);
+
+      const owner: Registration = {
+        registrationKey,
+        hostId,
+        socket,
+        publicKey: verifiedKey,
+        nextSid: 1,
+        devices: new Map(),
+        hostBp: createBackpressureState(),
+        lastSeen: Date.now(),
+        closed: false,
+      };
+      registrations.set(registrationKey, owner);
+      if (existing) supersedeControlSocket(existing);
+
+      socket.on("message", (msgRaw, msgBinary) => {
+        owner.lastSeen = Date.now();
+        if (msgBinary) {
+          const bytes = rawDataToUint8Array(msgRaw);
+          const decoded = decodeSessionFrame(bytes);
+          if (!decoded) {
+            socket.terminate();
+            return;
+          }
+          const link = owner.devices.get(decoded.sid);
+          if (!link) {
+            if (socket.readyState === WebSocket.OPEN) {
+              socket.send(
+                encodeRelayControlMessage({
+                  type: "session.close",
+                  sid: decoded.sid,
+                  reason: "session_unknown",
+                }),
+                () => {},
+              );
+            }
+            return;
+          }
+          // Do NOT update `link.lastSeen` on Host->Device traffic so idleReaper still detects half-open dead Devices.
+          forwardToDevice(link, decoded.payload);
+          return;
+        }
+
+        const text = rawDataToString(msgRaw);
+        if (text === RELAY_PING) {
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(RELAY_PONG, (err) => {
+              if (err) socket.terminate();
+            });
+          }
+          return;
+        }
+        if (text === RELAY_PONG) return;
+
+        if (!text.startsWith(RELAY_CTRL_PREFIX)) {
+          socket.terminate();
+          return;
+        }
+        const controlMessage = parseRelayControlMessage(text);
+        if (!controlMessage) return;
+        if (controlMessage.type === "session.close") {
+          const link = owner.devices.get(controlMessage.sid);
+          if (link) closeDeviceLink(link, false, controlMessage.reason ?? "host_closed");
+          return;
+        }
+        webhookIngress.handleControlMessage(registrationKey, socket, controlMessage);
+      });
+
+      socket.once("close", () => {
+        owner.closed = true;
+        if (registrations.get(registrationKey) === owner) registrations.delete(registrationKey);
+        webhookIngress.onHostDisconnected(registrationKey, socket);
+        teardownHostDevices(owner);
+      });
+
+      socket.send(RELAY_READY);
+      const webAppUrl = resolveWebAppUrl(req);
+      socket.send(
+        encodeRelayControlMessage({
+          type: "session.meta",
+          region: regionLabel,
+          tier: "self_hosted",
+          quotaState: "ok",
+          ...(webAppUrl ? { webAppUrl } : {}),
+        }),
+      );
+      webhookIngress.onHostConnected(registrationKey, socket);
+    };
+
+    const startChallengeFlow = () => {
+      if (settled || socket.readyState !== WebSocket.OPEN) return;
+      socket.once("message", (raw, binary) => {
+        if (settled) return;
+        if (binary) {
+          failAuth("invalid host auth");
+          return;
+        }
+        const message = rawDataToString(raw);
+        void verifyRelayHostAuth(hostId, nonce, message)
+          .then((verifiedKey) => {
+            if (settled || socket.readyState !== WebSocket.OPEN) return;
+            if (!verifiedKey) {
+              failAuth("invalid host signature");
+              return;
+            }
+            activateHost(verifiedKey);
+          })
+          .catch(() => failAuth("invalid host auth"));
+      });
+      socket.send(`${RELAY_CHALLENGE_PREFIX}${nonce}`);
+    };
+
+    // Optional 0-extra-RTT Host fast authentication via signed timestamp header; falls back cleanly to challenge.
+    const rawFastAuth = req.headers[RELAY_HOST_AUTH_HEADER];
+    const fastAuthHeader = typeof rawFastAuth === "string" ? rawFastAuth : null;
+    if (fastAuthHeader) {
+      void verifyRelayHostFastAuth(hostId, fastAuthHeader)
         .then((verifiedKey) => {
           if (settled || socket.readyState !== WebSocket.OPEN) return;
-          if (!verifiedKey) {
-            failAuth("invalid host signature");
-            return;
-          }
-          if (pinnedPublicKey && pinnedPublicKey !== verifiedKey) {
-            failAuth("host key mismatch");
-            return;
-          }
-          const existing = registrations.get(registrationKey);
-          if (existing && existing.publicKey !== verifiedKey) {
-            failAuth("host key mismatch");
-            return;
-          }
-          settled = true;
-          clearTimeout(authTimer);
-          socket.off("close", onCloseBeforeAuth);
-
-          const owner: Registration = {
-            registrationKey,
-            hostId,
-            socket,
-            publicKey: verifiedKey,
-            nextSid: 1,
-            devices: new Map(),
-            hostBp: createBackpressureState(),
-            lastSeen: Date.now(),
-            closed: false,
-          };
-          registrations.set(registrationKey, owner);
-          if (existing) supersedeControlSocket(existing);
-
-          socket.on("message", (msgRaw, msgBinary) => {
-            owner.lastSeen = Date.now();
-            if (msgBinary) {
-              const bytes = rawDataToUint8Array(msgRaw);
-              const decoded = decodeSessionFrame(bytes);
-              if (!decoded) {
-                socket.terminate();
-                return;
-              }
-              const link = owner.devices.get(decoded.sid);
-              if (!link) {
-                if (socket.readyState === WebSocket.OPEN) {
-                  socket.send(
-                    encodeRelayControlMessage({
-                      type: "session.close",
-                      sid: decoded.sid,
-                      reason: "session_unknown",
-                    }),
-                    () => {},
-                  );
-                }
-                return;
-              }
-              link.lastSeen = owner.lastSeen;
-              forwardToPeer(
-                () => !owner.closed && !link.closed,
-                socket,
-                link.device,
-                owner.hostBp,
-                decoded.payload,
-                () => closeDeviceLink(link, true, "device_write_stalled"),
-              );
-              return;
-            }
-
-            const text = rawDataToString(msgRaw);
-            if (text === RELAY_PING) {
-              if (socket.readyState === WebSocket.OPEN) {
-                socket.send(RELAY_PONG, (err) => {
-                  if (err) socket.terminate();
-                });
-              }
-              return;
-            }
-            if (text === RELAY_PONG) return;
-
-            if (!text.startsWith(RELAY_CTRL_PREFIX)) {
-              socket.terminate();
-              return;
-            }
-            const controlMessage = parseRelayControlMessage(text);
-            if (!controlMessage) return;
-            if (controlMessage.type === "session.close") {
-              const link = owner.devices.get(controlMessage.sid);
-              if (link) closeDeviceLink(link, false, controlMessage.reason ?? "host_closed");
-              return;
-            }
-            webhookIngress.handleControlMessage(registrationKey, socket, controlMessage);
-          });
-
-          socket.once("close", () => {
-            owner.closed = true;
-            if (registrations.get(registrationKey) === owner) registrations.delete(registrationKey);
-            webhookIngress.onHostDisconnected(registrationKey, socket);
-            teardownHostDevices(owner);
-          });
-
-          socket.send(RELAY_READY);
-          const webAppUrl = resolveWebAppUrl(req);
-          socket.send(
-            encodeRelayControlMessage({
-              type: "session.meta",
-              region: regionLabel,
-              tier: "self_hosted",
-              quotaState: "ok",
-              ...(webAppUrl ? { webAppUrl } : {}),
-            }),
-          );
-          webhookIngress.onHostConnected(registrationKey, socket);
+          if (verifiedKey) activateHost(verifiedKey);
+          else startChallengeFlow();
         })
-        .catch(() => failAuth("invalid host auth"));
-    });
+        .catch(() => startChallengeFlow());
+      return;
+    }
 
-    socket.send(`${RELAY_CHALLENGE_PREFIX}${nonce}`);
+    startChallengeFlow();
   }
 
   function openDevice(owner: Registration, device: WebSocket) {
-    const sid = owner.nextSid;
-    owner.nextSid = owner.nextSid >= 0x7ffffff0 ? 1 : owner.nextSid + 1;
-    while (owner.devices.has(sid)) {
-      owner.nextSid = owner.nextSid >= 0x7ffffff0 ? 1 : owner.nextSid + 1;
+    let sid = owner.nextSid;
+    let attempts = 0;
+    while (owner.devices.has(sid) && attempts < RELAY_HOST_SESSIONS + 2) {
+      sid = sid >= 0x7ffffff0 ? 1 : sid + 1;
+      attempts++;
     }
+    if (owner.devices.has(sid)) {
+      device.close(RELAY_HOST_OFFLINE_CODE, "host_session_limit");
+      return;
+    }
+    owner.nextSid = sid >= 0x7ffffff0 ? 1 : sid + 1;
 
     const link: DeviceLink = {
       sid,
       owner,
       device,
       deviceBp: createBackpressureState(),
+      outboundBp: createBackpressureState(),
       lastSeen: Date.now(),
       closed: false,
     };
     owner.devices.set(sid, link);
     totalDeviceLinks++;
 
+    let sessionOpened = false;
+    const earlyFrames: Uint8Array[] = [];
+
+    const forwardDevicePayload = (payload: Uint8Array) => {
+      const tagged = encodeSessionFrame(sid, payload);
+      forwardToPeer(
+        () => !owner.closed && !link.closed,
+        device,
+        owner.socket,
+        link.deviceBp,
+        tagged,
+        () => closeDeviceLink(link, true, "host_write_stalled"),
+      );
+    };
+
     device.once("close", () => closeDeviceLink(link, true, "device_disconnected"));
     device.on("message", (raw, binary) => {
       const now = Date.now();
+      // Do NOT update `owner.lastSeen` on Device traffic so idleReaper still detects half-open dead Hosts.
       link.lastSeen = now;
-      owner.lastSeen = now;
       if (!binary) {
         const text = rawDataToString(raw);
         if (text === RELAY_PING) {
@@ -661,21 +766,27 @@ export function createRelayServer(options: RelayServerOptions = {}) {
         closeDeviceLink(link, true, "invalid_device_frame");
         return;
       }
-      const tagged = encodeSessionFrame(sid, payload);
-      forwardToPeer(
-        () => !owner.closed && !link.closed,
-        device,
-        owner.socket,
-        link.deviceBp,
-        tagged,
-        () => closeDeviceLink(link, true, "host_write_stalled"),
-      );
+      if (!sessionOpened) {
+        // Buffer up to 4 early frames arriving before `session.open` flush completes.
+        if (earlyFrames.length >= 4) {
+          closeDeviceLink(link, true, "early_frame_overflow");
+          return;
+        }
+        earlyFrames.push(payload.slice());
+        return;
+      }
+      forwardDevicePayload(payload);
     });
 
     owner.socket.send(encodeRelayControlMessage({ type: "session.open", sid }), (error) => {
       if (error) {
         closeDeviceLink(link, false, "host_offline", RELAY_HOST_OFFLINE_CODE);
         return;
+      }
+      sessionOpened = true;
+      for (const buffered of earlyFrames.splice(0)) {
+        if (link.closed || owner.closed) return;
+        forwardDevicePayload(buffered);
       }
       if (!link.closed && device.readyState === WebSocket.OPEN) {
         device.send(RELAY_READY);

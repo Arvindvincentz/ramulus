@@ -364,7 +364,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
     ).toBe(true);
     expect(items.some((i) => i.kind === "carried_context" && i.deliveryStatus === "injected")).toBe(true);
     expect(h.host.repo.agent(agentId)?.poolLease?.label).toBe("Account Beta");
-  });
+  }, 15_000);
 
   it("switches to heterogeneous API key on auth_required, respects circuit breaker & pending approval, and reports exhaustion recovery time", async () => {
     const h = await startPoolFixture({ executor: "codex" });

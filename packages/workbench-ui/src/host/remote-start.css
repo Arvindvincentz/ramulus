@@ -557,25 +557,6 @@
   font-size: var(--text-caption);
 }
 
-.conn-pop-relay-tip {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-nav);
-  background: var(--inset);
-  border: 1px solid var(--border-soft, var(--border));
-  font-size: var(--text-caption);
-  line-height: 1.45;
-  color: var(--secondary);
-}
-
-.conn-pop-relay-tip > .i {
-  flex: none;
-  margin-top: 2px;
-  color: var(--brand-accent);
-}
-
 @media (pointer: coarse) {
   .rs-connect .btn,
   .rs-card-acts .btn,

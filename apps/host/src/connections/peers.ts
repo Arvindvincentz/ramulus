@@ -42,7 +42,7 @@ import type {
   SchedulingCandidate,
   SchedulingRecommendation,
 } from "@ramulus/core";
-import { createRelayFetch, generateRelayKey, relayPublicKey } from "@ramulus/relay-transport";
+import { closeRelayFetch, createRelayFetch, generateRelayKey, relayPublicKey } from "@ramulus/relay-transport";
 import type { Executors } from "../application/agents/executors.ts";
 import { CommandError } from "../application/command-error.ts";
 import type { CommandStore } from "../application/ports.ts";
@@ -170,7 +170,7 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
     return keyPromise;
   };
   const directFetch = globalThis.fetch.bind(globalThis);
-  const relayFetches = new Map<string, typeof fetch>();
+  const relayFetches = new Map<string, { adapter: typeof fetch; getInner: () => Promise<typeof fetch> | null }>();
 
   return (route, hostId) => {
     if (route.kind !== "relay") return directFetch;
@@ -179,7 +179,7 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
     if (cached) {
       relayFetches.delete(cacheKey);
       relayFetches.set(cacheKey, cached);
-      return cached;
+      return cached.adapter;
     }
     let resolved: Promise<typeof fetch> | null = null;
     const adapter: typeof fetch = async (input, init) => {
@@ -200,10 +200,15 @@ function createMemoizedPeerRouteFetch(peersDir: string): RouteFetch {
       const fn = await resolved;
       return fn(input, init);
     };
-    relayFetches.set(cacheKey, adapter);
+    relayFetches.set(cacheKey, { adapter, getInner: () => resolved });
     if (relayFetches.size > MAX_MEMOIZED_RELAY_FETCHES) {
       const oldest = relayFetches.keys().next().value;
-      if (oldest !== undefined) relayFetches.delete(oldest);
+      if (oldest !== undefined) {
+        const evicted = relayFetches.get(oldest);
+        relayFetches.delete(oldest);
+        const inner = evicted?.getInner();
+        if (inner) void inner.then((fn) => closeRelayFetch(fn)).catch(() => {});
+      }
     }
     return adapter;
   };

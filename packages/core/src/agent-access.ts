@@ -25,7 +25,6 @@ export type AgentAccessSummary = z.infer<typeof AgentAccessSummary>;
 
 export const COMPUTER_CAPACITY_TAGS = [
   "computer:ready",
-  "display:virtual",
   "encoder:videotoolbox",
   "encoder:mf",
   "encoder:vaapi",
@@ -53,7 +52,7 @@ export const HostCapacitySnapshot = z.object({
   platform: z.object({
     os: z.string(),
     arch: z.string(),
-    /** Canonical computer tags: `computer:ready`, `display:virtual`, `encoder:videotoolbox`, `encoder:mf`, `encoder:vaapi`. */
+    /** Canonical computer tags: `computer:ready`, `encoder:videotoolbox`, `encoder:mf`, `encoder:vaapi`. */
     tags: z.array(z.string()),
   }),
 });

@@ -108,7 +108,6 @@ class FakeIpc extends EventEmitter {
       ...(this.mediaCapabilities
         ? {
             capabilities: {
-              virtualDisplay: true,
               pointerShape: true,
               backgroundInput: true,
               media: this.mediaCapabilities,
@@ -1002,13 +1001,13 @@ describe("MediaBroker Path C weak-network resilience", () => {
     const { ipc, broker, coordinator, actor, session } = await setupBroker({
       httpKeepaliveIntervalMs: 60_000,
     });
-    // Place the session on a negative-X virtual display (`x: -1280, y: 0, width: 1280, height: 800`).
+    // Place the session on a negative-X secondary display (`x: -1280, y: 0, width: 1280, height: 800`).
     const vdSession = {
       ...session,
       target: {
         ...session.target,
         id: "display:55",
-        kind: "virtual_display" as const,
+        kind: "display" as const,
         bounds: { x: -1280, y: 0, width: 1280, height: 800 },
       },
     };
@@ -1056,7 +1055,7 @@ describe("MediaBroker Path C weak-network resilience", () => {
       seq: 1,
     });
 
-    // Agent pose in global macOS screen points: center of virtual display (-640, 400) -> (0.5, 0.5).
+    // Agent pose in global macOS screen points: center of secondary display (-640, 400) -> (0.5, 0.5).
     ipc.emit("cursor.pose", {
       sessionId: session.id,
       actorId: "agent-codex",

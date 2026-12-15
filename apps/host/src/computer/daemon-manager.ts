@@ -5,10 +5,11 @@
 // or continues running after Desktop quits.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import { createComputerWarningForwarder } from "@ramulus/host-service/computer-stdio";
+import { reclaimDeadUnixSocket } from "@ramulus/host-service/ipc-endpoint";
 import { resolveRamulusPaths } from "@ramulus/host-service/paths";
 import { resolveExecutableComputerBinary } from "../extensions/computer.ts";
 import { defaultMediaSocketPath } from "./ipc-client.ts";
@@ -244,12 +245,17 @@ export function createHostComputerDaemonManager(
         await stopStaleDaemonAsync(binaryPath, socketPath, env);
         if (closed) return false;
       }
-      try {
-        rmSync(socketPath, { force: true });
-        rmSync(mediaSocketPath, { force: true });
-      } catch {
-        // Proceed; daemon bind will surface real errors.
+      const ctrlReclaim = await reclaimDeadUnixSocket(socketPath);
+      if (closed) return false;
+      if (ctrlReclaim === "live") {
+        consecutiveFailures = 0;
+        nextAllowedSpawnAt = 0;
+        return true;
       }
+      if (ctrlReclaim === "indeterminate") return false;
+      const mediaReclaim = await reclaimDeadUnixSocket(mediaSocketPath);
+      if (closed) return false;
+      if (mediaReclaim === "live" || mediaReclaim === "indeterminate") return false;
     }
 
     if (closed) return false;

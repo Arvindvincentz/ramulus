@@ -115,9 +115,9 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
   });
 
   it("enforces official Capacitor 8 config invariants for SystemBars, Keyboard, SplashScreen, and iOS UX", () => {
-    const lightSurface = PALETTE_CHROME_COLORS[DEFAULT_THEME_PALETTE].light.surface.toLowerCase();
-
-    expect(capacitorConfig.backgroundColor?.toLowerCase()).toBe(lightSurface);
+    // Omit static backgroundColor so native Light/Dark window & LaunchCanvas styles take effect on cold boot
+    // without flashing white in Dark OS before RamulusNativeChrome paints the active palette.
+    expect(capacitorConfig.backgroundColor).toBeUndefined();
     expect(capacitorConfig.ios?.contentInset).toBe("never");
     expect(capacitorConfig.ios?.allowsLinkPreview).toBe(false);
     // Dead Capacitor 7 android option must never reappear.
@@ -148,8 +148,23 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
 
     expect(lightStylesXml.toUpperCase()).toContain(`NAME="ANDROID:WINDOWBACKGROUND">${lightHex}<`);
     expect(lightStylesXml.toUpperCase()).toContain(`NAME="WINDOWSPLASHSCREENBACKGROUND">${lightHex}<`);
+    expect(lightStylesXml).toContain('<item name="android:windowLightStatusBar">true</item>');
     expect(darkStylesXml.toUpperCase()).toContain(`NAME="ANDROID:WINDOWBACKGROUND">${darkHex}<`);
     expect(darkStylesXml.toUpperCase()).toContain(`NAME="WINDOWSPLASHSCREENBACKGROUND">${darkHex}<`);
+    expect(darkStylesXml).toContain('<item name="android:windowLightStatusBar">false</item>');
+
+    const lightV29StylesPath = resolve(androidRoot, "res/values-v29/styles.xml");
+    const darkV29StylesPath = resolve(androidRoot, "res/values-night-v29/styles.xml");
+    expect(existsSync(lightV29StylesPath), "Missing Android values-v29/styles.xml").toBe(true);
+    expect(existsSync(darkV29StylesPath), "Missing Android values-night-v29/styles.xml").toBe(true);
+    const lightV29Xml = readFileSync(lightV29StylesPath, "utf8");
+    const darkV29Xml = readFileSync(darkV29StylesPath, "utf8");
+    expect(lightV29Xml).toContain('<item name="android:windowLightNavigationBar">true</item>');
+    expect(lightV29Xml).toContain('<item name="android:enforceStatusBarContrast">false</item>');
+    expect(lightV29Xml).toContain('<item name="android:enforceNavigationBarContrast">false</item>');
+    expect(darkV29Xml).toContain('<item name="android:windowLightNavigationBar">false</item>');
+    expect(darkV29Xml).toContain('<item name="android:enforceStatusBarContrast">false</item>');
+    expect(darkV29Xml).toContain('<item name="android:enforceNavigationBarContrast">false</item>');
   });
 
   it("wires first-party RamulusNativeChromePlugin properly in MainActivity, Java plugin, and ProGuard rules", () => {
@@ -176,7 +191,12 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     expect(chromePluginJava).toContain("ANDROID_SHOW_EASING");
     expect(chromePluginJava).toContain("ANDROID_HIDE_EASING");
     expect(chromePluginJava).toContain("__ramulusImeFrame");
+    expect(chromePluginJava).toContain("public void setAppearance(PluginCall call)");
     expect(chromePluginJava).toContain("public void setSystemChrome(PluginCall call)");
+    expect(chromePluginJava).toContain("protected void handleOnResume()");
+    expect(chromePluginJava).toContain("protected void handleOnConfigurationChanged(Configuration newConfig)");
+    expect(chromePluginJava).toContain("isSystemDarkMode(newConfig)");
+    expect(chromePluginJava).toContain("getDecorView().post(this::applyCurrentSystemChrome)");
     expect(chromePluginJava).toContain("public void getSafeAreaInsets(PluginCall call)");
     expect(chromePluginJava).toContain("RoundedCorner.POSITION_TOP_LEFT");
     expect(chromePluginJava).toContain("RoundedCorner.POSITION_BOTTOM_RIGHT");
@@ -194,6 +214,13 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     const pbxproj = readFileSync(resolve(mobileRoot, "ios/App/App.xcodeproj/project.pbxproj"), "utf8");
 
     expect(iosChromeSwift).toContain('public let jsName = "RamulusNativeChrome"');
+    expect(iosChromeSwift).toContain("@objc func setAppearance(_ call: CAPPluginCall)");
+    expect(iosChromeSwift).toContain("overrideUserInterfaceStyle");
+    expect(iosChromeSwift).toContain("setNeedsStatusBarAppearanceUpdate()");
+    expect(iosChromeSwift).toContain("UIApplication.didBecomeActiveNotification");
+    expect(iosChromeSwift).toContain("override public func viewDidAppear(_ animated: Bool)");
+    expect(iosChromeSwift).toContain("override public func traitCollectionDidChange(");
+    expect(iosChromeSwift).toContain("func handleSystemAppearanceChanged()");
     expect(iosChromeSwift).toContain("UIResponder.keyboardWillChangeFrameNotification");
     expect(iosChromeSwift).toContain("UIResponder.keyboardAnimationCurveUserInfoKey");
     expect(iosChromeSwift).toContain("UIResponder.keyboardAnimationDurationUserInfoKey");
@@ -203,7 +230,17 @@ describe("@ramulus/mobile native contract & anti-drift invariants", () => {
     expect(iosChromeSwift).toContain("UIAccessibility.isReduceTransparencyEnabled");
     expect(iosChromeSwift).toContain("reduceTransparencyStatusDidChangeNotification");
     expect(sceneDelegateSwift).toContain("RamulusBridgeViewController()");
+    expect(sceneDelegateSwift).toContain('UIColor(named: "LaunchCanvas")');
     expect(mainStoryboard).toContain('customClass="RamulusBridgeViewController"');
     expect(pbxproj).toContain("RamulusNativeChromePlugin.swift in Sources");
+
+    const launchCanvas = JSON.parse(
+      readFileSync(resolve(iosAppRoot, "Assets.xcassets/LaunchCanvas.colorset/Contents.json"), "utf8"),
+    ) as { colors: Array<{ appearances?: Array<{ value: string }>; color: { components: Record<string, string> } }> };
+    const darkCanvas = launchCanvas.colors.find((c) => c.appearances?.some((a) => a.value === "dark"));
+    const darkRgb = darkCanvas
+      ? `#${darkCanvas.color.components.red?.replace(/^0x/i, "")}${darkCanvas.color.components.green?.replace(/^0x/i, "")}${darkCanvas.color.components.blue?.replace(/^0x/i, "")}`.toUpperCase()
+      : "";
+    expect(darkRgb).toBe(PALETTE_CHROME_COLORS[DEFAULT_THEME_PALETTE].dark.surface.toUpperCase());
   });
 });

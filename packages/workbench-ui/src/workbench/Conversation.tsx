@@ -1,7 +1,7 @@
 // Agent conversation tab: streamlined thread without redundant pinned header bar,
 // optimistic send + immediate 0s timing, critically-damped auto-follow scroll with floating
 // jump-to-latest pill, and composer dock. Reads through the store; writes only through commands.
-import { cacheScopeKey } from "@ramulus/client";
+import { cacheScopeKey, newCommandId } from "@ramulus/client";
 import type {
   Agent,
   AttachmentRef,
@@ -414,9 +414,9 @@ function applyCssFindHighlights(scroller: HTMLElement, needles: readonly string[
 
 function entryHasItemId(entry: Entry, itemId: string): boolean {
   if (entry.id === itemId) return true;
-  if (entry.k === "tools") return entry.items.some((it) => it.id === itemId);
+  if (entry.k === "process") return entry.steps.some((step) => step.id === itemId);
   if (entry.k === "delegation") return entry.items.some((it) => it.id === itemId);
-  if (entry.k === "fold") return entry.entries.some((sub) => entryHasItemId(sub, itemId));
+  if (entry.k === "subagent") return entry.items.some((it) => it.id === itemId);
   return false;
 }
 
@@ -466,6 +466,32 @@ function collectLocalFindHits(
   const allowErr = scope === "all" || scope === "errors";
   const allowThink = scope === "all" || scope === "reasoning";
 
+  const matchToolItem = (it: ItemOf<"tool_call">) => {
+    if (!allowTools && !(allowErr && it.status === "failed")) return;
+    if (
+      test(it, () => {
+        const parts: string[] = [it.title, it.output];
+        const formattedIn = formatToolInput(it.input);
+        if (formattedIn) parts.push(formattedIn);
+        for (const loc of it.locations) parts.push(loc.path);
+        for (const nested of it.nestedCalls ?? []) {
+          parts.push(nested.name);
+          if (nested.summary) parts.push(nested.summary);
+          if (nested.error) parts.push(nested.error);
+        }
+        for (const d of it.diffs) {
+          parts.push(d.path);
+          if (d.patch) parts.push(d.patch);
+          if (d.oldText) parts.push(d.oldText);
+          if (d.newText) parts.push(d.newText);
+        }
+        return parts.join("\n");
+      })
+    ) {
+      out.push({ entryId: it.id, turnIndex: turnIndexById.get(it.turnId) ?? null });
+    }
+  };
+
   for (const e of entries) {
     switch (e.k) {
       case "user": {
@@ -508,30 +534,18 @@ function collectLocalFindHits(
         }
         break;
       }
-      case "tools": {
-        for (const it of e.items) {
-          if (!allowTools && !(allowErr && it.status === "failed")) continue;
-          if (
-            test(it, () => {
-              const parts: string[] = [it.title, it.output];
-              const formattedIn = formatToolInput(it.input);
-              if (formattedIn) parts.push(formattedIn);
-              for (const loc of it.locations) parts.push(loc.path);
-              for (const nested of it.nestedCalls ?? []) {
-                parts.push(nested.name);
-                if (nested.summary) parts.push(nested.summary);
-                if (nested.error) parts.push(nested.error);
-              }
-              for (const d of it.diffs) {
-                parts.push(d.path);
-                if (d.patch) parts.push(d.patch);
-                if (d.oldText) parts.push(d.oldText);
-                if (d.newText) parts.push(d.newText);
-              }
-              return parts.join("\n");
-            })
-          ) {
-            out.push({ entryId: it.id, turnIndex: turnIndexById.get(it.turnId) ?? null });
+      case "tool": {
+        matchToolItem(e.item);
+        break;
+      }
+      case "process": {
+        for (const step of e.steps) {
+          if (step.k === "think") {
+            if (allowThink && test(step.item, () => step.item.text)) {
+              out.push({ entryId: step.id, turnIndex: turnIndexById.get(step.item.turnId) ?? null });
+            }
+          } else {
+            matchToolItem(step.item);
           }
         }
         break;
@@ -622,10 +636,6 @@ function collectLocalFindHits(
         }
         break;
       }
-      case "fold": {
-        collectLocalFindHits(e.entries, matcher, scope, turnIndexById, out);
-        break;
-      }
     }
   }
   return out;
@@ -700,8 +710,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   );
   const isNativeSubagentEarly = Boolean(agent?.nativeSubagent);
   const canRun = !isNativeSubagentEarly && (!capabilities || capabilities.includes("operate"));
-  const canAnswer = live && (!capabilities || capabilities.includes("operate"));
-  const canStop = live && !isNativeSubagentEarly && (!capabilities || capabilities.includes("operate"));
+  const canOperate = !capabilities || capabilities.includes("operate");
+  const canAnswer = live && canOperate;
+  const canQueueAnswer = canOperate && connection !== "unauthorized";
+  const canStop = live && !isNativeSubagentEarly && canOperate;
   const transfers = useMemo(() => allAgents.filter((a) => !a.archived && a.forkOf === agentId), [allAgents, agentId]);
   const attentionWorkers = useMemo(() => {
     const out: Array<{
@@ -3118,18 +3130,54 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               );
             },
             answerPermission: (item: ItemOf<"permission_request">, optionId: string) => {
-              if (!canAnswer) return;
+              if (!canQueueAnswer) return;
+              const summaryLabel = item.options.find((o) => o.id === optionId)?.label ?? optionId;
+              const answerPayload = { kind: "permission" as const, optionId };
+              if (!liveRef.current || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+                outboxStore.getState().enqueueAnswer({
+                  agentId,
+                  requestId: item.requestId,
+                  answer: answerPayload,
+                  summaryLabel,
+                });
+                api.overlays.toast(t("conn.queuedOnReconnect"), { kind: "info" });
+                return;
+              }
+              const commandId = newCommandId();
               setBusyReq((s) => new Set(s).add(item.requestId));
-              void runCommand(api.host, "agent.answer", {
-                agentId,
-                requestId: item.requestId,
-                answer: { kind: "permission", optionId },
-              }).then((r) => {
+              void runCommand(
+                api.host,
+                "agent.answer",
+                {
+                  agentId,
+                  requestId: item.requestId,
+                  answer: answerPayload,
+                },
+                commandId,
+              ).then((r) => {
                 setBusyReq((s) => {
                   const n = new Set(s);
                   n.delete(item.requestId);
                   return n;
                 });
+                if (r.receipt === null && r.error) {
+                  // Preserve approval across transient Relay/network drops with the same idempotent commandId.
+                  outboxStore.getState().enqueueAnswer({
+                    id: commandId,
+                    agentId,
+                    requestId: item.requestId,
+                    answer: answerPayload,
+                    summaryLabel,
+                  });
+                  setReqErr((e) => {
+                    if (!(item.requestId in e)) return e;
+                    const n = { ...e };
+                    delete n[item.requestId];
+                    return n;
+                  });
+                  api.overlays.toast(t("conn.queuedOnReconnect"), { kind: "info" });
+                  return;
+                }
                 setReqErr((e) => {
                   const n = { ...e };
                   if (r.error) n[item.requestId] = r.error;
@@ -3347,6 +3395,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       agentIdentityWsPath,
       api,
       canAnswer,
+      canQueueAnswer,
       canRun,
       canStop,
       checkTurn,
@@ -3820,7 +3869,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       if (!cur) return;
       const targetEl = e.target instanceof Element ? e.target : null;
       // A hold may dispatch contextmenu before the browser marks the selected word.
-      if (isTouchContextMenu(e.nativeEvent) && targetEl?.closest("[data-msg-role], .work-commentary")) return;
+      if (isTouchContextMenu(e.nativeEvent) && targetEl?.closest("[data-msg-role]")) return;
       if (globalThis.getSelection?.()?.toString()) return;
       if (targetEl?.closest("input, textarea, [contenteditable='true'], a[href], .composer")) return;
 

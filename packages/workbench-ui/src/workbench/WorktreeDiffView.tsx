@@ -154,15 +154,27 @@ export function WorktreeDiffView({
 
   const worktreeDiff = host.client.worktreeDiff;
 
-  // 1. Overview stat query (when comparing the whole worktree, fetch file inventory first).
+  // 1. Overview stat query (piggybacks the first file's patch so initial open takes 1 RTT instead of 2).
   const overview = useHostResource<WorktreeDiffResult>(
     host,
     canRead && initialPath === null ? `wtdiff-stat:${baseWs}:${targetWs}:${compareMode}` : null,
-    (signal) => {
+    async (signal) => {
       if (!worktreeDiff) return Promise.reject(new Error("worktreeDiff unavailable"));
-      return worktreeDiff.call(host.client, baseWs, targetWs, { mode: compareMode, stat: true, signal });
+      const res = await worktreeDiff.call(host.client, baseWs, targetWs, {
+        mode: compareMode,
+        stat: true,
+        includeFirstPatch: true,
+        signal,
+      });
+      if (res.firstPatchPath && res.patch !== null) {
+        host.resources?.prime(`wtdiff:${baseWs}:${targetWs}:${compareMode}:${res.firstPatchPath}`, res, {
+          staleTimeMs: 5_000,
+          tags,
+        });
+      }
+      return res;
     },
-    { staleTimeMs: 5_000, tags, enabled: canFetch && initialPath === null },
+    { staleTimeMs: 5_000, tags, enabled: canFetch && initialPath === null, keepPreviousData: true },
   );
 
   const fileList = overview.data?.files ?? [];
@@ -180,7 +192,24 @@ export function WorktreeDiffView({
         signal,
       });
     },
-    { staleTimeMs: 5_000, tags, enabled: canFetch && Boolean(effectivePath) },
+    { staleTimeMs: 5_000, tags, enabled: canFetch && Boolean(effectivePath), keepPreviousData: true },
+  );
+
+  const prefetchWorktreeFile = useCallback(
+    (filePath: string) => {
+      if (!canFetch || !worktreeDiff || !filePath || !host.resources) return;
+      const key = `wtdiff:${baseWs}:${targetWs}:${compareMode}:${filePath}`;
+      const cached = host.resources.peek<WorktreeDiffResult>(key);
+      if (cached && !cached.stale) return;
+      void host.resources
+        .read<WorktreeDiffResult>(
+          key,
+          (signal) => worktreeDiff.call(host.client, baseWs, targetWs, { mode: compareMode, path: filePath, signal }),
+          { staleTimeMs: 5_000, tags },
+        )
+        .catch(() => {});
+    },
+    [baseWs, canFetch, compareMode, host.client, host.resources, tags, targetWs, worktreeDiff],
   );
 
   const activeData = patchResource.data ?? overview.data;
@@ -665,6 +694,8 @@ export function WorktreeDiffView({
                 aria-selected={active}
                 className={`wtdiff-file-chip${active ? " is-active" : ""}`}
                 title={f.path}
+                onPointerEnter={() => prefetchWorktreeFile(f.path)}
+                onFocus={() => prefetchWorktreeFile(f.path)}
                 onClick={() => {
                   setSelectedPath(f.path);
                   setActiveHunk(0);

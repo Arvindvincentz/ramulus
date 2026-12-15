@@ -181,8 +181,16 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     expect(decode(events).instanceId).toBe(host.identity.identity.instanceId);
     await events.body?.cancel();
 
+    // Direct routes also support piggybacking with either RELAY_INITIAL_READ header or CORS-safe ?initialRead= query.
+    const directCombined = await app.request(path, { headers });
+    expect(decode(directCombined)).toMatchObject({ nonce, sessionOk: true });
+    expect((await directCombined.json()).workspaces.map((ws: { id: string }) => ws.id)).toEqual([wsId]);
+    const directQueryCombined = await app.request(`${path}&initialRead=${encodeURIComponent(Routes.snapshot)}`, {
+      headers: device.headers,
+    });
+    expect(decode(directQueryCombined)).toMatchObject({ nonce, sessionOk: true });
+
     for (const plain of [
-      await app.request(path, { headers }, { relayPeer }),
       await relayApp.request(path, { headers }),
       await relayApp.request(path, { headers: { [RELAY_INITIAL_READ]: Routes.snapshot } }, { relayPeer }),
       await relayApp.request(path, { headers: { ...headers, [RELAY_INITIAL_READ]: Routes.commands } }, { relayPeer }),
@@ -242,7 +250,17 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     expect((await send({ sdp: "x".repeat(50 * 1024) })).status).toBe(413);
     expect(peer.answer).not.toHaveBeenCalled();
     expect((await send()).status).toBe(204);
-    expect(peer.answer).toHaveBeenCalledWith(device.grant, peer.key, offer.sdp, expect.any(AbortSignal));
+    expect(peer.answer).toHaveBeenCalledWith(
+      device.grant,
+      peer.key,
+      expect.objectContaining({
+        type: "offer",
+        sdp: offer.sdp,
+        grantId: offer.grantId,
+        instanceId: offer.instanceId,
+      }),
+      expect.any(AbortSignal),
+    );
     const generation = host.remoteAccess.natTraversalSignal;
     await host.remoteAccess.update({ allowNatTraversal: false });
     expect(host.remoteAccess.getConfig().allowNatTraversal).toBe(false);
@@ -794,5 +812,97 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     // pruneEvents with CAST(data AS BLOB) runs cleanly without error.
     expect(() => host.repo.pruneEvents(100, 1024 * 1024, 10)).not.toThrow();
     libSpy.mockRestore();
+  });
+
+  it("streams single-RTT /api/events?includeSnapshot=1 with initial snapshot or 304 snapshot-unchanged and Server-Timing", async () => {
+    const { app, authHeaders, wsId } = await setupHost();
+
+    const snapRes = await app.request("/api/snapshot?compact=1", { headers: authHeaders });
+    expect(snapRes.status).toBe(200);
+    expect(snapRes.headers.get("server-timing")).toMatch(/^app;dur=\d+(\.\d+)?$/);
+    const etag = snapRes.headers.get("etag")!;
+
+    // 1. Cold combined snapshot + live SSE stream
+    const coldAbort = new AbortController();
+    const coldRes = await app.request("/api/events?includeSnapshot=1&compact=1&deferHeavy=1", {
+      headers: { ...authHeaders, accept: "text/event-stream" },
+      signal: coldAbort.signal,
+    });
+    expect(coldRes.status).toBe(200);
+    expect(coldRes.headers.get("content-type")).toContain("text/event-stream");
+    const coldReader = coldRes.body!.getReader();
+    const decoder = new TextDecoder();
+    let coldText = "";
+    while (!coldText.includes("event: snapshot\n") || !coldText.includes(": connected\n\n")) {
+      const { value, done } = await coldReader.read();
+      if (done) break;
+      coldText += decoder.decode(value, { stream: true });
+    }
+    expect(coldText).toContain("event: snapshot\n");
+    const snapDataLine = coldText.split("\n").find((line) => line.startsWith("data: ") && line.includes(wsId));
+    expect(snapDataLine).toBeTruthy();
+    const snapPayload = JSON.parse(snapDataLine!.slice(6)) as {
+      etag: string;
+      snapshot: { workspaces: Array<{ id: string }> };
+    };
+    expect(snapPayload.etag).toBeTruthy();
+    expect(snapPayload.snapshot.workspaces.some((w) => w.id === wsId)).toBe(true);
+    coldAbort.abort();
+    await coldReader.cancel().catch(() => {});
+
+    // 2. Warm combined stream with matching If-None-Match emits snapshot-unchanged instead of full JSON
+    const warmAbort = new AbortController();
+    const warmRes = await app.request("/api/events?includeSnapshot=1&compact=1", {
+      headers: { ...authHeaders, accept: "text/event-stream", "if-none-match": etag },
+      signal: warmAbort.signal,
+    });
+    expect(warmRes.status).toBe(200);
+    const warmReader = warmRes.body!.getReader();
+    let warmText = "";
+    while (!warmText.includes("event: snapshot.unchanged\n")) {
+      const { value, done } = await warmReader.read();
+      if (done) break;
+      warmText += decoder.decode(value, { stream: true });
+    }
+    expect(warmText).toContain("event: snapshot.unchanged\n");
+    expect(warmText).not.toContain("event: snapshot\n");
+    warmAbort.abort();
+    await warmReader.cancel().catch(() => {});
+  });
+
+  it("handles POST /api/host/session/direct/ice trickle ICE batches only for bound Relay peers", async () => {
+    const { host, app, relayApp, wsId } = await setupHost({ relayRoute: true });
+    const device = await redeemDevice(host, [wsId], { relay: true });
+    const peer = {
+      key: randomBytes(32).toString("base64url"),
+      answer: vi.fn(async () => new Response(null, { status: 204 })),
+      addIceCandidates: vi.fn(async () =>
+        Response.json({
+          candidates: ["candidate:1 1 UDP 2122260223 192.168.1.2 50000 typ host"],
+          endOfCandidates: true,
+        }),
+      ),
+    };
+    const batch = {
+      sessionId: "ds-test-1",
+      grantId: device.grant.id,
+      instanceId: host.identity.identity.instanceId,
+      candidates: ["candidate:2 1 UDP 1686052607 203.0.113.5 51234 typ srflx"],
+      endOfCandidates: true,
+    };
+    const init = {
+      method: "POST",
+      headers: { ...device.headers, "content-type": "application/json" },
+      body: JSON.stringify(batch),
+    };
+    expect((await app.request(HostAccessRoutes.directIce, init, { relayPeer: peer })).status).toBe(403);
+    expect((await relayApp.request(HostAccessRoutes.directIce, init)).status).toBe(403);
+    const okRes = await relayApp.request(HostAccessRoutes.directIce, init, { relayPeer: peer });
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({
+      candidates: ["candidate:1 1 UDP 2122260223 192.168.1.2 50000 typ host"],
+      endOfCandidates: true,
+    });
+    expect(peer.addIceCandidates).toHaveBeenCalledWith(device.grant, peer.key, batch);
   });
 });

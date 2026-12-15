@@ -9,7 +9,7 @@
 1. **本地开发**时按[本地开发指南](../../../README.zh-CN.md#本地开发)启动项目。修改过程中先跑相关测试文件，想快速检查 lint 规则时用 `pnpm lint`。
 2. **提交前**运行 `pnpm verify:changed`，并按影响范围完成[对应验收](#验收分级)。这条命令包含 `pnpm check`，还会对相关包做类型检查和测试。共享契约或工具链改动范围较大、或 CI 不可用时，在本地运行 `pnpm verify` 检查全工作区。
 3. **检查提交内容**时先看 `git status --short`，只暂存本次改动，再运行 `git diff --cached` 和 `git diff --cached --check`。不要提交本地会话、日志和凭据。
-4. **推送短期任务分支，向 `main`（热修向 `release/*`）提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接和待验收项。合并后，确认目标提交已通过 `CI gate`，再按[发版指南](releases.md)操作。
+4. **推送短期任务分支，向 `main`（热修向 `release/*`）提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接、待验收项，并在适用时附带脱敏的视觉证据（见 [UI 验证](#ui-验证)：涉及动画、复杂交互、多步交互流程或动态视觉效果时最好附短视频；涉及前端或样式改动时最好附截图或前后对比；图片有助于理解时也建议配图）。合并后，确认目标提交已通过 `CI gate`，再按[发版指南](releases.md)操作。
 
 ### CI 覆盖范围
 
@@ -93,9 +93,9 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 | 级别 | 改动范围 | 最低验收要求 |
 | --- | --- | --- |
 | **T0 · 纯逻辑与契约** | 纯规则、Schema、模型、`i18n`、`native/computer/` 纯逻辑 crate | TS 跑 `pnpm verify:changed`，Rust 跑定向 `cargo test -p <crate>` + `cargo check -p ramulus-computer`，覆盖受影响消费方的边界/回归单测。 |
-| **T1 · 前端样式与 UI** | Workbench CSS、Token、主题、组件、布局、动效 | T0 + 真实渲染的多状态/多视口/多主题截图，逐张视觉核验，发现问题修复后复截。 |
+| **T1 · 前端样式与 UI** | Workbench CSS、Token、主题、组件、布局、动效 | T0 + 真实渲染的多状态/多视口/多主题截图，逐张视觉核验，发现问题修复后复截（涉及动画、复杂交互、多步交互流程或动态视觉效果时建议补录短视频）。 |
 | **T2 · 全链路功能** | UI / CLI ↔ Client SDK ↔ Host ↔ SQLite / FS / Git / SSE | T0（涉及 UI 时叠加 T1）+ 隔离真机实例端到端实测：真实入口操作、核验 UI/CLI 反馈与 Host 落盘/回执/SSE、刷新/重启持久化，以及至少一条负向或恢复路径。 |
-| **T3 · 原生壳边界** | Electron main/preload/毛玻璃/`<webview>`/本地服务管控、`native/computer` daemon/IPC/平台后端、Capacitor 插件 | 仅在改动确实触及原生壳边界时升级；必须在目标原生运行时实测（隔离 `--mode desktop` 优先由外层 `ramulus computer` 在虚拟显示器驱动，必要时回退 Cua；改动 `native/computer/` 时重编 debug 版 `ramulus-computer` 实测，仅改 TS 层则复用已有二进制；Mobile 使用项目内置 `pnpm accept:mobile` 驱动 Android 模拟器 / iOS 模拟器）；浏览器不能替代。 |
+| **T3 · 原生壳边界** | Electron main/preload/毛玻璃/`<webview>`/本地服务管控、`native/computer` daemon/IPC/平台后端、Capacitor 插件 | 仅在改动确实触及原生壳边界时升级；必须在目标原生运行时实测（隔离 `--mode desktop` 优先由外层 `ramulus computer` 在已确认的测试窗口中操作，必要时回退 Cua；改动 `native/computer/` 时重编 debug 版 `ramulus-computer` 实测，仅改 TS 层则复用已有二进制；Mobile 使用项目内置 `pnpm accept:mobile` 驱动 Android 模拟器 / iOS 模拟器）；浏览器不能替代。 |
 | **T4 · 外部 Agent 与真实回合** | Agent 适配器、流式回合、权限/提问转发、Fork、Skill+CLI、Worktree、编排、Native Sync | 确定性协议夹具、改动探测/目录时跑 `RAMULUS_LIVE_AGENTS=1` 握手，且在环境具备授权运行时与模型时跑通至少一次受控真实隔离回合。 |
 | **T5 · 恢复、多 Host 与 Relay** | SQLite 事务、命令回执、崩溃恢复、Worktree 围栏、设备配对/撤权、Relay/弱网 | 真实存储/进程切点中断恢复实测；仅在触及多 Host 配对/撤权、路由切换、跨 Host 调度或 Relay 故障恢复时升级使用 `--mode multi-host [--peers N] [--relay]`。 |
 
@@ -117,7 +117,7 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 | 目标 | 在 Ramulus 内首选（自举验收） | 回退方案（非 Ramulus 会话或外层驱动不可用/自测时） |
 | --- | --- | --- |
 | 开发态/生产态 H5（`pnpm accept:env`）、`fixtures.html`、DOM/CSS/布局 | 外层 `"$RAMULUS_CLI_BIN" browser`（`ramulus-browser`） | `agent-browser` |
-| 隔离 Electron 桌面端（`--mode desktop`，仅 T3 必要时）：毛玻璃、`<webview>`、原生焦点/IME/弹窗 | 外层 `"$RAMULUS_CLI_BIN" computer` 搭配 HiDPI 虚拟显示器（`ramulus-computer`） | Cua（`cua-driver`，后台优先） |
+| 隔离 Electron 桌面端（`--mode desktop`，仅 T3 必要时）：毛玻璃、`<webview>`、原生焦点/IME/弹窗 | 外层 `"$RAMULUS_CLI_BIN" computer` 在指定的测试窗口中后台操作（`ramulus-computer`） | Cua（`cua-driver`，后台优先） |
 | Capacitor 原生移动能力（`apps/mobile`，仅 T3 必要时） | 项目内置 `pnpm accept:mobile`（Android 模拟器 `adb`/`emulator` 与 iOS 模拟器 `xcrun simctl`，直连 `pnpm accept:env`） | 直接 `adb` / `xcrun simctl` / 真机 |
 
 当外观、布局、响应式、主题或交互体验属于结论的一部分时，必须实际查看渲染截图或实时画面，不能只凭 DOM 或无障碍树断言下结论：
@@ -127,7 +127,11 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 - **覆盖主题、材质与双语**：同时核查浅色与深色模式；修改配色或玻璃 Token 时抽检非默认色板与 `--tl: 0` / `prefers-reduced-transparency` 降级表现；涉及文案、顶栏或固定 `54px` 导航栏时检查 `zh-CN` 与 `en` 下的排版溢出。
 - **区分合成数据与真实页面**：`fixtures.html`（`pnpm --filter @ramulus/web build:fixtures`）适合高效覆盖多状态视觉矩阵，但只要涉及真实数据接线或 Electron 外观，仍须在真实 Host + Web/H5 或 Desktop 上复核。
 - **看图、修复、复截闭环**：对照 [DESIGN.zh-CN.md](../../../DESIGN.zh-CN.md) 与 [visual-checklist.md](../../../.agents/skills/ramulus-acceptance/references/visual-checklist.md) 逐张细看截图；发现视觉瑕疵立即修复并重新截图确认。
-- **直接发出验收截图**：凡视觉验证产出了截图，在验收回复中直接向用户展示关键最终截图（以及修复前后对比），不要只给文字结论。若当前对话环境明确支持内联 HTML 渲染，必须按该环境的 HTML 渲染规范将截图或对比页直接内联发出；否则在支持直接展示图片的环境中直接贴图，仅在纯文本环境中退回提供可读的仓库外文件路径（且不要在汇报前删除被引用的截图）。
+- **直接附带视觉证据（验收与 PR）**：按改动性质选择合适的视觉载体，不要只给文字结论，并确保内容已脱敏：
+  - **动画、复杂交互、多步交互流程或动态视觉效果**：最好录制并附带短视频或交互回放（实录或带标注的采帧回放；先正常倍速，必要时补慢放；若环境无法录制则说明原因并改附关键帧截图）。
+  - **前端、布局、主题或样式改动（静态视觉）**：最好附带关键最终截图（修复视觉缺陷时附修复前后对比）。
+  - **有助于增进理解的场景**：即使不限于纯样式改动，只要截图、标注图或示意图能帮助审阅者或用户更快理解流程、问题复现或方案差异，也建议顺手附图。
+  - 在 Ramulus 会话内优先使用 `ramulus-genui`（`data-rm-video` / `data-rm-showcase` / `data-rm-compare` / `data-rm-img`，传入精确绝对路径）展示视频与多图；若其他对话环境明确支持内联 HTML 渲染，按其规范直接内联发出；否则在支持直接展示媒体的环境中直接贴出，仅在纯文本环境中退回提供可读的仓库外文件路径（且不要在汇报前删除被引用的媒体文件）。
 
 ### 移动端原生 T3 验收矩阵（`apps/mobile`）
 
@@ -156,4 +160,4 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 
 ## 报告
 
-报告需包含改动面与命中的验收级别、被测源码与隔离环境、实际执行的命令与结果、全链路实测观测、视觉覆盖矩阵（表面 × 视口 × 主题 × 状态）、看图结论与关键最终截图（环境明确支持内联 HTML 渲染时按其规范内联发出，支持直接发图时直接贴图，否则给出可读的仓库外文件路径），以及所有未运行或受阻项。合成夹具、仅浏览器、桌面原生、移动原生与真实 Agent 的证据必须严格分开说明。
+报告需包含改动面与命中的验收级别、被测源码与隔离环境、实际执行的命令与结果、全链路实测观测、视觉覆盖矩阵（表面 × 视口 × 主题 × 状态）、看图结论与关键视觉证据——涉及动画、复杂交互、多步交互流程或动态视觉效果时附交互短视频，涉及前端与样式改动时附关键最终截图或前后对比，图片有助于理解时也建议配图（在 Ramulus 内优先通过 `ramulus-genui` 展示，其他环境明确支持内联 HTML 渲染时按其规范内联发出，支持直接发图/视频时直接贴出，否则给出可读的仓库外文件路径）——以及所有未运行或受阻项。合成夹具、仅浏览器、桌面原生、移动原生与真实 Agent 的证据必须严格分开说明。

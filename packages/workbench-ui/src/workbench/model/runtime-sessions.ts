@@ -70,10 +70,25 @@ export function computerSessionTitle(session: ComputerSession, fallback: string)
 
 export function toTerminalSessionView(term: TerminalInfo, t: T): RuntimeSessionView {
   const exitedError = !term.running && term.exitCode !== null && term.exitCode !== 0;
-  const tone: RuntimeSessionTone = term.running ? "running" : exitedError ? "error" : "idle";
-  const stateLabel = term.running
-    ? t("sessions.state.running")
-    : t("sessions.state.exited", { code: term.exitCode ?? 0 });
+  const activity = term.running ? term.activity : null;
+  const tone: RuntimeSessionTone = !term.running
+    ? exitedError
+      ? "error"
+      : "idle"
+    : activity?.state === "needs-input"
+      ? "attention"
+      : activity?.state === "running"
+        ? "acting"
+        : "running";
+  const stateLabel = !term.running
+    ? t("sessions.state.exited", { code: term.exitCode ?? 0 })
+    : activity?.state === "needs-input"
+      ? activity.summary?.trim() || t("term.agentNeedsInput")
+      : activity?.state === "running"
+        ? activity.summary?.trim() || t("term.agentWorking")
+        : activity?.unread
+          ? t("term.agentFinished")
+          : t("sessions.state.running");
   return {
     kind: "terminal",
     id: term.id,
@@ -81,13 +96,13 @@ export function toTerminalSessionView(term: TerminalInfo, t: T): RuntimeSessionV
     uri: formatRamulusUri({ kind: "terminal", terminalId: term.id }),
     icon: "term",
     title: terminalSessionTitle(term, t("tab.terminal")),
-    subtitle: term.command?.trim() || term.cwd?.trim() || stateLabel,
+    subtitle: activity?.summary?.trim() || term.command?.trim() || term.cwd?.trim() || stateLabel,
     workspaceId: term.workspaceId,
     agentId: term.agentId ?? null,
     ownerKind: term.ownerKind ?? "user",
     tone,
     stateLabel,
-    needsAttention: exitedError,
+    needsAttention: exitedError || activity?.state === "needs-input" || Boolean(activity?.unread),
     active: term.running,
     createdAt: term.createdAt ?? 0,
     updatedAt: term.lastActivityAt ?? term.updatedAt ?? term.createdAt ?? 0,

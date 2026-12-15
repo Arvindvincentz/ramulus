@@ -1,6 +1,7 @@
 // Local UI state: preferences, shell layout, window groups, drafts and folds. Persisted to localStorage
 // (only presentation state; Host data never lives here).
 
+import type { LowBandwidthMode } from "@ramulus/client";
 import {
   type AutoResumeSettings,
   BuiltinSkillsPolicy,
@@ -105,6 +106,10 @@ type SidebarGroupMode = "project" | "host";
 export type CompanionViewId = "talk" | "matters" | "triggers" | "workspace" | "settings";
 export type PlansSourceFilter = "all" | "workbench" | "companion";
 const COMPANION_VIEW_IDS: readonly CompanionViewId[] = ["talk", "matters", "triggers", "workspace", "settings"];
+const LOW_BANDWIDTH_MODES = ["auto", "on", "off"] as const;
+function isLowBandwidthMode(v: unknown): v is LowBandwidthMode {
+  return typeof v === "string" && (LOW_BANDWIDTH_MODES as readonly string[]).includes(v);
+}
 export const AGENT_SORTS = ["created", "recent", "attention", "name", "manual"] as const;
 export type AgentSort = (typeof AGENT_SORTS)[number];
 export const DEFAULT_AGENT_SORT: AgentSort = "created";
@@ -547,6 +552,8 @@ export interface Prefs {
   scrollDismissKeyboard: boolean;
   /** Show troubleshooting tips in the device connections panel (device-local). */
   showConnectionTips: boolean;
+  /** Weak-network data-saver mode (`"auto"` engages automatically on weak links, `"on"` forces saver, `"off"` disables). */
+  lowBandwidthMode: LowBandwidthMode;
   /** Display language preference (`"system"` follows OS/browser language, or explicit `"zh-CN"` / `"en"`). */
   locale: LocalePreference;
   /** Default opening behavior for Workbench jumps and auxiliary views (`split` vs `tab`, Settings › General). */
@@ -839,8 +846,6 @@ export interface ComputerLocalPrefs {
   clipboardSync: boolean;
   /** Canvas display scaling: fit whole screen, fill viewport, or 1:1 native pixels. */
   scaleMode: ComputerScaleModePref;
-  /** Automatically resize remote Virtual Display to match viewport dimensions on resize/rotation. */
-  autoMatchViewport: boolean;
   /** Automatically tuck the top HUD into a quiet Whisper Pill during active input in immersive mode. */
   autoHideHud: boolean;
   /** Horizontal dock anchor for the top HUD pill so users can keep remote macOS menus clear. */
@@ -872,7 +877,6 @@ function defaultComputerLocalPrefs(): ComputerLocalPrefs {
     shortcutsToRemote: true,
     clipboardSync: true,
     scaleMode: "fit",
-    autoMatchViewport: true,
     autoHideHud: true,
     hudAnchor: "center",
     modifierMap: "smart",
@@ -1057,6 +1061,7 @@ export function defaultPrefs(): Prefs {
     hapticsEnabled: true,
     scrollDismissKeyboard: true,
     showConnectionTips: true,
+    lowBandwidthMode: "auto",
     locale: DEFAULT_LOCALE_PREFERENCE,
     openMode: "split",
     tabRows: 2,
@@ -1354,6 +1359,7 @@ function sanitizePrefs(raw: unknown, fallback: Prefs = defaultPrefs()): Prefs {
     scrollDismissKeyboard:
       typeof p.scrollDismissKeyboard === "boolean" ? p.scrollDismissKeyboard : fallback.scrollDismissKeyboard,
     showConnectionTips: typeof p.showConnectionTips === "boolean" ? p.showConnectionTips : fallback.showConnectionTips,
+    lowBandwidthMode: isLowBandwidthMode(p.lowBandwidthMode) ? p.lowBandwidthMode : fallback.lowBandwidthMode,
     locale,
     openMode: isOpenMode(p.openMode) ? p.openMode : fallback.openMode,
     tabRows: p.tabRows === 1 || p.tabRows === 2 || p.tabRows === 3 ? p.tabRows : fallback.tabRows,
@@ -1799,6 +1805,7 @@ const PERSISTED_KEYS = Object.keys(PERSISTED_KEY_MAP) as PersistedKey[];
 const PERSIST_VERSION = 1;
 const PERSIST_DEBOUNCE_MS = 300;
 const MAX_OPEN_KEYS = 250;
+const MAX_THREAD_OPEN_KEYS = 200;
 
 function safeLocalStorage(): Storage | null {
   try {
@@ -1811,9 +1818,22 @@ function safeLocalStorage(): Storage | null {
 function boundOpenMap(open: Record<string, boolean>): Record<string, boolean> {
   const keys = Object.keys(open);
   if (keys.length <= MAX_OPEN_KEYS) return open;
-  const keep = keys.slice(keys.length - MAX_OPEN_KEYS);
+  // Bound volatile `thread:` disclosure toggles separately so browsing long conversations
+  // never evicts the user's sidebar project/workspace/agent tree expansion preferences.
+  const structural: string[] = [];
+  const threadKeys: string[] = [];
+  for (const k of keys) {
+    if (k.startsWith("thread:")) threadKeys.push(k);
+    else structural.push(k);
+  }
+  const keepStructural =
+    structural.length > MAX_OPEN_KEYS ? structural.slice(structural.length - MAX_OPEN_KEYS) : structural;
+  const keepThread =
+    threadKeys.length > MAX_THREAD_OPEN_KEYS ? threadKeys.slice(threadKeys.length - MAX_THREAD_OPEN_KEYS) : threadKeys;
+  if (keepStructural.length + keepThread.length === keys.length) return open;
   const bounded: Record<string, boolean> = {};
-  for (const k of keep) bounded[k] = open[k] as boolean;
+  for (const k of keepStructural) bounded[k] = open[k] as boolean;
+  for (const k of keepThread) bounded[k] = open[k] as boolean;
   return bounded;
 }
 
@@ -2051,8 +2071,6 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
         p.computerPrefs?.scaleMode === "fill" || p.computerPrefs?.scaleMode === "actual"
           ? p.computerPrefs.scaleMode
           : "fit",
-      autoMatchViewport:
-        typeof p.computerPrefs?.autoMatchViewport === "boolean" ? p.computerPrefs.autoMatchViewport : true,
       autoHideHud: typeof p.computerPrefs?.autoHideHud === "boolean" ? p.computerPrefs.autoHideHud : true,
       hudAnchor:
         p.computerPrefs?.hudAnchor === "left" || p.computerPrefs?.hudAnchor === "right"

@@ -152,23 +152,69 @@ export const HostIdentity = z.object({
 });
 export type HostIdentity = z.infer<typeof HostIdentity>;
 
+export const DirectFailureReason = z.enum([
+  "nat_blocked",
+  "symmetric_nat",
+  "udp_blocked",
+  "slower_than_relay",
+  "host_unsupported",
+  "timeout",
+  "webrtc_unavailable",
+  "signaling_error",
+]);
+export type DirectFailureReason = z.infer<typeof DirectFailureReason>;
+
+/**
+ * Tailscale `netcheck`-style NAT mapping classification derived locally from gathered
+ * STUN reflexive (`srflx`) ICE candidates across multiple STUN servers at zero extra packet cost.
+ */
+export const NatMappingProfile = z.enum(["easy", "hard_symmetric", "udp_blocked", "unknown"]);
+export type NatMappingProfile = z.infer<typeof NatMappingProfile>;
+
+export const HostProofDirectCapabilities = z.object({
+  dtlsBound: z.boolean().optional(),
+  trickleIce: z.boolean().optional(),
+  dtls13: z.boolean().optional(),
+});
+export type HostProofDirectCapabilities = z.infer<typeof HostProofDirectCapabilities>;
+
+export const HostProofRelayCapabilities = z.object({
+  muxPing: z.boolean().optional(),
+  eventsSnapshot: z.boolean().optional(),
+  terminalDuplex: z.boolean().optional(),
+  sseCompress: z.boolean().optional(),
+  noiseIkKey: Key.optional(),
+  noiseIkSig: Key.optional(),
+});
+export type HostProofRelayCapabilities = z.infer<typeof HostProofRelayCapabilities>;
+
 export const HostProof = HostIdentity.extend({
   nonce: AccessSecret,
   signature: Key,
   sessionOk: z.boolean().optional(),
   /** Only advertised inside an authenticated Relay session. Absent on older Hosts. */
   natTraversal: z.boolean().optional(),
+  /** Optional direct-path capabilities advertised by newer Hosts. */
+  directCapabilities: HostProofDirectCapabilities.optional(),
+  /** Optional transport capabilities advertised by newer Hosts for 0-RTT & single-stream boot. */
+  relayCapabilities: HostProofRelayCapabilities.optional(),
 });
 export type HostProof = z.infer<typeof HostProof>;
 
 export const DIRECT_CHANNEL_LABEL = "ramulus-direct-v1";
-/** Optional headers on the paired Relay identity exchange. Older Hosts return a standalone proof. */
+/** Optional headers on the paired identity exchange. Older Hosts return a standalone proof. */
 export const RELAY_INITIAL_READ = "x-ramulus-initial-read";
 export const RELAY_INITIAL_PROOF = "x-ramulus-initial-proof";
+export const RELAY_PROOF_NONCE = "x-ramulus-proof-nonce";
+export const RELAY_SSE_COMPRESS = "x-ramulus-sse-compress";
 
 /** A data channel does not confer permission to switch either viewer or negotiate another peer. */
 export function supportsDirectTransport(path: string): boolean {
-  return path !== HostAccessRoutes.directOffer && !/^\/api\/(?:computer|browser)(?:\/|$)/.test(path);
+  return (
+    path !== HostAccessRoutes.directOffer &&
+    path !== HostAccessRoutes.directIce &&
+    !/^\/api\/(?:computer|browser)(?:\/|$)/.test(path)
+  );
 }
 
 // Negotiate only one reliable data channel. Viewer media has separate authorization.
@@ -182,8 +228,48 @@ const directSdp = z
     const media = lines.filter((line) => line.startsWith("m="));
     return media.length === 1 && /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/.test(media[0] ?? "");
   });
-export const DirectOffer = z.object({ type: z.literal("offer"), sdp: directSdp, instanceId: Id, grantId: Id });
-export const DirectAnswer = z.object({ type: z.literal("answer"), sdp: directSdp });
+export const DirectTransportMode = z.enum(["noise", "dtls-bound"]);
+export type DirectTransportMode = z.infer<typeof DirectTransportMode>;
+
+export const DirectOffer = z.object({
+  type: z.literal("offer"),
+  sdp: directSdp,
+  instanceId: Id,
+  grantId: Id,
+  mode: DirectTransportMode.optional(),
+  trickle: z.boolean().optional(),
+  clientBinding: AccessSecret.optional(),
+});
+export type DirectOffer = z.infer<typeof DirectOffer>;
+export const DirectAnswer = z.object({
+  type: z.literal("answer"),
+  sdp: directSdp,
+  mode: DirectTransportMode.optional(),
+  sessionId: Id.optional(),
+  channelBinding: AccessSecret.optional(),
+});
+export type DirectAnswer = z.infer<typeof DirectAnswer>;
+
+const directCandidateLine = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine((line) => /^(?:a=)?candidate:/.test(line.trim()));
+
+export const DirectIceBatch = z.object({
+  sessionId: Id,
+  instanceId: Id,
+  grantId: Id,
+  candidates: z.array(directCandidateLine).max(32),
+  endOfCandidates: z.boolean().optional(),
+});
+export type DirectIceBatch = z.infer<typeof DirectIceBatch>;
+
+export const DirectIceResponse = z.object({
+  candidates: z.array(directCandidateLine).max(32),
+  endOfCandidates: z.boolean().optional(),
+});
+export type DirectIceResponse = z.infer<typeof DirectIceResponse>;
 
 export function hostProofPayload(identity: HostIdentity, nonce: string): Uint8Array<ArrayBuffer> {
   return new TextEncoder().encode(
@@ -534,6 +620,7 @@ export const HostAccessRoutes = {
   device: (id: string) => `/api/host/devices/${encodeURIComponent(id)}`,
   session: "/api/host/session",
   directOffer: "/api/host/session/direct",
+  directIce: "/api/host/session/direct/ice",
   rotate: "/api/host/session/rotate",
   receipt: (id: string) => `/api/receipts/${encodeURIComponent(id)}`,
 } as const;

@@ -18,7 +18,7 @@ order: 1
 - **ネイティブかつ低侵襲な Agent 統合** — **18種類の組み込み外部 Agent**（Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI、Grok Build、GitHub Copilot CLI、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Cline、Oh My Pi、Goose、Devin、Qoder、DeepSeek Harness）に対応するファーストクラスのアダプターに加え、**Custom ACP Agents**と公式**ACP Registry**もサポートしています。Native Syncを明示的に有効化しない限り、`~/.claude`や`~/.codex`、リポジトリを勝手に書き換えることはありません。
 - **単一の Host 権限境界、4つのクライアントサーフェス** — Electron Desktop、Capacitor iOS/Android Mobile、Vite PWA Web/H5、`ramulus` CLIのすべてが、同一の型付き`@ramulus/client` SDKを使い、HTTPおよびServer-Sent Events（SSE）経由で**Host**と通信します。
 - **単なるチャットタブではない本格的なオーケストレーション** — `Project → Workspace / Worktree → Agent`の階層で作業を整理し、再帰的な子AgentやDAGタスクを生成できます。Coordination Graphで依存関係を可視化し、ネイティブまたはコンテキスト引き継ぎによる会話のフォーク（Fork）、さらにはPlansによる無人スケジュール実行にも対応しています。
-- **内蔵ブラウザとネイティブデスクトップ操作基盤** — **Ramulus Browser**（`@eN`スナップショット、Co-Pilot、モバイルキャンバス引き継ぎ）でWebアプリを検証・自動操作でき、MITライセンスのRust製ネイティブドライバー**Ramulus Computer**を使って仮想HiDPIディスプレイ上のGUIアプリも安全に操作できます。
+- **内蔵ブラウザとネイティブデスクトップ操作基盤** — **Ramulus Browser**（`@eN`スナップショット、Co-Pilot、モバイルキャンバス引き継ぎ）でWebアプリを検証・自動操作でき、MITライセンスのRust製ネイティブドライバー**Ramulus Computer**を使って既存のウィンドウやディスプレイを操作できます。
 - **デフォルトでローカルファースト＆プライベート** — コード、会話ログ、SQLiteデータベース（`host.db`）、OSキーチェーン保護下の`SecretVault`はすべてご自身のマシンに保持されます。リモートアクセスはLAN、Tailscale、またはセルフホスト型のNoiseエンドツーエンド暗号化Relayに対応し、中継サーバーが平文トラフィックを読むことは決してありません。
 
 ## 目的別ガイド

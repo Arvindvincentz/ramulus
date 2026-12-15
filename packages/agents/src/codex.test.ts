@@ -1086,6 +1086,80 @@ rl.on("line", (line) => {
     });
   });
 
+  it("generates and persists Codex thread titles via thread/sample + thread/name/set with fallbacks and pre-open buffering", async () => {
+    // 1. Pre-open buffered thread/name/updated notification is preserved after thread/start resolves.
+    const pre = await open({ FAKE_CODEX_PRE_TITLE: "Buffered Codex Title" });
+    expect(await pre.events.waitFor("session.title")).toEqual({
+      type: "session.title",
+      title: "Buffered Codex Title",
+      source: "native",
+    });
+    await pre.session.close();
+
+    // 2. Post-turn generateTitle samples via thread/sample, sanitizes, and writes back via thread/name/set without echo loops.
+    const gen = await open({ FAKE_CODEX_SAMPLE_TITLE: '  "Explain SQLite WAL Concurrency"  ' });
+    await gen.session.send(text("simple"));
+    await gen.events.waitFor("turn.done");
+    expect(await gen.session.generateTitle?.("Explain SQLite WAL", "WAL uses a log.")).toBe(
+      "Explain SQLite WAL Concurrency",
+    );
+    const sampleReq = gen.fx.inbound().find((f) => f.method === "thread/sample") as {
+      params?: { threadId?: string; expectedTurnId?: string; disableMcp?: boolean; stream?: boolean; effort?: string };
+    };
+    expect(sampleReq?.params).toMatchObject({
+      threadId: gen.session.nativeRef()?.nativeId,
+      expectedTurnId: "turn-1",
+      disableMcp: true,
+      stream: false,
+      effort: "low",
+    });
+    const persistedReq = gen.fx.inbound().find((f) => f.method === "thread/name/set") as {
+      params?: { threadId?: string; name?: string };
+    };
+    expect(persistedReq?.params).toEqual({
+      threadId: gen.session.nativeRef()?.nativeId,
+      name: "Explain SQLite WAL Concurrency",
+    });
+    // Echoed thread/name/updated with identical name must be deduplicated.
+    expect(gen.events.of("session.title")).toEqual([]);
+    await gen.session.close();
+
+    // 3. Model rejecting `effort: "low"` retries once without effort and succeeds.
+    const noEffort = await open({
+      FAKE_CODEX_SAMPLE_TITLE: "Audit Worktree Sync",
+      FAKE_CODEX_SAMPLE_REJECT_EFFORT: "1",
+    });
+    await noEffort.session.send(text("simple"));
+    await noEffort.events.waitFor("turn.done");
+    expect(await noEffort.session.generateTitle?.("Audit worktree sync")).toBe("Audit Worktree Sync");
+    const sampleCalls = noEffort.fx.inbound().filter((f) => f.method === "thread/sample");
+    expect(sampleCalls).toHaveLength(2);
+    expect((sampleCalls[1]?.params as { effort?: string })?.effort).toBeUndefined();
+    await noEffort.session.close();
+
+    // 4. Older Codex binary without thread/sample returns null gracefully and latches unsupported.
+    const unsup = await open();
+    await unsup.session.send(text("simple"));
+    await unsup.events.waitFor("turn.done");
+    expect(await unsup.session.generateTitle?.("Anything")).toBeNull();
+    expect(await unsup.session.generateTitle?.("Anything again")).toBeNull();
+    expect(unsup.fx.inbound().filter((f) => f.method === "thread/sample")).toHaveLength(1);
+    await unsup.session.close();
+
+    // 5. Concurrent setTitle() while thread/sample is in flight discards stale generated title.
+    const race = await open({ FAKE_CODEX_SAMPLE_TITLE: "Stale Sampled Title", FAKE_CODEX_SAMPLE_DELAY_MS: "80" });
+    await race.session.send(text("simple"));
+    await race.events.waitFor("turn.done");
+    const genPromise = race.session.generateTitle?.("Race prompt");
+    await new Promise((r) => setTimeout(r, 15));
+    expect(await race.session.setTitle?.("Manual User Title")).toBe(true);
+    expect(await genPromise).toBeNull();
+    const setCalls = race.fx.inbound().filter((f) => f.method === "thread/name/set");
+    expect(setCalls).toHaveLength(1);
+    expect((setCalls[0]?.params as { name?: string })?.name).toBe("Manual User Title");
+    await race.session.close();
+  });
+
   it("captures Codex skills/list into SkillDiscoveryEntry[] on session.listDiscoveredSkills() and SlashCommandCatalog", async () => {
     const { fx, adapter, session, events } = await open();
     await events.waitFor("commands.updated");

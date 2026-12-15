@@ -48,7 +48,7 @@ function useComputerCommands(): PaletteItem[] {
         group: "rail.computer",
         label: `${t("rail.computer")} · ${sess.target.label}`,
         sub: t(`computer.state.${sess.state}`),
-        icon: sess.target.kind === "virtual_display" ? "deck" : "monitor",
+        icon: "monitor",
         run: () => {
           openSession(sess.id);
           api.go("computer");

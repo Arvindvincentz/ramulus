@@ -230,6 +230,7 @@ export const WorktreeDiffResult = z.object({
     }),
   ),
   patch: z.string().nullable(),
+  firstPatchPath: z.string().optional(),
   targetDirtyFiles: z.array(z.string()),
 });
 export type WorktreeDiffResult = z.infer<typeof WorktreeDiffResult>;

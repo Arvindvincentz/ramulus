@@ -414,6 +414,7 @@ describe("Desktop renderer bridge", () => {
       "onNotificationClick",
       "onOpenFile",
       "onPowerResume",
+      "onPowerSuspend",
       "onQuickEntrySubmit",
       "onTrayAction",
       "onWebviewShortcut",
@@ -512,6 +513,16 @@ describe("Desktop renderer bridge", () => {
     await expect(native.invoke("ramulus:system-permissions-test-local-network", { host: "10.0.0.1" })).rejects.toThrow(
       "Invalid local network test target",
     );
+    await expect(native.invoke("ramulus:system-permissions-reset", "invalid_perm")).rejects.toThrow(
+      "Invalid system permission id",
+    );
+    if (process.platform === "darwin") {
+      await expect(bridge.systemPermissions.resetPermission?.("local_network")).resolves.toEqual({
+        id: "local_network",
+        ok: false,
+        message: "not_resettable",
+      });
+    }
     await expect(bridge.refreshComputerRuntime()).resolves.toBe(false);
     await bridge.revealPath(workspace);
     expect(native.effects.reveal).toHaveBeenCalledExactlyOnceWith(workspace);
@@ -721,6 +732,7 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.systemPermissions.request("microphone")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.openSettings("full_disk_access")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.testLocalNetwork("192.168.1.1:80")).rejects.toThrow("untrusted sender");
+      await expect(bridge.systemPermissions.resetPermission?.("screen_recording")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.relaunchApp?.()).rejects.toThrow("untrusted sender");
       await expect(bridge.refreshComputerRuntime()).rejects.toThrow("untrusted sender");
       await expect(bridge.revealPath(workspace)).rejects.toThrow("untrusted sender");
@@ -741,6 +753,7 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.desktop.exportDiagnostics()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.status()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.check()).rejects.toThrow("untrusted sender");
+      await expect(bridge.desktop.updater.download?.("stable", "1.0.0")).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.install()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.dismiss?.()).rejects.toThrow("untrusted sender");
       await expect(bridge.consumePendingDeepLinks()).rejects.toThrow("untrusted sender");
@@ -962,7 +975,7 @@ describe("Desktop renderer bridge", () => {
       launchAtLogin: true,
       quickEntryShortcut: "CmdOrCtrl+Shift+Space",
       updateChannel: "beta",
-      updateMode: "auto",
+      updateMode: "notify",
       updatePausedUntil: 0,
       showTrayCount: true,
       keepAwakeMode: "off",

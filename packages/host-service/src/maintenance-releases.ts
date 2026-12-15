@@ -70,6 +70,8 @@ interface BuildManifest {
   schemaVersion: number;
   hostEntry: string;
   supervisor: string;
+  ptyHolder?: string | null;
+  agentHolder?: string | null;
   releaseVersion?: string;
   distribution?: "desktop" | "npm";
   desktopHostProtocol?: number;
@@ -160,6 +162,10 @@ function inspectBuild(config: ServiceConfig, entry: string, version: string) {
         manifest.distribution !== (bundled ? "desktop" : "npm"))) ||
     manifest.hostEntry !== fileRevision(entry) ||
     manifest.supervisor !== supervisorRevision ||
+    (typeof manifest.ptyHolder === "string" &&
+      manifest.ptyHolder !== fileRevision(join(root, "host/pty-holder.mjs"))) ||
+    (typeof manifest.agentHolder === "string" &&
+      manifest.agentHolder !== fileRevision(join(root, "host/agent-holder.mjs"))) ||
     realpathSync(root) !== root
   )
     throw new ReleaseError("integrity");

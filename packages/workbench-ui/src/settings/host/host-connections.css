@@ -1117,6 +1117,77 @@
   gap: 5px;
 }
 
+.host-route-standby-pill {
+  color: var(--secondary);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+.host-metric-sub {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  line-height: 1.3;
+}
+.host-metric-sub[data-quality="poor"],
+.host-metric-sub[data-quality="degraded"] {
+  color: var(--status-attention);
+}
+.host-netcheck-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-nav);
+  background: var(--inset);
+  border: 1px solid var(--border-soft, var(--border));
+}
+.host-netcheck-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px 12px;
+  align-items: start;
+}
+.host-netcheck-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.host-netcheck-cell > small {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  line-height: 1.3;
+}
+.host-netcheck-cell > b {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  line-height: 1.35;
+}
+.host-netcheck-cell > b[data-nat="easy"] {
+  color: var(--status-live);
+}
+.host-netcheck-cell > b[data-nat="hard_symmetric"],
+.host-netcheck-cell > b[data-nat="udp_blocked"] {
+  color: var(--status-attention);
+}
+.host-netcheck-bw-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.host-netcheck-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+.host-netcheck-foot > .i {
+  color: var(--status-live);
+}
+
 .host-route-live-dot {
   width: 6px;
   height: 6px;

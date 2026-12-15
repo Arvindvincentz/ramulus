@@ -219,8 +219,15 @@ describe("Host native session title lifecycle", () => {
       }
     });
 
-    // Placeholder title must be ignored.
+    // Placeholder and injected prompt titles must be ignored.
     session.emit({ type: "session.title", title: "New session - 2026-12-04T02:00:00.000Z", source: "native" });
+    session.emit({
+      type: "session.title",
+      title: "<ramulus-library-context>\n## Ramulus Environment\n- Env: Host This Mac",
+      source: "native",
+    });
+    session.emit({ type: "session.title", title: "## Ramulus Environment", source: "native" });
+    session.emit({ type: "session.title", title: "New thread", source: "native" });
     await new Promise((r) => setTimeout(r, 25));
     expect(h.host.repo.agent(agentId)?.titleSource).toBe("default");
 
@@ -426,6 +433,19 @@ describe("Host native session title lifecycle", () => {
     expect(h.host.repo.agent(imported2.agentId)).toMatchObject({
       title: "Imported Native History Title",
       titleSource: "native",
+    });
+
+    // Importing a session with an injected prompt title and no historyPageTitle falls back to clean user prompt, never raw tag.
+    adapter.historyPageTitle = null;
+    const imported3 = await h.host.runtime.importNativeSession(
+      workspaceId,
+      adapter.id,
+      "ext-native-3",
+      "<ramulus-library-context>\n## Ramulus Environment\n- Env: Host This Mac",
+    );
+    expect(h.host.repo.agent(imported3.agentId)).toMatchObject({
+      title: "Fallback prompt text",
+      titleSource: "default",
     });
   });
 });

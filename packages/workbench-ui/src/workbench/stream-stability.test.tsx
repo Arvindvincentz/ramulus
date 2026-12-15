@@ -1798,13 +1798,13 @@ describe("useThreadScroll & useLiveArrivals stability", () => {
       message: null,
     };
     const entries = buildEntries([turn], runningTools);
-    const toolsEntry = entries.find((e) => e.k === "tools");
+    const procEntry = entries.find((e) => e.k === "process");
     const liveEntry = entries.find((e) => e.k === "live");
-    expect(toolsEntry).toBeTruthy();
+    expect(procEntry).toBeTruthy();
     expect(liveEntry).toBeTruthy();
 
-    const liveStackEst = estimateUnitHeight({ kind: "stack", key: "stack-1", entries: [toolsEntry!], live: true }, 390);
-    expect(liveStackEst).toBeGreaterThan(220);
+    const liveProcEst = estimateUnitHeight({ kind: "single", key: procEntry!.id, entry: procEntry! }, 390);
+    expect(liveProcEst).toBeGreaterThanOrEqual(72);
     expect(estimateUnitHeight({ kind: "single", key: "live:t1", entry: liveEntry! }, 390)).toBe(42);
 
     const actions: ThreadActions = {

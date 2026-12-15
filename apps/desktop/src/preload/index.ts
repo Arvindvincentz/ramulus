@@ -43,6 +43,7 @@ import type {
   ResolvedWindowAppearance,
   SystemPermissionActionResult,
   SystemPermissionId,
+  SystemPermissionResetResult,
   SystemPermissionsSnapshot,
   SystemPrivacyPane,
   WindowAppearance,
@@ -145,6 +146,7 @@ export interface RamulusDesktopBridge {
   dismissNotification(tag: string): Promise<void>;
   consumePendingDeepLinks(): Promise<DesktopDeepLinkPayload[]>;
   onPowerResume(listener: () => void): () => void;
+  onPowerSuspend(listener: () => void): () => void;
   onMenuAction(listener: (action: DesktopMenuAction) => void): () => void;
   onWebviewShortcut(listener: (event: ForwardedShortcutEvent) => void): () => void;
   onNotificationClick(listener: (payload: DesktopNotificationClickPayload) => void): () => void;
@@ -236,6 +238,8 @@ const bridge: RamulusDesktopBridge = {
       ipcRenderer.invoke("ramulus:system-permissions-open-settings", id),
     testLocalNetwork: (target?: string | null): Promise<LocalNetworkTestResult> =>
       ipcRenderer.invoke("ramulus:system-permissions-test-local-network", target ?? null),
+    resetPermission: (id: SystemPermissionId): Promise<SystemPermissionResetResult> =>
+      ipcRenderer.invoke("ramulus:system-permissions-reset", id),
     relaunchApp: (): Promise<boolean> => ipcRenderer.invoke("ramulus:desktop-relaunch"),
   },
   refreshComputerRuntime: () => ipcRenderer.invoke("ramulus:refresh-computer-runtime"),
@@ -281,6 +285,11 @@ const bridge: RamulusDesktopBridge = {
     const handler = () => listener();
     ipcRenderer.on("ramulus:power-resume", handler);
     return () => ipcRenderer.removeListener("ramulus:power-resume", handler);
+  },
+  onPowerSuspend: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("ramulus:power-suspend", handler);
+    return () => ipcRenderer.removeListener("ramulus:power-suspend", handler);
   },
   onMenuAction: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, action: DesktopMenuAction) => {
@@ -343,6 +352,7 @@ const bridge: RamulusDesktopBridge = {
     updater: {
       status: () => ipcRenderer.invoke("ramulus:desktop-updater-status"),
       check: () => ipcRenderer.invoke("ramulus:desktop-updater-check"),
+      download: (channel, version) => ipcRenderer.invoke("ramulus:desktop-updater-download", channel, version),
       install: () => ipcRenderer.invoke("ramulus:desktop-updater-install"),
       dismiss: () => ipcRenderer.invoke("ramulus:desktop-updater-dismiss"),
       onStatus: (listener) => {

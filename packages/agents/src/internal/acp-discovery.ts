@@ -4,7 +4,12 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { type NativeHistoryTurn, type NativeSessionSummary, sanitizeNativeTitle } from "@ramulus/core";
+import {
+  type NativeHistoryTurn,
+  type NativeSessionSummary,
+  sanitizeNativeTitle,
+  stripInjectedPromptEnvelopes,
+} from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
 import { normalizeCwdKey } from "../native-history.ts";
 import { readBoundedJsonlTurns, readJsonlHead } from "./bounded-jsonl.ts";
@@ -1267,13 +1272,14 @@ export async function discoverAgyDiskSessions(
       if (!matchedCwd) return null;
     }
 
-    const rawTitle = meta?.title || (firstPrompt ? sanitizeNativeTitle(firstPrompt) : null) || firstPrompt;
+    const cleanPrompt = firstPrompt ? stripInjectedPromptEnvelopes(firstPrompt).replace(/\s+/gu, " ").trim() : "";
+    const rawTitle = meta?.title || (cleanPrompt ? sanitizeNativeTitle(cleanPrompt) : null) || cleanPrompt || null;
     const title = rawTitle
       ? rawTitle.length > 100
         ? `${rawTitle.slice(0, 99)}…`
         : rawTitle
       : `Antigravity ${item.nativeId.slice(0, 8)}`;
-    const previewRaw = firstPrompt || meta?.title || null;
+    const previewRaw = cleanPrompt || meta?.title || null;
     const preview = previewRaw ? (previewRaw.length > 240 ? `${previewRaw.slice(0, 239)}…` : previewRaw) : null;
 
     return {

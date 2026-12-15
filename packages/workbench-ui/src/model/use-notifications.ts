@@ -270,6 +270,7 @@ interface QueuedBurstItem {
 
 const BURST_WINDOW_MS = 1_500;
 const HOST_ALERT_COOLDOWN_MS = 15_000;
+const HOST_OFFLINE_GRACE_MS = 12_000;
 
 /**
  * Unified notification engine:
@@ -301,6 +302,7 @@ export function useAgentNotifications(
 
   const prevNotifRef = useRef<Map<string, number> | null>(null);
   const prevHostConnRef = useRef<Map<string, string> | null>(null);
+  const pendingOfflineTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const lastFiredRef = useRef<Map<string, number>>(new Map());
   const lastNonUrgentSentAtRef = useRef<number>(0);
   const burstQueueRef = useRef<QueuedBurstItem[]>([]);
@@ -579,6 +581,14 @@ export function useAgentNotifications(
 
   // 2. Client-side Host disconnect / unauthorized alert watcher (a disconnected Host cannot emit SSE about itself).
   useEffect(() => {
+    const timers = pendingOfflineTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     const entries: { key: string; name: string; status: string }[] =
       hostSources && hostSources.length > 0
         ? hostSources.filter((s) => s.enabled).map((s) => ({ key: s.key, name: s.name || s.key, status: s.connection }))
@@ -589,24 +599,18 @@ export function useAgentNotifications(
     const prev = prevHostConnRef.current;
     const next = new Map(entries.map((e) => [e.key, e.status]));
     prevHostConnRef.current = next;
+    const timers = pendingOfflineTimersRef.current;
+    // Cancel pending offline timers for hosts that were removed or paused.
+    for (const [key, timer] of timers) {
+      if (!next.has(key)) {
+        clearTimeout(timer);
+        timers.delete(key);
+      }
+    }
     if (!prev) return;
 
-    const now = Date.now();
-    const inForeground = isWindowInForeground();
-
-    for (const entry of entries) {
-      const oldStatus = prev.get(entry.key);
-      const tag = notificationTagForTarget({ hostId: entry.key });
-      // Auto-dismiss stale disconnect banner as soon as the Host recovers.
-      if (oldStatus && oldStatus !== "live" && entry.status === "live") {
-        void platform.notifications?.dismissByTag?.(tag).catch(() => {});
-        continue;
-      }
-      if (!notifPrefs.enabled || !notifPrefs.onHostAlert) continue;
-      if (oldStatus !== "live") continue;
-      if (entry.status !== "offline" && entry.status !== "unauthorized") continue;
-
-      const urgent = entry.status === "unauthorized";
+    const emitHostAlert = (entry: { key: string; name: string; status: string }, urgent: boolean) => {
+      const now = Date.now();
       const priority = urgent ? "urgent" : "normal";
       if (
         isNotificationSuppressedByDnd({
@@ -616,14 +620,15 @@ export function useAgentNotifications(
           nowMs: now,
         })
       ) {
-        continue;
+        return;
       }
-      if (inForeground && !urgent) continue;
+      if (isWindowInForeground() && !urgent) return;
 
-      const cooldownKey = `host:${entry.key}:${entry.status}`;
-      if (now - (lastFiredRef.current.get(cooldownKey) ?? 0) < HOST_ALERT_COOLDOWN_MS) continue;
+      const cooldownKey = `host:${entry.key}:${urgent ? "unauthorized" : "offline"}`;
+      if (now - (lastFiredRef.current.get(cooldownKey) ?? 0) < HOST_ALERT_COOLDOWN_MS) return;
       lastFiredRef.current.set(cooldownKey, now);
 
+      const tag = notificationTagForTarget({ hostId: entry.key });
       void deliverAlertWithSingleSound(
         platform,
         notifPrefs.sound,
@@ -639,6 +644,47 @@ export function useAgentNotifications(
         },
         () => onOpenHostRef.current?.(entry.key),
       );
+    };
+
+    for (const entry of entries) {
+      const oldStatus = prev.get(entry.key);
+      const tag = notificationTagForTarget({ hostId: entry.key });
+      // Auto-dismiss stale disconnect banner and cancel pending offline alert as soon as the Host recovers.
+      if (entry.status === "live") {
+        const pending = timers.get(entry.key);
+        if (pending) {
+          clearTimeout(pending);
+          timers.delete(entry.key);
+        }
+        if (oldStatus && oldStatus !== "live") {
+          void platform.notifications?.dismissByTag?.(tag).catch(() => {});
+        }
+        continue;
+      }
+      if (!notifPrefs.enabled || !notifPrefs.onHostAlert) continue;
+      if (oldStatus !== "live") continue;
+
+      if (entry.status === "unauthorized") {
+        const pending = timers.get(entry.key);
+        if (pending) {
+          clearTimeout(pending);
+          timers.delete(entry.key);
+        }
+        emitHostAlert(entry, true);
+        continue;
+      }
+
+      if (entry.status === "reconnecting" && !timers.has(entry.key)) {
+        const entrySnapshot = { ...entry };
+        const timer = setTimeout(() => {
+          timers.delete(entrySnapshot.key);
+          const currentStatus = prevHostConnRef.current?.get(entrySnapshot.key);
+          if (currentStatus === "reconnecting") {
+            emitHostAlert(entrySnapshot, false);
+          }
+        }, HOST_OFFLINE_GRACE_MS);
+        timers.set(entry.key, timer);
+      }
     }
   }, [connection, host, hostSources, notifPrefs, platform, t]);
 }

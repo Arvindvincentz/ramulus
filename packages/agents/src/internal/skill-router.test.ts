@@ -258,6 +258,7 @@ describe("Skill Router staging", () => {
       expect(browserMd).toContain("ramulus-browser");
       expect(browserMd).not.toContain("ramulus-computer");
       expect(browserMd).toContain("handoff --wait");
+      expect(browserMd).not.toContain("escalate");
       expect(browserMd).not.toContain("screen recording");
 
       const withComputer = await stageSystemSkillRouter({
@@ -267,6 +268,9 @@ describe("Skill Router staging", () => {
       const computerMd = await readFile(withComputer!.routerSkillPath, "utf8");
       expect(computerMd).toContain("screen recording");
       expect(computerMd).toContain("ramulus-computer");
+      expect(computerMd).toContain("existing window");
+      expect(computerMd).toContain("background input");
+      expect(computerMd).not.toMatch(/display create|virtual[-_ ]display/i);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

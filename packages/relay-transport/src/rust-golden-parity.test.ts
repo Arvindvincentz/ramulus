@@ -5,7 +5,7 @@
 import { publicKeyFromRaw } from "@libp2p/crypto/keys";
 import type { MessageStream, MessageStreamEvents } from "@libp2p/interface";
 import { StreamMessageEvent, TypedEventEmitter } from "@libp2p/interface";
-import { pureJsCrypto } from "@libp2p/noise/crypto";
+import { pureJsCrypto } from "@libp2p/noise";
 import { describe, expect, it } from "vitest";
 import { importRelayKey, relayPublicKey, signRelayHostChallenge, verifyRelayHostAuth } from "./channel.ts";
 import { RelayMux } from "./mux.ts";

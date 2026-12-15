@@ -10,8 +10,10 @@ import type {
 import { StreamCloseEvent, StreamMessageEvent, TypedEventEmitter, UnexpectedPeerError } from "@libp2p/interface";
 import { noise } from "@libp2p/noise";
 import { peerIdFromPrivateKey, peerIdFromPublicKey } from "@libp2p/peer-id";
+import { hasNoiseIkMagic, initiateNoiseIk, respondNoiseIk } from "./noise-ik.ts";
 import {
   encodeSessionFrame,
+  hostFastAuthPayload,
   hostRegistrationPayload,
   isRelayHostId,
   isRelayPublicKey,
@@ -21,6 +23,7 @@ import {
   RELAY_BUFFER_BYTES,
   RELAY_CHALLENGE_PREFIX,
   RELAY_FRAME_BYTES,
+  RELAY_HOST_FAST_AUTH_MAX_SKEW_MS,
   RELAY_HOST_OFFLINE_CODE,
   RELAY_PROTOCOL,
   RELAY_PROVISION_MAX_SKEW_MS,
@@ -31,7 +34,8 @@ import {
   relayProvisionPayload,
 } from "./routing.ts";
 
-const DEFAULT_DRAIN_POLL_MS = 10;
+const DEFAULT_DRAIN_POLL_MS = 2;
+const MAX_DRAIN_POLL_MS = 8;
 // Start with room for two full HTTP records. The socket backlog is already
 // encrypted and cannot be reordered when an interactive frame arrives.
 const INITIAL_WRITE_WINDOW = 128 * 1024;
@@ -106,6 +110,42 @@ export async function verifyRelayHostAuth(hostId: string, nonce: string, message
   }
 }
 
+/** Signs a timestamp-bound Host WS upgrade header to eliminate the challenge-response RTT on upgraded Relays. */
+export async function signRelayHostFastAuth(
+  key: Ed25519PrivateKey,
+  hostId: string,
+  timestamp = Date.now(),
+): Promise<string> {
+  const pub = encodeKey(key.publicKey.raw);
+  const sig = await key.sign(hostFastAuthPayload(hostId, pub, timestamp));
+  return `${timestamp}:${pub}:${encodeKey(sig)}`;
+}
+
+/** Verifies a timestamp-bound Host WS upgrade header (`<ts>:<pub>:<sig>`). Returns Host public key or null. */
+export async function verifyRelayHostFastAuth(
+  hostId: string,
+  header: string,
+  nowMs = Date.now(),
+): Promise<string | null> {
+  const parts = header.trim().split(":");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  if (!/^\d{10,16}$/.test(parts[0])) return null;
+  const timestamp = Number(parts[0]);
+  if (!Number.isSafeInteger(timestamp) || Math.abs(nowMs - timestamp) > RELAY_HOST_FAST_AUTH_MAX_SKEW_MS) {
+    return null;
+  }
+  try {
+    const publicKeyBytes = decodeKey(parts[1], 32);
+    const signatureBytes = decodeKey(parts[2], 64);
+    const key = publicKeyFromRaw(publicKeyBytes);
+    if (key.type !== "Ed25519") return null;
+    const valid = await key.verify(hostFastAuthPayload(hostId, parts[1], timestamp), signatureBytes);
+    return valid ? parts[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface SignedRelayProvisionRequest {
   hostId: string;
   hostPublicKey: string;
@@ -175,6 +215,8 @@ export class RelayIdentityError extends Error {
 export interface HostAuthChallengeConfig {
   key: Ed25519PrivateKey;
   hostId: string;
+  /** True when `x-ramulus-host-auth` was sent on upgrade so the Relay may reply `"ready"` without an extra challenge RTT. */
+  fastAuthSent?: boolean;
 }
 
 export type RelayUnavailableReason =
@@ -294,7 +336,7 @@ export function openRelaySocket(
         return failWith("protocol_mismatch", "Relay subprotocol mismatch");
       }
       if (event.data === RELAY_READY) {
-        if (hostAuth && !challenged) {
+        if (hostAuth && !challenged && !hostAuth.fastAuthSent) {
           return failWith("protocol_mismatch", "Relay skipped Host authentication challenge");
         }
         settled = true;
@@ -332,6 +374,8 @@ export interface SocketStreamOptions {
   drainTimeoutMs?: number;
   drainPollMs?: number;
   maxWriteBufferLength?: number;
+  /** Optional explicit per-message wire frame cap (e.g. for DTLS-bound DataChannels with larger SCTP maxMessageSize). */
+  frameBytes?: number;
 }
 
 interface DrainWaiter {
@@ -343,10 +387,35 @@ interface DrainWaiter {
 export interface BinaryChannel {
   readonly readyState: number | "connecting" | "open" | "closing" | "closed";
   readonly bufferedAmount: number;
+  bufferedAmountLowThreshold?: number;
   send(bytes: Uint8Array<ArrayBuffer>): void;
-  addEventListener(type: "message" | "close" | "error", listener: (event: Event) => void): void;
-  removeEventListener(type: "message" | "close" | "error", listener: (event: Event) => void): void;
+  addEventListener(type: "message" | "close" | "error" | "bufferedamountlow", listener: (event: Event) => void): void;
+  removeEventListener(
+    type: "message" | "close" | "error" | "bufferedamountlow",
+    listener: (event: Event) => void,
+  ): void;
   close(): void;
+}
+
+/** Coordinates aggregate `bufferedAmount` observation across multiplexed Host sessions sharing one WebSocket. */
+interface SharedSocketDrainState {
+  lastBuffered: number;
+  lastProgressAt: number;
+}
+const sharedSocketDrain = new WeakMap<BinaryChannel, SharedSocketDrainState>();
+
+function noteSharedSocketProgress(socket: BinaryChannel, buffered: number, now: number): number {
+  let state = sharedSocketDrain.get(socket);
+  if (!state) {
+    state = { lastBuffered: buffered, lastProgressAt: now };
+    sharedSocketDrain.set(socket, state);
+    return now;
+  }
+  if (buffered < state.lastBuffered || buffered === 0) {
+    state.lastProgressAt = now;
+  }
+  state.lastBuffered = buffered;
+  return state.lastProgressAt;
 }
 
 abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEvents> implements MessageStream {
@@ -376,6 +445,8 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
   protected readonly drainTimeoutMs: number;
   protected readonly drainPollMs: number;
   private writeWindow = INITIAL_WRITE_WINDOW;
+  private readonly isDataChannel: boolean;
+  private bufferedLowListener: (() => void) | null = null;
 
   constructor(
     socket: BinaryChannel,
@@ -385,9 +456,10 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
   ) {
     super();
     this.socket = socket;
+    this.isDataChannel = typeof socket.readyState === "string";
     // SCTP message boundaries are independent of Noise records. Keep each
-    // message small even on peers without SCTP message interleaving.
-    this.frameBytes = typeof socket.readyState === "string" ? 16 * 1024 : RELAY_FRAME_BYTES;
+    // message small even on peers without SCTP message interleaving unless explicitly sized.
+    this.frameBytes = options.frameBytes ?? (this.isDataChannel ? 16 * 1024 : RELAY_FRAME_BYTES);
     this.direction = direction;
     this.signal = signal;
     this.onActivity = options.onActivity;
@@ -463,18 +535,40 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
     return false;
   }
 
+  private clearBufferedLowListener(): void {
+    if (this.bufferedLowListener) {
+      try {
+        this.socket.removeEventListener("bufferedamountlow", this.bufferedLowListener);
+      } catch {
+        // Ignore mock channels without bufferedamountlow support.
+      }
+      this.bufferedLowListener = null;
+    }
+  }
+
   private startDrainMonitor(): void {
     if (this.drainTimer !== null || this.status !== "open") return;
     this.lastDrainBuffered = this.socket.bufferedAmount;
-    this.drainStalledSince = Date.now();
-    const started = this.drainStalledSince;
+    const now0 = Date.now();
+    this.drainStalledSince = now0;
+    noteSharedSocketProgress(this.socket, this.lastDrainBuffered, now0);
+    const started = now0;
+    let nextPollMs = this.drainPollMs;
+
     const poll = () => {
       this.drainTimer = null;
+      this.clearBufferedLowListener();
       if (!this.writable) return;
+      const now = Date.now();
       const before = this.socket.bufferedAmount;
+      const sharedProgress = noteSharedSocketProgress(this.socket, before, now);
       if (before < this.lastDrainBuffered) {
-        this.drainStalledSince = Date.now();
+        this.drainStalledSince = now;
+        nextPollMs = this.drainPollMs;
         this.onActivity?.();
+      } else if (sharedProgress > this.drainStalledSince) {
+        // Another multiplexed session on the same Host WS drained bytes: link is alive.
+        this.drainStalledSince = sharedProgress;
       }
       let writeHead = 0;
       while (writeHead < this.writeQueue.length) {
@@ -493,6 +587,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
             return;
           }
           this.drainStalledSince = Date.now();
+          nextPollMs = this.drainPollMs;
           this.onActivity?.();
         } else {
           break;
@@ -507,9 +602,9 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
         // A fast link can absorb a larger burst between drain polls. On a
         // sustained backlog, return to short bursts without shrinking credits.
         const elapsed = Date.now() - started;
-        if (elapsed <= 2 * this.drainPollMs) {
+        if (elapsed <= Math.max(20, 4 * this.drainPollMs)) {
           this.writeWindow = Math.min(this.maxWriteBufferLength, this.writeWindow * 2);
-        } else if (elapsed >= 4 * this.drainPollMs) {
+        } else if (elapsed >= Math.max(40, 8 * this.drainPollMs)) {
           this.writeWindow = INITIAL_WRITE_WINDOW;
         }
         this.writableNeedsDrain = false;
@@ -522,10 +617,47 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
         this.abort(new Error("Relay output buffer full"));
         return;
       }
-      this.drainTimer = setTimeout(poll, this.drainPollMs);
+      // Event-driven wake for RTCDataChannel (`bufferedamountlow`) + fallback watchdog poll.
+      if (this.isDataChannel && "bufferedAmountLowThreshold" in this.socket) {
+        try {
+          this.socket.bufferedAmountLowThreshold = Math.max(0, this.lowWaterMark);
+          const onLow = () => {
+            if (this.drainTimer !== null) {
+              clearTimeout(this.drainTimer);
+              this.drainTimer = null;
+            }
+            poll();
+          };
+          this.bufferedLowListener = onLow;
+          this.socket.addEventListener("bufferedamountlow", onLow);
+        } catch {
+          // Fall back to timer poll below.
+        }
+      }
+      const delayMs = this.bufferedLowListener ? Math.max(20, nextPollMs) : nextPollMs;
+      nextPollMs = Math.min(MAX_DRAIN_POLL_MS, nextPollMs * 2);
+      this.drainTimer = setTimeout(poll, delayMs);
       unrefTimer(this.drainTimer);
     };
-    this.drainTimer = setTimeout(poll, this.drainPollMs);
+
+    // For RTCDataChannel, subscribe immediately to `bufferedamountlow` so fast links wake with ~0ms latency!
+    if (this.isDataChannel && "bufferedAmountLowThreshold" in this.socket) {
+      try {
+        this.socket.bufferedAmountLowThreshold = Math.max(0, this.lowWaterMark);
+        const onLow = () => {
+          if (this.drainTimer !== null) {
+            clearTimeout(this.drainTimer);
+            this.drainTimer = null;
+          }
+          poll();
+        };
+        this.bufferedLowListener = onLow;
+        this.socket.addEventListener("bufferedamountlow", onLow);
+      } catch {
+        // Fall back to timer poll below.
+      }
+    }
+    this.drainTimer = setTimeout(poll, this.bufferedLowListener ? Math.max(15, nextPollMs) : nextPollMs);
     unrefTimer(this.drainTimer);
   }
 
@@ -574,6 +706,7 @@ abstract class BaseRelayMessageStream extends TypedEventEmitter<MessageStreamEve
       clearTimeout(this.drainTimer);
       this.drainTimer = null;
     }
+    this.clearBufferedLowListener();
     this.queue = [];
     this.readBufferLength = 0;
     this.writeQueue = [];
@@ -697,6 +830,9 @@ export class SocketStream extends BaseRelayMessageStream {
   }
 
   protected override encodeWireChunk(chunk: Uint8Array): Uint8Array<ArrayBuffer> {
+    if (chunk.buffer instanceof ArrayBuffer && chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength) {
+      return chunk as Uint8Array<ArrayBuffer>;
+    }
     return chunk.slice();
   }
 
@@ -769,14 +905,108 @@ export class MuxedHostSessionStream extends BaseRelayMessageStream {
   }
 }
 
+function peekFirstBytes(
+  carrier: MessageStream,
+  minBytes: number,
+  signal: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer>> {
+  return new Promise((resolve, reject) => {
+    let buf = new Uint8Array(0);
+    const cleanup = () => {
+      carrier.removeEventListener("message", onMessage);
+      carrier.removeEventListener("close", onClose);
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onMessage = (event: StreamMessageEvent) => {
+      const chunk = event.data.subarray();
+      if (chunk.byteLength === 0) return;
+      if (buf.byteLength === 0) {
+        buf = new Uint8Array(chunk);
+      } else {
+        const merged = new Uint8Array(buf.byteLength + chunk.byteLength);
+        merged.set(buf, 0);
+        merged.set(chunk, buf.byteLength);
+        buf = merged;
+      }
+      if (buf.byteLength >= minBytes) {
+        cleanup();
+        resolve(buf);
+      }
+    };
+    const onClose = (event: StreamCloseEvent) => {
+      cleanup();
+      reject(event.error ?? new Error("Relay channel disconnected during handshake"));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(signal.reason instanceof Error ? signal.reason : new Error("Relay handshake aborted"));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    if (carrier.status !== "open") {
+      reject(new Error("Relay channel closed"));
+      return;
+    }
+    carrier.addEventListener("message", onMessage);
+    carrier.addEventListener("close", onClose);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export interface AuthenticateRelayStreamOptions {
+  /** Outbound 0-RTT Noise IK using Host's verified static X25519 key (optional). */
+  noiseIk?: {
+    hostStaticX25519Pub: Uint8Array;
+    earlyMuxFrame?: Uint8Array;
+  };
+  /** Inbound: allow auto-detecting Noise IK magic prefix before falling back to Noise XX (default true). */
+  allowNoiseIk?: boolean;
+}
+
 export async function authenticateRelayStream(
   carrier: MessageStream,
   key: Ed25519PrivateKey,
   hostId: string,
   handshake: AbortSignal,
   hostPublicKey?: string,
+  authOptions?: AuthenticateRelayStreamOptions,
 ): Promise<{ stream: MessageStream; peerPublicKey: string }> {
   const remoteKey = hostPublicKey === undefined ? undefined : publicKeyFromRaw(decodeKey(hostPublicKey, 32));
+
+  // Outbound 0-RTT Noise IK fast path when the caller holds the Host's verified static X25519 key.
+  if (remoteKey && hostPublicKey && authOptions?.noiseIk) {
+    try {
+      const { stream } = await initiateNoiseIk(
+        carrier,
+        key,
+        hostId,
+        authOptions.noiseIk.hostStaticX25519Pub,
+        handshake,
+        authOptions.noiseIk.earlyMuxFrame,
+      );
+      return { stream, peerPublicKey: hostPublicKey };
+    } catch (error) {
+      await carrier.close();
+      throw error;
+    }
+  }
+
+  // Inbound auto-detect: peek first 4 bytes to route Noise IK vs legacy Noise XX with zero breaking changes.
+  if (!remoteKey && authOptions?.allowNoiseIk !== false) {
+    try {
+      const first = await peekFirstBytes(carrier, 4, handshake);
+      if (hasNoiseIkMagic(first)) {
+        return await respondNoiseIk(carrier, key, hostId, handshake, first);
+      }
+      carrier.unshift(first);
+    } catch (error) {
+      await carrier.close();
+      throw error;
+    }
+  }
+
   const unavailable = () => {
     throw new Error("Unsupported Relay transport upgrade");
   };
@@ -814,7 +1044,8 @@ export async function authenticateRelay(
   handshake: AbortSignal,
   hostPublicKey?: string,
   streamOptions?: SocketStreamOptions,
+  authOptions?: AuthenticateRelayStreamOptions,
 ): Promise<{ stream: MessageStream; peerPublicKey: string }> {
   const carrier = new SocketStream(socket, hostPublicKey ? "outbound" : "inbound", lifetime, streamOptions);
-  return authenticateRelayStream(carrier, key, hostId, handshake, hostPublicKey);
+  return authenticateRelayStream(carrier, key, hostId, handshake, hostPublicKey, authOptions);
 }
