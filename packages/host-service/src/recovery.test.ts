@@ -7,7 +7,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLocalHostControl } from "./client.ts";
-import { findFreeLoopbackPort, inspectPortOccupant, redactSensitiveText } from "./diagnostics.ts";
+import {
+  findFreeLoopbackPort,
+  inspectPortOccupant,
+  parseSupervisorHomeFromArgs,
+  redactSensitiveText,
+} from "./diagnostics.ts";
 import { journalPath, listenConfigPath, localConfig, observe, readListenOverride } from "./private-state.ts";
 import { removeTestDir, stopTestSupervisor } from "./testing/stop-supervisor.ts";
 
@@ -88,6 +93,22 @@ describe("Local Host diagnostics and fast recovery", () => {
     const port = await findFreeLoopbackPort("127.0.0.1", 43500, 16);
     expect(port).not.toBeNull();
     expect(port!).toBeGreaterThanOrEqual(1025);
+
+    expect(
+      parseSupervisorHomeFromArgs(
+        'node /app/packages/host-service/src/supervisor.ts {"home":"/Users/dev/.ramulus","baseUrl":"http://127.0.0.1:4317"}',
+      ),
+    ).toBe("/Users/dev/.ramulus");
+    expect(
+      parseSupervisorHomeFromArgs(
+        '"C:\\Program Files\\nodejs\\node.exe" D:\\a\\ramulus\\packages\\host-service\\src\\supervisor.ts "{\\"home\\":\\"C:\\\\Users\\\\runner\\\\AppData\\\\Local\\\\Temp\\\\ramulus-home-a\\",\\"baseUrl\\":\\"http://127.0.0.1:4317\\"}"',
+      ),
+    ).toBe("C:\\Users\\runner\\AppData\\Local\\Temp\\ramulus-home-a");
+    expect(
+      parseSupervisorHomeFromArgs(
+        '"C:\\Program Files\\nodejs\\node.exe" supervisor.mjs "{\\"home\\":\\"C:\\\\\\\\\\"}"',
+      ),
+    ).toBe("C:\\");
   });
 
   it("distinguishes foreign services from competing Ramulus Hosts and auto-falls back on bootstrap", {

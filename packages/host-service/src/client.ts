@@ -1532,13 +1532,21 @@ export function createLocalHostControl(
       const result = journal.operations[id] ?? null;
       if (!result || result.settled) return result;
       const found = discovery();
-      if (!found) {
-        if (journal.handoff?.operationId === id && Date.now() - journal.handoff.requestedAt < 15_000) {
-          return result;
+      if (found) {
+        try {
+          return await request<LocalHostOperation | null>(found, `/operations/${id}`);
+        } catch (error) {
+          if (processExists(found.pid)) throw error;
+          // Supervisor exited between discovery() and request(); re-read journal or spawn replacement below.
         }
-        return request<LocalHostOperation | null>(await ensureSupervisor(), `/operations/${id}`);
       }
-      return request<LocalHostOperation | null>(found, `/operations/${id}`);
+      const latest = readJournal(config.home);
+      const latestResult = latest.operations[id] ?? null;
+      if (!latestResult || latestResult.settled) return latestResult;
+      if (latest.handoff?.operationId === id && Date.now() - latest.handoff.requestedAt < 15_000) {
+        return latestResult;
+      }
+      return request<LocalHostOperation | null>(await ensureSupervisor(), `/operations/${id}`);
     },
     async bootstrap() {
       return bootstrapInternal();
