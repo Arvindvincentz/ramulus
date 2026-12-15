@@ -116,7 +116,7 @@ function wsOfKey(key: string, host: HostState, ui?: UiState): string | null {
   return null;
 }
 
-type TerminalMarkState = "idle" | "starting" | "running" | "exited" | "attention" | "error";
+type TerminalMarkState = "idle" | "starting" | "running" | "working" | "unread" | "exited" | "attention" | "error";
 
 function terminalMarkState(runtime: TerminalRuntime): TerminalMarkState {
   switch (runtime.status.kind) {
@@ -443,7 +443,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
         : hostTerm
           ? terminalSessionTitle(hostTerm, t("tab.terminal"))
           : t("tab.terminal");
-      const markState: TerminalMarkState = termRuntime.controller
+      const baseMarkState: TerminalMarkState = termRuntime.controller
         ? terminalMarkState(termRuntime)
         : hostTerm
           ? hostTerm.running
@@ -452,8 +452,28 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
               ? "error"
               : "exited"
           : terminalMarkState(termRuntime);
+      const activity = hostTerm?.running ? hostTerm.activity : null;
+      const markState: TerminalMarkState =
+        baseMarkState === "running" && activity
+          ? activity.state === "needs-input"
+            ? "attention"
+            : activity.state === "running"
+              ? "working"
+              : activity.unread
+                ? "unread"
+                : "running"
+          : baseMarkState;
+      const activityText =
+        markState === "attention" && activity?.state === "needs-input"
+          ? activity.summary || t("term.agentNeedsInput")
+          : markState === "working"
+            ? activity?.summary || t("term.agentWorking")
+            : markState === "unread"
+              ? t("term.agentFinished")
+              : null;
       const statusText =
-        termRuntime.status.kind === "running" || (!termRuntime.controller && hostTerm?.running)
+        activityText ??
+        (termRuntime.status.kind === "running" || (!termRuntime.controller && hostTerm?.running)
           ? t("term.running")
           : termRuntime.status.kind === "exited"
             ? t("term.exited", { code: termRuntime.status.code ?? "—" })
@@ -467,7 +487,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
                     ? t("term.error")
                     : termRuntime.controller
                       ? t("term.starting")
-                      : "";
+                      : "");
       const tip = [
         title,
         sessionOwnerTitle ? t("sessions.ownerBy", { name: sessionOwnerTitle }) : null,

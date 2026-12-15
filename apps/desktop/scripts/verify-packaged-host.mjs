@@ -422,6 +422,26 @@ export function verifyPackagedResources(resourcesDir, options = {}) {
     allowedExternals: ["better-sqlite3"],
     hint: "the checkpoint worker uses the SQLite addon staged in host/node_modules",
   });
+  const ptyHolderEntry = join(hostDir, "pty-holder.mjs");
+  const ptyHolderStat = statSync(ptyHolderEntry, { throwIfNoEntry: false });
+  if (!ptyHolderStat?.isFile() || ptyHolderStat.size === 0) {
+    throw new Error(`Packaged Ramulus Host PTY holder entry is missing or empty at ${ptyHolderEntry}`);
+  }
+  verifySelfContainedJsBundle(ptyHolderEntry, {
+    label: "Packaged PTY holder bundle",
+    allowedExternals: ["node-pty"],
+    hint: "the PTY holder uses the node-pty addon staged in host/node_modules",
+  });
+  const agentHolderEntry = join(hostDir, "agent-holder.mjs");
+  const agentHolderStat = statSync(agentHolderEntry, { throwIfNoEntry: false });
+  if (!agentHolderStat?.isFile() || agentHolderStat.size === 0) {
+    throw new Error(`Packaged Ramulus Host Agent holder entry is missing or empty at ${agentHolderEntry}`);
+  }
+  verifySelfContainedJsBundle(agentHolderEntry, {
+    label: "Packaged Agent holder bundle",
+    allowedExternals: [],
+    hint: "the Agent holder is pure Node and must bundle all internal dependencies",
+  });
   if (!statSync(join(hostDir, "package.json"), { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Packaged Ramulus Host package.json is missing in ${hostDir}`);
   }

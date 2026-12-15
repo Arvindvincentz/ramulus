@@ -100,22 +100,35 @@ describe("connectTerminalSession", () => {
     expect(conn.mode).toBe("ws");
     expect(onOpen).toHaveBeenCalledWith("ws");
     expect(httpResize).not.toHaveBeenCalled();
-    expect(decodeTerminalClientPacket(sock.sent[0]!, 65536)).toEqual({ type: "resize", cols: 120, rows: 40 });
+    expect(decodeTerminalClientPacket(sock.sent[0]!, 65536)).toEqual({
+      type: "resize",
+      cols: 120,
+      rows: 40,
+      claim: true,
+    });
+
+    await conn.resize(80, 24, { claim: false });
+    expect(decodeTerminalClientPacket(sock.sent[1]!, 65536)).toEqual({
+      type: "resize",
+      cols: 80,
+      rows: 24,
+      claim: false,
+    });
 
     await conn.sendInput("echo hi\r");
     expect(httpInput).not.toHaveBeenCalled();
-    expect(decodeTerminalClientPacket(sock.sent[1]!, 65536)).toEqual({ type: "input", data: "echo hi\r" });
+    expect(decodeTerminalClientPacket(sock.sent[2]!, 65536)).toEqual({ type: "input", data: "echo hi\r" });
 
     sock.simulateMessage(encodeTerminalDataPacket(50, "hi\r\n"));
     expect(onData).toHaveBeenCalledWith("hi\r\n", 50);
 
     // Server ping triggers client pong without hitting HTTP.
     sock.simulateMessage(TERMINAL_WS_PING_PACKET);
-    expect(decodeTerminalClientPacket(sock.sent[2]!, 65536)).toEqual({ type: "pong" });
+    expect(decodeTerminalClientPacket(sock.sent[3]!, 65536)).toEqual({ type: "pong" });
 
     // Credit ACK flushes immediately once reaching 8192 chars.
     conn.ack(9000);
-    expect(decodeTerminalClientPacket(sock.sent[3]!, 65536)).toEqual({ type: "ack", chars: 9000 });
+    expect(decodeTerminalClientPacket(sock.sent[4]!, 65536)).toEqual({ type: "ack", chars: 9000 });
 
     sock.simulateMessage(encodeTerminalExitPacket(0, 50));
     expect(onExit).toHaveBeenCalledWith(0, 50);

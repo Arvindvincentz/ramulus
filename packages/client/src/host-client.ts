@@ -1691,7 +1691,17 @@ export interface HostClient {
   createTerminal(workspaceId: string, options: TerminalCreateOptions, signal?: AbortSignal): Promise<TerminalInfo>;
   closeTerminal(terminalId: string): Promise<void>;
   terminalInput(terminalId: string, data: string): Promise<void>;
-  terminalResize(terminalId: string, size: { cols: number; rows: number }): Promise<void>;
+  terminalResize(
+    terminalId: string,
+    size: { cols: number; rows: number; claim?: boolean; clientId?: string },
+  ): Promise<void>;
+  reportTerminalActivity?(
+    terminalId: string,
+    input: { state: "idle" | "running" | "needs-input"; source?: string | null; summary?: string | null },
+  ): Promise<void>;
+  markTerminalActivityRead?(terminalId: string): Promise<void>;
+  /** Lightweight 3s foreground liveness probe (`GET /api/health`); returns false when unreachable or stalled. */
+  probeLiveness?(signal?: AbortSignal): Promise<boolean>;
   createTerminalStreamTicket?(terminalId: string, signal?: AbortSignal): Promise<TerminalStreamTicket>;
   connectTerminal?(
     terminalId: string,
@@ -1902,6 +1912,7 @@ function isRelayTransportMessage(message: string): boolean {
     message.startsWith("Relay HTTP channel closed") ||
     message === "Relay output buffer full" ||
     message === "Relay input buffer full" ||
+    message === "Relay virtual channel buffer overflow" ||
     message === "Relay device disconnected"
   );
 }
@@ -5303,6 +5314,40 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const res = await request(Routes.terminalResize(id), { method: "POST", body: JSON.stringify(size) });
       void res.body?.cancel().catch(() => {});
     },
+    async reportTerminalActivity(id, input) {
+      const res = await request(Routes.terminalActivity(id), { method: "POST", body: JSON.stringify(input) });
+      void res.body?.cancel().catch(() => {});
+    },
+    async markTerminalActivityRead(id) {
+      const res = await request(Routes.terminalActivityRead(id), { method: "POST", body: "{}" });
+      void res.body?.cancel().catch(() => {});
+    },
+    async probeLiveness(signal) {
+      const localAbort = new AbortController();
+      const onParent = () => localAbort.abort();
+      signal?.addEventListener("abort", onParent, { once: true });
+      const timer = setTimeout(() => localAbort.abort(), 3_000);
+      try {
+        const res = await request("/api/health", {
+          method: "GET",
+          signal: localAbort.signal,
+          retry: false,
+          timeoutMs: 3_000,
+        });
+        void res.body?.cancel().catch(() => {});
+        return res.ok;
+      } catch (err) {
+        if (err instanceof HostRequestError) {
+          if (err.status === 401 || err.code.startsWith("host_identity_")) throw err;
+          // Any non-5xx gateway response (403, 404, 429) proves the Host HTTP transport is live and answering.
+          if (err.status < 500 && err.status > 0) return true;
+        }
+        return false;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onParent);
+      }
+    },
     createTerminalStreamTicket: (id, signal) =>
       json(TerminalStreamTicket, Routes.terminalStreamTicket(id), {
         method: "POST",
@@ -5316,7 +5361,10 @@ export function createHostClient(options: HostClientOptions): HostClient {
           body: "{}",
           signal: signal ?? null,
         });
-      const httpResize = async (termId: string, size: { cols: number; rows: number }) => {
+      const httpResize = async (
+        termId: string,
+        size: { cols: number; rows: number; claim?: boolean; clientId?: string },
+      ) => {
         const res = await request(Routes.terminalResize(termId), { method: "POST", body: JSON.stringify(size) });
         void res.body?.cancel().catch(() => {});
       };

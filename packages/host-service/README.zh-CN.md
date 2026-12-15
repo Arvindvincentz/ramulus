@@ -47,3 +47,11 @@ Node 守护监督进程（supervisor）按产品主目录独占管理一个受�
 `status()` 报告 `supervisorSessionMismatch` 时，由当前有效会话中的客户端直接替换监督进程，防止新进程继承失效的登录会话。自动交接前，客户端会重新认证并确认是同一个空闲 Host，发送停止信号前再次核对监督进程身份。等待服务退出时状态为 `stopping`，并保留 SQLite 租约文件。交接时会去除临时的桌面桥接地址、令牌与所有者进程号，让 Host 从磁盘读取当前桌面端的连接信息。
 
 交接时如果 Host 仍忙，已验证的图形客户端会为新启动的原生 Agent 创建临时启动进程。监督进程通过私有 IPC 把连接信息交给同一个受管 Host。每个子进程使用独立的双向认证本地连接传输标准输入、输出和取消信号。正在执行的回合和任务保留原进程。原 Host 退出后，临时启动进程随之停止。启动失败不会自动重发消息。
+
+`@ramulus/host-service/ipc-endpoint` 实现跨 POSIX Unix Domain Socket 与 Windows Named Pipe 的本机 IPC 端点原子发布协议：服务端先 bind 私有同级 `.p<hex>` 临时路径，再通过独占 `link()` 或经实连探活确认已死后的单次 `rename()` 发布（仅 `ECONNREFUSED`/`ENOENT`/`ENOTSOCK` 判死，绝不把超时或 `EPERM` 误判为已死），且 `close()` 退出时绝不删除规范路径。外部守护启动器则使用 `reclaimDeadUnixSocket()` 防止误删活跃或不可判定端点。
+
+`@ramulus/host-service/pty-holder` 与 `@ramulus/host-service/pty-vt` 定义独立 PTY Execution Holder 的版本化本机 IPC 协议、按主目录 `0o600` 密钥双向 HMAC-SHA256 认证、`(hostId, dataEpoch)` 时间线绑定，以及纯 Node VT 模式追踪/重水化与重放期设备查询序列清理。
+
+`@ramulus/host-service/agent-relay` 定义 Phase 2 外部 Agent 进程中继协议与 `RelayedAgentAckCursor` / `JsonLineItemAckFloor`，支持 stdio Agent 子进程跨 Host 重启存活并从 `keepFrom` 完整重放未闭合流式条目。
+
+`@ramulus/host-service/hang-watchdog` 提供基于 `worker_threads` 与 `SharedArrayBuffer` 的主线程假死看门狗和阻塞调用槽标注；`@ramulus/host-service/terminal-hooks` 提供面向 Claude Code、Codex 与 OpenCode 的显式可选终端活跃状态钩子管理（详见 [Host 执行层架构](../../docs/zh-CN/architecture/host-execution-layer.md)）。

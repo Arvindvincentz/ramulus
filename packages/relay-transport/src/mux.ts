@@ -288,6 +288,11 @@ class StreamCreditGate {
   private inFlight = 0;
   private closedError: Error | null = null;
   private waiters: Array<{ resolve: () => void; reject: (err: Error) => void }> = [];
+  private readonly windowBytes: number;
+
+  constructor(windowBytes = BODY_WINDOW_BYTES) {
+    this.windowBytes = Math.max(1024, Math.min(BODY_WINDOW_BYTES, windowBytes));
+  }
 
   get bytesInFlight(): number {
     return this.inFlight;
@@ -314,7 +319,7 @@ class StreamCreditGate {
   }
 
   async waitForWindow(chunkBytes: number, signal: AbortSignal): Promise<void> {
-    while (this.inFlight + chunkBytes > BODY_WINDOW_BYTES) {
+    while (this.inFlight + chunkBytes > this.windowBytes) {
       signal.throwIfAborted();
       if (this.closedError) throw this.closedError;
       await new Promise<void>((resolve, reject) => {
@@ -340,6 +345,30 @@ class StreamCreditGate {
   }
 }
 
+const lossyDecoder = new TextDecoder("utf-8", { fatal: false });
+
+function decodeResetReason(payload: Uint8Array, fallback: string): string {
+  if (payload.byteLength === 0) return fallback;
+  return lossyDecoder.decode(payload) || fallback;
+}
+
+export class RelayChannelOverflowError extends Error {
+  readonly streamId: number;
+  constructor(streamId: number, message = "Relay virtual channel buffer overflow") {
+    super(message);
+    this.name = "RelayChannelOverflowError";
+    this.streamId = streamId;
+  }
+}
+
+export interface RelayMuxStats {
+  readonly open: boolean;
+  readonly activeClientStreams: number;
+  readonly activeHostStreams: number;
+  readonly isolatedChannelOverflows: number;
+  readonly isolatedChannelResets: number;
+}
+
 class AsyncChunkQueue {
   private readonly chunks: Array<Uint8Array<ArrayBuffer> | null> = [];
   private bufferedBytes = 0;
@@ -349,16 +378,20 @@ class AsyncChunkQueue {
   private unackedBytes = 0;
   private readonly onCreditNeeded: (bytes: number) => void;
   private readonly onActivity: () => void;
+  private readonly maxBufferBytes: number;
+  private readonly creditThresholdBytes: number;
 
-  constructor(onCreditNeeded: (bytes: number) => void, onActivity: () => void) {
+  constructor(onCreditNeeded: (bytes: number) => void, onActivity: () => void, maxBufferBytes = BODY_WINDOW_BYTES * 2) {
     this.onCreditNeeded = onCreditNeeded;
     this.onActivity = onActivity;
+    this.maxBufferBytes = Math.max(1024, maxBufferBytes);
+    this.creditThresholdBytes = Math.min(CREDIT_THRESHOLD_BYTES, Math.max(256, Math.floor(this.maxBufferBytes / 4)));
   }
 
-  pushData(chunk: Uint8Array<ArrayBuffer>): boolean {
+  pushData(chunk: Uint8Array<ArrayBuffer>, overflowError?: Error): boolean {
     if (this.ended || this.error) return true;
-    if (this.bufferedBytes + chunk.byteLength > BODY_WINDOW_BYTES * 2) {
-      this.fail(new Error("Relay input buffer full"));
+    if (this.bufferedBytes + chunk.byteLength > this.maxBufferBytes) {
+      this.fail(overflowError ?? new Error("Relay input buffer full"));
       return false;
     }
     this.onActivity();
@@ -401,7 +434,7 @@ class AsyncChunkQueue {
 
   private consumeCredit(bytes: number): void {
     this.unackedBytes += bytes;
-    if (this.unackedBytes >= CREDIT_THRESHOLD_BYTES) {
+    if (this.unackedBytes >= this.creditThresholdBytes) {
       const grant = this.unackedBytes;
       this.unackedBytes = 0;
       this.onCreditNeeded(grant);
@@ -443,6 +476,8 @@ class AsyncChunkQueue {
 
 export interface RelayMuxOptions {
   ioTimeoutMs?: number;
+  /** Per-virtual-channel receive buffer ceiling before isolating/resetting only that stream (default 1 MiB). */
+  maxStreamBufferBytes?: number;
   onActivity?: () => void;
   /** Called when the last outgoing request completes or is cancelled. */
   onClientIdle?: () => void;
@@ -487,6 +522,7 @@ interface HostStreamEntry {
 export class RelayMux {
   private readonly stream: MessageStream;
   private readonly ioTimeoutMs: number;
+  private readonly maxStreamBufferBytes: number;
   private readonly onActivity: (() => void) | undefined;
   private readonly onClientIdle: (() => void) | undefined;
   private readonly onCloseCallback: ((error?: Error) => void) | undefined;
@@ -494,6 +530,8 @@ export class RelayMux {
   private closed = false;
   private closeError: Error | null = null;
   private nextClientStreamId = 1;
+  private isolatedChannelOverflows = 0;
+  private isolatedChannelResets = 0;
   private readonly clientStreams = new Map<number, ClientStreamEntry>();
   private readonly hostStreams = new Map<number, HostStreamEntry>();
   private hostHandler: ((request: Request) => Promise<Response> | Response) | null = null;
@@ -508,6 +546,7 @@ export class RelayMux {
   constructor(stream: MessageStream, options: RelayMuxOptions = {}) {
     this.stream = stream;
     this.ioTimeoutMs = options.ioTimeoutMs ?? DEFAULT_IO_TIMEOUT_MS;
+    this.maxStreamBufferBytes = options.maxStreamBufferBytes ?? BODY_WINDOW_BYTES * 2;
     this.onActivity = options.onActivity;
     this.onClientIdle = options.onClientIdle;
     this.onCloseCallback = options.onClose;
@@ -524,6 +563,16 @@ export class RelayMux {
 
   get activeStreamCount(): number {
     return this.clientStreams.size + this.hostStreams.size;
+  }
+
+  getStats(): RelayMuxStats {
+    return {
+      open: this.isOpen,
+      activeClientStreams: this.clientStreams.size,
+      activeHostStreams: this.hostStreams.size,
+      isolatedChannelOverflows: this.isolatedChannelOverflows,
+      isolatedChannelResets: this.isolatedChannelResets,
+    };
   }
 
   /** Register the Host-side HTTP handler for incoming multiplexed streams. */
@@ -663,7 +712,7 @@ export class RelayMux {
 
     let offset = 0;
     try {
-      while (this.rxBuf.byteLength - offset >= MUX_HEADER_BYTES) {
+      while (!this.closed && this.rxBuf.byteLength - offset >= MUX_HEADER_BYTES) {
         const view = new DataView(this.rxBuf.buffer, this.rxBuf.byteOffset + offset, MUX_HEADER_BYTES);
         const streamId = view.getUint32(0, false);
         const type = view.getUint8(4);
@@ -748,7 +797,7 @@ export class RelayMux {
       method: req.method.toUpperCase(),
       controller,
       activity,
-      sendCredits: new StreamCreditGate(),
+      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
       bodyQueue: null,
       headResolved: false,
       resolveHead,
@@ -931,7 +980,7 @@ export class RelayMux {
     }
 
     if (type === MUX_FRAME.reset) {
-      const msg = payload.byteLength > 0 ? decoder.decode(payload) : "Relay stream reset by Host";
+      const msg = decodeResetReason(payload, "Relay stream reset by Host");
       this.failClientStream(entry, new Error(msg), false);
       return;
     }
@@ -1028,6 +1077,7 @@ export class RelayMux {
       const queue = new AsyncChunkQueue(
         (grant) => this.sendCreditBestEffort(entry.streamId, grant),
         () => entry.activity.touch(),
+        this.maxStreamBufferBytes,
       );
       entry.bodyQueue = queue;
 
@@ -1066,14 +1116,19 @@ export class RelayMux {
     }
 
     if (type === MUX_FRAME.data && payload.byteLength > 0) {
-      if (!entry.bodyQueue?.pushData(payload)) {
-        this.failClientStream(entry, new Error("Relay input buffer full"), true);
+      const overflowErr = new RelayChannelOverflowError(entry.streamId);
+      if (!entry.bodyQueue?.pushData(payload, overflowErr)) {
+        this.isolatedChannelOverflows += 1;
+        this.failClientStream(entry, overflowErr, true);
       }
       return;
     }
 
     if (type === MUX_FRAME.end && payload.byteLength === 0) {
       entry.bodyQueue?.pushEnd();
+      // Wire EOF received cleanly: release the clientStreams slot immediately so callers dropping an
+      // unread Response body never leak a stream entry or trigger spurious timeout resets!
+      this.completeClientStream(entry);
       return;
     }
 
@@ -1102,6 +1157,7 @@ export class RelayMux {
       entry.rejectHead(error);
     }
     if (notifyPeer && removed) {
+      this.isolatedChannelResets += 1;
       this.sendResetBestEffort(entry.streamId, error.message);
     }
     if (removed && !this.closed && this.clientStreams.size === 0) this.onClientIdle?.();
@@ -1110,7 +1166,7 @@ export class RelayMux {
   // ── Host Side ────────────────────────────────────────────────────────────────
 
   private startHostStream(streamId: number, type: number, payload: Uint8Array<ArrayBuffer>): void {
-    if (!this.hostHandler) return;
+    if (this.closed || !this.hostHandler) return;
     if (this.hostStreams.size >= MAX_CONCURRENT_STREAMS) {
       this.sendResetBestEffort(streamId, "Too many concurrent Relay streams");
       return;
@@ -1156,6 +1212,7 @@ export class RelayMux {
       ? new AsyncChunkQueue(
           (grant) => this.sendCreditBestEffort(streamId, grant),
           () => activity.touch(),
+          this.maxStreamBufferBytes,
         )
       : null;
 
@@ -1163,7 +1220,7 @@ export class RelayMux {
       streamId,
       controller,
       activity,
-      sendCredits: new StreamCreditGate(),
+      sendCredits: new StreamCreditGate(this.maxStreamBufferBytes),
       reqBodyQueue,
       reqBodyClosed: !needsBody,
       task: null,
@@ -1199,15 +1256,17 @@ export class RelayMux {
     }
 
     if (type === MUX_FRAME.reset) {
-      const msg = payload.byteLength > 0 ? decoder.decode(payload) : "Relay stream cancelled by client";
+      const msg = decodeResetReason(payload, "Relay stream cancelled by client");
       this.abortHostStream(entry, new Error(msg), false);
       return;
     }
 
     if (type === MUX_FRAME.data && payload.byteLength > 0) {
       if (entry.reqBodyClosed) return;
-      if (!entry.reqBodyQueue || !entry.reqBodyQueue.pushData(payload)) {
-        this.abortHostStream(entry, new Error("Relay input buffer full"), true);
+      const overflowErr = new RelayChannelOverflowError(entry.streamId);
+      if (!entry.reqBodyQueue || !entry.reqBodyQueue.pushData(payload, overflowErr)) {
+        this.isolatedChannelOverflows += 1;
+        this.abortHostStream(entry, overflowErr, true);
       }
       return;
     }
@@ -1422,6 +1481,7 @@ export class RelayMux {
       entry.controller.abort(error);
     }
     if (notifyPeer && removed) {
+      this.isolatedChannelResets += 1;
       this.sendResetBestEffort(entry.streamId, error.message);
     }
   }

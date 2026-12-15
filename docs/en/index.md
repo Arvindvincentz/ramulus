@@ -21,6 +21,7 @@
 - [Clients](architecture/clients.md) — Desktop, Mobile, Web/H5 and CLI over one contract
 - [Local drafts and recovery](architecture/retire-draft-sync.md) — local editing, offline delivery and upgrades
 - [Host stability, upgrades and recovery](architecture/host-continuity.md) — proposal for outage prevention, guided recovery, multi-Host handoff and safe database migrations
+- [Host execution layer and process continuity](architecture/host-execution-layer.md) — atomic IPC endpoint ownership, independent PTY Execution Holder, multi-Host/remote/multi-OS execution boundaries, and Phase 2/3 roadmap
 - [Touch navigation and gestures](architecture/touch-gestures.md) — reading areas, panel gestures, drag cancellation and regression checks
 - [Relay and Viewer streaming modernization](architecture/relay-modernization.md) — Cloudflare deployment audit, latency, image quality, media relays, and opt-in NAT traversal
 - [Viewer streaming redesign](architecture/viewer-streaming.md) — Source detail, responsive takeover, shared viewing, and managed service boundaries

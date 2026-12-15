@@ -28,8 +28,8 @@ export {
 } from "./ed25519-spki.ts";
 export type { RelayHttpChannelOptions } from "./http.ts";
 export { RelayHttpChannel } from "./http.ts";
-export type { RelayMuxOptions } from "./mux.ts";
-export { MUX_FRAME, RelayMux } from "./mux.ts";
+export type { RelayMuxOptions, RelayMuxStats } from "./mux.ts";
+export { MUX_FRAME, RelayChannelOverflowError, RelayMux } from "./mux.ts";
 export type {
   RelayFetchOptions,
   RelayFetchTelemetry,

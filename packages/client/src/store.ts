@@ -3599,6 +3599,102 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
+  const CATCHUP_BACKOFF_MIN_MS = 1_000;
+  const CATCHUP_BACKOFF_MAX_MS = 30_000;
+  const FOREGROUND_PROBE_TIMEOUT_MS = 3_000;
+  const FOREGROUND_PROBE_COOLDOWN_MS = 1_500;
+  const catchUpRetryByAgent = new Map<string, { attempts: number; timer: ReturnType<typeof setTimeout> | null }>();
+  let lastForegroundProbeAt = 0;
+  let foregroundProbeInFlight = false;
+
+  function clearCatchUpRetry(agentId: string): void {
+    const entry = catchUpRetryByAgent.get(agentId);
+    if (!entry) return;
+    if (entry.timer !== null) clearTimeout(entry.timer);
+    catchUpRetryByAgent.delete(agentId);
+  }
+
+  function resetAllCatchUpRetries(): void {
+    for (const entry of catchUpRetryByAgent.values()) {
+      if (entry.timer !== null) clearTimeout(entry.timer);
+    }
+    catchUpRetryByAgent.clear();
+  }
+
+  function scheduleCatchUpRetry(agentId: string): void {
+    if (disposed || state.connection !== "live" || isBrowserOffline()) return;
+    const prev = catchUpRetryByAgent.get(agentId);
+    if (prev?.timer) return;
+    const attempts = (prev?.attempts ?? 0) + 1;
+    const delayMs = Math.min(CATCHUP_BACKOFF_MAX_MS, CATCHUP_BACKOFF_MIN_MS * 2 ** (attempts - 1));
+    const timer = setTimeout(() => {
+      const cur = catchUpRetryByAgent.get(agentId);
+      if (cur) cur.timer = null;
+      if (disposed || state.connection !== "live" || isBrowserOffline()) {
+        catchUpRetryByAgent.delete(agentId);
+        return;
+      }
+      if (!dirtyConversations.has(agentId)) {
+        catchUpRetryByAgent.delete(agentId);
+        return;
+      }
+      if (observedAgentIds !== null && !observedAgentIds.includes(agentId)) {
+        catchUpRetryByAgent.delete(agentId);
+        return;
+      }
+      void loadConversation(agentId, { silent: true });
+    }, delayMs);
+    (timer as { unref?: () => void }).unref?.();
+    catchUpRetryByAgent.set(agentId, { attempts, timer });
+  }
+
+  function runForegroundLivenessProbe(signal: AbortSignal | undefined): void {
+    if (
+      disposed ||
+      !client.probeLiveness ||
+      foregroundProbeInFlight ||
+      state.connection !== "live" ||
+      isBrowserOffline() ||
+      !signal ||
+      signal.aborted
+    ) {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastForegroundProbeAt < FOREGROUND_PROBE_COOLDOWN_MS) return;
+    lastForegroundProbeAt = now;
+    foregroundProbeInFlight = true;
+    const probeAbort = new AbortController();
+    const onParentAbort = () => probeAbort.abort();
+    signal.addEventListener("abort", onParentAbort, { once: true });
+    const timeout = setTimeout(() => probeAbort.abort(), FOREGROUND_PROBE_TIMEOUT_MS);
+    void client
+      .probeLiveness(probeAbort.signal)
+      .then((alive) => {
+        if (disposed || signal.aborted) return;
+        // Even if a slower 30s conditional snapshot is concurrently hanging on the same dead OS-suspended
+        // socket, failing the 3s liveness probe must wake the stalled stream immediately.
+        if (!alive && state.connection === "live") {
+          wakeStalledStream();
+        }
+      })
+      .catch((error) => {
+        if (disposed || signal.aborted) return;
+        if (error instanceof HostRequestError && (error.status === 401 || error.code.startsWith("host_identity_"))) {
+          invalidate(error.message);
+          return;
+        }
+        if (state.connection === "live") {
+          wakeStalledStream();
+        }
+      })
+      .finally(() => {
+        clearTimeout(timeout);
+        signal.removeEventListener("abort", onParentAbort);
+        foregroundProbeInFlight = false;
+      });
+  }
+
   function wakeStalledStream() {
     if (!abort || state.connection === "unauthorized") return;
     if (resumeFromRelayBgSuspend()) return;
@@ -3649,6 +3745,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const cleanups: (() => void)[] = [];
     if (typeof globalThis.window !== "undefined" && typeof globalThis.window.addEventListener === "function") {
       const onOnline = () => {
+        resetAllCatchUpRetries();
         catchUpVisibleConversations();
         if (lastSentFocusKey === null && !isBrowserOffline()) syncFocus();
         if (reconnectWake) {
@@ -3718,6 +3815,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         const hiddenDuration = hiddenStart !== null ? Math.max(0, now - hiddenStart) : 0;
         lastHiddenAt = null;
         clearRelayBgSuspendTimer();
+        resetAllCatchUpRetries();
         if (catchUpOnShow || hiddenDuration >= 3_000) catchUpVisibleConversations();
         if (relayBgSuspended) {
           wakeStreamImmediately = true;
@@ -3737,6 +3835,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           !onRelay && nonLocal && hiddenStart !== null && hiddenDuration >= 10_000 && lastEventAt <= hiddenStart;
         if (!snapshotInFlight && !isOpeningFreshStream() && (missedWhileHidden || now - lastEventAt > staleThreshold)) {
           wakeStalledStream();
+        } else if (state.connection === "live" && !snapshotInFlight && !isOpeningFreshStream()) {
+          // Immediately probe a nominally connected session with a 3s deadline so silently
+          // OS-suspended sockets reconnect without waiting for the background heartbeat window.
+          runForegroundLivenessProbe(abort?.signal);
         }
         // Longer absences also warrant a conditional probe for approvals and sibling Agents.
         const signal = abort?.signal;
@@ -3764,6 +3866,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       cleanups.push(() => {
         clearRelayBgSuspendTimer();
         resumeFromRelayBgSuspend();
+        resetAllCatchUpRetries();
         globalThis.document.removeEventListener("visibilitychange", onVisibilityChange);
       });
     }
@@ -3846,6 +3949,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   function invalidate(reason: string) {
     const prevScope = currentScope();
     requireFreshSnapshot = true;
+    resetAllCatchUpRetries();
     abort?.abort();
     abort = null;
     resetStream();
@@ -5807,6 +5911,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             dirtyConversations.add(agentId);
           } else {
             dirtyConversations.delete(agentId);
+            clearCatchUpRetry(agentId);
             if (!conv.unchanged && !next.hasNewer) persistConversation(agentId, next);
           }
           deltaDesyncedConversations.delete(agentId);
@@ -5827,6 +5932,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             if (latest?.status === "loading") offlinePlaceholder = latest;
             dirtyConversations.add(agentId);
             if (loading.get(agentId)?.controller === controller) loading.delete(agentId);
+            scheduleCatchUpRetry(agentId);
             return;
           }
           next =
@@ -6636,6 +6742,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   function stopInternal(preserveCache: boolean) {
     // Detached offline cache callbacks no longer have a network controller to cancel.
     cacheReadGeneration++;
+    resetAllCatchUpRetries();
     cancelDeferredReads();
     abort?.abort();
     abort = null;

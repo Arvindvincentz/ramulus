@@ -1,4 +1,10 @@
 // Host-managed Terminal CLI commands (named/reusable PTYs, signals, keys, cursor reads, SSE wait).
+import {
+  inspectTerminalActivityHooks,
+  installTerminalActivityHooks,
+  type TerminalActivityHookAgent,
+  uninstallTerminalActivityHooks,
+} from "@ramulus/host-service/terminal-hooks";
 import { flagBool, flagInt, flagStr, parseDurationMs, readPayloadText } from "../framework/args.ts";
 import { resolveSingleTarget } from "../framework/client.ts";
 import { CliError, EXIT_CONFLICT, EXIT_ERROR, EXIT_USAGE } from "../framework/envelope.ts";
@@ -572,6 +578,65 @@ export function registerTerminalCommands(registry: CommandRegistry): void {
       } finally {
         target.close();
       }
+    },
+  });
+
+  // ── terminal hooks (opt-in interactive terminal agent status hooks) ──
+  registry.register({
+    family: "terminal",
+    subcommand: "hooks",
+    summary: "Inspect, install, or uninstall opt-in terminal activity hooks for Claude Code, Codex, and OpenCode",
+    usage: "ramulus terminal hooks [status|install|uninstall] [--agent claude|codex|opencode|all] [--json]",
+    flags: [
+      {
+        name: "agent",
+        type: "string",
+        description: "Target agent config: claude, codex, opencode, or all (default all)",
+      },
+    ],
+    mutating: true,
+    handler: async ({ parsed, args, env }) => {
+      const action = (args[0] ?? "status").toLowerCase();
+      if (action !== "status" && action !== "install" && action !== "uninstall") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_action",
+          message: "Usage: ramulus terminal hooks [status|install|uninstall] [--agent claude|codex|opencode|all]",
+        });
+      }
+      const agentRaw = (flagStr(parsed, "agent") ?? "all").toLowerCase();
+      const validAgents: readonly TerminalActivityHookAgent[] = ["claude", "codex", "opencode"];
+      let agents: TerminalActivityHookAgent[] | undefined;
+      if (agentRaw !== "all") {
+        const picked = agentRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        for (const item of picked) {
+          if (!validAgents.includes(item as TerminalActivityHookAgent)) {
+            throw new CliError({
+              exitCode: EXIT_USAGE,
+              code: "invalid_agent",
+              message: `Unknown --agent value "${item}". Expected claude, codex, opencode, or all.`,
+            });
+          }
+        }
+        agents = picked as TerminalActivityHookAgent[];
+      }
+      const hookOpts = { ...(agents ? { agents } : {}), env };
+      const results =
+        action === "install"
+          ? installTerminalActivityHooks(hookOpts)
+          : action === "uninstall"
+            ? uninstallTerminalActivityHooks(hookOpts)
+            : inspectTerminalActivityHooks(hookOpts);
+      return {
+        data: { action, hooks: results },
+        renderText: () =>
+          results
+            .map((r) => `${r.agent.padEnd(9)} ${r.installed ? "installed" : "not installed"}  (${r.configPath})`)
+            .join("\n"),
+      };
     },
   });
 }

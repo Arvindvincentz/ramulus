@@ -637,6 +637,8 @@ function writeHostBuildManifest(
     supervisor: hashFile(join(hostOutDir, "supervisor.mjs")),
     mcpWorker: hashFile(join(hostOutDir, "mcp-code-worker.mjs")),
     walCheckpointWorker: hashFile(join(hostOutDir, "wal-checkpoint-worker.mjs")),
+    ptyHolder: hashFile(join(hostOutDir, "pty-holder.mjs")),
+    agentHolder: hashFile(join(hostOutDir, "agent-holder.mjs")),
     web: hashDirectoryTree(join(hostOutDir, "web")),
     builtins: hashDirectoryTree(join(resourcesDir, "builtins")),
     cli: hashDirectoryTree(join(resourcesDir, "cli")),
@@ -659,6 +661,8 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
   const mcpWorkerSrc = join(hostRoot, "src/application/library/mcp-code-worker.ts");
   const mcpWorkerOut = join(hostOutDir, "mcp-code-worker.mjs");
   const walWorkerSrc = join(hostRoot, "src/storage/wal-checkpoint-worker.ts");
+  const ptyHolderSrc = join(hostRoot, "src/workspace/pty-holder-daemon.ts");
+  const agentHolderSrc = join(hostRoot, "src/agents/agent-holder-daemon.ts");
   rmSync(hostOutDir, { recursive: true, force: true });
   rmSync(cliOutDir, { recursive: true, force: true });
   mkdirSync(hostOutDir, { recursive: true });
@@ -722,6 +726,29 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
     target: "node22",
     outfile: join(hostOutDir, "wal-checkpoint-worker.mjs"),
     external: ["better-sqlite3"],
+    absWorkingDir: hostRoot,
+    logLevel: "warning",
+  });
+  esbuild.buildSync({
+    entryPoints: [ptyHolderSrc],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    outfile: join(hostOutDir, "pty-holder.mjs"),
+    banner: { js: esmRequireBanner },
+    external: ["node-pty"],
+    absWorkingDir: hostRoot,
+    logLevel: "warning",
+  });
+  esbuild.buildSync({
+    entryPoints: [agentHolderSrc],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node22",
+    outfile: join(hostOutDir, "agent-holder.mjs"),
+    banner: { js: esmRequireBanner },
     absWorkingDir: hostRoot,
     logLevel: "warning",
   });
