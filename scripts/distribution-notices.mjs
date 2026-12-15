@@ -19,7 +19,19 @@ export const toolVersions = { uv: runtimePins.uv.version, rg: runtimePins.rg.ver
 // reviewed versions. MIT's permission and warranty text accompanies every build.
 const mitCredits = new Map([
   ["werift@0.29.2", "Copyright (c) 2020 shinyoshiaki"],
+  ["convert_case@0.4.0", "Copyright (c) David Purdum (rutrum)"],
   ["jsonschema-regex@0.46.10", "Copyright (c) 2020-2026 Dmitry Dygalo"],
+  ["jsonschema-regex@0.60.2", "Copyright (c) 2020-2026 Dmitry Dygalo"],
+  ["jsonschema-value@0.60.2", "Copyright (c) 2020-2026 Dmitry Dygalo"],
+  ["msvc_spectre_libs@0.2.5", "Copyright (c) Microsoft Corporation."],
+  ["msvc_spectre_libs_build@0.1.5", "Copyright (c) Microsoft Corporation."],
+  ["ohno@0.5.6", "Copyright (c) Microsoft Corporation."],
+  ["ohno_macros@0.5.6", "Copyright (c) Microsoft Corporation."],
+  ["ohno_macros_impl@0.5.6", "Copyright (c) Microsoft Corporation."],
+  ["verus_builtin@0.0.0-2026-09-06-0133", "Copyright (c) 2021 The Verus Contributors"],
+  ["verus_builtin_macros@0.0.0-2026-09-06-0133", "Copyright (c) 2021 The Verus Contributors"],
+  ["verus_state_machines_macros@0.0.0-2026-09-06-0133", "Copyright (c) 2021 The Verus Contributors"],
+  ["vstd@0.0.0-2026-09-06-0133", "Copyright (c) 2021 The Verus Contributors"],
   ["uuid-simd@0.8.0", "Copyright (c) 2021 Nugine"],
   ["vsimd@0.8.0", "Copyright (c) 2021 Nugine"],
   ["valuable@0.1.1", "Copyright (c) 2021 Valuable Contributors"],
@@ -31,7 +43,7 @@ function missingText(pkg, dir) {
   const key = `${pkg.name}@${pkg.version}`;
   const license = pkg.license ?? "";
   if (isExpressionAllowed(license, new Set(["Apache-2.0"]))) return "Apache-2.0 (see LICENSE)";
-  if (key === "clipboard-win@5.4.3") return supplement("clipboard-win-5.4.3.txt");
+  if (key === "clipboard-win@5.5.0") return supplement("clipboard-win-5.5.0.txt");
   if (license === "MIT") {
     if (["isarray@1.0.0", "https-proxy-agent@5.0.1", "agent-base@6.0.2"].includes(key)) {
       const readme = text(join(dir, "README.md"));
