@@ -36,7 +36,7 @@ function makeComputerStatus(
     platform: "macos",
     arch: "aarch64",
     encoders: [],
-    capabilities: { virtualDisplay: true, targetedRecording: true, pointerShape: true, backgroundInput: true },
+    capabilities: { targetedRecording: true, pointerShape: true, backgroundInput: true },
     permissions: perms,
     activeSessions: 0,
   };

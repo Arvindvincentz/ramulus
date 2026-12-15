@@ -349,7 +349,7 @@ describe("Settings › System Permissions (macOS Permissions)", () => {
       platform: "macos",
       arch: "aarch64",
       encoders: [],
-      capabilities: { virtualDisplay: true, targetedRecording: true, pointerShape: true, backgroundInput: true },
+      capabilities: { targetedRecording: true, pointerShape: true, backgroundInput: true },
       permissions: { accessibility: false, screenRecording: true, restartRequired: true },
       activeSessions: 0,
     }));

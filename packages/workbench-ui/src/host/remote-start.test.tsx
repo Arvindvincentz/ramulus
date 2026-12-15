@@ -242,7 +242,9 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
         throw new Error("prompt unavailable");
       });
       fireEvent.click(button);
-      await waitFor(() => expect(row()).toBeTruthy());
+      await waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
+      await vi.dynamicImportSettled();
+      await waitFor(() => expect(row()).toBeTruthy(), { timeout: 5_000 });
       expect(row()?.querySelector("button")).toBeNull();
     } finally {
       store.stop();

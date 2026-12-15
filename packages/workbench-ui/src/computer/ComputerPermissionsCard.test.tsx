@@ -62,7 +62,7 @@ describe("ComputerPermissionsCard reconciliation", () => {
       platform: "macos",
       arch: "aarch64",
       encoders: [],
-      capabilities: { virtualDisplay: true, targetedRecording: true, pointerShape: true, backgroundInput: true },
+      capabilities: { targetedRecording: true, pointerShape: true, backgroundInput: true },
       permissions: { accessibility: true, screenRecording: true, restartRequired: true },
       activeSessions: 0,
     }));
