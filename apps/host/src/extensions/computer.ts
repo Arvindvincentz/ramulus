@@ -8,6 +8,25 @@ import type { ExtensionReadiness } from "@ramulus/core";
 import { type ComputerEndpointInfo, type ComputerExtension, EXTENSION_CONTRACT_VERSION } from "@ramulus/extensions";
 import { z } from "zod";
 import { defaultMediaSocketPath, type PersistentIpcClient } from "../computer/ipc-client.ts";
+import { stripHostInternalChildEnv } from "../util/child-env.ts";
+
+export interface ComputerCliProcessHandle {
+  readonly stdout: NodeJS.ReadableStream | null;
+  kill(signal?: NodeJS.Signals): unknown;
+  once(event: "error", listener: (err: Error) => void): unknown;
+  once(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+}
+
+export type ComputerCliLauncher = (spec: {
+  binary: string;
+  args: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input: false;
+  output: true;
+  stderr: false;
+  background: true;
+}) => ComputerCliProcessHandle;
 
 export interface ComputerExtensionOptions {
   /** Environment used for executable/socket lookup and passed to the CLI. Defaults to process.env. */
@@ -20,6 +39,8 @@ export interface ComputerExtensionOptions {
   binaryCandidates?: readonly string[];
   /** Optional connected V2 PersistentIpcClient used to probe without spawning subprocesses. */
   ipcClient?: PersistentIpcClient;
+  /** Optional dynamic getter for the active macOS login-session process launcher. */
+  getSessionLauncher?: () => ComputerCliLauncher | undefined;
 }
 
 type CliResult = { stdout: string | null; missing: boolean };
@@ -145,12 +166,25 @@ function runCli(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
+  sessionLauncher?: ComputerCliLauncher,
 ): Promise<CliResult> {
   return new Promise((resolvePromise) => {
     signal.throwIfAborted();
-    let child: ReturnType<typeof spawn>;
+    let child: ComputerCliProcessHandle;
+    const childEnv = stripHostInternalChildEnv(env);
     try {
-      child = spawn(binary, args, { env, stdio: ["ignore", "pipe", "ignore"] });
+      child = sessionLauncher
+        ? sessionLauncher({
+            binary,
+            args,
+            cwd: process.cwd(),
+            env: childEnv,
+            input: false,
+            output: true,
+            stderr: false,
+            background: true,
+          })
+        : spawn(binary, args, { env: childEnv, stdio: ["ignore", "pipe", "ignore"] });
     } catch (error) {
       const missing = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       resolvePromise({ stdout: null, missing });
@@ -163,13 +197,19 @@ function runCli(
 
     const terminate = () => {
       failed = true;
-      child.kill("SIGKILL");
-      child.stdout?.destroy();
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Ignore already-exited child.
+      }
+      if (child.stdout && "destroy" in child.stdout && typeof child.stdout.destroy === "function") {
+        child.stdout.destroy();
+      }
     };
     const abort = addAbortListener(signal, terminate);
-    child.once("error", (error: NodeJS.ErrnoException) => {
+    child.once("error", (error: Error) => {
       failed = true;
-      missing = error.code === "ENOENT";
+      missing = (error as NodeJS.ErrnoException).code === "ENOENT" || /\bENOENT\b/.test(error.message);
     });
     child.stdout?.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
@@ -202,6 +242,7 @@ export function createComputerExtension({
   timeoutMs = 3_000,
   binaryCandidates,
   ipcClient,
+  getSessionLauncher,
 }: ComputerExtensionOptions = {}): ComputerExtension {
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new RangeError("Invalid Ramulus Computer probe timeout");
@@ -256,7 +297,7 @@ export function createComputerExtension({
       const socket = cliEnv.RAMULUS_COMPUTER_SOCKET?.trim();
       const socketArgs = socket ? (["--socket", socket] as const) : ([] as const);
       const run = async (args: readonly string[]) => {
-        const response = await runCli(binary, args, cliEnv, signal);
+        const response = await runCli(binary, args, cliEnv, signal, getSessionLauncher?.());
         signal.throwIfAborted();
         return response;
       };

@@ -3,7 +3,7 @@
 //    main-process BrowserBridge, driving live `<webview>` tabs & offscreen `BrowserWindow`s with CDP 1.3.
 // 2. HeadlessCdpDriver (headless/remote Host fallback): launches system Chrome/Chromium/Edge in
 //    `--headless=new --remote-debugging-port=0` and drives it directly via Node's native WebSocket CDP.
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,7 @@ import {
   type BrowserWaitInput,
   probeImageDimensionsFromBytes,
 } from "@ramulus/core";
+import { stripHostInternalChildEnv } from "../util/child-env.ts";
 import { buildBrowserActScript, buildBrowserSnapshotScript, buildBrowserWaitCheckScript } from "./snapshot-script.ts";
 
 export const DESKTOP_BROWSER_BRIDGE_FILE = "browser-bridge.json";
@@ -218,6 +219,7 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
     this.lastHealthOkAt = 0;
     this.cachedCandidates = null;
     this.cachedCandidatesAt = 0;
+    this.attachedSessions.clear();
   }
 
   private resolveCandidates(forceRefresh = false): BridgeEndpoint[] {
@@ -272,8 +274,7 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
       if (stillPresent) {
         push(this.activeEndpoint);
       } else {
-        this.activeEndpoint = null;
-        this.lastHealthOkAt = 0;
+        this.invalidateCache();
       }
     }
 
@@ -362,6 +363,7 @@ export class DesktopBrowserBridgeDriver implements BrowserDriver {
               continue;
             }
           }
+          throw new Error("Desktop browser bridge is unavailable", { cause: err });
         }
         throw err;
       }
@@ -618,6 +620,11 @@ const CHROME_CANDIDATES: readonly string[] =
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
         "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        join(homedir(), "Applications", "Google Chrome.app/Contents/MacOS/Google Chrome"),
+        join(homedir(), "Applications", "Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"),
+        join(homedir(), "Applications", "Chromium.app/Contents/MacOS/Chromium"),
+        join(homedir(), "Applications", "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+        join(homedir(), "Applications", "Brave Browser.app/Contents/MacOS/Brave Browser"),
       ]
     : process.platform === "win32"
       ? [
@@ -652,6 +659,7 @@ class CdpConnection {
     { resolve: (value: Record<string, unknown>) => void; reject: (err: Error) => void }
   >();
   private readonly listeners = new Set<(method: string, params: Record<string, unknown>, sessionId?: string) => void>();
+  private readonly closeListeners = new Set<() => void>();
   private closed = false;
 
   private constructor(ws: WebSocket) {
@@ -684,6 +692,14 @@ class CdpConnection {
       this.closed = true;
       for (const entry of this.pending.values()) entry.reject(new Error("CDP connection closed"));
       this.pending.clear();
+      for (const fn of [...this.closeListeners]) {
+        try {
+          fn();
+        } catch {
+          // isolate close listener errors
+        }
+      }
+      this.closeListeners.clear();
     });
   }
 
@@ -721,13 +737,22 @@ class CdpConnection {
     return () => this.listeners.delete(fn);
   }
 
+  onClose(fn: () => void): () => void {
+    if (this.closed) {
+      fn();
+      return () => {};
+    }
+    this.closeListeners.add(fn);
+    return () => this.closeListeners.delete(fn);
+  }
+
   send(
     method: string,
     params: Record<string, unknown> = {},
     cdpSessionId?: string,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    if (this.closed) return Promise.reject(new Error("CDP connection closed"));
+    if (this.closed || this.ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("CDP connection closed"));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -751,8 +776,20 @@ class CdpConnection {
           reject(e);
         },
       });
-      this.ws.send(JSON.stringify({ id, method, params, ...(cdpSessionId ? { sessionId: cdpSessionId } : {}) }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, params, ...(cdpSessionId ? { sessionId: cdpSessionId } : {}) }));
+      } catch {
+        const entry = this.pending.get(id);
+        if (entry) {
+          this.pending.delete(id);
+          entry.reject(new Error("CDP connection closed"));
+        }
+      }
     });
+  }
+
+  isClosed(): boolean {
+    return this.closed;
   }
 
   close(): void {
@@ -810,9 +847,34 @@ function cdpModifiersBitmask(mods: readonly string[] | undefined): number {
   return mask;
 }
 
+export interface HeadlessProcessHandle {
+  readonly stderr: NodeJS.ReadableStream | null;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly killed: boolean;
+  kill(signal?: NodeJS.Signals): unknown;
+  on(event: "error", listener: (err: Error) => void): unknown;
+  once(event: "error", listener: (err: Error) => void): unknown;
+  once(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  once(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  off(event: "error", listener: (err: Error) => void): unknown;
+  off(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  off(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+}
+
+export type HeadlessProcessLauncher = (spec: {
+  binary: string;
+  args: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input: false;
+  output: false;
+  background: false;
+}) => HeadlessProcessHandle;
+
 interface ProfileBrowserProcess {
   profileId: string;
-  child: ChildProcess;
+  child: HeadlessProcessHandle;
   cdp: CdpConnection;
   unsubscribe: () => void;
 }
@@ -840,6 +902,27 @@ function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
+export function isSameLocalHostname(lockHost: string, currentHost: string): boolean {
+  if (lockHost === currentHost) return true;
+  const normalize = (name: string) =>
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/\.local$/i, "");
+  const a = normalize(lockHost);
+  const b = normalize(currentHost);
+  return a.length > 0 && a === b;
+}
+
+function formatHeadlessEarlyExit(code: number | null, signal: NodeJS.Signals | null, stderrBuf: string): string {
+  const details = [`code=${code}`];
+  if (signal) details.push(`signal=${signal}`);
+  const tail = stderrBuf.trim().slice(-300).replace(/\s+/g, " ");
+  return tail
+    ? `Headless browser exited early (${details.join(", ")}): ${tail}`
+    : `Headless browser exited early (${details.join(", ")})`;
+}
+
 function cleanStaleSingletonLock(userDataDir: string): void {
   if (process.platform === "win32") return;
   const lockPath = join(userDataDir, "SingletonLock");
@@ -849,7 +932,7 @@ function cleanStaleSingletonLock(userDataDir: string): void {
     if (dash <= 0) return;
     const lockHost = target.slice(0, dash);
     const pid = Number.parseInt(target.slice(dash + 1), 10);
-    if (!Number.isInteger(pid) || pid <= 0 || lockHost !== hostname()) return;
+    if (!Number.isInteger(pid) || pid <= 0 || !isSameLocalHostname(lockHost, hostname())) return;
     try {
       process.kill(pid, 0);
       // Owning Chrome process is still alive — do not touch lock.
@@ -868,21 +951,34 @@ function cleanStaleSingletonLock(userDataDir: string): void {
 
 export const DEFAULT_BROWSER_DISK_CACHE_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_BROWSER_MEDIA_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_STARTUP_STDERR_CHARS = 16_384;
+const EXIT_STDERR_FLUSH_GRACE_MS = 250;
 
 export class HeadlessCdpDriver implements BrowserDriver {
   readonly kind: BrowserBackendKind = "headless_cdp";
   private readonly profilesDir: string;
   private readonly env: NodeJS.ProcessEnv;
+  private sessionLauncher: HeadlessProcessLauncher | undefined;
   private readonly browsers = new Map<string, ProfileBrowserProcess>();
   private readonly pages = new Map<string, HeadlessPageHandle>();
   private readonly pagesByCdpSessionId = new Map<string, HeadlessPageHandle>();
   private readonly launching = new Map<string, Promise<ProfileBrowserProcess>>();
   private cachedExecutable: string | null | undefined = undefined;
   private shuttingDown = false;
+  private readonly shutdownAbort = new AbortController();
 
-  constructor(options: { dataDir: string; env?: NodeJS.ProcessEnv }) {
+  constructor(options: { dataDir: string; env?: NodeJS.ProcessEnv; sessionLauncher?: HeadlessProcessLauncher }) {
     this.profilesDir = join(options.dataDir, "browser-profiles");
     this.env = options.env ?? process.env;
+    this.sessionLauncher = options.sessionLauncher;
+  }
+
+  setSessionLauncher(launcher: HeadlessProcessLauncher | undefined): void {
+    this.sessionLauncher = launcher;
+  }
+
+  private isProcessAlive(proc: ProfileBrowserProcess): boolean {
+    return !proc.cdp.isClosed() && !proc.child.killed && proc.child.exitCode === null && proc.child.signalCode === null;
   }
 
   private buildLaunchArgs(userDataDir: string): string[] {
@@ -916,7 +1012,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
     const page = this.pages.get(sessionId);
     if (!page) return false;
     const proc = this.browsers.get(page.profileId);
-    return Boolean(proc && !proc.child.killed && proc.child.exitCode === null);
+    return Boolean(proc && this.isProcessAlive(proc));
   }
 
   async isAvailable(): Promise<boolean> {
@@ -925,8 +1021,14 @@ export class HeadlessCdpDriver implements BrowserDriver {
 
   private async ensureBrowserForProfile(profileId: string, signal?: AbortSignal): Promise<ProfileBrowserProcess> {
     if (this.shuttingDown) throw new Error("Browser driver is shutting down");
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    }
     const existing = this.browsers.get(profileId);
-    if (existing && !existing.child.killed && existing.child.exitCode === null) return existing;
+    if (existing) {
+      if (this.isProcessAlive(existing)) return existing;
+      this.cleanupProfileProcess(profileId, existing);
+    }
     const inflight = this.launching.get(profileId);
     if (inflight) return raceAbort(inflight, signal);
 
@@ -937,17 +1039,31 @@ export class HeadlessCdpDriver implements BrowserDriver {
       mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
       cleanStaleSingletonLock(userDataDir);
 
-      const child = spawn(exe, this.buildLaunchArgs(userDataDir), {
-        stdio: ["ignore", "ignore", "pipe"],
-      });
+      const args = this.buildLaunchArgs(userDataDir);
+      const childEnv = stripHostInternalChildEnv(this.env);
+      const child: HeadlessProcessHandle = this.sessionLauncher
+        ? this.sessionLauncher({
+            binary: exe,
+            args,
+            cwd: userDataDir,
+            env: childEnv,
+            input: false,
+            output: false,
+            background: false,
+          })
+        : spawn(exe, args, {
+            cwd: userDataDir,
+            env: childEnv,
+            stdio: ["ignore", "ignore", "pipe"],
+          });
 
       const killChildForcefully = () => {
-        if (child.exitCode !== null) return;
+        if (child.exitCode !== null || child.signalCode !== null) return;
         try {
           child.kill("SIGTERM");
         } catch {}
         const sigkillTimer = setTimeout(() => {
-          if (child.exitCode === null) {
+          if (child.exitCode === null && child.signalCode === null) {
             try {
               child.kill("SIGKILL");
             } catch {}
@@ -956,50 +1072,163 @@ export class HeadlessCdpDriver implements BrowserDriver {
         sigkillTimer.unref?.();
       };
 
+      const waitChildExit = () =>
+        child.exitCode !== null || child.signalCode !== null
+          ? Promise.resolve()
+          : new Promise<void>((resolveExit) => {
+              let doneCalled = false;
+              const done = () => {
+                if (doneCalled) return;
+                doneCalled = true;
+                clearTimeout(sigkillTimer);
+                child.off("exit", done);
+                child.off("close", done);
+                child.off("error", done);
+                resolveExit();
+              };
+              const sigkillTimer = setTimeout(() => {
+                if (child.exitCode === null && child.signalCode === null) {
+                  try {
+                    child.kill("SIGKILL");
+                  } catch {}
+                }
+                done();
+              }, 2_000);
+              sigkillTimer.unref?.();
+              child.once("exit", done);
+              child.once("close", done);
+              child.once("error", done);
+            });
+
       let cdp: CdpConnection | null = null;
+      let procRef: ProfileBrowserProcess | null = null;
+      let exitedPostStartup = false;
+      const onPostStartupClosed = () => {
+        exitedPostStartup = true;
+        if (procRef) {
+          this.cleanupProfileProcess(profileId, procRef);
+        }
+      };
       try {
         const wsUrl = await new Promise<string>((resolve, reject) => {
           let stderrBuf = "";
+          let settled = false;
+          let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+          let exitGraceTimer: NodeJS.Timeout | null = null;
+
+          const cleanupStartupListeners = () => {
+            clearTimeout(timer);
+            if (exitGraceTimer !== null) {
+              clearTimeout(exitGraceTimer);
+              exitGraceTimer = null;
+            }
+            this.shutdownAbort.signal.removeEventListener("abort", onShutdownAbort);
+            child.stderr?.off("data", onData);
+            child.off("error", onError);
+            child.off("exit", onExit);
+            child.off("close", onClose);
+          };
+
+          const finishReject = (err: Error) => {
+            if (settled) return;
+            settled = true;
+            // Keep a non-throwing error listener attached before removing startup listeners
+            // so late async socket/spawn errors never surface as uncaught exceptions.
+            child.on("error", onPostStartupClosed);
+            cleanupStartupListeners();
+            reject(err);
+          };
+
+          const onShutdownAbort = () => {
+            finishReject(new Error("Browser driver shut down during launch"));
+          };
+
           const timer = setTimeout(() => {
             killChildForcefully();
-            reject(new Error(`Timed out waiting for headless browser DevTools endpoint (${stderrBuf.slice(-300)})`));
+            finishReject(
+              new Error(`Timed out waiting for headless browser DevTools endpoint (${stderrBuf.trim().slice(-300)})`),
+            );
           }, 12_000);
           timer.unref?.();
+
           const onData = (chunk: Buffer) => {
             stderrBuf += chunk.toString("utf8");
+            if (stderrBuf.length > MAX_STARTUP_STDERR_CHARS) {
+              stderrBuf = stderrBuf.slice(-MAX_STARTUP_STDERR_CHARS);
+            }
             const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderrBuf);
-            if (match?.[1]) {
-              clearTimeout(timer);
-              child.stderr?.off("data", onData);
+            if (match?.[1] && !settled) {
+              settled = true;
+              child.on("error", onPostStartupClosed);
+              child.once("exit", onPostStartupClosed);
+              child.once("close", onPostStartupClosed);
+              cleanupStartupListeners();
               child.stderr?.resume();
               resolve(match[1]);
             }
           };
-          child.stderr?.on("data", onData);
-          child.once("error", (err) => {
-            clearTimeout(timer);
+
+          const onError = (err: Error) => {
             if ((err as NodeJS.ErrnoException).code === "ENOENT") {
               this.cachedExecutable = undefined;
             }
-            reject(err);
-          });
-          child.once("exit", (code) => {
-            clearTimeout(timer);
-            reject(new Error(`Headless browser exited early (code=${code})`));
-          });
+            finishReject(err);
+          };
+
+          const onExit = (code: number | null, sig: NodeJS.Signals | null) => {
+            exitInfo = { code, signal: sig };
+            if (settled || exitGraceTimer !== null) return;
+            // Wait briefly for stderr to finish draining before rejecting so diagnostics include Chrome output.
+            exitGraceTimer = setTimeout(() => {
+              finishReject(new Error(formatHeadlessEarlyExit(code, sig, stderrBuf)));
+            }, EXIT_STDERR_FLUSH_GRACE_MS);
+            exitGraceTimer.unref?.();
+          };
+
+          const onClose = (code: number | null, sig: NodeJS.Signals | null) => {
+            const finalCode = exitInfo ? exitInfo.code : code;
+            const finalSignal = exitInfo ? exitInfo.signal : sig;
+            finishReject(new Error(formatHeadlessEarlyExit(finalCode, finalSignal, stderrBuf)));
+          };
+
+          if (this.shutdownAbort.signal.aborted) {
+            onShutdownAbort();
+            return;
+          }
+          this.shutdownAbort.signal.addEventListener("abort", onShutdownAbort, { once: true });
+          child.stderr?.on("data", onData);
+          child.once("error", onError);
+          child.once("exit", onExit);
+          child.once("close", onClose);
         });
 
         // Connect using a bounded internal timeout (decoupled from any single caller's AbortSignal
         // so one aborted caller never poisons concurrent waiters or leaks the spawned Chrome child).
-        cdp = await CdpConnection.connect(wsUrl, AbortSignal.timeout(8_000));
-        if (this.shuttingDown) {
+        cdp = await CdpConnection.connect(
+          wsUrl,
+          AbortSignal.any([this.shutdownAbort.signal, AbortSignal.timeout(8_000)]),
+        );
+        if (this.shuttingDown || exitedPostStartup) {
           cdp.close();
-          killChildForcefully();
-          throw new Error("Browser driver shut down during launch");
+          throw new Error(
+            this.shuttingDown
+              ? "Browser driver shut down during launch"
+              : formatHeadlessEarlyExit(child.exitCode, child.signalCode, ""),
+          );
         }
       } catch (err) {
         cdp?.close();
-        killChildForcefully();
+        if (this.shuttingDown) {
+          const exitPromise = waitChildExit();
+          if (child.exitCode === null && child.signalCode === null) {
+            try {
+              child.kill("SIGTERM");
+            } catch {}
+          }
+          await exitPromise;
+        } else {
+          killChildForcefully();
+        }
         throw err;
       }
 
@@ -1129,26 +1358,37 @@ export class HeadlessCdpDriver implements BrowserDriver {
       });
 
       const proc: ProfileBrowserProcess = { profileId, child, cdp, unsubscribe };
+      procRef = proc;
       this.browsers.set(profileId, proc);
-      child.once("exit", () => {
-        proc.unsubscribe();
-        proc.cdp.close();
-        if (this.browsers.get(profileId) === proc) {
-          this.browsers.delete(profileId);
-        }
-        for (const [sid, p] of [...this.pages.entries()]) {
-          if (p.profileId === profileId) {
-            this.pages.delete(sid);
-            this.pagesByCdpSessionId.delete(p.cdpSessionId);
-          }
-        }
+      cdp.onClose(() => {
+        this.cleanupProfileProcess(profileId, proc);
       });
+      if (exitedPostStartup || cdp.isClosed()) {
+        this.cleanupProfileProcess(profileId, proc);
+        throw new Error(formatHeadlessEarlyExit(child.exitCode, child.signalCode, ""));
+      }
       return proc;
     })().finally(() => {
       this.launching.delete(profileId);
     });
+    // Prevent an unhandled rejection if all callers abort before the shared launch task settles.
+    task.catch(() => {});
     this.launching.set(profileId, task);
     return raceAbort(task, signal);
+  }
+
+  private cleanupProfileProcess(profileId: string, proc: ProfileBrowserProcess): void {
+    proc.unsubscribe();
+    proc.cdp.close();
+    if (this.browsers.get(profileId) === proc) {
+      this.browsers.delete(profileId);
+    }
+    for (const [sid, p] of [...this.pages.entries()]) {
+      if (p.profileId === profileId) {
+        this.pages.delete(sid);
+        this.pagesByCdpSessionId.delete(p.cdpSessionId);
+      }
+    }
   }
 
   private getPageOrThrow(sessionId: string): { page: HeadlessPageHandle; proc: ProfileBrowserProcess } {
@@ -1207,8 +1447,9 @@ export class HeadlessCdpDriver implements BrowserDriver {
     signal?: AbortSignal,
   ): Promise<BrowserDriverNavResult> {
     let existing = this.pages.get(sessionId);
+    const existingProc = existing ? this.browsers.get(existing.profileId) : undefined;
     let created = false;
-    if (!existing || !this.browsers.has(existing.profileId)) {
+    if (!existing || !existingProc || !this.isProcessAlive(existingProc)) {
       const proc = await this.ensureBrowserForProfile(options.profileId, signal);
       const createdTarget = await proc.cdp.send("Target.createTarget", { url: "about:blank" }, undefined, signal);
       const targetId = String(createdTarget.targetId ?? "");
@@ -1699,27 +1940,36 @@ export class HeadlessCdpDriver implements BrowserDriver {
 
   private async terminateBrowserProcess(proc: ProfileBrowserProcess): Promise<void> {
     const waitExit =
-      proc.child.exitCode !== null
+      proc.child.exitCode !== null || proc.child.signalCode !== null
         ? Promise.resolve()
         : new Promise<void>((resolve) => {
+            let settled = false;
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              proc.child.off("exit", done);
+              proc.child.off("close", done);
+              proc.child.off("error", done);
+              resolve();
+            };
             const timer = setTimeout(() => {
               try {
                 proc.child.kill("SIGKILL");
               } catch {}
-              resolve();
+              done();
             }, 2_000);
             timer.unref?.();
-            proc.child.once("exit", () => {
-              clearTimeout(timer);
-              resolve();
-            });
+            proc.child.once("exit", done);
+            proc.child.once("close", done);
+            proc.child.once("error", done);
           });
     await proc.cdp.send("Browser.close", {}).catch(() => {});
     proc.unsubscribe();
     proc.cdp.close();
-    if (proc.child.exitCode === null && !proc.child.killed) {
+    if (proc.child.exitCode === null && proc.child.signalCode === null && !proc.child.killed) {
       try {
-        proc.child.kill();
+        proc.child.kill("SIGTERM");
       } catch {}
     }
     await waitExit;
@@ -1727,6 +1977,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    this.shutdownAbort.abort(new Error("Browser driver shut down during launch"));
     const inflight = [...this.launching.values()];
     if (inflight.length > 0) {
       await Promise.allSettled(inflight);

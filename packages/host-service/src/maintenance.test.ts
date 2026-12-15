@@ -84,13 +84,20 @@ function fixture() {
 }
 
 it("does not offer a control endpoint for an unmanaged process or grandfathered supervisor", async () => {
-  for (const [instance, state] of [
-    [null, "external"],
-    ["managed", "supervisor_outdated"],
-  ] as const) {
-    const request = connectMaintenance(instance, "1.0.0");
-    expect(await request({ type: "status" }, "", () => true)).toMatchObject({ status: { state } });
-    expect(await request({ type: "check" }, "", () => true)).toEqual({ error: "unsupported" });
+  const prevManagedMaintenance = process.env.RAMULUS_MANAGED_MAINTENANCE;
+  delete process.env.RAMULUS_MANAGED_MAINTENANCE;
+  try {
+    for (const [instance, state] of [
+      [null, "external"],
+      ["managed", "supervisor_outdated"],
+    ] as const) {
+      const request = connectMaintenance(instance, "1.0.0");
+      expect(await request({ type: "status" }, "", () => true)).toMatchObject({ status: { state } });
+      expect(await request({ type: "check" }, "", () => true)).toEqual({ error: "unsupported" });
+    }
+  } finally {
+    if (prevManagedMaintenance === undefined) delete process.env.RAMULUS_MANAGED_MAINTENANCE;
+    else process.env.RAMULUS_MANAGED_MAINTENANCE = prevManagedMaintenance;
   }
 });
 

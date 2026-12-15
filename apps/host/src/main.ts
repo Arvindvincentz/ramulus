@@ -26,6 +26,8 @@ import {
   previousDesktopWebAssets,
   readMacSession,
   recordManagedClosure,
+  type SessionLaunchChild,
+  type SessionLaunchSpec,
   withinLimit,
 } from "@ramulus/host-service/runtime";
 import { resolveUserShellEnv, sanitizeTempDirEnv } from "@ramulus/host-service/shell-env";
@@ -213,6 +215,7 @@ for (const key of ["TMPDIR", "TMP", "TEMP"] as const) {
 const baseEnv = resolvedBaseEnv;
 const runtimeManager = new RuntimeManager({ runtimesDir: config.runtimesDir, env: baseEnv });
 const env = runtimeManager.resolveEnv(baseEnv);
+let activeMacSessionLauncher: ((spec: SessionLaunchSpec) => SessionLaunchChild) | undefined;
 const computerDaemon = createHostComputerDaemonManager({
   home: config.home,
   env,
@@ -283,7 +286,13 @@ const host = createHost(config, {
   computerSocketPath: computerDaemon.socketPath,
   computerMediaSocketPath: computerDaemon.mediaSocketPath,
   ensureComputerDaemon: (signal) => computerDaemon.ensureRunning(signal),
-  computerExtensions: ({ ipcClient }) => [createComputerExtension({ env: computerEnv, ipcClient })],
+  computerExtensions: ({ ipcClient }) => [
+    createComputerExtension({
+      env: computerEnv,
+      ipcClient,
+      getSessionLauncher: () => activeMacSessionLauncher,
+    }),
+  ],
   ptyHolder: {
     mode: parsePtyHolderMode(env.RAMULUS_PTY_HOLDER),
     serviceDir: join(config.home, "host-service"),
@@ -718,7 +727,12 @@ if (managed) {
       if (process.platform === "darwin" && message?.type === "agent.session" && message.instanceId === managed) {
         const { endpoint, sessionId } = message;
         if (isSessionEndpoint(endpoint) && typeof sessionId === "string" && /^[0-9a-f]{1,8}$/.test(sessionId)) {
-          setAgentSessionLauncher((spec) => launchInSession(endpoint, spec));
+          const macLauncher = (spec: SessionLaunchSpec) => launchInSession(endpoint, spec);
+          activeMacSessionLauncher = macLauncher;
+          setAgentSessionLauncher(macLauncher);
+          host.browser.setSessionLauncher(macLauncher);
+          computerDaemon.setSessionLauncher(macLauncher, sessionId);
+          host.extensions.invalidateProbeCache();
           host.runtime.invalidateAllIdleSessions();
           void host.executors
             .recoverLoginSession(sessionId)

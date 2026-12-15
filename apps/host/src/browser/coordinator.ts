@@ -70,6 +70,8 @@ import {
   type BrowserScreencastFrame,
   DesktopBrowserBridgeDriver,
   HeadlessCdpDriver,
+  type HeadlessProcessLauncher,
+  isSameLocalHostname,
 } from "./driver.ts";
 import { browserLiveFrames } from "./live-frames.ts";
 import { buildBrowserSettleScript } from "./snapshot-script.ts";
@@ -153,7 +155,7 @@ function hasLiveChromiumSingletonLock(profileDir: string): boolean {
     if (dash <= 0) return false;
     const lockHost = target.slice(0, dash);
     const pid = Number.parseInt(target.slice(dash + 1), 10);
-    if (!Number.isInteger(pid) || pid <= 0 || lockHost !== hostname()) return false;
+    if (!Number.isInteger(pid) || pid <= 0 || !isSameLocalHostname(lockHost, hostname())) return false;
     try {
       process.kill(pid, 0);
       return true;
@@ -188,6 +190,22 @@ async function dirSizeBytesAsync(dirPath: string): Promise<number> {
   return total;
 }
 
+function isBackendUnavailableError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message;
+  return (
+    msg.includes("Headless browser exited early") ||
+    msg.includes("Timed out waiting for headless browser") ||
+    msg.includes("Failed to connect CDP WebSocket") ||
+    msg.includes("CDP connection closed") ||
+    msg.includes("Desktop browser bridge is unavailable") ||
+    msg.includes("No Chromium/Chrome/Edge executable found") ||
+    msg.includes("Browser driver is shutting down") ||
+    msg.includes("Browser driver shut down during launch") ||
+    msg.includes("macOS session launcher")
+  );
+}
+
 function isDetachedSessionError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
   const msg = err.message;
@@ -197,6 +215,8 @@ function isDetachedSessionError(err: unknown): boolean {
     msg.includes("Target closed") ||
     msg.includes("Session closed") ||
     msg.includes("No target with given id") ||
+    msg.includes("Desktop browser bridge is unavailable") ||
+    msg.includes("CDP connection closed") ||
     (msg.includes("Browser session ") && msg.includes(" not found"))
   );
 }
@@ -266,6 +286,13 @@ export class BrowserCoordinator {
     });
     if (this.headlessDriver instanceof HeadlessCdpDriver) {
       this.lastHeadlessReady = this.headlessDriver.executablePath() !== null;
+    }
+  }
+
+  /** Installs or clears the macOS login-session process launcher for headless Chromium children. */
+  setSessionLauncher(launcher: HeadlessProcessLauncher | undefined): void {
+    if (this.headlessDriver instanceof HeadlessCdpDriver) {
+      this.headlessDriver.setSessionLauncher(launcher);
     }
   }
 
@@ -561,6 +588,43 @@ export class BrowserCoordinator {
     return { driver, nav };
   }
 
+  private async ensureLiveDriverWithFallback(
+    session: BrowserSession,
+    signal?: AbortSignal,
+    explicitBackend?: BrowserBackendKind,
+  ): Promise<{ driver: BrowserDriver; nav: BrowserDriverNavResult }> {
+    try {
+      return await this.ensureLiveDriverWithNav(session, signal, explicitBackend ?? "auto");
+    } catch (primaryErr) {
+      const failedDriver = this.activeBackends.get(session.id);
+      await this.releaseActiveDriver(session.id);
+      if (failedDriver?.kind === "desktop_bridge") {
+        this.lastDesktopReady = false;
+      }
+      // Under automatic routing, if the Desktop Live Bridge fails (without caller cancellation),
+      // transparently fall back to Headless CDP instead of stranding the session.
+      if (
+        !explicitBackend &&
+        !signal?.aborted &&
+        failedDriver?.kind === "desktop_bridge" &&
+        (await this.headlessDriver.isAvailable(signal).catch(() => false))
+      ) {
+        try {
+          return await this.ensureLiveDriverWithNav(session, signal, "headless_cdp");
+        } catch (fallbackErr) {
+          if (!signal?.aborted && !(fallbackErr instanceof BrowserError) && isBackendUnavailableError(fallbackErr)) {
+            throw new BrowserError(503, "browser_unavailable", (fallbackErr as Error).message);
+          }
+          throw fallbackErr;
+        }
+      }
+      if (!signal?.aborted && !(primaryErr instanceof BrowserError) && isBackendUnavailableError(primaryErr)) {
+        throw new BrowserError(503, "browser_unavailable", (primaryErr as Error).message);
+      }
+      throw primaryErr;
+    }
+  }
+
   private async releaseActiveDriver(sessionId: string): Promise<void> {
     const driver = this.activeBackends.get(sessionId);
     this.activeBackends.delete(sessionId);
@@ -574,7 +638,10 @@ export class BrowserCoordinator {
     if (existing && session.state !== "hibernated" && existing.hasLiveSession?.(session.id)) {
       return existing;
     }
-    const { driver } = await this.ensureLiveDriverWithNav(session, signal);
+    const { driver } = await this.ensureLiveDriverWithFallback(session, signal);
+    if (driver.kind !== session.backend) {
+      this.applyNavPatch(session.id, { backend: driver.kind });
+    }
     return driver;
   }
 
@@ -590,11 +657,17 @@ export class BrowserCoordinator {
         return { driver: existing, result };
       } catch (err) {
         if (signal?.aborted || !isDetachedSessionError(err)) throw err;
-        // Backend session disappeared (e.g. Desktop offscreen LRU eviction or restart) — re-attach once.
+        // Backend session disappeared (e.g. Desktop offscreen LRU eviction, Desktop exit, or CDP drop) — re-attach once.
         this.activeBackends.delete(session.id);
+        if (existing === this.desktopBridge) {
+          this.lastDesktopReady = false;
+        }
       }
     }
-    const { driver } = await this.ensureLiveDriverWithNav(session, signal);
+    const { driver } = await this.ensureLiveDriverWithFallback(session, signal);
+    if (driver.kind !== session.backend) {
+      this.applyNavPatch(session.id, { backend: driver.kind });
+    }
     const result = await fn(driver);
     return { driver, result };
   }
@@ -743,25 +816,7 @@ export class BrowserCoordinator {
       const explicitBackend: BrowserBackendKind | undefined =
         input.backend === "desktop_bridge" || input.backend === "headless_cdp" ? input.backend : undefined;
       try {
-        let live: { driver: BrowserDriver; nav: BrowserDriverNavResult };
-        try {
-          live = await this.ensureLiveDriverWithNav(session, signal, explicitBackend ?? "auto");
-        } catch (primaryErr) {
-          const failedDriver = this.activeBackends.get(session.id);
-          await this.releaseActiveDriver(session.id);
-          // Under automatic routing, if the Desktop Live Bridge fails (without caller cancellation),
-          // transparently fall back to Headless CDP instead of stranding the session.
-          if (
-            !explicitBackend &&
-            !signal?.aborted &&
-            failedDriver?.kind === "desktop_bridge" &&
-            (await this.headlessDriver.isAvailable(signal).catch(() => false))
-          ) {
-            live = await this.ensureLiveDriverWithNav(session, signal, "headless_cdp");
-          } else {
-            throw primaryErr;
-          }
-        }
+        const live = await this.ensureLiveDriverWithFallback(session, signal, explicitBackend);
         session = this.applyNavPatch(session.id, {
           ...live.nav,
           backend: live.driver.kind,

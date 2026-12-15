@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
+import { launchInSession, listenForSessionLaunches } from "@ramulus/host-service/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PersistentIpcClient } from "../computer/ipc-client.ts";
 import {
@@ -336,4 +337,43 @@ esac
     },
     12_000,
   );
+
+  it("routes fallback CLI probes through the macOS session launcher when installed", async () => {
+    const server = await listenForSessionLaunches();
+    let launchCount = 0;
+    const computer = extension(
+      {},
+      {
+        getSessionLauncher: () => (spec) => {
+          launchCount += 1;
+          return launchInSession(server.endpoint, spec);
+        },
+      },
+    );
+    const missing = createComputerExtension({
+      platform: "darwin",
+      timeoutMs: 5_000,
+      binaryCandidates: [],
+      env: { RAMULUS_COMPUTER_BIN: join(directory, "no-such-ramulus-computer") },
+      getSessionLauncher: () => (spec) => launchInSession(server.endpoint, spec),
+    });
+    try {
+      await expect(computer.probe(AbortSignal.timeout(5_000))).resolves.toEqual({
+        status: "ready",
+        version: "0.1.0",
+        message: null,
+      });
+      expect(launchCount).toBe(3);
+
+      await expect(missing.probe(AbortSignal.timeout(5_000))).resolves.toEqual({
+        status: "not-installed",
+        version: null,
+        message: "The Ramulus Computer executable could not be found.",
+      });
+    } finally {
+      await computer.close?.();
+      await missing.close?.();
+      server.close();
+    }
+  });
 });

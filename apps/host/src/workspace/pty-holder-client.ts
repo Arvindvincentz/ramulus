@@ -23,6 +23,7 @@ import {
   resolvePtyHolderPaths,
   verifyHexProof,
 } from "@ramulus/host-service/pty-holder";
+import { stripHostInternalChildEnv } from "../util/child-env.ts";
 
 const CONNECT_TIMEOUT_MS = 3_000;
 const SPAWN_READY_TIMEOUT_MS = 6_000;
@@ -60,17 +61,8 @@ export function resolvePtyHolderEntryPath(env: NodeJS.ProcessEnv = process.env):
 }
 
 function buildSpawnEnv(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const clean: NodeJS.ProcessEnv = { ...baseEnv };
-  // Strip per-Host transient IPC/auth env vars so the Holder never inherits a departing Host's token/IPC.
-  for (const key of [
-    "RAMULUS_MANAGED_INSTANCE_ID",
-    "RAMULUS_AGENT_TOKEN",
-    "RAMULUS_HOST_SOCKET",
-    "NODE_CHANNEL_FD",
-    "NODE_CHANNEL_SERIALIZATION_MODE",
-  ]) {
-    delete clean[key];
-  }
+  // Strip per-Host transient IPC/auth/maintenance env vars so the Holder never inherits a departing Host's state.
+  const clean = stripHostInternalChildEnv(baseEnv, ["RAMULUS_AGENT_TOKEN", "RAMULUS_HOST_SOCKET"]);
   // When running under packaged Electron (`ELECTRON_RUN_AS_NODE=1`), the detached Holder needs the same flag.
   if (process.versions.electron || baseEnv.ELECTRON_RUN_AS_NODE === "1") {
     clean.ELECTRON_RUN_AS_NODE = "1";

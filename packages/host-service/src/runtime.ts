@@ -13,7 +13,13 @@ export {
 } from "./maintenance-ipc.ts";
 export { previousDesktopWebAssets } from "./maintenance-releases.ts";
 export { localObservationPath, localObservationResponse } from "./private-state.ts";
-export { isSessionEndpoint, launchInSession } from "./session-launch.ts";
+export {
+  isSessionEndpoint,
+  launchInSession,
+  listenForSessionLaunches,
+  type SessionLaunchChild,
+  type SessionLaunchSpec,
+} from "./session-launch.ts";
 
 export const MANAGED_HOST_LIVENESS_VERSION = 1;
 export const HOST_SHUTDOWN_DEADLINE_MS = 15_000;

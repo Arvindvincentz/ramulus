@@ -1107,6 +1107,22 @@ it.runIf(process.platform === "darwin")(
       const finalStatus = await control.status();
       expect(finalStatus.state).toBe("running");
       expect(finalStatus.diagnostics?.supervisorSessionMismatch ?? false).toBe(false);
+
+      // Even when a deferred restart is already armed on the supervisor,
+      // a subsequent macOS re-login must still attach the live Aqua session launcher.
+      const activeAgentsFile = join(home, "active-agents.json");
+      const managerFile = join(home, "manager");
+      rmSync(managerFile, { force: true });
+      writeFileSync(activeAgentsFile, JSON.stringify({ activeAgents: 1, pendingAgents: 0 }));
+      const queuedBuild = await control.deferRestart({ reason: "operator", trigger: "operator" });
+      expect(queuedBuild.mode).toBe("deferred");
+      const postDeferredDisc = readDisc();
+      if (!postDeferredDisc) throw new Error("Missing discovery after deferRestart");
+      writeJson(discoveryPath(home), { ...postDeferredDisc, securitySessionId: staleId });
+      expect(await control.reconcileBuild({ sessionOnly: true })).toBeNull();
+      await expect
+        .poll(() => existsSync(managerFile) && readFileSync(managerFile, "utf8").trim(), { timeout: 5_000 })
+        .toBe("Aqua");
     } finally {
       holdShutdown = false;
       await stopTestSupervisor(home);

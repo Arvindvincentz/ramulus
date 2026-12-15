@@ -23,6 +23,7 @@ import {
   resolveAgentHolderPaths,
   verifyAgentHolderProof,
 } from "@ramulus/host-service/agent-relay";
+import { stripHostInternalChildEnv } from "../util/child-env.ts";
 
 const CONNECT_TIMEOUT_MS = 2_500;
 const SPAWN_READY_TIMEOUT_MS = 6_000;
@@ -69,19 +70,13 @@ function buildSpawnRuntimeArgs(
   entryPath: string,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): { execPath: string; args: string[]; env: NodeJS.ProcessEnv } {
-  const env: NodeJS.ProcessEnv = { ...baseEnv };
-  for (const key of [
+  const env = stripHostInternalChildEnv(baseEnv, [
     "VITEST",
     "VITEST_WORKER_ID",
     "VITEST_POOL_ID",
-    "RAMULUS_MANAGED_INSTANCE_ID",
     "RAMULUS_AGENT_TOKEN",
     "RAMULUS_HOST_SOCKET",
-    "NODE_CHANNEL_FD",
-    "NODE_CHANNEL_SERIALIZATION_MODE",
-  ]) {
-    delete env[key];
-  }
+  ]);
   if (process.versions.electron || baseEnv.ELECTRON_RUN_AS_NODE === "1") {
     env.ELECTRON_RUN_AS_NODE = "1";
   }
