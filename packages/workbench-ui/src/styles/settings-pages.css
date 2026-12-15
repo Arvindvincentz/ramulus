@@ -2149,45 +2149,21 @@
   container: release / inline-size;
 }
 .about-installed {
-  --hills: color-mix(in oklab, var(--status-accepted) 70%, var(--brand-accent));
   display: flex;
   align-items: center;
-  isolation: isolate;
-  position: relative;
-  padding: 24px;
-  min-height: 112px;
-  gap: 16px;
-  background: linear-gradient(113deg, var(--raised), color-mix(in oklab, var(--hills) 7%, var(--raised)));
-}
-.about-landscape {
-  position: absolute;
-  inset: 0 0 0 auto;
-  height: 100%;
-  width: 52%;
-  z-index: -1;
-  pointer-events: none;
-  color: var(--hills);
-  mask-image: linear-gradient(to right, transparent, black 48%);
-}
-.about-landscape .release-sun {
-  fill: color-mix(in oklab, var(--status-attention) 32%, var(--raised));
-}
-.release-moon,
-:root[data-appearance="dark"] .release-sun {
-  display: none;
-}
-:root[data-appearance="dark"] .release-moon {
-  display: inline;
-  color: color-mix(in oklab, var(--status-attention) 64%, var(--text));
+  padding: 20px 24px;
+  gap: 14px;
 }
 .about-build {
+  flex: 1;
   min-width: 0;
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
   overflow-wrap: anywhere;
 }
 .about-build strong,
-.about-build-meta,
 .about-highlights,
 .about-update-row,
 .about-update-status {
@@ -2209,23 +2185,18 @@
   color: var(--secondary);
 }
 .about-build-meta {
+  grid-column: 1;
   font-size: var(--text-nav);
   color: var(--secondary);
-  gap: 0 10px;
-  flex-wrap: wrap;
 }
 .about-highlights {
+  grid-area: 1 / 2 / 3;
+  font-size: var(--text-nav);
   color: var(--brand-accent);
   font-weight: var(--weight-medium);
   gap: 3px;
   min-height: 28px;
   border-radius: var(--radius-pill);
-}
-.about-highlights::before {
-  content: "";
-  height: 1em;
-  border-left: 1px solid var(--border);
-  margin-inline-end: 7px;
 }
 .about-update {
   border-top: 1px solid var(--hairline);
@@ -2289,26 +2260,27 @@
     display: none;
   }
   .about-installed {
-    min-height: 96px;
     padding: 16px;
     gap: 12px;
   }
   .about-installed .brand-mark {
-    width: 46px;
-    height: 46px;
+    width: 40px;
+    height: 40px;
   }
-  .about-landscape {
-    width: 42%;
-    mask-image: linear-gradient(to right, transparent, black 68%);
+  .about-build {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
+  .about-build strong {
+    flex-basis: 100%;
   }
   .about-update-row {
     padding: 12px 16px;
   }
 }
 @container release (max-width: 370px) {
-  .about-landscape {
-    width: 30%;
-  }
   .about-update-row > .btn {
     flex: 1 0 auto;
   }

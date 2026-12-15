@@ -1,7 +1,6 @@
 // Settings › About & updates: app version, Desktop auto-updater, changelog highlights, and help resources.
 import { isOfficialWebAppHost, RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import { useEffect, useRef, useState } from "react";
-import { BRAND_MARK_BRANCH_PATH } from "../brand-mark.ts";
 import { formatUserError } from "../errors.ts";
 import { useLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon } from "../icons.tsx";
@@ -22,30 +21,6 @@ const PAUSE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 function isAlreadyOnOfficialWebApp(): boolean {
   if (typeof window === "undefined") return false;
   return isOfficialWebAppHost(window.location?.hostname);
-}
-
-// A small landscape echoes the branch on the installed app icon. All colors
-// come from the active palette, including the change from daylight to dusk.
-function ReleaseLandscape() {
-  return (
-    <svg className="about-landscape" aria-hidden="true" viewBox="0 0 340 116" preserveAspectRatio="xMaxYMax meet">
-      <circle className="release-sun" cx="205" cy="44" r="21" />
-      <g className="release-moon" fill="currentColor">
-        <path d="M209 23a21 21 0 1 0 16 31 22 22 0 0 1-16-31Z" />
-        <path d="M248 14q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5M165 33q0 4 4 4-4 0-4 4 0-4-4-4 4 0 4-4" />
-        <circle cx="226" cy="33" r="1.6" />
-        <circle cx="301" cy="19" r="1.2" />
-      </g>
-      <g fill="currentColor">
-        <path opacity=".1" d="M0 116C49 112 68 54 136 74S263 37 340 44V116Z" />
-        <path opacity=".17" d="M0 116C65 116 94 42 182 78S294 99 340 65V116Z" />
-        <path opacity=".24" d="M54 116C138 115 166 94 212 80S288 58 340 83V116Z" />
-        <path opacity=".26" d="M119 116C170 89 199 91 243 98S310 99 340 91V116Z" />
-        <path transform="translate(250 23.5) scale(.56)" opacity=".82" d={BRAND_MARK_BRANCH_PATH} />
-        <path transform="translate(305 52) rotate(13) scale(.29)" opacity=".66" d={BRAND_MARK_BRANCH_PATH} />
-      </g>
-    </svg>
-  );
 }
 
 export function AboutPage({
@@ -235,29 +210,26 @@ export function AboutPage({
       <PageHead title={t("set.about")} />
       <section className="about-release" data-setting="about.versionSection" aria-label={t("about.versionSection")}>
         <div className="about-installed" data-setting="about.version" tabIndex={-1}>
-          <ReleaseLandscape />
-          <BrandMark size={54} />
+          <BrandMark size={46} />
           <div className="about-build">
             <strong>
               Ramulus <span className="num">{versionLabel}</span>
             </strong>
-            <div className="about-build-meta">
-              <span>
-                {t(`about.platform.${api.platform.kind}`)}
-                {hosted && ` · ${hosted.revision.slice(0, 8)}`}
-              </span>
-              {(!hosted || hosted.notes.length > 0) && (
-                <button
-                  type="button"
-                  className="about-highlights"
-                  data-setting="about.changelogTitle"
-                  onClick={openChangelog}
-                >
-                  {t("about.changelogOpen")}
-                  <Icon name="chev" cls="xs" />
-                </button>
-              )}
-            </div>
+            <span className="about-build-meta">
+              {t(`about.platform.${api.platform.kind}`)}
+              {hosted && ` · ${hosted.revision.slice(0, 8)}`}
+            </span>
+            {(!hosted || hosted.notes.length > 0) && (
+              <button
+                type="button"
+                className="about-highlights"
+                data-setting="about.changelogTitle"
+                onClick={openChangelog}
+              >
+                {t("about.changelogOpen")}
+                <Icon name="chev" cls="xs" />
+              </button>
+            )}
           </div>
         </div>
         <div className="about-update" data-setting="set.desktop.updates" tabIndex={-1}>
