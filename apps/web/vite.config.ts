@@ -26,6 +26,28 @@ function devToken(): string | null {
   }
 }
 
+function remoteWebModeMeta(): Plugin {
+  let remoteMode = false;
+  return {
+    name: "ramulus-remote-web-mode-meta",
+    configResolved(config) {
+      remoteMode = config.env.VITE_RAMULUS_WEB_MODE?.trim().toLowerCase() === "remote";
+    },
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        if (!remoteMode || /name=["']ramulus-web-mode["']/i.test(html)) return html;
+        const headOpen = html.match(/<head\b[^>]*>/i);
+        if (headOpen?.index !== undefined) {
+          const insertAt = headOpen.index + headOpen[0].length;
+          return `${html.slice(0, insertAt)}\n    <meta name="ramulus-web-mode" content="remote" />${html.slice(insertAt)}`;
+        }
+        return html;
+      },
+    },
+  };
+}
+
 function shellServiceWorker(): Plugin {
   let remoteMode = false;
   return {
@@ -221,6 +243,7 @@ export default defineConfig(({ command, mode }) => ({
     workbenchBuildLimit(),
     ramulusAssetPerfPlugin(),
     react(),
+    remoteWebModeMeta(),
     ramulusWorkbenchBootPlugin(),
     devAcceptFaultPlugin(),
     shellServiceWorker(),

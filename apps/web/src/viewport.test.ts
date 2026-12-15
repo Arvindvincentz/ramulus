@@ -29,3 +29,18 @@ it("omits static theme_color from manifest.webmanifest so installed PWAs defer t
   expect(manifest.theme_color).toBeUndefined();
   expect(manifest.background_color).toBe("#ffffff");
 });
+
+it("injects ramulus-web-mode=remote early in <head> before the inline boot script for hosted remote Web builds", () => {
+  const viteConfig = readFileSync(resolve(import.meta.dirname, "../vite.config.ts"), "utf8");
+  expect(viteConfig).toContain("ramulus-remote-web-mode-meta");
+  expect(viteConfig).toContain('<meta name="ramulus-web-mode" content="remote" />');
+  expect(viteConfig.indexOf("remoteWebModeMeta()")).toBeLessThan(viteConfig.indexOf("ramulusWorkbenchBootPlugin()"));
+});
+
+it("keeps ShareViewer theme-color strictly dual-media and re-synced across OS flips and resume", () => {
+  const shareViewer = readFileSync(resolve(import.meta.dirname, "ShareViewer.tsx"), "utf8");
+  expect(shareViewer).toContain('["(prefers-color-scheme: light)", "(prefers-color-scheme: dark)"]');
+  expect(shareViewer).not.toContain('["(prefers-color-scheme: light)", "(prefers-color-scheme: dark)", null]');
+  expect(shareViewer).toContain("visibilitychange");
+  expect(shareViewer).toContain("pageshow");
+});
