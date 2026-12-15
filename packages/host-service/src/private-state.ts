@@ -168,6 +168,23 @@ export function readJson<T>(path: string): T | null {
   }
 }
 
+const winRenameSleepBuf = new Int32Array(new SharedArrayBuffer(4));
+
+function renameAtomic(from: string, to: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || attempt >= 6 || (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")) {
+        throw error;
+      }
+      Atomics.wait(winRenameSleepBuf, 0, 0, 10 * (attempt + 1));
+    }
+  }
+}
+
 export function writeJson(path: string, value: unknown) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${randomUUID()}.tmp`;
@@ -179,7 +196,7 @@ export function writeJson(path: string, value: unknown) {
     } finally {
       closeSync(fd);
     }
-    renameSync(tmp, path);
+    renameAtomic(tmp, path);
     if (process.platform !== "win32") {
       const directory = openSync(dirname(path), "r");
       try {

@@ -24,6 +24,7 @@ import {
   serviceDir,
 } from "./private-state.ts";
 import { acquireServiceLease } from "./runtime.ts";
+import { removeTestDir, stopTestSupervisor } from "./testing/stop-supervisor.ts";
 
 const entry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -48,21 +49,8 @@ async function allocFreePort(): Promise<number> {
 function makeTempHome(prefix: string): string {
   const home = mkdtempSync(join(tmpdir(), prefix));
   cleanups.push(async () => {
-    const disc = readJson<Discovery>(discoveryPath(home));
-    if (disc?.pid && processExists(disc.pid)) {
-      try {
-        process.kill(disc.pid, "SIGTERM");
-      } catch {
-        // Ignore already exited.
-      }
-      const closing = join(home, "closing");
-      const deadline = Date.now() + 5_000;
-      while (processExists(disc.pid) && Date.now() < deadline) {
-        if (existsSync(closing)) writeFileSync(closing, "allow exit");
-        await new Promise((r) => setTimeout(r, 30));
-      }
-    }
-    rmSync(home, { recursive: true, force: true });
+    await stopTestSupervisor(home);
+    removeTestDir(home);
   });
   return home;
 }

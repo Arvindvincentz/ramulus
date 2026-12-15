@@ -20,7 +20,8 @@ import {
 } from "./private-state.ts";
 
 const execFileAsync = promisify(execFile);
-const PROBE_TIMEOUT_MS = 1_500;
+// Cold PowerShell + CIM probes on Windows routinely take 2-4s under load, whereas POSIX lsof/ps complete well under 1.5s.
+const PROBE_TIMEOUT_MS = process.platform === "win32" ? 6_000 : 1_500;
 const LOG_TAIL_BYTES = 12_288;
 
 export function redactSensitiveText(input: string): string {
