@@ -10,9 +10,9 @@ export const MAX_WORKTREE_DISCOVERY_IGNORED = 500;
 export const WORKTREE_AUTO_ADOPT_BATCH_LIMIT = 20;
 
 export const HostWorktreeDiscoverySettings = z.object({
-  mode: WorktreeDiscoveryMode.default("suggest"),
+  mode: WorktreeDiscoveryMode.default("auto"),
   watchLive: z.boolean().default(true),
-  includeDetached: z.boolean().default(false),
+  includeDetached: z.boolean().default(true),
   ignoredPaths: z.array(z.string()).default([]),
 });
 export type HostWorktreeDiscoverySettings = z.infer<typeof HostWorktreeDiscoverySettings>;
@@ -24,12 +24,8 @@ export const HostWorktreeDiscoverySettingsUpdate = HostWorktreeDiscoverySettings
 });
 export type HostWorktreeDiscoverySettingsUpdate = z.infer<typeof HostWorktreeDiscoverySettingsUpdate>;
 
-export const DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS: HostWorktreeDiscoverySettings = {
-  mode: "suggest",
-  watchLive: true,
-  includeDetached: false,
-  ignoredPaths: [],
-};
+export const DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS: HostWorktreeDiscoverySettings =
+  HostWorktreeDiscoverySettings.parse({});
 
 export const DiscoveredWorktree = z.object({
   path: z.string(),

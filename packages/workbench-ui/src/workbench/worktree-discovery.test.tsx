@@ -82,24 +82,34 @@ describe("Workbench Worktree Auto-Discovery UI (Streamlined Unified Settings)", 
     );
 
     try {
+      const autoButton = screen.getByRole("button", { name: "Auto-add" });
+      const detachedSwitch = screen.getByRole("switch", { name: "Include detached HEAD" });
+      expect(autoButton.getAttribute("aria-pressed")).toBe("true");
+      expect(detachedSwitch.getAttribute("aria-checked")).toBe("true");
+
+      // Switch to manual review and opt out of detached HEAD before reviewing the two branches.
+      fireEvent.click(screen.getByRole("button", { name: "Suggest" }));
+      await waitFor(() => {
+        expect(host.getState().worktreeDiscoverySettings?.mode).toBe("suggest");
+        expect(screen.getByText("ramulus-bisect")).toBeTruthy();
+      });
+      fireEvent.click(detachedSwitch);
+
       // Discovered fixture candidates render with zero rule-filtering inputs or sections
       await waitFor(() => {
+        expect(screen.queryByText("ramulus-bisect")).toBeNull();
         expect(screen.getByText("fix/session-timeout")).toBeTruthy();
         expect(screen.getByText("verify/smoke-run")).toBeTruthy();
       });
       expect(screen.queryByText(/Filtered by rules/i)).toBeNull();
       expect(screen.queryByLabelText(/Exclude path patterns/i)).toBeNull();
 
-      // Only ONE mode switcher exists (in unified Settings)
-      const autoButtons = screen.getAllByRole("button", { name: "Auto-add" });
-      expect(autoButtons).toHaveLength(1);
-
       // Clicking "Settings" on ProjectWorktreeDiscoveryCard navigates straight to Settings › General
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
       expect(openSettingsSpy).toHaveBeenCalledWith("general", "set.wtDisc.section");
 
       // Clicking "Auto-add" in Settings while candidates exist opens the safe inline backlog confirmation bar
-      fireEvent.click(autoButtons[0]!);
+      fireEvent.click(autoButton);
       await waitFor(() => {
         expect(screen.getByText(/2 unmanaged worktrees already exist on disk/i)).toBeTruthy();
         expect(screen.getByRole("button", { name: "Future only" })).toBeTruthy();
@@ -139,10 +149,10 @@ describe("Workbench Worktree Auto-Discovery UI (Streamlined Unified Settings)", 
       fireEvent.click(footerCloseBtn!);
 
       // Toggling "Include detached HEAD" surfaces the detached fixture worktree
-      const detachedSwitch = screen.getByRole("switch", { name: "Include detached HEAD" });
       fireEvent.click(detachedSwitch);
       await waitFor(() => {
         expect(host.getState().worktreeDiscoverySettings?.includeDetached).toBe(true);
+        expect(screen.getByText("ramulus-bisect")).toBeTruthy();
       });
     } finally {
       host.dispose?.();

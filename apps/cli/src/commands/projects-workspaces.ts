@@ -1145,8 +1145,8 @@ export function registerProjectWorkspaceCommands(registry: CommandRegistry): voi
               watchLive: watchVal !== undefined ? watchVal : current.watchLive,
               includeDetached: detachedVal !== undefined ? detachedVal : current.includeDetached,
               ignoredPaths: nextIgnored,
-              ...(noAdoptExisting ? { adoptExisting: false } : {}),
             };
+        if (noAdoptExisting) next.adoptExisting = false;
         const saved = await target.client.updateWorktreeDiscoverySettings(next);
         return { data: saved };
       } finally {

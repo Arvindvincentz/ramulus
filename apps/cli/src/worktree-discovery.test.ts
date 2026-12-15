@@ -26,7 +26,11 @@ async function startMockDiscoveryServer() {
   writeFileSync(join(home, "host", "token"), "tok-test\n");
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
 
-  let settings: HostWorktreeDiscoverySettings = { ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS };
+  let settings: HostWorktreeDiscoverySettings = {
+    ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+    mode: "suggest",
+    includeDetached: false,
+  };
   const putPayloads: Array<Record<string, unknown>> = [];
   const commands: Array<Record<string, unknown>> = [];
   const discoverySnapshot = (): WorktreeDiscoverySnapshot => ({
@@ -133,6 +137,7 @@ describe("CLI worktree auto-discovery commands", () => {
     expect(disc.exitCode).toBe(EXIT_OK);
     const discJson = JSON.parse(disc.stdout) as { data: WorktreeDiscoverySnapshot };
     expect(discJson.data.projects[0]?.candidates).toHaveLength(2);
+    expect(discJson.data.settings).toMatchObject({ mode: "suggest", includeDetached: false });
 
     const hostCfg = await runCli(
       [
@@ -170,6 +175,16 @@ describe("CLI worktree auto-discovery commands", () => {
         { sourceWorkspaceId: "w-main", path: "/work/wt-a", name: "feat/a" },
         { sourceWorkspaceId: "w-main", path: "/work/wt-b", name: "feat/b" },
       ],
+    });
+
+    const reset = await runCli(["worktree", "discovery-config", "--reset", "--no-adopt-existing", "--json"], env);
+    expect(reset.exitCode).toBe(EXIT_OK);
+    expect(mock.putPayloads.at(-1)?.adoptExisting).toBe(false);
+    expect(JSON.parse(reset.stdout).data).toEqual({
+      mode: "auto",
+      watchLive: true,
+      includeDetached: true,
+      ignoredPaths: [],
     });
   });
 });
