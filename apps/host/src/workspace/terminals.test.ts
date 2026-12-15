@@ -44,6 +44,34 @@ describe("terminalEnv", () => {
     expect(env.LANG).toBeUndefined();
     expect(env.COLORTERM).toBe("truecolor");
   });
+
+  it("strips Host-internal Electron, supervisor, and Agent token variables from user shells", () => {
+    const env = terminalEnv(
+      {
+        PATH: "/usr/bin",
+        HOME: "/Users/dev",
+        ELECTRON_RUN_AS_NODE: "1",
+        NODE_CHANNEL_FD: "3",
+        NODE_CHANNEL_SERIALIZATION_MODE: "json",
+        RAMULUS_MANAGED_INSTANCE_ID: "inst-1",
+        RAMULUS_MANAGED_MAINTENANCE: "1",
+        RAMULUS_MANAGED_HOST_ID: "host-1",
+        RAMULUS_AGENT_TOKEN: "secret-agent-token",
+        RAMULUS_HOST_SOCKET: "/tmp/ramulus-host.sock",
+      },
+      "darwin",
+    );
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env.HOME).toBe("/Users/dev");
+    expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(env.NODE_CHANNEL_FD).toBeUndefined();
+    expect(env.NODE_CHANNEL_SERIALIZATION_MODE).toBeUndefined();
+    expect(env.RAMULUS_MANAGED_INSTANCE_ID).toBeUndefined();
+    expect(env.RAMULUS_MANAGED_MAINTENANCE).toBeUndefined();
+    expect(env.RAMULUS_MANAGED_HOST_ID).toBeUndefined();
+    expect(env.RAMULUS_AGENT_TOKEN).toBeUndefined();
+    expect(env.RAMULUS_HOST_SOCKET).toBeUndefined();
+  });
 });
 
 describe("trimScrollback", () => {

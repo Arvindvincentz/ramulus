@@ -876,7 +876,18 @@ export function createLocalHostControl(
 
   // The supervisor itself cannot spawn into the next login's bootstrap namespace.
   // Start a detached helper from this verified Aqua client only for the busy interval.
-  async function ensureSessionLauncher(found: Discovery, instanceId: string) {
+  let attachingSession: { key: string; promise: Promise<void> } | null = null;
+  function ensureSessionLauncher(found: Discovery, instanceId: string): Promise<void> {
+    const key = `${found.pid}:${instanceId}`;
+    if (attachingSession?.key === key) return attachingSession.promise;
+    const task = ensureSessionLauncherInternal(found, instanceId).finally(() => {
+      if (attachingSession?.promise === task) attachingSession = null;
+    });
+    attachingSession = { key, promise: task };
+    return task;
+  }
+
+  async function ensureSessionLauncherInternal(found: Discovery, instanceId: string) {
     if (!found.sessionLaunch || process.platform !== "darwin") return;
     const session = await readMacSession();
     if (!session?.localGui || session.id === found.securitySessionId) return;
@@ -1507,15 +1518,25 @@ export function createLocalHostControl(
     async reconcileBuild(opts) {
       syncConfigBaseUrl();
       const status = await readStatusInternal(false);
-      if (
-        status.state !== "running" ||
-        status.startup === "suppressed" ||
-        !status.actions.includes("restart") ||
-        status.deferredRestart
-      ) {
+      if (status.state !== "running" || status.startup === "suppressed" || !status.actions.includes("restart")) {
         return null;
       }
       const found = discovery();
+      if (status.deferredRestart) {
+        // Even when a build-update deferred restart is already queued, a subsequent macOS re-login
+        // still needs a live Aqua session launcher attached so the draining Host can spawn Agents,
+        // headless Chrome, and Computer daemons in the active GUI session.
+        if (
+          found?.sessionLaunch &&
+          status.instance?.managed &&
+          (await hasMacSessionMismatch(found.securitySessionId))
+        ) {
+          await ensureSessionLauncher(found, status.instance.id).catch(() => {
+            console.warn("[host-service] Could not attach the current macOS session. Will retry while busy.");
+          });
+        }
+        return null;
+      }
       const localCandidate = refreshSelection() ? candidateBuild(config) : null;
       if (!found || !localCandidate || olderBuild(localCandidate.entry, status.instance?.version, !!bundle))
         return null;

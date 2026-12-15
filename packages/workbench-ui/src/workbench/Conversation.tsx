@@ -95,6 +95,7 @@ import {
 } from "./model/conversation-jump.ts";
 import { createConversationRelationsSelector } from "./model/conversation-relations.ts";
 import {
+  activePlanOf,
   buildEntries,
   clearFirstPrompt,
   type Entry,
@@ -108,6 +109,7 @@ import {
 import { openWorkspaceFile, openWorkspaceFileLink, toWorkspaceCandidates } from "./model/file-navigation.ts";
 import { fileMentions } from "./model/mentions.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
+import { PlanDock } from "./PlanDock.tsx";
 import { copyRichMarkdown } from "./rich-copy.ts";
 import {
   OpeningPrompt,
@@ -552,6 +554,10 @@ function collectLocalFindHits(
         for (const step of e.steps) {
           if (step.k === "think") {
             if (allowThink && test(step.item, () => step.item.text)) {
+              out.push({ entryId: step.id, turnIndex: turnIndexById.get(step.item.turnId) ?? null });
+            }
+          } else if (step.k === "plan") {
+            if (allowMsg && matchesNeedle(step.item.entries.map((row) => row.text).join("\n"), q)) {
               out.push({ entryId: step.id, turnIndex: turnIndexById.get(step.item.turnId) ?? null });
             }
           } else {
@@ -1248,6 +1254,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       reconciledTurnCommands,
       sendingOptimistically,
     ],
+  );
+  const activePlan = useMemo(
+    () =>
+      threadConv?.hasNewer
+        ? null
+        : (activePlanOf(threadConv?.turns ?? EMPTY_TURNS, threadConv?.items ?? EMPTY_ITEMS)?.item ?? null),
+    [threadConv?.hasNewer, threadConv?.items, threadConv?.turns],
   );
   const lastEntryIds = useRef<string[]>([]);
   const entryIds = useMemo(() => {
@@ -5204,55 +5217,58 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           data-parent-attn={parent?.attention ? "true" : undefined}
           aria-label={t("orch.subagent.badge")}
         >
-          <div className="subagent-managed-card">
-            <div className="subagent-managed-copy">
-              <span
-                className={`subagent-managed-dot is-${running ? "run" : agent.state === "failed" ? "err" : "ok"}`}
-                aria-hidden="true"
-              >
-                {running ? (
-                  <span className="orch-dot-pulse" />
-                ) : (
-                  <Icon name={agent.state === "failed" ? "info" : "child"} cls="xs" />
-                )}
-              </span>
-              <div className="subagent-managed-text">
-                <span className="subagent-managed-line">
-                  {parent?.attention
-                    ? t("orch.subagent.managedParentAttn")
-                    : running
-                      ? t("orch.subagent.managedRunning")
-                      : t("orch.subagent.managedIdle")}
+          <div className="subagent-managed-stack">
+            {activePlan ? <PlanDock item={activePlan} executing={executing} embedded /> : null}
+            <div className="subagent-managed-card">
+              <div className="subagent-managed-copy">
+                <span
+                  className={`subagent-managed-dot is-${running ? "run" : agent.state === "failed" ? "err" : "ok"}`}
+                  aria-hidden="true"
+                >
+                  {running ? (
+                    <span className="orch-dot-pulse" />
+                  ) : (
+                    <Icon name={agent.state === "failed" ? "info" : "child"} cls="xs" />
+                  )}
                 </span>
+                <div className="subagent-managed-text">
+                  <span className="subagent-managed-line">
+                    {parent?.attention
+                      ? t("orch.subagent.managedParentAttn")
+                      : running
+                        ? t("orch.subagent.managedRunning")
+                        : t("orch.subagent.managedIdle")}
+                  </span>
+                </div>
               </div>
-            </div>
-            <div className="subagent-managed-acts">
-              {parent ? (
+              <div className="subagent-managed-acts">
+                {parent ? (
+                  <button
+                    type="button"
+                    className={`btn sm${parent.attention ? " primary" : ""}`}
+                    onClick={() => api.openTab(agentKey(parent.id), { dest: "workbench", beside: { paneId } })}
+                  >
+                    <Icon name="tree" cls="xs" />
+                    <span>{t("orch.subagent.openParent")}</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className={`btn sm${parent.attention ? " primary" : ""}`}
-                  onClick={() => api.openTab(agentKey(parent.id), { dest: "workbench", beside: { paneId } })}
+                  className={`btn sm${!parent?.attention ? " primary" : ""}`}
+                  onClick={() => {
+                    void onFork().then((err) => {
+                      if (err) api.overlays.toast(err, { kind: "err" });
+                    });
+                  }}
                 >
-                  <Icon name="tree" cls="xs" />
-                  <span>{t("orch.subagent.openParent")}</span>
+                  <Icon name="branch" cls="xs" />
+                  <span>{t("orch.subagent.continueNew")}</span>
                 </button>
-              ) : null}
-              <button
-                type="button"
-                className={`btn sm${!parent?.attention ? " primary" : ""}`}
-                onClick={() => {
-                  void onFork().then((err) => {
-                    if (err) api.overlays.toast(err, { kind: "err" });
-                  });
-                }}
-              >
-                <Icon name="branch" cls="xs" />
-                <span>{t("orch.subagent.continueNew")}</span>
-              </button>
-              <button type="button" className="btn sm ghost" onClick={() => void copyAgentContext(api, agent)}>
-                <Icon name="copy" cls="xs" />
-                <span>{t("agent.copyContext")}</span>
-              </button>
+                <button type="button" className="btn sm ghost" onClick={() => void copyAgentContext(api, agent)}>
+                  <Icon name="copy" cls="xs" />
+                  <span>{t("agent.copyContext")}</span>
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -5285,6 +5301,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           questions={composerQuestions}
           pendingApprovals={pendingApprovalCount}
           followUps={followUpsNode}
+          plan={activePlan}
           onRetryOutbox={onRetryOutbox}
           autoResumeBar={autoResumeBar}
           blocked={blocked}

@@ -1,12 +1,15 @@
 import type { Item, ItemOf, Turn } from "@ramulus/core";
 import { describe, expect, it } from "vitest";
 import {
+  activePlanOf,
   activityOf,
   buildEntries,
   diffCounts,
   isHiddenSystemNote,
   parseCompactionNote,
   pendingQuestions,
+  planProgress,
+  sameEntry,
   shouldShowTurnStatus,
 } from "./entries.ts";
 
@@ -423,5 +426,86 @@ describe("item → entry mapping", () => {
       maxAttempts: 4,
     });
     expect(activityOf([user("t-retry"), approval("t-retry", "pending")], retryingTurn).kind).toBe("approval");
+  });
+
+  it("pins live running-turn plans to PlanDock without splitting live ProcessGroup and archives them on settle", () => {
+    const planItem = (turnId: string, entries: ItemOf<"plan">["entries"], at = 2500): ItemOf<"plan"> => ({
+      ...base(turnId, at),
+      kind: "plan",
+      entries,
+    });
+    const activeEntries: ItemOf<"plan">["entries"] = [
+      { text: "Inspect architecture", status: "completed" },
+      { text: "Build PlanDock shelf", status: "in_progress" },
+      { text: "Verify responsive themes", status: "pending" },
+    ];
+    const pLive = planItem("t1", activeEntries);
+    const runningTurn = turn("t1", 1, "running");
+    const liveItems: Item[] = [user("t1"), tool("t1", "completed", "read"), pLive, tool("t1", "running", "edit")];
+
+    expect(activePlanOf([runningTurn], liveItems)?.item).toBe(pLive);
+    expect(planProgress(activeEntries)).toEqual({
+      total: 3,
+      done: 1,
+      ratio: 1 / 3,
+      allDone: false,
+      currentStep: "Build PlanDock shelf",
+    });
+
+    // While running, the live plan is omitted from the stream so both tools stay in one continuous ProcessGroup.
+    const liveThread = buildEntries([runningTurn], liveItems);
+    expect(liveThread.map((e) => e.k)).toEqual(["user", "process", "live"]);
+    expect(liveThread[1]?.k === "process" && liveThread[1].steps.map((s) => s.k)).toEqual(["tool", "tool"]);
+
+    // Once settled, activePlanOf returns null and the plan archives inside the turn's ProcessGroup (`Worked for …`).
+    const doneTurn = turn("t1", 1, "completed");
+    const pDone: ItemOf<"plan"> = {
+      ...pLive,
+      entries: activeEntries.map((row) => ({ ...row, status: "completed" as const })),
+    };
+    const settledItems: Item[] = [
+      user("t1"),
+      tool("t1", "completed", "read"),
+      pDone,
+      tool("t1", "completed", "edit"),
+      prose("t1", false, 8000),
+    ];
+    expect(activePlanOf([doneTurn], settledItems)).toBeNull();
+    expect(planProgress(pDone.entries)).toEqual({
+      total: 3,
+      done: 3,
+      ratio: 1,
+      allDone: true,
+      currentStep: null,
+    });
+
+    const settledThread = buildEntries([doneTurn], settledItems);
+    expect(settledThread.map((e) => e.k)).toEqual(["user", "process", "prose"]);
+    const proc = settledThread[1];
+    expect(proc?.k === "process" && proc.steps.map((s) => s.k)).toEqual(["tool", "plan", "tool"]);
+    expect(proc?.k === "process" && proc.stats.stepCount).toBe(2);
+
+    // Updating the archived plan item invalidates sameEntry for ProcessGroup cleanly.
+    const altThread = buildEntries(
+      [doneTurn],
+      [user("t1"), settledItems[1]!, pLive, settledItems[3]!, settledItems[4]!],
+    );
+    expect(proc && altThread[1] && sameEntry(proc, altThread[1])).toBe(false);
+
+    // Empty plans are ignored by both activePlanOf and buildEntries.
+    const emptyPlan = planItem("t2", []);
+    expect(activePlanOf([turn("t2", 2, "running")], [user("t2"), emptyPlan])).toBeNull();
+    expect(buildEntries([turn("t2", 2, "completed")], [user("t2"), emptyPlan, prose("t2")]).map((e) => e.k)).toEqual([
+      "user",
+      "prose",
+    ]);
+
+    // A settled turn with only a plan and no tools/reasoning keeps a standalone archived plan entry.
+    const soloPlan = planItem("t3", [{ text: "Draft spec", status: "completed" }]);
+    expect(buildEntries([turn("t3", 3, "completed")], [user("t3"), soloPlan, prose("t3")]).map((e) => e.k)).toEqual([
+      "user",
+      "plan",
+      "prose",
+    ]);
   });
 });

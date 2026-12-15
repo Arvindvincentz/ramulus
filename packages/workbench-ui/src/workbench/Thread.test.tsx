@@ -533,17 +533,20 @@ describe("Conversation stream surface", () => {
     expect(liveRow).toBeTruthy();
     expect(liveRow?.querySelector(".el")).toBeTruthy();
 
-    // Plan stays directly visible on the main timeline while process group opens in 1 click to flat step rows + 2nd click InlineDiff.
-    expect(document.querySelector(".plan-progress-fill")).toBeTruthy();
+    // Settled turn's plan is archived inside the collapsed ProcessGroup (showing its digest),
+    // and expanding the process group reveals flat step rows + archived Plan in 1 click (+ 2nd click InlineDiff).
     const foldBtn = document.querySelector<HTMLButtonElement>(".turn-group > .work-head");
     expect(foldBtn).toBeTruthy();
     expect(foldBtn?.getAttribute("aria-expanded")).toBe("false");
     expect(foldBtn?.textContent).toContain("已工作");
+    expect(foldBtn?.textContent).toContain("计划 2/3");
+    expect(document.querySelector(".plan-progress-fill")).toBeNull();
     await act(async () => {
       if (foldBtn) fireEvent.click(foldBtn);
     });
     expect(foldBtn?.getAttribute("aria-expanded")).toBe("true");
     expect(document.querySelector(".turn-group .proc-body")).toBeTruthy();
+    expect(document.querySelector(".turn-group .proc-body .plan-progress-fill")).toBeTruthy();
     expect(document.querySelector(".cluster-line")).toBeNull();
 
     // Clicking an edited file inside the flat process list directly opens InlineDiff (max 2 clicks total).

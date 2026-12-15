@@ -860,6 +860,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "tool.codemode.cancelled": "Отменено",
   "tool.codemode.savedAs": "Сохранено как {name}",
   "plan.title": "План",
+  "plan.summary": "План {done}/{total}",
+  "plan.allDone": "Все шаги выполнены",
+  "plan.expand": "Показать план",
+  "plan.collapse": "Скрыть план",
   "approval.request": "Требуется подтверждение: {title}",
   "approval.native":
     "Эти варианты получены из собственного запроса разрешений Агента; ваш выбор будет передан ему без изменений.",

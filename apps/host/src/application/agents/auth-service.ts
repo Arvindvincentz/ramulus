@@ -22,6 +22,7 @@ import { type ProfileService, profileLaunchConfig } from "../../agents/profiles.
 import { agentSoftwareRoot } from "../../agents/software.ts";
 import type { SecretVault } from "../../security/vault.ts";
 import type { Repo } from "../../storage/repo.ts";
+import { stripHostInternalChildEnv } from "../../util/child-env.ts";
 import type { Executors } from "./executors.ts";
 
 export class AuthSessionError extends Error {
@@ -305,7 +306,7 @@ export class AgentAuthService {
   }
 
   private baseEnv(): NodeJS.ProcessEnv {
-    return this.#getBaseEnv();
+    return stripHostInternalChildEnv(this.#getBaseEnv());
   }
 
   private viewOf(s: LiveSession): AuthSessionView {

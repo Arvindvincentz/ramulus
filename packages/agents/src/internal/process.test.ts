@@ -179,6 +179,12 @@ it("stripHostInternalEnv & resolveAgentLaunch strip Desktop bridge tokens and ra
       RAMULUS_COMPUTER_SOCKET: "/tmp/ramulus/computer.sock",
       RAMULUS_COMPUTER_MEDIA_SOCKET: "/tmp/ramulus/computer-media.sock",
       RAMULUS_COMPUTER_OWNER_PID: "12345",
+      RAMULUS_MANAGED_INSTANCE_ID: "inst-abc",
+      RAMULUS_MANAGED_MAINTENANCE: "1",
+      RAMULUS_MANAGED_HOST_ID: "host-abc",
+      ELECTRON_RUN_AS_NODE: "1",
+      NODE_CHANNEL_FD: "3",
+      NODE_CHANNEL_SERIALIZATION_MODE: "json",
     };
 
     const stripped = stripHostInternalEnv(rawEnv);
@@ -197,6 +203,12 @@ it("stripHostInternalEnv & resolveAgentLaunch strip Desktop bridge tokens and ra
       "RAMULUS_COMPUTER_SOCKET",
       "RAMULUS_COMPUTER_MEDIA_SOCKET",
       "RAMULUS_COMPUTER_OWNER_PID",
+      "RAMULUS_MANAGED_INSTANCE_ID",
+      "RAMULUS_MANAGED_MAINTENANCE",
+      "RAMULUS_MANAGED_HOST_ID",
+      "ELECTRON_RUN_AS_NODE",
+      "NODE_CHANNEL_FD",
+      "NODE_CHANNEL_SERIALIZATION_MODE",
     ]) {
       expect(stripped[forbidden], forbidden).toBeUndefined();
     }

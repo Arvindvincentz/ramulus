@@ -1,0 +1,282 @@
+/* Concentric collapsible PlanDock shelf ("stacked cap") tucked seamlessly behind the Composer top edge.
+   Default single-line progress bar; expands smoothly upward into a bounded scrollable checklist. */
+
+.plan-dock {
+  --plan-ink: var(--status-running);
+  --plan-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
+  position: relative;
+  z-index: 0;
+  container: plan-dock / inline-size;
+  margin: 0 16px 8px;
+  color: var(--text);
+  background: var(--plan-bg);
+  border: 1px solid color-mix(in oklab, var(--border) 88%, transparent);
+  border-radius: var(--radius-menu);
+  font-size: var(--text-control);
+  overflow: hidden;
+  transition:
+    background var(--motion-surface) var(--ease-standard),
+    border-color var(--motion-surface) var(--ease-standard);
+  animation: plan-dock-in 180ms var(--ease-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+
+@keyframes plan-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Tuck seamlessly behind the Composer top edge with concentric inset & zero gap. */
+.plan-dock:has(+ .composer) {
+  margin: 0 18px -14px;
+  padding-bottom: 14px;
+  border-bottom: 0;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+}
+
+.plan-dock:has(+ .composer[data-compact="auto"]) {
+  margin: 0 22px -18px;
+  padding-bottom: 18px;
+}
+
+/* Stack concentrically above another above-composer shelf (goal preview, auto-resume, etc.). */
+.plan-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .auto-resume-bar, .outbox-bar)) {
+  margin: 0 24px -10px;
+  padding-bottom: 10px;
+  border-bottom: 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+}
+
+/* Tuck cleanly above a native subagent's managed footer card. */
+.plan-dock[data-embedded="true"] {
+  margin: 0 16px -12px;
+  padding-bottom: 12px;
+  border-bottom: 0;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+}
+
+:root[data-appearance="dark"] .plan-dock {
+  --plan-bg: color-mix(in oklab, var(--text) 3.5%, var(--raised));
+  border-color: color-mix(in oklab, var(--border) 92%, transparent);
+}
+
+:root[data-tier="mobile"] .plan-dock:has(+ .composer) {
+  margin: 0 12px -12px;
+  padding-bottom: 12px;
+}
+
+:root[data-tier="mobile"] .plan-dock:has(+ .composer[data-compact="auto"]) {
+  margin: 0 22px -18px;
+  padding-bottom: 18px;
+}
+
+:root[data-tier="mobile"]
+  .plan-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .auto-resume-bar, .outbox-bar)) {
+  margin: 0 16px -8px;
+  padding-bottom: 8px;
+}
+
+.plan-dock[data-complete="true"] {
+  --plan-ink: var(--status-accepted);
+}
+
+/* ── Single-line summary header ─────────────────────────────────────────────── */
+.plan-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 10px 4px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+
+.plan-dock-head:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-nav);
+}
+
+.plan-dock-ico {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-round);
+  color: var(--plan-ink);
+}
+
+.plan-dock-ico .ti {
+  width: 15px;
+  height: 15px;
+}
+
+.plan-dock-label {
+  flex: none;
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.plan-dock-count {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  white-space: nowrap;
+}
+
+.plan-dock[data-complete="true"] .plan-dock-count {
+  color: var(--status-accepted);
+  background: color-mix(in oklab, var(--status-accepted) 12%, transparent);
+}
+
+.plan-dock-progress {
+  width: 44px;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--hairline);
+  overflow: hidden;
+  flex: none;
+}
+
+.plan-dock-progress-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--plan-ink);
+  transform-origin: left center;
+  transition:
+    transform 360ms var(--ease-expo),
+    background 240ms var(--ease-standard);
+}
+
+.plan-dock-step {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plan-dock[data-complete="true"] .plan-dock-step {
+  color: color-mix(in oklab, var(--status-accepted) 78%, var(--text));
+}
+
+.plan-dock-spacer {
+  flex: 1 1 auto;
+}
+
+.plan-dock-chev-slot {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-round);
+  color: var(--secondary);
+}
+
+.plan-dock-chev {
+  transform: rotate(180deg);
+  transition:
+    transform var(--motion-surface) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.plan-dock[data-open="true"] .plan-dock-chev {
+  transform: rotate(0deg);
+  color: var(--text);
+}
+
+/* ── Expanded scrollable checklist body ─────────────────────────────────────── */
+.plan-dock-collapse {
+  min-width: 0;
+}
+
+.plan-dock-scroll {
+  margin: 0 12px;
+  padding: 6px 2px 10px;
+  border-top: 1px solid var(--hairline);
+  max-height: min(32dvh, 240px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+:root:is([data-vh-band="tight"], [data-kb-open="true"]) .plan-dock-scroll {
+  max-height: min(22dvh, 148px);
+}
+
+.plan-dock-list {
+  margin: 0;
+  padding: 0;
+}
+
+.plan-dock-list li {
+  padding: 4px 0;
+  font-size: var(--text-control);
+}
+
+.plan-dock-list li:not(.done):not(.cur) .bx {
+  border-color: color-mix(in oklab, var(--secondary) 38%, var(--border));
+}
+
+/* ── Container queries, pointer craft & reduced motion ──────────────────────── */
+@container plan-dock (max-width: 460px) {
+  .plan-dock-progress {
+    display: none;
+  }
+  .plan-dock-head {
+    gap: 6px;
+    padding-inline: 6px 8px;
+  }
+}
+
+@container plan-dock (max-width: 320px) {
+  .plan-dock-label {
+    display: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .plan-dock-head:hover {
+    background: var(--hover);
+  }
+  .plan-dock-head:hover .plan-dock-chev-slot {
+    color: var(--text);
+  }
+}
+
+@media (pointer: coarse) {
+  .plan-dock-head {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan-dock,
+  .plan-dock-head,
+  .plan-dock-progress-fill,
+  .plan-dock-chev {
+    transition: none;
+    animation: none;
+  }
+}

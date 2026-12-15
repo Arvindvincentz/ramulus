@@ -24,6 +24,7 @@ import {
   trimScrollback,
 } from "@ramulus/host-service/pty-vt";
 import type { IPty } from "node-pty";
+import { stripHostInternalChildEnv } from "../util/child-env.ts";
 import { newId } from "../util/ids.ts";
 import { PtyHolderClient, type PtyHolderEvent } from "./pty-holder-client.ts";
 
@@ -60,8 +61,9 @@ export function terminalEnv(
   base: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): Record<string, string> {
+  const sanitized = stripHostInternalChildEnv(base, ["RAMULUS_AGENT_TOKEN", "RAMULUS_HOST_SOCKET"]);
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) {
+  for (const [k, v] of Object.entries(sanitized)) {
     if (v !== undefined) env[k] = v;
   }
   env.TERM = "xterm-256color";

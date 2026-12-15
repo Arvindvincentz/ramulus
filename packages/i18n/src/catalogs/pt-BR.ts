@@ -837,6 +837,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "tool.codemode.cancelled": "Cancelado",
   "tool.codemode.savedAs": "Salvo como {name}",
   "plan.title": "Plano",
+  "plan.summary": "Plano {done}/{total}",
+  "plan.allDone": "Todas as etapas concluídas",
+  "plan.expand": "Mostrar plano",
+  "plan.collapse": "Ocultar plano",
   "approval.request": "Aprovação solicitada: {title}",
   "approval.native":
     "Estas opções vêm da própria solicitação de permissão do Agente; sua escolha é devolvida sem alterações.",

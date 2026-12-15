@@ -17,14 +17,47 @@ export interface SessionEndpoint {
   key: string;
 }
 
-interface Launch {
+export interface SessionLaunchSpec {
   binary: string;
   args: readonly string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
   input: boolean;
+  /** Capture child stdout over the session socket. Defaults to true for backward compatibility. */
+  output?: boolean;
+  /** Capture child stderr over the session socket. Defaults to true for backward compatibility. */
+  stderr?: boolean;
   background: boolean;
 }
+
+export interface SessionLaunchChild extends EventEmitter {
+  stdin: PassThrough;
+  stdout: PassThrough;
+  stderr: PassThrough;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly killed: boolean;
+  kill(signal?: NodeJS.Signals): boolean;
+}
+
+const SESSION_ENV_SYNC_KEYS = [
+  "XPC_FLAGS",
+  "XPC_SERVICE_NAME",
+  "SECURITYSESSIONID",
+  "SSH_AUTH_SOCK",
+  "LaunchInstanceID",
+  "__CFBundleIdentifier",
+] as const;
+
+const SESSION_ENV_STRIP_KEYS = [
+  "LAUNCHCTL_ENV_REEXEC",
+  "ELECTRON_RUN_AS_NODE",
+  "NODE_CHANNEL_FD",
+  "NODE_CHANNEL_SERIALIZATION_MODE",
+  "RAMULUS_MANAGED_INSTANCE_ID",
+  "RAMULUS_MANAGED_MAINTENANCE",
+  "RAMULUS_MANAGED_HOST_ID",
+] as const;
 
 const random = () => randomBytes(32).toString("hex");
 const proof = (key: string, data: string) => createHmac("sha256", key).update(data).digest("hex");
@@ -59,20 +92,24 @@ async function launch(socket: Socket, key: string) {
   const request = await readLine(socket, 2 * 1024 * 1024);
   const body = request.slice(64);
   if (!valid(request.slice(0, 64), proof(key, `host:${nonce}${body}`))) throw new Error("Invalid launch proof");
-  const spec: Launch = JSON.parse(Buffer.from(body, "base64").toString());
+  const spec: SessionLaunchSpec = JSON.parse(Buffer.from(body, "base64").toString());
   socket.setTimeout(0);
-  // Never forward the old launchd context. Keep the Host-resolved account, PATH,
-  // task variables and working directory exactly as selected by the adapter.
-  for (const name of ["XPC_FLAGS", "XPC_SERVICE_NAME", "SECURITYSESSIONID", "SSH_AUTH_SOCK"]) {
+  // Never forward the old launchd context or Host-internal Electron/IPC env vars.
+  // Keep the Host-resolved account, PATH, task variables and working directory intact.
+  for (const name of SESSION_ENV_SYNC_KEYS) {
     if (process.env[name] === undefined) delete spec.env[name];
     else spec.env[name] = process.env[name];
   }
-  delete spec.env.LAUNCHCTL_ENV_REEXEC;
+  for (const name of SESSION_ENV_STRIP_KEYS) {
+    delete spec.env[name];
+  }
+  const captureStdout = spec.output !== false;
+  const captureStderr = spec.stderr !== false;
   const child = spawn(spec.binary, spec.args, {
     cwd: spec.cwd,
     env: spec.env,
     detached: true,
-    stdio: [spec.input ? "pipe" : "ignore", "pipe", "pipe"],
+    stdio: [spec.input ? "pipe" : "ignore", captureStdout ? "pipe" : "ignore", captureStderr ? "pipe" : "ignore"],
   });
   const kill = (signal: NodeJS.Signals = "SIGKILL") => {
     if (!child.pid) return;
@@ -104,10 +141,18 @@ async function launch(socket: Socket, key: string) {
     [child.stdout, "o"],
     [child.stderr, "e"],
   ] as const) {
+    let paused = false;
     stream?.on("data", (bytes: Buffer) => {
-      if (!socket.write(`${tag}${bytes.toString("base64")}\n`)) {
-        stream.pause();
-        socket.once("drain", () => stream.resume());
+      // Chunk large bursts to stay well under the client's 256 KiB line limit.
+      for (let i = 0; i < bytes.length; i += 65536) {
+        if (!socket.write(`${tag}${bytes.toString("base64", i, i + 65536)}\n`) && !paused) {
+          paused = true;
+          stream.pause();
+          socket.once("drain", () => {
+            paused = false;
+            stream.resume();
+          });
+        }
       }
     });
   }
@@ -160,20 +205,43 @@ export async function listenForSessionLaunches() {
   };
 }
 
-export function launchInSession(endpoint: SessionEndpoint, spec: Launch) {
+export function launchInSession(endpoint: SessionEndpoint, spec: SessionLaunchSpec): SessionLaunchChild {
   const socket = createConnection({ path: endpoint.socket });
+  const captureStdout = spec.output !== false;
+  const captureStderr = spec.stderr !== false;
   let started = false;
+  let closed = false;
+  let killed = false;
+  let exitCode: number | null = null;
+  let signalCode: NodeJS.Signals | null = null;
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  const child = Object.assign(new EventEmitter(), {
+  if (!captureStdout) stdout.end();
+  if (!captureStderr) stderr.end();
+  const emitter = new EventEmitter();
+  const child = Object.assign(emitter, {
     stdin,
     stdout,
     stderr,
-    kill(signal: NodeJS.Signals) {
-      if (!started) socket.destroy();
-      else if (socket.writable) socket.write(`${signal}\n`);
+    kill(signal: NodeJS.Signals = "SIGTERM") {
+      if (closed || exitCode !== null || signalCode !== null) return false;
+      killed = true;
+      if (!started) {
+        socket.destroy();
+        return true;
+      }
+      if (socket.writable) {
+        socket.write(`${signal}\n`);
+        return true;
+      }
+      return false;
     },
+  }) as SessionLaunchChild;
+  Object.defineProperties(child, {
+    exitCode: { get: () => exitCode, enumerable: true },
+    signalCode: { get: () => signalCode, enumerable: true },
+    killed: { get: () => killed, enumerable: true },
   });
   const run = async () => {
     socket.setTimeout(5000, () => socket.destroy());
@@ -207,13 +275,22 @@ export function launchInSession(endpoint: SessionEndpoint, spec: Launch) {
     for (;;) {
       const line = await readLine(socket, 256 * 1024);
       if (line[0] === "x") return JSON.parse(line.slice(1)) as [number | null, NodeJS.Signals | null];
-      const stream = line[0] === "o" ? stdout : stderr;
-      if (!stream.write(Buffer.from(line.slice(1), "base64"))) await once(stream, "drain");
+      // Drop ignored or already-destroyed streams so an unconsumed PassThrough cannot stall the multiplexed socket.
+      if (line[0] === "o") {
+        if (!captureStdout || stdout.destroyed) continue;
+        if (!stdout.write(Buffer.from(line.slice(1), "base64"))) await once(stdout, "drain");
+      } else if (line[0] === "e") {
+        if (!captureStderr || stderr.destroyed) continue;
+        if (!stderr.write(Buffer.from(line.slice(1), "base64"))) await once(stderr, "drain");
+      }
     }
   };
   socket.on("error", () => {});
   void run().then(
     ([code, signal]) => {
+      closed = true;
+      exitCode = code;
+      signalCode = signal;
       socket.destroy();
       stdin.destroy();
       stdout.end();
@@ -222,12 +299,21 @@ export function launchInSession(endpoint: SessionEndpoint, spec: Launch) {
       child.emit("close", code, signal);
     },
     (error) => {
+      closed = true;
       socket.destroy();
       stdin.destroy();
       stdout.end();
       stderr.end();
-      child.emit("error", error);
-      child.emit("close", null, null);
+      if (started) {
+        killed = true;
+        signalCode = "SIGKILL";
+        if (child.listenerCount("error") > 0) child.emit("error", error);
+        child.emit("exit", null, "SIGKILL");
+        child.emit("close", null, "SIGKILL");
+      } else {
+        child.emit("error", error);
+        child.emit("close", null, null);
+      }
     },
   );
   return child;

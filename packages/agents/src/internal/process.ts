@@ -402,6 +402,12 @@ const HOST_INTERNAL_ENV_KEYS = new Set([
   "RAMULUS_COMPUTER_SOCKET",
   "RAMULUS_COMPUTER_MEDIA_SOCKET",
   "RAMULUS_COMPUTER_OWNER_PID",
+  "RAMULUS_MANAGED_INSTANCE_ID",
+  "RAMULUS_MANAGED_MAINTENANCE",
+  "RAMULUS_MANAGED_HOST_ID",
+  "ELECTRON_RUN_AS_NODE",
+  "NODE_CHANNEL_FD",
+  "NODE_CHANNEL_SERIALIZATION_MODE",
 ]);
 
 /** Strips Host/Desktop-internal bridge tokens and raw computer sockets before passing env to any Agent CLI. */

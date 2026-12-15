@@ -3,18 +3,46 @@
 // attribution to Ramulus.app), and seamlessly starts/stops a scoped daemon on the same
 // canonical socket when Host runs standalone (`pnpm host`, `pnpm dev:host`, `ramulus host start`)
 // or continues running after Desktop quits.
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
+import type { Readable } from "node:stream";
 import { createComputerWarningForwarder } from "@ramulus/host-service/computer-stdio";
 import { reclaimDeadUnixSocket } from "@ramulus/host-service/ipc-endpoint";
 import { resolveRamulusPaths } from "@ramulus/host-service/paths";
 import { resolveExecutableComputerBinary } from "../extensions/computer.ts";
+import { stripHostInternalChildEnv } from "../util/child-env.ts";
 import { defaultMediaSocketPath } from "./ipc-client.ts";
 
 export const DESKTOP_COMPUTER_OWNER_PID_FILE = "computer-owner.pid";
+
+export interface ComputerDaemonProcessHandle {
+  readonly stdin: NodeJS.WritableStream | null;
+  readonly stderr: Readable | null;
+  readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
+  readonly killed: boolean;
+  kill(signal?: NodeJS.Signals): unknown;
+  once(event: "error", listener: (err: Error) => void): unknown;
+  once(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  once(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  off(event: "error", listener: (err: Error) => void): unknown;
+  off(event: "exit", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  off(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+}
+
+export type ComputerProcessLauncher = (spec: {
+  binary: string;
+  args: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input: boolean;
+  output: false;
+  stderr?: boolean;
+  background: boolean;
+}) => ComputerDaemonProcessHandle;
 
 export interface HostComputerDaemonManagerOptions {
   home?: string;
@@ -24,6 +52,8 @@ export interface HostComputerDaemonManagerOptions {
   binaryCandidates?: readonly string[];
   /** Disable spawning new processes (only probe existing socket). */
   autoStart?: boolean;
+  /** Optional macOS login-session process launcher used after a GUI re-login handoff. */
+  sessionLauncher?: ComputerProcessLauncher;
 }
 
 export interface HostComputerDaemonManager {
@@ -31,6 +61,7 @@ export interface HostComputerDaemonManager {
   readonly mediaSocketPath: string;
   readonly binaryPath: string | null;
   isOwnedByHost(): boolean;
+  setSessionLauncher(launcher: ComputerProcessLauncher | undefined, sessionId?: string): void;
   ensureRunning(signal?: AbortSignal): Promise<boolean>;
   stop(timeoutMs?: number): Promise<void>;
 }
@@ -154,12 +185,65 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined, fall
   });
 }
 
-function stopStaleDaemonAsync(binaryPath: string, socketPath: string, env: NodeJS.ProcessEnv): Promise<void> {
+function isChildAlive(proc: ComputerDaemonProcessHandle | null): proc is ComputerDaemonProcessHandle {
+  return Boolean(proc && !proc.killed && proc.exitCode === null && proc.signalCode === null);
+}
+
+function stopStaleDaemonAsync(
+  binaryPath: string,
+  socketPath: string,
+  env: NodeJS.ProcessEnv,
+  sessionLauncher?: ComputerProcessLauncher,
+): Promise<void> {
+  if (sessionLauncher) {
+    return new Promise<void>((resolvePromise) => {
+      let settled = false;
+      let proc: ComputerDaemonProcessHandle;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolvePromise();
+      };
+      try {
+        proc = sessionLauncher({
+          binary: binaryPath,
+          args: ["stop", "--socket", socketPath],
+          cwd: dirname(socketPath),
+          env: stripHostInternalChildEnv(env),
+          input: false,
+          output: false,
+          stderr: false,
+          background: true,
+        });
+      } catch {
+        resolvePromise();
+        return;
+      }
+      const timer = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Ignore kill failure.
+        }
+        done();
+      }, 1_500);
+      timer.unref?.();
+      proc.once("exit", done);
+      proc.once("close", done);
+      proc.once("error", done);
+    });
+  }
   return new Promise<void>((resolvePromise) => {
     try {
-      execFile(binaryPath, ["stop", "--socket", socketPath], { env, timeout: 1_500 }, () => {
-        resolvePromise();
-      });
+      execFile(
+        binaryPath,
+        ["stop", "--socket", socketPath],
+        { env: stripHostInternalChildEnv(env), timeout: 1_500 },
+        () => {
+          resolvePromise();
+        },
+      );
     } catch {
       resolvePromise();
     }
@@ -191,17 +275,69 @@ export function createHostComputerDaemonManager(
 
   const resolveBinary = () => resolveExecutableComputerBinary(env, platform, options.binaryCandidates);
   let cachedBinary = resolveBinary();
-  let child: ChildProcess | null = null;
+  let child: ComputerDaemonProcessHandle | null = null;
+  let sessionLauncher: ComputerProcessLauncher | undefined = options.sessionLauncher;
+  let activeSessionId: string | null = null;
+  let childSessionId: string | null = null;
   let starting: Promise<boolean> | null = null;
+  let recycling: Promise<void> | null = null;
   let stopping: Promise<void> | null = null;
   let closed = false;
   let consecutiveFailures = 0;
   let nextAllowedSpawnAt = 0;
 
+  async function terminateChild(running: ComputerDaemonProcessHandle, timeoutMs: number): Promise<void> {
+    if (!isChildAlive(running)) {
+      if (child === running) {
+        child = null;
+        childSessionId = null;
+      }
+      return;
+    }
+    await new Promise<void>((resolveStop) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        running.off("exit", done);
+        running.off("close", done);
+        running.off("error", done);
+        if (child === running) {
+          child = null;
+          childSessionId = null;
+        }
+        resolveStop();
+      };
+      running.once("exit", done);
+      running.once("close", done);
+      running.once("error", done);
+      try {
+        running.stdin?.end();
+      } catch {
+        // Ignore already-closed stdin.
+      }
+      try {
+        running.kill("SIGTERM");
+      } catch {
+        // Ignore if already exited.
+      }
+      const timer = setTimeout(() => {
+        try {
+          running.kill("SIGKILL");
+        } catch {
+          // Ignore.
+        }
+        done();
+      }, timeoutMs);
+      timer.unref?.();
+    });
+  }
+
   async function waitUntilListening(deadlineMs: number, signal?: AbortSignal): Promise<boolean> {
     while (Date.now() < deadlineMs && !closed && !signal?.aborted) {
       if (await probeSocketConnectable(socketPath, 200)) return true;
-      if (child && child.exitCode !== null) return false;
+      if (child && !isChildAlive(child)) return false;
       await sleep(80, signal);
     }
     return !closed && !signal?.aborted ? probeSocketConnectable(socketPath, 200) : false;
@@ -226,7 +362,7 @@ export function createHostComputerDaemonManager(
     cachedBinary = binaryPath;
     if (!binaryPath) return false;
 
-    if (child && child.exitCode === null) {
+    if (isChildAlive(child)) {
       return waitUntilListening(Date.now() + 2_000);
     }
 
@@ -242,7 +378,7 @@ export function createHostComputerDaemonManager(
         // Best-effort parent dir creation.
       }
       if (existsSync(socketPath)) {
-        await stopStaleDaemonAsync(binaryPath, socketPath, env);
+        await stopStaleDaemonAsync(binaryPath, socketPath, env, sessionLauncher);
         if (closed) return false;
       }
       const ctrlReclaim = await reclaimDeadUnixSocket(socketPath);
@@ -260,6 +396,11 @@ export function createHostComputerDaemonManager(
 
     if (closed) return false;
 
+    // Re-read launcher/session right before spawning so an agent.session handoff that arrived
+    // during async stale-socket cleanup launches directly into the live Aqua session.
+    const activeLauncher = sessionLauncher;
+    const launchSessionId = activeSessionId;
+
     const args = [
       "serve",
       "--embedded",
@@ -269,16 +410,28 @@ export function createHostComputerDaemonManager(
       mediaSocketPath,
       "--no-permissions-gate",
     ];
-    let spawned: ChildProcess;
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...stripHostInternalChildEnv(env),
+      RAMULUS_COMPUTER_EMBEDDED: "1",
+      RAMULUS_COMPUTER_PARENT_LIVENESS_STDIN: "1",
+    };
+    let spawned: ComputerDaemonProcessHandle;
     try {
-      spawned = spawn(binaryPath, args, {
-        env: {
-          ...env,
-          RAMULUS_COMPUTER_EMBEDDED: "1",
-          RAMULUS_COMPUTER_PARENT_LIVENESS_STDIN: "1",
-        },
-        stdio: ["pipe", "ignore", "pipe"],
-      });
+      spawned = activeLauncher
+        ? activeLauncher({
+            binary: binaryPath,
+            args,
+            cwd: dirname(socketPath),
+            env: spawnEnv,
+            input: true,
+            output: false,
+            stderr: true,
+            background: false,
+          })
+        : spawn(binaryPath, args, {
+            env: spawnEnv,
+            stdio: ["pipe", "ignore", "pipe"],
+          });
     } catch {
       consecutiveFailures = Math.min(consecutiveFailures + 1, MAX_CONSECUTIVE_SPAWN_FAILURES);
       nextAllowedSpawnAt =
@@ -287,13 +440,17 @@ export function createHostComputerDaemonManager(
     }
 
     forwardComputerWarnings(spawned.stderr);
-    spawned.once("exit", () => {
-      if (child === spawned) child = null;
-    });
-    spawned.once("error", () => {
-      if (child === spawned) child = null;
-    });
+    const onChildGone = () => {
+      if (child === spawned) {
+        child = null;
+        childSessionId = null;
+      }
+    };
+    spawned.once("exit", onChildGone);
+    spawned.once("close", onChildGone);
+    spawned.once("error", onChildGone);
     child = spawned;
+    childSessionId = launchSessionId;
 
     const ok = await waitUntilListening(Date.now() + 4_000);
     if (closed) {
@@ -314,8 +471,40 @@ export function createHostComputerDaemonManager(
     return ok;
   }
 
+  function setSessionLauncher(launcher: ComputerProcessLauncher | undefined, sessionId?: string): void {
+    const nextSessionId = sessionId ?? null;
+    sessionLauncher = launcher;
+    activeSessionId = nextSessionId;
+    consecutiveFailures = 0;
+    nextAllowedSpawnAt = 0;
+    if (closed || !launcher) return;
+    // If Host owns an embedded daemon (or is mid-flight starting one) inside an expired login
+    // session, serialize a recycle into the live Aqua session so LaunchServices / WindowServer recover.
+    if (!stopping && ((isChildAlive(child) && childSessionId !== nextSessionId) || starting !== null)) {
+      const prevRecycle = recycling;
+      const prevStarting = starting;
+      const task = (async () => {
+        if (prevRecycle) await prevRecycle.catch(() => {});
+        if (prevStarting) await prevStarting.catch(() => false);
+        if (closed) return;
+        if (isChildAlive(child) && childSessionId !== activeSessionId) {
+          await terminateChild(child, 2_000);
+          if (closed) return;
+          await ensureRunningInternal().catch(() => false);
+        }
+      })().finally(() => {
+        if (recycling === task) recycling = null;
+      });
+      recycling = task;
+    }
+  }
+
   async function ensureRunning(signal?: AbortSignal): Promise<boolean> {
-    if (closed || signal?.aborted) return false;
+    if (closed) return false;
+    if (recycling) {
+      await raceAbort(recycling, signal, undefined);
+      if (closed || signal?.aborted) return false;
+    }
     if (!starting) {
       starting = ensureRunningInternal().finally(() => {
         starting = null;
@@ -329,40 +518,19 @@ export function createHostComputerDaemonManager(
     closed = true;
     if (stopping) return stopping;
     stopping = (async () => {
+      if (recycling) {
+        await Promise.race([recycling.catch(() => {}), sleep(Math.min(1_000, timeoutMs))]);
+      }
       if (starting) {
         await Promise.race([starting.catch(() => false), sleep(Math.min(1_000, timeoutMs))]);
       }
       const running = child;
-      if (!running || running.exitCode !== null) {
+      if (!running || !isChildAlive(running)) {
         child = null;
+        childSessionId = null;
         return;
       }
-      await new Promise<void>((resolveStop) => {
-        let settled = false;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          if (child === running) child = null;
-          resolveStop();
-        };
-        running.once("exit", done);
-        running.stdin?.end();
-        try {
-          running.kill("SIGTERM");
-        } catch {
-          // Ignore if already exited.
-        }
-        const timer = setTimeout(() => {
-          try {
-            running.kill("SIGKILL");
-          } catch {
-            // Ignore.
-          }
-          done();
-        }, timeoutMs);
-        timer.unref?.();
-      });
+      await terminateChild(running, timeoutMs);
     })().finally(() => {
       stopping = null;
     });
@@ -375,7 +543,8 @@ export function createHostComputerDaemonManager(
     get binaryPath() {
       return cachedBinary;
     },
-    isOwnedByHost: () => !!child && child.exitCode === null,
+    isOwnedByHost: () => isChildAlive(child),
+    setSessionLauncher,
     ensureRunning,
     stop,
   };

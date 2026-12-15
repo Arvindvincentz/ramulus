@@ -845,6 +845,10 @@ export const es: Record<keyof typeof zhCN, string> = {
   "tool.codemode.cancelled": "Cancelado",
   "tool.codemode.savedAs": "Guardado como {name}",
   "plan.title": "Plan",
+  "plan.summary": "Plan {done}/{total}",
+  "plan.allDone": "Todos los pasos completados",
+  "plan.expand": "Mostrar plan",
+  "plan.collapse": "Ocultar plan",
   "approval.request": "Aprobación solicitada: {title}",
   "approval.native":
     "Estas opciones proceden de la solicitud de permisos del propio agente; tu elección se devuelve sin cambios.",

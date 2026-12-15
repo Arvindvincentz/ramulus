@@ -2,6 +2,7 @@
 // in a bounded subprocess and returns exitCode, timedOut, durationMs, stdout, stderr.
 import { spawn } from "node:child_process";
 import type { HookTestResult, LibraryHook } from "@ramulus/core";
+import { stripHostInternalChildEnv } from "../../util/child-env.ts";
 
 const MAX_OUTPUT_BYTES = 32_768;
 
@@ -68,7 +69,7 @@ export async function runHookDryRun(
   return new Promise<HookTestResult>((resolve) => {
     const child = spawn(shell, args, {
       cwd,
-      env: { ...env, RAMULUS_HOOK_DRY_RUN: "1" },
+      env: { ...stripHostInternalChildEnv(env), RAMULUS_HOOK_DRY_RUN: "1" },
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
