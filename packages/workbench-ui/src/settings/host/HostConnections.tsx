@@ -7,6 +7,7 @@ import {
   encodeHostInvitationWebLink,
   type HostSourceSummary,
   type InspectedInvitation,
+  type LowBandwidthMode,
   loadStoredCloudSession,
   parseHostInviteInput,
   type RouteObservation,
@@ -53,6 +54,7 @@ import { canReadClientClipboard, openExternalUrl, readClientText } from "../../p
 import type { ShellApi } from "../../shell/api.ts";
 import { useShell } from "../../shell/context.ts";
 import { getDefaultDeviceName, triggerHaptic, useDeviceEnvironment } from "../../shell/environment.ts";
+import { useUi } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { QrCode } from "../../ui/QrCode.tsx";
 import {
@@ -2171,6 +2173,69 @@ function buildRouteDiagnostics(source: HostSourceSummary): RouteMatrixRow[] {
     }));
 }
 
+function HostNetcheckStrip({ source }: { source: HostSourceSummary }) {
+  const api = useShell();
+  const t = useT();
+  const lowBandwidthMode = useUi((s) => s.prefs.lowBandwidthMode);
+  const lq = source.linkQuality;
+  const dDiag = source.directDiagnostics;
+  const natProfile = dDiag?.natProfile;
+  const jitterMs = dDiag?.jitterMs ?? lq?.jitterMs ?? null;
+  const lossPct = Math.round((lq?.lossRate ?? dDiag?.discoLossRate ?? 0) * 100);
+  const hedgedCount = dDiag?.hedgedFallbackCount ?? lq?.hedgedFallbacks ?? 0;
+
+  if (!source.enabled || (source.connection !== "live" && !natProfile && !lq)) return null;
+
+  return (
+    <section className="host-netcheck-card" aria-label={t("conn.netcheck.title")}>
+      <div className="host-netcheck-grid">
+        {(source.path === "relay" || Boolean(natProfile)) &&
+        source.paths.includes("relay") &&
+        source.allowNatTraversal !== false ? (
+          <div className="host-netcheck-cell">
+            <small>{t("conn.natProfile.label")}</small>
+            <b data-nat={natProfile ?? "unknown"}>{t(`conn.natProfile.${natProfile ?? "unknown"}`)}</b>
+          </div>
+        ) : null}
+        <div className="host-netcheck-cell">
+          <small>
+            {t("conn.netcheck.jitter")} / {t("conn.netcheck.loss")}
+          </small>
+          <b className="num">
+            {jitterMs !== null ? `±${jitterMs}ms` : "—"} · {lossPct}%
+          </b>
+        </div>
+        <div className="host-netcheck-cell host-netcheck-bw">
+          <small>{t("conn.lowBandwidth")}</small>
+          <div className="host-netcheck-bw-pills">
+            {(["auto", "on", "off"] as const).map((bwMode: LowBandwidthMode) => (
+              <button
+                key={bwMode}
+                type="button"
+                className={`conn-pop-mode-pill${lowBandwidthMode === bwMode ? " is-active" : ""}`}
+                aria-pressed={lowBandwidthMode === bwMode}
+                onClick={() =>
+                  api.ui.getState().set((s) => ({
+                    prefs: { ...s.prefs, lowBandwidthMode: bwMode },
+                  }))
+                }
+              >
+                {t(`conn.lowBandwidth.${bwMode}`)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      {hedgedCount > 0 ? (
+        <div className="host-netcheck-foot">
+          <Icon name="shield" cls="xs" />
+          <span>{t("conn.netcheck.hedged", { count: hedgedCount })}</span>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function HostDetailSheet({
   source,
   sources,
@@ -2463,6 +2528,14 @@ function HostDetailSheet({
               ) : (
                 <b className="is-muted">—</b>
               )}
+              {source.linkQuality && activeRttMs !== null ? (
+                <span className="host-metric-sub num" data-quality={source.linkQuality.grade}>
+                  {source.linkQuality.jitterMs != null && source.linkQuality.jitterMs >= 15
+                    ? `±${source.linkQuality.jitterMs}ms · `
+                    : ""}
+                  {t(`conn.quality.${source.linkQuality.grade}`)}
+                </span>
+              ) : null}
             </div>
             <div className="host-sheet-metric">
               <small>{t("project.workspaces")}</small>
@@ -2554,6 +2627,7 @@ function HostDetailSheet({
               </div>
             ) : null}
 
+            <HostNetcheckStrip source={source} />
             <div className="host-route-matrix">
               {source.paths.includes("relay") && source.allowNatTraversal !== false && source.directState
                 ? (() => {

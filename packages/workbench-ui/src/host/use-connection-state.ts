@@ -1,18 +1,27 @@
 // Unified reactive connection state, bounded retry-spinner tracker, and platform-aware guidance
 // shared by ConnectionTag, ConnectionPopover, MobileShell, Settings › Host, Companion and NewAgent.
-import type { ConnectionStatus, HostSourceSummary, HostStore, HostSyncWarning } from "@ramulus/client";
+import type {
+  ConnectionStatus,
+  HostSourceSummary,
+  HostStore,
+  HostSyncWarning,
+  LinkQualitySummary,
+  LowBandwidthMode,
+} from "@ramulus/client";
 import type { RouteKind } from "@ramulus/core";
+import { formatRelativeShort } from "@ramulus/i18n/runtime";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { companionIdOfTabKey } from "../companion/keys.ts";
 import { getHostSourceForSession } from "../computer/host-helpers.ts";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { classifyUserError, formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
-import { type T, useT } from "../i18n.tsx";
+import { type T, useLocale, useT } from "../i18n.tsx";
 import type { PlatformKind } from "../platform.ts";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
 import { activeKey as groupActiveKey } from "../state/layout.ts";
+import { useOutboxTotalCount } from "../state/outbox-store.ts";
 import { useUi } from "../state/ui-store.ts";
 import { type LocalHostControlView, useLocalHostControl } from "./use-local-host.ts";
 
@@ -456,13 +465,18 @@ export function buildConnectionGuidance(
   overview: Pick<
     ConnectionOverview,
     "phase" | "displayName" | "displaySource" | "isRemoteDisplay" | "localCtrl" | "hasCachedContent"
-  > & { isRemoteOnly?: boolean; rawError?: string | null },
+  > & { isRemoteOnly?: boolean; rawError?: string | null; lastSyncedAge?: string | null },
   platformKind: PlatformKind,
   canPairRemote: boolean,
   t: T,
 ): ConnectionGuidance | null {
-  const { phase, displayName, displaySource, isRemoteDisplay, localCtrl, hasCachedContent, rawError } = overview;
-  const cachedNote = hasCachedContent ? t("conn.guide.cachedNote") : undefined;
+  const { phase, displayName, displaySource, isRemoteDisplay, localCtrl, hasCachedContent, rawError, lastSyncedAge } =
+    overview;
+  const cachedNote = hasCachedContent
+    ? lastSyncedAge
+      ? t("conn.cachedFreshness", { age: lastSyncedAge })
+      : t("conn.guide.cachedNote")
+    : undefined;
 
   if (
     rawError &&
@@ -652,6 +666,12 @@ export interface ConnectionOverview {
   rawError: string | null;
   syncWarnings: readonly HostSyncWarning[];
   rttMs: number | null;
+  linkQuality: LinkQualitySummary | null;
+  lastSyncedAt: number | null;
+  lastSyncedAge: string | null;
+  lowBandwidthMode: LowBandwidthMode;
+  isWeakNet: boolean;
+  pendingOutboxCount: number;
   fleetSummary: HostFleetSummary;
   hasCachedContent: boolean;
   localCtrl: LocalHostControlView;
@@ -662,10 +682,13 @@ export interface ConnectionOverview {
 export function useConnectionOverview(): ConnectionOverview {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const online = useOnlineStatus();
   const { activeSource, hostSources, connection, connectionError, hostName } = useActiveHostSource();
   const storeSyncWarnings = useHostTree((s) => s.syncWarnings);
   const hasCachedContent = useHostTree((s) => s.workspaces.length > 0 || s.agents.length > 0);
+  const lowBandwidthMode = useUi((s) => s.prefs.lowBandwidthMode);
+  const pendingOutboxCount = useOutboxTotalCount();
   const isRemoteOnly = isRemoteOnlyPlatform(api.platform);
 
   const enabledHostCount = useMemo(() => hostSources?.filter((s) => s.enabled).length ?? 0, [hostSources]);
@@ -722,6 +745,12 @@ export function useConnectionOverview(): ConnectionOverview {
     if (!activeHostKey) return;
     api.host.directory?.setActiveHostKeys?.([activeHostKey]);
   }, [activeHostKey, api.host.directory]);
+
+  // Synchronize weak-network data-saver preference into remote transports & HostStores.
+  useEffect(() => {
+    api.host.directory?.setLowBandwidthMode?.(lowBandwidthMode);
+    api.host.setLowBandwidthMode?.(lowBandwidthMode);
+  }, [api.host, lowBandwidthMode]);
 
   // Only start a fresh active-retry window when network actually recovers (offline -> online).
   const prevOnlineRef = useRef(online);
@@ -829,19 +858,33 @@ export function useConnectionOverview(): ConnectionOverview {
         : null
       : null;
 
+  const linkQuality: LinkQualitySummary | null = !displaySource?.local ? (displaySource?.linkQuality ?? null) : null;
+  const lastSyncedAt: number | null = displaySource?.lastSyncedAt ?? displaySource?.observedAt ?? null;
+  const lastSyncedAge: string | null =
+    lastSyncedAt && phase !== "live" ? formatRelativeShort(lastSyncedAt, locale) : null;
+  const isWeakNet = Boolean(
+    phase === "live" && !displaySource?.local && (linkQuality?.grade === "poor" || lowBandwidthMode === "on"),
+  );
+
   const syncWarnings: readonly HostSyncWarning[] = displaySource
     ? (displaySource.syncWarnings ?? [])
     : (storeSyncWarnings ?? []);
 
   const rawError = phase === "no_host" || phase === "all_paused" ? null : (displaySource?.error ?? connectionError);
   const activeRoute = connectionPath(displaySource);
+  const jitterNote = linkQuality?.jitterMs != null && linkQuality.jitterMs >= 30 ? `±${linkQuality.jitterMs}ms` : null;
   const liveRemoteTip =
     phase === "live" && isRemoteDisplay && activeRoute
       ? [
           displayName,
           t(routeLabelKey(activeRoute)),
-          ...(rttMs !== null ? [`${rttMs}ms`] : []),
+          ...(rttMs !== null ? [`${rttMs}ms${jitterNote ? ` ${jitterNote}` : ""}`] : []),
+          ...(linkQuality?.grade === "poor" || linkQuality?.grade === "degraded"
+            ? [t(`conn.quality.${linkQuality.grade}`)]
+            : []),
+          ...(linkQuality?.constrained && linkQuality.reason !== "relay_metered" ? [t("conn.saverActive")] : []),
           ...(displaySource?.directState === "checking" ? [t("conn.directChecking")] : []),
+          ...(pendingOutboxCount > 0 ? [t("conn.outboxPendingBadge", { count: pendingOutboxCount })] : []),
         ].join(" · ")
       : null;
   const tipText =
@@ -910,6 +953,12 @@ export function useConnectionOverview(): ConnectionOverview {
     rawError,
     syncWarnings,
     rttMs,
+    linkQuality,
+    lastSyncedAt,
+    lastSyncedAge,
+    lowBandwidthMode,
+    isWeakNet,
+    pendingOutboxCount,
     fleetSummary,
     hasCachedContent,
     localCtrl,

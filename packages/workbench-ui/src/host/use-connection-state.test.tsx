@@ -6,6 +6,7 @@ import { createFixtureClient } from "../fixtures/fixture-client.ts";
 import { type WorkbenchPlatform, webPlatform } from "../platform.ts";
 import * as platformIO from "../platform-io.ts";
 import * as settingsPages from "../settings/SettingsPages.tsx";
+import { outboxStore } from "../state/outbox-store.ts";
 import { Workbench } from "../Workbench.tsx";
 import {
   ACTIVE_RETRY_WINDOW_MS,
@@ -1619,6 +1620,117 @@ describe("Mobile & Tablet connection guidance UI", () => {
       fireEvent.click(relayModeBtn!);
       await waitFor(() => expect(setModeSpy).toHaveBeenCalledWith("host-relay", "relay"));
     } finally {
+      setViewport(prevW, prevH);
+      baseStore.stop();
+      client.dispose();
+    }
+  });
+
+  it("surfaces weak-net quality, low-bandwidth selector, and global outbox summary cleanly", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const baseStore = createHostStore(client, { reconnectDelayMs: 60_000 });
+    const setLowBandwidthSpy = vi.fn();
+    outboxStore.getState().clearAll();
+    outboxStore.getState().enqueue({
+      agentId: "a-queued",
+      text: "Please check build once back online",
+      mentions: [],
+    });
+
+    const weakSource: HostSourceSummary = {
+      key: "host-weak",
+      reference: "host:weak",
+      host: { id: "host-weak", name: "Train Mac", kind: "local", status: "online", version: "1.0.0" },
+      name: "Train Mac",
+      local: false,
+      enabled: true,
+      path: "relay",
+      directState: "retrying",
+      directDiagnostics: {
+        state: "retrying",
+        reason: "symmetric_nat",
+        natProfile: "hard_symmetric",
+        relayRttMs: 620,
+        attemptCount: 1,
+      },
+      linkQuality: {
+        grade: "poor",
+        srttMs: 620,
+        jitterMs: 145,
+        lossRate: 0.25,
+        constrained: true,
+        reason: "high_rtt",
+        lastSyncedAt: Date.now() - 45_000,
+        hedgedFallbacks: 2,
+      },
+      allowNatTraversal: true,
+      observations: [{ kind: "relay", status: "reachable", checkedAt: Date.now(), rttMs: 620 }],
+      observedAt: Date.now(),
+      capabilities: ["read", "operate"],
+      authorization: null,
+      paths: ["lan", "relay"],
+      mode: "auto",
+      connection: "live",
+      error: null,
+      rttMs: 620,
+    };
+
+    const wrapped = wrapStoreState(baseStore, () => ({
+      host: weakSource.host,
+      hostSources: [weakSource],
+      connection: "live",
+      connectionError: null,
+    }));
+    const storeWithDir: HostStore = {
+      ...wrapped,
+      directory: {
+        ...wrapped.directory,
+        setLowBandwidthMode: setLowBandwidthSpy,
+      },
+    };
+
+    try {
+      setViewport(1440, 900);
+      render(<Workbench store={storeWithDir} platform={webPlatform()} storageKey={null} autoOnboard={false} />);
+
+      const tag = await waitFor(() => {
+        const el = document.querySelector<HTMLButtonElement>(".topbar .conn-tag");
+        expect(el).toBeTruthy();
+        return el!;
+      });
+      expect(tag.dataset.quality).toBe("poor");
+      expect(tag.dataset.weak).toBe("true");
+      expect(tag.dataset.tip).toContain("±145ms");
+      // Global pending outbox badge surfaces calmly on the topbar tag
+      expect(tag.textContent).toContain("1");
+
+      fireEvent.click(tag);
+      const pop = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(".pop.conn-pop");
+        expect(el).toBeTruthy();
+        return el!;
+      });
+
+      // Live jitter + weak quality pill + symmetric NAT diagnosis
+      expect(pop.querySelector(".host-chip-rtt")?.textContent).toContain("±145");
+      expect(pop.querySelector(".conn-pop-quality-pill")).toBeTruthy();
+      expect(pop.querySelector(".conn-pop-direct")?.textContent).toMatch(/NAT/i);
+
+      // Global outbox card lists pending item
+      expect(pop.querySelector(".conn-pop-outbox")).toBeTruthy();
+      expect(pop.querySelector(".conn-pop-outbox")?.textContent).toContain("Please check build once back online");
+
+      // Low-bandwidth segmented toggle calls directory.setLowBandwidthMode("on")
+      const saverBtn = Array.from(pop.querySelectorAll<HTMLButtonElement>(".conn-pop-bw-seg button")).find((b) =>
+        /Saver|省流/.test(b.textContent ?? ""),
+      );
+      expect(saverBtn).toBeTruthy();
+      fireEvent.click(saverBtn!);
+      await waitFor(() => expect(setLowBandwidthSpy).toHaveBeenCalledWith("on"));
+    } finally {
+      outboxStore.getState().clearAll();
       setViewport(prevW, prevH);
       baseStore.stop();
       client.dispose();

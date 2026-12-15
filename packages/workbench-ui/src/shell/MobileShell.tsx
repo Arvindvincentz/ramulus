@@ -2307,10 +2307,12 @@ const MobileAgentCard = memo(function MobileAgentCard({
 function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const conn = useConnectionOverview();
   const [busy, setBusy] = useState(false);
 
-  const { phase, isBusy, isDegraded, graceElapsed, manualRetrying, displayName, statusText, localCtrl } = conn;
+  const { phase, isBusy, isDegraded, graceElapsed, manualRetrying, displayName, statusText, lastSyncedAt, localCtrl } =
+    conn;
   if (!isDegraded || phase === "local_starting") return null;
   if (hasLocalView && (phase === "connecting" || phase === "reconnecting" || phase === "device_offline")) {
     return null;
@@ -2330,8 +2332,13 @@ function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
         ? `${displayName} · ${statusText}`
         : (guidance?.title ?? `${displayName} · ${statusText}`);
 
+  const cachedFreshness =
+    hasLocalView && phase === "unreachable" && lastSyncedAt
+      ? t("conn.cachedFreshness", { age: formatRelativeShort(lastSyncedAt, locale) })
+      : null;
   const subtitle =
-    phase === "connecting" || phase === "reconnecting" ? t("conn.viewDetails") : (guidance?.body ?? statusText);
+    cachedFreshness ??
+    (phase === "connecting" || phase === "reconnecting" ? t("conn.viewDetails") : (guidance?.body ?? statusText));
 
   const runRetry = async () => {
     if (busy) return;
