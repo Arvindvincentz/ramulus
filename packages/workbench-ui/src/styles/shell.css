@@ -2466,6 +2466,13 @@ img.wm {
   transition: var(--defer-content-skip);
   contain-intrinsic-size: auto 800px;
 }
+/* Keep-alive scopes holding open Browser tabs preserve their exact viewport box while hidden so
+   embedded `<webview>` OOPIFs never collapse/resize or flash when switching workspaces/modes. */
+.stage > [data-stage-scope][data-has-browser="true"][data-stage-active="false"]:not([data-mode-layer]) {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+  opacity: 0;
+}
 @media (prefers-reduced-motion: no-preference) {
   .stage[data-mode-switch="true"] {
     display: grid;
@@ -2531,6 +2538,52 @@ img.wm {
   min-width: 0;
   min-height: 0;
   gap: 0;
+}
+/* Flat permanent pane layer for Desktop/non-touch Stages: panes stay stationary in `.grp-panes`
+   positioned via exact `calc()` boxes driven by `--sr-*` ratio variables while `.grp-layout`
+   renders `.split` + `.divider` handles over the gaps. Splitting, unsplitting, closing a sibling,
+   swapping splits, or dragging a browser tab across splits never reparents any live `<webview>`. */
+.grp-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.grp-panes {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.grp[data-flat-panes="true"] > .grp-stage > .grp-panes > .pane-host {
+  position: absolute;
+  left: var(--p-l, 0px);
+  top: var(--p-t, 0px);
+  width: var(--p-w, 100%);
+  height: var(--p-h, 100%);
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.grp-layout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+}
+.grp-layout :is(.split, .pane-slot) {
+  pointer-events: none;
+}
+.grp-layout .pane-slot {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+}
+.grp-layout .divider {
+  pointer-events: auto;
 }
 .pane-exit-ghost {
   position: absolute;
@@ -4477,6 +4530,12 @@ html.touch-dragging * {
 /* A narrow, tall stage (e.g., portrait tablet) stacks row splits; a short landscape tablet stage
    keeps them side by side so two stacked panes don't crush both the reading position and composer. */
 @container stage (max-width: 600px) and (min-height: 740px) {
+  .grp[data-flat-panes="true"] > .grp-stage > .grp-panes > .pane-host {
+    left: var(--ps-l, var(--p-l, 0px));
+    top: var(--ps-t, var(--p-t, 0px));
+    width: var(--ps-w, var(--p-w, 100%));
+    height: var(--ps-h, var(--p-h, 100%));
+  }
   .split.split-row {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, var(--a, 1fr)) var(--pane-gap) minmax(0, var(--b, 1fr));

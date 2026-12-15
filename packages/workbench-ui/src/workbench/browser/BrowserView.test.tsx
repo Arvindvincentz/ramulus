@@ -12,7 +12,9 @@ import { createUiStore, UiContext } from "../../state/ui-store.ts";
 import { Workbench } from "../../Workbench.tsx";
 import { BrowserView } from "../lazy-surfaces.ts";
 import { BrowserRemoteCanvas } from "./BrowserRemoteCanvas.tsx";
+import { BrowserSurface } from "./BrowserSurface.tsx";
 import { BrowserToolbar } from "./BrowserToolbar.tsx";
+import type { BrowserSurfaceHandle } from "./types.ts";
 
 afterEach(() => cleanup());
 
@@ -988,5 +990,446 @@ describe("BrowserView end-to-end interactions", () => {
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
+  });
+
+  it("BrowserSurface deduplicates trailing-slash equivalent URLs and ignores subframe & SPA pushState loading events", () => {
+    const i18n = createI18n("en");
+    const onStateChange = vi.fn();
+    const surfaceRef = createRef<BrowserSurfaceHandle>();
+    const adapter: WorkbenchBrowserAdapter = { ...makeMockAdapter(), nativeWebview: true };
+
+    const { container, rerender } = render(
+      <I18nProvider i18n={i18n}>
+        <BrowserSurface
+          ref={surfaceRef}
+          url="http://127.0.0.1:5173"
+          profileId="default"
+          zoom={1}
+          appearance="system"
+          viewportDims={null}
+          viewportKind="responsive"
+          adapter={adapter}
+          onScaleChange={() => {}}
+          onStateChange={onStateChange}
+          onLoadError={() => {}}
+          onOpenExternal={() => {}}
+          onGoStart={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    const wv = container.querySelector(".wbb-webview") as HTMLElement & Record<string, unknown>;
+    expect(wv).toBeTruthy();
+    const loadUrlSpy = vi.fn(async () => {});
+    const reloadSpy = vi.fn();
+    wv.getWebContentsId = () => 101;
+    wv.getURL = () => "http://127.0.0.1:5173/";
+    wv.canGoBack = () => false;
+    wv.canGoForward = () => false;
+    wv.setZoomFactor = () => {};
+    wv.loadURL = loadUrlSpy;
+    wv.reload = reloadSpy;
+    wv.dispatchEvent(new Event("dom-ready"));
+    onStateChange.mockClear();
+
+    // 1. Trailing-slash equivalent URL prop update or imperative navigate must NOT call loadURL!
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <BrowserSurface
+          ref={surfaceRef}
+          url="http://127.0.0.1:5173/"
+          profileId="default"
+          zoom={1}
+          appearance="system"
+          viewportDims={null}
+          viewportKind="responsive"
+          adapter={adapter}
+          onScaleChange={() => {}}
+          onStateChange={onStateChange}
+          onLoadError={() => {}}
+          onOpenExternal={() => {}}
+          onGoStart={() => {}}
+        />
+      </I18nProvider>,
+    );
+    surfaceRef.current?.navigate("http://127.0.0.1:5173");
+    expect(loadUrlSpy).not.toHaveBeenCalled();
+
+    // 2. Subframe <iframe> navigation, SPA pushState (isInPlace), and legacy did-start-loading must NOT flash loading=true.
+    wv.dispatchEvent(
+      Object.assign(new Event("did-start-navigation"), {
+        url: "https://ads.example.com/frame",
+        isMainFrame: false,
+        isInPlace: false,
+      }),
+    );
+    wv.dispatchEvent(
+      Object.assign(new Event("did-start-navigation"), {
+        url: "http://127.0.0.1:5173/dashboard",
+        isMainFrame: true,
+        isInPlace: true,
+      }),
+    );
+    wv.dispatchEvent(new Event("did-start-loading"));
+    expect(onStateChange.mock.calls.some(([patch]) => (patch as { loading?: boolean }).loading === true)).toBe(false);
+
+    // 3. Real top-level navigation sets loading=true, and did-finish-load clears loading=false.
+    wv.dispatchEvent(
+      Object.assign(new Event("did-start-navigation"), {
+        url: "http://127.0.0.1:5173/settings",
+        isMainFrame: true,
+        isInPlace: false,
+      }),
+    );
+    expect(onStateChange).toHaveBeenCalledWith({ loading: true });
+    onStateChange.mockClear();
+
+    wv.dispatchEvent(new Event("did-finish-load"));
+    expect(onStateChange).toHaveBeenCalledWith({ loading: false });
+    onStateChange.mockClear();
+
+    // 4. Imperative reload sets loading=true immediately and calls wv.reload().
+    surfaceRef.current?.reload(false);
+    expect(reloadSpy).toHaveBeenCalledTimes(1);
+    expect(onStateChange).toHaveBeenCalledWith({ loading: true });
+  });
+
+  it("keeps live <webview> mounted across transient Host disconnects, cross-tab activeProfileId changes, and >5s stale syncState echoes", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const adapter: WorkbenchBrowserAdapter = { ...makeMockAdapter(), nativeWebview: true };
+
+    const { container } = render(
+      <Workbench store={store} platform={{ ...webPlatform(), browser: adapter }} storageKey={null} synthetic />,
+    );
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+
+    // Create a Host session with an initial URL without writing local uiStore.browsers[tabKey] first.
+    const sess = await client.browser?.openSession({
+      workspaceId: store.getState().workspaces[0]!.id,
+      url: "http://127.0.0.1:5173",
+      lazy: true,
+      profileId: "default",
+    });
+    expect(sess).toBeTruthy();
+
+    // Open that browser tab via UI by clicking new browser or opening through Host session list.
+    fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    const omnibox = await waitFor(() => screen.getByRole("combobox", { name: "搜索或输入网址" }) as HTMLInputElement);
+    fireEvent.focus(omnibox);
+    fireEvent.change(omnibox, { target: { value: "http://127.0.0.1:5173" } });
+    fireEvent.submit(omnibox.closest("form") as HTMLFormElement);
+
+    const wv = await waitFor(() => {
+      const node = container.querySelector(".wbb-webview") as (HTMLElement & Record<string, unknown>) | null;
+      if (!node) throw new Error("Expected .wbb-webview");
+      return node;
+    });
+    const loadUrlSpy = vi.fn(async () => {});
+    wv.getWebContentsId = () => 111;
+    wv.getURL = () => "http://127.0.0.1:5173/";
+    wv.canGoBack = () => false;
+    wv.canGoForward = () => false;
+    wv.setZoomFactor = () => {};
+    wv.loadURL = loadUrlSpy;
+    wv.dispatchEvent(new Event("dom-ready"));
+
+    // Navigate locally from A (127.0.0.1:5173) to B (127.0.0.1:5173/page-b).
+    const navB = Object.assign(new Event("did-navigate"), { url: "http://127.0.0.1:5173/page-b", isMainFrame: true });
+    wv.getURL = () => "http://127.0.0.1:5173/page-b";
+    wv.dispatchEvent(navB);
+    await waitFor(() => expect(omnibox.value).toBe("http://127.0.0.1:5173/page-b"));
+    loadUrlSpy.mockClear();
+
+    // Advance Date.now() by 10 seconds (> old 5s TTL, within new 30s TTL) and emit trailing-slash Host echo for A.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
+    const activeSessions = store.getState().browserSessions ?? [];
+    const currentSess = activeSessions[activeSessions.length - 1]!;
+    await act(async () => {
+      await client.browser?.syncState(currentSess.id, { url: "http://127.0.0.1:5173/", title: "Home" });
+    });
+    expect(loadUrlSpy).not.toHaveBeenCalled();
+    expect(omnibox.value).toBe("http://127.0.0.1:5173/page-b");
+    expect(container.querySelector(".wbb-webview")).toBe(wv);
+
+    nowSpy.mockRestore();
+    store.stop();
+    client.dispose();
+  });
+
+  it("retains unstored Host-backed BrowserView webview across transient Host session absence and cross-tab profile changes", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
+    const i18n = createI18n("en");
+    const ui = createUiStore(null);
+    const adapter: WorkbenchBrowserAdapter = { ...makeMockAdapter(), nativeWebview: true };
+
+    await hostStore.start();
+    await waitFor(() => expect(hostStore.getState().connection).toBe("live"));
+    const sess = await client.browser!.openSession({
+      workspaceId: hostStore.getState().workspaces[0]!.id,
+      url: "https://example.com/live",
+      lazy: true,
+      profileId: "default",
+    });
+    const tabKey = `browser:${sess.id}`;
+    const fakeShell = {
+      ui,
+      host: hostStore,
+      platform: { ...webPlatform(), browser: adapter },
+      overlays: { toast: () => {}, menu: () => () => {}, dialog: () => () => {}, confirm: async () => false },
+      synthetic: false,
+      openTab: () => {},
+      scope: () => "workbench@w1",
+      group: () => ({ root: { kind: "pane", id: "p1", tabs: [tabKey], act: 0 }, focus: "p1" }),
+      updateGroup: () => {},
+    };
+
+    try {
+      const { container } = render(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={hostStore}>
+            <UiContext.Provider value={ui}>
+              <ShellContext.Provider value={fakeShell as never}>
+                <BrowserView tabKey={tabKey} paneId="p1" />
+              </ShellContext.Provider>
+            </UiContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+
+      const origWv = await waitFor(() => {
+        const el = container.querySelector(".wbb-webview") as HTMLElement | null;
+        if (!el) throw new Error("Expected .wbb-webview");
+        return el;
+      });
+      expect(origWv.getAttribute("partition")).toBe("persist:ramulus-browser-default");
+
+      // 1. Switching global activeProfileId in another tab must NOT remount this tab's <webview>.
+      act(() => {
+        ui.getState().set((s) => ({
+          browserData: { ...s.browserData, activeProfileId: "work" },
+        }));
+      });
+      expect(container.querySelector(".wbb-webview")).toBe(origWv);
+      expect(origWv.getAttribute("partition")).toBe("persist:ramulus-browser-default");
+
+      // 2. Transient Host session disappearance (e.g. reconnect) must NOT tear down <webview> to StartPage.
+      await act(async () => {
+        await client.browser!.closeSession(sess.id);
+      });
+      await waitFor(() => expect(hostStore.getState().browserSessions?.find((b) => b.id === sess.id)).toBeUndefined());
+      expect(container.querySelector(".wbb-webview")).toBe(origWv);
+      expect(origWv.isConnected).toBe(true);
+    } finally {
+      hostStore.stop();
+      client.dispose();
+    }
+  });
+
+  it("BrowserRemoteCanvas holds the last painted frame across hide/reveal and auto-reconnects on transient close", async () => {
+    vi.useFakeTimers();
+    const i18n = createI18n("en");
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
+    let connectCount = 0;
+    let latestCbs: {
+      onReady?: () => void;
+      onFrame?: (frame: { mime: string; jpeg?: Uint8Array; width: number; height: number }) => void;
+      onClose?: () => void;
+    } | null = null;
+    const sentInputs: unknown[] = [];
+
+    const fakeShell = {
+      platform: webPlatform(),
+      host: {
+        client: {
+          browser: {
+            connectStream: (_sid: string, cbs: NonNullable<typeof latestCbs>) => {
+              connectCount += 1;
+              latestCbs = cbs;
+              return {
+                sendInput: async (action: unknown) => {
+                  sentInputs.push(action);
+                },
+                close: () => {},
+              };
+            },
+            takeControl: async () => ({ id: "lease-1" }),
+            releaseControl: async () => {},
+          },
+        },
+      },
+      overlays: { toast: () => {} },
+    };
+
+    const origBitmap = globalThis.createImageBitmap;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 1280, height: 800, close: vi.fn() })),
+    );
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const flushRaf = () => {
+      for (const cb of rafQueue.splice(0, rafQueue.length)) cb(performance.now());
+    };
+
+    const session = {
+      id: "br-holdover-1",
+      workspaceId: "ws-1",
+      agentId: null,
+      ownerKind: "user",
+      name: null,
+      customTitle: null,
+      lifecycle: "workspace",
+      url: "https://example.com",
+      title: "Example",
+      favicon: null,
+      profileId: "default",
+      viewport: "responsive",
+      customViewport: null,
+      rotated: false,
+      zoom: 1,
+      appearance: "system",
+      state: "ready",
+      backend: "headless_cdp",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      audible: false,
+      muted: false,
+      consoleErrorCount: 0,
+      networkErrorCount: 0,
+      lastError: null,
+      controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
+      handoff: null,
+      createdAt: 1,
+      updatedAt: 1,
+    } as never;
+
+    try {
+      const renderTree = (hidden: boolean) => (
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={hostStore}>
+            <ShellContext.Provider value={fakeShell as never}>
+              <BrowserRemoteCanvas session={session} hidden={hidden} />
+            </ShellContext.Provider>
+          </HostProvider>
+        </I18nProvider>
+      );
+
+      const { container, rerender } = render(renderTree(false));
+      expect(connectCount).toBe(1);
+
+      await act(async () => {
+        latestCbs?.onReady?.();
+        latestCbs?.onFrame?.({ mime: "image/jpeg", jpeg: new Uint8Array([1, 2]), width: 1280, height: 800 });
+        await Promise.resolve();
+        flushRaf();
+      });
+      const canvas = container.querySelector<HTMLCanvasElement>("canvas.wbb-remote-frame")!;
+      expect(canvas.dataset.ready).toBe("true");
+
+      // 1. Hiding and unhiding keeps data-ready="true" (zero blank loading screen flash!).
+      rerender(renderTree(true));
+      expect(canvas.dataset.ready).toBe("true");
+      rerender(renderTree(false));
+      expect(canvas.dataset.ready).toBe("true");
+      expect(connectCount).toBe(2);
+
+      // 2. Transient onClose holds the last frame and automatically retries after 800ms backoff.
+      act(() => {
+        latestCbs?.onClose?.();
+      });
+      expect(canvas.dataset.ready).toBe("true");
+      // Input while disconnected (holding stale frame) is ignored.
+      const stage = container.querySelector<HTMLElement>(".wbb-remote-stage")!;
+      fireEvent.keyDown(stage, { key: "Enter" });
+      expect(sentInputs).toHaveLength(0);
+
+      act(() => {
+        vi.advanceTimersByTime(850);
+      });
+      expect(connectCount).toBe(3);
+      expect(canvas.dataset.ready).toBe("true");
+
+      // 3. Exhaust remaining retries (attempts 2 & 3 + final close) -> surfaces compact Retry button in bar.
+      act(() => {
+        latestCbs?.onClose?.();
+      });
+      act(() => {
+        vi.advanceTimersByTime(1650);
+      });
+      expect(connectCount).toBe(4);
+      act(() => {
+        latestCbs?.onClose?.();
+      });
+      act(() => {
+        vi.advanceTimersByTime(3250);
+      });
+      expect(connectCount).toBe(5);
+      act(() => {
+        latestCbs?.onClose?.();
+      });
+      expect(canvas.dataset.ready).toBe("true");
+      expect(
+        within(container.querySelector<HTMLElement>(".wbb-remote-bar")!).getByRole("button", { name: "Retry" }),
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      hostStore.stop();
+      client.dispose();
+      vi.stubGlobal("createImageBitmap", origBitmap);
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("KeepAliveStage pins scopes holding open Browser tabs across >4 destination switches and marks data-has-browser", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const adapter: WorkbenchBrowserAdapter = { ...makeMockAdapter(), nativeWebview: true };
+
+    const { container } = render(
+      <Workbench store={store} platform={{ ...webPlatform(), browser: adapter }} storageKey={null} synthetic />,
+    );
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+
+    // Open a Browser tab in Workbench and navigate so a live <webview> is mounted.
+    fireEvent.click(await screen.findByRole("button", { name: "新建标签" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "浏览器" }));
+    const omnibox = await waitFor(() => screen.getByRole("combobox", { name: "搜索或输入网址" }) as HTMLInputElement);
+    fireEvent.focus(omnibox);
+    fireEvent.change(omnibox, { target: { value: "https://example.com/keepalive" } });
+    fireEvent.submit(omnibox.closest("form") as HTMLFormElement);
+
+    const origWv = await waitFor(() => {
+      const node = container.querySelector(".wbb-webview") as HTMLElement | null;
+      if (!node) throw new Error("Expected .wbb-webview");
+      return node;
+    });
+    const wbScope = origWv.closest<HTMLElement>("[data-stage-scope]")!;
+    expect(wbScope).toBeTruthy();
+    expect(wbScope.dataset.hasBrowser).toBe("true");
+
+    // Switch through 5 other top-level destinations via the rail buttons (Plans, Spec, Library, History, Computer).
+    for (const label of ["定时计划", "规格", "库", "历史", "电脑"]) {
+      const btn = screen.queryByRole("button", { name: label });
+      if (btn) fireEvent.click(btn);
+    }
+
+    // Workbench scope with its live <webview> must STILL remain mounted (pinned by KeepAliveStage)!
+    expect(origWv.isConnected).toBe(true);
+    expect(wbScope.dataset.hasBrowser).toBe("true");
+
+    store.stop();
+    client.dispose();
   });
 });

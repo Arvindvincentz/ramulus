@@ -49,6 +49,7 @@ import {
   formatAnnotationsForClipboard,
   formatBrowserContextForAgent,
   formatElementForClipboard,
+  normalizeComparableUrl,
   recordHistoryVisit,
   resolveOmniboxInput,
   resolveViewportDimensions,
@@ -84,6 +85,8 @@ function downloadDataUrl(dataUrl: string, fileName: string) {
 }
 
 const EMPTY_SERVERS: BrowserDiscoveredServer[] = [];
+const LOCAL_URL_ECHO_TTL_MS = 30_000;
+const LOCAL_URL_ECHO_MAX_ENTRIES = 32;
 
 const ConnectedBrowserStartPage = memo(function ConnectedBrowserStartPage(p: {
   profileId: string;
@@ -123,19 +126,60 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const nativeDesktop = !!adapter?.nativeWebview;
   const synthetic = Boolean(api.synthetic) && !virtual;
   const webFallback = !nativeDesktop && !synthetic;
+  // Latch initial fallback profile per tabKey so switching activeProfileId in another tab never
+  // mutates this tab's partition and remounts its live <webview>. Also cache the last known Host
+  // session snapshot so transient Host disconnects never drop tab.url to "" and tear down the guest.
+  const initialProfileIdRef = useRef<{ tabKey: string; profileId: string }>({
+    tabKey,
+    profileId: activeProfileId,
+  });
+  if (initialProfileIdRef.current.tabKey !== tabKey) {
+    initialProfileIdRef.current = { tabKey, profileId: activeProfileId };
+  }
+  const lastKnownSessionTabRef = useRef<{
+    tabKey: string;
+    url: string;
+    title: string;
+    favicon: string | null;
+    profileId: string;
+  } | null>(null);
+  if (lastKnownSessionTabRef.current && lastKnownSessionTabRef.current.tabKey !== tabKey) {
+    lastKnownSessionTabRef.current = null;
+  }
+  if (!storedTab && hostSession) {
+    const sessionUrl = (hostSession.url || "").trim();
+    lastKnownSessionTabRef.current = {
+      tabKey,
+      url: sessionUrl,
+      title: hostSession.customTitle || hostSession.title || (sessionUrl ? displayHost(sessionUrl) : ""),
+      favicon: hostSession.favicon ?? null,
+      profileId: hostSession.profileId || initialProfileIdRef.current.profileId,
+    };
+  }
   const tab: BrowserTab = useMemo(() => {
-    const base = storedTab ?? defaultBrowserTab(activeProfileId, browserSettings);
+    const base = storedTab ?? defaultBrowserTab(initialProfileIdRef.current.profileId, browserSettings);
     if (!storedTab && hostSession) {
+      const sessionUrl = (hostSession.url || "").trim();
       return {
         ...base,
-        url: hostSession.url || "",
-        title: hostSession.customTitle || hostSession.title || (hostSession.url ? displayHost(hostSession.url) : ""),
+        url: sessionUrl,
+        title: hostSession.customTitle || hostSession.title || (sessionUrl ? displayHost(sessionUrl) : ""),
         favicon: hostSession.favicon ?? null,
         profileId: hostSession.profileId || base.profileId,
       };
     }
+    if (!storedTab && !hostSession && lastKnownSessionTabRef.current?.tabKey === tabKey) {
+      const cached = lastKnownSessionTabRef.current;
+      return {
+        ...base,
+        url: cached.url,
+        title: cached.title,
+        favicon: cached.favicon,
+        profileId: cached.profileId,
+      };
+    }
     return base;
-  }, [storedTab, activeProfileId, browserSettings, hostSession]);
+  }, [storedTab, browserSettings, hostSession, tabKey]);
 
   const wsId = hostSession?.workspaceId ?? wsAndRest(tabKey).ws;
   const workspace = useVisibleHostTree((s) => s.workspaces.find((w) => w.id === wsId));
@@ -206,19 +250,26 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const mountedRef = useRef(true);
   const lastRecordedUrlRef = useRef<string | null>(null);
   const lastHostUrlRef = useRef<string | null>(null);
+  const initializedHostSessionIdRef = useRef<string | null>(null);
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const recentLocalUrlsRef = useRef<Map<string, number>>(new Map());
   const lastSyncedSigRef = useRef<string | null>(null);
 
   const noteLocalUrl = useCallback((url: string) => {
-    if (!url) return;
+    const canonical = normalizeComparableUrl(url);
+    if (!canonical) return;
     const now = Date.now();
     const map = recentLocalUrlsRef.current;
-    map.set(url, now);
-    if (map.size > 12) {
+    map.delete(canonical);
+    map.set(canonical, now);
+    if (map.size > LOCAL_URL_ECHO_MAX_ENTRIES) {
       for (const [k, ts] of map) {
-        if (now - ts > 5000) map.delete(k);
+        if (now - ts > LOCAL_URL_ECHO_TTL_MS || map.size > LOCAL_URL_ECHO_MAX_ENTRIES) {
+          map.delete(k);
+        } else {
+          break;
+        }
       }
     }
   }, []);
@@ -332,6 +383,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
 
       if (!target) {
         lastRecordedUrlRef.current = null;
+        lastKnownSessionTabRef.current = null;
         setLoading(false);
         setGuestId(null);
         setDevToolsOpen(false);
@@ -437,14 +489,24 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   }, [discoverEnabled, serversRes.refresh]);
 
   // Sync external Host-driven browser URL changes (e.g. Agent `ramulus browser navigate`) into the live tab & webview.
-  // Ignores stale SSE echoes of our own recent local navigations so rapid A -> B clicks never yank the webview back to A.
-  const hostSessionUrl = hostSession?.url || "";
+  // Ignores stale SSE echoes of our own recent local navigations and trailing-slash/canonical equivalents
+  // so rapid A -> B clicks, localhost URLs, or Host reconnects never yank the webview backwards.
+  const hostSessionUrl = normalizeComparableUrl(hostSession?.url || "");
   const hostSessionTitle = hostSession?.title || "";
   const hostSessionFavicon = hostSession?.favicon ?? null;
   const hostSessionProfileId = hostSession?.profileId || "";
   const hostSessionAgentDriven = hostSession?.controller?.kind === "agent" || hostSession?.state === "agent_acting";
   useEffect(() => {
     if (!hostSession?.id) return;
+    const isInitialSessionBind = initializedHostSessionIdRef.current !== hostSession.id;
+    initializedHostSessionIdRef.current = hostSession.id;
+    const currentComparableUrl = normalizeComparableUrl(tabRef.current.url || "");
+    if (isInitialSessionBind && nativeDesktop && !hostSessionAgentDriven && currentComparableUrl) {
+      // Desktop tab already holds a live/restored local URL and no Agent is driving this session;
+      // keep the live guest untouched and let debounced `syncState` reconcile the Host record.
+      lastHostUrlRef.current = hostSessionUrl;
+      return;
+    }
     const urlChanged = lastHostUrlRef.current !== hostSessionUrl;
     if (!urlChanged) {
       // On Web/Mobile remote sessions, keep title & favicon synced with Host-driven changes
@@ -459,10 +521,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       return;
     }
     lastHostUrlRef.current = hostSessionUrl;
-    if (!hostSessionUrl || hostSessionUrl === tabRef.current.url) return;
+    if (!hostSessionUrl || hostSessionUrl === currentComparableUrl) return;
     if (nativeDesktop && !hostSessionAgentDriven) {
       const localTs = recentLocalUrlsRef.current.get(hostSessionUrl);
-      if (localTs !== undefined && Date.now() - localTs < 5000) {
+      if (localTs !== undefined && Date.now() - localTs < LOCAL_URL_ECHO_TTL_MS) {
         return;
       }
     }
@@ -471,7 +533,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       const nextFavicon = hostSessionFavicon ?? cur.favicon;
       const nextProfileId = hostSessionProfileId || cur.profileId;
       if (
-        cur.url === hostSessionUrl &&
+        normalizeComparableUrl(cur.url) === hostSessionUrl &&
         cur.title === nextTitle &&
         cur.favicon === nextFavicon &&
         cur.profileId === nextProfileId
@@ -534,11 +596,11 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   // Never push from webFallback (H5/Mobile), where the Host backend is the authoritative browser engine.
   useEffect(() => {
     if (webFallback || !hostSession?.id || !api.host.client.browser) return;
-    const urlVal = tab.url || "";
+    const urlVal = normalizeComparableUrl(tab.url || "");
     const titleVal = tab.title || "";
     const faviconVal = tab.favicon ?? null;
     const same =
-      (hostSession.url || "") === urlVal &&
+      normalizeComparableUrl(hostSession.url || "") === urlVal &&
       (hostSession.title || "") === titleVal &&
       (hostSession.favicon ?? null) === faviconVal &&
       Boolean(hostSession.loading) === loading &&
@@ -562,6 +624,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     if (lastSyncedSigRef.current === sig) return;
     const timer = setTimeout(() => {
       lastSyncedSigRef.current = sig;
+      if (urlVal) noteLocalUrl(urlVal);
       void api.host.client.browser
         ?.syncState(hostSession.id, {
           url: urlVal,
@@ -571,6 +634,16 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
           canGoBack,
           canGoForward,
           audible,
+        })
+        .then((updated) => {
+          if (!mountedRef.current) return;
+          if (updated?.url) {
+            const canonicalUpdated = normalizeComparableUrl(updated.url);
+            noteLocalUrl(canonicalUpdated);
+            if (normalizeComparableUrl(tabRef.current.url || "") === canonicalUpdated) {
+              lastHostUrlRef.current = canonicalUpdated;
+            }
+          }
         })
         .catch(() => {
           if (lastSyncedSigRef.current === sig) lastSyncedSigRef.current = null;
@@ -591,6 +664,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     hostSession?.title,
     hostSession?.url,
     loading,
+    noteLocalUrl,
     tab.favicon,
     tab.title,
     tab.url,
@@ -1333,6 +1407,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
           }
           if (!mountedRef.current) return;
           lastRecordedUrlRef.current = null;
+          lastKnownSessionTabRef.current = null;
           recentLocalUrlsRef.current.clear();
           updateTab(() => defaultBrowserTab(profileId, api.ui.getState().browserData.settings));
         } catch (err) {
@@ -1987,7 +2062,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
         let changed = false;
         let resolvedUrl = tabRef.current.url;
         updateTab((cur) => {
-          const nextUrl = patch.url ?? cur.url;
+          const nextUrl =
+            patch.url !== undefined && normalizeComparableUrl(patch.url) !== normalizeComparableUrl(cur.url)
+              ? patch.url
+              : cur.url;
           const nextTitle = patch.title ?? cur.title;
           const nextFavicon = patch.favicon !== undefined ? patch.favicon : cur.favicon;
           resolvedUrl = nextUrl;

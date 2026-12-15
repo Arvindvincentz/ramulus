@@ -20,7 +20,7 @@ import type {
 } from "../../platform.ts";
 import { isShellResizing, subscribeShellResizing } from "../../shell/resize-phase.ts";
 import { useResizeBoxFreeze } from "../../shell/use-resize-freeze.ts";
-import { fitViewportScale } from "./model.ts";
+import { fitViewportScale, normalizeComparableUrl } from "./model.ts";
 import type { BrowserLoadError, BrowserSurfaceHandle } from "./types.ts";
 
 interface ElectronWebviewElement extends HTMLElement {
@@ -278,13 +278,14 @@ export const BrowserSurface = memo(
     const isFramed = !!p.viewportDims;
     const partition = `persist:ramulus-browser-${p.profileId}`;
 
+    const comparableUrl = normalizeComparableUrl(p.url);
     // Freeze initial `<webview src>` once per partition mount so React NEVER mutates the `src` DOM
     // attribute on in-page SPA navigations, hash anchors, or redirects (Electron's `<webview>` custom
     // element triggers a full `loadURL()` whenever `src` attribute changes, causing scroll/layout jumps).
     const initialWebviewSrcRef = useRef<{ partition: string; url: string }>({ partition: "", url: "" });
     if (initialWebviewSrcRef.current.partition !== partition) {
       initialWebviewSrcRef.current = { partition, url: p.url };
-      mountedUrlRef.current = p.url;
+      mountedUrlRef.current = comparableUrl;
       mountedProfileRef.current = p.profileId;
       domReadyRef.current = false;
       pendingUrlRef.current = null;
@@ -299,13 +300,14 @@ export const BrowserSurface = memo(
 
     const navigateNative = useCallback((targetUrl: string) => {
       const wv = webviewRef.current;
-      if (!wv || !targetUrl) return;
-      mountedUrlRef.current = targetUrl;
+      const canonical = normalizeComparableUrl(targetUrl);
+      if (!wv || !canonical) return;
+      mountedUrlRef.current = canonical;
       if (!domReadyRef.current) {
-        pendingUrlRef.current = targetUrl;
+        pendingUrlRef.current = canonical;
         try {
           if (typeof wv.loadURL === "function") {
-            void wv.loadURL(targetUrl);
+            void wv.loadURL(canonical);
             pendingUrlRef.current = null;
           }
         } catch {
@@ -315,14 +317,14 @@ export const BrowserSurface = memo(
       }
       pendingUrlRef.current = null;
       try {
-        if (typeof wv.getURL === "function" && wv.getURL() === targetUrl) return;
+        if (typeof wv.getURL === "function" && normalizeComparableUrl(wv.getURL()) === canonical) return;
       } catch {
         // Fall through to loadURL.
       }
       try {
-        void wv.loadURL(targetUrl);
+        void wv.loadURL(canonical);
       } catch {
-        pendingUrlRef.current = targetUrl;
+        pendingUrlRef.current = canonical;
       }
     }, []);
 
@@ -440,7 +442,13 @@ export const BrowserSurface = memo(
         }
       };
 
-      const onStartLoading = () => {
+      // Track loading state via `did-start-navigation` (main frame, non-in-place) rather than
+      // `did-start-loading`, because Electron fires `did-start-loading` on subframe `<iframe>` loads
+      // and SPA `history.pushState()` calls, which causes phantom reload spinner/progress flicker.
+      const onStartNavigation = (e: Event) => {
+        const ev = e as Event & { url?: string; isInPlace?: boolean; isMainFrame?: boolean };
+        if (ev.isMainFrame === false || ev.isInPlace === true) return;
+        if (ev.url === "about:blank") return;
         setLoadError((prev) => (prev === null ? prev : null));
         propsRef.current.onLoadError(null);
         if (lastNavStateRef.current.loading !== true) {
@@ -455,6 +463,16 @@ export const BrowserSurface = memo(
         if (loadingChanged || nav.canGoBack !== undefined || nav.canGoForward !== undefined) {
           propsRef.current.onStateChange({ ...(loadingChanged ? { loading: false } : {}), ...nav });
         }
+      };
+      const onDestroyed = () => {
+        domReadyRef.current = false;
+        guestIdRef.current = null;
+        const loadingChanged = lastNavStateRef.current.loading !== false;
+        lastNavStateRef.current.loading = false;
+        propsRef.current.onStateChange({
+          guestId: null,
+          ...(loadingChanged ? { loading: false } : {}),
+        });
       };
       const onDomReady = () => {
         domReadyRef.current = true;
@@ -486,9 +504,10 @@ export const BrowserSurface = memo(
             } catch {
               // ignore
             }
-            if (liveUrl !== pending) {
-              mountedUrlRef.current = pending;
-              void wv.loadURL(pending);
+            const canonicalPending = normalizeComparableUrl(pending);
+            if (normalizeComparableUrl(liveUrl) !== canonicalPending) {
+              mountedUrlRef.current = canonicalPending;
+              void wv.loadURL(canonicalPending);
             }
           }
         } catch {
@@ -499,9 +518,10 @@ export const BrowserSurface = memo(
         const { url, isMainFrame } = e as Event & { url?: string; isMainFrame?: boolean };
         if (isMainFrame === false) return;
         const nav = readNavFlags();
-        const urlChanged = Boolean(url && url !== "about:blank" && url !== mountedUrlRef.current);
-        if (url && url !== "about:blank") {
-          mountedUrlRef.current = url;
+        const canonical = url ? normalizeComparableUrl(url) : "";
+        const urlChanged = Boolean(canonical && canonical !== "about:blank" && canonical !== mountedUrlRef.current);
+        if (canonical && canonical !== "about:blank") {
+          mountedUrlRef.current = canonical;
           pendingUrlRef.current = null;
         }
         if (urlChanged || nav.canGoBack !== undefined || nav.canGoForward !== undefined) {
@@ -539,7 +559,8 @@ export const BrowserSurface = memo(
         cur.onStateChange({ loading: false });
       };
 
-      wv.addEventListener("did-start-loading", onStartLoading);
+      wv.addEventListener("did-start-navigation", onStartNavigation);
+      wv.addEventListener("did-finish-load", onStopLoading);
       wv.addEventListener("did-stop-loading", onStopLoading);
       wv.addEventListener("dom-ready", onDomReady);
       wv.addEventListener("did-navigate", onNavigate);
@@ -547,8 +568,10 @@ export const BrowserSurface = memo(
       wv.addEventListener("page-title-updated", onTitle);
       wv.addEventListener("page-favicon-updated", onFavicon);
       wv.addEventListener("did-fail-load", onFail);
+      wv.addEventListener("destroyed", onDestroyed);
       return () => {
-        wv.removeEventListener("did-start-loading", onStartLoading);
+        wv.removeEventListener("did-start-navigation", onStartNavigation);
+        wv.removeEventListener("did-finish-load", onStopLoading);
         wv.removeEventListener("did-stop-loading", onStopLoading);
         wv.removeEventListener("dom-ready", onDomReady);
         wv.removeEventListener("did-navigate", onNavigate);
@@ -556,21 +579,23 @@ export const BrowserSurface = memo(
         wv.removeEventListener("page-title-updated", onTitle);
         wv.removeEventListener("page-favicon-updated", onFavicon);
         wv.removeEventListener("did-fail-load", onFail);
+        wv.removeEventListener("destroyed", onDestroyed);
       };
     }, [isNative, p.profileId]);
 
-    // Sync URL navigation imperatively into <webview> ONLY when p.url genuinely diverges from mountedUrlRef
+    // Sync URL navigation imperatively into <webview> ONLY when canonical p.url genuinely diverges from mountedUrlRef
     useEffect(() => {
-      if (!isNative || !p.url) return;
+      const canonical = normalizeComparableUrl(p.url);
+      if (!isNative || !canonical) return;
       if (mountedProfileRef.current !== p.profileId) {
         mountedProfileRef.current = p.profileId;
-        mountedUrlRef.current = p.url;
+        mountedUrlRef.current = canonical;
         return;
       }
-      if (mountedUrlRef.current === p.url) return;
+      if (mountedUrlRef.current === canonical) return;
       setLoadError((prev) => (prev === null ? prev : null));
       propsRef.current.onLoadError(null);
-      navigateNative(p.url);
+      navigateNative(canonical);
     }, [isNative, navigateNative, p.profileId, p.url]);
 
     // Sync zoom factor into <webview>
@@ -635,7 +660,12 @@ export const BrowserSurface = memo(
         },
         reload(ignoreCache = false) {
           setLoadError(null);
+          propsRef.current.onLoadError(null);
           if (isNative && webviewRef.current) {
+            if (lastNavStateRef.current.loading !== true) {
+              lastNavStateRef.current.loading = true;
+              propsRef.current.onStateChange({ loading: true });
+            }
             try {
               if (ignoreCache) webviewRef.current.reloadIgnoringCache();
               else webviewRef.current.reload();
