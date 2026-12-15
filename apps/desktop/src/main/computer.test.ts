@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { listenAtomicIpcServer, probeUnixSocketLiveness } from "@ramulus/host-service/ipc-endpoint";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEmbeddedComputerController, resolveDesktopComputerBinary } from "./computer.ts";
 
@@ -213,5 +215,33 @@ esac
     expect(existsSync(ownerPidPath)).toBe(false);
     await rm(controller.socketPath, { force: true });
     await rm(controller.mediaSocketPath, { force: true });
+  });
+
+  it("refuses to unlink a live control socket before spawn", async () => {
+    const controller = createEmbeddedComputerController({
+      desktopData: dir,
+      appPath: dir,
+      isPackaged: false,
+      env: {
+        PATH: process.env.PATH,
+        RAMULUS_COMPUTER_BIN: binary,
+        RAMULUS_TEST_DESKTOP_COMPUTER_LOG: log,
+      },
+    });
+    const liveServer = createServer();
+    const liveHandle = await listenAtomicIpcServer({ endpointPath: controller.socketPath, server: liveServer });
+    try {
+      controller.start();
+      // Give the async pre-spawn stop + liveness probe time to settle.
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      expect(await probeUnixSocketLiveness(controller.socketPath)).toBe("live");
+      const lines = (await readFile(log, "utf8")).trim().split("\n").filter(Boolean);
+      expect(lines.some((line) => line.startsWith("serve --embedded --socket"))).toBe(false);
+    } finally {
+      await controller.stop(2_000);
+      await liveHandle.close();
+      await rm(controller.socketPath, { force: true });
+      await rm(controller.mediaSocketPath, { force: true });
+    }
   });
 });

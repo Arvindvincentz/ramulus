@@ -7,6 +7,7 @@ import { accessSync, constants, existsSync, mkdirSync, rmSync, statSync, writeFi
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { createComputerWarningForwarder } from "@ramulus/host-service/computer-stdio";
+import { reclaimDeadUnixSocket } from "@ramulus/host-service/ipc-endpoint";
 
 const OWNER_PID_FILE = "computer-owner.pid";
 const DEFAULT_RESTART_BASE_DELAY_MS = 500;
@@ -221,15 +222,27 @@ export function createEmbeddedComputerController(options: EmbeddedComputerOption
     restartTimer.unref?.();
   }
 
-  function spawnDaemon(gen: number): void {
+  async function spawnDaemon(gen: number): Promise<void> {
     const binaryPath = getBinaryPath();
     if (!binaryPath || !wantRunning || startGeneration !== gen) return;
     if (platform !== "win32") {
-      try {
-        rmSync(socketPath, { force: true });
-        rmSync(mediaSocketPath, { force: true });
-      } catch {
-        // Ignore stale socket cleanup failures; the daemon handles its own lock.
+      // Never blindly unlink a live or indeterminate socket; only remove proven-dead entries.
+      const [ctrlReclaim, mediaReclaim] = await Promise.all([
+        reclaimDeadUnixSocket(socketPath),
+        reclaimDeadUnixSocket(mediaSocketPath),
+      ]);
+      if (!wantRunning || startGeneration !== gen) return;
+      if (ctrlReclaim === "live" || ctrlReclaim === "indeterminate") {
+        console.warn(
+          `[ramulus-computer] refusing to replace ${ctrlReclaim} control socket before spawn: ${socketPath}`,
+        );
+        return;
+      }
+      if (mediaReclaim === "live" || mediaReclaim === "indeterminate") {
+        console.warn(
+          `[ramulus-computer] refusing to replace ${mediaReclaim} media socket before spawn: ${mediaSocketPath}`,
+        );
+        return;
       }
     }
     const args = [
@@ -282,25 +295,25 @@ export function createEmbeddedComputerController(options: EmbeddedComputerOption
     writeOwnerPid();
     if ((child && child.exitCode === null) || startingPromise !== null) return;
     const gen = ++startGeneration;
-    if (platform !== "win32" && existsSync(socketPath)) {
-      // Shut down any orphaned daemon asynchronously so a hung stale socket never
-      // stalls Electron's main-process event loop during startup.
-      const pending = new Promise<void>((resolveStop) => {
-        try {
-          execFile(binaryPath, ["stop", "--socket", socketPath], { env, timeout: 1_500 }, () => {
+    const pending = (async () => {
+      if (platform !== "win32" && existsSync(socketPath)) {
+        // Shut down any orphaned daemon asynchronously so a hung stale socket never
+        // stalls Electron's main-process event loop during startup.
+        await new Promise<void>((resolveStop) => {
+          try {
+            execFile(binaryPath, ["stop", "--socket", socketPath], { env, timeout: 1_500 }, () => {
+              resolveStop();
+            });
+          } catch {
             resolveStop();
-          });
-        } catch {
-          resolveStop();
-        }
-      }).then(() => {
-        if (startingPromise === pending) startingPromise = null;
-        spawnDaemon(gen);
-      });
-      startingPromise = pending;
-      return;
-    }
-    spawnDaemon(gen);
+          }
+        });
+      }
+      await spawnDaemon(gen);
+    })().finally(() => {
+      if (startingPromise === pending) startingPromise = null;
+    });
+    startingPromise = pending;
   }
 
   function ensureRunning(): boolean {

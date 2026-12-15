@@ -3094,12 +3094,17 @@ img.wm {
 .tmark[data-state="running"] .tdot {
   background: var(--status-accepted);
 }
-.tmark[data-state="starting"] .tdot {
+.tmark[data-state="starting"] .tdot,
+.tmark[data-state="working"] .tdot {
   background: var(--status-running);
   animation: tdot-pulse 1.2s ease-in-out infinite;
 }
+.tmark[data-state="unread"] .tdot {
+  background: var(--brand-accent);
+}
 .tmark[data-state="attention"] .tdot {
   background: var(--status-attention);
+  animation: tdot-pulse 1.5s ease-in-out infinite;
 }
 .tmark[data-state="error"] .tdot {
   background: var(--status-error);
@@ -3114,7 +3119,9 @@ img.wm {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tmark[data-state="starting"] .tdot {
+  .tmark[data-state="starting"] .tdot,
+  .tmark[data-state="working"] .tdot,
+  .tmark[data-state="attention"] .tdot {
     animation: none;
     opacity: 0.8;
   }

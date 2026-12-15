@@ -169,7 +169,10 @@ function TerminalSession({
   const terminalIdRef = useRef<string | null>(meta.terminalId);
   const lastCursorRef = useRef<number | undefined>(undefined);
   const lastSizeRef = useRef("");
-  const resizeRef = useRef<() => void>(() => {});
+  const resizeRef = useRef<(opts?: { claim?: boolean }) => void>(() => {});
+  const replayingRef = useRef(false);
+  const replayGuardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const claimedSizeRef = useRef(false);
   const updateScrollStateRef = useRef<() => void>(() => {});
   const hasOutputRef = useRef(false);
   const backoffAttemptRef = useRef(0);
@@ -579,30 +582,58 @@ function TerminalSession({
     };
     updateScrollStateRef.current = updateScrollState;
 
-    const resize = () => {
+    const resize = (opts?: { claim?: boolean }) => {
       if (disposed || !el.clientWidth || !el.clientHeight) return;
       fit.fit();
       updateScrollState();
       const { cols, rows } = term;
       const size = `${cols}:${rows}`;
       const id = terminalIdRef.current;
-      if (!id || size === lastSizeRef.current) return;
+      if (!id) return;
+      const currentPane = el.closest<HTMLElement>(".pane");
+      const paneFocused = !currentPane || currentPane.dataset.focus === "true";
       // Only arbitrate PTY resize by pane focus when multiple panes share the same live PTY.
       // Single-pane terminals (e.g. split alongside an Agent) always keep their PTY sized accurately.
-      if (isSharedTerminalViewer(id)) {
-        const currentPane = el.closest<HTMLElement>(".pane");
-        if (currentPane?.dataset.focus !== "true") return;
-      }
+      if (isSharedTerminalViewer(id) && !paneFocused) return;
+      // Only explicit user interaction/creation claims PTY size ownership; passive opens/resizes
+      // send `claim: false` so opening a terminal on a second device never steals an active owner's dimensions.
+      const claim = opts?.claim ?? (paneFocused && claimedSizeRef.current);
+      if (claim) claimedSizeRef.current = true;
+      if (size === lastSizeRef.current && !opts?.claim) return;
       lastSizeRef.current = size;
       const conn = connRef.current;
-      const req = conn ? conn.resize(cols, rows) : client.terminalResize(id, { cols, rows });
+      const req = conn ? conn.resize(cols, rows, { claim }) : client.terminalResize(id, { cols, rows, claim });
       void req.catch(() => {
         if (lastSizeRef.current === size) lastSizeRef.current = "";
       });
     };
     resizeRef.current = resize;
 
+    const claimOnInteraction = () => {
+      if (disposed) return;
+      claimedSizeRef.current = true;
+      resize({ claim: true });
+      const id = terminalIdRef.current;
+      if (id) {
+        const live = api.host.getState().terminals?.find((t) => t.id === id);
+        if (live?.activity?.unread) {
+          void client.markTerminalActivityRead?.(id).catch(() => {});
+        }
+      }
+    };
+    el.addEventListener("pointerdown", claimOnInteraction, { passive: true });
+    el.addEventListener("focusin", claimOnInteraction);
+
     const dataSub = term.onData((data) => {
+      // Suppress automatic xterm device-query responses (DA1/CPR/OSC/DCS) emitted during initial scrollback replay.
+      if (
+        replayingRef.current &&
+        // biome-ignore lint/suspicious/noControlCharactersInRegex: guard against xterm replay query replies
+        /^\x1b(?:\[[\d;?<>]*[cRnpt]|\]\d+;|P)/.test(data)
+      ) {
+        return;
+      }
+      claimedSizeRef.current = true;
       const id = terminalIdRef.current;
       if (id) {
         const conn = connRef.current;
@@ -696,6 +727,12 @@ function TerminalSession({
 
     return () => {
       disposed = true;
+      el.removeEventListener("pointerdown", claimOnInteraction);
+      el.removeEventListener("focusin", claimOnInteraction);
+      if (replayGuardTimerRef.current) {
+        clearTimeout(replayGuardTimerRef.current);
+        replayGuardTimerRef.current = null;
+      }
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
       if (zoomRaf !== null) cancelAnimationFrame(zoomRaf);
       window.removeEventListener("ramulus:zoom-change", onZoomChange);
@@ -729,7 +766,7 @@ function TerminalSession({
       const id = terminalIdRef.current;
       if (id && isSharedTerminalViewer(id) && pane.dataset.focus === "true") {
         lastSizeRef.current = "";
-        resizeRef.current();
+        resizeRef.current({ claim: true });
       }
     });
     paneFocus.observe(pane, { attributes: true, attributeFilter: ["data-focus"] });
@@ -788,6 +825,14 @@ function TerminalSession({
     if (term.rows > 0) term.refresh(0, term.rows - 1);
     updateScrollStateRef.current();
 
+    const visibleTermId = terminalIdRef.current;
+    if (visibleTermId) {
+      const live = api.host.getState().terminals?.find((t) => t.id === visibleTermId);
+      if (live?.activity?.unread) {
+        void api.host.client.markTerminalActivityRead?.(visibleTermId).catch(() => {});
+      }
+    }
+
     if (
       wasHidden &&
       !isVirtualKbRef.current &&
@@ -804,7 +849,7 @@ function TerminalSession({
         return () => cancelAnimationFrame(raf);
       }
     }
-  }, [api.overlays, hidden]);
+  }, [api.host, api.overlays, hidden]);
 
   // Apply live Terminal, Typography & Stage Scale preferences without recreating PTY.
   const typography = useUi((s) => s.prefs.typography);
@@ -872,6 +917,12 @@ function TerminalSession({
     const markOpen = () => {
       if (cancelled || opened) return;
       opened = true;
+      replayingRef.current = true;
+      if (replayGuardTimerRef.current) clearTimeout(replayGuardTimerRef.current);
+      replayGuardTimerRef.current = setTimeout(() => {
+        replayingRef.current = false;
+        replayGuardTimerRef.current = null;
+      }, 250);
       term.options.disableStdin = false;
       setInputError(null);
       setStatus({ kind: "running" });
@@ -911,6 +962,14 @@ function TerminalSession({
             connRef.current?.ack(chunkLen);
             if (cancelled) return;
             if (cursor !== undefined) lastCursorRef.current = cursor;
+            if (replayingRef.current) {
+              // Keep replay reply-suppression armed across multi-chunk replays until xterm settles for 120ms.
+              if (replayGuardTimerRef.current) clearTimeout(replayGuardTimerRef.current);
+              replayGuardTimerRef.current = setTimeout(() => {
+                replayingRef.current = false;
+                replayGuardTimerRef.current = null;
+              }, 120);
+            }
             if (!hasOutputRef.current) {
               hasOutputRef.current = true;
               setHasOutput(true);
@@ -995,8 +1054,13 @@ function TerminalSession({
         id = session.id;
         terminalIdRef.current = id;
         unregisterViewer = registerTerminalViewer(id, viewerToken);
-        if (session.initialSize) lastSizeRef.current = `${session.initialSize.cols}:${session.initialSize.rows}`;
-        else lastSizeRef.current = "";
+        const createdLocally = Boolean(session.initialSize);
+        if (session.initialSize) {
+          lastSizeRef.current = `${session.initialSize.cols}:${session.initialSize.rows}`;
+          claimedSizeRef.current = true;
+        } else {
+          lastSizeRef.current = "";
+        }
 
         if (client.connectTerminal) {
           const conn = client.connectTerminal(
@@ -1004,7 +1068,7 @@ function TerminalSession({
             {
               onOpen: () => {
                 markOpen();
-                resizeRef.current();
+                resizeRef.current({ claim: createdLocally });
               },
               onData: (data, cursor) => enqueueOutput(data, cursor),
               onExit: async (exitCode) => {

@@ -8,6 +8,7 @@ import { createDesktopHostClient } from "@ramulus/client/desktop-main";
 import { RAMULUS_URLS } from "@ramulus/core";
 import type { LocalHostOperation, LocalHostStatus } from "@ramulus/host-service";
 import { createLocalHostControl } from "@ramulus/host-service/client";
+import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
 import { resolveRamulusPaths } from "@ramulus/host-service/paths";
 import { isLocale, type Locale, negotiateLocale } from "@ramulus/i18n/locales";
 import type {
@@ -116,6 +117,20 @@ const gotSingleInstanceLock =
 if (!gotSingleInstanceLock) {
   app.quit?.();
 }
+const desktopHangWatchdog = gotSingleInstanceLock
+  ? installHangWatchdog({
+      role: "desktop-main",
+      reportDir: join(desktopData, "diagnostics", "hang-reports"),
+      onStallRecovered(ev) {
+        console.warn(
+          `[desktop] Main thread stalled for ${ev.stallMs}ms${ev.lastBlockingCall ? ` during ${ev.lastBlockingCall}` : ""}`,
+        );
+      },
+      onHangRecorded(ev) {
+        console.error(`[desktop] Hang watchdog wrote report (${ev.elapsedMs}ms): ${ev.reportPath}`);
+      },
+    })
+  : null;
 
 if (typeof protocol?.registerSchemesAsPrivileged === "function") {
   try {
@@ -2096,8 +2111,12 @@ if (gotSingleInstanceLock) {
     // OS/disk/subprocess startup onto the next tick so boot IPCs (`ramulus:host`, chrome) stay uncontended.
     const initialWin = getMainWindow() ?? createWindow();
     updaterController.start();
-    powerMonitor?.on("suspend", () => notifyPowerSuspend());
+    powerMonitor?.on("suspend", () => {
+      desktopHangWatchdog?.suspend();
+      notifyPowerSuspend();
+    });
     const onWake = () => {
+      desktopHangWatchdog?.resume();
       // A reachable HTTP listener can outlive its login session. Only OS events
       // trigger this check, never the resume signal sent after a successful swap.
       if (process.platform === "darwin" && !deferredUpgradeWatchTimer) kickLocalHostBootstrap("session");
@@ -2188,6 +2207,7 @@ if (gotSingleInstanceLock) {
 
   app.on("before-quit", (event) => {
     quitting = true;
+    void desktopHangWatchdog?.stop();
     shutdown.abort();
     updaterController.stop();
     quickEntryController.dispose();

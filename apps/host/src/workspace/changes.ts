@@ -18,6 +18,7 @@ import {
 import { changesCache, filterConfigCache, invalidateChangesCache } from "./changes-cache.ts";
 import { readWorkspaceDetails } from "./directory.ts";
 import { FileAccessError, readText } from "./files.ts";
+import { hostGitLimiter } from "./git-limiter.ts";
 
 const exec = promisify(execFile);
 const diffOptions = [
@@ -194,13 +195,17 @@ async function runGitWrite(
   baseEnv?: NodeJS.ProcessEnv,
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   try {
-    const { stdout, stderr } = await exec("git", ["--literal-pathspecs", ...args], {
-      cwd: root,
-      env: cleanGitWriteEnv(baseEnv),
+    const { stdout, stderr } = await hostGitLimiter.run(
+      () =>
+        exec("git", ["--literal-pathspecs", ...args], {
+          cwd: root,
+          env: cleanGitWriteEnv(baseEnv),
+          signal,
+          timeout: timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+        }),
       signal,
-      timeout: timeoutMs,
-      maxBuffer: 4 * 1024 * 1024,
-    });
+    );
     return { ok: true, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -248,13 +253,17 @@ async function checkout(
   const flags = [...baseFlags];
   const run = async (args: string[], ignoreExitOne = false, activeSignal: AbortSignal = signal) => {
     try {
-      const { stdout } = await exec("git", [...flags, ...args], {
-        cwd: root,
-        env: { ...env, GIT_NO_LAZY_FETCH: "1" },
-        signal: activeSignal,
-        timeout: 5000,
-        maxBuffer: 1024 * 1024,
-      });
+      const { stdout } = await hostGitLimiter.run(
+        () =>
+          exec("git", [...flags, ...args], {
+            cwd: root,
+            env: { ...env, GIT_NO_LAZY_FETCH: "1" },
+            signal: activeSignal,
+            timeout: 5000,
+            maxBuffer: 1024 * 1024,
+          }),
+        activeSignal,
+      );
       return stdout;
     } catch (error) {
       if (activeSignal.aborted) throw error;
@@ -275,16 +284,20 @@ async function checkout(
     `${commonDir}\0${configSig}`,
     async (fetchSignal) => {
       try {
-        const { stdout } = await exec(
-          "git",
-          [...baseFlags, "config", "-z", "--name-only", "--get-regexp", "^filter[.].*[.](clean|process|required)$"],
-          {
-            cwd: root,
-            env: { ...env, GIT_NO_LAZY_FETCH: "1" },
-            signal: fetchSignal,
-            timeout: 5000,
-            maxBuffer: 1024 * 1024,
-          },
+        const { stdout } = await hostGitLimiter.run(
+          () =>
+            exec(
+              "git",
+              [...baseFlags, "config", "-z", "--name-only", "--get-regexp", "^filter[.].*[.](clean|process|required)$"],
+              {
+                cwd: root,
+                env: { ...env, GIT_NO_LAZY_FETCH: "1" },
+                signal: fetchSignal,
+                timeout: 5000,
+                maxBuffer: 1024 * 1024,
+              },
+            ),
+          fetchSignal,
         );
         return [...new Set(stdout.split("\0").filter(Boolean))];
       } catch (error) {

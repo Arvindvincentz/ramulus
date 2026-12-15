@@ -18,6 +18,7 @@ import {
   createDefaultHostCompanionDefaults,
   DEFAULT_COMPUTER_SETTINGS,
   DEFAULT_LIBRARY_SETTINGS,
+  type DoctorCheckItem,
   degradeRamulusMarkup,
   type ExecutorId,
   type Host,
@@ -35,8 +36,20 @@ import {
   type WorkspaceTree,
 } from "@ramulus/core";
 import { agentExtension, type ComputerExtension } from "@ramulus/extensions";
+import {
+  type AgentHolderConfiguredMode,
+  type AgentHolderStatus,
+  parseAgentHolderMode,
+} from "@ramulus/host-service/agent-relay";
+import {
+  type PtyHolderConfiguredMode,
+  type PtyHolderStatus,
+  parsePtyHolderMode,
+} from "@ramulus/host-service/pty-holder";
 import { ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
 import { AccountPoolService } from "./agents/account-pools.ts";
+import { AgentHolderClient } from "./agents/agent-holder-client.ts";
+import { CommandOutputHub } from "./agents/command-output-hub.ts";
 import { CustomAgentsService } from "./agents/custom-agents.ts";
 import { ProfileDiscoveryService } from "./agents/profile-discovery.ts";
 import { ProfileImportService } from "./agents/profile-import.ts";
@@ -97,9 +110,11 @@ import {
   reconcileManagedCliShims,
   uninstallCliFromPath,
 } from "./runtime/cli-install.ts";
+import { EventLoopMonitor } from "./runtime/event-loop.ts";
 import { RuntimeManager, type RuntimeManagerOptions } from "./runtime/manager.ts";
 import { type MemoryPressureLevel, probeMemoryPressure } from "./runtime/memory-pressure.ts";
 import { formatHostError, HostHealthRegistry } from "./runtime/resilience.ts";
+import { type ProcessIdentityRef, ResourceTelemetryCollector } from "./runtime/resource-telemetry.ts";
 import { SecretVault } from "./security/vault.ts";
 import { AttachmentStore } from "./storage/attachments.ts";
 import { compactLegacyToolItemsBatch } from "./storage/compaction.ts";
@@ -131,7 +146,9 @@ import {
   resolveWorkspaceDirectory,
 } from "./workspace/directory.ts";
 import { GitCloneTracker, runGitClone } from "./workspace/git-clone.ts";
+import { hostGitLimiter } from "./workspace/git-limiter.ts";
 import { GitHubAvatarService } from "./workspace/github-avatar.ts";
+import { WorkspaceServiceProxy } from "./workspace/service-proxy.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
 import { TerminalWsGateway } from "./workspace/terminal-ws.ts";
 import { Terminals } from "./workspace/terminals.ts";
@@ -256,7 +273,16 @@ export interface HostInstance {
   history: HistoryService;
   scheduler: Scheduler;
   terminals: Terminals;
+  waitForPtyHolderReady(): Promise<PtyHolderStatus>;
+  agentHolder: AgentHolderClient | null;
+  waitForAgentHolderReady(): Promise<AgentHolderStatus>;
+  agentHolderStatus(): AgentHolderStatus;
+  agentHolderDoctorCheck(): DoctorCheckItem;
+  commandOutputs: CommandOutputHub;
+  serviceProxy: WorkspaceServiceProxy;
   terminalWs: TerminalWsGateway;
+  eventLoopMonitor: EventLoopMonitor;
+  resourceTelemetry: ResourceTelemetryCollector;
   auth: Auth;
   token: string;
   snapshot(
@@ -333,6 +359,22 @@ export interface HostOptions {
   >;
   /** Optional custom fetch for redacted push gateway delivery (used in deterministic tests). */
   pushFetch?: typeof fetch;
+  /** Optional persistent PTY Execution Holder configuration. */
+  ptyHolder?: {
+    mode?: PtyHolderConfiguredMode;
+    serviceDir?: string;
+    entryPath?: string;
+    tmpRoot?: string;
+    idleExitMs?: number;
+  };
+  /** Optional Phase 2 persistent Agent Process Relay Holder configuration. */
+  agentHolder?: {
+    mode?: AgentHolderConfiguredMode;
+    serviceDir?: string;
+    entryPath?: string;
+    tmpRoot?: string;
+    idleExitMs?: number;
+  };
   /** Optional custom fetch for optional Ramulus Cloud Control Plane calls (used in deterministic tests). */
   cloudAccountFetch?: typeof fetch;
   /** Optional custom RouteFetch for PeerHostManager (used in deterministic cross-Host tests). */
@@ -1251,10 +1293,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         .catch(() => undefined);
     }
   });
+  const commandOutputs = new CommandOutputHub({
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
   const runtime = new AgentRuntime(repo, executors, {
     ...options.runtime,
     attachments,
     toolOutputs,
+    commandOutputs,
     checkpoints,
     libraryRoot: join(config.dataDir, "library", "agents"),
     shutdownMarkerPath: join(config.dataDir, "shutdown.json"),
@@ -1319,7 +1365,39 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     },
   });
 
-  const terminals = new Terminals();
+  const ptyHolderMode = options.ptyHolder?.mode ?? parsePtyHolderMode(env.RAMULUS_PTY_HOLDER);
+  const ptyHolderServiceDir = options.ptyHolder?.serviceDir ?? join(config.home, "host-service");
+  const usePtyHolder =
+    options.ptyHolder !== undefined
+      ? ptyHolderMode === "auto"
+      : ptyHolderMode === "auto" && !process.env.VITEST && env.NODE_ENV !== "test";
+  const terminals = new Terminals({
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+    getActivityBaseUrl: () => {
+      if (boundPort <= 0) return null;
+      const loopbackHost = config.host === "::1" ? "[::1]" : "127.0.0.1";
+      return `http://${loopbackHost}:${boundPort}`;
+    },
+    ...(usePtyHolder || options.ptyHolder !== undefined
+      ? {
+          holder: {
+            mode: usePtyHolder ? "auto" : "off",
+            serviceDir: ptyHolderServiceDir,
+            hostId,
+            dataEpoch,
+            instanceId,
+            env,
+            ...(options.ptyHolder?.entryPath ? { entryPath: options.ptyHolder.entryPath } : {}),
+            ...(options.ptyHolder?.tmpRoot ? { tmpRoot: options.ptyHolder.tmpRoot } : {}),
+            ...(options.ptyHolder?.idleExitMs !== undefined ? { idleExitMs: options.ptyHolder.idleExitMs } : {}),
+            isWorkspaceValid: (workspaceId) => {
+              const ws = repo.workspace(workspaceId);
+              return Boolean(ws && !ws.archived && !ws.unavailable);
+            },
+          },
+        }
+      : {}),
+  });
   let terminalWsRef: TerminalWsGateway | null = null;
   terminals.setChangeListener((ev) => {
     if (ev.kind === "removed") terminalWsRef?.closeForTerminal(ev.terminalId);
@@ -1329,6 +1407,105 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         : { type: "terminal.removed", terminalId: ev.terminalId },
     );
   });
+  const ptyHolderReadyPromise = usePtyHolder
+    ? terminals.initHolder().catch((error) => {
+        health.record({
+          subsystem: "startup",
+          code: "pty_holder_adopt_failed",
+          severity: "warn",
+          detail: formatHostError(error),
+        });
+        return terminals.holderStatus();
+      })
+    : Promise.resolve(terminals.holderStatus());
+
+  const agentHolderMode = options.agentHolder?.mode ?? parseAgentHolderMode(env.RAMULUS_AGENT_HOLDER);
+  const agentHolderServiceDir = options.agentHolder?.serviceDir ?? ptyHolderServiceDir;
+  const useAgentHolder =
+    options.agentHolder !== undefined
+      ? agentHolderMode === "auto"
+      : agentHolderMode === "auto" && !process.env.VITEST && env.NODE_ENV !== "test";
+  let agentHolderFallbackReason: string | null = useAgentHolder ? null : "disabled_by_config";
+  let agentHolderAdoptedCount = 0;
+  let agentHolderActiveCount = 0;
+  const agentHolderClient = useAgentHolder
+    ? new AgentHolderClient({
+        serviceDir: agentHolderServiceDir,
+        hostId,
+        dataEpoch,
+        instanceId,
+        env,
+        ...(options.agentHolder?.entryPath ? { entryPath: options.agentHolder.entryPath } : {}),
+        ...(options.agentHolder?.tmpRoot ? { tmpRoot: options.agentHolder.tmpRoot } : {}),
+        ...(options.agentHolder?.idleExitMs !== undefined ? { idleExitMs: options.agentHolder.idleExitMs } : {}),
+      })
+    : null;
+  const agentHolderStatus = (): AgentHolderStatus => {
+    const connected = Boolean(agentHolderClient?.isConnected());
+    const activeMode = useAgentHolder && agentHolderFallbackReason === null ? "holder" : "in-process";
+    return {
+      mode: activeMode,
+      configuredMode: useAgentHolder ? "auto" : "off",
+      connected,
+      holderPid: connected ? (agentHolderClient?.holderPid ?? null) : null,
+      protocolVersion: connected ? (agentHolderClient?.protocolVersion ?? null) : null,
+      endpointPath: agentHolderClient?.endpointPath ?? null,
+      adoptedCount: agentHolderAdoptedCount,
+      activeCount: agentHolderActiveCount,
+      fallbackReason: agentHolderFallbackReason,
+    };
+  };
+  const agentHolderDoctorCheck = (): DoctorCheckItem => {
+    const status = agentHolderStatus();
+    if (status.mode === "holder") {
+      const detail = status.connected
+        ? `holder v${status.protocolVersion ?? 1} · pid ${status.holderPid ?? "?"}${status.adoptedCount > 0 ? ` · adopted ${status.adoptedCount}` : ""}`
+        : "holder ready (lazy start on relayed agent launch)";
+      return {
+        id: "runtime.agent_holder",
+        category: "runtime",
+        status: "ok",
+        code: "runtime.agent_holder.active",
+        detail,
+        action: null,
+        runtimeId: null,
+      };
+    }
+    return {
+      id: "runtime.agent_holder",
+      category: "runtime",
+      status: status.configuredMode === "off" ? "ok" : "warn",
+      code: status.configuredMode === "off" ? "runtime.agent_holder.disabled" : "runtime.agent_holder.fallback",
+      detail:
+        status.configuredMode === "off"
+          ? "in-process (RAMULUS_AGENT_HOLDER=off)"
+          : `in-process fallback (${status.fallbackReason ?? "unavailable"})`,
+      action: null,
+      runtimeId: null,
+    };
+  };
+  const agentHolderReadyPromise: Promise<AgentHolderStatus> = agentHolderClient
+    ? (async () => {
+        try {
+          const attached = await agentHolderClient.connectIfRunning();
+          if (attached) {
+            const listed = await agentHolderClient.list();
+            agentHolderAdoptedCount = listed.length;
+            agentHolderActiveCount = listed.filter((p) => p.running).length;
+            agentHolderFallbackReason = null;
+          }
+        } catch (error) {
+          agentHolderFallbackReason = formatHostError(error);
+          health.record({
+            subsystem: "startup",
+            code: "agent_holder_adopt_failed",
+            severity: "warn",
+            detail: agentHolderFallbackReason,
+          });
+        }
+        return agentHolderStatus();
+      })()
+    : Promise.resolve(agentHolderStatus());
   agentAccess.setListTerminals(() => terminals.list());
   const browser = new BrowserCoordinator({
     repo,
@@ -1401,6 +1578,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     preDeleted?: { browsers?: readonly BrowserSession[]; computers?: readonly ComputerSession[] },
   ) => {
     workspaceWatcher.dropWorkspace(wsId);
+    serviceProxy.unregisterWorkspace(wsId);
     terminals.closeByWorkspace(wsId);
     void browser.closeByWorkspace(wsId).catch(() => {});
     void computer.closeByWorkspace(wsId).catch(() => {});
@@ -2428,6 +2606,40 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     return value;
   };
 
+  const serviceProxy = new WorkspaceServiceProxy({
+    publicBaseDomain: env.RAMULUS_SERVICE_PROXY_DOMAIN?.trim() || null,
+    isReservedPort: (port) => (boundPort > 0 && port === boundPort) || port === config.port,
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+
+  const eventLoopMonitor = new EventLoopMonitor();
+  eventLoopMonitor.start();
+
+  const resourceTelemetry = new ResourceTelemetryCollector({
+    collectGroups: (): readonly ProcessIdentityRef[] => {
+      const refs: ProcessIdentityRef[] = [];
+      const ptyStatus = terminals.holderStatus();
+      if (ptyStatus.connected && ptyStatus.holderPid) {
+        refs.push({ pid: ptyStatus.holderPid, group: "pty-holder" });
+      }
+      const agStatus = agentHolderStatus();
+      if (agStatus.connected && agStatus.holderPid) {
+        refs.push({ pid: agStatus.holderPid, group: "agent-holder" });
+      }
+      for (const t of terminals.list()) {
+        if (!t.running) continue;
+        const internal = terminals.get(t.id);
+        const pid = internal?.holderPid ?? internal?.pty?.pid ?? null;
+        if (pid && pid > 0) refs.push({ pid, startTimeMs: t.createdAt ?? null, group: "terminals" });
+      }
+      return refs;
+    },
+    getEventLoop: () => eventLoopMonitor.snapshot(),
+    getGitLimiter: () => hostGitLimiter.getMetrics(),
+    getWatcher: () => workspaceWatcher.getDiagnostics(),
+    getMemoryPressure: () => probeMemoryPressure().catch(() => null),
+  });
+
   return {
     config,
     health,
@@ -2459,6 +2671,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     scopeCache,
     caches,
     workspaceWatcher,
+    eventLoopMonitor,
+    resourceTelemetry,
     profileCatalog,
     libraryCatalog,
     skillStore,
@@ -2530,6 +2744,13 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     history,
     scheduler,
     terminals,
+    waitForPtyHolderReady: () => ptyHolderReadyPromise,
+    agentHolder: agentHolderClient,
+    waitForAgentHolderReady: () => agentHolderReadyPromise,
+    agentHolderStatus,
+    agentHolderDoctorCheck,
+    commandOutputs,
+    serviceProxy,
     terminalWs,
     auth,
     token,
@@ -2844,7 +3065,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             )
             .get()?.n ?? 0,
       );
-      const liveTerminals = safeNum("live_terminals", () => terminals.activeCount());
+      const liveTerminals = safeNum("live_terminals", () => terminals.nonPersistentActiveCount());
       const liveBrowserSessions = safeNum(
         "live_browser_sessions",
         () =>
@@ -2895,8 +3116,11 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       await cloudAccount.sendGracefulOffline(800);
       cloudAccount.close();
       remoteAccess.close();
-      workspaceWatcher.close();
+      await workspaceWatcher.closeAsync();
       worktreeDiscovery.close();
+      commandOutputs.clear();
+      resourceTelemetry.close();
+      eventLoopMonitor.stop();
       scopeCache.clear();
       workspaceMetaCache.invalidateAll();
       workspaceTreeCache.clear();
@@ -2920,7 +3144,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           voice.close(),
           companion.close(),
           authService.close(),
-          terminals.closeAll(),
+          terminals.detachAll(),
+          Promise.resolve(agentHolderClient?.detach()),
           runtime.closeAll(),
           agentSoftware?.close(),
           computer.shutdown(),

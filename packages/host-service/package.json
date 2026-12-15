@@ -6,13 +6,19 @@
   "license": "Apache-2.0",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-relay": "./src/agent-relay-protocol.ts",
     "./client": "./src/client.ts",
     "./computer-stdio": "./src/computer-stdio.ts",
+    "./hang-watchdog": "./src/hang-watchdog.ts",
+    "./ipc-endpoint": "./src/ipc-endpoint.ts",
     "./node-path": "./src/node-path.ts",
     "./paths": "./src/paths.ts",
+    "./pty-holder": "./src/pty-holder-protocol.ts",
+    "./pty-vt": "./src/pty-vt-state.ts",
     "./runtime": "./src/runtime.ts",
     "./shell-env": "./src/shell-env.ts",
-    "./supervisor": "./src/supervisor.ts"
+    "./supervisor": "./src/supervisor.ts",
+    "./terminal-hooks": "./src/terminal-activity-hooks.ts"
   },
   "dependencies": {
     "@ramulus/core": "workspace:*"

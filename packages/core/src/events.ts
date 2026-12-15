@@ -633,6 +633,18 @@ export type HostDirectoryListing = z.infer<typeof HostDirectoryListing>;
 
 export const TERMINAL_INPUT_MAX_LENGTH = 64 * 1024;
 
+export const TerminalActivityState = z.enum(["idle", "running", "needs-input"]);
+export type TerminalActivityState = z.infer<typeof TerminalActivityState>;
+
+export const TerminalActivity = z.object({
+  state: TerminalActivityState,
+  source: z.string().max(40).nullable().optional(),
+  summary: z.string().max(160).nullable().optional(),
+  updatedAt: z.number().int(),
+  unread: z.boolean().optional(),
+});
+export type TerminalActivity = z.infer<typeof TerminalActivity>;
+
 export const TerminalInfo = z.object({
   id: Id,
   workspaceId: Id,
@@ -650,6 +662,7 @@ export const TerminalInfo = z.object({
   cols: z.number().int().positive().optional(),
   rows: z.number().int().positive().optional(),
   cursor: z.number().int().nonnegative().optional(),
+  activity: TerminalActivity.nullable().optional(),
   createdAt: z.number().int().optional(),
   updatedAt: z.number().int().optional(),
   lastActivityAt: z.number().int().optional(),
@@ -837,6 +850,8 @@ export const Routes = {
   terminalResize: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/resize`, // POST {cols,rows}
   terminalRestart: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/restart`, // POST
   terminalSignal: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/signal`, // POST {signal}
+  terminalActivity: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/activity`, // POST {state,source?,summary?}
+  terminalActivityRead: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/activity/read`, // POST -> clear unread dot
   workspaceDevServers: (workspaceId: string) => BrowserRoutes.devServers(workspaceId),
   pair: "/api/pair", // POST {code} → sets session cookie
   pairCodes: "/api/pair-codes", // POST (bearer token only) → PairCode

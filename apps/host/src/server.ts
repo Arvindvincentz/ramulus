@@ -134,6 +134,7 @@ import {
   SystemDoctorRoutes,
   TailscaleServeEnableInput,
   TERMINAL_INPUT_MAX_LENGTH,
+  TerminalActivityState,
   UpdateDeviceGrant,
   UsageRoutes,
   UserPreferencesDocument,
@@ -232,6 +233,7 @@ import {
   writeText,
 } from "./workspace/files.ts";
 import { isStreamableAttachmentMime, MediaStreamTicketService, parseByteRange } from "./workspace/media-stream.ts";
+import { ServiceProxyError } from "./workspace/service-proxy.ts";
 import { resolveSiteIconQuery, SITE_ICON_CSP } from "./workspace/site-icon.ts";
 import { TerminalUnavailableError } from "./workspace/terminals.ts";
 import { withGitAbortSignal } from "./workspace/worktree.ts";
@@ -569,7 +571,12 @@ function summarizeBrowserUserAgent(ua: string | undefined): string {
   return os ? `${browser} · ${os}` : browser;
 }
 
-const Size = z.object({ cols: z.number().int().positive().max(1000), rows: z.number().int().positive().max(1000) });
+const Size = z.object({
+  cols: z.number().int().positive().max(1000),
+  rows: z.number().int().positive().max(1000),
+  claim: z.boolean().optional(),
+  clientId: z.string().min(1).max(128).optional(),
+});
 
 function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
   if (!ifNoneMatch) return false;
@@ -1509,6 +1516,28 @@ export function createApp(
         return next();
       }
       return fail(c, 401, "agent_unauthorized", "Agent token is invalid, expired, or revoked");
+    }
+    const termActivityMatch = c.req.method === "POST" ? /^\/api\/terminals\/([^/]+)\/activity$/.exec(c.req.path) : null;
+    if (termActivityMatch && authorization?.startsWith("Ramulus-Terminal-Activity ")) {
+      if (relay || !isLoopback(c)) {
+        return fail(c, 403, "forbidden", "Terminal activity hooks are loopback-only");
+      }
+      let targetTermId: string;
+      try {
+        targetTermId = decodeURIComponent(termActivityMatch[1] ?? "");
+      } catch {
+        return fail(c, 400, "bad_request", "Invalid terminal identifier encoding");
+      }
+      const activityToken = authorization.slice("Ramulus-Terminal-Activity ".length).trim();
+      if (!terminals.verifyActivityToken(targetTermId, activityToken)) {
+        return fail(c, 401, "unauthorized", "Invalid terminal activity token");
+      }
+      c.set("access", {
+        authorityId: `terminal-activity:${targetTermId}`,
+        actorKind: "local-operator",
+        grant: null,
+      });
+      return next();
     }
     if (/^\/api\/hooks\/public\/[^/]+$/.test(c.req.path)) {
       if (isInternalRelayWebhookRequest(c.req.raw)) {
@@ -4901,9 +4930,213 @@ export function createApp(
       cliStatus: host.getCliInstallStatus(fresh),
       fresh,
       signal: c.req.raw.signal,
-      extraChecks: host.health.toDoctorChecks(),
+      extraChecks: [
+        ...host.health.toDoctorChecks(),
+        host.terminals.toDoctorCheck(),
+        host.agentHolderDoctorCheck(),
+        host.eventLoopMonitor.toDoctorCheck(),
+      ],
     });
     return c.json(report);
+  });
+  app.get("/api/health", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json({
+      ok: true,
+      hostId: host.hostId,
+      instanceId: host.identity.identity.instanceId,
+      seq: repo.lastSeq(),
+      uptimeSec: Math.round(process.uptime()),
+    });
+  });
+  app.get("/api/runtime/telemetry", async (c) => {
+    c.header("cache-control", "no-store");
+    const sample = await host.resourceTelemetry.sampleNow();
+    const includeHistory = c.req.query("history") === "1" || c.req.query("history") === "true";
+    return c.json({
+      sample,
+      ...(includeHistory ? { history: host.resourceTelemetry.getHistory() } : {}),
+      stats: host.resourceTelemetry.getHistoryStats(),
+    });
+  });
+  const serviceProxyReadAccess = (c: Context<HostEnv>, workspaceId: string): boolean => {
+    const grant = grantOf(c);
+    if (grant) return grant.capabilities.includes("read") && visibleWorkspace(host, grant, workspaceId);
+    const ap = agentPrincipalOf(c);
+    if (ap) return host.agentAccess.workspaceVisible(ap, workspaceId);
+    if (companionPrincipalOf(c)) return false;
+    return true;
+  };
+  const serviceProxyWriteAccess = (c: Context<HostEnv>, workspaceId: string): boolean => {
+    const grant = grantOf(c);
+    if (grant) return grant.capabilities.includes("operate") && usableWorkspace(host, grant, workspaceId);
+    const ap = agentPrincipalOf(c);
+    if (ap) return host.agentAccess.canMutateWorkspace(ap) && host.agentAccess.workspaceVisible(ap, workspaceId);
+    if (companionPrincipalOf(c)) return false;
+    return true;
+  };
+  app.get("/api/service-proxy/routes", (c) => {
+    c.header("cache-control", "no-store");
+    const workspaceId = c.req.query("workspaceId")?.trim() || undefined;
+    if (workspaceId && !serviceProxyReadAccess(c, workspaceId)) {
+      return fail(c, 404, "not_found", "Workspace not found");
+    }
+    const routes = host.serviceProxy.list(workspaceId).filter((r) => serviceProxyReadAccess(c, r.workspaceId));
+    return c.json({ routes });
+  });
+  app.post("/api/service-proxy/routes", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    if (relay) {
+      return fail(c, 403, "forbidden", "Service proxy registration is local-host only");
+    }
+    const parsed = z
+      .object({
+        workspaceId: z.string().min(1),
+        service: z.string().min(1).max(64),
+        port: z.number().int().min(1).max(65535),
+        branch: z.string().max(120).nullable().optional(),
+        project: z.string().min(1).max(80).optional(),
+        targetHost: z.enum(["127.0.0.1", "::1"]).optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid service proxy route payload");
+    const ws = repo.workspace(parsed.data.workspaceId);
+    if (!ws || ws.archived || !serviceProxyWriteAccess(c, ws.id)) {
+      return fail(c, 404, "not_found", "Workspace not found");
+    }
+    const project = repo.project(ws.projectId);
+    try {
+      const route = host.serviceProxy.register({
+        workspaceId: ws.id,
+        service: parsed.data.service,
+        branch: parsed.data.branch !== undefined ? parsed.data.branch : (ws.branch ?? null),
+        project: parsed.data.project ?? project?.name ?? ws.name,
+        port: parsed.data.port,
+        ...(parsed.data.targetHost ? { targetHost: parsed.data.targetHost } : {}),
+      });
+      return c.json({ ok: true, route }, 201);
+    } catch (err) {
+      if (err instanceof ServiceProxyError) {
+        return fail(c, err.status as 400 | 409, err.code, err.message);
+      }
+      throw err;
+    }
+  });
+  app.delete("/api/service-proxy/routes/:hostname", (c) => {
+    if (relay) {
+      return fail(c, 403, "forbidden", "Service proxy management is local-host only");
+    }
+    let hostname: string;
+    try {
+      hostname = decodeURIComponent(c.req.param("hostname"));
+    } catch {
+      return fail(c, 400, "bad_request", "Invalid service proxy hostname encoding");
+    }
+    const existing = host.serviceProxy.get(hostname);
+    if (!existing || !serviceProxyWriteAccess(c, existing.workspaceId)) {
+      return fail(c, 404, "not_found", "Service proxy route not found");
+    }
+    const removed = host.serviceProxy.unregister(hostname);
+    if (!removed) return fail(c, 404, "not_found", "Service proxy route not found");
+    return c.json({ ok: true, hostname });
+  });
+  app.get("/api/agents/:id/commands/:toolUseId/output", (c) => {
+    c.header("cache-control", "no-store");
+    const agentId = c.req.param("id");
+    const toolUseId = c.req.param("toolUseId");
+    const agent = repo.agent(agentId);
+    const grant = grantOf(c);
+    if (grant && !grant.capabilities.includes("read")) {
+      return fail(c, 403, "forbidden", "Read capability required");
+    }
+    if (!agent || !allowedWorkspace(c, host, agent.workspaceId)) {
+      return fail(c, 404, "not_found", "Agent not found");
+    }
+    if (c.req.method === "HEAD") {
+      return c.body(null, 200);
+    }
+    const wantStream = c.req.query("stream") === "1" || c.req.query("stream") === "true";
+    if (!wantStream) {
+      const snap = host.commandOutputs.snapshot(agentId, toolUseId);
+      if (!snap) return fail(c, 404, "not_found", "Command output not active");
+      return c.json(snap);
+    }
+    return streamSSE(c, async (stream) => {
+      if (c.req.raw.signal.aborted) return;
+      await new Promise<void>((resolveStream) => {
+        let done = false;
+        let initialized = false;
+        let snapshotSeq = 0;
+        const buffered: Array<{ type: "delta" | "complete"; seq: number; completed: boolean; payload: string }> = [];
+        let keepalive: ReturnType<typeof setInterval> | null = null;
+        let unwatchGrant: (() => void) | null = null;
+        let unsub: (() => void) | null = null;
+
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (keepalive !== null) {
+            clearInterval(keepalive);
+            keepalive = null;
+          }
+          unwatchGrant?.();
+          unwatchGrant = null;
+          unsub?.();
+          unsub = null;
+          c.req.raw.signal.removeEventListener("abort", finish);
+          resolveStream();
+        };
+
+        const emitEvent = (ev: { type: "delta" | "complete"; seq: number; completed: boolean; payload: string }) => {
+          if (done || ev.seq <= snapshotSeq) return;
+          void stream
+            .writeSSE({ event: ev.type, data: ev.payload })
+            .then(() => {
+              if (ev.completed) finish();
+            })
+            .catch(finish);
+        };
+
+        // Subscribe BEFORE snapshotting so deltas or completion during `writeSSE(snapshot)` are never lost.
+        unsub = host.commandOutputs.subscribe(agentId, toolUseId, (ev) => {
+          const item = { type: ev.type, seq: ev.seq, completed: ev.completed, payload: JSON.stringify(ev) };
+          if (!initialized) {
+            buffered.push(item);
+            return;
+          }
+          emitEvent(item);
+        });
+        if (grant) {
+          unwatchGrant = host.devices.watch(grant, finish);
+        }
+        stream.onAbort(finish);
+        c.req.raw.signal.addEventListener("abort", finish, { once: true });
+        if (c.req.raw.signal.aborted) {
+          finish();
+          return;
+        }
+        keepalive = setInterval(() => {
+          if (done) return;
+          void stream.writeSSE({ event: "ping", data: "" }).catch(finish);
+        }, 15_000);
+        keepalive.unref?.();
+
+        const initial = host.commandOutputs.snapshot(agentId, toolUseId);
+        void (async () => {
+          if (initial) {
+            snapshotSeq = initial.seq;
+            await stream.writeSSE({ event: "snapshot", data: JSON.stringify(initial) });
+            if (initial.completed || done) {
+              finish();
+              return;
+            }
+          }
+          initialized = true;
+          for (const queued of buffered.splice(0)) {
+            emitEvent(queued);
+          }
+        })().catch(finish);
+      });
+    });
   });
   app.post(SystemDoctorRoutes.installRuntime, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const parsed = RuntimeInstallInput.safeParse(await c.req.json().catch(() => null));
@@ -7852,10 +8085,45 @@ export function createApp(
     if (!term || !terminalWriteAccess(c, term.info.workspaceId)) {
       return fail(c, 404, "not_found", "Terminal is closed");
     }
-    if (!terminals.resize(id, size.data.cols, size.data.rows)) {
+    if (
+      !terminals.resize(id, size.data.cols, size.data.rows, {
+        clientId: size.data.clientId,
+        claim: size.data.claim,
+      })
+    ) {
       return fail(c, 404, "not_found", "Terminal is closed");
     }
     return c.json({ ok: true });
+  });
+  app.post("/api/terminals/:id/activity", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const id = c.req.param("id");
+    const body = z
+      .object({
+        state: TerminalActivityState,
+        source: z.string().max(40).nullable().optional(),
+        summary: z.string().max(160).nullable().optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return fail(c, 400, "bad_request", "Invalid terminal activity payload");
+    const term = terminals.get(id);
+    const access = c.get("access");
+    const scopedMatch = access?.authorityId === `terminal-activity:${id}`;
+    if (!term || (!scopedMatch && !terminalWriteAccess(c, term.info.workspaceId))) {
+      return fail(c, 404, "not_found", "Terminal is closed");
+    }
+    const updated = terminals.reportActivity(id, body.data);
+    if (!updated) return fail(c, 404, "not_found", "Terminal is closed");
+    return c.json({ ok: true, terminal: updated });
+  });
+  app.post("/api/terminals/:id/activity/read", limitBody(CONTROL_BODY_BYTES), (c) => {
+    const id = c.req.param("id");
+    const term = terminals.get(id);
+    if (!term || !terminalReadAccess(c, term.info.workspaceId)) {
+      return fail(c, 404, "not_found", "Terminal is closed");
+    }
+    const updated = terminals.markActivityRead(id);
+    if (!updated) return fail(c, 404, "not_found", "Terminal is closed");
+    return c.json({ ok: true, terminal: updated });
   });
   app.post("/api/terminals/:id/restart", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const id = c.req.param("id");
@@ -8388,6 +8656,7 @@ export function attachServerUpgrade(server: Pick<HttpServer, "on" | "off">, host
     let handled = false;
     try {
       handled =
+        host.serviceProxy.handleUpgrade(req, socket, head) ||
         host.terminalWs.handleUpgrade(req, socket, head) ||
         host.mediaBroker.handleUpgrade(req, socket, head) ||
         host.browser.handleUpgrade(req, socket, head);

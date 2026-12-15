@@ -118,7 +118,8 @@ function* chunkReplay(
         if (end <= pos) end = Math.min(data.length, pos + 2);
       }
     }
-    yield { data: data.slice(pos, end), cursor: startCursor + end };
+    const chunkCursor = end >= data.length ? finalCursor : Math.min(finalCursor, startCursor + end);
+    yield { data: data.slice(pos, end), cursor: chunkCursor };
     pos = end;
   }
 }
@@ -131,6 +132,7 @@ export class TerminalWsGateway {
   private readonly tickets = new Map<string, TerminalTicketEntry>();
   private readonly socketsByTerminal = new Map<string, Set<WebSocket>>();
   private readonly activeSockets = new Set<WebSocket>();
+  private nextClientSeq = 0;
   private readonly wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_INPUT_BYTES + 64,
@@ -287,6 +289,7 @@ export class TerminalWsGateway {
     termSockets.add(ws);
 
     const bpToken = Symbol(`term-ws:${terminalId}`);
+    const clientId = `ws:${++this.nextClientSeq}`;
     let closed = false;
     let paused = false;
     let unackedChars = 0;
@@ -364,6 +367,7 @@ export class TerminalWsGateway {
         paused = false;
         this.terminals.setBackpressure(terminalId, bpToken, false);
       }
+      this.terminals.releaseSizeOwner(terminalId, clientId);
       detach?.();
       detach = null;
       unwatchDevice?.();
@@ -419,10 +423,14 @@ export class TerminalWsGateway {
       if (packet.type === "input") {
         if (!ticket.writable || !packet.data) return;
         if (packet.data.length > TERMINAL_INPUT_MAX_LENGTH) return;
+        this.terminals.claimSize(terminalId, clientId);
         this.terminals.write(terminalId, packet.data);
       } else if (packet.type === "resize") {
         if (!ticket.writable) return;
-        this.terminals.resize(terminalId, packet.cols, packet.rows);
+        this.terminals.resize(terminalId, packet.cols, packet.rows, {
+          clientId,
+          claim: packet.claim ?? true,
+        });
       } else if (packet.type === "ack") {
         unackedChars = Math.max(0, unackedChars - packet.chars);
         updateBackpressure();

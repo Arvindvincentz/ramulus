@@ -38,6 +38,7 @@ import {
 import { expandHomePath } from "../util/paths.ts";
 import { readWorkspaceDetails } from "./directory.ts";
 import { buildCloneGitEnv, GitCloneError, type ParsedGitCloneProgress, runGitClone } from "./git-clone.ts";
+import { hostGitLimiter } from "./git-limiter.ts";
 
 const DIRTY_FILES_CONCURRENCY = 4;
 const PREFETCH_TTL_MS = 2_000;
@@ -112,28 +113,32 @@ function runGit(
       reason instanceof Error ? reason : Object.assign(new Error("Git operation aborted"), { name: "AbortError" });
     return Promise.reject(err);
   }
-  return new Promise((done, reject) => {
-    execFile(
-      "git",
-      args,
-      {
-        cwd,
-        env: cleanGitEnv(baseEnv),
-        timeout: timeoutMs,
-        maxBuffer: 16 * 1024 * 1024,
-        windowsHide: true,
-        ...(effectiveSignal ? { signal: effectiveSignal } : {}),
-      },
-      (err, stdout, stderr) => {
-        const out = String(stdout ?? "");
-        const errText = String(stderr ?? "");
-        if (!err) return done({ ok: true, code: 0, stdout: out, stderr: errText });
-        if (effectiveSignal?.aborted || isAbortError(err)) return reject(err);
-        const code = typeof err.code === "number" ? err.code : null;
-        done({ ok: false, code, stdout: out, stderr: errText || err.message });
-      },
-    );
-  });
+  return hostGitLimiter.run(
+    () =>
+      new Promise((done, reject) => {
+        execFile(
+          "git",
+          args,
+          {
+            cwd,
+            env: cleanGitEnv(baseEnv),
+            timeout: timeoutMs,
+            maxBuffer: 16 * 1024 * 1024,
+            windowsHide: true,
+            ...(effectiveSignal ? { signal: effectiveSignal } : {}),
+          },
+          (err, stdout, stderr) => {
+            const out = String(stdout ?? "");
+            const errText = String(stderr ?? "");
+            if (!err) return done({ ok: true, code: 0, stdout: out, stderr: errText });
+            if (effectiveSignal?.aborted || isAbortError(err)) return reject(err);
+            const code = typeof err.code === "number" ? err.code : null;
+            done({ ok: false, code, stdout: out, stderr: errText || err.message });
+          },
+        );
+      }),
+    effectiveSignal,
+  );
 }
 
 export interface PorcelainWorktree {
@@ -1268,55 +1273,59 @@ function runGitBuffer(
   args: readonly string[],
   timeoutMs = 30_000,
 ): Promise<{ ok: boolean; code: number | null; stdout: Buffer; stderr: string }> {
-  return new Promise((done, reject) => {
-    const child = spawn("git", args, { cwd, env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
-    const outChunks: Buffer[] = [];
-    const errChunks: Buffer[] = [];
-    let totalBytes = 0;
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill("SIGKILL");
-      reject(new GitWorktreeError("git_timeout", `git ${args[0] ?? ""} timed out`));
-    }, timeoutMs);
-    child.stdout.on("data", (chunk: Buffer) => {
-      totalBytes += chunk.length;
-      if (totalBytes > MAX_CARRY_TOTAL_BYTES) {
-        if (!settled) {
+  return hostGitLimiter.run(
+    () =>
+      new Promise((done, reject) => {
+        const child = spawn("git", args, { cwd, env: cleanGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+        const outChunks: Buffer[] = [];
+        const errChunks: Buffer[] = [];
+        let totalBytes = 0;
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          child.kill("SIGKILL");
+          reject(new GitWorktreeError("git_timeout", `git ${args[0] ?? ""} timed out`));
+        }, timeoutMs);
+        child.stdout.on("data", (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          if (totalBytes > MAX_CARRY_TOTAL_BYTES) {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              child.kill("SIGKILL");
+              reject(
+                new GitWorktreeError(
+                  "carry_changes_too_large",
+                  "Dirty changes exceed the 200 MB safety cap for carrying across worktrees",
+                ),
+              );
+            }
+            return;
+          }
+          outChunks.push(chunk);
+        });
+        child.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk));
+        child.on("error", (err) => {
+          if (settled) return;
           settled = true;
           clearTimeout(timer);
-          child.kill("SIGKILL");
-          reject(
-            new GitWorktreeError(
-              "carry_changes_too_large",
-              "Dirty changes exceed the 200 MB safety cap for carrying across worktrees",
-            ),
-          );
-        }
-        return;
-      }
-      outChunks.push(chunk);
-    });
-    child.stderr.on("data", (chunk: Buffer) => errChunks.push(chunk));
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      done({
-        ok: code === 0,
-        code,
-        stdout: Buffer.concat(outChunks),
-        stderr: Buffer.concat(errChunks).toString("utf8"),
-      });
-    });
-  });
+          reject(err);
+        });
+        child.on("close", (code) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          done({
+            ok: code === 0,
+            code,
+            stdout: Buffer.concat(outChunks),
+            stderr: Buffer.concat(errChunks).toString("utf8"),
+          });
+        });
+      }),
+    gitRequestContext.getStore()?.signal,
+  );
 }
 
 function runGitWithStdin(
@@ -1325,41 +1334,45 @@ function runGitWithStdin(
   input: Buffer,
   timeoutMs = 30_000,
 ): Promise<{ ok: boolean; code: number | null; stdout: string; stderr: string }> {
-  return new Promise((done, reject) => {
-    const child = spawn("git", args, { cwd, env: cleanGitEnv(), stdio: ["pipe", "pipe", "pipe"] });
-    const outChunks: Buffer[] = [];
-    const errChunks: Buffer[] = [];
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill("SIGKILL");
-      reject(new GitWorktreeError("git_timeout", `git ${args[0] ?? ""} timed out`));
-    }, timeoutMs);
-    child.stdout.on("data", (c: Buffer) => outChunks.push(c));
-    child.stderr.on("data", (c: Buffer) => errChunks.push(c));
-    child.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    });
-    child.on("close", (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      done({
-        ok: code === 0,
-        code,
-        stdout: Buffer.concat(outChunks).toString("utf8"),
-        stderr: Buffer.concat(errChunks).toString("utf8"),
-      });
-    });
-    child.stdin.on("error", () => {
-      // Ignore EPIPE when git exits early (e.g. invalid patch) before consuming stdin.
-    });
-    child.stdin.end(input);
-  });
+  return hostGitLimiter.run(
+    () =>
+      new Promise((done, reject) => {
+        const child = spawn("git", args, { cwd, env: cleanGitEnv(), stdio: ["pipe", "pipe", "pipe"] });
+        const outChunks: Buffer[] = [];
+        const errChunks: Buffer[] = [];
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          child.kill("SIGKILL");
+          reject(new GitWorktreeError("git_timeout", `git ${args[0] ?? ""} timed out`));
+        }, timeoutMs);
+        child.stdout.on("data", (c: Buffer) => outChunks.push(c));
+        child.stderr.on("data", (c: Buffer) => errChunks.push(c));
+        child.on("error", (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        });
+        child.on("close", (code) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          done({
+            ok: code === 0,
+            code,
+            stdout: Buffer.concat(outChunks).toString("utf8"),
+            stderr: Buffer.concat(errChunks).toString("utf8"),
+          });
+        });
+        child.stdin.on("error", () => {
+          // Ignore EPIPE when git exits early (e.g. invalid patch) before consuming stdin.
+        });
+        child.stdin.end(input);
+      }),
+    gitRequestContext.getStore()?.signal,
+  );
 }
 
 export interface DirtyChangesSnapshot {

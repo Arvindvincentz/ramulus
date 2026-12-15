@@ -1,6 +1,6 @@
 # Host stability, upgrades and recovery
 
-[简体中文](../../zh-CN/architecture/host-continuity.md) · [Documentation](../index.md) · [Clients](clients.md) · [Agent integration](agent-integration.md)
+[简体中文](../../zh-CN/architecture/host-continuity.md) · [Documentation](../index.md) · [Execution layer](host-execution-layer.md) · [Clients](clients.md) · [Agent integration](agent-integration.md)
 
 **Status · Implementation and recovery targets.** The current work uses the existing SDK, supervisor and Host process. A persistent forwarding endpoint and independent Agent processes remain future options.
 

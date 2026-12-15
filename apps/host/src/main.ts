@@ -7,6 +7,9 @@ import { serve } from "@hono/node-server";
 import { createAgentAdapters, setAgentSessionLauncher } from "@ramulus/agents";
 import { HOST_MAINTENANCE_PATH } from "@ramulus/core";
 import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
+import { parseAgentHolderMode } from "@ramulus/host-service/agent-relay";
+import { installHangWatchdog } from "@ramulus/host-service/hang-watchdog";
+import { parsePtyHolderMode } from "@ramulus/host-service/pty-holder";
 import {
   acquireServiceLease,
   connectMaintenance,
@@ -40,6 +43,7 @@ import { attachServerUpgrade, createApp } from "./server.ts";
 import { compactHostDatabase } from "./storage/compaction.ts";
 import { preflightHostUpgrade } from "./storage/db.ts";
 import { ensureHostCliShim } from "./util/cli-shim.ts";
+import { isLoopbackRemoteAddress } from "./workspace/service-proxy.ts";
 
 const rawArgs = process.argv.slice(2);
 if (rawArgs.includes("--compact-db")) {
@@ -101,6 +105,7 @@ if (rawArgs.includes("--compact-db")) {
 const bootStart = performance.now();
 const health = new HostHealthRegistry();
 const config = loadConfig(process.env, rawArgs);
+let hangWatchdog: ReturnType<typeof installHangWatchdog> = null;
 if (rawArgs.includes("--preflight-host-db")) {
   try {
     console.log(
@@ -154,8 +159,8 @@ const server = serve({
   fetch(request, context) {
     if (!app) return new Response("Host is starting", { status: 503 });
     const url = new URL(request.url);
+    const remote = context.incoming.socket.remoteAddress ?? "127.0.0.1";
     if (request.method === "GET" && url.pathname === localObservationPath) {
-      const remote = context.incoming.socket.remoteAddress;
       if (remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1") {
         return new Response(null, { status: 404 });
       }
@@ -176,6 +181,12 @@ const server = serve({
       });
     }
     const current = app;
+    const rawHostHeader = request.headers.get("host") ?? url.host;
+    if (isLoopbackRemoteAddress(remote) && host.serviceProxy.matchHost(rawHostHeader)) {
+      return host.serviceProxy
+        .handleFetch(request, remote)
+        .then((proxied) => proxied ?? dispatch(request, () => current.fetch(request, context)));
+    }
     return dispatch(request, () => current.fetch(request, context));
   },
   hostname: config.host,
@@ -272,6 +283,27 @@ const host = createHost(config, {
   computerMediaSocketPath: computerDaemon.mediaSocketPath,
   ensureComputerDaemon: (signal) => computerDaemon.ensureRunning(signal),
   computerExtensions: ({ ipcClient }) => [createComputerExtension({ env: computerEnv, ipcClient })],
+  ptyHolder: {
+    mode: parsePtyHolderMode(env.RAMULUS_PTY_HOLDER),
+    serviceDir: join(config.home, "host-service"),
+  },
+  agentHolder: {
+    mode: parseAgentHolderMode(env.RAMULUS_AGENT_HOLDER),
+    serviceDir: join(config.home, "host-service"),
+  },
+});
+await Promise.all([host.waitForPtyHolderReady(), host.waitForAgentHolderReady()]);
+hangWatchdog = installHangWatchdog({
+  role: "host",
+  reportDir: join(config.dataDir, "diagnostics", "hang-reports"),
+  onStallRecovered(ev) {
+    console.warn(
+      `[host] Main event loop stalled for ${ev.stallMs}ms${ev.lastBlockingCall ? ` during ${ev.lastBlockingCall}` : ""}`,
+    );
+  },
+  onHangRecorded(ev) {
+    console.error(`[host] Hang watchdog wrote report (${ev.elapsedMs}ms): ${ev.reportPath}`);
+  },
 });
 void computerDaemon
   .ensureRunning()
@@ -581,6 +613,7 @@ async function shutdown(signal: string, fatal = false) {
   });
   if ("closeAllConnections" in server) server.closeAllConnections();
   try {
+    await hangWatchdog?.stop();
     const results = await Promise.allSettled([listenerClosed, closeAllLanListeners(), agentSocketClosed, closeRelay()]);
     await host.close();
     await computerDaemon.stop().catch(() => {});

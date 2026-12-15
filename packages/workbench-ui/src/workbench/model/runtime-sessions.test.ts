@@ -8,6 +8,7 @@ import {
   collectWorkspaceRuntimeSessions,
   formatRuntimeOwnerTag,
   sessionMatchesQuery,
+  toTerminalSessionView,
 } from "./runtime-sessions.ts";
 
 const mockT = ((key: string, params?: Record<string, string | number>) =>
@@ -279,5 +280,69 @@ describe("runtime-sessions projection helpers", () => {
       mockT,
     );
     expect(afterBurst.map((x) => x.id)).toEqual(["bs-user-1", "bs-user-2", "bs-a", "bs-b", "bs-c"]);
+  });
+
+  it("projects opt-in interactive terminal agent activity states into tones, labels, and attention flags", () => {
+    const base = SAMPLE_TERMINALS[0];
+    if (!base) throw new Error("missing sample terminal");
+    const working = toTerminalSessionView(
+      {
+        ...base,
+        activity: {
+          state: "running",
+          source: "claude",
+          summary: "Refactoring watcher.ts",
+          updatedAt: 500,
+          unread: false,
+        },
+      },
+      mockT,
+    );
+    expect(working.tone).toBe("acting");
+    expect(working.stateLabel).toBe("Refactoring watcher.ts");
+    expect(working.needsAttention).toBe(false);
+
+    const workingDefault = toTerminalSessionView(
+      {
+        ...base,
+        activity: { state: "running", source: "claude", summary: null, updatedAt: 500, unread: false },
+      },
+      mockT,
+    );
+    expect(workingDefault.tone).toBe("acting");
+    expect(workingDefault.stateLabel).toBe("term.agentWorking");
+
+    const attention = toTerminalSessionView(
+      {
+        ...base,
+        activity: { state: "needs-input", source: "codex", summary: null, updatedAt: 600, unread: true },
+      },
+      mockT,
+    );
+    expect(attention.tone).toBe("attention");
+    expect(attention.stateLabel).toBe("term.agentNeedsInput");
+    expect(attention.needsAttention).toBe(true);
+
+    const finishedUnread = toTerminalSessionView(
+      {
+        ...base,
+        activity: { state: "idle", source: "opencode", summary: null, updatedAt: 700, unread: true },
+      },
+      mockT,
+    );
+    expect(finishedUnread.tone).toBe("running");
+    expect(finishedUnread.stateLabel).toBe("term.agentFinished");
+    expect(finishedUnread.needsAttention).toBe(true);
+
+    const finishedRead = toTerminalSessionView(
+      {
+        ...base,
+        activity: { state: "idle", source: "opencode", summary: null, updatedAt: 700, unread: false },
+      },
+      mockT,
+    );
+    expect(finishedRead.tone).toBe("running");
+    expect(finishedRead.stateLabel).toBe("sessions.state.running");
+    expect(finishedRead.needsAttention).toBe(false);
   });
 });

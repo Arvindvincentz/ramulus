@@ -43,7 +43,7 @@ export interface TerminalConnectionOptions {
 export interface TerminalConnection {
   readonly mode: TerminalTransportMode | "connecting";
   sendInput(data: string): Promise<void>;
-  resize(cols: number, rows: number): Promise<void>;
+  resize(cols: number, rows: number, options?: { claim?: boolean }): Promise<void>;
   ack(chars: number): void;
   close(): void;
 }
@@ -60,7 +60,10 @@ export interface ConnectTerminalDeps {
     opts?: { since?: number; onOpen?: () => void },
   ) => AsyncIterable<{ type: "data"; data: string; cursor?: number } | { type: "exit"; exitCode: number | null }>;
   httpInput: (terminalId: string, data: string) => Promise<void>;
-  httpResize: (terminalId: string, size: { cols: number; rows: number }) => Promise<void>;
+  httpResize: (
+    terminalId: string,
+    size: { cols: number; rows: number; claim?: boolean; clientId?: string },
+  ) => Promise<void>;
 }
 
 const WS_OPEN_TIMEOUT_MS = 5_000;
@@ -85,6 +88,7 @@ export function connectTerminalSession(
   options: TerminalConnectionOptions = {},
 ): TerminalConnection {
   const lifetime = new AbortController();
+  const clientId = `term-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const parentSignal = options.signal;
   let mode: TerminalTransportMode | "connecting" = "connecting";
   let closed = parentSignal?.aborted === true;
@@ -94,7 +98,7 @@ export function connectTerminalSession(
   let livenessTimer: ReturnType<typeof setInterval> | null = null;
   let ackTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingAckChars = 0;
-  let pendingResize: { cols: number; rows: number } | null = null;
+  let pendingResize: { cols: number; rows: number; claim: boolean } | null = null;
   let lastActivityAt = Date.now();
   let lastCursor = options.since;
   let closeNotified = false;
@@ -141,12 +145,12 @@ export function connectTerminalSession(
     pendingResize = null;
     if (mode === "ws" && ws && ws.readyState === WS_OPEN_STATE) {
       try {
-        ws.send(encodeTerminalResizePacket(size.cols, size.rows));
+        ws.send(encodeTerminalResizePacket(size.cols, size.rows, size.claim));
       } catch {
         // Ignore send errors during close.
       }
     } else if (mode === "sse") {
-      void deps.httpResize(terminalId, size).catch(() => {});
+      void deps.httpResize(terminalId, { ...size, clientId }).catch(() => {});
     }
   };
 
@@ -381,6 +385,8 @@ export function connectTerminalSession(
     const activeWs = ws;
     ws = null;
     clearTimers();
+    // Abort active SSE loop so it cannot emit data/exit after notifyClose().
+    lifetime.abort();
     if (activeWs) {
       try {
         activeWs.close(1000, "route changed");
@@ -415,21 +421,22 @@ export function connectTerminalSession(
       }
       return deps.httpInput(terminalId, data);
     },
-    resize(cols: number, rows: number): Promise<void> {
+    resize(cols: number, rows: number, options?: { claim?: boolean }): Promise<void> {
       if (closed) return Promise.resolve();
+      const claim = options?.claim ?? true;
       if (mode === "ws" && ws && ws.readyState === WS_OPEN_STATE) {
         try {
-          ws.send(encodeTerminalResizePacket(cols, rows));
+          ws.send(encodeTerminalResizePacket(cols, rows, claim));
           return Promise.resolve();
         } catch (err) {
           return Promise.reject(err);
         }
       }
       if (mode === "connecting") {
-        pendingResize = { cols, rows };
+        pendingResize = { cols, rows, claim: pendingResize ? pendingResize.claim || claim : claim };
         return Promise.resolve();
       }
-      return deps.httpResize(terminalId, { cols, rows });
+      return deps.httpResize(terminalId, { cols, rows, claim, clientId });
     },
     ack(chars: number): void {
       if (closed || chars <= 0 || mode !== "ws") return;

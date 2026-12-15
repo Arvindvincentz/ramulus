@@ -424,6 +424,7 @@ function isRelayTransportMessage(message: string): boolean {
     message.startsWith("Relay HTTP channel closed") ||
     message === "Relay output buffer full" ||
     message === "Relay input buffer full" ||
+    message === "Relay virtual channel buffer overflow" ||
     message === "Relay device disconnected"
   );
 }

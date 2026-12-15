@@ -307,12 +307,19 @@ export interface TurnStartMeta {
   poolTriedMemberIds?: string[];
 }
 
+export interface CommandOutputSink {
+  append(agentId: string, toolUseId: string, chunk: string): unknown;
+  complete(agentId: string, toolUseId: string, exitCode?: number | null): unknown;
+  snapshot?(agentId: string, toolUseId: string): unknown;
+}
+
 export interface RuntimeOptions {
   libraryRoot?: string;
   /** Optional path to persist a clean-shutdown marker so restart recovery distinguishes graceful restart from crash. */
   shutdownMarkerPath?: string;
   attachments?: AttachmentStore;
   toolOutputs?: ToolOutputStore;
+  commandOutputs?: CommandOutputSink;
   checkpoints?: CheckpointService;
   now?: () => number;
   /** How often streamed items are checkpointed to SQLite while they grow. */
@@ -366,6 +373,7 @@ export class AgentRuntime {
   private readonly executors: Executors;
   private readonly attachments: AttachmentStore | undefined;
   private readonly toolOutputs: ToolOutputStore | undefined;
+  private readonly commandOutputs: CommandOutputSink | undefined;
   private readonly checkpoints: CheckpointService | undefined;
   private readonly runs = new Map<string, Run>();
   /** Fast lookup from projected child Agent ID → owning ActiveSubagent record. */
@@ -422,6 +430,7 @@ export class AgentRuntime {
     this.shutdownMarkerPath = options.shutdownMarkerPath;
     this.attachments = options.attachments;
     this.toolOutputs = options.toolOutputs;
+    this.commandOutputs = options.commandOutputs;
     this.checkpoints = options.checkpoints;
     this.executors = executors;
     this.now = options.now ?? Date.now;
@@ -5064,6 +5073,7 @@ export class AgentRuntime {
   private async grow(item: Item, field: "text" | "output", delta: string) {
     if (!delta) return;
     if (field === "output" && item.kind === "tool_call") {
+      this.commandOutputs?.append(item.agentId, item.id, delta);
       const existingSpill = this.toolSpills.get(item.id);
       if (existingSpill) {
         const totalBytes = await existingSpill.spill.append(delta);
@@ -6486,6 +6496,9 @@ export class AgentRuntime {
           void activeSpill.spill.finish().catch(() => {});
         } else {
           const rawFull = ev.output ?? cur.output;
+          if (rawFull && !this.commandOutputs?.snapshot?.(resolved.targetAgentId, cur.id)) {
+            this.commandOutputs?.append(resolved.targetAgentId, cur.id, rawFull);
+          }
           const result = truncateToolOutput(rawFull);
           preview = result.preview;
           truncated = result.truncated;
@@ -6496,6 +6509,7 @@ export class AgentRuntime {
             void activeSpill.spill.finish().catch(() => {});
           }
         }
+        this.commandOutputs?.complete(resolved.targetAgentId, cur.id, ev.status === "completed" ? 0 : 1);
         const finalNestedCalls =
           ev.nestedCalls != null
             ? ev.nestedCalls
