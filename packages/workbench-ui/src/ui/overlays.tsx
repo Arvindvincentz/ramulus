@@ -358,6 +358,10 @@ export function useOverlays(): Overlays {
   return o;
 }
 
+export function useOptionalOverlays(): Overlays | null {
+  return useContext(OverlayContext);
+}
+
 function safeArea() {
   const s = readSafeAreaInsets();
   const kb = getKeyboardState();

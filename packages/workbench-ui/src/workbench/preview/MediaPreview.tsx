@@ -9,6 +9,7 @@
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -17,9 +18,10 @@ import {
 } from "react";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
-import { useShell, useTabHidden } from "../../shell/context.ts";
+import { ShellContext, useTabHidden } from "../../shell/context.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
-import { foldSubmenu, type MenuItem } from "../../ui/overlays.tsx";
+import { UiContext } from "../../state/ui-store.ts";
+import { foldSubmenu, type MenuItem, useOptionalOverlays } from "../../ui/overlays.tsx";
 import { useHoldRepeat } from "../../ui/use-hold-repeat.ts";
 import {
   copyImageBlobToClipboard,
@@ -32,6 +34,7 @@ import { mediaUrlPool } from "../rich/media-pool.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "../rich/svg-utils.ts";
 import { PreviewStatus, type PreviewZoom, stepZoom, triggerBlobDownload, triggerUrlDownload } from "./Controls.tsx";
 import { PreviewHeaderControls, usePreviewHeaderMenu, usePreviewHeaderState } from "./header-slot.tsx";
+import { detectBlobMp4AudioTrack, detectStreamMp4AudioTrack, detectVideoElementAudio } from "./media-tracks.ts";
 import { usePreviewKeyboard } from "./use-preview-keyboard.ts";
 
 // Retain a paused decoder through brief tab switches. A long-hidden tab keeps
@@ -323,6 +326,12 @@ export default function MediaPreview({
   onOpenLightbox,
   keyboardActive,
   compact = false,
+  initialTime,
+  initialRate,
+  autoPlay = false,
+  defaultLoop = false,
+  posterUrl,
+  hasAudioHint,
 }: {
   blob?: Blob | null | undefined;
   streamUrl?: string | null | undefined;
@@ -343,9 +352,26 @@ export default function MediaPreview({
   /** True when this preview is inside the focused visible pane (or standalone modal). */
   keyboardActive?: boolean | undefined;
   compact?: boolean | undefined;
+  /** Optional playback handoff position in seconds applied once when metadata loads. */
+  initialTime?: number | undefined;
+  /** Optional initial playback rate (e.g. 0.75, 1, 1.5, 2). */
+  initialRate?: number | undefined;
+  /** Start playback automatically once metadata settles (used for seamless inline -> modal handoff). */
+  autoPlay?: boolean | undefined;
+  /** Initial loop state. */
+  defaultLoop?: boolean | undefined;
+  /** Optional poster image URL for video preview. */
+  posterUrl?: string | undefined;
+  /** Pre-detected audio track hint (`false` cleanly hides unused mute/volume controls on silent videos). */
+  hasAudioHint?: boolean | null | undefined;
 }) {
   const t = useT();
-  const api = useShell();
+  const shell = useContext(ShellContext);
+  const ctxOverlays = useOptionalOverlays();
+  const overlays = shell?.overlays ?? ctxOverlays;
+  const ctxUi = useContext(UiContext);
+  const ui = shell?.ui ?? ctxUi;
+  const platform = shell?.platform;
   const tabHidden = useTabHidden();
   const imagePoolKey = kind === "image" ? (cacheKey ?? currentPath ?? name) : null;
   const previewUrlEntry = usePreviewUrlEntry(blob ?? null, imagePoolKey);
@@ -378,8 +404,15 @@ export default function MediaPreview({
   const [buffered, setBuffered] = useState<BufferedRange[]>([]);
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
-  const [rate, setRate] = useState<number>(1);
-  const [loop, setLoop] = useState(false);
+  const [rate, setRate] = useState<number>(() =>
+    typeof initialRate === "number" && Number.isFinite(initialRate) && initialRate >= 0.25 && initialRate <= 4
+      ? initialRate
+      : 1,
+  );
+  const [loop, setLoop] = useState(Boolean(defaultLoop));
+  const [hasAudioTrack, setHasAudioTrack] = useState<boolean | null>(() =>
+    typeof hasAudioHint === "boolean" ? hasAudioHint : null,
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPip, setIsPip] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
@@ -393,6 +426,11 @@ export default function MediaPreview({
   const mediaRef = useRef<HTMLAudioElement | HTMLVideoElement | null>(null);
   const [retainedSource, setRetainedSource] = useState(tabHidden ? null : url);
   const resume = useRef<{ url: string; time: number } | null>(null);
+  const initialHandoffRef = useRef<{ applied: boolean; time: number; autoPlay: boolean }>({
+    applied: false,
+    time: typeof initialTime === "number" && Number.isFinite(initialTime) && initialTime > 0 ? initialTime : 0,
+    autoPlay: Boolean(autoPlay),
+  });
   const mediaSource = tabHidden && retainedSource !== url ? undefined : (url ?? undefined);
   const videoShellRef = useRef<HTMLElement>(null);
   const imageRootRef = useRef<HTMLDivElement>(null);
@@ -473,8 +511,32 @@ export default function MediaPreview({
     setDuration(0);
     setBuffered([]);
     setHudVisible(true);
+    setHasAudioTrack(typeof hasAudioHint === "boolean" ? hasAudioHint : null);
     clearTimers();
-  }, [url, clearTimers]);
+  }, [url, clearTimers, hasAudioHint]);
+
+  // Fast container-level audio track detection for local MP4/MOV blobs & Range-capable streams (skips mdat payloads).
+  useEffect(() => {
+    if (kind !== "video" || typeof hasAudioHint === "boolean") return;
+    if (!blob && !streamUrl) return;
+    const ac = new AbortController();
+    const probe = blob
+      ? detectBlobMp4AudioTrack(blob, ac.signal)
+      : detectStreamMp4AudioTrack(streamUrl as string, {
+          mime,
+          name,
+          size: streamSize,
+          signal: ac.signal,
+        });
+    void probe
+      .then((detected) => {
+        if (!ac.signal.aborted && typeof detected === "boolean") {
+          setHasAudioTrack(detected);
+        }
+      })
+      .catch(() => {});
+    return () => ac.abort();
+  }, [blob, hasAudioHint, kind, mime, name, streamSize, streamUrl]);
 
   useEffect(() => {
     const media = mediaRef.current;
@@ -505,13 +567,62 @@ export default function MediaPreview({
 
   const restoreMediaTime = (media: HTMLMediaElement) => {
     const pending = resume.current;
-    if (!pending || pending.url !== mediaSource) return;
-    resume.current = null;
-    const time =
-      Number.isFinite(media.duration) && media.duration > 0 ? Math.min(media.duration, pending.time) : pending.time;
-    media.currentTime = time;
-    setCurrentTime(time);
+    if (pending && pending.url === mediaSource) {
+      resume.current = null;
+      const time =
+        Number.isFinite(media.duration) && media.duration > 0 ? Math.min(media.duration, pending.time) : pending.time;
+      media.currentTime = time;
+      setCurrentTime(time);
+      return;
+    }
+    const handoff = initialHandoffRef.current;
+    if (!handoff.applied) {
+      handoff.applied = true;
+      if (handoff.time > 0) {
+        const clamped =
+          Number.isFinite(media.duration) && media.duration > 0 ? Math.min(media.duration, handoff.time) : handoff.time;
+        media.currentTime = clamped;
+        setCurrentTime(clamped);
+      }
+      if (handoff.autoPlay) {
+        void media.play().catch(() => {});
+      }
+    }
   };
+
+  const probeVideoAudio = useCallback((video: HTMLVideoElement) => {
+    setHasAudioTrack((prev) => {
+      if (prev !== null) return prev;
+      const detected = detectVideoElementAudio(video);
+      return detected === null ? prev : detected;
+    });
+  }, []);
+
+  // Reconcile media readiness if metadata already settled before React attached event listeners
+  // (e.g. cached blob URLs, fast loopback HTTP Range streams, or React Suspense/StrictMode portals).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: restoreMediaTime is intentionally invoked on source transitions
+  useEffect(() => {
+    const media = mediaRef.current;
+    if (!media || kind === "image" || !mediaSource) return;
+    const syncIfReady = () => {
+      if (media.readyState < 1) return;
+      restoreMediaTime(media);
+      if (media instanceof HTMLVideoElement) probeVideoAudio(media);
+      if (Number.isFinite(media.duration) && media.duration > 0) setDuration(media.duration);
+      setBuffered(readBufferedRanges(media));
+      setReady(true);
+    };
+    syncIfReady();
+    // Attach direct native listeners as a safety net alongside React props for portal/Suspense mounts.
+    media.addEventListener("loadedmetadata", syncIfReady);
+    media.addEventListener("loadeddata", syncIfReady);
+    media.addEventListener("canplay", syncIfReady);
+    return () => {
+      media.removeEventListener("loadedmetadata", syncIfReady);
+      media.removeEventListener("loadeddata", syncIfReady);
+      media.removeEventListener("canplay", syncIfReady);
+    };
+  }, [kind, mediaSource, probeVideoAudio]);
 
   useEffect(() => {
     const media = mediaRef.current;
@@ -648,12 +759,15 @@ export default function MediaPreview({
 
   const toggleFullscreen = useCallback(async () => {
     const shell = videoShellRef.current;
+    const video = mediaRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
     if (!shell || typeof document === "undefined") return;
     try {
       if (document.fullscreenElement === shell) {
         await document.exitFullscreen();
-      } else if (shell.requestFullscreen) {
+      } else if (typeof shell.requestFullscreen === "function") {
         await shell.requestFullscreen();
+      } else if (video && typeof video.webkitEnterFullscreen === "function") {
+        video.webkitEnterFullscreen();
       }
     } catch {
       // Ignore fullscreen denial in restricted iframes/environments.
@@ -685,7 +799,7 @@ export default function MediaPreview({
   const captureVideoFrame = useCallback(async () => {
     const video = mediaRef.current;
     if (!(video instanceof HTMLVideoElement) || video.videoWidth <= 0 || video.videoHeight <= 0) {
-      api.overlays.toast(t("preview.frameCopyFailed"), { kind: "err" });
+      overlays?.toast(t("preview.frameCopyFailed"), { kind: "err" });
       return;
     }
     try {
@@ -698,11 +812,11 @@ export default function MediaPreview({
       const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!pngBlob) throw new Error("blob_failed");
       await copyImageBlobToClipboard(pngBlob);
-      api.overlays.toast(t("preview.frameCopied"), { kind: "ok" });
+      overlays?.toast(t("preview.frameCopied"), { kind: "ok" });
     } catch {
-      api.overlays.toast(t("preview.frameCopyFailed"), { kind: "err" });
+      overlays?.toast(t("preview.frameCopyFailed"), { kind: "err" });
     }
-  }, [api.overlays, t]);
+  }, [overlays, t]);
 
   const hasSiblings = Boolean(siblingImages && siblingImages.length > 1 && siblingIndex >= 0 && onSelectSibling);
 
@@ -762,22 +876,26 @@ export default function MediaPreview({
     if (!blob) return;
     try {
       await copyImageBlobToClipboard(blob);
-      api.overlays.toast(t("preview.copied"));
+      overlays?.toast(t("preview.copied"));
     } catch {
-      api.overlays.toast(t("preview.copyFailed"), { kind: "err" });
+      overlays?.toast(t("preview.copyFailed"), { kind: "err" });
     }
-  }, [api.overlays, blob, t]);
+  }, [blob, overlays, t]);
 
   const prevHold = useHoldRepeat({
     disabled: !hasSiblings,
     onStep: () => selectSiblingOffset(-1),
-    haptic: () => triggerHaptic(api.platform, api.ui, "selection"),
+    haptic: () => {
+      if (platform && ui) triggerHaptic(platform, ui, "selection");
+    },
   });
 
   const nextHold = useHoldRepeat({
     disabled: !hasSiblings,
     onStep: () => selectSiblingOffset(1),
-    haptic: () => triggerHaptic(api.platform, api.ui, "selection"),
+    haptic: () => {
+      if (platform && ui) triggerHaptic(platform, ui, "selection");
+    },
   });
 
   usePreviewKeyboard({
@@ -890,10 +1008,9 @@ export default function MediaPreview({
       if (isTransformed) {
         items.push({ label: t("preview.resetView"), icon: "reset", kbd: "0", run: resetView });
       }
-      api.overlays.menu(anchor, items, { point: pt });
+      overlays?.menu(anchor, items, { point: pt });
     },
     [
-      api.overlays,
       canCopyImage,
       copyImage,
       downloadMedia,
@@ -901,6 +1018,7 @@ export default function MediaPreview({
       hasSiblings,
       isTransformed,
       onOpenLightbox,
+      overlays,
       pixelated,
       resetView,
       selectSiblingOffset,
@@ -1082,14 +1200,16 @@ export default function MediaPreview({
             onSwipe={
               hasSiblings
                 ? (dir) => {
-                    triggerHaptic(api.platform, api.ui, "selection");
+                    if (platform && ui) triggerHaptic(platform, ui, "selection");
                     selectSiblingOffset(dir);
                   }
                 : undefined
             }
             onLongPress={openImageActionMenu}
             onContextMenu={openImageActionMenu}
-            onLongPressHaptic={() => triggerHaptic(api.platform, api.ui, "medium")}
+            onLongPressHaptic={() => {
+              if (platform && ui) triggerHaptic(platform, ui, "medium");
+            }}
             onError={() => setError(true)}
           />
           {natural || effectivePercent !== undefined ? (
@@ -1113,7 +1233,7 @@ export default function MediaPreview({
   if (!url) return <PreviewStatus skeletonKind={kind} />;
 
   const openRateMenu = (anchor: HTMLElement) => {
-    api.overlays.menu(
+    overlays?.menu(
       anchor,
       PLAYBACK_RATES.map((r) => ({
         label: `${r}×`,
@@ -1167,8 +1287,10 @@ export default function MediaPreview({
       e.preventDefault();
       stepBy(FRAME_STEP_SEC, true);
     } else if (key === "m" || key === "M") {
-      e.preventDefault();
-      toggleMute(true);
+      if (hasAudioTrack !== false) {
+        e.preventDefault();
+        toggleMute(true);
+      }
     } else if (key === "f" || key === "F") {
       e.preventDefault();
       void toggleFullscreen();
@@ -1218,6 +1340,7 @@ export default function MediaPreview({
               className="preview-video-el"
               aria-label={name}
               src={mediaSource}
+              poster={posterUrl}
               playsInline
               preload="metadata"
               onClick={() => togglePlay(true)}
@@ -1225,14 +1348,19 @@ export default function MediaPreview({
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 restoreMediaTime(v);
+                probeVideoAudio(v);
                 if (Number.isFinite(v.duration) && v.duration > 0) setDuration(v.duration);
                 setBuffered(readBufferedRanges(v));
                 if (v.readyState >= 1) setReady(true);
               }}
-              onLoadedData={(e) => handleMediaReady(e.currentTarget)}
+              onLoadedData={(e) => {
+                probeVideoAudio(e.currentTarget);
+                handleMediaReady(e.currentTarget);
+              }}
               onCanPlay={(e) => handleMediaReady(e.currentTarget)}
               onProgress={(e) => setBuffered(readBufferedRanges(e.currentTarget))}
               onTimeUpdate={(e) => {
+                if (hasAudioTrack === null) probeVideoAudio(e.currentTarget);
                 if (!scrubbing) setCurrentTime(e.currentTarget.currentTime);
               }}
               onPlay={() => setPlaying(true)}
@@ -1334,29 +1462,33 @@ export default function MediaPreview({
                   >
                     <Icon name="chev" cls="xs" />
                   </button>
-                  <button
-                    type="button"
-                    className="preview-hud-btn"
-                    aria-label={t(muted || volume === 0 ? "preview.unmute" : "preview.mute")}
-                    data-tip={t(muted || volume === 0 ? "preview.unmute" : "preview.mute")}
-                    onClick={() => toggleMute(false)}
-                  >
-                    <Icon name={muted || volume === 0 ? "mute" : "volume"} cls="sm" />
-                  </button>
-                  <input
-                    type="range"
-                    className="preview-vol-slider"
-                    aria-label={t("preview.volume")}
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={muted ? 0 : volume}
-                    onChange={(e) => {
-                      const next = Number(e.currentTarget.value);
-                      setVolume(next);
-                      setMuted(next === 0);
-                    }}
-                  />
+                  {hasAudioTrack !== false ? (
+                    <>
+                      <button
+                        type="button"
+                        className="preview-hud-btn"
+                        aria-label={t(muted || volume === 0 ? "preview.unmute" : "preview.mute")}
+                        data-tip={t(muted || volume === 0 ? "preview.unmute" : "preview.mute")}
+                        onClick={() => toggleMute(false)}
+                      >
+                        <Icon name={muted || volume === 0 ? "mute" : "volume"} cls="sm" />
+                      </button>
+                      <input
+                        type="range"
+                        className="preview-vol-slider"
+                        aria-label={t("preview.volume")}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => {
+                          const next = Number(e.currentTarget.value);
+                          setVolume(next);
+                          setMuted(next === 0);
+                        }}
+                      />
+                    </>
+                  ) : null}
                   <span className="preview-video-time num">
                     {formatMediaTime(currentTime)}
                     <span className="preview-video-time-sep">/</span>
