@@ -3406,6 +3406,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "Geführte Berechtigungseinrichtung abgeschlossen",
   "sysPerm.status.granted": "Erteilt",
   "sysPerm.status.appGranted": "App: Erteilt",
+  "sysPerm.status.systemEventsGranted": "System Events: Erteilt",
   "sysPerm.status.not_determined": "Nicht erteilt",
   "sysPerm.status.denied": "Abgelehnt",
   "sysPerm.status.restricted": "Eingeschränkt",
@@ -3422,6 +3423,25 @@ export const de: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "Test senden",
   "sysPerm.act.restartComputer": "Computer-Laufzeit neu starten",
   "sysPerm.act.relaunch": "Beenden & neu öffnen",
+  "sysPerm.act.resetSingle": "Zurücksetzen",
+  "sysPerm.act.resetStale": "Veraltete Freigaben zurücksetzen",
+  "sysPerm.act.resetConfirm": "Zurücksetzen",
+  "sysPerm.resetConfirmTitle": "macOS-Berechtigungseinträge zurücksetzen?",
+  "sysPerm.resetConfirmBody":
+    "Löscht veraltete macOS-Datenschutzeinträge für {names} von Ramulus, damit sie nach einem Update oder einer neuen Signatur sauber neu erteilt werden können.",
+  "sysPerm.resetDone": "Veraltete macOS-Berechtigungseinträge gelöscht – in den Systemeinstellungen erneut aktivieren",
+  "sysPerm.appRelaunchNote":
+    "macOS hat die Berechtigung erteilt, aber die laufende App hält noch den vorherigen Status im Cache. Beende und öffne Ramulus neu, um sie anzuwenden.",
+  "sysPerm.drift.adHoc":
+    "Dieser lokale Build nutzt eine Ad-hoc-Signatur, weshalb macOS TCC-Berechtigungen bei jedem Neubau zurücksetzt. Signiere lokal mit einem vertrauenswürdigen Zertifikat (setup:mac-cert) oder derselben Developer ID.",
+  "sysPerm.drift.signatureChanged":
+    "Die macOS-Codesignatur von Ramulus hat sich seit dem letzten Start geändert. macOS hat frühere Freigaben ungültig gemacht, auch wenn Schalter in den Systemeinstellungen noch aktiv wirken. Setze veraltete Freigaben zurück und aktiviere sie erneut.",
+  "sysPerm.drift.signatureChangedDetail":
+    "Die Codesignatur wechselte von „{previous}“ zu „{current}“. macOS hat frühere Freigaben ungültig gemacht, auch wenn Schalter noch aktiv wirken – setze veraltete Freigaben zurück und aktiviere sie erneut.",
+  "sysPerm.drift.lostAfterUpdate":
+    "Vor diesem Update erteilte macOS-Berechtigungen sind nicht mehr aktiv, auch wenn Schalter in den Systemeinstellungen noch aktiv wirken. Setze veraltete Freigaben zurück oder entferne Ramulus dort und füge es neu hinzu.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "Nach dem Update von v{previous} auf v{current} passen frühere macOS-Berechtigungen nicht mehr, auch wenn Schalter noch aktiv wirken. Setze veraltete Freigaben zurück oder entferne Ramulus in den Systemeinstellungen und füge es neu hinzu.",
   "sysPerm.relaunchConfirmTitle": "Ramulus beenden und neu öffnen?",
   "sysPerm.relaunchConfirmBody":
     "Durch das erneute Öffnen werden neu erteilte Berechtigungen für Festplattenvollzugriff oder Bildschirmaufnahme wirksam. Der lokale Host läuft im Hintergrund weiter.",
@@ -3470,6 +3490,10 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Gib einen Port an (z. B. 192.168.1.1:80) oder lasse das Feld für einen mDNS-Test leer.",
   "sysPerm.localNet.err.invalid_port": "Der Port muss zwischen 1 und 65535 liegen.",
   "sysPerm.localNet.err.invalid_target": "Gib ein gültiges LAN host:port-Ziel ein oder lasse das Feld für mDNS leer.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "mDNS-Anfrage gesendet, aber kein anderes LAN-Gerät hat geantwortet. Gib eine konkrete LAN-IP:Port-Adresse für einen TCP-Test ein.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "Der Zugriff auf das lokale Netzwerk wurde von macOS blockiert. Aktiviere Ramulus unter Systemeinstellungen › Datenschutz & Sicherheit › Lokales Netzwerk.",
   "sysPerm.localNet.probeSent": "Anfrage für Zugriff auf das lokale Netzwerk ausgelöst",
   "sysPerm.item.notifications": "Mitteilungen",
   "sysPerm.item.notifications.desc":

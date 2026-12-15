@@ -3298,6 +3298,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "권한 설정 안내를 완료했습니다",
   "sysPerm.status.granted": "허용됨",
   "sysPerm.status.appGranted": "앱: 허용됨",
+  "sysPerm.status.systemEventsGranted": "System Events: 허용됨",
   "sysPerm.status.not_determined": "허용 안 됨",
   "sysPerm.status.denied": "거부됨",
   "sysPerm.status.restricted": "제한됨",
@@ -3314,6 +3315,25 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "테스트 알림 보내기",
   "sysPerm.act.restartComputer": "컴퓨터 런타임 재시작",
   "sysPerm.act.relaunch": "종료 후 다시 열기",
+  "sysPerm.act.resetSingle": "초기화",
+  "sysPerm.act.resetStale": "만료된 권한 초기화",
+  "sysPerm.act.resetConfirm": "초기화",
+  "sysPerm.resetConfirmTitle": "macOS 권한 기록을 초기화할까요?",
+  "sysPerm.resetConfirmBody":
+    "업데이트나 재서명 후 다시 깔끔하게 허용할 수 있도록 Ramulus의 기존 macOS 개인정보 항목({names})을 지웁니다.",
+  "sysPerm.resetDone": "기존 macOS 권한 기록을 지웠습니다. 시스템 설정에서 다시 허용해 주세요",
+  "sysPerm.appRelaunchNote":
+    "macOS에서 권한이 허용되었지만 실행 중인 앱이 이전 상태를 캐시하고 있습니다. Ramulus를 종료 후 다시 열면 적용됩니다.",
+  "sysPerm.drift.adHoc":
+    "이 로컬 빌드는 임시(ad-hoc) 서명을 사용하므로 다시 빌드할 때마다 macOS TCC 권한이 초기화됩니다. 신뢰할 수 있는 인증서(setup:mac-cert) 또는 동일한 Developer ID로 서명하세요.",
+  "sysPerm.drift.signatureChanged":
+    "지난 실행 이후 Ramulus의 macOS 코드 서명이 변경되어 시스템 설정 스위치가 켜져 보여도 기존 권한이 무효화되었습니다. 만료된 권한을 초기화한 뒤 다시 켜 주세요.",
+  "sysPerm.drift.signatureChangedDetail":
+    "코드 서명이 “{previous}”에서 “{current}”(으)로 변경되어 시스템 설정 스위치가 켜져 보여도 기존 권한이 무효화되었습니다. 만료된 권한을 초기화한 뒤 다시 켜 주세요.",
+  "sysPerm.drift.lostAfterUpdate":
+    "업데이트 전에 허용한 macOS 권한이 더 이상 적용되지 않습니다(시스템 설정에서는 켜져 보일 수 있습니다). 만료된 권한을 초기화하거나 시스템 설정에서 Ramulus를 제거 후 다시 추가하세요.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "v{previous}에서 v{current}(으)로 업데이트한 뒤 기존 macOS 권한이 일치하지 않습니다(시스템 설정에서는 켜져 보일 수 있습니다). 만료된 권한을 초기화하거나 시스템 설정에서 Ramulus를 제거 후 다시 추가하세요.",
   "sysPerm.relaunchConfirmTitle": "Ramulus를 종료하고 다시 열까요?",
   "sysPerm.relaunchConfirmBody":
     "다시 열면 새로 허용한 전체 디스크 접근 권한이나 화면 기록 권한이 적용됩니다. 로컬 Host는 백그라운드에서 계속 실행됩니다.",
@@ -3359,6 +3379,10 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "sysPerm.localNet.err.port_required": "포트를 포함해 입력하거나(예: 192.168.1.1:80) 비워 두고 mDNS를 탐색하세요.",
   "sysPerm.localNet.err.invalid_port": "포트는 1에서 65535 사이여야 합니다.",
   "sysPerm.localNet.err.invalid_target": "올바른 LAN host:port를 입력하거나 비워 두고 mDNS를 테스트하세요.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "mDNS 탐색을 보냈지만 LAN의 다른 기기에서 응답이 없었습니다. 연결 확인을 위해 구체적인 LAN IP:포트를 입력하세요.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "macOS가 로컬 네트워크 접근을 차단했습니다. 시스템 설정 › 개인정보 보호 및 보안 › 로컬 네트워크에서 Ramulus를 허용해 주세요.",
   "sysPerm.localNet.probeSent": "로컬 네트워크 접근 요청을 보냈습니다",
   "sysPerm.item.notifications": "알림",
   "sysPerm.item.notifications.desc":

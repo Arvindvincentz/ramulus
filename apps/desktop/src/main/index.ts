@@ -62,6 +62,8 @@ import { createDesktopRuntimePowerController } from "./runtime-power.ts";
 import { createSandboxFrameStore, SANDBOX_FRAME_SCHEME } from "./sandbox-frame.ts";
 import { captureDesktopScreen } from "./screen-snap.ts";
 import {
+  createComputerBinaryTccProbe,
+  createSubprocessFullDiskAccessProbe,
   createSystemPermissionsController,
   isSystemPermissionId,
   MACOS_SYSTEM_PRIVACY_URLS,
@@ -296,7 +298,7 @@ async function ensureQuickEntry(): Promise<QuickEntryController | null> {
         preloadPath: PRELOAD_PATH,
         initialLocale: currentLocale,
         isQuitting: () => quitting,
-        captureScreen: () => captureDesktopScreen("screen"),
+        captureScreen: () => captureDesktopScreen("screen", { probeScreenRecordingGranted }),
         onSubmit: (payload: DesktopQuickEntryPayload) => {
           sendWorkbenchEvent(focusMainWindow(), "ramulus:quick-entry-submit", payload);
         },
@@ -469,6 +471,7 @@ const updaterController = createDesktopUpdaterController({
     quitting = true;
   },
   onInstallFailed: () => {
+    computerStopped = false;
     if (!shutdown.signal.aborted) quitting = false;
     if (updateQuitTimer !== undefined) {
       clearTimeout(updateQuitTimer);
@@ -619,10 +622,24 @@ const browserController = createDesktopBrowserController({
   getLocale: () => currentLocale,
 });
 
+const probeLiveTcc = createComputerBinaryTccProbe(() => embeddedComputer.binaryPath);
+const probeScreenRecordingGranted = async (): Promise<boolean | null> => {
+  const live = await probeLiveTcc();
+  return live ? live.screenRecording : null;
+};
+
 const systemPermissionsController = createSystemPermissionsController({
   desktopData,
   getLocale: () => currentLocale,
   canRelaunch: typeof app.relaunch === "function",
+  isPackaged: Boolean(app.isPackaged),
+  appVersion: typeof app.getVersion === "function" ? app.getVersion() : undefined,
+  bundleId: DESKTOP_APP_ID,
+  execPath: process.execPath,
+  probeLiveTcc,
+  ...(process.platform === "darwin" && app.isPackaged
+    ? { probeLiveFullDiskAccess: createSubprocessFullDiskAccessProbe({ execPath: process.execPath }) }
+    : {}),
   systemPreferences,
   desktopCapturer,
   shell,
@@ -805,7 +822,10 @@ handle("ramulus:open-system-privacy", async (_win, pane: unknown) => {
   }
   if (pane === "accessibility") {
     try {
-      if (!systemPreferences?.isTrustedAccessibilityClient?.(false)) {
+      const live = await probeLiveTcc();
+      const trusted =
+        live !== null ? live.accessibility : Boolean(systemPreferences?.isTrustedAccessibilityClient?.(false));
+      if (!trusted) {
         systemPreferences?.isTrustedAccessibilityClient?.(true);
       }
     } catch {
@@ -813,7 +833,10 @@ handle("ramulus:open-system-privacy", async (_win, pane: unknown) => {
     }
   } else if (pane === "screen_recording") {
     try {
-      if (systemPreferences?.getMediaAccessStatus?.("screen") !== "granted") {
+      const live = await probeLiveTcc();
+      const granted =
+        live !== null ? live.screenRecording : systemPreferences?.getMediaAccessStatus?.("screen") === "granted";
+      if (!granted) {
         void Promise.resolve(
           desktopCapturer?.getSources?.({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }),
         ).catch(() => {});
@@ -844,6 +867,12 @@ handle("ramulus:system-permissions-test-local-network", (_win, target?: unknown)
     throw new Error("Invalid local network test target");
   }
   return systemPermissionsController.testLocalNetwork(target ?? null);
+});
+handle("ramulus:system-permissions-reset", (_win, id: unknown) => {
+  if (!isSystemPermissionId(id)) {
+    throw new Error("Invalid system permission id");
+  }
+  return systemPermissionsController.resetPermission(id);
 });
 handle("ramulus:desktop-relaunch", () => {
   if (typeof app.relaunch !== "function") return false;
@@ -1389,7 +1418,7 @@ handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {
 
 handle("ramulus:desktop-capture-screen", (_win, mode: unknown) => {
   if (mode !== "screen" && mode !== "window") throw new Error("Invalid screen capture mode");
-  return captureDesktopScreen(mode);
+  return captureDesktopScreen(mode, { probeScreenRecordingGranted });
 });
 
 handle("ramulus:desktop-open-quick-entry", () => quickEntryController.open());
@@ -1414,7 +1443,30 @@ handle("ramulus:desktop-updater-check", () => updaterController.check());
 handle("ramulus:desktop-updater-download", (_win, channel: string, version: string) =>
   updaterController.download(channel, version),
 );
-handle("ramulus:desktop-updater-install", () => updaterController.install());
+handle("ramulus:desktop-updater-install", async () => {
+  // Stop embedded Computer daemon cleanly before Squirrel.Mac `quitAndInstall()` so
+  // `before-quit` never calls `event.preventDefault()` mid-install and breaks bundle swap.
+  if (updaterController.status().state === "downloaded" && !computerStopped && embeddedComputer.isRunning()) {
+    await Promise.allSettled([
+      localHost
+        .connection()
+        .then(async (conn) => {
+          if (!conn.token) return;
+          const client = createDesktopHostClient(conn);
+          await client.computer.closeSession("all", AbortSignal.timeout(1_200));
+        })
+        .catch(() => {}),
+    ])
+      .then(() => embeddedComputer.stop(2_200))
+      .catch(() => {});
+    computerStopped = true;
+  }
+  const started = updaterController.install();
+  if (!started) {
+    computerStopped = false;
+  }
+  return started;
+});
 handle("ramulus:desktop-updater-dismiss", () => updaterController.dismiss());
 
 handle("ramulus:consume-pending-deep-links", (win) => {

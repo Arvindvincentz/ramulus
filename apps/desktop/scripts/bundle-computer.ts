@@ -24,7 +24,12 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
 import { distributionNotices, toolVersions } from "../../../scripts/distribution-notices.mjs";
-import { DEFAULT_LOCAL_MAC_SIGNING_IDENTITY, resolveMacSigningIdentity, signMacAppBundle } from "./mac-signing.ts";
+import {
+  DEFAULT_LOCAL_MAC_SIGNING_IDENTITY,
+  inspectBundleSigningRequirement,
+  resolveMacSigningIdentity,
+  signMacAppBundle,
+} from "./mac-signing.ts";
 import {
   detectRuntimeShim,
   RAMULUS_RUNTIME_SHIM_MARKER,
@@ -1038,7 +1043,13 @@ export function assembleLocalMacApp(
     }
   }
 
-  const resolvedSigning = resolveMacSigningIdentity({ env: process.env, platform: process.platform });
+  const installedAppPath = `/Applications/${LOCAL_MAC_APP_NAME}.app`;
+  const installedSigning = inspectBundleSigningRequirement(installedAppPath, { platform: process.platform });
+  const resolvedSigning = resolveMacSigningIdentity({
+    env: process.env,
+    platform: process.platform,
+    matchingTeamId: installedSigning?.developerIdTeamId ?? undefined,
+  });
   const entitlementsPath = resolve(desktopRoot, "build/entitlements.mac.plist");
   let result: AssembleLocalMacAppResult;
   try {
@@ -1052,6 +1063,14 @@ export function assembleLocalMacApp(
     if (signed.signedMode === "ad-hoc") {
       console.log(
         `[bundle-computer] note: ad-hoc signing changes CDHash on each rebuild (macOS TCC & Keychain will re-prompt); run \`pnpm --filter @ramulus/desktop setup:mac-cert\` to create a trusted "${DEFAULT_LOCAL_MAC_SIGNING_IDENTITY}" certificate, or set APPLE_SIGNING_IDENTITY.`,
+      );
+    } else if (
+      installedSigning?.designatedRequirement &&
+      signed.designatedRequirement &&
+      installedSigning.designatedRequirement !== signed.designatedRequirement
+    ) {
+      console.warn(
+        `[bundle-computer] warning: local bundle Designated Requirement differs from installed ${installedAppPath}; replacing it will invalidate existing macOS TCC grants until re-authorized. Set APPLE_SIGNING_IDENTITY to match if you want to preserve grants.`,
       );
     }
     result = {

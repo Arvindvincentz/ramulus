@@ -79,6 +79,7 @@ function createMockSystemPermissions(initial?: Partial<Record<SystemPermissionId
     checkedAt: Date.now(),
     inheritsPrivacyEnvelope: true,
     canRelaunch: true,
+    liveTccProbed: true,
     permissions: entries.map((e) => ({ ...e })),
     lastLocalNetworkTest,
   }));
@@ -272,6 +273,129 @@ describe("Settings › System Permissions (macOS Permissions)", () => {
       fireEvent.click(await within(stage).findByRole("button", { name: /完全磁盘访问\s*权限/ }));
       await within(stage).findByRole("heading", { name: "macOS 权限" });
       await waitFor(() => expect(stage.querySelector('[data-setting="sysPerm.full_disk_access"]')).toBeTruthy());
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it("reconciles stale Electron caches with live Computer daemon probes, surfaces signing drift, and resets stale grants after confirmation", async () => {
+    const sys = createMockSystemPermissions({
+      microphone: "granted",
+      camera: "granted",
+      screen_recording: "denied",
+      accessibility: "not_determined",
+      full_disk_access: "granted",
+    });
+    const resetPermission = vi.fn(async (id: SystemPermissionId) => ({ id, ok: true, message: null }));
+    const customAdapter: WorkbenchSystemPermissionsAdapter = {
+      ...sys.adapter,
+      inspect: vi.fn(async () => ({
+        ...(await sys.adapter.inspect()),
+        liveTccProbed: false,
+        permissions: [
+          { id: "microphone", status: "granted", canRequest: false, canOpenSettings: true, canReset: true },
+          { id: "camera", status: "granted", canRequest: false, canOpenSettings: true, canReset: true },
+          { id: "screen_recording", status: "denied", canRequest: true, canOpenSettings: true, canReset: true },
+          { id: "accessibility", status: "not_determined", canRequest: true, canOpenSettings: true, canReset: true },
+          {
+            id: "full_disk_access",
+            status: "granted",
+            canRequest: false,
+            canOpenSettings: true,
+            canReset: true,
+            detail: "app_granted",
+          },
+          { id: "automation", status: "check_manually", canRequest: true, canOpenSettings: true, canReset: true },
+          { id: "local_network", status: "managed_by_os", canRequest: true, canOpenSettings: true },
+          { id: "notifications", status: "managed_by_os", canRequest: true, canOpenSettings: true },
+        ] satisfies SystemPermissionEntry[],
+        signature: {
+          kind: "developer_id" as const,
+          identifier: "dev.ramulus.desktop",
+          authority: "Developer ID Application: Example (ABCDE12345)",
+          teamId: "ABCDE12345",
+          requirementHash: "2222222222222222",
+          changedSinceLastLaunch: true,
+          previousKind: "local_cert" as const,
+          previousAuthority: "Ramulus Local",
+          appVersionChanged: true,
+          previousAppVersion: "0.1.0",
+          currentAppVersion: "0.1.1",
+          lostAfterUpdate: ["accessibility"] satisfies SystemPermissionId[],
+        },
+      })),
+      resetPermission,
+      testLocalNetwork: vi.fn(async () => ({
+        ok: false,
+        target: "mDNS (224.0.0.251:5353)",
+        latencyMs: null,
+        checkedAt: Date.now(),
+        message: "mdns_no_reply",
+      })),
+    };
+
+    const app = mountWorkbench({
+      kind: "desktop",
+      systemPermissions: customAdapter,
+      openSystemPrivacySettings: sys.openSettings,
+    });
+    // Override fixture computer.status so Screen Recording is LIVE granted (stale Electron cache) while Accessibility is missing.
+    app.client.computer.status = vi.fn(async () => ({
+      ready: false,
+      status: "permissions-required" as const,
+      version: "0.1.0",
+      message: null,
+      connected: true,
+      platform: "macos",
+      arch: "aarch64",
+      encoders: [],
+      capabilities: { virtualDisplay: true, targetedRecording: true, pointerShape: true, backgroundInput: true },
+      permissions: { accessibility: false, screenRecording: true, restartRequired: true },
+      activeSessions: 0,
+    }));
+
+    try {
+      await waitFor(() => expect(app.store.getState().connection).toBe("live"));
+      const dlg = await openSettingsDialog();
+      const nav = dlg.querySelector<HTMLElement>(".set-nav") ?? dlg;
+      fireEvent.click(within(nav).getByRole("button", { name: "系统权限" }));
+
+      await within(dlg).findByRole("heading", { name: "macOS 权限" });
+
+      // Screen Recording was promoted from stale Electron "denied" to live "granted" + "需重启生效" -> 4 / 5 granted!
+      await waitFor(() => expect(within(dlg).getByText("已授权 4 / 5 项可检测权限")).toBeTruthy());
+      const srRow = dlg.querySelector<HTMLElement>('[data-perm-id="screen_recording"]');
+      expect(srRow?.getAttribute("data-status")).toBe("granted");
+      expect(within(srRow!).getByText("需重启生效")).toBeTruthy();
+
+      // App relaunch note automatically surfaces when Electron cache is behind live TCC.
+      expect(
+        within(dlg).getByText(
+          "macOS 已授予该权限，但当前运行中的应用仍缓存着旧状态。退出并重新打开 Ramulus 即可生效。",
+        ),
+      ).toBeTruthy();
+
+      // Signature-change drift banner appears with Reset stale grants action.
+      const driftEl = dlg.querySelector<HTMLElement>('[data-drift-kind="signature_changed"]');
+      expect(driftEl).toBeTruthy();
+      expect(driftEl?.textContent).toContain("Ramulus Local");
+
+      fireEvent.click(within(driftEl!).getByRole("button", { name: "重置旧授权" }));
+      const confirmDlg = await screen.findByRole("dialog", { name: "重置 macOS 权限记录？" });
+      fireEvent.click(within(confirmDlg).getByRole("button", { name: "确认重置" }));
+      await waitFor(() => expect(resetPermission).toHaveBeenCalledExactlyOnceWith("accessibility"));
+
+      // Honest mDNS no-reply error message when no remote LAN responder replies.
+      const localNetSummary = within(dlg).getByText("测试局域网连通性").closest("summary");
+      fireEvent.click(localNetSummary!);
+      fireEvent.click(within(dlg).getByRole("button", { name: "测试连接" }));
+      await waitFor(() =>
+        expect(
+          within(dlg).getByText(
+            "已发送 mDNS 探测，但局域网内未收到其他设备响应；请输入局域网设备的 IP:端口 进行 TCP 实测。",
+          ),
+        ).toBeTruthy(),
+      );
     } finally {
       app.dispose();
     }

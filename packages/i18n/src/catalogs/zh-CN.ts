@@ -3265,6 +3265,7 @@ export const zhCN = {
   "sysPerm.guideDone": "已完成本轮权限引导配置",
   "sysPerm.status.granted": "已授权",
   "sysPerm.status.appGranted": "应用：已授权",
+  "sysPerm.status.systemEventsGranted": "System Events：已授权",
   "sysPerm.status.not_determined": "未授权",
   "sysPerm.status.denied": "已拒绝",
   "sysPerm.status.restricted": "受限制",
@@ -3281,6 +3282,23 @@ export const zhCN = {
   "sysPerm.act.sendTest": "发送测试通知",
   "sysPerm.act.restartComputer": "重启电脑控制服务",
   "sysPerm.act.relaunch": "退出并重新打开",
+  "sysPerm.act.resetSingle": "重置",
+  "sysPerm.act.resetStale": "重置旧授权",
+  "sysPerm.act.resetConfirm": "确认重置",
+  "sysPerm.resetConfirmTitle": "重置 macOS 权限记录？",
+  "sysPerm.resetConfirmBody": "将清除 Ramulus 在 macOS 中的旧隐私记录（{names}），便于在更新或重签名后重新干净授权。",
+  "sysPerm.resetDone": "已清除旧的 macOS 权限记录，请在系统设置中重新开启",
+  "sysPerm.appRelaunchNote": "macOS 已授予该权限，但当前运行中的应用仍缓存着旧状态。退出并重新打开 Ramulus 即可生效。",
+  "sysPerm.drift.adHoc":
+    "当前本地构建使用临时签名（ad-hoc），每次重新打包后 macOS 都会重置权限。建议配置受信任证书（setup:mac-cert）或与正式版一致的 Developer ID 签名。",
+  "sysPerm.drift.signatureChanged":
+    "检测到 Ramulus 的 macOS 代码签名与上次启动不同，即使系统设置里的开关仍显示已开启，旧授权实际也已失效。建议重置旧授权后重新开启。",
+  "sysPerm.drift.signatureChangedDetail":
+    "代码签名已从「{previous}」变更为「{current}」，即使系统设置里的开关仍显示已开启，旧授权实际也已失效。建议重置旧授权后重新开启。",
+  "sysPerm.drift.lostAfterUpdate":
+    "更新后此前已授予的 macOS 权限已失效（系统设置里的开关可能仍呈“假勾选”状态）。请重置旧授权，或在系统设置中选中 Ramulus 点「−」删除后再重新添加。",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "从 v{previous} 更新到 v{current} 后，此前已授予的 macOS 权限已失效（系统设置开关可能仍呈“假勾选”状态）。请重置旧授权，或在系统设置中删除并重新添加 Ramulus。",
   "sysPerm.relaunchConfirmTitle": "退出并重新打开 Ramulus？",
   "sysPerm.relaunchConfirmBody":
     "重新打开后，刚授予的完全磁盘访问或屏幕录制权限会立即生效。本机 Host 会在后台继续运行。",
@@ -3321,6 +3339,10 @@ export const zhCN = {
   "sysPerm.localNet.err.port_required": "请附带端口号（例如 192.168.1.1:80），或留空直接探测 mDNS。",
   "sysPerm.localNet.err.invalid_port": "端口必须在 1 到 65535 之间。",
   "sysPerm.localNet.err.invalid_target": "请输入有效的局域网 host:port，或留空探测 mDNS。",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "已发送 mDNS 探测，但局域网内未收到其他设备响应；请输入局域网设备的 IP:端口 进行 TCP 实测。",
+  "sysPerm.localNet.err.local_network_blocked":
+    "本地网络访问已被 macOS 拦截，请前往「系统设置 › 隐私与安全性 › 本地网络」开启 Ramulus。",
   "sysPerm.localNet.probeSent": "已触发本地网络访问探测",
   "sysPerm.item.notifications": "通知",
   "sysPerm.item.notifications.desc": "当 Agent 等待审批、提问、完成任务或 Companion 主动提醒时推送原生系统通知。",

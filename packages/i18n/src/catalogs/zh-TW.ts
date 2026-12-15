@@ -3231,6 +3231,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "已完成本輪權限引導設定",
   "sysPerm.status.granted": "已授權",
   "sysPerm.status.appGranted": "應用程式：已授權",
+  "sysPerm.status.systemEventsGranted": "System Events：已授權",
   "sysPerm.status.not_determined": "未授權",
   "sysPerm.status.denied": "已拒絕",
   "sysPerm.status.restricted": "受限制",
@@ -3247,6 +3248,24 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "傳送測試通知",
   "sysPerm.act.restartComputer": "重新啟動電腦控制服務",
   "sysPerm.act.relaunch": "結束並重新開啟",
+  "sysPerm.act.resetSingle": "重設",
+  "sysPerm.act.resetStale": "重設舊授權",
+  "sysPerm.act.resetConfirm": "確認重設",
+  "sysPerm.resetConfirmTitle": "重設 macOS 權限記錄？",
+  "sysPerm.resetConfirmBody": "將清除 Ramulus 在 macOS 中的舊隱私記錄（{names}），以便在更新或重新簽章後重新乾淨授權。",
+  "sysPerm.resetDone": "已清除舊的 macOS 權限記錄，請在系統設定中重新開啟",
+  "sysPerm.appRelaunchNote":
+    "macOS 已授予該權限，但目前執行中的應用程式仍快取著舊狀態。結束並重新開啟 Ramulus 即可生效。",
+  "sysPerm.drift.adHoc":
+    "目前本地建置使用臨時簽章（ad-hoc），每次重新打包後 macOS 都會重設權限。建議設定受信任憑證（setup:mac-cert）或與正式版一致的 Developer ID 簽章。",
+  "sysPerm.drift.signatureChanged":
+    "偵測到 Ramulus 的 macOS 程式碼簽章與上次啟動不同，即使系統設定中的開關仍顯示已開啟，舊授權實際上已失效。建議重設舊授權後重新開啟。",
+  "sysPerm.drift.signatureChangedDetail":
+    "程式碼簽章已從「{previous}」變更為「{current}」，即使系統設定中的開關仍顯示已開啟，舊授權實際上已失效。建議重設舊授權後重新開啟。",
+  "sysPerm.drift.lostAfterUpdate":
+    "更新後先前已授予的 macOS 權限已失效（系統設定中的開關可能仍顯示已開啟）。請重設舊授權，或在系統設定中移除並重新加入 Ramulus。",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "從 v{previous} 更新至 v{current} 後，先前已授予的 macOS 權限已失效（系統設定中的開關可能仍顯示已開啟）。請重設舊授權，或在系統設定中移除並重新加入 Ramulus。",
   "sysPerm.relaunchConfirmTitle": "結束並重新開啟 Ramulus？",
   "sysPerm.relaunchConfirmBody":
     "重新開啟後，剛授予的「完全取用磁碟」或「螢幕錄製」權限將會生效。本機 Host 會在背景繼續執行。",
@@ -3288,6 +3307,10 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "sysPerm.localNet.err.port_required": "請包含連接埠（例如 192.168.1.1:80），或留空以執行 mDNS 探測。",
   "sysPerm.localNet.err.invalid_port": "連接埠必須介於 1 至 65535 之間。",
   "sysPerm.localNet.err.invalid_target": "請輸入有效的 LAN host:port，或留空以探測 mDNS。",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "已發送 mDNS 探測，但區域網路內未收到其他裝置回應；請輸入區域網路裝置的 IP:連接埠 進行 TCP 實測。",
+  "sysPerm.localNet.err.local_network_blocked":
+    "區域網路存取已被 macOS 封鎖，請前往「系統設定 › 隱私權與安全性 › 區域網路」開啟 Ramulus。",
   "sysPerm.localNet.probeSent": "已觸發區域網路存取請求",
   "sysPerm.item.notifications": "通知",
   "sysPerm.item.notifications.desc": "當 Agent 需要核准、提問、完成任務或 Companion 主動提醒時，傳送原生系統通知。",

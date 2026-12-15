@@ -6,9 +6,12 @@ import {
   COMPUTER_BINARY_IDENTIFIER,
   DEFAULT_LOCAL_MAC_SIGNING_IDENTITY,
   ensureLocalMacSigningCert,
+  extractDeveloperIdTeamFromRequirement,
   findMachOBinaries,
+  isDeveloperIdIdentityLabel,
   isMachOBinary,
   parseDesignatedRequirement,
+  parseDeveloperIdTeamId,
   parseSecurityIdentities,
   resolveMacSigningIdentity,
   signMacAppBundle,
@@ -119,6 +122,82 @@ describe("resolveMacSigningIdentity", () => {
     ).toEqual({
       identity: "Developer ID Application: Example (TEAM123)",
       label: "Developer ID Application: Example (TEAM123)",
+      mode: "signed",
+      source: "env",
+    });
+  });
+
+  it("prefers a Developer ID Application cert matching matchingTeamId or APPLE_TEAM_ID over Ramulus Local", () => {
+    const withDevId = [
+      ...identities,
+      {
+        sha1: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+        name: "Developer ID Application: Example Corp (ABCDE12345)",
+      },
+    ];
+    expect(parseDeveloperIdTeamId("Developer ID Application: Example Corp (ABCDE12345)")).toBe("ABCDE12345");
+    expect(parseDeveloperIdTeamId("Ramulus Local")).toBeNull();
+    expect(isDeveloperIdIdentityLabel("Developer ID Application: Example Corp (ABCDE12345)")).toBe(true);
+    expect(
+      extractDeveloperIdTeamFromRequirement(
+        'identifier "dev.ramulus.desktop" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"',
+      ),
+    ).toBe("ABCDE12345");
+
+    // Matches installed official app Team ID -> keeps identical macOS TCC csreq!
+    expect(
+      resolveMacSigningIdentity({
+        platform: "darwin",
+        env: {},
+        matchingTeamId: "ABCDE12345",
+        identities: withDevId,
+      }),
+    ).toEqual({
+      identity: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      label: "Developer ID Application: Example Corp (ABCDE12345)",
+      mode: "signed",
+      source: "keychain",
+    });
+
+    // Explicit APPLE_TEAM_ID also selects matching Developer ID cert.
+    expect(
+      resolveMacSigningIdentity({
+        platform: "darwin",
+        env: { APPLE_TEAM_ID: "ABCDE12345" },
+        identities: withDevId,
+      }),
+    ).toEqual({
+      identity: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+      label: "Developer ID Application: Example Corp (ABCDE12345)",
+      mode: "signed",
+      source: "env",
+    });
+
+    // Without matchingTeamId or APPLE_TEAM_ID, still chooses Ramulus Local (never silently grabs an unrelated cert).
+    expect(
+      resolveMacSigningIdentity({
+        platform: "darwin",
+        env: {},
+        identities: withDevId,
+      }),
+    ).toEqual({
+      identity: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      label: "Ramulus Local",
+      mode: "signed",
+      source: "keychain",
+    });
+
+    // Explicit APPLE_SIGNING_IDENTITY always overrides matchingTeamId.
+    expect(
+      resolveMacSigningIdentity({
+        platform: "darwin",
+        env: { APPLE_SIGNING_IDENTITY: "Ramulus Local" },
+        matchingTeamId: "ABCDE12345",
+        identities: withDevId,
+      }),
+    ).toEqual({
+      identity: "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      label: "Ramulus Local",
       mode: "signed",
       source: "env",
     });
@@ -274,6 +353,38 @@ describe("signMacAppBundle", () => {
     // Helper and outer app receive entitlements.
     expect(signCalls.find((c) => c.args.at(-1) === helperApp)?.args).toContain("--entitlements");
     expect(signCalls.find((c) => c.args.at(-1) === appPath)?.args).toContain("--entitlements");
+
+    // Developer ID signing enables Hardened Runtime (`--options runtime`) and passes entitlements to ramulus-computer.
+    const devCalls: Array<{ cmd: string; args: readonly string[] }> = [];
+    const devSha = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+    signMacAppBundle(appPath, {
+      resolved: {
+        identity: devSha,
+        label: "Developer ID Application: Example Corp (ABCDE12345)",
+        mode: "signed",
+        source: "keychain",
+      },
+      entitlementsPath,
+      execRun: (cmd, args) => {
+        devCalls.push({ cmd, args });
+      },
+      execCapture: () =>
+        'designated => identifier "dev.ramulus.desktop" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"\n',
+    });
+    const devSignCalls = devCalls.filter((c) => !c.args.includes("--verify"));
+    expect(devSignCalls[0]?.args).toEqual([
+      "--force",
+      "--sign",
+      devSha,
+      "--options",
+      "runtime",
+      "--identifier",
+      COMPUTER_BINARY_IDENTIFIER,
+      "--entitlements",
+      entitlementsPath,
+      computerBin,
+    ]);
+    expect(devSignCalls.every((c) => c.args.includes("--options") && c.args.includes("runtime"))).toBe(true);
 
     // Strict deep verification runs last.
     expect(calls.at(-1)).toEqual({ cmd: "codesign", args: ["--verify", "--deep", "--strict", appPath] });

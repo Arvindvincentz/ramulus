@@ -3334,6 +3334,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "ガイド付きの権限設定が完了しました",
   "sysPerm.status.granted": "許可済み",
   "sysPerm.status.appGranted": "アプリ：許可済み",
+  "sysPerm.status.systemEventsGranted": "System Events：許可済み",
   "sysPerm.status.not_determined": "未許可",
   "sysPerm.status.denied": "拒否",
   "sysPerm.status.restricted": "制限あり",
@@ -3350,6 +3351,25 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "テスト通知を送信",
   "sysPerm.act.restartComputer": "PC ランタイムを再起動",
   "sysPerm.act.relaunch": "終了して開き直す",
+  "sysPerm.act.resetSingle": "リセット",
+  "sysPerm.act.resetStale": "古い許可をリセット",
+  "sysPerm.act.resetConfirm": "リセット",
+  "sysPerm.resetConfirmTitle": "macOS の権限レコードをリセットしますか？",
+  "sysPerm.resetConfirmBody":
+    "Ramulus の古い macOS プライバシー項目（{names}）を消去し、更新や再署名後に正しく再許可できるようにします。",
+  "sysPerm.resetDone": "古い macOS 権限レコードを消去しました。システム設定で再度許可してください",
+  "sysPerm.appRelaunchNote":
+    "macOS 側では権限が付与されていますが、起動中のアプリに古い状態が残っています。Ramulus を終了して再起動すると反映されます。",
+  "sysPerm.drift.adHoc":
+    "このローカルビルドはアドホック署名のため、再ビルドのたびに macOS の TCC 権限がリセットされます。信頼済み証明書（setup:mac-cert）または一致する Developer ID で署名してください。",
+  "sysPerm.drift.signatureChanged":
+    "前回起動時から Ramulus の macOS コード署名が変更されたため、システム設定のスイッチがオンに見えても従来の権限は無効化されています。古い許可をリセットして再度有効にしてください。",
+  "sysPerm.drift.signatureChangedDetail":
+    "コード署名が「{previous}」から「{current}」に変更されたため、システム設定のスイッチがオンに見えても従来の権限は無効化されています。古い許可をリセットして再度有効にしてください。",
+  "sysPerm.drift.lostAfterUpdate":
+    "更新前に付与されていた macOS 権限が機能していません（システム設定上はオンに見える場合があります）。古い許可をリセットするか、システム設定で Ramulus を一度削除して再追加してください。",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "v{previous} から v{current} への更新後、以前の macOS 権限が一致しなくなりました（システム設定上はオンに見える場合があります）。古い許可をリセットするか、システム設定で Ramulus を削除して再追加してください。",
   "sysPerm.relaunchConfirmTitle": "Ramulus を終了して開き直しますか？",
   "sysPerm.relaunchConfirmBody":
     "開き直すと、新しく許可したフルディスクアクセスや画面収録の権限が適用されます。ローカル Host はバックグラウンドで実行を続けます。",
@@ -3400,6 +3420,10 @@ export const ja: Record<keyof typeof zhCN, string> = {
     "ポート番号を含めるか（例: 192.168.1.1:80）、mDNS プローブ用に空欄にしてください。",
   "sysPerm.localNet.err.invalid_port": "ポートは 1 から 65535 の間で指定してください。",
   "sysPerm.localNet.err.invalid_target": "有効な LAN host:port を入力するか、mDNS 用に空欄にしてください。",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "mDNS プローブを送信しましたが、LAN 内の他デバイスから応答がありませんでした。接続確認には具体的な LAN IP:ポート を入力してください。",
+  "sysPerm.localNet.err.local_network_blocked":
+    "ローカルネットワークへのアクセスが macOS によりブロックされました。「システム設定 › プライバシーとセキュリティ › ローカルネットワーク」で Ramulus を有効にしてください。",
   "sysPerm.localNet.probeSent": "ローカルネットワークへのアクセスリクエストを送信しました",
   "sysPerm.item.notifications": "通知",
   "sysPerm.item.notifications.desc":

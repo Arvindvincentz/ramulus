@@ -3,9 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createComputerBinaryTccProbe,
   createSystemPermissionsController,
   MACOS_SYSTEM_PRIVACY_URLS,
+  parseCodesignInfo,
   parseLocalNetworkTarget,
+  resolveMacAppBundleFromExecutable,
 } from "./system-permissions.ts";
 
 const tempDirs: string[] = [];
@@ -244,5 +247,230 @@ describe("createSystemPermissionsController", () => {
     await expect(winCtrl.openSettings("microphone")).resolves.toBe(true);
     expect(openExternal).toHaveBeenCalledWith("ms-settings:privacy-microphone");
     await expect(winCtrl.openSettings("full_disk_access")).resolves.toBe(false);
+  });
+
+  it("uses live out-of-process TCC probe without poisoning Electron negative caches and flags restart_required when granted", async () => {
+    const desktopData = makeTempDir();
+    let liveTcc = { accessibility: false, screenRecording: false };
+    let liveFda: "granted" | "not_determined" = "not_determined";
+    const getMediaAccessStatus = vi.fn((kind: "microphone" | "camera" | "screen") =>
+      kind === "screen" ? "denied" : "granted",
+    );
+    const isTrustedAccessibilityClient = vi.fn(() => false);
+
+    const ctrl = createSystemPermissionsController({
+      desktopData,
+      platform: "darwin",
+      isPackaged: true,
+      bundleId: "dev.ramulus.desktop",
+      canRelaunch: true,
+      systemPreferences: { getMediaAccessStatus, isTrustedAccessibilityClient },
+      shell: { openExternal: vi.fn(async () => {}) },
+      probeLiveTcc: async () => ({ ...liveTcc }),
+      probeFullDiskAccess: () => "not_determined",
+      probeLiveFullDiskAccess: async () => liveFda,
+    });
+
+    // While ungranted: Electron in-process screen/accessibility APIs are NOT called (avoiding cache poisoning),
+    // and screen_recording is honestly reported as not_determined rather than a false red "denied".
+    const snap1 = await ctrl.inspect();
+    expect(getMediaAccessStatus).not.toHaveBeenCalledWith("screen");
+    expect(isTrustedAccessibilityClient).not.toHaveBeenCalled();
+    expect(snap1.permissions.find((p) => p.id === "screen_recording")).toMatchObject({
+      status: "not_determined",
+      canRequest: true,
+      canReset: true,
+      restartRecommended: false,
+    });
+    expect(snap1.permissions.find((p) => p.id === "accessibility")).toMatchObject({
+      status: "not_determined",
+      canRequest: true,
+      canReset: true,
+    });
+
+    // User grants Screen Recording, Accessibility, and Full Disk Access in System Settings while Electron keeps
+    // stale negative in-process responses -> controller immediately detects granted + restart_required!
+    liveTcc = { accessibility: true, screenRecording: true };
+    liveFda = "granted";
+    const snap2 = await ctrl.inspect();
+    expect(snap2.permissions.find((p) => p.id === "screen_recording")).toMatchObject({
+      status: "granted",
+      restartRecommended: true,
+      detail: "restart_required",
+    });
+    expect(snap2.permissions.find((p) => p.id === "accessibility")).toMatchObject({
+      status: "granted",
+      restartRecommended: true,
+      detail: "restart_required",
+    });
+    expect(snap2.permissions.find((p) => p.id === "full_disk_access")).toMatchObject({
+      status: "granted",
+      restartRecommended: true,
+      detail: "restart_required",
+    });
+
+    // User revokes Screen Recording mid-session while Electron in-process cache still returns "granted":
+    getMediaAccessStatus.mockImplementation(() => "granted");
+    liveTcc = { accessibility: true, screenRecording: false };
+    const snap3 = await ctrl.inspect();
+    expect(snap3.permissions.find((p) => p.id === "screen_recording")?.status).toBe("not_determined");
+  });
+
+  it("maps fallback macOS screen 'denied' to 'not_determined' while keeping 'restricted' and tracks automation state honestly", async () => {
+    const desktopData = makeTempDir();
+    let autoOutcome: { ok: boolean; message?: string | null } = { ok: true, message: "system_events_ok" };
+    const ctrl = createSystemPermissionsController({
+      desktopData,
+      platform: "darwin",
+      systemPreferences: {
+        getMediaAccessStatus: (kind) => (kind === "screen" ? "denied" : "granted"),
+        isTrustedAccessibilityClient: () => false,
+      },
+      shell: { openExternal: vi.fn(async () => {}) },
+      probeFullDiskAccess: () => "not_determined",
+      triggerAutomationPrompt: async () => autoOutcome,
+    });
+
+    const snap1 = await ctrl.inspect();
+    expect(snap1.permissions.find((p) => p.id === "screen_recording")?.status).toBe("not_determined");
+    expect(snap1.permissions.find((p) => p.id === "automation")?.status).toBe("check_manually");
+
+    const okAuto = await ctrl.request("automation");
+    expect(okAuto.status).toBe("granted");
+    const snap2 = await ctrl.inspect();
+    expect(snap2.permissions.find((p) => p.id === "automation")).toMatchObject({
+      status: "granted",
+      detail: "system_events_ok",
+    });
+
+    autoOutcome = { ok: false, message: "system_events_denied" };
+    const deniedAuto = await ctrl.request("automation");
+    expect(deniedAuto.status).toBe("denied");
+    const snap3 = await ctrl.inspect();
+    expect(snap3.permissions.find((p) => p.id === "automation")).toMatchObject({
+      status: "denied",
+      detail: "system_events_denied",
+    });
+  });
+
+  it("detects signing identity & app version drift across launches, invalidates stale LAN test, and resets allowlisted TCC services", async () => {
+    const desktopData = makeTempDir();
+    const resetTccService = vi.fn(async () => ({ ok: true, message: null }));
+
+    // Launch 1: v0.1.0 signed with "Ramulus Local", accessibility + screen_recording granted, LAN test saved.
+    const launch1 = createSystemPermissionsController({
+      desktopData,
+      platform: "darwin",
+      isPackaged: true,
+      appVersion: "0.1.0",
+      bundleId: "dev.ramulus.desktop",
+      now: () => 1_700_000_000_000,
+      systemPreferences: { getMediaAccessStatus: () => "granted", isTrustedAccessibilityClient: () => true },
+      shell: { openExternal: vi.fn(async () => {}) },
+      probeLiveTcc: async () => ({ accessibility: true, screenRecording: true }),
+      probeFullDiskAccess: () => "granted",
+      probeLanTcp: async () => ({ ok: true, latencyMs: 5, message: null }),
+      inspectCodeSignature: async () => ({
+        kind: "local_cert",
+        identifier: "dev.ramulus.desktop",
+        authority: "Ramulus Local",
+        teamId: null,
+        requirementHash: "1111111111111111",
+      }),
+    });
+    await launch1.inspect();
+    await launch1.testLocalNetwork("192.168.1.20:4317");
+
+    // Launch 2: updated to v0.1.1 Developer ID, TCC rejected old csreq -> accessibility + screen_recording lost.
+    const launch2 = createSystemPermissionsController({
+      desktopData,
+      platform: "darwin",
+      isPackaged: true,
+      appVersion: "0.1.1",
+      bundleId: "dev.ramulus.desktop",
+      now: () => 1_700_000_100_000,
+      systemPreferences: { getMediaAccessStatus: () => "granted", isTrustedAccessibilityClient: () => false },
+      shell: { openExternal: vi.fn(async () => {}) },
+      probeLiveTcc: async () => ({ accessibility: false, screenRecording: false }),
+      probeFullDiskAccess: () => "granted",
+      resetTccService,
+      inspectCodeSignature: async () => ({
+        kind: "developer_id",
+        identifier: "dev.ramulus.desktop",
+        authority: "Developer ID Application: Example (ABCDE12345)",
+        teamId: "ABCDE12345",
+        requirementHash: "2222222222222222",
+      }),
+    });
+
+    const snap2 = await launch2.inspect();
+    expect(snap2.lastLocalNetworkTest).toBeNull();
+    expect(snap2.signature).toMatchObject({
+      kind: "developer_id",
+      changedSinceLastLaunch: true,
+      previousKind: "local_cert",
+      previousAuthority: "Ramulus Local",
+      appVersionChanged: true,
+      previousAppVersion: "0.1.0",
+      currentAppVersion: "0.1.1",
+      lostAfterUpdate: ["screen_recording", "accessibility"],
+    });
+
+    // Safe allowlisted self-reset calls tccutil with own bundle ID only.
+    const resetRes = await launch2.resetPermission("screen_recording");
+    expect(resetRes).toEqual({ id: "screen_recording", ok: true, message: null });
+    expect(resetTccService).toHaveBeenCalledExactlyOnceWith("ScreenCapture", "dev.ramulus.desktop");
+
+    // Non-resettable services (local_network, notifications) are refused without calling tccutil.
+    const badReset = await launch2.resetPermission("local_network");
+    expect(badReset).toEqual({ id: "local_network", ok: false, message: "not_resettable" });
+    expect(resetTccService).toHaveBeenCalledTimes(1);
+  });
+
+  it("parses codesign outputs, resolves .app bundles, and deduplicates live computer binary TCC probes", async () => {
+    expect(resolveMacAppBundleFromExecutable("/Applications/Ramulus.app/Contents/MacOS/Ramulus")).toBe(
+      "/Applications/Ramulus.app",
+    );
+    expect(resolveMacAppBundleFromExecutable("/usr/local/bin/node")).toBeNull();
+
+    expect(
+      parseCodesignInfo(
+        [
+          "Identifier=dev.ramulus.desktop",
+          "Authority=Developer ID Application: Example (ABCDE12345)",
+          "TeamIdentifier=ABCDE12345",
+        ].join("\n"),
+        'designated => identifier "dev.ramulus.desktop" and anchor apple generic and certificate leaf[subject.OU] = "ABCDE12345"\n',
+      ),
+    ).toMatchObject({
+      kind: "developer_id",
+      identifier: "dev.ramulus.desktop",
+      authority: "Developer ID Application: Example (ABCDE12345)",
+      teamId: "ABCDE12345",
+    });
+
+    expect(
+      parseCodesignInfo("Identifier=dev.ramulus.desktop\nSignature=adhoc\n", 'designated => cdhash H"deadbeef"\n'),
+    ).toMatchObject({
+      kind: "ad_hoc",
+      identifier: "dev.ramulus.desktop",
+    });
+
+    let calls = 0;
+    const fakeExec = ((_bin: string, _args: readonly string[], _opts: unknown, cb: (e: null, out: string) => void) => {
+      calls += 1;
+      setTimeout(() => cb(null, '{"accessibility":true,"screen_recording":false}\n'), 15);
+    }) as unknown as Parameters<typeof createComputerBinaryTccProbe>[1] extends { execFile?: infer T } ? T : never;
+
+    const probe = createComputerBinaryTccProbe(
+      () => "/Applications/Ramulus.app/Contents/Resources/bin/ramulus-computer",
+      {
+        execFile: fakeExec,
+      },
+    );
+    const [r1, r2] = await Promise.all([probe(), probe()]);
+    expect(calls).toBe(1);
+    expect(r1).toEqual({ accessibility: true, screenRecording: false });
+    expect(r2).toEqual({ accessibility: true, screenRecording: false });
   });
 });
