@@ -75,6 +75,7 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { formDialog } from "../ui/form-dialog.tsx";
+import { hoverCard } from "../ui/HoverCard.tsx";
 import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { ExecChip } from "./AgentPicker.tsx";
@@ -93,6 +94,7 @@ import {
   shouldConfirmGoalStop,
   useGoalActions,
 } from "./GoalDock.tsx";
+import { SnippetHoverPeek } from "./HoverPeeks.tsx";
 import { agentKey, contextKey, keyType, wsAndRest } from "./keys.ts";
 import {
   LazyComposerEditor as ComposerEditor,
@@ -1508,9 +1510,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       return;
     }
     if (!canSend || !execId) return;
-    if (voiceDictation.phase === "listening" || voiceDictation.phase === "starting") {
-      voiceDictation.cancel();
+    if (voiceDictation.phase === "listening") {
+      voiceDictation.finish();
+      return;
     }
+    if (voiceDictation.phase === "starting" || voiceDictation.phase === "transcribing") return;
 
     const trimmedSlash = draft.trim();
     // Native command-only runtimes accept different stop verbs. Staging never sends
@@ -2291,6 +2295,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           data-start={p.startLabel ? "label" : undefined}
           data-compact={compact && !goalMode && voiceDictation.phase === "idle" ? "auto" : "off"}
           data-expanded={compact && expanded ? "true" : undefined}
+          data-voice-phase={voiceDictation.phase !== "idle" ? voiceDictation.phase : undefined}
           data-has-draft={draft.trim().length > 0 ? "true" : undefined}
           data-has-materials={imageMaterials.length > 0 || chipMaterials.length > 0 ? "true" : undefined}
           data-has-blocked={hasBlockedBanner ? "true" : undefined}
@@ -2546,13 +2551,33 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       aria-haspopup={mat.kind === "snippet" ? "dialog" : undefined}
                       title={
                         mat.kind === "snippet"
-                          ? isFileSnippet
-                            ? `${mat.sourcePath}${snippetLoc ? ` · ${snippetLoc}` : ""}${mat.sourceBranch ? ` (${mat.sourceBranch})` : ""}${snippetNote ? ` — ${snippetNote}` : ""} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
-                            : `${mat.name}${snippetNote ? ` — ${snippetNote}` : ""} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
+                          ? undefined
                           : (mat.kind === "file" || mat.kind === "capture") && mat.error
                             ? mat.error
                             : mat.name
                       }
+                      onPointerEnter={(ev) => {
+                        if (ev.pointerType === "touch" || mat.kind !== "snippet") return;
+                        const anchor = ev.currentTarget;
+                        hoverCard.schedule({
+                          key: `snippet-peek:${mat.id}`,
+                          anchor,
+                          side: "top",
+                          size: "default",
+                          ariaLabel: mat.name,
+                          openDelayMs: 320,
+                          render: (ctx) => (
+                            <SnippetHoverPeek snippet={mat} onOpenEditor={() => anchor.click()} ctx={ctx} />
+                          ),
+                        });
+                      }}
+                      onPointerLeave={(ev) => {
+                        if (ev.pointerType === "touch" || mat.kind !== "snippet") return;
+                        hoverCard.scheduleClose(`snippet-peek:${mat.id}`);
+                      }}
+                      onPointerDown={() => {
+                        if (mat.kind === "snippet") hoverCard.close(`snippet-peek:${mat.id}`);
+                      }}
                       onClick={(ev) => {
                         if (mat.kind === "snippet") {
                           const targetSnippet = mat;

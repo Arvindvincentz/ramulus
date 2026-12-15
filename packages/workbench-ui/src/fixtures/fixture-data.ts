@@ -1826,16 +1826,22 @@ function wikiConversation(now: number): FixtureConversation {
     )
     .add(
       tool("call-w1-exec", "execute", "pnpm --filter @ramulus/core test", {
-        input: { command: "pnpm --filter @ramulus/core test" },
+        input: {
+          command:
+            "pnpm --filter @ramulus/core test -- \\\n  src/rules.test.ts \\\n  src/items.test.ts \\\n  --reporter=verbose",
+          cwd: "packages/core",
+          timeoutMs: 30000,
+        },
         output:
-          "\x1b[32m ✓\x1b[0m src/rules.test.ts \x1b[2m(6 tests) 4ms\x1b[0m\n\n \x1b[1;32mTest Files\x1b[0m  1 passed (1)\n \x1b[1;32m     Tests\x1b[0m  6 passed (6)",
+          "\x1b[32m ✓\x1b[0m src/rules.test.ts \x1b[2m(6 tests) 4ms\x1b[0m\n\x1b[32m ✓\x1b[0m src/items.test.ts \x1b[2m(11 tests) 7ms\x1b[0m\n\n \x1b[1;32mTest Files\x1b[0m  1 passed (1)\n \x1b[1;32m     Tests\x1b[0m  6 passed (6)",
         exitCode: 0,
       }),
       t1 + 40_000,
     )
     .add(
       tool("call-w1-edit", "edit", "编辑 docs/en/wiki/workbench.md", {
-        input: { path: "docs/en/wiki/workbench.md" },
+        input: { path: "docs/en/wiki/workbench.md", replace_all: false },
+        output: "Applied 1 edit cleanly to docs/en/wiki/workbench.md (post-edit hook: markdown-lint 0 warnings)",
         locations: [{ path: "docs/en/wiki/workbench.md", line: 12 }],
         diffs: [
           {
@@ -1885,7 +1891,10 @@ function wikiConversation(now: number): FixtureConversation {
     )
     .add(
       tool("call-w2-lint", "execute", "pnpm exec biome check docs", {
-        input: { command: "pnpm exec biome check docs" },
+        input: {
+          command: "pnpm exec biome check docs && \\\n  node scripts/check-wiki-anchors.mjs --strict docs/en/wiki",
+          cwd: "/Users/dev/ramulus",
+        },
         output: "docs/en/wiki/workbench.md:12 链接指向不存在的锚点 #composer-chips\nFound 1 error.",
         status: "failed",
         exitCode: 1,

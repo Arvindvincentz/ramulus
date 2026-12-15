@@ -1,0 +1,646 @@
+/* ── Shared Tier-4 Interactive Hover Preview Card (.hcard) ──
+   Follows DESIGN.md concentric geometry (--radius-menu 18px outer, 10px padding,
+   --radius-mark 8px code wells, --radius-pill controls) and 4-tier Liquid Glass tokens. */
+
+.hcard {
+  position: fixed;
+  z-index: calc(var(--z-popover, 90) + 4);
+  display: flex;
+  flex-direction: column;
+  width: min(500px, calc(var(--vp-w, 100vw) - 24px - var(--sal, 0px) - var(--sar, 0px)));
+  max-width: calc(var(--vp-w, 100vw) - 24px - var(--sal, 0px) - var(--sar, 0px));
+  max-height: min(64dvh, 520px);
+  padding: 10px;
+  gap: 8px;
+  border-radius: var(--radius-menu);
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--elevation-overlay), var(--glass-highlight);
+  color: var(--text);
+  contain: layout style;
+  overscroll-behavior: contain;
+  animation: hcard-in var(--motion-feedback) var(--ease-standard);
+}
+
+.hcard[data-size="compact"] {
+  width: min(368px, calc(var(--vp-w, 100vw) - 24px - var(--sal, 0px) - var(--sar, 0px)));
+}
+
+.hcard[data-size="wide"] {
+  width: min(568px, calc(var(--vp-w, 100vw) - 24px - var(--sal, 0px) - var(--sar, 0px)));
+}
+
+.hcard[data-pinned="true"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--glass-border));
+  box-shadow:
+    var(--elevation-overlay),
+    var(--glass-highlight),
+    0 0 0 1px color-mix(in oklab, var(--brand-accent) 16%, transparent);
+}
+
+/* Warm-switch suppresses re-playing the entrance slide when gliding between sibling rows. */
+.hcard[data-warm="true"] {
+  animation: none;
+}
+
+@keyframes hcard-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Invisible hover bridge spanning the optical gap back toward the trigger anchor
+   so moving the pointer from trigger -> card never drops hover prematurely. */
+.hcard::before {
+  content: "";
+  position: absolute;
+  pointer-events: auto;
+}
+.hcard[data-side="right"]::before {
+  top: 0;
+  bottom: 0;
+  left: -14px;
+  width: 14px;
+}
+.hcard[data-side="left"]::before {
+  top: 0;
+  bottom: 0;
+  right: -14px;
+  width: 14px;
+}
+.hcard[data-side="bottom"]::before {
+  left: 0;
+  right: 0;
+  top: -14px;
+  height: 14px;
+}
+.hcard[data-side="top"]::before {
+  left: 0;
+  right: 0;
+  bottom: -14px;
+  height: 14px;
+}
+
+/* Native macOS vibrancy, opaque glass, hidden page, or reduced transparency collapse blur cleanly. */
+:root[data-page-hidden="true"] .hcard,
+:root[data-vibrancy="native"] .hcard,
+:root[data-glass="off"] .hcard,
+:root[data-theme-transition="radial"] .hcard,
+:root[data-native-reduced-transparency="true"] .hcard {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--raised);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .hcard {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--raised);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hcard {
+    animation: none;
+  }
+}
+
+/* ── Shared HoverCard anatomy (works identically inside desktop .hcard and mobile BottomSheet) ── */
+.hcard-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.hcard-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  flex: none;
+}
+
+.hcard-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--text) 5.5%, transparent);
+  color: var(--secondary);
+  overflow: hidden;
+  flex: none;
+  margin-top: 1px;
+}
+
+.hcard-ico .logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.hcard-ico svg,
+.hcard-ico img {
+  width: 15px;
+  height: 15px;
+  max-width: 15px;
+  max-height: 15px;
+  object-fit: contain;
+  display: block;
+  flex: none;
+}
+
+.hcard-ico.is-err {
+  color: var(--status-error);
+  background: color-mix(in oklab, var(--status-error) 12%, transparent);
+}
+
+.hcard-ico.is-run {
+  color: var(--status-running);
+  background: color-mix(in oklab, var(--status-running) 12%, transparent);
+}
+
+.hcard-ico.is-ok {
+  color: var(--status-accepted);
+  background: color-mix(in oklab, var(--status-accepted) 12%, transparent);
+}
+
+.hcard-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hcard-title {
+  font-size: var(--text-meta);
+  font-weight: var(--weight-semibold);
+  line-height: 1.35;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hcard-title.mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.hcard-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.hcard-sub .mono {
+  font-family: var(--font-mono);
+}
+
+.hcard-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.hcard-acts .ibtn {
+  --ibtn-sm: 24px;
+}
+
+.hcard-pin-btn[aria-pressed="true"] {
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 13%, transparent);
+}
+
+.hcard-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+  color: var(--secondary);
+  white-space: nowrap;
+  flex: none;
+}
+
+.hcard-badge.is-ok {
+  color: var(--status-accepted);
+  background: color-mix(in oklab, var(--status-accepted) 12%, transparent);
+}
+
+.hcard-badge.is-err {
+  color: var(--status-error);
+  background: color-mix(in oklab, var(--status-error) 12%, transparent);
+}
+
+.hcard-badge.is-run {
+  color: var(--status-running);
+  background: color-mix(in oklab, var(--status-running) 12%, transparent);
+}
+
+.hcard-badge.is-warn {
+  color: var(--status-attention);
+  background: color-mix(in oklab, var(--status-attention) 13%, transparent);
+}
+
+.hcard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 1px;
+}
+
+.hcard-sec {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-mark);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--inset) 76%, var(--surface));
+  overflow: hidden;
+  flex: none;
+}
+
+:root[data-appearance="dark"] .hcard-sec {
+  background: color-mix(in oklab, var(--inset) 64%, var(--surface));
+}
+
+.hcard-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--inset) 54%, transparent);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.hcard-sec-title {
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.hcard-sec-meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.hcard-sec-head .sp {
+  flex: 1 1 auto;
+}
+
+.hcard-sec-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  color: var(--secondary);
+  background: transparent;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hcard-sec-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+
+.hcard-sec-btn.is-active {
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 11%, transparent);
+}
+
+.hcard-pre {
+  margin: 0;
+  padding: 8px 10px;
+  font: var(--text-caption) / 1.55 var(--font-mono);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+.hcard-pre.is-nowrap {
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
+.hcard-pre.is-tall {
+  max-height: 300px;
+}
+
+.hcard-pre.is-cmd {
+  max-height: 168px;
+}
+
+.hcard-pre.is-err {
+  color: var(--status-error);
+}
+
+/* Line-numbered code preview (for @file chips & snippet peeks) */
+.hcard-code-lines {
+  padding: 6px 0;
+  font: var(--text-caption) / 1.55 var(--font-mono);
+  max-height: 270px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  user-select: text;
+}
+
+.hcard-code-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 10px 0 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.hcard-code-line.is-hl {
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+}
+
+.hcard-code-line.is-hl::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 2px;
+  bottom: 2px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: var(--brand-accent);
+}
+
+.hcard-code-ln {
+  text-align: right;
+  color: color-mix(in oklab, var(--secondary) 64%, transparent);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.hcard-code-txt {
+  min-width: 0;
+  color: var(--text);
+}
+
+/* Prose / Think body inside HoverCard */
+.hcard-prose {
+  padding: 8px 10px;
+  max-height: 280px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-size: var(--text-caption);
+  line-height: 1.58;
+  color: var(--text);
+  user-select: text;
+}
+
+/* Step checklist (for Fold / StepCluster / Codemode nested calls) */
+.hcard-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.hcard-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 7px;
+  border-radius: calc(var(--radius-mark) - 1px);
+  font-size: var(--text-caption);
+  color: var(--text);
+  text-align: left;
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+
+button.hcard-step {
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.hcard-step:hover {
+    background: var(--hover);
+  }
+}
+
+.hcard-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--status-accepted);
+}
+
+.hcard-step-dot.is-err {
+  background: var(--status-error);
+}
+
+.hcard-step-dot.is-run {
+  background: var(--status-running);
+}
+
+.hcard-step-dot.is-muted {
+  background: color-mix(in oklab, var(--secondary) 60%, transparent);
+}
+
+.hcard-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hcard-step-title.mono {
+  font-family: var(--font-mono);
+}
+
+.hcard-step-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hcard-diff-add {
+  color: var(--diff-added-text);
+  font-weight: var(--weight-medium);
+}
+
+.hcard-diff-del {
+  color: var(--diff-removed-text);
+  font-weight: var(--weight-medium);
+}
+
+.hcard-step-meta .bad {
+  color: var(--status-error);
+  font-weight: var(--weight-medium);
+}
+
+/* Diff wrapper inside HoverCard */
+.hcard-diff .inline-diff {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.hcard-diff .inline-diff-body {
+  max-height: 260px;
+}
+
+/* Locations / chips row */
+.hcard-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Metadata grid (Sidebar Agent / Commit card) */
+.hcard-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.hcard-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--inset) 55%, transparent);
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+
+.hcard-meta-pill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Footer bar */
+.hcard-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: var(--text-micro);
+  color: var(--secondary);
+  flex: none;
+}
+
+.hcard-foot-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.hcard-loading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 10px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+.hcard-empty {
+  padding: 10px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+
+/* Mobile BottomSheet container overrides */
+.hcard-sheet .rsheet-body {
+  padding: 0 14px 16px;
+}
+
+.hcard-sheet .hcard-pre,
+.hcard-sheet .hcard-pre.is-tall,
+.hcard-sheet .hcard-code-lines,
+.hcard-sheet .hcard-prose,
+.hcard-sheet .hcard-steps {
+  max-height: none;
+}
+
+.hcard-sheet .hcard-acts .ibtn {
+  --ibtn-sm: 34px;
+}

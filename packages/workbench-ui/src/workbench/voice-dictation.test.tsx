@@ -353,4 +353,155 @@ describe("Remote & Multi-Host Voice Dictation", () => {
       client.dispose();
     }
   });
+
+  it("auto-resumes browser speech dictation across natural pauses instead of cutting off mid-sentence", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    invalidateCachedVoiceStatus(client);
+    vi.spyOn(client, "getVoiceStatus").mockResolvedValue(
+      makeVoiceStatus({
+        config: { ...makeVoiceStatus().config, sttProvider: "os_dictation" },
+      }),
+    );
+
+    const instances: FakeSpeechRec[] = [];
+    class FakeSpeechRec {
+      continuous = false;
+      interimResults = false;
+      lang = "";
+      onresult:
+        | ((ev: {
+            resultIndex?: number;
+            results: ArrayLike<{ isFinal?: boolean; 0?: { transcript?: string } }>;
+          }) => void)
+        | null = null;
+      onerror: ((ev: { error?: string }) => void) | null = null;
+      onend: (() => void) | null = null;
+      started = 0;
+      stopped = 0;
+      constructor() {
+        instances.push(this);
+      }
+      start() {
+        this.started += 1;
+      }
+      stop() {
+        this.stopped += 1;
+      }
+    }
+    vi.stubGlobal("SpeechRecognition", FakeSpeechRec);
+
+    const { container, ui, dispose } = renderComposer(client, { locale: "zh-CN" });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
+      await waitFor(() => expect(instances).toHaveLength(1));
+
+      // Speak partial phrase, then browser fires unexpected onend during a pause.
+      act(() => {
+        instances[0]?.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: "前半句话" } }],
+        });
+        instances[0]?.onend?.();
+      });
+
+      // Partial words are preserved and recognition automatically spins up a fresh segment.
+      await waitFor(() => expect(instances).toHaveLength(2));
+      expect(ui.getState().drafts["agent:a1"]).toContain("前半句话");
+      expect(screen.getByRole("status")).toBeTruthy();
+
+      // Continue speaking after the pause, then explicitly tap Stop.
+      act(() => {
+        instances[1]?.onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "后半句话" } }],
+        });
+      });
+      const doneBtn = container.querySelector<HTMLButtonElement>(".voice-dock-done");
+      expect(doneBtn).not.toBeNull();
+      fireEvent.click(doneBtn!);
+      expect(ui.getState().drafts["agent:a1"]).toContain("后半句话");
+    } finally {
+      dispose();
+      client.dispose();
+    }
+  });
+
+  it("ignores Escape when a foreground overlay is open and preserves audio when mic track ends unexpectedly", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    invalidateCachedVoiceStatus(client);
+    vi.spyOn(client, "getVoiceStatus").mockResolvedValue(makeVoiceStatus());
+    const transcribeSpy = vi.spyOn(client, "transcribeVoiceAudio").mockResolvedValue({
+      text: "意外中断前已保留的语音",
+      language: "zh",
+      durationMs: 120,
+      engine: "sherpa_onnx",
+      modelId: "sensevoice-small-int8",
+    });
+
+    const endedListeners = new Set<() => void>();
+    const fakeTrack = {
+      stop: vi.fn(),
+      addEventListener: (ev: string, fn: () => void) => {
+        if (ev === "ended") endedListeners.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => {
+        if (ev === "ended") endedListeners.delete(fn);
+      },
+    };
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [fakeTrack] })),
+      },
+      configurable: true,
+    });
+    class FakeMediaRecorder {
+      static isTypeSupported = () => true;
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["saved-audio"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+
+    const { container, ui, dispose } = renderComposer(client, { locale: "zh-CN" });
+    const fakePopup = document.createElement("div");
+    fakePopup.className = "pop";
+    document.body.appendChild(fakePopup);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "语音输入" }));
+      await waitFor(() => expect(screen.getByText("正在录音…")).toBeTruthy());
+
+      // Pressing Escape while a popover is open must NOT cancel recording.
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(screen.getByText("正在录音…")).toBeTruthy();
+
+      // Accidental immediate re-tap on the Mic button (< 550ms) must NOT cut off recording either.
+      const micBtn = container.querySelector<HTMLButtonElement>(".voice-btn");
+      expect(micBtn).not.toBeNull();
+      fireEvent.click(micBtn!);
+      expect(screen.getByText("正在录音…")).toBeTruthy();
+
+      // OS / Bluetooth ending the mic track preserves and transcribes captured audio cleanly.
+      act(() => {
+        for (const fn of endedListeners) fn();
+      });
+      await waitFor(() => expect(ui.getState().drafts["agent:a1"]).toContain("意外中断前已保留的语音"));
+      expect(transcribeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fakePopup.remove();
+      dispose();
+      client.dispose();
+    }
+  });
 });

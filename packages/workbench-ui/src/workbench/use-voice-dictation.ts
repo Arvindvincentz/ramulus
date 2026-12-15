@@ -85,9 +85,36 @@ export interface VoiceDictationController {
   transcribeFile: (file: File) => void;
 }
 
-const WAVE_BAR_COUNT = 9;
+const WAVE_BAR_COUNT = 15;
 const IDLE_LEVELS: readonly number[] = Object.freeze(new Array<number>(WAVE_BAR_COUNT).fill(0));
 const SILENCE_HINT_AFTER_MS = 4_500;
+const TOGGLE_DOUBLE_TAP_GUARD_MS = 550;
+const OS_RESTART_DELAY_MS = 120;
+const OS_RAPID_END_WINDOW_MS = 3_000;
+const OS_RAPID_END_MAX = 5;
+
+interface WakeLockSentinelLike {
+  released?: boolean;
+  release(): Promise<void>;
+}
+
+interface NavigatorWithWakeLock {
+  wakeLock?: {
+    request(type: "screen"): Promise<WakeLockSentinelLike>;
+  };
+}
+
+interface OsRecognitionSession {
+  active: boolean;
+  Ctor: SpeechRecognitionCtor;
+  prefLang: string;
+  sessionId: number;
+  lastInterim: string;
+  rapidEnds: number[];
+  restartTimer: number | null;
+}
+
+const OPEN_OVERLAY_SELECTOR = '.hcard, .pop, .menu, .dlg, .sheet, [role="dialog"], [role="menu"], [aria-modal="true"]';
 
 interface SpeechRecognitionResultLike {
   readonly isFinal?: boolean;
@@ -242,81 +269,174 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   );
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const trackEndedCleanupRef = useRef<(() => void) | null>(null);
   const levelMeterStopRef = useRef<(() => void) | null>(null);
   const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const osSessionRef = useRef<OsRecognitionSession | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
   const transcribeAbortRef = useRef<AbortController | null>(null);
   const retainedRef = useRef<RetainedRecording | null>(null);
   const startedAtRef = useRef<number>(0);
+  const listeningSinceRef = useRef<number>(0);
   const hadVoiceActivityRef = useRef(false);
   const hasRealMeterRef = useRef(false);
   const levelRingRef = useRef<number[]>(new Array<number>(WAVE_BAR_COUNT).fill(0));
   const finishRef = useRef<() => void>(() => {});
 
-  const cleanupHardware = useCallback((abortActive: boolean) => {
-    const rec = speechRecRef.current;
-    speechRecRef.current = null;
-    if (rec) {
-      rec.onresult = null;
-      rec.onerror = null;
-      rec.onend = null;
+  const releaseWakeLock = useCallback(() => {
+    const lock = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (lock) {
       try {
-        if (abortActive && typeof rec.abort === "function") rec.abort();
-        else rec.stop();
-      } catch {
-        // ignore
-      }
-    }
-
-    const stopMeter = levelMeterStopRef.current;
-    levelMeterStopRef.current = null;
-    if (stopMeter) {
-      try {
-        stopMeter();
-      } catch {
-        // ignore
-      }
-    }
-
-    const wav = wavRecorderRef.current;
-    wavRecorderRef.current = null;
-    wavMetaRef.current = null;
-    if (wav) {
-      try {
-        wav.abort();
-      } catch {
-        // ignore
-      }
-    }
-
-    const mr = mediaRecorderRef.current;
-    mediaRecorderRef.current = null;
-    if (mr) {
-      if (abortActive) {
-        mr.ondataavailable = null;
-        mr.onstop = null;
-        mr.onerror = null;
-      }
-      try {
-        if (mr.state !== "inactive") mr.stop();
-      } catch {
-        // ignore
-      }
-    }
-
-    const stream = mediaStreamRef.current;
-    mediaStreamRef.current = null;
-    stopMediaStream(stream);
-
-    const abortCtrl = transcribeAbortRef.current;
-    transcribeAbortRef.current = null;
-    if (abortActive && abortCtrl) {
-      try {
-        abortCtrl.abort();
+        void lock.release().catch(() => {});
       } catch {
         // ignore
       }
     }
   }, []);
+
+  const acquireWakeLock = useCallback(() => {
+    if (typeof navigator === "undefined") return;
+    const wl = (navigator as unknown as NavigatorWithWakeLock).wakeLock;
+    if (!wl || typeof wl.request !== "function") return;
+    if (wakeLockRef.current && !wakeLockRef.current.released) return;
+    void wl
+      .request("screen")
+      .then((sentinel) => {
+        if (!mountedRef.current || phaseRef.current !== "listening") {
+          void sentinel.release().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
+      })
+      .catch(() => {
+        // WakeLock is best-effort (unsupported or blocked in background/low-power mode).
+      });
+  }, []);
+
+  const detachTrackEndedGuard = useCallback(() => {
+    const detach = trackEndedCleanupRef.current;
+    trackEndedCleanupRef.current = null;
+    if (detach) {
+      try {
+        detach();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const attachTrackEndedGuard = useCallback(
+    (stream: MediaStream, sessionId: number) => {
+      detachTrackEndedGuard();
+      const tracks = typeof stream.getTracks === "function" ? stream.getTracks() : [];
+      const cleanups: Array<() => void> = [];
+      for (const tr of tracks) {
+        if (typeof tr.addEventListener !== "function") continue;
+        const onEnded = () => {
+          if (!mountedRef.current || sessionSeqRef.current !== sessionId || phaseRef.current !== "listening") return;
+          // Preserve whatever audio was already recorded when OS / Bluetooth / call forces the mic track closed.
+          finishRef.current();
+        };
+        tr.addEventListener("ended", onEnded);
+        cleanups.push(() => tr.removeEventListener?.("ended", onEnded));
+      }
+      if (cleanups.length > 0) {
+        trackEndedCleanupRef.current = () => {
+          for (const fn of cleanups) {
+            try {
+              fn();
+            } catch {
+              // ignore
+            }
+          }
+        };
+      }
+    },
+    [detachTrackEndedGuard],
+  );
+
+  const cleanupHardware = useCallback(
+    (abortActive: boolean) => {
+      releaseWakeLock();
+      detachTrackEndedGuard();
+
+      const osSess = osSessionRef.current;
+      osSessionRef.current = null;
+      if (osSess) {
+        osSess.active = false;
+        if (osSess.restartTimer !== null) {
+          window.clearTimeout(osSess.restartTimer);
+          osSess.restartTimer = null;
+        }
+      }
+
+      const rec = speechRecRef.current;
+      speechRecRef.current = null;
+      if (rec) {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try {
+          if (abortActive && typeof rec.abort === "function") rec.abort();
+          else rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+
+      const stopMeter = levelMeterStopRef.current;
+      levelMeterStopRef.current = null;
+      if (stopMeter) {
+        try {
+          stopMeter();
+        } catch {
+          // ignore
+        }
+      }
+
+      const wav = wavRecorderRef.current;
+      wavRecorderRef.current = null;
+      wavMetaRef.current = null;
+      if (wav) {
+        try {
+          wav.abort();
+        } catch {
+          // ignore
+        }
+      }
+
+      const mr = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (mr) {
+        if (abortActive) {
+          mr.ondataavailable = null;
+          mr.onstop = null;
+          mr.onerror = null;
+        }
+        try {
+          if (mr.state !== "inactive") mr.stop();
+        } catch {
+          // ignore
+        }
+      }
+
+      const stream = mediaStreamRef.current;
+      mediaStreamRef.current = null;
+      stopMediaStream(stream);
+
+      const abortCtrl = transcribeAbortRef.current;
+      transcribeAbortRef.current = null;
+      if (abortActive && abortCtrl) {
+        try {
+          abortCtrl.abort();
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [detachTrackEndedGuard, releaseWakeLock],
+  );
 
   const resetVisuals = useCallback(() => {
     levelRingRef.current = new Array<number>(WAVE_BAR_COUNT).fill(0);
@@ -359,9 +479,19 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     resetVisuals();
   }, [cleanupHardware, resetVisuals, targetKey]);
 
-  // Tick elapsed timer & silence detection while listening.
+  // Tick elapsed timer & silence detection while listening, and keep Screen Wake Lock alive.
   useEffect(() => {
-    if (phase !== "listening") return;
+    if (phase !== "listening") {
+      releaseWakeLock();
+      return;
+    }
+    acquireWakeLock();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && phaseRef.current === "listening") {
+        acquireWakeLock();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     const id = window.setInterval(() => {
       if (!mountedRef.current) return;
       const elapsed = Math.max(0, Date.now() - startedAtRef.current);
@@ -370,8 +500,12 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         setSilenceWarning(true);
       }
     }, 250);
-    return () => window.clearInterval(id);
-  }, [phase]);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(id);
+      releaseWakeLock();
+    };
+  }, [acquireWakeLock, phase, releaseWakeLock]);
 
   const pushAudioLevel = useCallback((rawLevel: number) => {
     if (!mountedRef.current) return;
@@ -483,116 +617,176 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
 
   const startBrowserRecognition = useCallback(
     (Ctor: SpeechRecognitionCtor, prefLang: string, sessionId: number): boolean => {
-      try {
-        const rec = new Ctor();
-        rec.continuous = true;
-        rec.interimResults = true;
-        rec.lang = resolveSpeechLang(prefLang);
-        let committedCount = 0;
+      const osSession: OsRecognitionSession = {
+        active: true,
+        Ctor,
+        prefLang,
+        sessionId,
+        lastInterim: "",
+        rapidEnds: [],
+        restartTimer: null,
+      };
+      osSessionRef.current = osSession;
 
-        rec.onresult = (ev) => {
-          if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
-          let interim = "";
-          const finals: string[] = [];
-          const startIdx = Math.min(committedCount, ev.resultIndex ?? 0);
-          for (let i = startIdx; i < ev.results.length; i++) {
-            const item = ev.results[i];
-            const transcript = item?.[0]?.transcript?.trim() ?? "";
-            if (!transcript) continue;
-            if (item?.isFinal !== false) {
-              if (i >= committedCount) {
-                finals.push(transcript);
-                committedCount = i + 1;
+      const launchSegment = (isRestart: boolean): boolean => {
+        if (!osSession.active || !mountedRef.current || sessionSeqRef.current !== sessionId) return false;
+        try {
+          const rec = new Ctor();
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.lang = resolveSpeechLang(prefLang);
+          let committedCount = 0;
+
+          rec.onresult = (ev) => {
+            if (!mountedRef.current || sessionSeqRef.current !== sessionId || !osSession.active) return;
+            osSession.rapidEnds = [];
+            let interim = "";
+            const finals: string[] = [];
+            const startIdx = Math.min(committedCount, ev.resultIndex ?? 0);
+            for (let i = startIdx; i < ev.results.length; i++) {
+              const item = ev.results[i];
+              const transcript = item?.[0]?.transcript?.trim() ?? "";
+              if (!transcript) continue;
+              if (item?.isFinal !== false) {
+                if (i >= committedCount) {
+                  finals.push(transcript);
+                  committedCount = i + 1;
+                }
+              } else {
+                interim += (interim ? " " : "") + transcript;
               }
-            } else {
-              interim += (interim ? " " : "") + transcript;
             }
-          }
-          if (finals.length > 0) {
-            hadVoiceActivityRef.current = true;
-            onCommitRef.current(finals.join(" "), { engine: "os_dictation" });
-          }
-          setInterimText(interim);
-        };
+            if (finals.length > 0) {
+              hadVoiceActivityRef.current = true;
+              onCommitRef.current(finals.join(" "), { engine: "os_dictation" });
+            }
+            osSession.lastInterim = interim;
+            setInterimText(interim);
+          };
 
-        rec.onerror = (ev) => {
-          if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
-          const code = ev.error ?? "";
-          if (!code || code === "aborted" || code === "no-speech") return;
-          speechRecRef.current = null;
-          if (code === "not-allowed" || code === "service-not-allowed") {
+          rec.onerror = (ev) => {
+            if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
+            const code = ev.error ?? "";
+            // Transient silence / aborted segment errors are normal during pauses; let onend auto-resume cleanly.
+            if (!code || code === "aborted" || code === "no-speech") return;
+            osSession.active = false;
+            speechRecRef.current = null;
+            if (code === "not-allowed" || code === "service-not-allowed") {
+              failWith({
+                code: "mic_denied",
+                message: t("chat.dictateMicDenied"),
+                canRetry: false,
+                canUploadFile: false,
+                canOpenSettings: false,
+                canOpenMicPermission: Boolean(api.platform.systemPermissions),
+              });
+              return;
+            }
+            if (code === "network") {
+              failWith({
+                code: "browser_network",
+                message: t("chat.dictateBrowserNetwork"),
+                canRetry: false,
+                canUploadFile: false,
+                canOpenSettings: true,
+                canOpenMicPermission: false,
+              });
+              return;
+            }
             failWith({
-              code: "mic_denied",
-              message: t("chat.dictateMicDenied"),
+              code: "transcribe_failed",
+              message: t("chat.dictateFailed", { message: code }),
               canRetry: false,
               canUploadFile: false,
               canOpenSettings: false,
-              canOpenMicPermission: Boolean(api.platform.systemPermissions),
-            });
-            return;
-          }
-          if (code === "network") {
-            failWith({
-              code: "browser_network",
-              message: t("chat.dictateBrowserNetwork"),
-              canRetry: false,
-              canUploadFile: false,
-              canOpenSettings: true,
               canOpenMicPermission: false,
             });
-            return;
-          }
-          failWith({
-            code: "transcribe_failed",
-            message: t("chat.dictateFailed", { message: code }),
-            canRetry: false,
-            canUploadFile: false,
-            canOpenSettings: false,
-            canOpenMicPermission: false,
-          });
-        };
+          };
 
-        rec.onend = () => {
-          if (speechRecRef.current === rec) {
+          rec.onend = () => {
+            if (speechRecRef.current !== rec) return;
             speechRecRef.current = null;
-            if (mountedRef.current && sessionSeqRef.current === sessionId) {
+            if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
+
+            // Preserve any uncommitted interim phrase before restarting or ending.
+            if (osSession.lastInterim) {
+              const trailing = osSession.lastInterim.trim();
+              osSession.lastInterim = "";
+              setInterimText("");
+              if (trailing) {
+                hadVoiceActivityRef.current = true;
+                onCommitRef.current(trailing, { engine: "os_dictation" });
+              }
+            }
+
+            // Browsers (especially Safari/iOS/mobile Chrome) fire `onend` after natural pauses even when
+            // `continuous = true`. Keep dictation seamlessly alive until the user explicitly finishes or cancels.
+            if (osSession.active && phaseRef.current === "listening") {
+              const now = Date.now();
+              osSession.rapidEnds = osSession.rapidEnds.filter((ts) => now - ts < OS_RAPID_END_WINDOW_MS);
+              osSession.rapidEnds.push(now);
+              if (osSession.rapidEnds.length < OS_RAPID_END_MAX) {
+                osSession.restartTimer = window.setTimeout(() => {
+                  osSession.restartTimer = null;
+                  if (osSession.active && mountedRef.current && sessionSeqRef.current === sessionId) {
+                    launchSegment(true);
+                  }
+                }, OS_RESTART_DELAY_MS);
+                return;
+              }
+            }
+
+            osSession.active = false;
+            if (osSessionRef.current === osSession) osSessionRef.current = null;
+            setPhase("idle");
+            setMode(null);
+            resetVisuals();
+          };
+
+          speechRecRef.current = rec;
+          if (!isRestart) {
+            startedAtRef.current = Date.now();
+            listeningSinceRef.current = Date.now();
+            hadVoiceActivityRef.current = false;
+            hasRealMeterRef.current = false;
+            setError(null);
+            setElapsedMs(0);
+            setMode("os_dictation");
+            setTargetHostName(null);
+            setTargetModelLabel(t("voice.mode.os_dictation"));
+            setIsRemoteTarget(false);
+            setPhase("listening");
+          }
+          rec.start();
+          if (!isRestart) triggerHaptic(api.platform, api.ui, "selection");
+          return true;
+        } catch (err) {
+          speechRecRef.current = null;
+          osSession.active = false;
+          if (osSessionRef.current === osSession) osSessionRef.current = null;
+          if (mountedRef.current && sessionSeqRef.current === sessionId) {
+            if (isRestart) {
               setPhase("idle");
               setMode(null);
               resetVisuals();
+            } else {
+              failWith({
+                code: isMicPermissionDenied(err) ? "mic_denied" : "transcribe_failed",
+                message: isMicPermissionDenied(err)
+                  ? t("chat.dictateMicDenied")
+                  : t("chat.dictateFailed", { message: formatUserError(err, t) }),
+                canRetry: false,
+                canUploadFile: false,
+                canOpenSettings: false,
+                canOpenMicPermission: isMicPermissionDenied(err) && Boolean(api.platform.systemPermissions),
+              });
             }
           }
-        };
-
-        speechRecRef.current = rec;
-        startedAtRef.current = Date.now();
-        hadVoiceActivityRef.current = false;
-        hasRealMeterRef.current = false;
-        setError(null);
-        setElapsedMs(0);
-        setMode("os_dictation");
-        setTargetHostName(null);
-        setTargetModelLabel(t("voice.mode.os_dictation"));
-        setIsRemoteTarget(false);
-        setPhase("listening");
-        rec.start();
-        triggerHaptic(api.platform, api.ui, "selection");
-        return true;
-      } catch (err) {
-        speechRecRef.current = null;
-        if (mountedRef.current && sessionSeqRef.current === sessionId) {
-          failWith({
-            code: isMicPermissionDenied(err) ? "mic_denied" : "transcribe_failed",
-            message: isMicPermissionDenied(err)
-              ? t("chat.dictateMicDenied")
-              : t("chat.dictateFailed", { message: formatUserError(err, t) }),
-            canRetry: false,
-            canUploadFile: false,
-            canOpenSettings: false,
-            canOpenMicPermission: isMicPermissionDenied(err) && Boolean(api.platform.systemPermissions),
-          });
+          return false;
         }
-        return false;
-      }
+      };
+
+      return launchSegment(false);
     },
     [api.platform, api.ui, failWith, resetVisuals, t],
   );
@@ -705,6 +899,8 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         hasRealMeterRef.current = true;
         wavRecorderRef.current = wavRec;
         wavMetaRef.current = { candidate: plan.candidate, language, modelLabel };
+        listeningSinceRef.current = Date.now();
+        attachTrackEndedGuard(stream, sessionId);
         setPhase("listening");
         triggerHaptic(api.platform, api.ui, "selection");
         return;
@@ -800,6 +996,8 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
           );
         };
 
+        listeningSinceRef.current = Date.now();
+        attachTrackEndedGuard(stream, sessionId);
         setPhase("listening");
         recorder.start(250);
         triggerHaptic(api.platform, api.ui, "selection");
@@ -817,7 +1015,17 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         });
       }
     },
-    [api.platform, api.ui, cleanupHardware, failWith, pushAudioLevel, startBrowserRecognition, submitRecording, t],
+    [
+      api.platform,
+      api.ui,
+      attachTrackEndedGuard,
+      cleanupHardware,
+      failWith,
+      pushAudioLevel,
+      startBrowserRecognition,
+      submitRecording,
+      t,
+    ],
   );
 
   const reportUnavailablePlan = useCallback(
@@ -964,6 +1172,8 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   const finish = useCallback(() => {
     if (phaseRef.current !== "listening") return;
     const sessionId = sessionSeqRef.current;
+    detachTrackEndedGuard();
+    releaseWakeLock();
 
     if (wavRecorderRef.current) {
       const wavRec = wavRecorderRef.current;
@@ -1031,13 +1241,32 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       }
     }
 
-    if (speechRecRef.current) {
+    if (osSessionRef.current || speechRecRef.current) {
+      const osSess = osSessionRef.current;
+      osSessionRef.current = null;
+      if (osSess) {
+        osSess.active = false;
+        if (osSess.restartTimer !== null) {
+          window.clearTimeout(osSess.restartTimer);
+          osSess.restartTimer = null;
+        }
+        const trailing = osSess.lastInterim.trim();
+        osSess.lastInterim = "";
+        if (trailing) {
+          onCommitRef.current(trailing, { engine: "os_dictation" });
+        }
+      }
       const rec = speechRecRef.current;
       speechRecRef.current = null;
-      try {
-        rec.stop();
-      } catch {
-        // ignore
+      if (rec) {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
       }
       setPhase("idle");
       setMode(null);
@@ -1049,7 +1278,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     setPhase("idle");
     setMode(null);
     resetVisuals();
-  }, [cleanupHardware, failWith, resetVisuals, submitRecording, t]);
+  }, [cleanupHardware, detachTrackEndedGuard, failWith, releaseWakeLock, resetVisuals, submitRecording, t]);
   finishRef.current = finish;
 
   const cancel = useCallback(() => {
@@ -1083,16 +1312,17 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   }, [begin, submitRecording]);
 
   const toggle = useCallback(() => {
-    if (disabled) return;
     const cur = phaseRef.current;
     if (cur === "listening") {
+      // Prevent accidental rapid double-tap on Mic from immediately stopping a recording that just started.
+      if (Date.now() - listeningSinceRef.current < TOGGLE_DOUBLE_TAP_GUARD_MS) return;
       finish();
-    } else if (cur === "starting") {
-      cancel();
-    } else if (cur !== "transcribing") {
-      begin();
+      return;
     }
-  }, [begin, cancel, disabled, finish]);
+    // Ignore impatient re-taps during mic/Host warmup so startup isn't accidentally aborted; explicit Cancel still works.
+    if (cur === "starting" || cur === "transcribing" || disabled) return;
+    begin();
+  }, [begin, disabled, finish]);
 
   const transcribeFile = useCallback(
     (file: File) => {
@@ -1141,11 +1371,19 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     ],
   );
 
-  // Escape cancels active recording/transcription or dismisses inline error banner cleanly.
+  // Escape cancels active recording/transcription or dismisses inline error banner cleanly,
+  // unless an IME composition or foreground overlay (menu, popover, dialog, HoverCard) should consume Escape first.
   useEffect(() => {
     if (phase === "idle") return;
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key !== "Escape") return;
+      if (ev.key !== "Escape" || ev.defaultPrevented || ev.isComposing) return;
+      if (
+        phaseRef.current !== "error" &&
+        typeof document !== "undefined" &&
+        document.querySelector(OPEN_OVERLAY_SELECTOR)
+      ) {
+        return;
+      }
       ev.preventDefault();
       ev.stopPropagation();
       if (phaseRef.current === "error") dismissError();

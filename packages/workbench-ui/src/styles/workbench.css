@@ -2171,16 +2171,18 @@
   margin-left: auto;
 }
 .voice-dock-cancel {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-round);
   background: transparent;
   color: var(--secondary);
+  flex: none;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
@@ -2191,20 +2193,108 @@
 }
 .voice-dock-done,
 .voice-dock-action {
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   gap: 4px;
   border-radius: var(--radius-pill);
   font-size: var(--text-caption);
+  flex: none;
 }
 .composer-voice-status.voice-dock.is-compact {
-  margin: 0 8px 6px;
+  margin: 0 0 6px;
   padding: 8px 10px;
   flex-wrap: wrap;
   row-gap: 8px;
 }
 .composer-voice-status.voice-dock.is-compact .voice-dock-target {
   display: none;
+}
+/* Dedicated compact/mobile active recording stage:
+   Cancel on the far left, full-width live waveform + timer centered, primary Done on the far right. */
+.composer-voice-status.voice-dock.is-mobile-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 6px;
+  min-height: 48px;
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+}
+.composer-voice-status.voice-dock.is-mobile-stage:has(.voice-dock-caption) {
+  border-radius: var(--radius-menu);
+  padding: 9px 8px 6px;
+}
+.voice-dock-caption {
+  padding: 0 8px 4px;
+  border-bottom: 1px solid color-mix(in oklab, var(--text) 7%, transparent);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  color: var(--secondary);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.voice-dock-caption.is-interim {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.voice-dock-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+.voice-dock-stage {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-inline: 2px;
+}
+.voice-dock.is-mobile-stage .voice-wave {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 2px;
+  overflow: hidden;
+}
+.voice-dock.is-mobile-stage .voice-wave-bar {
+  width: 2.5px;
+  height: 20px;
+}
+.voice-dock.is-mobile-stage .voice-dock-cancel {
+  width: 36px;
+  height: 36px;
+  background: color-mix(in oklab, var(--text) 7%, transparent);
+  color: var(--secondary);
+}
+.voice-dock.is-mobile-stage .voice-dock-cancel::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.voice-dock.is-mobile-stage .voice-dock-done {
+  height: 36px;
+  padding: 0 13px;
+  font-weight: var(--weight-semibold);
+}
+.voice-dock.is-mobile-stage .voice-dock-text {
+  flex: 0 1 auto;
+  font-size: var(--text-caption);
+  color: var(--text);
+}
+.voice-dock-spacer {
+  width: 36px;
+  height: 36px;
+  flex: none;
 }
 @media (hover: hover) and (pointer: fine) {
   .voice-dock-cancel:hover {
@@ -2218,13 +2308,21 @@
   }
 }
 @media (pointer: coarse) {
-  .voice-dock-cancel {
-    min-width: 44px;
-    min-height: 44px;
+  .voice-dock:not(.is-mobile-stage) .voice-dock-cancel {
+    min-width: 40px;
+    min-height: 40px;
   }
-  .voice-dock-done,
-  .voice-dock-action {
-    min-height: 44px;
+  .voice-dock:not(.is-mobile-stage) .voice-dock-done,
+  .voice-dock:not(.is-mobile-stage) .voice-dock-action {
+    min-height: 38px;
+    padding: 0 14px;
+  }
+  .voice-dock.is-mobile-stage .voice-dock-cancel {
+    width: 38px;
+    height: 38px;
+  }
+  .voice-dock.is-mobile-stage .voice-dock-done {
+    height: 38px;
     padding: 0 14px;
   }
 }

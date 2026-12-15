@@ -22,6 +22,7 @@ import { getInputModality, readSafeAreaInsets, triggerHaptic } from "../shell/en
 import { getKeyboardState, isEditableElement } from "../shell/keyboard.ts";
 import { isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
 import { BottomSheet, rubberBandOffset } from "./BottomSheet.tsx";
+import { HoverCardLayer, hoverCard } from "./HoverCard.tsx";
 import { watchSingleTouch } from "./single-touch.ts";
 
 export interface MenuItem {
@@ -1462,6 +1463,11 @@ function Tooltips() {
         clear();
         return;
       }
+      // Suppress background tooltips while a HoverCard is open unless hovering a control inside the card itself.
+      if (hoverCard.isOpen() && !el.closest(".hcard")) {
+        clear();
+        return;
+      }
       if (el === activeEl) return;
       clear();
       activeEl = el;
@@ -2089,6 +2095,7 @@ export const OverlayLayer = memo(function OverlayLayer() {
       <OverlayStackLayer />
       <OverlayToastLayer />
       <Tooltips />
+      <HoverCardLayer />
     </>,
     document.body,
   );

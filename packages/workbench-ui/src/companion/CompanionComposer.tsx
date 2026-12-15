@@ -862,9 +862,11 @@ export const CompanionComposer = memo(function CompanionComposer({
       const bodyText = [trimmed, ...snippets.map(formatSnippetForPrompt)].filter(Boolean).join("\n\n");
       const composedText = replyQuote ? formatQuotedMessage(replyQuote, bodyText) : bodyText;
       if ((!composedText && readyAttachments.length === 0) || sending || disabled || uploading) return;
-      if (voiceDictation.phase === "listening" || voiceDictation.phase === "starting") {
-        voiceDictation.cancel();
+      if (voiceDictation.phase === "listening") {
+        voiceDictation.finish();
+        return;
       }
+      if (voiceDictation.phase === "starting" || voiceDictation.phase === "transcribing") return;
       setSending(true);
       setComposerError(null);
       try {
@@ -937,7 +939,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       text,
       uploading,
       visibleStageContext,
-      voiceDictation.cancel,
+      voiceDictation.finish,
       voiceDictation.phase,
     ],
   );
@@ -1305,6 +1307,7 @@ export const CompanionComposer = memo(function CompanionComposer({
           data-empty={isEmpty ? "true" : undefined}
           data-compact={isMobile && compact && voiceDictation.phase === "idle" ? "auto" : "off"}
           data-expanded={isMobile && compact && compactExpanded ? "true" : undefined}
+          data-voice-phase={voiceDictation.phase !== "idle" ? voiceDictation.phase : undefined}
           data-has-draft={text.trim().length > 0 ? "true" : undefined}
           data-has-materials={hasExplicitMaterials ? "true" : undefined}
           data-has-blocked={composerError ? "true" : undefined}

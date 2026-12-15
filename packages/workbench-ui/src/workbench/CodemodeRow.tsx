@@ -7,6 +7,8 @@ import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { ActivityLabel } from "../ui/ActivityLabel.tsx";
 import { Collapsible } from "../ui/Collapsible.tsx";
+import { useHoverCard } from "../ui/HoverCard.tsx";
+import { ToolCallHoverPeek } from "./HoverPeeks.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import {
   compactNestedToolName,
@@ -273,6 +275,21 @@ export const CodemodeRow = memo(function CodemodeRow({
   const primarySummary = callsSummary?.primary ?? scriptPreview ?? item.title;
   const secondarySummary = callsSummary?.secondary ?? null;
   const fullTooltip = secondarySummary ? `${primarySummary} · ${secondarySummary}` : primarySummary;
+  const { triggerProps: cmHoverProps } = useHoverCard({
+    key: `codemode-peek:${item.id}`,
+    disabled: open,
+    side: "auto",
+    size: "wide",
+    ariaLabel: fullTooltip,
+    render: (ctx) => (
+      <ToolCallHoverPeek
+        item={item}
+        actions={actions}
+        onExpandInline={hasDetailContent ? onToggle : undefined}
+        ctx={ctx}
+      />
+    ),
+  });
 
   const openPathChip = (rawPath: string, line?: number | null, external?: boolean) => {
     const target = resolveToolPathTarget(rawPath, external, actions.agent.workspaceId, actions.workspaces);
@@ -299,6 +316,7 @@ export const CodemodeRow = memo(function CodemodeRow({
         aria-expanded={hasDetailContent ? open : undefined}
         data-status={running ? "running" : failed ? "failed" : undefined}
         onClick={hasDetailContent ? onToggle : undefined}
+        {...cmHoverProps}
       >
         <span className="tool-ico" data-running={running ? "true" : undefined}>
           <ThreadIcon kind="code" live={running} failed={failed} />
@@ -306,7 +324,7 @@ export const CodemodeRow = memo(function CodemodeRow({
         <span className="v">
           <ActivityLabel active={running && live}>{t("tool.codemode.label")}</ActivityLabel>
         </span>
-        <span className="tg cm-summary" title={fullTooltip}>
+        <span className="tg cm-summary" title={open ? fullTooltip : undefined}>
           <span className="cm-summary-primary">{primarySummary}</span>
           {secondarySummary ? <span className="cm-summary-arg">{secondarySummary}</span> : null}
         </span>
