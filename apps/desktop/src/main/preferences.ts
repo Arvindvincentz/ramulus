@@ -114,7 +114,7 @@ export function defaultDesktopShellPreferences(platform: NodeJS.Platform = proce
     launchAtLogin: false,
     quickEntryShortcut: defaultQuickEntryShortcut(platform),
     updateChannel: "stable",
-    updateMode: "auto",
+    updateMode: "notify",
     updatePausedUntil: 0,
     showTrayCount: true,
     keepAwakeMode: "off",
@@ -285,7 +285,7 @@ function readUpdatePolicy(raw: Record<string, unknown>, fallback: DesktopShellPr
     updateMode:
       updateMode === "auto" || updateMode === "notify" || updateMode === "manual"
         ? updateMode
-        : (fallback.updateMode ?? "auto"),
+        : (fallback.updateMode ?? "notify"),
     updatePausedUntil:
       typeof updatePausedUntil === "number" && Number.isSafeInteger(updatePausedUntil) && updatePausedUntil >= 0
         ? Math.min(updatePausedUntil, Date.now() + 7 * 24 * 60 * 60 * 1000)
@@ -362,7 +362,9 @@ export function loadDesktopUpdateHistory(desktopData: string): DesktopUpdateHist
       typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= now;
     return {
       ...(validTime(data.checkedAt) ? { checkedAt: data.checkedAt } : {}),
-      ...(typeof data.ready?.key === "string" && validTime(data.ready.at) ? { ready: data.ready } : {}),
+      ...(data.channel === "stable" || data.channel === "beta" ? { channel: data.channel } : {}),
+      ...(typeof data.pending === "string" ? { pending: data.pending } : {}),
+      ...(typeof data.reviewed === "string" ? { reviewed: data.reviewed } : {}),
       ...(typeof data.dismissed === "string" ? { dismissed: data.dismissed } : {}),
     };
   } catch {

@@ -343,6 +343,7 @@ const bridge: RamulusDesktopBridge = {
     updater: {
       status: () => ipcRenderer.invoke("ramulus:desktop-updater-status"),
       check: () => ipcRenderer.invoke("ramulus:desktop-updater-check"),
+      download: (channel, version) => ipcRenderer.invoke("ramulus:desktop-updater-download", channel, version),
       install: () => ipcRenderer.invoke("ramulus:desktop-updater-install"),
       dismiss: () => ipcRenderer.invoke("ramulus:desktop-updater-dismiss"),
       onStatus: (listener) => {

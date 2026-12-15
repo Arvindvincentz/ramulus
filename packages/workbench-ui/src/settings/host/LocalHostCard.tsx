@@ -699,7 +699,9 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
           ? "run"
           : "";
 
-  const issue = operation?.steps.find((step) => step.failure)?.failure;
+  const blocked = status?.upgradeBlock ?? operation?.steps.find((step) => step.failure);
+  const issue = blocked?.failure;
+  const space = blocked?.space;
   const canRecheckStorage = issue === "storage_full" && (actions.includes("start") || actions.includes("restart"));
   const hasPrimaryActions = Boolean(
     !canRecheckStorage && (actions.length > 0 || (status && actions.length === 0 && operation?.settled !== false)),
@@ -823,7 +825,15 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
           {issue && (
             <div className="set-note err" role="status">
               <Icon name="info" cls="sm" />
-              <span>{t(issue === "storage_full" ? "host.freeSpace" : "host.checkData")}</span>
+              <span>
+                {space
+                  ? t("host.migrationSpace", {
+                      required: space.requiredMiB.toLocaleString(locale),
+                      available: space.availableMiB.toLocaleString(locale),
+                      shortfall: (space.requiredMiB - space.availableMiB).toLocaleString(locale),
+                    })
+                  : t(issue === "storage_full" ? "host.freeSpace" : "host.checkData")}
+              </span>
               {canRecheckStorage && (
                 <button
                   type="button"

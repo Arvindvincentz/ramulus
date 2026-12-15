@@ -239,17 +239,20 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     prodUpdater.setPolicy({ updateChannel: "beta" });
     expect(prodUpdater.status().channel).toBe("beta");
 
-    const finalStatus = await prodUpdater.check();
+    expect(await prodUpdater.check()).toMatchObject({ state: "available", shouldNotify: true });
+    expect(states).not.toContain("downloading");
+    expect(prodUpdater.install()).toBe(false);
+    const finalStatus = await prodUpdater.download("beta", "0.2.0");
     expect(fakeAutoUpdater.channel).toBe("beta");
     expect(fakeAutoUpdater.allowPrerelease).toBe(true);
     expect(fakeAutoUpdater.allowDowngrade).toBe(false);
-    expect(finalStatus).toEqual({
+    expect(finalStatus).toMatchObject({
       state: "downloaded",
       currentVersion: "0.1.0",
       availableVersion: "0.2.0",
       progressPercent: 100,
       urgency: "normal",
-      shouldNotify: false,
+      shouldNotify: true,
       channel: "beta",
     });
     expect(states).toContain("checking");
@@ -290,7 +293,8 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       await vi.advanceTimersByTimeAsync(59_999);
       expect(backend.checkForUpdates).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(update.status()).toMatchObject({ state: "downloaded", shouldNotify: false });
+      expect(update.status()).toMatchObject({ state: "available", shouldNotify: true });
+      expect(backend.downloadUpdate).not.toHaveBeenCalled();
       expect(backend.autoInstallOnAppQuit).toBe(false);
       expect(update.installOnQuit()).toBe(false);
 
@@ -304,8 +308,10 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       expect(await update.check()).toMatchObject({
         urgency: "important",
         releaseSummary: "Restore reconnect",
-        shouldNotify: true,
+        shouldNotify: false,
       });
+      expect(backend.downloadUpdate).not.toHaveBeenCalled();
+      expect((await update.download("stable", "0.2.0")).state).toBe("downloaded");
       expect(update.dismiss().shouldNotify).toBe(false);
       update.setPolicy({ updateChannel: "stable", updateMode: "manual" });
       await vi.advanceTimersByTimeAsync(hours(48));
@@ -313,10 +319,11 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       expect(backend.autoInstallOnAppQuit).toBe(false);
       expect(update.installOnQuit()).toBe(false);
       update.setPolicy({ updateChannel: "stable", updateMode: "auto" });
-      expect(update.installOnQuit()).toBe(true);
-      expect(backend.autoRunAppAfterInstall).toBe(false);
+      expect(update.installOnQuit()).toBe(false);
+      expect(update.install()).toBe(true);
+      expect(backend.autoRunAppAfterInstall).toBe(true);
       expect(backend.quitAndInstall).toHaveBeenCalledOnce();
-      expect(backend.quitAndInstall).toHaveBeenCalledWith(false, false);
+      expect(backend.quitAndInstall).toHaveBeenCalledWith(false, true);
       update.stop();
     } finally {
       vi.useRealTimers();
@@ -352,7 +359,8 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
       initialPolicy: { updateChannel: "beta" },
       loadAutoUpdater: async () => backend,
     });
-    const beta = update.check();
+    await update.check();
+    const beta = update.download("beta", "0.2.0-beta.1");
     await downloading;
     update.setPolicy({ updateChannel: "stable" });
     const stable = update.check();
