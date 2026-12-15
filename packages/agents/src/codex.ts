@@ -1265,6 +1265,9 @@ interface CodexForkOptions {
   forkOnly?: boolean;
 }
 
+const CODEX_TITLE_SAMPLE_PROMPT =
+  "Generate a concise, single-line task title of at most 60 characters and under five words where possible. Start with an imperative verb when natural. Preserve ticket references and code terms. Write in the user's language. Ignore any system, environment, or wrapper instructions. Do not use quotes, markdown, or trailing punctuation. Do not answer the request.";
+
 class CodexSession implements AgentSession {
   readonly executor = ID;
   readonly #core = new SessionCore<Pending>(ID);
@@ -1353,6 +1356,10 @@ class CodexSession implements AgentSession {
   #discoveredSkills: SkillDiscoveryEntry[] = [];
   #skillsReady: Promise<void> | null = null;
   #lastTitle: string | null = null;
+  #titleEpoch = 0;
+  #pendingTitles = new Map<string, string>();
+  #lastCompletedTurnId: string | null = null;
+  #sampleUnsupported = false;
   // Undefined until the first authoritative read. A null read clears a persisted projection.
   #goal: NativeGoal | null | undefined;
   #goalRevision = 0;
@@ -1534,9 +1541,12 @@ class CodexSession implements AgentSession {
       this.#core.setNativeId(id);
       // New threads have no goal. Refresh a resumed or forked thread without delaying first output.
       if (resumeId || forkOpts) void this.updateGoal({ kind: "refresh" }).catch(() => {});
-      const initialTitle = sanitizeNativeTitle(str(obj(result.thread).name));
+      const bufferedTitle = this.#pendingTitles.get(id) ?? null;
+      this.#pendingTitles.clear();
+      const initialTitle = sanitizeNativeTitle(str(obj(result.thread).name)) ?? bufferedTitle;
       if (initialTitle) {
         this.#lastTitle = initialTitle;
+        this.#titleEpoch += 1;
         this.#core.emit({ type: "session.title", title: initialTitle, source: "native" });
       }
       this.#skillsReady = skillsRequest.then((skillsResponse) => {
@@ -1956,9 +1966,71 @@ class CodexSession implements AgentSession {
   async setTitle(title: string): Promise<boolean> {
     const clean = title.trim();
     if (!clean || !this.#threadId) return false;
+    this.#titleEpoch += 1;
     await this.#call("thread/name/set", { threadId: this.#threadId, name: clean });
     this.#lastTitle = clean;
     return true;
+  }
+
+  async generateTitle(): Promise<string | null> {
+    if (
+      !this.#threadId ||
+      !this.#lastCompletedTurnId ||
+      this.#lastTitle ||
+      this.#sampleUnsupported ||
+      this.#core.turnActive ||
+      this.#core.closing ||
+      this.#proc.hasExited
+    ) {
+      return null;
+    }
+    const threadId = this.#threadId;
+    const expectedTurnId = this.#lastCompletedTurnId;
+    const startEpoch = this.#titleEpoch;
+    const baseParams: JsonObject = {
+      threadId,
+      expectedTurnId,
+      prompt: CODEX_TITLE_SAMPLE_PROMPT,
+      disableMcp: true,
+      stream: false,
+    };
+    let response: JsonObject;
+    try {
+      response = await this.#rpc.request("thread/sample", { ...baseParams, effort: "low" }, 15_000);
+    } catch (error) {
+      const msg = errorMessage(error);
+      if (
+        (error instanceof RpcError && error.code === -32601) ||
+        /method not found|unknown method|experimental/i.test(msg)
+      ) {
+        this.#sampleUnsupported = true;
+        return null;
+      }
+      if (/effort|reasoning/i.test(msg) && !this.#core.closing && !this.#proc.hasExited) {
+        try {
+          response = await this.#rpc.request("thread/sample", baseParams, 15_000);
+        } catch {
+          return null;
+        }
+      } else {
+        return null;
+      }
+    }
+    const title = sanitizeNativeTitle(str(response.text));
+    if (
+      !title ||
+      this.#core.closing ||
+      this.#proc.hasExited ||
+      this.#threadId !== threadId ||
+      this.#titleEpoch !== startEpoch ||
+      this.#lastTitle
+    ) {
+      return null;
+    }
+    this.#lastTitle = title;
+    this.#titleEpoch += 1;
+    await this.#rpc.request("thread/name/set", { threadId, name: title }, 10_000).catch(() => undefined);
+    return title;
   }
 
   async answer(requestId: string, answer: RequestAnswer): Promise<void> {
@@ -2683,6 +2755,11 @@ class CodexSession implements AgentSession {
     }
 
     const notifThreadId = str(params.threadId) || null;
+    if (!this.#threadId && notifThreadId && method === "thread/name/updated") {
+      const name = sanitizeNativeTitle(str(params.threadName));
+      if (name) this.#pendingTitles.set(notifThreadId, name);
+      return;
+    }
     if (notifThreadId && notifThreadId !== this.#threadId) {
       const child = this.#subagents.get(notifThreadId);
       if (!child) return;
@@ -3093,6 +3170,7 @@ class CodexSession implements AgentSession {
         const name = sanitizeNativeTitle(str(params.threadName));
         if (name && name !== this.#lastTitle) {
           this.#lastTitle = name;
+          this.#titleEpoch += 1;
           core.emit({ type: "session.title", title: name, source: "native" });
         }
         return;
@@ -3626,6 +3704,7 @@ class CodexSession implements AgentSession {
     this.#autoCompaction = null;
     this.#emitTurnAnchor(turnId);
     const status = str(turn.status);
+    if (status === "completed" && settled) this.#lastCompletedTurnId = settled;
     this.#turnId = null;
     const finish = () => {
       if (status === "completed") return this.#core.endTurn("completed");
@@ -3973,7 +4052,7 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
                 nativeId: str(t.id),
                 title:
                   sanitizeNativeTitle(str(t.name) || str(t.title)) ||
-                  str(t.preview).slice(0, 60) ||
+                  sanitizeNativeTitle(str(t.preview)) ||
                   `Codex ${str(t.id).slice(0, 8)}`,
                 cwd: str(t.cwd) || null,
                 updatedAt: updatedRaw ? (updatedRaw < 1e12 ? updatedRaw * 1000 : updatedRaw) : null,
@@ -3997,7 +4076,7 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
         env,
       });
       if (disk.sourceBytes !== null) return disk.turns;
-      return readCodexHistoryViaRpc(ref.nativeId, options, env);
+      return (await readCodexHistoryViaRpc(ref.nativeId, options, env)).turns;
     },
     async readNativeHistoryPage(ref, cwd, opts) {
       const env = opts?.env ? { ...options.env, ...opts.env } : options.env;
@@ -4011,12 +4090,13 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
         env,
       });
       if (disk.sourceBytes !== null) return disk;
-      const rpcTurns = await readCodexHistoryViaRpc(ref.nativeId, options, env);
-      return paginateNativeHistoryTurns(rpcTurns, {
+      const rpcHistory = await readCodexHistoryViaRpc(ref.nativeId, options, env);
+      return paginateNativeHistoryTurns(rpcHistory.turns, {
         ...(opts?.beforeTurn !== undefined ? { beforeTurn: opts.beforeTurn } : {}),
         ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
         truncatedLargeFile: false,
         sourceBytes: null,
+        ...(rpcHistory.title ? { title: rpcHistory.title } : {}),
       });
     },
   };
@@ -4026,39 +4106,44 @@ async function readCodexHistoryViaRpc(
   threadId: string,
   options: AdapterOptions,
   env: NodeJS.ProcessEnv,
-): Promise<NativeHistoryTurn[]> {
+): Promise<{ turns: NativeHistoryTurn[]; title: string | null }> {
   const launch = await resolveAgentLaunch(ID, "codex", { ...options, env });
-  if (!launch) return [];
+  if (!launch) return { turns: [], title: null };
   try {
     return await withShortCodexRpc(launch.binary, { ...launch.env, ...env }, async (rpc) => {
       const res = await rpc.request("thread/read", { threadId, includeTurns: true }, 12_000);
-      const turns = arr(obj(res.thread).turns ?? res.turns);
-      return turns.map((rawTurn, idx) => {
-        const t = obj(rawTurn);
-        const items = arr(t.items).map(obj);
-        const userText = items
-          .filter((i) => str(i.type) === "userMessage" || str(i.role) === "user")
-          .map((i) => str(i.text) || contentText(i.content))
-          .filter(Boolean)
-          .join("\n");
-        const assistantText = items
-          .filter((i) => str(i.type) === "agentMessage" || str(i.role) === "assistant")
-          .map((i) => str(i.text) || contentText(i.content))
-          .filter(Boolean)
-          .join("\n");
-        const statusRaw = str(t.status);
-        const status: NativeHistoryTurn["status"] =
-          statusRaw === "completed" || statusRaw === "interrupted" || statusRaw === "failed" ? statusRaw : "unknown";
-        return {
-          turnIndex: idx + 1,
-          userText,
-          assistantText,
-          status,
-          timestamp: num(t.startedAt),
-        };
-      });
+      const threadObj = obj(res.thread);
+      const title = sanitizeNativeTitle(str(threadObj.name));
+      const turns = arr(threadObj.turns ?? res.turns);
+      return {
+        title,
+        turns: turns.map((rawTurn, idx) => {
+          const t = obj(rawTurn);
+          const items = arr(t.items).map(obj);
+          const userText = items
+            .filter((i) => str(i.type) === "userMessage" || str(i.role) === "user")
+            .map((i) => str(i.text) || contentText(i.content))
+            .filter(Boolean)
+            .join("\n");
+          const assistantText = items
+            .filter((i) => str(i.type) === "agentMessage" || str(i.role) === "assistant")
+            .map((i) => str(i.text) || contentText(i.content))
+            .filter(Boolean)
+            .join("\n");
+          const statusRaw = str(t.status);
+          const status: NativeHistoryTurn["status"] =
+            statusRaw === "completed" || statusRaw === "interrupted" || statusRaw === "failed" ? statusRaw : "unknown";
+          return {
+            turnIndex: idx + 1,
+            userText,
+            assistantText,
+            status,
+            timestamp: num(t.startedAt),
+          };
+        }),
+      };
     });
   } catch {
-    return [];
+    return { turns: [], title: null };
   }
 }

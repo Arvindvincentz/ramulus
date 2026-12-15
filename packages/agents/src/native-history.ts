@@ -11,6 +11,7 @@ import {
   type NativeHistoryTurn,
   type ScannedNativeSession,
   sanitizeNativeTitle,
+  stripInjectedPromptEnvelopes,
   type ToolKind,
 } from "@ramulus/core";
 import {
@@ -2365,8 +2366,9 @@ async function discoverGrokTarget(
       const nativeId = summary?.nativeId || item.sessionDirName;
       const cwd = summary?.cwd || decodeGrokCwdDir(item.cwdDirName);
       const explicitTitle = summary?.title ?? null;
-      const previewSource = firstUserPrompt || explicitTitle || "";
-      const titleSource = explicitTitle || firstUserPrompt || "";
+      const cleanPrompt = firstUserPrompt ? stripInjectedPromptEnvelopes(firstUserPrompt) : "";
+      const previewSource = cleanPrompt || explicitTitle || "";
+      const titleSource = explicitTitle || cleanPrompt || "";
       const title = titleSource ? cleanSingleLine(titleSource, 100) : defaultTitleFor("grok", nativeId);
       const preview = previewSource ? cleanSingleLine(previewSource, 240) : null;
       const updatedAt = Math.max(Math.trunc(item.file.mtimeMs), summary?.updatedAt ?? 0);
@@ -2546,10 +2548,13 @@ async function discoverClaudeTarget(
         tailParsed?.agentName ??
         parsed.agentName ??
         null;
-      const previewSource =
-        parsed.firstUserPrompt || tailParsed?.lastPrompt || parsed.lastPrompt || explicitTitle || "";
+      const cleanFirstPrompt = parsed.firstUserPrompt ? stripInjectedPromptEnvelopes(parsed.firstUserPrompt) : "";
+      const cleanLastPrompt =
+        (tailParsed?.lastPrompt ? stripInjectedPromptEnvelopes(tailParsed.lastPrompt) : "") ||
+        (parsed.lastPrompt ? stripInjectedPromptEnvelopes(parsed.lastPrompt) : "");
+      const previewSource = cleanFirstPrompt || cleanLastPrompt || explicitTitle || "";
       const preview = previewSource ? cleanSingleLine(previewSource, 240) : null;
-      const titleSource = explicitTitle || parsed.firstUserPrompt || tailParsed?.lastPrompt || parsed.lastPrompt || "";
+      const titleSource = explicitTitle || cleanFirstPrompt || cleanLastPrompt || "";
       const title = titleSource ? cleanSingleLine(titleSource, 100) : defaultTitleFor("claude", nativeId);
       const updatedAt = Math.trunc(file.mtimeMs);
       const createdAt = parsed.createdAt ?? Math.trunc(file.birthtimeMs || file.mtimeMs);
@@ -2703,9 +2708,10 @@ async function discoverCodexTarget(
 
       const nativeId = parsed.nativeId || provisionalId;
       const indexEntry = indexMap.get(nativeId) ?? indexed;
-      const threadName = indexEntry?.threadName ?? null;
-      const titleSource = threadName || parsed.firstUserPrompt || "";
-      const previewSource = parsed.firstUserPrompt || threadName || "";
+      const threadName = sanitizeNativeTitle(indexEntry?.threadName);
+      const cleanPrompt = parsed.firstUserPrompt ? stripInjectedPromptEnvelopes(parsed.firstUserPrompt) : "";
+      const titleSource = threadName || cleanPrompt || "";
+      const previewSource = cleanPrompt || threadName || "";
 
       const title = titleSource ? cleanSingleLine(titleSource, 100) : defaultTitleFor("codex", nativeId);
       const preview = previewSource ? cleanSingleLine(previewSource, 240) : null;
@@ -2848,8 +2854,10 @@ async function discoverPiTarget(
       }
 
       const resolvedId = parsed.nativeId || extractPiIdFromName(file.filePath);
-      const titleSource = explicitName || parsed.firstUserPrompt || "";
-      const previewSource = parsed.firstUserPrompt || explicitName || "";
+      const cleanExplicitName = sanitizeNativeTitle(explicitName);
+      const cleanPrompt = parsed.firstUserPrompt ? stripInjectedPromptEnvelopes(parsed.firstUserPrompt) : "";
+      const titleSource = cleanExplicitName || cleanPrompt || "";
+      const previewSource = cleanPrompt || cleanExplicitName || "";
       const title = titleSource ? cleanSingleLine(titleSource, 100) : defaultTitleFor("pi", resolvedId);
       const preview = previewSource ? cleanSingleLine(previewSource, 240) : null;
       const updatedAt = Math.trunc(file.mtimeMs);

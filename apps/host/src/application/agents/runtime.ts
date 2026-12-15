@@ -51,6 +51,7 @@ import {
   type StreamDelta,
   sameLibraryHook,
   sanitizeNativeTitle,
+  stripInjectedPromptEnvelopes,
   stripRedundantEditToolInput,
   type ToolOutputChunk,
   type Turn,
@@ -2793,12 +2794,12 @@ export class AgentRuntime {
       const pendingAdoptionRefreshAt = currentAdoption?.promptContextRefreshPending
         ? (currentAdoption.adoptedAt ?? null)
         : null;
-      const inlineAdoptionPrefix =
+      const inlineAdoptionContext =
         currentAdoption?.promptContextRefreshPending &&
         r.sessionAdoptionFingerprint !== null &&
         r.sessionAdoptionFingerprint !== currentAdoptionFp &&
         currentAdoption.instructions.trim().length > 0
-          ? `<ramulus-library-context>\n${currentAdoption.instructions.trim()}\n</ramulus-library-context>\n\n`
+          ? `<ramulus-library-context>\n${currentAdoption.instructions.trim()}\n</ramulus-library-context>`
           : "";
       const carriedBoundaryTurnId = carriedToInject?.bundle.upToTurnId ?? speculativeBundle?.upToTurnId ?? null;
       const priorCarryPlan = selectPriorInterruptedTurns({
@@ -2844,7 +2845,11 @@ export class AgentRuntime {
           ? formatCarriedContextEnvelope(speculativeBundle, userPromptWithPrior)
           : userPromptWithPrior;
       const turnInput: TurnInput = {
-        text: inlineAdoptionPrefix ? `${inlineAdoptionPrefix}${baseTurnText}` : baseTurnText,
+        text: inlineAdoptionContext
+          ? baseTurnText
+            ? `${baseTurnText}\n\n${inlineAdoptionContext}`
+            : inlineAdoptionContext
+          : baseTurnText,
         mentions: input.mentions,
         ...(combinedAttachments.length ? { attachments: combinedAttachments } : {}),
       };
@@ -2860,7 +2865,7 @@ export class AgentRuntime {
       if (r.turn === active && !active.undeliveredFromAdapter) {
         active.nativeDelivered = true;
       }
-      if (inlineAdoptionPrefix && r.session === session) {
+      if (inlineAdoptionContext && r.session === session) {
         r.sessionAdoptionFingerprint = currentAdoptionFp;
       }
       const markStarted = !this.closing && r.turn === active && Boolean(this.scheduling);
@@ -4509,14 +4514,13 @@ export class AgentRuntime {
           ? "auto"
           : (info.capabilities.permissionModes[0] ?? "ask");
     const importedNativeTitle = sanitizeNativeTitle(title) ?? sanitizeNativeTitle(historyPageTitle);
+    const fallbackHistoryTitle = history[0]?.userText
+      ? stripInjectedPromptEnvelopes(history[0].userText).replace(/\s+/gu, " ").trim().slice(0, 60)
+      : "";
     const agent: Agent = {
       id: agentId,
       workspaceId,
-      title:
-        importedNativeTitle ||
-        title?.trim() ||
-        history[0]?.userText.slice(0, 60) ||
-        `${info.name} ${nativeId.slice(0, 8)}`,
+      title: importedNativeTitle || fallbackHistoryTitle || `${info.name} ${nativeId.slice(0, 8)}`,
       titleSource: importedNativeTitle ? "native" : "default",
       executor,
       model: history.find((h) => h.model)?.model ?? null,
@@ -5797,11 +5801,12 @@ export class AgentRuntime {
           );
           return { userText: u?.text ?? null, assistantText: a?.text ?? null };
         })();
-    if (!firstUserText) return;
+    const cleanUserText = firstUserText ? stripInjectedPromptEnvelopes(firstUserText).trim() : "";
+    if (!cleanUserText && !assistantPreview) return;
 
     this.generatingTitles.add(agentId);
     try {
-      const generated = await session.generateTitle(firstUserText, assistantPreview);
+      const generated = await session.generateTitle(cleanUserText, assistantPreview);
       if (!generated || this.closing) return;
       const latest = this.repo.agent(agentId);
       if (
