@@ -4,6 +4,7 @@
 import {
   COMPUTER_DIRECT_STUN_URL,
   COMPUTER_FRAME_HEADER_BYTES,
+  COMPUTER_FRAME_HEADER_BYTES_V2,
   COMPUTER_FRAME_MAX_BYTES,
   COMPUTER_STREAM_PACKET_AUDIO,
   COMPUTER_STREAM_PACKET_CONTROL,
@@ -11,14 +12,17 @@ import {
   COMPUTER_STREAM_PACKET_HEADER_BYTES,
   COMPUTER_STREAM_PACKET_MEDIA,
   COMPUTER_WS_FLOW_PROTOCOL,
+  COMPUTER_WS_FLOW_PROTOCOL_V2,
   ComputerAttachBrowserResult,
   type ComputerAudioFrame,
   ComputerAuditEvent,
   type ComputerBinaryFrameMeta,
   ComputerClipboardReadResult,
   ComputerClipboardWriteResult,
+  ComputerControlBatchResult,
   ComputerControlEnvelope,
   ComputerCurtainResult,
+  ComputerDirectMediaCandidate,
   ComputerDisplayLaunchResult,
   ComputerDisplayWindow,
   ComputerFileTransferRecord,
@@ -40,7 +44,7 @@ import {
   ComputerTurnCredentials,
   type CursorPoseBinary,
   decodeComputerAudioFrame,
-  decodeComputerFrameHeader,
+  decodeComputerFrameHeaderAny,
   decodeComputerStreamPacket,
   decodeCursorPoseBinary,
   encodeComputerStreamPacket,
@@ -189,6 +193,8 @@ export const ComputerStreamTicket = z.object({
   ticket: z.string().min(1),
   expiresAt: z.number().int().positive(),
   wsPath: z.string().min(1),
+  fallbackWsPath: z.string().min(1).optional(),
+  directCandidates: z.array(ComputerDirectMediaCandidate).optional(),
 });
 export type ComputerStreamTicket = z.infer<typeof ComputerStreamTicket>;
 
@@ -273,6 +279,7 @@ export interface ComputerStreamConnection {
   sendControl(envelope: ComputerControlEnvelope): Promise<void>;
   sendPose(pose: CursorPoseBinary): void;
   sendTelemetry?(telemetry: Omit<Extract<ComputerControlEnvelope, { type: "stream.telemetry" }>, "type">): void;
+  markFramePresented?(frameSeq: number, decodeUs?: number): void;
   reconfigure(opts: Omit<Extract<ComputerControlEnvelope, { type: "stream.reconfigure" }>, "type">): Promise<void>;
   requestIdr(reason?: "loss" | "seek" | "reconnect"): Promise<void>;
   close(): void;
@@ -924,11 +931,15 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         reject(error: Error): void;
       };
       const MAX_IN_FLIGHT_RELIABLE_INPUTS = 12;
+      const MAX_HTTP_CONTROL_BATCH = 16;
       const inputQueue: QueuedInput[] = [];
       let inputGen = 0;
       let inFlightInputs = 0;
       let inFlightPointerMoves = 0;
       let inFlightWheels = 0;
+      let httpControlBatchSupported = true;
+      let lastPresentedFrameSeq: number | undefined;
+      let lastPresentedDecodeUs: number | undefined;
       const pendingInputReplies = new Map<number, { seq: number; finish(error?: Error): void }>();
 
       function inputsBusy(): boolean {
@@ -985,9 +996,65 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         // Ordered reliable transports (Local WS, WebRTC DataChannel) pipeline up to 12
         // discrete inputs (keystrokes, clicks, pointer down/up, drags) while bounding
         // continuous `pointer_move` and `wheel` to 1 in-flight so bursts coalesce in
-        // `inputQueue` instead of flooding WAN RTTs. HTTP stays sequential (1 in-flight).
-        const maxConcurrency =
-          activeSendControl && activeSendControl !== sendHttpControl ? MAX_IN_FLIGHT_RELIABLE_INPUTS : 1;
+        // `inputQueue` instead of flooding WAN RTTs.
+        // Over HTTP Relay, batch up to 16 coalesced ordered inputs per RTT via `control-batch` (T11).
+        const isHttpSender = !activeSendControl || activeSendControl === sendHttpControl;
+        if (isHttpSender && httpControlBatchSupported && inFlightInputs === 0 && inputQueue.length > 1) {
+          const batch = inputQueue.splice(0, MAX_HTTP_CONTROL_BATCH);
+          const gen = inputGen;
+          inFlightInputs++;
+          void sendHttpControlBatch(batch.map((b) => b.envelope))
+            .then(
+              (result) => {
+                const bySeq = new Map(result.results.map((r) => [r.seq, r.outcome]));
+                for (const item of batch) {
+                  const outcome = bySeq.get(item.envelope.seq);
+                  if (outcome?.ok) {
+                    if (gen === inputGen) {
+                      const a = item.envelope.action;
+                      if (a.kind === "pointer_down") heldInputs.add(`pointer:${a.button}`);
+                      if (a.kind === "pointer_up") heldInputs.delete(`pointer:${a.button}`);
+                      if (a.kind === "key_down") heldInputs.add(`key:${a.code ?? a.key}`);
+                      if (a.kind === "key_up") heldInputs.delete(`key:${a.code ?? a.key}`);
+                    }
+                    item.resolve();
+                  } else {
+                    const code = outcome && !outcome.ok ? outcome.code : "input_aborted";
+                    const message = outcome && !outcome.ok ? outcome.message : "Computer control batch aborted";
+                    const err = Object.assign(new Error(message), { code });
+                    item.reject(err);
+                    if (gen === inputGen) {
+                      const lostAuthority =
+                        code === "lease_inactive" || code === "input_unknown" || code === "target_lost";
+                      if (item.envelope.action.kind !== "pointer_move" || lostAuthority) {
+                        clearInputs(err, !lostAuthority);
+                      }
+                    }
+                  }
+                }
+              },
+              (error) => {
+                const failure = error instanceof Error ? error : new Error(String(error));
+                const status = "status" in failure ? Number((failure as { status?: unknown }).status) : undefined;
+                if (status === 404 || status === 405) {
+                  // Older Host without `control-batch`: disable batching and replay queued items sequentially.
+                  httpControlBatchSupported = false;
+                  inputQueue.unshift(...batch);
+                  return;
+                }
+                for (const item of batch) item.reject(failure);
+                if (gen === inputGen) clearInputs(failure, false);
+              },
+            )
+            .finally(() => {
+              inFlightInputs = Math.max(0, inFlightInputs - 1);
+              if (inputQueue.length > 0 && !closed) drainInputs();
+              notifyInputDrain?.();
+              if (routeChangePending && !inputsBusy()) changeRoute();
+            });
+          return;
+        }
+        const maxConcurrency = !isHttpSender ? MAX_IN_FLIGHT_RELIABLE_INPUTS : 1;
         while (inFlightInputs < maxConcurrency && inputQueue.length > 0) {
           const head = inputQueue[0];
           if (!head) break;
@@ -1235,16 +1302,14 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         if (payload.byteLength === 0) return; // Ignore zero-length keepalive frames
         if (packetType === COMPUTER_STREAM_PACKET_MEDIA) {
           if (payload.byteLength < COMPUTER_FRAME_HEADER_BYTES) return;
-          const meta = decodeComputerFrameHeader(payload);
+          const meta = decodeComputerFrameHeaderAny(payload);
           if (!meta) return;
+          const headerBytes = meta.version === 2 ? COMPUTER_FRAME_HEADER_BYTES_V2 : COMPUTER_FRAME_HEADER_BYTES;
           if (meta.geometryEpoch !== lastEpoch) {
             lastEpoch = meta.geometryEpoch;
             callbacks.onGeometryEpoch?.(meta.geometryEpoch);
           }
-          const mediaPayload = payload.subarray(
-            COMPUTER_FRAME_HEADER_BYTES,
-            COMPUTER_FRAME_HEADER_BYTES + meta.payloadLen,
-          );
+          const mediaPayload = payload.subarray(headerBytes, headerBytes + meta.payloadLen);
           if (mediaPayload.byteLength !== meta.payloadLen) return;
           reconnectAttempt = 0;
           callbacks.onFrame({ meta, payload: mediaPayload });
@@ -1276,10 +1341,30 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           if (rawType === 0x00 || rawType === 0x05) return;
         }
         // Raw RMC2 frame fallback
-        const meta = decodeComputerFrameHeader(data);
+        const meta = decodeComputerFrameHeaderAny(data);
         if (meta) {
           return emitPacket(COMPUTER_STREAM_PACKET_MEDIA, data);
         }
+      }
+
+      async function sendHttpControlBatch(
+        items: StreamInput[],
+        signal = lifetime.signal,
+      ): Promise<ComputerControlBatchResult> {
+        const bodyItems = items.map((env) => ({
+          seq: env.seq,
+          leaseId: env.leaseId,
+          ...(env.preserveHostPointer !== undefined ? { preserveHostPointer: env.preserveHostPointer } : {}),
+          action: env.action,
+        }));
+        const response = await deps.request(ComputerRoutes.controlBatch(sessionId), {
+          method: "POST",
+          body: JSON.stringify({ items: bodyItems }),
+          signal,
+          retry: false,
+        });
+        const res: unknown = await response.json();
+        return ComputerControlBatchResult.parse(res);
       }
 
       async function sendHttpControl(env: ComputerControlEnvelope, signal = lifetime.signal): Promise<void> {
@@ -1297,44 +1382,32 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         }
       }
 
-      async function connectLocalWs(signal: AbortSignal, base: URL): Promise<void> {
-        if (!WsCtor) throw new Error("WebSocket is not available in this environment");
-        const routeKind = deps.getRouteKind?.() ?? null;
-        const ticket = await postJson(ComputerStreamTicket, ComputerRoutes.streamTicket(sessionId), {}, signal);
-        if (signal.aborted) return;
-        const url = viewerSocketUrl(base, ticket.wsPath).toString();
-        const ws = new WsCtor(url, [
-          ...(options.getPlaybackFpsLimit ||
-          routeKind === "lan" ||
-          routeKind === "tailscale" ||
-          !isLoopbackHostname(base.hostname)
-            ? [COMPUTER_WS_FLOW_PROTOCOL]
-            : []),
-          "ramulus-computer-v2",
-          `ramulus-stream-ticket.${ticket.ticket}`,
-        ]);
-        ws.binaryType = "arraybuffer";
-
-        await new Promise<void>((resolve, reject) => {
+      function openWebSocketWithTimeout(
+        url: string,
+        protocols: string[],
+        signal: AbortSignal,
+        timeoutMs: number,
+      ): Promise<WebSocket> {
+        if (!WsCtor) return Promise.reject(new Error("WebSocket is not available in this environment"));
+        return new Promise<WebSocket>((resolve, reject) => {
           if (signal.aborted) {
+            reject(new DOMException("Aborted", "AbortError"));
+            return;
+          }
+          const ws = new WsCtor(url, protocols);
+          ws.binaryType = "arraybuffer";
+          let settled = false;
+          const timeout = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
             try {
               ws.close();
             } catch {
               // ignore
             }
-            reject(new DOMException("Aborted", "AbortError"));
-            return;
-          }
-          let opened = false;
-          const timeout = setTimeout(() => {
-            cleanup();
-            try {
-              ws.close();
-            } catch {
-              // The browser may already have closed the socket.
-            }
             reject(new Error("WebSocket stream connection timed out"));
-          }, iceBudgetMs);
+          }, timeoutMs);
           const cleanup = () => {
             clearTimeout(timeout);
             ws.removeEventListener("open", onOpen);
@@ -1343,59 +1416,146 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             signal.removeEventListener("abort", onAbort);
           };
           const onOpen = () => {
-            opened = true;
+            if (settled) return;
+            settled = true;
             cleanup();
-            resolve();
+            resolve(ws);
           };
           const onError = () => {
-            if (!opened) {
-              cleanup();
-              reject(new Error("WebSocket stream connection failed"));
-            }
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error("WebSocket stream connection failed"));
           };
           const onEarlyClose = () => {
-            if (!opened) {
-              cleanup();
-              reject(new Error("WebSocket stream closed before opening"));
-            }
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new Error("WebSocket stream closed before opening"));
           };
           const onAbort = () => {
-            if (!opened) {
-              cleanup();
-              try {
-                ws.close();
-              } catch {
-                // ignore
-              }
-              reject(new DOMException("Aborted", "AbortError"));
+            if (settled) return;
+            settled = true;
+            cleanup();
+            try {
+              ws.close();
+            } catch {
+              // ignore
             }
+            reject(new DOMException("Aborted", "AbortError"));
           };
           ws.addEventListener("open", onOpen);
           ws.addEventListener("error", onError);
           ws.addEventListener("close", onEarlyClose);
           signal.addEventListener("abort", onAbort, { once: true });
         });
+      }
+
+      function filterEligibleDirectCandidates(
+        candidates: readonly ComputerDirectMediaCandidate[] | undefined,
+      ): ComputerDirectMediaCandidate[] {
+        if (!candidates?.length) return [];
+        const pageProtocol =
+          typeof globalThis.location === "object" && typeof globalThis.location?.protocol === "string"
+            ? globalThis.location.protocol
+            : "";
+        const isHttpsPage = pageProtocol === "https:";
+        const rank = (kind: ComputerDirectMediaCandidate["kind"]) => (kind === "loopback" ? 0 : kind === "lan" ? 1 : 2);
+        return [...candidates]
+          .filter((c) => {
+            // Browsers block ws:// from https:// pages except loopback (RFC / secure context rule).
+            if (isHttpsPage && c.url.startsWith("ws://") && c.kind !== "loopback") return false;
+            return true;
+          })
+          .sort((a, b) => rank(a.kind) - rank(b.kind));
+      }
+
+      async function connectLocalWs(signal: AbortSignal, base: URL): Promise<void> {
+        if (!WsCtor) throw new Error("WebSocket is not available in this environment");
+        const routeKind = deps.getRouteKind?.() ?? null;
+        const ticket = await postJson(ComputerStreamTicket, ComputerRoutes.streamTicket(sessionId), {}, signal);
+        if (signal.aborted) return;
+
+        const wantFlow =
+          Boolean(options.getPlaybackFpsLimit) ||
+          routeKind === "lan" ||
+          routeKind === "tailscale" ||
+          !isLoopbackHostname(base.hostname);
+        const directProtocols = [
+          COMPUTER_WS_FLOW_PROTOCOL_V2,
+          COMPUTER_WS_FLOW_PROTOCOL,
+          "ramulus-computer-v2",
+          `ramulus-stream-ticket.${ticket.ticket}`,
+        ];
+        const fallbackProtocols = [
+          ...(wantFlow ? [COMPUTER_WS_FLOW_PROTOCOL] : []),
+          "ramulus-computer-v2",
+          `ramulus-stream-ticket.${ticket.ticket}`,
+        ];
+
+        const eligibleDirect = filterEligibleDirectCandidates(ticket.directCandidates);
+        let ws: WebSocket | null = null;
+
+        // Race eligible Rust Direct WS candidates concurrently (1500ms budget); first open wins,
+        // slower sockets are closed cleanly, and any HTTPS/firewall failure falls back seamlessly.
+        if (eligibleDirect.length > 0) {
+          const raceAbort = new AbortController();
+          const onOuterAbort = () => raceAbort.abort();
+          signal.addEventListener("abort", onOuterAbort, { once: true });
+          const raceTimeoutMs = Math.min(iceBudgetMs, 1_500);
+          try {
+            ws = await Promise.any(
+              eligibleDirect.map((cand) =>
+                openWebSocketWithTimeout(cand.url, directProtocols, raceAbort.signal, raceTimeoutMs).then((opened) => {
+                  if (raceAbort.signal.aborted) {
+                    try {
+                      opened.close();
+                    } catch {
+                      // ignore
+                    }
+                    throw new Error("Lost direct candidate race");
+                  }
+                  raceAbort.abort();
+                  return opened;
+                }),
+              ),
+            );
+          } catch {
+            ws = null;
+          } finally {
+            signal.removeEventListener("abort", onOuterAbort);
+          }
+        }
+
+        if (!ws) {
+          if (signal.aborted) return;
+          const fallbackUrl = viewerSocketUrl(base, ticket.fallbackWsPath ?? ticket.wsPath).toString();
+          ws = await openWebSocketWithTimeout(fallbackUrl, fallbackProtocols, signal, iceBudgetMs);
+        }
 
         if (signal.aborted) {
           ws.close();
           return;
         }
 
+        const socket = ws;
         activeTransport = "local_ws";
 
         const sendWsControl = (env: ComputerControlEnvelope) =>
-          ws.send(encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CONTROL, textEncoder.encode(JSON.stringify(env))));
+          socket.send(
+            encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CONTROL, textEncoder.encode(JSON.stringify(env))),
+          );
         activeSendControl = async (env) => {
-          if (ws.readyState === 1) {
+          if (socket.readyState === 1) {
             await sendOnReliableChannel(env, () => sendWsControl(env));
           } else {
             await sendHttpControl(env);
           }
         };
         activeSendPose = (pose) => {
-          if (ws.readyState === 1) {
+          if (socket.readyState === 1) {
             try {
-              ws.send(encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CURSOR_POSE, encodeCursorPoseBinary(pose)));
+              socket.send(encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CURSOR_POSE, encodeCursorPoseBinary(pose)));
             } catch {
               // Socket closed concurrently; onWsClose handles recovery.
             }
@@ -1405,32 +1565,38 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         let ackTimer: ReturnType<typeof setTimeout> | null = null;
         let receivedSinceAck = 0;
         let pendingAck: number | undefined;
+        const isFlowV2 = socket.protocol === COMPUTER_WS_FLOW_PROTOCOL_V2;
+        const isFlowV1 = socket.protocol === COMPUTER_WS_FLOW_PROTOCOL;
         const flushAck = () => {
           if (ackTimer !== null) clearTimeout(ackTimer);
           ackTimer = null;
           const frameSeq = pendingAck;
           pendingAck = undefined;
           receivedSinceAck = 0;
-          if (frameSeq === undefined || closed || ws.readyState !== 1) return;
+          if (frameSeq === undefined || closed || socket.readyState !== 1) return;
           try {
-            ws.send(
-              encodeComputerStreamPacket(
-                COMPUTER_STREAM_PACKET_CONTROL,
-                textEncoder.encode(
-                  JSON.stringify({
-                    type: "stream.frame_ack",
-                    frameSeq,
-                    playbackFpsLimit: options.getPlaybackFpsLimit?.(),
-                  }),
-                ),
-              ),
+            const payload = isFlowV2
+              ? {
+                  type: "frame_ack",
+                  frameSeq,
+                  ...(lastPresentedFrameSeq !== undefined ? { presentedFrameSeq: lastPresentedFrameSeq } : {}),
+                  ...(lastPresentedDecodeUs !== undefined ? { decodeUs: lastPresentedDecodeUs } : {}),
+                  playbackFpsLimit: options.getPlaybackFpsLimit?.(),
+                }
+              : {
+                  type: "stream.frame_ack",
+                  frameSeq,
+                  playbackFpsLimit: options.getPlaybackFpsLimit?.(),
+                };
+            socket.send(
+              encodeComputerStreamPacket(COMPUTER_STREAM_PACKET_CONTROL, textEncoder.encode(JSON.stringify(payload))),
             );
           } catch {
             // Socket closed concurrently; onWsClose handles recovery.
           }
         };
         const acknowledge = (frameSeq: number | undefined) => {
-          if (closed || frameSeq === undefined || ws.protocol !== COMPUTER_WS_FLOW_PROTOCOL) return;
+          if (closed || frameSeq === undefined || (!isFlowV1 && !isFlowV2)) return;
           pendingAck = frameSeq;
           receivedSinceAck++;
           if (receivedSinceAck >= 2) flushAck();
@@ -1465,16 +1631,16 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         const onWsError = () => {
           callbacks.onError?.(new Error("Computer WebSocket stream error"));
         };
-        ws.addEventListener("message", onMessage);
-        ws.addEventListener("close", onWsClose);
-        ws.addEventListener("error", onWsError);
+        socket.addEventListener("message", onMessage);
+        socket.addEventListener("close", onWsClose);
+        socket.addEventListener("error", onWsError);
         activeTeardown = () => {
           if (ackTimer !== null) clearTimeout(ackTimer);
-          ws.removeEventListener("message", onMessage);
-          ws.removeEventListener("close", onWsClose);
-          ws.removeEventListener("error", onWsError);
+          socket.removeEventListener("message", onMessage);
+          socket.removeEventListener("close", onWsClose);
+          socket.removeEventListener("error", onWsError);
           try {
-            ws.close();
+            socket.close();
           } catch {
             // ignore
           }
@@ -1483,7 +1649,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         callbacks.onTransportChange?.("local_ws");
         if (!closed) {
           startRttProbes(async (env) => {
-            if (ws.readyState === 1) sendWsControl(env);
+            if (socket.readyState === 1) sendWsControl(env);
           });
         }
         // A shared capture may already be running when this viewer joins.
@@ -1508,10 +1674,17 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             : { iceServers: upgrade ? [{ urls: COMPUTER_DIRECT_STUN_URL }] : [] },
         );
         pc.addTransceiver("video", { direction: "recvonly" });
+        try {
+          pc.addTransceiver("audio", { direction: "recvonly" });
+        } catch {
+          // Some mock or restricted RTCPeerConnection implementations only advertise video
+        }
         const controlDc = pc.createDataChannel("control", { ordered: true });
         const telemetryDc = pc.createDataChannel("telemetry", { ordered: false, maxRetransmits: 0 });
+        const detailDc = pc.createDataChannel("detail", { ordered: true });
         telemetryDc.binaryType = "arraybuffer";
         controlDc.binaryType = "arraybuffer";
+        detailDc.binaryType = "arraybuffer";
 
         let iceTimer: ReturnType<typeof setTimeout> | null = null;
         let onIceCheck: (() => void) | null = null;
@@ -1532,11 +1705,14 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         };
 
         const pendingTrack: { event?: RTCTrackEvent } = {};
+        const pendingAudioTracks: RTCTrackEvent[] = [];
         let notifyTrack: (() => void) | undefined;
         const onTrack = (ev: RTCTrackEvent) => {
           if (activeTransport === "webrtc") {
             reconnectAttempt = 0;
             callbacks.onTrack?.(ev.track, ev.streams?.[0]);
+          } else if (ev.track.kind === "audio") {
+            pendingAudioTracks.push(ev);
           } else {
             pendingTrack.event = ev;
             notifyTrack?.();
@@ -1584,6 +1760,11 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           }
           try {
             telemetryDc.close();
+          } catch {
+            // ignore
+          }
+          try {
+            detailDc.close();
           } catch {
             // ignore
           }
@@ -1744,8 +1925,25 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             else handleWirePacketBuffer(bytes);
           }
         };
+        const handleDetailDcMessage = (ev: MessageEvent) => {
+          if (!(ev.data instanceof ArrayBuffer)) return;
+          const bytes = new Uint8Array(ev.data);
+          const meta = decodeComputerFrameHeaderAny(bytes);
+          if (meta) {
+            const headerBytes = meta.version === 2 ? COMPUTER_FRAME_HEADER_BYTES_V2 : COMPUTER_FRAME_HEADER_BYTES;
+            if (bytes.byteLength >= headerBytes + meta.payloadLen) {
+              callbacks.onFrame({
+                meta,
+                payload: bytes.subarray(headerBytes, headerBytes + meta.payloadLen),
+              });
+              return;
+            }
+          }
+          handleWirePacketBuffer(bytes);
+        };
         controlDc.addEventListener("message", handleDcMessage);
         telemetryDc.addEventListener("message", handleDcMessage);
+        detailDc.addEventListener("message", handleDetailDcMessage);
 
         activeSendControl = async (env) => {
           if (controlDc.readyState === "open") {
@@ -1814,6 +2012,7 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           clearTimeout(expiry);
           controlDc.removeEventListener("message", handleDcMessage);
           telemetryDc.removeEventListener("message", handleDcMessage);
+          detailDc.removeEventListener("message", handleDetailDcMessage);
           disposePeer();
           upgrade?.controller.abort();
         };
@@ -1832,6 +2031,9 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           reconnectAttempt = 0;
           const { track, streams } = pendingTrack.event;
           callbacks.onTrack?.(track, streams?.[0]);
+        }
+        for (const audioEv of pendingAudioTracks.splice(0)) {
+          callbacks.onTrack?.(audioEv.track, audioEv.streams?.[0]);
         }
         // Handle connection state transitions that happened between ICE connect and listener registration.
         onStateChange();
@@ -2393,6 +2595,10 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
             ...telemetry,
             ...(streamRttMs !== null && completedProbe ? { rttMs: streamRttMs, probeSeq: completedProbe } : {}),
           }).catch(() => {});
+        },
+        markFramePresented(frameSeq, decodeUs) {
+          lastPresentedFrameSeq = frameSeq;
+          if (decodeUs !== undefined) lastPresentedDecodeUs = Math.max(0, Math.round(decodeUs));
         },
         async reconfigure(opts) {
           const envelope = { type: "stream.reconfigure", ...opts } as const;

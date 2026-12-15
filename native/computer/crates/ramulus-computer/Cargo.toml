@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 tokio = { workspace = true }
+bytes = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
@@ -23,6 +24,11 @@ ramulus-computer-core = { path = "../ramulus-computer-core" }
 ramulus-computer-contract = { path = "../ramulus-computer-contract" }
 ramulus-computer-runtime = { path = "../ramulus-computer-runtime" }
 ramulus-computer-overlay = { path = "../ramulus-computer-overlay" }
+ramulus-media-core = { path = "../ramulus-media-core" }
+ramulus-media-rtc = { path = "../ramulus-media-rtc" }
+ramulus-media-transport = { path = "../ramulus-media-transport" }
+ramulus-media-browser = { path = "../ramulus-media-browser" }
+ramulus-relay-core = { path = "../ramulus-relay-core" }
 async-trait = "0.1"
 base64 = { workspace = true }
 uuid = { workspace = true }

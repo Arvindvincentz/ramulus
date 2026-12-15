@@ -7,6 +7,10 @@ import pcmWorkletUrl from "./computer-pcm-worklet.js?url&no-inline";
 export interface ComputerAudioPlayer {
   unlock(): void;
   setEnabled(enabled: boolean): void;
+  /** Bind a live WebRTC Opus audio MediaStreamTrack (str0m native audio path). */
+  setMediaStreamTrack(track: MediaStreamTrack | null, stream?: MediaStream): void;
+  /** Decode and play a raw 48 kHz Opus packet (WebCodecs AudioDecoder path). */
+  pushOpusFrame(opusPacket: Uint8Array, timestampUs: number, sampleRate?: number, channels?: number): void;
   pushFrame(frame: ComputerAudioFrame): void;
   dispose(): void;
 }
@@ -25,6 +29,10 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
   let nextPlayAt = 0;
   let enabled = false;
   let disposed = false;
+  let mediaStreamSource: MediaStreamAudioSourceNode | null = null;
+  let activeAudioTrack: MediaStreamTrack | null = null;
+  let audioElement: HTMLAudioElement | null = null;
+  let opusDecoder: AudioDecoder | null = null;
   const scheduled = new Set<AudioBufferSourceNode>();
   const clearScheduled = () => {
     for (const source of scheduled) {
@@ -33,6 +41,36 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
     }
     scheduled.clear();
     nextPlayAt = 0;
+  };
+  const detachMediaTrack = () => {
+    activeAudioTrack = null;
+    if (mediaStreamSource) {
+      try {
+        mediaStreamSource.disconnect();
+      } catch {
+        // ignore
+      }
+      mediaStreamSource = null;
+    }
+    if (audioElement) {
+      try {
+        audioElement.pause();
+        audioElement.srcObject = null;
+      } catch {
+        // ignore
+      }
+      audioElement = null;
+    }
+  };
+  const closeOpusDecoder = () => {
+    if (opusDecoder) {
+      try {
+        if (opusDecoder.state !== "closed") opusDecoder.close();
+      } catch {
+        // ignore
+      }
+      opusDecoder = null;
+    }
   };
 
   const initWorklet = (ac: AudioContext, targetGain: GainNode) => {
@@ -106,11 +144,98 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
       if (gain && ctx) {
         gain.gain.setTargetAtTime(enabled ? 1 : 0, ctx.currentTime, 0.008);
       }
+      if (audioElement) {
+        audioElement.muted = !enabled;
+        if (enabled) void audioElement.play?.().catch(() => {});
+      }
       if (!enabled) {
         clearScheduled();
         workletNode?.port.postMessage({ type: "reset" });
-        if (ctx && ctx.state === "running") {
+        if (ctx && ctx.state === "running" && !mediaStreamSource) {
           void ctx.suspend().catch(() => {});
+        }
+      }
+    },
+    setMediaStreamTrack(track, stream) {
+      if (disposed) return;
+      if (track === activeAudioTrack) return;
+      detachMediaTrack();
+      if (!track) return;
+      activeAudioTrack = track;
+      const ms = stream ?? new MediaStream([track]);
+      const ac = ensureContext(48_000);
+      if (ac && gain && typeof ac.createMediaStreamSource === "function") {
+        try {
+          mediaStreamSource = ac.createMediaStreamSource(ms);
+          mediaStreamSource.connect(gain);
+          if (enabled && ac.state === "suspended") void ac.resume().catch(() => {});
+          return;
+        } catch {
+          // Fall through to HTMLAudioElement playback
+        }
+      }
+      if (typeof document !== "undefined") {
+        const el = document.createElement("audio");
+        el.autoplay = true;
+        el.muted = !enabled;
+        el.srcObject = ms;
+        if (enabled) void el.play?.().catch(() => {});
+        audioElement = el;
+      }
+    },
+    pushOpusFrame(opusPacket, timestampUs, sampleRate = 48_000, channels = 2) {
+      if (disposed || !enabled || opusPacket.byteLength === 0) return;
+      if (typeof AudioDecoder === "undefined" || typeof EncodedAudioChunk === "undefined") return;
+      const ac = ensureContext(sampleRate);
+      if (!ac || !gain) return;
+      if (!opusDecoder || opusDecoder.state === "closed") {
+        try {
+          opusDecoder = new AudioDecoder({
+            output: (audioData) => {
+              try {
+                if (disposed || !enabled || !ctx || !gain || ctx.state !== "running") return;
+                const ch = Math.max(1, Math.min(2, audioData.numberOfChannels || channels));
+                const frames = audioData.numberOfFrames;
+                if (frames <= 0) return;
+                const buf = ctx.createBuffer(ch, frames, audioData.sampleRate || sampleRate);
+                for (let c = 0; c < ch; c++) {
+                  const plane = new Float32Array(frames);
+                  audioData.copyTo(plane, { planeIndex: c, format: "f32-planar" });
+                  buf.copyToChannel(plane, c);
+                }
+                const now = ctx.currentTime;
+                if (nextPlayAt < now || nextPlayAt - now > MAX_LATENCY_SEC) {
+                  clearScheduled();
+                  nextPlayAt = now + TARGET_LEAD_SEC;
+                }
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                src.connect(gain);
+                src.onended = () => {
+                  if (scheduled.delete(src)) src.disconnect();
+                };
+                src.start(nextPlayAt);
+                scheduled.add(src);
+                nextPlayAt += buf.duration;
+              } finally {
+                audioData.close();
+              }
+            },
+            error: () => {
+              closeOpusDecoder();
+            },
+          });
+          opusDecoder.configure({ codec: "opus", sampleRate, numberOfChannels: channels });
+        } catch {
+          closeOpusDecoder();
+          return;
+        }
+      }
+      if (opusDecoder.state === "configured") {
+        try {
+          opusDecoder.decode(new EncodedAudioChunk({ type: "key", timestamp: timestampUs, data: opusPacket }));
+        } catch {
+          // ignore malformed packet
         }
       }
     },
@@ -173,6 +298,8 @@ export function createComputerAudioPlayer(): ComputerAudioPlayer {
       disposed = true;
       enabled = false;
       clearScheduled();
+      detachMediaTrack();
+      closeOpusDecoder();
       if (workletNode) {
         try {
           workletNode.port.close();

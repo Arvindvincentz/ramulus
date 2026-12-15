@@ -116,6 +116,7 @@ pub mod ipc;
 pub mod ipc_v2;
 pub mod key_pacing;
 pub mod launch_guard;
+pub mod lease_fastpath;
 pub mod mcp_result;
 pub mod page;
 pub mod paths;

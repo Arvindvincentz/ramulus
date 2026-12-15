@@ -1,5 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { BROWSER_FRAME_LIMIT, BrowserFrameReader, encodeBrowserFrame } from "./browser-stream.ts";
+import {
+  BROWSER_DEESCALATE_IDLE_MS,
+  BROWSER_FRAME_LIMIT,
+  BrowserFrameReader,
+  BrowserMotionEscalator,
+  encodeBrowserFrame,
+  encodeBrowserVideoFrame,
+} from "./browser-stream.ts";
 
 it("reassembles independent frames across chunk boundaries and skips heartbeats", () => {
   const first = new Uint8Array([1, 2, 3]);
@@ -18,6 +25,64 @@ it("reassembles independent frames across chunk boundaries and skips heartbeats"
       [last, 820, 1180],
     ]);
   }
+});
+
+it("multiplexes JPEG still frames and H.264 IDR/delta video frames backwards-compatibly", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const idr = new Uint8Array([0, 0, 0, 1, 0x67, 0x64, 0, 0x2a, 0, 0, 0, 1, 0x65, 0x88]);
+  const delta = new Uint8Array([0, 0, 0, 1, 0x41, 0x9a]);
+  const stream = new Uint8Array([
+    ...encodeBrowserFrame(jpeg, 1440, 900),
+    ...encodeBrowserVideoFrame(idr, 1440, 900, true),
+    ...encodeBrowserVideoFrame(delta, 1440, 900, false),
+  ]);
+  const emit = vi.fn();
+  const reader = new BrowserFrameReader();
+  for (let i = 0; i < stream.length; i += 3) {
+    reader.pushWithMeta(stream.subarray(i, i + 3), emit);
+  }
+  expect(emit.mock.calls).toEqual([
+    [jpeg, 1440, 900, { codec: "jpeg", isKeyframe: true }],
+    [idr, 1440, 900, { codec: "h264", isKeyframe: true }],
+    [delta, 1440, 900, { codec: "h264", isKeyframe: false }],
+  ]);
+});
+
+it("escalates BrowserMotionEscalator on sustained motion or scroll bursts and settles crisp JPEG after 350ms idle", () => {
+  const esc = new BrowserMotionEscalator();
+  // Legacy clients stay in still_jpeg even at 60 FPS
+  for (let t = 0; t <= 400; t += 20) {
+    expect(esc.recordFrame(t, false).mode).toBe("still_jpeg");
+  }
+
+  esc.reset();
+  // Brief 2-frame hover does not flap to H.264
+  expect(esc.recordFrame(100, true).mode).toBe("still_jpeg");
+  expect(esc.recordFrame(150, true).mode).toBe("still_jpeg");
+
+  // Sustained >=10 FPS motion over >=250ms escalates cleanly
+  let escalated = false;
+  for (const t of [220, 290, 360]) {
+    const tr = esc.recordFrame(t, true);
+    if (tr.changed && tr.mode === "dynamic_h264") escalated = true;
+  }
+  expect(escalated).toBe(true);
+  expect(esc.currentMode).toBe("dynamic_h264");
+
+  // Before idle threshold -> remains in dynamic_h264
+  expect(esc.checkIdle(360 + BROWSER_DEESCALATE_IDLE_MS - 10).mode).toBe("dynamic_h264");
+
+  // After 350ms stillness -> de-escalates to still_jpeg + signals crisp settle frame
+  const settled = esc.checkIdle(360 + BROWSER_DEESCALATE_IDLE_MS);
+  expect(settled).toMatchObject({ mode: "still_jpeg", changed: true, needsCrispSettleFrame: true });
+
+  // Rapid wheel scroll burst escalates immediately on second frame
+  esc.recordWheel(2000);
+  esc.recordWheel(2030);
+  esc.recordFrame(2040, true);
+  const wheelEsc = esc.recordFrame(2060, true);
+  expect(wheelEsc.mode).toBe("dynamic_h264");
+  expect(wheelEsc.changed).toBe(true);
 });
 
 it("rejects oversized lengths before receiving the body", () => {

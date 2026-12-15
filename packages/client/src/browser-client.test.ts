@@ -1,4 +1,4 @@
-import { BROWSER_STREAM_TYPE, BrowserRoutes, encodeBrowserFrame } from "@ramulus/core";
+import { BROWSER_STREAM_TYPE, BrowserRoutes, encodeBrowserFrame, encodeBrowserVideoFrame } from "@ramulus/core";
 import { expect, it, vi } from "vitest";
 import { createBrowserClient } from "./browser-client.ts";
 
@@ -271,4 +271,81 @@ it("cancels a silent stream, then resumes screenshot fallback without delaying c
     stream.close();
     vi.useRealTimers();
   }
+});
+
+it("negotiates H.264 capabilities, demultiplexes binary H.264 + JPEG frames, and surfaces stream_mode", async () => {
+  const sent: string[] = [];
+  let wsInstance: FakeWs | null = null;
+  class FakeWs extends EventTarget {
+    binaryType = "blob";
+    readyState = 0;
+    url: string;
+    constructor(url: string) {
+      super();
+      this.url = url;
+      wsInstance = this;
+    }
+    send(data: string) {
+      sent.push(data);
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  const client = createBrowserClient({
+    baseUrl: "http://127.0.0.1:4317",
+    request: async (path) => {
+      if (path.includes("stream-ticket")) {
+        return Response.json({
+          id: "t-1",
+          sessionId: "s",
+          wsPath: BrowserRoutes.stream("s"),
+          expiresAt: Date.now() + 60_000,
+        });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  const onFrame = vi.fn();
+  const onStreamMode = vi.fn();
+  const conn = client.connectStream!(
+    "s",
+    { onFrame, onStreamMode },
+    { WebSocketImpl: FakeWs as unknown as typeof WebSocket },
+  );
+  conn.sendCapabilities?.({ h264: true });
+  await vi.waitFor(() => expect(wsInstance).not.toBeNull());
+  wsInstance!.readyState = 1;
+  wsInstance!.dispatchEvent(new Event("open"));
+  expect(sent).toEqual([JSON.stringify({ type: "capabilities", h264: true })]);
+
+  wsInstance!.dispatchEvent(
+    new MessageEvent("message", { data: JSON.stringify({ type: "stream_mode", mode: "dynamic_h264", fps: 60 }) }),
+  );
+  expect(onStreamMode).toHaveBeenCalledWith({ mode: "dynamic_h264", fps: 60 });
+
+  const idr = new Uint8Array([0, 0, 0, 1, 0x67, 0x64, 0, 0x2a, 0, 0, 0, 1, 0x65, 0x88]);
+  const delta = new Uint8Array([0, 0, 0, 1, 0x41, 0x9a]);
+  const jpeg = new Uint8Array([
+    0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0xd0, 0x05, 0x00, 0x01, 0x01, 0x11, 0x00, 0xff, 0xd9,
+  ]);
+  wsInstance!.dispatchEvent(
+    new MessageEvent("message", { data: encodeBrowserVideoFrame(idr, 1280, 720, true).buffer }),
+  );
+  wsInstance!.dispatchEvent(
+    new MessageEvent("message", { data: encodeBrowserVideoFrame(delta, 1280, 720, false).buffer }),
+  );
+  wsInstance!.dispatchEvent(new MessageEvent("message", { data: encodeBrowserFrame(jpeg, 1280, 720).buffer }));
+
+  expect(onFrame).toHaveBeenCalledTimes(3);
+  expect(onFrame.mock.calls[0]?.[0]).toMatchObject({
+    h264: idr,
+    isKeyframe: true,
+    mime: "video/h264",
+    viewportWidth: 1280,
+    viewportHeight: 720,
+  });
+  expect(onFrame.mock.calls[1]?.[0]).toMatchObject({ h264: delta, isKeyframe: false, mime: "video/h264" });
+  expect(onFrame.mock.calls[2]?.[0]).toMatchObject({ jpeg, mime: "image/jpeg", width: 1280, height: 720 });
+  conn.close();
 });

@@ -8,11 +8,11 @@
 
 - **产品与扩展标识：** 产品名称为 **Ramulus Computer**，Host 扩展 ID 为 `computer`（`contractVersion: 1`），二进制为 `ramulus-computer`，环境变量统一使用 `RAMULUS_COMPUTER_*` 前缀，Wayland 窗口几何辅助插件为 `winrects@ramulus`，自适应叠层光标主题为 `ramulus.adaptive`。
 - **上游署名与历史债清净：** `native/computer/` 原生 Rust 驱动基于 [`trycua/cua`](https://github.com/trycua/cua) 采用 MIT 许可的 `libs/cua-driver/rust` 核心（基线 `v0.75.2`，Copyright (c) 2025 Cua AI, Inc.）独立 Fork 并重命名演化。所有上游 MIT 版权声明完整保留在 [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md)。Ramulus 为独立开源项目，与 Cua AI, Inc. 无从属或背书关系；同时彻底移除第三方商标、遥测、自更新、UniFFI 绑定（`uniffi.toml`）、外部感知客户端（`perception_client*`）、`CUA_DRIVER_*` 环境变量及 `~/.cua-driver/config.json` 运行时配置依赖。
-- **100% Permissive 许可红线：** `native/computer/` 与 `apps/host`（含纯 TS WebRTC 库 `werift` 与 `ws`）中的所有依赖与资源必须严格保持 MIT 兼容（`MIT`、`MIT-0`、`Apache-2.0`、`Apache-2.0 WITH LLVM-exception`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Zlib`、`BSL-1.0`、`CC0-1.0`、`0BSD`、`Unicode-3.0`、`CDLA-Permissive-2.0`、`OpenSSL`），并通过 `cargo-deny`（`native/computer/deny.toml`）与 `native/computer/scripts/check-licenses.mjs` 自动化门禁校验：
+- **100% Permissive 许可红线：** `native/computer/` 与 `apps/host`（含纯 Rust WebRTC `str0m` + `dimpl` + `str0m-rust-crypto`、纯 Rust `rusty-opus` BSD-3-Clause 与 `ws`）中的所有依赖与资源必须严格保持 MIT 兼容（`MIT`、`MIT-0`、`Apache-2.0`、`Apache-2.0 WITH LLVM-exception`、`BSD-2-Clause`、`BSD-3-Clause`、`ISC`、`Zlib`、`BSL-1.0`、`CC0-1.0`、`0BSD`、`Unicode-3.0`、`Unlicense`），并通过 `cargo-deny`（`native/computer/deny.toml`）与 `native/computer/scripts/check-licenses.mjs` 自动化门禁校验：
 
 | 保留并重构集成（MIT 兼容核心） | 强制剔除或替换 |
 | --- | --- |
-| `ramulus-computer-contract`、`ramulus-computer-core`、`ramulus-computer-runtime`、`ramulus-computer-macos`、`ramulus-computer-windows`、`ramulus-computer-linux`、`ramulus-computer-uia`、`ramulus-computer-overlay`、`ramulus-computer-motion`、`ramulus-computer` 守护进程与 CLI | `cua-perception` 与 OmniParser/YOLO 模型（**AGPL-3.0-only**，彻底剔除） |
+| `ramulus-computer-contract`、`ramulus-computer-core`、`ramulus-computer-runtime`、`ramulus-computer-macos`、`ramulus-computer-windows`、`ramulus-computer-linux`、`ramulus-computer-uia`、`ramulus-computer-overlay`、`ramulus-computer-motion`、`ramulus-media-core`、`ramulus-media-rtc`、`ramulus-media-transport`、`ramulus-media-browser`、`ramulus-relay-core`、`ramulus-computer` 守护进程与 CLI | `cua-perception` 与 OmniParser/YOLO 模型（**AGPL-3.0-only**，彻底剔除）；JS `werift`（已退役并由原生 Rust `str0m` 取代） |
 | 全平台原生后端：macOS（AX、ScreenCaptureKit、VideoToolbox、`CGVirtualDisplay`）、Windows（Win32、UIA、D3D11/WGC、Media Foundation）、Linux（PipeWire、X11 MIT-SHM + `XDamage`、动态加载 `libva`/NVENC、AT-SPI、`winrects@ramulus`） | Cua Spaces 与 `cua-driver-bench`（**FSL-1.1-MIT**，彻底剔除） |
 | 常驻 UDS / Windows Named Pipe JSON-RPC 2.0 + 二进制 Media Pipe | `uniffi` 绑定（`uniffi.toml`，**MPL-2.0**，彻底剔除） |
 | 纯 MIT/标准库路径解析、Host 下发 `daemon.configure` 与矢量/系统徽章渲染 | `dirs`（传递依赖 `option-ext` 为 **MPL-2.0**，替换）；内嵌 `Inter` 字体（**OFL-1.1**，替换） |
@@ -31,29 +31,19 @@
 
 Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个统一内核：
 
-1. **Rust 侧统一 `StreamEngine` 与薄 `NativeVideoSource` 后端（`ramulus-computer-core/src/stream_engine.rs`）：**
-   - 唯一一份 `StreamEngine` 负责多订阅者引用计数扇出、VFR 动态节拍（`0–60` / `120` FPS，静止 `0 FPS`）、脏区跳过、**默认 650 ms 静止无损锐化补帧（`LOSSLESS_REFRESH`，可通过 `losslessDelayMs` 在 `50–5000 ms` 间配置）**、画面稳定后按需补发放大区域的 **ROI 高清帧（`ROI_REFRESH`）**、ABR 码率反馈、`geometryEpoch` 原子打标、32 字节 `RMC2` 帧头封包，以及 **30 秒无观看自动释放编码器**（空闲时 `0%` GPU、`< 0.2%` CPU）。
+1. **统一 Rust 媒体内核（`ramulus-media-core`、`ramulus-media-rtc`、`ramulus-media-transport`）与薄 `NativeVideoSource` 后端（`ramulus-computer-core/src/stream_engine.rs`）：**
+   - 唯一一份零拷贝 `StreamEngine` + `SubscriberHub` 调度器负责按订阅者能力掩码按需开关无损 PNG 与音频编码、`RenditionGraph`（单次 OS 采集 → 最多 2 路按需硬编 + 零额外编码预览 Tap + 10 秒空闲释放）、`ResolutionFpsScheduler`（macOS Smooth 动态将 Retina H.264 `2880×1800` 缩放至 `1728×1080@120` 并保留 HEVC `2880×1800@120`，带 1.5 秒防抖）、统一 `BweController`（220 ms 稳定高 RTT 零误降级）、原像素 BGRA 清晰细节补帧（`LOSSLESS_REFRESH`/`ROI_REFRESH`/`CLEAR_DETAIL`，SIMD BGRA→RGB）、原子 `geometryEpoch` 打标、`RMC2 v2` 64 字节帧头（兼容 v1 32 字节），以及 **30 秒空闲编码器释放**。
    - 三端 crate 仅实现薄 `NativeVideoSource` Trait：
-     - **macOS（`ramulus-computer-macos`）：** 单路持久化 `SCStream`（窗口 `desktopIndependentWindow` 或虚拟屏 `SCDisplay`）与 `damage_watch` 合并；NV12 `CVPixelBuffer` 零拷贝直入 VideoToolbox `VTCompressionSession`（`RealTime = true`、`PrioritizeEncodingSpeedOverQuality = true`、`MaxFrameDelayCount = 0`、`AllowFrameReordering = false`、GPU 缩放、`showsCursor = false`、排除 overlay 窗口）；快速 NV12→PNG（`CompressionType::Fast`、`FilterType::Sub`）；无打扰 `CGVirtualDisplay` 拓扑在会话级 `CGBeginDisplayConfiguration` 事务中锁定全部物理屏幕原始坐标并将虚拟屏停靠在独立外角（1px 角接触、零重叠，支持 `auto` / `bottom_right` / `bottom_left` / `top_right` / `top_left`）；配套 `kCGSessionEventTap` **指针防护（Cursor Guard，`cursor_fence.rs`，按住 `Control+Option` 可主动跨屏）** 拦截实体鼠标误入虚拟屏，配合零抑制（`localEventsSuppressionInterval = 0.0`）原子 `ViewerPointerRestore` 与零睡眠人类直控输入、动态 `resize()` 及级联窗口归还；`cursor.hit_test` 置于 `spawn_blocking` 避免阻塞异步视频管道。
-     - **Windows（`ramulus-computer-windows`）：** 进程单例 `ID3D11Device`（`OnceLock` 多线程保护）+ 持久化 `Direct3D11CaptureFramePool` + 事件驱动 `FrameArrived`（`tokio::sync::Notify`，消除 50 ms sleep 轮询）；D3D11 Video Processor GPU 直转 NV12 进入 Media Foundation 硬件 MFT（NVENC / QuickSync / AMF），无硬编时自动回退 WARP + 分块无损帧；Win11 隐藏采集黄框与光标；UIA `pointer_shape.rs` 接入 `cursor.hit_test`。
-     - **Linux（`ramulus-computer-linux`）：** Wayland 持久化 PipeWire DMA-BUF/`MemFd` 流或 X11 MIT-SHM + `XDamage` 脏矩形流；通过 `libloading` 动态加载系统 `libva`（VA-API）/ NVENC（零 GPL 静态链接），无硬编时回退分块无损/JPEG 或系统 `libopenh264`；配套重命名插件 `winrects@ramulus`。
-2. **传输无关统一协议 `ComputerControlProto` 与 32 字节 `RMC2` 帧头（`packages/core/src/computer.ts`）：**
-   - 每帧媒体数据均以严格的 **32 字节小端序 `RMC2` 帧头** 开头（`COMPUTER_FRAME_MAGIC = 0x524d4332`，单帧上限 8 MiB，最大分辨率维度 4096）：
-     - `0..4`（`u32 LE`）：`magic`（`0x524d4332`）
-     - `4..5`（`u8`）：`version`（`1`）
-     - `5..6`（`u8`）：`codec`（`0 = h264_annexb`、`1 = hevc_annexb`、`2 = webp_lossless`、`3 = png_lossless`、`4 = jpeg`）
-     - `6..7`（`u8`）：`flags`（`0x01 KEYFRAME`、`0x02 LOSSLESS_REFRESH`、`0x04 ROI_REFRESH`、`0x08 CONFIG_CHANGE`）
-     - `7..8`（`u8`）：`reserved`（`0`）
-     - `8..12`（`u32 LE`）：`frameSeq`
-     - `12..16`（`u32 LE`）：`geometryEpoch`
-     - `16..18`（`u16 LE`）：`width`
-     - `18..20`（`u16 LE`）：`height`
-     - `20..24`（`u32 LE`）：`payloadLen`
-     - `24..32`（`u64 LE`）：`captureTsUs`（微秒单调采集时间戳，用于端到端 G2G 时延遥测）
-   - Binary WS 与 Relay HTTP 分块流共用数据包分帧 `[u8 packetType][u32_le payloadLen][payload]`：`0x01` 媒体帧（`[32B RMC2 + 编码载荷]`）、`0x02` UTF-8 控制消息 JSON、`0x03` 定长 **20 字节 `cursor.pose` 二进制帧**（`magic 0x50`、`version 1`、`action u8`、`actorIndex u8`、`nx f32 LE`、`ny f32 LE`、`rotationRad f32 LE`、`seq u32 LE`）。
+     - **macOS（`ramulus-computer-macos`）：** 单路持久化 `SCStream` 与 `damage_watch` 合并；NV12 `CVPixelBuffer` 零拷贝直入 VideoToolbox（含按需第二档硬编）；非阻塞 `SCStream` 音频直编 `rusty-opus` 48 kHz 立体声 64 kbps + DTX；原始分辨率 4:4:4 BGRA ROI 裁剪 + 四像素展开 NEON/AVX2 RGB 转换；无打扰 `CGVirtualDisplay` 拓扑与 `kCGSessionEventTap` **指针防护（Cursor Guard）**、原子 `ViewerPointerRestore`、动态 `resize()` 及级联窗口归还。
+     - **Windows（`ramulus-computer-windows`）：** 进程单例 `ID3D11Device` + 持久化 `Direct3D11CaptureFramePool` + 事件驱动 `FrameArrived`；D3D11 VideoProcessor 单纹理双路 GPU 缩放进入 Media Foundation 硬件 MFT，补齐原像素 BGRA ROI、WASAPI Loopback → Opus 与 `StreamPipelineStats`；UIA `pointer_shape.rs` 接入 `cursor.hit_test`。
+     - **Linux（`ramulus-computer-linux`）：** Wayland 持久化 PipeWire DMA-BUF/`MemFd` 流或 X11 MIT-SHM + `XDamage` 脏区 ROI 裁剪；通过 `libloading` 运行时动态加载系统 `libva.so.2` / `libnvidia-encode.so.1` / `libopenh264.so.7`（仅首帧自检通过后才广告 `"h264"`），PipeWire 音频编码为 Opus，配套 `winrects@ramulus` GNOME 辅助模块。
+2. **传输无关统一协议 `ComputerControlProto` 与 `RMC2 v2` 64 字节帧头（`packages/core/src/computer.ts`、`ramulus-media-core/src/frame.rs`）：**
+   - 媒体帧使用小端序 `RMC2` 帧头（`COMPUTER_FRAME_MAGIC = 0x524d4332`，同时兼容 v1 32 字节与 v2 64 字节扩展头，携带 `sourceKind`、`renditionId`、`extFlags`、`baseFrameSeq`、`regionRev`、`encodeUs`、`captureToSendUs`、`viewportWidth`、`viewportHeight`、`scrollX`、`scrollY` 与 `zoomX1000`）。
+   - Binary WS 与 Relay HTTP 分块流共用数据包分帧 `[u8 packetType][u32_le payloadLen][payload]`：`0x01` 媒体帧、`0x02` UTF-8 控制 JSON、`0x03` 定长 20 字节 `cursor.pose` 二进制帧与 `0x04` 音频帧。
 3. **前端单内核渲染与手势引擎（`packages/workbench-ui/src/computer/`）：**
-   - `<ComputerCanvas>` 优先申请低延迟硬件解码（`prefer-hardware`，静止稀疏帧先执行无损 `flush()` 再考虑降级软解），并对视频帧与无损补帧统一使用视口匹配画布像素尺寸，彻底消除静止补帧引发的 Canvas 显存反复重分配。如果两秒后仍没有可播放的首帧，前台查看器会在支持时请求关键帧并通过会话检查获取预览；流帧呈现后立即结束预览采集。准时到达的帧立即绘制；突发帧在下一动画帧绘制最新待渲染帧，并及时释放被替换的旧帧。断线重连期间保留最后显示的画面。当更新的帧已经就绪时，会丢弃更早的无损补帧。WebRTC 轨道由浏览器 `<video>` 合成。
-   - `<GestureCursorEngine>` 在常规桌面鼠标模式下直接复用零延迟原生 OS 硬件光标（通过 `cursor.hit_test` 动态映射 CSS 形态，绝不隐藏或丢失指针），仅在触控板、直接点触、指针锁定与 Agent 光标场景渲染矢量 SVG 光标；远端主机与指针锁定支持实时 `pointer_down`/`pointer_move`/`pointer_up` 拖拽，本机虚拟屏延迟拖拽提供即时轨迹虚线预览，并在首次点击自动接管后无缝重放该次点击。
+   - `<ComputerCanvas>` 通过 Dedicated Worker + `OffscreenCanvas`（`computer-decode-worker.ts`，不支持环境自动平滑回退主线程 `VideoDecoder`）在独立线程完成 H.264/HEVC 解码与绘制，落地三层防残影合成器（Layer 0 硬件视频 / Worker 离屏画布 / WebRTC `<video>`；Layer 1 原始像素清晰细节画布，任意新运动帧或几何/代次变化立即清零防残影；Layer 2 光标与批注），支持 WebRTC 原生 Opus 音轨与 WebCodecs Opus 解码（`computer-audio.ts`），并在真实呈现后回传 `markFramePresented`。
+   - `<GestureCursorEngine>` 在常规桌面鼠标模式下直接复用零延迟原生 OS 硬件光标，仅在触控板、直接点触、指针锁定与 Agent 光标场景渲染矢量 SVG 光标，并在首次点击自动接管后无缝重放该次点击。
+   - L3 默认折叠的高级调优抽屉（`ComputerSettingsSection.tsx`）提供完整双语（`zh-CN`/`en` 及全 10 语种）全阶段实时诊断 HUD，展示传输通道、渲染管线、分辨率、FPS/RTT/码率/丢帧、6 阶段耗时条（采集、编码、排队、网络、解码、呈现）与本地化 `limiterReason`。
 4. **直接激活 `native/computer/` 已有核心资产：**
    - 直接复用并激活仓库内已有的 `virtual_display.rs`、`pointer_shape.rs`、`damage_watch.rs` / `damage_settle.rs`、`fast_path`、`batch_tools`（`run_steps`）、QuickJS 沙箱（`run_script`）、`ramulus-computer-overlay` 与 `ramulus-computer-motion`。
 
@@ -94,13 +84,13 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
 ## 双通道常驻 IPC 与三路径自适应传输
 
 1. **Daemon ↔ Host 双通道常驻 IPC（`apps/host/src/computer/ipc-client.ts` + `ramulus-computer-core/src/ipc_v2.rs`）：**
-   - **Control Channel（UDS / Windows Named Pipe）：** `u32_be length`（上限 16 MiB）+ UTF-8 JSON-RPC 2.0，支持并发乱序请求 `id`、`$/cancel` 取消与服务端主动通知 `notify`（`permissions.changed`、`targets.changed`、`cursor.pose`、`stream.stats`、`damage.event`）。核心方法涵盖 `daemon.hello`、`daemon.configure`、`permissions.status/request`、`targets.list/subscribe`、`display.create/list/resize/remove`、`stream.open/reconfigure/request_idr/close`、`input.pointer/key/text`、`cursor.hit_test` 与 `agent.tool`。
-   - **Media Channel（独立二进制 UDS / Named Pipe）：** 发送 `u32_le streamIdLen + utf8 streamId` 握手后持续流式推送原始 `[32B RMC2 帧头][payloadLen]` 数据，彻底零 Base64、零 JSON 开销。订阅者队列丢失视频帧后，只有该订阅者等待新的关键帧。
-   - `stream.stats.pipeline` 分别报告 macOS 采集帧率、提交编码帧率、完成编码帧率和平均编码耗时。画面变化通知独立于视频传输，合并至约 30 Hz。macOS 在后台生成静止无损补帧，画面提前恢复运动时会丢弃该补帧。
+   - **Control Channel（UDS / Windows Named Pipe）：** `u32_be length`（上限 16 MiB）+ UTF-8 JSON-RPC 2.0，支持并发乱序请求 `id`、`$/cancel` 取消与服务端主动通知（`permissions.changed`、`targets.changed`、`cursor.pose`、`stream.stats`、`damage.event`、`media.rtc.*`、`media.direct.*`、`media.audit.batch`、`media.relay.status`）。核心方法涵盖 `daemon.hello`（声明 `capabilities.media`）、`daemon.configure`、`permissions.*`、`targets.*`、`display.*`、`stream.*`、`input.*`、`cursor.hit_test`、`agent.tool`、`media.rtc.*`、`media.direct.*`、`media.ticket.*`、`media.browser.*`、`media.lease.sync/revoke` 与 `media.relay.configure/status`。
+   - **Media Channel（独立二进制 UDS / Named Pipe）：** 仅在存在 Node 侧 HTTP/回退订阅者时按需连接；Direct Rust WS 与原生 Rust WebRTC 直接在进程内零拷贝订阅 `StreamEngine` 的 `SubscriberHub`，媒体字节不经过 UDS。
+   - **人类租约输入快路径（`RAMULUS_RUST_INPUT_FASTPATH`、`lease_fastpath.rs`）：** Host 将活跃人类租约同步至 Rust（`media.lease.sync`），使经由 Direct Rust WS 或 WebRTC DataChannel 到达的高频指针/键盘输入在 Rust 原地微秒级校验并直入有序 `SessionInputQueue`，每 250 ms 批量上报审计（`media.audit.batch`）。Agent/Pet 自主操作严格禁止进入快路径，始终走 Host 安全围栏。抢占、超时、断连、设备撤权或急停瞬时失效租约并仅释放该租约按下的键位。
 2. **Host `MediaBroker` 与 `ComputerSessionClient` 三路径自动协商：**
-   - **路径 A — 直连 Binary WebSocket + WebCodecs：** 客户端调用已鉴权的 `POST /api/computer/sessions/:id/stream-ticket` 获取一次性、30 秒有效的票据（在 `MediaBroker` 中以 SHA-256 哈希存储）。连接升级时校验 `Origin` 并绑定 `DeviceGrant`。`ramulus-computer-flow-v1` 子协议通过累计确认 `stream.frame_ack` 限制每个观看端尚未确认的媒体数据量。观看端可以附上实测的 60 或 90 FPS 显示上限。Host 只在该观看端独自观看时应用上限，第二个观看端加入后恢复所选采集帧率。拥塞丢帧后从新的关键帧恢复。
-   - **路径 B — 局域网 / Tailscale WebRTC（`werift` 纯 TypeScript 实现）：** 通过 `POST /api/computer/sessions/:id/webrtc/offer` 与 `/webrtc/ice` 协商，发送 H.264 Annex-B RTP，并通过 TWCC 和限频的 PLI 处理反馈与关键帧恢复。数据使用可靠的 `control` 通道和无序的 `telemetry` 通道。连接完成后 Host 才订阅采集，未完成的握手在 10 秒后释放。局域网与私网路由不使用公网 STUN。Relay 从 HTTP 启动，经过鉴权准备和[单独同意](viewer-streaming.md)后，可尝试公网 STUN 直连或仅用 TURN 的中继试点。ICE 默认限时 2 秒。浏览器通过视频元素显示画面，截图和暂停保留画面时复制到 Canvas。
-   - **路径 C — Relay 与直连回退的 HTTP 串流（基于 `RelayHttpChannel` HTTP 流式传输）：** 路径 C 通过 `GET /api/computer/sessions/:id/stream-http` 分块下发 `[u8 packetType][u32_le payloadLen][payload]`，通过 `POST /api/computer/sessions/:id/control` 上行控制。按字节限制的队列吸收短时突发流量。观看端拥塞时丢弃过期差分帧，并从新的关键帧恢复预测链。普通 HTTP 单人观看时背压可逐级下调至 5 FPS。有效免费权益下的 Relay Lite 最多每 2 秒发送一幅独立画面，不转发局部补帧。第二个观看端加入后，共享采集恢复选定的帧率和码率。
+   - **路径 A — 一步到位直连 Rust Binary WebSocket（`ramulus-media-transport`）+ WebCodecs Worker：** 鉴权调用 `POST /api/computer/sessions/:id/stream-ticket` 签发 30 秒单次票据（SHA-256 同步注册至 Rust 与 Host 回退），并返回跟随 Host `RemoteAccess` 动态绑定的 `directCandidates`（Loopback、LAN、Tailscale）。Client SDK 在 1.5 秒预算内并发探测候选地址（HTTPS 页面自动过滤非回环明文 `ws://`），失败平滑回退 Host WS/HTTP。支持 `ramulus-computer-flow-v2` 双确认 `frame_ack`（`receivedFrameSeq` + 呈现后 `presentedFrameSeq`）、60–120 Hz 光标直出与毫秒级撤权断连（Close `4403`）。
+   - **路径 B — 原生 Rust WebRTC（`ramulus-media-rtc` / `str0m` + `rusty-opus`）：** 彻底替代旧版 JS `werift`。通过 `POST /api/computer/sessions/:id/webrtc/offer` 与 `/webrtc/ice` 委托至 `media.rtc.offer/ice/close`，实现 H.264/HEVC RTP 漏桶平滑发送、TWCC/GCC 反馈直连 `BweController`、NACK/RTX、250 ms 合并 PLI、原生 48 kHz Opus 音轨（较 PCM16 降幅 ≥ 95%）及 `control`、`telemetry`、`detail` 三条 SCTP DataChannel。三态 `IcePolicy`（`LanOnly` / `PublicDirect` / `ManagedTurnRelayOnly`）在 Rust Socket 驱动层强制执行，中继模式零 host/srflx 候选泄露。
+   - **路径 C — Relay ABR HTTP 与有序输入批处理（`POST /api/computer/sessions/:id/control-batch`）：** 通过 `GET /api/computer/sessions/:id/stream-http` 分块下发媒体并支持单批最多 16 条有序离散输入批处理（合并悬停移动与滚轮，遇 `input_unknown`/`lease_inactive`/`target_lost`/`stale_epoch` 立即截断）。启用 `RAMULUS_RUST_RELAY_MUX=1` 时，`ramulus-relay-core` 在 Rust 侧终止 Noise XX 与 9 字节 `RelayMux`，提供 4 级加密前优先级调度与零 UDS 拷贝媒体直入。
    - 工作台后台标签页释放视频订阅并保留最后一帧。其他观看端可以继续使用共享的采集流。
    - 自动模式下，支持 WebCodecs 的高刷新率观看端在兼容的直连 Host 路由上优先尝试二进制 WebSocket。HTTPS 页面会跳过非回环地址上的明文 WebSocket，即使已锁定 WebSocket。此时自动模式先尝试 WebRTC，失败后使用 HTTP 串流。锁定 WebSocket 时直接在当前路由上回退到 HTTP 串流。二进制观看端会依据带内参数集中的 Profile 与 Level 配置解码器，并在预测链出现缺口时请求关键帧。
 

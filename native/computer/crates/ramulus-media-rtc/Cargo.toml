@@ -1,0 +1,30 @@
+[package]
+name = "ramulus-media-rtc"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Native Rust Sans-IO WebRTC (str0m + dimpl + pure-Rust Opus + ICE/STUN/TURN) media plane for Ramulus"
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+hmac = { workspace = true }
+if-addrs = "0.16"
+ramulus-media-core = { path = "../ramulus-media-core" }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde = { workspace = true }
+sha1 = "0.10"
+socket2 = "0.6"
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+str0m-rust-crypto = "0.7"
+tokio = { workspace = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

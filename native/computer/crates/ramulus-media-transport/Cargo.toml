@@ -1,0 +1,26 @@
+[package]
+name = "ramulus-media-transport"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Direct Rust binary WebSocket media server (Loopback + LAN + Tailscale) with single-use SHA-256 tickets and flow-v2 control"
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+futures-util = "0.3"
+if-addrs = "0.16"
+ramulus-media-core = { path = "../ramulus-media-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = "0.24"
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
