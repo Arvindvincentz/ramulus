@@ -323,14 +323,27 @@ function startWebWorkbench(
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted && suspended) {
+        suspended = false;
+        store.resume?.();
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+
     window.addEventListener("pagehide", (event) => {
-      if (event.persisted) return;
+      if (event.persisted) {
+        suspended = true;
+        store.suspend?.();
+        return;
+      }
       disposed = true;
       if (suspendTimer !== null) {
         clearTimeout(suspendTimer);
         suspendTimer = null;
       }
       window.removeEventListener("online", onOnline);
+      window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       navigator.serviceWorker?.removeEventListener?.("message", onSwMessage);
       disposeChunkRecovery?.();

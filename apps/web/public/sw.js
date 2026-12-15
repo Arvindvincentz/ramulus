@@ -323,6 +323,12 @@ self.addEventListener("notificationclick", (event) => {
       if (typeof data.companionId === "string" && data.companionId && !u.searchParams.has("companion")) {
         u.searchParams.set("companion", data.companionId);
       }
+      if (typeof data.scheduleId === "string" && data.scheduleId && !u.searchParams.has("schedule")) {
+        u.searchParams.set("schedule", data.scheduleId);
+      }
+      if (typeof data.notificationId === "string" && data.notificationId && !u.searchParams.has("notification")) {
+        u.searchParams.set("notification", data.notificationId);
+      }
       return u.toString();
     } catch {
       return baseTarget;

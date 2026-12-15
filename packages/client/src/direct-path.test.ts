@@ -1,4 +1,4 @@
-import { DIRECT_CHANNEL_LABEL, DIRECT_STUN_URL } from "@ramulus/core";
+import { DIRECT_CHANNEL_LABEL, DIRECT_STUN_URLS } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDirectPath } from "./direct-path.ts";
 
@@ -215,7 +215,7 @@ describe("automatic direct path", () => {
     const { path, verify, changed, peerCreated, channel } = setup();
     path.foreground(true);
     await vi.advanceTimersByTimeAsync(200);
-    expect(peerCreated).toHaveBeenCalledWith({ iceServers: [{ urls: DIRECT_STUN_URL }] });
+    expect(peerCreated).toHaveBeenCalledWith({ iceServers: DIRECT_STUN_URLS.map((urls) => ({ urls })) });
     expect(channel).toHaveBeenCalledWith(DIRECT_CHANNEL_LABEL, { ordered: true });
     expect(path.active).toBeNull();
     expect(verify).toHaveBeenCalledOnce();

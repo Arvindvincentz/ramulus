@@ -145,6 +145,7 @@ export interface RamulusDesktopBridge {
   dismissNotification(tag: string): Promise<void>;
   consumePendingDeepLinks(): Promise<DesktopDeepLinkPayload[]>;
   onPowerResume(listener: () => void): () => void;
+  onPowerSuspend(listener: () => void): () => void;
   onMenuAction(listener: (action: DesktopMenuAction) => void): () => void;
   onWebviewShortcut(listener: (event: ForwardedShortcutEvent) => void): () => void;
   onNotificationClick(listener: (payload: DesktopNotificationClickPayload) => void): () => void;
@@ -281,6 +282,11 @@ const bridge: RamulusDesktopBridge = {
     const handler = () => listener();
     ipcRenderer.on("ramulus:power-resume", handler);
     return () => ipcRenderer.removeListener("ramulus:power-resume", handler);
+  },
+  onPowerSuspend: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on("ramulus:power-suspend", handler);
+    return () => ipcRenderer.removeListener("ramulus:power-suspend", handler);
   },
   onMenuAction: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, action: DesktopMenuAction) => {
