@@ -3,23 +3,30 @@
 // with Desktop native Electron clipboard fallback when Web Async Clipboard API is unavailable.
 import type { WorkbenchPlatform } from "../../platform.ts";
 
-export type ImageClipboardPlatform = Partial<Pick<WorkbenchPlatform, "browser">> | null | undefined;
+export type ImageClipboardPlatform = Partial<Pick<WorkbenchPlatform, "browser" | "device">> | null | undefined;
 
-async function transcodeImageBlobToPng(blob: Blob): Promise<Blob> {
+export async function transcodeImageBlobToPng(blob: Blob): Promise<Blob> {
   if (blob.type === "image/png") return blob;
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas unavailable");
   const url = URL.createObjectURL(blob);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = reject;
+      const timer = setTimeout(() => reject(new Error("Image decode timed out")), 5_000);
+      el.onload = () => {
+        clearTimeout(timer);
+        resolve(el);
+      };
+      el.onerror = (err) => {
+        clearTimeout(timer);
+        reject(err);
+      };
       el.src = url;
     });
-    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, img.naturalWidth || 800);
     canvas.height = Math.max(1, img.naturalHeight || 600);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas unavailable");
     ctx.drawImage(img, 0, 0);
     const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!png) throw new Error("PNG conversion failed");
@@ -50,7 +57,25 @@ export async function copyImageBlobToClipboard(
   platform?: ImageClipboardPlatform,
 ): Promise<void> {
   const hasWebClipboard = typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
+  const nativeDeviceCopyImage = platform?.device?.copyImage;
   const nativeCopyImage = platform?.browser?.copyImage;
+
+  const tryNativeBinaryPng = async (png: Blob): Promise<boolean> => {
+    if (nativeDeviceCopyImage) {
+      const bytes = new Uint8Array(await png.arrayBuffer());
+      return nativeDeviceCopyImage({
+        mode: "image",
+        filename: "image.png",
+        mimeType: "image/png",
+        pngBytes: bytes,
+      });
+    }
+    if (nativeCopyImage) {
+      await nativeCopyImage(await blobToDataUrl(png));
+      return true;
+    }
+    return false;
+  };
 
   if (blobOrPromise instanceof Blob && blobOrPromise.type === "image/png") {
     if (hasWebClipboard) {
@@ -58,13 +83,10 @@ export async function copyImageBlobToClipboard(
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blobOrPromise })]);
         return;
       } catch (err) {
-        if (!nativeCopyImage) throw err;
+        if (!nativeDeviceCopyImage && !nativeCopyImage) throw err;
       }
     }
-    if (nativeCopyImage) {
-      await nativeCopyImage(await blobToDataUrl(blobOrPromise));
-      return;
-    }
+    if (await tryNativeBinaryPng(blobOrPromise)) return;
     throw new Error("Clipboard image write unavailable");
   }
 
@@ -80,17 +102,16 @@ export async function copyImageBlobToClipboard(
         await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
         return;
       } catch (err) {
-        if (!nativeCopyImage) throw err;
-        await nativeCopyImage(await blobToDataUrl(png));
-        return;
+        if (!nativeDeviceCopyImage && !nativeCopyImage) throw err;
+        if (await tryNativeBinaryPng(png)) return;
+        throw err;
       }
     }
   }
 
-  if (nativeCopyImage) {
+  if (nativeDeviceCopyImage || nativeCopyImage) {
     const png = await pngPromise;
-    await nativeCopyImage(await blobToDataUrl(png));
-    return;
+    if (await tryNativeBinaryPng(png)) return;
   }
 
   throw new Error("Clipboard image write unavailable");

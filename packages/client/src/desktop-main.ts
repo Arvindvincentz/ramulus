@@ -1,6 +1,6 @@
 // Lightweight local Host client for Electron main process (zero Zod / zero Workbench projections).
 // Keeps main-process bundle lean while honoring ARCHITECTURE.md (all clients reach Host via @ramulus/client).
-import type { Snapshot, SystemDoctorReport } from "@ramulus/core";
+import type { HostConnections, Snapshot, SystemDoctorReport } from "@ramulus/core";
 
 export interface DesktopLocalHostClientOptions {
   baseUrl: string;
@@ -9,6 +9,7 @@ export interface DesktopLocalHostClientOptions {
 
 export interface DesktopLocalHostClient {
   snapshot(signal?: AbortSignal): Promise<Snapshot>;
+  readHostConnections?(signal?: AbortSignal): Promise<HostConnections>;
   getSystemDoctor(options?: AbortSignal | { fresh?: boolean; signal?: AbortSignal }): Promise<SystemDoctorReport>;
   notifyPowerResume(signal?: AbortSignal): Promise<{ ok: boolean; woken: number; scheduled: number }>;
   notifyPowerSuspend?(signal?: AbortSignal): Promise<{ ok: boolean }>;
@@ -52,6 +53,7 @@ export function createDesktopHostClient(options: DesktopLocalHostClientOptions):
 
   return {
     snapshot: (signal) => requestJson<Snapshot>("/api/snapshot", { signal }),
+    readHostConnections: (signal) => requestJson<HostConnections>("/api/host/connections", { operator: true, signal }),
     getSystemDoctor: (opts) => {
       const isSignal = opts !== undefined && "aborted" in opts;
       const signal = isSignal ? opts : opts?.signal;

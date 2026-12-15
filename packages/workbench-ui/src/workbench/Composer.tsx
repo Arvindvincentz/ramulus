@@ -2433,6 +2433,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                           openable.map((x) => ({
                             id: x.id,
                             name: x.name,
+                            fileName: x.name,
+                            mime: x.mime || x.ref?.mime || null,
                             previewUrl: x.localUrl,
                             width: x.width,
                             height: x.height,
@@ -2443,6 +2445,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                               return refId && readAttachment
                                 ? {
                                     loadFull: (signal: AbortSignal) =>
+                                      readAttachment(refId, { variant: "full", signal }),
+                                    loadRawFull: (signal: AbortSignal) =>
                                       readAttachment(refId, { variant: "full", signal }),
                                   }
                                 : {};

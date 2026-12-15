@@ -709,10 +709,6 @@ export function triggerBlobDownload(blob: Blob, filename: string) {
   void saveClientFile({ filename, blob, ...(blob.type ? { mimeType: blob.type } : {}) });
 }
 
-export function triggerUrlDownload(url: string, filename: string, mimeType?: string) {
-  void saveClientFile({ filename, url, ...(mimeType ? { mimeType } : {}) });
-}
-
 /**
  * Wraps `@tanstack/react-virtual`'s `observeElementRect` to ignore transient `0×0`
  * measurements (e.g. keep-alive hidden tabs in Stage or non-layout test DOMs) so

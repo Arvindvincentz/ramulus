@@ -1466,6 +1466,8 @@ export const CompanionComposer = memo(function CompanionComposer({
                           openable.map((x) => ({
                             id: x.id,
                             name: x.name,
+                            fileName: x.name,
+                            mime: x.ref?.mime ?? null,
                             previewUrl: x.localUrl ?? null,
                             width: x.width,
                             height: x.height,

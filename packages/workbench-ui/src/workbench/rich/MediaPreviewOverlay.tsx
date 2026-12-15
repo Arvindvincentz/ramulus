@@ -44,6 +44,12 @@ export function buildAttachmentMediaPreviewRequest(
     size: attachment.size,
     sourcePath: attachment.sourcePath ?? null,
     readPdfRange,
+    loadOriginalUrl: client.createAttachmentStreamTicket
+      ? async () => (await client.createAttachmentStreamTicket?.(attachment.id, { download: true }))?.url ?? null
+      : undefined,
+    loadOriginalBlob: client.readAttachment
+      ? async () => (await client.readAttachment?.(attachment.id, { variant: "full" })) ?? null
+      : undefined,
     load: async (signal: AbortSignal): Promise<LoadedMediaPreviewSource> => {
       if (typeof client.createAttachmentStreamTicket === "function") {
         const ticket = await client.createAttachmentStreamTicket(attachment.id, signal);
@@ -121,6 +127,8 @@ export interface MediaPreviewRequest {
         signal: AbortSignal,
       ) => Promise<{ bytes: Uint8Array; totalSize: number }>)
     | undefined;
+  loadOriginalUrl?: (() => Promise<string | null>) | undefined;
+  loadOriginalBlob?: (() => Promise<Blob | null>) | undefined;
   /** Optional playback handoff options for video/audio. */
   initialTime?: number | undefined;
   initialRate?: number | undefined;

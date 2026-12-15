@@ -71,6 +71,7 @@ type WorkspaceTicketEntry = {
   filename: string | null;
   mime: string;
   maxBytes: number;
+  forceDownload: boolean;
   grantId: string | null;
   expiresAt: number;
   maxExpiresAt: number;
@@ -83,6 +84,7 @@ type AttachmentTicketEntry = {
   mime: string;
   etag: string;
   size: number;
+  forceDownload: boolean;
   grantId: string | null;
   expiresAt: number;
   maxExpiresAt: number;
@@ -110,7 +112,7 @@ export type MediaStreamResponse =
       body: null;
     };
 
-function attachmentDispositionHeader(filename?: string | null): string {
+export function attachmentDispositionHeader(filename?: string | null): string {
   const raw = (filename ?? "").replace(/[\r\n\0]+/g, "").trim();
   const base = raw.split(/[\\/]/).pop()?.trim() ?? "";
   if (!base) return "attachment";
@@ -123,13 +125,18 @@ function attachmentDispositionHeader(filename?: string | null): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
-function securityHeadersForMime(mime: string, downloadFilename?: string | null): Record<string, string> {
+function securityHeadersForMime(
+  mime: string,
+  downloadFilename?: string | null,
+  forceDownload = false,
+): Record<string, string> {
+  const effectiveMime = forceDownload ? "application/octet-stream" : mime;
   const csp =
-    mime === "image/svg+xml"
+    forceDownload || mime === "image/svg+xml"
       ? "default-src 'none'; sandbox"
       : "default-src 'none'; media-src 'self'; img-src 'self'; sandbox";
   return {
-    "content-type": mime,
+    "content-type": effectiveMime,
     "accept-ranges": "bytes",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
@@ -138,7 +145,9 @@ function securityHeadersForMime(mime: string, downloadFilename?: string | null):
     "access-control-expose-headers": "accept-ranges, content-range, content-length, content-disposition, etag",
     "content-security-policy": csp,
     "cache-control": "private, no-cache",
-    ...(downloadFilename !== undefined ? { "content-disposition": attachmentDispositionHeader(downloadFilename) } : {}),
+    ...(forceDownload || downloadFilename !== undefined
+      ? { "content-disposition": attachmentDispositionHeader(downloadFilename) }
+      : {}),
   };
 }
 
@@ -194,8 +203,10 @@ export class MediaStreamTicketService {
     size: number;
     etag: string;
     grantId: string | null;
+    forceDownload?: boolean;
   }): MediaStreamTicket {
-    const mime = sanitizeStreamMime(params.mime);
+    const forceDownload = params.forceDownload === true;
+    const mime = sanitizeStreamMime(params.mime) ?? (forceDownload ? "application/octet-stream" : null);
     if (!mime) throw new FileAccessError(400, "Unsupported media stream format");
     const t = this.now();
     const fallbackName = params.rel.split(/[\\/]/).pop() ?? null;
@@ -207,6 +218,7 @@ export class MediaStreamTicketService {
         filename: params.filename ?? fallbackName,
         mime,
         maxBytes: params.maxBytes,
+        forceDownload,
         grantId: params.grantId,
         expiresAt: t + this.idleTtlMs,
         maxExpiresAt: t + this.maxTtlMs,
@@ -223,8 +235,10 @@ export class MediaStreamTicketService {
     etag: string;
     size: number;
     grantId: string | null;
+    forceDownload?: boolean;
   }): MediaStreamTicket {
-    const mime = sanitizeStreamMime(params.mime);
+    const forceDownload = params.forceDownload === true;
+    const mime = sanitizeStreamMime(params.mime) ?? (forceDownload ? "application/octet-stream" : null);
     if (!mime) throw new FileAccessError(400, "Unsupported media stream format");
     const t = this.now();
     return this.storeTicket(
@@ -235,6 +249,7 @@ export class MediaStreamTicketService {
         mime,
         etag: params.etag,
         size: params.size,
+        forceDownload,
         grantId: params.grantId,
         expiresAt: t + this.idleTtlMs,
         maxExpiresAt: t + this.maxTtlMs,
@@ -297,7 +312,12 @@ export class MediaStreamTicketService {
     this.entries.delete(ticket);
     this.entries.set(ticket, entry);
 
-    const baseHeaders = securityHeadersForMime(entry.mime, options?.download ? entry.filename : undefined);
+    const downloadMode = entry.forceDownload || Boolean(options?.download);
+    const baseHeaders = securityHeadersForMime(
+      entry.mime,
+      downloadMode ? entry.filename : undefined,
+      entry.forceDownload,
+    );
     const headOnly = method === "HEAD";
 
     if (entry.kind === "workspace") {
@@ -307,6 +327,7 @@ export class MediaStreamTicketService {
           ifNoneMatch,
           headOnly,
           maxBytesOverride: entry.maxBytes,
+          allowAnyFormat: entry.forceDownload,
         });
         if (result.status === 304) {
           return {

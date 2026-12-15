@@ -7794,11 +7794,11 @@ export function createHostDirectoryStore(
       }
       return readRange(value, range, signal);
     },
-    async createAttachmentStreamTicket(attachmentId, signal) {
+    async createAttachmentStreamTicket(attachmentId, signalOrOptions) {
       const { entry, value } = route(attachmentId);
       const create = entry.store.client.createAttachmentStreamTicket;
       if (!create) return null;
-      return create(value, signal);
+      return create(value, signalOrOptions);
     },
     async publishAgentGenui(agentId, input, signal) {
       const { entry, value } = route(agentId);
@@ -7890,11 +7890,11 @@ export function createHostDirectoryStore(
       if (!probe) return null;
       return probe(value, path, signal);
     },
-    async createFileStreamTicket(id, path, signal) {
+    async createFileStreamTicket(id, path, signalOrOptions) {
       const { entry, value } = route(id);
       const create = entry.store.client.createFileStreamTicket;
       if (!create) return null;
-      return create(value, path, signal);
+      return create(value, path, signalOrOptions);
     },
     async readFilePreviewRange(id, path, range, signal) {
       const { entry, value } = route(id);

@@ -5,8 +5,7 @@ import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState
 import { formatUserError } from "../../errors.ts";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
-import type { WorkbenchPlatform } from "../../platform.ts";
-import { saveClientFile } from "../../platform-io.ts";
+import type { SaveClientFileMode, WorkbenchPlatform } from "../../platform.ts";
 import { ShellContext } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
 import { recoverableLazy } from "../../ui/lazy-chunk.tsx";
@@ -16,6 +15,13 @@ import { PreviewHeaderProvider, usePreviewHeaderHost } from "../preview/header-s
 import { readRamulusVisualSnapshot } from "./genui-kit.ts";
 import { formatImageBytes } from "./image-format.ts";
 import type { LoadedMediaPreviewSource, MediaPreviewRequest } from "./MediaPreviewOverlay.tsx";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  resolveDownloadFilename,
+  saveMediaFile,
+} from "./media-actions.ts";
 
 const MediaPreview = recoverableLazy(() => import("../preview/MediaPreview.tsx"));
 const PdfPreview = recoverableLazy(() => import("../preview/PdfPreview.tsx"));
@@ -163,24 +169,36 @@ export function MediaPreviewOverlayModal({
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
-  const handleDownload = useCallback(() => {
-    if (request.onDownload) {
-      request.onDownload();
-      return;
-    }
-    if (!loaded) return;
-    const filename =
-      request.title || (request.kind === "audio" ? "audio" : request.kind === "pdf" ? "document.pdf" : "video.mp4");
-    if (loaded.kind === "blob") {
-      const mimeType = loaded.mime ?? request.mime ?? loaded.blob.type;
-      void saveClientFile({ filename, blob: loaded.blob, ...(mimeType ? { mimeType } : {}) }, effectivePlatform);
-      return;
-    }
-    if (loaded.kind === "stream") {
-      const mimeType = loaded.mime ?? request.mime;
-      void saveClientFile({ filename, url: loaded.url, ...(mimeType ? { mimeType } : {}) }, effectivePlatform);
-    }
-  }, [effectivePlatform, loaded, request]);
+  const original = useMemo(
+    () => ({
+      filename: resolveDownloadFilename({
+        fileName: request.title,
+        sourcePath: request.sourcePath,
+        mime: loaded?.mime ?? request.mime,
+        fallbackBase: request.kind,
+      }),
+      mimeType: loaded?.mime ?? request.mime,
+      blob: loaded?.kind === "blob" ? loaded.blob : null,
+      loadStreamUrl: request.loadOriginalUrl ?? (loaded?.kind === "stream" ? async () => loaded.url : undefined),
+      loadBlob: request.loadOriginalBlob,
+      platform: effectivePlatform,
+      overlays: overlays ?? undefined,
+      t,
+    }),
+    [request, loaded, effectivePlatform, overlays, t],
+  );
+  const hasOriginal = Boolean(original.blob || original.loadStreamUrl || original.loadBlob);
+  const handleDownload = useCallback(
+    (mode: SaveClientFileMode = "downloads") => {
+      if (!hasOriginal) return request.onDownload?.();
+      void saveMediaFile({
+        ...original,
+        mode,
+        url: loaded?.kind === "stream" && !request.loadOriginalUrl ? loaded.url : null,
+      });
+    },
+    [hasOriginal, request, original, loaded],
+  );
 
   const kind = request.kind;
   const iconName = kind === "video" ? "film" : kind === "audio" ? "volume" : "file";
@@ -197,7 +215,7 @@ export function MediaPreviewOverlayModal({
   if (typeof resolvedSize === "number" && resolvedSize > 0) subtitleParts.push(formatImageBytes(resolvedSize));
   const subtitleText = subtitleParts.join(" · ");
 
-  const canDownload = Boolean(request.onDownload || (loaded && (loaded.kind === "blob" || loaded.kind === "stream")));
+  const canDownload = Boolean(request.onDownload || hasOriginal);
   const showMore = headerHost.hasMenuItems || canDownload;
 
   const openMoreMenu = () => {
@@ -206,16 +224,13 @@ export function MediaPreviewOverlayModal({
     const items: MenuItem[] = [
       ...viewerItems,
       ...(viewerItems.length > 0 && canDownload ? [{ sep: true as const }] : []),
-      ...(canDownload
-        ? [
-            {
-              label: t("preview.download"),
-              icon: "download" as const,
-              run: handleDownload,
-            },
-          ]
-        : []),
     ];
+    if (hasOriginal && canCopyFileNatively(effectivePlatform))
+      items.push({ label: t("media.copyFile"), icon: "copy", run: () => void copyMediaFile(original) });
+    if (canDownload)
+      items.push({ label: t("preview.download"), icon: "download", run: () => handleDownload("downloads") });
+    if (hasOriginal && canSaveAsNatively(effectivePlatform))
+      items.push({ label: t("media.saveAs"), icon: "download", run: () => handleDownload("save-as") });
     if (items.length > 0) overlays.menu(moreRef.current, items, { align: "end" });
   };
 
