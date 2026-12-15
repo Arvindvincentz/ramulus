@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreExportsUsedInFile": true,
-  "ignoreBinaries": ["iconutil", "secret-tool"],
+  "ignoreBinaries": ["iconutil", "secret-tool", "swiftc"],
   "ignoreIssues": {
     "packages/core/src/model.ts": ["duplicates"]
   },

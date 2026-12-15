@@ -3,15 +3,24 @@
 // and private-LAN connectivity probe behind narrow main-process allowlists.
 import { execFile as nodeExecFile } from "node:child_process";
 import dgram from "node:dgram";
-import { closeSync, constants as fsConstants, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  constants as fsConstants,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { isIP, createConnection as netCreateConnection } from "node:net";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type {
   LocalNetworkTestResult,
   SystemPermissionActionResult,
+  SystemPermissionDragTarget,
   SystemPermissionEntry,
   SystemPermissionId,
   SystemPermissionStatus,
@@ -29,6 +38,44 @@ const SYSTEM_PERMISSION_IDS: readonly SystemPermissionId[] = [
   "local_network",
   "notifications",
 ] as const;
+
+export const MACOS_DRAG_SUPPORTED_PERMISSIONS: readonly SystemPermissionId[] = [
+  "accessibility",
+  "screen_recording",
+  "full_disk_access",
+] as const;
+
+export interface ResolvedMacAppBundle {
+  path: string;
+  bundleName: string;
+}
+
+/**
+ * Resolves the outermost valid macOS `.app` bundle enclosing an executable path
+ * (e.g. `/Applications/Ramulus.app/Contents/MacOS/Ramulus` -> `/Applications/Ramulus.app`,
+ * skipping nested `Contents/Frameworks/* Helper.app` bundles).
+ */
+export function resolveMacAppBundlePath(execPath: string = process.execPath): ResolvedMacAppBundle | null {
+  if (!execPath || typeof execPath !== "string") return null;
+  const resolved = resolve(execPath);
+  const parts = resolved.split("/");
+  let current = "";
+  for (let i = 1; i < parts.length; i += 1) {
+    const seg = parts[i];
+    if (!seg) continue;
+    current = `${current}/${seg}`;
+    if (!seg.toLowerCase().endsWith(".app")) continue;
+    try {
+      const info = statSync(current);
+      if (info.isDirectory() && existsSync(join(current, "Contents", "Info.plist"))) {
+        return { path: current, bundleName: basename(current) };
+      }
+    } catch {
+      // Continue scanning if this segment is inaccessible.
+    }
+  }
+  return null;
+}
 
 export function isSystemPermissionId(value: unknown): value is SystemPermissionId {
   return typeof value === "string" && (SYSTEM_PERMISSION_IDS as readonly string[]).includes(value);
@@ -109,6 +156,10 @@ export interface SystemPermissionsDeps {
   now?: () => number;
   getLocale?: () => Locale;
   canRelaunch?: boolean;
+  isPackaged?: boolean;
+  execPath?: string;
+  resolveAppBundle?: () => ResolvedMacAppBundle | null;
+  hasNativeGuide?: () => boolean;
   systemPreferences?: {
     getMediaAccessStatus?: (mediaType: "microphone" | "camera" | "screen") => string;
     askForMediaAccess?: (mediaType: "microphone" | "camera") => Promise<boolean>;
@@ -122,6 +173,7 @@ export interface SystemPermissionsDeps {
   };
   shell: {
     openExternal: (url: string) => Promise<void> | void;
+    showItemInFolder?: (fullPath: string) => void;
   };
   notification?: {
     isSupported: () => boolean;
@@ -142,6 +194,8 @@ export interface DesktopSystemPermissionsController {
   request(id: SystemPermissionId): Promise<SystemPermissionActionResult>;
   openSettings(id: SystemPermissionId): Promise<boolean>;
   testLocalNetwork(target?: string | null): Promise<LocalNetworkTestResult>;
+  getAppBundlePath(): string | null;
+  revealAppBundle(): boolean;
 }
 
 function mapMediaStatus(raw: string | undefined): SystemPermissionStatus {
@@ -452,6 +506,29 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
   const triggerAutomation = deps.triggerAutomationPrompt ?? defaultTriggerAutomationPrompt;
   const probeMdns = deps.probeMdns ?? defaultProbeMdns;
   const probeLanTcp = deps.probeLanTcp ?? defaultProbeLanTcp;
+  const resolveBundle =
+    deps.resolveAppBundle ??
+    (() => (platform === "darwin" ? resolveMacAppBundlePath(deps.execPath ?? process.execPath) : null));
+
+  let cachedBundle: ResolvedMacAppBundle | null | undefined;
+  function getAppBundle(): ResolvedMacAppBundle | null {
+    if (platform !== "darwin") return null;
+    if (cachedBundle === undefined) {
+      cachedBundle = resolveBundle();
+    }
+    return cachedBundle;
+  }
+
+  function getDragTarget(): SystemPermissionDragTarget | null {
+    const bundle = getAppBundle();
+    if (!bundle) return null;
+    return {
+      bundleName: bundle.bundleName,
+      isPackaged: Boolean(deps.isPackaged),
+      hasNativeGuide: Boolean(deps.hasNativeGuide?.()),
+      supportedPermissions: [...MACOS_DRAG_SUPPORTED_PERMISSIONS],
+    };
+  }
 
   let persisted: PersistedSystemPermissionsState | null = null;
   function getPersistedState(): PersistedSystemPermissionsState {
@@ -587,6 +664,7 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
       canRelaunch: Boolean(deps.canRelaunch),
       permissions,
       lastLocalNetworkTest: getPersistedState().lastLocalNetworkTest ?? null,
+      dragTarget: getDragTarget(),
     };
   }
 
@@ -743,10 +821,23 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
     return result;
   }
 
+  function getAppBundlePath(): string | null {
+    return getAppBundle()?.path ?? null;
+  }
+
+  function revealAppBundle(): boolean {
+    const bundlePath = getAppBundlePath();
+    if (!bundlePath || typeof deps.shell.showItemInFolder !== "function") return false;
+    deps.shell.showItemInFolder(bundlePath);
+    return true;
+  }
+
   return {
     inspect,
     request,
     openSettings,
     testLocalNetwork,
+    getAppBundlePath,
+    revealAppBundle,
   };
 }

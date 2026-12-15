@@ -279,11 +279,18 @@ export function signMacAppBundle(appPath: string, options: SignMacAppBundleOptio
   const resourcesDir = join(contentsDir, "Resources");
   const frameworksDir = join(contentsDir, "Frameworks");
 
-  // 1. Embedded Ramulus Computer daemon (with stable explicit bundle-style identifier).
+  // 1. Embedded Ramulus Computer daemon & native macOS permission guide (stable explicit identifiers).
   const computerBin = join(resourcesDir, "bin", "ramulus-computer");
   if (existsSync(computerBin)) {
     signTarget(execRun, computerBin, resolved.identity, { identifier: computerIdentifier });
     signedTargets.push(computerBin);
+  }
+  const permissionGuideBin = join(resourcesDir, "bin", "ramulus-permission-guide");
+  if (existsSync(permissionGuideBin)) {
+    signTarget(execRun, permissionGuideBin, resolved.identity, {
+      identifier: "dev.ramulus.desktop.permission-guide",
+    });
+    signedTargets.push(permissionGuideBin);
   }
 
   // 2. Staged managed runtime Mach-O binaries (uv, uvx, rg; skips #! shell shims).
