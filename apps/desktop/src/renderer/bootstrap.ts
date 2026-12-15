@@ -324,6 +324,35 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
     ...(bridge.systemPermissions ? { systemPermissions: bridge.systemPermissions } : {}),
     refreshComputerRuntime: () => bridge.refreshComputerRuntime(),
     revealPath: (path) => void bridge.revealPath(path).catch(console.error),
+    device: {
+      saveFile: async (input) => {
+        const isStreamUrl = Boolean(
+          input.url && /^https?:\/\/[^/]+\/media-stream\/[A-Za-z0-9_-]{32,96}(?:[?#]|$)/i.test(input.url),
+        );
+        const safeUrl = isStreamUrl ? input.url : undefined;
+        let bytes = input.bytes;
+        if (!bytes && !input.localPath && !safeUrl) {
+          if (input.blob) {
+            bytes = new Uint8Array(await input.blob.arrayBuffer());
+          } else if (input.text === undefined && input.url) {
+            const res = await fetch(input.url);
+            if (!res.ok) throw new Error(`Failed to read file (${res.status})`);
+            bytes = new Uint8Array(await res.arrayBuffer());
+          }
+        }
+        return bridge.saveFile({
+          filename: input.filename,
+          ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+          ...(input.mode ? { mode: input.mode } : {}),
+          ...(bytes ? { bytes } : {}),
+          ...(input.text !== undefined ? { text: input.text } : {}),
+          ...(safeUrl ? { url: safeUrl } : {}),
+          ...(input.localPath ? { localPath: input.localPath } : {}),
+        });
+      },
+      copyFile: async (input) => bridge.copyFile(input),
+      copyImage: async (input) => bridge.copyImage(input),
+    },
     notifications: {
       checkPermission: async () => "granted",
       requestPermission: async () => "granted",

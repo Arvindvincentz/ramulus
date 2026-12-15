@@ -775,15 +775,16 @@ describe("HTTP Range 206, thumbnails, and signed media streaming", () => {
     expect(artDl.status).toBe(200);
     expect(artDl.headers.get("content-disposition")).toContain("filename*=UTF-8''");
 
-    // Non-streamable text attachment must be rejected by stream-ticket with 400.
+    // Non-streamable text attachment must be rejected by default stream-ticket with 400,
+    // while explicit download-only mode (`{ download: true }`) issues a sandboxed attachment download ticket.
     const txtUpload = await fetch(`${baseUrl}${Routes.workspaceAttachments(wsId)}`, {
       method: "POST",
       headers: opHeaders,
       body: JSON.stringify({
         kind: "file",
-        name: "notes.txt",
+        name: "需求说明 notes.txt",
         mime: "text/plain",
-        dataBase64: Buffer.from("hello").toString("base64"),
+        dataBase64: Buffer.from("hello original attachment").toString("base64"),
       }),
     });
     expect(txtUpload.status).toBe(201);
@@ -797,6 +798,44 @@ describe("HTTP Range 206, thumbnails, and signed media streaming", () => {
         })
       ).status,
     ).toBe(400);
+
+    // Direct GET /api/attachments/:id?download=1 returns RFC 5987 UTF-8 Content-Disposition + sandbox CSP.
+    const directAttDl = await fetch(`${baseUrl}${Routes.attachment(txtRef.id)}?download=1`, { headers: opHeaders });
+    expect(directAttDl.status).toBe(200);
+    expect(directAttDl.headers.get("content-disposition")).toContain("filename*=UTF-8''");
+    expect(directAttDl.headers.get("content-disposition")).toContain(encodeURIComponent("需求说明 notes.txt"));
+    expect(directAttDl.headers.get("content-security-policy")).toContain("sandbox");
+    expect(await directAttDl.text()).toBe("hello original attachment");
+
+    // Download-only attachment stream-ticket streams arbitrary attachments with forced attachment disposition.
+    const txtDlTicketRes = await fetch(`${baseUrl}${Routes.attachmentStreamTicket(txtRef.id)}`, {
+      method: "POST",
+      headers: opHeaders,
+      body: JSON.stringify({ download: true }),
+    });
+    expect(txtDlTicketRes.status).toBe(200);
+    const txtDlTicket = (await txtDlTicketRes.json()) as MediaStreamTicket;
+    const txtStreamDl = await fetch(`${baseUrl}${txtDlTicket.path}`);
+    expect(txtStreamDl.status).toBe(200);
+    expect(txtStreamDl.headers.get("content-type")).toBe("application/octet-stream");
+    expect(txtStreamDl.headers.get("content-disposition")).toContain(encodeURIComponent("需求说明 notes.txt"));
+    expect(txtStreamDl.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(await txtStreamDl.text()).toBe("hello original attachment");
+
+    // Download-only workspace file ticket allows arbitrary non-media workspace files (e.g. .txt) safely.
+    writeFileSync(join(wsDir, "readme.txt"), "workspace download body");
+    const wsDlTicketRes = await fetch(`${baseUrl}${Routes.filePreviewTicket(wsId)}`, {
+      method: "POST",
+      headers: opHeaders,
+      body: JSON.stringify({ path: "readme.txt", download: true }),
+    });
+    expect(wsDlTicketRes.status).toBe(200);
+    const wsDlTicket = (await wsDlTicketRes.json()) as MediaStreamTicket;
+    const wsStreamDl = await fetch(`${baseUrl}${wsDlTicket.path}`);
+    expect(wsStreamDl.status).toBe(200);
+    expect(wsStreamDl.headers.get("content-disposition")).toContain('filename="readme.txt"');
+    expect(wsStreamDl.headers.get("content-type")).toBe("application/octet-stream");
+    expect(await wsStreamDl.text()).toBe("workspace download body");
 
     // 5. Device grant revocation immediately revokes media tickets minted by that device.
     const invRes = await fetch(`${baseUrl}${HostAccessRoutes.invitations}`, {

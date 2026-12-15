@@ -19,6 +19,9 @@ export {
   type BrowserLocalImportRequest,
   type BrowserLocalImportResult,
   type BrowserSitePermission,
+  type CopyClientFileInput,
+  type CopyClientImageInput,
+  type CopyClientImageMode,
   createWebHaptics,
   type DesktopDeepLinkPayload,
   type DesktopDiagnosticsExportResult,
@@ -44,6 +47,8 @@ export {
   type PlatformKind,
   type ResolvedWindowAppearance,
   type SaveClientFileInput,
+  type SaveClientFileMode,
+  type SaveClientFileResult,
   type SystemChromeOptions,
   type SystemPermissionActionResult,
   type SystemPermissionEntry,
@@ -76,6 +81,7 @@ export {
   openExternalUrl,
   readClientText,
   saveClientFile,
+  saveClientFileDetailed,
 } from "./platform-io.ts";
 export {
   applyCornerClearance,

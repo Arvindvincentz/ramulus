@@ -4,6 +4,8 @@
 
 发布包在 `Resources/legal/`（Windows 和 Linux 为 `resources/legal/`）保留许可和版权声明。安装包内含 uv、uvx 和 ripgrep。需要 Bun 或 Git 时，可使用已有安装，或通过运行时管理按需获取 Bun 和 Windows 版 MinGit。首次下载需要网络。
 
+原生媒体与附件 I/O（`src/main/file-io.ts`）仅向受信任主渲染进程暴露 `saveFile`、`copyFile`、`copyImage` 与 `revealPath` 桥接：下载默认以原子方式去重写入系统「下载」目录（并附带可直接定位文件的提示条），同时支持原生「另存为…」弹窗；复制原图/原附件会写入系统文件剪贴板（`text/uri-list` → macOS `NSFilenamesPboardType` / Windows `CF_HDROP`），图片默认同时写入 PNG 位图与原文件引用；本机工作区文件经 `realpath` 边界校验后直接零拷贝落盘或入剪贴板，远端直连 Host 则仅允许从已配对源的 `/media-stream/` 签发票据流式写盘；「在文件管理器中显示」支持已注册本地工作区内的任意文件、Companion 工作区文件以及当前会话刚保存的下载文件，同时严防符号链接逃逸与未授权路径。
+
 内嵌浏览器在受控客体页的隔离世界中对选中节点保持弱引用；捕获停靠栏直接读取其实时边界，而桌面端剪贴板桥接由受信任的 Workbench 渲染进程直接写入捕获文本，全程无需抢占焦点。
 
 Ramulus Desktop 基于 Electron 运行。

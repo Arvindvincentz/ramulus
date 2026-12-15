@@ -28,6 +28,8 @@ import type {
   BrowserInspectionTarget,
   BrowserLocalImportRequest,
   BrowserLocalImportResult,
+  CopyClientFileInput,
+  CopyClientImageInput,
   DesktopDeepLinkPayload,
   DesktopMenuAction,
   DesktopNotificationClickPayload,
@@ -41,6 +43,8 @@ import type {
   ForwardedShortcutEvent,
   LocalNetworkTestResult,
   ResolvedWindowAppearance,
+  SaveClientFileMode,
+  SaveClientFileResult,
   SystemPermissionActionResult,
   SystemPermissionId,
   SystemPermissionsSnapshot,
@@ -133,6 +137,17 @@ export interface RamulusDesktopBridge {
   systemPermissions: WorkbenchSystemPermissionsAdapter;
   refreshComputerRuntime(): Promise<boolean>;
   revealPath(path: string): Promise<void>;
+  saveFile(payload: {
+    filename: string;
+    mimeType?: string;
+    mode?: SaveClientFileMode;
+    bytes?: Uint8Array;
+    text?: string;
+    url?: string;
+    localPath?: string;
+  }): Promise<SaveClientFileResult>;
+  copyFile(payload: CopyClientFileInput): Promise<boolean>;
+  copyImage(payload: CopyClientImageInput): Promise<boolean>;
   setWindowAppearance(appearance: WindowAppearance, bgColor?: string): Promise<ResolvedWindowAppearance>;
   setWindowTranslucency(enabled: boolean, bgColor?: string): Promise<boolean>;
   setWindowZoomFactor(factor: number, headerHeight?: number): void;
@@ -240,6 +255,9 @@ const bridge: RamulusDesktopBridge = {
   },
   refreshComputerRuntime: () => ipcRenderer.invoke("ramulus:refresh-computer-runtime"),
   revealPath: (path) => ipcRenderer.invoke("ramulus:reveal-path", path),
+  saveFile: (payload) => ipcRenderer.invoke("ramulus:save-file", payload),
+  copyFile: (payload) => ipcRenderer.invoke("ramulus:copy-file", payload),
+  copyImage: (payload) => ipcRenderer.invoke("ramulus:copy-image", payload),
   setWindowAppearance: (appearance, bgColor) => ipcRenderer.invoke("ramulus:set-appearance", appearance, bgColor),
   getWindowFullscreen: () => ipcRenderer.invoke("ramulus:window-fullscreen"),
   toggleWindowFullscreen: () => ipcRenderer.invoke("ramulus:toggle-window-fullscreen"),

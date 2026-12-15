@@ -3487,6 +3487,28 @@ function buildGenuiBridgeScript(
 
             var acts = document.createElement("div");
             acts.className = "rm-sc-acts";
+            if (global.ramulus && typeof global.ramulus.copyImage === "function") {
+              var cpImgBtn = document.createElement("button");
+              cpImgBtn.type = "button";
+              cpImgBtn.className = "rm-btn is-ghost is-sm";
+              cpImgBtn.setAttribute("aria-label", lbl("copyImage", "Copy image"));
+              cpImgBtn.title = lbl("copyImage", "Copy image");
+              cpImgBtn.innerHTML = renderIconSvg("copy", { size: 13 });
+              cpImgBtn.addEventListener("click", function() { global.ramulus.copyImage(cur.src, cur.caption); });
+              acts.appendChild(cpImgBtn);
+            }
+            if (global.ramulus && typeof global.ramulus.downloadImage === "function") {
+              var dlImgBtn = document.createElement("button");
+              dlImgBtn.type = "button";
+              dlImgBtn.className = "rm-btn is-ghost is-sm";
+              dlImgBtn.setAttribute("aria-label", lbl("downloadImage", "Download original"));
+              dlImgBtn.title = lbl("downloadImage", "Download original");
+              dlImgBtn.innerHTML = renderIconSvg("download", { size: 13 });
+              dlImgBtn.addEventListener("click", function(ev) {
+                global.ramulus.downloadImage(cur.src, cur.caption, { saveAs: Boolean(ev && ev.altKey) });
+              });
+              acts.appendChild(dlImgBtn);
+            }
             if (cur.file) {
               var fileBtn = document.createElement("button");
               fileBtn.type = "button";
@@ -4366,6 +4388,29 @@ function buildGenuiBridgeScript(
     copy: function(text, label) {
       if (typeof text !== "string") return;
       sendAction("copy", { text: text, label: typeof label === "string" ? label : undefined });
+    },
+    copyImage: function(srcOrPath, name) {
+      var raw = typeof srcOrPath === "string" ? srcOrPath.trim() : "";
+      if (!raw) return;
+      var lower = raw.toLowerCase();
+      var isDataOrUrl = lower.indexOf("data:image/") === 0 || lower.indexOf("http://") === 0 || lower.indexOf("https://") === 0;
+      sendAction("copyImage", {
+        path: isDataOrUrl ? undefined : raw,
+        src: isDataOrUrl ? raw : undefined,
+        name: typeof name === "string" ? name : undefined,
+      });
+    },
+    downloadImage: function(srcOrPath, name, opts) {
+      var raw = typeof srcOrPath === "string" ? srcOrPath.trim() : "";
+      if (!raw) return;
+      var lower = raw.toLowerCase();
+      var isDataOrUrl = lower.indexOf("data:image/") === 0 || lower.indexOf("http://") === 0 || lower.indexOf("https://") === 0;
+      sendAction("downloadImage", {
+        path: isDataOrUrl ? undefined : raw,
+        src: isDataOrUrl ? raw : undefined,
+        name: typeof name === "string" ? name : undefined,
+        saveAs: Boolean(opts && opts.saveAs),
+      });
     },
     toast: function(message, kind) {
       if (typeof message !== "string" || !message.trim()) return;

@@ -612,12 +612,53 @@ export interface WorkbenchHaptics {
   selection?(): void;
 }
 
+export type SaveClientFileMode = "downloads" | "save-as";
+
 export interface SaveClientFileInput {
   filename: string;
   mimeType?: string;
   blob?: Blob;
+  bytes?: Uint8Array;
   text?: string;
   url?: string;
+  /** Optional local Host absolute path for zero-copy native Desktop saves (verified by main process). */
+  localPath?: string;
+  /** Save directly to OS Downloads (default on Desktop) or open native Save As dialog. */
+  mode?: SaveClientFileMode;
+}
+
+export interface SaveClientFileResult {
+  saved: boolean;
+  canceled?: boolean;
+  /** Saved local OS file path when available (Desktop), usable with `platform.revealPath`. */
+  path?: string;
+  /** Final saved filename (may include deduplication suffix like `photo (1).jpg`). */
+  filename?: string;
+}
+
+export type CopyClientImageMode = "image" | "file" | "image+file";
+
+export interface CopyClientImageInput {
+  mode: CopyClientImageMode;
+  filename: string;
+  mimeType?: string;
+  /** Raw original image bytes (PNG/JPEG/WebP/GIF/AVIF/SVG). */
+  bytes?: Uint8Array;
+  /** Optional PNG raster bytes for non-PNG/JPEG formats when writing bitmap representation. */
+  pngBytes?: Uint8Array;
+  /** Verified `/media-stream/` URL on local or paired Host for zero-heap streaming into clipboard staging. */
+  url?: string;
+  /** Local Host absolute path for zero-copy native file clipboard reference (verified by main process). */
+  localPath?: string;
+}
+
+export interface CopyClientFileInput {
+  filename: string;
+  mimeType?: string;
+  bytes?: Uint8Array;
+  text?: string;
+  url?: string;
+  localPath?: string;
 }
 
 export interface WorkbenchDeviceAdapter {
@@ -627,11 +668,15 @@ export interface WorkbenchDeviceAdapter {
   pickMedia?: (source: "camera" | "photos") => Promise<File[]>;
   /** Open OS native share sheet for text, code, or links. */
   share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
-  /** Export or save a client-generated file (Capacitor Filesystem + Share on Mobile where `<a download>` is a no-op). */
-  saveFile?: (data: SaveClientFileInput) => Promise<boolean>;
+  /** Export or save a file natively (Capacitor Filesystem + Share on Mobile; native Downloads / Save As on Desktop). */
+  saveFile?: (data: SaveClientFileInput) => Promise<boolean | SaveClientFileResult>;
+  /** Native OS image clipboard write supporting bitmap-only, original file-only, or composite bitmap + original file. */
+  copyImage?: (data: CopyClientImageInput) => Promise<boolean>;
+  /** Native OS file clipboard write (macOS NSFilenamesPboardType / Windows CF_HDROP / Linux text/uri-list). */
+  copyFile?: (data: CopyClientFileInput) => Promise<boolean>;
   /** Native clipboard read fallback when browser `navigator.clipboard.readText()` is restricted on iOS/WebViews. */
   readClipboardText?: () => Promise<string | null>;
-  /** Native clipboard write bridge (e.g. `@capacitor/clipboard` on Mobile WebViews). */
+  /** Native clipboard write bridge (e.g. `@capacitor/clipboard` on Mobile WebViews or Electron main process). */
   writeClipboardText?: (text: string) => Promise<void>;
   /** Lock or unlock screen orientation (e.g. landscape for immersive Computer sessions). */
   setOrientationLock?: (mode: "auto" | "landscape" | "portrait") => Promise<void>;

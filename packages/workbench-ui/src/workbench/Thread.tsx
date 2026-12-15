@@ -121,6 +121,16 @@ import { formatQuestionAnswerValue } from "./model/question-format.ts";
 import { hasAnsiCodes, parseAnsiSegments, stripAnsiCodes } from "./rich/ansi.ts";
 import { ImageGallery, type InlineImageSource } from "./rich/InlineImage.tsx";
 import { formatImageBytes } from "./rich/image-format.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  copyMediaFileText,
+  isTextLikeAttachment,
+  resolveDownloadFilename,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./rich/media-actions.ts";
 import type { WorkspacePathCandidate } from "./rich/workspace-href.ts";
 import { ThreadIcon, type ThreadIconKind } from "./ThreadIcons.tsx";
 import { useNow } from "./use-now.ts";
@@ -916,6 +926,140 @@ function UserBubble({
                             : mediaKind === "pdf"
                               ? "file"
                               : "clip";
+                    const downloadName = resolveDownloadFilename({
+                      fileName: att.name,
+                      sourcePath: att.sourcePath,
+                      mime: att.mime,
+                      fallbackBase: "attachment",
+                    });
+                    const localPath =
+                      att.sourcePath && actions.agent?.workspaceId
+                        ? resolveLocalWorkspaceFilePath(api.host, actions.agent.workspaceId, att.sourcePath)
+                        : null;
+                    const createAttTicket = api.host.client.createAttachmentStreamTicket;
+                    const loadStreamUrl =
+                      typeof createAttTicket === "function"
+                        ? () =>
+                            createAttTicket(att.id, { download: true })
+                              .then((ticket) => ticket?.url ?? null)
+                              .catch(() => null)
+                        : undefined;
+                    const readAtt = api.host.client.readAttachment;
+                    const loadBlob =
+                      typeof readAtt === "function" ? () => readAtt(att.id, { variant: "full" }) : undefined;
+                    const canReadAtt = Boolean(loadStreamUrl || loadBlob || localPath);
+                    const isTextAtt = isTextLikeAttachment(att.mime, downloadName);
+                    const buildAttachmentMenu = (): MenuItem[] => {
+                      const items: MenuItem[] = [];
+                      if (att.selector && actions.focusPin) {
+                        items.push({
+                          label: t("media.lightbox.locate"),
+                          icon: "pin",
+                          run: () => actions.focusPin?.(att),
+                        });
+                      }
+                      if (mediaKind) {
+                        items.push({
+                          label: t("media.previewAttachment"),
+                          icon: "read",
+                          run: () => setPreviewAttachment(att),
+                        });
+                      }
+                      if (att.sourcePath) {
+                        const sourcePath = att.sourcePath;
+                        items.push({
+                          label: t("file.view"),
+                          icon: "file",
+                          run: () => actions.openFile(sourcePath, att.lineStart ?? undefined),
+                        });
+                      }
+                      if (items.length > 0 && canReadAtt) {
+                        items.push({ sep: true });
+                      }
+                      if (canReadAtt) {
+                        if (canCopyFileNatively(api.platform)) {
+                          items.push({
+                            label: t("media.copyFile"),
+                            icon: "copy",
+                            run: () =>
+                              void copyMediaFile({
+                                filename: downloadName,
+                                mimeType: att.mime,
+                                localPath,
+                                loadStreamUrl,
+                                loadBlob,
+                                platform: api.platform,
+                                overlays: api.overlays,
+                                t,
+                              }),
+                          });
+                        }
+                        if (isTextAtt && loadBlob) {
+                          items.push({
+                            label: t("media.copyFileText"),
+                            icon: "copy",
+                            run: () =>
+                              void copyMediaFileText({
+                                loadBlob,
+                                platform: api.platform,
+                                overlays: api.overlays,
+                                t,
+                              }),
+                          });
+                        }
+                        items.push({
+                          label: t("media.downloadAttachment"),
+                          icon: "download",
+                          run: () =>
+                            void saveMediaFile({
+                              filename: downloadName,
+                              mimeType: att.mime,
+                              mode: "downloads",
+                              localPath,
+                              loadStreamUrl,
+                              loadBlob,
+                              platform: api.platform,
+                              overlays: api.overlays,
+                              t,
+                            }),
+                        });
+                        if (canSaveAsNatively(api.platform)) {
+                          items.push({
+                            label: t("media.saveAs"),
+                            icon: "download",
+                            run: () =>
+                              void saveMediaFile({
+                                filename: downloadName,
+                                mimeType: att.mime,
+                                mode: "save-as",
+                                localPath,
+                                loadStreamUrl,
+                                loadBlob,
+                                platform: api.platform,
+                                overlays: api.overlays,
+                                t,
+                              }),
+                          });
+                        }
+                      }
+                      if (localPath && api.platform.revealPath) {
+                        items.push({
+                          label: t("ws.reveal"),
+                          icon: "folder",
+                          run: () => api.platform.revealPath?.(localPath),
+                        });
+                      }
+                      if (actions.quoteAttachment) {
+                        const quoteAttachment = actions.quoteAttachment;
+                        if (items.length > 0) items.push({ sep: true });
+                        items.push({
+                          label: t("media.lightbox.quote"),
+                          icon: "reply",
+                          run: () => quoteAttachment(att),
+                        });
+                      }
+                      return items;
+                    };
                     return (
                       <button
                         key={att.id}
@@ -926,12 +1070,25 @@ function UserBubble({
                             ? `${att.name} (${att.selector})`
                             : mediaKind
                               ? `${t("media.previewAttachment")}: ${att.name}`
-                              : (att.sourcePath ?? att.name)
+                              : (att.sourcePath ?? `${att.name}${att.size ? ` · ${formatImageBytes(att.size)}` : ""}`)
                         }
-                        onClick={() => {
+                        onClick={(ev) => {
                           if (att.selector && actions.focusPin) actions.focusPin(att);
                           else if (mediaKind) setPreviewAttachment(att);
                           else if (att.sourcePath) actions.openFile(att.sourcePath, att.lineStart ?? undefined);
+                          else {
+                            const items = buildAttachmentMenu();
+                            if (items.length > 0) {
+                              api.overlays.menu(ev.currentTarget, items, { align: "start" });
+                            }
+                          }
+                        }}
+                        onContextMenu={(ev) => {
+                          const items = buildAttachmentMenu();
+                          if (items.length === 0) return;
+                          ev.preventDefault();
+                          ev.stopPropagation();
+                          api.overlays.menu(ev.currentTarget, items, { point: { x: ev.clientX, y: ev.clientY } });
                         }}
                       >
                         <Icon name={iconName} />
@@ -943,7 +1100,7 @@ function UserBubble({
                               : `:${att.lineStart}`
                             : att.lineCount
                               ? ` · ${att.lineCount}L`
-                              : mediaKind
+                              : mediaKind || (!att.sourcePath && att.size > 0)
                                 ? ` · ${formatImageBytes(att.size)}`
                                 : ""}
                         </span>

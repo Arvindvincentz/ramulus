@@ -50,6 +50,13 @@ import {
 } from "./model/file-preload.ts";
 import { notifyWorkspaceFilesChanged } from "./model/file-sessions.ts";
 import { fileMentionToken } from "./model/mentions.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./rich/media-actions.ts";
 
 const panelTabs = ["changes", "commits"] as const;
 type PanelTab = (typeof panelTabs)[number];
@@ -933,6 +940,75 @@ export const ChangesPanel = memo(function ChangesPanel({
           },
         ]),
       );
+      if (file.status !== "D") {
+        const fileName = file.path.split("/").pop() || file.path;
+        const localFilePath = resolveLocalWorkspaceFilePath(host, ws, file.path);
+        const createTicket = host.client.createFileStreamTicket;
+        const loadStreamUrl =
+          typeof createTicket === "function"
+            ? () =>
+                createTicket(ws, file.path, { download: true })
+                  .then((ticket) => ticket?.url ?? null)
+                  .catch(() => null)
+            : undefined;
+        const loadBlob = async (): Promise<Blob | null> => {
+          try {
+            return await host.client.readFilePreview(ws, file.path, undefined, undefined, { allowLarge: true });
+          } catch {
+            const content = await host.client.readFile(ws, file.path);
+            if (content.text !== null) return new Blob([content.text], { type: "text/plain;charset=utf-8" });
+            return null;
+          }
+        };
+        if (canCopyFileNatively(api.platform)) {
+          items.push({
+            label: t("media.copyFile"),
+            icon: "copy",
+            run: () =>
+              void copyMediaFile({
+                filename: fileName,
+                localPath: localFilePath,
+                loadStreamUrl,
+                loadBlob,
+                platform: api.platform,
+                overlays: api.overlays,
+                t,
+              }),
+          });
+        }
+        items.push({
+          label: t("preview.download"),
+          icon: "download",
+          run: () =>
+            void saveMediaFile({
+              filename: fileName,
+              mode: "downloads",
+              localPath: localFilePath,
+              loadStreamUrl,
+              loadBlob,
+              platform: api.platform,
+              overlays: api.overlays,
+              t,
+            }),
+        });
+        if (canSaveAsNatively(api.platform)) {
+          items.push({
+            label: t("media.saveAs"),
+            icon: "download",
+            run: () =>
+              void saveMediaFile({
+                filename: fileName,
+                mode: "save-as",
+                localPath: localFilePath,
+                loadStreamUrl,
+                loadBlob,
+                platform: api.platform,
+                overlays: api.overlays,
+                t,
+              }),
+          });
+        }
+      }
       if (reveal) {
         items.push({
           label: t("ws.reveal"),
@@ -950,6 +1026,7 @@ export const ChangesPanel = memo(function ChangesPanel({
       canWrite,
       confirmDiscardFile,
       giveFileToAgent,
+      host,
       openCurrentFile,
       openDiff,
       reveal,
@@ -960,6 +1037,7 @@ export const ChangesPanel = memo(function ChangesPanel({
       unstagePaths,
       workspace.archived,
       workspace.path,
+      ws,
     ],
   );
 

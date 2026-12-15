@@ -399,6 +399,8 @@ describe("Desktop renderer bridge", () => {
       "browser",
       "cancelDeferredRestartLocalHost",
       "consumePendingDeepLinks",
+      "copyFile",
+      "copyImage",
       "deferRestartLocalHost",
       "desktop",
       "diagnoseLocalHost",
@@ -431,6 +433,7 @@ describe("Desktop renderer bridge", () => {
       "revealPath",
       "reviewLocalHost",
       "sandboxFrame",
+      "saveFile",
       "saveHostBindings",
       "setWindowAppearance",
       "setWindowTranslucency",
@@ -724,6 +727,9 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.systemPermissions.relaunchApp?.()).rejects.toThrow("untrusted sender");
       await expect(bridge.refreshComputerRuntime()).rejects.toThrow("untrusted sender");
       await expect(bridge.revealPath(workspace)).rejects.toThrow("untrusted sender");
+      await expect(bridge.saveFile({ filename: "x.txt", text: "nope" })).rejects.toThrow("untrusted sender");
+      await expect(bridge.copyFile({ filename: "x.txt", text: "nope" })).rejects.toThrow("untrusted sender");
+      await expect(bridge.copyImage({ mode: "image", filename: "x.png" })).rejects.toThrow("untrusted sender");
       await expect(bridge.setWindowAppearance("dark")).rejects.toThrow("untrusted sender");
       await expect(bridge.getWindowFullscreen()).rejects.toThrow("untrusted sender");
       await expect(bridge.toggleWindowFullscreen()).rejects.toThrow("untrusted sender");

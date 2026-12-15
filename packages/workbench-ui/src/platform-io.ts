@@ -3,7 +3,7 @@
 // Electron shell on Desktop) and falls back cleanly to standard Web APIs on browsers.
 // No other source file in `@ramulus/workbench-ui` should call `window.open`, `<a download>`,
 // or `navigator.clipboard.writeText/readText` directly.
-import type { SaveClientFileInput, WorkbenchPlatform } from "./platform.ts";
+import type { SaveClientFileInput, SaveClientFileResult, WorkbenchPlatform } from "./platform.ts";
 
 let activePlatform: WorkbenchPlatform | null = null;
 
@@ -18,8 +18,8 @@ export function getActivePlatform(): WorkbenchPlatform | null {
 }
 
 function resolvePlatform(
-  explicit?: Pick<WorkbenchPlatform, "openExternal" | "device"> | null,
-): Pick<WorkbenchPlatform, "openExternal" | "device"> | null {
+  explicit?: Partial<Pick<WorkbenchPlatform, "kind" | "openExternal" | "device">> | null,
+): Partial<Pick<WorkbenchPlatform, "kind" | "openExternal" | "device">> | null {
   return explicit ?? activePlatform;
 }
 
@@ -136,9 +136,11 @@ function triggerBrowserAnchorDownload(input: SaveClientFileInput): boolean {
   if (!href) {
     const blob =
       input.blob ??
-      (input.text !== undefined
-        ? new Blob([input.text], { type: input.mimeType ?? "text/plain;charset=utf-8" })
-        : null);
+      (input.bytes !== undefined
+        ? new Blob([new Uint8Array(input.bytes)], { type: input.mimeType ?? "application/octet-stream" })
+        : input.text !== undefined
+          ? new Blob([input.text], { type: input.mimeType ?? "text/plain;charset=utf-8" })
+          : null);
     if (!blob || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
       return false;
     }
@@ -165,29 +167,56 @@ function triggerBrowserAnchorDownload(input: SaveClientFileInput): boolean {
         } catch {
           // Ignore cleanup errors
         }
-      }, 4000);
+      }, 60_000);
     }
   }
 }
 
 /**
- * Exports or saves a client-generated file (JSON, CSV, Markdown, PNG, archive, or artifact URL).
- * Uses `platform.device.saveFile` on native shells (e.g. Capacitor Filesystem + Share sheet on Android/iOS,
- * where `<a download>` is a silent no-op in WebView) and falls back to `<a download>` in browsers.
+ * Exports or saves a file with structured outcome metadata (saved path, deduplicated filename, cancellation).
+ * Uses `platform.device.saveFile` on native shells (Desktop Downloads / Save As; Mobile Filesystem + Share)
+ * and falls back cleanly to `<a download>` in browsers.
  */
-export async function saveClientFile(
+export async function saveClientFileDetailed(
   input: SaveClientFileInput,
-  platform?: Pick<WorkbenchPlatform, "device"> | null,
-): Promise<boolean> {
+  platform?: Partial<Pick<WorkbenchPlatform, "kind" | "device">> | null,
+): Promise<SaveClientFileResult> {
   const resolved = resolvePlatform(platform);
   if (resolved?.device?.saveFile) {
     try {
-      const handled = await resolved.device.saveFile(input);
-      if (handled) return true;
+      const raw = await resolved.device.saveFile(input);
+      if (typeof raw === "boolean") {
+        if (raw) return { saved: true, filename: input.filename };
+      } else if (raw && typeof raw === "object") {
+        if (raw.canceled) return { saved: false, canceled: true };
+        if (raw.saved) return raw;
+      }
+      if (resolved.kind === "desktop") {
+        return { saved: false };
+      }
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") return false;
-      // Fall through to browser download fallback
+      if (error instanceof Error && error.name === "AbortError") {
+        return { saved: false, canceled: true };
+      }
+      if (resolved.kind === "desktop") {
+        throw error;
+      }
+      // Fall through to browser download fallback on non-desktop runtimes
     }
   }
-  return triggerBrowserAnchorDownload(input);
+  const saved = triggerBrowserAnchorDownload(input);
+  return saved ? { saved: true, filename: input.filename } : { saved: false };
+}
+
+/**
+ * Exports or saves a client-generated file (JSON, CSV, Markdown, PNG, archive, or artifact URL).
+ * Uses `platform.device.saveFile` on native shells (e.g. Capacitor Filesystem + Share sheet on Android/iOS,
+ * native Downloads / Save As on Desktop) and falls back to `<a download>` in browsers.
+ */
+export async function saveClientFile(
+  input: SaveClientFileInput,
+  platform?: Partial<Pick<WorkbenchPlatform, "kind" | "device">> | null,
+): Promise<boolean> {
+  const res = await saveClientFileDetailed(input, platform);
+  return res.saved;
 }

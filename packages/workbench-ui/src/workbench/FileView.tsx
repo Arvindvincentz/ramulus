@@ -21,6 +21,7 @@ import { useT } from "../i18n.tsx";
 import { FileIcon, Icon } from "../icons.tsx";
 import { formatWorkspacePath } from "../model/tree.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
+import type { SaveClientFileMode } from "../platform.ts";
 import { useFormTier, useShell, useStageSplitCapability, useTabHidden } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
@@ -76,8 +77,6 @@ import {
   type PreviewSkeletonKind,
   PreviewSplit,
   PreviewStatus,
-  triggerBlobDownload,
-  triggerUrlDownload,
   useCopyFeedback,
 } from "./preview/Controls.tsx";
 import { PreviewHeaderProvider, usePreviewHeaderHost } from "./preview/header-slot.tsx";
@@ -98,6 +97,13 @@ import { buildSelectionTargetMenuItems } from "./preview/SelectionHandoffBar.tsx
 import type { SourceSelection } from "./preview/SourcePreview.tsx";
 import { type LightboxImageItem, useImageLightbox } from "./rich/ImageLightbox.tsx";
 import { warmPreviewImageBlob } from "./rich/image-decode-cache.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./rich/media-actions.ts";
 import { mediaUrlPool } from "./rich/media-pool.ts";
 import { prepareSvgTextBlob } from "./rich/svg-utils.ts";
 import { splitColonLocation } from "./rich/workspace-href.ts";
@@ -531,6 +537,7 @@ export function FileView({
   }, [disconnected, hidden, host, isImageFile, path, siblingImages, unauthorized, ws]);
 
   const svgLiveBlobRef = useRef<Blob | null>(null);
+  const activeTextRef = useRef<string | null>(null);
 
   const handleOpenImageLightbox = useCallback(() => {
     if (!lightbox || !isImageFile) return;
@@ -579,13 +586,37 @@ export function FileView({
         mediaUrlPool.peek("file-preview", `${ws}:${img.path}`) ??
         mediaUrlPool.peek("lightbox", `ws:${ws}:${img.path}`) ??
         null;
+      const itemLocalPath = resolveLocalWorkspaceFilePath(host, ws, img.path);
+      const itemRawBlob =
+        isItemSvg && img.path === path && activeTextRef.current !== null
+          ? new Blob([activeTextRef.current], { type: "image/svg+xml;charset=utf-8" })
+          : !isItemSvg
+            ? warmBlob
+            : null;
+      const createTicket = host.client.createFileStreamTicket;
+      const loadStreamUrl =
+        typeof createTicket === "function"
+          ? () =>
+              createTicket(ws, img.path, { download: true })
+                .then((ticket) => ticket?.url ?? null)
+                .catch(() => null)
+          : undefined;
       return {
         id: `ws:${ws}:${img.path}`,
         name: img.name,
+        fileName: img.name,
+        mime: binaryFilePreview(img.path)?.mime ?? (isItemSvg ? "image/svg+xml" : null),
         sourcePath: img.path,
+        ...(itemLocalPath ? { localPath: itemLocalPath } : {}),
+        ...(itemLocalPath && api.platform.revealPath
+          ? { onReveal: () => api.platform.revealPath?.(itemLocalPath) }
+          : {}),
         previewUrl,
         ...(warmBlob ? { blob: warmBlob } : {}),
+        ...(itemRawBlob ? { rawBlob: itemRawBlob } : {}),
         loadFull: (signal) => readSiblingBlob(img.path, signal, true),
+        loadRawFull: (signal) => readSiblingBlob(img.path, signal, true),
+        ...(loadStreamUrl ? { loadStreamUrl } : {}),
         ...(!isRelay ? { prefetch: (signal) => readSiblingBlob(img.path, signal, false) } : {}),
       };
     });
@@ -594,7 +625,7 @@ export function FileView({
       list.findIndex((img) => img.path === path),
     );
     lightbox.open(items, idx);
-  }, [host, isImageFile, lightbox, path, resource.data, resourceTags, siblingImages, svg, ws]);
+  }, [api.platform, host, isImageFile, lightbox, path, resource.data, resourceTags, siblingImages, svg, ws]);
 
   const readPdfRange = useMemo(() => {
     const reader = host.client.readFilePreviewRange;
@@ -764,6 +795,7 @@ export function FileView({
   const name = path.split("/").at(-1) ?? path;
   const dir = path.slice(0, -name.length);
   const fullPath = rootPath ? `${rootPath.replace(/\/+$/, "")}/${path}` : path;
+  const localFilePath = useMemo(() => resolveLocalWorkspaceFilePath(host, ws, path), [host, path, ws]);
   const reveal = host.isLocalWorkspace?.(ws) === false ? undefined : api.platform.revealPath;
   const tabKey = fileKey(ws, path);
   const nameCopy = useCopyFeedback(tabKey);
@@ -1050,19 +1082,70 @@ export function FileView({
     }
   };
 
-  const downloadFile = () => {
-    if (session) {
-      triggerBlobDownload(new Blob([session.draftText], { type: format?.mime ?? "text/plain;charset=utf-8" }), name);
-    } else if (read?.kind === "binary") {
-      triggerBlobDownload(read.content, name);
-    } else if (read?.kind === "stream") {
-      triggerUrlDownload(read.url, name, read.mime);
-    } else if (read?.kind === "range") {
-      void host.client
-        .readFilePreview(ws, path, undefined, undefined, { allowLarge: true })
-        .then((blob) => triggerBlobDownload(blob, name))
-        .catch((err: unknown) => api.overlays.toast(formatUserError(err, t), { kind: "err" }));
+  activeTextRef.current = activeText;
+  const rawSvgBlob = useMemo(
+    () => (svg && activeText !== null ? new Blob([activeText], { type: "image/svg+xml;charset=utf-8" }) : null),
+    [activeText, svg],
+  );
+
+  const loadWorkspaceDownloadUrl = useCallback(async (): Promise<string | null> => {
+    if (read?.kind === "stream") return read.url;
+    if (typeof host.client.createFileStreamTicket === "function") {
+      const ticket = await host.client.createFileStreamTicket(ws, path, { download: true }).catch(() => null);
+      if (ticket?.url) return ticket.url;
     }
+    return null;
+  }, [host.client, path, read, ws]);
+
+  const downloadFile = (mode: SaveClientFileMode = "downloads") => {
+    if (session?.dirty) {
+      void saveMediaFile({
+        filename: name,
+        mimeType: format?.mime ?? "text/plain;charset=utf-8",
+        mode,
+        text: session.draftText,
+        platform: api.platform,
+        overlays: api.overlays,
+        t,
+      });
+      return;
+    }
+    void saveMediaFile({
+      filename: name,
+      mimeType:
+        read?.kind === "stream" ? read.mime : (format?.mime ?? (session ? "text/plain;charset=utf-8" : undefined)),
+      mode,
+      localPath: localFilePath,
+      url: read?.kind === "stream" ? read.url : null,
+      loadStreamUrl: loadWorkspaceDownloadUrl,
+      blob: read?.kind === "binary" ? read.content : null,
+      text: session ? session.draftText : undefined,
+      loadBlob:
+        read?.kind === "range"
+          ? () => host.client.readFilePreview(ws, path, undefined, undefined, { allowLarge: true })
+          : undefined,
+      platform: api.platform,
+      overlays: api.overlays,
+      t,
+    });
+  };
+
+  const copyFileToClipboard = () => {
+    void copyMediaFile({
+      filename: name,
+      mimeType: read?.kind === "stream" ? read.mime : format?.mime,
+      localPath: session?.dirty ? null : localFilePath,
+      loadStreamUrl: session?.dirty ? undefined : loadWorkspaceDownloadUrl,
+      blob: read?.kind === "binary" ? read.content : null,
+      text: session?.dirty ? session.draftText : undefined,
+      loadBlob:
+        !session && read?.kind !== "binary"
+          ? () => host.client.readFilePreview(ws, path, undefined, undefined, { allowLarge: true })
+          : undefined,
+      platform: api.platform,
+      overlays: api.overlays,
+      t,
+    });
   };
 
   // Debounce live text only when a secondary live view (Split Markdown/HTML/SVG or large JSON validation) consumes it.
@@ -1333,11 +1416,25 @@ export function FileView({
       });
     }
     if (session || read?.kind === "binary" || read?.kind === "stream" || read?.kind === "range") {
+      if (canCopyFileNatively(api.platform)) {
+        items.push({
+          label: t("media.copyFile"),
+          icon: "copy",
+          run: copyFileToClipboard,
+        });
+      }
       items.push({
         label: t("preview.download"),
-        icon: "importData",
-        run: downloadFile,
+        icon: "download",
+        run: () => downloadFile("downloads"),
       });
+      if (canSaveAsNatively(api.platform)) {
+        items.push({
+          label: t("media.saveAs"),
+          icon: "download",
+          run: () => downloadFile("save-as"),
+        });
+      }
     }
     if (session && canWrite && !session.truncated) {
       items.push(
@@ -1677,6 +1774,9 @@ export function FileView({
               <MediaPreview
                 key={attempt}
                 blob={directImagePreview.blob}
+                rawBlob={svg ? rawSvgBlob : directImagePreview.blob}
+                localPath={session?.dirty ? null : localFilePath}
+                onReveal={reveal ? () => reveal(fullPath) : undefined}
                 mime={directImagePreview.mime}
                 kind="image"
                 name={name}
@@ -1826,6 +1926,8 @@ export function FileView({
                   key={attempt}
                   streamUrl={read.url}
                   streamSize={read.size}
+                  localPath={localFilePath}
+                  onReveal={reveal ? () => reveal(fullPath) : undefined}
                   mime={read.mime}
                   kind={format.kind}
                   name={name}
@@ -1869,6 +1971,9 @@ export function FileView({
               <MediaPreview
                 key={attempt}
                 blob={read.content}
+                rawBlob={read.content}
+                localPath={localFilePath}
+                onReveal={reveal ? () => reveal(fullPath) : undefined}
                 mime={format.mime}
                 kind={format.kind}
                 name={name}
@@ -2107,6 +2212,8 @@ function TextSurface({
       <MediaPreview
         key={`${ws}:${path}:${svgRetrySeq}`}
         blob={liveSvgBlob}
+        rawBlob={activeText !== null ? new Blob([activeText], { type: "image/svg+xml;charset=utf-8" }) : liveSvgBlob}
+        localPath={!dirty ? fullPath : null}
         mime="image/svg+xml"
         kind="image"
         name={name}

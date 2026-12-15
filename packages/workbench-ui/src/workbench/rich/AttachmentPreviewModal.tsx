@@ -7,13 +7,20 @@ import { formatUserError } from "../../errors.ts";
 import { useHostStore } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
-import { saveClientFile } from "../../platform-io.ts";
+import type { SaveClientFileMode } from "../../platform.ts";
 import { ShellContext } from "../../shell/context.ts";
 import { recoverableLazy } from "../../ui/lazy-chunk.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { PreviewStatus } from "../preview/Controls.tsx";
 import { PreviewHeaderProvider, usePreviewHeaderHost } from "../preview/header-slot.tsx";
 import { formatImageBytes } from "./image-format.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  resolveDownloadFilename,
+  saveMediaFile,
+} from "./media-actions.ts";
 
 const MediaPreview = recoverableLazy(() => import("../preview/MediaPreview.tsx"));
 const PdfPreview = recoverableLazy(() => import("../preview/PdfPreview.tsx"));
@@ -136,56 +143,107 @@ export function AttachmentPreviewModal({
     return (range: { start: number; end: number }, signal: AbortSignal) => reader(attachment.id, range, signal);
   }, [attachment, host.client.readAttachmentRange, previewKind]);
 
-  const handleDownload = useCallback(() => {
-    if (!attachment || !loaded) return;
-    const platform = shell?.platform;
-    if (loaded.kind === "blob") {
-      void saveClientFile(
-        { filename: attachment.name, blob: loaded.blob, ...(attachment.mime ? { mimeType: attachment.mime } : {}) },
-        platform,
-      );
-      return;
+  const downloadFilename = useMemo(
+    () =>
+      attachment
+        ? resolveDownloadFilename({
+            fileName: attachment.name,
+            sourcePath: attachment.sourcePath,
+            mime: attachment.mime,
+            fallbackBase: "attachment",
+          })
+        : "attachment",
+    [attachment],
+  );
+
+  const loadAttachmentStreamUrl = useCallback(async (): Promise<string | null> => {
+    if (!attachment) return null;
+    if (loaded?.kind === "stream") return loaded.url;
+    if (typeof host.client.createAttachmentStreamTicket === "function") {
+      const ticket = await host.client
+        .createAttachmentStreamTicket(attachment.id, { download: true })
+        .catch(() => null);
+      if (ticket?.url) return ticket.url;
     }
-    if (loaded.kind === "stream") {
-      void saveClientFile(
-        { filename: attachment.name, url: loaded.url, ...(loaded.mime ? { mimeType: loaded.mime } : {}) },
-        platform,
-      );
-      return;
-    }
+    return null;
+  }, [attachment, host.client, loaded]);
+
+  const loadAttachmentBlob = useCallback(async (): Promise<Blob | null> => {
+    if (!attachment) return null;
+    if (loaded?.kind === "blob") return loaded.blob;
     if (host.client.readAttachment) {
-      void host.client
-        .readAttachment(attachment.id, { variant: "full" })
-        .then((blob) =>
-          saveClientFile(
-            { filename: attachment.name, blob, ...(attachment.mime ? { mimeType: attachment.mime } : {}) },
-            platform,
-          ),
-        )
-        .catch((err: unknown) => overlays.toast(formatUserError(err, t), { kind: "err" }));
+      return host.client.readAttachment(attachment.id, { variant: "full" });
     }
-  }, [attachment, host.client, loaded, overlays, shell?.platform, t]);
+    return null;
+  }, [attachment, host.client, loaded]);
+
+  const handleDownload = useCallback(
+    (mode: SaveClientFileMode = "downloads") => {
+      if (!attachment) return;
+      void saveMediaFile({
+        filename: downloadFilename,
+        mimeType: attachment.mime || (loaded?.kind === "stream" ? loaded.mime : undefined),
+        mode,
+        url: loaded?.kind === "stream" ? loaded.url : null,
+        loadStreamUrl: loadAttachmentStreamUrl,
+        blob: loaded?.kind === "blob" ? loaded.blob : null,
+        loadBlob: loadAttachmentBlob,
+        platform: shell?.platform,
+        overlays,
+        t,
+      });
+    },
+    [attachment, downloadFilename, loadAttachmentBlob, loadAttachmentStreamUrl, loaded, overlays, shell?.platform, t],
+  );
+
+  const handleCopyFile = useCallback(() => {
+    if (!attachment) return;
+    void copyMediaFile({
+      filename: downloadFilename,
+      mimeType: attachment.mime,
+      loadStreamUrl: loadAttachmentStreamUrl,
+      blob: loaded?.kind === "blob" ? loaded.blob : null,
+      loadBlob: loadAttachmentBlob,
+      platform: shell?.platform,
+      overlays,
+      t,
+    });
+  }, [attachment, downloadFilename, loadAttachmentBlob, loadAttachmentStreamUrl, loaded, overlays, shell?.platform, t]);
 
   if (!attachment || !previewKind || typeof document === "undefined") return null;
 
   const iconName = previewKind === "video" ? "film" : previewKind === "audio" ? "volume" : "file";
-  const showMore = headerHost.hasMenuItems || Boolean(loaded);
+  const canCopyFile = canCopyFileNatively(shell?.platform);
+  const canSaveAs = canSaveAsNatively(shell?.platform);
+  const showMore = headerHost.hasMenuItems || canCopyFile || canSaveAs;
 
   const openMoreMenu = () => {
     if (!moreRef.current) return;
     const viewerItems = headerHost.getMenuItems();
+    const extraItems: MenuItem[] = [];
+    if (canCopyFile) {
+      extraItems.push({
+        label: t("media.copyFile"),
+        icon: "copy",
+        run: handleCopyFile,
+      });
+    }
+    extraItems.push({
+      label: t("media.downloadAttachment"),
+      icon: "download",
+      run: () => handleDownload("downloads"),
+    });
+    if (canSaveAs) {
+      extraItems.push({
+        label: t("media.saveAs"),
+        icon: "download",
+        run: () => handleDownload("save-as"),
+      });
+    }
     const items: MenuItem[] = [
       ...viewerItems,
-      ...(viewerItems.length > 0 && loaded ? [{ sep: true as const }] : []),
-      ...(loaded
-        ? [
-            {
-              label: t("preview.download"),
-              icon: "download" as const,
-              run: handleDownload,
-            },
-          ]
-        : []),
+      ...(viewerItems.length > 0 && extraItems.length > 0 ? [{ sep: true as const }] : []),
+      ...extraItems,
     ];
     if (items.length > 0) overlays.menu(moreRef.current, items, { align: "end" });
   };
@@ -228,6 +286,15 @@ export function AttachmentPreviewModal({
                 {t("file.view")}
               </button>
             ) : null}
+            <button
+              type="button"
+              className="ibtn sm"
+              aria-label={t("media.downloadAttachment")}
+              data-tip={t("media.downloadAttachment")}
+              onClick={(ev) => handleDownload(ev.altKey && canSaveAs ? "save-as" : "downloads")}
+            >
+              <Icon name="download" cls="sm" />
+            </button>
             {showMore ? (
               <button
                 ref={moreRef}
@@ -266,7 +333,7 @@ export function AttachmentPreviewModal({
                       readRange={readPdfRange}
                       name={attachment.name}
                       retry={retry}
-                      onDownload={handleDownload}
+                      onDownload={() => handleDownload("downloads")}
                     />
                   ) : loaded.kind === "range" ? (
                     <PdfPreview
@@ -274,10 +341,15 @@ export function AttachmentPreviewModal({
                       readRange={readPdfRange}
                       name={attachment.name}
                       retry={retry}
-                      onDownload={handleDownload}
+                      onDownload={() => handleDownload("downloads")}
                     />
                   ) : (
-                    <PdfPreview file={loaded.blob} name={attachment.name} retry={retry} onDownload={handleDownload} />
+                    <PdfPreview
+                      file={loaded.blob}
+                      name={attachment.name}
+                      retry={retry}
+                      onDownload={() => handleDownload("downloads")}
+                    />
                   )
                 ) : loaded.kind === "stream" ? (
                   <MediaPreview

@@ -16,8 +16,7 @@ import {
 } from "react";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
-import type { WorkbenchPlatform } from "../../platform.ts";
-import { saveClientFile } from "../../platform-io.ts";
+import type { SaveClientFileMode, WorkbenchPlatform } from "../../platform.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
 import { resolveShortcutEvent } from "../../state/shortcuts.ts";
 import { UiContext } from "../../state/ui-store.ts";
@@ -25,9 +24,17 @@ import { deferredSurface } from "../../ui/lazy-chunk.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { useHoldRepeat } from "../../ui/use-hold-repeat.ts";
 import { CopyActionButton, type PreviewZoom, stepZoom, useCopyFeedback } from "../preview/Controls.tsx";
-import { copyImageBlobToClipboard } from "./image-clipboard.ts";
 import { markUrlDecoded, predecodeImageUrl } from "./image-decode-cache.ts";
 import { formatAspectRatio, formatImageBytes, type ImageBackdrop, type ImageSlideDirection } from "./image-format.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaImage,
+  decodeDataUrlToBlob,
+  isSvgMedia,
+  resolveDownloadFilename,
+  saveMediaFile,
+} from "./media-actions.ts";
 import { mediaUrlPool } from "./media-pool.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "./svg-utils.ts";
 
@@ -84,7 +91,10 @@ export function ImageLightboxModal({
   index: number;
   hasTrafficLights: boolean;
   draggableTitleBar: boolean;
-  platform?: (Pick<WorkbenchPlatform, "device"> & Partial<Pick<WorkbenchPlatform, "haptics" | "browser">>) | undefined;
+  platform?:
+    | (Pick<WorkbenchPlatform, "device"> &
+        Partial<Pick<WorkbenchPlatform, "kind" | "haptics" | "browser" | "revealPath">>)
+    | undefined;
   onSelect: (selection: ImageSelection) => void;
   onClose: () => void;
 }) {
@@ -104,7 +114,9 @@ export function ImageLightboxModal({
     item.width && item.height ? { width: item.width, height: item.height } : null,
   );
   const loadedBlobsRef = useRef(new WeakMap<LightboxImageItem, Blob>());
+  const loadedRawBlobsRef = useRef(new WeakMap<LightboxImageItem, Blob>());
   const warmLeasesRef = useRef(new Map<string, string>());
+  const [busyAction, setBusyAction] = useState<"copy" | "download" | null>(null);
   const [media, setMedia] = useState<{ item: LightboxImageItem; blob?: Blob; url?: string; failed?: boolean } | null>(
     () => {
       const warmUrl = mediaUrlPool.peek("lightbox", item.id);
@@ -250,8 +262,10 @@ export function ImageLightboxModal({
     let acquiredUrl: string | undefined;
     const load = async () => {
       try {
-        const blob = item.blob ?? (await item.loadFull?.(ac.signal));
+        const rawSource = item.rawBlob ?? (item.loadRawFull ? await item.loadRawFull(ac.signal) : undefined);
+        const blob = rawSource ?? item.blob ?? (await item.loadFull?.(ac.signal));
         if (!blob || ac.signal.aborted) return;
+        loadedRawBlobsRef.current.set(item, rawSource ?? item.rawBlob ?? blob);
         const prepared =
           getPreparedImageBlobSync(blob) ??
           (isSvgBlob(blob) ? await prepareImageBlobForImg(blob).catch(() => blob) : blob);
@@ -471,6 +485,21 @@ export function ImageLightboxModal({
         step(1);
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (lower === "c" && !e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleCopyRef.current("auto");
+          return;
+        }
+        if (lower === "s") {
+          e.preventDefault();
+          e.stopPropagation();
+          void handleDownloadRef.current(e.shiftKey && canSaveAsNatively(platform) ? "save-as" : "downloads");
+          return;
+        }
+      }
       if (hasModifier) return;
       if (e.key === "Home" && items.length > 1) {
         e.preventDefault();
@@ -515,6 +544,7 @@ export function ImageLightboxModal({
     handleZoomOut,
     items.length,
     overlays,
+    platform,
     requestClose,
     resetToFit,
     selectIndex,
@@ -524,12 +554,33 @@ export function ImageLightboxModal({
 
   const currentMedia = media?.item === item ? media : null;
   const fullBlob = currentMedia?.blob ?? item.blob;
-  const loadingFull = Boolean(!currentMedia && (item.loadFull || item.blob));
+  const rawFullBlob = item.rawBlob ?? loadedRawBlobsRef.current.get(item) ?? null;
+  const loadingFull = Boolean(!currentMedia && (item.loadFull || item.loadRawFull || item.blob));
   const displaySrc = currentMedia?.url ?? item.previewUrl ?? "";
-  const effectiveSize = fullBlob?.size ?? item.size ?? null;
-  const formatBadge = useMemo(() => inferImageFormat(item.name, fullBlob?.type), [item.name, fullBlob?.type]);
+  const effectiveSize = rawFullBlob?.size ?? fullBlob?.size ?? item.size ?? null;
+  const effectiveMime = item.mime ?? rawFullBlob?.type ?? fullBlob?.type ?? null;
+  const downloadFilename = useMemo(
+    () =>
+      resolveDownloadFilename({
+        fileName: item.fileName,
+        name: item.name,
+        sourcePath: item.sourcePath,
+        mime: effectiveMime,
+        url: item.previewUrl,
+        fallbackBase: "image",
+      }),
+    [effectiveMime, item.fileName, item.name, item.previewUrl, item.sourcePath],
+  );
+  const formatBadge = useMemo(
+    () => inferImageFormat(downloadFilename || item.name, effectiveMime),
+    [downloadFilename, effectiveMime, item.name],
+  );
+  const isSvg = formatBadge === "SVG" || isSvgMedia(effectiveMime, downloadFilename);
   const normalizedDeg = (((rotationTurns % 4) + 4) % 4) * 90;
   const isGallery = items.length > 1;
+  const revealHandler =
+    item.onReveal ??
+    (item.localPath && platform?.revealPath ? () => platform.revealPath?.(item.localPath as string) : undefined);
 
   const zoomLabel = isAtFit
     ? t("media.lightbox.fitShort")
@@ -550,48 +601,175 @@ export function ImageLightboxModal({
   const sizeText = effectiveSize ? formatImageBytes(effectiveSize) : "";
   const hasMeta = Boolean(dimText || sizeText);
 
-  const ensureBlob = async (): Promise<Blob | null> => {
+  // Always prefer unmodified full-resolution bytes; wait for `loadRawFull` / `loadFull` instead of
+  // silently copying or saving a low-resolution thumbnail or LQIP while the full image is loading.
+  const ensureRawBlob = useCallback(async (): Promise<Blob | null> => {
+    const cachedRaw = item.rawBlob ?? loadedRawBlobsRef.current.get(item);
+    if (cachedRaw) return cachedRaw;
+    if (item.loadRawFull) {
+      const ac = new AbortController();
+      const loaded = await item.loadRawFull(ac.signal);
+      loadedRawBlobsRef.current.set(item, loaded);
+      return loaded;
+    }
     if (fullBlob) return fullBlob;
+    if (item.loadFull) {
+      const ac = new AbortController();
+      const loaded = await item.loadFull(ac.signal);
+      loadedRawBlobsRef.current.set(item, loaded);
+      return loaded;
+    }
     if (displaySrc) {
+      if (displaySrc.startsWith("data:")) {
+        const decoded = decodeDataUrlToBlob(displaySrc);
+        if (decoded) return decoded;
+      }
       const res = await fetch(displaySrc);
       if (res.ok) return res.blob();
     }
     return null;
-  };
+  }, [displaySrc, fullBlob, item]);
 
-  const handleCopy = async () => {
-    try {
-      const blobPromise = ensureBlob().then((blob) => {
-        if (!blob) throw new Error("No blob");
-        return blob;
-      });
-      await copyImageBlobToClipboard(fullBlob ?? blobPromise, platform);
-      markCopied();
-      overlays.toast(t("media.lightbox.copied"), { kind: "ok" });
-    } catch {
-      overlays.toast(t("media.lightbox.copyFail"), { kind: "err" });
-    }
-  };
+  const handleCopy = useCallback(
+    async (mode: "auto" | "image" | "file" | "svg-source" = "auto") => {
+      if (busyAction === "copy") return;
+      setBusyAction("copy");
+      try {
+        const ok = await copyMediaImage({
+          mode,
+          filename: downloadFilename,
+          mimeType: effectiveMime,
+          localPath: item.localPath,
+          loadStreamUrl: item.loadStreamUrl,
+          blob: rawFullBlob ?? (!item.loadRawFull ? fullBlob : null),
+          displayBlob: fullBlob,
+          loadBlob: ensureRawBlob,
+          platform,
+          overlays,
+          t,
+        });
+        if (ok) {
+          triggerHaptic(platform, ui ?? undefined, "light");
+          markCopied();
+        }
+      } finally {
+        setBusyAction((cur) => (cur === "copy" ? null : cur));
+      }
+    },
+    [
+      busyAction,
+      downloadFilename,
+      effectiveMime,
+      ensureRawBlob,
+      fullBlob,
+      item.loadRawFull,
+      item.loadStreamUrl,
+      item.localPath,
+      markCopied,
+      overlays,
+      platform,
+      rawFullBlob,
+      t,
+      ui,
+    ],
+  );
 
-  const handleDownload = async () => {
-    try {
-      const filename = item.name || "image.png";
-      // The native exporter streams URLs. Browsers need a Blob for cross-origin downloads.
-      const blob = platform?.device?.saveFile ? fullBlob : await ensureBlob();
-      if (blob) await saveClientFile({ filename, blob, ...(blob.type && { mimeType: blob.type }) }, platform);
-      else if (displaySrc) await saveClientFile({ filename, url: displaySrc }, platform);
-    } catch {
-      overlays.toast(t("media.loadFailed"), { kind: "err" });
-    }
-  };
+  const handleDownload = useCallback(
+    async (mode: SaveClientFileMode = "downloads") => {
+      if (busyAction === "download") return;
+      setBusyAction("download");
+      try {
+        const directUrlOnly =
+          !item.loadRawFull &&
+          !item.loadFull &&
+          !rawFullBlob &&
+          !fullBlob &&
+          Boolean(displaySrc) &&
+          Boolean(platform?.device?.saveFile);
+        await saveMediaFile({
+          filename: downloadFilename,
+          mimeType: effectiveMime,
+          mode,
+          localPath: item.localPath,
+          loadStreamUrl: item.loadStreamUrl,
+          blob: rawFullBlob ?? (!item.loadRawFull ? fullBlob : null),
+          loadBlob: directUrlOnly ? undefined : ensureRawBlob,
+          url: !item.loadRawFull && !item.loadFull ? displaySrc || null : null,
+          platform,
+          overlays,
+          t,
+        });
+      } finally {
+        setBusyAction((cur) => (cur === "download" ? null : cur));
+      }
+    },
+    [
+      busyAction,
+      displaySrc,
+      downloadFilename,
+      effectiveMime,
+      ensureRawBlob,
+      fullBlob,
+      item.loadFull,
+      item.loadRawFull,
+      item.loadStreamUrl,
+      item.localPath,
+      overlays,
+      platform,
+      rawFullBlob,
+      t,
+    ],
+  );
+
+  const handleCopyRef = useRef(handleCopy);
+  handleCopyRef.current = handleCopy;
+  const handleDownloadRef = useRef(handleDownload);
+  handleDownloadRef.current = handleDownload;
 
   const openLightboxMenu = (pt: { x: number; y: number }) => {
     const anchor = dialogRef.current;
     if (!anchor) return;
+    const isMac =
+      typeof navigator !== "undefined" && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent);
+    const mod = isMac ? "⌘" : "Ctrl+";
     const menuItems: MenuItem[] = [
-      { label: t("media.lightbox.copy"), icon: "copy", run: () => void handleCopy() },
-      { label: t("media.lightbox.download"), icon: "download", run: () => void handleDownload() },
+      { label: t("media.lightbox.copy"), icon: "copy", kbd: `${mod}C`, run: () => void handleCopy("image") },
     ];
+    if (canCopyFileNatively(platform)) {
+      menuItems.push({
+        label: t("media.copyOriginalImage"),
+        icon: "file",
+        run: () => void handleCopy("file"),
+      });
+    }
+    if (isSvg) {
+      menuItems.push({
+        label: t("media.copySvgSource"),
+        icon: "code",
+        run: () => void handleCopy("svg-source"),
+      });
+    }
+    menuItems.push({
+      label: t("media.lightbox.download"),
+      icon: "download",
+      kbd: `${mod}S`,
+      run: () => void handleDownload("downloads"),
+    });
+    if (canSaveAsNatively(platform)) {
+      menuItems.push({
+        label: t("media.saveAs"),
+        icon: "download",
+        kbd: `${isMac ? "⇧⌘S" : "Ctrl+Shift+S"}`,
+        run: () => void handleDownload("save-as"),
+      });
+    }
+    if (revealHandler) {
+      menuItems.push({
+        label: t("ws.reveal"),
+        icon: "folder",
+        run: () => revealHandler(),
+      });
+    }
     if (item.onQuote) {
       menuItems.push({
         label: t("media.lightbox.quote"),
@@ -707,21 +885,34 @@ export function ImageLightboxModal({
                 <Icon name="file" cls="sm" />
               </button>
             ) : null}
+            {revealHandler ? (
+              <button
+                type="button"
+                className="img-lb-btn"
+                aria-label={t("ws.reveal")}
+                data-tip={t("ws.reveal")}
+                onClick={() => revealHandler()}
+              >
+                <Icon name="folder" cls="sm" />
+              </button>
+            ) : null}
             <CopyActionButton
               copied={copied}
+              disabled={busyAction === "copy"}
               label={t("media.lightbox.copy")}
               copiedLabel={t("media.lightbox.copied")}
               cls="img-lb-btn"
-              onClick={() => void handleCopy()}
+              onClick={() => void handleCopy("auto")}
             />
             <button
               type="button"
               className="img-lb-btn"
+              disabled={busyAction === "download"}
               aria-label={t("media.lightbox.download")}
               data-tip={t("media.lightbox.download")}
-              onClick={() => void handleDownload()}
+              onClick={(ev) => void handleDownload(ev.altKey && canSaveAsNatively(platform) ? "save-as" : "downloads")}
             >
-              <Icon name="download" cls="sm" />
+              {busyAction === "download" ? <span className="spin" /> : <Icon name="download" cls="sm" />}
             </button>
           </div>
           <button

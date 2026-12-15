@@ -9,19 +9,31 @@ import { useWindowTrafficLights } from "../../shell/window-actions.ts";
 export interface LightboxImageItem {
   id: string;
   name: string;
+  /** Real file name with extension when distinct from display label / caption. */
+  fileName?: string | null | undefined;
+  mime?: string | null | undefined;
   /** Instant preview URL (e.g. already-loaded thumbnail or data/https URL). */
   previewUrl?: string | null;
-  /** Async P0 full-resolution loader (returns Blob; falls back to previewUrl if omitted). */
+  /** Async P0 full-resolution loader for display (may normalize SVG for <img>). */
   loadFull?: ((signal: AbortSignal) => Promise<Blob>) | undefined;
+  /** Async P0 full-resolution loader returning unmodified original bytes for download/file-copy. */
+  loadRawFull?: ((signal: AbortSignal) => Promise<Blob>) | undefined;
+  /** Optional signed `/media-stream/` download URL loader for zero-heap streaming saves. */
+  loadStreamUrl?: (() => Promise<string | null>) | undefined;
   /** Optional low-priority P2 prefetch for adjacent Lightbox slides (returning a Blob also warms pool + pre-decode). */
   prefetch?: ((signal: AbortSignal) => Promise<Blob | undefined> | Promise<void>) | undefined;
-  /** Direct pre-loaded Blob (e.g. Mermaid SVG or local preview). */
+  /** Direct pre-loaded display Blob (e.g. Mermaid SVG or local preview). */
   blob?: Blob | null | undefined;
+  /** Direct pre-loaded unmodified original Blob (e.g. raw SVG source or File). */
+  rawBlob?: Blob | null | undefined;
+  /** Absolute local filesystem path when backed by a local Host workspace file. */
+  localPath?: string | null | undefined;
   width?: number | null | undefined;
   height?: number | null | undefined;
   size?: number | null | undefined;
   sourcePath?: string | null | undefined;
   onLocate?: (() => void) | undefined;
+  onReveal?: (() => void) | undefined;
   onQuote?: (() => void) | undefined;
 }
 
@@ -65,7 +77,8 @@ export function ImageLightboxProvider({
 }: {
   children: ReactNode;
   platform?:
-    | (Pick<WorkbenchPlatform, "window" | "device"> & Partial<Pick<WorkbenchPlatform, "haptics" | "browser">>)
+    | (Pick<WorkbenchPlatform, "window" | "device"> &
+        Partial<Pick<WorkbenchPlatform, "kind" | "haptics" | "browser" | "revealPath">>)
     | undefined;
 }) {
   const nextSessionIdRef = useRef(1);

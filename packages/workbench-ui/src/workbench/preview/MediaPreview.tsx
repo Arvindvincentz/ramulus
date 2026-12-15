@@ -17,6 +17,7 @@ import {
 } from "react";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
+import type { SaveClientFileMode } from "../../platform.ts";
 import { useShell, useTabHidden } from "../../shell/context.ts";
 import { triggerHaptic } from "../../shell/environment.ts";
 import { foldSubmenu, type MenuItem } from "../../ui/overlays.tsx";
@@ -28,9 +29,18 @@ import {
   type ImageSlideDirection,
   ImageStage,
 } from "../rich/ImageStage.tsx";
+import {
+  canCopyFileNatively,
+  canCopyImageNatively,
+  canSaveAsNatively,
+  copyMediaImage,
+  isSvgMedia,
+  resolveDownloadFilename,
+  saveMediaFile,
+} from "../rich/media-actions.ts";
 import { mediaUrlPool } from "../rich/media-pool.ts";
 import { getPreparedImageBlobSync, isSvgBlob, prepareImageBlobForImg } from "../rich/svg-utils.ts";
-import { PreviewStatus, type PreviewZoom, stepZoom, triggerBlobDownload, triggerUrlDownload } from "./Controls.tsx";
+import { PreviewStatus, type PreviewZoom, stepZoom } from "./Controls.tsx";
 import { PreviewHeaderControls, usePreviewHeaderMenu, usePreviewHeaderState } from "./header-slot.tsx";
 import { usePreviewKeyboard } from "./use-preview-keyboard.ts";
 
@@ -308,6 +318,9 @@ function MediaScrubber({
 
 export default function MediaPreview({
   blob,
+  rawBlob,
+  localPath,
+  onReveal,
   streamUrl,
   streamSize,
   mime,
@@ -325,6 +338,11 @@ export default function MediaPreview({
   compact = false,
 }: {
   blob?: Blob | null | undefined;
+  /** Optional unmodified original Blob (e.g. raw SVG text bytes) used for download & original-file copy. */
+  rawBlob?: Blob | null | undefined;
+  /** Optional absolute local path for zero-copy Desktop save/copy/reveal. */
+  localPath?: string | null | undefined;
+  onReveal?: (() => void) | undefined;
   streamUrl?: string | null | undefined;
   streamSize?: number | null | undefined;
   mime?: string | null | undefined;
@@ -590,10 +608,33 @@ export default function MediaPreview({
     }, 520);
   }, []);
 
-  const downloadMedia = useCallback(() => {
-    if (blob) triggerBlobDownload(blob, name);
-    else if (streamUrl) triggerUrlDownload(streamUrl, name, mime ?? undefined);
-  }, [blob, mime, name, streamUrl]);
+  const effectiveDownloadName = useMemo(
+    () =>
+      resolveDownloadFilename({
+        fileName: name,
+        sourcePath: currentPath,
+        mime: mime || rawBlob?.type || blob?.type,
+        fallbackBase: kind === "image" ? "image" : kind,
+      }),
+    [blob?.type, currentPath, kind, mime, name, rawBlob?.type],
+  );
+
+  const downloadMedia = useCallback(
+    (mode: SaveClientFileMode = "downloads") => {
+      void saveMediaFile({
+        filename: effectiveDownloadName,
+        mimeType: mime ?? rawBlob?.type ?? blob?.type,
+        mode,
+        localPath,
+        url: streamUrl,
+        blob: rawBlob ?? blob,
+        platform: api.platform,
+        overlays: api.overlays,
+        t,
+      });
+    },
+    [api.overlays, api.platform, blob, effectiveDownloadName, localPath, mime, rawBlob, streamUrl, t],
+  );
 
   const togglePlay = useCallback(
     (showFlash = false) => {
@@ -680,7 +721,7 @@ export default function MediaPreview({
     }
   }, []);
 
-  const canCopyFrame = kind === "video" && typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write;
+  const canCopyFrame = kind === "video" && canCopyImageNatively(api.platform);
 
   const captureVideoFrame = useCallback(async () => {
     const video = mediaRef.current;
@@ -697,12 +738,12 @@ export default function MediaPreview({
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!pngBlob) throw new Error("blob_failed");
-      await copyImageBlobToClipboard(pngBlob);
+      await copyImageBlobToClipboard(pngBlob, api.platform);
       api.overlays.toast(t("preview.frameCopied"), { kind: "ok" });
     } catch {
       api.overlays.toast(t("preview.frameCopyFailed"), { kind: "err" });
     }
-  }, [api.overlays, t]);
+  }, [api.overlays, api.platform, t]);
 
   const hasSiblings = Boolean(siblingImages && siblingImages.length > 1 && siblingIndex >= 0 && onSelectSibling);
 
@@ -755,18 +796,30 @@ export default function MediaPreview({
     setResetToken((n) => n + 1);
   }, []);
 
-  const canCopyImage =
-    kind === "image" && Boolean(blob) && typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write;
+  const isVectorImage = kind === "image" && isSvgMedia(mime || rawBlob?.type || blob?.type, effectiveDownloadName);
+  const canCopyImage = kind === "image" && Boolean(rawBlob || blob || localPath) && canCopyImageNatively(api.platform);
+  const canCopyOriginalFile = canCopyFileNatively(api.platform) && Boolean(rawBlob || blob || localPath || streamUrl);
+  const canSaveAs = canSaveAsNatively(api.platform);
+  const effectiveReveal =
+    onReveal ?? (localPath && api.platform.revealPath ? () => api.platform.revealPath?.(localPath) : undefined);
 
-  const copyImage = useCallback(async () => {
-    if (!blob) return;
-    try {
-      await copyImageBlobToClipboard(blob);
-      api.overlays.toast(t("preview.copied"));
-    } catch {
-      api.overlays.toast(t("preview.copyFailed"), { kind: "err" });
-    }
-  }, [api.overlays, blob, t]);
+  const copyImage = useCallback(
+    async (mode: "auto" | "image" | "file" | "svg-source" = "auto") => {
+      if (!rawBlob && !blob && !localPath) return;
+      await copyMediaImage({
+        mode,
+        filename: effectiveDownloadName,
+        mimeType: mime ?? rawBlob?.type ?? blob?.type,
+        localPath,
+        blob: rawBlob ?? blob,
+        displayBlob: blob,
+        platform: api.platform,
+        overlays: api.overlays,
+        t,
+      });
+    },
+    [api.overlays, api.platform, blob, effectiveDownloadName, localPath, mime, rawBlob, t],
+  );
 
   const prevHold = useHoldRepeat({
     disabled: !hasSiblings,
@@ -859,9 +912,21 @@ export default function MediaPreview({
         items.push({ label: t("preview.openLightbox"), icon: "fullscreen", run: onOpenLightbox });
       }
       if (canCopyImage) {
-        items.push({ label: t("common.copy"), icon: "copy", run: () => void copyImage() });
+        items.push({ label: t("media.lightbox.copy"), icon: "copy", run: () => void copyImage("image") });
       }
-      items.push({ label: t("preview.download"), icon: "importData", run: downloadMedia });
+      if (canCopyOriginalFile) {
+        items.push({ label: t("media.copyOriginalImage"), icon: "file", run: () => void copyImage("file") });
+      }
+      if (isVectorImage) {
+        items.push({ label: t("media.copySvgSource"), icon: "code", run: () => void copyImage("svg-source") });
+      }
+      items.push({ label: t("media.lightbox.download"), icon: "download", run: () => downloadMedia("downloads") });
+      if (canSaveAs) {
+        items.push({ label: t("media.saveAs"), icon: "download", run: () => downloadMedia("save-as") });
+      }
+      if (effectiveReveal) {
+        items.push({ label: t("ws.reveal"), icon: "folder", run: () => effectiveReveal() });
+      }
       if (hasSiblings) {
         items.push(
           { sep: true },
@@ -895,11 +960,15 @@ export default function MediaPreview({
     [
       api.overlays,
       canCopyImage,
+      canCopyOriginalFile,
+      canSaveAs,
       copyImage,
       downloadMedia,
+      effectiveReveal,
       flipH,
       hasSiblings,
       isTransformed,
+      isVectorImage,
       onOpenLightbox,
       pixelated,
       resetView,
@@ -965,13 +1034,22 @@ export default function MediaPreview({
     if (isTransformed) {
       items.push({ label: t("preview.resetView"), icon: "reset", kbd: "0", run: resetView });
     }
-    if (canCopyImage || !hasHost) {
+    if (canCopyImage || canCopyOriginalFile || isVectorImage || !hasHost) {
       items.push({ sep: true });
       if (canCopyImage) {
-        items.push({ label: t("common.copy"), icon: "copy", run: () => void copyImage() });
+        items.push({ label: t("media.lightbox.copy"), icon: "copy", run: () => void copyImage("image") });
+      }
+      if (canCopyOriginalFile) {
+        items.push({ label: t("media.copyOriginalImage"), icon: "file", run: () => void copyImage("file") });
+      }
+      if (isVectorImage) {
+        items.push({ label: t("media.copySvgSource"), icon: "code", run: () => void copyImage("svg-source") });
       }
       if (!hasHost) {
-        items.push({ label: t("preview.download"), icon: "importData", run: downloadMedia });
+        items.push({ label: t("media.lightbox.download"), icon: "download", run: () => downloadMedia("downloads") });
+        if (canSaveAs) {
+          items.push({ label: t("media.saveAs"), icon: "download", run: () => downloadMedia("save-as") });
+        }
       }
     }
     return items;
@@ -985,9 +1063,9 @@ export default function MediaPreview({
         error={t(kind === "image" ? "preview.imageError" : "preview.mediaErrorDetail")}
         retry={retry}
         extraActions={
-          blob || streamUrl ? (
-            <button type="button" className="btn sm primary" onClick={downloadMedia}>
-              <Icon name="importData" cls="sm" />
+          blob || streamUrl || localPath ? (
+            <button type="button" className="btn sm primary" onClick={() => downloadMedia("downloads")}>
+              <Icon name="download" cls="sm" />
               {t("preview.download")}
             </button>
           ) : undefined
@@ -1556,9 +1634,9 @@ export default function MediaPreview({
                 className="ibtn sm"
                 aria-label={t("preview.download")}
                 data-tip={t("preview.download")}
-                onClick={downloadMedia}
+                onClick={(ev) => downloadMedia(ev.altKey && canSaveAs ? "save-as" : "downloads")}
               >
-                <Icon name="importData" cls="sm" />
+                <Icon name="download" cls="sm" />
               </button>
             ) : null}
           </div>

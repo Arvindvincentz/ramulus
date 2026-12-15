@@ -23,7 +23,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { openRamulusUri } from "../../model/ramulus-navigation.ts";
-import { copyClientText, openExternalUrl, saveClientFile } from "../../platform-io.ts";
+import { copyClientText, openExternalUrl } from "../../platform-io.ts";
 import { ShellContext, useTabHidden } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
 import { observeMotionVisibility } from "../../ui/motion-visibility.ts";
@@ -48,6 +48,12 @@ import { type GenuiStatePatch, patchGenuiSurfaceState, readGenuiSurfaceState } f
 import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
 import { sanitizeUntrustedSvg } from "./InlineHtmlCard.tsx";
 import { prewarmMermaid, renderMermaidSvgForGenui } from "./InlineMermaid.tsx";
+import {
+  copyMediaImage,
+  resolveDownloadFilename,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./media-actions.ts";
 import { useSandboxedFrameSrc } from "./use-sandbox-frame.ts";
 import { resolveFileTarget, type WorkspacePathCandidate } from "./workspace-href.ts";
 
@@ -1211,6 +1217,8 @@ export const InlineGenui = memo(function InlineGenui({
       before: t("genui.kit.before"),
       after: t("genui.kit.after"),
       wipe: t("genui.kit.wipe"),
+      copyImage: t("media.lightbox.copy"),
+      downloadImage: t("media.lightbox.download"),
       sideBySide: t("genui.kit.sideBySide"),
       zoom: t("genui.kit.zoom"),
       dragCompare: t("genui.kit.dragCompare"),
@@ -1665,17 +1673,42 @@ export const InlineGenui = memo(function InlineGenui({
           ): LightboxImageItem | null => {
             const ref = resolveGenuiImageRef(rawPath);
             if (!ref) return null;
+            const realFileName = resolveDownloadFilename({
+              fileName: ref.path.split("/").pop() || ref.name,
+              sourcePath: ref.displayPath,
+              fallbackBase: "image",
+            });
             const label =
-              typeof rawName === "string" && rawName.trim() ? rawName.trim().slice(0, 80) : ref.name || fallbackTitle;
+              typeof rawName === "string" && rawName.trim()
+                ? rawName.trim().slice(0, 80)
+                : realFileName || fallbackTitle;
             const warmPreview =
               resolvedImagesRef.current.get(rawPath.trim())?.url ??
               (previewSrc.toLowerCase().startsWith("data:image/") ? previewSrc : null);
             const isRelay = isResourceRelayRoute(ref.workspaceId);
+            const localPath = !ref.assetKey
+              ? resolveLocalWorkspaceFilePath(api?.host, ref.workspaceId, ref.path)
+              : null;
+            const createTicket = api?.host.client.createFileStreamTicket;
+            const loadStreamUrl =
+              !ref.assetKey && typeof createTicket === "function"
+                ? () =>
+                    createTicket(ref.workspaceId, ref.path, { download: true })
+                      .then((ticket) => ticket?.url ?? null)
+                      .catch(() => null)
+                : undefined;
             return {
               id: `genui-path:${ref.workspaceId}:${ref.path}:${idx}:${stamp}`,
               name: label,
+              fileName: realFileName,
               previewUrl: warmPreview,
+              ...(localPath ? { localPath } : {}),
+              ...(localPath && api?.platform.revealPath
+                ? { onReveal: () => api.platform.revealPath?.(localPath) }
+                : {}),
               loadFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
+              loadRawFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
+              ...(loadStreamUrl ? { loadStreamUrl } : {}),
               ...(!isRelay ? { prefetch: (sig) => readFullGenuiImageBlob(ref, sig) } : {}),
               sourcePath: ref.displayPath,
               ...(!ref.assetKey && onOpenFile
@@ -1765,6 +1798,69 @@ export const InlineGenui = memo(function InlineGenui({
               ],
               0,
             );
+          }
+          return;
+        }
+        case "copyImage":
+        case "downloadImage": {
+          const rawPath = typeof payload.path === "string" ? payload.path.trim() : "";
+          const rawSrc = typeof payload.src === "string" ? payload.src.trim() : "";
+          const rawName = typeof payload.name === "string" ? payload.name.trim() : "";
+          const ref = rawPath ? resolveGenuiImageRef(rawPath) : null;
+          const decoded = !ref && rawSrc ? decodeLightboxSource(rawSrc, rawName, doc?.title ?? "visual") : null;
+          if (!ref && !decoded) return;
+          const filename = ref
+            ? resolveDownloadFilename({
+                fileName: ref.path.split("/").pop() || ref.name,
+                sourcePath: ref.displayPath,
+                fallbackBase: "image",
+              })
+            : decoded
+              ? resolveDownloadFilename({
+                  fileName: decoded.name,
+                  mime: decoded.blob.type,
+                  fallbackBase: "image",
+                })
+              : "image.png";
+          const localPath =
+            ref && !ref.assetKey ? resolveLocalWorkspaceFilePath(api?.host, ref.workspaceId, ref.path) : null;
+          const createTicket = api?.host.client.createFileStreamTicket;
+          const loadStreamUrl =
+            ref && !ref.assetKey && typeof createTicket === "function"
+              ? () =>
+                  createTicket(ref.workspaceId, ref.path, { download: true })
+                    .then((ticket) => ticket?.url ?? null)
+                    .catch(() => null)
+              : undefined;
+          const loadBlob = ref
+            ? () => readFullGenuiImageBlob(ref, new AbortController().signal, { allowLarge: true })
+            : undefined;
+          if (action === "copyImage") {
+            void copyMediaImage({
+              mode: "auto",
+              filename,
+              mimeType: decoded?.blob.type,
+              localPath,
+              loadStreamUrl,
+              blob: decoded?.blob ?? null,
+              loadBlob,
+              platform: api?.platform,
+              overlays: api?.overlays,
+              t,
+            });
+          } else {
+            void saveMediaFile({
+              filename,
+              mimeType: decoded?.blob.type,
+              mode: payload.saveAs === true ? "save-as" : "downloads",
+              localPath,
+              loadStreamUrl,
+              blob: decoded?.blob ?? null,
+              loadBlob,
+              platform: api?.platform,
+              overlays: api?.overlays,
+              t,
+            });
           }
           return;
         }
@@ -2106,17 +2202,16 @@ export const InlineGenui = memo(function InlineGenui({
         labels: kitLabels,
       },
     );
-    void saveClientFile(
-      {
-        filename: `${sanitizeExportBaseName(doc.title)}.html`,
-        mimeType: "text/html;charset=utf-8",
-        text: standalone,
-      },
-      api?.platform,
-    ).then((ok) => {
-      if (ok) {
+    void saveMediaFile({
+      filename: `${sanitizeExportBaseName(doc.title)}.html`,
+      mimeType: "text/html;charset=utf-8",
+      text: standalone,
+      platform: api?.platform,
+      overlays: api?.overlays,
+      t,
+    }).then((res) => {
+      if (res.saved) {
         api?.platform.haptics?.notify("success");
-        api?.overlays.toast(t("genui.downloaded"), { kind: "ok" });
       }
     });
   };

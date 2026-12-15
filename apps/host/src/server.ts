@@ -224,6 +224,7 @@ import {
   FileAccessError,
   listDir,
   MAX_TEXT_BYTES,
+  MAX_WORKSPACE_DOWNLOAD_BYTES,
   openPreviewRange,
   readImageThumbnail,
   readText,
@@ -231,7 +232,12 @@ import {
   renameEntry,
   writeText,
 } from "./workspace/files.ts";
-import { isStreamableAttachmentMime, MediaStreamTicketService, parseByteRange } from "./workspace/media-stream.ts";
+import {
+  attachmentDispositionHeader,
+  isStreamableAttachmentMime,
+  MediaStreamTicketService,
+  parseByteRange,
+} from "./workspace/media-stream.ts";
 import { resolveSiteIconQuery, SITE_ICON_CSP } from "./workspace/site-icon.ts";
 import { TerminalUnavailableError } from "./workspace/terminals.ts";
 import { withGitAbortSignal } from "./workspace/worktree.ts";
@@ -5745,10 +5751,13 @@ export function createApp(
       const size = st.size;
       const rawMime = wantsThumb ? (stored.thumbMime ?? "image/webp") : stored.ref.mime;
       const normalizedMime = rawMime.split(";", 1)[0]?.trim().toLowerCase() ?? "application/octet-stream";
-      const safeInline = SAFE_INLINE_IMAGE_MIMES.has(normalizedMime);
-      // Only safe raster images may render inline; SVG and all other types (HTML, XML, binary) are forced as sandboxed downloads.
+      const wantsDownload = c.req.query("download") === "1";
+      const safeInline = !wantsDownload && SAFE_INLINE_IMAGE_MIMES.has(normalizedMime);
+      // Only safe raster images may render inline; SVG, download mode, and all other types are forced as sandboxed downloads.
       const contentType =
-        safeInline || normalizedMime === "image/svg+xml" ? normalizedMime : "application/octet-stream";
+        !wantsDownload && (safeInline || normalizedMime === "image/svg+xml")
+          ? normalizedMime
+          : "application/octet-stream";
       const headers: Record<string, string> = {
         "content-type": contentType,
         "accept-ranges": "bytes",
@@ -5757,7 +5766,7 @@ export function createApp(
         "x-content-type-options": "nosniff",
       };
       if (!safeInline) {
-        headers["content-disposition"] = "attachment";
+        headers["content-disposition"] = attachmentDispositionHeader(stored.ref.name);
         headers["content-security-policy"] = "sandbox; default-src 'none'";
       }
       const rangeHeader = c.req.header("range") ?? null;
@@ -5809,8 +5818,12 @@ export function createApp(
     if (!stored || !allowedWorkspace(c, host, stored.workspaceId)) {
       return fail(c, 404, "not_found", "Attachment not found");
     }
+    const rawBody = await c.req.json().catch(() => null);
+    const wantsDownload =
+      c.req.query("download") === "1" ||
+      (rawBody !== null && typeof rawBody === "object" && (rawBody as { download?: unknown }).download === true);
     const normalizedMime = stored.ref.mime.split(";", 1)[0]?.trim().toLowerCase() ?? "application/octet-stream";
-    if (!isStreamableAttachmentMime(normalizedMime)) {
+    if (!wantsDownload && !isStreamableAttachmentMime(normalizedMime)) {
       return fail(c, 400, "invalid_stream_mime", "Attachment type does not support direct media streaming");
     }
     const st = await stat(stored.filePath).catch(() => null);
@@ -5824,6 +5837,7 @@ export function createApp(
       etag: `"${stored.ref.sha256}-full"`,
       size: st.size,
       grantId: grantOf(c)?.id ?? null,
+      forceDownload: wantsDownload,
     });
     c.header("cache-control", "no-store");
     return c.json(ticket);
@@ -6310,24 +6324,31 @@ export function createApp(
   });
 
   app.post("/api/workspaces/:id/file-preview/ticket", limitBody(CONTROL_BODY_BYTES), async (c) => {
-    const parsed = z.object({ path: z.string().min(1) }).safeParse(await c.req.json().catch(() => null));
+    const parsed = z
+      .object({ path: z.string().min(1), download: z.boolean().optional() })
+      .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return fail(c, 400, "bad_request", "Provide a valid file path");
     const root = fileSystemRoot(c);
+    const wantsDownload = parsed.data.download === true || c.req.query("download") === "1";
     const format = binaryFilePreview(parsed.data.path);
-    if (!format) return fail(c, 400, "invalid_preview", "No dedicated preview is available for this file format");
-    const maxBytes = binaryFileStreamMaxBytes(format.kind);
+    if (!format && !wantsDownload) {
+      return fail(c, 400, "invalid_preview", "No dedicated preview is available for this file format");
+    }
+    const maxBytes = wantsDownload || !format ? MAX_WORKSPACE_DOWNLOAD_BYTES : binaryFileStreamMaxBytes(format.kind);
     const probed = await openPreviewRange(root, parsed.data.path, c.req.raw.signal, {
       headOnly: true,
       maxBytesOverride: maxBytes,
+      allowAnyFormat: wantsDownload,
     });
     const ticket = mediaStream.issueWorkspaceTicket({
       root,
       rel: parsed.data.path,
-      mime: format.mime,
+      mime: format?.mime ?? "application/octet-stream",
       maxBytes,
       size: probed.size,
       etag: probed.etag,
       grantId: grantOf(c)?.id ?? null,
+      forceDownload: wantsDownload,
     });
     c.header("cache-control", "no-store");
     return c.json(ticket);

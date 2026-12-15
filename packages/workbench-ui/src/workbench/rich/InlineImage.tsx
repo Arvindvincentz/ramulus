@@ -7,11 +7,9 @@ import { memo, type MouseEvent as ReactMouseEvent, useEffect, useLayoutEffect, u
 import { useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
-import { saveClientFile } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import type { MenuItem } from "../../ui/overlays.tsx";
 import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
-import { copyImageBlobToClipboard } from "./image-clipboard.ts";
 import { getCachedImageDim, isUrlDecoded, markUrlDecoded, predecodeImageUrl } from "./image-decode-cache.ts";
 import { formatImageBytes } from "./image-format.ts";
 import {
@@ -21,6 +19,15 @@ import {
   shouldLoadFullInlineAttachment,
   shouldLoadFullWorkspaceImage,
 } from "./image-policy.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaImage,
+  isSvgMedia,
+  resolveDownloadFilename,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./media-actions.ts";
 import { mediaUrlPool } from "./media-pool.ts";
 import { getPreparedImageBlobSync, prepareImageBlobForImg } from "./svg-utils.ts";
 
@@ -57,6 +64,33 @@ function sourceName(src: InlineImageSource): string {
       return src.alt || "image";
     case "unavailable":
       return src.alt || src.path.split("/").pop() || src.path;
+  }
+}
+
+function sourceFileName(src: InlineImageSource): string {
+  switch (src.kind) {
+    case "attachment":
+      return resolveDownloadFilename({
+        fileName: src.ref.name,
+        sourcePath: src.ref.sourcePath,
+        mime: src.ref.mime,
+        fallbackBase: "image",
+      });
+    case "workspace":
+      return resolveDownloadFilename({
+        fileName: src.path.split("/").pop(),
+        sourcePath: src.path,
+        name: src.alt,
+        fallbackBase: "image",
+      });
+    case "data": {
+      const mime = /^data:([^;,]+)/i.exec(src.url)?.[1];
+      return resolveDownloadFilename({ name: src.alt, mime, fallbackBase: "image" });
+    }
+    case "url":
+      return resolveDownloadFilename({ name: src.alt, url: src.url, fallbackBase: "image" });
+    case "unavailable":
+      return resolveDownloadFilename({ sourcePath: src.path, name: src.alt, fallbackBase: "image" });
   }
 }
 
@@ -439,22 +473,32 @@ function useResolvedImage(
   const buildLightboxItem = (): LightboxImageItem => {
     const id = srcKey;
     const name = sourceName(source);
+    const fileName = sourceFileName(source);
     const isRelay = (api.host.routeKindForResource?.(ownerId) ?? api.host.client.getRouteKind?.()) === "relay";
     if (source.kind === "attachment") {
-      const loadWithPriority = async (priority: 0 | 2, signal: AbortSignal) => {
+      const loadRawWithPriority = async (priority: 0 | 2, signal: AbortSignal) => {
         const scheduler = api.host.mediaSchedulerForResource?.(source.ref.id) ?? api.host.mediaScheduler;
         const fetcher = (sig: AbortSignal) => {
           if (!api.host.client.readAttachment) throw new Error("Attachment read unavailable");
           return api.host.client.readAttachment(source.ref.id, { variant: "full", signal: sig });
         };
-        const raw = scheduler
-          ? await scheduler.load({ scope, key: `${id}:full`, priority, fetcher, signal })
-          : await fetcher(signal);
-        return prepareImageBlobForImg(raw);
+        return scheduler ? scheduler.load({ scope, key: `${id}:full`, priority, fetcher, signal }) : fetcher(signal);
       };
+      const loadWithPriority = async (priority: 0 | 2, signal: AbortSignal) =>
+        prepareImageBlobForImg(await loadRawWithPriority(priority, signal));
+      const createAttTicket = api.host.client.createAttachmentStreamTicket;
+      const loadStreamUrl =
+        typeof createAttTicket === "function"
+          ? () =>
+              createAttTicket(source.ref.id, { download: true })
+                .then((ticket) => ticket?.url ?? null)
+                .catch(() => null)
+          : undefined;
       return {
         id,
         name,
+        fileName,
+        mime: source.ref.mime,
         previewUrl: url ?? source.ref.lqip ?? null,
         width: source.ref.width ?? null,
         height: source.ref.height ?? null,
@@ -462,31 +506,53 @@ function useResolvedImage(
         sourcePath: source.ref.sourcePath ?? null,
         onQuote: source.onQuote,
         loadFull: (signal) => loadWithPriority(0, signal),
+        loadRawFull: (signal) => loadRawWithPriority(0, signal),
+        ...(loadStreamUrl ? { loadStreamUrl } : {}),
         ...(!isRelay ? { prefetch: (signal) => loadWithPriority(2, signal) } : {}),
       };
     }
     if (source.kind === "workspace") {
-      const loadWorkspace = async (signal: AbortSignal, allowLarge: boolean) => {
-        const raw = await readWorkspacePreviewBlob(api.host, source.workspaceId, source.path, {
+      const loadRawWorkspace = (signal: AbortSignal, allowLarge: boolean) =>
+        readWorkspacePreviewBlob(api.host, source.workspaceId, source.path, {
           signal,
           allowLarge,
         });
-        return prepareImageBlobForImg(raw);
-      };
+      const loadWorkspace = async (signal: AbortSignal, allowLarge: boolean) =>
+        prepareImageBlobForImg(await loadRawWorkspace(signal, allowLarge));
+      const localPath = resolveLocalWorkspaceFilePath(api.host, source.workspaceId, source.path);
+      const createFileTicket = api.host.client.createFileStreamTicket;
+      const loadStreamUrl =
+        typeof createFileTicket === "function"
+          ? () =>
+              createFileTicket(source.workspaceId, source.path, { download: true })
+                .then((ticket) => ticket?.url ?? null)
+                .catch(() => null)
+          : undefined;
       return {
         id,
         name,
+        fileName,
         previewUrl: url,
         sourcePath: source.path,
+        ...(localPath ? { localPath } : {}),
+        ...(localPath && api.platform.revealPath ? { onReveal: () => api.platform.revealPath?.(localPath) } : {}),
         onLocate: source.onLocate,
         loadFull: (signal) => loadWorkspace(signal, true),
+        loadRawFull: (signal) => loadRawWorkspace(signal, true),
+        ...(loadStreamUrl ? { loadStreamUrl } : {}),
         ...(!isRelay ? { prefetch: (signal) => loadWorkspace(signal, false) } : {}),
       };
     }
     if (source.kind === "unavailable") {
-      return { id, name, previewUrl: null, sourcePath: source.path };
+      return { id, name, fileName, previewUrl: null, sourcePath: source.path };
     }
-    return { id, name, previewUrl: source.url };
+    return {
+      id,
+      name,
+      fileName,
+      mime: source.kind === "data" ? (/^data:([^;,]+)/i.exec(source.url)?.[1] ?? null) : null,
+      previewUrl: source.url,
+    };
   };
 
   return { url, error, relayLargeMedia, warmHit, buildLightboxItem };
@@ -676,14 +742,24 @@ export const InlineImage = memo(function InlineImage({
     e.stopPropagation();
 
     const lbItem = buildLightboxItem();
-    const resolveFullBlob = async (): Promise<Blob | null> => {
+    const downloadFilename = lbItem.fileName || sourceFileName(source);
+    const resolveRawFullBlob = async (): Promise<Blob | null> => {
+      if (lbItem.rawBlob) return lbItem.rawBlob;
+      if (lbItem.loadRawFull) {
+        try {
+          const ac = new AbortController();
+          return await lbItem.loadRawFull(ac.signal);
+        } catch {
+          // Fall back below if full raw fetch fails.
+        }
+      }
       if (lbItem.blob) return lbItem.blob;
       if (lbItem.loadFull) {
         try {
           const ac = new AbortController();
           return await lbItem.loadFull(ac.signal);
         } catch {
-          // Fall back to already-displayed preview URL below if full fetch fails.
+          // Fall back to displayed preview URL below.
         }
       }
       const fallbackSrc = url ?? lbItem.previewUrl;
@@ -694,39 +770,54 @@ export const InlineImage = memo(function InlineImage({
       return null;
     };
 
-    const handleCopy = async () => {
-      try {
-        const blobPromise = resolveFullBlob().then((blob) => {
-          if (!blob) throw new Error("No blob");
-          return blob;
-        });
-        await copyImageBlobToClipboard(blobPromise, api.platform);
-        api.overlays.toast(t("media.lightbox.copied"), { kind: "ok" });
-      } catch {
-        api.overlays.toast(t("media.lightbox.copyFail"), { kind: "err" });
-      }
+    const runCopy = (mode: "image" | "file" | "svg-source") => {
+      void copyMediaImage({
+        mode,
+        filename: downloadFilename,
+        mimeType: lbItem.mime,
+        localPath: lbItem.localPath,
+        loadStreamUrl: lbItem.loadStreamUrl,
+        loadBlob: resolveRawFullBlob,
+        platform: api.platform,
+        overlays: api.overlays,
+        t,
+      });
     };
 
-    const handleDownload = async () => {
-      try {
-        const filename = name || "image.png";
-        const blob = await resolveFullBlob();
-        if (blob) {
-          await saveClientFile({ filename, blob, ...(blob.type ? { mimeType: blob.type } : {}) }, api.platform);
-        } else if (url ?? lbItem.previewUrl) {
-          await saveClientFile({ filename, url: (url ?? lbItem.previewUrl) as string }, api.platform);
-        }
-      } catch {
-        api.overlays.toast(t("media.loadFailed"), { kind: "err" });
-      }
+    const runDownload = (mode: "downloads" | "save-as") => {
+      void saveMediaFile({
+        filename: downloadFilename,
+        mimeType: lbItem.mime,
+        mode,
+        localPath: lbItem.localPath,
+        loadStreamUrl: lbItem.loadStreamUrl,
+        loadBlob: resolveRawFullBlob,
+        url: !lbItem.loadRawFull && !lbItem.loadFull ? (url ?? lbItem.previewUrl) : null,
+        platform: api.platform,
+        overlays: api.overlays,
+        t,
+      });
     };
 
-    const items: MenuItem[] = [{ label: t("media.lightbox.copy"), icon: "copy", run: () => void handleCopy() }];
+    const items: MenuItem[] = [{ label: t("media.lightbox.copy"), icon: "copy", run: () => runCopy("image") }];
+    if (canCopyFileNatively(api.platform)) {
+      items.push({ label: t("media.copyOriginalImage"), icon: "file", run: () => runCopy("file") });
+    }
+    if (isSvg || isSvgMedia(lbItem.mime, downloadFilename)) {
+      items.push({ label: t("media.copySvgSource"), icon: "code", run: () => runCopy("svg-source") });
+    }
     if (source.kind === "attachment" && source.onQuote) {
       const onQuote = source.onQuote;
       items.push({ label: t("media.lightbox.quote"), icon: "reply", run: () => onQuote() });
     }
-    items.push({ label: t("media.lightbox.download"), icon: "download", run: () => void handleDownload() });
+    items.push({ label: t("media.lightbox.download"), icon: "download", run: () => runDownload("downloads") });
+    if (canSaveAsNatively(api.platform)) {
+      items.push({ label: t("media.saveAs"), icon: "download", run: () => runDownload("save-as") });
+    }
+    if (lbItem.onReveal) {
+      const onReveal = lbItem.onReveal;
+      items.push({ label: t("ws.reveal"), icon: "folder", run: () => onReveal() });
+    }
     if (source.kind === "workspace" && source.onLocate) {
       const onLocate = source.onLocate;
       items.push({ label: t("media.lightbox.locate"), icon: "file", run: () => onLocate() });
@@ -878,22 +969,34 @@ export const ImageGallery = memo(function ImageGallery({
       if (idx === gallery.index) return clickedItem;
       const id = sourceKey(src);
       const name = sourceName(src);
+      const fileName = sourceFileName(src);
       if (src.kind === "attachment") {
         const itemScope = api.host.scopeForResource?.(src.ref.id) ?? fallbackScope;
-        const loadWithPriority = async (priority: 0 | 2, signal: AbortSignal) => {
+        const loadRawWithPriority = async (priority: 0 | 2, signal: AbortSignal) => {
           const scheduler = api.host.mediaSchedulerForResource?.(src.ref.id) ?? api.host.mediaScheduler;
           const fetcher = (sig: AbortSignal) => {
             if (!api.host.client.readAttachment) throw new Error("Attachment read unavailable");
             return api.host.client.readAttachment(src.ref.id, { variant: "full", signal: sig });
           };
-          const raw = scheduler
-            ? await scheduler.load({ scope: itemScope, key: `${id}:full`, priority, fetcher, signal })
-            : await fetcher(signal);
-          return prepareImageBlobForImg(raw);
+          return scheduler
+            ? scheduler.load({ scope: itemScope, key: `${id}:full`, priority, fetcher, signal })
+            : fetcher(signal);
         };
+        const loadWithPriority = async (priority: 0 | 2, signal: AbortSignal) =>
+          prepareImageBlobForImg(await loadRawWithPriority(priority, signal));
+        const createAttTicket = api.host.client.createAttachmentStreamTicket;
+        const loadStreamUrl =
+          typeof createAttTicket === "function"
+            ? () =>
+                createAttTicket(src.ref.id, { download: true })
+                  .then((ticket) => ticket?.url ?? null)
+                  .catch(() => null)
+            : undefined;
         return {
           id,
           name,
+          fileName,
+          mime: src.ref.mime,
           previewUrl:
             mediaUrlPool.peek(itemScope ? cacheScopeKey(itemScope) : "anon", `${id}:full`) ??
             mediaUrlPool.peek(itemScope ? cacheScopeKey(itemScope) : "anon", `${id}:thumb`) ??
@@ -905,30 +1008,51 @@ export const ImageGallery = memo(function ImageGallery({
           sourcePath: src.ref.sourcePath ?? null,
           onQuote: src.onQuote,
           loadFull: (signal) => loadWithPriority(0, signal),
+          loadRawFull: (signal) => loadRawWithPriority(0, signal),
+          ...(loadStreamUrl ? { loadStreamUrl } : {}),
           prefetch: (signal) => loadWithPriority(2, signal),
         };
       }
       if (src.kind === "workspace") {
         const wsScope = api.host.scopeForResource?.(src.workspaceId) ?? fallbackScope;
         const wsScopeKey = wsScope ? cacheScopeKey(wsScope) : "anon";
-        const loadWorkspace = async (signal: AbortSignal) => {
-          const raw = await readWorkspacePreviewBlob(api.host, src.workspaceId, src.path, { signal });
-          return prepareImageBlobForImg(raw);
-        };
+        const loadRawWorkspace = (signal: AbortSignal) =>
+          readWorkspacePreviewBlob(api.host, src.workspaceId, src.path, { signal, allowLarge: true });
+        const loadWorkspace = async (signal: AbortSignal) => prepareImageBlobForImg(await loadRawWorkspace(signal));
+        const localPath = resolveLocalWorkspaceFilePath(api.host, src.workspaceId, src.path);
+        const createFileTicket = api.host.client.createFileStreamTicket;
+        const loadStreamUrl =
+          typeof createFileTicket === "function"
+            ? () =>
+                createFileTicket(src.workspaceId, src.path, { download: true })
+                  .then((ticket) => ticket?.url ?? null)
+                  .catch(() => null)
+            : undefined;
         return {
           id,
           name,
+          fileName,
           previewUrl: mediaUrlPool.peek(wsScopeKey, `${id}:full`) ?? mediaUrlPool.peek(wsScopeKey, `${id}:thumb`),
           sourcePath: src.path,
+          ...(localPath ? { localPath } : {}),
+          ...(localPath && api.platform.revealPath ? { onReveal: () => api.platform.revealPath?.(localPath) } : {}),
           onLocate: src.onLocate,
           loadFull: loadWorkspace,
+          loadRawFull: loadRawWorkspace,
+          ...(loadStreamUrl ? { loadStreamUrl } : {}),
           prefetch: (signal) => loadWorkspace(signal),
         };
       }
       if (src.kind === "unavailable") {
-        return { id, name, previewUrl: null, sourcePath: src.path };
+        return { id, name, fileName, previewUrl: null, sourcePath: src.path };
       }
-      return { id, name, previewUrl: src.url };
+      return {
+        id,
+        name,
+        fileName,
+        mime: src.kind === "data" ? (/^data:([^;,]+)/i.exec(src.url)?.[1] ?? null) : null,
+        previewUrl: src.url,
+      };
     });
     lightbox.open(items, gallery.index);
   };
