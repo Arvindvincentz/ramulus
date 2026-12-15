@@ -1121,6 +1121,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     authTopology: "single-account",
     authMethods: copilotMethods,
     modelCatalog: true,
+    dynamicModelEffortOptions: true,
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateCopilotDiscovery,
     modes: {},
@@ -1346,14 +1347,20 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     authTopology: "multi-provider",
     authMethods: clineMethods,
     modelCatalog: true,
+    dynamicModelEffortOptions: true,
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateClineDiscovery,
-    modes: {},
-    // Cline ACP defaults to asking for every tool (`auto_approve: false`) and toggles full auto-approval (`true`).
+    // Live-verified against Cline CLI v3.0.76+: ACP advertises `modes: [plan, act]` alongside
+    // boolean `configOptions: auto_approve`.
+    modes: {
+      "read-only": "plan",
+      ask: "act",
+      full: "act",
+    },
     permissionConfigOption: {
       id: "auto_approve",
       type: "boolean",
-      values: { ask: false, full: true },
+      values: { "read-only": false, ask: false, full: true },
     },
     probeLogin: async (_binary, env, _signal, extraArgs): Promise<ProbeLoginReport> => {
       const home =
@@ -1434,6 +1441,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     command: "grok",
     args: ["agent", "--no-leader", "stdio"],
     loginCommand: "grok login",
+    supportsCompactSlash: true,
     authTopology: "multi-provider",
     authMethods: grokMethods,
     logoutArgs: ["logout"],
@@ -1693,6 +1701,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     command: "goose",
     args: ["acp"],
     loginCommand: "goose configure",
+    supportsCompactSlash: true,
     authTopology: "multi-provider",
     authMethods: gooseMethods,
     modelCatalog: true,
@@ -1817,9 +1826,16 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     preferHandshakeVersion: true,
     catalogTimeoutMs: 24_000,
     isolateDiscovery: isolateOmpDiscovery,
-    modes: {},
-    // Oh My Pi overrides `tools.approvalMode` per process via `--approval-mode` (`always-ask`, `write`, `yolo`).
+    // Live-verified against Oh My Pi v19.5+: ACP advertises `modes: [default, plan]` (`plan` is read-only planning),
+    // while `--approval-mode` (`always-ask`, `write`, `yolo`) sets process-level tool approval policy.
+    modes: {
+      "read-only": "plan",
+      ask: "default",
+      auto: "default",
+      full: "default",
+    },
     launchModes: {
+      "read-only": { args: ["--approval-mode=always-ask"] },
       ask: { args: ["--approval-mode=always-ask"] },
       auto: { args: ["--approval-mode=write"] },
       full: { args: ["--approval-mode=yolo"] },
@@ -2096,6 +2112,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     command: "devin",
     args: ["acp"],
     loginCommand: "devin auth login",
+    supportsCompactSlash: true,
     authTopology: "single-account",
     authMethods: devinMethods,
     logoutArgs: ["auth", "logout"],
@@ -2106,9 +2123,11 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     enrichCatalogEfforts: enrichDevinCatalogEfforts,
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateDevinDiscovery,
-    // Devin ACP `ask` is read-only Q&A; native permission modes are `ask` (`read-only`), `smart`/`accept-edits` (`auto`) and `bypass` (`full`).
+    // Live-verified against Devin CLI v3000.17+: ACP advertises `plan` ("Plan"), `ask` ("Ask"),
+    // `smart` ("Smart"), `accept-edits` ("Code"), and `bypass` ("Bypass Permissions").
     modes: {
-      "read-only": "ask",
+      "read-only": "plan",
+      ask: "ask",
       auto: ["smart", "accept-edits"],
       full: "bypass",
     },
@@ -2323,16 +2342,20 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     catalogTimeoutMs: 14_000,
     loginTimeoutMs: 12_000,
     isolateDiscovery: isolateKiroDiscovery,
-    // Kiro ACP v3 handles native approval policies by default (`auto`) and advertises modes via `session/set_mode`;
-    // `full` prefers a live trust-all/yolo mode when advertised and falls back to `--trust-all-tools` (v2).
-    nativeModes: ["auto"],
+    // Kiro ACP v3 handles native approval policies by default (`ask`/`auto`) and switches `full` live when advertised;
+    // `--trust-all-tools` is v2-only (silently downgrades v3 -> v2), so prefer live mode first and only fall back on v2.
+    nativeModes: ["ask", "auto"],
     modes: {
       ask: ["default", "ask", "manual"],
       auto: ["auto", "smart", "accept_edits", "acceptEdits"],
-      full: ["trust-all", "yolo", "bypass"],
+      full: ["trust-all", "yolo", "bypass", "full"],
     },
     launchModes: {
-      full: { args: ["--trust-all-tools"], liveModeFallback: ["trust-all", "yolo", "bypass"] },
+      full: {
+        args: ["--trust-all-tools"],
+        liveModeFallback: ["trust-all", "yolo", "bypass", "full"],
+        preferLiveOverLaunch: true,
+      },
     },
     probeLogin: async (binary, env, signal): Promise<ProbeLoginReport> => {
       if (env.KIRO_API_KEY?.trim()) {
@@ -2510,6 +2533,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     args: ["acp"],
     defaultEnv: { KIMI_DISABLE_TELEMETRY: "1" },
     loginCommand: "kimi login",
+    supportsCompactSlash: true,
     authTopology: "multi-provider",
     authMethods: kimiMethods,
     logoutArgs: ["logout"],
@@ -2519,8 +2543,9 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     preferHandshakeVersion: true,
     catalogTimeoutMs: 24_000,
     isolateDiscovery: isolateKimiDiscovery,
-    // Verified against Kimi Code CLI v2.8+: ACP advertises `default` (manual), `auto` (safe ops), and `yolo` (everything).
+    // Verified against Kimi Code CLI v2.8+: ACP advertises `plan` (read-only planning), `default` (manual), `auto` (safe ops), and `yolo` (everything).
     modes: {
+      "read-only": "plan",
       ask: ["default", "manual"],
       auto: ["auto", "accept_edits", "acceptEdits"],
       full: ["yolo", "bypass"],

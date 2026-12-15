@@ -38,6 +38,7 @@ export const SkillInjectionMode = z.enum([
   "native-flag",
   "isolated-home",
   "native-config",
+  "acp-meta",
   "prompt-fallback",
   "env-only",
   "builtin",

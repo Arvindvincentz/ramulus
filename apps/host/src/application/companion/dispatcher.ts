@@ -210,6 +210,7 @@ export class CompanionDispatcher {
   private readonly now: () => number;
   private readonly privateWakeCoalesceMs: number;
   private getLocalHostBaseUrl: (() => string | null) | undefined;
+  private readonly resolveWritableRoots: ((dir: string) => string[] | undefined) | undefined;
 
   private readonly queue: QueuedTask[] = [];
   private enqueueSeq = 0;
@@ -245,6 +246,7 @@ export class CompanionDispatcher {
     hostId: string;
     dataDir: string;
     getLocalHostBaseUrl?: () => string | null;
+    resolveWritableRoots?: (dir: string) => string[] | undefined;
     now?: () => number;
     privateWakeCoalesceMs?: number;
   }) {
@@ -259,6 +261,7 @@ export class CompanionDispatcher {
     this.hostId = options.hostId;
     this.dataDir = options.dataDir;
     this.getLocalHostBaseUrl = options.getLocalHostBaseUrl;
+    this.resolveWritableRoots = options.resolveWritableRoots;
     this.now = options.now ?? Date.now;
     this.privateWakeCoalesceMs = options.privateWakeCoalesceMs ?? DEFAULT_PRIVATE_WAKE_COALESCE_MS;
   }
@@ -1940,12 +1943,24 @@ export class CompanionDispatcher {
           ...launchAuth.env,
           ...sessionTokenEnv,
         };
+        const startCwd = role === "delegate" && input.delegationDir ? input.delegationDir : companion.workspacePath;
+        let writableRoots: string[] | undefined;
+        if (role === "delegate" && input.delegationDir) {
+          writableRoots = this.resolveWritableRoots?.(input.delegationDir);
+          if (!writableRoots) {
+            const matchedWs = this.repo.workspaces().find((w) => w.path === input.delegationDir);
+            if (matchedWs?.worktree && matchedWs.git?.gitCommonDir) {
+              writableRoots = [matchedWs.git.gitCommonDir];
+            }
+          }
+        }
         const startOpts: StartOptions = {
-          cwd: role === "delegate" && input.delegationDir ? input.delegationDir : companion.workspacePath,
+          cwd: startCwd,
           model: resolved.model,
           effort: resolved.effort,
-          ...(resolved.fast ? { fast: true } : {}),
+          ...(resolved.fast !== undefined ? { fast: resolved.fast } : {}),
           permissionMode: resolved.permissionMode,
+          ...(writableRoots ? { writableRoots } : {}),
           ...(companionLibrary.library ? { library: companionLibrary.library } : {}),
           env: mergedEnv,
           ...(launchAuth.extraArgs.length ? { extraArgs: launchAuth.extraArgs } : {}),
@@ -1964,7 +1979,7 @@ export class CompanionDispatcher {
           companion.nativeRef.executor === resolved.executor &&
           companion.nativeSessionConfigHash === configHash &&
           typeof adapter.resume === "function" &&
-          adapter.capabilities().resume !== false;
+          (this.executors.info(resolved.executor)?.capabilities.resume ?? adapter.capabilities().resume) !== false;
 
         if (canResumeNative && companion.nativeRef) {
           try {

@@ -1,5 +1,5 @@
 // Pi through `pi --mode rpc` (JSON-lines commands, responses and session events on stdio).
-// Shapes follow @earendil-works/pi-coding-agent 1.8.0 dist/modes/rpc/rpc-types.d.ts.
+// Shapes follow @earendil-works/pi-coding-agent 1.10.0 dist/modes/rpc/rpc-types.d.ts.
 import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -98,6 +98,7 @@ const piCapabilities: AgentCapabilities = {
   slashCommands: true,
   nativeTitles: true,
   renameNativeSession: true,
+  mcpCapabilities: { http: true, sse: false },
 };
 
 export const piAuthMethods: AuthMethodDescriptor[] = [
@@ -246,18 +247,24 @@ const PI_AUTH_CHECK_CONCURRENCY = 3;
 
 const PI_ENV_PROVIDER_MAP: ReadonlyArray<readonly [string, string]> = [
   ["ANTHROPIC_API_KEY", "anthropic"],
+  ["ANTHROPIC_AUTH_TOKEN", "anthropic"],
   ["ANTHROPIC_OAUTH_TOKEN", "anthropic"],
   ["OPENAI_API_KEY", "openai"],
   ["GEMINI_API_KEY", "google"],
   ["GOOGLE_API_KEY", "google"],
   ["OPENROUTER_API_KEY", "openrouter"],
+  ["AI_GATEWAY_API_KEY", "vercel-ai-gateway"],
   ["XAI_API_KEY", "xai"],
   ["GROQ_API_KEY", "groq"],
   ["MISTRAL_API_KEY", "mistral"],
   ["DEEPSEEK_API_KEY", "deepseek"],
   ["CEREBRAS_API_KEY", "cerebras"],
   ["MINIMAX_API_KEY", "minimax"],
+  ["KIMI_API_KEY", "kimi-coding"],
   ["ZAI_API_KEY", "zai"],
+  ["ZAI_CODING_CN_API_KEY", "zai-coding-cn"],
+  ["CLOUDFLARE_API_KEY", "cloudflare-workers-ai"],
+  ["CLOUDFLARE_API_KEY", "cloudflare-ai-gateway"],
   ["HF_TOKEN", "huggingface"],
   ["GITHUB_TOKEN", "github-copilot"],
   ["GH_TOKEN", "github-copilot"],
@@ -269,6 +276,23 @@ const PI_ENV_PROVIDER_MAP: ReadonlyArray<readonly [string, string]> = [
   ["GOOGLE_CLOUD_PROJECT", "google-vertex"],
   ["GOOGLE_APPLICATION_CREDENTIALS", "google-vertex"],
 ];
+
+function hasPiConfiguredApiKey(raw: string, env: NodeJS.ProcessEnv): boolean {
+  const trimmed = raw
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim();
+  if (!trimmed) return false;
+  const envRef = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(trimmed);
+  if (envRef?.[1]) {
+    return isMeaningfulGatewaySecret(env[envRef[1]]);
+  }
+  // Pi models.json also accepts bare uppercase ENV_VAR names like `OPENAI_API_KEY`.
+  if (/^[A-Z][A-Z0-9_]{2,}$/.test(trimmed) && trimmed in env) {
+    return isMeaningfulGatewaySecret(env[trimmed]);
+  }
+  return isMeaningfulGatewaySecret(trimmed);
+}
 
 function resolvePiAgentDir(env: NodeJS.ProcessEnv): string {
   return (
@@ -347,7 +371,7 @@ async function readConfiguredPiProviders(
         if (provider && baseUrl && /^https?:\/\//i.test(baseUrl)) {
           modelsJsonBaseUrls.set(provider, baseUrl);
         }
-        const hasKey = isMeaningfulGatewaySecret(str(cfg.apiKey) || str(cfg.api_key));
+        const hasKey = hasPiConfiguredApiKey(str(cfg.apiKey) || str(cfg.api_key), env);
         const isKeylessLoopback =
           !isIsolated &&
           Boolean(baseUrl && isLoopbackUrl(baseUrl) && Array.isArray(cfg.models) && cfg.models.length > 0);
@@ -639,11 +663,16 @@ const MAX_NESTED_LOCATIONS = 48;
 function piToolKind(name: string): ToolKind {
   if (name.startsWith("mcp__")) return "mcp";
   switch (name.toLowerCase()) {
+    case "list_mcp_resources":
+    case "list_mcp_resource_templates":
+    case "read_mcp_resource":
+      return "mcp";
     case "read":
     case "read_file":
       return "read";
     case "bash":
     case "shell":
+    case "powershell":
     case "codemode":
     case "run_code":
       return "execute";
@@ -699,7 +728,7 @@ function summarizeNestedToolArgs(
     : [];
 
   const lower = name.toLowerCase();
-  if (lower === "bash" || lower === "shell") {
+  if (lower === "bash" || lower === "shell" || lower === "powershell") {
     const cmd = compactSingleLine(str(args.command) || str(args.cmd));
     return { summary: cmd, locations };
   }
@@ -791,13 +820,51 @@ interface PiNestedContainer {
   locationKeys: Set<string>;
 }
 
-function piDiffs(name: string, args: JsonObject, cwd = ""): FileDiff[] | null {
+function computeRollingOutputDelta(prev: string, next: string): string | null {
+  if (!next || next === prev) return null;
+  if (!prev) return next;
+  if (next.startsWith(prev)) return next.slice(prev.length) || null;
+  // Rolling tail truncation: find the longest suffix of `prev` that is a prefix of `next` in O(n) via KMP.
+  const maxOverlap = Math.min(prev.length, next.length);
+  const lps = new Int32Array(maxOverlap);
+  let k = 0;
+  for (let i = 1; i < maxOverlap; i++) {
+    while (k > 0 && next.charCodeAt(i) !== next.charCodeAt(k)) k = lps[k - 1] ?? 0;
+    if (next.charCodeAt(i) === next.charCodeAt(k)) k++;
+    lps[i] = k;
+  }
+  const start = prev.length - maxOverlap;
+  let j = 0;
+  for (let i = start; i < prev.length; i++) {
+    while (j > 0 && prev.charCodeAt(i) !== next.charCodeAt(j)) j = lps[j - 1] ?? 0;
+    if (prev.charCodeAt(i) === next.charCodeAt(j)) j++;
+  }
+  if (j > 0) return next.slice(j) || null;
+  return next;
+}
+
+function piDiffs(name: string, args: JsonObject, cwd = "", details?: JsonObject): FileDiff[] | null {
   const raw = str(args.path) || str(args.file_path);
   if (!raw) return null;
   const norm = normalizeWorkspacePath(raw, cwd);
   const base = { path: norm.path, ...(norm.external ? { external: true } : {}) };
-  if (name === "write") return [{ ...base, changeKind: "create", oldText: null, newText: str(args.content) }];
-  if (name === "edit") {
+  const lower = name.toLowerCase();
+  const patch = str(details?.patch) || null;
+  if (lower === "write" || lower === "write_file") {
+    return [
+      {
+        ...base,
+        changeKind: "create",
+        oldText: null,
+        newText: str(args.content),
+        ...(patch ? { patch } : {}),
+      },
+    ];
+  }
+  if (lower === "edit" || lower === "edit_file") {
+    if (patch) {
+      return [{ ...base, changeKind: "edit", oldText: null, newText: "", patch }];
+    }
     if (Array.isArray(args.edits)) {
       return arr(args.edits).map((e) => ({
         ...base,
@@ -834,8 +901,9 @@ class PiSession implements AgentSession {
     string,
     { name: string; args: JsonObject; parentToolCallId: string | null; subagentId: string | null }
   >();
-  #toolOutputLen = new Map<string, number>();
+  #toolOutputPrev = new Map<string, string>();
   #activeSubagents = new Set<string>();
+  #subagentModels = new Map<string, string>();
   #nestedContainers = new Map<string, PiNestedContainer>();
   #skillInvokeMap = new Map<string, string>();
   #discoveredSkills: SkillDiscoveryEntry[] = [];
@@ -844,6 +912,9 @@ class PiSession implements AgentSession {
   #contextWindow: number | null = null;
   #defaultThinkingLevel: string | null = null;
   #lastForkEntryId: string | null = null;
+  #lastSeenForkTailId: string | null = null;
+  #turnOpeningEntryId: string | null = null;
+  #turnForkCaptured = false;
   #lastSessionName: string | null = null;
   #pendingSession: { id: string; file: string } | null = null;
   #lastInputTokens: number | null = null;
@@ -872,17 +943,26 @@ class PiSession implements AgentSession {
     env: NodeJS.ProcessEnv,
     resumeId: string | null,
     libraryArgs: string[],
+    forkOnly = false,
   ) {
     this.#options = options;
     this.#launchedPermissionMode = options.permissionMode;
     const args = ["--mode", "rpc"];
     if (resumeId) args.push("--session", resumeId);
     const extraArgs = options.extraArgs ?? [];
-    if (
-      options.permissionMode === "read-only" &&
-      !extraArgs.some((arg) => arg === "--tools" || arg.startsWith("--tools="))
-    ) {
-      args.push("--tools", "read,grep,find,ls");
+    const hasToolsFlag = extraArgs.some(
+      (arg) => arg === "--tools" || arg.startsWith("--tools=") || arg === "-t" || arg.startsWith("-t="),
+    );
+    const hasNoMcpFlag = extraArgs.includes("--no-mcp");
+    if (options.permissionMode === "read-only") {
+      if (!hasToolsFlag) {
+        args.push("--tools", "read,grep,find,ls");
+      }
+      if (!hasNoMcpFlag) {
+        args.push("--no-mcp");
+      }
+    } else if (forkOnly && !hasNoMcpFlag) {
+      args.push("--no-mcp");
     }
     this.#proc = new AgentProcess(binary, [...args, ...libraryArgs, ...extraArgs], {
       cwd: options.cwd,
@@ -1105,8 +1185,11 @@ class PiSession implements AgentSession {
     this.#lastRetryError = null;
     this.#messages.clear();
     this.#tools.clear();
-    this.#toolOutputLen.clear();
+    this.#toolOutputPrev.clear();
+    this.#turnOpeningEntryId = null;
+    this.#turnForkCaptured = false;
     this.#activeSubagents.clear();
+    this.#subagentModels.clear();
     this.#nestedContainers.clear();
     this.#turnUsage = {
       input: 0,
@@ -1146,10 +1229,20 @@ class PiSession implements AgentSession {
     if (!this.#core.turnActive) throw new AgentError("unsupported", "No active Pi turn");
     try {
       const cmd = await this.#buildPromptCommand("steer", input);
-      // Pi rejects extension commands on steer. prompt dispatches them immediately during streaming.
-      if (this.#goalBranch && /^\/goal(?:\s|$)/.test(str(cmd.message))) {
+      // Capture the turn-opening user entry before any mid-turn steer appends a newer user entry.
+      if (!this.#turnForkCaptured && !this.#turnOpeningEntryId) {
+        await this.#captureForkAnchor(this.#turn);
+      }
+      const message = str(cmd.message).trimStart();
+      // Pi rejects extension/slash commands on `steer`. `prompt` with `streamingBehavior: "steer"`
+      // dispatches them immediately during streaming while queueing normal text as steering.
+      if (/^\/[^\s/]+(?:\s|$)/.test(message)) {
         await this.#channel.command({ ...cmd, type: "prompt", streamingBehavior: "steer" });
-        await this.#refreshGoal();
+        if (this.#goalBranch && /^\/goal(?:\s|$)/.test(message)) {
+          await this.#refreshGoal();
+        } else if (/^\/name(?:\s|$)/.test(message)) {
+          await this.#refreshSessionName();
+        }
       } else {
         await this.#channel.command(cmd);
       }
@@ -1228,6 +1321,23 @@ class PiSession implements AgentSession {
     }
   }
 
+  #emitContextUsage(tokensAfter: number): void {
+    const tokens = Math.max(0, Math.trunc(tokensAfter));
+    this.#lastInputTokens = tokens;
+    const cw =
+      this.#contextWindow !== null && Number.isFinite(this.#contextWindow) && Math.trunc(this.#contextWindow) > 0
+        ? Math.trunc(this.#contextWindow)
+        : null;
+    this.#core.emit({
+      type: "usage",
+      scope: "context",
+      inputTokens: tokens,
+      outputTokens: 0,
+      contextTokens: tokens,
+      contextWindow: cw,
+    });
+  }
+
   async compact(instructions?: string): Promise<void> {
     if (this.#core.turnActive || this.#compacting) {
       throw new AgentError("invalid_request", "Agent is busy; wait for the current turn or compaction to finish");
@@ -1247,34 +1357,26 @@ class PiSession implements AgentSession {
       );
       const summary = str(res.summary) || null;
       const tokensBefore = num(res.tokensBefore) ?? this.#lastInputTokens;
-      let tokensAfter = num(res.tokensAfter);
+      const rawAfter = num(res.estimatedTokensAfter ?? res.tokensAfter);
+      let tokensAfter = rawAfter !== null && rawAfter >= 0 ? Math.trunc(rawAfter) : null;
       if (tokensAfter === null) {
         const stats = await this.#channel.command({ type: "get_session_stats" }, 5_000).catch(() => null);
         const statsObj = obj(stats);
+        const contextUsageObj = obj(statsObj.contextUsage);
+        const statsCw = num(contextUsageObj.contextWindow);
+        if (statsCw !== null && Number.isFinite(statsCw) && Math.trunc(statsCw) > 0) {
+          this.#contextWindow = Math.trunc(statsCw);
+        }
         const tokensObj = obj(statsObj.tokens);
         const measured =
-          num(statsObj.contextTokens) ??
-          num(tokensObj.contextTokens) ??
-          num(tokensObj.input) ??
+          num(contextUsageObj.tokens ?? statsObj.contextTokens ?? tokensObj.contextTokens ?? tokensObj.input) ??
           (summary ? Math.max(1, Math.ceil(summary.length / 4)) : null);
         if (measured !== null && measured > 0 && (tokensBefore === null || measured <= tokensBefore)) {
           tokensAfter = Math.trunc(measured);
         }
       }
       if (tokensAfter !== null) {
-        this.#lastInputTokens = tokensAfter;
-        const cw =
-          this.#contextWindow !== null && Number.isFinite(this.#contextWindow) && Math.trunc(this.#contextWindow) > 0
-            ? Math.trunc(this.#contextWindow)
-            : null;
-        this.#core.emit({
-          type: "usage",
-          scope: "context",
-          inputTokens: tokensAfter,
-          outputTokens: 0,
-          contextTokens: tokensAfter,
-          contextWindow: cw,
-        });
+        this.#emitContextUsage(tokensAfter);
       }
       this.#core.emit({
         type: "context.compacted",
@@ -1583,7 +1685,7 @@ class PiSession implements AgentSession {
           this.#lastRetryError = null;
           this.#messages.clear();
           this.#tools.clear();
-          this.#toolOutputLen.clear();
+          this.#toolOutputPrev.clear();
           this.#activeSubagents.clear();
           this.#nestedContainers.clear();
           this.#turnUsage = {
@@ -1623,7 +1725,26 @@ class PiSession implements AgentSession {
           // synchronization point, then read the first goal snapshot under the published ref.
           void this.#refreshSessionName();
         }
-        if (str(message.role) !== "assistant" || subagentId) return;
+        if (str(message.role) !== "assistant") return;
+        if (parentToolCallId) {
+          // Keep nested/subagent assistant messages isolated from root `#lastAssistant` and `#turnUsage`.
+          // Surface subagent model metadata when reported on child assistant messages.
+          if (subagentId) {
+            const msgModel = str(message.model).trim();
+            const msgProvider = str(message.provider).trim();
+            const fullModel =
+              msgProvider && msgModel && !msgModel.includes("/") ? `${msgProvider}/${msgModel}` : msgModel;
+            if (fullModel && this.#subagentModels.get(subagentId) !== fullModel) {
+              this.#subagentModels.set(subagentId, fullModel);
+              this.#core.emit({
+                type: "subagent.updated",
+                subagentId,
+                model: fullModel,
+              });
+            }
+          }
+          return;
+        }
         this.#lastAssistant = message;
         const usage = obj(message.usage);
         if (Object.keys(usage).length) {
@@ -1733,15 +1854,33 @@ class PiSession implements AgentSession {
             ...(detected.background ? { background: true } : {}),
           });
         }
+        const lowerName = name.toLowerCase();
         const rawPath = str(args.path) || str(args.file_path);
         const norm = rawPath ? normalizeWorkspacePath(rawPath, this.#options.cwd) : null;
+        const rawOffset = lowerName === "read" || lowerName === "read_file" ? num(args.offset) : null;
+        const line = rawOffset !== null && rawOffset > 0 ? Math.trunc(rawOffset) : null;
+        const searchTerm =
+          lowerName === "grep" ||
+          lowerName === "find" ||
+          lowerName === "glob" ||
+          lowerName === "tool_search" ||
+          lowerName === "web_search"
+            ? str(args.pattern) || str(args.query)
+            : "";
+        const title = str(args.command)
+          ? `${name}: ${str(args.command)}`
+          : searchTerm
+            ? `${name}: ${searchTerm}`
+            : norm
+              ? `${name}: ${norm.path}`
+              : name;
         this.#core.emit({
           type: "tool.started",
           callId,
           toolKind: piToolKind(name),
-          title: str(args.command) ? `${name}: ${str(args.command)}` : norm ? `${name}: ${norm.path}` : name,
+          title,
           input: frame.args ?? null,
-          locations: norm ? [{ path: norm.path, line: null, ...(norm.external ? { external: true } : {}) }] : [],
+          locations: norm ? [{ path: norm.path, line, ...(norm.external ? { external: true } : {}) }] : [],
           ...(subagentId ? { subagentId } : {}),
         });
         return;
@@ -1757,10 +1896,10 @@ class PiSession implements AgentSession {
         const partialText = contentText(partial.content);
         let outputDelta: string | null = null;
         if (partialText) {
-          const prevLen = this.#toolOutputLen.get(callId) ?? 0;
-          if (partialText.length > prevLen) {
-            outputDelta = partialText.slice(prevLen);
-            this.#toolOutputLen.set(callId, partialText.length);
+          const prevText = this.#toolOutputPrev.get(callId) ?? "";
+          outputDelta = computeRollingOutputDelta(prevText, partialText);
+          if (partialText !== prevText) {
+            this.#toolOutputPrev.set(callId, partialText);
           }
         }
         const ownerSub = subagentId ?? this.#tools.get(callId)?.subagentId ?? null;
@@ -1783,17 +1922,20 @@ class PiSession implements AgentSession {
       }
       case "tool_execution_end": {
         const callId = str(frame.toolCallId);
-        this.#toolOutputLen.delete(callId);
+        this.#toolOutputPrev.delete(callId);
         const tool = this.#tools.get(callId);
         const failed = frame.isError === true;
         const resultObj = obj(frame.result);
         const output = contentText(resultObj.content) || null;
-        const rawExit = num(obj(resultObj.details).exitCode);
+        const structured = obj(resultObj.structuredContent);
+        const details = obj(resultObj.details);
+        const rawExit = num(structured.exit_code ?? structured.exitCode ?? details.exitCode ?? details.exit_code);
         const exitCode = rawExit !== null && Number.isFinite(rawExit) ? Math.trunc(rawExit) : null;
         const duration = num(frame.durationMs);
         const durationMs = duration !== null && duration >= 0 ? Math.round(duration) : null;
         if (this.#activeSubagents.has(callId)) {
           this.#activeSubagents.delete(callId);
+          this.#subagentModels.delete(callId);
           this.#core.emit({
             type: "subagent.done",
             subagentId: callId,
@@ -1836,14 +1978,14 @@ class PiSession implements AgentSession {
             });
           }
           if (!failed && tool) {
-            const nestedDiffs = piDiffs(tool.name, tool.args, this.#options.cwd);
+            const nestedDiffs = piDiffs(tool.name, tool.args, this.#options.cwd, details);
             if (nestedDiffs?.length) container.diffs.push(...nestedDiffs);
           }
           this.#emitContainerUpdate(container);
           return;
         }
 
-        const detailsCalls = arr(obj(resultObj.details).calls);
+        const detailsCalls = arr(details.calls);
         let container = this.#nestedContainers.get(callId) ?? null;
         if (detailsCalls.length > 0 && !container) {
           container = this.#ensureNestedContainer(callId, subagentId ?? tool?.subagentId ?? null);
@@ -1852,7 +1994,7 @@ class PiSession implements AgentSession {
           this.#mergeDetailsCalls(container, detailsCalls, true);
           this.#nestedContainers.delete(callId);
         }
-        const directDiffs = tool && !failed ? piDiffs(tool.name, tool.args, this.#options.cwd) : null;
+        const directDiffs = tool && !failed ? piDiffs(tool.name, tool.args, this.#options.cwd, details) : null;
         const mergedDiffs =
           container && container.diffs.length > 0 ? [...container.diffs, ...(directDiffs ?? [])] : directDiffs;
         this.#core.emit({
@@ -1906,6 +2048,22 @@ class PiSession implements AgentSession {
         }
         return;
       }
+      case "compaction_start": {
+        const reason = str(frame.reason);
+        const message =
+          reason === "overflow"
+            ? "Context window reached limit; compacting conversation…"
+            : reason === "threshold"
+              ? "Compacting conversation context automatically…"
+              : "Compacting conversation context…";
+        this.#core.emit({
+          type: "status.notice",
+          level: "info",
+          title: "Compacting context",
+          message,
+        });
+        return;
+      }
       case "compaction_end": {
         const errMsg = str(frame.errorMessage).trim();
         if (errMsg) {
@@ -1922,7 +2080,13 @@ class PiSession implements AgentSession {
           const resultObj = obj(frame.result);
           const summary = str(resultObj.summary) || str(frame.summary) || null;
           const tokensBefore = num(resultObj.tokensBefore) ?? num(frame.tokensBefore) ?? this.#lastInputTokens;
-          const tokensAfter = num(resultObj.tokensAfter) ?? num(frame.tokensAfter);
+          const rawAfter = num(
+            resultObj.estimatedTokensAfter ?? resultObj.tokensAfter ?? frame.estimatedTokensAfter ?? frame.tokensAfter,
+          );
+          const tokensAfter = rawAfter !== null && rawAfter >= 0 ? Math.trunc(rawAfter) : null;
+          if (tokensAfter !== null) {
+            this.#emitContextUsage(tokensAfter);
+          }
           if (summary || tokensBefore !== null || tokensAfter !== null) {
             this.#core.emit({
               type: "context.compacted",
@@ -1930,6 +2094,47 @@ class PiSession implements AgentSession {
               tokensBefore,
               tokensAfter,
             });
+          }
+        }
+        return;
+      }
+      case "summarization_retry_scheduled": {
+        const rawErr = str(frame.errorMessage) || "Retrying context summarization";
+        const parsed = buildAgentError(rawErr, { fallback: "internal" });
+        const attempt = num(frame.attempt);
+        const maxAttempts = num(frame.maxAttempts);
+        const delayMs = num(frame.delayMs);
+        this.#core.emit({
+          type: "status.notice",
+          level: "retry",
+          title: "Summarization retry",
+          message: parsed.message,
+          code: parsed.code,
+          ...(attempt !== null && attempt > 0 ? { attempt: Math.trunc(attempt) } : {}),
+          ...(maxAttempts !== null && maxAttempts > 0 ? { maxAttempts: Math.trunc(maxAttempts) } : {}),
+          ...(delayMs !== null && delayMs >= 0 ? { retryDelayMs: Math.trunc(delayMs) } : {}),
+        });
+        return;
+      }
+      case "summarization_retry_attempt_start": {
+        const source = str(frame.source);
+        this.#core.emit({
+          type: "status.notice",
+          level: "info",
+          title: "Summarization retry",
+          message: source === "branchSummary" ? "Retrying branch summarization…" : "Retrying context compaction…",
+        });
+        return;
+      }
+      case "summarization_retry_finished":
+        return;
+      case "entry_appended": {
+        if (!parentToolCallId && this.#core.turnActive) {
+          const entry = obj(frame.entry);
+          const entryId = str(entry.id);
+          if (entryId && entry.type === "message" && str(obj(entry.message).role) === "user") {
+            if (!this.#turnOpeningEntryId) this.#turnOpeningEntryId = entryId;
+            this.#lastSeenForkTailId = entryId;
           }
         }
         return;
@@ -1994,6 +2199,7 @@ class PiSession implements AgentSession {
         this.#core.emit({ type: "subagent.done", subagentId: id, status: "interrupted", summary: null });
       }
       this.#activeSubagents.clear();
+      this.#subagentModels.clear();
       this.#nestedContainers.clear();
       this.#core.endTurn("interrupted");
       return;
@@ -2006,6 +2212,7 @@ class PiSession implements AgentSession {
       this.#core.emit({ type: "subagent.done", subagentId: id, status: subagentStatus, summary: null });
     }
     this.#activeSubagents.clear();
+    this.#subagentModels.clear();
     this.#nestedContainers.clear();
     if (isError) {
       await this.#refreshGoal();
@@ -2101,15 +2308,41 @@ class PiSession implements AgentSession {
 
   async #captureForkAnchor(turn: number): Promise<void> {
     if (this.#proc.hasExited || this.#core.closing || turn !== this.#turn || !this.#core.turnActive) return;
+    if (this.#turnOpeningEntryId && !this.#turnForkCaptured) {
+      const entryId = this.#turnOpeningEntryId;
+      this.#turnForkCaptured = true;
+      if (entryId !== this.#lastForkEntryId) {
+        this.#lastForkEntryId = entryId;
+        this.#core.emit({ type: "turn.nativeAnchor", nativeEntryId: entryId });
+      }
+      return;
+    }
     try {
       const res = await this.#channel.command({ type: "get_fork_messages" }, 3_000);
       if (turn !== this.#turn || !this.#core.turnActive || this.#core.closing) return;
-      const messages = arr(res.messages);
-      const latest = messages.length > 0 ? obj(messages.at(-1)) : null;
-      const entryId = latest ? str(latest.entryId) : "";
-      if (entryId && entryId !== this.#lastForkEntryId) {
-        this.#lastForkEntryId = entryId;
-        this.#core.emit({ type: "turn.nativeAnchor", nativeEntryId: entryId });
+      const messages = arr(res.messages).map(obj);
+      const latestEntryId = messages.length > 0 ? str(messages.at(-1)?.entryId) : "";
+      if (this.#turnForkCaptured) {
+        // Turn-opening anchor was already emitted (e.g. before a mid-turn steer); advance the tail marker only.
+        if (latestEntryId) this.#lastSeenForkTailId = latestEntryId;
+        return;
+      }
+      let openingEntryId = "";
+      if (this.#lastSeenForkTailId) {
+        const prevIdx = messages.findIndex((m) => str(m.entryId) === this.#lastSeenForkTailId);
+        if (prevIdx >= 0) {
+          openingEntryId = prevIdx + 1 < messages.length ? str(messages[prevIdx + 1]?.entryId) : "";
+        } else {
+          openingEntryId = latestEntryId;
+        }
+      } else {
+        openingEntryId = latestEntryId;
+      }
+      if (latestEntryId) this.#lastSeenForkTailId = latestEntryId;
+      if (openingEntryId && openingEntryId !== this.#lastForkEntryId) {
+        this.#turnForkCaptured = true;
+        this.#lastForkEntryId = openingEntryId;
+        this.#core.emit({ type: "turn.nativeAnchor", nativeEntryId: openingEntryId });
       }
     } catch {
       // Non-fatal: failure or timeout querying fork messages must never fail turn completion.
@@ -2129,10 +2362,12 @@ class PiSession implements AgentSession {
     if (method === "notify") {
       const notifyType = str(frame.notifyType);
       const notifyMsg = str(frame.message).trim();
+      const notifyTitle = str(frame.title).trim();
       if (notifyMsg && (notifyType === "error" || notifyType === "warning" || this.#core.turnActive)) {
         this.#core.emit({
           type: "status.notice",
           level: notifyType === "error" || notifyType === "warning" ? "warning" : "info",
+          ...(notifyTitle ? { title: notifyTitle } : {}),
           message: notifyMsg,
         });
       }
@@ -2211,6 +2446,23 @@ class PiSession implements AgentSession {
       });
       return;
     }
+    const prompt =
+      str(frame.title) ||
+      (method === "select" ? "Select an option" : method === "editor" ? "Edit text" : "Enter input");
+    const message = str(frame.message).trim();
+    const placeholder = method === "input" ? str(frame.placeholder).trim() : "";
+    const prefill = method === "editor" ? str(frame.prefill).trim() : "";
+    const descParts: string[] = [];
+    if (message && message !== prompt) descParts.push(message);
+    if (placeholder && placeholder !== prompt && placeholder !== message) {
+      descParts.push(placeholder);
+    }
+    if (prefill && prefill !== prompt && prefill !== message) {
+      descParts.push(
+        prefill.includes("\n") || prefill.length > 120 ? `Initial text:\n${prefill}` : `Default: ${prefill}`,
+      );
+    }
+    const description = descParts.length > 0 ? descParts.join("\n\n") : undefined;
     this.#core.emit({
       type: "question.requested",
       requestId,
@@ -2218,7 +2470,8 @@ class PiSession implements AgentSession {
         {
           id: "value",
           header: null,
-          prompt: str(frame.title),
+          prompt,
+          ...(description ? { description } : {}),
           options: (options ?? []).map((label) => ({ label, description: null })),
           multiSelect: false,
           allowOther: method !== "select",
@@ -2237,11 +2490,17 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
     const launch = await resolveAgentLaunch(ID, "pi", options, opts.binaryOverride);
     if (!launch) throw new AgentError("unsupported", "Pi (pi) was not found");
     let env: NodeJS.ProcessEnv = opts.env ? { ...launch.env, ...opts.env } : launch.env;
-    const libraryArgs = !fork?.forkOnly && opts.library ? await stagePiLibrary(opts.library, env) : [];
+    const stagedLibrary =
+      !fork?.forkOnly && opts.library
+        ? opts.permissionMode === "read-only"
+          ? { ...opts.library, servers: [] }
+          : opts.library
+        : null;
+    const libraryArgs = stagedLibrary ? await stagePiLibrary(stagedLibrary, env) : [];
     if (!fork?.forkOnly && opts.library?.skills.length) {
       env = { ...env, RAMULUS_SKILLS_DIR: join(opts.library.directory, "skills") };
     }
-    const session = new PiSession(launch.binary, opts, env, resumeId, libraryArgs);
+    const session = new PiSession(launch.binary, opts, env, resumeId, libraryArgs, Boolean(fork?.forkOnly));
     await session.open(resumeId, fork);
     return session;
   };
@@ -2319,10 +2578,20 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
       const launch = await resolveAgentLaunch(ID, "pi", options, opts?.binaryOverride);
       if (!launch) return [];
       const env: NodeJS.ProcessEnv = opts?.env ? { ...launch.env, ...opts.env } : launch.env;
-      const libraryArgs = opts?.library ? await stagePiLibrary(opts.library, env) : [];
+      // Strip MCP servers during command discovery so missing MCP env vars never crash staging,
+      // and pass `--no-mcp` so Pi skips MCP server startup.
+      const libraryArgs = opts?.library ? await stagePiLibrary({ ...opts.library, servers: [] }, env) : [];
+      const extraArgs = opts?.extraArgs ?? [];
       const proc = new AgentProcess(
         launch.binary,
-        ["--mode", "rpc", "--no-session", ...libraryArgs, ...(opts?.extraArgs ?? [])],
+        [
+          "--mode",
+          "rpc",
+          "--no-session",
+          ...(extraArgs.includes("--no-mcp") ? [] : ["--no-mcp"]),
+          ...libraryArgs,
+          ...extraArgs,
+        ],
         { cwd, env },
       );
       const channel = new PiChannel(proc);
@@ -2385,7 +2654,7 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
       if (!env[binaryOverrideVar(ID)] || opts?.signal?.aborted) return [];
       const launch = await resolveAgentLaunch(ID, "pi", { ...options, env });
       if (!launch) return [];
-      const proc = new AgentProcess(launch.binary, ["--mode", "rpc", "--no-session"], {
+      const proc = new AgentProcess(launch.binary, ["--mode", "rpc", "--no-session", "--no-mcp"], {
         cwd,
         env: { ...launch.env, ...env },
       });
@@ -2457,7 +2726,7 @@ async function readPiHistoryViaRpc(
 ): Promise<NativeHistoryTurn[]> {
   const launch = await resolveAgentLaunch(ID, "pi", { ...options, env });
   if (!launch) return [];
-  const proc = new AgentProcess(launch.binary, ["--mode", "rpc", "--session", nativeId], {
+  const proc = new AgentProcess(launch.binary, ["--mode", "rpc", "--session", nativeId, "--no-mcp"], {
     cwd,
     env: { ...launch.env, ...env },
   });

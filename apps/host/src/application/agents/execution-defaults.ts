@@ -246,7 +246,7 @@ function resolveComposerMemoryForExecutor(
   workspaceId: string | null | undefined,
   executor: ExecutorId,
   executors: Executors,
-): { model: string | null; effort: string | null } | null {
+): { model: string | null; effort: string | null; fast: boolean | undefined } | null {
   if (!composerMemory) return null;
   const rawExec = rawExecutorId(executor);
   if (!rawExec) return null;
@@ -265,12 +265,14 @@ function resolveComposerMemoryForExecutor(
 
   const info = executors.info(executor);
   const models = info?.readiness.models ?? [];
+  const executorAllowsFast = info?.capabilities?.fastTier !== false;
 
   for (const cand of candidates) {
     if (!cand) continue;
     const model = cleanOptionalText(cand.model);
     const effort = cleanOptionalText(cand.effort);
-    if (!model && !effort) continue;
+    const fast = typeof cand.fast === "boolean" ? cand.fast : undefined;
+    if (!model && !effort && fast === undefined) continue;
 
     if (models.length > 0 && model) {
       const matched = models.find((m) => m.id === model);
@@ -280,9 +282,11 @@ function resolveComposerMemoryForExecutor(
         (matched.efforts.length === 0 || matched.efforts.includes(effort) || info?.capabilities?.modelEffortOptions)
           ? effort
           : null;
-      return { model: matched.id, effort: validEffort };
+      const validFast = fast !== undefined && executorAllowsFast && matched.supportsFast !== false ? fast : undefined;
+      return { model: matched.id, effort: validEffort, fast: validFast };
     }
-    return { model, effort };
+    const validFast = fast !== undefined && executorAllowsFast ? fast : undefined;
+    return { model, effort, fast: validFast };
   }
   return null;
 }
@@ -291,7 +295,7 @@ function resolveRememberedEffort(
   executors: Executors,
   executor: ExecutorId,
   targetModel: string | null,
-  remembered: { model: string | null; effort: string | null } | null,
+  remembered: { model: string | null; effort: string | null; fast: boolean | undefined } | null,
 ): string | null {
   if (!remembered?.effort) return null;
   const info = executors.info(executor);
@@ -310,6 +314,25 @@ function resolveRememberedEffort(
     return remembered.effort;
   }
   return null;
+}
+
+function resolveRememberedFast(
+  executors: Executors,
+  executor: ExecutorId,
+  targetModel: string | null,
+  remembered: { model: string | null; effort: string | null; fast: boolean | undefined } | null,
+): boolean | undefined {
+  if (remembered?.fast === undefined) return undefined;
+  const info = executors.info(executor);
+  if (info?.capabilities?.fastTier === false) return undefined;
+  const models = info?.readiness.models ?? [];
+  if (models.length === 0) {
+    return !targetModel || !remembered.model || targetModel === remembered.model ? remembered.fast : undefined;
+  }
+  if (!targetModel) return !remembered.model ? remembered.fast : undefined;
+  const catalogModel = models.find((m) => m.id === targetModel);
+  if (!catalogModel || catalogModel.supportsFast === false) return undefined;
+  return remembered.fast;
 }
 
 export function resolveExecutionWithRouting(
@@ -583,7 +606,9 @@ export function resolveExecutionWithRouting(
       ? requestedFast
       : sameExecutor && parent?.fast !== undefined && model === parentModel
         ? parent.fast
-        : undefined;
+        : !sameExecutor
+          ? resolveRememberedFast(executors, executor, model, remembered)
+          : undefined;
 
   const authBindingOverride =
     requestedAuthBindingOverride !== undefined

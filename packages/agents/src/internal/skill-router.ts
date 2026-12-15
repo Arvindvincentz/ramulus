@@ -343,6 +343,36 @@ export interface StageSkillRouterResult {
   stubPaths: string[];
 }
 
+function isRamulusClaudeCommandStub(content: string): boolean {
+  return (
+    content.includes("disable-model-invocation: true") &&
+    content.includes(SKILL_ROUTER_NAME) &&
+    content.includes("$ARGUMENTS")
+  );
+}
+
+/**
+ * Removes stale Ramulus-managed `.md` command stubs from a Host-owned `.claude/commands` directory.
+ * Preserves any entry in `keepFileNames` as well as any non-Ramulus markdown files.
+ */
+export async function cleanupClaudeCommandStubs(
+  claudeCommandsDir: string,
+  keepFileNames: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const existing = await readdir(claudeCommandsDir).catch(() => [] as string[]);
+  const candidates = existing.filter((name) => name.endsWith(".md") && !keepFileNames.has(name));
+  if (candidates.length === 0) return;
+  await Promise.all(
+    candidates.map(async (name) => {
+      const full = join(claudeCommandsDir, name);
+      const body = await readFile(full, "utf8").catch(() => null);
+      if (body !== null && isRamulusClaudeCommandStub(body)) {
+        await unlink(full).catch(() => undefined);
+      }
+    }),
+  );
+}
+
 export async function stageSkillsWithRouter(options: StageSkillRouterOptions): Promise<StageSkillRouterResult> {
   const { executor, skills, skillsRoot, claudeCommandsDir, generateSlashStubs = true, preserveTopLevel } = options;
   const routed = skills.filter(isSkillRoutable);
@@ -364,12 +394,20 @@ export async function stageSkillsWithRouter(options: StageSkillRouterOptions): P
     }
   }
 
-  // Clean stale skill folders inside Host-owned skillsRoot in parallel
+  const keepClaudeCommands = new Set<string>();
+  if (supportsClaudeCommandStub && claudeCommandsDir) {
+    for (const s of routed) {
+      if (s.userInvocable !== false) keepClaudeCommands.add(`${s.name}.md`);
+    }
+  }
+
+  // Clean stale skill folders inside Host-owned skillsRoot and stale Ramulus command stubs in parallel
   const existing = await readdir(skillsRoot).catch(() => [] as string[]);
   const stale = existing.filter((name) => !keepTopLevel.has(name));
-  if (stale.length > 0) {
-    await Promise.all(stale.map((name) => rm(join(skillsRoot, name), { recursive: true, force: true })));
-  }
+  await Promise.all([
+    ...stale.map((name) => rm(join(skillsRoot, name), { recursive: true, force: true })),
+    ...(claudeCommandsDir ? [cleanupClaudeCommandStubs(claudeCommandsDir, keepClaudeCommands)] : []),
+  ]);
 
   const directTask =
     direct.length > 0 ? Promise.all(direct.map((s) => writeSkillDir(join(skillsRoot, s.name), s))) : null;

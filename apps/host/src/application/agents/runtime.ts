@@ -232,6 +232,7 @@ interface ActiveSubagent {
 
 interface PendingRequest {
   itemId: string;
+  targetAgentId: string;
   kind: "approval" | "question";
   answering: boolean;
 }
@@ -1225,6 +1226,15 @@ export class AgentRuntime {
     return this.toolOutputs;
   }
 
+  private latestSyncedTurn(agentId: string, run: Run): Turn | null {
+    return (
+      this.repo
+        .turns(agentId)
+        .filter((t) => t.index > 0 && !(run.turn && !run.turn.dispatched && t.id === run.turn.turn.id))
+        .at(-1) ?? null
+    );
+  }
+
   private promotePendingNativeFork(agentId: string, ref: NativeRef): void {
     const cur = this.repo.agent(agentId);
     const latestTurn = this.repo.latestTurn(agentId);
@@ -1610,6 +1620,7 @@ export class AgentRuntime {
           authCurrent &&
           adoptionCurrent &&
           !r.permissionModeDirty &&
+          (r.sessionPermissionMode === null || r.sessionPermissionMode === agent.permissionMode) &&
           hooksCurrent &&
           r.sessionExecutor === agent.executor &&
           previous.configureModel
@@ -1707,6 +1718,45 @@ export class AgentRuntime {
                   { touchUpdatedAt: false },
                 );
               });
+              usedResume = false;
+              opened = await adapter.start(opts);
+            } else if (
+              errCode === "session_expired" &&
+              latest.forkMode !== "native" &&
+              !latest.pendingNativeFork &&
+              !latest.pendingExecutorSwitch &&
+              !this.repo.turns(agentId).some((t) => t.index > 0 && t.id !== r.turn?.turn.id) &&
+              latest.nativeSessions?.some(
+                (s) =>
+                  s.executor === latest.nativeRef?.executor &&
+                  s.nativeId === latest.nativeRef?.nativeId &&
+                  s.lastSyncedTurnIndex === 0,
+              ) &&
+              !latest.nativeSessions?.some(
+                (s) =>
+                  s.executor === latest.nativeRef?.executor &&
+                  s.nativeId === latest.nativeRef?.nativeId &&
+                  s.lastSyncedTurnIndex > 0,
+              )
+            ) {
+              const staleNativeId = latest.nativeRef.nativeId;
+              const staleExecutor = latest.nativeRef.executor;
+              const nextNativeSessions = latest.nativeSessions?.filter(
+                (s) => !(s.executor === staleExecutor && s.nativeId === staleNativeId && s.lastSyncedTurnIndex === 0),
+              );
+              this.repo.write(() =>
+                this.updateAgent(
+                  agentId,
+                  {
+                    nativeRef: null,
+                    ...(nextNativeSessions !== undefined ? { nativeSessions: nextNativeSessions } : {}),
+                  },
+                  { touchUpdatedAt: false },
+                ),
+              );
+              const refreshed = this.agent(agentId);
+              opts = this.startOptions(refreshed);
+              adoptionFingerprint = this.computeAdoptionFingerprint(refreshed);
               usedResume = false;
               opened = await adapter.start(opts);
             } else if (
@@ -1848,12 +1898,12 @@ export class AgentRuntime {
             }
             this.repo.write(() => this.promotePendingNativeFork(agentId, ref));
           } else if (ref.nativeId !== current.nativeRef?.nativeId || ref.executor !== current.nativeRef?.executor) {
-            const latestTurn = this.repo.latestTurn(agentId);
+            const syncedTurn = this.latestSyncedTurn(agentId, r);
             const nativeSessions = upsertAgentNativeSession(current.nativeSessions, {
               executor: ref.executor,
               nativeId: ref.nativeId,
-              lastSyncedTurnIndex: latestTurn && latestTurn.index > 0 ? latestTurn.index : 0,
-              lastSyncedTurnId: latestTurn && latestTurn.index > 0 ? latestTurn.id : null,
+              lastSyncedTurnIndex: syncedTurn ? syncedTurn.index : 0,
+              lastSyncedTurnId: syncedTurn ? syncedTurn.id : null,
               resumable: true,
               updatedAt: this.now(),
             });
@@ -1934,9 +1984,27 @@ export class AgentRuntime {
         console.error(`[runtime] ${agentId}: failed to record transport_lost cleanup:`, err);
       }
     } else {
-      if (this.hasActiveSubagents(r)) {
+      if (this.hasActiveSubagents(r) || r.requests.size > 0) {
         try {
-          this.repo.write(() => this.finalizeOpenSubagents(agentId, "interrupted", true));
+          this.repo.write(() => {
+            if (this.hasActiveSubagents(r)) {
+              this.finalizeOpenSubagents(agentId, "interrupted", true);
+            }
+            if (r.requests.size > 0) {
+              const affectedTargets = new Set<string>();
+              for (const [reqId, pending] of [...r.requests.entries()]) {
+                const cur = this.item(pending.targetAgentId, pending.itemId);
+                if (cur && (cur.kind === "permission_request" || cur.kind === "question") && cur.status === "pending") {
+                  this.saveItem({ ...cur, status: "expired" });
+                }
+                affectedTargets.add(pending.targetAgentId);
+                r.requests.delete(reqId);
+              }
+              for (const targetId of affectedTargets) {
+                this.refreshAttention(agentId, undefined, targetId);
+              }
+            }
+          });
         } catch (err) {
           console.error(`[runtime] ${agentId}: failed to finalize open subagents:`, err);
         }
@@ -1955,7 +2023,7 @@ export class AgentRuntime {
     r.lastTouchedAt = this.now();
     if (r.idleTimer) clearTimeout(r.idleTimer);
     r.idleTimer = null;
-    if (r.turn || r.changingGoal || r.compacting || this.hasActiveSubagents(r)) return;
+    if (r.turn || r.changingGoal || r.compacting || this.hasActiveSubagents(r) || r.requests.size > 0) return;
     if (!r.session) {
       this.maybePruneRun(agentId);
       return;
@@ -3471,6 +3539,8 @@ export class AgentRuntime {
       startedAt: this.now(),
       endedAt: null,
       message: null,
+      executor: agent.executor,
+      model: agent.model,
     };
     const active: ActiveTurn = {
       turn,
@@ -3519,15 +3589,27 @@ export class AgentRuntime {
     const r = this.run(agentId);
     if (this.closing || this.draining || r.turn !== active) return;
     try {
-      const session = await this.ensureSession(agentId);
+      let session = await this.ensureSession(agentId);
       if (this.repo.agent(agentId)?.archived) {
         this.closeIdle(agentId);
         return;
       }
-      if (this.closing || this.draining || r.turn !== active || r.session !== session || active.stopTimer) return;
+      if (this.closing || this.draining || r.turn !== active || r.session !== session) return;
+      while (this.sessionNeedsUpdate(r, this.agent(agentId))) {
+        session = await this.ensureSession(agentId);
+        if (this.repo.agent(agentId)?.archived) {
+          this.closeIdle(agentId);
+          return;
+        }
+        if (this.closing || this.draining || r.turn !== active || r.session !== session) return;
+      }
+      if (active.stopTimer) return;
       if (!session.review) throw new RuntimeError("unsupported", "This Agent does not support native code review");
       active.dispatched = true;
       await session.review(target);
+      if (r.turn === active && r.session === session) {
+        active.nativeDelivered = true;
+      }
     } catch (err) {
       if (this.closing || r.turn !== active) return;
       this.handleActiveTurnError(agentId, r, active, err);
@@ -4014,13 +4096,38 @@ export class AgentRuntime {
     return { agentId, alreadyExisted: "false", restored: "false" };
   }
 
+  private resolveRequestOwner(
+    agentId: string,
+    requestId: string,
+  ): { ownerAgentId: string; run: Run; pending: PendingRequest } | null {
+    const direct = this.runs.get(agentId);
+    const directPending = direct?.requests.get(requestId);
+    if (direct && directPending) {
+      return { ownerAgentId: agentId, run: direct, pending: directPending };
+    }
+    const ownerId =
+      this.repo.agent(agentId)?.nativeSubagent?.ownerAgentId ??
+      this.subagentByChildId.get(agentId)?.parentAgentId ??
+      null;
+    if (ownerId) {
+      const ownerRun = this.runs.get(ownerId);
+      const ownerPending = ownerRun?.requests.get(requestId);
+      if (ownerRun && ownerPending) {
+        return { ownerAgentId: ownerId, run: ownerRun, pending: ownerPending };
+      }
+    }
+    return null;
+  }
+
   async answer(agentId: string, requestId: string, answer: RequestAnswer) {
-    const r = this.run(agentId);
-    const pending = r.requests.get(requestId);
+    const resolvedOwner = this.resolveRequestOwner(agentId, requestId);
+    const ownerAgentId = resolvedOwner?.ownerAgentId ?? agentId;
+    const r = resolvedOwner?.run ?? this.run(agentId);
+    const pending = resolvedOwner?.pending ?? r.requests.get(requestId);
     const session = r.session;
     if (!pending || !session || pending.answering)
       throw new RuntimeError("request_closed", "This request has already been handled or closed");
-    const item = this.item(agentId, pending.itemId);
+    const item = this.item(pending.targetAgentId, pending.itemId);
     if ((item?.kind !== "permission_request" && item?.kind !== "question") || item.status !== "pending")
       throw new RuntimeError("request_closed", "This request has closed and can no longer be answered");
     let resolved: Item;
@@ -4069,10 +4176,10 @@ export class AgentRuntime {
     } catch (err) {
       // Some adapters consume the native request before writing the answer to the transport.
       // A failed acknowledgement can no longer be safely retried through this prompt.
-      this.finishRequest(agentId, requestId, pending, session, { ...item, status: "expired" });
+      this.finishRequest(ownerAgentId, requestId, pending, session, { ...item, status: "expired" });
       throw err;
     }
-    this.finishRequest(agentId, requestId, pending, session, resolved);
+    this.finishRequest(ownerAgentId, requestId, pending, session, resolved);
   }
 
   private finishRequest(
@@ -4086,8 +4193,13 @@ export class AgentRuntime {
     if (r.session !== session || r.requests.get(requestId) !== pending) return;
     this.repo.write(() => {
       this.saveItem(item);
-      this.refreshAttention(agentId, requestId);
-      this.repo.afterCommit(() => r.requests.delete(requestId));
+      this.refreshAttention(agentId, requestId, pending.targetAgentId);
+      this.repo.afterCommit(() => {
+        r.requests.delete(requestId);
+        if (!r.turn && !this.hasActiveSubagents(r) && r.requests.size === 0) {
+          this.touchIdle(agentId);
+        }
+      });
     });
   }
 
@@ -4101,7 +4213,7 @@ export class AgentRuntime {
     const run = this.runs.get(agentId);
     const pending = run?.requests.get(requestId);
     if (!run || !pending || pending.kind !== "approval" || pending.answering) return false;
-    const item = this.item(agentId, pending.itemId);
+    const item = this.item(pending.targetAgentId, pending.itemId);
     if (!item || item.kind !== "permission_request" || item.status !== "pending") return false;
     const optionId = this.pickAutoApproveOption(item);
     if (!optionId) return false;
@@ -4901,6 +5013,9 @@ export class AgentRuntime {
         if (i.kind === "subagent" && i.status === "running") {
           this.saveItem({ ...i, status: status === "completed" ? "completed" : "interrupted" });
         }
+        if ((i.kind === "permission_request" || i.kind === "question") && i.status === "pending") {
+          this.saveItem({ ...i, status: "expired" });
+        }
       }
 
       const fallbackText = cleanOutput ?? cleanSummary;
@@ -4953,8 +5068,17 @@ export class AgentRuntime {
     }
 
     const r = this.runs.get(ownerAgentId);
-    if (r && !r.turn && !this.hasActiveSubagents(r)) {
-      this.repo.afterCommit(() => this.touchIdle(ownerAgentId));
+    if (r) {
+      this.repo.afterCommit(() => {
+        for (const [reqId, pending] of [...r.requests.entries()]) {
+          if (pending.targetAgentId === sub.childAgentId) {
+            r.requests.delete(reqId);
+          }
+        }
+        if (!r.turn && !this.hasActiveSubagents(r) && r.requests.size === 0) {
+          this.touchIdle(ownerAgentId);
+        }
+      });
     }
   }
 
@@ -4988,6 +5112,39 @@ export class AgentRuntime {
       sub = this.repo.write(() => this.ensureProjectedSubagent(ownerAgentId, subagentId, {}));
     }
     return sub.turn ? { targetAgentId: sub.childAgentId, targetTurn: sub.turn, sub } : null;
+  }
+
+  /** Resolves where an approval/question request should be persisted (supporting active background subagents). */
+  private resolveRequestTarget(
+    ownerAgentId: string,
+    subagentId?: string | null,
+  ): {
+    targetAgentId: string;
+    targetTurn: ActiveTurn | null;
+    fallbackTurnId: string | null;
+    sub: ActiveSubagent | null;
+  } | null {
+    const r = this.run(ownerAgentId);
+    if (subagentId) {
+      const subTarget = this.resolveEventTarget(ownerAgentId, subagentId);
+      if (subTarget) {
+        return {
+          targetAgentId: subTarget.targetAgentId,
+          targetTurn: subTarget.targetTurn,
+          fallbackTurnId: null,
+          sub: subTarget.sub,
+        };
+      }
+      if (r.turn) {
+        return { targetAgentId: ownerAgentId, targetTurn: r.turn, fallbackTurnId: null, sub: null };
+      }
+      const latestTurn = this.repo.latestTurn(ownerAgentId);
+      if (latestTurn) {
+        return { targetAgentId: ownerAgentId, targetTurn: null, fallbackTurnId: latestTurn.id, sub: null };
+      }
+      return null;
+    }
+    return r.turn ? { targetAgentId: ownerAgentId, targetTurn: r.turn, fallbackTurnId: null, sub: null } : null;
   }
 
   /** Resolves which Agent + ActiveTurn owns an existing tool call ID (supporting child subagents). */
@@ -5241,12 +5398,12 @@ export class AgentRuntime {
           this.repo.write(() => this.promotePendingNativeFork(agentId, ev.ref));
           return;
         }
-        const latestTurn = this.repo.latestTurn(agentId);
+        const latestTurn = this.latestSyncedTurn(agentId, r);
         const nativeSessions = upsertAgentNativeSession(current?.nativeSessions, {
           executor: ev.ref.executor,
           nativeId: ev.ref.nativeId,
-          lastSyncedTurnIndex: latestTurn && latestTurn.index > 0 ? latestTurn.index : 0,
-          lastSyncedTurnId: latestTurn && latestTurn.index > 0 ? latestTurn.id : null,
+          lastSyncedTurnIndex: latestTurn ? latestTurn.index : 0,
+          lastSyncedTurnId: latestTurn ? latestTurn.id : null,
           resumable: true,
           updatedAt: this.now(),
         });
@@ -5257,6 +5414,41 @@ export class AgentRuntime {
       }
       case "session.title": {
         this.applyNativeTitle(agentId, ev.title, ev.source ?? "native");
+        return;
+      }
+      case "session.mode": {
+        const agent = this.repo.agent(agentId);
+        if (!agent) return;
+        const adapter = this.executors.adapter(agent.executor);
+        const caps = this.executorCapabilities(agent.executor, adapter);
+        if (caps && !caps.permissionModes.includes(ev.mode)) return;
+        r.sessionPermissionMode = ev.mode;
+        r.permissionModeDirty = false;
+        if (agent.permissionMode !== ev.mode) {
+          this.repo.write(() => this.updateAgent(agentId, { permissionMode: ev.mode }, { touchUpdatedAt: false }));
+        }
+        return;
+      }
+      case "session.model": {
+        const agent = this.repo.agent(agentId);
+        if (!agent) return;
+        const nextSelection: ModelSelection = {
+          model: ev.model !== undefined ? ev.model : r.modelSelection.model,
+          effort: ev.effort !== undefined ? ev.effort : r.modelSelection.effort,
+          ...(ev.fast !== undefined
+            ? { fast: ev.fast }
+            : r.modelSelection.fast !== undefined
+              ? { fast: r.modelSelection.fast }
+              : {}),
+        };
+        r.modelSelection = nextSelection;
+        const patch: Partial<Agent> = {};
+        if (ev.model !== undefined && agent.model !== ev.model) patch.model = ev.model;
+        if (ev.effort !== undefined && agent.effort !== ev.effort) patch.effort = ev.effort;
+        if (ev.fast !== undefined && agent.fast !== ev.fast) patch.fast = ev.fast;
+        if (Object.keys(patch).length > 0) {
+          this.repo.write(() => this.updateAgent(agentId, patch, { touchUpdatedAt: false }));
+        }
         return;
       }
       case "goal.updated": {
@@ -5724,10 +5916,13 @@ export class AgentRuntime {
           if (existingId) {
             const cur = this.item(target.targetAgentId, existingId);
             if (cur?.kind === "tool_call" && cur.status === "running") {
+              const nextToolKind = ev.toolKind;
+              const nextInput = ev.input ? compactToolInput(ev.input) : cur.input;
               this.saveItem({
                 ...cur,
+                toolKind: nextToolKind,
                 title: ev.title || cur.title,
-                input: ev.input ? compactToolInput(ev.input) : cur.input,
+                input: stripRedundantEditToolInput(nextToolKind, nextInput, cur.diffs),
                 locations: ev.locations.length ? ev.locations : cur.locations,
               });
             }
@@ -5758,13 +5953,23 @@ export class AgentRuntime {
         if (!resolved) return;
         const cur = this.item(resolved.targetAgentId, resolved.itemId);
         if (cur?.kind !== "tool_call") return;
-        if (ev.title !== null || ev.diffs !== null || ev.locations != null || ev.nestedCalls != null) {
+        if (
+          ev.toolKind !== undefined ||
+          ev.title !== null ||
+          ev.input !== undefined ||
+          ev.diffs !== null ||
+          ev.locations != null ||
+          ev.nestedCalls != null
+        ) {
+          const nextToolKind = ev.toolKind ?? cur.toolKind;
           const nextDiffs = ev.diffs ? compactFileDiffs(ev.diffs) : cur.diffs;
-          const nextInput = stripRedundantEditToolInput(cur.toolKind, cur.input, nextDiffs);
+          const boundedInput = ev.input !== undefined ? compactToolInput(ev.input) : cur.input;
+          const nextInput = stripRedundantEditToolInput(nextToolKind, boundedInput, nextDiffs);
           this.repo.write(() =>
             this.saveItem({
               ...cur,
-              title: ev.title ?? cur.title,
+              toolKind: nextToolKind,
+              title: ev.title || cur.title,
               input: nextInput,
               diffs: nextDiffs,
               ...(ev.locations != null ? { locations: ev.locations } : {}),
@@ -5810,14 +6015,24 @@ export class AgentRuntime {
         const finalToolKind = ev.details?.toolKind ?? cur.toolKind;
         const boundedInput = ev.details?.input !== undefined ? compactToolInput(ev.details.input) : cur.input;
         const finalInput = stripRedundantEditToolInput(finalToolKind, boundedInput, finalDiffs);
+        const { outputTruncated: prevOutputTruncated, outputTotalBytes: prevOutputTotalBytes, ...curBase } = cur;
+        const outputTruncationPatch = truncated
+          ? { outputTruncated: true as const, outputTotalBytes: totalBytes }
+          : ev.output !== null
+            ? { outputTruncated: false as const }
+            : {
+                ...(prevOutputTruncated !== undefined ? { outputTruncated: prevOutputTruncated } : {}),
+                ...(prevOutputTotalBytes !== undefined ? { outputTotalBytes: prevOutputTotalBytes } : {}),
+              };
         this.repo.write(() =>
           this.saveItem({
-            ...cur,
-            ...ev.details,
+            ...curBase,
+            toolKind: finalToolKind,
+            title: ev.details?.title || cur.title,
             input: finalInput,
             status: ev.status,
             output: preview,
-            ...(truncated ? { outputTruncated: true, outputTotalBytes: totalBytes } : {}),
+            ...outputTruncationPatch,
             exitCode: ev.exitCode,
             completedAt: this.now(),
             diffs: finalDiffs,
@@ -5844,17 +6059,13 @@ export class AgentRuntime {
         });
         return;
       }
-    }
-    if (!t) {
-      if (ev.type === "error") console.error(`[runtime] ${agentId}: ${ev.code}: ${ev.message}`);
-      return;
-    }
-    switch (ev.type) {
       case "permission.requested": {
         if (r.requests.has(ev.requestId)) return;
+        const reqTarget = this.resolveRequestTarget(agentId, ev.subagentId);
+        if (!reqTarget) return;
         let shouldAutoApprove = false;
         this.repo.write(() => {
-          const toolResolved = ev.toolCallId ? this.resolveToolTarget(agentId, ev.toolCallId) : null;
+          const toolResolved = ev.toolCallId ? this.resolveToolTarget(agentId, ev.toolCallId, ev.subagentId) : null;
           const toolItem = toolResolved ? this.item(toolResolved.targetAgentId, toolResolved.itemId) : null;
           const wsPath = this.repo.workspace(this.agent(agentId).workspaceId)?.path ?? null;
           const riskView =
@@ -5865,53 +6076,91 @@ export class AgentRuntime {
               toolKind: toolItem?.kind === "tool_call" ? toolItem.toolKind : null,
               cwd: wsPath,
             });
-          const item = this.addItem(agentId, {
-            kind: "permission_request",
+          const body = {
+            kind: "permission_request" as const,
             requestId: ev.requestId,
             toolCallId: ev.toolCallId,
             title: ev.title,
             detail: ev.detail,
             riskView,
             options: ev.options,
-            status: "pending",
+            status: "pending" as const,
             decision: null,
             decidedAt: null,
+          };
+          const item = reqTarget.targetTurn
+            ? this.addItem(reqTarget.targetAgentId, body, reqTarget.targetTurn)
+            : reqTarget.fallbackTurnId
+              ? this.appendItemToTurn(reqTarget.targetAgentId, reqTarget.fallbackTurnId, body)
+              : null;
+          if (!item) return;
+          r.requests.set(ev.requestId, {
+            itemId: item.id,
+            targetAgentId: reqTarget.targetAgentId,
+            kind: "approval",
+            answering: false,
           });
-          r.requests.set(ev.requestId, { itemId: item.id, kind: "approval", answering: false });
-          shouldAutoApprove = r.autoApproveTurnId === t.turn.id && this.agent(agentId).permissionMode === "full";
-          this.refreshAttention(agentId);
+          shouldAutoApprove = Boolean(
+            t && r.autoApproveTurnId === t.turn.id && this.agent(agentId).permissionMode === "full",
+          );
+          this.refreshAttention(agentId, undefined, reqTarget.targetAgentId);
         });
         if (shouldAutoApprove) {
           void this.autoApproveRequest(agentId, ev.requestId);
         }
         return;
       }
-      case "question.requested":
+      case "question.requested": {
         if (r.requests.has(ev.requestId)) return;
+        const reqTarget = this.resolveRequestTarget(agentId, ev.subagentId);
+        if (!reqTarget) return;
         this.repo.write(() => {
-          const item = this.addItem(agentId, {
-            kind: "question",
+          const body = {
+            kind: "question" as const,
             requestId: ev.requestId,
             questions: ev.questions,
-            status: "pending",
+            status: "pending" as const,
             answers: null,
+          };
+          const item = reqTarget.targetTurn
+            ? this.addItem(reqTarget.targetAgentId, body, reqTarget.targetTurn)
+            : reqTarget.fallbackTurnId
+              ? this.appendItemToTurn(reqTarget.targetAgentId, reqTarget.fallbackTurnId, body)
+              : null;
+          if (!item) return;
+          r.requests.set(ev.requestId, {
+            itemId: item.id,
+            targetAgentId: reqTarget.targetAgentId,
+            kind: "question",
+            answering: false,
           });
-          r.requests.set(ev.requestId, { itemId: item.id, kind: "question", answering: false });
-          this.refreshAttention(agentId);
+          this.refreshAttention(agentId, undefined, reqTarget.targetAgentId);
         });
         return;
+      }
       case "request.cancelled": {
         const p = r.requests.get(ev.requestId);
         if (!p) return;
         this.repo.write(() => {
-          const cur = this.item(agentId, p.itemId);
+          const cur = this.item(p.targetAgentId, p.itemId);
           if (cur && (cur.kind === "permission_request" || cur.kind === "question"))
             this.saveItem({ ...cur, status: "cancelled" });
-          this.refreshAttention(agentId, ev.requestId);
-          this.repo.afterCommit(() => r.requests.delete(ev.requestId));
+          this.refreshAttention(agentId, ev.requestId, p.targetAgentId);
+          this.repo.afterCommit(() => {
+            r.requests.delete(ev.requestId);
+            if (!r.turn && !this.hasActiveSubagents(r) && r.requests.size === 0) {
+              this.touchIdle(agentId);
+            }
+          });
         });
         return;
       }
+    }
+    if (!t) {
+      if (ev.type === "error") console.error(`[runtime] ${agentId}: ${ev.code}: ${ev.message}`);
+      return;
+    }
+    switch (ev.type) {
       case "status.notice": {
         if (ev.level === "retry") {
           const cleanMsg = ev.message.trim();
@@ -6074,17 +6323,22 @@ export class AgentRuntime {
     this.executors.markNeedsLoginAndRefresh(ag.executor, message);
   }
 
-  private refreshAttention(agentId: string, closedRequestId?: string) {
+  private refreshAttention(agentId: string, closedRequestId?: string, targetAgentId: string = agentId) {
     const r = this.run(agentId);
-    const kinds = [...r.requests].filter(([id]) => id !== closedRequestId).map(([, p]) => p.kind);
+    const kinds = [...r.requests]
+      .filter(([id, p]) => id !== closedRequestId && p.targetAgentId === targetAgentId)
+      .map(([, p]) => p.kind);
     const attention: AttentionKind | null = kinds.includes("approval") ? "approval" : (kinds[0] ?? null);
-    const a = this.agent(agentId);
-    const state = r.turn ? (attention ? "waiting" : "running") : a.state;
+    const a = this.repo.agent(targetAgentId);
+    if (!a) return;
+    const hasActiveTurn =
+      targetAgentId === agentId ? Boolean(r.turn) : Boolean(this.subagentByChildId.get(targetAgentId)?.turn);
+    const state = hasActiveTurn ? (attention ? "waiting" : "running") : a.state;
     if (a.attention !== attention || a.state !== state) {
-      const updated = this.updateAgent(agentId, { attention, state });
+      const updated = this.updateAgent(targetAgentId, { attention, state });
       this.repo.afterCommit(() => {
         try {
-          this.agentHooks?.onAgentStateChanged?.(agentId, updated);
+          this.agentHooks?.onAgentStateChanged?.(targetAgentId, updated);
         } catch (err) {
           console.error("[host] onAgentStateChanged hook error:", err);
         }
@@ -6263,7 +6517,14 @@ export class AgentRuntime {
     this.repo.afterCommit(() => {
       if (t.stopTimer) clearTimeout(t.stopTimer);
       if (t.goalStartTimer) clearTimeout(t.goalStartTimer);
-      r.requests.clear();
+      for (const [reqId, pending] of [...r.requests.entries()]) {
+        if (pending.targetAgentId === agentId) {
+          r.requests.delete(reqId);
+        } else {
+          const sub = this.subagentByChildId.get(pending.targetAgentId);
+          if (!sub?.turn) r.requests.delete(reqId);
+        }
+      }
       if (advanceCompact) {
         r.compacting = true;
         r.compactingTurnId = t.turn.id;

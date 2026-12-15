@@ -1,11 +1,12 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentSession, SlashCommandCatalog } from "@ramulus/core";
+import { type AgentSession, type LibraryLaunch, SlashCommandCatalog } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { PiGoalBranch } from "./internal/pi-goal.ts";
+import { isPiGoalCommand, PiGoalBranch } from "./internal/pi-goal.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
 import { discoveredSkillsFromCommands, parsePiCommands } from "./internal/slash-commands.ts";
+import { getNativeSyncSpec } from "./native-sync-spec.ts";
 import { createPiAdapter, derivePiThinkingLevels, PI_THINKING_LEVELS } from "./pi.ts";
 import { EventLog, fixtureEnv, startOptions } from "./testing/harness.ts";
 
@@ -1291,13 +1292,13 @@ rl.on("line", (line) => {
       isDefault: false,
     });
 
-    // 3. read-only launches with `--tools read,grep,find,ls` and setPermissionMode signals relaunch on mode toggle
+    // 3. read-only launches with `--tools read,grep,find,ls --no-mcp` and setPermissionMode signals relaunch on mode toggle
     const fxRo = fixtureEnv("pi", "fake-pi.mjs");
     const roSession = await createPiAdapter({ env: fxRo.env }).start(
       startOptions(fxRo.dir, { permissionMode: "read-only", model: "prov/m1", effort: "high" }),
     );
     sessions.push(roSession);
-    expect(fxRo.argv()).toEqual(["--mode", "rpc", "--tools", "read,grep,find,ls"]);
+    expect(fxRo.argv()).toEqual(["--mode", "rpc", "--tools", "read,grep,find,ls", "--no-mcp"]);
     expect(await roSession.setPermissionMode?.("read-only")).toBe(true);
     expect(await roSession.setPermissionMode?.("auto")).toBe(false);
 
@@ -1334,5 +1335,623 @@ rl.on("line", (line) => {
       contextWindow: 128000,
       costUsd: 0.003,
     });
+  });
+
+  it("handles Pi 1.10.0 exitCode, compaction tokensAfter/auto-compaction usage, rolling output deltas, tool metadata/patches, slash steer, fork anchor stability, helper --no-mcp, env/models.json providers, pi-goal paths, and native-sync spec", async () => {
+    // 1. native-sync-spec alignment for Pi 1.10.0
+    const piSpec = getNativeSyncSpec("pi");
+    expect(piSpec?.mcp).toMatchObject({
+      supportsSse: false,
+      supportsHttp: true,
+      supportsDisabledTools: true,
+      supportsStartupTimeout: true,
+    });
+
+    // 2. isPiGoalCommand accepts src/dist and .ts/.js/.mjs from local or global paths
+    for (const p of [
+      "/npm/node_modules/@schovest/pi-goal/src/index.ts",
+      "/usr/local/lib/node_modules/@schovest/pi-goal/dist/index.js",
+      "/home/u/.pi/agent/extensions/@schovest/pi-goal/dist/index.mjs",
+      "C:\\Users\\dev\\node_modules\\@schovest\\pi-goal\\dist\\index.js",
+    ]) {
+      expect(isPiGoalCommand({ name: "goal", source: "extension", sourceInfo: { path: p } })).toBe(true);
+    }
+    expect(
+      isPiGoalCommand({
+        name: "goal",
+        source: "extension",
+        sourceInfo: { path: "/npm/node_modules/@other/pi-goal/dist/index.js" },
+      }),
+    ).toBe(false);
+    expect(
+      isPiGoalCommand({
+        name: "goal",
+        source: "extension",
+        sourceInfo: { path: "/npm/fake@schovest/pi-goal/src/index.ts" },
+      }),
+    ).toBe(false);
+
+    // 3. Helper spawns (--no-mcp on listCommands/forkOnly/listNativeSessions/readNativeHistory + -t in read-only)
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-pi-audit-b-"));
+    tempDirs.push(dir);
+    const traceFile = join(dir, "trace.jsonl");
+    const fakePi = join(dir, "fake-pi-audit.mjs");
+    writeFileSync(
+      fakePi,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const trace = (entry) => appendFileSync(${JSON.stringify(traceFile)}, JSON.stringify(entry) + "\\n");
+if (args[0] === "--version") {
+  process.stdout.write("1.10.0\\n");
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "check") {
+  const pIdx = args.indexOf("--provider");
+  const provider = pIdx >= 0 ? args[pIdx + 1] : "";
+  trace({ kind: "auth-check", provider, argv: args });
+  process.stdout.write(JSON.stringify({ authType: "api_key", provider }) + "\\n");
+  process.exit(0);
+}
+trace({ kind: "spawn", argv: args });
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const respond = (id, command, data = {}) => send({ id, type: "response", command, success: true, data });
+let sessionId = args.includes("--session") ? args[args.indexOf("--session") + 1] : "pi-audit-1";
+const forkMessages = [];
+let entryCounter = 0;
+let compactCall = 0;
+let inSteerTurn = false;
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  trace({ kind: "in", frame: f });
+  if (f.type === "get_state") {
+    respond(f.id, f.type, {
+      model: { id: "m1", provider: "anthropic", name: "M1", reasoning: true, contextWindow: 100000 },
+      thinkingLevel: "medium",
+      sessionId,
+      messageCount: 1,
+    });
+  } else if (f.type === "get_available_models") {
+    respond(f.id, f.type, {
+      models: [
+        { id: "m1", provider: "anthropic", name: "M1" },
+        { id: "k1", provider: "kimi-coding", name: "Kimi" },
+        { id: "vg1", provider: "vercel-ai-gateway", name: "VGW" },
+        { id: "zc1", provider: "zai-coding-cn", name: "ZAI CN" },
+        { id: "cf1", provider: "cloudflare-workers-ai", name: "CF" },
+        { id: "gw1", provider: "custom-gw", name: "Custom GW" },
+      ],
+    });
+  } else if (f.type === "get_commands") {
+    respond(f.id, f.type, { commands: [{ name: "myext", description: "Ext cmd", source: "extension" }] });
+  } else if (f.type === "clone") {
+    sessionId = sessionId + "-clone";
+    respond(f.id, f.type, { cancelled: false });
+  } else if (f.type === "list_sessions") {
+    respond(f.id, f.type, { sessions: [{ id: "rpc-s1", name: "RPC Sess", cwd: process.cwd(), updatedAt: 100, messageCount: 2 }] });
+  } else if (f.type === "get_messages") {
+    respond(f.id, f.type, {
+      messages: [
+        { role: "user", content: "hi", timestamp: 1 },
+        { role: "assistant", content: "hello", timestamp: 2 },
+      ],
+    });
+  } else if (f.type === "get_fork_messages") {
+    respond(f.id, f.type, { messages: forkMessages });
+  } else if (f.type === "compact") {
+    compactCall += 1;
+    if (compactCall === 1) {
+      respond(f.id, f.type, { summary: "Compact 1", tokensBefore: 40000, estimatedTokensAfter: 9200 });
+    } else {
+      respond(f.id, f.type, { summary: "Compact 2", tokensBefore: 30000 });
+    }
+  } else if (f.type === "get_session_stats") {
+    respond(f.id, f.type, { contextUsage: { tokens: 6400, contextWindow: 120000 }, tokens: { input: 99999 } });
+  } else if (f.type === "steer") {
+    forkMessages.push({ entryId: "entry-" + (++entryCounter), text: f.message });
+    respond(f.id, f.type, { disposition: "queued" });
+    if (inSteerTurn && f.message === "finish-steer") {
+      inSteerTurn = false;
+      send({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop", usage: {} } });
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled", aborted: false });
+    }
+  } else if (f.type === "prompt") {
+    if (f.streamingBehavior === "steer") {
+      respond(f.id, f.type, { disposition: "handled" });
+      return;
+    }
+    forkMessages.push({ entryId: "entry-" + (++entryCounter), text: f.message });
+    respond(f.id, f.type, { disposition: "started" });
+    if (f.message === "steer-turn") {
+      inSteerTurn = true;
+      send({ type: "agent_start" });
+      send({ type: "turn_start" });
+      send({ type: "message_start", message: { role: "assistant", content: [] } });
+      send({ type: "message_update", assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "working..." } });
+      return;
+    }
+    if (f.message === "turn-two") {
+      send({ type: "agent_start" });
+      send({ type: "turn_start" });
+      send({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop", usage: {} } });
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled", aborted: false });
+      return;
+    }
+    if (f.message === "audit-events") {
+      send({ type: "agent_start" });
+      send({ type: "turn_start" });
+      send({ type: "compaction_start", reason: "threshold" });
+      send({ type: "summarization_retry_scheduled", attempt: 1, maxAttempts: 3, delayMs: 500, errorMessage: "rate limit 429" });
+      send({ type: "summarization_retry_attempt_start", source: "compaction", reason: "threshold" });
+      send({ type: "summarization_retry_finished" });
+      send({
+        type: "compaction_end",
+        reason: "threshold",
+        aborted: false,
+        result: { summary: "Auto compacted", tokensBefore: 80000, estimatedTokensAfter: 12500 },
+      });
+      // Tools: read with offset, grep with pattern, powershell with structuredContent.exit_code, list_mcp_resources, edit_file with details.patch, write_file, rolling bash
+      send({ type: "tool_execution_start", toolCallId: "t-read", toolName: "read", args: { path: ${JSON.stringify(join(dir, "a.ts"))}, offset: 25 } });
+      send({ type: "tool_execution_end", toolCallId: "t-read", toolName: "read", result: { content: [{ type: "text", text: "ok" }] }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "t-grep", toolName: "grep", args: { pattern: "TODO", path: ${JSON.stringify(dir)} } });
+      send({ type: "tool_execution_end", toolCallId: "t-grep", toolName: "grep", result: { content: [{ type: "text", text: "hit" }] }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "t-mcp", toolName: "read_mcp_resource", args: { uri: "res://1" } });
+      send({ type: "tool_execution_end", toolCallId: "t-mcp", toolName: "read_mcp_resource", result: { content: [{ type: "text", text: "data" }] }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "t-ps", toolName: "powershell", args: { command: "Get-Date" } });
+      send({ type: "tool_execution_end", toolCallId: "t-ps", toolName: "powershell", result: { content: [{ type: "text", text: "err" }], structuredContent: { exit_code: 9 } }, isError: true });
+      send({ type: "tool_execution_start", toolCallId: "t-edit", toolName: "edit_file", args: { path: ${JSON.stringify(join(dir, "b.ts"))} } });
+      send({ type: "tool_execution_end", toolCallId: "t-edit", toolName: "edit_file", result: { content: [{ type: "text", text: "ok" }], details: { patch: "@@ -1 +1 @@\\n-old\\n+new\\n" } }, isError: false });
+      send({ type: "tool_execution_start", toolCallId: "t-write", toolName: "write_file", args: { path: ${JSON.stringify(join(dir, "c.ts"))}, content: "export const x = 1;" } });
+      send({ type: "tool_execution_end", toolCallId: "t-write", toolName: "write_file", result: { content: [{ type: "text", text: "written" }] }, isError: false });
+      // Rolling tail truncation updates (same length & shorter length!)
+      send({ type: "tool_execution_start", toolCallId: "t-roll", toolName: "bash", args: { command: "seq 1 100" } });
+      send({ type: "tool_execution_update", toolCallId: "t-roll", toolName: "bash", partialResult: { content: [{ type: "text", text: "line-1\\nline-2\\n" }] } });
+      send({ type: "tool_execution_update", toolCallId: "t-roll", toolName: "bash", partialResult: { content: [{ type: "text", text: "line-2\\nline-3\\n" }] } });
+      send({ type: "tool_execution_update", toolCallId: "t-roll", toolName: "bash", partialResult: { content: [{ type: "text", text: "line-3\\nx\\n" }] } });
+      send({ type: "tool_execution_end", toolCallId: "t-roll", toolName: "bash", result: { content: [{ type: "text", text: "line-3\\nx\\n" }], details: { exit_code: 0 } }, isError: false });
+      send({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop", usage: {} } });
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled", aborted: false });
+    }
+  } else {
+    respond(f.id, f.type, {});
+  }
+});
+`,
+    );
+    chmodSync(fakePi, 0o755);
+
+    const piAgentDir = join(dir, "pi-agent");
+    mkdirSync(piAgentDir, { recursive: true });
+    writeFileSync(
+      join(piAgentDir, "models.json"),
+      JSON.stringify({
+        providers: {
+          "custom-gw": { baseUrl: "https://gw.example.com/v1", apiKey: "$CUSTOM_GW_SECRET" },
+          "unset-gw": { baseUrl: "https://unset.example.com/v1", apiKey: `\${MISSING_GW_SECRET}` },
+        },
+      }),
+      "utf8",
+    );
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      PATH: "/nonexistent",
+      HOME: dir,
+      PI_CODING_AGENT_DIR: piAgentDir,
+      [binaryOverrideVar("pi")]: fakePi,
+      ANTHROPIC_AUTH_TOKEN: "tok-anth-123",
+      KIMI_API_KEY: "tok-kimi-123",
+      AI_GATEWAY_API_KEY: "tok-vgw-123",
+      ZAI_CODING_CN_API_KEY: "tok-zai-123",
+      CLOUDFLARE_API_KEY: "tok-cf-123",
+      CUSTOM_GW_SECRET: "sk-custom-gw-real",
+    };
+    const adapter = createPiAdapter({ env: baseEnv });
+
+    // Probe discovers env providers & resolves $ENV_VAR in models.json (excluding unset ${MISSING_GW_SECRET}).
+    const probed = await adapter.probe();
+    const probedProviders = new Set(probed.auth?.accounts.map((a) => a.provider));
+    expect(probedProviders.has("anthropic")).toBe(true);
+    expect(probedProviders.has("kimi-coding")).toBe(true);
+    expect(probedProviders.has("vercel-ai-gateway")).toBe(true);
+    expect(probedProviders.has("zai-coding-cn")).toBe(true);
+    expect(probedProviders.has("cloudflare-workers-ai")).toBe(true);
+    expect(probedProviders.has("custom-gw")).toBe(true);
+    expect(probedProviders.has("unset-gw")).toBe(false);
+
+    // listCommands strips servers (unset MCP env var does NOT throw!) and passes --no-mcp.
+    const libraryWithUnsetMcp: LibraryLaunch = {
+      directory: join(dir, "pi-lib"),
+      instructions: "",
+      guidanceScenario: "default",
+      skills: [],
+      hooks: [],
+      servers: [
+        {
+          name: "broken-mcp",
+          server: {
+            transport: "stdio",
+            command: "node",
+            args: [],
+            env: [{ name: "SECRET", variable: "UNSET_MCP_ENV_VAR_XYZ" }],
+          },
+        },
+      ],
+    };
+    const cmds = await adapter.listCommands?.(dir, { library: libraryWithUnsetMcp });
+    expect(cmds?.map((c) => c.name)).toContain("myext");
+
+    // forkOnly, listNativeSessions RPC fallback, and readNativeHistory RPC fallback all pass --no-mcp.
+    const forked = await adapter.fork!(
+      { executor: "pi", nativeId: "pi-src" },
+      { ...startOptions(dir, { permissionMode: "auto" }), forkOnly: true },
+    );
+    sessions.push(forked);
+    const listedSessions = await adapter.listNativeSessions?.(dir);
+    expect(listedSessions?.[0]?.nativeId).toBe("rpc-s1");
+    const history = await adapter.readNativeHistory?.({ executor: "pi", nativeId: "rpc-s1" }, dir);
+    expect(history).toHaveLength(1);
+
+    // read-only with `-t read` respects `-t` (does not append duplicate `--tools`) and still adds `--no-mcp`!
+    const roShort = await adapter.start(
+      startOptions(dir, { permissionMode: "read-only", extraArgs: ["-t", "read"], library: libraryWithUnsetMcp }),
+    );
+    sessions.push(roShort);
+
+    const readTrace = () =>
+      readFileSync(traceFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { kind: string; argv?: string[]; frame?: Record<string, unknown> });
+
+    const spawns = readTrace()
+      .filter((e) => e.kind === "spawn")
+      .map((e) => e.argv ?? []);
+    // Verify listCommands, forkOnly, listNativeSessions, readNativeHistory, and read-only(-t) all passed --no-mcp!
+    const helperSpawns = spawns.slice(1); // skip probe catalog (also --no-mcp)
+    expect(helperSpawns.every((argv) => argv.includes("--no-mcp"))).toBe(true);
+    const roShortArgv = spawns.at(-1) ?? [];
+    expect(roShortArgv).toContain("-t");
+    expect(roShortArgv).not.toContain("--tools");
+    expect(roShortArgv).toContain("--no-mcp");
+
+    // Live session: compaction (estimatedTokensAfter + contextUsage.tokens), auto-compaction usage, rolling output, tools, slash steer, fork anchor!
+    const session = await adapter.start(startOptions(dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    // Manual compact #1: estimatedTokensAfter
+    await session.compact?.();
+    await EventLog.until(() => events.of("context.compacted").length === 1);
+    expect(events.of("usage").at(-1)).toMatchObject({ scope: "context", contextTokens: 9200, inputTokens: 9200 });
+    expect(events.of("context.compacted").at(-1)).toMatchObject({ tokensBefore: 40000, tokensAfter: 9200 });
+
+    // Manual compact #2: falls back to get_session_stats contextUsage.tokens (6400, NOT cumulative tokens.input 99999)
+    await session.compact?.();
+    await EventLog.until(() => events.of("context.compacted").length === 2);
+    expect(events.of("usage").at(-1)).toMatchObject({ scope: "context", contextTokens: 6400, contextWindow: 120000 });
+    expect(events.of("context.compacted").at(-1)).toMatchObject({ tokensBefore: 30000, tokensAfter: 6400 });
+
+    // Tool mapping, patches, exitCodes, rolling tail deltas, compaction_start/end, summarization_retry_*
+    events.events.length = 0;
+    await session.send(text("audit-events"));
+    await events.waitFor("turn.done");
+
+    expect(events.of("status.notice")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ level: "info", title: "Compacting context" }),
+        expect.objectContaining({
+          level: "retry",
+          title: "Summarization retry",
+          attempt: 1,
+          maxAttempts: 3,
+          retryDelayMs: 500,
+        }),
+        expect.objectContaining({ level: "info", title: "Summarization retry" }),
+      ]),
+    );
+    expect(events.of("usage")).toContainEqual(
+      expect.objectContaining({ scope: "context", contextTokens: 12500, inputTokens: 12500 }),
+    );
+    expect(events.of("context.compacted")).toContainEqual(
+      expect.objectContaining({ summary: "Auto compacted", tokensBefore: 80000, tokensAfter: 12500 }),
+    );
+    expect(events.of("tool.started")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ callId: "t-read", locations: [{ path: "a.ts", line: 25 }] }),
+        expect.objectContaining({ callId: "t-grep", title: "grep: TODO" }),
+        expect.objectContaining({ callId: "t-mcp", toolKind: "mcp" }),
+        expect.objectContaining({ callId: "t-ps", toolKind: "execute", title: "powershell: Get-Date" }),
+      ]),
+    );
+    expect(
+      events
+        .of("tool.updated")
+        .filter((u) => u.callId === "t-roll")
+        .map((u) => u.outputDelta),
+    ).toEqual(["line-1\nline-2\n", "line-3\n", "x\n"]);
+    expect(events.of("tool.done")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ callId: "t-ps", status: "failed", exitCode: 9 }),
+        expect.objectContaining({ callId: "t-roll", status: "completed", exitCode: 0 }),
+        expect.objectContaining({
+          callId: "t-edit",
+          diffs: [{ path: "b.ts", changeKind: "edit", oldText: null, newText: "", patch: "@@ -1 +1 @@\n-old\n+new\n" }],
+        }),
+        expect.objectContaining({
+          callId: "t-write",
+          diffs: [{ path: "c.ts", changeKind: "create", oldText: null, newText: "export const x = 1;" }],
+        }),
+      ]),
+    );
+
+    // Steer with ANY /command routes via prompt(streamingBehavior: "steer"); mid-turn steer does NOT overwrite fork anchor!
+    events.events.length = 0;
+    await session.send(text("steer-turn"));
+    await events.waitFor("text.delta");
+    await session.steer?.(text("/myext run"));
+    await session.steer?.(text("/usr/local/bin/tool check"));
+    await session.steer?.(text("finish-steer"));
+    await events.waitFor("turn.done");
+
+    const inFrames = readTrace()
+      .filter((e) => e.kind === "in")
+      .map((e) => e.frame ?? {});
+    expect(inFrames).toContainEqual(
+      expect.objectContaining({ type: "prompt", message: "/myext run", streamingBehavior: "steer" }),
+    );
+    expect(inFrames).toContainEqual(expect.objectContaining({ type: "steer", message: "/usr/local/bin/tool check" }));
+    // Turn 1 had entry-1 ("audit-events"), Turn 2 opened with entry-2 ("steer-turn") and steers added entry-3 & entry-4.
+    // Anchor for Turn 2 MUST remain entry-2 (NOT entry-4)!
+    expect(events.of("turn.nativeAnchor")).toEqual([{ type: "turn.nativeAnchor", nativeEntryId: "entry-2" }]);
+
+    // Next turn ("turn-two", entry-5) advances cleanly to entry-5!
+    events.events.length = 0;
+    await session.send(text("turn-two"));
+    await events.waitFor("turn.done");
+    expect(events.of("turn.nativeAnchor")).toEqual([{ type: "turn.nativeAnchor", nativeEntryId: "entry-5" }]);
+  });
+
+  it("declares mcpCapabilities, preserves extension_ui_request placeholder/prefill/message/notify metadata, and keeps nested/subagent message_end isolated from root usage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-pi-110-"));
+    tempDirs.push(dir);
+    const uiReplyFile = join(dir, "ui-replies.jsonl");
+    const fakePi = join(dir, "fake-pi-110.mjs");
+    writeFileSync(
+      fakePi,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const respond = (id, command, data = {}) => send({ id, type: "response", command, success: true, data });
+const uiCallbacks = new Map();
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  if (f.type === "extension_ui_response") {
+    appendFileSync(${JSON.stringify(uiReplyFile)}, JSON.stringify(f) + "\\n");
+    const cb = uiCallbacks.get(f.id);
+    uiCallbacks.delete(f.id);
+    cb?.(f);
+    return;
+  }
+  if (f.type === "get_state") {
+    respond(f.id, f.type, { model: { id: "m1", provider: "prov", contextWindow: 128000 }, sessionId: "pi-110-s1" });
+  } else if (f.type === "get_commands") {
+    respond(f.id, f.type, { commands: [] });
+  } else if (f.type === "get_fork_messages") {
+    respond(f.id, f.type, { messages: [] });
+  } else if (f.type === "prompt") {
+    respond(f.id, f.type, { disposition: "started" });
+    send({ type: "agent_start" });
+    send({ type: "turn_start" });
+    if (f.message === "ui-audit") {
+      // Decorative TUI-only methods must not crash or emit spurious status notices.
+      send({ type: "extension_ui_request", id: "u-st", method: "setStatus", statusKey: "git", statusText: "main" });
+      send({ type: "extension_ui_request", id: "u-wg", method: "setWidget", widgetKey: "ctx", widgetLines: ["10%"] });
+      send({ type: "extension_ui_request", id: "u-ti", method: "setTitle", title: "π - demo" });
+      send({ type: "extension_ui_request", id: "u-ed", method: "set_editor_text", text: "draft" });
+      send({
+        type: "extension_ui_request",
+        id: "u-nt",
+        method: "notify",
+        title: "Build Hook",
+        notifyType: "warning",
+        message: "Cache miss",
+      });
+      uiCallbacks.set("u-input", () => {
+        uiCallbacks.set("u-editor", () => {
+          uiCallbacks.set("u-select", () => {
+            send({ type: "message_end", message: { role: "assistant", content: [], stopReason: "stop", usage: {} } });
+            send({ type: "agent_end", messages: [], willRetry: false });
+            send({ type: "agent_settled", aborted: false });
+          });
+          send({
+            type: "extension_ui_request",
+            id: "u-select",
+            method: "select",
+            title: "Deploy target",
+            message: "Choose cluster",
+            options: ["staging", "prod"],
+          });
+        });
+        send({
+          type: "extension_ui_request",
+          id: "u-editor",
+          method: "editor",
+          title: "Release notes",
+          prefill: "Line 1\\nLine 2",
+        });
+      });
+      send({
+        type: "extension_ui_request",
+        id: "u-input",
+        method: "input",
+        title: "API Endpoint",
+        placeholder: "https://api.example.com",
+      });
+      return;
+    }
+    if (f.message === "subagent-and-nested-usage") {
+      send({ type: "message_start", message: { role: "assistant", content: [] } });
+      // Real subagent emits child assistant message_end with provider/model + large usage (must NOT pollute root usage!).
+      send({ type: "tool_execution_start", toolCallId: "sub-u1", toolName: "subagent", args: { task: "Check logs" } });
+      send({ type: "message_start", parentToolCallId: "sub-u1", message: { role: "assistant", content: [] } });
+      send({
+        type: "message_end",
+        parentToolCallId: "sub-u1",
+        message: {
+          role: "assistant",
+          provider: "anthropic",
+          model: "claude-sonnet-4-6",
+          content: [{ type: "text", text: "Child done" }],
+          stopReason: "error",
+          errorMessage: "child transient error must not fail root turn",
+          usage: { input: 9000, output: 1000, cacheRead: 0, cacheWrite: 0, cost: { total: 0.5 } },
+        },
+      });
+      send({
+        type: "tool_execution_end",
+        toolCallId: "sub-u1",
+        toolName: "subagent",
+        result: { content: [{ type: "text", text: "Subagent finished" }] },
+        isError: false,
+      });
+      // Non-spawn codemode nested parentToolCallId message_end must ALSO never pollute root usage or #lastAssistant!
+      send({ type: "tool_execution_start", toolCallId: "cm-u1", toolName: "codemode", args: { code: "return 1" } });
+      send({
+        type: "message_end",
+        parentToolCallId: "cm-u1",
+        message: {
+          role: "assistant",
+          content: [],
+          stopReason: "error",
+          errorMessage: "nested error must not overwrite root",
+          usage: { input: 5000, output: 500, cost: { total: 0.2 } },
+        },
+      });
+      send({
+        type: "tool_execution_end",
+        toolCallId: "cm-u1",
+        toolName: "codemode",
+        result: { content: [{ type: "text", text: "1" }] },
+        isError: false,
+      });
+      // Root assistant message_end has exact root usage only.
+      send({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Root done" }],
+          stopReason: "stop",
+          usage: { input: 100, output: 25, cacheRead: 10, cacheWrite: 0, cost: { total: 0.002 } },
+        },
+      });
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled", aborted: false });
+    }
+  } else {
+    respond(f.id, f.type, {});
+  }
+});
+`,
+    );
+    chmodSync(fakePi, 0o755);
+
+    const adapter = createPiAdapter({ env: { ...process.env, [binaryOverrideVar("pi")]: fakePi } });
+    expect(adapter.capabilities()).toMatchObject({
+      mcpCapabilities: { http: true, sse: false },
+      portableCwdFork: false,
+    });
+
+    const session = await adapter.start(startOptions(dir, { permissionMode: "auto" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    // 1. extension_ui_request: placeholder, prefill, message, notify title, and silent TUI-only methods.
+    await session.send(text("ui-audit"));
+    await EventLog.until(() => events.of("question.requested").length === 1);
+    const qInput = events.of("question.requested")[0]!;
+    expect(qInput.questions).toEqual([
+      {
+        id: "value",
+        header: null,
+        prompt: "API Endpoint",
+        description: "https://api.example.com",
+        options: [],
+        multiSelect: false,
+        allowOther: true,
+      },
+    ]);
+    await session.answer(qInput.requestId, { kind: "question", answers: { value: ["https://prod.example.com"] } });
+
+    await EventLog.until(() => events.of("question.requested").length === 2);
+    const qEditor = events.of("question.requested")[1]!;
+    expect(qEditor.questions).toEqual([
+      {
+        id: "value",
+        header: null,
+        prompt: "Release notes",
+        description: "Initial text:\nLine 1\nLine 2",
+        options: [],
+        multiSelect: false,
+        allowOther: true,
+      },
+    ]);
+    await session.answer(qEditor.requestId, { kind: "question", answers: { value: ["Updated notes"] } });
+
+    await EventLog.until(() => events.of("question.requested").length === 3);
+    const qSelect = events.of("question.requested")[2]!;
+    expect(qSelect.questions).toEqual([
+      {
+        id: "value",
+        header: null,
+        prompt: "Deploy target",
+        description: "Choose cluster",
+        options: [
+          { label: "staging", description: null },
+          { label: "prod", description: null },
+        ],
+        multiSelect: false,
+        allowOther: false,
+      },
+    ]);
+    await session.answer(qSelect.requestId, { kind: "question", answers: { value: ["prod"] } });
+    await events.waitFor("turn.done");
+
+    expect(events.of("status.notice")).toEqual([
+      { type: "status.notice", level: "warning", title: "Build Hook", message: "Cache miss" },
+    ]);
+    expect(events.of("session.title")).toEqual([]);
+
+    // 2. Subagent & nested message_end isolation + subagent model update.
+    events.events.length = 0;
+    await session.send(text("subagent-and-nested-usage"));
+    expect(await events.waitFor("turn.done")).toEqual({ type: "turn.done", status: "completed", message: null });
+    expect(events.of("subagent.updated")).toContainEqual({
+      type: "subagent.updated",
+      subagentId: "sub-u1",
+      model: "anthropic/claude-sonnet-4-6",
+    });
+    expect(events.of("usage")).toEqual([
+      {
+        type: "usage",
+        scope: "turn",
+        inputTokens: 110,
+        outputTokens: 25,
+        cacheReadTokens: 10,
+        contextTokens: 135,
+        contextWindow: 128000,
+        costUsd: 0.002,
+      },
+    ]);
   });
 });

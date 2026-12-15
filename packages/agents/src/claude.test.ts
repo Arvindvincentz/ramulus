@@ -1,9 +1,21 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentSession } from "@ramulus/core";
+import type { AgentSession, LibraryLaunch, ResolvedAttachment } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeArgs, claudeToolKind, createClaudeAdapter, toClaudeModels } from "./claude.ts";
+import { claudeArgs, claudeDiffs, claudeToolKind, createClaudeAdapter, toClaudeModels } from "./claude.ts";
+import { ClaudeTaskPlan } from "./internal/claude-tasks.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
 import { EventLog, fixtureEnv, startOptions } from "./testing/harness.ts";
 
@@ -123,7 +135,7 @@ describe("claude adapter", () => {
     ).toMatchObject({ id: "default", label: "group/swe-2", resolvedModel: "group/swe-2", isDefault: true });
   });
 
-  it("launches with host permission prompts and the mapped native mode, never bypass flags", async () => {
+  it("launches with host permission prompts, allow-dangerously-skip-permissions for non-read-only, and strict read-only", async () => {
     const { fx, session } = await open("ask");
     const argv = fx.argv();
     const nativeId = session.nativeRef()?.nativeId ?? "";
@@ -142,6 +154,7 @@ describe("claude adapter", () => {
       "stdio",
       "--permission-mode",
       "manual",
+      "--allow-dangerously-skip-permissions",
       "--model",
       "sonnet",
       "--effort",
@@ -150,9 +163,14 @@ describe("claude adapter", () => {
       nativeId,
     ]);
     expect(nativeId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(argv.join(" ")).not.toMatch(/dangerously|bypass/);
+    expect(argv).not.toContain("--dangerously-skip-permissions");
+    const readOnly = claudeArgs(startOptions("/w", { permissionMode: "read-only" }), { id: "ro", resume: false });
+    expect(readOnly).toContain("plan");
+    expect(readOnly).not.toContain("--allow-dangerously-skip-permissions");
+    expect(readOnly).not.toContain("--dangerously-skip-permissions");
     const full = claudeArgs(startOptions("/w", { permissionMode: "full" }), { id: "x", resume: true });
     expect(full).toContain("bypassPermissions");
+    expect(full).toContain("--allow-dangerously-skip-permissions");
     expect(full.slice(-2)).toEqual(["--resume", "x"]);
   });
 
@@ -1027,5 +1045,908 @@ rl.on("line", (line) => {
     await expect(session.compact?.()).rejects.toThrow(/Nothing to compact/i);
     expect(events.of("context.compacted")).toHaveLength(0);
     expect(events.of("turn.done")).toHaveLength(0);
+  });
+
+  it("supports live full permission switch, returns false on read-only transitions or bypass_not_launched, and keeps listCommands hooks disabled", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-claude-audit-a1a2-"));
+    tempDirs.push(dir);
+    const argvFile = join(dir, "argv-log.jsonl");
+    const fakeClaude = join(dir, "fake-claude-perm.mjs");
+    writeFileSync(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  if (f.type === "control_request") {
+    const req = f.request;
+    if (req.subtype === "initialize") {
+      send({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: f.request_id,
+          response: {
+            commands: [{ name: "compact", builtin: true }],
+            skills: [{ name: "team-lint", scope: "project", enabled: true, description: "Lint repo" }],
+          },
+        },
+      });
+      return;
+    }
+    if (req.subtype === "set_permission_mode") {
+      if (process.env.REJECT_BYPASS === "1" && req.mode === "bypassPermissions") {
+        send({
+          type: "control_response",
+          response: { subtype: "error", request_id: f.request_id, error: "bypass_not_launched" },
+        });
+        return;
+      }
+      send({
+        type: "control_response",
+        response: { subtype: "success", request_id: f.request_id, response: { mode: req.mode } },
+      });
+      return;
+    }
+    send({ type: "control_response", response: { subtype: "success", request_id: f.request_id, response: {} } });
+  }
+});
+`,
+    );
+    chmodSync(fakeClaude, 0o755);
+
+    const baseEnv = { ...process.env, [binaryOverrideVar("claude")]: fakeClaude };
+    const adapter = createClaudeAdapter({ env: baseEnv });
+
+    // 1. Live ask -> full succeeds when launched with --allow-dangerously-skip-permissions; ask -> read-only returns false to recycle.
+    const askSession = await adapter.start(startOptions(dir, { permissionMode: "ask" }));
+    sessions.push(askSession);
+    expect(await askSession.setPermissionMode?.("full")).toBe(true);
+    expect(await askSession.setPermissionMode?.("read-only")).toBe(false);
+
+    // 2. read-only -> ask/full returns false to trigger recycle+resume with bypass flag.
+    const roSession = await adapter.start(startOptions(dir, { permissionMode: "read-only" }));
+    sessions.push(roSession);
+    expect(await roSession.setPermissionMode?.("read-only")).toBe(true);
+    expect(await roSession.setPermissionMode?.("full")).toBe(false);
+    expect(await roSession.setPermissionMode?.("ask")).toBe(false);
+
+    // 3. When Claude rejects set_permission_mode with bypass_not_launched, returns false instead of throwing unsupported.
+    const rejectAdapter = createClaudeAdapter({ env: { ...baseEnv, REJECT_BYPASS: "1" } });
+    const rejectSession = await rejectAdapter.start(startOptions(dir, { permissionMode: "ask" }));
+    sessions.push(rejectSession);
+    expect(await rejectSession.setPermissionMode?.("full")).toBe(false);
+
+    // 4. listCommands with library hooks + MCP servers + skills never clobbers `--settings '{"disableAllHooks":true}'`!
+    const libDir = join(dir, "agent-lib");
+    const library: LibraryLaunch = {
+      directory: libDir,
+      instructions: "# Test",
+      guidanceScenario: "default",
+      skills: [
+        {
+          kind: "skill",
+          name: "team-lint",
+          description: "Lint repo",
+          text: "Run linter",
+          source: "library",
+        },
+      ],
+      hooks: [
+        {
+          id: "h1",
+          hook: {
+            kind: "hook",
+            name: "block-bash",
+            event: "before-tool",
+            matcher: "Bash",
+            command: "echo blocked",
+            timeout: 10,
+          },
+        },
+      ],
+      servers: [
+        {
+          name: "db",
+          server: {
+            transport: "http",
+            url: "https://db.example.com/mcp",
+            bearerTokenEnv: null,
+            disabledTools: ["drop_table"],
+          },
+        },
+      ],
+      skillRouter: { enabled: true, generateSlashStubs: true },
+    };
+    const cmds = (await adapter.listCommands?.(dir, { library })) ?? [];
+    expect(cmds.map((c) => c.name)).toContain("team-lint");
+
+    const allArgvs = readFileSync(argvFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as string[]);
+    const listArgv = allArgvs.at(-1) ?? [];
+    const settingsIndices = listArgv.flatMap((a, idx) => (a === "--settings" ? [idx] : []));
+    expect(settingsIndices).toHaveLength(1);
+    expect(listArgv[settingsIndices[0]! + 1]).toBe(JSON.stringify({ disableAllHooks: true }));
+    expect(listArgv).not.toContain("--mcp-config");
+    expect(listArgv).toContain("--add-dir");
+    expect(existsSync(join(libDir, ".claude", "commands", "team-lint.md"))).toBe(true);
+
+    // 5. Disabling skillRouter cleans stale Ramulus-managed .claude/commands/*.md stubs on next open/listCommands.
+    await adapter.listCommands?.(dir, {
+      library: { ...library, skillRouter: { enabled: false, generateSlashStubs: false } },
+    });
+    expect(existsSync(join(libDir, ".claude", "commands", "team-lint.md"))).toBe(false);
+  });
+
+  it("handles MCP elicitation (form & URL) and elicitation_complete, fastTier/fastMode, configureModel reset, tool metadata/diffs/exitCode, batched tasks, and protocol events", async () => {
+    // Static unit checks: capabilities, toClaudeModels supportsFast, claudeToolKind, claudeDiffs, ClaudeTaskPlan
+    expect(createClaudeAdapter({ env: {} }).capabilities().fastTier).toBe(true);
+    expect(
+      toClaudeModels([
+        {
+          value: "opus",
+          displayName: "Opus",
+          supportsFastMode: true,
+          supportsEffort: true,
+          supportedEffortLevels: ["high"],
+        },
+        { value: "haiku", displayName: "Haiku", supportsFast: false, supportsEffort: false },
+      ]),
+    ).toEqual([
+      { id: "opus", label: "Opus", efforts: ["high"], defaultEffort: null, supportsFast: true, isDefault: false },
+      {
+        id: "haiku",
+        label: "Haiku",
+        efforts: [],
+        defaultEffort: null,
+        effortsKnown: true,
+        supportsFast: false,
+        isDefault: false,
+      },
+    ]);
+
+    expect(claudeToolKind("ReadMcpResource")).toBe("mcp");
+    expect(claudeToolKind("ListMcpResources")).toBe("mcp");
+    expect(claudeToolKind("LSP")).toBe("search");
+    expect(claudeToolKind("TaskOutput")).toBe("execute");
+    expect(claudeToolKind("TaskStop")).toBe("execute");
+    expect(claudeToolKind("REPL")).toBe("execute");
+
+    expect(
+      claudeDiffs("NotebookEdit", { notebook_path: "/w/nb.ipynb", new_source: "print(1)", edit_mode: "insert" }, "/w"),
+    ).toEqual([{ path: "nb.ipynb", changeKind: "edit", oldText: "", newText: "print(1)" }]);
+    expect(
+      claudeDiffs("NotebookEdit", { notebook_path: "/w/nb.ipynb", edit_mode: "delete" }, "/w", {
+        original_source: "old()",
+      }),
+    ).toEqual([{ path: "nb.ipynb", changeKind: "edit", oldText: "old()", newText: "" }]);
+    expect(
+      claudeDiffs("Write", { file_path: "/w/app.ts", content: "new code" }, "/w", {
+        type: "update",
+        filePath: "/w/app.ts",
+        originalFile: "old code",
+      }),
+    ).toEqual([{ path: "app.ts", changeKind: "edit", oldText: "old code", newText: "new code" }]);
+
+    // ClaudeTaskPlan after resume (no prior TaskList) & TaskList with unknown/deleted single statuses
+    const plan = new ClaudeTaskPlan();
+    expect(
+      plan.apply(
+        "TaskUpdate",
+        { taskId: "7", status: "in_progress", subject: "Resume work" },
+        { success: true, taskId: "7", updatedFields: ["status", "subject"], statusChange: { to: "in_progress" } },
+      ),
+    ).toEqual([{ text: "Resume work", status: "in_progress" }]);
+    expect(
+      plan.apply(
+        "TaskList",
+        {},
+        {
+          tasks: [
+            { id: "1", subject: "Valid", status: "completed" },
+            { id: "2", subject: "Deleted", status: "deleted" },
+            { id: "3", subject: "Unknown", status: "mystery_state" },
+            { id: "4", subject: "Active", status: "in_progress" },
+          ],
+        },
+      ),
+    ).toEqual([
+      { text: "Valid", status: "completed" },
+      { text: "Active", status: "in_progress" },
+    ]);
+
+    // Full protocol test against a mock Claude CLI
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-claude-protocol-"));
+    tempDirs.push(dir);
+    const inboundFile = join(dir, "inbound.jsonl");
+    const fakeClaude = join(dir, "fake-claude-protocol.mjs");
+    writeFileSync(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const logIn = (f) => appendFileSync(${JSON.stringify(inboundFile)}, JSON.stringify(f) + "\\n");
+const pending = new Map();
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  logIn(f);
+  if (f.type === "control_request") {
+    const req = f.request;
+    if (req.subtype === "initialize") {
+      send({ type: "control_response", response: { subtype: "success", request_id: f.request_id, response: { commands: [] } } });
+      return;
+    }
+    if (req.subtype === "apply_flag_settings" || req.subtype === "set_model") {
+      send({ type: "control_response", response: { subtype: "success", request_id: f.request_id, response: {} } });
+      return;
+    }
+  }
+  if (f.type === "control_response") {
+    const id = f.response?.request_id;
+    const cb = pending.get(id);
+    pending.delete(id);
+    cb?.(f.response?.response);
+    return;
+  }
+  if (f.type === "user") {
+    const prompt = f.message?.content?.[0]?.text || "";
+    const sid = "claude-proto-1";
+    send({ type: "system", subtype: "init", session_id: sid });
+    if (prompt === "elicitations") {
+      pending.set("el-form-1", () => {
+        pending.set("el-url-1", () => {
+          // Third URL elicitation gets auto-withdrawn via elicitation_complete
+          send({
+            type: "control_request",
+            request_id: "el-url-2",
+            request: {
+              subtype: "elicitation",
+              mode: "url",
+              mcp_server_name: "oauth-mcp",
+              message: "Finish login in browser",
+              url: "https://auth.example.com/start",
+              elicitation_id: "eid-99",
+            },
+          });
+          setTimeout(() => {
+            send({ type: "system", subtype: "elicitation_complete", elicitation_id: "eid-99" });
+            send({ type: "result", subtype: "success", is_error: false, result: "done", session_id: sid });
+          }, 25);
+        });
+        send({
+          type: "control_request",
+          request_id: "el-url-1",
+          request: {
+            subtype: "elicitation",
+            mode: "url",
+            mcp_server_name: "stripe-mcp",
+            message: "Authorize billing",
+            url: "https://billing.example.com/auth",
+            elicitation_id: "eid-50",
+          },
+        });
+      });
+      send({
+        type: "control_request",
+        request_id: "el-form-1",
+        request: {
+          subtype: "elicitation",
+          mode: "form",
+          mcp_server_name: "deploy-mcp",
+          message: "Configure deploy",
+          elicitation_id: "eid-1",
+          requested_schema: {
+            type: "object",
+            properties: {
+              env: { type: "string", title: "Environment", enum: ["staging", "prod"] },
+              replicas: { type: "integer", title: "Replicas" },
+            },
+            required: ["env"],
+          },
+        },
+      });
+      return;
+    }
+    if (prompt === "tools-and-events") {
+      send({ type: "system", subtype: "status", status: "compacting" });
+      send({ type: "system", subtype: "model_fallback", from_model: "opus", to_model: "sonnet", reason: "overloaded" });
+      send({ type: "system", subtype: "local_command_output", command: "/cost", content: "<local-command-stdout>Total cost: $0.12</local-command-stdout>" });
+      send({
+        type: "assistant",
+        session_id: sid,
+        message: {
+          id: "m-tools",
+          content: [
+            { type: "tool_use", id: "tu-ls", name: "LS", input: { path: ${JSON.stringify(join(dir, "src"))} } },
+            { type: "tool_use", id: "tu-skill", name: "Skill", input: { skill: "code-review" } },
+            { type: "tool_use", id: "tu-nb", name: "NotebookEdit", input: { notebook_path: ${JSON.stringify(join(dir, "demo.ipynb"))}, cell_number: 2, new_source: "x = 1", edit_mode: "replace" } },
+            { type: "tool_use", id: "tu-bash", name: "Bash", input: { command: "false" } },
+            { type: "tool_use", id: "tu-ps", name: "PowerShell", input: { command: "exit 7" } },
+            { type: "tool_use", id: "tu-write", name: "Write", input: { file_path: ${JSON.stringify(join(dir, "out.ts"))}, content: "v2" } },
+            { type: "tool_use", id: "tu-tc1", name: "TaskCreate", input: { subject: "First task" } },
+            { type: "tool_use", id: "tu-tc2", name: "TaskCreate", input: { subject: "Second task" } },
+          ],
+        },
+      });
+      send({ type: "tool_progress", tool_use_id: "tu-bash", tool_name: "Bash", elapsed_time_seconds: 3.4, output: "running..." });
+      send({
+        type: "user",
+        session_id: sid,
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-bash", content: "failed", is_error: true }] },
+        tool_use_result: { exit_code: 42 },
+      });
+      send({
+        type: "user",
+        session_id: sid,
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-ps", content: "ps err", is_error: true }] },
+        tool_use_result: { exitStatus: 7 },
+      });
+      send({
+        type: "user",
+        session_id: sid,
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-write", content: "updated" }] },
+        tool_use_result: { type: "update", filePath: ${JSON.stringify(join(dir, "out.ts"))}, originalFile: "v1" },
+      });
+      // Batched TaskCreate results in ONE user frame (content.length > 1)
+      send({
+        type: "user",
+        session_id: sid,
+        message: {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "tu-tc1", content: "Task #1 created", tool_use_result: { task: { id: "1", subject: "First task" } } },
+            { type: "tool_result", tool_use_id: "tu-tc2", content: "Task #2 created", tool_use_result: { task: { id: "2", subject: "Second task" } } },
+          ],
+        },
+      });
+      send({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: sid });
+    }
+  }
+});
+`,
+    );
+    chmodSync(fakeClaude, 0o755);
+
+    const adapter = createClaudeAdapter({ env: { ...process.env, [binaryOverrideVar("claude")]: fakeClaude } });
+    // Launch with fast: true -> applies fastMode: true on open!
+    const session = await adapter.start(startOptions(dir, { permissionMode: "auto", fast: true }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    const readInbound = () =>
+      readFileSync(inboundFile, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+    expect(readInbound()).toContainEqual(
+      expect.objectContaining({
+        type: "control_request",
+        request: { subtype: "apply_flag_settings", settings: { fastMode: true } },
+      }),
+    );
+
+    // configureModel reset to default uses set_model("default") and forwards fastMode change!
+    expect(
+      await session.configureModel?.(
+        { model: null, effort: "medium", fast: false },
+        { model: "opus", effort: "high", fast: true },
+      ),
+    ).toBe(true);
+    const afterCfg = readInbound();
+    expect(afterCfg).toContainEqual(
+      expect.objectContaining({ type: "control_request", request: { subtype: "set_model", model: "default" } }),
+    );
+    expect(afterCfg).toContainEqual(
+      expect.objectContaining({
+        type: "control_request",
+        request: { subtype: "apply_flag_settings", settings: { effortLevel: "medium", fastMode: false } },
+      }),
+    );
+
+    // MCP elicitation: form -> question.requested, URL -> permission.requested, elicitation_complete -> request.cancelled
+    await session.send(text("elicitations"));
+    const qReq = await events.waitFor("question.requested");
+    expect(qReq.requestId).toBe("el-form-1");
+    expect(qReq.questions.map((q) => [q.id, q.header, q.fieldKind])).toEqual([
+      ["env", "deploy-mcp", "choice"],
+      ["replicas", "deploy-mcp", "number"],
+    ]);
+    await session.answer(qReq.requestId, { kind: "question", answers: { env: ["prod"], replicas: ["3"] } });
+
+    const pReq = await events.waitFor("permission.requested");
+    expect(pReq).toMatchObject({
+      requestId: "el-url-1",
+      title: "stripe-mcp: Authorize billing",
+      detail: "https://billing.example.com/auth",
+    });
+    await session.answer(pReq.requestId, { kind: "permission", optionId: "accept" });
+
+    const cancelled = await events.waitFor("request.cancelled");
+    expect(cancelled).toEqual({ type: "request.cancelled", requestId: "el-url-2" });
+    await events.waitFor("turn.done");
+
+    const responses = readInbound()
+      .filter((f) => f.type === "control_response")
+      .map((f) => f.response as { request_id: string; response: unknown });
+    expect(responses).toContainEqual(
+      expect.objectContaining({
+        request_id: "el-form-1",
+        response: { action: "accept", content: { env: "prod", replicas: 3 } },
+      }),
+    );
+    expect(responses).toContainEqual(
+      expect.objectContaining({ request_id: "el-url-1", response: { action: "accept" } }),
+    );
+
+    // Tool titles/locations, exitCode, Write overwrite diff, batched TaskCreate, tool_progress, status/fallback/local_command_output
+    events.events.length = 0;
+    await session.send(text("tools-and-events"));
+    await events.waitFor("turn.done");
+
+    expect(events.of("status.notice")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ level: "info", title: "Compacting context" }),
+        expect.objectContaining({
+          level: "warning",
+          title: "Model fallback",
+          message: expect.stringContaining("opus to sonnet"),
+        }),
+        expect.objectContaining({ level: "info", title: "/cost", message: "Total cost: $0.12" }),
+      ]),
+    );
+    expect(events.of("tool.started")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ callId: "tu-ls", title: "LS: src", locations: [{ path: "src", line: null }] }),
+        expect.objectContaining({ callId: "tu-skill", title: "Skill: code-review" }),
+        expect.objectContaining({
+          callId: "tu-nb",
+          title: "NotebookEdit: demo.ipynb",
+          locations: [{ path: "demo.ipynb", line: 2 }],
+        }),
+        expect.objectContaining({ callId: "tu-tc1", title: "TaskCreate: First task" }),
+      ]),
+    );
+    expect(events.of("tool.updated")).toContainEqual(
+      expect.objectContaining({ callId: "tu-bash", outputDelta: "running...", title: "Bash: false (3s)" }),
+    );
+    expect(events.of("tool.done")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ callId: "tu-bash", status: "failed", exitCode: 42 }),
+        expect.objectContaining({ callId: "tu-ps", status: "failed", exitCode: 7 }),
+        expect.objectContaining({
+          callId: "tu-write",
+          status: "completed",
+          diffs: [{ path: "out.ts", changeKind: "edit", oldText: "v1", newText: "v2" }],
+        }),
+      ]),
+    );
+    expect(events.of("plan.updated").at(-1)?.entries).toEqual([
+      { text: "First task", status: "pending" },
+      { text: "Second task", status: "pending" },
+    ]);
+  });
+
+  it("resolves symlinked cwd via realpath, skips pure-sidechain jsonl files, and reads middle-chunk titles in listNativeSessions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-claude-sessions-a8-"));
+    tempDirs.push(dir);
+    const claudeDir = join(dir, "claude-config");
+    const realWorkspace = join(dir, "real-workspace");
+    const symlinkWorkspace = join(dir, "linked-workspace");
+    mkdirSync(realWorkspace, { recursive: true });
+    symlinkSync(realWorkspace, symlinkWorkspace);
+    const canonicalReal = realpathSync(realWorkspace);
+    const encoded = canonicalReal.replace(/[^A-Za-z0-9]/g, "-");
+    const projectDir = join(claudeDir, "projects", encoded);
+    mkdirSync(projectDir, { recursive: true });
+
+    // 1. Pure-sidechain file should be skipped!
+    writeFileSync(
+      join(projectDir, "agent-sidechain-only.jsonl"),
+      `${[
+        JSON.stringify({ type: "user", isSidechain: true, message: { role: "user", content: "Warmup sidechain" } }),
+        JSON.stringify({
+          type: "assistant",
+          isSidechain: true,
+          message: { role: "assistant", content: [{ type: "text", text: "Warmup ok" }] },
+        }),
+      ].join("\n")}\n`,
+      "utf8",
+    );
+
+    // 2. Large file (96 KiB–2 MiB) where custom-title sits in the MIDDLE chunk (between 64 KiB and size - 32 KiB)!
+    const middleTitleLines = [
+      JSON.stringify({ type: "user", message: { role: "user", content: "Start big session" } }),
+      ...Array.from({ length: 30 }, (_, i) =>
+        JSON.stringify({
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: `head-${i}-${"x".repeat(2500)}` }] },
+        }),
+      ),
+      JSON.stringify({ type: "custom-title", customTitle: "Middle Chunk Renamed Title" }),
+      ...Array.from({ length: 20 }, (_, i) =>
+        JSON.stringify({
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: `tail-${i}-${"y".repeat(2500)}` }] },
+        }),
+      ),
+    ];
+    writeFileSync(join(projectDir, "sess-mid-title.jsonl"), `${middleTitleLines.join("\n")}\n`, "utf8");
+
+    const listed =
+      (await createClaudeAdapter({ env: { PATH: "/nonexistent", CLAUDE_CONFIG_DIR: claudeDir } }).listNativeSessions?.(
+        symlinkWorkspace,
+      )) ?? [];
+    expect(listed.map((s) => s.nativeId)).toEqual(["sess-mid-title"]);
+    expect(listed[0]).toMatchObject({
+      nativeId: "sess-mid-title",
+      title: "Middle Chunk Renamed Title",
+      turnCount: 1,
+    });
+  });
+
+  it("declares mcpCapabilities, attaches readable PDFs natively as document blocks (with fallback for oversized/missing PDFs), and preserves non-PDF attachments", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-claude-pdf-"));
+    tempDirs.push(dir);
+    const pdfPath = join(dir, "spec.pdf");
+    const pdfBytes = Buffer.from("%PDF-1.4\n%fake-pdf-body\n%%EOF\n", "utf8");
+    writeFileSync(pdfPath, pdfBytes);
+
+    const bigPdfPath = join(dir, "huge.pdf");
+    writeFileSync(bigPdfPath, "");
+    truncateSync(bigPdfPath, 20 * 1024 * 1024 + 1024);
+
+    const imgPath = join(dir, "shot.png");
+    const imgBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    writeFileSync(imgPath, imgBytes);
+
+    const notesPath = join(dir, "notes.txt");
+    writeFileSync(notesPath, "plain notes", "utf8");
+
+    const fx = fixtureEnv("claude", "fake-claude.mjs");
+    const adapter = createClaudeAdapter({ env: fx.env });
+    expect(adapter.capabilities().mcpCapabilities).toEqual({ http: true, sse: true });
+
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "ask" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    const makeAtt = (overrides: Partial<ResolvedAttachment>): ResolvedAttachment => ({
+      id: "att-1",
+      kind: "file",
+      name: "spec.pdf",
+      mime: "application/pdf",
+      size: pdfBytes.byteLength,
+      sha256: "a".repeat(64),
+      ...overrides,
+    });
+
+    // 1. Readable PDF + image + text file -> PDF attached natively as document block without duplicating huge extractedText!
+    await session.send({
+      text: "Review these files",
+      mentions: [],
+      attachments: [
+        makeAtt({
+          id: "att-pdf",
+          name: "spec.pdf",
+          mime: "application/pdf",
+          size: pdfBytes.byteLength,
+          filePath: pdfPath,
+          extractedText: "HUGE_EXTRACTED_PDF_EXCERPT_DO_NOT_DUPLICATE",
+          extractedSummary: "3 pages",
+        }),
+        makeAtt({
+          id: "att-img",
+          kind: "image",
+          name: "shot.png",
+          mime: "image/png",
+          size: imgBytes.byteLength,
+          filePath: imgPath,
+        }),
+        makeAtt({
+          id: "att-txt",
+          name: "notes.txt",
+          mime: "text/plain",
+          size: 11,
+          filePath: notesPath,
+          extractedText: "KEEP_PLAIN_TEXT_EXCERPT",
+        }),
+      ],
+    });
+    await events.waitFor("turn.done");
+
+    const firstUser = fx.inbound().filter((f) => f.type === "user")[0] as {
+      message: { content: Array<Record<string, unknown>> };
+    };
+    const textBlock = firstUser.message.content.find((b) => b.type === "text");
+    expect(String(textBlock?.text)).toContain("Review these files");
+    expect(String(textBlock?.text)).toContain("KEEP_PLAIN_TEXT_EXCERPT");
+    expect(String(textBlock?.text)).toContain(`[Attached PDF: spec.pdf (${pdfPath}) — 3 pages]`);
+    expect(String(textBlock?.text)).not.toContain("HUGE_EXTRACTED_PDF_EXCERPT_DO_NOT_DUPLICATE");
+    expect(firstUser.message.content).toContainEqual({
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data: imgBytes.toString("base64") },
+    });
+    expect(firstUser.message.content).toContainEqual({
+      type: "document",
+      source: { type: "base64", media_type: "application/pdf", data: pdfBytes.toString("base64") },
+    });
+
+    // 2. Oversized PDF (>20 MiB) and unreadable PDF fall back cleanly to composeTurnText excerpts with NO document block.
+    events.events.length = 0;
+    await session.send({
+      text: "Fallback check",
+      mentions: [],
+      attachments: [
+        makeAtt({
+          id: "att-big",
+          name: "huge.pdf",
+          mime: "application/pdf",
+          size: 20 * 1024 * 1024 + 1024,
+          filePath: bigPdfPath,
+          extractedText: "OVERSIZED_PDF_FALLBACK_EXCERPT",
+        }),
+        makeAtt({
+          id: "att-missing",
+          name: "missing.pdf",
+          mime: "application/pdf",
+          size: 100,
+          filePath: join(dir, "does-not-exist.pdf"),
+          extractedText: "MISSING_PDF_FALLBACK_EXCERPT",
+        }),
+      ],
+    });
+    await events.waitFor("turn.done");
+
+    const secondUser = fx.inbound().filter((f) => f.type === "user")[1] as {
+      message: { content: Array<Record<string, unknown>> };
+    };
+    expect(secondUser.message.content.some((b) => b.type === "document")).toBe(false);
+    const fallbackText = String(secondUser.message.content[0]?.text ?? "");
+    expect(fallbackText).toContain("OVERSIZED_PDF_FALLBACK_EXCERPT");
+    expect(fallbackText).toContain("MISSING_PDF_FALLBACK_EXCERPT");
+  });
+
+  it("handles ExitPlanMode plan surfacing, server_tool_use/results, redacted_thinking, permission_denials, rate_limit_event notices, and unknown system subtypes", async () => {
+    expect(claudeToolKind("web_search")).toBe("search");
+    expect(claudeToolKind("web_fetch")).toBe("fetch");
+    expect(claudeToolKind("code_execution")).toBe("execute");
+    expect(claudeToolKind("bash_code_execution")).toBe("execute");
+    expect(claudeToolKind("text_editor_code_execution")).toBe("edit");
+
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-claude-21346-"));
+    tempDirs.push(dir);
+    const fakeClaude = join(dir, "fake-claude-21346.mjs");
+    writeFileSync(
+      fakeClaude,
+      `#!${process.execPath}
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const pending = new Map();
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  if (f.type === "control_request" && f.request?.subtype === "initialize") {
+    send({ type: "control_response", response: { subtype: "success", request_id: f.request_id, response: { commands: [] } } });
+    return;
+  }
+  if (f.type === "control_response") {
+    const id = f.response?.request_id;
+    const cb = pending.get(id);
+    pending.delete(id);
+    cb?.(f.response?.response);
+    return;
+  }
+  if (f.type === "user") {
+    const prompt = f.message?.content?.[0]?.text || "";
+    const sid = "claude-21346-s1";
+    send({ type: "system", subtype: "init", session_id: sid });
+    if (prompt === "server-tools-and-plan") {
+      // Unknown system subtype (e.g. active_goal) must not crash or emit false goals.
+      send({ type: "system", subtype: "active_goal", goal: { objective: "Keep tests green" } });
+      // Streamed redacted_thinking + server_tool_use (web_search & web_fetch) + server results + ExitPlanMode!
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "message_start", message: { id: "m-srv" } } });
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 0, content_block: { type: "redacted_thinking", data: "SECRET_CIPHERTEXT_PAYLOAD" } } });
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_stop", index: 0 } });
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_start", index: 1, content_block: { type: "server_tool_use", id: "srv_ws_1", name: "web_search", input: {} } } });
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"query":"claude code stream-json"}' } } });
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_stop", index: 1 } });
+      send({
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_start",
+          index: 2,
+          content_block: {
+            type: "web_search_tool_result",
+            tool_use_id: "srv_ws_1",
+            content: [{ type: "web_search_result", title: "Anthropic Docs", url: "https://docs.anthropic.com/cc" }],
+          },
+        },
+      });
+      send({ type: "stream_event", parent_tool_use_id: null, event: { type: "content_block_stop", index: 2 } });
+      // Assistant message repeats server_tool_use + web_search_tool_result (must deduplicate!) plus web_fetch error & ExitPlanMode.
+      const planBody = "# Refactor Auth\\n1. Split token parser\\n2. Add unit tests";
+      send({
+        type: "assistant",
+        session_id: sid,
+        message: {
+          id: "m-srv",
+          content: [
+            { type: "redacted_thinking", data: "SECRET_CIPHERTEXT_PAYLOAD" },
+            { type: "server_tool_use", id: "srv_ws_1", name: "web_search", input: { query: "claude code stream-json" } },
+            {
+              type: "web_search_tool_result",
+              tool_use_id: "srv_ws_1",
+              content: [{ type: "web_search_result", title: "Anthropic Docs", url: "https://docs.anthropic.com/cc" }],
+            },
+            { type: "server_tool_use", id: "srv_wf_1", name: "web_fetch", input: { url: "https://example.com/404" } },
+            {
+              type: "web_fetch_tool_result",
+              tool_use_id: "srv_wf_1",
+              content: { type: "web_fetch_tool_result_error", error_code: "url_not_accessible" },
+            },
+            { type: "tool_use", id: "tu_exit_plan", name: "ExitPlanMode", input: { plan: planBody } },
+          ],
+        },
+      });
+      pending.set("perm-exit-plan", () => {
+        send({
+          type: "user",
+          session_id: sid,
+          message: {
+            role: "user",
+            content: [{ type: "tool_result", tool_use_id: "tu_exit_plan", content: "User approved plan." }],
+          },
+        });
+        send({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "ok",
+          session_id: sid,
+          permission_denials: [
+            { tool_name: "Bash", tool_use_id: "tu_d1", tool_input: { command: "rm -rf /" } },
+            { tool_name: "Write", tool_use_id: "tu_d2", tool_input: { file_path: "/etc/hosts" } },
+            { tool_name: "Bash", tool_use_id: "tu_d3", tool_input: { command: "sudo reboot" } },
+          ],
+        });
+      });
+      send({
+        type: "control_request",
+        request_id: "perm-exit-plan",
+        request: {
+          subtype: "can_use_tool",
+          tool_name: "ExitPlanMode",
+          tool_use_id: "tu_exit_plan",
+          input: { plan: planBody },
+          permission_suggestions: [],
+        },
+      });
+      return;
+    }
+    if (prompt === "rate-limits-and-error") {
+      // Allowed -> silent; allowed_warning repeated twice -> single warning notice; recovery -> resets dedupe; rejected -> warning + retryAfterSec on failed result (and permission_denials suppressed on failed turn!).
+      const nowSec = Math.floor(Date.now() / 1000);
+      send({ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "five_hour" } });
+      send({
+        type: "rate_limit_event",
+        rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.85, resetsAt: nowSec + 180 },
+      });
+      send({
+        type: "rate_limit_event",
+        rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.86, resetsAt: nowSec + 175 },
+      });
+      send({
+        type: "rate_limit_event",
+        rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: nowSec + 90 },
+      });
+      send({
+        type: "result",
+        subtype: "error",
+        is_error: true,
+        errors: ["Rate limit exceeded"],
+        session_id: sid,
+        permission_denials: [{ tool_name: "Bash", tool_use_id: "tu_ignored", tool_input: {} }],
+      });
+    }
+  }
+});
+`,
+    );
+    chmodSync(fakeClaude, 0o755);
+
+    const adapter = createClaudeAdapter({ env: { ...process.env, [binaryOverrideVar("claude")]: fakeClaude } });
+    expect(adapter.capabilities().goalState).toBeUndefined();
+    const session = await adapter.start(startOptions(dir, { permissionMode: "ask" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+
+    // 1. Server tools, redacted_thinking, ExitPlanMode approval + result, and permission_denials on completed turn.
+    await session.send(text("server-tools-and-plan"));
+    const exitPerm = await events.waitFor("permission.requested");
+    expect(exitPerm).toMatchObject({
+      requestId: "perm-exit-plan",
+      toolCallId: "tu_exit_plan",
+      title: "ExitPlanMode: Refactor Auth",
+      detail: "# Refactor Auth\n1. Split token parser\n2. Add unit tests",
+    });
+    await session.answer(exitPerm.requestId, { kind: "permission", optionId: "allow" });
+    await events.waitFor("turn.done");
+
+    expect(events.of("goal.updated")).toEqual([]);
+    expect(events.of("reasoning.delta")).toEqual([]);
+    expect(events.of("reasoning.done")).toEqual([]);
+    expect(events.of("tool.started")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          callId: "srv_ws_1",
+          toolKind: "search",
+          title: "web_search: claude code stream-json",
+        }),
+        expect.objectContaining({ callId: "srv_wf_1", toolKind: "fetch", title: "web_fetch: https://example.com/404" }),
+        expect.objectContaining({ callId: "tu_exit_plan", title: "ExitPlanMode: Refactor Auth" }),
+      ]),
+    );
+    // Deduplicated server tool results (exactly one tool.done for srv_ws_1!).
+    expect(events.of("tool.done").filter((e) => e.callId === "srv_ws_1")).toEqual([
+      expect.objectContaining({
+        callId: "srv_ws_1",
+        status: "completed",
+        output: "Anthropic Docs (https://docs.anthropic.com/cc)",
+      }),
+    ]);
+    expect(events.of("tool.done").filter((e) => e.callId === "srv_wf_1")).toEqual([
+      expect.objectContaining({
+        callId: "srv_wf_1",
+        status: "failed",
+        output: "url_not_accessible",
+      }),
+    ]);
+    expect(events.of("tool.done").find((e) => e.callId === "tu_exit_plan")?.output).toContain("# Refactor Auth");
+    expect(events.of("status.notice")).toContainEqual(
+      expect.objectContaining({
+        level: "warning",
+        title: "Permission denied",
+        message: "Claude Code was blocked from running 3 tool calls: Bash (×2), Write.",
+      }),
+    );
+
+    // 2. Rate limit warnings deduplicated + escalated to rejected, and failed turns suppress duplicate permission_denials notice.
+    events.events.length = 0;
+    await session.send(text("rate-limits-and-error"));
+    const err = await events.waitFor("error");
+    expect(err.code).toBe("rate_limited");
+    expect(err.retryAfterSec).toBeGreaterThan(0);
+
+    const notices = events.of("status.notice");
+    expect(notices).toHaveLength(2);
+    expect(notices[0]).toMatchObject({
+      level: "warning",
+      title: "Rate limit warning",
+      code: "rate_limited",
+      message: expect.stringMatching(/Approaching Claude Code 5-hour rate limit \(85% used\), resets in /),
+    });
+    expect(notices[1]).toMatchObject({
+      level: "warning",
+      title: "Rate limit reached",
+      code: "rate_limited",
+      message: expect.stringMatching(/Claude Code 5-hour rate limit reached \(resets in /),
+    });
+    expect(notices.some((n) => n.title === "Permission denied")).toBe(false);
   });
 });

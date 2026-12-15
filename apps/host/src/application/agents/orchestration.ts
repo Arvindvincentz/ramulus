@@ -3143,6 +3143,7 @@ export class OrchestrationService {
         repo: this.repo,
         libraryCatalog: this.libraryCatalog,
         mcpHealth: this.mcpHealth,
+        executors: this.executors,
         now: this.now,
       },
       agent,

@@ -39,13 +39,18 @@ function mergeModeCandidates(explicit: string | undefined, defaults: readonly st
   return [trimmed, ...defaults.filter((v) => v !== trimmed)];
 }
 
+function getCustomBaseUrlEnvVar(def: CustomAcpAgent): string | null {
+  const raw = (def as CustomAcpAgent & { baseUrlEnvVar?: string | null }).baseUrlEnvVar;
+  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+}
+
 function buildCustomAuthMethods(def: CustomAcpAgent): AuthMethodDescriptor[] {
   const loginCmd = def.loginArgs && def.loginArgs.length > 0 ? [def.command, ...def.loginArgs].join(" ") : null;
   if (def.apiKeyEnvVar) {
     return buildDefaultAcpAuthMethods(def.id, def.name, loginCmd, {
       provider: def.id,
       label: `${def.name} API Key (${def.apiKeyEnvVar})`,
-      baseUrl: true,
+      baseUrl: Boolean(getCustomBaseUrlEnvVar(def)),
     });
   }
   if (loginCmd) {
@@ -97,19 +102,22 @@ export function buildCustomAcpConfig(def: CustomAcpAgent): AcpAgentConfig {
   if (perms?.launchArgs?.auto?.length) launchModes.auto = { args: perms.launchArgs.auto };
   if (perms?.launchArgs?.full?.length) launchModes.full = { args: perms.launchArgs.full };
 
+  const hasStandardInteractiveMode = Boolean(modes.ask || modes.auto || launchModes.ask || launchModes.auto);
   const nativeModes: readonly PermissionMode[] = perms?.nativeModes?.length
     ? perms.nativeModes
-    : !hasAnyExplicitPerms
+    : !hasAnyExplicitPerms || !hasStandardInteractiveMode
       ? ["auto"]
       : [];
   const authMethods = buildCustomAuthMethods(def);
   const loginCommand = def.loginArgs && def.loginArgs.length > 0 ? [def.command, ...def.loginArgs].join(" ") : null;
 
   const apiKeyEnvVar = def.apiKeyEnvVar;
+  const baseUrlEnvVar = getCustomBaseUrlEnvVar(def);
   const probeLogin = apiKeyEnvVar
     ? async (_binary: string, env: NodeJS.ProcessEnv): Promise<ProbeLoginReport> => {
         const keyVar = apiKeyEnvVar;
         if (env[keyVar]?.trim()) {
+          const endpoint = baseUrlEnvVar ? env[baseUrlEnvVar]?.trim() || null : null;
           const account: AccountSummary = {
             id: `${def.id}:api-key`,
             provider: def.id,
@@ -120,7 +128,7 @@ export function buildCustomAcpConfig(def: CustomAcpAgent): AcpAgentConfig {
             displayName: `${def.name} (${keyVar})`,
             orgOrWorkspace: null,
             plan: null,
-            endpoint: null,
+            endpoint,
             expiresAt: null,
             rateLimits: null,
             isActive: true,
@@ -160,6 +168,7 @@ export function buildCustomAcpConfig(def: CustomAcpAgent): AcpAgentConfig {
     supportsIsolatedProfiles: false,
     modelCatalog: def.modelCatalog,
     dynamicModelEffortOptions: def.modelCatalog,
+    requireSafeCommandDiscovery: true,
     catalogTimeoutMs: 14_000,
     modes,
     ...(Object.keys(launchModes).length > 0 ? { launchModes } : {}),
@@ -211,7 +220,7 @@ export function buildCustomAgentManifest(def: CustomAcpAgent): AgentManifestEntr
     nativeEnv: {
       configFiles: [],
       apiKeyEnvVars: def.apiKeyEnvVar ? [def.apiKeyEnvVar] : [],
-      gatewayEnvVars: [],
+      gatewayEnvVars: getCustomBaseUrlEnvVar(def) ? [getCustomBaseUrlEnvVar(def) as string] : [],
       cloudAuthEnvVars: [],
     },
   };
@@ -283,6 +292,14 @@ export async function testCustomAcpConnection(
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
           auth: { terminal: true },
+          elicitation: { form: {}, url: {} },
+          plan: { items: true, markdown: true },
+          session: {
+            notices: {},
+            compaction: {},
+            configOptions: { boolean: {} },
+          },
+          subagents: {},
         } as unknown as acp.ClientCapabilities,
         clientInfo: { name: "ramulus", title: "Ramulus", version: "0.0.1" },
       }),
@@ -303,20 +320,33 @@ export async function testCustomAcpConnection(
     });
     const acpCapsObj = (acpCaps ?? {}) as Record<string, unknown>;
     const acpCapsMeta = (acpCapsObj._meta ?? {}) as Record<string, unknown>;
+    const sessionCapsObj = (acpCaps?.sessionCapabilities ?? {}) as Record<string, unknown>;
     const hasResumeSignal = acpCaps?.loadSession !== undefined || acpCaps?.sessionCapabilities !== undefined;
     const supportsImages = Boolean(acpCaps?.promptCapabilities?.image);
+    const supportsEmbeddedContext = Boolean(acpCaps?.promptCapabilities?.embeddedContext);
+    const supportsSystemPrompt = Boolean(sessionCapsObj.systemPrompt);
+    const mcpCaps = acpCaps?.mcpCapabilities;
     const mergedCaps: AgentCapabilities = {
       ...baseCaps,
       resume: hasResumeSignal ? Boolean(acpCaps?.loadSession || acpCaps?.sessionCapabilities?.resume) : baseCaps.resume,
-      fork: Boolean((acpCaps?.sessionCapabilities as { fork?: unknown } | undefined)?.fork),
+      fork: Boolean(sessionCapsObj.fork),
       nativeSessions: Boolean(acpCaps?.sessionCapabilities?.list),
       nativeTitles: Boolean(acpCaps?.sessionCapabilities?.list) || Boolean(baseCaps.nativeTitles),
       imageInput: supportsImages,
       attachments: {
         images: supportsImages,
-        files: false,
+        files: supportsEmbeddedContext,
       },
-      questions: Boolean(baseCaps.questions || acpCapsObj.elicitation || acpCapsMeta.elicitation),
+      mcpCapabilities: {
+        http: Boolean(mcpCaps?.http),
+        sse: Boolean(mcpCaps?.sse),
+      },
+      ...(supportsSystemPrompt && baseCaps.skillInjectionMode === "prompt-fallback"
+        ? { skillInjectionMode: "acp-meta" as const }
+        : {}),
+      questions: Boolean(
+        baseCaps.questions || acpCapsObj.elicitation || acpCapsMeta.elicitation || sessionCapsObj.elicitation,
+      ),
     };
 
     const authMethods: AuthMethodDescriptor[] = (init.authMethods ?? []).map((method) => {

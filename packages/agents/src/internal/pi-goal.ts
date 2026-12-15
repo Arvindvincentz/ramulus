@@ -53,13 +53,15 @@ export function formatPiGoalCommand(action: NativeGoalAction, currentObjective?:
   }
 }
 
+const PI_GOAL_ENTRY_RE = /(?:^|\/)@schovest\/pi-goal\/(?:src|dist)\/index\.(?:ts|js|mjs)$/;
+
 export function isPiGoalCommand(raw: unknown): boolean {
   const command = obj(raw);
   return (
     command.name === "goal" &&
     command.source === "extension" &&
     command.enabled !== false &&
-    str(obj(command.sourceInfo).path).replaceAll("\\", "/").endsWith("/node_modules/@schovest/pi-goal/src/index.ts")
+    PI_GOAL_ENTRY_RE.test(str(obj(command.sourceInfo).path).replaceAll("\\", "/"))
   );
 }
 

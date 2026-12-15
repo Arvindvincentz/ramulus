@@ -1,10 +1,11 @@
 // Generic ACP v1 adapter on @agentclientprotocol/sdk, configured per Agent (OpenCode, Gemini CLI, …).
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { availableParallelism, homedir, loadavg } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import type * as acp from "@agentclientprotocol/sdk";
 import { client, ndJsonStream, PROTOCOL_VERSION, RequestError } from "@agentclientprotocol/sdk";
 import {
@@ -25,6 +26,7 @@ import {
   type ModelSelection,
   type NativeGoal,
   type NativeGoalAction,
+  type NativeHistoryToolSummary,
   type NativeHistoryTurn,
   type NativeRef,
   type NativeSessionSummary,
@@ -33,10 +35,13 @@ import {
   type RateLimitSummary,
   type Readiness,
   type RequestAnswer,
+  type ResolvedAttachment,
   type SkillDiscoveryEntry,
+  type SkillInjectionMode,
   type SlashCommand,
   type StartOptions,
   sanitizeNativeTitle,
+  splitFastEffortToken,
   type ToolKind,
   type TurnInput,
 } from "@ramulus/core";
@@ -46,6 +51,7 @@ import {
   acpCatalogWithDetails,
   type BooleanConfigOption,
   extractThoughtLevelOptions,
+  fastSiblingBaseId,
   findFastConfig,
   findFastSiblingModelId,
   findThinkingSiblingModelId,
@@ -54,6 +60,7 @@ import {
   type SelectConfigOption,
   selectChoices,
   selectConfig,
+  thinkingSiblingBaseId,
   thoughtOptionHasFastVariants,
 } from "./internal/acp-catalog.ts";
 import {
@@ -71,6 +78,14 @@ import {
   parseDevinGoalMeta,
   parseGrokGoalUpdate,
 } from "./internal/acp-goal.ts";
+import {
+  classifyAcpToolKind,
+  computeAcpOutputDelta,
+  extractAcpContentText,
+  extractAcpRawOutput,
+  extractAcpToolContentText,
+  parseAcpPlanUpdate,
+} from "./internal/acp-tools.ts";
 import { AgySubagentTracker } from "./internal/agy-subagents.ts";
 import {
   buildApprovalRiskView,
@@ -84,17 +99,23 @@ import {
 import { composeTurnText, isImageAttachment, readImageBase64 } from "./internal/attachments.ts";
 import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationForm } from "./internal/elicitation.ts";
 import { AgentError, buildAgentError, classifyFailure, errorMessage, transportLost } from "./internal/errors.ts";
-import { arr, contentText, type JsonObject, num, obj, str } from "./internal/json.ts";
+import { arr, type JsonObject, num, obj, str } from "./internal/json.ts";
 import {
   buildGenericAcpCompactionReminder,
   buildGenericAcpPromptContext,
   formatGenericAcpSkillsManifest,
   mergeOpenCodePermissionConfig,
   requiredVariable,
+  stageAgyHooksOverlay,
+  stageClaudePluginAcpLibrary,
+  stageCopilotLibrary,
   stageGeminiLibrary,
   stageGenericAcpLibrary,
+  stageGrokLibrary,
+  stageOmpLibrary,
   stageOpenCodeLibrary,
   vaultEnvVarName,
+  writeAgyHooksJson,
 } from "./internal/library.ts";
 import { formatPromptText } from "./internal/mentions.ts";
 import {
@@ -143,6 +164,12 @@ export interface AcpPermissionLaunchSpec {
   env?: Readonly<Record<string, string>> | ((env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv);
   /** Optional native ACP mode id(s) in preference order (e.g. `"yolo"` on `agy`) that can satisfy this mode live when advertised. */
   liveModeFallback?: string | readonly string[];
+  /**
+   * When true, launch WITHOUT `args`/`preArgs`/`env` first and attempt `liveModeFallback` via
+   * `session/set_mode`; fall back to relaunching with the launch args only when no live mode matches
+   * (prevents v2-only flags like `kiro-cli acp --trust-all-tools` from downgrading Kiro v3).
+   */
+  preferLiveOverLaunch?: boolean;
 }
 
 export interface AcpAgentConfig {
@@ -231,6 +258,8 @@ export interface AcpAgentConfig {
   supportsCompactSlash?: boolean;
   /** True when this ACP CLI natively emits structured goal state updates over ACP (e.g. Grok Build, CodeBuddy, Devin). */
   supportsGoalState?: boolean;
+  /** Skip unisolated `listCommands()` `session/new` when neither `session/delete` nor `session/close` is advertised. */
+  requireSafeCommandDiscovery?: boolean;
   /** Optional live quota / rate-limit reader (e.g. `agy usage --json`). */
   readRateLimits?: (
     binary: string,
@@ -334,6 +363,9 @@ const MULTI_PROVIDER_API_OPTIONS = [
   { value: "deepseek", label: "DeepSeek" },
 ];
 
+const mergeOpenCodeAskPermission = (env: NodeJS.ProcessEnv) => mergeOpenCodePermissionConfig(env, "ask");
+const mergeOpenCodeAllowPermission = (env: NodeJS.ProcessEnv) => mergeOpenCodePermissionConfig(env, "allow");
+
 export const opencodeConfig: AcpAgentConfig = {
   id: "opencode",
   name: "OpenCode",
@@ -369,7 +401,10 @@ export const opencodeConfig: AcpAgentConfig = {
   logout: async (binary, { provider, accountId }, env, extraArgs) => {
     const args = ["auth", "logout"];
     if (provider) args.push(provider);
-    if (provider && accountId) args.push(accountId);
+    // Preserve real credential IDs for logout; omit synthetic disk placeholders (`opencode:*`).
+    if (provider && accountId && !accountId.startsWith("opencode:") && accountId !== provider) {
+      args.push(accountId);
+    }
     if (extraArgs?.length) args.push(...extraArgs);
     const res = await runCommand(binary, args, { env, timeoutMs: 12_000 });
     if (!res.ok) {
@@ -380,11 +415,20 @@ export const opencodeConfig: AcpAgentConfig = {
   catalogTimeoutMs: 12_000,
   loginTimeoutMs: 18_000,
   modelEffortOptions: true,
-  modes: {},
+  // Live-verified against OpenCode v2.3.2+: ACP advertises `configOptions[category="mode"]`
+  // with `plan` (read-only) and `build`, while `OPENCODE_CONFIG_CONTENT.permission` controls
+  // process-level tool approval (`ask` vs default `auto` vs `allow`).
+  modes: {
+    "read-only": "plan",
+    ask: "build",
+    auto: "build",
+    full: "build",
+  },
   nativeModes: ["auto"],
   launchModes: {
-    ask: { env: (env) => mergeOpenCodePermissionConfig(env, "ask") },
-    full: { env: (env) => mergeOpenCodePermissionConfig(env, "allow") },
+    "read-only": { env: mergeOpenCodeAskPermission },
+    ask: { env: mergeOpenCodeAskPermission },
+    full: { env: mergeOpenCodeAllowPermission },
   },
   probeLogin: async (binary, env, signal) => {
     const now = Date.now();
@@ -447,30 +491,73 @@ export const opencodeConfig: AcpAgentConfig = {
         env.OPENCODE_CONFIG_CONTENT?.trim() || cfgCandidateRaws.find((content) => Boolean(content?.trim())) || null;
       const diskAccounts: AccountSummary[] = [];
       const seenProviders = new Set<string>();
+      let realSwitchableAccountCount = 0;
       if (authRaw) {
         try {
           const parsed = JSON.parse(authRaw) as Record<string, unknown>;
           for (const [provider, rawVal] of Object.entries(parsed)) {
             if (!provider || !rawVal || typeof rawVal !== "object") continue;
             const entry = rawVal as Record<string, unknown>;
+            const rawConnections = Array.isArray(rawVal)
+              ? rawVal
+              : Array.isArray(entry.connections)
+                ? entry.connections
+                : Array.isArray(entry.accounts)
+                  ? entry.accounts
+                  : null;
+            if (rawConnections && rawConnections.length > 0) {
+              for (const [cIdx, rawConn] of rawConnections.entries()) {
+                const conn = obj(rawConn);
+                if (!conn.key && !conn.access && !conn.refresh && !conn.token) continue;
+                seenProviders.add(provider);
+                const realId = str(conn.id).trim();
+                if (realId) realSwitchableAccountCount += 1;
+                const connType = (str(conn.method) || str(conn.type) || str(conn.label)).toLowerCase();
+                const email = str(conn.email) || str(entry.email) || null;
+                const explicitActive = conn.active === true || conn.isActive === true || conn.selected === true;
+                diskAccounts.push({
+                  id: realId || `opencode:${provider}:${cIdx}`,
+                  provider,
+                  source: "native_store",
+                  authKind: connType.includes("oauth") ? "subscription_oauth" : "api_key",
+                  status: "active",
+                  email,
+                  displayName: email || str(conn.label) || provider,
+                  orgOrWorkspace: null,
+                  plan: str(conn.plan) || null,
+                  endpoint: null,
+                  expiresAt: typeof conn.expires === "number" ? conn.expires : null,
+                  rateLimits: null,
+                  isActive: explicitActive,
+                });
+              }
+              continue;
+            }
             const type = str(entry.type).toLowerCase();
             if (!entry.key && !entry.access && !entry.refresh && !entry.token) continue;
             seenProviders.add(provider);
+            const realId = str(entry.id).trim();
+            if (realId) realSwitchableAccountCount += 1;
+            const explicitActive = entry.active === true || entry.isActive === true || entry.selected === true;
             diskAccounts.push({
-              id: `opencode:${provider}`,
+              id: realId || `opencode:${provider}`,
               provider,
               source: "native_store",
               authKind: type.includes("oauth") ? "subscription_oauth" : "api_key",
               status: "active",
               email: str(entry.email) || null,
-              displayName: str(entry.email) || provider,
+              displayName: str(entry.email) || str(entry.label) || provider,
               orgOrWorkspace: null,
-              plan: null,
+              plan: str(entry.plan) || null,
               endpoint: null,
               expiresAt: typeof entry.expires === "number" ? entry.expires : null,
               rateLimits: null,
-              isActive: diskAccounts.length === 0,
+              isActive: explicitActive || diskAccounts.length === 0,
             });
+          }
+          const firstAccount = diskAccounts[0];
+          if (firstAccount && !diskAccounts.some((a) => a.isActive)) {
+            firstAccount.isActive = true;
           }
         } catch {
           // ignore malformed auth.json and fall back below
@@ -528,16 +615,16 @@ export const opencodeConfig: AcpAgentConfig = {
       const hasStoredAccounts = diskAccounts.length > 0;
       diskAccounts.push(...collectEnvAccounts(seenProviders, diskAccounts.length));
       if (diskAccounts.length > 0) {
+        const activeAccount = diskAccounts.find((acct) => acct.isActive) ?? diskAccounts[0] ?? null;
         return {
           state: "ready",
           auth: {
             topology: "multi-provider",
             state: "authenticated",
             accounts: diskAccounts,
-            activeAccountId: diskAccounts[0]?.id ?? null,
-            // Disk fast-path only emits one synthetic entry per provider (`opencode:<provider>`),
-            // never real multi-account credential IDs required by `opencode auth switch`.
-            canSwitchAccount: false,
+            activeAccountId: activeAccount?.id ?? null,
+            // Enable account switching only when real multi-account credential IDs exist on disk.
+            canSwitchAccount: realSwitchableAccountCount > 1,
             canLogout: hasStoredAccounts,
             supportsIsolatedProfiles: true,
             methods: opencodeConfig.authMethods ? [...opencodeConfig.authMethods] : [],
@@ -550,7 +637,7 @@ export const opencodeConfig: AcpAgentConfig = {
 
     const res = await runCommand(binary, ["auth", "list", "--format", "json"], {
       env,
-      timeoutMs: 3_000,
+      timeoutMs: 5_000,
       ...(signal ? { signal } : {}),
     });
     if (res.ok && res.stdout.trim()) {
@@ -658,6 +745,7 @@ export const geminiConfig: AcpAgentConfig = {
     baseUrl: true,
   }),
   modelCatalog: true,
+  dynamicModelEffortOptions: true,
   catalogTimeoutMs: 16_000,
   // Gemini CLI ApprovalMode ids as advertised in session/new `modes`.
   modes: { "read-only": ["plan", "default"], ask: "default", auto: "autoEdit", full: "yolo" },
@@ -794,8 +882,18 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
   const permissionModes: PermissionMode[] = configuredModes.includes("read-only")
     ? [...configuredModes]
     : ["read-only", ...configuredModes];
-  const skillInjectionMode =
-    config.id === "opencode" ? "native-config" : config.id === "gemini" ? "isolated-home" : "prompt-fallback";
+  const skillInjectionMode: SkillInjectionMode =
+    config.id === "opencode"
+      ? "native-config"
+      : config.id === "gemini"
+        ? "isolated-home"
+        : config.id === "omp"
+          ? "native-flag"
+          : config.id === "copilot" || config.id === "qoder" || config.id === "codebuddy"
+            ? "native-root"
+            : config.id === "agy" || config.id === "grok"
+              ? "acp-meta"
+              : "prompt-fallback";
   return {
     permissionRequests: true,
     permissionModes,
@@ -810,7 +908,13 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
     portableCwdFork: false,
     modelCatalog: config.modelCatalog ?? false,
     skillInjectionMode,
-    nativeSubagents: config.id === "opencode" || config.id === "gemini",
+    nativeSubagents:
+      config.id === "opencode" ||
+      config.id === "gemini" ||
+      config.id === "copilot" ||
+      config.id === "grok" ||
+      config.id === "qoder" ||
+      config.id === "codebuddy",
     subagents: true,
     imageInput: true,
     fileAttachment: true,
@@ -825,23 +929,212 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
   };
 }
 
-function acpToolKind(kind: string | null | undefined): ToolKind {
-  switch (kind) {
-    case "read":
-      return "read";
-    case "edit":
-    case "delete":
-    case "move":
-      return "edit";
-    case "search":
-      return "search";
-    case "execute":
-      return "execute";
-    case "fetch":
-      return "fetch";
-    default:
-      return "other";
+class NeedsLaunchModeFallback extends Error {
+  constructor() {
+    super("Live permission mode unavailable; fallback to launch args required");
   }
+}
+
+function isSemverAtLeast(rawVersion: string, min: readonly [number, number, number]): boolean {
+  const match = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(rawVersion.trim());
+  if (!match?.[1]) return false;
+  const parts: [number, number, number] = [
+    Number.parseInt(match[1], 10),
+    match[2] ? Number.parseInt(match[2], 10) : 0,
+    match[3] ? Number.parseInt(match[3], 10) : 0,
+  ];
+  const [maj, minPart, pat] = parts;
+  if (maj !== min[0]) return maj > min[0];
+  if (minPart !== min[1]) return minPart > min[1];
+  return pat >= min[2];
+}
+
+function sameStringArray(a?: readonly string[], b?: readonly string[]): boolean {
+  const left = a ?? [];
+  const right = b ?? [];
+  return left.length === right.length && left.every((val, idx) => val === right[idx]);
+}
+
+/**
+ * True when two concrete `AcpPermissionLaunchSpec` entries produce identical process args and env
+ * (e.g. DeepSeek Harness `read-only` and `ask` both setting `DSH_PERMISSION_MODE: "read-only"`,
+ * Oh My Pi sharing `--approval-mode=always-ask`, or OpenCode sharing `mergeOpenCodeAskPermission`).
+ * Returns false for empty `{}` session-meta markers (e.g. Grok) or distinct function env transforms.
+ */
+function sameLaunchSpec(a: AcpPermissionLaunchSpec | undefined, b: AcpPermissionLaunchSpec | undefined): boolean {
+  if (!a || !b) return false;
+  if (typeof a.env === "function" || typeof b.env === "function") {
+    if (typeof a.env !== "function" || typeof b.env !== "function" || a.env !== b.env) return false;
+    return sameStringArray(a.preArgs, b.preArgs) && sameStringArray(a.args, b.args);
+  }
+  const aEnv = a.env ?? {};
+  const bEnv = b.env ?? {};
+  const aEnvKeys = Object.keys(aEnv);
+  const bEnvKeys = Object.keys(bEnv);
+  const hasConcreteConfig =
+    Boolean(a.args?.length) ||
+    Boolean(a.preArgs?.length) ||
+    aEnvKeys.length > 0 ||
+    Boolean(b.args?.length) ||
+    Boolean(b.preArgs?.length) ||
+    bEnvKeys.length > 0;
+  if (!hasConcreteConfig) return false;
+  if (!sameStringArray(a.preArgs, b.preArgs) || !sameStringArray(a.args, b.args)) return false;
+  if (aEnvKeys.length !== bEnvKeys.length) return false;
+  return aEnvKeys.every((key) => bEnv[key] === aEnv[key]);
+}
+
+function insertGrokPluginDirArgs(baseArgs: readonly string[], pluginDir: string | null): string[] {
+  if (!pluginDir) return [...baseArgs];
+  const stdioIndex = baseArgs.indexOf("stdio");
+  if (stdioIndex >= 0) {
+    return [...baseArgs.slice(0, stdioIndex), "--plugin-dir", pluginDir, ...baseArgs.slice(stdioIndex)];
+  }
+  return [...baseArgs, "--plugin-dir", pluginDir];
+}
+
+function buildAcpMcpServers(
+  servers: NonNullable<StartOptions["library"]>["servers"],
+  caps: acp.AgentCapabilities,
+  env: NodeJS.ProcessEnv,
+  agentName: string,
+): acp.McpServer[] {
+  const mcpCaps = caps.mcpCapabilities;
+  return servers.map(({ name, server }) => {
+    const serverMeta: JsonObject = {};
+    if (server.disabledTools?.length) serverMeta.disabledTools = [...server.disabledTools];
+    if (typeof server.startupTimeoutSec === "number" && server.startupTimeoutSec > 0) {
+      serverMeta.startupTimeoutSec = server.startupTimeoutSec;
+    }
+    const metaProp = Object.keys(serverMeta).length > 0 ? { _meta: serverMeta } : {};
+    if (server.transport === "stdio") {
+      return {
+        name,
+        command: server.command,
+        args: server.args,
+        env: server.env.map(({ name: envName, variable }) => ({
+          name: envName,
+          value: requiredVariable(env, variable),
+        })),
+        ...metaProp,
+      };
+    }
+    // Enforce explicit transport flags when the agent reports `mcpCapabilities`;
+    // keep backwards compatibility when minimal fixtures omit `mcpCapabilities` entirely.
+    if (server.transport === "sse" && mcpCaps !== undefined && !mcpCaps.sse) {
+      throw new AgentError("unsupported", `SSE MCP for ${name} is not supported by this version of ${agentName}`);
+    }
+    if (server.transport === "http" && mcpCaps !== undefined && !mcpCaps.http) {
+      throw new AgentError("unsupported", `HTTP MCP for ${name} is not supported by this version of ${agentName}`);
+    }
+    const headers: Array<{ name: string; value: string }> = [];
+    for (const h of server.headers ?? []) {
+      const val = h.credentialId
+        ? requiredVariable(env, vaultEnvVarName(h.credentialId, h.credentialField ?? "apiKey"))
+        : h.value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, k: string) => requiredVariable(env, k));
+      headers.push({ name: h.name, value: val });
+    }
+    const bearerVar =
+      server.bearerTokenEnv ??
+      (server.bearerCredentialId ? vaultEnvVarName(server.bearerCredentialId, "bearerToken") : null);
+    if (bearerVar && !headers.some((h) => h.name.toLowerCase() === "authorization")) {
+      headers.push({ name: "Authorization", value: `Bearer ${requiredVariable(env, bearerVar)}` });
+    }
+    return { name, type: server.transport, url: server.url, headers, ...metaProp };
+  });
+}
+
+const MAX_EMBEDDED_RESOURCE_BYTES = 512 * 1024;
+const BINARY_MIME_PREFIXES = ["image/", "audio/", "video/", "font/"];
+const BINARY_MIME_EXACT = new Set([
+  "application/pdf",
+  "application/octet-stream",
+  "application/zip",
+  "application/gzip",
+  "application/x-tar",
+  "application/wasm",
+]);
+
+async function readEmbeddedTextAttachment(
+  att: ResolvedAttachment,
+): Promise<{ uri: string; text: string; mimeType?: string } | null> {
+  if (att.kind !== "file" || !att.filePath) return null;
+  const mimeLower = (att.mime ?? "").trim().toLowerCase();
+  if (BINARY_MIME_PREFIXES.some((p) => mimeLower.startsWith(p)) || BINARY_MIME_EXACT.has(mimeLower)) {
+    return null;
+  }
+  try {
+    const info = await stat(att.filePath);
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_EMBEDDED_RESOURCE_BYTES) return null;
+    const buf = await readFile(att.filePath);
+    const probeLen = Math.min(buf.length, 4096);
+    for (let i = 0; i < probeLen; i++) {
+      if (buf[i] === 0) return null;
+    }
+    return {
+      uri: pathToFileURL(att.filePath).href,
+      text: buf.toString("utf8"),
+      ...(att.mime ? { mimeType: att.mime } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function findCompactSlashCommand(commands: readonly SlashCommand[]): SlashCommand | undefined {
+  return commands.find(
+    (cmd) =>
+      (cmd.name === "compact" || cmd.name === "compress") &&
+      cmd.source === "agent_builtin" &&
+      !cmd.nativePath &&
+      (!cmd.scope || cmd.scope === "builtin"),
+  );
+}
+
+interface ConfigModelSnapshot {
+  model: string | null;
+  effort: string | null;
+  fast: boolean | undefined;
+}
+
+function extractConfigModelSnapshot(options: acp.SessionConfigOption[]): ConfigModelSnapshot {
+  const modelOption = selectConfig(options, "model");
+  let model: string | null = modelOption?.currentValue ?? null;
+  const thought = findThoughtConfig(options);
+  const fastBinding = findFastConfig(options);
+
+  let effort: string | null = null;
+  let fast: boolean | undefined = fastBinding ? fastBinding.isFast : undefined;
+
+  if (thought) {
+    if (thought.type === "boolean") {
+      effort = thought.currentValue ? "on" : "off";
+    } else if (thought.currentValue === "") {
+      effort = "auto";
+    } else {
+      const split = splitFastEffortToken(thought.currentValue);
+      effort = split.effort ? canonicalizeEffort(split.effort) : null;
+      if (thoughtOptionHasFastVariants(thought) && fast === undefined) {
+        fast = split.fast;
+      }
+    }
+  }
+
+  if (model) {
+    const thinkBase = thinkingSiblingBaseId(model);
+    if (thinkBase && !thought) {
+      model = thinkBase;
+      effort = "on";
+    } else {
+      const fastBase = fastSiblingBaseId(model);
+      if (fastBase && fast === undefined) {
+        model = fastBase;
+        fast = true;
+      }
+    }
+  }
+
+  return { model, effort, fast };
 }
 
 function diffsOf(content: unknown, cwd = ""): FileDiff[] {
@@ -859,15 +1152,6 @@ function diffsOf(content: unknown, cwd = ""): FileDiff[] {
         newText: str(c.newText),
       });
     });
-}
-
-function textOf(content: unknown): string {
-  return arr(content)
-    .map(obj)
-    .filter((c) => c.type === "content")
-    .map((c) => contentText(c.content))
-    .filter(Boolean)
-    .join("\n");
 }
 
 function locationsOf(value: unknown, cwd = ""): { path: string; line: number | null; external?: boolean }[] {
@@ -1304,6 +1588,10 @@ interface AcpInitSnapshot {
   hermesGateway: boolean;
   authMethods: JsonObject[];
   supportsAntigravitySystemPrompt: boolean;
+  supportsSystemPrompt: boolean;
+  supportsAdditionalDirectories: boolean;
+  supportsSessionClose: boolean;
+  supportsEmbeddedContext: boolean;
   supportsDevinSessionRename: boolean;
   supportsSessionList: boolean;
   supportsGrokSessionMeta: boolean;
@@ -1345,6 +1633,7 @@ interface AcpCatalogDiscovery {
   sessionEfforts: { efforts: string[]; defaultEffort: string | null; supportsFast: boolean } | null;
   canProbeEfforts: boolean;
   tierPlan: string | null;
+  offersCompact: boolean;
 }
 
 class AcpSession implements AgentSession {
@@ -1358,9 +1647,11 @@ class AcpSession implements AgentSession {
   readonly #launchedWithLaunchMode: boolean;
   readonly #ownedTempDir: string | null;
   #sessionId = "";
+  #sessionClosed = false;
   #replaying = false;
   #replayHistory: NativeHistoryTurn[] | null = null;
   #replayTurnHasAssistantActivity = false;
+  #replayTools = new Map<string, NativeHistoryToolSummary>();
   /** Active text/reasoning segment per session key ("__root__" or subagentId). */
   #segmentsBySession = new Map<string, Segment>();
   #segments = 0;
@@ -1375,6 +1666,7 @@ class AcpSession implements AgentSession {
   readonly #env: NodeJS.ProcessEnv;
   #cancelling = false;
   #startedTools = new Set<string>();
+  #toolOutput = new Map<string, string>();
   #toolMeta = new Map<
     string,
     {
@@ -1383,8 +1675,14 @@ class AcpSession implements AgentSession {
       name?: string | null;
       locations?: unknown;
       rawInput?: unknown;
+      emittedToolKind?: ToolKind | undefined;
+      emittedTitle?: string | undefined;
+      emittedInput?: unknown;
+      refined?: boolean;
+      locationsRefined?: boolean;
     }
   >();
+  #childPromptText = new Map<string, string>();
   /** Native ACP subagents keyed by child sessionId or spawning toolCallId. */
   #subagents = new Map<
     string,
@@ -1406,12 +1704,17 @@ class AcpSession implements AgentSession {
   readonly #agySubagents: AgySubagentTracker | null;
   #modes: string[] = [];
   #currentModeId: string | null = null;
+  #modeViaConfigOption = false;
   readonly #capabilities: AgentCapabilities;
   #configOptions: acp.SessionConfigOption[] = [];
   #legacyModels: JsonObject = {};
   #defaultModel: string | null = null;
   #defaultEffort: string | null = null;
   #supportsImages = false;
+  #supportsEmbeddedContext = false;
+  #supportsSystemPrompt = false;
+  #supportsAdditionalDirectories = false;
+  #supportsSessionClose = false;
   #supportsDevinSessionRename = false;
   #supportsSessionList = false;
   #supportsLogout = false;
@@ -1434,6 +1737,7 @@ class AcpSession implements AgentSession {
   #hermesGateway = false;
   #discoveredSkills: SkillDiscoveryEntry[] = [];
   #offersCompact: boolean | null = null;
+  #compactCommand: string | null = null;
   #compactions = new Map<string, { summary: string; error: string; terminal: boolean }>();
   #compacting: {
     pendingId: string | null;
@@ -1447,8 +1751,9 @@ class AcpSession implements AgentSession {
   #commandsListener: ((sessionId: string) => void) | null = null;
   /** First-turn compact instructions + staged skills fallback (and post-compaction reminder) for ACP agents without native config flags. */
   #pendingPromptContext: string | null = null;
-  /** True when the session uses native systemPrompt injection (`_meta.antigravity.systemPrompt.append`). */
+  /** True when the session uses native systemPrompt injection (ACP `systemPrompt`, agy `_meta`, grok `_meta.rules`, or CLI `--append-system-prompt`). */
   #usesNativeSystemPrompt = false;
+  readonly #nativeCliSystemPrompt: boolean;
 
   constructor(
     config: AcpAgentConfig,
@@ -1457,36 +1762,51 @@ class AcpSession implements AgentSession {
     env: NodeJS.ProcessEnv,
     ownedTempDir: string | null = null,
     skipCodebuddyModelsHydration = false,
+    extraSessionOpts?: { forceLaunchMode?: boolean; grokPluginDir?: string | null; nativeCliSystemPrompt?: boolean },
   ) {
     this.executor = config.id;
     this.#config = config;
     this.#capabilities = acpCapabilities(config);
     this.#options = options;
     this.#ownedTempDir = ownedTempDir;
+    this.#nativeCliSystemPrompt = Boolean(extraSessionOpts?.nativeCliSystemPrompt);
     const effectiveLaunchMode =
       resolveEffectiveAcpPermissionMode(config, options.permissionMode) ?? options.permissionMode;
-    const launchSpec = config.launchModes?.[effectiveLaunchMode];
+    const rawLaunchSpec = config.launchModes?.[effectiveLaunchMode];
+    const applyLaunchSpec =
+      rawLaunchSpec && (!rawLaunchSpec.preferLiveOverLaunch || extraSessionOpts?.forceLaunchMode === true)
+        ? rawLaunchSpec
+        : undefined;
     this.#launchedPermissionMode = effectiveLaunchMode;
-    this.#launchedWithLaunchMode = Boolean(launchSpec);
+    this.#launchedWithLaunchMode = Boolean(applyLaunchSpec);
     const baseEnv = withDefaultAgentEnv(config, env, { skipCodebuddyModelsHydration });
-    this.#env = launchSpec?.env
-      ? typeof launchSpec.env === "function"
-        ? launchSpec.env(baseEnv)
-        : { ...baseEnv, ...launchSpec.env }
+    this.#env = applyLaunchSpec?.env
+      ? typeof applyLaunchSpec.env === "function"
+        ? applyLaunchSpec.env(baseEnv)
+        : { ...baseEnv, ...applyLaunchSpec.env }
       : baseEnv;
     this.#core = new SessionCore<Pending>(config.id, (pending) => {
       if (pending.kind === "permission" || pending.kind === "interaction") pending.resolve(cancelledPermission);
       else pending.resolve({ action: "cancel" });
     });
-    const preLaunchArgs = launchSpec?.preArgs ? [...launchSpec.preArgs] : [];
-    const postLaunchArgs = launchSpec?.args ? [...launchSpec.args] : [];
+    const preLaunchArgs = applyLaunchSpec?.preArgs ? [...applyLaunchSpec.preArgs] : [];
+    const postLaunchArgs = applyLaunchSpec?.args ? [...applyLaunchSpec.args] : [];
+    const baseConfigArgs =
+      config.id === "grok"
+        ? insertGrokPluginDirArgs(config.args, extraSessionOpts?.grokPluginDir ?? null)
+        : [...config.args];
+    const cleanWritableRoots = options.writableRoots?.filter((d) => d.trim()) ?? [];
     const writableRootArgs =
-      config.id === "agy" && options.writableRoots?.length
-        ? options.writableRoots.flatMap((dir) => ["--add-dir", dir])
+      cleanWritableRoots.length > 0
+        ? config.id === "omp"
+          ? cleanWritableRoots.map((dir) => `--add-dir=${dir}`)
+          : config.id === "agy" || config.id === "copilot" || config.id === "codebuddy"
+            ? cleanWritableRoots.flatMap((dir) => ["--add-dir", dir])
+            : []
         : [];
     const launchArgs = [
       ...preLaunchArgs,
-      ...config.args,
+      ...baseConfigArgs,
       ...postLaunchArgs,
       ...writableRootArgs,
       ...(options.extraArgs ?? []),
@@ -1620,6 +1940,7 @@ class AcpSession implements AgentSession {
       terminal: false,
       auth: { terminal: true },
       elicitation: { form: {}, url: {} },
+      plan: { items: true, markdown: true },
       session: { notices: {}, compaction: {}, configOptions: { boolean: {} } },
       subagents: {},
       ...(this.executor === "opencode" ? { _meta: { "opencode/child-session-updates": true } } : {}),
@@ -1639,8 +1960,13 @@ class AcpSession implements AgentSession {
     }
     const agentCapabilities = init.agentCapabilities ?? {};
     const capsMeta = obj(obj(agentCapabilities)._meta);
+    const sessionCapsObj = obj(agentCapabilities.sessionCapabilities);
     const initMeta = obj(obj(init)._meta);
     this.#supportsImages = Boolean(agentCapabilities.promptCapabilities?.image);
+    const supportsEmbeddedContext = Boolean(agentCapabilities.promptCapabilities?.embeddedContext);
+    const supportsSystemPrompt = Boolean(sessionCapsObj.systemPrompt);
+    const supportsAdditionalDirectories = Boolean(sessionCapsObj.additionalDirectories);
+    const supportsSessionClose = Boolean(sessionCapsObj.close);
     const agyCaps = obj(capsMeta.antigravity);
     const supportsAntigravitySystemPrompt = obj(agyCaps.systemPrompt).append === true;
     const supportsDevinSessionRename = capsMeta["cognition.ai/sessionRename"] === true;
@@ -1651,18 +1977,28 @@ class AcpSession implements AgentSession {
     const modelState = arr(rawModelState.availableModels).length > 0 ? rawModelState : null;
     const rawAgentVersion = str(obj(init.agentInfo).version).trim();
     this.#hermesGateway =
-      this.executor === "hermes" && init.agentInfo?.name === "hermes-agent" && rawAgentVersion === "1.0.2";
+      this.executor === "hermes" &&
+      init.agentInfo?.name === "hermes-agent" &&
+      isSemverAtLeast(rawAgentVersion, [1, 0, 2]);
     const agentVersion = rawAgentVersion ? parseVersion(rawAgentVersion) : null;
+    this.#supportsEmbeddedContext = supportsEmbeddedContext;
+    this.#supportsSystemPrompt = supportsSystemPrompt;
+    this.#supportsAdditionalDirectories = supportsAdditionalDirectories;
+    this.#supportsSessionClose = supportsSessionClose;
     this.#supportsDevinSessionRename = supportsDevinSessionRename;
     this.#supportsSessionList = supportsSessionList;
     this.#supportsLogout = supportsLogout;
-    this.#supportsFork = Boolean(obj(agentCapabilities.sessionCapabilities).fork);
+    this.#supportsFork = Boolean(sessionCapsObj.fork);
     return {
       agentCapabilities,
       agentVersion,
       hermesGateway: this.#hermesGateway,
       authMethods: arr(obj(init).authMethods).map(obj),
       supportsAntigravitySystemPrompt,
+      supportsSystemPrompt,
+      supportsAdditionalDirectories,
+      supportsSessionClose,
+      supportsEmbeddedContext,
       supportsDevinSessionRename,
       supportsSessionList,
       supportsGrokSessionMeta,
@@ -1764,6 +2100,7 @@ class AcpSession implements AgentSession {
             allEffortsPopulated: catalog.derivedFamilyEfforts,
             canProbeEfforts,
             tierPlan: null,
+            offersCompact: false,
           };
         }
       }
@@ -1856,7 +2193,17 @@ class AcpSession implements AgentSession {
         }
 
         const tierName = str(obj(obj(obj(obj(result)._meta).antigravity).tier).name).trim() || null;
-        return { ...catalog, models, hasFastTier, allEffortsPopulated, canProbeEfforts, tierPlan: tierName };
+        const probeCommands = this.#pendingCommands.get(result.sessionId)?.commands ?? [];
+        const offersCompact = Boolean(findCompactSlashCommand(probeCommands));
+        return {
+          ...catalog,
+          models,
+          hasFastTier,
+          allEffortsPopulated,
+          canProbeEfforts,
+          tierPlan: tierName,
+          offersCompact,
+        };
       } finally {
         await this.#discardDiscoverySession(result.sessionId, caps, isolated);
       }
@@ -1899,6 +2246,7 @@ class AcpSession implements AgentSession {
     const session = caps.sessionCapabilities;
     const method = session?.delete ? "session/delete" : session?.close ? "session/close" : null;
     if (!method) return;
+    if (sessionId === this.#sessionId) this.#sessionClosed = true;
     if (isolated) {
       await withTimeout(this.#conn.agent.request(method, { sessionId }), 800, `discovery ${method}`).catch(() => {});
       return;
@@ -1914,6 +2262,15 @@ class AcpSession implements AgentSession {
       const init = await this.#initialize(this.#config.catalogTimeoutMs ?? 8_000);
       capabilities = init.agentCapabilities;
       if (signal?.aborted) return [];
+      if (
+        this.#config.requireSafeCommandDiscovery &&
+        !isolated &&
+        !capabilities.sessionCapabilities?.delete &&
+        !capabilities.sessionCapabilities?.close
+      ) {
+        // Avoid leaking empty native sessions on unisolated Custom ACP agents that support neither delete nor close.
+        return [];
+      }
       const res = await withTimeout(
         this.#conn.agent.request("session/new", { cwd: this.#options.cwd, mcpServers: [] }),
         this.#config.catalogTimeoutMs ?? 12_000,
@@ -2005,7 +2362,7 @@ class AcpSession implements AgentSession {
     }
   }
 
-  async listSessions(cwd: string, limit: number, signal?: AbortSignal): Promise<NativeSessionSummary[]> {
+  async listSessions(cwd: string | null, limit: number, signal?: AbortSignal): Promise<NativeSessionSummary[]> {
     if (signal?.aborted) return [];
     const onAbort = () => {
       void this.close(300).catch(() => {});
@@ -2017,30 +2374,48 @@ class AcpSession implements AgentSession {
       const rawAgent = this.#conn.agent as unknown as {
         request: (method: string, params: JsonObject) => Promise<JsonObject>;
       };
-      const res = await withTimeout(
-        rawAgent.request("session/list", { cwd }),
-        10_000,
-        `${this.#config.name} session/list`,
-      );
-      if (signal?.aborted) return [];
-      return arr(res.sessions)
-        .slice(0, limit)
-        .map((raw) => {
+      const maxPages = 5;
+      const seenCursors = new Set<string>();
+      const seenIds = new Set<string>();
+      const collected: NativeSessionSummary[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < maxPages && collected.length < limit; page++) {
+        if (signal?.aborted) return [];
+        const params: JsonObject = {
+          ...(cwd ? { cwd } : {}),
+          ...(cursor ? { cursor } : {}),
+        };
+        const res = await withTimeout(
+          rawAgent.request("session/list", params),
+          10_000,
+          `${this.#config.name} session/list`,
+        );
+        if (signal?.aborted) return [];
+        for (const raw of arr(res.sessions)) {
           const item = obj(raw);
+          const nativeId = str(item.sessionId);
+          if (!nativeId || seenIds.has(nativeId)) continue;
+          seenIds.add(nativeId);
           const updated = str(item.updatedAt);
           const parsedTs = updated ? Date.parse(updated) : Number.NaN;
           const cleanTitle = sanitizeNativeTitle(str(item.title));
-          return {
+          collected.push({
             executor: this.executor,
-            nativeId: str(item.sessionId),
-            title: cleanTitle || str(item.title) || `${this.#config.name} ${str(item.sessionId).slice(0, 8)}`,
+            nativeId,
+            title: cleanTitle || str(item.title) || `${this.#config.name} ${nativeId.slice(0, 8)}`,
             cwd: str(item.cwd) || null,
             updatedAt: Number.isNaN(parsedTs) ? null : parsedTs,
             turnCount: null,
             preview: cleanTitle || str(item.title) || null,
-          };
-        })
-        .filter((s) => Boolean(s.nativeId));
+          });
+          if (collected.length >= limit) break;
+        }
+        const nextCursor = str(res.nextCursor).trim() || null;
+        if (!nextCursor || seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      }
+      return collected;
     } catch {
       return [];
     } finally {
@@ -2057,6 +2432,7 @@ class AcpSession implements AgentSession {
       this.#replaying = true;
       this.#replayHistory = [];
       this.#replayTurnHasAssistantActivity = false;
+      this.#replayTools.clear();
       await withTimeout(
         this.#conn.agent.request("session/load", { sessionId, cwd: this.#options.cwd, mcpServers: [] }),
         30_000,
@@ -2069,59 +2445,62 @@ class AcpSession implements AgentSession {
       this.#replaying = false;
       this.#replayHistory = null;
       this.#replayTurnHasAssistantActivity = false;
+      this.#replayTools.clear();
       await this.close();
     }
   }
 
   async open(resumeId: string | null, forkFromId?: string | null, forkOnly = false): Promise<void> {
     const name = this.#config.name;
+    let initCaps: acp.AgentCapabilities | null = null;
     try {
       const init = await this.#initialize(30_000);
       const { agentCapabilities: caps } = init;
+      initCaps = caps;
       const lightweightFork = Boolean(forkFromId && forkOnly);
       const mcpServers: acp.McpServer[] = lightweightFork
         ? []
-        : (this.#options.library?.servers ?? []).map(({ name, server }) => {
-            if (server.transport === "stdio") {
-              return {
-                name,
-                command: server.command,
-                args: server.args,
-                env: server.env.map(({ name, variable }) => ({ name, value: requiredVariable(this.#env, variable) })),
-              };
-            }
-            if (server.transport === "sse" && !caps.mcpCapabilities?.sse) {
-              throw new AgentError(
-                "unsupported",
-                `SSE MCP for ${name} is not supported by this version of ${this.#config.name}`,
-              );
-            }
-            if (server.transport === "http" && !caps.mcpCapabilities?.http) {
-              throw new AgentError(
-                "unsupported",
-                `HTTP MCP for ${name} is not supported by this version of ${this.#config.name}`,
-              );
-            }
-            const headers: Array<{ name: string; value: string }> = [];
-            for (const h of server.headers ?? []) {
-              const val = h.credentialId
-                ? requiredVariable(this.#env, vaultEnvVarName(h.credentialId, h.credentialField ?? "apiKey"))
-                : h.value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_m, k: string) => requiredVariable(this.#env, k));
-              headers.push({ name: h.name, value: val });
-            }
-            const bearerVar =
-              server.bearerTokenEnv ??
-              (server.bearerCredentialId ? vaultEnvVarName(server.bearerCredentialId, "bearerToken") : null);
-            if (bearerVar && !headers.some((h) => h.name.toLowerCase() === "authorization")) {
-              headers.push({ name: "Authorization", value: `Bearer ${requiredVariable(this.#env, bearerVar)}` });
-            }
-            return { name, type: server.transport, url: server.url, headers };
-          });
+        : buildAcpMcpServers(this.#options.library?.servers ?? [], caps, this.#env, this.#config.name);
+
+      const additionalDirectories =
+        init.supportsAdditionalDirectories && this.#options.writableRoots?.length
+          ? [...new Set(this.#options.writableRoots.map((d) => d.trim()).filter(Boolean))]
+          : [];
+      const additionalDirProp = additionalDirectories.length > 0 ? { additionalDirectories } : {};
+
+      // Standard ACP v1 `sessionCapabilities.systemPrompt` takes priority when advertised.
+      const usesCliNativeLibrary =
+        this.#config.id === "opencode" ||
+        this.#config.id === "gemini" ||
+        this.#config.id === "omp" ||
+        this.#config.id === "qoder" ||
+        this.#config.id === "codebuddy";
+      const stdSystemPromptParts: string[] = [];
+      if (!lightweightFork && init.supportsSystemPrompt && this.#options.library && !usesCliNativeLibrary) {
+        if (this.#options.library.instructions.trim()) {
+          stdSystemPromptParts.push(this.#options.library.instructions.trim());
+        }
+        // Copilot loads `.github/skills` natively via `--add-dir`; avoid duplicating the manifest.
+        if (this.#config.id !== "copilot") {
+          const skillsManifest = formatGenericAcpSkillsManifest(
+            this.#options.library,
+            join(this.#options.library.directory, "skills"),
+          );
+          if (skillsManifest) stdSystemPromptParts.push(skillsManifest);
+        }
+      }
+      const acpSystemPrompt =
+        stdSystemPromptParts.length > 0
+          ? { mode: "append", content: [{ type: "text", text: stdSystemPromptParts.join("\n\n") }] }
+          : undefined;
+      const systemPromptProp = acpSystemPrompt ? { systemPrompt: acpSystemPrompt } : {};
+
       // Antigravity accepts standing instructions natively on session open/reopen via `_meta.antigravity.systemPrompt.append`.
-      // Grok Build accepts standing rules on `session/new` via `_meta.rules` and permission mode via `_meta.yoloMode` / `_meta.autoMode`.
+      // Grok Build accepts standing rules via `_meta.rules` and permission mode via `_meta.yoloMode` / `_meta.autoMode`.
       const agyAppendParts: string[] = [];
       if (
         !lightweightFork &&
+        !acpSystemPrompt &&
         this.#config.id === "agy" &&
         init.supportsAntigravitySystemPrompt &&
         this.#options.library
@@ -2145,7 +2524,7 @@ class AcpSession implements AgentSession {
           grokMeta.yoloMode = false;
           grokMeta.autoMode = false;
         }
-        if (!resumeId && !forkFromId && this.#options.library) {
+        if (!acpSystemPrompt && this.#options.library) {
           const grokRulesParts: string[] = [];
           if (this.#options.library.instructions.trim()) grokRulesParts.push(this.#options.library.instructions.trim());
           const skillsManifest = formatGenericAcpSkillsManifest(
@@ -2165,37 +2544,50 @@ class AcpSession implements AgentSession {
           : Object.keys(grokMeta).length > 0
             ? grokMeta
             : undefined;
-      this.#usesNativeSystemPrompt = agyAppendParts.length > 0 || grokHasRules;
+      this.#usesNativeSystemPrompt =
+        Boolean(acpSystemPrompt) || agyAppendParts.length > 0 || grokHasRules || this.#nativeCliSystemPrompt;
       // Generic ACP agents without native instruction/skill flags receive a compact one-shot context header on turn 1,
       // and again on resumed sessions when mid-conversation Suite/Profile adoption changed (`promptContextRefreshPending`).
       const needsResumedPromptContext = Boolean(
         resumeId && !forkFromId && this.#options.library?.promptContextRefreshPending,
       );
-      this.#pendingPromptContext =
+      if (
         !this.#usesNativeSystemPrompt &&
         (!resumeId || needsResumedPromptContext) &&
         !forkFromId &&
-        this.#config.id !== "opencode" &&
-        this.#config.id !== "gemini" &&
+        !usesCliNativeLibrary &&
         this.#options.library
-          ? buildGenericAcpPromptContext(this.#options.library, join(this.#options.library.directory, "skills"))
-          : null;
+      ) {
+        if (this.#config.id === "copilot") {
+          const instr = this.#options.library.instructions.trim();
+          this.#pendingPromptContext = instr ? `<ramulus-library-context>\n${instr}\n</ramulus-library-context>` : null;
+        } else {
+          this.#pendingPromptContext = buildGenericAcpPromptContext(
+            this.#options.library,
+            join(this.#options.library.directory, "skills"),
+          );
+        }
+      } else {
+        this.#pendingPromptContext = null;
+      }
       let modes: acp.SessionModeState | null | undefined;
       let configOptions: acp.SessionConfigOption[] | null | undefined;
       let models: JsonObject = {};
       let responseTitle: string | null = null;
+      const rawAgent = this.#conn.agent as unknown as {
+        request: (method: string, params: JsonObject) => Promise<JsonObject>;
+      };
       if (forkFromId) {
         if (!obj(caps.sessionCapabilities).fork) {
           throw new AgentError("unsupported", `${name} does not support forking sessions over ACP`);
         }
-        const rawAgent = this.#conn.agent as unknown as {
-          request: (method: string, params: JsonObject) => Promise<JsonObject>;
-        };
         const result = await withTimeout(
           rawAgent.request("session/fork", {
             sessionId: forkFromId,
             cwd: this.#options.cwd,
             mcpServers,
+            ...additionalDirProp,
+            ...systemPromptProp,
             ...(sessionMeta ? { _meta: sessionMeta } : {}),
           }),
           60_000,
@@ -2213,35 +2605,41 @@ class AcpSession implements AgentSession {
       } else if (resumeId) {
         if (caps.sessionCapabilities?.resume) {
           const result = await withTimeout(
-            this.#conn.agent.request("session/resume", {
+            rawAgent.request("session/resume", {
               sessionId: resumeId,
               cwd: this.#options.cwd,
               mcpServers,
+              ...additionalDirProp,
+              ...systemPromptProp,
               ...(sessionMeta ? { _meta: sessionMeta } : {}),
             }),
             60_000,
             `${name} session/resume`,
           );
-          ({ modes, configOptions } = result);
-          models = obj(obj(result).models);
-          responseTitle = str(obj(result).title) || null;
+          modes = result.modes as acp.SessionModeState | undefined;
+          configOptions = result.configOptions as acp.SessionConfigOption[] | undefined;
+          models = obj(result.models);
+          responseTitle = str(result.title) || null;
         } else if (caps.loadSession) {
           // session/load replays history as session/update notifications; the Host already has it.
           this.#replaying = true;
           try {
             const result = await withTimeout(
-              this.#conn.agent.request("session/load", {
+              rawAgent.request("session/load", {
                 sessionId: resumeId,
                 cwd: this.#options.cwd,
                 mcpServers,
+                ...additionalDirProp,
+                ...systemPromptProp,
                 ...(sessionMeta ? { _meta: sessionMeta } : {}),
               }),
               60_000,
               `${name} session/load`,
             );
-            ({ modes, configOptions } = result);
-            models = obj(obj(result).models);
-            responseTitle = str(obj(result).title) || null;
+            modes = result.modes as acp.SessionModeState | undefined;
+            configOptions = result.configOptions as acp.SessionConfigOption[] | undefined;
+            models = obj(result.models);
+            responseTitle = str(result.title) || null;
           } finally {
             this.#replaying = false;
           }
@@ -2251,18 +2649,21 @@ class AcpSession implements AgentSession {
         this.#sessionId = resumeId;
       } else {
         const result = await withTimeout(
-          this.#conn.agent.request("session/new", {
+          rawAgent.request("session/new", {
             cwd: this.#options.cwd,
             mcpServers,
+            ...additionalDirProp,
+            ...systemPromptProp,
             ...(sessionMeta ? { _meta: sessionMeta } : {}),
           }),
           60_000,
           `${name} session/new`,
         );
-        this.#sessionId = result.sessionId;
-        ({ modes, configOptions } = result);
-        models = obj(obj(result).models);
-        responseTitle = str(obj(result).title) || null;
+        this.#sessionId = str(result.sessionId);
+        modes = result.modes as acp.SessionModeState | undefined;
+        configOptions = result.configOptions as acp.SessionConfigOption[] | undefined;
+        models = obj(result.models);
+        responseTitle = str(result.title) || null;
       }
       this.#core.setNativeId(this.#sessionId);
       if (lightweightFork) {
@@ -2291,10 +2692,25 @@ class AcpSession implements AgentSession {
       } else {
         this.#pendingGoals.clear();
       }
-      this.#modes = (modes?.availableModes ?? []).map((m) => m.id);
-      this.#currentModeId = modes?.currentModeId ?? null;
       this.#configOptions = configOptions ?? [];
       this.#legacyModels = models;
+      const advertisedModes = (modes?.availableModes ?? []).map((m) => m.id);
+      if (advertisedModes.length > 0) {
+        this.#modes = advertisedModes;
+        this.#currentModeId = modes?.currentModeId ?? null;
+        this.#modeViaConfigOption = false;
+      } else {
+        const modeOption = selectConfig(this.#configOptions, "mode");
+        if (modeOption) {
+          this.#modes = selectChoices(modeOption).map((choice) => choice.value);
+          this.#currentModeId = modeOption.currentValue || null;
+          this.#modeViaConfigOption = true;
+        } else {
+          this.#modes = [];
+          this.#currentModeId = modes?.currentModeId ?? null;
+          this.#modeViaConfigOption = false;
+        }
+      }
       this.#defaultModel =
         selectConfig(this.#configOptions, "model")?.currentValue ?? (str(models.currentModelId) || null);
       // Serialize `session/set_mode` and `session/set_config_option` / `session/set_model`:
@@ -2303,6 +2719,21 @@ class AcpSession implements AgentSession {
       await this.#applyMode(this.#options.permissionMode, this.#currentModeId);
       await this.#applyModel(this.#options, false);
     } catch (error) {
+      if (error instanceof NeedsLaunchModeFallback) {
+        if (this.#sessionId && initCaps) {
+          if (!resumeId && !forkFromId) {
+            await this.#discardDiscoverySession(this.#sessionId, initCaps, true).catch(() => {});
+          } else if (initCaps.sessionCapabilities?.close) {
+            await withTimeout(
+              this.#conn.agent.request("session/close", { sessionId: this.#sessionId }),
+              800,
+              "session/close",
+            ).catch(() => {});
+          }
+        }
+        await this.#proc.terminate(1_000);
+        throw error;
+      }
       const failure = this.#startError(error, forkFromId ?? resumeId);
       await this.#proc.terminate(1_000);
       if (this.#ownedTempDir) {
@@ -2399,6 +2830,99 @@ class AcpSession implements AgentSession {
     return true;
   }
 
+  #modesMatchingWireMode(modeId: string): PermissionMode[] {
+    const clean = modeId.trim();
+    if (!clean) return [];
+    const candidatesOf = (mode: PermissionMode): string[] => {
+      const result: string[] = [];
+      const spec = this.#config.modes[mode];
+      if (typeof spec === "string") result.push(spec);
+      else if (Array.isArray(spec)) result.push(...spec);
+      const fb = this.#config.launchModes?.[mode]?.liveModeFallback;
+      if (typeof fb === "string") result.push(fb);
+      else if (Array.isArray(fb)) result.push(...fb);
+      return result;
+    };
+    const primaryOrder: readonly PermissionMode[] = ["read-only", "ask", "auto", "full"];
+    const primary = primaryOrder.filter((mode) => candidatesOf(mode)[0] === clean);
+    if (primary.length > 0) return primary;
+    const secondaryOrder: readonly PermissionMode[] = ["ask", "auto", "full", "read-only"];
+    return secondaryOrder.filter((mode) => candidatesOf(mode).includes(clean));
+  }
+
+  #modesMatchingPermissionConfig(options: acp.SessionConfigOption[]): PermissionMode[] {
+    const spec = this.#config.permissionConfigOption;
+    if (!spec) return [];
+    const option = options.find((entry) => entry.id === spec.id && entry.type === spec.type);
+    if (!option) return [];
+    const order: readonly PermissionMode[] = ["ask", "auto", "full", "read-only"];
+    if (option.type === "boolean") {
+      return order.filter((mode) => spec.values[mode] === option.currentValue);
+    }
+    return order.filter((mode) => {
+      const raw = spec.values[mode];
+      if (typeof raw === "string") return raw === option.currentValue;
+      if (Array.isArray(raw)) return raw.includes(option.currentValue);
+      return false;
+    });
+  }
+
+  #pickResolvedMode(candidates: readonly PermissionMode[]): PermissionMode | null {
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0] ?? null;
+    if (candidates.includes(this.#launchedPermissionMode)) return this.#launchedPermissionMode;
+    for (const preferred of ["ask", "auto", "full", "read-only"] as const) {
+      if (candidates.includes(preferred)) return preferred;
+    }
+    return candidates[0] ?? null;
+  }
+
+  #permissionModeFromWireMode(
+    modeId: string,
+    options: acp.SessionConfigOption[] = this.#configOptions,
+  ): PermissionMode | null {
+    const wireMatches = this.#modesMatchingWireMode(modeId);
+    if (wireMatches.length === 0) return null;
+    const configMatches = this.#modesMatchingPermissionConfig(options);
+    if (configMatches.length > 0) {
+      const intersection = wireMatches.filter((m) => configMatches.includes(m));
+      if (intersection.length > 0) return this.#pickResolvedMode(intersection);
+    }
+    return this.#pickResolvedMode(wireMatches);
+  }
+
+  #permissionModeFromConfigOptions(
+    options: acp.SessionConfigOption[],
+    wireModeId: string | null = this.#currentModeId,
+  ): PermissionMode | null {
+    const configMatches = this.#modesMatchingPermissionConfig(options);
+    const modeOption = selectConfig(options, "mode");
+    const effectiveWireMode = modeOption?.currentValue || wireModeId;
+    const wireMatches = effectiveWireMode ? this.#modesMatchingWireMode(effectiveWireMode) : [];
+    if (configMatches.length > 0 && wireMatches.length > 0) {
+      const intersection = wireMatches.filter((m) => configMatches.includes(m));
+      if (intersection.length > 0) return this.#pickResolvedMode(intersection);
+    }
+    if (wireMatches.length === 1 && wireMatches[0] === "read-only") return "read-only";
+    if (configMatches.length > 0) return this.#pickResolvedMode(configMatches);
+    if (wireMatches.length > 0) return this.#pickResolvedMode(wireMatches);
+    return null;
+  }
+
+  async #setWireMode(target: string): Promise<void> {
+    if (this.#modeViaConfigOption) {
+      const modeOption = selectConfig(this.#configOptions, "mode");
+      if (!modeOption) {
+        throw new AgentError("unsupported", `${this.#config.name} does not offer mode ${target}`);
+      }
+      await this.#setConfig(modeOption, target, "unsupported");
+      this.#currentModeId = target;
+      return;
+    }
+    await this.#conn.agent.request("session/set_mode", { sessionId: this.#sessionId, modeId: target });
+    this.#currentModeId = target;
+  }
+
   async #applyMode(mode: PermissionMode, current: string | null): Promise<void> {
     const effective = resolveEffectiveAcpPermissionMode(this.#config, mode);
     if (!effective) return;
@@ -2406,41 +2930,41 @@ class AcpSession implements AgentSession {
     const liveFallback = this.#resolveLiveModeFallback(launchSpec);
     if (liveFallback) {
       if (current !== liveFallback) {
-        await this.#conn.agent.request("session/set_mode", {
-          sessionId: this.#sessionId,
-          modeId: liveFallback,
-        });
-        this.#currentModeId = liveFallback;
+        await this.#setWireMode(liveFallback);
       }
       return;
     }
-    if (launchSpec && this.#launchedPermissionMode === effective) {
-      return;
+    if (launchSpec?.preferLiveOverLaunch && !this.#launchedWithLaunchMode) {
+      throw new NeedsLaunchModeFallback();
     }
-    if (await this.#applyPermissionConfigOption(effective)) {
-      return;
-    }
+    const appliedLaunchSpec = Boolean(
+      launchSpec &&
+        (this.#launchedPermissionMode === effective ||
+          sameLaunchSpec(this.#config.launchModes?.[this.#launchedPermissionMode], launchSpec)),
+    );
+    const appliedPermissionConfig = await this.#applyPermissionConfigOption(effective);
+    const currentWireMode = this.#currentModeId ?? current;
     const target = this.#resolveModeTarget(effective);
     if (target === null) {
+      if (appliedPermissionConfig || appliedLaunchSpec) return;
       if (this.#config.nativeModes?.includes(effective)) return;
       if (mode === "read-only") return;
       throw new AgentError("unsupported", `${this.#config.name} cannot express permission mode ${mode}`);
     }
-    if (target === current) return;
+    if (target === currentWireMode) return;
     if (!this.#modes.includes(target)) {
+      if (appliedPermissionConfig || appliedLaunchSpec) return;
       if (mode === "read-only") {
         // Older CLIs may not advertise a dedicated plan/read-only mode; stay on safest advertised mode.
         const askFallback = this.#resolveModeTarget("ask");
-        if (askFallback && this.#modes.includes(askFallback) && askFallback !== current) {
-          await this.#conn.agent.request("session/set_mode", { sessionId: this.#sessionId, modeId: askFallback });
-          this.#currentModeId = askFallback;
+        if (askFallback && this.#modes.includes(askFallback) && askFallback !== currentWireMode) {
+          await this.#setWireMode(askFallback);
         }
         return;
       }
       throw new AgentError("unsupported", `${this.#config.name} does not offer mode ${target}`);
     }
-    await this.#conn.agent.request("session/set_mode", { sessionId: this.#sessionId, modeId: target });
-    this.#currentModeId = target;
+    await this.#setWireMode(target);
   }
 
   async #missingModelCatalogError(targetModel: string): Promise<AgentError> {
@@ -2645,6 +3169,8 @@ class AcpSession implements AgentSession {
     this.#turn++;
     this.#startedTools.clear();
     this.#toolMeta.clear();
+    this.#toolOutput.clear();
+    this.#childPromptText.clear();
     const turn = this.#turn;
     const blocks: acp.ContentBlock[] = [];
     const fallbackImages: string[] = [];
@@ -2658,12 +3184,28 @@ class AcpSession implements AgentSession {
         else if (att.filePath) fallbackImages.push(`[Attached image: ${att.filePath}]`);
       }
     }
+    const embeddedAttachments = new Set<ResolvedAttachment>();
+    if (this.#supportsEmbeddedContext) {
+      const fileAttachments = attachments.filter((att) => att.kind === "file" && Boolean(att.filePath));
+      if (fileAttachments.length > 0) {
+        const encodedFiles = await Promise.all(fileAttachments.map(readEmbeddedTextAttachment));
+        for (const [index, att] of fileAttachments.entries()) {
+          const embedded = encodedFiles[index];
+          if (embedded) {
+            blocks.push({ type: "resource", resource: embedded });
+            embeddedAttachments.add(att);
+          }
+        }
+      }
+    }
     if (this.#cancelling || turn !== this.#turn) {
       this.#core.endTurn("interrupted", null, { undelivered: true });
       return;
     }
+    const remainingAttachments =
+      embeddedAttachments.size > 0 ? attachments.filter((att) => !embeddedAttachments.has(att)) : input.attachments;
     const baseText = formatPromptText({ text: input.text, mentions: input.mentions });
-    const composed = composeTurnText(baseText, input.attachments);
+    const composed = composeTurnText(baseText, remainingAttachments);
     // A leading slash is the native dispatch token, even if the catalog has
     // not arrived yet. Keep pending instructions for the next ordinary prompt.
     const isCommand = /^\/[^\s/]+(?:\s|$)/u.test(baseText);
@@ -2694,7 +3236,8 @@ class AcpSession implements AgentSession {
       throw transportLost(this.#config.name, `${this.#config.name} session is closed`);
     }
     const trimmed = instructions?.trim() || null;
-    const commandText = trimmed ? `/compact ${trimmed}` : "/compact";
+    const compactCmd = this.#compactCommand ?? "/compact";
+    const commandText = trimmed ? `${compactCmd} ${trimmed}` : compactCmd;
     const state = {
       pendingId: null as string | null,
       completed: false,
@@ -3093,8 +3636,10 @@ class AcpSession implements AgentSession {
     }
     const effective = resolveEffectiveAcpPermissionMode(this.#config, mode);
     if (!effective) return true;
+    const launchedSpec = this.#config.launchModes?.[this.#launchedPermissionMode];
     const targetLaunchSpec = this.#config.launchModes?.[effective];
-    if (targetLaunchSpec && this.#launchedPermissionMode !== effective) {
+    const identicalLaunch = sameLaunchSpec(launchedSpec, targetLaunchSpec);
+    if (targetLaunchSpec && this.#launchedPermissionMode !== effective && !identicalLaunch) {
       const canUseLiveFallback = Boolean(
         !this.#launchedWithLaunchMode && this.#resolveLiveModeFallback(targetLaunchSpec),
       );
@@ -3103,7 +3648,7 @@ class AcpSession implements AgentSession {
         return false;
       }
     }
-    if (this.#launchedWithLaunchMode && this.#launchedPermissionMode !== effective) {
+    if (this.#launchedWithLaunchMode && this.#launchedPermissionMode !== effective && !identicalLaunch) {
       // Leaving a mode-specific launch configuration requires resuming the session in a fresh process.
       return false;
     }
@@ -3233,15 +3778,15 @@ class AcpSession implements AgentSession {
       const rawAgent = this.#conn.agent as unknown as {
         request: (method: string, params: JsonObject) => Promise<JsonObject>;
       };
-      const result = await withTimeout(
-        rawAgent.request("session/fork", {
-          sessionId: ref.nativeId,
-          cwd: opts.cwd,
-          mcpServers: [],
-        }),
-        60_000,
-        `${name} session/fork`,
-      );
+      const forkPayload: JsonObject = {
+        sessionId: ref.nativeId,
+        cwd: opts.cwd,
+        mcpServers: [],
+        ...(this.#supportsAdditionalDirectories && this.#options.writableRoots?.length
+          ? { additionalDirectories: [...this.#options.writableRoots] }
+          : {}),
+      };
+      const result = await withTimeout(rawAgent.request("session/fork", forkPayload), 60_000, `${name} session/fork`);
       const forkedId = str(result.sessionId);
       if (!forkedId) throw new AgentError("protocol_error", `${name} session fork did not return a sessionId`);
       if (forkedId === ref.nativeId) {
@@ -3256,8 +3801,23 @@ class AcpSession implements AgentSession {
   async close(graceMs = 2_000): Promise<void> {
     this.#clearTitleSync();
     this.#agySubagents?.dispose();
+    const shouldCloseSession =
+      this.#supportsSessionClose &&
+      Boolean(this.#sessionId) &&
+      !this.#sessionClosed &&
+      !this.#core.closing &&
+      !this.#proc.hasExited &&
+      !this.#conn.signal.aborted;
     this.#core.closing = true;
     this.#core.withdrawRequests();
+    if (shouldCloseSession) {
+      this.#sessionClosed = true;
+      await withTimeout(
+        this.#conn.agent.request("session/close", { sessionId: this.#sessionId }),
+        Math.min(1_500, Math.max(250, graceMs)),
+        "session/close",
+      ).catch(() => {});
+    }
     this.#core.queue.releaseProducer();
     try {
       await this.#proc.terminate(graceMs);
@@ -3396,17 +3956,20 @@ class AcpSession implements AgentSession {
 
   #onElicitation(params: JsonObject, signal: AbortSignal): Promise<JsonObject> {
     const reqSessionId = str(params.sessionId);
+    const hasRequestScope =
+      !reqSessionId && (typeof params.requestId === "string" || typeof params.requestId === "number");
+    const sessionMatches =
+      Boolean(reqSessionId) && (reqSessionId === this.#sessionId || Boolean(this.#subagents.get(reqSessionId)?.active));
     if (
       !this.#core.turnActive ||
       this.#core.closing ||
       this.#cancelling ||
       signal.aborted ||
-      !reqSessionId ||
-      (reqSessionId !== this.#sessionId && !this.#subagents.get(reqSessionId)?.active) ||
+      (!sessionMatches && !hasRequestScope) ||
       (params.mode !== "form" && params.mode !== "url")
     )
       return Promise.resolve({ action: "cancel" });
-    const subagentId = reqSessionId === this.#sessionId ? null : reqSessionId;
+    const subagentId = reqSessionId && reqSessionId !== this.#sessionId ? reqSessionId : null;
     this.#closeSegment(subagentId);
     const requestId = randomUUID();
     const mode = str(params.mode) === "url" ? "url" : "form";
@@ -3612,6 +4175,7 @@ class AcpSession implements AgentSession {
     title?: string | null,
   ) {
     this.#closeSegment(subId);
+    this.#childPromptText.delete(subId);
     const existing = this.#subagents.get(subId);
     if (!existing) {
       // Direct completion notification without a prior start announcement.
@@ -3676,7 +4240,7 @@ class AcpSession implements AgentSession {
     messageId: string | null | undefined,
     subagentId: string | null = null,
   ) {
-    const text = contentText(content);
+    const text = extractAcpContentText(content);
     if (!text) return;
     const slot = subagentId ?? "__root__";
     const key = messageId ? `${subagentId ?? "root"}:${messageId}:${kind}` : null;
@@ -3697,13 +4261,9 @@ class AcpSession implements AgentSession {
 
   #publishCommands({ commands, discoveredSkills }: ParsedAcpCommands) {
     this.#discoveredSkills = discoveredSkills;
-    this.#offersCompact = commands.some(
-      (cmd) =>
-        cmd.name === "compact" &&
-        cmd.source === "agent_builtin" &&
-        !cmd.nativePath &&
-        (!cmd.scope || cmd.scope === "builtin"),
-    );
+    const compactCmd = findCompactSlashCommand(commands);
+    this.#offersCompact = Boolean(compactCmd);
+    this.#compactCommand = compactCmd ? compactCmd.invokeText || `/${compactCmd.name}` : null;
     this.#core.emit({ type: "commands.updated", commands });
   }
 
@@ -3717,6 +4277,9 @@ class AcpSession implements AgentSession {
       !this.#usesNativeSystemPrompt &&
       this.executor !== "opencode" &&
       this.executor !== "gemini" &&
+      this.executor !== "omp" &&
+      this.executor !== "qoder" &&
+      this.executor !== "codebuddy" &&
       this.#options.library
     ) {
       this.#pendingPromptContext = buildGenericAcpCompactionReminder(
@@ -3746,7 +4309,7 @@ class AcpSession implements AgentSession {
       )
         return;
       if (active) active.completed = true;
-      this.#recordCompaction(contentText(update.summary) || null, before, after);
+      this.#recordCompaction(extractAcpContentText(update.summary) || null, before, after);
       return;
     }
     const entry = this.#compactions.get(id) ?? { summary: "", error: "", terminal: false };
@@ -3759,10 +4322,10 @@ class AcpSession implements AgentSession {
     }
     if (active && !active.pendingId) active.pendingId = id;
     if (update.sessionUpdate === "compaction_summary_chunk") {
-      entry.summary += contentText(update.content);
+      entry.summary += extractAcpContentText(update.content);
       return;
     }
-    if ("summary" in update) entry.summary = contentText(update.summary);
+    if ("summary" in update) entry.summary = extractAcpContentText(update.summary);
     if ("error" in update) entry.error = str(update.error);
     const status = str(update.status);
     if (status !== "completed" && status !== "failed" && status !== "cancelled") return;
@@ -3858,28 +4421,76 @@ class AcpSession implements AgentSession {
         const u = obj(params.update);
         const kind = str(u.sessionUpdate);
         if (kind === "user_message_chunk") {
-          const text = contentText(u.content);
+          const text = extractAcpContentText(u.content);
           if (text) {
             const last = this.#replayHistory.at(-1);
             if (!last || this.#replayTurnHasAssistantActivity || last.assistantText.length > 0) {
               this.#replayHistory.push({ userText: text, assistantText: "", status: "completed", timestamp: null });
               this.#replayTurnHasAssistantActivity = false;
+              this.#replayTools.clear();
             } else {
               last.userText += text;
             }
           }
         } else if (kind === "agent_message_chunk") {
           this.#replayTurnHasAssistantActivity = true;
-          const text = contentText(u.content);
+          const text = extractAcpContentText(u.content);
           const last = this.#replayHistory.at(-1);
           if (text && last) last.assistantText += text;
         } else if (kind === "agent_thought_chunk") {
           this.#replayTurnHasAssistantActivity = true;
-          const text = contentText(u.content);
+          const text = extractAcpContentText(u.content);
           const last = this.#replayHistory.at(-1);
           if (text && last) last.reasoningText = (last.reasoningText ?? "") + text;
         } else if (kind === "tool_call" || kind === "tool_call_update") {
           this.#replayTurnHasAssistantActivity = true;
+          const last = this.#replayHistory.at(-1);
+          const callId = str(u.toolCallId);
+          if (last && callId) {
+            let entry = this.#replayTools.get(callId);
+            const rawTitle = str(u.title) || str(u.name);
+            const rawKind = str(u.kind) || null;
+            const resolvedKind = classifyAcpToolKind({
+              kind: rawKind,
+              title: rawTitle || entry?.title || null,
+              name: str(u.name) || null,
+              rawInput: u.rawInput,
+            });
+            const rawStatus = str(u.status);
+            const mappedStatus: NativeHistoryToolSummary["status"] =
+              rawStatus === "completed" || rawStatus === "failed" ? rawStatus : (entry?.status ?? "unknown");
+            if (!entry) {
+              entry = {
+                toolKind: resolvedKind,
+                title: rawTitle || "Tool",
+                status: mappedStatus,
+                files: [],
+              };
+              this.#replayTools.set(callId, entry);
+              if (!last.tools) last.tools = [];
+              last.tools.push(entry);
+            } else {
+              if (rawKind || rawTitle || u.rawInput !== undefined) {
+                entry.toolKind = resolvedKind;
+              }
+              if (rawTitle) entry.title = rawTitle;
+              if (rawStatus === "completed" || rawStatus === "failed") {
+                entry.status = rawStatus;
+              }
+            }
+            const locFiles = locationsOf(u.locations, this.#options.cwd).map((l) => l.path);
+            const diffFiles = diffsOf(u.content, this.#options.cwd).map((d) => d.path);
+            for (const filePath of [...locFiles, ...diffFiles]) {
+              if (filePath && !entry.files.includes(filePath)) entry.files.push(filePath);
+            }
+            const outText = extractAcpToolContentText(u.content) || extractAcpRawOutput(u.rawOutput, 400);
+            if (outText) {
+              const trimmedOut = outText.trim();
+              if (trimmedOut) {
+                entry.outputPreview = trimmedOut.length > 400 ? `${trimmedOut.slice(0, 399)}…` : trimmedOut;
+              }
+            }
+          }
         }
       }
       return;
@@ -3930,22 +4541,92 @@ class AcpSession implements AgentSession {
 
     const update = params.update;
     switch (updateKind) {
-      case "config_option_update":
+      case "config_option_update": {
         if (isRootSession) {
-          this.#configOptions = (
-            update as Extract<acp.SessionUpdate, { sessionUpdate: "config_option_update" }>
-          ).configOptions;
+          const prevOptions = this.#configOptions;
+          const prevModeId = this.#currentModeId;
+          const nextOptions = (update as Extract<acp.SessionUpdate, { sessionUpdate: "config_option_update" }>)
+            .configOptions;
+          const prevPerm = this.#permissionModeFromConfigOptions(prevOptions, prevModeId);
+          const prevModel = extractConfigModelSnapshot(prevOptions);
+          this.#configOptions = nextOptions;
+          if (this.#modeViaConfigOption || this.#modes.length === 0) {
+            const nextModeOption = selectConfig(nextOptions, "mode");
+            if (nextModeOption) {
+              this.#modeViaConfigOption = true;
+              this.#modes = selectChoices(nextModeOption).map((choice) => choice.value);
+              this.#currentModeId = nextModeOption.currentValue || null;
+            }
+          }
+          const nextPerm = this.#permissionModeFromConfigOptions(nextOptions, this.#currentModeId);
+          if (nextPerm && nextPerm !== prevPerm) {
+            this.#core.emit({ type: "session.mode", mode: nextPerm });
+          }
+          const nextModel = extractConfigModelSnapshot(nextOptions);
+          if (
+            nextModel.model !== prevModel.model ||
+            nextModel.effort !== prevModel.effort ||
+            nextModel.fast !== prevModel.fast
+          ) {
+            this.#core.emit({
+              type: "session.model",
+              model: nextModel.model,
+              effort: nextModel.effort,
+              ...(nextModel.fast !== undefined ? { fast: nextModel.fast } : {}),
+            });
+          }
         }
         return;
-      case "current_mode_update":
+      }
+      case "current_mode_update": {
         if (isRootSession) {
+          const prevModeId = this.#currentModeId;
           const nextModeId = str(rawUpdate.currentModeId);
-          if (nextModeId) this.#currentModeId = nextModeId;
+          if (nextModeId) {
+            this.#currentModeId = nextModeId;
+            if (nextModeId !== prevModeId) {
+              const mapped = this.#permissionModeFromWireMode(nextModeId);
+              if (mapped) {
+                this.#core.emit({ type: "session.mode", mode: mapped });
+              }
+            }
+          }
         }
         return;
+      }
+      case "user_message_chunk": {
+        if (routeSubagentId) {
+          const text = extractAcpContentText(rawUpdate.content);
+          if (text) {
+            const nextPrompt = (this.#childPromptText.get(routeSubagentId) ?? "") + text;
+            this.#childPromptText.set(routeSubagentId, nextPrompt);
+            const existing = this.#subagents.get(routeSubagentId);
+            if (!existing || !existing.promptEmitted) {
+              this.#ensureAcpSubagent(routeSubagentId, {
+                prompt: nextPrompt,
+                fromToolCall: existing?.fromToolCall ?? false,
+              });
+            } else {
+              this.#core.emit({
+                type: "subagent.started",
+                subagentId: routeSubagentId,
+                parentToolCallId: existing.parentToolCallId,
+                ...(existing.parentSubagentId && existing.parentSubagentId !== routeSubagentId
+                  ? { parentSubagentId: existing.parentSubagentId }
+                  : {}),
+                title: existing.title,
+                ...(existing.role ? { role: existing.role } : {}),
+                prompt: nextPrompt,
+                ...(existing.model ? { model: existing.model } : {}),
+              });
+            }
+          }
+        }
+        return;
+      }
       case "agent_message_chunk": {
         if (this.#compacting && isRootSession && !routeSubagentId) {
-          const text = contentText(rawUpdate.content);
+          const text = extractAcpContentText(rawUpdate.content);
           if (this.executor === "agy") {
             if (AGY_RETRY_NOTICE.test(text.trim())) return;
             const failure = classifyAgyFailureNotice(text);
@@ -3958,7 +4639,7 @@ class AcpSession implements AgentSession {
           return;
         }
         if (this.executor === "agy" && !routeSubagentId) {
-          const text = contentText(rawUpdate.content);
+          const text = extractAcpContentText(rawUpdate.content);
           if (AGY_RETRY_NOTICE.test(text.trim())) {
             this.#core.emit({
               type: "status.notice",
@@ -4015,7 +4696,26 @@ class AcpSession implements AgentSession {
         if (this.#compacting && isRootSession && !routeSubagentId) return;
         this.#chunk("reasoning", rawUpdate.content, str(rawUpdate.messageId) || null, routeSubagentId);
         return;
-      case "session_message":
+      case "session_message": {
+        if (routeSubagentId) {
+          const text = extractAcpContentText(rawUpdate.content);
+          if (text) {
+            const slot = routeSubagentId;
+            const msgId = str(rawUpdate.messageId) || null;
+            const key = msgId ? `${routeSubagentId}:${msgId}:text` : `${this.#turn}:${slot}:text:${++this.#segments}`;
+            const existing = this.#segmentsBySession.get(slot);
+            if (existing) {
+              if (existing.kind === "text" && existing.key === key) {
+                this.#segmentsBySession.delete(slot);
+              } else {
+                this.#closeSegment(routeSubagentId);
+              }
+            }
+            this.#core.emit({ type: "text.done", key, text, subagentId: routeSubagentId });
+          }
+        }
+        return;
+      }
       case "session_message_chunk": {
         if (routeSubagentId) {
           const content = rawUpdate.content;
@@ -4035,6 +4735,11 @@ class AcpSession implements AgentSession {
           name: (tc as { name?: string | null }).name ?? prev?.name ?? null,
           locations: tc.locations ?? prev?.locations,
           rawInput: tc.rawInput !== undefined ? tc.rawInput : prev?.rawInput,
+          emittedToolKind: prev?.emittedToolKind,
+          emittedTitle: prev?.emittedTitle,
+          emittedInput: prev?.emittedInput,
+          refined: prev?.refined ?? false,
+          locationsRefined: prev?.locationsRefined ?? false,
         };
         this.#toolMeta.set(tc.toolCallId, nextMeta);
         const existingToolSub = this.#subagents.get(tc.toolCallId);
@@ -4075,19 +4780,33 @@ class AcpSession implements AgentSession {
         } else if (this.executor === "agy" && !routeSubagentId) {
           this.#observeAgySubagentControlTool(nextMeta.name, nextMeta.title, nextMeta.rawInput);
         }
+        const resolvedKind = classifyAcpToolKind({
+          kind: nextMeta.kind,
+          title: nextMeta.title,
+          name: nextMeta.name,
+          rawInput: nextMeta.rawInput,
+          isSubagent: Boolean(detectedSub || this.#subagents.has(tc.toolCallId)),
+        });
+        const resolvedTitle = nextMeta.title || nextMeta.name || "Tool";
         if (!this.#startedTools.has(tc.toolCallId)) {
           this.#startedTools.add(tc.toolCallId);
+          nextMeta.emittedToolKind = resolvedKind;
+          nextMeta.emittedTitle = resolvedTitle;
+          nextMeta.emittedInput = tc.rawInput ?? null;
           this.#core.emit({
             type: "tool.started",
             callId: tc.toolCallId,
-            toolKind: acpToolKind(tc.kind),
-            title: tc.title,
+            toolKind: resolvedKind,
+            title: resolvedTitle,
             input: tc.rawInput ?? null,
             locations: locationsOf(tc.locations, this.#options.cwd),
             ...(routeSubagentId ? { subagentId: routeSubagentId } : {}),
           });
         }
-        this.#toolProgress(tc.toolCallId, tc.status ?? null, null, tc.content ?? null, tc.rawOutput, routeSubagentId);
+        this.#toolProgress(tc.toolCallId, tc.status ?? null, null, tc.content ?? null, tc.rawOutput, routeSubagentId, {
+          resolvedKind,
+          resolvedTitle,
+        });
         return;
       }
       case "tool_call_update": {
@@ -4100,6 +4819,11 @@ class AcpSession implements AgentSession {
           name: tc.name ?? prev?.name ?? null,
           locations: tc.locations ?? prev?.locations,
           rawInput: tc.rawInput !== undefined ? tc.rawInput : prev?.rawInput,
+          emittedToolKind: prev?.emittedToolKind,
+          emittedTitle: prev?.emittedTitle,
+          emittedInput: prev?.emittedInput,
+          refined: prev?.refined ?? false,
+          locationsRefined: prev?.locationsRefined ?? false,
         };
         this.#toolMeta.set(tc.toolCallId, nextMeta);
         const existingToolSub = this.#subagents.get(tc.toolCallId);
@@ -4140,17 +4864,53 @@ class AcpSession implements AgentSession {
         } else if (this.executor === "agy" && !routeSubagentId) {
           this.#observeAgySubagentControlTool(nextMeta.name, nextMeta.title, nextMeta.rawInput);
         }
-        if (!this.#startedTools.has(tc.toolCallId)) {
+        const resolvedKind = classifyAcpToolKind({
+          kind: nextMeta.kind,
+          title: nextMeta.title,
+          name: nextMeta.name,
+          rawInput: nextMeta.rawInput,
+          isSubagent: Boolean(detectedSub || this.#subagents.has(tc.toolCallId)),
+        });
+        const resolvedTitle = nextMeta.title || nextMeta.name || "Tool";
+        const alreadyStarted = this.#startedTools.has(tc.toolCallId);
+        let refinedKind: ToolKind | undefined;
+        let refinedInput: unknown;
+        let hasRefinedInput = false;
+        let refinedLocations: { path: string; line: number | null; external?: boolean }[] | undefined;
+        if (!alreadyStarted) {
           this.#startedTools.add(tc.toolCallId);
+          nextMeta.emittedToolKind = resolvedKind;
+          nextMeta.emittedTitle = resolvedTitle;
+          nextMeta.emittedInput = nextMeta.rawInput ?? null;
           this.#core.emit({
             type: "tool.started",
             callId: tc.toolCallId,
-            toolKind: acpToolKind(tc.kind),
-            title: tc.title ?? "Tool",
-            input: tc.rawInput ?? null,
-            locations: locationsOf(tc.locations, this.#options.cwd),
+            toolKind: resolvedKind,
+            title: resolvedTitle,
+            input: nextMeta.rawInput ?? null,
+            locations: locationsOf(nextMeta.locations, this.#options.cwd),
             ...(routeSubagentId ? { subagentId: routeSubagentId } : {}),
           });
+        } else {
+          if (nextMeta.emittedToolKind !== resolvedKind) {
+            refinedKind = resolvedKind;
+            nextMeta.emittedToolKind = resolvedKind;
+            nextMeta.refined = true;
+          }
+          if (tc.title && tc.title !== nextMeta.emittedTitle) {
+            nextMeta.emittedTitle = tc.title;
+            nextMeta.refined = true;
+          }
+          if (tc.rawInput !== undefined) {
+            refinedInput = tc.rawInput;
+            hasRefinedInput = true;
+            nextMeta.emittedInput = tc.rawInput;
+            nextMeta.refined = true;
+          }
+          if (tc.locations !== undefined) {
+            refinedLocations = locationsOf(tc.locations, this.#options.cwd);
+            nextMeta.locationsRefined = true;
+          }
         }
         this.#toolProgress(
           tc.toolCallId,
@@ -4159,6 +4919,13 @@ class AcpSession implements AgentSession {
           tc.content ?? null,
           tc.rawOutput,
           routeSubagentId,
+          {
+            resolvedKind,
+            resolvedTitle,
+            ...(refinedKind ? { refinedKind } : {}),
+            ...(hasRefinedInput ? { hasRefinedInput: true, refinedInput } : {}),
+            ...(refinedLocations !== undefined ? { refinedLocations } : {}),
+          },
         );
         return;
       }
@@ -4167,6 +4934,25 @@ class AcpSession implements AgentSession {
         this.#core.emit({
           type: "plan.updated",
           entries: pl.entries.map((e) => ({ text: e.content, status: e.status })),
+          ...(routeSubagentId ? { subagentId: routeSubagentId } : {}),
+        });
+        return;
+      }
+      case "plan_update": {
+        const entries = parseAcpPlanUpdate(rawUpdate.plan ?? rawUpdate);
+        if (entries) {
+          this.#core.emit({
+            type: "plan.updated",
+            entries,
+            ...(routeSubagentId ? { subagentId: routeSubagentId } : {}),
+          });
+        }
+        return;
+      }
+      case "plan_removed": {
+        this.#core.emit({
+          type: "plan.updated",
+          entries: [],
           ...(routeSubagentId ? { subagentId: routeSubagentId } : {}),
         });
         return;
@@ -4228,12 +5014,55 @@ class AcpSession implements AgentSession {
           null;
         const parentToolCallId = str(rawUpdate.parentToolCallId) || str(subObj.parentToolCallId) || null;
 
+        const rawSubUsage = stateObj.usage ?? rawUpdate.usage ?? subObj.usage;
+        const subUsage = rawSubUsage ? normalizeAcpPromptUsage(rawSubUsage, this.executor) : null;
+        if (subUsage) {
+          this.#core.emit({
+            type: "usage",
+            scope: "turn",
+            inputTokens: subUsage.inputTokens,
+            outputTokens: subUsage.outputTokens,
+            ...(subUsage.cacheReadTokens > 0 ? { cacheReadTokens: subUsage.cacheReadTokens } : {}),
+            ...(subUsage.cacheWriteTokens > 0 ? { cacheWriteTokens: subUsage.cacheWriteTokens } : {}),
+            ...(subUsage.reasoningTokens > 0 ? { reasoningTokens: subUsage.reasoningTokens } : {}),
+            contextWindow: this.#lastContextWindow,
+            ...(subUsage.costUsd !== null ? { costUsd: subUsage.costUsd } : {}),
+          });
+        }
+
         if (legacyStatus === "completed" || legacyStatus === "failed" || legacyStatus === "interrupted") {
           this.#finishAcpSubagent(subId, legacyStatus, summary, title);
           return;
         }
-        if (stateVal === "idle" && this.#subagents.get(subId)?.active) {
-          this.#finishAcpSubagent(subId, "completed", summary, title);
+        if (stateVal === "idle") {
+          const stopReason = str(stateObj.stopReason).toLowerCase();
+          const stateErrorObj = obj(stateObj.error);
+          const stateErrorMsg =
+            str(stateErrorObj.message) || (typeof stateObj.error === "string" ? stateObj.error.trim() : "") || null;
+          const doneStatus: "completed" | "failed" | "interrupted" =
+            stopReason === "error" || stopReason === "refusal"
+              ? "failed"
+              : stopReason === "cancelled"
+                ? "interrupted"
+                : "completed";
+          const doneOutput = doneStatus === "failed" ? stateErrorMsg || summary : summary;
+          if (this.#subagents.get(subId)?.active || doneStatus === "failed" || doneStatus === "interrupted") {
+            this.#finishAcpSubagent(subId, doneStatus, doneOutput, title);
+          }
+          return;
+        }
+        if (stateVal === "unknown") {
+          const existing = this.#subagents.get(subId);
+          if (existing) {
+            if (title) existing.title = title;
+            this.#core.emit({
+              type: "subagent.updated",
+              subagentId: subId,
+              status: "idle",
+              ...(title ? { title } : {}),
+              ...(summary ? { summary: compactSubagentSummary(summary) } : {}),
+            });
+          }
           return;
         }
         this.#ensureAcpSubagent(subId, {
@@ -4326,20 +5155,27 @@ class AcpSession implements AgentSession {
     content: unknown,
     rawOutput: unknown,
     subagentId: string | null = null,
+    metaUpdate?: {
+      resolvedKind: ToolKind;
+      resolvedTitle: string;
+      refinedKind?: ToolKind;
+      hasRefinedInput?: boolean;
+      refinedInput?: unknown;
+      refinedLocations?: { path: string; line: number | null; external?: boolean }[];
+    },
   ) {
     const diffs = diffsOf(content, this.#options.cwd);
     const subProp = subagentId ? { subagentId } : {};
+    const contentTextVal = extractAcpToolContentText(content);
+    const rawOutText = extractAcpRawOutput(rawOutput);
+    const frameOutput = contentTextVal || rawOutText || "";
+    const meta = this.#toolMeta.get(callId);
+
     if (status === "completed" || status === "failed") {
+      const prevStreamed = this.#toolOutput.get(callId) ?? "";
+      this.#toolOutput.delete(callId);
+      const output = frameOutput || prevStreamed;
       const rawOut = obj(rawOutput);
-      const combined =
-        str(rawOut.combinedOutput) ||
-        str(rawOut.combined_output) ||
-        str(rawOut.output) ||
-        str(rawOut.result) ||
-        str(rawOut.summary) ||
-        str(rawOut.response);
-      const output =
-        textOf(content) || combined || (rawOutput === undefined || rawOutput === null ? "" : contentText(rawOutput));
       const exitCode = num(rawOut.exitCode) ?? num(rawOut.exit_code) ?? null;
       const toolSub = this.#subagents.get(callId);
       if (toolSub?.fromToolCall && toolSub.active) {
@@ -4354,51 +5190,86 @@ class AcpSession implements AgentSession {
           this.#finishAcpSubagent(callId, status === "failed" ? "failed" : "completed", output || null);
         }
       }
+      const details =
+        meta?.refined && metaUpdate
+          ? {
+              toolKind: metaUpdate.resolvedKind,
+              title: metaUpdate.resolvedTitle,
+              input: meta.rawInput ?? null,
+            }
+          : undefined;
+      const doneLocations =
+        metaUpdate?.refinedLocations ??
+        (meta?.locationsRefined ? locationsOf(meta.locations, this.#options.cwd) : undefined);
       this.#core.emit({
         type: "tool.done",
         callId,
         status,
+        ...(details ? { details } : {}),
         output: output || null,
         exitCode,
         diffs: diffs.length ? diffs : null,
+        ...(doneLocations ? { locations: doneLocations } : {}),
         ...subProp,
       });
       return;
     }
+
+    const prevTracked = this.#toolOutput.get(callId) ?? "";
+    const { delta: outputDelta, tracked: nextTracked } = frameOutput
+      ? computeAcpOutputDelta(prevTracked, frameOutput)
+      : { delta: null, tracked: prevTracked };
+    if (nextTracked !== prevTracked) {
+      this.#toolOutput.set(callId, nextTracked);
+    }
+
     const toolSub = this.#subagents.get(callId);
     if (toolSub?.fromToolCall && toolSub.active && !toolSub.asyncToolLaunch) {
-      const partial = textOf(content);
-      if (partial || title) {
+      if (frameOutput || title) {
         this.#core.emit({
           type: "subagent.updated",
           subagentId: callId,
           status: "running",
           ...(title ? { title } : {}),
-          ...(partial ? { summary: compactSubagentSummary(partial) } : {}),
+          ...(frameOutput ? { summary: compactSubagentSummary(frameOutput) } : {}),
         });
       }
     }
-    if (Array.isArray(content) && content.length > 0) {
+
+    const hasContent = Array.isArray(content) && content.length > 0;
+    const hasRefinedMeta = Boolean(
+      metaUpdate?.refinedKind || metaUpdate?.hasRefinedInput || metaUpdate?.refinedLocations !== undefined,
+    );
+    if (outputDelta !== null || diffs.length > 0 || title !== null || hasRefinedMeta || hasContent) {
       this.#core.emit({
         type: "tool.updated",
         callId,
+        ...(metaUpdate?.refinedKind ? { toolKind: metaUpdate.refinedKind } : {}),
         title,
-        outputDelta: null,
+        ...(metaUpdate?.hasRefinedInput ? { input: metaUpdate.refinedInput } : {}),
+        outputDelta,
         diffs: diffs.length ? diffs : null,
+        ...(metaUpdate?.refinedLocations !== undefined ? { locations: metaUpdate.refinedLocations } : {}),
         ...subProp,
       });
-    } else if (title) {
-      this.#core.emit({ type: "tool.updated", callId, title, outputDelta: null, diffs: null, ...subProp });
     }
   }
 }
 
-function mergeDynamicCapabilities(base: AgentCapabilities, init: AcpInitSnapshot): AgentCapabilities {
+function mergeDynamicCapabilities(
+  base: AgentCapabilities,
+  init: AcpInitSnapshot,
+  extras?: { offersCompact?: boolean },
+): AgentCapabilities {
   const caps = init.agentCapabilities;
   const sessionCaps = caps.sessionCapabilities;
   const capsObj = obj(caps);
   const capsMeta = obj(capsObj._meta);
   const supportsImages = Boolean(caps.promptCapabilities?.image);
+  const supportsEmbeddedContext = Boolean(init.supportsEmbeddedContext);
+  const mcpCaps = caps.mcpCapabilities;
+  const upgradedSkillMode: SkillInjectionMode | undefined =
+    base.skillInjectionMode === "prompt-fallback" && init.supportsSystemPrompt ? "acp-meta" : base.skillInjectionMode;
   return {
     ...base,
     resume: Boolean(sessionCaps?.resume || caps.loadSession),
@@ -4410,9 +5281,18 @@ function mergeDynamicCapabilities(base: AgentCapabilities, init: AcpInitSnapshot
     nativeTitles: Boolean(sessionCaps?.list) || Boolean(base.nativeTitles),
     renameNativeSession: init.supportsDevinSessionRename,
     imageInput: supportsImages,
-    attachments: { images: supportsImages, files: false },
+    attachments: { images: supportsImages, files: supportsEmbeddedContext },
+    mcpCapabilities: { http: Boolean(mcpCaps?.http), sse: Boolean(mcpCaps?.sse) },
+    ...(upgradedSkillMode ? { skillInjectionMode: upgradedSkillMode } : {}),
+    ...(base.compact || extras?.offersCompact ? { compact: true } : {}),
     // Hermes accepts the client's elicitation.form capability without advertising a server flag.
-    questions: Boolean(base.questions || init.hermesGateway || capsObj.elicitation || capsMeta.elicitation),
+    questions: Boolean(
+      base.questions ||
+        init.hermesGateway ||
+        capsObj.elicitation ||
+        capsMeta.elicitation ||
+        obj(sessionCaps).elicitation,
+    ),
   };
 }
 
@@ -4526,17 +5406,42 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     let env = opts.env ? { ...launch.env, ...opts.env } : launch.env;
     let extraArgs = opts.extraArgs ? [...opts.extraArgs] : [];
     let ownedTempDir: string | null = null;
+    let grokPluginDir: string | null = null;
+    let nativeCliSystemPrompt = false;
     if (opts.library && !(forkFromId && forkOnly)) {
-      if (config.id === "opencode") env = await stageOpenCodeLibrary(opts.library, env);
-      else if (config.id === "gemini") env = await stageGeminiLibrary(opts.library, env);
-      else env = await stageGenericAcpLibrary(opts.library, env, config.id);
+      if (config.id === "opencode") {
+        env = await stageOpenCodeLibrary(opts.library, env);
+      } else if (config.id === "gemini") {
+        env = await stageGeminiLibrary(opts.library, env);
+      } else if (config.id === "copilot") {
+        const staged = await stageCopilotLibrary(opts.library, env);
+        env = staged.env;
+        extraArgs = [...extraArgs, ...staged.args];
+      } else if (config.id === "omp") {
+        const staged = await stageOmpLibrary(opts.library, env);
+        env = staged.env;
+        extraArgs = [...extraArgs, ...staged.extraArgs];
+        nativeCliSystemPrompt = Boolean(opts.library.instructions.trim());
+      } else if (config.id === "qoder" || config.id === "codebuddy") {
+        const staged = await stageClaudePluginAcpLibrary(opts.library, env, config.id);
+        env = staged.env;
+        extraArgs = [...extraArgs, ...staged.extraArgs];
+        nativeCliSystemPrompt = Boolean(opts.library.instructions.trim());
+      } else if (config.id === "grok") {
+        const staged = await stageGrokLibrary(opts.library, env);
+        env = staged.env;
+        grokPluginDir = staged.pluginDir;
+      } else {
+        env = await stageGenericAcpLibrary(opts.library, env, config.id);
+      }
     }
-    if (
+    const agyNeedsApiKeyHome =
       config.id === "agy" &&
       env[AGY_API_KEY_MODE_ENV] === "1" &&
-      (env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) &&
-      !parseAgyDirArgs(env, extraArgs, opts.cwd).hasExplicitArgs
-    ) {
+      Boolean(env.GEMINI_API_KEY?.trim() || env.GOOGLE_API_KEY?.trim()) &&
+      !parseAgyDirArgs(env, extraArgs, opts.cwd).hasExplicitArgs;
+    if (agyNeedsApiKeyHome) {
+      const origParsed = parseAgyDirArgs(env, extraArgs, opts.cwd);
       let rootDir: string;
       if (opts.library?.directory) {
         rootDir = join(opts.library.directory, "agy-api-key-home");
@@ -4548,25 +5453,53 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         const staged = await stageAgyApiKeyHome(rootDir, env, extraArgs, opts.cwd);
         env = staged.env;
         extraArgs = staged.extraArgs;
+        if (opts.library && opts.library.hooks.length > 0 && !(forkFromId && forkOnly)) {
+          await writeAgyHooksJson(origParsed.geminiHome, join(rootDir, ".gemini", "config"), opts.library.hooks);
+        }
       } catch (error) {
         if (ownedTempDir) await rm(ownedTempDir, { recursive: true, force: true }).catch(() => {});
         throw error;
       }
+    } else if (config.id === "agy" && opts.library && opts.library.hooks.length > 0 && !(forkFromId && forkOnly)) {
+      const stagedHooks = await stageAgyHooksOverlay(opts.library, env, extraArgs, opts.cwd);
+      extraArgs = stagedHooks.extraArgs;
     }
-    const session = new AcpSession(config, launch.binary, { ...opts, extraArgs }, env, ownedTempDir);
-    await session.open(resumeId, forkFromId, forkOnly);
-    return session;
+
+    const launchAttempt = async (forceLaunchMode: boolean) => {
+      const session = new AcpSession(config, launch.binary, { ...opts, extraArgs }, env, ownedTempDir, false, {
+        forceLaunchMode,
+        grokPluginDir,
+        nativeCliSystemPrompt,
+      });
+      await session.open(resumeId, forkFromId, forkOnly);
+      return session;
+    };
+    try {
+      return await launchAttempt(false);
+    } catch (error) {
+      if (error instanceof NeedsLaunchModeFallback) {
+        return await launchAttempt(true);
+      }
+      throw error;
+    }
   };
 
   const discover = async <T>(
     binary: string,
-    purpose: "catalog" | "commands",
-    options: { cwd?: string; env: NodeJS.ProcessEnv; extraArgs?: string[]; signal?: AbortSignal },
+    purpose: "catalog" | "commands" | "history",
+    options: {
+      cwd?: string;
+      env: NodeJS.ProcessEnv;
+      extraArgs?: string[];
+      grokPluginDir?: string | null;
+      signal?: AbortSignal;
+    },
     request: (session: AcpSession, isolated: boolean) => Promise<T>,
   ): Promise<T> => {
-    const { env, extraArgs = [], signal } = options;
+    const { env, extraArgs = [], grokPluginDir, signal } = options;
     signal?.throwIfAborted();
     const geminiDiscovery = config.id === "gemini";
+    const openCodeDiscovery = config.id === "opencode";
     const isolated = Boolean(config.isolateDiscovery) || geminiDiscovery;
     const directory = await mkdtemp(join(resolveSafeTempDir(env), "ramulus-acp-discovery-"));
     const cwd = options.cwd ?? directory;
@@ -4578,7 +5511,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         ? await config.isolateDiscovery(directory, cwd, { env, extraArgs }, purpose)
         : {
             env:
-              purpose === "catalog" || geminiDiscovery
+              purpose === "catalog" || geminiDiscovery || openCodeDiscovery
                 ? await acpCatalogEnvironment(config.id, directory, env, purpose)
                 : env,
             extraArgs,
@@ -4600,6 +5533,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         launch.env,
         null,
         skipCodebuddyModelsHydration,
+        grokPluginDir ? { grokPluginDir } : undefined,
       );
       signal?.addEventListener("abort", onAbort, { once: true });
       return await request(session, isolated);
@@ -4866,7 +5800,9 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
               report = {
                 ...report,
                 ...(init.agentVersion ? { version: init.agentVersion } : {}),
-                capabilities: mergeDynamicCapabilities(baseCapabilities, init),
+                capabilities: mergeDynamicCapabilities(baseCapabilities, init, {
+                  offersCompact: catalog.offersCompact,
+                }),
                 ...(report.auth
                   ? {
                       auth: {
@@ -5204,10 +6140,32 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
       const launch = await resolveAgentLaunch(config.id, config.command, options, opts?.binaryOverride);
       if (!launch) return [];
       let env: NodeJS.ProcessEnv = opts?.env ? { ...launch.env, ...opts.env } : launch.env;
+      let extraArgs: string[] = opts?.extraArgs ? [...opts.extraArgs] : [];
+      let grokPluginDir: string | null = null;
       if (opts?.library) {
-        if (config.id === "opencode") env = await stageOpenCodeLibrary(opts.library, env);
-        else if (config.id === "gemini") env = await stageGeminiLibrary(opts.library, env);
-        else env = await stageGenericAcpLibrary(opts.library, env, config.id);
+        if (config.id === "opencode") {
+          env = await stageOpenCodeLibrary(opts.library, env);
+        } else if (config.id === "gemini") {
+          env = await stageGeminiLibrary(opts.library, env);
+        } else if (config.id === "copilot") {
+          const staged = await stageCopilotLibrary(opts.library, env);
+          env = staged.env;
+          extraArgs = [...extraArgs, ...staged.args];
+        } else if (config.id === "omp") {
+          const staged = await stageOmpLibrary(opts.library, env);
+          env = staged.env;
+          extraArgs = [...extraArgs, ...staged.extraArgs];
+        } else if (config.id === "qoder" || config.id === "codebuddy") {
+          const staged = await stageClaudePluginAcpLibrary(opts.library, env, config.id);
+          env = staged.env;
+          extraArgs = [...extraArgs, ...staged.extraArgs];
+        } else if (config.id === "grok") {
+          const staged = await stageGrokLibrary(opts.library, env);
+          env = staged.env;
+          grokPluginDir = staged.pluginDir;
+        } else {
+          env = await stageGenericAcpLibrary(opts.library, env, config.id);
+        }
       }
       return discover(
         launch.binary,
@@ -5215,7 +6173,8 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         {
           cwd,
           env,
-          ...(opts?.extraArgs ? { extraArgs: opts.extraArgs } : {}),
+          ...(extraArgs.length ? { extraArgs } : {}),
+          ...(grokPluginDir ? { grokPluginDir } : {}),
           ...(opts?.signal ? { signal: opts.signal } : {}),
         },
         (session, isolated) => session.discoverCommands(isolated, opts?.signal),
@@ -5287,7 +6246,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         },
         { ...launch.env, ...env },
       );
-      return session.listSessions(cwd, limit, opts?.signal);
+      return session.listSessions(scope === "all" ? null : cwd, limit, opts?.signal);
     },
     async readNativeHistory(ref, cwd, envOverride, extraArgs): Promise<NativeHistoryTurn[]> {
       const env = envOverride ? { ...options.env, ...envOverride } : options.env;
@@ -5307,6 +6266,15 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
       }
       const launch = await resolveAgentLaunch(config.id, config.command, { ...options, env });
       if (!launch) return [];
+      const mergedEnv = { ...launch.env, ...env };
+      if (config.isolateDiscovery || config.id === "gemini" || config.id === "opencode") {
+        return discover(
+          launch.binary,
+          "history",
+          { cwd, env: mergedEnv, ...(extraArgs?.length ? { extraArgs } : {}) },
+          (session) => session.readHistory(ref.nativeId),
+        );
+      }
       const session = new AcpSession(
         config,
         launch.binary,
@@ -5317,11 +6285,11 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
           permissionMode: baseCapabilities.permissionModes[0] ?? "ask",
           ...(extraArgs?.length ? { extraArgs } : {}),
         },
-        { ...launch.env, ...env },
+        mergedEnv,
       );
       return session.readHistory(ref.nativeId);
     },
-    ...(config.id === "grok"
+    ...(config.id === "grok" || config.id === "agy"
       ? {
           async readNativeHistoryPage(
             ref: NativeRef,
@@ -5335,31 +6303,52 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
             },
           ) {
             const env = opts?.env ? { ...options.env, ...opts.env } : options.env;
-            const disk = await readDiskNativeHistoryPage({
-              executor: "grok",
-              nativeId: ref.nativeId,
-              filePath: opts?.filePath ?? null,
-              cwd,
-              ...(opts?.beforeTurn !== undefined ? { beforeTurn: opts.beforeTurn } : {}),
-              ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
-              env,
-            });
-            if (disk.sourceBytes !== null) return disk;
+            if (config.id === "agy") {
+              const diskTurns = await readAgyDiskHistory(ref.nativeId, env, opts?.extraArgs ?? [], cwd);
+              if (diskTurns !== null) {
+                return paginateNativeHistoryTurns(diskTurns, {
+                  ...(opts?.beforeTurn !== undefined ? { beforeTurn: opts.beforeTurn } : {}),
+                  ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
+                  truncatedLargeFile: false,
+                  sourceBytes: null,
+                });
+              }
+            } else {
+              const disk = await readDiskNativeHistoryPage({
+                executor: "grok",
+                nativeId: ref.nativeId,
+                filePath: opts?.filePath ?? null,
+                cwd,
+                ...(opts?.beforeTurn !== undefined ? { beforeTurn: opts.beforeTurn } : {}),
+                ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
+                env,
+              });
+              if (disk.sourceBytes !== null) return disk;
+            }
             const launch = await resolveAgentLaunch(config.id, config.command, { ...options, env });
-            const turns = launch
-              ? await new AcpSession(
-                  config,
-                  launch.binary,
-                  {
-                    cwd,
-                    model: null,
-                    effort: null,
-                    permissionMode: baseCapabilities.permissionModes[0] ?? "ask",
-                    ...(opts?.extraArgs?.length ? { extraArgs: opts.extraArgs } : {}),
-                  },
-                  { ...launch.env, ...env },
-                ).readHistory(ref.nativeId)
-              : [];
+            let turns: NativeHistoryTurn[] = [];
+            if (launch) {
+              const mergedEnv = { ...launch.env, ...env };
+              turns = config.isolateDiscovery
+                ? await discover(
+                    launch.binary,
+                    "history",
+                    { cwd, env: mergedEnv, ...(opts?.extraArgs?.length ? { extraArgs: opts.extraArgs } : {}) },
+                    (session) => session.readHistory(ref.nativeId),
+                  )
+                : await new AcpSession(
+                    config,
+                    launch.binary,
+                    {
+                      cwd,
+                      model: null,
+                      effort: null,
+                      permissionMode: baseCapabilities.permissionModes[0] ?? "ask",
+                      ...(opts?.extraArgs?.length ? { extraArgs: opts.extraArgs } : {}),
+                    },
+                    mergedEnv,
+                  ).readHistory(ref.nativeId);
+            }
             return paginateNativeHistoryTurns(turns, {
               ...(opts?.beforeTurn !== undefined ? { beforeTurn: opts.beforeTurn } : {}),
               ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),

@@ -8,13 +8,14 @@ import {
   nativeGoalCommand,
   type SlashCommand,
   type SlashCommandCatalog,
+  unscopeIdentifier,
 } from "@ramulus/core";
 import { useCallback, useMemo } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { type T, useT } from "../i18n.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 
-function buildLocalFallbackCommands(
+export function buildLocalFallbackCommands(
   workspaceId: string,
   executorId: string | undefined,
   exec: ExecutorInfo | undefined,
@@ -185,14 +186,15 @@ function buildLocalFallbackCommands(
   }
 
   if (executorId) {
-    const adoption = adoptLibrary(library, workspaceId, executorId);
-    const structured = executorId === "codex" || executorId === "ramulus" || executorId === "pi";
+    const rawExecutor = unscopeIdentifier(executorId);
+    const adoption = adoptLibrary(library, workspaceId, rawExecutor);
+    const structured = rawExecutor === "codex" || rawExecutor === "ramulus" || rawExecutor === "pi";
     for (const sk of adoption.skills) {
       if (sk.userInvocable === false) continue;
       out.push({
         id: `library:skill:${sk.name}`,
         name: sk.name,
-        ...(executorId === "pi" ? { invokeText: `/skill:${sk.name}` } : {}),
+        ...(rawExecutor === "pi" ? { invokeText: `/skill:${sk.name}` } : {}),
         ...(sk.argumentHint ? { argumentHint: sk.argumentHint } : {}),
         description: sk.description,
         source: "library_skill",

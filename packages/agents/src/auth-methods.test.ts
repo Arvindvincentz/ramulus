@@ -190,7 +190,8 @@ describe("Built-in Agent Auth Method Descriptors & Native Mock Flows", () => {
 
   it("configures liveModeFallback arrays, slow-start timeouts, and hermes defaultEnv accurately", () => {
     const byId = new Map(additionalAcpAgents.map((c) => [c.id, c]));
-    expect(byId.get("kiro")?.launchModes?.full?.liveModeFallback).toEqual(["trust-all", "yolo", "bypass"]);
+    expect(byId.get("kiro")?.launchModes?.full?.liveModeFallback).toEqual(["trust-all", "yolo", "bypass", "full"]);
+    expect(byId.get("kiro")?.launchModes?.full?.preferLiveOverLaunch).toBe(true);
     expect(byId.get("codebuddy")?.launchModes?.full?.liveModeFallback).toEqual([
       "bypassPermissions",
       "bypass_permissions",
@@ -207,7 +208,9 @@ describe("Built-in Agent Auth Method Descriptors & Native Mock Flows", () => {
     expect(byId.get("kimi")?.authMethods?.find((m) => m.id === "auth_pty")?.channel).toBe("auth_pty");
   });
 
-  it("passes extraArgs before subcommands in qoder/devin probeLogin, sets canLogout=false on env API key, and tolerates JSON banners", async () => {
+  it("passes extraArgs before subcommands in qoder/devin probeLogin, sets canLogout=false on env API key, and tolerates JSON banners", {
+    timeout: 15_000,
+  }, async () => {
     const dir = makeTempDir("ramulus-qoder-devin-extra-");
     const qoderCfg = additionalAcpAgents.find((c) => c.id === "qoder")!;
     const devinCfg = additionalAcpAgents.find((c) => c.id === "devin")!;

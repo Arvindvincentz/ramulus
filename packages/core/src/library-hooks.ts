@@ -108,11 +108,11 @@ const nativeEvents: Readonly<Record<string, Partial<Record<LibraryHookEvent, str
 
 const PORTABLE_TOOL_ALIASES: Readonly<Record<string, Readonly<Record<"shell" | "edit", readonly string[]>>>> = {
   codex: {
-    shell: ["Bash", "shell_command", "exec_command"],
+    shell: ["Bash", "shell_command", "exec_command", "exec"],
     edit: ["apply_patch", "Edit", "Write"],
   },
   claude: {
-    shell: ["Bash"],
+    shell: ["Bash", "PowerShell"],
     edit: ["Edit", "Write", "MultiEdit", "NotebookEdit"],
   },
   gemini: {

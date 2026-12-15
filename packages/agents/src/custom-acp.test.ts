@@ -32,6 +32,7 @@ import {
   isolateDshDiscovery,
   isolateGooseDiscovery,
   isolateKiroDiscovery,
+  isolateOmpDiscovery,
   isolateQoderDiscovery,
 } from "./internal/acp-discovery.ts";
 import { getNativeSyncSpec, NATIVE_SYNC_PATH_ENV_VARS } from "./native-sync-spec.ts";
@@ -651,6 +652,224 @@ rl.on("line", (line) => {
     );
     expect(failRes.ok).toBe(false);
     expect(failRes.error).toContain("Command not found");
+  });
+
+  it("advertises full ACP v1 clientCapabilities and reports dynamic embeddedContext, mcpCapabilities, and systemPrompt", async () => {
+    const dir = await makeTempDir("ramulus-custom-v1-");
+    const serverPath = join(dir, "v1-acp.mjs");
+    const seenPath = join(dir, "seen.json");
+    await writeFile(
+      serverPath,
+      `import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    writeFileSync(${JSON.stringify(seenPath)}, JSON.stringify(msg.params.clientCapabilities));
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "v1-agent", title: "V1 Agent", version: "1.2.0" },
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: false },
+          sessionCapabilities: { systemPrompt: {}, fork: {}, list: {}, close: {} },
+        },
+        authMethods: [],
+      },
+    }) + "\\n");
+  }
+});`,
+    );
+
+    const res = await testCustomAcpConnection(
+      { command: process.execPath, args: [serverPath], env: {} },
+      { env: process.env, timeoutMs: 6_000 },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.capabilities).toMatchObject({
+      resume: true,
+      fork: true,
+      nativeSessions: true,
+      imageInput: true,
+      attachments: { images: true, files: true },
+      mcpCapabilities: { http: true, sse: false },
+      skillInjectionMode: "acp-meta",
+    });
+    const clientCaps = JSON.parse(await readFile(seenPath, "utf8")) as Record<string, unknown>;
+    expect(clientCaps).toMatchObject({
+      elicitation: { form: {}, url: {} },
+      plan: { items: true, markdown: true },
+      session: { notices: {}, compaction: {}, configOptions: { boolean: {} } },
+      subagents: {},
+    });
+  });
+
+  it("guards discoverCommands on Custom ACP when neither session/delete nor session/close is supported, and closes cleanly via session/close", async () => {
+    const dir = await makeTempDir("ramulus-custom-cmds-");
+    const serverPath = join(dir, "cmd-acp.mjs");
+    const logPath = join(dir, "calls.jsonl");
+    await writeFile(
+      serverPath,
+      `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(msg.method) + "\\n");
+  if (msg.method === "initialize") {
+    const supportsClose = process.env.TEST_SUPPORTS_CLOSE === "1";
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "cmd-agent", version: "1.0.0" },
+        agentCapabilities: {
+          sessionCapabilities: supportsClose ? { close: {} } : {},
+        },
+      },
+    }) + "\\n");
+  } else if (msg.method === "session/new") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-cmd-1",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "status", description: "Show status" }],
+        },
+      },
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { sessionId: "s-cmd-1" },
+    }) + "\\n");
+  } else if (msg.method === "session/close") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} }) + "\\n");
+  }
+});`,
+    );
+
+    const def = CustomAcpAgent.parse({
+      id: "custom-cmd-guard",
+      name: "Custom Cmd Guard",
+      command: process.execPath,
+      args: [serverPath],
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    // Without session/delete or session/close: returns [] without calling session/new (no leaked sessions).
+    const adapterUnsafe = createCustomAcpAdapter(def, { env: { ...process.env, TEST_SUPPORTS_CLOSE: "0" } });
+    const unsafeCommands = await adapterUnsafe.listCommands?.(dir);
+    expect(unsafeCommands).toEqual([]);
+    const unsafeCalls = (await readFile(logPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(unsafeCalls).toEqual(["initialize"]);
+
+    // With session/close: discovers commands AND calls session/close cleanly.
+    await writeFile(logPath, "");
+    const adapterSafe = createCustomAcpAdapter(def, { env: { ...process.env, TEST_SUPPORTS_CLOSE: "1" } });
+    const safeCommands = await adapterSafe.listCommands?.(dir);
+    expect(safeCommands?.map((c) => c.name)).toContain("status");
+    const safeCalls = (await readFile(logPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(safeCalls).toContain("session/new");
+    expect(safeCalls).toContain("session/close");
+  });
+
+  it("preserves default auto mode when custom permissions configure only full, and handles optional baseUrlEnvVar cleanly", async () => {
+    const fullOnlyDef = CustomAcpAgent.parse({
+      id: "custom-full-only",
+      name: "Full Only",
+      command: "my-acp",
+      args: [],
+      apiKeyEnvVar: "FULL_ONLY_KEY",
+      permissions: { modes: { full: "yolo" } },
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    const fullOnlyCfg = buildCustomAcpConfig(fullOnlyDef);
+    expect(fullOnlyCfg.nativeModes).toEqual(["auto"]);
+    expect(fullOnlyCfg.authMethods?.[0]?.fields.some((f) => f.key === "baseUrl")).toBe(false);
+    expect(buildCustomAgentManifest(fullOnlyDef).nativeEnv.gatewayEnvVars).toEqual([]);
+
+    const withBaseUrlDef = {
+      ...fullOnlyDef,
+      id: "custom-with-baseurl",
+      baseUrlEnvVar: "FULL_ONLY_BASE_URL",
+    } as CustomAcpAgent & { baseUrlEnvVar: string };
+    const withBaseUrlCfg = buildCustomAcpConfig(withBaseUrlDef);
+    expect(withBaseUrlCfg.authMethods?.[0]?.fields.some((f) => f.key === "baseUrl")).toBe(true);
+    expect(buildCustomAgentManifest(withBaseUrlDef).nativeEnv.gatewayEnvVars).toEqual(["FULL_ONLY_BASE_URL"]);
+    const probeReport = await withBaseUrlCfg.probeLogin?.("my-acp", {
+      FULL_ONLY_KEY: "sk-live",
+      FULL_ONLY_BASE_URL: "https://gateway.example.com/v1",
+    });
+    expect(probeReport?.auth?.accounts[0]?.endpoint).toBe("https://gateway.example.com/v1");
+  });
+
+  it("isolates OMP discovery (excluding mcp.json/sessions), strips Devin --config, and configures Devin XDG profile", async () => {
+    const dir = await makeTempDir("ramulus-omp-devin-iso-");
+
+    // 1. OMP: mirrors auth/models/config while stripping mcp.json & sessions (keeps sessions on history)
+    const srcOmp = join(dir, "omp-src");
+    await mkdir(join(srcOmp, "sessions"), { recursive: true });
+    await writeFile(join(srcOmp, "auth.json"), '{"key":"secret"}');
+    await writeFile(join(srcOmp, "models.yml"), "models: []\n");
+    await writeFile(join(srcOmp, "mcp.json"), '{"mcpServers":{"heavy":{"command":"npx"}}}');
+    await writeFile(join(srcOmp, "sessions", "s1.jsonl"), "{}\n");
+
+    const dstOmpCatalog = join(dir, "omp-dst-cat");
+    await mkdir(dstOmpCatalog, { recursive: true });
+    const ompCat = await isolateOmpDiscovery(
+      dstOmpCatalog,
+      dir,
+      { env: { OMP_AGENT_DIR: srcOmp }, extraArgs: [] },
+      "catalog",
+    );
+    expect(ompCat.env.OMP_AGENT_DIR).toBe(join(dstOmpCatalog, "agent"));
+    expect((await lstat(join(dstOmpCatalog, "agent", "auth.json"))).isSymbolicLink()).toBe(true);
+    expect((await lstat(join(dstOmpCatalog, "agent", "models.yml"))).isSymbolicLink()).toBe(true);
+    await expect(access(join(dstOmpCatalog, "agent", "mcp.json"))).rejects.toThrow();
+    await expect(access(join(dstOmpCatalog, "agent", "sessions"))).rejects.toThrow();
+
+    const dstOmpHistory = join(dir, "omp-dst-hist");
+    await mkdir(dstOmpHistory, { recursive: true });
+    await isolateOmpDiscovery(dstOmpHistory, dir, { env: { OMP_AGENT_DIR: srcOmp }, extraArgs: [] }, "history");
+    expect((await lstat(join(dstOmpHistory, "agent", "sessions"))).isSymbolicLink()).toBe(true);
+    await expect(access(join(dstOmpHistory, "agent", "mcp.json"))).rejects.toThrow();
+
+    // 2. Devin: strips --config from extraArgs and registry profile sets usesXdg + credentials.toml exclusion
+    const customDevinCfg = join(dir, "custom-devin.json");
+    await writeFile(customDevinCfg, '{"theme":"warm"}');
+    const dstDevin = join(dir, "devin-dst");
+    await mkdir(dstDevin, { recursive: true });
+    const devinRes = await isolateDevinDiscovery(
+      dstDevin,
+      dir,
+      { env: { HOME: dir }, extraArgs: ["--config", customDevinCfg, "--verbose"] },
+      "catalog",
+    );
+    expect(devinRes.extraArgs).toEqual(["--verbose"]);
+    expect((await lstat(join(dstDevin, "config", "devin", "config.json"))).isSymbolicLink()).toBe(true);
+
+    const devinManifest = getAgentManifest("devin");
+    expect(devinManifest?.profile.usesXdg).toBe(true);
+    expect(devinManifest?.profile.cloneExclude).toContain("credentials.toml");
   });
 });
 
