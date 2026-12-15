@@ -188,7 +188,6 @@ describe("Phase 2 touch CSS guard & hover isolation audit", () => {
       "workbench/browser/browser.css": ["wbb-menu"],
       "destinations/history/history.css": ["hist-syntax-pop"],
       "destinations/plans.css": ["plans-pop-view"],
-      "destinations/knowledge/knowledge.css": ["kn-ws-pop"],
       "destinations/library-orchestration.css": ["routing-pop"],
     };
     const fixedWidth = /(?:^|;)\s*(?:(?:min|max)-)?(?:width|inline-size)\s*:[^;]*\d+(?:px|rem|vw)/;

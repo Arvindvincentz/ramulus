@@ -60,7 +60,7 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
 
   it("scopes the WebKit 16px focus-zoom floor strictly to iOS/iPadOS and keeps composer/tray proportions balanced", () => {
     const mobileCss = readFileSync(resolve(SRC_ROOT, "styles/mobile.css"), "utf8");
-    const knowledgeCss = readFileSync(resolve(SRC_ROOT, "destinations/knowledge/knowledge.css"), "utf8");
+    const specCss = readFileSync(resolve(SRC_ROOT, "destinations/spec/spec.css"), "utf8");
     const libraryCss = readFileSync(resolve(SRC_ROOT, "destinations/library.css"), "utf8");
     const previewCss = readFileSync(resolve(SRC_ROOT, "workbench/preview/preview.css"), "utf8");
 
@@ -86,7 +86,7 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
 
     // Secondary surfaces also defer to --ios-input-min rather than forcing hardcoded 16px floors.
     expect(mobileCss).not.toMatch(/font-size:\s*max\(16px,/);
-    expect(knowledgeCss).not.toMatch(/font-size:\s*max\(16px,/);
+    expect(specCss).not.toMatch(/font-size:\s*max\(16px,/);
     expect(libraryCss).not.toMatch(/font-size:\s*max\(16px,/);
     expect(previewCss).not.toMatch(/font-size:\s*max\(16px,/);
 
@@ -325,7 +325,7 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     const libraryCss = readFileSync(resolve(SRC_ROOT, "destinations/library.css"), "utf8");
     const libraryOrchCss = readFileSync(resolve(SRC_ROOT, "destinations/library-orchestration.css"), "utf8");
     const plansCss = readFileSync(resolve(SRC_ROOT, "destinations/plans.css"), "utf8");
-    const knowledgeCss = readFileSync(resolve(SRC_ROOT, "destinations/knowledge/knowledge.css"), "utf8");
+    const specCss = readFileSync(resolve(SRC_ROOT, "destinations/spec/spec.css"), "utf8");
     const specViewsTsx = readFileSync(resolve(SRC_ROOT, "destinations/SpecViews.tsx"), "utf8");
     const onboardingCss = readFileSync(resolve(SRC_ROOT, "onboarding/onboarding.css"), "utf8");
     const companionPanelCss = readFileSync(resolve(SRC_ROOT, "companion/companion-panel.css"), "utf8");
@@ -378,7 +378,7 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     expect(libraryOrchCss).toContain("var(--sat-eff)");
     expect(libraryOrchCss).toContain("var(--sab-eff)");
     expect(plansCss).toContain("container-name: plansed;");
-    expect(knowledgeCss).toContain(':root[data-vh-band="tight"]:not([data-tier="mobile"]) .kn-header');
+    expect(specCss).toContain(':root[data-vh-band="tight"]:not([data-tier="mobile"]) .sp-header');
     expect(specViewsTsx).not.toContain('<div className="dlg-b"');
     expect(onboardingCss).toContain("var(--vv-offset-top, 0px)");
 
@@ -391,7 +391,7 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
       ["computer.css", computerCss],
       ["browser.css", browserCss],
       ["history.css", historyCss],
-      ["knowledge.css", knowledgeCss],
+      ["spec.css", specCss],
       ["companion-panel.css", companionPanelCss],
       ["companion-stream.css", companionStreamCss],
     ] as const) {

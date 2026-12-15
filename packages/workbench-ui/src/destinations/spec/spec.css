@@ -57,9 +57,11 @@
     color var(--t-fast) var(--ease);
 }
 
-.sp-sb-create:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .sp-sb-create:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .sp-sb-dot {
@@ -154,9 +156,11 @@ button.sp-pill {
   cursor: pointer;
 }
 
-button.sp-pill:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  button.sp-pill:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .sp-pill .logo,
@@ -236,9 +240,11 @@ button.sp-pill:hover {
   display: block;
 }
 
-.sp-file-chip:hover {
-  background: var(--hover);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .sp-file-chip:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
 }
 
 .sp-file-chip.is-active {
@@ -329,9 +335,11 @@ button.sp-pill:hover {
   transition: background var(--t-fast) var(--ease);
 }
 
-.sp-issue-row:hover,
-.sp-item-row:hover {
-  background: var(--hover);
+@media (hover: hover) and (pointer: fine) {
+  .sp-issue-row:hover,
+  .sp-item-row:hover {
+    background: var(--hover);
+  }
 }
 
 .sp-issue-row.is-warn {
@@ -339,14 +347,14 @@ button.sp-pill:hover {
 }
 
 .sp-issue-loc {
-  font-size: 11px;
+  font-size: var(--text-micro);
   color: var(--secondary);
   font-family: var(--font-mono);
 }
 
 .sp-path-code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-micro);
   color: var(--secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -370,6 +378,10 @@ button.sp-pill:hover {
 }
 
 /* Responsive compactness for landscape tablets and phones */
+:root[data-vh-band="tight"]:not([data-tier="mobile"]) .sp-header {
+  padding: 8px 14px;
+}
+
 @media (max-height: 680px) {
   .sp-header {
     padding: 8px 14px;
@@ -385,7 +397,7 @@ button.sp-pill:hover {
     display: none;
   }
   .sp-title {
-    font-size: 15px;
+    font-size: var(--text-title);
   }
 }
 
@@ -401,4 +413,16 @@ button.sp-pill:hover {
   .sp-sb-create {
     min-height: 38px;
   }
+}
+
+:root[data-pointer="coarse"] .sp-file-chip,
+:root[data-pointer="coarse"] .sp-pill {
+  min-height: 32px;
+}
+:root[data-pointer="coarse"] .sp-file-add {
+  width: 32px;
+  height: 32px;
+}
+:root[data-pointer="coarse"] .sp-sb-create {
+  min-height: 38px;
 }

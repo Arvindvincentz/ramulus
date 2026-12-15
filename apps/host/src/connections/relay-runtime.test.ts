@@ -63,7 +63,7 @@ describe("relay-runtime RAMULUS_RUST_RELAY_MUX canary", () => {
       hostId: "host-rust-relay-1",
       config: { dataDir: dir, port: 4812 },
       computer: { ipc },
-      pet: { listPublicHooks: () => [] },
+      companion: { listPublicHooks: () => [] },
       repo: { subscribe: () => () => {} },
       cloudAccount: { getEntitlementsJwt: () => "jwt-test", notifyRoutesChanged: vi.fn() },
       remoteAccess: {

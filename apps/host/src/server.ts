@@ -658,7 +658,7 @@ const hostFrame = (
                   ? frame("mcp_oauth", e)
                   : e.type === "git.clone.progress"
                     ? frame("git_clone", e)
-                  : frame("delta", e);
+                    : frame("delta", e);
 
 /** Builds an SSE `event: host` frame from a raw SQLite JSON payload without JSON.parse/stringify. */
 function rawHostFrame(seq: number, rawData: string): string {
@@ -5543,6 +5543,7 @@ export function createApp(
     return c.json(content);
   });
   app.put("/api/workspaces/:id/file", limitBody(FILE_WRITE_BODY_BYTES), async (c) => {
+    writableFileSystemRoot(c);
     const input = FileWriteInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid file write request");
     const root = writableFileSystemRoot(c, input.data.path);
@@ -5560,6 +5561,7 @@ export function createApp(
     return c.json(deleted);
   });
   app.post("/api/workspaces/:id/files/create", limitBody(FILE_WRITE_BODY_BYTES), async (c) => {
+    writableFileSystemRoot(c);
     const input = FileCreateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid create request");
     const root = writableFileSystemRoot(c, input.data.path);
@@ -5569,6 +5571,7 @@ export function createApp(
     return c.json(created);
   });
   app.post("/api/workspaces/:id/files/rename", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    writableFileSystemRoot(c);
     const input = FileRenameInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid rename request");
     const root = writableFileSystemRoot(c, input.data.from);

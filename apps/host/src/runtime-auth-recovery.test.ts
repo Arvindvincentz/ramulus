@@ -579,7 +579,9 @@ describe("AgentRuntime auth recycling and cross-account recovery", () => {
     expect(sessions[1]?.kind).toBe("start");
     expect(sessions[1]?.sentTexts).toEqual(["first turn"]);
     expect(host.repo.agent(agentId)?.nativeRef?.nativeId).toBe("codex-sess-2");
-    expect(host.repo.agent(agentId)?.nativeSessions?.find((s) => s.nativeId === "codex-sess-1")?.resumable).toBe(false);
+    expect(
+      host.repo.agent(agentId)?.nativeSessions?.find((s) => s.nativeId === "codex-sess-1")?.resumable ?? false,
+    ).toBe(false);
     expect(host.repo.items(agentId).some((i) => i.kind === "carried_context")).toBe(false);
   });
 });

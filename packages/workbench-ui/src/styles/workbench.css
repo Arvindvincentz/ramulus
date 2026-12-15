@@ -1299,9 +1299,9 @@
 /* xterm 6.0's xterm.css sets background-color: #000 on .xterm-viewport while applying theme.background
    only to .xterm-scrollable-element (sized to whole rows). Keep the viewport transparent so the
    sub-row margin beneath the last terminal row seamlessly matches the stage surface in every theme. */
-.xterm .xterm-viewport,
+.xterm-host .xterm .xterm-viewport,
 .xterm-host .xterm-viewport {
-  background-color: transparent !important;
+  background-color: transparent;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 20%, transparent) transparent;
 }

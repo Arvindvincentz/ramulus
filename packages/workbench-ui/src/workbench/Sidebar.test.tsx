@@ -465,11 +465,11 @@ describe("rebuilt destination sidebars", () => {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
       await waitFor(() => expect(store.getState().connection).toBe("live"));
 
-      // Spec sidebar: renders seeded Spec sources and changes
+      // Spec sidebar: renders seeded Specs
       chooseDestinationMenuItem(/^Spec/);
       const sidebar = document.getElementById("destination-sidebar") as HTMLElement;
-      expect(await within(sidebar).findByText("Unified Spec Knowledge System")).toBeTruthy();
-      expect(within(sidebar).getByText("Local Spec Scratchpad")).toBeTruthy();
+      expect(await within(sidebar).findByText("Unified Token Refresh & Session Continuity")).toBeTruthy();
+      expect(within(sidebar).getByText("Workbench Generous-Radius Design System")).toBeTruthy();
 
       // Library sidebar groups capabilities and orchestration cleanly.
       chooseDestinationMenuItem(/^Library/);

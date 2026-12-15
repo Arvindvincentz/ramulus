@@ -859,6 +859,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
   let permissionSettings = { revision: 0, prefs: defaultPermissionPrefs() };
   let autoResumeSettings: AutoResumeSettings = { ...DEFAULT_AUTO_RESUME_SETTINGS };
   let worktreeDiscoverySettings: HostWorktreeDiscoverySettings = clone(DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS);
+  const fixturePrimaryRepoKey = state.workspaces.find((w) => w.id === "w-main")?.git?.repoKey ?? "aaaa1111bbbb2222";
   const fixtureDiskWorktrees: DiscoveredWorktree[] = [
     {
       path: "~/dev/ramulus-hotfix-auth",
@@ -867,7 +868,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       primary: false,
       detached: false,
       locked: false,
-      repoKey: "aaaa1111bbbb2222",
+      repoKey: fixturePrimaryRepoKey,
       sourceWorkspaceId: "w-main",
       sourceWorkspaceName: "主检出",
       suggestedName: "fix/session-timeout",
@@ -880,7 +881,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       primary: false,
       detached: false,
       locked: false,
-      repoKey: "aaaa1111bbbb2222",
+      repoKey: fixturePrimaryRepoKey,
       sourceWorkspaceId: "w-main",
       sourceWorkspaceName: "主检出",
       suggestedName: "verify/smoke-run",
@@ -893,7 +894,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       primary: false,
       detached: true,
       locked: false,
-      repoKey: "aaaa1111bbbb2222",
+      repoKey: fixturePrimaryRepoKey,
       sourceWorkspaceId: "w-main",
       sourceWorkspaceName: "主检出",
       suggestedName: "ramulus-bisect",
