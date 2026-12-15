@@ -1666,11 +1666,47 @@ export class AgentRuntime {
           } catch (err) {
             const errCode = err instanceof AgentFailure || err instanceof RuntimeError ? err.code : null;
             const errMsg = err instanceof Error ? err.message : String(err);
+            const activeTurn = r.turn;
+            const isUndeliveredEmptyFirstTurnRef = Boolean(
+              errCode === "session_expired" &&
+                activeTurn &&
+                activeTurn.turn.index === 1 &&
+                !activeTurn.nativeDelivered &&
+                !activeTurn.initialGoal &&
+                !activeTurn.stopping &&
+                !activeTurn.stopTimer &&
+                !latest.forkOf &&
+                !latest.pendingNativeFork &&
+                latest.nativeSessions?.some(
+                  (entry) =>
+                    entry.executor === latest.nativeRef?.executor &&
+                    entry.nativeId === latest.nativeRef?.nativeId &&
+                    entry.lastSyncedTurnIndex === 1 &&
+                    entry.lastSyncedTurnId === activeTurn.turn.id,
+                ),
+            );
             if (errCode === "session_expired" && latest.pendingExecutorSwitch?.resumeTargetRef) {
               this.fallbackExpiredSwitchResumeToFullContext(agentId, latest, r.turn);
               const refreshed = this.agent(agentId);
               opts = this.startOptions(refreshed);
               adoptionFingerprint = this.computeAdoptionFingerprint(refreshed);
+              usedResume = false;
+              opened = await adapter.start(opts);
+            } else if (isUndeliveredEmptyFirstTurnRef) {
+              // Native CLIs like Codex do not write a rollout file until turn 1 is actually delivered.
+              // If the session was closed and reopened before turn 1 was sent (e.g. a raced mode/auth
+              // update), falling back to a fresh `start()` is lossless because no native history exists yet.
+              const deadRef = latest.nativeRef;
+              this.repo.write(() => {
+                const cur = this.repo.agent(agentId);
+                if (!cur) return;
+                const updatedSessions = markNativeSessionUnresumable(cur.nativeSessions, deadRef, this.now());
+                this.updateAgent(
+                  agentId,
+                  { nativeRef: null, ...(updatedSessions ? { nativeSessions: updatedSessions } : {}) },
+                  { touchUpdatedAt: false },
+                );
+              });
               usedResume = false;
               opened = await adapter.start(opts);
             } else if (
