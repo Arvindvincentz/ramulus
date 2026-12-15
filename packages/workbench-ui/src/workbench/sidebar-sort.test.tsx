@@ -10,7 +10,7 @@ import { createShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
-import { WorkbenchSidebarBody } from "./Sidebar.tsx";
+import { WorkbenchSidebarBody, WorkbenchSidebarTop } from "./Sidebar.tsx";
 import { RECENT_SORT_HOVER_RELEASE_MS, RECENT_SORT_REFRESH_MS } from "./use-settled-recent.ts";
 
 function makeAgent(overrides: Partial<Agent> & Pick<Agent, "id" | "title">): Agent {
@@ -179,6 +179,7 @@ function renderSidebar(
     return (
       <ShellContext.Provider value={api}>
         <div id="destination-sidebar">
+          <WorkbenchSidebarTop />
           <WorkbenchSidebarBody />
         </div>
       </ShellContext.Provider>
@@ -564,5 +565,78 @@ describe("WorkbenchSidebarBody default sort & calm recent-activity refresh", () 
       vi.advanceTimersByTime(RECENT_SORT_HOVER_RELEASE_MS);
     });
     expect(rootAgentIds()).toEqual(["a-2", "a-1"]);
+  });
+
+  it("shows only level-1 Agents in status and text filters and suppresses the needs dot when only level-2/3 subagents need attention", () => {
+    const { container, ui } = renderSidebar([
+      makeAgent({ id: "l1-run", title: "Top Runner", state: "running", createdAt: 300 }),
+      makeAgent({ id: "l1-done", title: "Top Done", state: "done", createdAt: 200 }),
+      makeAgent({ id: "l1-idle", title: "Top Idle", state: "idle", createdAt: 100 }),
+      makeAgent({
+        id: "l2-needs",
+        title: "Child Approval",
+        parentId: "l1-run",
+        state: "waiting",
+        attention: "approval",
+        createdAt: 310,
+      }),
+      makeAgent({
+        id: "l2-run",
+        title: "Child Runner",
+        parentId: "l1-idle",
+        state: "running",
+        createdAt: 320,
+      }),
+      makeAgent({
+        id: "l3-needs",
+        title: "Grandchild Failure",
+        parentId: "l2-run",
+        state: "failed",
+        attention: "failure",
+        createdAt: 330,
+      }),
+      makeAgent({
+        id: "l3-done",
+        title: "Grandchild Done",
+        parentId: "l2-needs",
+        state: "done",
+        createdAt: 340,
+      }),
+    ]);
+
+    const visibleAgentIds = () =>
+      [...container.querySelectorAll<HTMLElement>(".row.agent")].map((el) => el.dataset.node?.slice(2));
+
+    // Unfiltered view still renders the full level-1 -> level-2 -> level-3 tree.
+    expect(visibleAgentIds()).toEqual(["l1-run", "l2-needs", "l3-done", "l1-done", "l1-idle", "l2-run", "l3-needs"]);
+
+    // No level-1 Agent needs attention, so the "需要你" dot stays off despite level-2/3 attention.
+    const needsBtn = screen.getByRole("button", { name: "需要你" });
+    expect(needsBtn.querySelector(".sb-seg-dot")).toBeNull();
+
+    // Status filter: "进行中" shows only level-1 running agent, hiding l2-run and all children.
+    fireEvent.click(screen.getByRole("button", { name: "进行中" }));
+    expect(visibleAgentIds()).toEqual(["l1-run"]);
+
+    // Status filter: "已完成" shows only level-1 done agent, hiding l3-done.
+    fireEvent.click(screen.getByRole("button", { name: "已完成" }));
+    expect(visibleAgentIds()).toEqual(["l1-done"]);
+
+    // Status filter: "需要你" shows empty state because only level-2/3 subagents need attention.
+    fireEvent.click(needsBtn);
+    expect(visibleAgentIds()).toEqual([]);
+
+    // Text filter by workspace name shows only level-1 agents (no level-2/3 expansion or flattening).
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
+    act(() => ui.getState().set((s) => ({ filter: { ...s.filter, workbench: "ramulus" } })));
+    expect(visibleAgentIds()).toEqual(["l1-run", "l1-done", "l1-idle"]);
+
+    // Text filter matching only a level-2/3 title yields no rows.
+    act(() => ui.getState().set((s) => ({ filter: { ...s.filter, workbench: "Grandchild" } })));
+    expect(visibleAgentIds()).toEqual([]);
+
+    // Clearing filter restores the full hierarchy cleanly.
+    act(() => ui.getState().set((s) => ({ filter: { ...s.filter, workbench: "" } })));
+    expect(visibleAgentIds()).toEqual(["l1-run", "l2-needs", "l3-done", "l1-done", "l1-idle", "l2-run", "l3-needs"]);
   });
 });

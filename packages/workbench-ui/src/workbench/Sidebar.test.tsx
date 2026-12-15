@@ -376,7 +376,7 @@ describe("rebuilt destination sidebars", () => {
     },
   );
 
-  it("matches the attention indicator to the searched rows and puts approval ahead of running", async () => {
+  it("matches the attention indicator to searched top-level rows, excludes level-2+ subagents from filters, and puts approval ahead of running", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50 });
     try {
@@ -384,25 +384,58 @@ describe("rebuilt destination sidebars", () => {
       await screen.findByRole("treeitem", { name: /^完善仓库 Wiki 工作台，Codex/ });
       const filters = within(screen.getByRole("group", { name: "按状态筛选" }));
       const needs = filters.getByRole("button", { name: "需要你" });
+      const progress = filters.getByRole("button", { name: "进行中" });
+      const done = filters.getByRole("button", { name: "已完成" });
+      const all = filters.getByRole("button", { name: "全部" });
       const search = screen.getByRole("textbox", { name: "筛选 Agent 或工作区" });
 
+      // Status filters show only level-1 Agents — never level-2 or level-3 child Agents.
+      fireEvent.click(needs);
+      expect(screen.getByRole("treeitem", { name: /^完善仓库 Wiki 工作台，Codex/ })).toBeTruthy();
+      expect(screen.getByRole("treeitem", { name: /^审阅渲染器订阅清理/ })).toBeTruthy();
+      expect(screen.queryByRole("treeitem", { name: /源码引用校验/ })).toBeNull();
+
+      fireEvent.click(progress);
+      expect(screen.getByRole("treeitem", { name: /^验证虚拟列表滚动修复/ })).toBeTruthy();
+      expect(screen.queryByRole("treeitem", { name: /检查清理路径/ })).toBeNull();
+
+      fireEvent.click(done);
+      expect(screen.getByRole("treeitem", { name: /^复核主题预设对比度/ })).toBeTruthy();
+      expect(screen.queryByRole("treeitem", { name: /双语链接对齐/ })).toBeNull();
+      expect(screen.queryByRole("treeitem", { name: /审计事件退订测试/ })).toBeNull();
+      expect(screen.queryByRole("treeitem", { name: /核对 StrictMode 双挂载/ })).toBeNull();
+
+      fireEvent.click(all);
+
+      // Workspace search shows matching level-1 rows without flattening level-2/level-3 subagents.
       fireEvent.change(search, { target: { value: "渲染器实验" } });
       expect(needs.querySelector(".sb-seg-dot")).toBeTruthy();
       expect(screen.getByRole("treeitem", { name: /^审阅渲染器订阅清理/ })).toBeTruthy();
+      expect(screen.queryByRole("treeitem", { name: /检查清理路径/ })).toBeNull();
+      expect(screen.queryByRole("treeitem", { name: /核对 StrictMode 双挂载/ })).toBeNull();
+
+      // Searching a level-2 or level-3 subagent title does not surface child rows.
       fireEvent.change(search, { target: { value: "双语链接对齐" } });
+      expect(needs.querySelector(".sb-seg-dot")).toBeNull();
+      expect(screen.queryByRole("treeitem", { name: /双语链接对齐/ })).toBeNull();
+
+      // Searching a non-needs level-1 Agent clears the attention dot and keeps workspace/project counts accurate.
+      fireEvent.change(search, { target: { value: "复核主题预设对比度" } });
       expect(needs.querySelector(".sb-seg-dot")).toBeNull();
       const projectRow = screen.getByRole("treeitem", { name: "Ramulus" });
       const workspaceRow = screen.getByRole("treeitem", { name: "主检出，Ramulus" });
       expect(projectRow.querySelector(".ws-count")?.textContent).toBe("1");
       expect(workspaceRow.querySelector(".ws-count")?.textContent).toBe("1");
+
       fireEvent.change(search, { target: { value: "完善仓库 Wiki 工作台" } });
       expect(needs.querySelector(".sb-seg-dot")).toBeTruthy();
 
-      fireEvent.click(filters.getByRole("button", { name: "进行中" }));
+      fireEvent.click(progress);
       expect(screen.queryByRole("treeitem", { name: /^完善仓库 Wiki 工作台，Codex/ })).toBeNull();
       fireEvent.click(needs);
       const row = screen.getByRole("treeitem", { name: /^完善仓库 Wiki 工作台，Codex/ });
       expect(row.querySelector('.amark[data-state="waiting"]')).toBeTruthy();
+      expect(screen.queryByRole("treeitem", { name: /源码引用校验/ })).toBeNull();
     } finally {
       store.stop();
       client.dispose();

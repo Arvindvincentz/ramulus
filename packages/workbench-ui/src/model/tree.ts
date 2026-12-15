@@ -106,6 +106,11 @@ export function compareAgents(
   }
 }
 
+/** Returns whether an Agent is a top-level (level-1) tree node rather than a nested child Agent. */
+export function isTopLevelAgent(agent: Agent, byId: ReadonlyMap<string, Agent>): boolean {
+  return !agent.parentId || !byId.has(agent.parentId);
+}
+
 export function indexAgents(
   agents: readonly Agent[],
   sort: AgentSort = DEFAULT_AGENT_SORT,
@@ -119,9 +124,9 @@ export function indexAgents(
   const crossKids = new Map<string, CrossKidEntry[]>();
   const roots = new Map<string, Agent[]>();
   for (const a of agents) {
-    const parent = a.parentId ? byId.get(a.parentId) : undefined;
-    const map = parent ? kids : roots;
-    const k = parent ? parent.id : (rootWorkspaces?.get(a.id) ?? a.workspaceId);
+    const topLevel = isTopLevelAgent(a, byId);
+    const map = topLevel ? roots : kids;
+    const k = topLevel ? (rootWorkspaces?.get(a.id) ?? a.workspaceId) : (a.parentId as string);
     const list = map.get(k);
     if (list) list.push(a);
     else map.set(k, [a]);
@@ -442,18 +447,6 @@ export function formatWorkspacePath(raw: string): string {
   }
   if (parts.length <= 3) return homeCompact;
   return `…/${parts.slice(-2).join("/")}`;
-}
-
-/** Flattened Agents of a Workspace (depth-first) with their ancestor titles, for status-filtered views. */
-export function flatAgents(idx: AgentIndex, wsId: string, showArchived: boolean): { agent: Agent; path: string[] }[] {
-  const out: { agent: Agent; path: string[] }[] = [];
-  const walk = (a: Agent, path: string[]) => {
-    if (a.archived && !showArchived) return;
-    out.push({ agent: a, path });
-    for (const k of idx.kids.get(a.id) ?? []) walk(k, [...path, a.title]);
-  };
-  for (const r of idx.roots.get(wsId) ?? []) walk(r, []);
-  return out;
 }
 
 export function rootOf(idx: AgentIndex, id: string): Agent | undefined {
