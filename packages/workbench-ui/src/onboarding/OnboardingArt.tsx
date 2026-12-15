@@ -52,7 +52,7 @@ export function WelcomeHeroArt({
   return (
     <div className={`ob-hero-canvas${isPhone ? " is-compact" : ""}`} data-profile={effectiveProfile}>
       <div className="ob-hero-stage-card">
-        <svg className="ob-hero-svg" viewBox="0 0 460 288" aria-hidden="true">
+        <svg className="ob-hero-svg" viewBox={isPhone ? "102 14 256 260" : "0 0 460 288"} aria-hidden="true">
           <defs>
             <radialGradient id={`${uid}-aura`} cx="50%" cy="46%" r="54%">
               <stop offset="0%" stopColor="var(--brand-accent)" stopOpacity="0.11" />
@@ -74,11 +74,18 @@ export function WelcomeHeroArt({
           </defs>
 
           {/* Subtle architectural studio ambient field & hairline guides */}
-          <ellipse className="ob-hero-aura" cx="230" cy="144" rx="206" ry="120" fill={`url(#${uid}-aura)`} />
+          <ellipse
+            className="ob-hero-aura"
+            cx="230"
+            cy="144"
+            rx={isPhone ? 116 : 206}
+            ry={isPhone ? 114 : 120}
+            fill={`url(#${uid}-aura)`}
+          />
           <rect
-            x="22"
+            x={isPhone ? 116 : 22}
             y="18"
-            width="416"
+            width={isPhone ? 228 : 416}
             height="252"
             rx="30"
             fill="none"
@@ -86,9 +93,32 @@ export function WelcomeHeroArt({
             strokeOpacity="0.52"
             strokeWidth="1"
           />
-          <line x1="12" y1="144" x2="22" y2="144" stroke="var(--border)" strokeOpacity="0.65" strokeWidth="1" />
-          <line x1="438" y1="144" x2="448" y2="144" stroke="var(--border)" strokeOpacity="0.65" strokeWidth="1" />
-          <ellipse className="ob-hero-shadow" cx="230" cy="250" rx="146" ry="11" fill={`url(#${uid}-shadow)`} />
+          <line
+            x1={isPhone ? 106 : 12}
+            y1="144"
+            x2={isPhone ? 116 : 22}
+            y2="144"
+            stroke="var(--border)"
+            strokeOpacity="0.65"
+            strokeWidth="1"
+          />
+          <line
+            x1={isPhone ? 344 : 438}
+            y1="144"
+            x2={isPhone ? 354 : 448}
+            y2="144"
+            stroke="var(--border)"
+            strokeOpacity="0.65"
+            strokeWidth="1"
+          />
+          <ellipse
+            className="ob-hero-shadow"
+            cx="230"
+            cy="256"
+            rx={isPhone ? 88 : 146}
+            ry="10"
+            fill={`url(#${uid}-shadow)`}
+          />
 
           {/* Profile-accurate architectural miniature Workbench */}
           {effectiveProfile === "phone" ? (
@@ -1113,7 +1143,7 @@ export function CompanionSanctuaryArt({
         <CompanionAvatar
           appearance={appearance}
           state={pose}
-          size={compact ? 72 : 82}
+          size={compact ? 58 : 82}
           glow={enabled}
           patted={patted}
           motion="hero"
