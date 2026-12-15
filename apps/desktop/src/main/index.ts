@@ -1411,6 +1411,9 @@ handle("ramulus:desktop-export-diagnostics", async (win) => {
 
 handle("ramulus:desktop-updater-status", () => updaterController.status());
 handle("ramulus:desktop-updater-check", () => updaterController.check());
+handle("ramulus:desktop-updater-download", (_win, channel: string, version: string) =>
+  updaterController.download(channel, version),
+);
 handle("ramulus:desktop-updater-install", () => updaterController.install());
 handle("ramulus:desktop-updater-dismiss", () => updaterController.dismiss());
 
@@ -1845,6 +1848,9 @@ function shouldAutoRecoverFailedRestart(status: LocalHostStatus | null): status 
       op?.action === "restart" &&
       op.settled &&
       op.outcome === "failed" &&
+      !op.steps.some(
+        (step) => step.failure || /insufficient disk space|SQLITE_FULL|ENOSPC/i.test(step.message ?? ""),
+      ) &&
       !recoveredFailedRestartOpIds.has(op.id),
   );
 }
@@ -1854,7 +1860,10 @@ async function awaitLocalHostOperation(initialOp: LocalHostOperation): Promise<L
   let deadline = pollStart + 35_000;
   let current = initialOp;
   const isMigrating = (op: LocalHostOperation) =>
-    op.steps.some((step) => step.state === "starting" && Boolean(step.message && /migrat|backup/i.test(step.message)));
+    op.steps.some(
+      (step) =>
+        step.state === "starting" && Boolean(step.migration || (step.message && /migrat|backup/i.test(step.message))),
+    );
   if (isMigrating(current)) deadline = Math.max(deadline, pollStart + 310_000);
   while (!current.settled && !quitting && Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 200));

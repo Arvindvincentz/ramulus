@@ -55,11 +55,11 @@ The packaged CLI keeps its `cli/main.mjs` entry together with its `cli/chunks/` 
 
 ## Software updates
 
-Settings › About & Updates offers Stable and Beta, three update modes, and a seven-day pause. Automatic installs a downloaded installer when the app quits. Ask before installing downloads in the background and waits for an explicit restart. Manual checks only run on request. A check started from Settings bypasses the background schedule and pause. The managed Host keeps running when Desktop exits. Its existing idle-gated upgrade handles the Host version shipped in the new installation.
+In **Settings › About & Updates**, **Check for updates** only looks for a release, even during a seven-day pause or in Automatic mode. Review the version, notes and package size when available, then choose **Download**. Save edited files before restarting. The managed Host stays up when Desktop exits and upgrades separately when idle.
 
-The background check starts at least one minute after launch and runs at most once per 12 hours on Stable or six hours on Beta. Normal downloads surface a reminder after 24 hours. Important downloads surface immediately. Dismissing the reminder is remembered for that release. Settings continues to show the downloaded update and its install action.
+New profiles default to **Notify me**. Desktop checks in the background and offers the update immediately. **Automatic** downloads releases found by scheduled checks and installs on quit. **Manual** only checks on request. Existing saved modes are respected. **Later** silences the reminder for that channel, version and urgency and prevents installation on quit. The release remains available in Settings. The tray opens the same page.
 
-Tray actions open About & Updates to show check progress or review a downloaded release. The tray panel respects dismissed reminders. The update card links to the release notes and lets users restart after saving any edited files.
+A first background check can run one minute after launch. Successful checks are normally four hours apart on Stable and two hours apart on Beta. A failed check retries after 15 minutes. A pending release is checked again on launch. Checking a release manually keeps its download under your control on subsequent polls.
 
 Vite bundles the Desktop dependencies into `out/`. Before packaging, the electron-builder hook checks the entries and their imports, then skips copying the workspace dependency tree into `app.asar`. The Host loads its native modules from `resources/host/node_modules`.
 

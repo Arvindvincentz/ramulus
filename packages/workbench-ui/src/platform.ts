@@ -165,6 +165,9 @@ export interface DesktopUpdateStatus {
   currentVersion: string;
   availableVersion?: string | null;
   progressPercent?: number | null;
+  checkedAt?: number;
+  downloadBytes?: number;
+  downloadFailed?: boolean;
   message?: string | null;
   channel: "stable" | "beta";
   urgency?: "normal" | "important";
@@ -200,6 +203,7 @@ export interface WorkbenchDesktopShellAdapter {
   updater: {
     status(): Promise<DesktopUpdateStatus>;
     check(): Promise<DesktopUpdateStatus>;
+    download?(channel: DesktopUpdateStatus["channel"], version: string): Promise<DesktopUpdateStatus>;
     install(): Promise<boolean>;
     dismiss?(): Promise<DesktopUpdateStatus>;
     onStatus(listener: (status: DesktopUpdateStatus) => void): () => void;

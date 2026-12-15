@@ -741,6 +741,7 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.desktop.exportDiagnostics()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.status()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.check()).rejects.toThrow("untrusted sender");
+      await expect(bridge.desktop.updater.download?.("stable", "1.0.0")).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.install()).rejects.toThrow("untrusted sender");
       await expect(bridge.desktop.updater.dismiss?.()).rejects.toThrow("untrusted sender");
       await expect(bridge.consumePendingDeepLinks()).rejects.toThrow("untrusted sender");
@@ -962,7 +963,7 @@ describe("Desktop renderer bridge", () => {
       launchAtLogin: true,
       quickEntryShortcut: "CmdOrCtrl+Shift+Space",
       updateChannel: "beta",
-      updateMode: "auto",
+      updateMode: "notify",
       updatePausedUntil: 0,
       showTrayCount: true,
       keepAwakeMode: "off",

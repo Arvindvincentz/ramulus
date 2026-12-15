@@ -175,6 +175,16 @@ describe("Desktop Host updates", () => {
 
   afterEach(() => sessionStorage.removeItem("ramulus.maintenance.desktop-test"));
 
+  it("shows the storage shortfall before shutdown and waits for a reviewed restart", async () => {
+    const manager = mount(
+      async () => baseline,
+      makeStatus({ upgradeBlock: { failure: "storage_full", space: { requiredMiB: 1500, availableMiB: 1400 } } }),
+    );
+    expect(await screen.findByText(/Free up 100 MiB.*1,500 MiB.*1,400 MiB/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeTruthy();
+    expect(manager.apply).not.toHaveBeenCalled();
+  });
+
   it("only checks on demand, defaults to idle, and cancels the original update without another restart", async () => {
     const current = makeStatus();
     const request = vi.fn(async (command: HostMaintenanceCommand): Promise<HostMaintenanceStatus> => {

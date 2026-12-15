@@ -410,7 +410,9 @@ const createFixtureLocalHost = (
               action: "start",
               state: "failed",
               instanceId: "11111111-2216-4690-8c59-9edb0e139f05",
-              ...(downMode === "storage_full" ? { failure: "storage_full" as const } : {}),
+              ...(downMode === "storage_full"
+                ? { failure: "storage_full" as const, space: { requiredMiB: 4200, availableMiB: 3600 } }
+                : {}),
               message:
                 downMode === "storage_full"
                   ? "Insufficient disk space for SQLite migration"
@@ -630,32 +632,41 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
   };
   const requestedState = params.get("updateState");
   let updateStatus: DesktopUpdateStatus =
-    requestedState === "downloading"
+    requestedState === "available"
       ? {
-          state: "downloading",
-          currentVersion: "0.9.0",
-          availableVersion: "1.0.0",
-          progressPercent: 42,
+          state: "available",
+          currentVersion: "0.1.0",
+          availableVersion: "0.1.1",
           channel: prefs.updateChannel,
+          downloadBytes: 179844272,
+          shouldNotify: true,
         }
-      : requestedState === "downloaded"
+      : requestedState === "downloading"
         ? {
-            state: "downloaded",
+            state: "downloading",
             currentVersion: "0.9.0",
             availableVersion: "1.0.0",
+            progressPercent: 42,
             channel: prefs.updateChannel,
           }
-        : requestedState === "unsupported"
+        : requestedState === "downloaded"
           ? {
-              state: "unsupported",
-              currentVersion: "0.0.0",
+              state: "downloaded",
+              currentVersion: "0.9.0",
+              availableVersion: "1.0.0",
               channel: prefs.updateChannel,
             }
-          : {
-              state: "idle",
-              currentVersion: "0.1.0",
-              channel: prefs.updateChannel,
-            };
+          : requestedState === "unsupported"
+            ? {
+                state: "unsupported",
+                currentVersion: "0.0.0",
+                channel: prefs.updateChannel,
+              }
+            : {
+                state: "idle",
+                currentVersion: "0.1.0",
+                channel: prefs.updateChannel,
+              };
   const listeners = new Set<(status: DesktopUpdateStatus) => void>();
   const emit = (next: DesktopUpdateStatus) => {
     updateStatus = next;
@@ -684,6 +695,15 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
       },
       async check() {
         emit({ ...updateStatus, state: "not_available" });
+        return updateStatus;
+      },
+      async download(channel, version) {
+        if (channel === updateStatus.channel && version === updateStatus.availableVersion)
+          emit({ ...updateStatus, state: "downloaded" });
+        return updateStatus;
+      },
+      async dismiss() {
+        emit({ ...updateStatus, shouldNotify: false });
         return updateStatus;
       },
       async install() {

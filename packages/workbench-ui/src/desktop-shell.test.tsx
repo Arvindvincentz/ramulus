@@ -55,6 +55,7 @@ function createMockDesktopHarness(opts?: {
   const updateTrayState = vi.fn(async (_state: DesktopTrayState) => {});
   const openQuickEntry = vi.fn(async () => {});
   const installUpdate = vi.fn(async () => true);
+  const downloadUpdate = vi.fn(async () => updateStatus);
   const checkUpdate = vi.fn(async () => {
     updateStatus = { ...updateStatus, state: "not_available" };
     for (const l of updateListeners) l(updateStatus);
@@ -94,6 +95,7 @@ function createMockDesktopHarness(opts?: {
       updater: {
         status: vi.fn(async () => updateStatus),
         check: checkUpdate,
+        download: downloadUpdate,
         install: installUpdate,
         dismiss: async () => {
           updateStatus = { ...updateStatus, shouldNotify: false };
@@ -143,7 +145,15 @@ function createMockDesktopHarness(opts?: {
 
   return {
     platform,
-    spies: { setBadgeCount, updateTrayState, openQuickEntry, installUpdate, checkUpdate, setPreferences },
+    spies: {
+      setBadgeCount,
+      updateTrayState,
+      openQuickEntry,
+      installUpdate,
+      downloadUpdate,
+      checkUpdate,
+      setPreferences,
+    },
     emitMenu(action: DesktopMenuAction) {
       for (const listener of menuListeners) listener(action);
     },
@@ -223,6 +233,22 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
       fireEvent.click(within(dlg).getByRole("button", { name: "检查更新" }));
       await waitFor(() => expect(harness.spies.checkUpdate).toHaveBeenCalledTimes(1));
       await within(dlg).findByText("已是最新版本");
+      act(() =>
+        harness.emitUpdate({
+          state: "available",
+          channel: "beta",
+          currentVersion: "0.9.0",
+          availableVersion: "1.0.0",
+          releaseSummary: "Restore reconnect",
+          downloadBytes: 178000000,
+        }),
+      );
+      const download = await within(dlg).findByRole("button", { name: /下载.*178/ });
+      expect(harness.spies.downloadUpdate).not.toHaveBeenCalled();
+      expect(within(dlg).queryByText("重启并更新")).toBeNull();
+      fireEvent.click(download);
+      expect(harness.spies.downloadUpdate).toHaveBeenCalledWith("beta", "1.0.0");
+      expect(harness.spies.installUpdate).not.toHaveBeenCalled();
 
       // Emit downloading progress -> shows percentage + progressbar
       act(() => {

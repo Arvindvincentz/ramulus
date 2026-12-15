@@ -140,21 +140,62 @@ function snapshotPath(file: string, record: Upgrade) {
   return join(record.directory, `${basename(file)}.pre-v${record.from}.${record.owner}.${record.id}.bak`);
 }
 
-export function checkUpgradeCapacity(
+// v30–33 leave conversation items and their search trees intact. When the
+// conservative estimate would block the upgrade, measure all OTHER trees,
+// including indexes and FTS shadow tables. CROSS JOIN keeps dbstat constrained
+// to one named tree at a time. Unknown plans retain the full rebuild budget.
+function rebuildBytes(db: Database.Database, live: number) {
+  const row = db
+    .prepare(`
+    SELECT sum(d.pgsize) AS bytes FROM sqlite_schema AS s CROSS JOIN dbstat AS d
+    WHERE s.rootpage > 0 AND s.tbl_name <> 'items' AND s.tbl_name NOT GLOB 'conv_fts*'
+      AND d.name = s.name AND d.aggregate = 1
+  `)
+    .get() as { bytes: number | null };
+  const size = row.bytes;
+  return size && Number.isSafeInteger(size) && size > 0 ? Math.min(size, live) : live;
+}
+
+function checkUpgradeCapacity(
+  db: Database.Database,
   file: string,
   backupDir: string | null,
-  available?: OpenDbOptions["availableBytes"],
+  current: number,
+  target: number,
+  options: OpenDbOptions = {},
 ) {
+  const historyUnchanged = !options.migrations && current >= 29 && target <= 33;
   const dbDir = dirname(file);
-  const size = statSync(file).size + (existsSync(`${file}-wal`) ? statSync(`${file}-wal`).size : 0);
-  const backupBytes = backupDir ? Math.ceil(size * 1.15) + 32 * MiB : 0;
-  // Main-file growth, WAL and temporary table/index rebuilds share this budget.
-  const growth = 3 * size + 32 * MiB;
+  // A WAL can contain many revisions of one page. Read one committed view, including
+  // uncheckpointed pages, without walking any tables or checkpointing a live Host.
+  const { pages, unused, bytes } = db
+    .prepare(
+      "SELECT page_count AS pages, freelist_count AS unused, page_size AS bytes FROM pragma_page_count, pragma_freelist_count, pragma_page_size",
+    )
+    .get() as { pages: number; unused: number; bytes: number };
+  const live = (pages - unused) * bytes;
+  if (!Number.isSafeInteger(live) || live <= 0 || unused < 0 || !Number.isSafeInteger(pages * bytes))
+    throw new Error("Cannot verify SQLite migration page counts");
+  // VACUUM INTO omits free pages. Keep room for a live copy each for main-file
+  // growth, WAL and temporary rebuilds, plus any outstanding main-file extension.
+  const backupBytes = backupDir ? Math.ceil(live * 1.15) + 32 * MiB : 0;
+  const checkpoint = Math.max(0, pages * bytes - statSync(file).size);
+  const growth = live + checkpoint + 32 * MiB;
   const shared = backupDir && statSync(backupDir).dev === statSync(dbDir).dev;
-  const check = (dir: string, required: number) => {
+  let measured: number | undefined;
+  const check = (dir: string, base: number, includeRebuild: boolean) => {
     const fs = statfsSync(dir);
-    const free = available ? available(dir) : fs.bavail * fs.bsize;
+    const free = options.availableBytes ? options.availableBytes(dir) : fs.bavail * fs.bsize;
     if (free === null || !Number.isFinite(free)) throw new Error(`Cannot verify SQLite migration space in ${dir}`);
+    if (
+      includeRebuild &&
+      historyUnchanged &&
+      free < base + 2 * live &&
+      measured === undefined &&
+      db.prepare("SELECT sqlite_compileoption_used('ENABLE_DBSTAT_VTAB')").pluck().get() === 1
+    )
+      measured = rebuildBytes(db, live);
+    const required = base + (includeRebuild ? 2 * (measured ?? live) : 0);
     if (free < required)
       throw new Error(
         "Insufficient disk space in " +
@@ -163,11 +204,16 @@ export function checkUpgradeCapacity(
           Math.ceil(required / MiB) +
           " MiB, available " +
           Math.floor(free / MiB) +
-          " MiB). Free space or move RAMULUS_DB_BACKUP_DIR to another volume.",
+          " MiB). " +
+          (shared
+            ? "Free space or move RAMULUS_DB_BACKUP_DIR to another volume."
+            : dir === dbDir
+              ? "Free space on the database volume."
+              : "Free space on the backup volume (RAMULUS_DB_BACKUP_DIR)."),
       );
   };
-  check(dbDir, growth + (shared ? backupBytes : 0));
-  if (backupDir && backupDir !== dbDir) check(backupDir, backupBytes + (shared ? growth : 0));
+  check(dbDir, growth + (shared ? backupBytes : 0), true);
+  if (backupDir && backupDir !== dbDir) check(backupDir, backupBytes + (shared ? growth : 0), !!shared);
 }
 
 function verifySnapshot(path: string, record: Upgrade) {
@@ -254,7 +300,7 @@ export function preflightUpgradeBackup(
     if (!statSync(destination).isDirectory()) throw new Error("SQLite backup destination is not a directory");
     accessSync(destination, constants.W_OK | constants.X_OK);
   }
-  checkUpgradeCapacity(file, destination);
+  checkUpgradeCapacity(db, file, destination, current, target);
 }
 
 export function prepareUpgrade(
@@ -296,7 +342,7 @@ export function prepareUpgrade(
   };
   if (current < target) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    checkUpgradeCapacity(file, existsSync(path) ? null : directory, options.availableBytes);
+    checkUpgradeCapacity(db, file, existsSync(path) ? null : directory, current, target, options);
   }
   if (!previous) {
     records.push(record);

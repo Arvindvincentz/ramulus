@@ -29,6 +29,7 @@ import type {
 import { hasMacSessionMismatch, readMacSession } from "./mac-session.ts";
 import { buildEnv, desktopBundle, olderBuild, selectedHostEntry } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable } from "./node-path.ts";
+import { preflightReplacement, storageFailure } from "./preflight.ts";
 import {
   candidateBuild,
   clearListenOverride,
@@ -274,6 +275,7 @@ export function createLocalHostControl(
   let authentication: ReturnType<LocalHostControl["connection"]> | undefined;
   let cachedConnection: CachedConnection | null = null;
   let cacheEpoch = 0;
+  let blocked: { instance: string; revision: string; reason: NonNullable<LocalHostStatus["upgradeBlock"]> } | undefined;
 
   interface PendingSessionHandoffReview {
     review: LocalHostReview;
@@ -693,9 +695,15 @@ export function createLocalHostControl(
       }
     }
 
+    // Recover actionable details from old supervisors that only forwarded stderr.
+    for (const step of result.operation?.steps ?? []) {
+      if (step.state === "failed" && step.message && !step.space) Object.assign(step, storageFailure(step.message));
+    }
     // A maintenance switch can complete while this Desktop process stays open.
     const verified = refreshSelection();
     const localCandidate = verified ? candidateBuild(config) : null;
+    if (blocked && blocked.instance === result.instance?.id && blocked.revision === localCandidate?.revision)
+      result.upgradeBlock = blocked.reason;
     const older = !!localCandidate && olderBuild(localCandidate.entry, result.instance?.version, !!bundle);
     if (!verified || (older && result.candidate?.entry === localCandidate?.entry)) {
       result.candidate = null;
@@ -915,6 +923,33 @@ export function createLocalHostControl(
     }
   }
 
+  async function checkClientHandoff(target: LocalHostStatus, build: LocalHostBuild) {
+    selectInstalled(true);
+    const current = candidateBuild(config);
+    if (!target.instance?.managed || current?.entry !== build.entry || current.revision !== build.revision)
+      throw new Error("The reviewed replacement entry changed");
+    const probeEnv = stripEphemeralDesktopEnv(sanitizeTempDirEnv(await resolveUserShellEnv(env)));
+    try {
+      await preflightReplacement({
+        config,
+        build,
+        env: probeEnv,
+        runtime: resolveSupervisorRuntime(config.node, probeEnv, Boolean(options?.preferBundledNode)),
+        runningVersion: target.instance.version,
+        expectedHostId: target.instance.hostId,
+      });
+      blocked = undefined;
+    } catch (error) {
+      const reason = storageFailure(String(error));
+      blocked = {
+        instance: target.instance.id,
+        revision: build.revision,
+        reason: reason.failure ? reason : { failure: "database_check" },
+      };
+      throw error;
+    }
+  }
+
   async function replaceSupervisorClientSide(
     found: Discovery,
     status: LocalHostStatus,
@@ -925,7 +960,7 @@ export function createLocalHostControl(
       localCandidate: LocalHostBuild | null;
     },
   ): Promise<LocalHostDeferRestartResult | null> {
-    const obs = await observe(config);
+    let obs = await observe(config);
     if (
       obs.kind !== "connected" ||
       !status.instance?.managed ||
@@ -935,13 +970,22 @@ export function createLocalHostControl(
       olderBuild(opts.localCandidate.entry, obs.instance.version, !!bundle)
     )
       return null;
-    const idle = obs.activeAgents === 0 && obs.pendingAgents === 0 && (obs.busyJobs ?? 0) === 0;
-    if (idle) {
-      // A legacy or expired-login supervisor cannot validate the handoff for us.
-      selectInstalled(true);
-      const current = candidateBuild(config);
-      if (current?.entry !== opts.localCandidate.entry || current.revision !== opts.localCandidate.revision)
+    const isIdle = () =>
+      obs.kind === "connected" && obs.activeAgents === 0 && obs.pendingAgents === 0 && (obs.busyJobs ?? 0) === 0;
+    if (isIdle()) {
+      await checkClientHandoff(status, opts.localCandidate);
+      // The probe runs in a separate process. Work may have arrived in the meantime.
+      const fresh = await observe(config);
+      if (
+        fresh.kind !== "connected" ||
+        fresh.instance.id !== obs.instance.id ||
+        fresh.instance.hostId !== obs.instance.hostId
+      )
         return null;
+      obs = fresh;
+    }
+    if (isIdle()) {
+      if (candidateBuild(config)?.revision !== opts.localCandidate.revision) return null;
       const stopped = await stopManagedSupervisor(found);
       if (!stopped) {
         return {
@@ -1330,7 +1374,10 @@ export function createLocalHostControl(
       const review = await request<LocalHostReview>(await ensureSupervisor(), "/review", { action });
       if (action === "restart") {
         const currentFound = discovery();
-        if (currentFound && (await hasMacSessionMismatch(currentFound.securitySessionId))) {
+        if (
+          currentFound &&
+          (!currentFound.hostDbPreflight || (await hasMacSessionMismatch(currentFound.securitySessionId)))
+        ) {
           saveClientSessionReview(review, currentFound.pid);
         }
       }
@@ -1340,7 +1387,7 @@ export function createLocalHostControl(
       syncConfigBaseUrl();
       if (!serviceId(review?.id)) throw new Error("Invalid local Host review ID");
       const found = discovery();
-      if (found && (await hasMacSessionMismatch(found.securitySessionId))) {
+      if (found && (!found.hostDbPreflight || (await hasMacSessionMismatch(found.securitySessionId)))) {
         const saved = readClientSessionReview(review.id, found.pid);
         if (saved) {
           const existingOp = readJournal(config.home).operations[review.id];
@@ -1352,6 +1399,9 @@ export function createLocalHostControl(
             clearClientSessionReview(review.id);
             throw new Error("Review expired. Review the current instance again");
           }
+          const candidate = saved.review.target.candidate;
+          if (!candidate) throw new Error("Missing reviewed replacement");
+          await checkClientHandoff(saved.review.target, candidate);
           const currentStatus = await readStatusUncached(false);
           const obs = await observe(config);
           if (
@@ -1389,7 +1439,7 @@ export function createLocalHostControl(
     async deferRestart(req) {
       syncConfigBaseUrl();
       const found = discovery();
-      if (found && (await hasMacSessionMismatch(found.securitySessionId))) {
+      if (found && (!found.hostDbPreflight || (await hasMacSessionMismatch(found.securitySessionId)))) {
         const reason = req?.reason === "build_outdated" ? "build_outdated" : "operator";
         const trigger = req?.trigger === "auto" ? "auto" : "operator";
         const status = await readStatusInternal(false);
@@ -1408,7 +1458,7 @@ export function createLocalHostControl(
         const replaced = await replaceSupervisorClientSide(found, status, {
           reason,
           trigger,
-          idPrefix: "session-handoff",
+          idPrefix: found.hostDbPreflight ? "session-handoff" : "legacy-handoff",
           localCandidate,
         });
         if (!replaced) {
@@ -1449,7 +1499,7 @@ export function createLocalHostControl(
       const found = discovery();
       if (!found) return;
       try {
-        await request(found, "/config", { autoUpgradeWatch: autoUpgradeWatchEnabled });
+        await request(found, "/config", { autoUpgradeWatch: autoUpgradeWatchEnabled && !!found.hostDbPreflight });
       } catch {
         // Older supervisor instances do not implement /config; ignore gracefully.
       }
@@ -1495,7 +1545,7 @@ export function createLocalHostControl(
       ) {
         return null;
       }
-      if (legacySupervisor || supervisorSessionMismatch) {
+      if (legacySupervisor || supervisorSessionMismatch || !found.hostDbPreflight) {
         // Never delegate a restart to a legacy supervisor (lacks handoff / migrationStartTimeout)
         // or a supervisor bound to a stale macOS GUI login session (children spawned by the old
         // supervisor inherit its dead Mach bootstrap namespace). Replace it from this live client
@@ -1503,7 +1553,7 @@ export function createLocalHostControl(
         return replaceSupervisorClientSide(found, status, {
           reason: "build_outdated",
           trigger: "auto",
-          idPrefix: legacySupervisor ? "legacy-handoff" : "session-handoff",
+          idPrefix: !legacySupervisor && supervisorSessionMismatch ? "session-handoff" : "legacy-handoff",
           localCandidate,
         });
       }

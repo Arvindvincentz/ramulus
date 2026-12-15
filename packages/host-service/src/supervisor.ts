@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -12,12 +12,11 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { promisify, stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 import type { HostMaintenanceOperation, HostMaintenanceReview } from "@ramulus/core";
 import type {
   LocalHostAction,
@@ -35,7 +34,6 @@ import type {
 import { DESKTOP_HOST_PROTOCOL } from "./index.ts";
 import { readMacSession } from "./mac-session.ts";
 import { compatibleTarget, Maintenance, type MaintenanceTarget } from "./maintenance.ts";
-import { ReleaseError } from "./maintenance-feed.ts";
 import { confirmMaintenance, idleLimit, type MaintenanceRequest } from "./maintenance-ipc.ts";
 import {
   type BuildSwitch,
@@ -50,6 +48,7 @@ import {
   verifySwitch,
 } from "./maintenance-releases.ts";
 import { canonicalizeNodeExecutable, isVersionedNodePath } from "./node-path.ts";
+import { preflightReplacement, storageFailure } from "./preflight.ts";
 import {
   candidateBuild,
   type Discovery,
@@ -889,71 +888,19 @@ class Supervisor {
   // binaries without the command still perform their authoritative checks under lease.
   private async checkReplacement(build: LocalHostBuild, expectedHostId?: string, selected?: VerifiedBuild) {
     const reviewed = this.journal.managed;
-    const current = () => candidateBuild({ ...this.config, entry: build.entry })?.revision === build.revision;
-    if (!current()) throw new Error("The reviewed replacement entry changed");
-    if (!selected && olderBuild(build.entry, reviewed?.version, !!this.config.desktopEntry))
-      throw new Error("Refusing an older Host build");
-    // A deferred update may have been staged hours ago. Verify the whole selected tree
-    // before executing even the read-only database check.
-    const verified = verifiedHostTarget(this.config, build, selected);
-    const expectedVersion = verified?.version ?? (this.config.desktopEntry ? desktopVersion(build.entry) : undefined);
-    if (!(await readFile(build.entry)).includes("--preflight-host-db")) {
-      if (this.config.desktopEntry || selected) throw new ReleaseError("integrity");
-      return;
-    }
     const env = stripEphemeralDesktopEnv(sanitizeTempDirEnv(process.env));
-    const runtime = this.resolveRuntimeNode(env);
-    const options = {
-      cwd: this.config.home,
-      timeout: 15_000,
-      maxBuffer: 32 * 1024,
-      windowsHide: true,
-      env: {
-        ...env,
-        ...(selected || this.config.desktopEntry ? buildEnv(build.entry) : {}),
-        RAMULUS_HOME: this.config.home,
-        RAMULUS_MANAGED_HOST_ID: expectedHostId ?? reviewed?.hostId,
-        ELECTRON_RUN_AS_NODE: runtime.electronAsNode ? "1" : undefined,
-      },
-    };
-    // A Host and supervisor are separate entry points. An older Electron must be able to
-    // load both before we give up the working child or the service lease.
-    const nextSupervisor = join(dirname(build.entry), "supervisor.mjs");
-    const probeSupervisor =
-      this.config.desktopEntry &&
-      (nextSupervisor !== this.startupSupervisorEntry ||
-        fileRevision(nextSupervisor) !== this.startupSupervisorRevision);
-    const run = promisify(execFile);
-    const [{ stdout }, supervisor] = await Promise.all([
-      run(runtime.node, [build.entry, "--preflight-host-db"], options),
-      probeSupervisor
-        ? run(runtime.node, [nextSupervisor, "--preflight-desktop-host"], options)
-            .then((result) => JSON.parse(result.stdout.trim()))
-            .catch(() => null)
-        : null,
-    ]);
-    if (
-      probeSupervisor &&
-      (supervisor?.desktopHostProtocol !== DESKTOP_HOST_PROTOCOL || supervisor.releaseVersion !== expectedVersion)
-    )
-      throw new ReleaseError("integrity");
-    const check = JSON.parse(stdout.trim());
-    if (
-      !Number.isSafeInteger(check.version) ||
-      !Number.isSafeInteger(check.target) ||
-      check.version > check.target ||
-      !current() ||
-      this.journal.managed?.id !== reviewed?.id
-    )
-      throw new Error("The reviewed replacement or database changed during preflight");
-    const metadata = {
-      releaseVersion: check.releaseVersion as string | undefined,
-      maintenanceProtocol: check.maintenanceProtocol as number | undefined,
-      desktopHostProtocol: check.desktopHostProtocol as number | undefined,
-    };
-    if (expectedVersion && !compatibleTarget(this.config, metadata, expectedVersion))
-      throw new ReleaseError("integrity");
-    return metadata;
+    const result = await preflightReplacement({
+      config: this.config,
+      build,
+      selected,
+      env,
+      runtime: this.resolveRuntimeNode(env),
+      runningVersion: reviewed?.version,
+      expectedHostId: expectedHostId ?? reviewed?.hostId,
+      runningSupervisor: { entry: this.startupSupervisorEntry, revision: this.startupSupervisorRevision },
+    });
+    if (this.journal.managed?.id !== reviewed?.id) throw new Error("Host changed during preflight");
+    return result;
   }
 
   private async confirmIdle(
@@ -2252,6 +2199,7 @@ class Supervisor {
       token: this.token,
       target: this.config.baseUrl,
       supervisorEntry: this.startupSupervisorEntry,
+      hostDbPreflight: true,
       ...(this.startupSupervisorRevision ? { supervisorRevision: this.startupSupervisorRevision } : {}),
       hostEntry: safeRealpath(this.config.entry),
       ...(process.platform === "darwin" ? { securitySessionId: session?.id ?? null, sessionLaunch: true } : {}),
@@ -2395,12 +2343,6 @@ class Supervisor {
       send(response, 404, { error: "Unknown local Host control request" });
     }
   }
-}
-
-function storageFailure(message: string): Pick<LocalHostStep, "failure"> {
-  if (/insufficient disk space|database or disk is full|ENOSPC|SQLITE_FULL/i.test(message))
-    return { failure: "storage_full" };
-  return /SQLite|backup|database|Host identity/i.test(message) ? { failure: "database_check" } : {};
 }
 
 function reserveIdle(owned: ManagedProcess) {

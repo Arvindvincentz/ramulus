@@ -434,6 +434,61 @@ describe("SQLite automatic forward migrations", () => {
     expect(statSync(path).size).toBeGreaterThan(0);
   });
 
+  it("excludes reusable pages and repeated WAL frames without omitting committed data", () => {
+    const file = join(makeTempDir("migration-live-pages-"), "host.db");
+    const writer = openDb(file, { targetVersion: 29 });
+    try {
+      writer.pragma("wal_autocheckpoint = 0");
+      writer.exec(
+        "CREATE TABLE payload(value BLOB); INSERT INTO payload VALUES(zeroblob(8388608)); DELETE FROM payload",
+      );
+      writer.pragma("wal_checkpoint(TRUNCATE)");
+      expect(statSync(file).size).toBeGreaterThan(8 * 1024 ** 2);
+      for (let i = 0; i < 20; i++) writer.exec("DELETE FROM payload; INSERT INTO payload VALUES(randomblob(524288))");
+      expect(statSync(`${file}-wal`).size).toBeGreaterThan(8 * 1024 ** 2);
+      const budget = 80 * 1024 ** 2;
+      expect(() => openDb(file, { availableBytes: () => 64 * 1024 ** 2 })).toThrow(/Insufficient disk space/);
+      const db = openDb(file, { availableBytes: () => budget });
+      const snapshot = new Database(listAppliedMigrations(db).find((m) => m.version === 30)!.backupPath!, {
+        readonly: true,
+      });
+      try {
+        expect(snapshot.pragma("user_version", { simple: true })).toBe(29);
+        expect(snapshot.prepare("SELECT hex(substr(value, 1, 32)) FROM payload").get()).toEqual(
+          db.prepare("SELECT hex(substr(value, 1, 32)) FROM payload").get(),
+        );
+      } finally {
+        snapshot.close();
+        db.close();
+      }
+    } finally {
+      writer.close();
+    }
+  });
+
+  it("reserves a full snapshot and WAL but no item rebuild for the known v29 to v33 chain", () => {
+    const file = join(makeTempDir("migration-items-"), "host.db");
+    const writer = openDb(file, { targetVersion: 29 });
+    writer.exec(`
+      INSERT INTO projects (id,name,personal,created_at) VALUES ('p','P',0,1);
+      INSERT INTO workspaces (id,project_id,host_id,name,path,archived,created_at) VALUES ('w','p','h','W','/w',0,1);
+      INSERT INTO agents (id,workspace_id,data) VALUES ('a','w','{}');
+      INSERT INTO turns (id,agent_id,idx,data) VALUES ('t','a',1,'{}');
+      INSERT INTO items (id,agent_id,turn_id,data) VALUES ('i','a','t',json_object('text',hex(zeroblob(4194304))));
+    `);
+    writer.close();
+    const limit = { targetVersion: 33, availableBytes: () => 92 * 1024 ** 2 };
+    expect(() => openDb(file, { ...limit, migrations: MIGRATIONS })).toThrow(/Insufficient disk space/);
+    expect(() => openDb(file, { ...limit, availableBytes: () => 78 * 1024 ** 2 })).toThrow(/Insufficient disk space/);
+    const upgraded = openDb(file, limit);
+    try {
+      expect(upgraded.pragma("user_version", { simple: true })).toBe(33);
+      expect(upgraded.prepare("SELECT length(data) FROM items").pluck().get()).toBeGreaterThan(8388608);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it("checks both the main database and the backup destination before migrating", () => {
     const dir = makeTempDir("migration-space-");
     const file = join(dir, "host.db");

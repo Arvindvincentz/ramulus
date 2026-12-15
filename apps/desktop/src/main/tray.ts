@@ -194,7 +194,10 @@ export function buildTrayMenuTemplate(options: {
     }
   }
 
-  const updateDownloaded = options.updateStatus?.state === "downloaded";
+  const showUpdate =
+    options.updateStatus?.state === "downloaded" ||
+    options.updateStatus?.state === "available" ||
+    options.updateStatus?.state === "downloading";
   const availableVersion = (options.updateStatus?.availableVersion ?? "").replace(/^v/i, "");
   const localHostNoticeItem: MenuItemConstructorOptions | null =
     options.localHostNotice?.kind === "host_crashed"
@@ -240,7 +243,7 @@ export function buildTrayMenuTemplate(options: {
     { type: "separator" },
     ...(localHostNoticeItem ? [localHostNoticeItem] : []),
     { label: copy.settings, click: () => options.onOpenSettings() },
-    updateDownloaded && options.onViewUpdate
+    showUpdate && options.onViewUpdate
       ? { label: copy.viewUpdate(availableVersion), click: () => options.onViewUpdate?.() }
       : { label: copy.checkUpdates, click: () => options.onCheckForUpdates() },
     { type: "separator" },

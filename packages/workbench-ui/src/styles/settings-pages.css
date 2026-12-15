@@ -2209,22 +2209,6 @@
     min-height: 44px;
   }
 }
-.desk-upd-progress {
-  margin-top: 8px;
-  width: 100%;
-  max-width: 260px;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 10%, transparent);
-  overflow: hidden;
-}
-.desk-upd-progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--brand-accent);
-  transition: width var(--motion-surface) var(--ease-standard);
-}
 .sys-diag-row {
   align-items: flex-start;
   padding: 14px 16px;

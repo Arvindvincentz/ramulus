@@ -309,6 +309,8 @@ export interface Discovery {
   securitySessionId?: string | null;
   /** Only supervisors supporting authenticated temporary Agent launchers set this. */
   sessionLaunch?: boolean;
+  /** The supervisor checks the candidate against the live database before stopping. */
+  hostDbPreflight?: boolean;
 }
 
 export interface JournalHandoff {

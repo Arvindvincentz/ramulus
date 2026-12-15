@@ -62,6 +62,7 @@ export function AboutPage({
   useEffect(() => {
     if (!desktop) return;
     let alive = true;
+    let receivedStatus = false;
     void desktop
       .getPreferences()
       .then((initial) => {
@@ -73,13 +74,14 @@ export function AboutPage({
     void desktop.updater
       .status()
       .then((st) => {
-        if (alive) {
+        if (alive && !receivedStatus) {
           ABOUT_UPDATE_STATUS_CACHE.set(desktop, st);
           setUpdateStatus(st);
         }
       })
       .catch(() => {});
     const unsub = desktop.updater.onStatus((next) => {
+      receivedStatus = true;
       if (alive) {
         ABOUT_UPDATE_STATUS_CACHE.set(desktop, next);
         setUpdateStatus(next);
@@ -139,17 +141,12 @@ export function AboutPage({
   const updState = updateStatus?.state ?? "idle";
   const paused = (updatePrefs?.updatePausedUntil ?? 0) > Date.now();
   const prefsDisabled = !updatePrefs || savingPrefs || updState === "unsupported";
-  const availableVersion = (updateStatus?.availableVersion ?? "").replace(/^v/i, "");
-  const downloadPercent =
-    typeof updateStatus?.progressPercent === "number" && Number.isFinite(updateStatus.progressPercent)
-      ? Math.max(0, Math.min(100, Math.round(updateStatus.progressPercent)))
-      : 0;
-
-  const pending = Boolean(web?.release) || updState === "downloaded";
+  const pending =
+    Boolean(web?.release) || updState === "downloaded" || updState === "available" || updState === "downloading";
   const checking = web?.state === "checking" || updState === "checking" || checkingUpdate;
   const checkFailed = web?.state === "checkFailed" || updState === "error";
   const upToDate = web?.state === "current" || updState === "not_available";
-  const mode = updatePrefs?.updateMode ?? "auto";
+  const mode = updatePrefs?.updateMode ?? "notify";
   const pauseEnd = updatePrefs?.updatePausedUntil;
   const statusText = (() => {
     if (web?.state === "checking") return t("updater.checking");
@@ -158,10 +155,6 @@ export function AboutPage({
     switch (updState) {
       case "checking":
         return t("updater.checking");
-      case "available":
-        return t("updater.available", { version: availableVersion || version });
-      case "downloading":
-        return t("updater.downloading", { percent: downloadPercent });
       case "not_available":
         return t("updater.upToDate");
       case "unsupported":
@@ -214,13 +207,16 @@ export function AboutPage({
             <span>
               {t(`about.platform.${api.platform.kind}`)}
               {hosted && ` · ${hosted.revision.slice(0, 8)}`}
+              {updateStatus?.checkedAt
+                ? ` · ${t("updater.lastChecked", { date: new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(updateStatus.checkedAt) })}`
+                : null}
             </span>
           </div>
-          {!pending && (web || desktop) && updState !== "unsupported" && (
+          {(!pending || updState === "available") && (web || desktop) && updState !== "unsupported" && (
             <button
               type="button"
               className="btn"
-              disabled={checking || updState === "downloading"}
+              disabled={checking}
               aria-busy={checking || undefined}
               onClick={web ? api.platform.webUpdates?.check : handleCheckUpdates}
             >
@@ -234,22 +230,8 @@ export function AboutPage({
             <UpdateNotice placement="settings" desktopStatus={updateStatus} />
           ) : statusText ? (
             <div className="about-update-status" role="status" data-error={checkFailed || undefined}>
-              <Icon name={upToDate ? "check" : updState === "downloading" ? "download" : "info"} cls="sm" />
-              <div>
-                {statusText}
-                {updState === "downloading" && (
-                  <div
-                    className="desk-upd-progress"
-                    role="progressbar"
-                    aria-label={t("set.desktop.updates")}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={downloadPercent}
-                  >
-                    <span className="desk-upd-progress-fill" style={{ width: `${downloadPercent}%` }} />
-                  </div>
-                )}
-              </div>
+              <Icon name={upToDate ? "check" : "info"} cls="sm" />
+              <div>{statusText}</div>
             </div>
           ) : null}
         </div>
