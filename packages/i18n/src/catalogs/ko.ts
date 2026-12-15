@@ -777,6 +777,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "thread.compactAfter": "압축 후 {n} 토큰",
   "thread.compactRange": "{before} → {after} 토큰",
   "think.doneShort": "추론 과정",
+  "think.n": "추론 {n}건",
   "duration.s": "{s}초",
   "duration.m": "{m}분",
   "duration.ms": "{m}분 {s}초",

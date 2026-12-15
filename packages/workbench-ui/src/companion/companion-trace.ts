@@ -3,13 +3,7 @@
 // by `callId`, infers semantic ToolKind & readable titles/locations, extracts token usage, and
 // projects the turn into standard Workbench `Entry[]` for unified `<ThreadView>` rendering.
 import type { CompanionPublicMessage, CompanionTurn, ItemOf, Location, ToolKind, Turn, TurnUsage } from "@ramulus/core";
-import {
-  type Activity,
-  type Entry,
-  type ToolCallItem,
-  textExcerpt,
-  type WorkStats,
-} from "../workbench/model/entries.ts";
+import { type Activity, type Entry, type ToolCallItem, textExcerpt } from "../workbench/model/entries.ts";
 
 export type TraceFilterKind = "all" | "thinking" | "tools" | "replies" | "errors";
 type NormalizedTraceStepKind = "thinking" | "tool" | "reply" | "error" | "event";
@@ -741,19 +735,13 @@ export function buildCompanionTurnThreadEntries(input: {
       };
       toolItemsForLive.push(toolItem);
       if (status === "running") lastRunningTool = toolItem;
-      const stats: WorkStats = {
-        counts: [{ kind: toolItem.toolKind, n: 1 }],
-        stepCount: 1,
-        diffStats: { add: 0, del: 0 },
-      };
-      // Emit each tool as a 1-item entry so ThreadView renders them cleanly inside one connected
+      // Emit each tool as a flat single-step entry so ThreadView renders them cleanly inside one connected
       // `.activity-stack` timeline where every step is directly scannable and 1-click expandable.
       entries.push({
-        k: "tools",
+        k: "tool",
         id: toolItem.id,
-        items: [toolItem],
+        item: toolItem,
         live: status === "running",
-        stats,
       });
       continue;
     }

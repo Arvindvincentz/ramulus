@@ -1,7 +1,9 @@
-// Maps core conversation Items to the thread's multi-level entries:
-// user · prose · think · tools · plan · approval · question · fail · note · unknownTurn · live,
-// plus Level-0 turn work folds (`Worked for ...`) containing Level-1 commentary & Level-2 step clusters,
-// and seamless optimistic send/timer continuity from the moment the user hits Send.
+// Maps core conversation Items to a flat, unified 2-level thread model:
+// user · prose · think · tool · process · plan · approval · question · fail · note · unknownTurn · live,
+// where contiguous reasoning/tool runs of 2+ steps group into one chronological ProcessGroup (both
+// live and settled, with zero second-level cluster nesting), single steps stay flat without wrappers,
+// intermediate prose & first-class cards remain visible on the main timeline, and optimistic sends
+// maintain seamless key & timer continuity from the instant the user hits Send.
 import {
   type AttachmentRef,
   type FileDiff,
@@ -110,14 +112,10 @@ export interface OptimisticSend {
   steer?: boolean;
 }
 
-type FoldableStepEntry = Extract<Entry, { k: "think" | "tools" }>;
-
-/** Level-1 blocks inside an expanded Level-0 turn work summary (`Worked for ...`). */
-export type FoldBlock =
-  | { kind: "prose"; entry: Extract<Entry, { k: "prose" }> }
-  | { kind: "single"; entry: FoldableStepEntry }
-  | { kind: "cluster"; id: string; entries: FoldableStepEntry[]; stats: WorkStats }
-  | { kind: "entry"; entry: Extract<Entry, { k: "plan" | "question" | "note" }> };
+/** Chronological step inside a unified Level-1 process group (`think` or `tool_call`). */
+export type ProcessStep =
+  | { k: "think"; id: string; item: ItemOf<"reasoning">; seconds: number | null; preview: string | null }
+  | { k: "tool"; id: string; item: ToolCallItem };
 
 export type Entry =
   | {
@@ -131,7 +129,21 @@ export type Entry =
     }
   | { k: "prose"; id: string; item: ItemOf<"agent_message">; foot: TurnFoot | null }
   | { k: "think"; id: string; item: ItemOf<"reasoning">; seconds: number | null; preview: string | null }
-  | { k: "tools"; id: string; items: ToolCallItem[]; live: boolean; stats: WorkStats }
+  | { k: "tool"; id: string; item: ToolCallItem; live: boolean }
+  | {
+      k: "process";
+      id: string;
+      turnId: string;
+      steps: ProcessStep[];
+      stats: WorkStats;
+      reasoningCount: number;
+      /** True while this segment is the active frontier of a running turn. */
+      active: boolean;
+      /** True while at least one step inside this segment is actively running/streaming. */
+      live: boolean;
+      /** Wall-clock seconds scoped strictly to this segment once settled (null while active or indeterminate). */
+      seconds: number | null;
+    }
   | { k: "plan"; id: string; item: ItemOf<"plan"> }
   | { k: "approval"; id: string; item: ItemOf<"permission_request"> }
   | { k: "question"; id: string; item: ItemOf<"question"> }
@@ -156,18 +168,9 @@ export type Entry =
       reasoning?: ItemOf<"reasoning">;
       startedAt: number;
       stats: WorkStats;
+      /** True when the immediately preceding entry already renders this active tool/thought detail live. */
+      detailVisibleAbove?: boolean;
       optimistic?: boolean;
-    }
-  | {
-      k: "fold";
-      id: string;
-      turnId: string;
-      entries: Entry[];
-      blocks: FoldBlock[];
-      reasoningCount: number;
-      counts: VerbCount[];
-      stats: WorkStats;
-      seconds: number | null;
     };
 
 /** Stable React key preserving component identity across optimistic → confirmed handoff. */
@@ -354,7 +357,7 @@ export function diffCounts(d: FileDiff): DiffStats {
   return result;
 }
 
-function summarizeToolCalls(items: readonly ToolCallItem[]): WorkStats {
+export function summarizeToolCalls(items: readonly ToolCallItem[]): WorkStats {
   const counts = new Map<ToolKind, number>();
   let add = 0;
   let del = 0;
@@ -375,15 +378,10 @@ function summarizeToolCalls(items: readonly ToolCallItem[]): WorkStats {
   return { counts: ordered, stepCount: items.length, diffStats: { add, del } };
 }
 
-function statsOfEntries(entries: readonly Entry[]): WorkStats {
+function statsOfSteps(steps: readonly ProcessStep[]): WorkStats {
   const tools: ToolCallItem[] = [];
-  for (const e of entries) {
-    if (e.k === "tools") tools.push(...e.items);
-    else if (e.k === "fold") {
-      for (const sub of e.entries) {
-        if (sub.k === "tools") tools.push(...sub.items);
-      }
-    }
+  for (const s of steps) {
+    if (s.k === "tool") tools.push(s.item);
   }
   if (!tools.length) return EMPTY_STATS;
   return summarizeToolCalls(tools);
@@ -457,57 +455,96 @@ export function activityOf(items: readonly Item[], turn?: Pick<Turn, "retryNotic
   return { kind: "working" };
 }
 
-function isFoldableEntry(e: Entry): boolean {
-  switch (e.k) {
-    case "think":
-    case "tools":
-    case "plan":
+/** Next non-human item timestamp after `fromIndex`; returns `{ at, blockedBySteer }` so human pauses never inflate durations. */
+function nextAgentBoundary(items: readonly Item[], fromIndex: number): { at: number | null; blockedBySteer: boolean } {
+  for (let j = fromIndex + 1; j < items.length; j++) {
+    const cand = items[j];
+    if (!cand) continue;
+    if (cand.kind === "user_message" || (cand.kind === "follow_up" && cand.status === "admitted")) {
+      return { at: null, blockedBySteer: true };
+    }
+    if (cand.kind === "follow_up") continue;
+    if (cand.kind === "note" && isHiddenSystemNote(cand)) continue;
+    return { at: cand.createdAt, blockedBySteer: false };
+  }
+  return { at: null, blockedBySteer: false };
+}
+
+function entryCreatedAt(entry: Entry): number | null {
+  switch (entry.k) {
+    case "user":
     case "prose":
-      return true;
-    case "note":
-      return !e.compaction;
+    case "think":
+    case "tool":
+    case "plan":
+    case "approval":
     case "question":
-      return e.item.status !== "pending";
-    default:
-      return false;
+    case "fail":
+    case "note":
+    case "agentReport":
+    case "crossQuestion":
+    case "worktreeOp":
+    case "computerActivity":
+    case "forkMarker":
+    case "carriedContext":
+      return entry.item.createdAt;
+    case "delegation":
+    case "subagent":
+      return entry.items[0]?.createdAt ?? null;
+    case "process":
+      return entry.steps[0]?.item.createdAt ?? null;
+    case "turnEnd":
+    case "unknownTurn":
+    case "live":
+      return entry.turn.endedAt ?? entry.turn.startedAt;
   }
 }
 
-/** Organizes a folded turn's pre-answer trace into Level-1 commentary, standalone steps & Level-2 clusters. */
-function buildFoldBlocks(run: readonly Entry[]): FoldBlock[] {
-  const blocks: FoldBlock[] = [];
-  let pending: FoldableStepEntry[] = [];
-
-  const flush = () => {
-    if (!pending.length) return;
-    const atomicSteps = pending.reduce((n, x) => n + (x.k === "tools" ? x.items.length : 1), 0);
-    if (atomicSteps === 1 && pending[0]) {
-      blocks.push({ kind: "single", entry: pending[0] });
-    } else if (pending[0]) {
-      blocks.push({
-        kind: "cluster",
-        id: `cluster:${pending[0].id}`,
-        entries: pending,
-        stats: statsOfEntries(pending),
-      });
-    }
-    pending = [];
-  };
-
-  for (const e of run) {
-    if (e.k === "think" || e.k === "tools") {
-      pending.push(e);
-      continue;
-    }
-    flush();
-    if (e.k === "prose") {
-      blocks.push({ kind: "prose", entry: e });
-    } else if (e.k === "plan" || e.k === "question" || e.k === "note") {
-      blocks.push({ kind: "entry", entry: e });
+function hasWorkEntryAfterAnswer(entries: readonly Entry[], answerIndex: number): boolean {
+  for (let i = answerIndex + 1; i < entries.length; i++) {
+    const e = entries[i];
+    if (!e) continue;
+    switch (e.k) {
+      case "user":
+      case "think":
+      case "tool":
+      case "process":
+      case "plan":
+      case "delegation":
+      case "subagent":
+      case "worktreeOp":
+      case "computerActivity":
+      case "agentReport":
+      case "crossQuestion":
+        return true;
+      case "approval":
+      case "question":
+        if (e.item.status === "pending") return true;
+        break;
+      default:
+        break;
     }
   }
-  flush();
-  return blocks;
+  return false;
+}
+
+function isLiveDetailVisibleAbove(prev: Entry | undefined, activity: Activity): boolean {
+  if (!prev) return false;
+  if (activity.kind === "thinking") {
+    if (prev.k === "think" && prev.item.streaming) return true;
+    if (prev.k === "process" && prev.active && prev.steps.some((s) => s.k === "think" && s.item.streaming)) {
+      return true;
+    }
+  } else if (activity.kind === "tool") {
+    if (prev.k === "tool" && prev.live) return true;
+    if (prev.k === "process" && prev.active && prev.steps.some((s) => s.k === "tool" && s.item.status === "running")) {
+      return true;
+    }
+    if (prev.k === "subagent" && prev.items.some((s) => s.status === "running")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const RAMULUS_CLI_PREFIX =
@@ -564,7 +601,7 @@ function turnEntries(
   reconciledItemCommands?: ReadonlyMap<string, string>,
 ): Entry[] {
   const effectiveStart = resolveEffectiveTurnStart(turn, overrides);
-  const out: Entry[] = [];
+  const raw: Entry[] = [];
   const postTurnMarkers: Entry[] = [];
   let firstStepSeen = false;
   let reconciledUserAssigned = false;
@@ -597,7 +634,7 @@ function turnEntries(
             ? `opt-user:${reconciledCommandId}`
             : undefined;
         if (reconciledKey && !reconciledItemCmd) reconciledUserAssigned = true;
-        out.push({
+        raw.push({
           k: "user",
           id: it.id,
           ...(reconciledKey ? { reconciledKey } : {}),
@@ -609,15 +646,18 @@ function turnEntries(
       }
       case "agent_message":
         firstStepSeen = true;
-        out.push({ k: "prose", id: it.id, item: it, foot: null });
+        raw.push({ k: "prose", id: it.id, item: it, foot: null });
         break;
       case "reasoning": {
-        const next = items[i + 1];
-        const endAt = next?.createdAt ?? (!it.streaming ? turn.endedAt : null);
+        const boundary = nextAgentBoundary(items, i);
+        const endAt = boundary.at ?? (!it.streaming && !boundary.blockedBySteer ? turn.endedAt : null);
         const startAt = !firstStepSeen ? Math.min(it.createdAt, effectiveStart) : it.createdAt;
-        const seconds = !it.streaming && endAt ? Math.max(1, Math.round((endAt - startAt) / 1000)) : null;
+        const seconds =
+          !it.streaming && endAt !== null && endAt >= startAt
+            ? Math.max(1, Math.round((endAt - startAt) / 1000))
+            : null;
         firstStepSeen = true;
-        out.push({ k: "think", id: it.id, item: it, seconds, preview: textExcerpt(it.text, false, 96) });
+        raw.push({ k: "think", id: it.id, item: it, seconds, preview: textExcerpt(it.text, false, 96) });
         break;
       }
       case "tool_call": {
@@ -625,38 +665,31 @@ function turnEntries(
           break;
         }
         firstStepSeen = true;
-        const prev = out[out.length - 1];
-        if (prev?.k === "tools") {
-          prev.items.push(it);
-          prev.live ||= it.status === "running";
-        } else {
-          out.push({
-            k: "tools",
-            id: it.id,
-            items: [it],
-            live: it.status === "running",
-            stats: EMPTY_STATS,
-          });
-        }
+        raw.push({
+          k: "tool",
+          id: it.id,
+          item: it,
+          live: it.status === "running",
+        });
         break;
       }
       case "plan":
         firstStepSeen = true;
-        out.push({ k: "plan", id: it.id, item: it });
+        raw.push({ k: "plan", id: it.id, item: it });
         break;
       case "permission_request":
         if (it.status === "pending") {
           firstStepSeen = true;
-          out.push({ k: "approval", id: it.id, item: it });
+          raw.push({ k: "approval", id: it.id, item: it });
         }
         break;
       case "question":
         firstStepSeen = true;
-        out.push({ k: "question", id: it.id, item: it });
+        raw.push({ k: "question", id: it.id, item: it });
         break;
       case "error":
         firstStepSeen = true;
-        out.push({
+        raw.push({
           k: "fail",
           id: it.id,
           item: it,
@@ -665,67 +698,60 @@ function turnEntries(
         break;
       case "note":
         if (isHiddenSystemNote(it)) break;
-        out.push({ k: "note", id: it.id, item: it, compaction: parseCompactionNote(it.text) });
+        raw.push({ k: "note", id: it.id, item: it, compaction: parseCompactionNote(it.text) });
         break;
       case "delegation": {
         firstStepSeen = true;
         // Coalesce sibling delegations of the same coordinationId within a turn even when
-        // separated by silent work steps (tools/think/worktreeOp), while never merging across
+        // separated by silent work steps (tool/think/worktreeOp), while never merging across
         // prose, notes (e.g. Context compacted), reports, questions, approvals, or errors.
         let matchIdx = -1;
-        for (let j = out.length - 1; j >= 0; j--) {
-          const candidate = out[j];
+        for (let j = raw.length - 1; j >= 0; j--) {
+          const candidate = raw[j];
           if (!candidate) continue;
           if (candidate.k === "delegation" && candidate.items[0]?.coordinationId === it.coordinationId) {
             matchIdx = j;
             break;
           }
-          if (candidate.k !== "tools" && candidate.k !== "think" && candidate.k !== "worktreeOp") {
+          if (candidate.k !== "tool" && candidate.k !== "think" && candidate.k !== "worktreeOp") {
             break;
           }
         }
         if (matchIdx >= 0) {
-          const existing = out[matchIdx] as Extract<Entry, { k: "delegation" }>;
+          const existing = raw[matchIdx] as Extract<Entry, { k: "delegation" }>;
           existing.items.push(it);
-          if (matchIdx < out.length - 1) {
-            out.splice(matchIdx, 1);
-            const left = out[matchIdx - 1];
-            const right = out[matchIdx];
-            if (left?.k === "tools" && right?.k === "tools") {
-              left.items.push(...right.items);
-              left.live ||= right.live;
-              out.splice(matchIdx, 1);
-            }
-            out.push(existing);
+          if (matchIdx < raw.length - 1) {
+            raw.splice(matchIdx, 1);
+            raw.push(existing);
           }
         } else {
-          out.push({ k: "delegation", id: it.id, items: [it] });
+          raw.push({ k: "delegation", id: it.id, items: [it] });
         }
         break;
       }
       case "agent_report":
         firstStepSeen = true;
-        out.push({ k: "agentReport", id: it.id, item: it });
+        raw.push({ k: "agentReport", id: it.id, item: it });
         break;
       case "cross_question":
         firstStepSeen = true;
-        out.push({ k: "crossQuestion", id: it.id, item: it });
+        raw.push({ k: "crossQuestion", id: it.id, item: it });
         break;
       case "worktree_op":
         firstStepSeen = true;
-        out.push({ k: "worktreeOp", id: it.id, item: it });
+        raw.push({ k: "worktreeOp", id: it.id, item: it });
         break;
       case "computer_activity":
         firstStepSeen = true;
-        out.push({ k: "computerActivity", id: it.id, item: it });
+        raw.push({ k: "computerActivity", id: it.id, item: it });
         break;
       case "subagent": {
         firstStepSeen = true;
-        const prev = out[out.length - 1];
+        const prev = raw[raw.length - 1];
         if (prev?.k === "subagent") {
           prev.items.push(it);
         } else {
-          out.push({ k: "subagent", id: it.id, items: [it] });
+          raw.push({ k: "subagent", id: it.id, items: [it] });
         }
         break;
       }
@@ -736,7 +762,7 @@ function turnEntries(
         if (it.switchMeta) {
           postTurnMarkers.push({ k: "carriedContext", id: it.id, item: it });
         } else {
-          out.push({ k: "carriedContext", id: it.id, item: it });
+          raw.push({ k: "carriedContext", id: it.id, item: it });
         }
         break;
       case "follow_up":
@@ -748,15 +774,95 @@ function turnEntries(
     }
   }
 
-  // O(K) pass: compute WorkStats once per contiguous tool_call group.
-  for (const entry of out) {
-    if (entry.k === "tools") entry.stats = summarizeToolCalls(entry.items);
+  // Pass 2: group every contiguous run of 2+ reasoning/tool_call steps into one flat ProcessGroup
+  // (identical structure while running and once settled); leave single steps flat without wrappers.
+  const out: Entry[] = [];
+  let hadWorkBefore = false;
+  for (let i = 0; i < raw.length; ) {
+    const cur = raw[i] as Entry;
+    if (cur.k !== "think" && cur.k !== "tool") {
+      if (cur.k !== "user" && cur.k !== "carriedContext" && cur.k !== "forkMarker") {
+        hadWorkBefore = true;
+      }
+      out.push(cur);
+      i++;
+      continue;
+    }
+    const runStart = i;
+    const steps: ProcessStep[] = [];
+    while (i < raw.length) {
+      const cand = raw[i];
+      if (!cand || (cand.k !== "think" && cand.k !== "tool")) break;
+      if (cand.k === "think") {
+        steps.push({ k: "think", id: cand.id, item: cand.item, seconds: cand.seconds, preview: cand.preview });
+      } else {
+        steps.push({ k: "tool", id: cand.id, item: cand.item });
+      }
+      i++;
+    }
+    const isFirstWorkSegment = !hadWorkBefore;
+    hadWorkBefore = true;
+    if (steps.length === 1) {
+      out.push(raw[runStart] as Entry);
+      continue;
+    }
+    const firstStep = steps[0] as ProcessStep;
+    const lastStep = steps[steps.length - 1] as ProcessStep;
+    const stats = statsOfSteps(steps);
+    const reasoningCount = steps.reduce((n, s) => n + (s.k === "think" ? 1 : 0), 0);
+    const live = steps.some(
+      (s) => (s.k === "think" && s.item.streaming) || (s.k === "tool" && s.item.status === "running"),
+    );
+    const isTrailing = i === raw.length;
+    const active = turn.status === "running" && (live || isTrailing);
+
+    let seconds: number | null = null;
+    if (!active) {
+      const segStart = isFirstWorkSegment
+        ? Math.min(firstStep.item.createdAt, effectiveStart)
+        : firstStep.item.createdAt;
+      let maxToolCompletedAt: number | null = null;
+      for (const step of steps) {
+        if (step.k === "tool" && step.item.completedAt != null) {
+          maxToolCompletedAt =
+            maxToolCompletedAt === null ? step.item.completedAt : Math.max(maxToolCompletedAt, step.item.completedAt);
+        }
+      }
+      const nextEntry = raw[i];
+      const nextBoundaryAt =
+        nextEntry && nextEntry.k !== "user" ? entryCreatedAt(nextEntry) : !nextEntry ? turn.endedAt : null;
+      const lastCompleted = lastStep.k === "tool" ? (lastStep.item.completedAt ?? null) : null;
+      const endAt =
+        lastCompleted !== null
+          ? Math.max(maxToolCompletedAt ?? lastCompleted, lastCompleted)
+          : (nextBoundaryAt ?? maxToolCompletedAt ?? lastStep.item.createdAt);
+      if (
+        endAt !== null &&
+        endAt >= segStart &&
+        (endAt > segStart || nextBoundaryAt !== null || maxToolCompletedAt !== null)
+      ) {
+        seconds = Math.max(1, Math.round((endAt - segStart) / 1000));
+      }
+    }
+
+    out.push({
+      k: "process",
+      id: `proc:${firstStep.id}`,
+      turnId: turn.id,
+      steps,
+      stats,
+      reasoningCount,
+      active,
+      live,
+      seconds,
+    });
   }
 
   if (turn.status === "running") {
     const reconciledKey = reconciledCommandId ? `opt-live:${reconciledCommandId}` : undefined;
     const activity = activityOf(items, turn);
     const reasoning = activity.kind === "thinking" ? items.findLast((item) => item.kind === "reasoning") : undefined;
+    const detailVisibleAbove = isLiveDetailVisibleAbove(out[out.length - 1], activity);
     out.push({
       k: "live",
       id: `live:${turn.id}`,
@@ -766,6 +872,7 @@ function turnEntries(
       ...(reasoning ? { reasoning } : {}),
       startedAt: effectiveStart,
       stats: statsOfItems(items),
+      ...(detailVisibleAbove ? { detailVisibleAbove: true } : {}),
     });
     if (postTurnMarkers.length > 0) out.push(...postTurnMarkers);
     return out;
@@ -776,7 +883,7 @@ function turnEntries(
     return out;
   }
 
-  // The turn's answer: its last prose with nothing pending after it carries the closing foot.
+  // The turn's closing answer: its last prose with no substantive execution work after it carries the foot.
   let answer = -1;
   for (let i = out.length - 1; i >= 0; i--) {
     const e = out[i] as Entry;
@@ -787,10 +894,8 @@ function turnEntries(
   }
   const hasFailCard = out.some((entry) => entry.k === "fail");
   const hideDuplicateFailStatus = turn.status === "failed" && hasFailCard;
-  const pendingAfter =
-    answer >= 0 &&
-    out.slice(answer + 1).some((e) => (e.k === "approval" || e.k === "question") && e.item.status === "pending");
-  if (answer >= 0 && !pendingAfter) {
+  const workAfterAnswer = answer >= 0 && hasWorkEntryAfterAnswer(out, answer);
+  if (answer >= 0 && !workAfterAnswer) {
     const e = out[answer] as Extract<Entry, { k: "prose" }>;
     e.foot = {
       latest: latestTurn,
@@ -804,31 +909,6 @@ function turnEntries(
     out.push({ k: "turnEnd", id: `end:${turn.id}`, turn });
   }
 
-  // Roll the pre-answer execution trace into a Level-0 multi-level disclosure (`Worked for ...`)
-  // whenever the turn ran tools, plans, or multiple phases; leave a single pure-reasoning step flat.
-  if (answer > 0) {
-    let start = answer;
-    while (start > 0 && isFoldableEntry(out[start - 1] as Entry)) start--;
-    const run = out.slice(start, answer);
-    const stats = statsOfEntries(run);
-    const hasRichProcess = stats.stepCount > 0 || run.length > 1 || run.some((x) => x.k === "plan" || x.k === "prose");
-    if (run.length > 0 && hasRichProcess) {
-      const answerAt = (out[answer] as Extract<Entry, { k: "prose" }>).item.createdAt;
-      const endedAt = turn.endedAt ?? answerAt;
-      const seconds = Math.max(1, Math.round((endedAt - effectiveStart) / 1000));
-      out.splice(start, run.length, {
-        k: "fold",
-        id: `fold:${turn.id}`,
-        turnId: turn.id,
-        entries: run,
-        blocks: buildFoldBlocks(run),
-        reasoningCount: run.reduce((n, entry) => n + (entry.k === "think" ? 1 : 0), 0),
-        counts: stats.counts,
-        stats,
-        seconds,
-      });
-    }
-  }
   if (postTurnMarkers.length > 0) out.push(...postTurnMarkers);
   return out;
 }
@@ -1147,9 +1227,29 @@ export function sameEntry(a: Entry, b: Entry): boolean {
       const o = b as typeof a;
       return a.item === o.item && a.seconds === o.seconds && a.preview === o.preview;
     }
-    case "tools": {
+    case "tool": {
       const o = b as typeof a;
-      return a.live === o.live && a.items.length === o.items.length && a.items.every((item, i) => item === o.items[i]);
+      return a.live === o.live && a.item === o.item;
+    }
+    case "process": {
+      const o = b as typeof a;
+      return (
+        a.turnId === o.turnId &&
+        a.active === o.active &&
+        a.live === o.live &&
+        a.seconds === o.seconds &&
+        a.reasoningCount === o.reasoningCount &&
+        sameStats(a.stats, o.stats) &&
+        a.steps.length === o.steps.length &&
+        a.steps.every((step, i) => {
+          const other = o.steps[i];
+          if (!other || step.k !== other.k || step.id !== other.id) return false;
+          if (step.k === "think" && other.k === "think") {
+            return step.item === other.item && step.seconds === other.seconds && step.preview === other.preview;
+          }
+          return step.item === other.item;
+        })
+      );
     }
     case "plan":
       return a.item === (b as typeof a).item;
@@ -1192,19 +1292,10 @@ export function sameEntry(a: Entry, b: Entry): boolean {
         a.startedAt === o.startedAt &&
         a.optimistic === o.optimistic &&
         a.reconciledKey === o.reconciledKey &&
+        a.detailVisibleAbove === o.detailVisibleAbove &&
         a.reasoning?.id === o.reasoning?.id &&
         sameActivity(a.activity, o.activity) &&
         sameStats(a.stats, o.stats)
-      );
-    }
-    case "fold": {
-      const o = b as typeof a;
-      return (
-        a.turnId === o.turnId &&
-        a.seconds === o.seconds &&
-        sameStats(a.stats, o.stats) &&
-        a.entries.length === o.entries.length &&
-        a.entries.every((sub, i) => sameEntry(sub, o.entries[i] as Entry))
       );
     }
   }

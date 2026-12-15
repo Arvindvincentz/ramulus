@@ -418,14 +418,18 @@ describe("Stream previews, reasoning peeks, QueueDock, and Companion excerpts st
       const { container } = view;
       const thinkPreview = container.querySelector(".act-preview")?.textContent ?? "";
       const peekLines = container.querySelector(".think-peek-lines")?.textContent ?? "";
-      const liveDetail = container.querySelector(".live-detail")?.textContent ?? "";
+      const liveEntry = entries.find((e) => e.k === "live");
+      const liveActivityPreview =
+        liveEntry?.k === "live" && liveEntry.activity.kind === "thinking" ? (liveEntry.activity.preview ?? "") : "";
 
       expect(thinkPreview).toBe("Checking markdown renderer");
       expect(peekLines).not.toContain("**");
       expect(peekLines).not.toContain("`");
       expect(peekLines).toContain("Inspecting markdown.tsx and flanking rules");
-      expect(liveDetail).not.toContain("**");
-      expect(liveDetail).toContain("Inspecting markdown.tsx and flanking rules");
+      expect(liveActivityPreview).not.toContain("**");
+      expect(liveActivityPreview).toContain("Inspecting markdown.tsx and flanking rules");
+      // Live detail text is suppressed in DOM when the same streaming Think peek is already directly above.
+      expect(container.querySelector(".live-detail")).toBeNull();
       // User bubble also rendered bold code without leaking **
       expect(container.querySelector(".bubble")?.textContent).not.toContain("**");
       expect(container.querySelector(".bubble strong code")?.textContent).toBe("markdown.tsx");

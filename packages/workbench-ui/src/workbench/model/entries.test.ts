@@ -102,11 +102,13 @@ describe("item → entry mapping", () => {
       prose("t1"),
     ];
     const e = buildEntries([turn("t1", 1, "completed")], items);
-    expect(e.map((x) => x.k)).toEqual(["user", "fold", "prose"]);
-    const fold = e[1];
-    expect(fold?.k === "fold" && fold.stats.stepCount).toBe(2);
-    expect(fold?.k === "fold" && fold.reasoningCount).toBe(1);
-    expect(fold?.k === "fold" && fold.counts).toEqual([
+    expect(e.map((x) => x.k)).toEqual(["user", "process", "prose"]);
+    const proc = e[1];
+    expect(proc?.k === "process" && proc.active).toBe(false);
+    expect(proc?.k === "process" && proc.steps).toHaveLength(3);
+    expect(proc?.k === "process" && proc.stats.stepCount).toBe(2);
+    expect(proc?.k === "process" && proc.reasoningCount).toBe(1);
+    expect(proc?.k === "process" && proc.stats.counts).toEqual([
       { kind: "read", n: 1 },
       { kind: "execute", n: 1 },
     ]);
@@ -142,25 +144,38 @@ describe("item → entry mapping", () => {
     expect(parseCompactionNote("Note: Context compacted")).toBeNull();
   });
 
-  it("keeps compaction visible between work segments on a completed turn", () => {
-    const note: Item = { ...base("t1"), kind: "note", text: "Context compacted: summary" };
+  it("keeps compaction visible between work segments on a completed turn and folds each multi-step segment independently", () => {
+    const note: Item = { ...base("t1", 3000), kind: "note", text: "Context compacted: summary" };
     const entries = buildEntries(
       [turn("t1", 1, "completed")],
-      [user("t1"), think("t1"), tool("t1"), note, tool("t1"), prose("t1")],
+      [user("t1"), think("t1", 1000), tool("t1"), note, tool("t1"), prose("t1", false, 8000)],
     );
-    expect(entries.map((e) => e.k)).toEqual(["user", "think", "tools", "note", "fold", "prose"]);
-    expect(entries[3]?.k === "note" && entries[3].compaction?.summary).toBe("summary");
+    expect(entries.map((e) => e.k)).toEqual(["user", "process", "note", "tool", "prose"]);
+    expect(entries[1]?.k === "process" && entries[1].steps).toHaveLength(2);
+    expect(entries[1]?.k === "process" && entries[1].seconds).toBe(2);
+    expect(entries[2]?.k === "note" && entries[2].compaction?.summary).toBe("summary");
   });
 
-  it("groups consecutive tool calls and keeps a running turn unfolded with a live row", () => {
+  it("groups contiguous reasoning/tool steps into a unified process during a live turn and marks live activity overlap", () => {
     const items = [user("t1"), tool("t1"), tool("t1", "running", "execute"), prose("t1", true)];
     const e = buildEntries([turn("t1", 1, "running")], items);
-    expect(e.map((x) => x.k)).toEqual(["user", "tools", "prose", "live"]);
-    const tools = e[1];
-    expect(tools?.k === "tools" && tools.items.length).toBe(2);
-    expect(tools?.k === "tools" && tools.live).toBe(true);
+    expect(e.map((x) => x.k)).toEqual(["user", "process", "prose", "live"]);
+    const proc = e[1];
+    expect(proc?.k === "process" && proc.steps.length).toBe(2);
+    expect(proc?.k === "process" && proc.active).toBe(true);
+    expect(proc?.k === "process" && proc.live).toBe(true);
     const live = e[3];
     expect(live?.k === "live" && live.activity.kind).toBe("replying");
+    expect(live?.k === "live" && Boolean(live.detailVisibleAbove)).toBe(false);
+
+    // When a running tool is already visible in the active process above, live marks detailVisibleAbove = true.
+    const activeToolEntries = buildEntries(
+      [turn("t2", 2, "running")],
+      [user("t2"), think("t2"), tool("t2", "running", "execute")],
+    );
+    expect(activeToolEntries.map((x) => x.k)).toEqual(["user", "process", "live"]);
+    const activeLive = activeToolEntries[2];
+    expect(activeLive?.k === "live" && activeLive.detailVisibleAbove).toBe(true);
   });
 
   it("returns to working after a reply stops streaming and gives active work and prompts priority", () => {
@@ -185,21 +200,30 @@ describe("item → entry mapping", () => {
     expect(activityOf([reply, think("t1")]).kind).toBe("working");
   });
 
-  it("folds a completed turn with a failed tool into a work summary without aggregating failure counts", () => {
+  it("folds a completed turn with a failed tool into a flat process without aggregating failure counts", () => {
     const e = buildEntries([turn("t1", 1, "completed")], [user("t1"), think("t1"), tool("t1", "failed"), prose("t1")]);
-    expect(e.map((x) => x.k)).toEqual(["user", "fold", "prose"]);
-    const fold = e[1];
-    expect(fold?.k === "fold" && fold.stats.stepCount).toBe(1);
-    expect(fold?.k === "fold" && "failedCount" in fold.stats).toBe(false);
-    expect(fold?.k === "fold" && fold.blocks.map((b) => b.kind)).toEqual(["cluster"]);
+    expect(e.map((x) => x.k)).toEqual(["user", "process", "prose"]);
+    const proc = e[1];
+    expect(proc?.k === "process" && proc.stats.stepCount).toBe(1);
+    expect(proc?.k === "process" && "failedCount" in proc.stats).toBe(false);
+    expect(proc?.k === "process" && proc.steps.map((s) => s.k)).toEqual(["think", "tool"]);
   });
 
-  it("keeps a single pure-reasoning step flat instead of double-wrapping", () => {
-    const e = buildEntries([turn("t1", 1, "completed")], [user("t1"), think("t1"), prose("t1")]);
-    expect(e.map((x) => x.k)).toEqual(["user", "think", "prose"]);
+  it("keeps a single pure-reasoning or single tool step flat without wrapping", () => {
+    const singleThink = buildEntries([turn("t1", 1, "completed")], [user("t1"), think("t1"), prose("t1")]);
+    expect(singleThink.map((x) => x.k)).toEqual(["user", "think", "prose"]);
+
+    const singleTool = buildEntries([turn("t2", 2, "completed")], [user("t2"), tool("t2"), prose("t2")]);
+    expect(singleTool.map((x) => x.k)).toEqual(["user", "tool", "prose"]);
+
+    const pureTwoProse = buildEntries(
+      [turn("t3", 3, "completed")],
+      [user("t3"), prose("t3", false, 2000), prose("t3", false, 5000)],
+    );
+    expect(pureTwoProse.map((x) => x.k)).toEqual(["user", "prose", "prose"]);
   });
 
-  it("groups interleaved commentary prose, standalone tools and multi-step clusters inside a fold", () => {
+  it("keeps intermediate commentary prose visible on the main timeline and folds adjacent multi-step process runs separately", () => {
     const items = [
       user("t1"),
       tool("t1", "completed", "execute"),
@@ -210,9 +234,38 @@ describe("item → entry mapping", () => {
       prose("t1", false, 8000),
     ];
     const e = buildEntries([turn("t1", 1, "completed")], items);
-    expect(e.map((x) => x.k)).toEqual(["user", "fold", "prose"]);
-    const fold = e[1];
-    expect(fold?.k === "fold" && fold.blocks.map((b) => b.kind)).toEqual(["single", "prose", "cluster"]);
+    expect(e.map((x) => x.k)).toEqual(["user", "tool", "prose", "process", "prose"]);
+    const proc = e[3];
+    expect(proc?.k === "process" && proc.steps.map((s) => s.k)).toEqual(["tool", "tool", "think"]);
+    expect(proc?.k === "process" && proc.seconds).toBe(6);
+  });
+
+  it("computes Think duration against the next agent boundary without charging mid-turn human steer pauses", () => {
+    const steer: Item = {
+      ...base("t1", 120_000),
+      kind: "user_message",
+      text: "Also check tests",
+      mentions: [],
+    };
+    const items = [user("t1"), think("t1", 1000), steer, prose("t1", false, 125_000)];
+    const e = buildEntries([turn("t1", 1, "completed")], items);
+    const thinkEntry = e.find((x) => x.k === "think");
+    expect(thinkEntry?.k === "think" && thinkEntry.seconds).toBeNull();
+  });
+
+  it("folds trailing multi-step process on failed/interrupted turns and places turnEnd after trailing work", () => {
+    const tFail = turn("t-fail", 1, "failed", "Command exited with 1");
+    const items = [
+      user("t-fail"),
+      prose("t-fail", false, 2000),
+      tool("t-fail", "completed", "read"),
+      tool("t-fail", "failed", "execute"),
+    ];
+    const e = buildEntries([tFail], items);
+    expect(e.map((x) => x.k)).toEqual(["user", "prose", "process", "turnEnd"]);
+    const midProse = e[1];
+    expect(midProse?.k === "prose" && midProse.foot).toBeNull();
+    expect(e[2]?.k === "process" && e[2].active).toBe(false);
   });
 
   it("projects an optimistic user bubble and immediate sending live row with preserved start timestamp", () => {
@@ -241,7 +294,7 @@ describe("item → entry mapping", () => {
     expect(pendingQuestions(items)).toHaveLength(1);
   });
 
-  it("omits resolved permission requests from thread entries and folds without splitting tool runs", () => {
+  it("omits resolved permission requests from thread entries and folds without splitting process runs", () => {
     const running = buildEntries(
       [turn("t1", 1, "running")],
       [
@@ -253,21 +306,18 @@ describe("item → entry mapping", () => {
         tool("t1", "running", "execute"),
       ],
     );
-    expect(running.map((x) => x.k)).toEqual(["user", "tools", "live"]);
-    const tools = running[1];
-    expect(tools?.k === "tools" && tools.items).toHaveLength(2);
+    expect(running.map((x) => x.k)).toEqual(["user", "process", "live"]);
+    const proc = running[1];
+    expect(proc?.k === "process" && proc.steps).toHaveLength(2);
 
     const completed = buildEntries([turn("t2", 2, "completed")], [user("t2"), approval("t2", "answered"), prose("t2")]);
     expect(completed.map((x) => x.k)).toEqual(["user", "prose"]);
 
-    const folded = buildEntries(
+    const singleToolCompleted = buildEntries(
       [turn("t3", 3, "completed")],
       [user("t3"), tool("t3", "completed", "execute"), approval("t3", "answered"), prose("t3")],
     );
-    expect(folded.map((x) => x.k)).toEqual(["user", "fold", "prose"]);
-    const fold = folded[1];
-    expect(fold?.k === "fold" && fold.entries.some((x) => x.k === "approval")).toBe(false);
-    expect(fold?.k === "fold" && fold.blocks.map((b) => b.kind)).toEqual(["single"]);
+    expect(singleToolCompleted.map((x) => x.k)).toEqual(["user", "tool", "prose"]);
   });
 
   it("renders unknown turns and abnormal/failed turn ends while omitting manual stop notices", () => {
@@ -296,11 +346,11 @@ describe("item → entry mapping", () => {
       "user",
       "unknownTurn",
       "user",
-      "tools",
+      "tool",
       "user",
-      "tools",
+      "tool",
       "user",
-      "tools",
+      "tool",
       "turnEnd",
       "user",
       "note",

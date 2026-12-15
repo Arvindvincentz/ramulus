@@ -1187,6 +1187,55 @@
   line-height: var(--leading-prose);
 }
 
+.hist-process-group {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--inset) 44%, var(--surface));
+  overflow: hidden;
+}
+
+.hist-process-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 11px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.hist-process-group[data-open="true"] > .hist-process-head {
+  color: var(--text);
+  border-bottom: 1px solid color-mix(in oklab, var(--hairline) 75%, transparent);
+}
+
+.hist-process-title {
+  flex: 1 1 0%;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.hist-process-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 500 var(--text-micro) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-process-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+}
+
 .hist-detail-card {
   border: 1px solid var(--hairline);
   border-radius: var(--radius-control);
@@ -1194,53 +1243,76 @@
   overflow: hidden;
 }
 
+.hist-process-body > .hist-detail-card {
+  border-radius: var(--radius-nav);
+  background: var(--surface);
+}
+
 .hist-detail-card[data-hist-focused="true"] {
   border-color: var(--brand-accent);
   box-shadow: var(--focus-glow);
 }
 
-.hist-detail-card > summary {
+.hist-detail-sum {
   display: flex;
   align-items: center;
   gap: 7px;
+  width: 100%;
   padding: 8px 11px;
   font-size: var(--text-caption);
   color: var(--secondary);
+  text-align: left;
   cursor: pointer;
-  list-style: none;
   transition:
     background var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard);
 }
 
-.hist-detail-card > summary::-webkit-details-marker {
-  display: none;
+.hist-detail-ico {
+  flex: none;
+}
+
+.hist-detail-label {
+  flex: 1 1 0%;
+  min-width: 0;
+  color: var(--text);
+}
+
+.hist-detail-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
 }
 
 .hist-detail-chev {
   flex: none;
   color: var(--secondary);
-  opacity: 0.82;
+  opacity: 0.62;
   transition:
-    transform var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring),
     color var(--motion-feedback) var(--ease-standard),
     opacity var(--motion-feedback) var(--ease-standard);
 }
 
-.hist-detail-card[open] > summary > .hist-detail-chev {
+.hist-process-head[aria-expanded="true"] .hist-detail-chev,
+.hist-detail-sum[aria-expanded="true"] .hist-detail-chev {
   transform: rotate(90deg);
   color: var(--text);
-  opacity: 1;
+  opacity: 0.95;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .hist-detail-card > summary:hover {
+  .hist-process-head:hover,
+  .hist-detail-sum:hover {
     background: var(--hover);
     color: var(--text);
   }
-  .hist-detail-card > summary:hover > .hist-detail-chev {
+  .hist-process-head:hover .hist-detail-chev,
+  .hist-detail-sum:hover .hist-detail-chev {
     color: var(--text);
-    opacity: 1;
+    opacity: 0.95;
   }
 }
 
@@ -1632,6 +1704,9 @@
   .hist-snippet,
   .hist-syntax-btn,
   .hist-check,
+  .hist-process-head,
+  .hist-detail-sum,
+  .hist-detail-chev,
   .whist-row {
     transition: none;
   }

@@ -99,7 +99,7 @@ describe("Native subagent Workbench UI", () => {
 
     const entries = buildEntries([turn], items);
     // Paired `tu-sub-1` tool_call must be deduplicated, and the two subagents coalesced into one batch entry.
-    expect(entries.some((e) => e.k === "tools")).toBe(false);
+    expect(entries.some((e) => e.k === "tool" || e.k === "process")).toBe(false);
     const subEntry = entries.find((e) => e.k === "subagent");
     expect(subEntry?.k).toBe("subagent");
     if (subEntry?.k === "subagent") {

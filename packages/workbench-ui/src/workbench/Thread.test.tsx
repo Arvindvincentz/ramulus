@@ -533,7 +533,8 @@ describe("Conversation stream surface", () => {
     expect(liveRow).toBeTruthy();
     expect(liveRow?.querySelector(".el")).toBeTruthy();
 
-    // Folded Level-0 turn work opens smoothly through Collapsible → Level-2 cluster → Level-3 inline diff + Plan progress.
+    // Plan stays directly visible on the main timeline while process group opens in 1 click to flat step rows + 2nd click InlineDiff.
+    expect(document.querySelector(".plan-progress-fill")).toBeTruthy();
     const foldBtn = document.querySelector<HTMLButtonElement>(".turn-group > .work-head");
     expect(foldBtn).toBeTruthy();
     expect(foldBtn?.getAttribute("aria-expanded")).toBe("false");
@@ -542,17 +543,11 @@ describe("Conversation stream surface", () => {
       if (foldBtn) fireEvent.click(foldBtn);
     });
     expect(foldBtn?.getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector(".turn-group .collapsible")).toBeTruthy();
-    expect(document.querySelector(".plan-progress-fill")).toBeTruthy();
+    expect(document.querySelector(".turn-group .proc-body")).toBeTruthy();
+    expect(document.querySelector(".cluster-line")).toBeNull();
 
-    // Level-2 step cluster expands to reveal individual rows, and clicking an edited file opens Level-3 InlineDiff.
-    const clusterBtn = document.querySelector<HTMLButtonElement>(".cluster-line");
-    expect(clusterBtn).toBeTruthy();
-    await act(async () => {
-      if (clusterBtn) fireEvent.click(clusterBtn);
-    });
-    expect(clusterBtn?.getAttribute("aria-expanded")).toBe("true");
-    const diffBtn = document.querySelector<HTMLButtonElement>(".tool-diff");
+    // Clicking an edited file inside the flat process list directly opens InlineDiff (max 2 clicks total).
+    const diffBtn = document.querySelector<HTMLButtonElement>(".proc-body .tool-diff");
     expect(diffBtn).toBeTruthy();
     await act(async () => {
       if (diffBtn) fireEvent.click(diffBtn);
@@ -813,14 +808,14 @@ describe("Conversation stream surface", () => {
     expect(container.querySelector(".has-bad")).toBeNull();
     expect(container.textContent).not.toContain("项失败");
 
-    // Running tool-group header has no failure badge or failed icon.
-    const liveToolsHead = container.querySelector<HTMLButtonElement>('.m.tight[data-live="true"] > .act-line');
-    expect(liveToolsHead).toBeTruthy();
-    expect(liveToolsHead?.querySelector(".work-bad-pill")).toBeNull();
-    expect(liveToolsHead?.querySelector(".ti.is-failed")).toBeNull();
+    // Running process group header has no failure badge or failed icon.
+    const liveProcHead = container.querySelector<HTMLButtonElement>('.turn-group[data-live="true"] > .work-head');
+    expect(liveProcHead).toBeTruthy();
+    expect(liveProcHead?.querySelector(".work-bad-pill")).toBeNull();
+    expect(liveProcHead?.querySelector(".ti.is-failed")).toBeNull();
 
-    // Level-0 fold keeps its diff badge and neutral done icon.
-    const foldHead = container.querySelector<HTMLButtonElement>(".turn-group > .work-head");
+    // Settled process group keeps its diff badge and neutral done icon.
+    const foldHead = container.querySelector<HTMLButtonElement>('.turn-group:not([data-active="true"]) > .work-head');
     expect(foldHead).toBeTruthy();
     expect(foldHead?.querySelector(".work-diff .p")?.textContent).toBe("+1");
     expect(foldHead?.querySelector(".ti.is-failed")).toBeNull();
@@ -830,19 +825,15 @@ describe("Conversation stream surface", () => {
     expect(liveRow?.textContent).toContain("2 步");
     expect(liveRow?.querySelector(".work-bad-pill")).toBeNull();
 
-    // Expanding Level-0 fold -> Level-2 cluster still surfaces the individual failed ToolRow status.
+    // Expanding settled ProcessGroup directly surfaces the individual failed ToolRow status in 1 click.
     if (foldHead) fireEvent.click(foldHead);
-    const clusterHead = container.querySelector<HTMLButtonElement>(".cluster-line");
-    expect(clusterHead).toBeTruthy();
-    expect(clusterHead?.querySelector(".work-bad-pill")).toBeNull();
-    expect(clusterHead?.querySelector(".ti.is-failed")).toBeNull();
-    if (clusterHead) fireEvent.click(clusterHead);
+    expect(container.querySelector(".cluster-line")).toBeNull();
 
-    const failedToolBtn = container.querySelector<HTMLButtonElement>('.work-body .tool[data-status="failed"]');
+    const failedToolBtn = container.querySelector<HTMLButtonElement>('.proc-body .tool[data-status="failed"]');
     expect(failedToolBtn).toBeTruthy();
     expect(failedToolBtn?.querySelector(".tm.bad")?.textContent).toBe("exit 1");
     expect(failedToolBtn?.querySelector(".ti.is-failed")).toBeTruthy();
-    expect(container.querySelector(".work-body .copy-btn")).toBeNull();
+    expect(container.querySelector(".proc-body .copy-btn")).toBeNull();
 
     store.stop();
     client.dispose();
@@ -989,8 +980,8 @@ describe("Conversation stream surface", () => {
       const reasoningRow = container.querySelector('[data-find-entry="r1"]');
       expect(reasoningRow).toBeTruthy();
       renderItems(toolItems);
-      expect(container.querySelector('[data-find-entry="r1"]')).toBe(reasoningRow);
-      const toolRow = container.querySelector('.tool-wrap[data-find-entry="tc1"]');
+      // Once r1 + tc1 form a 2-step live ProcessGroup, the active running tool renders inside the compact spotlight.
+      const toolRow = container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc1"]');
       expect(toolRow).toBeTruthy();
       // The settled phase holds briefly instead of flipping on every raw activity change.
       expect(container.querySelector(".live-ti-swap .ti-think")).toBeTruthy();
@@ -1004,11 +995,13 @@ describe("Conversation stream surface", () => {
       expect(container.querySelector(".live-ti-swap .ti-read")).toBeTruthy();
       expect(toolRow?.querySelectorAll(".ti-read.is-live > .ti-layer > svg")).toHaveLength(4);
       expect(toolRow?.querySelectorAll(".shine")).toHaveLength(1);
+      // Duplicate tool title in `.live-detail` is suppressed because tc1 is already shown in spotlight above.
+      expect(container.querySelector(".live .live-detail")).toBeNull();
 
-      // A short idle gap between steps keeps the last concrete phase instead of flashing "working".
+      // A short idle gap between steps keeps the last concrete step mounted in spotlight without flickering.
       const idleItems = toolItems.map((it) => (it.kind === "tool_call" ? { ...it, status: "completed" as const } : it));
       renderItems(idleItems);
-      expect(container.querySelector('.tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
+      expect(container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
       expect(toolRow?.querySelectorAll(".ti-read > svg")).toHaveLength(1);
       expect(toolRow?.querySelector(".ti-read.is-live")).toBeNull();
       expect(toolRow?.querySelector(".shine")).toBeNull();
@@ -1034,10 +1027,17 @@ describe("Conversation stream surface", () => {
       if (!runningTool) throw new Error("Expected running tool");
       const secondCall = { ...runningTool, id: "tc2", callId: "call-2", order: 3 };
       renderItems([...idleItems, secondCall]);
-      expect(container.querySelector('.tool-wrap[data-find-entry="tc1"]')).toBe(toolRow);
-      const header = toolRow?.closest(".m.tight")?.querySelector("button.act-line");
-      if (!header) throw new Error("Expected tool group header");
+      // Spotlight shifts cleanly to the newly running tool tc2 while the group stays compact.
+      expect(container.querySelector('.proc-spotlight .tool-wrap[data-find-entry="tc2"]')).toBeTruthy();
+      const header = container.querySelector<HTMLButtonElement>(".turn-group > .work-head");
+      if (!header) throw new Error("Expected process group header");
+      // First click expands full flat timeline; second click explicitly collapses (hiding spotlight too).
       fireEvent.click(header);
+      expect(header.getAttribute("aria-expanded")).toBe("true");
+      expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc1"]')).toBeTruthy();
+      expect(container.querySelector('.proc-body .tool-wrap[data-find-entry="tc2"]')).toBeTruthy();
+      fireEvent.click(header);
+      expect(header.getAttribute("aria-expanded")).toBe("false");
       renderItems([...idleItems, { ...secondCall, status: "completed" }]);
       renderItems([...idleItems, secondCall]);
       expect(header.getAttribute("aria-expanded")).toBe("false");
@@ -1112,9 +1112,13 @@ describe("Conversation stream surface", () => {
     expect(thinkPeekBlock).toMatch(/border-left:\s*1px solid\b/);
     expect(thinkPeekBlock).not.toContain("-webkit-box");
 
-    const clusterBodyBlock = threadCss.match(/\.cluster-body\s*\{[^}]+\}/)?.[0] ?? "";
-    expect(clusterBodyBlock).toMatch(/margin:\s*2px 0 6px 7px;/);
-    expect(clusterBodyBlock).toMatch(/padding-left:\s*15px;/);
+    const procBodyBlock = threadCss.match(/\.proc-body\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(procBodyBlock).toMatch(/margin:\s*2px 0 6px 7px;/);
+    expect(procBodyBlock).toMatch(/padding-left:\s*15px;/);
+
+    const procSpotlightBlock = threadCss.match(/\.proc-spotlight\s*\{[^}]+\}/)?.[0] ?? "";
+    expect(procSpotlightBlock).toMatch(/margin:\s*2px 0 6px 7px;/);
+    expect(procSpotlightBlock).toMatch(/padding:\s*2px 0 2px 15px;/);
 
     const collapsibleBlock = threadCss.match(/\.collapsible\s*\{[^}]+\}/)?.[0] ?? "";
     expect(collapsibleBlock).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
@@ -2454,8 +2458,8 @@ describe("Conversation stream surface", () => {
       </I18nProvider>,
     );
 
-    // Completed turn with reasoning keeps categorized counts and diff badges on Level-0 Fold and Level-2 StepCluster.
-    const foldHead = container.querySelector<HTMLButtonElement>(".turn-group > .work-head")!;
+    // Completed turn with reasoning keeps categorized counts and diff badges on the unified ProcessGroup (1-click flat expansion, zero StepCluster).
+    const foldHead = container.querySelector<HTMLButtonElement>('.turn-group:not([data-active="true"]) > .work-head')!;
     expect(foldHead.textContent).toContain("Read 1 file");
     expect(foldHead.textContent).toContain("Edited 1 file");
     expect(foldHead.textContent).toContain("Ran 1 command");
@@ -2464,27 +2468,191 @@ describe("Conversation stream surface", () => {
     expect(foldHead.querySelector(".work-diff .m")?.textContent).toBe("−1");
 
     fireEvent.click(foldHead);
-    const clusterHead = container.querySelector<HTMLButtonElement>(".work-body .cluster-line")!;
-    expect(clusterHead.textContent).toContain("Read 1 file");
-    expect(clusterHead.textContent).toContain("Edited 1 file");
-    expect(clusterHead.textContent).toContain("Ran 1 command");
-    expect(clusterHead.querySelector(".work-diff .p")?.textContent).toBe("+3");
-    expect(clusterHead.querySelector(".work-diff .m")?.textContent).toBe("−1");
+    expect(container.querySelector(".cluster-line")).toBeNull();
+    // Summary & diff badges remain visible in the expanded ProcessGroup header.
+    expect(foldHead.querySelector(".work-digest")?.textContent).toContain("Read 1 file");
+    expect(foldHead.querySelector(".work-diff .p")?.textContent).toBe("+3");
+    expect(container.querySelector(".proc-body .think-wrap")).toBeTruthy();
 
-    // Running turn with reasoning + tools stays unfolded inside .activity-stack, surfacing inline diffs and whole-turn live stats.
-    expect(container.querySelector(".activity-stack")).toBeTruthy();
-    const liveToolsHead = container.querySelector<HTMLButtonElement>(
-      '.activity-stack .m.tight[data-live="true"] > .act-line',
-    )!;
-    expect(liveToolsHead.getAttribute("aria-expanded")).toBe("true");
-    expect(liveToolsHead.textContent).toContain("Edited 1 file");
-    expect(liveToolsHead.textContent).toContain("Ran 1 command");
-    expect(container.querySelector('[data-find-entry="tc-run-edit"]')).toBeTruthy();
+    // Running turn with reasoning + tools uses the same unified ProcessGroup with a compact live spotlight.
+    const liveProcHead = container.querySelector<HTMLButtonElement>('.turn-group[data-active="true"] > .work-head')!;
+    expect(liveProcHead.getAttribute("aria-expanded")).toBe("false");
+    expect(liveProcHead.textContent).toContain("Edited 1 file");
+    expect(liveProcHead.textContent).toContain("Ran 1 command");
+    // Spotlight surfaces the active running tool; clicking the header expands the full flat timeline including earlier edits.
+    expect(container.querySelector('.proc-spotlight [data-find-entry="tc-run-exec"]')).toBeTruthy();
+    fireEvent.click(liveProcHead);
+    expect(liveProcHead.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('.proc-body [data-find-entry="tc-run-edit"]')).toBeTruthy();
 
     const liveRow = container.querySelector(".live")!;
     expect(liveRow.textContent).toContain("2 steps");
     expect(liveRow.querySelector(".diffn .p")?.textContent).toBe("+4");
     expect(liveRow.querySelector(".diffn .m")?.textContent).toBe("−2");
+
+    store.stop();
+    client.dispose();
+  });
+
+  it("preserves user-opened spotlight step on settle and renders failed tool diffs with both error output and InlineDiff", () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const ui = createUiStore(null);
+    const i18n = createI18n("en");
+    const agent: Agent = {
+      id: "a-settle-keep",
+      workspaceId: "w-1",
+      title: "Settle Keep Test",
+      executor: "codex",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      state: "running",
+      parentId: null,
+      forkOf: null,
+      attention: null,
+      unread: false,
+      archived: false,
+      pinned: false,
+      nativeRef: null,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+    const runningTurn: Turn = {
+      id: "t-keep",
+      agentId: agent.id,
+      index: 1,
+      status: "running",
+      startedAt: 1000,
+      endedAt: null,
+      message: null,
+    };
+    const failedDiffTool: Extract<Item, { kind: "tool_call" }> = {
+      id: "tc-fail-diff",
+      agentId: agent.id,
+      turnId: runningTurn.id,
+      order: 2,
+      createdAt: 1200,
+      kind: "tool_call",
+      callId: "c-fail-diff",
+      toolKind: "edit",
+      title: "Patch config.ts",
+      input: { path: "src/config.ts" },
+      output: "patch failed: hunk mismatch at line 12",
+      status: "failed",
+      exitCode: 1,
+      locations: [{ path: "src/config.ts", line: null }],
+      diffs: [{ path: "src/config.ts", oldText: "const a = 1;", newText: "const a = 2;" }],
+    };
+    const items: Item[] = [
+      {
+        id: "u-k",
+        agentId: agent.id,
+        turnId: runningTurn.id,
+        order: 0,
+        createdAt: 1000,
+        kind: "user_message",
+        text: "Fix it",
+        mentions: [],
+      },
+      {
+        id: "r-k",
+        agentId: agent.id,
+        turnId: runningTurn.id,
+        order: 1,
+        createdAt: 1100,
+        kind: "reasoning",
+        text: "Checking config",
+        streaming: false,
+      },
+      failedDiffTool,
+    ];
+    const actions: ThreadActions = {
+      agent,
+      openFile: vi.fn(),
+      openDiff: vi.fn(),
+      answerPermission: vi.fn(),
+      focusQuestion: vi.fn(),
+      stop: vi.fn(),
+      canStop: true,
+      inspectTurn: vi.fn(),
+      checkTurn: vi.fn(),
+      restoreInput: vi.fn(),
+      copy: vi.fn(),
+      onLink: vi.fn(),
+    };
+    const meta: ThreadMeta = {
+      unresolvedTurnId: null,
+      checkingTurn: null,
+      restorableTurnId: null,
+      requestErrors: {},
+      pendingRequests: new Set(),
+    };
+
+    function Harness({ curTurn, curItems }: { curTurn: Turn; curItems: Item[] }) {
+      const overlays = useOverlays();
+      const api = createShellApi({
+        ui,
+        host: store,
+        overlays,
+        platform: webPlatform(),
+        dests: { workbench: workbenchDest() } as ShellApi["dests"],
+        t: (k, values) => translate(i18n, k, values),
+        actions: createWorkbenchActions,
+      });
+      return (
+        <ShellContext.Provider value={api}>
+          <ThreadView entries={buildEntries([curTurn], curItems)} actions={actions} meta={meta} freshIds={new Set()} />
+        </ShellContext.Provider>
+      );
+    }
+
+    const { container, rerender } = render(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Harness curTurn={runningTurn} curItems={items} />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+
+    // Failed tool with diffs renders as a failed ToolRow (not swallowed by standalone DiffRow) and opens both error output and InlineDiff.
+    const failedBtn = container.querySelector<HTMLButtonElement>('.proc-spotlight .tool[data-status="failed"]')!;
+    expect(failedBtn).toBeTruthy();
+    expect(failedBtn.querySelector(".tm.bad")?.textContent).toBe("exit 1");
+    fireEvent.click(failedBtn);
+    expect(container.querySelector(".tool-detail .out")?.textContent).toContain("hunk mismatch");
+    expect(container.querySelector(".tool-detail .inline-diff")).toBeTruthy();
+
+    // When the turn settles while the user has that step open, ProcessGroup stays expanded so it doesn't slam shut.
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Harness
+              curTurn={{ ...runningTurn, status: "completed", endedAt: 3000 }}
+              curItems={[
+                ...items,
+                {
+                  id: "p-k",
+                  agentId: agent.id,
+                  turnId: runningTurn.id,
+                  order: 3,
+                  createdAt: 2500,
+                  kind: "agent_message",
+                  text: "Done.",
+                  streaming: false,
+                },
+              ]}
+            />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+    const settledHead = container.querySelector<HTMLButtonElement>(".turn-group > .work-head")!;
+    expect(settledHead.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector(".proc-body .tool-detail .out")?.textContent).toContain("hunk mismatch");
 
     store.stop();
     client.dispose();

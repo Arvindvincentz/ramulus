@@ -761,9 +761,9 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
       "asgn-2",
     ]);
     expect(delegEntries[1]?.k === "delegation" && delegEntries[1].items.map((x) => x.assignmentId)).toEqual(["asgn-3"]);
-    const toolEntries = entries.filter((e) => e.k === "tools");
-    expect(toolEntries).toHaveLength(1);
-    expect(toolEntries[0]?.k === "tools" && toolEntries[0].items).toHaveLength(2);
+    const procEntries = entries.filter((e) => e.k === "process");
+    expect(procEntries).toHaveLength(1);
+    expect(procEntries[0]?.k === "process" && procEntries[0].steps).toHaveLength(2);
 
     // Render the 2-task batch card: verifies model+effort chips on batch rows AND "全部中止" cancels all running tasks
     const client = createFixtureClient({ latencyMs: 0, script: false });
@@ -1060,9 +1060,12 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
     ];
 
     const entries = buildEntries([turn], items);
-    const toolEntries = entries.filter((e) => e.k === "tools");
-    expect(toolEntries).toHaveLength(1);
-    const remainingCallIds = toolEntries[0]?.k === "tools" ? toolEntries[0].items.map((x) => x.callId) : [];
+    const procEntries = entries.filter((e) => e.k === "process");
+    expect(procEntries).toHaveLength(1);
+    const remainingCallIds =
+      procEntries[0]?.k === "process"
+        ? procEntries[0].steps.flatMap((s) => (s.k === "tool" ? [s.item.callId] : []))
+        : [];
     expect(remainingCallIds).toEqual(["c-fail-wt", "c-chain"]);
 
     // Verify WorktreeOpCard routes conflict diff clicks to item.targetWorkspaceId and renders targetAgent + PR buttons.
