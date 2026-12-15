@@ -73,6 +73,8 @@ While looking closely at each screenshot, check every applicable item against [D
 2. Open and visually examine **every** screenshot before forming conclusions.
 3. For each screenshot, note concrete visual observations (alignment, contrast, spacing, overflow, radii, layering).
 4. If any defect is visible — even subtle alignment, contrast, or clipping issues — fix the code, rebuild/reload, and **re-capture the exact view** to confirm the fix before reporting completion.
-5. **Share key final screenshots directly in your reply** (including before/after comparisons when defects were fixed):
-   - When the chat environment explicitly supports inline HTML rendering, build and render the screenshots or comparison view following that environment's documented HTML rendering specification (self-contained `data:` URLs, size limits, and display syntax).
-   - Otherwise, attach or embed images directly if supported, or provide readable out-of-repo file paths (keeping referenced files intact after teardown) in plain-text environments.
+5. **Share visual evidence directly in your reply (and in PRs)**:
+   - **Animations, complex interactions, multi-step interaction flows, or dynamic visual effects**: prefer a short video/replay (normal speed first, optional slow pass; label sampled frames or speed changes; if recording is unavailable, state why and share key frames).
+   - **Frontend, layout, theme, or styling changes (static visuals)**: share key final screenshots (including before/after comparisons when defects were fixed).
+   - **Whenever visuals aid understanding**: include supporting screenshots or annotated images even outside pure styling changes when they help users or reviewers grasp the context faster.
+   - Deliver via `ramulus-genui` (`data-rm-video`, `data-rm-showcase`, `data-rm-compare`, `data-rm-img`) inside Ramulus, follow the documented inline HTML spec when another chat environment supports it, attach/embed media directly if supported, or provide readable out-of-repo file paths (keeping referenced screenshots and videos intact after teardown) in plain-text environments.
