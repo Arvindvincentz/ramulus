@@ -396,4 +396,154 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
       client.dispose();
     }
   });
+
+  it("handles sleeping/waking status tags, 1-click Wake & Connect, Sleep, Snapshot, and preview URL pills", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const ui = createUiStore(null);
+    const toastSpy = vi.fn();
+    const openExternal = vi.fn();
+    const pairCloudHost = vi.fn(async () => "host-sb-1");
+    const onConnected = vi.fn();
+    const platform = createRemotePlatform({
+      openExternal,
+      remoteHosts: {
+        inspect: vi.fn(),
+        pair: vi.fn(),
+        pairCloudHost,
+        pending: () => null,
+        pendingRotation: () => null,
+        resume: vi.fn(),
+        discardPending: vi.fn(),
+        rotate: vi.fn(),
+      },
+    });
+    const fakeShell = {
+      host: store,
+      ui,
+      platform,
+      overlays: {
+        toast: toastSpy,
+        openDialog: vi.fn(),
+        closeDialog: vi.fn(),
+        openPopover: vi.fn(),
+        closePopover: vi.fn(),
+      },
+      synthetic: false,
+      openSettings: vi.fn(),
+      openOnboarding: vi.fn(),
+      closeOnboarding: vi.fn(),
+    } as unknown as Parameters<typeof ShellContext.Provider>[0]["value"];
+
+    const runningHibernating: CloudSandboxHost = {
+      ...sampleSandboxHost(),
+      mode: "hibernating",
+      previewUrls: [{ port: 3000, url: "https://3000-sb.ramulus.app", label: "Preview" }],
+    };
+    const sleepingSandbox: CloudSandboxHost = {
+      ...runningHibernating,
+      status: "sleeping",
+      hostEntry: null,
+    };
+    const wakingSandbox: CloudSandboxHost = {
+      ...sampleSandboxHost(),
+      sandboxId: "sb_waking",
+      name: "Waking Sandbox",
+      status: "waking",
+      mode: "hibernating",
+      hostEntry: null,
+    };
+
+    const wakeSandbox = vi.fn(async () => runningHibernating);
+    const sleepSandbox = vi.fn(async () => sleepingSandbox);
+    const createSandboxCheckpoint = vi.fn(async () => ({
+      checkpointId: "cp_1",
+      sandboxId: "sb_1",
+      createdAt: Date.now(),
+      status: "ready" as const,
+    }));
+    const createSandboxPreviewShare = vi.fn(async () => ({
+      port: 3000,
+      url: "https://3000-sb.preview.ramulus.app/?rm_preview_token=signed_tok",
+      shareable: true,
+    }));
+    const mockCloudClient = {
+      controlPlaneUrl: "https://api.ramulus.app",
+      getSandboxAvailability: vi.fn(async () => ({
+        available: true,
+        activeSandboxes: [sleepingSandbox, wakingSandbox],
+      })),
+      wakeSandbox,
+      sleepSandbox,
+      createSandboxCheckpoint,
+      createSandboxPreviewShare,
+      stopSandbox: vi.fn(async () => ({ ok: true })),
+    } as unknown as CloudClient;
+
+    try {
+      const i18n = createI18n("en");
+      broadcastCloudAuthUpdated({ session: sampleCloudSession() });
+      render(
+        <I18nProvider i18n={i18n}>
+          <ShellContext.Provider value={fakeShell}>
+            <CloudSandboxCard cloudClient={mockCloudClient} onConnected={onConnected} />
+          </ShellContext.Provider>
+        </I18nProvider>,
+      );
+
+      // 1. Sleeping & waking tags render cleanly
+      expect(await screen.findByText("Sleeping")).toBeTruthy();
+      expect(document.querySelector('[data-sandbox-status="sleeping"]')).toBeTruthy();
+      expect(document.querySelector('[data-sandbox-status="waking"]')).toBeTruthy();
+      expect(document.querySelector('[data-act="cloud-sandbox-waking"]')?.hasAttribute("disabled")).toBe(true);
+
+      // 2. Preview URL pill opens external preview URL
+      const previewBtn = document.querySelector<HTMLButtonElement>('[data-act="cloud-sandbox-preview"]');
+      expect(previewBtn).toBeTruthy();
+      fireEvent.click(previewBtn!);
+      expect(openExternal).toHaveBeenCalledWith("https://3000-sb.ramulus.app");
+
+      // 3. 1-click Wake & Connect wakes sandbox and auto-pairs via pairCloudHost
+      const wakeBtn = document.querySelector<HTMLButtonElement>('[data-act="cloud-sandbox-wake"]');
+      expect(wakeBtn).toBeTruthy();
+      fireEvent.click(wakeBtn!);
+      await waitFor(() => {
+        expect(wakeSandbox).toHaveBeenCalledWith("rm_test_access_token", "sb_1");
+        expect(pairCloudHost).toHaveBeenCalledTimes(1);
+        expect(onConnected).toHaveBeenCalledTimes(1);
+      });
+
+      // 4. Snapshot button calls createSandboxCheckpoint and shows confirmation toast
+      const snapBtn = await waitFor(() => {
+        const el = document.querySelector<HTMLButtonElement>('[data-act="cloud-sandbox-snapshot"]');
+        expect(el).toBeTruthy();
+        return el!;
+      });
+      fireEvent.click(snapBtn);
+      await waitFor(() => {
+        expect(createSandboxCheckpoint).toHaveBeenCalledWith("rm_test_access_token", "sb_1");
+      });
+
+      // 4b. Share Preview button calls createSandboxPreviewShare and opens the signed URL
+      const sharePreviewBtn = document.querySelector<HTMLButtonElement>('[data-act="cloud-sandbox-share-preview"]');
+      expect(sharePreviewBtn).toBeTruthy();
+      fireEvent.click(sharePreviewBtn!);
+      await waitFor(() => {
+        expect(createSandboxPreviewShare).toHaveBeenCalledWith("rm_test_access_token", "sb_1", { port: 3000 });
+        expect(openExternal).toHaveBeenCalledWith("https://3000-sb.preview.ramulus.app/?rm_preview_token=signed_tok");
+      });
+
+      // 5. Sleep button on running hibernating sandbox calls sleepSandbox and transitions to sleeping tag
+      const sleepBtn = document.querySelector<HTMLButtonElement>('[data-act="cloud-sandbox-sleep"]');
+      expect(sleepBtn).toBeTruthy();
+      fireEvent.click(sleepBtn!);
+      await waitFor(() => {
+        expect(sleepSandbox).toHaveBeenCalledWith("rm_test_access_token", "sb_1");
+        expect(document.querySelector('[data-sandbox-id="sb_1"] [data-sandbox-status="sleeping"]')).toBeTruthy();
+      });
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
 });

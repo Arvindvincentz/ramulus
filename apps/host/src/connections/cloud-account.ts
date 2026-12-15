@@ -74,6 +74,18 @@ export class CloudAccountError extends Error {
   }
 }
 
+export interface BootstrapManagedHostInput {
+  controlPlaneOrigin: string;
+  accountId: string;
+  hostToken: string;
+  jwksJson: string;
+  plan?: CloudUser["plan"] | undefined;
+  displayName?: string | undefined;
+  email?: string | null | undefined;
+  entitlements?: CloudEntitlements | undefined;
+  entitlementsJwt?: string | undefined;
+}
+
 export interface CloudAccountServiceOptions {
   db: Db;
   vault: SecretVault;
@@ -261,9 +273,14 @@ export class CloudAccountService {
     return this.vault.readInternalSecret(VAULT_NS, "refreshToken");
   }
 
+  private readHostToken(): string | null {
+    return this.vault.readInternalSecret(VAULT_NS, "hostToken");
+  }
+
   private storeTokens(accessToken: string, refreshToken: string, expiresAt?: number): void {
     this.vault.setInternalSecret(VAULT_NS, "accessToken", accessToken);
     this.vault.setInternalSecret(VAULT_NS, "refreshToken", refreshToken);
+    this.vault.setInternalSecret(VAULT_NS, "hostToken", null);
     if (expiresAt && Number.isFinite(expiresAt)) {
       this.vault.setInternalSecret(VAULT_NS, "accessExpiresAt", String(Math.floor(expiresAt)));
     }
@@ -273,6 +290,7 @@ export class CloudAccountService {
     this.vault.setInternalSecret(VAULT_NS, "accessToken", null);
     this.vault.setInternalSecret(VAULT_NS, "refreshToken", null);
     this.vault.setInternalSecret(VAULT_NS, "accessExpiresAt", null);
+    this.vault.setInternalSecret(VAULT_NS, "hostToken", null);
   }
 
   private evaluateEntitlements(row: CloudBindingRow): {
@@ -460,6 +478,8 @@ export class CloudAccountService {
     }
     const refresh = this.readRefreshToken();
     if (!refresh) {
+      const hostToken = this.readHostToken();
+      if (hostToken) return hostToken;
       if (access) return access;
       throw new CloudAccountError("not_bound", "Host is not bound to a Ramulus Account", 401);
     }
@@ -627,6 +647,101 @@ export class CloudAccountService {
         jwksJson,
         now,
         now,
+        now,
+      );
+
+    this.lastError = null;
+    this.ensureHeartbeatRunning();
+    this.onEntitlementsChanged?.();
+    return this.getStatus();
+  }
+
+  /**
+   * Bootstraps a managed Host (e.g. Cloud Sandbox Host) with a single-Host scoped `hostToken`
+   * stored strictly in `SecretVault` (zero user refresh tokens persisted on the Host) and cached
+   * Ed25519 JWKS so `POST /api/host/cloud-claim` and heartbeats work immediately.
+   */
+  bootstrapManagedHost(input: BootstrapManagedHostInput): CloudBindingStatus {
+    const origin = normalizeControlPlaneOrigin(input.controlPlaneOrigin);
+    const accountId = input.accountId.trim();
+    if (!accountId) {
+      throw new CloudAccountError("invalid_bootstrap", "Managed Host bootstrap requires an accountId", 400);
+    }
+    const hostToken = input.hostToken.trim();
+    if (!hostToken) {
+      throw new CloudAccountError("invalid_bootstrap", "Managed Host bootstrap requires a scoped hostToken", 400);
+    }
+    if (parseJwks(input.jwksJson).length === 0) {
+      throw new CloudAccountError("invalid_bootstrap", "Managed Host bootstrap requires valid Ed25519 JWKS JSON", 400);
+    }
+
+    const entitlementsParsed = input.entitlements ? CloudEntitlements.safeParse(input.entitlements) : null;
+    const entitlementsJson = entitlementsParsed?.success ? JSON.stringify(entitlementsParsed.data) : null;
+    const entitlementsJwt = input.entitlementsJwt ?? null;
+    const plan: CloudUser["plan"] = input.plan ?? (entitlementsParsed?.success ? entitlementsParsed.data.plan : "free");
+    const email = input.email ?? null;
+    const displayName = input.displayName?.trim() || "Managed Host";
+
+    // Store single-host scoped token in Vault; explicitly clear any user session / refresh tokens.
+    this.vault.setInternalSecret(VAULT_NS, "accessToken", null);
+    this.vault.setInternalSecret(VAULT_NS, "refreshToken", null);
+    this.vault.setInternalSecret(VAULT_NS, "accessExpiresAt", null);
+    this.vault.setInternalSecret(VAULT_NS, "hostToken", hostToken);
+
+    const now = this.now();
+    this.db
+      .stmt<
+        [
+          string,
+          string,
+          string | null,
+          number,
+          string,
+          string | null,
+          string,
+          number,
+          string | null,
+          string | null,
+          string,
+          number,
+          number | null,
+          number,
+        ]
+      >(
+        `INSERT INTO cloud_binding (
+          slot, control_plane_origin, account_id, email, email_verified, display_name, avatar_url,
+          plan, user_created_at, entitlements_json, entitlements_jwt, jwks_json, bound_at, last_heartbeat_at, updated_at
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(slot) DO UPDATE SET
+          control_plane_origin = excluded.control_plane_origin,
+          account_id = excluded.account_id,
+          email = excluded.email,
+          email_verified = excluded.email_verified,
+          display_name = excluded.display_name,
+          avatar_url = excluded.avatar_url,
+          plan = excluded.plan,
+          user_created_at = excluded.user_created_at,
+          entitlements_json = excluded.entitlements_json,
+          entitlements_jwt = excluded.entitlements_jwt,
+          jwks_json = excluded.jwks_json,
+          bound_at = excluded.bound_at,
+          last_heartbeat_at = excluded.last_heartbeat_at,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        origin,
+        accountId,
+        email,
+        email ? 1 : 0,
+        displayName,
+        null,
+        plan,
+        now,
+        entitlementsJson,
+        entitlementsJwt,
+        input.jwksJson,
+        now,
+        null,
         now,
       );
 
@@ -1090,7 +1205,7 @@ export class CloudAccountService {
     if (this.closed) return;
     const row = this.readRow();
     if (!row) return;
-    const token = this.readAccessToken();
+    const token = this.readAccessToken() ?? this.readHostToken();
     if (!token) return;
     const telemetry = this.getTelemetry();
     const controller = new AbortController();

@@ -472,6 +472,10 @@ export interface LocalObservation {
   activeAgents: number;
   pendingAgents: number;
   busyJobs?: number;
+  activeTerminals?: number;
+  activeBrowsers?: number;
+  activeComputers?: number;
+  nextScheduleAt?: number | null;
   activeAgentSummaries?: LocalHostActiveAgent[];
 }
 

@@ -126,6 +126,15 @@ export function CloudSandboxCard({
   const activeSandboxes = availability.activeSandboxes ?? [];
   const isAvailable = availability.available;
 
+  const replaceSandbox = (updated: CloudSandboxHost) => {
+    setAvailability((prev) => ({
+      ...prev,
+      activeSandboxes: (prev.activeSandboxes ?? []).map((item) =>
+        item.sandboxId === updated.sandboxId ? updated : item,
+      ),
+    }));
+  };
+
   const connectSandboxEntry = async (sandbox: CloudSandboxHost, accessToken: string) => {
     const pairCloudHost = api.platform.remoteHosts?.pairCloudHost;
     if (!pairCloudHost || !sandbox.hostEntry) {
@@ -135,6 +144,109 @@ export function CloudSandboxCard({
     await pairCloudHost(sandbox.hostEntry, accessToken, getDefaultDeviceName());
     api.overlays.toast(t("cloudSandbox.launchedToast", { name: sandbox.name }), { kind: "ok" });
     onConnected?.();
+  };
+
+  const handleWakeAndConnect = async (sandbox: CloudSandboxHost) => {
+    if (busySandboxId) return;
+    triggerHaptic(api.platform, api.ui, "selection");
+    setBusySandboxId(sandbox.sandboxId);
+    replaceSandbox({ ...sandbox, status: "waking" });
+    try {
+      const fresh = await ensureFreshCloudSession();
+      if (!fresh) {
+        replaceSandbox(sandbox);
+        openCloudSignInDialog(api);
+        return;
+      }
+      let current = await cloud.wakeSandbox(fresh.accessToken, sandbox.sandboxId);
+      replaceSandbox(current);
+      if (!current.hostEntry && typeof cloud.getSandbox === "function") {
+        for (let attempt = 0; attempt < 3 && !current.hostEntry; attempt += 1) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 200));
+          const polled = await cloud.getSandbox(fresh.accessToken, sandbox.sandboxId);
+          if (!polled) break;
+          current = polled;
+          replaceSandbox(current);
+          if (current.status === "error" || current.status === "stopped") break;
+        }
+      }
+      if (current.hostEntry && canPairCloud) {
+        await connectSandboxEntry(current, fresh.accessToken);
+      } else {
+        api.overlays.toast(t("cloudSandbox.wakingToast"), { kind: "info" });
+        void refreshCloudDirectoryAndHeal(api.host);
+      }
+    } catch (err) {
+      replaceSandbox(sandbox);
+      api.overlays.toast(formatUserError(err, t), { kind: "err" });
+    } finally {
+      setBusySandboxId(null);
+    }
+  };
+
+  const handleSleepExisting = async (sandbox: CloudSandboxHost) => {
+    if (busySandboxId) return;
+    triggerHaptic(api.platform, api.ui, "selection");
+    setBusySandboxId(sandbox.sandboxId);
+    try {
+      const fresh = await ensureFreshCloudSession();
+      if (!fresh) {
+        openCloudSignInDialog(api);
+        return;
+      }
+      const slept = await cloud.sleepSandbox(fresh.accessToken, sandbox.sandboxId);
+      replaceSandbox(slept);
+      api.overlays.toast(t("cloudSandbox.sleepingToast", { name: sandbox.name }), { kind: "ok" });
+    } catch (err) {
+      api.overlays.toast(formatUserError(err, t), { kind: "err" });
+    } finally {
+      setBusySandboxId(null);
+    }
+  };
+
+  const handleSnapshotExisting = async (sandbox: CloudSandboxHost) => {
+    if (busySandboxId) return;
+    triggerHaptic(api.platform, api.ui, "selection");
+    setBusySandboxId(sandbox.sandboxId);
+    try {
+      const fresh = await ensureFreshCloudSession();
+      if (!fresh) {
+        openCloudSignInDialog(api);
+        return;
+      }
+      await cloud.createSandboxCheckpoint(fresh.accessToken, sandbox.sandboxId);
+      replaceSandbox({ ...sandbox, checkpointsCount: (sandbox.checkpointsCount ?? 0) + 1 });
+      api.overlays.toast(t("cloudSandbox.snapshotCreatedToast", { name: sandbox.name }), { kind: "ok" });
+    } catch (err) {
+      api.overlays.toast(formatUserError(err, t), { kind: "err" });
+    } finally {
+      setBusySandboxId(null);
+    }
+  };
+
+  const handleSharePreview = async (sandbox: CloudSandboxHost) => {
+    if (busySandboxId) return;
+    triggerHaptic(api.platform, api.ui, "selection");
+    setBusySandboxId(sandbox.sandboxId);
+    try {
+      const fresh = await ensureFreshCloudSession();
+      if (!fresh) {
+        openCloudSignInDialog(api);
+        return;
+      }
+      const targetPort = sandbox.previewUrls?.[0]?.port ?? 3000;
+      const created = await cloud.createSandboxPreviewShare(fresh.accessToken, sandbox.sandboxId, {
+        port: targetPort,
+      });
+      const merged = [created, ...(sandbox.previewUrls ?? []).filter((p) => p.port !== created.port)];
+      replaceSandbox({ ...sandbox, previewUrls: merged });
+      openExternalUrl(created.url, api.platform);
+      api.overlays.toast(t("cloudSandbox.previewCreatedToast", { port: String(created.port) }), { kind: "ok" });
+    } catch (err) {
+      api.overlays.toast(formatUserError(err, t), { kind: "err" });
+    } finally {
+      setBusySandboxId(null);
+    }
   };
 
   const handleLaunch = async () => {
@@ -300,12 +412,22 @@ export function CloudSandboxCard({
         <div className="rs-cloud-copy">
           <div className="rs-cloud-title-row">
             <b>{t("cloudSandbox.title")}</b>
-            <span className={`tag${isAvailable ? " ok" : ""}`}>
+            <span
+              className={`tag${
+                isAvailable && !activeSandboxes.every((s) => s.status === "sleeping" || s.status === "waking")
+                  ? " ok"
+                  : ""
+              }`}
+            >
               {t(
                 isAvailable
                   ? activeSandboxes.some((s) => s.status === "running")
                     ? "cloudSandbox.badgeRunning"
-                    : "cloudSandbox.badgeReady"
+                    : activeSandboxes.some((s) => s.status === "waking")
+                      ? "cloudSandbox.badgeWaking"
+                      : activeSandboxes.some((s) => s.status === "sleeping")
+                        ? "cloudSandbox.badgeSleeping"
+                        : "cloudSandbox.badgeReady"
                   : "cloudSandbox.badgeSoon",
               )}
             </span>
@@ -318,34 +440,120 @@ export function CloudSandboxCard({
 
       {isAvailable && activeSandboxes.length > 0 ? (
         <div className="rs-cloud-list">
-          {activeSandboxes.slice(0, 3).map((sb) => (
-            <div key={sb.sandboxId} className="rs-cloud-row" data-sandbox-id={sb.sandboxId}>
-              <span className={`rs-dot${sb.status === "running" ? " is-live" : ""}`} aria-hidden="true" />
-              <span className="rs-cloud-row-name ell">{sb.name}</span>
-              <span className="tag">{sb.template}</span>
-              <div className="rs-cloud-row-acts">
-                {sb.hostEntry && canPairCloud ? (
+          {activeSandboxes.slice(0, 3).map((sb) => {
+            const isSleeping = sb.status === "sleeping" || sb.status === "stopped";
+            const isWaking = sb.status === "waking";
+            const isRunning = sb.status === "running";
+            const dotState = isRunning ? " is-live" : isWaking ? " is-waking" : isSleeping ? " is-sleeping" : "";
+            return (
+              <div key={sb.sandboxId} className="rs-cloud-row" data-sandbox-id={sb.sandboxId}>
+                <span className={`rs-dot${dotState}`} aria-hidden="true" />
+                <span className="rs-cloud-row-name ell">{sb.name}</span>
+                <span className="tag">{sb.template}</span>
+                {sb.status === "sleeping" ? (
+                  <span className="tag" data-sandbox-status="sleeping">
+                    {t("cloudSandbox.badgeSleeping")}
+                  </span>
+                ) : sb.status === "waking" ? (
+                  <span className="tag" data-sandbox-status="waking">
+                    {t("cloudSandbox.badgeWaking")}
+                  </span>
+                ) : null}
+                {sb.previewUrls?.slice(0, 2).map((preview) => (
+                  <button
+                    key={`${preview.port}:${preview.url}`}
+                    type="button"
+                    className="rs-cloud-preview-pill"
+                    data-act="cloud-sandbox-preview"
+                    title={preview.url}
+                    onClick={() => {
+                      triggerHaptic(api.platform, api.ui, "selection");
+                      openExternalUrl(preview.url, api.platform);
+                    }}
+                  >
+                    <Icon name="globe" cls="xs" />
+                    <span>{preview.label?.trim() || `:${preview.port}`}</span>
+                    <Icon name="externalLink" cls="xs" />
+                  </button>
+                ))}
+                <div className="rs-cloud-row-acts">
+                  {isSleeping && typeof cloud.wakeSandbox === "function" ? (
+                    <button
+                      type="button"
+                      className="btn xs primary"
+                      data-act="cloud-sandbox-wake"
+                      disabled={busySandboxId !== null}
+                      onClick={() => void handleWakeAndConnect(sb)}
+                    >
+                      <Icon name="bolt" cls="xs" />
+                      <span>{t("cloudSandbox.wakeConnectCta")}</span>
+                    </button>
+                  ) : isWaking ? (
+                    <button type="button" className="btn xs primary" data-act="cloud-sandbox-waking" disabled>
+                      <span className="spin" aria-hidden="true" />
+                      <span>{t("cloudSandbox.waking")}</span>
+                    </button>
+                  ) : sb.hostEntry && canPairCloud ? (
+                    <button
+                      type="button"
+                      className="btn xs primary"
+                      data-act="cloud-sandbox-connect"
+                      disabled={busySandboxId !== null}
+                      onClick={() => void handleConnectExisting(sb)}
+                    >
+                      <Icon name="bolt" cls="xs" />
+                      <span>{t("cloudSandbox.connectCta")}</span>
+                    </button>
+                  ) : null}
+                  {isRunning && typeof cloud.createSandboxPreviewShare === "function" ? (
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      data-act="cloud-sandbox-share-preview"
+                      disabled={busySandboxId !== null}
+                      onClick={() => void handleSharePreview(sb)}
+                    >
+                      <Icon name="globe" cls="xs" />
+                      <span>{t("cloudSandbox.sharePreviewCta")}</span>
+                    </button>
+                  ) : null}
+                  {isRunning && typeof cloud.createSandboxCheckpoint === "function" ? (
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      data-act="cloud-sandbox-snapshot"
+                      disabled={busySandboxId !== null}
+                      onClick={() => void handleSnapshotExisting(sb)}
+                    >
+                      <Icon name="camera" cls="xs" />
+                      <span>{t("cloudSandbox.snapshotCta")}</span>
+                    </button>
+                  ) : null}
+                  {isRunning && sb.mode === "hibernating" && typeof cloud.sleepSandbox === "function" ? (
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      data-act="cloud-sandbox-sleep"
+                      disabled={busySandboxId !== null}
+                      onClick={() => void handleSleepExisting(sb)}
+                    >
+                      <Icon name="moon" cls="xs" />
+                      <span>{t("cloudSandbox.sleepCta")}</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="btn xs primary"
+                    className="btn xs ghost"
+                    data-act="cloud-sandbox-stop"
                     disabled={busySandboxId !== null}
-                    onClick={() => void handleConnectExisting(sb)}
+                    onClick={() => void handleStopExisting(sb)}
                   >
-                    <Icon name="bolt" cls="xs" />
-                    <span>{t("cloudSandbox.connectCta")}</span>
+                    <span>{t("cloudSandbox.stopCta")}</span>
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="btn xs ghost"
-                  disabled={busySandboxId !== null}
-                  onClick={() => void handleStopExisting(sb)}
-                >
-                  <span>{t("cloudSandbox.stopCta")}</span>
-                </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
 

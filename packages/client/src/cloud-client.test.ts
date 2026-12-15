@@ -430,4 +430,141 @@ describe("createCloudClient & claimCloudHost", () => {
     const stopped = await liveClient.stopSandbox("tok", "sb_live_1");
     expect(stopped).toEqual({ ok: true, sandboxId: "sb_live_1" });
   });
+
+  it("supports sandbox lifecycle (get/wake/sleep/destroy), checkpoints, previews, project resources, and 404/501 graceful fallbacks", async () => {
+    const now = Date.now();
+    // 1. Pre-launch 404/501 graceful fallbacks on read/list methods
+    const fallbackClient = createCloudClient({
+      controlPlaneUrl: "https://api.ramulus.app",
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: "not_implemented", message: "Not yet enabled" } }), {
+          status: 501,
+        }),
+    });
+    expect(await fallbackClient.getSandbox("tok", "sb_1")).toBeNull();
+    expect(await fallbackClient.listSandboxCheckpoints("tok", "sb_1")).toEqual([]);
+    expect(await fallbackClient.listSandboxPreviews("tok", "sb_1")).toEqual([]);
+    expect(await fallbackClient.listProjectCloudResources("tok", "proj_1")).toEqual([]);
+
+    // 2. Live endpoints
+    const baseSandbox = {
+      sandboxId: "sb_hib_1",
+      hostId: "host-sb-hib-1",
+      name: "Hibernating Sandbox",
+      status: "running" as const,
+      region: "us" as const,
+      template: "fullstack" as const,
+      size: "m" as const,
+      mode: "hibernating" as const,
+      orgId: "org_1",
+      projectId: "proj_1",
+      networkPolicy: "restricted" as const,
+      checkpointsCount: 1,
+      lastActiveAt: now,
+      idleTimeoutSec: 900,
+      previewUrls: [{ port: 3000, url: "https://3000-sb.ramulus.app", label: "Web", shareable: true }],
+      usage: { activeMinutesMonth: 42, activeMinutesQuota: 600, diskUsedBytes: 1024, diskLimitBytes: 10_000_000 },
+      createdAt: now,
+      expiresAt: null,
+    };
+    const checkpoint = {
+      checkpointId: "cp_1",
+      sandboxId: "sb_hib_1",
+      label: "Before refactor",
+      sizeBytes: 4096,
+      createdAt: now,
+      status: "ready" as const,
+    };
+    const preview = {
+      port: 5173,
+      url: "https://5173-sb.ramulus.app",
+      label: "Vite",
+      shareable: true,
+      expiresAt: now + 3_600_000,
+    };
+    const resource = {
+      id: "res_gw_1",
+      kind: "gateway" as const,
+      name: "AI Gateway",
+      status: "ready",
+      consoleUrl: "https://ramulus.app/cloud/gateway",
+      endpointUrl: "https://gw.ramulus.app/v1",
+      updatedAt: now,
+    };
+
+    const client = createCloudClient({
+      controlPlaneUrl: "https://api.ramulus.app",
+      fetch: async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (url.pathname === "/v1/sandboxes/sb_hib_1" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify(baseSandbox), { status: 200 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/sleep" && init?.method === "POST") {
+          return new Response(JSON.stringify({ ...baseSandbox, status: "sleeping" }), { status: 200 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/wake" && init?.method === "POST") {
+          return new Response(JSON.stringify({ ...baseSandbox, status: "running" }), { status: 200 });
+        }
+        if (
+          url.pathname === "/v1/sandboxes/sb_hib_1" &&
+          url.searchParams.get("destroy") === "1" &&
+          init?.method === "DELETE"
+        ) {
+          return new Response(JSON.stringify({ ok: true, sandboxId: "sb_hib_1" }), { status: 200 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/checkpoints" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ checkpoints: [checkpoint] }), { status: 200 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/checkpoints" && init?.method === "POST") {
+          return new Response(JSON.stringify(checkpoint), { status: 201 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/checkpoints/cp_1/restore" && init?.method === "POST") {
+          return new Response(JSON.stringify(baseSandbox), { status: 200 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/previews" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ previews: [preview] }), { status: 200 });
+        }
+        if (url.pathname === "/v1/sandboxes/sb_hib_1/previews" && init?.method === "POST") {
+          return new Response(JSON.stringify(preview), { status: 201 });
+        }
+        if (url.pathname === "/v1/projects/proj_1/resources" && (!init?.method || init.method === "GET")) {
+          return new Response(JSON.stringify({ resources: [resource] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ error: { code: "not_found", message: url.pathname } }), { status: 404 });
+      },
+    });
+
+    const fetched = await client.getSandbox("tok", "sb_hib_1");
+    expect(fetched?.mode).toBe("hibernating");
+    expect(fetched?.size).toBe("m");
+    expect(fetched?.previewUrls?.[0]?.port).toBe(3000);
+
+    const slept = await client.sleepSandbox("tok", "sb_hib_1");
+    expect(slept.status).toBe("sleeping");
+
+    const woken = await client.wakeSandbox("tok", "sb_hib_1");
+    expect(woken.status).toBe("running");
+
+    const cps = await client.listSandboxCheckpoints("tok", "sb_hib_1");
+    expect(cps).toHaveLength(1);
+    expect(cps[0]?.checkpointId).toBe("cp_1");
+
+    const createdCp = await client.createSandboxCheckpoint("tok", "sb_hib_1", { label: "Before refactor" });
+    expect(createdCp.label).toBe("Before refactor");
+
+    const restored = await client.restoreSandboxCheckpoint("tok", "sb_hib_1", "cp_1");
+    expect(restored.sandboxId).toBe("sb_hib_1");
+
+    const previews = await client.listSandboxPreviews("tok", "sb_hib_1");
+    expect(previews[0]?.port).toBe(5173);
+
+    const shared = await client.createSandboxPreviewShare("tok", "sb_hib_1", { port: 5173, label: "Vite" });
+    expect(shared.url).toBe("https://5173-sb.ramulus.app");
+
+    const resources = await client.listProjectCloudResources("tok", "proj_1");
+    expect(resources[0]?.kind).toBe("gateway");
+
+    const destroyed = await client.destroySandbox("tok", "sb_hib_1");
+    expect(destroyed).toEqual({ ok: true, sandboxId: "sb_hib_1" });
+  });
 });

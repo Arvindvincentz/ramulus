@@ -35,7 +35,13 @@ import {
   type Workspace,
   type WorkspaceTree,
 } from "@ramulus/core";
-import { agentExtension, type ComputerExtension } from "@ramulus/extensions";
+import {
+  agentExtension,
+  type ComputerExtension,
+  type HostAuditSink,
+  type HostExternalAuthHook,
+  type HostPolicyProvider,
+} from "@ramulus/extensions";
 import {
   type AgentHolderConfiguredMode,
   type AgentHolderStatus,
@@ -263,6 +269,9 @@ export interface HostInstance {
   slashCommands: SlashCommandCatalogService;
   agentSoftware: AgentSoftware | null;
   extensions: HostExtensions;
+  externalAuth?: HostExternalAuthHook | undefined;
+  policyProvider?: HostPolicyProvider | undefined;
+  auditSink?: HostAuditSink | undefined;
   computerIpc: PersistentIpcClient;
   computer: ComputerCoordinator;
   browser: BrowserCoordinator;
@@ -298,6 +307,10 @@ export interface HostInstance {
     activeAgents: number;
     pendingAgents: number;
     busyJobs: number;
+    activeTerminals: number;
+    activeBrowsers: number;
+    activeComputers: number;
+    nextScheduleAt: number | null;
     activeAgentSummaries: { id: string; title: string; executor: string; state: "running" | "waiting" | "pending" }[];
   };
   /** Conversation items for an Agent, including streaming progress. */
@@ -400,6 +413,12 @@ export interface HostOptions {
   /** Explicitly enable/disable silent startup reconciliation of already-managed global CLI shims. */
   autoReconcileCli?: boolean;
   allowInsecureLocalAcpRegistry?: boolean;
+  /** Optional enterprise/managed external request authentication SPI hook (default undefined in OSS). */
+  externalAuth?: HostExternalAuthHook;
+  /** Optional enterprise/managed Host policy baseline SPI hook (default undefined in OSS). */
+  policyProvider?: HostPolicyProvider;
+  /** Optional enterprise/managed non-blocking audit sink SPI hook (default undefined in OSS). */
+  auditSink?: HostAuditSink;
 }
 
 /** The default personal Project and its personal space exist from the first start. */
@@ -2732,6 +2751,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     slashCommands,
     agentSoftware,
     extensions,
+    externalAuth: options.externalAuth,
+    policyProvider: options.policyProvider,
+    auditSink: options.auditSink,
     computerIpc,
     computer,
     browser,
@@ -3074,10 +3096,30 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             .get()?.n ?? 0,
       );
       const busyJobs = companionBusy + liveRuns + liveComputerSessions + liveTerminals + liveBrowserSessions;
+      let nextScheduleAt: number | null = null;
+      try {
+        for (const schedule of scheduler.schedules()) {
+          if (!schedule.enabled || schedule.deletedAt !== null || schedule.nextAt === null) continue;
+          if (nextScheduleAt === null || schedule.nextAt < nextScheduleAt) {
+            nextScheduleAt = schedule.nextAt;
+          }
+        }
+      } catch (error) {
+        health.record({
+          subsystem: "observation",
+          code: "next_schedule",
+          severity: "warn",
+          detail: formatHostError(error),
+        });
+      }
       return {
         activeAgents: activeList.length,
         pendingAgents,
         busyJobs,
+        activeTerminals: liveTerminals,
+        activeBrowsers: liveBrowserSessions,
+        activeComputers: liveComputerSessions,
+        nextScheduleAt,
         activeAgentSummaries: activeList.slice(0, 12).map((agent) => ({
           id: agent.id,
           title: agent.title.slice(0, 120),
