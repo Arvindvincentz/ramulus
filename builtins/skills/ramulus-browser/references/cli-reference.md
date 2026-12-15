@@ -3,11 +3,11 @@
 All subcommands route through `@ramulus/client` and honor `--json`, Pinned Agent Mode (`RAMULUS_AGENT_TOKEN`), Host `BrowserScope` enforcement, and structured `error.nextAction` hints.
 
 ## Subcommands
-1. `ramulus browser status [--json]` (`browser.observe`) — Check backend readiness (`desktop_bridge`, `headless_cdp`, `virtual_display_cdp`, or `unavailable`) and active session count.
+1. `ramulus browser status [--json]` (`browser.observe`) — Check backend readiness (`desktop_bridge`, `headless_cdp`, or `unavailable`) and active session count.
 2. `ramulus browser servers [workspaceId] [--json]` (`browser.observe`) — Discover live local dev servers on this Host, prioritizing workspace-matched processes.
-3. `ramulus browser profiles [--json]` (`browser.observe`) — List named persistent Browser profiles shared across Desktop, Headless, and Virtual Display sessions.
-4. `ramulus browser list [workspaceId] [--all] [--json]` (`browser.observe`) — List active Browser sessions (state, owner, backend, URL, linked `computerSessionId`, error counts).
-5. `ramulus browser open [url] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--profile <id>] [--backend auto|desktop_bridge|headless_cdp|virtual_display_cdp] [--viewport responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--appearance system|light|dark] [--lifecycle task|workspace] [--json]` (`browser.act`) — Open or reuse a Browser session.
+3. `ramulus browser profiles [--json]` (`browser.observe`) — List named persistent Browser profiles available to Desktop and headless sessions.
+4. `ramulus browser list [workspaceId] [--all] [--json]` (`browser.observe`) — List active Browser sessions (state, owner, backend, URL and error counts).
+5. `ramulus browser open [url] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--profile <id>] [--backend auto|desktop_bridge|headless_cdp] [--viewport responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--appearance system|light|dark] [--lifecycle task|workspace] [--json]` (`browser.act`) — Open or reuse a Browser session.
 6. `ramulus browser update <session> [--title <label>] [--name <slug>] [--json]` (`browser.act`) — Update session title/name.
 7. Navigation (`browser.act`):
    - `ramulus browser navigate <session> <url> [--json]`
@@ -29,10 +29,9 @@ All subcommands route through `@ramulus/client` and honor `--json`, Pinned Agent
     - `ramulus browser har <session> [--output <path>] [--json]` — Export captured network trace as HAR 1.2 JSON.
 12. `ramulus browser viewport <session> [--preset responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--rotated] [--appearance system|light|dark] [--zoom <z>] [--json]` (`browser.act`) — Emulate viewport size and color scheme.
 13. `ramulus browser wait <session> --until <load|networkidle|selector|text|url|gone> [--selector <css>] [--text <str>] [--url <sub>] [--timeout 15s] [--json]` (`browser.observe`) — Wait for page condition.
-14. Handoff & Escalation (`browser.act`):
+14. Human handoff (`browser.act`):
     - `ramulus browser handoff <session> --reason <text> [--kind captcha|login|sensitive_prompt|verification|custom] [--wait] [--timeout 300s] [--json]`
     - `ramulus browser handoff cancel <session> [--json]`
-    - `ramulus browser escalate <session> [--width 1440] [--height 900] [--scale 2] [--json]` — Promote session to an isolated `virtual_display_cdp` browser + linked `computerSessionId`.
 15. `ramulus browser close <session> [--json]` (`browser.act`, own Agent sessions only) — Close a Browser session.
 
 ## Exit Codes (Canonical CLI Envelope)

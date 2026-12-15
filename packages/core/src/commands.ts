@@ -27,13 +27,7 @@ import {
   CompanionWorkspaceGrant,
   HostCompanionDefaultsPatch,
 } from "./companion.ts";
-import {
-  ComputerHandoffKind,
-  ComputerIsolationMode,
-  ComputerQualityPreset,
-  ComputerScope,
-  ComputerSettings,
-} from "./computer.ts";
+import { ComputerHandoffKind, ComputerOpenSession, ComputerScope, ComputerSettings } from "./computer.ts";
 import { LibraryExecutor, LibraryOrigin, LibraryResource, LibrarySkillHomeOrigin, LibraryTarget } from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import {
@@ -841,17 +835,7 @@ export const Command = z
       url: z.string().url().nullable().optional(),
       credentialId: Id.nullable().optional(),
     }),
-    cmd("computer.session.open", {
-      targetId: z.string().min(1).max(160),
-      workspaceId: Id.nullable().optional(),
-      agentId: Id.nullable().optional(),
-      name: z.string().trim().max(80).nullable().optional(),
-      customTitle: z.string().trim().max(160).nullable().optional(),
-      lifecycle: RuntimeSessionLifecycle.optional(),
-      reuse: z.boolean().optional(),
-      qualityPreset: ComputerQualityPreset.optional(),
-      isolationMode: ComputerIsolationMode.optional(),
-    }),
+    cmd("computer.session.open", ComputerOpenSession.shape).strict(),
     cmd("computer.session.close", { sessionId: Id }),
     cmd("computer.session.resume", { sessionId: Id }),
     cmd("computer.session.update", {
@@ -892,7 +876,7 @@ export const Command = z
       appearance: BrowserAppearanceOverride.optional(),
       lifecycle: RuntimeSessionLifecycle.optional(),
       reuse: z.boolean().optional(),
-    }),
+    }).strict(),
     cmd("browser.session.close", { sessionId: Id }),
     cmd("browser.session.update", {
       sessionId: Id,

@@ -500,53 +500,13 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
             platform: "macos",
             arch: "arm64",
             encoders: ["videotoolbox"],
-            capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+            capabilities: { pointerShape: true, backgroundInput: true },
             activeSessions: 1,
           },
         };
       }
       if (pathname === "/api/computer/targets") {
         return { body: [sampleSession.target] };
-      }
-      if (pathname === "/api/computer/displays" && req.method === "GET") {
-        return {
-          body: [
-            { displayId: 2, name: "verify", width: 1440, height: 900, x: 1440, y: 0, scale: 2, ownerSessionId: null },
-          ],
-        };
-      }
-      if (pathname === "/api/computer/displays" && req.method === "POST") {
-        const b = body as { width?: number; height?: number; name?: string };
-        return {
-          body: {
-            displayId: 2,
-            name: b.name ?? "agent-display",
-            width: b.width ?? 1440,
-            height: b.height ?? 900,
-            x: 1440,
-            y: 0,
-            scale: 2,
-            ownerSessionId: null,
-          },
-        };
-      }
-      if (pathname === "/api/computer/displays/2" && req.method === "PUT") {
-        const b = body as { width: number; height: number };
-        return {
-          body: {
-            displayId: 2,
-            name: "verify",
-            width: b.width,
-            height: b.height,
-            x: 1440,
-            y: 0,
-            scale: 2,
-            ownerSessionId: null,
-          },
-        };
-      }
-      if (pathname === "/api/computer/displays/2" && req.method === "DELETE") {
-        return { status: 204 };
       }
       if (pathname === "/api/computer/sessions" && req.method === "GET") {
         return { body: [sampleSession] };
@@ -655,21 +615,24 @@ describe("ramulus computer CLI, Pinned Agent Mode & exit codes", () => {
     expect(tg.exitCode, tg.stderr).toBe(EXIT_OK);
     expect(received.some((r) => r.path === "/api/computer/targets?app=TestApp&displayId=1")).toBe(true);
 
-    // 3. display create|list|resize|remove
-    expect(
-      (
-        await runCli(
-          ["computer", "display", "create", "--width", "1440", "--height", "900", "--name", "verify", "--json"],
-          env,
-        )
-      ).exitCode,
-    ).toBe(EXIT_OK);
-    expect((await runCli(["computer", "display", "list", "--json"], env)).exitCode).toBe(EXIT_OK);
-    expect(
-      (await runCli(["computer", "display", "resize", "2", "--width", "1920", "--height", "1080", "--json"], env))
-        .exitCode,
-    ).toBe(EXIT_OK);
-    expect((await runCli(["computer", "display", "remove", "2", "--json"], env)).exitCode).toBe(EXIT_OK);
+    const beforeRemovedCommands = received.length;
+    for (const args of [
+      ["computer", "display", "create"],
+      ["computer", "display", "list"],
+      ["computer", "display", "resize", "2"],
+      ["computer", "display", "remove", "2"],
+      ["computer", "cursor", "rescue"],
+      ["computer", "session", "open", "virtual:new"],
+      ["computer", "session", "open", "virtual_display"],
+      ["computer", "session", "open", "win-1", "--create-virtual-display"],
+      ["computer", "session", "open", "win-1", "--isolation", "virtual_display"],
+      ["browser", "open", "--backend", "virtual_display_cdp"],
+      ["browser", "escalate", "browser-1"],
+    ]) {
+      const retired = await runCli([...args, "--json"], env);
+      expect(retired.exitCode, args.join(" ")).toBe(EXIT_USAGE);
+    }
+    expect(received).toHaveLength(beforeRemovedCommands);
 
     // 4. inspect (must write screenshot to temp file and NEVER dump Base64 into stdout)
     const ins = await runCli(

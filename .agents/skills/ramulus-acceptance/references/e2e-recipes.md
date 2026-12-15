@@ -12,7 +12,7 @@ When running inside a Ramulus Agent session (`RAMULUS_AGENT_TOKEN` is set), keep
 
 | Role | Binary | Talks to | Use for |
 | --- | --- | --- | --- |
-| **Outer automation driver** | `"$RAMULUS_CLI_BIN"` | Live outer Ramulus Host | `browser` (driving inner Dev/Prod H5 & fixtures), `computer` (driving isolated Desktop on a virtual display), `genui` |
+| **Outer automation driver** | `"$RAMULUS_CLI_BIN"` | Live outer Ramulus Host | `browser` (driving inner Dev/Prod H5 & fixtures), `computer` (targeting the isolated Desktop window), `genui` |
 | **Inner SUT operator CLI** | `<envDir>/bin/inner-ramulus` (or `pnpm accept:env cli --name <task> -- ...`) | Isolated acceptance Host | `status`, `doctor`, `workspace`, `worktree`, `agent`, `receipt`, `host pair`, all inner state queries/mutations |
 
 Never run raw `pnpm ramulus` against the inner test Host inside a Ramulus session without stripping `RAMULUS_AGENT_TOKEN` and `RAMULUS_HOST_SOCKET`; `inner-ramulus` strips every outer `RAMULUS_*` variable automatically.
@@ -61,7 +61,7 @@ pnpm -s accept:env down --name <task> --root "$ACCEPT_ROOT" --keep-artifacts --j
 | --- | --- | --- |
 | Built Web/H5, PWA/SW, `/pair#<code>` cookie auth | `pnpm accept:env up --name <task> --root "$ACCEPT_ROOT" --mode prod-h5 --build --json` | Serves built `apps/web/dist` directly from the isolated Host and prints `pairUrl` |
 | Host + CLI only (no frontend) | `pnpm accept:env up --name <task> --root "$ACCEPT_ROOT" --mode host-only --seed git-worktree --json` | Fast T2/T4/T5 backend & Worktree flows |
-| Electron native chrome / preload / vibrancy / `<webview>` / supervisor (**T3 only**) | `pnpm accept:env up --name <task> --root "$ACCEPT_ROOT" --mode desktop --json` | Starts isolated Electron dev app pinned to the isolated Host; drive via outer `"$RAMULUS_CLI_BIN" computer` on a virtual display (fallback: Cua) |
+| Electron native chrome / preload / vibrancy / `<webview>` / supervisor (**T3 only**) | `pnpm accept:env up --name <task> --root "$ACCEPT_ROOT" --mode desktop --json` | Starts isolated Electron dev app pinned to the isolated Host; drive via outer `"$RAMULUS_CLI_BIN" computer` with the verified test window ID (fallback: Cua, window-scoped) |
 | Multi-Host topology & optional local Relay (**T5 only**) | `pnpm accept:env up --name <task> --root "$ACCEPT_ROOT" --mode multi-host [--peers 1] [--relay] [--no-pair] [--no-web] --json` | Starts isolated `primary` + `peer-1..N` (+ optional loopback Relay & Dev H5), auto-pairs peers, generates `inner-ramulus-peer-*`, and supports targeted `cli`/`restart-host --target primary\|peer-1\|relay` |
 | Mobile native Android Emulator / iOS Simulator (**T3 only**) | `pnpm accept:mobile doctor\|boot\|build\|install\|launch\|connect\|screenshot\|ui-tree\|appearance\|font-scale\|shutdown` | Native SDK driver (`adb`/`emulator` & `xcrun simctl`/`xcodebuild`) with `adb reverse` + `ramulus://invite#...` auto-bridge to any isolated `accept:env` Host |
 | Testing inner `ramulus-computer` daemon (**T3 only**) | Add `--computer isolated [--computer-bin "$PWD/native/computer/target/debug/ramulus-computer"]` | Default `--computer off` disables inner computer autostart to avoid interfering with outer sessions |
@@ -127,7 +127,7 @@ Escalate to Desktop **only** when changes touch `apps/desktop`, preload IPC, win
 
 1. Launch `pnpm accept:env up --name <task> --root "$ACCEPT_ROOT" --mode desktop --json` (keeps `RAMULUS_HOME`, Electron `userData`, and Host port fully isolated; respects environment-configured Desktop dev runtime/generation roots).
 2. Drive the isolated Electron window:
-   - **Inside Ramulus (preferred)**: outer `"$RAMULUS_CLI_BIN" computer` on an isolated HiDPI virtual display (`ramulus-computer`), avoiding focus steal on the user's primary display.
+   - **Inside Ramulus (preferred)**: use outer `"$RAMULUS_CLI_BIN" computer targets --json` to match the test app's PID, title and window ID. Open that exact window with `--isolation background_only --lifecycle task`. Recheck identity if the window disappears. Never substitute a whole screen or change the user's display layout.
    - **Fallback**: Cua (`cua-driver`, background-first, scoped by `pid` + `window_id`, distinct task session label) when outside Ramulus or when outer `ramulus-computer` is unavailable/under test.
 3. Verify Desktop-specific boundaries:
    - Native window vibrancy and translucency slider (`--tl`), theme polarity sync (`nativeTheme`), and clean rendering when `--tl: 0`.

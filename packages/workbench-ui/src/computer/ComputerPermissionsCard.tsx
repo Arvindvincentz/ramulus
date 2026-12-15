@@ -206,12 +206,7 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
           <div className="companion-comp-perm-titles">
             <b>{t("companion.computer.perm.title")}</b>
             {state.computerStatus?.platform ? (
-              <span className="companion-comp-perm-sub">
-                {state.computerStatus.platform}
-                {state.computerStatus.capabilities.virtualDisplay
-                  ? ` · ${t("companion.computer.perm.virtualDisplay")}`
-                  : ""}
-              </span>
+              <span className="companion-comp-perm-sub">{state.computerStatus.platform}</span>
             ) : null}
           </div>
         </div>

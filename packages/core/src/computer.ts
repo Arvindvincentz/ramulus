@@ -1,5 +1,5 @@
 // Shared Ramulus Computer (CUA) V2 contracts: binary media frame headers, compact cursor pose,
-// targets, virtual displays, sessions, handoff state, input actions, control envelopes, 3-tier settings,
+// targets, sessions, handoff state, input actions, control envelopes, 3-tier settings,
 // audit events, stream packet framing, and Host HTTP/WS/WebRTC routes.
 import { z } from "zod";
 import { RuntimeSessionLifecycle, RuntimeSessionOwnerKind } from "./browser.ts";
@@ -330,7 +330,7 @@ export function encodeComputerRoiPayload(rect: ComputerRoiRect, imageBytes: Uint
 
 // ── B. Targets, Displays, Sessions, Leases & Handoff Schemas ───────────────────
 
-export const ComputerTargetKind = z.enum(["window", "virtual_display", "display"]);
+export const ComputerTargetKind = z.enum(["window", "display"]);
 export type ComputerTargetKind = z.infer<typeof ComputerTargetKind>;
 
 export const ComputerTargetBounds = z.object({
@@ -358,24 +358,6 @@ export const ComputerTarget = z.object({
   geometryEpoch: z.number().int().nonnegative(),
 });
 export type ComputerTarget = z.infer<typeof ComputerTarget>;
-
-export const ComputerVirtualDisplayPlacement = z.enum(["auto", "bottom_right", "bottom_left", "top_right", "top_left"]);
-export type ComputerVirtualDisplayPlacement = z.infer<typeof ComputerVirtualDisplayPlacement>;
-
-export const VirtualDisplayInfo = z.object({
-  displayId: z.number().int(),
-  name: z.string().min(1),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  x: z.number(),
-  y: z.number(),
-  scale: z.number().positive(),
-  ownerSessionId: z.string().nullable(),
-  placement: ComputerVirtualDisplayPlacement.optional(),
-  cursorGuardActive: z.boolean().optional(),
-  physicalDisplayCount: z.number().int().nonnegative().optional(),
-});
-export type VirtualDisplayInfo = z.infer<typeof VirtualDisplayInfo>;
 
 export const ComputerSessionRole = z.enum(["human", "agent", "observer"]);
 export type ComputerSessionRole = z.infer<typeof ComputerSessionRole>;
@@ -416,8 +398,28 @@ export type ComputerRecordingStats = z.infer<typeof ComputerRecordingStats>;
 export const ComputerQualityPreset = z.enum(["auto", "sharp", "smooth", "saver"]);
 export type ComputerQualityPreset = z.infer<typeof ComputerQualityPreset>;
 
-export const ComputerIsolationMode = z.enum(["smart", "virtual_display", "background_only", "allow_foreground"]);
+export const ComputerIsolationMode = z
+  .enum(["smart", "background_only", "allow_foreground"])
+  .transform((mode) => (mode === "smart" ? "background_only" : mode));
 export type ComputerIsolationMode = z.infer<typeof ComputerIsolationMode>;
+
+export const ComputerOpenSession = z
+  .object({
+    targetId: z
+      .string()
+      .min(1)
+      .max(160)
+      .refine((id) => id !== "virtual_display" && id !== "virtual:new"),
+    workspaceId: Id.nullable().optional(),
+    agentId: Id.nullable().optional(),
+    name: z.string().trim().max(80).nullable().optional(),
+    customTitle: z.string().trim().max(160).nullable().optional(),
+    lifecycle: RuntimeSessionLifecycle.optional(),
+    reuse: z.boolean().optional(),
+    qualityPreset: ComputerQualityPreset.optional(),
+    isolationMode: ComputerIsolationMode.optional(),
+  })
+  .strict();
 
 export const DEFAULT_SENSITIVE_APP_BLOCKLIST = [
   "Keychain Access",
@@ -428,15 +430,17 @@ export const DEFAULT_SENSITIVE_APP_BLOCKLIST = [
   "System Preferences",
 ] as const;
 
-export const ComputerScope = z.object({
-  isolationMode: ComputerIsolationMode.default("smart"),
-  allowedApps: z.array(z.string()).default([]),
-  allowedAppsRestricted: z.boolean().default(false),
-  blockedApps: z.array(z.string()).default([...DEFAULT_SENSITIVE_APP_BLOCKLIST]),
-  blockPasswordFields: z.boolean().default(true),
-  maxActionsPerMinute: z.number().int().min(1).max(600).default(120),
-  virtualDisplayOnly: z.boolean().default(false),
-});
+export const ComputerScope = z
+  .object({
+    isolationMode: ComputerIsolationMode.default("background_only"),
+    allowedApps: z.array(z.string()).default([]),
+    allowedAppsRestricted: z.boolean().default(false),
+    blockedApps: z.array(z.string()).default([...DEFAULT_SENSITIVE_APP_BLOCKLIST]),
+    blockPasswordFields: z.boolean().default(true),
+    maxActionsPerMinute: z.number().int().min(1).max(600).default(120),
+    virtualDisplayOnly: z.literal(false).optional(),
+  })
+  .transform(({ virtualDisplayOnly: _retired, ...scope }) => scope);
 export type ComputerScope = z.infer<typeof ComputerScope>;
 
 export const ComputerTouchMode = z.enum(["touchpad", "direct", "pan_zoom"]);
@@ -501,12 +505,12 @@ export const ComputerSession = z.object({
   }),
   transport: z.enum(["local_ws", "webrtc", "relay_abr", "none"]),
   qualityPreset: ComputerQualityPreset,
+  isolationMode: ComputerIsolationMode.optional(),
   recordingPath: z.string().nullable(),
   handoff: ComputerHandoffState.nullable(),
   pendingApproval: ComputerPendingApproval.nullable().optional(),
   curtainActive: z.boolean().optional(),
   attachedBrowserSessionId: Id.nullable().optional(),
-  ownedVirtualDisplayId: z.number().int().positive().nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   lastActivityAt: z.number().optional(),
@@ -1001,13 +1005,7 @@ export function decodeCursorPoseBinary(buf: Uint8Array): CursorPoseBinary | null
 
 export const ComputerIsolationSettings = z
   .object({
-    mode: ComputerIsolationMode.default("smart"),
-    virtualDisplayResolution: z.enum(["match_pane", "1440x900", "1920x1080", "2560x1440"]).default("match_pane"),
-    virtualDisplayScale: z.union([z.literal(1), z.literal(2)]).default(2),
-    virtualDisplayPlacement: ComputerVirtualDisplayPlacement.default("auto"),
-    cursorGuard: z.boolean().default(true),
-    dynamicResize: z.boolean().default(true),
-    autoRestoreWindows: z.boolean().default(true),
+    mode: ComputerIsolationMode.default("background_only"),
   })
   .prefault({});
 
@@ -1050,7 +1048,7 @@ export const ComputerMobileSettings = z
 
 export const ComputerSafetySettings = z
   .object({
-    scopeMode: z.enum(["smart", "allowlist_only", "virtual_display_only"]).default("smart"),
+    scopeMode: z.enum(["smart", "allowlist_only", "disabled"]).default("smart"),
     sensitiveAppBlocklist: z.array(z.string()).default([...DEFAULT_SENSITIVE_APP_BLOCKLIST]),
     allowQuickJsScript: z.boolean().default(true),
     maxActionsPerMinute: z.number().int().min(1).max(600).default(120),
@@ -1235,13 +1233,10 @@ export const ComputerRoutes = {
   status: `${base}/status`,
   reconnect: `${base}/reconnect`,
   targets: `${base}/targets`,
-  displays: `${base}/displays`,
-  display: (id: number | string) => `${base}/displays/${encodeURIComponent(String(id))}`,
   displayWindows: (id: number | string) => `${base}/displays/${encodeURIComponent(String(id))}/windows`,
   displayMoveWindow: (id: number | string) => `${base}/displays/${encodeURIComponent(String(id))}/move-window`,
   displayLaunch: (id: number | string) => `${base}/displays/${encodeURIComponent(String(id))}/launch`,
   displayCurtain: (id: number | string) => `${base}/displays/${encodeURIComponent(String(id))}/curtain`,
-  cursorRescue: `${base}/cursor/rescue`,
   sessions: `${base}/sessions`,
   session,
   streamTicket: (id: string) => `${session(id)}/stream-ticket`,

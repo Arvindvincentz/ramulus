@@ -1095,7 +1095,6 @@ export function createHostDirectoryStore(
       id: id(sess.id),
       workspaceId: sess.workspaceId && id(sess.workspaceId),
       agentId: sess.agentId && id(sess.agentId),
-      ...(sess.computerSessionId ? { computerSessionId: id(sess.computerSessionId) } : {}),
       handoff: sess.handoff ? { ...sess.handoff, agentId: id(sess.handoff.agentId) } : null,
     };
   }
@@ -3804,9 +3803,6 @@ export function createHostDirectoryStore(
       reconnect: (signal) => (raw.reconnect ? raw.reconnect(signal) : raw.status(signal, { fresh: true })),
       listTargets: (opts) => raw.listTargets(opts),
       displays: raw.displays,
-      ...(raw.rescueCursor
-        ? { rescueCursor: (signal?: AbortSignal) => raw.rescueCursor?.(signal) ?? Promise.resolve({ rescued: false }) }
-        : {}),
       async listSessions(signal) {
         const list = await raw.listSessions(signal);
         const src = sourceId(entry.store.getState(), entry.binding);
@@ -3985,11 +3981,6 @@ export function createHostDirectoryStore(
     },
     listTargets: (opts) => primaryEntry().store.client.computer.listTargets(opts),
     displays: {
-      list: (signal) => primaryEntry().store.client.computer.displays.list(signal),
-      create: (input, signal) => primaryEntry().store.client.computer.displays.create(input, signal),
-      resize: (displayId, input, signal) =>
-        primaryEntry().store.client.computer.displays.resize(displayId, input, signal),
-      remove: (displayId, signal) => primaryEntry().store.client.computer.displays.remove(displayId, signal),
       windows: (displayId, signal) => {
         const fn = primaryEntry().store.client.computer.displays.windows;
         return fn ? fn(displayId, signal) : Promise.resolve([]);
@@ -4019,10 +4010,6 @@ export function createHostDirectoryStore(
         }
         return fn(displayId, active, signal);
       },
-    },
-    rescueCursor: (signal) => {
-      const fn = primaryEntry().store.client.computer.rescueCursor;
-      return fn ? fn(signal) : Promise.resolve({ rescued: false });
     },
     async listSessions(signal) {
       const liveEntries = [...entries.values()].filter(
@@ -4298,7 +4285,6 @@ export function createHostDirectoryStore(
           backend: "unavailable",
           desktopBridgeConnected: false,
           headlessAvailable: false,
-          virtualDisplayAvailable: false,
           headlessExecutable: null,
           activeSessions: 0,
           message: "Browser API unavailable on this Host",
@@ -4491,20 +4477,6 @@ export function createHostDirectoryStore(
     async wait(sessionId, input, signal) {
       const resolved = resolveBrowserSession(sessionId);
       return resolved.browser.wait(resolved.sessionId, input, signal);
-    },
-    async escalate(sessionId, opts, signal) {
-      const resolved = resolveBrowserSession(sessionId);
-      if (!resolved.browser.escalate) {
-        throw new HostRequestError(404, "browser_unavailable", "Browser escalate unavailable on this Host");
-      }
-      const res = await resolved.browser.escalate(resolved.sessionId, opts, signal);
-      return resolved.source
-        ? {
-            ...res,
-            session: scopeBrowserSession(res.session, resolved.source),
-            computerSessionId: res.computerSessionId ? scoped(resolved.source, res.computerSessionId) : null,
-          }
-        : res;
     },
     async emergencyStop(sessionId, reason, signal) {
       const resolved = resolveBrowserSession(sessionId);

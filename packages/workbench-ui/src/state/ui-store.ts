@@ -839,8 +839,6 @@ export interface ComputerLocalPrefs {
   clipboardSync: boolean;
   /** Canvas display scaling: fit whole screen, fill viewport, or 1:1 native pixels. */
   scaleMode: ComputerScaleModePref;
-  /** Automatically resize remote Virtual Display to match viewport dimensions on resize/rotation. */
-  autoMatchViewport: boolean;
   /** Automatically tuck the top HUD into a quiet Whisper Pill during active input in immersive mode. */
   autoHideHud: boolean;
   /** Horizontal dock anchor for the top HUD pill so users can keep remote macOS menus clear. */
@@ -872,7 +870,6 @@ function defaultComputerLocalPrefs(): ComputerLocalPrefs {
     shortcutsToRemote: true,
     clipboardSync: true,
     scaleMode: "fit",
-    autoMatchViewport: true,
     autoHideHud: true,
     hudAnchor: "center",
     modifierMap: "smart",
@@ -2051,8 +2048,6 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
         p.computerPrefs?.scaleMode === "fill" || p.computerPrefs?.scaleMode === "actual"
           ? p.computerPrefs.scaleMode
           : "fit",
-      autoMatchViewport:
-        typeof p.computerPrefs?.autoMatchViewport === "boolean" ? p.computerPrefs.autoMatchViewport : true,
       autoHideHud: typeof p.computerPrefs?.autoHideHud === "boolean" ? p.computerPrefs.autoHideHud : true,
       hudAnchor:
         p.computerPrefs?.hudAnchor === "left" || p.computerPrefs?.hudAnchor === "right"

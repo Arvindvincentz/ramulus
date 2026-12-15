@@ -1072,8 +1072,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     emit({ type: "computer.session.removed", sessionId });
   };
   const removeBrowserSession = (sessionId: string) => {
-    const linkedDesktop = state.browserSessions.find((session) => session.id === sessionId)?.computerSessionId;
-    if (linkedDesktop) removeComputerSession(linkedDesktop);
     state.browserSessions = state.browserSessions.filter((session) => session.id !== sessionId);
     emit({ type: "browser.session.removed", sessionId });
   };
@@ -9097,7 +9095,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             platform: "darwin",
             arch: "arm64",
             encoders: ["videotoolbox", "software"],
-            capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+            capabilities: { pointerShape: true, backgroundInput: true },
             permissions: { accessibility: true, screenRecording: true },
             activeSessions: state.computerSessions.length,
           };
@@ -9113,60 +9111,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           );
         },
         displays: {
-          async list() {
-            await wait(20);
-            return clone(state.virtualDisplays);
-          },
-          async create(input = {}) {
-            await wait(40);
-            const displayId = 900 + state.virtualDisplays.length + 1;
-            const info = {
-              displayId,
-              name: input.name ?? `Ramulus Display ${displayId}`,
-              width: input.width ?? 1440,
-              height: input.height ?? 900,
-              x: 2000 + state.virtualDisplays.length * 1600,
-              y: 0,
-              scale: input.scale ?? 2,
-              ownerSessionId: null,
-            };
-            state.virtualDisplays.push(info);
-            state.computerTargets.unshift({
-              id: `display:${displayId}`,
-              kind: "virtual_display",
-              label: info.name,
-              detail: `${info.width}×${info.height} · Virtual Display`,
-              appName: "Ramulus Display",
-              pid: null,
-              windowId: null,
-              displayId,
-              bounds: { x: info.x, y: info.y, width: info.width, height: info.height },
-              spaceId: null,
-              onCurrentSpace: false,
-              backgroundCapable: true,
-              geometryEpoch: 1,
-            });
-            return clone(info);
-          },
-          async resize(displayId, input) {
-            await wait(30);
-            const d = state.virtualDisplays.find((x) => x.displayId === displayId);
-            if (!d) throw new HostRequestError(404, "not_found", `Display ${displayId} not found`);
-            d.width = input.width;
-            d.height = input.height;
-            if (input.scale !== undefined) d.scale = input.scale;
-            const tgt = state.computerTargets.find((t) => t.displayId === displayId);
-            if (tgt) {
-              tgt.bounds = { ...tgt.bounds, width: input.width, height: input.height };
-              tgt.geometryEpoch += 1;
-            }
-            return clone(d);
-          },
-          async remove(displayId) {
-            await wait(30);
-            state.virtualDisplays = state.virtualDisplays.filter((x) => x.displayId !== displayId);
-            state.computerTargets = state.computerTargets.filter((t) => t.displayId !== displayId);
-          },
           async windows(displayId) {
             await wait(20);
             return state.computerTargets
@@ -9229,10 +9173,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             return { displayId, active, supported: true };
           },
         },
-        async rescueCursor() {
-          await wait(20);
-          return { rescued: true };
-        },
         async listSessions() {
           await wait(20);
           return clone(state.computerSessions);
@@ -9243,12 +9183,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         },
         async openSession(targetId, opts = {}) {
           await wait(40);
-          const target =
-            state.computerTargets.find((t) => t.id === targetId) ??
-            state.computerTargets[0] ??
-            (() => {
-              throw new HostRequestError(404, "not_found", `Target ${targetId} not found`);
-            })();
+          const target = state.computerTargets.find((candidate) => candidate.id === targetId);
+          if (!target) throw new HostRequestError(404, "target_lost", `Target ${targetId} not found`);
           const nowTs = Date.now();
           const sess = {
             id: uid("cs"),
@@ -9629,7 +9565,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
                     "export function ComputerStageView({ sessionId, surface }: Props) {",
                     "  const roi = computeVisibleRoi(zoomPan.zoom, zoomPan.panX, zoomPan.panY);",
                     "  // WebCodecs zero-buffer decode + 250ms LOSSLESS_REFRESH + ROI crisp zoom",
-                    "  const display = clampVirtualDisplaySize(rect.width, rect.height);",
                     "  return <ComputerCanvas scaleMode={prefs.scaleMode} />;",
                     "}",
                   ];
@@ -13668,8 +13603,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           "Read-only product concept explanations for Ramulus work model, native capabilities, and multi-Host architecture.",
         "ramulus-spec":
           "Inspect, draft, revise under Planning Boundary, validate, and track Ramulus Specs and Changes.",
-        "ramulus-computer":
-          "Cross-platform GUI automation: virtual displays, background-first AX inspection, and human handoff.",
+        "ramulus-computer": "Cross-platform GUI automation: background-first AX inspection, and human handoff.",
         "ramulus-browser":
           "Headless and interactive browser automation, DOM snapshots, screenshots, and web verification.",
         "ramulus-history":
@@ -15358,7 +15292,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             backend: "desktop_bridge",
             desktopBridgeConnected: true,
             headlessAvailable: true,
-            virtualDisplayAvailable: true,
             activeSessions: state.browserSessions.length,
             message: null,
           };
@@ -15570,66 +15503,6 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         async wait(sessionId, input) {
           const sess = findBrowser(sessionId);
           return { matched: true, until: input.until, elapsedMs: 10, url: sess.url, title: sess.title };
-        },
-        async escalate(sessionId, opts) {
-          await wait(35);
-          const sess = findBrowser(sessionId);
-          const displayId = 900 + state.virtualDisplays.length + 1;
-          const vd = {
-            displayId,
-            name: `Browser · ${sess.title || sess.id}`,
-            width: opts?.width ?? 1440,
-            height: opts?.height ?? 900,
-            x: 2000 + state.virtualDisplays.length * 1600,
-            y: 0,
-            scale: opts?.scale ?? 2,
-            ownerSessionId: null,
-          };
-          state.virtualDisplays.push(vd);
-          const target = {
-            id: `display:${displayId}`,
-            kind: "virtual_display" as const,
-            label: vd.name,
-            detail: `${vd.width}×${vd.height} · Virtual Display`,
-            appName: "Ramulus Display",
-            pid: null,
-            windowId: null,
-            displayId,
-            bounds: { x: vd.x, y: vd.y, width: vd.width, height: vd.height },
-            spaceId: null,
-            onCurrentSpace: false,
-            backgroundCapable: true,
-            geometryEpoch: 1,
-          };
-          state.computerTargets.unshift(target);
-          const nowTs = Date.now();
-          const compId = uid("cs");
-          const comp = {
-            id: compId,
-            targetId: target.id,
-            target: clone(target),
-            workspaceId: sess.workspaceId,
-            agentId: sess.agentId,
-            name: `browser-${sess.id}`,
-            customTitle: sess.title || "Browser Virtual Display",
-            attachedBrowserSessionId: sess.id,
-            state: "observing" as const,
-            controller: { kind: "none" as const, actorId: null, leaseId: null, expiresAt: null },
-            transport: "local_ws" as const,
-            qualityPreset: "auto" as const,
-            recordingPath: null,
-            handoff: null,
-            createdAt: nowTs,
-            updatedAt: nowTs,
-          };
-          state.computerSessions.push(comp);
-          emit({ type: "computer.session.upserted", session: clone(comp) });
-          sess.backend = "virtual_display_cdp";
-          sess.computerSessionId = comp.id;
-          sess.virtualDisplayId = vd.displayId;
-          sess.updatedAt = nowTs;
-          emit({ type: "browser.session.upserted", session: clone(sess) });
-          return { session: clone(sess), computerSessionId: comp.id, virtualDisplayId: vd.displayId };
         },
         async emergencyStop(sessionId) {
           const sess = findBrowser(sessionId);

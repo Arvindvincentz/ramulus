@@ -1,6 +1,6 @@
 ---
 title: Ramulus Browser と Computer デスクトップ制御
-description: Host 管理の Browser スナップショットで Web アプリを自動化し、MIT ライセンスの Rust 製 Computer ドライバーで仮想 HiDPI ディスプレイ上のネイティブ GUI アプリを操作します。
+description: Ramulus Browser でウェブページを自動化し、Ramulus Computer で既存のウィンドウやディスプレイを操作します。
 section: guides
 order: 5
 ---
@@ -13,11 +13,10 @@ order: 5
 
 ## Ramulus Browser
 
-Host管理のBrowserコーディネーターは、環境に応じて3つの明確なバックエンドを使い分けます。
+Host は環境に応じて次の 2 つのブラウザーバックエンドを使い分けます。
 
-- **`desktop_webview`** — Desktop内のサンドボックス化されたElectron `<webview>`ゲスト（独立した`persist:ramulus-browser-*`パーティション、ゲストpreload除去、Nodeアクセスなし）。DevTools、ライブ要素インスペクション、ローカル開発サーバー自動検出、Cookie／ブックマーク取り込みに対応します。
+- **`desktop_bridge`** — Desktop内のサンドボックス化されたElectron `<webview>`ゲスト（独立した`persist:ramulus-browser-*`パーティション、ゲストpreload除去、Nodeアクセスなし）。DevTools、ライブ要素インスペクション、ローカル開発サーバー自動検出、Cookie／ブックマーク取り込みに対応します。
 - **`headless_cdp`** — ヘッドレスサーバー、自動UIチェック、DOM／コンソール／ネットワークテレメトリ、スクリーンショット取得向けの高速・隔離Chromium CDPセッションです。
-- **`virtual_display_cdp`** — 仮想ディスプレイ上で動作するフルビジュアルブラウザ。作業中のフォアグラウンドデスクトップからフォーカスを奪わずに視覚検証を行えます。
 
 Workbench UIと`ramulus browser` CLIの双方で次の機能を利用できます。
 
@@ -28,9 +27,9 @@ Workbench UIと`ramulus browser` CLIの双方で次の機能を利用できま�
 
 **Ramulus Computer**（`native/computer/`、[`trycua/cua`](https://github.com/trycua/cua) の `libs/cua-driver/rust` コアをベースにした独立 MIT フォーク）は、macOS・Windows・Linuxのネイティブアプリケーションに対して、Agentとペアリング済みリモートデバイスから構造化された安全な制御を提供します。
 
-- **HiDPI 仮想ディスプレイ優先**：隔離された仮想ディスプレイ上でアプリを起動するため、Agentがバックグラウンドで作業していても、ユーザーの物理画面・キーボード・マウスは一切妨げられません。
+- **対象を選択**：`ramulus computer targets --json` を実行し、アプリ、タイトル、ID でウィンドウを確認します。画面全体の共有が必要な場合のみディスプレイを選択します。
 - **バックグラウンド優先のアクセシビリティ（AX）入力**：フォアグラウンド入力を使う前に、ネイティブのアクセシビリティツリーを取得し、スナップショット紐付けトークン、メニュー呼び出し、正確なウィンドウ座標による操作を優先します。
-- **3経路の低遅延ライブストリーミング**：Desktop、Web/H5、または専用の**モバイルジェスチャーカーソル**を備えたスマートフォンから、最大120 FPS（H.264 / WebSocket / ABR HTTP）でデスクトップや仮想ディスプレイを視聴・操作できます。
+- **3経路の低遅延ライブストリーミング**：Desktop、Web/H5、または専用の**モバイルジェスチャーカーソル**を備えたスマートフォンから、最大120 FPS（H.264 / WebSocket / ABR HTTP）でウィンドウやディスプレイを視聴・操作できます。
 - **厳格な安全ガードレール**：
   - `geometryEpoch`ガードを伴うリース制の人間／Agent制御権管理（`ramulus computer control take` / `release`）。
   - パスワード／機密入力欄の自動ブロックと、人間のみが切り替えられる物理ディスプレイのプライバシーカーテン。

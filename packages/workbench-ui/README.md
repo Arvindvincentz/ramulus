@@ -122,7 +122,9 @@ The terminal and browser tabs live under `workbench/`. The terminal uses the Hos
 
 For a Host session with streaming support, Web/H5 and Mobile use [BrowserRemoteCanvas](src/workbench/browser/BrowserRemoteCanvas.tsx). The canvas decodes a single image at a time and keeps only the newest waiting frame. It maps input to the displayed image after zoom and pan, excluding letterbox margins. Hiding the tab or document closes the connection and discards pending frames. See [remote Browser viewing](../../docs/en/architecture/browser.md) for transport selection and screenshot fallback.
 
-On Desktop, open **Browser menu → Passkey sign-in** or use the sign-in handoff bar. Choosing a virtual display switches the tab to the Host stream and opens the linked Computer session for system dialogs. If the switch fails, retry from the original page. Opening the URL in the system browser keeps sign-in separate from Ramulus.
+On Desktop, **Browser menu → Passkey sign-in** and the login handoff bar offer a separate sign-in in the system browser. The original tab stays open and its sign-in state does not change.
+
+Computer resumes an active session or opens a picker with no target preselected. A user can share one existing window or an entire display. Viewer zoom and resizing change the local presentation, not the Host display mode.
 
 The browser capture dock measures elements in guest viewport CSS pixels and projects their bounds through page zoom and device-frame fit. A locked selection follows its original DOM node while the page scrolls or relayouts. Grab mode immediately copies element details on click-lock and `↑`/`↓` DOM stepping by default (configurable via `autoCopyOnGrab`), and also accepts `C`, `Ctrl+C` and `Cmd+C` to copy the current selection.
 

@@ -18,7 +18,7 @@ order: 1
 - **原生、低侵入的外部 Agent 整合** — 內建 **18 個主流外部 Agent 的一等公民轉接器**（Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI、Grok Build、GitHub Copilot CLI、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Cline、Oh My Pi、Goose、Devin、Qoder 與 DeepSeek Harness），並支援 **Custom ACP Agents** 與官方 **ACP Registry**。除非你明確啟用 Native Sync，否則 Ramulus 絕不會改動 `~/.claude`、`~/.codex` 或你的程式碼儲存庫。
 - **單一 Host 權威，四端統一介面** — Electron 桌面版、Capacitor iOS/Android 行動版、Vite PWA Web/H5 與 `ramulus` CLI 全部透過同一套強型別 `@ramulus/client` SDK，經由 HTTP 與 Server-Sent Events（SSE）與 **Host** 通訊。
 - **真正的多 Agent 編排，而不只是聊天分頁** — 以 `Project → Workspace / Worktree → Agent` 組織工作，支援遞迴派生子 Agent 與 DAG 任務相依圖、透過 Coordination Graph 視覺化相依拓樸、原生或攜帶上下文分岔（Fork）對話，以及使用 Plans 排程無人值守的自動化執行。
-- **內建瀏覽器與原生桌面執行介面** — 透過 **Ramulus Browser**（`@eN` 快照、Co-Pilot、行動版畫布接管）檢視並自動化操作 Web 應用程式；透過 MIT 授權的 Rust 原生驅動程式 **Ramulus Computer** 在虛擬 HiDPI 顯示器上安全控制原生 GUI 應用程式。
+- **內建瀏覽器與原生桌面執行介面** — 透過 **Ramulus Browser**（`@eN` 快照、Co-Pilot、行動版畫布接管）檢視並自動化操作 Web 應用程式；透過 MIT 授權的 Rust 原生驅動程式 **Ramulus Computer** 操作現有視窗和顯示器。
 - **預設本機優先與隱私保護** — 你的程式碼、對話紀錄、SQLite 資料庫（`host.db`）以及由作業系統鑰匙圈保護的 `SecretVault` 全部留在你自己的機器上。遠端存取支援區域網路（LAN）、Tailscale 或自架的 Noise 端到端加密 Relay，中繼伺服器永遠看不到任何明文流量。
 
 ## 選擇你的起點

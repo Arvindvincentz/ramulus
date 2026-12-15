@@ -122,12 +122,6 @@ impl TargetedRecording {
         let deadline = Instant::now() + Duration::from_secs(25);
         let fps = options.fps;
         let target = options.target;
-        if let VideoTarget::Display { display_id } = target {
-            if fps > 60 {
-                // Only the daemon's own virtual displays can change modes.
-                crate::virtual_display::enable_high_refresh(display_id);
-            }
-        }
         let content = SCShareableContent::get().map_err(|e| anyhow::anyhow!("SCShareableContent::get failed: {e}"))?;
         let filter = match target {
             VideoTarget::Window { window_id, pid } => {
@@ -138,18 +132,6 @@ impl TargetedRecording {
                         w.window_id() == window_id && w.owning_application().is_some_and(|app| app.process_id() == pid)
                     })
                     .ok_or_else(|| anyhow::anyhow!("recording window {window_id} for pid {pid} unavailable"))?;
-                if fps > 60 {
-                    let frame = window.frame();
-                    let bounds = crate::windows::WindowBounds {
-                        x: frame.origin.x,
-                        y: frame.origin.y,
-                        width: frame.size.width,
-                        height: frame.size.height,
-                    };
-                    if let Some(display_id) = crate::virtual_display::display_id_for_bounds(&bounds) {
-                        crate::virtual_display::enable_high_refresh(display_id);
-                    }
-                }
                 SCContentFilter::create().with_window(&window).build()
             }
             VideoTarget::Display { display_id } => {

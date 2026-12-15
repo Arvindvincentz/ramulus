@@ -154,6 +154,13 @@ describe("@ramulus/profile built-in catalog", () => {
     expect(computer?.references["recording.md"]).toContain("--fps 120 --quality high --codec hevc");
     expect(computer?.references["recording.md"]).toContain("data.capabilities.targetedRecording");
     expect(computer?.references["recording.md"]).toContain("averageFps");
+    for (const skill of [computer, catalog.getSkill("ramulus-browser")]) {
+      expect(skill).toBeDefined();
+      const guidance = [skill?.description, skill?.entryMarkdown, ...Object.values(skill?.references ?? {})].join("\n");
+      expect(guidance).not.toMatch(
+        /virtual[-_ ]display|browser escalate|display (create|remove|resize)|cursor rescue/i,
+      );
+    }
 
     expect(catalog.getProfile("coordinator")?.access).toBe("workspace");
     expect(catalog.getProfile("coordinator")?.archetype).toBe("planner");
@@ -888,7 +895,7 @@ describe("portable package security & export/import round-trip", () => {
           archetype: "critic",
           executor: "gemini",
           preferHeterogeneousFrom: ["builder", "worker"],
-          requiredHostTags: ["display:virtual"],
+          requiredHostTags: ["computer:ready"],
           nativeSubagentEligible: true,
         },
         "# Custom Critic\n",
@@ -900,7 +907,7 @@ describe("portable package security & export/import round-trip", () => {
     expect(profLoad.pkg?.archetype).toBe("critic");
     expect(profLoad.pkg?.executor).toBe("gemini");
     expect(profLoad.pkg?.preferHeterogeneousFrom).toEqual(["builder", "worker"]);
-    expect(profLoad.pkg?.requiredHostTags).toEqual(["display:virtual"]);
+    expect(profLoad.pkg?.requiredHostTags).toEqual(["computer:ready"]);
     if (profLoad.pkg) {
       const profExportDir = join(outRoot, "custom-prof-export");
       const exp = exportProfilePackage(profLoad.pkg, profExportDir);
@@ -1037,6 +1044,10 @@ describe("portable package security & export/import round-trip", () => {
     expect(defaultReadyL0).toContain("**Browser & Computer (live):**");
     expect(defaultReadyL0).toContain('"$RAMULUS_CLI_BIN" browser');
     expect(defaultReadyL0).toContain('"$RAMULUS_CLI_BIN" computer');
+    expect(defaultReadyL0).toContain("existing window");
+    const computerL0 = buildL0Bootstrap({ scenario: "computer" });
+    expect(computerL0).toContain("background input");
+    expect(computerL0).not.toMatch(/virtual[-_ ]display/i);
     expect(estimateTokens(defaultReadyL0)).toBeLessThanOrEqual(350);
 
     const browserOnlyL0 = buildL0Bootstrap({
@@ -1051,6 +1062,8 @@ describe("portable package security & export/import round-trip", () => {
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true },
     });
     expect(copilotBrowserL0).not.toContain("**Browser & Computer (live):**");
+    expect(copilotBrowserL0).toContain("human handoff");
+    expect(copilotBrowserL0).not.toContain("browser escalate");
 
     const companionL0 = buildL0Bootstrap({ scenario: "companion", companionRole: "main" });
     expect(companionL0).toContain("Visual replies (GenUI");

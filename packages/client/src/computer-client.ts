@@ -32,6 +32,7 @@ import {
   ComputerInputLease,
   ComputerInputResult,
   type ComputerIsolationMode,
+  ComputerOpenSession,
   type ComputerQualityPreset,
   type ComputerRecordingOptions,
   ComputerRecordingStats,
@@ -52,7 +53,6 @@ import {
   isLoopbackHostname,
   type RouteKind,
   type RuntimeSessionLifecycle,
-  VirtualDisplayInfo,
 } from "@ramulus/core";
 import { z } from "zod";
 import { viewerSocketBase, viewerSocketUrl } from "./viewer-websocket.ts";
@@ -67,7 +67,6 @@ export const ComputerStatus = z.object({
   arch: z.string(),
   encoders: z.array(z.string()),
   capabilities: z.object({
-    virtualDisplay: z.boolean(),
     targetedRecording: z.boolean().optional(),
     pointerShape: z.boolean(),
     backgroundInput: z.boolean(),
@@ -301,17 +300,6 @@ export interface ComputerClient {
   reconnect?(signal?: AbortSignal): Promise<ComputerStatus>;
   listTargets(options?: { app?: string; displayId?: number; signal?: AbortSignal }): Promise<ComputerTarget[]>;
   readonly displays: {
-    list(signal?: AbortSignal): Promise<VirtualDisplayInfo[]>;
-    create(
-      input?: { width?: number; height?: number; name?: string; scale?: number },
-      signal?: AbortSignal,
-    ): Promise<VirtualDisplayInfo>;
-    resize(
-      displayId: number,
-      input: { width: number; height: number; scale?: number },
-      signal?: AbortSignal,
-    ): Promise<VirtualDisplayInfo>;
-    remove(displayId: number, signal?: AbortSignal): Promise<void>;
     windows?(displayId: number, signal?: AbortSignal): Promise<ComputerDisplayWindow[]>;
     moveWindow?(
       displayId: number,
@@ -325,7 +313,6 @@ export interface ComputerClient {
     ): Promise<ComputerDisplayLaunchResult>;
     setCurtain?(displayId: number, active: boolean, signal?: AbortSignal): Promise<ComputerCurtainResult>;
   };
-  rescueCursor?(signal?: AbortSignal): Promise<{ rescued: boolean }>;
   listSessions(signal?: AbortSignal): Promise<ComputerSession[]>;
   getSession(sessionId: string, signal?: AbortSignal): Promise<ComputerSession>;
   openSession(
@@ -340,7 +327,6 @@ export interface ComputerClient {
       reuse?: boolean;
       qualityPreset?: ComputerQualityPreset;
       isolationMode?: ComputerIsolationMode;
-      createVirtualDisplay?: { width?: number; height?: number; name?: string; scale?: number } | null;
     },
     signal?: AbortSignal,
   ): Promise<ComputerSession>;
@@ -665,20 +651,6 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
     },
 
     displays: {
-      list: (signal) => json(z.array(VirtualDisplayInfo), ComputerRoutes.displays, { signal: signal ?? null }),
-      create: (input = {}, signal) => postJson(VirtualDisplayInfo, ComputerRoutes.displays, input, signal),
-      resize: (displayId, input, signal) =>
-        json(VirtualDisplayInfo, ComputerRoutes.display(displayId), {
-          method: "PUT",
-          body: JSON.stringify(input),
-          signal: signal ?? null,
-        }),
-      async remove(displayId, signal) {
-        await deps.request(ComputerRoutes.display(displayId), {
-          method: "DELETE",
-          signal: signal ?? null,
-        });
-      },
       async windows(displayId, signal) {
         const res = await json(
           z.object({ windows: z.array(ComputerDisplayWindow) }),
@@ -695,31 +667,16 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         postJson(ComputerCurtainResult, ComputerRoutes.displayCurtain(displayId), { active }, signal),
     },
 
-    rescueCursor: (signal) => postJson(z.object({ rescued: z.boolean() }), ComputerRoutes.cursorRescue, {}, signal),
-
     listSessions: (signal) => json(z.array(ComputerSession), ComputerRoutes.sessions, { signal: signal ?? null }),
 
     getSession: (sessionId, signal) =>
       json(ComputerSession, ComputerRoutes.session(sessionId), { signal: signal ?? null }),
 
-    openSession: (targetId, opts = {}, signal) =>
-      postJson(
-        ComputerSession,
-        ComputerRoutes.sessions,
-        {
-          targetId,
-          ...(opts.workspaceId !== undefined ? { workspaceId: opts.workspaceId } : {}),
-          ...(opts.agentId !== undefined ? { agentId: opts.agentId } : {}),
-          ...(opts.name !== undefined ? { name: opts.name } : {}),
-          ...(opts.customTitle !== undefined ? { customTitle: opts.customTitle } : {}),
-          ...(opts.lifecycle !== undefined ? { lifecycle: opts.lifecycle } : {}),
-          ...(opts.reuse !== undefined ? { reuse: opts.reuse } : {}),
-          ...(opts.qualityPreset !== undefined ? { qualityPreset: opts.qualityPreset } : {}),
-          ...(opts.isolationMode !== undefined ? { isolationMode: opts.isolationMode } : {}),
-          ...(opts.createVirtualDisplay !== undefined ? { createVirtualDisplay: opts.createVirtualDisplay } : {}),
-        },
-        signal,
-      ),
+    openSession: async (targetId, opts = {}, signal) => {
+      const { hostKey: _hostKey, ...options } = opts;
+      const body = ComputerOpenSession.parse({ ...options, targetId });
+      return postJson(ComputerSession, ComputerRoutes.sessions, body, signal);
+    },
 
     updateSession: (sessionId, patch, signal) =>
       json(ComputerSession, ComputerRoutes.session(sessionId), {

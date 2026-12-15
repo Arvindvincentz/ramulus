@@ -1983,7 +1983,7 @@ async function cmdUiTree(parsed: ParsedFlags): Promise<void> {
         deviceId: udid,
         supported: false,
         note: outerCli
-          ? "No Simulator.app window is currently open for outer `ramulus computer` inspection (boot without `--headless`, or open Simulator.app on an isolated virtual display)."
+          ? "No Simulator.app window is currently open for outer `ramulus computer` inspection (boot without `--headless` and select the matching Simulator.app window)."
           : "xcrun simctl does not expose raw iOS Accessibility trees; run inside Ramulus (`RAMULUS_CLI_BIN`) with Simulator.app open to bridge AX inspection through `ramulus computer`, or use `accept:mobile screenshot`.",
         nodes: [],
       },
@@ -2028,7 +2028,7 @@ async function cmdMobileInput(sub: "tap" | "swipe" | "type" | "key", parsed: Par
     const resolved = resolveIosSimulatorComputerTarget(outerCli, xcrunBin, udid);
     if (!resolved) {
       throw new Error(
-        `No Simulator.app window found for iOS Simulator ${udid}. Boot without \`--headless\` (or open Simulator.app on an isolated virtual display via \`"$RAMULUS_CLI_BIN" computer display launch\`) before sending \`${sub}\`.`,
+        `No Simulator.app window found for iOS Simulator ${udid}. Boot without \`--headless\` and select the matching window before sending \`${sub}\`.`,
       );
     }
     const { target } = resolved;

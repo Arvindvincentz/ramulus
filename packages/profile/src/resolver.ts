@@ -447,27 +447,17 @@ function scenarioGuidanceLine(
       if (!capabilities.hasBuiltin("ramulus-browser")) return null;
       const bound = envContext?.boundBrowserSession?.id;
       const hasComputer = capabilities.hasBuiltin("ramulus-computer");
-      if (bound) {
-        return hasComputer
-          ? `- Browser Co-Pilot session (\`${bound}\`): inspect and drive this live session via \`ramulus-browser\` (\`snapshot\`/\`batch\`/\`console\`/\`network\`); escalate to \`ramulus browser escalate ${bound}\` / \`ramulus-computer\` only for OS dialogs or blocked anti-bot gates.`
-          : `- Browser Co-Pilot session (\`${bound}\`): inspect and drive this live session via \`ramulus-browser\` (\`snapshot\`/\`batch\`/\`console\`/\`network\`).`;
-      }
-      return hasComputer
-        ? "- Browser Co-Pilot session: prioritize `ramulus-browser` via `ramulus-env` (`snapshot`/`batch`/`console`/`network`); escalate to `ramulus-computer` only for OS-level dialogs or anti-bot gates."
-        : "- Browser Co-Pilot session: prioritize `ramulus-browser` via `ramulus-env` (`snapshot`/`batch`/`console`/`network`).";
+      const session = bound ? `Use the bound session \`${bound}\`` : "Use a task-scoped session";
+      const dialogs = hasComputer ? " For native dialogs, inspect the exact window with `ramulus-computer`." : "";
+      return `- Browser Co-Pilot: ${session} with \`ramulus-browser\` (snapshot/batch/console/network). Keep sign-in and CAPTCHA in human handoff.${dialogs}`;
     }
     case "computer": {
       if (!capabilities.hasBuiltin("ramulus-computer")) return null;
       const bound = envContext?.boundComputerSession?.id;
       const hasBrowser = capabilities.hasBuiltin("ramulus-browser");
-      if (bound) {
-        return hasBrowser
-          ? `- Computer Co-Pilot session (\`${bound}\`): observe and operate this live screen via \`ramulus-computer\` (\`inspect\`/\`act\`/\`batch\`/\`record\`/\`handoff\`); prefer \`ramulus-browser\` whenever inspecting ordinary web DOM/console/network.`
-          : `- Computer Co-Pilot session (\`${bound}\`): observe and operate this live screen via \`ramulus-computer\` (\`inspect\`/\`act\`/\`batch\`/\`record\`/\`handoff\`).`;
-      }
-      return hasBrowser
-        ? "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`/`record`, human `handoff` for login/CAPTCHA); prefer `ramulus-browser` for ordinary web pages."
-        : "- Computer Co-Pilot session: prioritize `ramulus-computer` via `ramulus-env` (virtual display first, `inspect`/`act`/`batch`/`record`, human `handoff` for login/CAPTCHA).";
+      const target = bound ? `Stay on the bound session \`${bound}\`` : "Choose an existing window from `targets`";
+      const web = hasBrowser ? " Prefer `ramulus-browser` for web pages." : "";
+      return `- Computer Co-Pilot: ${target} with \`ramulus-computer\`. Inspect first, use background input, and request human handoff for sign-in. Never substitute the primary display.${web}`;
     }
     case "companion": {
       const companionSkill = companionRole ? COMPANION_SKILL_BY_ROLE[companionRole] : "ramulus-companion-*";
@@ -544,19 +534,19 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   );
   const fullAutomationLine =
     browserReady && computerReady
-      ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, virtual display first). Prefer these over external browser/GUI tools.'
+      ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first). Prefer these over external browser/GUI tools.'
       : browserReady
         ? '- **Browser (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`) over external browser tools.'
         : computerReady
-          ? '- **Computer (live):** Native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, virtual display first) over external GUI tools.'
+          ? '- **Computer (live):** Native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first) over external GUI tools.'
           : null;
   const conciseAutomationLine =
     browserReady && computerReady
-      ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI or recording → `ramulus computer` (`ramulus-computer`, virtual display first)."
+      ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
       : browserReady
         ? "- **Browser:** Web/DOM/console → `ramulus browser` (`ramulus-browser`)."
         : computerReady
-          ? "- **Computer:** Native GUI or recording → `ramulus computer` (`ramulus-computer`, virtual display first)."
+          ? "- **Computer:** Native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
           : null;
   const customSkills = (options.skills ?? []).filter((s) => s.source !== "builtin");
   const customSkillsLine = customSkills.length

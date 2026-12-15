@@ -4,7 +4,7 @@
 // 2. HeadlessCdpDriver (headless/remote Host fallback): launches system Chrome/Chromium/Edge in
 //    `--headless=new --remote-debugging-port=0` and drives it directly via Node's native WebSocket CDP.
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import {
@@ -101,7 +101,6 @@ export interface BrowserDriver {
       profileId: string;
       url?: string;
       viewport?: BrowserDriverViewportSpec;
-      windowBounds?: { x: number; y: number; width: number; height: number };
     },
     signal?: AbortSignal,
   ): Promise<BrowserDriverNavResult>;
@@ -872,12 +871,12 @@ export const DEFAULT_BROWSER_MEDIA_CACHE_BYTES = 32 * 1024 * 1024;
 
 export class HeadlessCdpDriver implements BrowserDriver {
   readonly kind: BrowserBackendKind = "headless_cdp";
-  protected readonly profilesDir: string;
-  protected readonly env: NodeJS.ProcessEnv;
-  protected readonly browsers = new Map<string, ProfileBrowserProcess>();
-  protected readonly pages = new Map<string, HeadlessPageHandle>();
-  protected readonly pagesByCdpSessionId = new Map<string, HeadlessPageHandle>();
-  protected readonly launching = new Map<string, Promise<ProfileBrowserProcess>>();
+  private readonly profilesDir: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly browsers = new Map<string, ProfileBrowserProcess>();
+  private readonly pages = new Map<string, HeadlessPageHandle>();
+  private readonly pagesByCdpSessionId = new Map<string, HeadlessPageHandle>();
+  private readonly launching = new Map<string, Promise<ProfileBrowserProcess>>();
   private cachedExecutable: string | null | undefined = undefined;
   private shuttingDown = false;
 
@@ -886,10 +885,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
     this.env = options.env ?? process.env;
   }
 
-  protected buildLaunchArgs(
-    userDataDir: string,
-    _windowBounds?: { x: number; y: number; width: number; height: number },
-  ): string[] {
+  private buildLaunchArgs(userDataDir: string): string[] {
     return [
       "--headless=new",
       "--remote-debugging-port=0",
@@ -905,11 +901,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
     ];
   }
 
-  protected browserMapKey(profileId: string): string {
-    return profileId;
-  }
-
-  protected resolveUserDataDir(profileId: string): string {
+  private resolveUserDataDir(profileId: string): string {
     const safe = profileId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 32) || "default";
     return join(this.profilesDir, safe);
   }
@@ -931,16 +923,11 @@ export class HeadlessCdpDriver implements BrowserDriver {
     return this.executablePath() !== null;
   }
 
-  private async ensureBrowserForProfile(
-    profileId: string,
-    windowBounds?: { x: number; y: number; width: number; height: number },
-    signal?: AbortSignal,
-  ): Promise<ProfileBrowserProcess> {
+  private async ensureBrowserForProfile(profileId: string, signal?: AbortSignal): Promise<ProfileBrowserProcess> {
     if (this.shuttingDown) throw new Error("Browser driver is shutting down");
-    const mapKey = this.browserMapKey(profileId);
-    const existing = this.browsers.get(mapKey);
+    const existing = this.browsers.get(profileId);
     if (existing && !existing.child.killed && existing.child.exitCode === null) return existing;
-    const inflight = this.launching.get(mapKey);
+    const inflight = this.launching.get(profileId);
     if (inflight) return raceAbort(inflight, signal);
 
     const task = (async (): Promise<ProfileBrowserProcess> => {
@@ -950,7 +937,7 @@ export class HeadlessCdpDriver implements BrowserDriver {
       mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
       cleanStaleSingletonLock(userDataDir);
 
-      const child = spawn(exe, this.buildLaunchArgs(userDataDir, windowBounds), {
+      const child = spawn(exe, this.buildLaunchArgs(userDataDir), {
         stdio: ["ignore", "ignore", "pipe"],
       });
 
@@ -1141,16 +1128,16 @@ export class HeadlessCdpDriver implements BrowserDriver {
         }
       });
 
-      const proc: ProfileBrowserProcess = { profileId: mapKey, child, cdp, unsubscribe };
-      this.browsers.set(mapKey, proc);
+      const proc: ProfileBrowserProcess = { profileId, child, cdp, unsubscribe };
+      this.browsers.set(profileId, proc);
       child.once("exit", () => {
         proc.unsubscribe();
         proc.cdp.close();
-        if (this.browsers.get(mapKey) === proc) {
-          this.browsers.delete(mapKey);
+        if (this.browsers.get(profileId) === proc) {
+          this.browsers.delete(profileId);
         }
         for (const [sid, p] of [...this.pages.entries()]) {
-          if (p.profileId === mapKey) {
+          if (p.profileId === profileId) {
             this.pages.delete(sid);
             this.pagesByCdpSessionId.delete(p.cdpSessionId);
           }
@@ -1158,9 +1145,9 @@ export class HeadlessCdpDriver implements BrowserDriver {
       });
       return proc;
     })().finally(() => {
-      this.launching.delete(mapKey);
+      this.launching.delete(profileId);
     });
-    this.launching.set(mapKey, task);
+    this.launching.set(profileId, task);
     return raceAbort(task, signal);
   }
 
@@ -1216,14 +1203,13 @@ export class HeadlessCdpDriver implements BrowserDriver {
       profileId: string;
       url?: string;
       viewport?: BrowserDriverViewportSpec;
-      windowBounds?: { x: number; y: number; width: number; height: number };
     },
     signal?: AbortSignal,
   ): Promise<BrowserDriverNavResult> {
     let existing = this.pages.get(sessionId);
     let created = false;
     if (!existing || !this.browsers.has(existing.profileId)) {
-      const proc = await this.ensureBrowserForProfile(options.profileId, options.windowBounds, signal);
+      const proc = await this.ensureBrowserForProfile(options.profileId, signal);
       const createdTarget = await proc.cdp.send("Target.createTarget", { url: "about:blank" }, undefined, signal);
       const targetId = String(createdTarget.targetId ?? "");
       let cdpSessionId = "";
@@ -1249,11 +1235,11 @@ export class HeadlessCdpDriver implements BrowserDriver {
       const initDims = options.viewport ? resolveViewportPixels(options.viewport) : null;
       existing = {
         sessionId,
-        profileId: this.browserMapKey(options.profileId),
+        profileId: options.profileId,
         targetId,
         cdpSessionId,
-        viewportWidth: initDims?.width ?? options.windowBounds?.width ?? 1440,
-        viewportHeight: initDims?.height ?? options.windowBounds?.height ?? 900,
+        viewportWidth: initDims?.width ?? 1440,
+        viewportHeight: initDims?.height ?? 900,
         consoleEntries: [],
         networkEntries: [],
         networkByReqId: new Map(),
@@ -1750,49 +1736,5 @@ export class HeadlessCdpDriver implements BrowserDriver {
     const procs = [...this.browsers.values()];
     this.browsers.clear();
     await Promise.all(procs.map((proc) => this.terminateBrowserProcess(proc)));
-  }
-}
-
-export class VirtualDisplayCdpDriver extends HeadlessCdpDriver {
-  override readonly kind: BrowserBackendKind = "virtual_display_cdp";
-
-  protected override browserMapKey(profileId: string): string {
-    return `vd:${profileId}`;
-  }
-
-  protected override resolveUserDataDir(profileId: string): string {
-    const primary = super.resolveUserDataDir(profileId);
-    // If another Chrome process (e.g. a sibling headless_cdp session on the same named profile)
-    // currently holds Chrome's SingletonLock, fall back to a sibling `-vd` directory rather than
-    // failing with Chrome exit code 21 (RESULT_CODE_PROFILE_IN_USE).
-    try {
-      lstatSync(join(primary, "SingletonLock"));
-      return `${primary}-vd`;
-    } catch {
-      return primary;
-    }
-  }
-
-  protected override buildLaunchArgs(
-    userDataDir: string,
-    windowBounds?: { x: number; y: number; width: number; height: number },
-  ): string[] {
-    const bx = Math.round(windowBounds?.x ?? 0);
-    const by = Math.round(windowBounds?.y ?? 0);
-    const bw = Math.max(640, Math.round(windowBounds?.width ?? 1440));
-    const bh = Math.max(480, Math.round(windowBounds?.height ?? 900));
-    return [
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      `--window-position=${bx},${by}`,
-      `--window-size=${bw},${bh}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-sync",
-      `--disk-cache-size=${DEFAULT_BROWSER_DISK_CACHE_BYTES}`,
-      `--media-cache-size=${DEFAULT_BROWSER_MEDIA_CACHE_BYTES}`,
-      "about:blank",
-    ];
   }
 }

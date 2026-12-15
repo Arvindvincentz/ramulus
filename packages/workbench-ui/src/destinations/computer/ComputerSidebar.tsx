@@ -1,7 +1,7 @@
 // Sidebar for the dedicated `Computer` destination:
 // - Quick Pair Remote Computer CTA + Device Deck overview row
 // - Live Sessions across ALL Hosts (with live state dot, quick workbench split, and disconnect menu)
-// - Expandable per-Host tree showing physical displays, virtual displays (+ New Virtual Display), and windows.
+// - Expandable per-Host tree showing available displays.
 import { type BrowserSession, unscopeIdentifier } from "@ramulus/core";
 import { useState } from "react";
 import { getComputerClientForHost, getHostSourceForSession } from "../../computer/host-helpers.ts";
@@ -234,18 +234,16 @@ export function ComputerSidebarBody() {
                 {...(ownerAgent ? { tip: `${bsTitle} · ${t("sessions.ownerBy", { name: ownerAgent.title })}` } : {})}
                 id={
                   <span
-                    className={`comp-status-dot is-${bs.state === "handoff_waiting" ? "att" : bs.backend === "virtual_display_cdp" ? "run" : "accent"}`}
+                    className={`comp-status-dot is-${bs.state === "handoff_waiting" ? "att" : "accent"}`}
                     aria-hidden="true"
                   />
                 }
                 meta={
                   ownerAgent
                     ? ownerAgent.title
-                    : bs.backend === "virtual_display_cdp"
-                      ? t("browser.backend.virtualDisplay")
-                      : bs.backend === "headless_cdp"
-                        ? t("browser.backend.headless")
-                        : t("browser.backend.desktop")
+                    : bs.backend === "headless_cdp"
+                      ? t("browser.backend.headless")
+                      : t("browser.backend.desktop")
                 }
                 onOpen={() => {
                   api.openTab(browserKey(bs.id), { dest: "workbench" });
@@ -262,7 +260,7 @@ export function ComputerSidebarBody() {
           const { source, canControl } = entry;
           const isOnline = source.enabled && source.connection === "live";
           const snap = hostSnapshots[source.key];
-          const displays = (snap?.targets ?? []).filter((x) => x.kind === "display" || x.kind === "virtual_display");
+          const displays = (snap?.targets ?? []).filter((x) => x.kind === "display");
           const isOpen = expandedHosts[source.key] ?? !source.local;
           const rtt = isOnline ? formatRttMs(source.rttMs) : null;
 
@@ -277,7 +275,7 @@ export function ComputerSidebarBody() {
                 onToggle={() => setExpandedHosts((prev) => ({ ...prev, [source.key]: !isOpen }))}
                 onOpen={() => {
                   if (isOnline) {
-                    void enterHostDesktop(entry, "smart");
+                    void enterHostDesktop(entry);
                     closeSheet();
                   } else {
                     setExpandedHosts((prev) => ({ ...prev, [source.key]: !isOpen }));
@@ -292,7 +290,7 @@ export function ComputerSidebarBody() {
                       d={1}
                       leaf
                       title={d.label}
-                      id={<Icon name={d.kind === "virtual_display" ? "deck" : "monitor"} cls="xs" />}
+                      id={<Icon name="monitor" cls="xs" />}
                       meta={`${Math.round(d.bounds.width)}×${Math.round(d.bounds.height)}`}
                       onOpen={() => {
                         if (!canControl && !entry.sessions.some((s) => s.targetId === d.id)) {
@@ -304,18 +302,6 @@ export function ComputerSidebarBody() {
                       }}
                     />
                   ))}
-                  {canControl && snap?.status?.capabilities.virtualDisplay ? (
-                    <TreeRow
-                      d={1}
-                      leaf
-                      title={t("computer.dest.newVirtualDisplay")}
-                      id={<Icon name="plus" cls="xs" />}
-                      onOpen={() => {
-                        void enterHostDesktop(entry, "virtual_display");
-                        closeSheet();
-                      }}
-                    />
-                  ) : null}
                 </div>
               </SidebarCollapse>
             </div>

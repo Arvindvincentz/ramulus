@@ -5,12 +5,11 @@ import {
   type BrowserActInput,
   BrowserActResult,
   type BrowserAppearanceOverride,
-  type BrowserBackendKind,
+  BrowserBackendKind,
   BrowserBatchResult,
   type BrowserBatchStep,
   BrowserConsoleEntry,
   type BrowserCustomViewport,
-  BrowserEscalateResult,
   BrowserEvalResult,
   BrowserFrameReader,
   type BrowserHandoffKind,
@@ -194,11 +193,6 @@ export interface BrowserClient {
     opts?: { format?: "jpeg" | "png"; fullPage?: boolean; settleMs?: number; quality?: number; signal?: AbortSignal },
   ): Promise<z.infer<typeof Screenshot>>;
   wait(sessionId: string, input: BrowserWaitInput, signal?: AbortSignal): Promise<BrowserWaitResult>;
-  escalate?(
-    sessionId: string,
-    opts?: { width?: number; height?: number; scale?: number },
-    signal?: AbortSignal,
-  ): Promise<BrowserEscalateResult>;
   emergencyStop?(sessionId: string, reason?: string, signal?: AbortSignal): Promise<BrowserSession>;
   issueStreamTicket?(sessionId: string, signal?: AbortSignal): Promise<BrowserStreamTicket>;
   connectStream?(
@@ -283,8 +277,9 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
     },
     getSession: (sessionId, signal) =>
       json(BrowserSession, BrowserRoutes.session(sessionId), { signal: signal ?? null }),
-    openSession: (opts = {}, signal) => {
+    openSession: async (opts = {}, signal) => {
       const { hostKey: _hostKey, ...body } = opts;
+      if (body.backend !== undefined && body.backend !== "auto") BrowserBackendKind.parse(body.backend);
       return postJson(BrowserSession, BrowserRoutes.sessions, body, signal);
     },
     updateSession: (sessionId, patch, signal) =>
@@ -363,8 +358,6 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
         signal,
         Math.max(30_000, (input.timeoutMs ?? 15_000) + 15_000),
       ),
-    escalate: (sessionId, opts = {}, signal) =>
-      postJson(BrowserEscalateResult, BrowserRoutes.escalate(sessionId), opts, signal, 60_000),
     emergencyStop: (sessionId, reason, signal) =>
       postJson(BrowserSession, BrowserRoutes.emergencyStop(sessionId), reason ? { reason } : {}, signal),
     issueStreamTicket: (sessionId, signal) =>

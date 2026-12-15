@@ -116,7 +116,6 @@ async function startFakeDaemon(
   const controlSockets = new Set<Socket>();
   const mediaSockets = new Map<string, Set<Socket>>();
   let targets = options.targets ?? [SAMPLE_TARGET, SENSITIVE_TARGET, FOREGROUND_ONLY_TARGET];
-  let createdDisplaySeq = 500;
 
   const controlServer = createNetServer((sock) => {
     controlSockets.add(sock);
@@ -206,50 +205,6 @@ async function startFakeDaemon(
               case "targets.list":
                 result = targets;
                 break;
-              case "display.list":
-                result = [];
-                break;
-              case "display.create": {
-                const id = ++createdDisplaySeq;
-                const width = Number(msg.params?.width ?? 1440);
-                const height = Number(msg.params?.height ?? 900);
-                const scale = Number(msg.params?.scale ?? 2);
-                const name = String(msg.params?.name ?? "Virtual Display");
-                result = {
-                  displayId: id,
-                  name,
-                  width,
-                  height,
-                  x: 1920,
-                  y: 0,
-                  scale,
-                  ownerSessionId: null,
-                };
-                targets.push({
-                  id: `display:${id}`,
-                  kind: "virtual_display",
-                  label: name,
-                  detail: `${width}×${height}`,
-                  appName: null,
-                  pid: null,
-                  windowId: null,
-                  displayId: id,
-                  bounds: { x: 1920, y: 0, width, height },
-                  pixelScale: scale,
-                  spaceId: null,
-                  onCurrentSpace: true,
-                  backgroundCapable: true,
-                  geometryEpoch: 1,
-                });
-                break;
-              }
-              case "display.remove": {
-                const removeId = Number(msg.params?.displayId);
-                const idx = targets.findIndex((t) => t.displayId === removeId && t.kind === "virtual_display");
-                if (idx >= 0) targets.splice(idx, 1);
-                result = { ok: true };
-                break;
-              }
               case "stream.open":
                 result = { streamId: "stream-1", width: 1280, height: 800, codec: "h264_annexb", geometryEpoch: 1 };
                 break;
@@ -602,7 +557,6 @@ describe("Computer MP4 recording", () => {
     pixelScale: 2,
   };
   const secondary: ComputerTarget = { ...primary, id: "display:42", displayId: 42, label: "External" };
-  const virtual: ComputerTarget = { ...secondary, kind: "virtual_display", id: "display:75", displayId: 75 };
   const options = { fps: 120, codec: "hevc", quality: "high" } as const;
   const stats = {
     width: 2560,
@@ -620,7 +574,7 @@ describe("Computer MP4 recording", () => {
   async function setup(failure?: "start" | "stop" | "mismatchedPath") {
     let mp4: string;
     const daemon = await startFakeDaemon({
-      targets: [primary, secondary, virtual, SAMPLE_TARGET, { ...SAMPLE_TARGET, id: "window:777", pid: null }],
+      targets: [primary, secondary, SAMPLE_TARGET, { ...SAMPLE_TARGET, id: "window:777", pid: null }],
       onRpc(method, params) {
         if (method === "daemon.hello") {
           return {
@@ -629,7 +583,7 @@ describe("Computer MP4 recording", () => {
             platform: "macos",
             arch: "arm64",
             encoders: ["h264", "hevc"],
-            capabilities: { targetedRecording: true, virtualDisplay: true, pointerShape: true, backgroundInput: true },
+            capabilities: { targetedRecording: true, pointerShape: true, backgroundInput: true },
           };
         }
         if (method !== "agent.tool") return;
@@ -676,7 +630,6 @@ describe("Computer MP4 recording", () => {
     for (const [target, source] of [
       [primary, { kind: "display", display_id: 17 }],
       [secondary, { kind: "display", display_id: 42 }],
-      [virtual, { kind: "display", display_id: 75 }],
       [SAMPLE_TARGET, { kind: "window", window_id: 200, pid: 100 }],
     ] as const) {
       const session = await computer.openSession({ targetId: target.id }, actor);
@@ -750,11 +703,11 @@ describe("Computer MP4 recording", () => {
   });
 
   it.each(["pending", "active"] as const)(
-    "finishes a %s recording before Host shutdown releases its display",
+    "finishes a %s recording on the selected display before Host shutdown",
     async (state) => {
       const { host, home, calls, rpcCalls } = await setup();
       const { computer } = host;
-      const session = await computer.openSession({ targetId: virtual.id }, actor);
+      const session = await computer.openSession({ targetId: secondary.id }, actor);
       const outputPath = join(home, "shutdown.mp4");
       const start = computer.record(session.id, { action: "start", outputPath, ...options }, actor);
       if (state === "active") await start;
@@ -764,9 +717,7 @@ describe("Computer MP4 recording", () => {
       });
       await Promise.all([start, closing]);
       expect(calls().map((c) => c.name)).toEqual(["start_recording", "stop_recording"]);
-      expect(
-        rpcCalls.filter((c) => c.method === "agent.tool" || c.method === "display.remove").map((c) => c.method),
-      ).toEqual(["agent.tool", "agent.tool", "display.remove"]);
+      expect(rpcCalls.some((call) => call.method.startsWith("display."))).toBe(false);
       expect(host.repo.computerSession(session.id)?.recordingPath).toBeNull();
       expect(readFileSync(outputPath, "utf8")).toBe("movie");
     },
@@ -834,7 +785,7 @@ describe("Computer MP4 recording", () => {
               platform,
               arch: "x64",
               encoders: [],
-              capabilities: { virtualDisplay: false, pointerShape: false, backgroundInput: true },
+              capabilities: { pointerShape: false, backgroundInput: true },
             };
           }
           if (method !== "agent.tool") return;
@@ -904,7 +855,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
             platform,
             arch: "aarch64",
             encoders: ["lossless"],
-            capabilities: { virtualDisplay: false, pointerShape: true, backgroundInput: true },
+            capabilities: { pointerShape: true, backgroundInput: true },
           };
         }
         if (method === "agent.tool" && params.name === "get_window_state") {
@@ -1292,25 +1243,27 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(cmdAttempt.status).toBe(403);
   });
 
-  it("supports Smart Isolation virtual display creation/cleanup, emergencyStop, SQLite persistence across restarts, and capacity tags", async () => {
+  it("keeps a foreground-only window in place across emergency stop and Host restart", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ramulus-cua-persist-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const daemon = await startFakeDaemon({ delayMethods: new Set(["run_script"]) });
     const h1 = await startHostServer(daemon, { dir });
 
     expect(h1.host.peers.localCapacity().platform.tags).toEqual(
-      expect.arrayContaining(["computer:ready", "display:virtual", "encoder:videotoolbox"]),
+      expect.arrayContaining(["computer:ready", "encoder:videotoolbox"]),
     );
+    expect(h1.host.peers.localCapacity().platform.tags).not.toContain("display:virtual");
+    expect((await h1.host.computer.status()).capabilities).not.toHaveProperty("virtualDisplay");
 
     const { agent, principal } = createAgentSession(h1.host);
     const actor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
 
-    // Opening a non-background-capable window in "smart" mode auto-creates a virtual display
     const session = await h1.host.computer.openSession(
       { targetId: FOREGROUND_ONLY_TARGET.id, agentId: agent.id, lifecycle: "workspace" },
       actor,
     );
-    expect(daemon.rpcCalls.some((c) => c.method === "display.create")).toBe(true);
+    expect(session.target).toEqual(FOREGROUND_ONLY_TARGET);
+    expect(daemon.rpcCalls.some((call) => call.method.startsWith("display."))).toBe(false);
 
     // Emergency stop command revokes lease, cancels in-flight RPC, sets state to stopped, and audits
     h1.host.computer.takeControl(session.id, actor);
@@ -1340,6 +1293,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(h2.host.computer.getSession(session.id).state).toBe("stopped");
     expect(h2.host.computer.getSettings().streaming.qualityPreset).toBe("smooth");
     expect(h2.host.repo.computerAuditEvents(session.id).some((e) => e.eventType === "emergency_stop")).toBe(true);
+    expect(daemon.rpcCalls.some((call) => call.method.startsWith("display."))).toBe(false);
   });
 
   it("enforces DeviceGrant computer capability, serves Path C Relay HTTP stream, and negotiates Path B WebRTC", async () => {
@@ -1442,7 +1396,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     });
   });
 
-  it("enforces Gate 1/2 security & daemon contract guarantees (view-only blocks, observer WS multi-tab, fail-closed allowlist, isError surfacing, Smart Isolation set_window_frame)", async () => {
+  it("enforces Gate 1/2 security & daemon contract guarantees (view-only blocks, observer WS multi-tab, fail-closed allowlist, isError surfacing, no automatic window moves)", async () => {
     let returnScriptError = false;
     const daemon = await startFakeDaemon({
       onRpc: (method, params) => {
@@ -1461,19 +1415,14 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     const viewDevice = await redeemDevice(h.host, ["read", "operate"]);
     const viewActor = { kind: "device" as const, actorId: viewDevice.grant.id, deviceGrant: viewDevice.grant };
 
-    // 1. Smart Isolation invokes set_window_frame onto created virtual display & updates geometryEpoch
     const { agent: isoAgent, principal: isoPrincipal } = createAgentSession(h.host);
     const isoActor = { kind: "agent" as const, actorId: isoAgent.id, agentPrincipal: isoPrincipal };
     const isoSession = await h.host.computer.openSession(
       { targetId: FOREGROUND_ONLY_TARGET.id, agentId: isoAgent.id },
       isoActor,
     );
-    expect(isoSession.target.geometryEpoch).toBe(FOREGROUND_ONLY_TARGET.geometryEpoch + 1);
-    const frameCall = daemon.rpcCalls.find((c) => c.method === "agent.tool" && c.params.name === "set_window_frame");
-    expect(frameCall?.params.args).toMatchObject({
-      pid: FOREGROUND_ONLY_TARGET.pid,
-      window_id: FOREGROUND_ONLY_TARGET.windowId,
-    });
+    expect(isoSession.target).toEqual(FOREGROUND_ONLY_TARGET);
+    expect(daemon.rpcCalls.some((call) => call.params.name === "set_window_frame")).toBe(false);
 
     // 2. Device without computer capability cannot releaseControl, requestHandoff, stream.reconfigure, cursor.pose, or notifyPose
     const humanActor = { kind: "local-operator" as const, actorId: "local-operator" };
@@ -1709,7 +1658,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(viewWrite.status).toBe(403);
   });
 
-  it("maps disconnected daemon errors in /targets and /displays to 503 and recovers cleanly via POST /reconnect", async () => {
+  it("maps disconnected daemon errors in /targets to 503 and recovers cleanly via POST /reconnect", async () => {
     const daemon = await startFakeDaemon();
     const h = await startHostServer(daemon);
     const authHeaders = { authorization: `Bearer ${h.host.token}`, "content-type": "application/json" };
@@ -1718,14 +1667,9 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     await daemon.close();
     await vi.waitFor(() => expect(h.host.computerIpc.isConnected()).toBe(false));
 
-    // /targets and /displays must return structured 503 (never unhandled 500).
     const targetsRes = await fetch(`${h.origin}/api/computer/targets`, { headers: authHeaders });
     expect(targetsRes.status).toBe(503);
     expect(await targetsRes.json()).toMatchObject({ error: { code: "computer_unavailable" } });
-
-    const displaysRes = await fetch(`${h.origin}/api/computer/displays`, { headers: authHeaders });
-    expect(displaysRes.status).toBe(503);
-    expect(await displaysRes.json()).toMatchObject({ error: { code: "computer_unavailable" } });
 
     // POST /reconnect returns honest unavailable status while daemon is still down.
     const downReconnect = await fetch(`${h.origin}/api/computer/reconnect`, {
@@ -1737,7 +1681,7 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(await downReconnect.json()).toMatchObject({ ready: false, connected: false, status: "unavailable" });
   });
 
-  it("enforces companion_turn ComputerScope (allowlist, blocklist, virtualDisplayOnly, rate limit, visibility, human-only blocks)", async () => {
+  it("enforces companion_turn ComputerScope (allowlist, blocklist, background-only input, rate limit, visibility, human-only blocks)", async () => {
     const blockedCustomTarget: ComputerTarget = {
       ...SAMPLE_TARGET,
       id: "win:103:203",
@@ -1760,11 +1704,10 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     const h = await startHostServer(daemon);
     const { workspace } = createAgentSession(h.host);
     const computerScope = {
-      isolationMode: "virtual_display" as const,
+      isolationMode: "background_only" as const,
       allowedAppsRestricted: true,
       allowedApps: ["Notes"],
       blockedApps: ["Mail"],
-      virtualDisplayOnly: true,
       maxActionsPerMinute: 2,
       blockPasswordFields: true,
     };
@@ -1834,7 +1777,6 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(notAllowed.status).toBe(403);
     expect((await notAllowed.json()).error.code).toBe("app_not_allowed");
 
-    // 2. virtualDisplayOnly rejects allow_foreground
     const fgBlocked = await fetch(`${h.origin}/api/computer/sessions`, {
       method: "POST",
       headers: companionHeaders,
@@ -1964,10 +1906,83 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(host.computer.capacityTags()).toContain("computer:ready");
   });
 
-  it("persists ownedVirtualDisplayId across restarts, removes displays even with autoRestoreWindows=false, forwards scale, cleans up on policy failure, and supports headless wait --until change", async () => {
-    const nowMs = 1_700_000_000_000;
+  it("rejects retired display operations before reuse and never redirects requests to a live target", async () => {
+    const daemon = await startFakeDaemon();
+    const { host, origin } = await startHostServer(daemon);
+    const headers = { authorization: `Ramulus-Host ${host.token}`, "content-type": "application/json" };
+    const operator = { kind: "local-operator" as const, actorId: "local-operator" };
+    const live = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, name: "legacy" }, operator);
+    for (const input of [
+      { targetId: "virtual:new" },
+      { targetId: "virtual_display" },
+      { targetId: SAMPLE_TARGET.id, createVirtualDisplay: { width: 1440, height: 900 } },
+      { targetId: SAMPLE_TARGET.id, isolationMode: "virtual_display" },
+    ]) {
+      const body = { ...input, name: "legacy", reuse: true };
+      const response = await fetch(`${origin}/api/computer/sessions`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(Command.safeParse({ type: "computer.session.open", commandId: "legacy-open", ...body }).success).toBe(
+        false,
+      );
+    }
+    for (const [method, path] of [
+      ["GET", "displays"],
+      ["POST", "displays"],
+      ["PUT", "displays/12"],
+      ["PATCH", "displays/12"],
+      ["DELETE", "displays/12"],
+      ["POST", "cursor/rescue"],
+    ] as const) {
+      const response = await fetch(`${origin}/api/computer/${path}`, { method, headers });
+      expect(response.status, path).toBe(404);
+    }
+    expect(host.computer.listSessions(operator)).toEqual([live]);
+    expect(daemon.rpcCalls.some((call) => call.method.startsWith("display."))).toBe(false);
+  });
+
+  it("reuses a named session only for the requested window, input mode and current Host policy", async () => {
+    const daemon = await startFakeDaemon();
+    const { host } = await startHostServer(daemon);
+    const { agent, principal } = createAgentSession(host);
+    const actor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
+    const request = { targetId: SAMPLE_TARGET.id, name: "notes", reuse: true };
+    const first = await host.computer.openSession(request, actor);
+    expect((await host.computer.openSession(request, actor)).id).toBe(first.id);
+    const other = await host.computer.openSession({ ...request, targetId: FOREGROUND_ONLY_TARGET.id }, actor);
+    expect(other.targetId).toBe(FOREGROUND_ONLY_TARGET.id);
+    expect(other.id).not.toBe(first.id);
+    const background = await host.computer.openSession({ ...request, isolationMode: "background_only" }, actor);
+    expect(background.id).not.toBe(first.id);
+    await expect(host.computer.openSession({ ...request, targetId: "window:missing" }, actor)).rejects.toMatchObject({
+      code: "target_lost",
+    });
+
+    host.computer.updateSettings(ComputerSettings.parse({ safety: { sensitiveAppBlocklist: ["Notes"] } }), {
+      kind: "local-operator",
+      actorId: "local-operator",
+    });
+    await expect(host.computer.openSession(request, actor)).rejects.toMatchObject({ code: "sensitive_app_blocked" });
+  });
+
+  it("quarantines legacy targets without dropping live sessions, safety restrictions or stored records", async () => {
     let desktopShotCount = 0;
     const daemon = await startFakeDaemon({
+      targets: [
+        SAMPLE_TARGET,
+        {
+          ...SAMPLE_TARGET,
+          id: "primary",
+          kind: "display",
+          displayId: 1,
+          pid: null,
+          windowId: null,
+          appName: null,
+        },
+      ],
       onRpc: (method, params) => {
         if (method === "agent.tool" && params.name === "get_desktop_state") {
           desktopShotCount += 1;
@@ -1983,93 +1998,83 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
         return undefined;
       },
     });
-    const dir = mkdtempSync(join(tmpdir(), "ramulus-cua-vd-lifecycle-"));
+    const dir = mkdtempSync(join(tmpdir(), "computer-upgrade-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     const h1 = await startHostServer(daemon, { dir });
 
-    // 1. POST /api/computer/sessions forwards createVirtualDisplay.scale and persists ownedVirtualDisplayId
-    const openRes = await fetch(`${h1.origin}/api/computer/sessions`, {
-      method: "POST",
-      headers: {
-        authorization: `Ramulus-Host ${h1.host.token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        targetId: "virtual_display",
-        lifecycle: "workspace",
-        createVirtualDisplay: { width: 1440, height: 900, scale: 2, name: "ScaleCheck" },
-      }),
-    });
-    expect(openRes.status).toBe(201);
-    const vdSession = (await openRes.json()) as { id: string; ownedVirtualDisplayId?: number | null };
-    expect(typeof vdSession.ownedVirtualDisplayId).toBe("number");
-    const createCall = daemon.rpcCalls.find((c) => c.method === "display.create");
-    expect(createCall?.params).toMatchObject({ width: 1440, height: 900, scale: 2, name: "ScaleCheck" });
-
+    const operator = { kind: "local-operator" as const, actorId: "local-operator" };
+    const live = await h1.host.computer.openSession({ targetId: "primary", lifecycle: "workspace" }, operator);
     // 2. Headless wait({ until: "change" }) resolves via signature polling without a live viewer stream
     const waitRes = await h1.host.computer.wait(
-      vdSession.id,
+      live.id,
       { until: "change", timeoutMs: 3_000 },
       { kind: "local-operator", actorId: "local-operator" },
     );
     expect(waitRes.matched).toBe(true);
     expect(desktopShotCount).toBeGreaterThanOrEqual(2);
 
-    // 3. Turn off autoRestoreWindows, restart Host, and verify recovered session still removes its owned display on close
-    const operator = { kind: "local-operator" as const, actorId: "local-operator" };
-    const noRestore = ComputerSettings.parse({ isolation: { autoRestoreWindows: false } });
-    h1.host.computer.updateSettings(noRestore, operator);
-
-    // Also open an agent task session (default lifecycle: "task") to verify restart pruning + orphan display reaping
     const { agent, principal } = createAgentSession(h1.host);
     const agentActor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
-    const agentTaskVd = await h1.host.computer.openSession(
-      { targetId: "virtual_display", agentId: agent.id, createVirtualDisplay: { width: 1280, height: 720, scale: 2 } },
-      agentActor,
+    const task = await h1.host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, agentActor);
+    const db = h1.host.repo.db;
+    const insert = db.prepare(
+      "INSERT INTO computer_sessions (id, agent_id, workspace_id, state, created_at, updated_at, data) VALUES (?, NULL, NULL, 'observing', 1, 1, ?)",
     );
-    expect(agentTaskVd.lifecycle).toBe("task");
-    expect(typeof agentTaskVd.ownedVirtualDisplayId).toBe("number");
-
+    insert.run(
+      "retired",
+      JSON.stringify({
+        ...live,
+        id: "retired",
+        targetId: "display:99",
+        target: { ...live.target, kind: "virtual_display", id: "display:99", displayId: 99 },
+      }),
+    );
+    insert.run(
+      "moved",
+      JSON.stringify({
+        ...live,
+        id: "moved",
+        target: SAMPLE_TARGET,
+        targetId: SAMPLE_TARGET.id,
+        ownedVirtualDisplayId: 99,
+      }),
+    );
+    db.prepare("INSERT OR REPLACE INTO computer_settings (slot, data) VALUES (1, ?)").run(
+      JSON.stringify({
+        isolation: { mode: "virtual_display", virtualDisplayScale: 2 },
+        safety: { scopeMode: "virtual_display_only", allowQuickJsScript: false },
+        streaming: { qualityPreset: "sharp" },
+      }),
+    );
     await h1.stop();
-    const removedBeforeRestart = daemon.rpcCalls.filter((c) => c.method === "display.remove").length;
-
     const h2 = await startHostServer(daemon, { dir });
-    // Orphaned task session was pruned on recover() and its display queued/reaped on daemon connect
-    expect(() => h2.host.computer.getSession(agentTaskVd.id)).toThrow(/not found/i);
-    await vi.waitFor(() => {
-      const removedDisplayIds = daemon.rpcCalls
-        .slice(removedBeforeRestart)
-        .filter((c) => c.method === "display.remove")
-        .map((c) => c.params.displayId);
-      expect(removedDisplayIds).toContain(agentTaskVd.ownedVirtualDisplayId);
+    expect(h2.host.computer.listSessions().map((session) => session.id)).toEqual([live.id]);
+    for (const id of [task.id, "retired", "moved"]) expect(h2.host.repo.computerSession(id)).toBeNull();
+    expect(h2.host.repo.db.prepare("SELECT id FROM computer_sessions WHERE id='retired'").get()).toBeTruthy();
+    expect(h2.host.computer.getSettings()).toMatchObject({
+      isolation: { mode: "background_only" },
+      safety: { scopeMode: "disabled", allowQuickJsScript: false },
+      streaming: { qualityPreset: "sharp" },
     });
-
-    // Surviving workspace session recovered its ownedVirtualDisplayId and cleans up its display on closeSession()
-    const recoveredVd = h2.host.computer.getSession(vdSession.id);
-    expect(recoveredVd.ownedVirtualDisplayId).toBe(vdSession.ownedVirtualDisplayId);
-    await h2.host.computer.closeSession(vdSession.id, operator);
-    const allRemoved = daemon.rpcCalls.filter((c) => c.method === "display.remove").map((c) => c.params.displayId);
-    expect(allRemoved).toContain(vdSession.ownedVirtualDisplayId);
-
-    // 4. Policy rejection after creating a virtual display must clean up the newly created display (no leak)
+    await expect(h2.host.computer.openSession({ targetId: SAMPLE_TARGET.id }, agentActor)).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(daemon.rpcCalls.some((call) => call.method.startsWith("display."))).toBe(false);
+    expect(h2.host.agentAccess.canObserveComputer(principal)).toBe(false);
+    expect(h2.host.computer.capacityTags()).toEqual([]);
+    await h2.host.computer.closeSession(live.id, operator);
     h2.host.computer.updateSettings(ComputerSettings.parse({ safety: { scopeMode: "allowlist_only" } }), operator);
-    const removesBeforeDenied = daemon.rpcCalls.filter((c) => c.method === "display.remove").length;
-    await expect(
-      h2.host.computer.openSession(
-        { targetId: "virtual_display", agentId: agent.id, createVirtualDisplay: { width: 1024, height: 768 } },
-        agentActor,
-      ),
-    ).rejects.toThrow(/allowlist-only/i);
-    expect(daemon.rpcCalls.filter((c) => c.method === "display.remove").length).toBe(removesBeforeDenied + 1);
+    await expect(h2.host.computer.openSession({ targetId: SAMPLE_TARGET.id }, agentActor)).rejects.toThrow(
+      /allowlist-only/i,
+    );
 
-    // 5. Reusing valid same-holder lease across consecutive act() calls avoids duplicate lease.acquired audits
     h2.host.computer.updateSettings(ComputerSettings.parse({}), operator);
+    expect(h2.host.agentAccess.canObserveComputer(principal)).toBe(true);
     const winSess = await h2.host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, agentActor);
     await h2.host.computer.act(winSess.id, { token: "el_1", op: "click" }, agentActor);
     await h2.host.computer.act(winSess.id, { token: "el_1", op: "click" }, agentActor);
     const leaseAudits = h2.host.repo.computerAuditEvents(winSess.id).filter((e) => e.eventType === "lease.acquired");
     expect(leaseAudits).toHaveLength(1);
-    void nowMs;
   });
 
   it("enforces isolationMode in batch() and script() and forwards actorKind on keyboard/text input", async () => {
@@ -2080,8 +2085,13 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     const { agent, principal } = createAgentSession(host);
     const agentActor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
 
-    // Default isolationMode is "smart" (not "allow_foreground")
-    const session = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, agentActor);
+    const operator = { kind: "local-operator" as const, actorId: "operator" };
+    host.computer.updateSettings(ComputerSettings.parse({ isolation: { mode: "allow_foreground" } }), operator);
+    const session = await host.computer.openSession(
+      { targetId: SAMPLE_TARGET.id, agentId: agent.id, isolationMode: "background_only" },
+      agentActor,
+    );
+    expect(session.isolationMode).toBe("background_only");
 
     // 1. batch() rejects foreground escalation and desktop escape up front
     await expect(
@@ -2190,7 +2200,6 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
             arch: "arm64",
             encoders: ["videotoolbox", "h264", "hevc", "lossless"],
             capabilities: {
-              virtualDisplay: true,
               pointerShape: true,
               backgroundInput: true,
               media: {

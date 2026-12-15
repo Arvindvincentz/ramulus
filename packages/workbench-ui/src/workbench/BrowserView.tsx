@@ -56,7 +56,7 @@ import {
   stepBrowserZoom,
 } from "./browser/model.ts";
 import type { BrowserCaptureDockHandle, BrowserLoadError, BrowserSurfaceHandle, CaptureMode } from "./browser/types.ts";
-import { browserKey, computerKey, keyArg, wsAndRest } from "./keys.ts";
+import { browserKey, keyArg, wsAndRest } from "./keys.ts";
 import { sendVisualContextToAgent } from "./visual-context.ts";
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -116,12 +116,9 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const storedTab = useUi((s) => s.browsers[tabKey]);
   const sessionId = keyArg(tabKey);
   const hostSession = useVisibleHostTree((s) => s.browserSessions?.find((b) => b.id === sessionId));
-  // Once escalated, the browser on the virtual display owns the page and its login.
-  // Do not mount or mirror an independent Electron guest over that session.
-  const virtual = hostSession?.backend === "virtual_display_cdp";
-  const adapter = virtual ? undefined : api.platform.browser;
+  const adapter = api.platform.browser;
   const nativeDesktop = !!adapter?.nativeWebview;
-  const synthetic = Boolean(api.synthetic) && !virtual;
+  const synthetic = Boolean(api.synthetic);
   const webFallback = !nativeDesktop && !synthetic;
   const tab: BrowserTab = useMemo(() => {
     const base = storedTab ?? defaultBrowserTab(activeProfileId, browserSettings);
@@ -175,9 +172,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
   const [canGoForward, setCanGoForward] = useState(false);
   const [guestId, setGuestId] = useState<number | null>(null);
   const [showPasskeys, setShowPasskeys] = useState(false);
-  const [escalating, setEscalating] = useState(false);
-  const escalationPending = useRef(false);
-  const canEscalate = Boolean(hostSession?.id && api.host.client.browser?.escalate && !virtual);
   const [devToolsOpen, setDevToolsOpen] = useState(false);
   const [devToolsMountGen, setDevToolsMountGen] = useState(0);
   const [liveErrors, setLiveErrors] = useState<{ errors: number; warnings: number }>({ errors: 0, warnings: 0 });
@@ -597,7 +591,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     webFallback,
   ]);
 
-  // Sync Host-managed named Browser profiles into Workbench browserData so Desktop/Headless/VD/Web/Mobile share profiles
+  // Sync Host-managed named Browser profiles into Workbench browserData so Desktop/Headless/Web/Mobile share profiles
   useEffect(() => {
     const listProfiles = api.host.client.browser?.listProfiles;
     if (hidden || !listProfiles) return;
@@ -670,16 +664,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       if (guestId === id) setShowPasskeys(true);
     });
   }, [adapter, guestId, tab.profileId, tab.url]);
-
-  useEffect(() => {
-    if (!virtual) return;
-    setGuestId(null);
-    setLoading(false);
-    setDevToolsOpen(false);
-    setFindOpen(false);
-    setCaptureMode("off");
-    setLiveErrors({ errors: 0, warnings: 0 });
-  }, [virtual]);
 
   useEffect(() => {
     if (!adapter || !guestId) return;
@@ -1347,39 +1331,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
     [api, hostSession?.id, t, updateTab, webFallback, wsId],
   );
 
-  const escalateToVirtualDisplay = useCallback(async () => {
-    const browser = api.host.client.browser;
-    if (!hostSession?.id || !browser?.escalate || virtual || escalationPending.current) return;
-    escalationPending.current = true;
-    setEscalating(true);
-    try {
-      const { url, profileId } = tabRef.current;
-      if (nativeDesktop && (hostSession.url !== url || hostSession.profileId !== profileId)) {
-        await browser.syncState(hostSession.id, { url, profileId });
-        if (!mountedRef.current || tabRef.current.url !== url || tabRef.current.profileId !== profileId) return;
-      }
-      const res = await browser.escalate(hostSession.id, { width: 1440, height: 900, scale: 2 });
-      if (!mountedRef.current) return;
-      api.overlays.toast(t("browser.remote.escalated"), { kind: "ok" });
-      if (res.computerSessionId) {
-        api.openTab(computerKey(res.computerSessionId), { dest: "workbench", beside: true });
-      }
-    } finally {
-      escalationPending.current = false;
-      if (mountedRef.current) setEscalating(false);
-    }
-  }, [api, hostSession?.id, hostSession?.url, hostSession?.profileId, nativeDesktop, t, virtual]);
-  const startEscalation = useCallback(() => {
-    void escalateToVirtualDisplay().catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }));
-  }, [api.overlays, escalateToVirtualDisplay, t]);
-
-  const openLinkedComputer = useCallback(
-    (computerSessionId: string) => {
-      api.openTab(computerKey(computerSessionId), { dest: "workbench", beside: true });
-    },
-    [api],
-  );
-
   const clearProfile = useCallback(
     (profileId: string) => {
       const prof = api.ui.getState().browserData.profiles.find((p) => p.id === profileId);
@@ -1877,8 +1828,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             profiles={profiles}
             activeProfileId={tab.profileId}
             devToolsOpen={devToolsOpen}
-            canEscalate={canEscalate}
-            linkedComputerSessionId={hostSession?.computerSessionId ?? null}
             {...(adapter?.listExtensions ? { loadExtensions: () => adapter.listExtensions(tab.profileId) } : {})}
             onImportCookies={() => openImportDialog("browser")}
             onSelectProfile={selectProfile}
@@ -1894,11 +1843,7 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
             onHardReload={() => surfaceRef.current?.reload(true)}
             onToggleDevTools={toggleDevTools}
             onToggleCopilot={() => setCopilotOpen((v) => !v)}
-            onEscalate={startEscalation}
             onShowPasskeys={() => setShowPasskeys(true)}
-            onOpenLinkedComputer={() => {
-              if (hostSession?.computerSessionId) openLinkedComputer(hostSession.computerSessionId);
-            }}
             onOpenExternal={openExternalCurrent}
             onLoadExtension={async () => {
               if (!adapter?.loadExtension) return;
@@ -1936,16 +1881,12 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
       changeCaptureMode,
       clearProfile,
       devToolsOpen,
-      canEscalate,
-      startEscalation,
       host.resources,
-      hostSession?.computerSessionId,
       nativeDesktop,
       navigateUrl,
       openExternalCurrent,
       openActivity,
       openImportDialog,
-      openLinkedComputer,
       selectAppearance,
       selectProfile,
       selectViewport,
@@ -2087,25 +2028,10 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
           <Icon name="key" cls="sm" />
           <div className="wbb-handoff-copy">
             <strong>{t("browser.passkeys")}</strong>
-            <span>{t(canEscalate ? "browser.passkeys.routes" : "browser.passkeys.external")}</span>
+            <span>{t("browser.passkeys.external")}</span>
           </div>
           <div className="wbb-handoff-acts">
-            {canEscalate ? (
-              <button
-                type="button"
-                className="btn xs primary"
-                disabled={escalating}
-                onClick={() => {
-                  void escalateToVirtualDisplay().catch(() =>
-                    api.overlays.toast(t("browser.passkeys.unavailable"), { kind: "err" }),
-                  );
-                }}
-              >
-                <Icon name="monitor" cls="xs" />
-                {t(escalating ? "common.loading" : "browser.passkeys.virtual")}
-              </button>
-            ) : null}
-            <button type="button" className="btn xs" disabled={escalating} onClick={openExternalCurrent}>
+            <button type="button" className="btn xs" onClick={openExternalCurrent}>
               <Icon name="externalLink" cls="xs" />
               {t("browser.openSystem")}
             </button>
@@ -2150,9 +2076,6 @@ export function BrowserView({ tabKey, hidden = false, paneId }: { tabKey: string
                 <BrowserRemoteCanvas
                   session={hostSession}
                   hidden={hidden}
-                  canEscalate={canEscalate}
-                  onEscalate={escalateToVirtualDisplay}
-                  onOpenComputerSession={openLinkedComputer}
                   onWakeSession={() => {
                     if (!tab.url || !api.host.client.browser) return;
                     void api.host.client.browser

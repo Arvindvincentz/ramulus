@@ -72,7 +72,7 @@ function makeMediaPacket(seq: number, epoch: number): Uint8Array<ArrayBuffer> {
 }
 
 describe("ComputerClient REST & stream negotiation", () => {
-  it("covers REST endpoints: targets, displays, sessions, lease, inspect, act, batch, script, wait, handoff, record, settings", async () => {
+  it("covers REST endpoints: targets, sessions, lease, inspect, act, batch, script, wait, handoff, record, settings", async () => {
     const calls: { url: string; method: string; body?: unknown }[] = [];
     const client = createComputerClient({
       baseUrl: "http://127.0.0.1:4317",
@@ -95,18 +95,6 @@ describe("ComputerClient REST & stream negotiation", () => {
           });
         }
         if (path.startsWith("/api/computer/targets")) return Response.json([target]);
-        if (path === "/api/computer/displays" && init?.method === "POST") {
-          return Response.json({
-            displayId: 99,
-            name: "Agent Display",
-            width: 1440,
-            height: 900,
-            x: 1920,
-            y: 0,
-            scale: 2,
-            ownerSessionId: null,
-          });
-        }
         if (path === "/api/computer/sessions" && init?.method === "POST") return Response.json(session);
         if (path === "/api/computer/sessions/cs-1/lease") {
           return Response.json({
@@ -181,7 +169,10 @@ describe("ComputerClient REST & stream negotiation", () => {
     expect(freshStatus.permissions?.restartRequired).toBe(true);
     expect(calls.some((c) => c.url === "/api/computer/status?fresh=1")).toBe(true);
     expect(await client.listTargets({ app: "Demo" })).toEqual([target]);
-    expect((await client.displays.create({ width: 1440, height: 900 })).displayId).toBe(99);
+    expect(freshStatus.capabilities).not.toHaveProperty("virtualDisplay");
+    await expect(client.openSession("virtual:new")).rejects.toThrow();
+    await expect(client.openSession(target.id, { createVirtualDisplay: {} } as never)).rejects.toThrow();
+    expect(calls.some((call) => call.url === "/api/computer/sessions")).toBe(false);
     expect((await client.openSession(target.id)).id).toBe("cs-1");
     expect((await client.takeControl("cs-1")).id).toBe("lease-1");
     expect((await client.inspect("cs-1", { screenshot: "none" })).revision).toBe(1);

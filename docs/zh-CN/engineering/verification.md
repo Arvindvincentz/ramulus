@@ -95,7 +95,7 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 | **T0 · 纯逻辑与契约** | 纯规则、Schema、模型、`i18n`、`native/computer/` 纯逻辑 crate | TS 跑 `pnpm verify:changed`，Rust 跑定向 `cargo test -p <crate>` + `cargo check -p ramulus-computer`，覆盖受影响消费方的边界/回归单测。 |
 | **T1 · 前端样式与 UI** | Workbench CSS、Token、主题、组件、布局、动效 | T0 + 真实渲染的多状态/多视口/多主题截图，逐张视觉核验，发现问题修复后复截。 |
 | **T2 · 全链路功能** | UI / CLI ↔ Client SDK ↔ Host ↔ SQLite / FS / Git / SSE | T0（涉及 UI 时叠加 T1）+ 隔离真机实例端到端实测：真实入口操作、核验 UI/CLI 反馈与 Host 落盘/回执/SSE、刷新/重启持久化，以及至少一条负向或恢复路径。 |
-| **T3 · 原生壳边界** | Electron main/preload/毛玻璃/`<webview>`/本地服务管控、`native/computer` daemon/IPC/平台后端、Capacitor 插件 | 仅在改动确实触及原生壳边界时升级；必须在目标原生运行时实测（隔离 `--mode desktop` 优先由外层 `ramulus computer` 在虚拟显示器驱动，必要时回退 Cua；改动 `native/computer/` 时重编 debug 版 `ramulus-computer` 实测，仅改 TS 层则复用已有二进制；Mobile 使用项目内置 `pnpm accept:mobile` 驱动 Android 模拟器 / iOS 模拟器）；浏览器不能替代。 |
+| **T3 · 原生壳边界** | Electron main/preload/毛玻璃/`<webview>`/本地服务管控、`native/computer` daemon/IPC/平台后端、Capacitor 插件 | 仅在改动确实触及原生壳边界时升级；必须在目标原生运行时实测（隔离 `--mode desktop` 优先由外层 `ramulus computer` 在已确认的测试窗口中操作，必要时回退 Cua；改动 `native/computer/` 时重编 debug 版 `ramulus-computer` 实测，仅改 TS 层则复用已有二进制；Mobile 使用项目内置 `pnpm accept:mobile` 驱动 Android 模拟器 / iOS 模拟器）；浏览器不能替代。 |
 | **T4 · 外部 Agent 与真实回合** | Agent 适配器、流式回合、权限/提问转发、Fork、Skill+CLI、Worktree、编排、Native Sync | 确定性协议夹具、改动探测/目录时跑 `RAMULUS_LIVE_AGENTS=1` 握手，且在环境具备授权运行时与模型时跑通至少一次受控真实隔离回合。 |
 | **T5 · 恢复、多 Host 与 Relay** | SQLite 事务、命令回执、崩溃恢复、Worktree 围栏、设备配对/撤权、Relay/弱网 | 真实存储/进程切点中断恢复实测；仅在触及多 Host 配对/撤权、路由切换、跨 Host 调度或 Relay 故障恢复时升级使用 `--mode multi-host [--peers N] [--relay]`。 |
 
@@ -117,7 +117,7 @@ Turbo 按包缓存成功的检查结果，并把传递依赖的工作区源码�
 | 目标 | 在 Ramulus 内首选（自举验收） | 回退方案（非 Ramulus 会话或外层驱动不可用/自测时） |
 | --- | --- | --- |
 | 开发态/生产态 H5（`pnpm accept:env`）、`fixtures.html`、DOM/CSS/布局 | 外层 `"$RAMULUS_CLI_BIN" browser`（`ramulus-browser`） | `agent-browser` |
-| 隔离 Electron 桌面端（`--mode desktop`，仅 T3 必要时）：毛玻璃、`<webview>`、原生焦点/IME/弹窗 | 外层 `"$RAMULUS_CLI_BIN" computer` 搭配 HiDPI 虚拟显示器（`ramulus-computer`） | Cua（`cua-driver`，后台优先） |
+| 隔离 Electron 桌面端（`--mode desktop`，仅 T3 必要时）：毛玻璃、`<webview>`、原生焦点/IME/弹窗 | 外层 `"$RAMULUS_CLI_BIN" computer` 在指定的测试窗口中后台操作（`ramulus-computer`） | Cua（`cua-driver`，后台优先） |
 | Capacitor 原生移动能力（`apps/mobile`，仅 T3 必要时） | 项目内置 `pnpm accept:mobile`（Android 模拟器 `adb`/`emulator` 与 iOS 模拟器 `xcrun simctl`，直连 `pnpm accept:env`） | 直接 `adb` / `xcrun simctl` / 真机 |
 
 当外观、布局、响应式、主题或交互体验属于结论的一部分时，必须实际查看渲染截图或实时画面，不能只凭 DOM 或无障碍树断言下结论：

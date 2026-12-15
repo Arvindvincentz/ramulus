@@ -4,7 +4,6 @@
 //! Session-scoped Browser Media Manager unifying:
 //! - `headless_cdp`: direct CDP `Page.screencastFrame` in Rust
 //! - `desktop_bridge`: Electron `webContents.beginFrameSubscription` dirty-frame ingest
-//! - `virtual_display_cdp`: native OS window capture binding
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -30,10 +29,6 @@ pub enum BrowserMediaOpenParams {
     DesktopIngest {
         session_id: String,
     },
-    VirtualDisplay {
-        session_id: String,
-        native_stream_id: String,
-    },
 }
 
 struct ManagedBrowserMedia {
@@ -41,7 +36,6 @@ struct ManagedBrowserMedia {
     frame_seq: Arc<AtomicU32>,
     generation: Arc<AtomicU32>,
     cdp: Option<CdpScreencastHandle>,
-    native_stream_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -59,17 +53,13 @@ impl BrowserMediaManager {
         let frame_seq = Arc::new(AtomicU32::new(1));
         let generation = Arc::new(AtomicU32::new(1));
 
-        let (session_id, cdp, native_stream_id) = match params {
+        let (session_id, cdp) = match params {
             BrowserMediaOpenParams::HeadlessCdp { session_id, cdp } => {
                 let handle =
                     spawn_cdp_screencast(cdp, Arc::clone(&hub), Arc::clone(&frame_seq), Arc::clone(&generation));
-                (session_id, Some(handle), None)
+                (session_id, Some(handle))
             }
-            BrowserMediaOpenParams::DesktopIngest { session_id } => (session_id, None, None),
-            BrowserMediaOpenParams::VirtualDisplay {
-                session_id,
-                native_stream_id,
-            } => (session_id, None, Some(native_stream_id)),
+            BrowserMediaOpenParams::DesktopIngest { session_id } => (session_id, None),
         };
 
         let mut guard = self.sessions.lock().await;
@@ -85,7 +75,6 @@ impl BrowserMediaManager {
                 frame_seq,
                 generation,
                 cdp,
-                native_stream_id,
             },
         );
         Ok(session_id)
@@ -131,14 +120,6 @@ impl BrowserMediaManager {
             .get(session_id)
             .ok_or_else(|| anyhow!("unknown browser media session: {session_id}"))?;
         Ok(entry.hub.subscribe(caps, device_grant_id, RenditionId::Primary))
-    }
-
-    pub async fn native_stream_id(&self, session_id: &str) -> Option<String> {
-        self.sessions
-            .lock()
-            .await
-            .get(session_id)
-            .and_then(|e| e.native_stream_id.clone())
     }
 
     pub async fn close(&self, session_id: &str) -> bool {

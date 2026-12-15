@@ -15,7 +15,7 @@
 
 `computer` 扩展通过 `PersistentIpcClient`（全双工 Control JSON-RPC 通道 + 独立二进制 Media Pipe，基于 UDS / Windows Named Pipe）将 Host 连接到内置纯 MIT 的 `ramulus-computer` 守护进程。已连接时 `probe()` 直接向常驻 IPC 查询状态与能力，消除每轮子进程冷启开销，仅在未连接时回退为 CLI 探测。完整的 V2 协议、三路径媒体传输与跨端体验见 [Ramulus Computer 电脑控制体系](computer-control.md)。
 
-- **唯一权限权威（`ComputerCoordinator` 与 `MediaBroker`）：** 任何客户端与 Agent 都不直接连接 `ramulus-computer`。所有观测、虚拟屏管理、键鼠投递、录屏、人机交接与配置均由 Host 的 `/api/computer/*` 端点统一裁决，并持久化至 SQLite（`computer_sessions`、`computer_audit_events`、`computer_settings`）。
+- **唯一权限权威（`ComputerCoordinator` 与 `MediaBroker`）：** 任何客户端与 Agent 都不直接连接 `ramulus-computer`。所有观测、目标选择、键鼠投递、录屏、人机交接与配置均由 Host 的 `/api/computer/*` 端点统一裁决，并持久化至 SQLite（`computer_sessions`、`computer_audit_events`、`computer_settings`）。
 - **细粒度作用域鉴权：** 本机操作者、已配对浏览器、`Ramulus-Device`（受 `computer.view` / `computer.control` 约束）与本机回环 `Ramulus-Agent`（受 `computer.*` 能力与 `AgentGrant.computerScope` 约束）均经 Host 显式鉴权。本机回环 Binary WebSocket 需先申请一次性、30 秒有效的 `stream-ticket` 并通过 `Origin` 校验。
 - **单目标单写者租约与人类抢占：** 每个会话/目标同一时间最多存在一份活跃的 `ComputerInputLease`。获授权的人类操作者（`local-operator` 或具备 `computer.control` 的 `DeviceGrant`）可随时毫秒级抢占 Agent 租约。
 - **`geometryEpoch` 原子校验与真 `down/up` 透传：** 指针动作携带归一化坐标 `(nx, ny)` 与 `geometryEpoch`。窗口缩放、移动或切换 Space 时递增 `geometryEpoch`，在原生派发前原子拦截过期坐标。

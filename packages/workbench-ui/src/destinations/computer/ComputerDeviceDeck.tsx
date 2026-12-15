@@ -69,7 +69,6 @@ export function ComputerDeviceDeck() {
   } = useComputerFleet({ probe: true });
   const [refreshing, setRefreshing] = useState(false);
   const [recheckingKey, setRecheckingKey] = useState<string | null>(null);
-  const [escalatingBrowserId, setEscalatingBrowserId] = useState<string | null>(null);
   const [closures, setClosures] = useState<ReadonlyMap<string, SessionClosure>>(() => new Map());
   const [, setThumbTick] = useState(0);
   const browserSessions = useHostTree((s) => s.browserSessions ?? EMPTY_BROWSERS);
@@ -103,20 +102,6 @@ export function ComputerDeviceDeck() {
 
   const openBrowserSession = (sess: BrowserSession) => {
     api.openTab(browserKey(sess.id), { dest: "workbench" });
-  };
-
-  const escalateBrowser = async (sess: BrowserSession) => {
-    if (!api.host.client.browser?.escalate) return;
-    setEscalatingBrowserId(sess.id);
-    try {
-      const res = await api.host.client.browser.escalate(sess.id, { width: 1440, height: 900, scale: 2 });
-      api.overlays.toast(t("browser.remote.escalated"), { kind: "ok" });
-      if (res.computerSessionId) enterSession(res.computerSessionId);
-    } catch (err) {
-      api.overlays.toast(formatUserError(err, t), { kind: "err" });
-    } finally {
-      setEscalatingBrowserId(null);
-    }
   };
 
   const handleRecheck = async (key: string) => {
@@ -170,13 +155,7 @@ export function ComputerDeviceDeck() {
           !pending &&
           !(await api.overlays.confirm({
             title: t(desktop ? "computer.dest.closeDesktopTitle" : "computer.dest.closeBrowserTitle", { name }),
-            body: t(
-              desktop
-                ? "computer.dest.closeDesktopBody"
-                : session.computerSessionId
-                  ? "computer.dest.closeLinkedBrowserBody"
-                  : "computer.dest.closeBrowserBody",
-            ),
+            body: t(desktop ? "computer.dest.closeDesktopBody" : "computer.dest.closeBrowserBody"),
             ok: label,
             danger: true,
           }))
@@ -198,8 +177,6 @@ export function ComputerDeviceDeck() {
           unresolved = false;
           if (receipt.status === "rejected") {
             api.overlays.toast(formatUserError(receipt.error ?? receipt.status, t), { kind: "err" });
-          } else if (desktop ? session.ownedVirtualDisplayId != null : session.computerSessionId) {
-            void probeHost(source, undefined, { fresh: true });
           }
         }
       } catch (err) {
@@ -250,7 +227,6 @@ export function ComputerDeviceDeck() {
     const isBusy = openingHostKey === source.key;
     const isRecovering = recoveringHostKey === source.key;
     const isRechecking = recheckingKey === source.key;
-    const hasVirtualDisplay = status?.capabilities.virtualDisplay ?? false;
     const permsMissing = status?.status === "permissions-required";
     const serviceNotInstalled = status?.status === "not-installed" || status?.status === "unsupported";
     const serviceOffline = Boolean(status && !status.ready && !permsMissing);
@@ -258,8 +234,8 @@ export function ComputerDeviceDeck() {
     const rtt = isOnline ? formatRttMs(source.rttMs) : null;
     const osText = osDisplayLabel(status?.platform, status?.arch);
     const encText = encoderLabel(status?.encoders);
-    const displays = targets.filter((x) => x.kind === "display" || x.kind === "virtual_display");
-    const primaryDisplay = displays[0];
+    const displays = targets.filter((target) => target.kind === "display");
+    const primaryDisplay = displays.find((target) => target.id === "primary") ?? displays[0];
     const hasHandoff = sessions.some((s) => s.state === "handoff_waiting");
     const hasAgentActing = sessions.some((s) => s.state === "agent_acting");
     const lastFrame = sessions.map((s) => getSessionThumbnail(s.id)).find(Boolean) ?? null;
@@ -277,7 +253,7 @@ export function ComputerDeviceDeck() {
       }
       if (serviceNotInstalled) return null;
       if (serviceOffline) return () => void recoverHostService(source);
-      if (canControl) return () => void enterHostDesktop(entry, "smart");
+      if (canControl) return () => void enterHostDesktop(entry);
       const first = sessions[0];
       if (first) return () => enterSession(first.id);
       return null;
@@ -423,10 +399,6 @@ export function ComputerDeviceDeck() {
                 {sessions.map((sess) => {
                   const name = computerSessionTitle(sess, t("tab.computer"));
                   const descriptionId = `${sessionLabelId}-${sess.id}`;
-                  const linkedBrowser = browserSessions.find((browser) => browser.computerSessionId === sess.id);
-                  const canClose = linkedBrowser
-                    ? !source.capabilities || source.capabilities.includes("operate")
-                    : canControl;
                   const sessTone =
                     sess.state === "handoff_waiting"
                       ? "att"
@@ -446,14 +418,7 @@ export function ComputerDeviceDeck() {
                           <span className="comp-deck-sess-state">{t(`computer.state.${sess.state}`)}</span>
                         </span>
                       </button>
-                      {canClose
-                        ? renderCloseButton(
-                            linkedBrowser ?? sess,
-                            linkedBrowser ? browserTitle(linkedBrowser) : name,
-                            descriptionId,
-                            source,
-                          )
-                        : null}
+                      {canControl ? renderCloseButton(sess, name, descriptionId, source) : null}
                     </li>
                   );
                 })}
@@ -530,33 +495,23 @@ export function ComputerDeviceDeck() {
                   className="btn sm primary comp-deck-btn-main"
                   disabled={isBusy}
                   aria-busy={isBusy || undefined}
-                  onClick={() => void enterHostDesktop(entry, "smart")}
+                  onClick={() => void enterHostDesktop(entry)}
                 >
                   {isBusy ? <span className="spin" /> : <Icon name="monitor" cls="xs" />}
-                  <span>
-                    {sessions.length > 0 ? t("computer.dest.resumeDesktop") : t("computer.dest.enterDesktop")}
-                  </span>
+                  <span>{sessions.length > 0 ? t("computer.dest.resumeDesktop") : t("computer.dest.pickTarget")}</span>
                 </button>
-                <div className="comp-deck-sec-group">
-                  {hasVirtualDisplay ? (
+                {sessions.length > 0 ? (
+                  <div className="comp-deck-sec-group">
                     <button
                       type="button"
                       className="btn sm comp-deck-btn-sec"
                       disabled={isBusy}
-                      onClick={() => void enterHostDesktop(entry, "physical_display")}
+                      onClick={() => void enterHostDesktop(entry, "pick")}
                     >
-                      <span>{t("computer.dest.physicalDisplay")}</span>
+                      <span>{t("computer.dest.pickTarget")}</span>
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn sm comp-deck-btn-sec"
-                    disabled={isBusy}
-                    onClick={() => void enterHostDesktop(entry, "window_picker")}
-                  >
-                    <span>{t("computer.dest.pickWindow")}</span>
-                  </button>
-                </div>
+                  </div>
+                ) : null}
               </>
             ) : sessions.length > 0 ? (
               <button
@@ -709,14 +664,8 @@ export function ComputerDeviceDeck() {
                   const canClose = source && (!source.capabilities || source.capabilities.includes("operate"));
                   const errCount = (bs.consoleErrorCount ?? 0) + (bs.networkErrorCount ?? 0);
                   const backendText =
-                    bs.backend === "virtual_display_cdp"
-                      ? t("browser.backend.virtualDisplay")
-                      : bs.backend === "headless_cdp"
-                        ? t("browser.backend.headless")
-                        : t("browser.backend.desktop");
-                  const isEsc = escalatingBrowserId === bs.id;
-                  const browserTone =
-                    bs.state === "handoff_waiting" ? "att" : bs.backend === "virtual_display_cdp" ? "run" : "accent";
+                    bs.backend === "headless_cdp" ? t("browser.backend.headless") : t("browser.backend.desktop");
+                  const browserTone = bs.state === "handoff_waiting" ? "att" : "accent";
                   return (
                     <article
                       key={bs.id}
@@ -744,28 +693,6 @@ export function ComputerDeviceDeck() {
                           <Icon name="globe" cls="xs" />
                           <span>{t("computer.dest.openBrowser")}</span>
                         </button>
-                        {bs.computerSessionId ? (
-                          <button
-                            type="button"
-                            className="btn sm comp-deck-btn-sec"
-                            onClick={() => {
-                              if (bs.computerSessionId) enterSession(bs.computerSessionId);
-                            }}
-                          >
-                            <Icon name="monitor" cls="xs" />
-                            <span>{t("browser.remote.openDesktop")}</span>
-                          </button>
-                        ) : api.host.client.browser?.escalate && bs.backend !== "virtual_display_cdp" ? (
-                          <button
-                            type="button"
-                            className="btn sm comp-deck-btn-sec"
-                            disabled={isEsc}
-                            onClick={() => void escalateBrowser(bs)}
-                          >
-                            {isEsc ? <span className="spin" /> : <Icon name="deck" cls="xs" />}
-                            <span>{t("browser.remote.escalate")}</span>
-                          </button>
-                        ) : null}
                       </div>
                     </article>
                   );

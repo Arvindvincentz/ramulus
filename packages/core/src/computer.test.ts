@@ -22,6 +22,7 @@ import {
   ComputerRecordingOptions,
   ComputerRecordingStats,
   ComputerRoutes,
+  ComputerScope,
   ComputerSession,
   ComputerSettings,
   ComputerSubscriberTelemetry,
@@ -36,7 +37,6 @@ import {
   encodeComputerFrameHeaderV2,
   encodeComputerStreamPacket,
   encodeCursorPoseBinary,
-  VirtualDisplayInfo,
 } from "./computer.ts";
 
 describe("Computer recording", () => {
@@ -436,17 +436,7 @@ describe("computer input, CJK/IME, schemas, and 3-tier settings", () => {
       geometryEpoch: 1,
     });
 
-    const display = VirtualDisplayInfo.parse({
-      displayId: 77,
-      name: "Ramulus Agent Display",
-      width: 1440,
-      height: 900,
-      x: 1920,
-      y: 0,
-      scale: 2,
-      ownerSessionId: "cs_1",
-    });
-    expect(display.displayId).toBe(77);
+    expect(ComputerTarget.safeParse({ ...target, kind: "virtual_display" }).success).toBe(false);
 
     const session = ComputerSession.parse({
       id: "cs_1",
@@ -503,11 +493,10 @@ describe("computer input, CJK/IME, schemas, and 3-tier settings", () => {
     expect(audit.outcome).toBe("ok");
   });
 
-  it("provides Smart Auto defaults for 3-tier ComputerSettings and preserves partial overrides", () => {
+  it("defaults to background input and preserves partial overrides", () => {
     const defaults = ComputerSettings.parse({});
     expect(defaults).toEqual(DEFAULT_COMPUTER_SETTINGS);
-    expect(defaults.isolation.mode).toBe("smart");
-    expect(defaults.isolation.virtualDisplayResolution).toBe("match_pane");
+    expect(defaults.isolation).toEqual({ mode: "background_only" });
     expect(defaults.streaming.qualityPreset).toBe("auto");
     expect(defaults.streaming.maxFps).toBe(60);
     expect(defaults.streaming.losslessDelayMs).toBe(650);
@@ -532,6 +521,16 @@ describe("computer input, CJK/IME, schemas, and 3-tier settings", () => {
     expect(partial.streaming.losslessDelayMs).toBe(650);
     expect(partial.advanced.fastPath).toBe("on");
     expect(partial.advanced.queueDepth).toBe(2);
-    expect(partial.isolation.mode).toBe("smart");
+    expect(partial.isolation.mode).toBe("background_only");
+  });
+
+  it("accepts previous background defaults without turning retired isolation into permission", () => {
+    expect(ComputerSettings.parse({ isolation: { mode: "smart", cursorGuard: true } }).isolation).toEqual({
+      mode: "background_only",
+    });
+    expect(ComputerSettings.safeParse({ isolation: { mode: "virtual_display" } }).success).toBe(false);
+    expect(ComputerSettings.safeParse({ safety: { scopeMode: "virtual_display_only" } }).success).toBe(false);
+    expect(ComputerScope.safeParse({ virtualDisplayOnly: true }).success).toBe(false);
+    expect(ComputerScope.parse({ virtualDisplayOnly: false })).not.toHaveProperty("virtualDisplayOnly");
   });
 });

@@ -7,7 +7,6 @@ import "./computer.css";
 import type { ComputerStreamConnection, HostSourceSummary } from "@ramulus/client";
 import {
   type ComputerAuditEvent,
-  type ComputerDisplayWindow,
   type ComputerInputAction,
   type ComputerInputLease,
   type ComputerModifierKey,
@@ -25,11 +24,9 @@ import { Icon } from "../icons.tsx";
 import { copyClientText, readClientText } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden, useViewport } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
-import { useKeyboardValue } from "../shell/keyboard.ts";
-import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
+import { isShellResizing } from "../shell/resize-phase.ts";
 import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
-import { formDialog } from "../ui/form-dialog.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { formatRouteLabel, formatRttMs } from "../workbench/HostChip.tsx";
 import { browserKey, computerKey } from "../workbench/keys.ts";
@@ -52,7 +49,6 @@ import {
 import { watchComputerFrames } from "./frame-recovery.ts";
 import { type CursorHitResult, GestureCursorEngine, type GestureCursorHandle } from "./GestureCursorEngine.tsx";
 import {
-  clampVirtualDisplaySize,
   clearSessionThumbnail,
   getComputerClientForHost,
   getHostSourceForSession,
@@ -72,12 +68,6 @@ function isViewerDenied(error: unknown) {
   if (!error || typeof error !== "object" || !("status" in error)) return false;
   return error.status === 401 || error.status === 403 || error.status === 404;
 }
-const DISPLAY_RESOLUTIONS = [
-  { id: "match_pane", labelKey: "computer.res.match_pane" as const, w: 0, h: 0 },
-  { id: "1440x900", labelKey: "computer.res.1440x900" as const, w: 1440, h: 900 },
-  { id: "1920x1080", labelKey: "computer.res.1920x1080" as const, w: 1920, h: 1080 },
-  { id: "2560x1440", labelKey: "computer.res.2560x1440" as const, w: 2560, h: 1440 },
-] as const;
 
 // Shared latest live telemetry registry so Settings L3 Advanced Drawer can inspect active stream telemetry cleanly.
 const telemetryListeners = new Set<(t: ComputerStreamTelemetry | null) => void>();
@@ -192,8 +182,6 @@ export function ComputerStageView({
   const [busyControl, setBusyControl] = useState(false);
   const [busyHandoff, setBusyHandoff] = useState(false);
   const [busyRecord, setBusyRecord] = useState(false);
-  const [busyResize, setBusyResize] = useState(false);
-  const resizeInFlight = useRef(false);
   const [streamStatus, setStreamStatus] = useState<"connecting" | "preview" | "live" | "reconnecting" | "error">(
     "connecting",
   );
@@ -213,7 +201,6 @@ export function ComputerStageView({
     handoffId: string;
     mode: "expanded" | "collapsed";
   } | null>(null);
-  const [vdWindows, setVdWindows] = useState<ComputerDisplayWindow[]>([]);
   const [dragOverFiles, setDragOverFiles] = useState(false);
   const [imePillOpen, setImePillOpen] = useState(false);
   const [imeDraft, setImeDraft] = useState("");
@@ -233,9 +220,6 @@ export function ComputerStageView({
   const lastReportedDroppedRef = useRef(0);
   const liveRttMsRef = useRef<number | null>(null);
   liveRttMsRef.current = liveRttMs;
-  const targetBoundsRef = useRef(session?.target.bounds ?? null);
-  targetBoundsRef.current = session?.target.bounds ?? null;
-  const lastAutoResizeRef = useRef<{ width: number; height: number } | null>(null);
   const prevSessionIdRef = useRef(sessionId);
 
   const frameRecovery = useRef<ReturnType<typeof watchComputerFrames> | null>(null);
@@ -288,7 +272,6 @@ export function ComputerStageView({
     !tabletHasHardwarePointer &&
     (env.input.primaryPointer === "coarse" || env.formFactor !== "desktop" || env.input.lastInput === "touch");
   const cssZoom = useCssZoom();
-  const keyboardPhase = useKeyboardValue(env.keyboardAware && !isHidden, cssZoom, (kb) => kb.phase);
   const touchMode: ComputerTouchMode = localPrefs.touchMode ?? settings.mobile.defaultMode;
   const { scaleMode } = localPrefs;
   const targetBounds = session?.target.bounds;
@@ -461,7 +444,6 @@ export function ComputerStageView({
     firstFrameAtRef.current = null;
     lastThumbPublishRef.current = 0;
     lastReportedDroppedRef.current = 0;
-    lastAutoResizeRef.current = null;
   }, [sessionId, updateZoomPan]);
 
   // Dismiss 3s micro-hint automatically
@@ -573,27 +555,6 @@ export function ComputerStageView({
       ac.abort();
     };
   }, [isHidden, computer, hostConnection]);
-
-  // Use the same Host projection for display geometry and backing scale.
-  const activeVdId = session?.target.kind === "virtual_display" ? (session.target.displayId ?? null) : null;
-  const vdScale = session?.target.pixelScale ?? settings.isolation.virtualDisplayScale ?? 2;
-  const refreshVdMeta = useCallback(() => {
-    if (activeVdId == null || hostConnection !== "live") return;
-    if (computer.displays.windows) {
-      void computer.displays
-        .windows(activeVdId)
-        .then((list) => setVdWindows(list))
-        .catch(() => {});
-    }
-  }, [activeVdId, computer.displays, hostConnection]);
-
-  useEffect(() => {
-    if (isHidden || activeVdId == null || hostConnection !== "live") {
-      setVdWindows([]);
-      return;
-    }
-    refreshVdMeta();
-  }, [activeVdId, hostConnection, isHidden, refreshVdMeta]);
 
   // Manage Web Audio low-latency player lifetime & mute state (suspend cleanly while hidden/backgrounded)
   useEffect(() => {
@@ -942,93 +903,6 @@ export function ComputerStageView({
     zoomPan,
   ]);
 
-  // Only the current controller's viewport drives a virtual display's resolution.
-  // Reads current bounds from a ref + deduplicates requested dimensions so OS quantization never loops.
-  useEffect(() => {
-    if (
-      isHidden ||
-      keyboardPhase !== "closed" ||
-      !localPrefs.autoMatchViewport ||
-      !interactive ||
-      session?.target.kind !== "virtual_display" ||
-      session.target.displayId == null
-    ) {
-      return;
-    }
-    const boxEl = viewportBoxRef.current;
-    if (!boxEl || typeof ResizeObserver === "undefined") return;
-    const displayId = session.target.displayId;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let pendingAfterResize = false;
-    const schedule = () => {
-      if (isShellResizing()) {
-        pendingAfterResize = true;
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        return;
-      }
-      pendingAfterResize = false;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        if (isShellResizing()) {
-          pendingAfterResize = true;
-          return;
-        }
-        const rect = boxEl.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0 || resizeInFlight.current) return;
-        const desired = clampVirtualDisplaySize(rect.width, rect.height);
-        const curBounds = targetBoundsRef.current;
-        const curW = Math.round(curBounds?.width ?? 0);
-        const curH = Math.round(curBounds?.height ?? 0);
-        if (Math.abs(desired.width - curW) < 24 && Math.abs(desired.height - curH) < 24) {
-          lastAutoResizeRef.current = null;
-          return;
-        }
-        if (
-          lastAutoResizeRef.current &&
-          lastAutoResizeRef.current.width === desired.width &&
-          lastAutoResizeRef.current.height === desired.height
-        ) {
-          return;
-        }
-        lastAutoResizeRef.current = desired;
-        resizeInFlight.current = true;
-        void computer.displays
-          .resize(displayId, desired)
-          .catch(() => {
-            lastAutoResizeRef.current = null;
-          })
-          .finally(() => {
-            resizeInFlight.current = false;
-          });
-      }, 420);
-    };
-    const ro = new ResizeObserver(schedule);
-    ro.observe(boxEl);
-    const stopShellResize = subscribeShellResizing((resizing) => {
-      if (!resizing && pendingAfterResize) {
-        pendingAfterResize = false;
-        schedule();
-      }
-    });
-    return () => {
-      if (timer) clearTimeout(timer);
-      ro.disconnect();
-      stopShellResize();
-    };
-  }, [
-    interactive,
-    isHidden,
-    computer,
-    keyboardPhase,
-    localPrefs.autoMatchViewport,
-    session?.target.displayId,
-    session?.target.kind,
-  ]);
-
   // Clear emergency receipt when resuming or taking over
   useEffect(() => {
     if (session?.state === "human_control" || session?.state === "agent_acting") {
@@ -1040,7 +914,7 @@ export function ComputerStageView({
   const sendAction = useCallback(
     (action: ComputerInputAction) => {
       const conn = streamRef.current;
-      if (!lease || !conn || !interactive || !playbackReadyRef.current || resizeInFlight.current) return;
+      if (!lease || !conn || !interactive || !playbackReadyRef.current) return;
       if (action.kind === "pointer_move" && targetKind === "window") return;
       void conn
         .sendControl({
@@ -1157,38 +1031,6 @@ export function ComputerStageView({
     void handleTakeOver();
   }, [canControl, emergencyReceipt, handleTakeOver, localPrefs.autoTakeOver, session?.state]);
 
-  const handleToggleCursorGuard = useCallback(() => {
-    if (!canControl) return;
-    const next = {
-      ...settings,
-      isolation: {
-        ...settings.isolation,
-        cursorGuard: !settings.isolation.cursorGuard,
-      },
-    };
-    void computer
-      .updateSettings(next)
-      .then(() => {
-        api.overlays.toast(
-          t(next.isolation.cursorGuard ? "computer.isolation.guardOn" : "computer.isolation.guardOff"),
-          { kind: "ok" },
-        );
-      })
-      .catch((err) => api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" }));
-  }, [api.overlays, canControl, computer, settings, t]);
-
-  const handleRescueCursor = useCallback(() => {
-    if (!computer.rescueCursor) return;
-    void computer
-      .rescueCursor()
-      .then(({ rescued }) => {
-        api.overlays.toast(t(rescued ? "computer.isolation.cursorRescued" : "computer.isolation.cursorAlreadySafe"), {
-          kind: "ok",
-        });
-      })
-      .catch((err) => api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" }));
-  }, [api.overlays, computer, t]);
-
   const handleEmergencyStop = useCallback(async () => {
     setLease(null);
     setEmergencyReceipt(t("computer.emergencyStopped"));
@@ -1213,32 +1055,6 @@ export function ComputerStageView({
     },
     [api.overlays, canControl, quality, sessionId],
   );
-
-  const handleSwitchResolution = async (resId: string) => {
-    if (
-      resizeInFlight.current ||
-      !canControl ||
-      session?.target.kind !== "virtual_display" ||
-      session.target.displayId == null
-    ) {
-      return;
-    }
-    const box = viewportBoxRef.current?.getBoundingClientRect() ?? stageBoxRef.current?.getBoundingClientRect();
-    const spec = DISPLAY_RESOLUTIONS.find((r) => r.id === resId);
-    if (!spec) return;
-    const dims =
-      spec.w > 0 ? { width: spec.w, height: spec.h } : clampVirtualDisplaySize(box?.width || 1440, box?.height || 900);
-    setBusyResize(true);
-    resizeInFlight.current = true;
-    try {
-      await computer.displays.resize(session.target.displayId, dims);
-    } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-    } finally {
-      resizeInFlight.current = false;
-      setBusyResize(false);
-    }
-  };
 
   const handleResumeStopped = useCallback(async () => {
     if (busyControl || !canControl) return;
@@ -1278,31 +1094,6 @@ export function ComputerStageView({
       const next = await computer.openSession(target.id, {
         ...(hostSource?.key ? { hostKey: hostSource.key } : {}),
         workspaceId: prevSession?.workspaceId ?? null,
-      });
-      if (onSessionReplaced) onSessionReplaced(next);
-      else api.replaceKey(computerKey(sessionId), computerKey(next.id));
-      if (prevSession && prevSession.ownerKind !== "agent" && !prevSession.agentId) {
-        void computer.closeSession(prevSession.id).catch(() => {});
-      }
-    } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-    }
-  };
-
-  const handleCreateVirtualDisplay = async () => {
-    if (!canControl) return;
-    const box = viewportBoxRef.current?.getBoundingClientRect() ?? stageBoxRef.current?.getBoundingClientRect();
-    const dims = clampVirtualDisplaySize(box?.width || 1440, box?.height || 900);
-    const prevSession = session;
-    try {
-      const next = await computer.openSession("virtual:new", {
-        ...(hostSource?.key ? { hostKey: hostSource.key } : {}),
-        workspaceId: prevSession?.workspaceId ?? null,
-        createVirtualDisplay: {
-          width: dims.width,
-          height: dims.height,
-          name: "Ramulus Virtual Display",
-        },
       });
       if (onSessionReplaced) onSessionReplaced(next);
       else api.replaceKey(computerKey(sessionId), computerKey(next.id));
@@ -1455,93 +1246,6 @@ export function ComputerStageView({
     audioPlayerRef.current?.setEnabled(next);
     void streamRef.current?.reconfigure({ audioEnabled: next }).catch(() => {});
   }, [api.ui]);
-
-  const handleToggleVdScale = useCallback(async () => {
-    if (activeVdId == null || !canControl || resizeInFlight.current) return;
-    const nextScale = vdScale >= 2 ? 1 : 2;
-    const w = Math.round(session?.target.bounds.width || 1440);
-    const h = Math.round(session?.target.bounds.height || 900);
-    setBusyResize(true);
-    resizeInFlight.current = true;
-    try {
-      const updated = await computer.displays.resize(activeVdId, { width: w, height: h, scale: nextScale });
-      api.overlays.toast(t(updated.scale >= 2 ? "computer.scale.hidpiOn" : "computer.scale.hidpiOff"), { kind: "ok" });
-    } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-    } finally {
-      resizeInFlight.current = false;
-      setBusyResize(false);
-    }
-  }, [
-    activeVdId,
-    api.overlays,
-    canControl,
-    computer.displays,
-    session?.target.bounds.height,
-    session?.target.bounds.width,
-    t,
-    vdScale,
-  ]);
-
-  const handleLaunchOnDisplay = useCallback(() => {
-    const launch = computer.displays.launch;
-    if (activeVdId == null || !launch) return;
-    formDialog(api.overlays, {
-      title: t("computer.vd.launchApp"),
-      sub: t("computer.vd.launchAppHint"),
-      ok: t("computer.vd.launchAction"),
-      fields: [
-        { id: "app", label: t("computer.vd.appField"), placeholder: "Safari / Visual Studio Code / Notes", value: "" },
-        { id: "url", label: t("computer.vd.urlField"), placeholder: "https://…", value: "" },
-      ],
-      submit: async (v) => {
-        const app = (v.app ?? "").trim();
-        const url = (v.url ?? "").trim();
-        if (!app && !url) return { field: "app", message: t("computer.vd.launchRequired") };
-        try {
-          const res = await launch(activeVdId, {
-            ...(app ? { app } : {}),
-            ...(url ? { url } : {}),
-          });
-          api.overlays.toast(t("computer.vd.launched", { name: res.launched }), { kind: "ok" });
-          setTimeout(refreshVdMeta, 900);
-          return null;
-        } catch (err) {
-          return { field: "app", message: err instanceof Error ? err.message : String(err) };
-        }
-      },
-    });
-  }, [activeVdId, api.overlays, computer.displays, refreshVdMeta, t]);
-
-  const handleMoveWindowHere = useCallback(
-    async (win: { pid: number; windowId: number }) => {
-      if (activeVdId == null || !computer.displays.moveWindow) return;
-      try {
-        await computer.displays.moveWindow(activeVdId, win);
-        api.overlays.toast(t("computer.vd.windowMoved"), { kind: "ok" });
-        refreshVdMeta();
-      } catch (err) {
-        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-      }
-    },
-    [activeVdId, api.overlays, computer.displays, refreshVdMeta, t],
-  );
-
-  const handleReturnWindowToPrimary = useCallback(
-    async (win: ComputerDisplayWindow) => {
-      if (!computer.displays.moveWindow) return;
-      const primary = hostTargets.find((x) => x.kind === "display" && x.displayId != null);
-      if (!primary?.displayId) return;
-      try {
-        await computer.displays.moveWindow(primary.displayId, { pid: win.pid, windowId: win.windowId });
-        api.overlays.toast(t("computer.vd.windowReturned"), { kind: "ok" });
-        refreshVdMeta();
-      } catch (err) {
-        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-      }
-    },
-    [api.overlays, computer.displays, hostTargets, refreshVdMeta, t],
-  );
 
   const handleToggleCurtain = useCallback(async () => {
     const displayId = session?.target.displayId;
@@ -1995,26 +1699,6 @@ export function ComputerStageView({
         run: () => gestureRef.current?.resetZoom(),
       });
     }
-    if (session?.target.kind === "virtual_display" && canControl) {
-      items.push(
-        { sep: true },
-        {
-          label: t(settings.isolation.cursorGuard ? "computer.isolation.guardOn" : "computer.isolation.guardOff"),
-          icon: "shield",
-          checked: settings.isolation.cursorGuard,
-          run: handleToggleCursorGuard,
-        },
-        ...(computer.rescueCursor
-          ? [
-              {
-                label: t("computer.isolation.rescueCursor"),
-                icon: "target" as const,
-                run: handleRescueCursor,
-              },
-            ]
-          : []),
-      );
-    }
     if (useTouchHud) {
       items.push(
         { sep: true },
@@ -2450,7 +2134,6 @@ export function ComputerStageView({
                     annotating={Boolean(annotating)}
                     busyControl={busyControl}
                     busyRecord={busyRecord}
-                    busyResize={busyResize}
                     onCollapsedChange={setHudCollapsed}
                     onAnchorChange={(hudAnchor) =>
                       api.ui.getState().set((s) => ({ computerPrefs: { ...s.computerPrefs, hudAnchor } }))
@@ -2461,14 +2144,7 @@ export function ComputerStageView({
                     onScaleModeChange={(scaleMode) =>
                       api.ui.getState().set((s) => ({ computerPrefs: { ...s.computerPrefs, scaleMode } }))
                     }
-                    onToggleAutoMatchViewport={() =>
-                      api.ui.getState().set((s) => ({
-                        computerPrefs: { ...s.computerPrefs, autoMatchViewport: !s.computerPrefs.autoMatchViewport },
-                      }))
-                    }
-                    onSwitchResolution={(resId) => void handleSwitchResolution(resId)}
                     onSwitchTarget={(target) => void handleSwitchTarget(target)}
-                    onCreateVirtualDisplay={() => void handleCreateVirtualDisplay()}
                     onOpenTargetWizard={openTargetPicker}
                     {...(onSwitchHost ? { onSwitchHost } : {})}
                     onForceIdr={() => void streamRef.current?.requestIdr("seek").catch(() => {})}
@@ -2511,23 +2187,6 @@ export function ComputerStageView({
                       api.ui.getState().set((s) => ({
                         computerPrefs: { ...s.computerPrefs, autoHideHud: !s.computerPrefs.autoHideHud },
                       }))
-                    }
-                    cursorGuardEnabled={settings.isolation.cursorGuard}
-                    {...(canControl ? { onToggleCursorGuard: handleToggleCursorGuard } : {})}
-                    {...(computer.rescueCursor ? { onRescueCursor: handleRescueCursor } : {})}
-                    vdWindows={vdWindows}
-                    vdScale={vdScale}
-                    onToggleVdScale={activeVdId != null ? () => void handleToggleVdScale() : undefined}
-                    onLaunchOnDisplay={
-                      activeVdId != null && computer.displays.launch ? handleLaunchOnDisplay : undefined
-                    }
-                    onMoveWindowHere={
-                      activeVdId != null && computer.displays.moveWindow
-                        ? (w) => void handleMoveWindowHere(w)
-                        : undefined
-                    }
-                    onReturnWindowToPrimary={
-                      computer.displays.moveWindow ? (w) => void handleReturnWindowToPrimary(w) : undefined
                     }
                     curtainActive={Boolean(session?.curtainActive)}
                     onToggleCurtain={

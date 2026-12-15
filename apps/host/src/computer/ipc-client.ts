@@ -17,7 +17,6 @@ import {
   type CursorPoseAction,
   decodeComputerFrameHeader,
   trimAndClampText,
-  type VirtualDisplayInfo,
 } from "@ramulus/core";
 
 function normalizeDaemonTarget(target: ComputerTarget): ComputerTarget {
@@ -26,6 +25,10 @@ function normalizeDaemonTarget(target: ComputerTarget): ComputerTarget {
     typeof target.detail === "string" ? trimAndClampText(target.detail, 250) || null : (target.detail ?? null);
   if (label === target.label && detail === target.detail) return target;
   return { ...target, label, detail };
+}
+
+function currentTargets(targets: ComputerTarget[]): ComputerTarget[] {
+  return targets.filter((target) => target.kind === "window" || target.kind === "display").map(normalizeDaemonTarget);
 }
 
 const MAX_CONTROL_FRAME_BYTES = 48 * 1024 * 1024;
@@ -52,7 +55,6 @@ export interface DaemonHelloInfo {
   arch: string;
   encoders: string[];
   capabilities: {
-    virtualDisplay: boolean;
     targetedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;
@@ -297,12 +299,6 @@ export function encodeControlRpcFrame(payload: unknown): Buffer {
 function settingsToDaemonConfig(settings: ComputerSettings): Record<string, unknown> {
   return {
     isolationMode: settings.isolation.mode,
-    virtualDisplayResolution: settings.isolation.virtualDisplayResolution,
-    virtualDisplayScale: settings.isolation.virtualDisplayScale,
-    virtualDisplayPlacement: settings.isolation.virtualDisplayPlacement,
-    cursorGuard: settings.isolation.cursorGuard,
-    dynamicResize: settings.isolation.dynamicResize,
-    autoRestoreWindows: settings.isolation.autoRestoreWindows,
     qualityPreset: settings.streaming.qualityPreset,
     maxFps: settings.streaming.maxFps,
     losslessRefreshEnabled: settings.streaming.losslessRefreshEnabled,
@@ -662,7 +658,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
         break;
       case "targets.changed": {
         const payload = params as DaemonTargetsChangedNotify;
-        const targets = Array.isArray(payload?.targets) ? payload.targets.map(normalizeDaemonTarget) : [];
+        const targets = Array.isArray(payload?.targets) ? currentTargets(payload.targets) : [];
         this.emit("targets.changed", { ...payload, targets });
         break;
       }
@@ -818,7 +814,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     const rawTargets = Array.isArray(res?.targets) ? res.targets : [];
     return {
       subscribed: Boolean(res?.subscribed ?? true),
-      targets: rawTargets.map(normalizeDaemonTarget),
+      targets: currentTargets(rawTargets),
       geometryEpoch: typeof res?.geometryEpoch === "number" ? res.geometryEpoch : 0,
     };
   }
@@ -829,31 +825,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
   ): Promise<{ targets: ComputerTarget[] }> {
     const res = await this.call<ComputerTarget[] | { targets?: ComputerTarget[] }>("targets.list", params, signal);
     const rawTargets = Array.isArray(res) ? res : Array.isArray(res?.targets) ? res.targets : [];
-    return { targets: rawTargets.map(normalizeDaemonTarget) };
-  }
-
-  createDisplay(
-    params: { width?: number; height?: number; name?: string; scale?: number } = {},
-    signal?: AbortSignal,
-  ): Promise<VirtualDisplayInfo> {
-    return this.call("display.create", params, signal);
-  }
-
-  async listDisplays(signal?: AbortSignal): Promise<{ displays: VirtualDisplayInfo[] }> {
-    const res = await this.call<VirtualDisplayInfo[] | { displays?: VirtualDisplayInfo[] }>("display.list", {}, signal);
-    const displays = Array.isArray(res) ? res : Array.isArray(res?.displays) ? res.displays : [];
-    return { displays };
-  }
-
-  resizeDisplay(
-    params: { displayId: number; width: number; height: number; scale?: number },
-    signal?: AbortSignal,
-  ): Promise<VirtualDisplayInfo> {
-    return this.call("display.resize", params, signal);
-  }
-
-  removeDisplay(params: { displayId: number }, signal?: AbortSignal): Promise<{ ok: boolean }> {
-    return this.call("display.remove", params, signal);
+    return { targets: currentTargets(rawTargets) };
   }
 
   listDisplayWindows(
@@ -980,10 +952,6 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     return this.call("cursor.hit_test", params, signal);
   }
 
-  cursorRescue(signal?: AbortSignal): Promise<{ rescued: boolean }> {
-    return this.call("cursor.rescue", {}, signal);
-  }
-
   agentTool<T = unknown>(
     params: { name: string; args: Record<string, unknown>; session?: string },
     signal?: AbortSignal,
@@ -1100,8 +1068,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
           maxHeight?: number;
           everyNthFrame?: number;
         }
-      | { mode: "desktop_ingest"; sessionId: string }
-      | { mode: "virtual_display"; sessionId: string; nativeStreamId: string },
+      | { mode: "desktop_ingest"; sessionId: string },
     signal?: AbortSignal,
   ): Promise<{ sessionId: string; streamId: string }> {
     return this.call("media.browser.open", params, signal);

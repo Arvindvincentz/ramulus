@@ -1921,7 +1921,7 @@ function deleteProjectCascade(ctx: CommandContext, cmd: CommandOf<"project.delet
 
   if (!needsAsyncWork) {
     // Snapshot runtime Browser & Computer sessions before SQLite cascade-delete so afterCommit
-    // can still tear down their offscreen windows, streams, and virtual displays.
+    // can still tear down their offscreen windows and streams.
     const preDeletedBrowsers = repo.browserSessions().filter((s) => s.workspaceId && wsSet.has(s.workspaceId));
     const preDeletedComputers = repo.computerSessions().filter((s) => s.workspaceId && wsSet.has(s.workspaceId));
     cancelWorkspaceWorkInTx(ctx, wsSet, agentSet, "Project deleted");

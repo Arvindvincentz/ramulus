@@ -1,6 +1,6 @@
 // L2 Settings › Host › Ramulus Computer (5 visual groups + Adaptive Cursor live preview)
 // and collapsed L3 Advanced & Performance Tuning drawer with live telemetry & Reset to Defaults.
-import { type ComputerSettings, type ComputerVirtualDisplayPlacement, DEFAULT_COMPUTER_SETTINGS } from "@ramulus/core";
+import { type ComputerSettings, DEFAULT_COMPUTER_SETTINGS } from "@ramulus/core";
 import { useEffect, useRef, useState } from "react";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -149,24 +149,15 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
     >
       {!connected ? <div className="set-empty-card">{t("computer.offline")}</div> : null}
 
-      {/* 1. Isolation & Virtual Display */}
       <div className="comp-set-block" data-setting="computer.settings.isolation">
         <h4 className="comp-set-subhead">{t("computer.settings.isolation")}</h4>
         <WizardOptionGroup mode="radio" layout="grid" label={t("computer.settings.isolation.mode")}>
-          {(["smart", "virtual_display", "background_only", "allow_foreground"] as const).map((mode) => (
+          {(["background_only", "allow_foreground"] as const).map((mode) => (
             <WizardOptionCard
               key={mode}
               mode="radio"
               compact
-              icon={
-                mode === "virtual_display"
-                  ? "deck"
-                  : mode === "smart"
-                    ? "sparkles"
-                    : mode === "background_only"
-                      ? "shield"
-                      : "monitor"
-              }
+              icon={mode === "background_only" ? "shield" : "monitor"}
               title={t(`computer.settings.isolation.${mode}`)}
               description={t(`computer.settings.isolation.${mode}Desc`)}
               selected={settings.isolation.mode === mode}
@@ -174,110 +165,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
             />
           ))}
         </WizardOptionGroup>
-
-        <Row title={t("computer.settings.isolation.res")}>
-          <Seg
-            label={t("computer.settings.isolation.res")}
-            value={settings.isolation.virtualDisplayResolution}
-            options={[
-              ["match_pane", t("computer.res.match_pane")],
-              ["1440x900", "1440×900"],
-              ["1920x1080", "1920×1080"],
-              ["2560x1440", "2560×1440"],
-            ]}
-            onChange={(virtualDisplayResolution) => patchIsolation({ virtualDisplayResolution })}
-          />
-        </Row>
-
-        <Row title={t("computer.settings.isolation.scale")}>
-          <Seg
-            label={t("computer.settings.isolation.scale")}
-            value={settings.isolation.virtualDisplayScale ?? 2}
-            options={[
-              [2, t("computer.settings.isolation.scale2x")],
-              [1, t("computer.settings.isolation.scale1x")],
-            ]}
-            onChange={(virtualDisplayScale) => patchIsolation({ virtualDisplayScale })}
-          />
-        </Row>
-
-        <Row title={t("computer.settings.isolation.placement")}>
-          <Seg
-            label={t("computer.settings.isolation.placement")}
-            value={settings.isolation.virtualDisplayPlacement}
-            options={
-              [
-                ["auto", t("computer.settings.isolation.placement.auto")],
-                ["bottom_right", t("computer.settings.isolation.placement.bottom_right")],
-                ["bottom_left", t("computer.settings.isolation.placement.bottom_left")],
-                ["top_right", t("computer.settings.isolation.placement.top_right")],
-                ["top_left", t("computer.settings.isolation.placement.top_left")],
-              ] as [ComputerVirtualDisplayPlacement, string][]
-            }
-            onChange={(virtualDisplayPlacement) => patchIsolation({ virtualDisplayPlacement })}
-          />
-        </Row>
-
-        {/* Live visual preview of physical displays + corner-parked virtual display + Cursor Guard */}
-        <div
-          className="comp-display-map"
-          data-placement={
-            settings.isolation.virtualDisplayPlacement === "auto"
-              ? "bottom_right"
-              : settings.isolation.virtualDisplayPlacement
-          }
-          data-guard={settings.isolation.cursorGuard ? "on" : "off"}
-          aria-hidden="true"
-        >
-          <div className="comp-display-map-canvas">
-            <div className="comp-display-map-phys-group">
-              <div className="comp-display-map-screen is-primary">
-                <span className="comp-display-map-bar" />
-                <span className="comp-display-map-label">{t("computer.settings.isolation.previewPhysical")}</span>
-              </div>
-              <div className="comp-display-map-screen is-external">
-                <span className="comp-display-map-bar" />
-              </div>
-              <div className="comp-display-map-virtual">
-                <span className="comp-display-map-guard-seam" />
-                <Icon name="deck" cls="xs" />
-                <span>{t("computer.settings.isolation.previewVirtual")}</span>
-              </div>
-            </div>
-          </div>
-          <div className="comp-display-map-meta">
-            <span className={`comp-status-dot is-${settings.isolation.cursorGuard ? "run" : "muted"}`} />
-            <span>
-              {t(
-                settings.isolation.cursorGuard
-                  ? "computer.settings.isolation.previewGuardOn"
-                  : "computer.settings.isolation.previewGuardOff",
-              )}
-            </span>
-          </div>
-        </div>
-
-        <WizardToggleList>
-          <WizardToggleRow
-            icon="shield"
-            title={t("computer.settings.isolation.cursorGuard")}
-            description={t("computer.settings.isolation.cursorGuardDesc")}
-            checked={settings.isolation.cursorGuard}
-            onChange={(cursorGuard) => patchIsolation({ cursorGuard })}
-          />
-          <WizardToggleRow
-            icon="panels"
-            title={t("computer.settings.isolation.dynamicResize")}
-            checked={settings.isolation.dynamicResize}
-            onChange={(dynamicResize) => patchIsolation({ dynamicResize })}
-          />
-          <WizardToggleRow
-            icon="reset"
-            title={t("computer.settings.isolation.autoRestore")}
-            checked={settings.isolation.autoRestoreWindows}
-            onChange={(autoRestoreWindows) => patchIsolation({ autoRestoreWindows })}
-          />
-        </WizardToggleList>
       </div>
 
       {/* 2. Streaming & Transport */}
@@ -546,7 +433,7 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
             options={[
               ["smart", t("computer.settings.safety.scope.smart")],
               ["allowlist_only", t("computer.settings.safety.scope.allowlist_only")],
-              ["virtual_display_only", t("computer.settings.safety.scope.virtual_display_only")],
+              ["disabled", t("computer.settings.safety.scope.disabled")],
             ]}
             onChange={(scopeMode) => patchSafety({ scopeMode })}
           />

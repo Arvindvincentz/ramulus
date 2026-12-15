@@ -382,13 +382,12 @@ describe("Companion Mode Ramulbot parity & experience overhaul (Host E2E)", () =
       companionId,
       patch: {
         computerScope: {
-          isolationMode: "virtual_display",
+          isolationMode: "background_only",
           allowedApps: ["Notes"],
           allowedAppsRestricted: true,
           blockedApps: ["1Password"],
           blockPasswordFields: true,
           maxActionsPerMinute: 10,
-          virtualDisplayOnly: true,
         },
       },
     });

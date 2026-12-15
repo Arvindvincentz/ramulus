@@ -1,6 +1,6 @@
 ---
 title: Ramulus Browser & Computer Control
-description: Automate web apps with Host-managed Browser snapshots and drive native GUI apps on virtual HiDPI displays with the MIT Rust Computer driver.
+description: Automate web pages with Ramulus Browser and control existing native windows and displays with Ramulus Computer.
 section: guides
 order: 5
 ---
@@ -13,11 +13,10 @@ Coding agents don't stop at terminal tests. Ramulus integrates **Ramulus Browser
 
 ## Ramulus Browser
 
-The Host-managed Browser coordinator runs three clean backends depending on your environment:
+The Host uses one of two browser backends:
 
-- **`desktop_webview`** — Sandboxed Electron `<webview>` guests inside Desktop (`persist:ramulus-browser-*` partitions, stripped guest preloads, no Node access) with DevTools, live element inspection, local dev-server discovery, and cookie/bookmark import.
+- **`desktop_bridge`** — Sandboxed Electron `<webview>` guests inside Desktop (`persist:ramulus-browser-*` partitions, stripped guest preloads, no Node access) with DevTools, live element inspection, local dev-server discovery, and cookie/bookmark import.
 - **`headless_cdp`** — Fast, isolated Chromium CDP sessions for headless servers, automated UI checks, DOM/console/network telemetry, and screenshots.
-- **`virtual_display_cdp`** — Full visual browser inside a virtual display for visually verifying pages without stealing focus from your foreground desktop.
 
 Key capabilities available to both Workbench UI and `ramulus browser` CLI:
 
@@ -28,9 +27,9 @@ Key capabilities available to both Workbench UI and `ramulus browser` CLI:
 
 **Ramulus Computer** (`native/computer/`, MIT licensed, forked from [`trycua/cua`](https://github.com/trycua/cua)'s `libs/cua-driver/rust` core) gives Agents and paired remote devices structured, safe control over native macOS, Windows, and Linux applications:
 
-- **HiDPI Virtual Displays First**: Launch apps on an isolated virtual display so Agents work in the background while your physical screen, keyboard, and mouse stay completely undisturbed.
+- **Select the target**: Run `ramulus computer targets --json`. Match the window by app, title and ID. Share a whole display only if you need everything on it.
 - **Background-First Accessibility (AX) Input**: Inspect native accessibility trees and act via snapshot-bound tokens, menus, or exact window geometry before ever touching foreground input.
-- **Three-Path Live Media Streaming**: Watch and interact with your desktop or virtual display at up to 120 FPS (H.264 / WebSocket / ABR HTTP) from Desktop, Web/H5, or Phone with a dedicated **mobile gesture cursor**.
+- **Three-Path Live Media Streaming**: Watch and interact with a window or display at up to 120 FPS (H.264 / WebSocket / ABR HTTP) from Desktop, Web/H5, or Phone with a dedicated **mobile gesture cursor**.
 - **Hard Safety Guardrails**:
   - Lease-based human/Agent control (`ramulus computer control take` / `release`) with `geometryEpoch` guards.
   - Automatic password/sensitive-field blocking and physical display privacy curtain (human-only toggle).

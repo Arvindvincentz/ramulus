@@ -262,7 +262,7 @@ esac
         platform: "darwin",
         arch: "arm64",
         encoders: ["videotoolbox"],
-        capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+        capabilities: { pointerShape: true, backgroundInput: true },
       })),
       hello: vi.fn(async () => ({
         version: "0.2.0",
@@ -270,7 +270,7 @@ esac
         platform: "darwin",
         arch: "arm64",
         encoders: ["videotoolbox"],
-        capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+        capabilities: { pointerShape: true, backgroundInput: true },
       })),
       permissionsStatus: vi.fn(async () => ({
         accessibility: true,

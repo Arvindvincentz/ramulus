@@ -23,7 +23,6 @@ describe("relay-runtime RAMULUS_RUST_RELAY_MUX canary", () => {
       isConnected: () => true,
       helloInfo: () => ({
         capabilities: {
-          virtualDisplay: true,
           pointerShape: true,
           backgroundInput: true,
           media: {

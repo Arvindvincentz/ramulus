@@ -512,7 +512,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
       return {
         title: compTitle,
         ...(sessionOwnerTitle ? { tip: compTip } : {}),
-        icon: computerSession?.target.kind === "virtual_display" ? "deck" : "monitor",
+        icon: "monitor",
         ...(computerSession
           ? {
               menu: (api, paneId) =>

@@ -57,9 +57,6 @@ function probeBrowserH264Codec(): Promise<string | null> {
 export interface BrowserRemoteCanvasProps {
   session: BrowserSession;
   hidden?: boolean;
-  canEscalate?: boolean;
-  onEscalate?: () => void;
-  onOpenComputerSession?: (computerSessionId: string) => void;
   onWakeSession?: () => void;
   onOpenExternal?: () => void;
 }
@@ -67,9 +64,6 @@ export interface BrowserRemoteCanvasProps {
 export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   session,
   hidden = false,
-  canEscalate = false,
-  onEscalate,
-  onOpenComputerSession,
   onWakeSession,
   onOpenExternal,
 }: BrowserRemoteCanvasProps) {
@@ -142,7 +136,6 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const [imeText, setImeText] = useState("");
   const imeComposingRef = useRef(false);
   const imeInputRef = useRef<HTMLInputElement>(null);
-  const [escalating, setEscalating] = useState(false);
 
   const isHibernated = session.state === "hibernated" || session.backend === "unavailable";
 
@@ -893,18 +886,6 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     setImeText("");
   }, [imeText, sendRawInput]);
 
-  const handleEscalateClick = async () => {
-    if (!onEscalate) return;
-    setEscalating(true);
-    try {
-      await onEscalate();
-    } catch (err) {
-      api.overlays.toast(formatUserError(err, t), { kind: "err" });
-    } finally {
-      setEscalating(false);
-    }
-  };
-
   if (isHibernated) {
     return (
       <div className="wbb-remote-empty">
@@ -934,12 +915,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     );
   }
 
-  const backendBadge =
-    session.backend === "virtual_display_cdp"
-      ? t("browser.backend.virtualDisplay")
-      : session.backend === "headless_cdp"
-        ? t("browser.backend.headless")
-        : t("browser.backend.desktop");
+  const backendBadge = t(session.backend === "headless_cdp" ? "browser.backend.headless" : "browser.backend.desktop");
 
   return (
     <div className="wbb-remote-stage-wrap">
@@ -991,23 +967,6 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
             <Icon name="keyboard" cls="xs" />
           </button>
           <VoiceDictationButton voice={voice} />
-          {session.computerSessionId && onOpenComputerSession ? (
-            <button
-              type="button"
-              className="btn xs"
-              onClick={() => {
-                if (session.computerSessionId) onOpenComputerSession(session.computerSessionId);
-              }}
-            >
-              <Icon name="monitor" cls="xs" />
-              <span>{t("browser.remote.openDesktop")}</span>
-            </button>
-          ) : canEscalate && onEscalate ? (
-            <button type="button" className="btn xs" disabled={escalating} onClick={() => void handleEscalateClick()}>
-              {escalating ? <span className="spin" /> : <Icon name="deck" cls="xs" />}
-              <span>{t("browser.remote.escalate")}</span>
-            </button>
-          ) : null}
         </div>
       </div>
 

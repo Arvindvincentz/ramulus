@@ -1,11 +1,10 @@
 // Shared multi-Host Computer fleet hook: enumerates remote + local Hosts, probes readiness/targets,
-// and executes smart one-click desktop entry (resume active -> viewport-matched Virtual Display -> primary display).
+// and resumes an active session or opens the target picker.
 import type { ComputerStatus, HostSourceSummary } from "@ramulus/client";
 import type { ComputerSession } from "@ramulus/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openComputerWizard } from "../../computer/ComputerWizard.tsx";
 import {
-  clampVirtualDisplaySize,
   getComputerClientForHost,
   getHostSourceForSession,
   hostCanControlComputer,
@@ -317,16 +316,12 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
   );
 
   const enterHostDesktop = useCallback(
-    async (
-      entry: ComputerHostEntry,
-      mode: "smart" | "virtual_display" | "physical_display" | "window_picker" = "smart",
-    ) => {
+    (entry: ComputerHostEntry, mode: "resume" | "pick" = "resume") => {
       const { source, canView, canControl, sessions } = entry;
       if (!canView) return;
 
-      // Resume existing active session in smart mode or view-only mode
       const firstSession = sessions[0];
-      if ((mode === "smart" || !canControl) && firstSession) {
+      if ((mode === "resume" || !canControl) && firstSession) {
         enterSession(firstSession.id);
         return;
       }
@@ -336,81 +331,15 @@ export function useComputerFleet({ probe = true }: { probe?: boolean } = {}) {
         return;
       }
 
-      if (mode === "window_picker") {
-        const snap = useComputerDestStore.getState().hostSnapshots[source.key];
-        const ready = snap?.status?.ready ?? false;
-        openComputerWizard(api, {
-          initialStep: ready ? "target" : "perms",
-          hostKey: source.key,
-          workspaceId: null,
-          onOpened: (sess) => enterSession(sess.id),
-        });
-        return;
-      }
-
-      if (useComputerDestStore.getState().openingHostKey === source.key) return;
-      setOpeningHostKey(source.key);
-      const client = getComputerClientForHost(api.host, source.key);
-      try {
-        const existingSnap = useComputerDestStore.getState().hostSnapshots[source.key];
-        const status = existingSnap?.status?.ready
-          ? existingSnap.status
-          : await client.status(undefined, { fresh: true });
-        if (!status.ready) {
-          setHostSnapshot(source.key, { status, loading: false, error: null, updatedAt: Date.now() });
-          openComputerWizard(api, {
-            initialStep: "perms",
-            hostKey: source.key,
-            workspaceId: null,
-            onOpened: (sess) => enterSession(sess.id),
-          });
-          return;
-        }
-        const wantsVirtual = mode === "virtual_display" || (mode === "smart" && status.capabilities.virtualDisplay);
-        if (wantsVirtual) {
-          const width = typeof window !== "undefined" ? window.innerWidth : 1440;
-          const height = typeof window !== "undefined" ? window.innerHeight : 900;
-          const size =
-            width < 720
-              ? clampVirtualDisplaySize(width, height)
-              : clampVirtualDisplaySize(Math.max(960, width - 64), Math.max(600, height - 64));
-          const opened = await client.openSession("virtual:new", {
-            hostKey: source.key,
-            workspaceId: null,
-            createVirtualDisplay: { ...size, name: "Ramulus Remote Display" },
-          });
-          if (mountedRef.current) enterSession(opened.id);
-          return;
-        }
-
-        const targets = existingSnap?.targets.length ? existingSnap.targets : await client.listTargets();
-        setHostSnapshot(source.key, { status, targets, loading: false, error: null, updatedAt: Date.now() });
-        const targetId = targets.find((target) => target.kind === "display")?.id ?? null;
-        if (!targetId) {
-          openComputerWizard(api, {
-            initialStep: "target",
-            hostKey: source.key,
-            workspaceId: null,
-            onOpened: (sess) => enterSession(sess.id),
-          });
-          return;
-        }
-
-        const sess = await client.openSession(targetId, { hostKey: source.key, workspaceId: null });
-        if (mountedRef.current) {
-          enterSession(sess.id);
-        }
-      } catch (err) {
-        if (mountedRef.current) {
-          api.overlays.toast(formatUserError(err, t), { kind: "err" });
-        }
-      } finally {
-        if (useComputerDestStore.getState().openingHostKey === source.key) {
-          setOpeningHostKey(null);
-        }
-      }
+      const snap = useComputerDestStore.getState().hostSnapshots[source.key];
+      openComputerWizard(api, {
+        ...(snap?.status?.ready ? { initialStep: "target" as const } : {}),
+        hostKey: source.key,
+        workspaceId: null,
+        onOpened: (session) => enterSession(session.id),
+      });
     },
-    [api, enterSession, setHostSnapshot, setOpeningHostKey, t],
+    [api, enterSession, t],
   );
 
   const openTargetOnHost = useCallback(
