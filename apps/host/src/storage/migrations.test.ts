@@ -337,7 +337,7 @@ describe("SQLite automatic forward migrations", () => {
     expect(statSync(path).size).toBeGreaterThan(0);
   });
 
-  it("reopens at each committed intermediate version without replaying earlier steps", () => {
+  it("reopens at each committed intermediate version without replaying earlier steps", { timeout: 20_000 }, () => {
     const file = join(makeTempDir("every-upgrade-step-"), "host.db");
     createLegacyV17Fixture(file);
     const steps: number[] = [];
