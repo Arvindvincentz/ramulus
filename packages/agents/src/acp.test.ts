@@ -1015,6 +1015,35 @@ describe("ACP adapter", () => {
     expect(failFx.inbound().map((frame) => frame.method)).toEqual(["initialize"]);
   });
 
+  const missingModel = "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M535: model not found";
+
+  it.each([
+    [missingModel, "model_unavailable"],
+    ["failed to construct executor: quota exhausted", "rate_limited"],
+    ["failed to construct executor: initialization failed", "internal"],
+    ["agent executor error: initialization failed", "internal"],
+  ])("fails agy executor notices without streaming text: %s", async (message, code) => {
+    const { session, events } = await open(requireAcpAgent("agy"), "ask", { FAKE_ACP_MESSAGE: `⚠ ${message}` });
+    await session.send(text("run"));
+    expect(await events.waitFor("error")).toMatchObject({ code, message });
+    expect(events.of("text.delta")).toHaveLength(0);
+    expect(events.of("text.done")).toHaveLength(0);
+    expect(events.of("turn.done")).toHaveLength(0);
+  });
+
+  it("rejects agy compaction on an executor construction notice", async () => {
+    const { session } = await open(requireAcpAgent("agy"), "ask", { FAKE_ACP_MESSAGE: `⚠ ${missingModel}` });
+    await expect(session.compact!()).rejects.toMatchObject({ code: "model_unavailable", message: missingModel });
+  });
+
+  it.each([missingModel, `Example: ⚠ ${missingModel}`])("streams ordinary agy text: %s", async (message) => {
+    const { session, events } = await open(requireAcpAgent("agy"), "ask", { FAKE_ACP_MESSAGE: message });
+    await session.send(text("run"));
+    expect(await events.waitFor("turn.done")).toMatchObject({ status: "completed" });
+    expect(events.of("text.delta")).toMatchObject([{ delta: message }]);
+    expect(events.of("error")).toHaveLength(0);
+  });
+
   it("derives all agy family efforts in one probe, records tier plan, and disables auto-update", async () => {
     const agyConfig = additionalAcpAgents.find(({ id }) => id === "agy");
     if (!agyConfig) throw new Error("Missing agy config");

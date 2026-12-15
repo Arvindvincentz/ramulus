@@ -911,7 +911,7 @@ const AGY_REBUILD_FAILED = "Failed to rebuild agent: ";
 const AGY_AUTH_NOTICE =
   /^(?:⚠ UNAUTHENTICATED \(code 401\): [^\n]*|API key not valid\. Please pass a valid API key\.)$/;
 const AGY_EXECUTOR_FAILURE_NOTICE =
-  /^(?:⚠ agent executor error: [^\n]*|Agent execution error: failed to create Gemini client: [^\n]*|Agent connection was lost and could not be re-established: Failed to rebuild agent: [\s\S]*)$/;
+  /^(?:⚠\s*(?:agent executor error|failed to construct executor):\s*[^\n]*|Agent execution error: failed to create Gemini client: [^\n]*|Agent connection was lost and could not be re-established: Failed to rebuild agent: [\s\S]*)$/;
 const AGY_QUOTA_NOTICE =
   /(?:quota|usage limit|rate limit|too many requests|resource_exhausted|capacity exhausted|\b429\b)/i;
 
