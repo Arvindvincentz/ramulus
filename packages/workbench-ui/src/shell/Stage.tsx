@@ -246,7 +246,7 @@ function resolveDropFromSnapshot(
 }
 
 const MAX_KEEP_ALIVE_TABS = 3;
-const MAX_KEEP_ALIVE_BROWSERS = 3;
+const MAX_KEEP_ALIVE_BROWSERS = 6;
 const KEEP_ALIVE_PREFIXES = [
   "agent:",
   "new:",
@@ -368,6 +368,166 @@ function resolveDrop(
   return resolveDropDirForRect(pane.dataset.pane, false, r, x, y, splitCap);
 }
 
+function splitRatioVar(splitId: string): string {
+  return `--sr-${splitId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+}
+
+function collectSplitRatioVars(node: LayoutNode, out: Record<string, string>): void {
+  if (node.kind === "pane") return;
+  out[splitRatioVar(node.id)] = String(node.ratio);
+  collectSplitRatioVars(node.a, out);
+  collectSplitRatioVars(node.b, out);
+}
+
+function collectColSplitPaneIds(node: LayoutNode, inCol: boolean, out: Set<string>): void {
+  if (node.kind === "pane") {
+    if (inCol) out.add(node.id);
+    return;
+  }
+  const nextInCol = inCol || node.dir === "col";
+  collectColSplitPaneIds(node.a, nextInCol, out);
+  collectColSplitPaneIds(node.b, nextInCol, out);
+}
+
+function findSplitRatio(node: LayoutNode, splitId: string): number | null {
+  if (node.kind === "pane") return null;
+  if (node.id === splitId) return node.ratio;
+  return findSplitRatio(node.a, splitId) ?? findSplitRatio(node.b, splitId);
+}
+
+function hasRowSplit(node: LayoutNode): boolean {
+  if (node.kind === "pane") return false;
+  return node.dir === "row" || hasRowSplit(node.a) || hasRowSplit(node.b);
+}
+
+interface CssRectExpr {
+  left: string;
+  top: string;
+  width: string;
+  height: string;
+}
+
+function toCssLength(expr: string): string {
+  return expr === "0px" || expr === "100%" ? expr : `calc(${expr})`;
+}
+
+function addCssExpr(base: string, delta: string): string {
+  return base === "0px" ? `(${delta})` : `(${base} + ${delta})`;
+}
+
+function computeTreeRects(node: LayoutNode, box: CssRectExpr, stackRows: boolean, out: Map<string, CssRectExpr>): void {
+  if (node.kind === "pane") {
+    out.set(node.id, {
+      left: toCssLength(box.left),
+      top: toCssLength(box.top),
+      width: toCssLength(box.width),
+      height: toCssLength(box.height),
+    });
+    return;
+  }
+  const dir = stackRows && node.dir === "row" ? "col" : node.dir;
+  const r = `var(${splitRatioVar(node.id)}, ${node.ratio})`;
+  const gap = "var(--pane-gap, 6px)";
+  if (dir === "row") {
+    const avail = `(${box.width} - ${gap})`;
+    const sizeA = `(${avail} * ${r})`;
+    const sizeB = `(${avail} * (1 - ${r}))`;
+    const startB = addCssExpr(box.left, `${avail} * ${r} + ${gap}`);
+    computeTreeRects(node.a, { left: box.left, top: box.top, width: sizeA, height: box.height }, stackRows, out);
+    computeTreeRects(node.b, { left: startB, top: box.top, width: sizeB, height: box.height }, stackRows, out);
+  } else {
+    const avail = `(${box.height} - ${gap})`;
+    const sizeA = `(${avail} * ${r})`;
+    const sizeB = `(${avail} * (1 - ${r}))`;
+    const startB = addCssExpr(box.top, `${avail} * ${r} + ${gap}`);
+    computeTreeRects(node.a, { left: box.left, top: box.top, width: box.width, height: sizeA }, stackRows, out);
+    computeTreeRects(node.b, { left: box.left, top: startB, width: box.width, height: sizeB }, stackRows, out);
+  }
+}
+
+interface FlatPaneSlotAssignment {
+  paneToSlot: Map<string, string>;
+  slotToPane: Map<string, string>;
+  slotOrder: string[];
+}
+
+interface MovedBrowserEdge {
+  fromPaneId: string;
+  toPaneId: string;
+  isActive: boolean;
+}
+
+function resolveFlatPaneSlots(
+  allPanes: readonly PaneNode[],
+  prev: { paneToSlot: ReadonlyMap<string, string>; slotOrder: readonly string[] },
+  samePaneBrowserPanes: ReadonlySet<string>,
+  movedBrowserEdges: readonly MovedBrowserEdge[],
+  allocSlotId: () => string,
+): FlatPaneSlotAssignment {
+  const paneToSlot = new Map<string, string>();
+  const slotToPane = new Map<string, string>();
+  const claimedSlots = new Set<string>();
+  const currentPaneIds = new Set(allPanes.map((p) => p.id));
+
+  const assign = (paneId: string, slotId: string) => {
+    paneToSlot.set(paneId, slotId);
+    slotToPane.set(slotId, paneId);
+    claimedSlots.add(slotId);
+  };
+
+  // Priority 1: keep panes that retained at least one mounted browser tab on their exact slot.
+  for (const pane of allPanes) {
+    if (!samePaneBrowserPanes.has(pane.id)) continue;
+    const prevSlot = prev.paneToSlot.get(pane.id);
+    if (prevSlot && !claimedSlots.has(prevSlot)) assign(pane.id, prevSlot);
+  }
+
+  // Priority 2: when a mounted browser tab moves across panes (drag-to-split, move, or merge)
+  // and its source pane did not retain another mounted browser tab, let the destination pane
+  // inherit the source pane's DOM slot so the live `<webview>` never moves in the DOM.
+  const prioritizedEdges = [...movedBrowserEdges].sort((a, b) => Number(b.isActive) - Number(a.isActive));
+  for (const edge of prioritizedEdges) {
+    if (!currentPaneIds.has(edge.toPaneId) || paneToSlot.has(edge.toPaneId)) continue;
+    if (samePaneBrowserPanes.has(edge.fromPaneId)) continue;
+    const donorSlot = prev.paneToSlot.get(edge.fromPaneId);
+    if (donorSlot && !claimedSlots.has(donorSlot)) assign(edge.toPaneId, donorSlot);
+  }
+
+  // Priority 3: keep remaining panes on their existing slots when unclaimed.
+  for (const pane of allPanes) {
+    if (paneToSlot.has(pane.id)) continue;
+    const prevSlot = prev.paneToSlot.get(pane.id);
+    if (prevSlot && !claimedSlots.has(prevSlot)) assign(pane.id, prevSlot);
+  }
+
+  // Priority 4: allocate fresh slots for newly created panes (or panes whose slot was inherited).
+  const newSlotIds: string[] = [];
+  for (const pane of allPanes) {
+    if (paneToSlot.has(pane.id)) continue;
+    const slotId = allocSlotId();
+    assign(pane.id, slotId);
+    newSlotIds.push(slotId);
+  }
+
+  // Preserve surviving slot order strictly so React never calls insertBefore/moveBefore on any
+  // surviving `.pane-host` subtree during split open, split close, left/up split, or swap.
+  const slotOrder: string[] = [];
+  const seenOrder = new Set<string>();
+  for (const slotId of prev.slotOrder) {
+    if (slotToPane.has(slotId)) {
+      slotOrder.push(slotId);
+      seenOrder.add(slotId);
+    }
+  }
+  for (const slotId of newSlotIds) {
+    if (!seenOrder.has(slotId)) {
+      slotOrder.push(slotId);
+      seenOrder.add(slotId);
+    }
+  }
+  return { paneToSlot, slotToPane, slotOrder };
+}
+
 function zoneTextForDir(t: ReturnType<typeof useT>, dir: "center" | Side, movingExisting: boolean): string {
   if (dir === "left") return t("shell.dropLeft");
   if (dir === "right") return t("shell.dropRight");
@@ -404,6 +564,20 @@ export const Stage = memo(function Stage({
   const paneMruRef = useRef<Map<string, PaneMruState>>(new Map());
   const tabInstancesRef = useRef<Map<string, TabInstanceEntry>>(new Map());
   const tabInstanceSeqRef = useRef(0);
+  const committedTabPanesRef = useRef<Map<string, string>>(new Map());
+  const flatPanesRef = useRef<boolean | null>(null);
+  if (flatPanesRef.current === null) {
+    flatPanesRef.current = Boolean(api.platform.browser?.nativeWebview) || (!env.touchClient && !env.keyboardAware);
+  }
+  const flatPanes = flatPanesRef.current;
+  const flatSlotSeqRef = useRef(0);
+  const committedFlatSlotsRef = useRef<{ paneToSlot: Map<string, string>; slotOrder: string[] }>({
+    paneToSlot: new Map(),
+    slotOrder: [],
+  });
+  const pendingFlatSlotsRef = useRef<{ sig: string; assignment: FlatPaneSlotAssignment } | null>(null);
+  const nextFlatSlotsRef = useRef<FlatPaneSlotAssignment | null>(null);
+  const nextTabPanesRef = useRef<Map<string, string>>(new Map());
   const activeTabHostSetRef = useRef<Set<HTMLDivElement>>(new Set());
   const committedTabHostsRef = useRef<Set<HTMLDivElement>>(new Set());
   const paneSlotsByPaneRef = useRef<Map<string, readonly HTMLDivElement[]>>(new Map());
@@ -468,6 +642,19 @@ export const Stage = memo(function Stage({
       }
     }
   }, [group.root, paneHosts]);
+
+  // Commit mounted tab->pane ownership and flat pane-slot order strictly on commit (StrictMode-safe).
+  useLayoutEffect(() => {
+    committedTabPanesRef.current = new Map(nextTabPanesRef.current);
+    const flatAssignment = nextFlatSlotsRef.current;
+    if (flatAssignment) {
+      committedFlatSlotsRef.current = {
+        paneToSlot: new Map(flatAssignment.paneToSlot),
+        slotOrder: [...flatAssignment.slotOrder],
+      };
+      pendingFlatSlotsRef.current = null;
+    }
+  });
 
   // Synchronously run GPU-composited split open / close / swap choreography before paint,
   // preserving synchronous DOM invariants while avoiding forced synchronous layout on cold mount or unhide.
@@ -918,7 +1105,7 @@ export const Stage = memo(function Stage({
   }> = [];
   const replacedToByPane = new Map<string, string | null>();
   const poolLimit = tier === "mobile" ? 2 : MAX_KEEP_ALIVE_TABS;
-  const maxBrowsers = tier === "mobile" ? 2 : MAX_KEEP_ALIVE_BROWSERS;
+  const maxBrowsers = tier === "mobile" ? 3 : MAX_KEEP_ALIVE_BROWSERS;
 
   for (const pane of allPanes) {
     const key = pane.tabs[pane.act];
@@ -1108,6 +1295,9 @@ export const Stage = memo(function Stage({
 
   tabInstancesRef.current = nextInstances;
   activeTabHostSetRef.current = liveHostSet;
+  const nextTabPanes = new Map<string, string>();
+  for (const entry of activeEntries) nextTabPanes.set(entry.instanceId, entry.paneId);
+  nextTabPanesRef.current = nextTabPanes;
   for (const pane of allPanes) {
     paneSlotsByPaneRef.current.set(pane.id, paneHostLists.get(pane.id) ?? []);
   }
@@ -1132,49 +1322,125 @@ export const Stage = memo(function Stage({
       )
     : null;
 
-  // Keep each pane's React tree and DOM when a split changes its parent grid.
-  const paneViews = allPanes.map((pane) => {
-    let host = paneHosts.get(pane.id);
-    if (!host) {
-      host = document.createElement("div");
-      host.className = "pane-slot";
-      paneHosts.set(pane.id, host);
-      paneHostVersionRef.current += 1;
+  const colSplitPaneIds = new Set<string>();
+  collectColSplitPaneIds(group.root, false, colSplitPaneIds);
+
+  let grpStyle: CSSProperties | undefined;
+  let flatSlots: FlatPaneSlotAssignment | null = null;
+  let flatNormalRects: Map<string, CssRectExpr> | null = null;
+  let flatStackedRects: Map<string, CssRectExpr> | null = null;
+  const paneById = new Map<string, PaneNode>();
+  for (const pane of allPanes) paneById.set(pane.id, pane);
+
+  if (flatPanes) {
+    const ratioVars: Record<string, string> = {};
+    collectSplitRatioVars(group.root, ratioVars);
+    if (Object.keys(ratioVars).length > 0) grpStyle = ratioVars as CSSProperties;
+
+    const committedTabs = committedTabPanesRef.current;
+    const samePaneBrowserPanes = new Set<string>();
+    const movedBrowserEdges: MovedBrowserEdge[] = [];
+    for (const entry of activeEntries) {
+      if (!entry.tabKey.startsWith("browser:")) continue;
+      const prevPaneId = committedTabs.get(entry.instanceId);
+      if (!prevPaneId) continue;
+      if (prevPaneId === entry.paneId) {
+        samePaneBrowserPanes.add(entry.paneId);
+      } else {
+        movedBrowserEdges.push({ fromPaneId: prevPaneId, toPaneId: entry.paneId, isActive: entry.isActive });
+      }
     }
-    const mobileHidden = mobile && !mobileVisibleIds.has(pane.id);
-    const slotsSig = paneHostSigs.get(pane.id)?.join("\0") ?? "";
-    return createPortal(
-      <Pane
-        pane={pane}
-        focused={group.focus === pane.id}
-        multi={allPanes.length > 1}
-        dest={dest}
-        hint={hint?.pane === pane.id ? hint : null}
-        dragging={!!ghostMeta}
-        startTabDrag={startTabDrag}
-        mobileHidden={mobileHidden}
-        mobileFolded={mobileKbFolded && !mobileHidden && pane.id !== focusedId}
-        mobileSplitId={mobilePairSplitId}
-        stageHidden={hidden}
-        slotsSig={slotsSig}
-        replacedTo={replacedToByPane.get(pane.id) ?? null}
-        paneSlotsByPaneRef={paneSlotsByPaneRef}
-        activeTabHostSetRef={activeTabHostSetRef}
-        stageGrpRef={grpRef}
-      />,
-      host,
-      pane.id,
-    );
-  });
+    const slotSig = `${allPanes.map((p) => p.id).join(",")}|${[...samePaneBrowserPanes].sort().join(",")}|${movedBrowserEdges
+      .map((e) => `${e.fromPaneId}>${e.toPaneId}:${e.isActive ? 1 : 0}`)
+      .sort()
+      .join(",")}`;
+    if (pendingFlatSlotsRef.current?.sig === slotSig) {
+      flatSlots = pendingFlatSlotsRef.current.assignment;
+    } else {
+      flatSlots = resolveFlatPaneSlots(
+        allPanes,
+        committedFlatSlotsRef.current,
+        samePaneBrowserPanes,
+        movedBrowserEdges,
+        () => `ps${++flatSlotSeqRef.current}`,
+      );
+      pendingFlatSlotsRef.current = { sig: slotSig, assignment: flatSlots };
+    }
+    nextFlatSlotsRef.current = flatSlots;
+
+    const fullBox: CssRectExpr = { left: "0px", top: "0px", width: "100%", height: "100%" };
+    flatNormalRects = new Map<string, CssRectExpr>();
+    if (!mobile) {
+      computeTreeRects(group.root, fullBox, false, flatNormalRects);
+      if (hasRowSplit(group.root)) {
+        flatStackedRects = new Map<string, CssRectExpr>();
+        computeTreeRects(group.root, fullBox, true, flatStackedRects);
+      }
+    } else if (mobilePair && mobilePairView?.kind === "pair") {
+      const pairSplit: LayoutNode = {
+        kind: "split",
+        id: mobilePairView.splitId,
+        dir: mobileSplitDir,
+        ratio: findSplitRatio(group.root, mobilePairView.splitId) ?? 0.5,
+        a: mobilePairView.first,
+        b: mobilePairView.second,
+      };
+      computeTreeRects(pairSplit, fullBox, false, flatNormalRects);
+    } else {
+      for (const pane of allPanes) flatNormalRects.set(pane.id, fullBox);
+    }
+  } else {
+    nextFlatSlotsRef.current = null;
+  }
+
+  // Keep each pane's React tree and DOM when a split changes its parent grid (touch/mobile clients).
+  const paneViews = flatPanes
+    ? null
+    : allPanes.map((pane) => {
+        let host = paneHosts.get(pane.id);
+        if (!host) {
+          host = document.createElement("div");
+          host.className = "pane-slot";
+          paneHosts.set(pane.id, host);
+          paneHostVersionRef.current += 1;
+        }
+        const mobileHidden = mobile && !mobileVisibleIds.has(pane.id);
+        const slotsSig = paneHostSigs.get(pane.id)?.join("\0") ?? "";
+        return createPortal(
+          <Pane
+            pane={pane}
+            focused={group.focus === pane.id}
+            multi={allPanes.length > 1}
+            inColSplit={colSplitPaneIds.has(pane.id)}
+            dest={dest}
+            hint={hint?.pane === pane.id ? hint : null}
+            dragging={!!ghostMeta}
+            startTabDrag={startTabDrag}
+            mobileHidden={mobileHidden}
+            mobileFolded={mobileKbFolded && !mobileHidden && pane.id !== focusedId}
+            mobileSplitId={mobilePairSplitId}
+            stageHidden={hidden}
+            slotsSig={slotsSig}
+            replacedTo={replacedToByPane.get(pane.id) ?? null}
+            paneSlotsByPaneRef={paneSlotsByPaneRef}
+            activeTabHostSetRef={activeTabHostSetRef}
+            stageGrpRef={grpRef}
+          />,
+          host,
+          pane.id,
+        );
+      });
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: drop target for sidebar rows
     <div
       ref={grpRef}
       className="grp"
       data-multi={String(multi)}
+      data-flat-panes={flatPanes ? "true" : undefined}
       data-mobile-single={mobile && !mobilePair && group.root.kind === "split" ? "true" : undefined}
       data-mobile-pair={mobilePair ? mobileSplitDir : undefined}
       data-mobile-kb-folded={mobileKbFolded ? "true" : undefined}
+      style={grpStyle}
       onDragOver={(e) => {
         if (!e.dataTransfer.types.includes(TAB_DRAG_TYPE)) return;
         document.documentElement.classList.add("stage-drag-active");
@@ -1207,18 +1473,93 @@ export const Stage = memo(function Stage({
         land(key, null, h);
       }}
     >
-      <NodeView
-        node={group.root}
-        paneHosts={paneHosts}
-        paneHostVersion={paneHostVersionRef.current}
-        mobile={mobile}
-        mobilePair={mobilePair}
-        mobileSplitDir={mobileSplitDir}
-        mobilePairSplitId={mobilePairSplitId}
-        mobileVisibleIds={mobileVisibleIds}
-        mobileKbFolded={mobileKbFolded}
-      />
-      {paneViews}
+      {flatPanes && flatSlots ? (
+        <div className="grp-stage">
+          <div className="grp-panes">
+            {flatSlots.slotOrder.map((slotId) => {
+              const paneId = flatSlots.slotToPane.get(slotId);
+              const pane = paneId ? paneById.get(paneId) : undefined;
+              if (!pane) return null;
+              const mobileHidden = mobile && !mobileVisibleIds.has(pane.id);
+              const slotsSig = paneHostSigs.get(pane.id)?.join("\0") ?? "";
+              const rect = flatNormalRects?.get(pane.id);
+              const stacked = flatStackedRects?.get(pane.id);
+              const hostStyle: CSSProperties = {
+                ...(rect
+                  ? {
+                      "--p-l": rect.left,
+                      "--p-t": rect.top,
+                      "--p-w": rect.width,
+                      "--p-h": rect.height,
+                    }
+                  : {}),
+                ...(stacked
+                  ? {
+                      "--ps-l": stacked.left,
+                      "--ps-t": stacked.top,
+                      "--ps-w": stacked.width,
+                      "--ps-h": stacked.height,
+                    }
+                  : {}),
+                ...(mobileHidden ? { display: "none" } : {}),
+              } as CSSProperties;
+              return (
+                <div key={slotId} className="pane-host" data-pane-host={pane.id} style={hostStyle}>
+                  <Pane
+                    pane={pane}
+                    focused={group.focus === pane.id}
+                    multi={allPanes.length > 1}
+                    inColSplit={colSplitPaneIds.has(pane.id)}
+                    dest={dest}
+                    hint={hint?.pane === pane.id ? hint : null}
+                    dragging={!!ghostMeta}
+                    startTabDrag={startTabDrag}
+                    mobileHidden={mobileHidden}
+                    mobileFolded={mobileKbFolded && !mobileHidden && pane.id !== focusedId}
+                    mobileSplitId={mobilePairSplitId}
+                    stageHidden={hidden}
+                    slotsSig={slotsSig}
+                    replacedTo={replacedToByPane.get(pane.id) ?? null}
+                    paneSlotsByPaneRef={paneSlotsByPaneRef}
+                    activeTabHostSetRef={activeTabHostSetRef}
+                    stageGrpRef={grpRef}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="grp-layout">
+            <NodeView
+              node={group.root}
+              paneHosts={paneHosts}
+              paneHostVersion={paneHostVersionRef.current}
+              flatPanes
+              mobile={mobile}
+              mobilePair={mobilePair}
+              mobileSplitDir={mobileSplitDir}
+              mobilePairSplitId={mobilePairSplitId}
+              mobileVisibleIds={mobileVisibleIds}
+              mobileKbFolded={mobileKbFolded}
+            />
+          </div>
+        </div>
+      ) : (
+        <>
+          <NodeView
+            node={group.root}
+            paneHosts={paneHosts}
+            paneHostVersion={paneHostVersionRef.current}
+            flatPanes={false}
+            mobile={mobile}
+            mobilePair={mobilePair}
+            mobileSplitDir={mobileSplitDir}
+            mobilePairSplitId={mobilePairSplitId}
+            mobileVisibleIds={mobileVisibleIds}
+            mobileKbFolded={mobileKbFolded}
+          />
+          {paneViews}
+        </>
+      )}
       {tabPortals}
       {ghostMeta ? (
         <div
@@ -1262,6 +1603,7 @@ interface NodeViewProps {
   node: LayoutNode;
   paneHosts: ReadonlyMap<string, HTMLElement>;
   paneHostVersion: number;
+  flatPanes: boolean;
   mobile: boolean;
   mobilePair: boolean;
   mobileSplitDir: "row" | "col";
@@ -1338,6 +1680,7 @@ const SplitView = memo(function SplitView(
 
 const NodeView = memo(function NodeView(p: NodeViewProps) {
   if (p.node.kind === "pane") {
+    if (p.flatPanes) return <div className="pane-slot" data-slot-pane={p.node.id} />;
     const host = p.paneHosts.get(p.node.id);
     return host ? <PaneSlot host={host} /> : null;
   }
@@ -1383,6 +1726,8 @@ const Divider = memo(function Divider({
     bounds: DOMRect;
     vertical: boolean;
     split: HTMLElement;
+    grp: HTMLElement | null;
+    ratioVar: string;
     el: HTMLDivElement;
     ratio: number | null;
     paintedRatio: number | null;
@@ -1450,6 +1795,7 @@ const Divider = memo(function Divider({
     if (shouldCommit && current.ratio !== null && current.ratio !== current.paintedRatio) {
       current.split.style.setProperty("--a", `${current.ratio}fr`);
       current.split.style.setProperty("--b", `${1 - current.ratio}fr`);
+      current.grp?.style.setProperty(current.ratioVar, String(current.ratio));
       current.el.setAttribute("aria-valuenow", String(Math.round(current.ratio * 100)));
     }
     current.endShellResize();
@@ -1467,6 +1813,7 @@ const Divider = memo(function Divider({
     } else if (!shouldCommit) {
       current.split.style.setProperty("--a", `${ratio}fr`);
       current.split.style.setProperty("--b", `${1 - ratio}fr`);
+      current.grp?.style.setProperty(current.ratioVar, String(ratio));
       current.el.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
     }
   };
@@ -1526,6 +1873,7 @@ const Divider = memo(function Divider({
           current.paintedRatio = next;
           current.split.style.setProperty("--a", `${next}fr`);
           current.split.style.setProperty("--b", `${1 - next}fr`);
+          current.grp?.style.setProperty(current.ratioVar, String(next));
           current.el.setAttribute("aria-valuenow", String(Math.round(next * 100)));
         };
         const onWindowMove = (ev: PointerEvent) => {
@@ -1593,6 +1941,8 @@ const Divider = memo(function Divider({
           bounds: split.getBoundingClientRect(),
           vertical: isVert,
           split,
+          grp: split.closest<HTMLElement>(".grp"),
+          ratioVar: splitRatioVar(splitId),
           el,
           ratio: null,
           paintedRatio: null,
@@ -1692,6 +2042,7 @@ const Pane = memo(function Pane(p: {
   pane: PaneNode;
   focused: boolean;
   multi: boolean;
+  inColSplit?: boolean;
   dest: DestDef;
   hint: Hint | null;
   dragging: boolean;
@@ -1710,6 +2061,7 @@ const Pane = memo(function Pane(p: {
     pane,
     focused,
     multi,
+    inColSplit = false,
     dest,
     hint,
     mobileHidden,
@@ -1738,6 +2090,7 @@ const Pane = memo(function Pane(p: {
   const paneBodyRef = useRef<HTMLDivElement | null>(null);
   const headerHeightRef = useRef(0);
   const tabOffsetsRef = useRef<Map<string, TabOffsetSnap>>(new Map());
+  const prevPaneIdRef = useRef(pane.id);
   const tabRows = useUi((s) => s.prefs.tabRows);
   const tabOrderSig = pane.tabs.join("\0");
 
@@ -1788,18 +2141,21 @@ const Pane = memo(function Pane(p: {
         else child.remove();
       }
     }
-    let anchor: ChildNode | null = body.firstChild;
+    // Append-only attachment: inactive `[data-tab-panel]` siblings are `position: absolute; inset: 0`,
+    // so DOM sibling order has zero visual effect while skipping already-attached hosts guarantees
+    // reordering tabs never triggers same-parent `moveBefore` reloads on Electron `<webview>` guests.
     for (const hostEl of desired) {
-      if (anchor === hostEl) {
-        anchor = anchor.nextSibling;
-        continue;
-      }
-      attachPreservingState(body, hostEl, anchor);
+      if (hostEl.parentNode === body) continue;
+      attachPreservingState(body, hostEl, null);
     }
   }, [activeTabHostSetRef, key, pane.id, paneSlotsByPaneRef, Render, slotsSig, stageGrpRef]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure and FLIP-animate tab strip whenever tabOrderSig or tabRows changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure and FLIP-animate tab strip whenever tabOrderSig, pane.id, or tabRows changes
   useLayoutEffect(() => {
+    if (prevPaneIdRef.current !== pane.id) {
+      prevPaneIdRef.current = pane.id;
+      tabOffsetsRef.current = new Map();
+    }
     const strip = stripRef.current;
     if (!strip || paneHidden || tier === "mobile") {
       tabOffsetsRef.current = new Map();
@@ -1816,7 +2172,7 @@ const Pane = memo(function Pane(p: {
       return () => cancelAnimationFrame(rafId);
     }
     tabOffsetsRef.current = animateTabStripFlip(strip, tabOffsetsRef.current, replacedTo);
-  }, [paneHidden, replacedTo, tabOrderSig, tabRows, tier]);
+  }, [pane.id, paneHidden, replacedTo, tabOrderSig, tabRows, tier]);
 
   const updateStripOverflow = useCallback(() => {
     const strip = stripRef.current;
@@ -1991,6 +2347,7 @@ const Pane = memo(function Pane(p: {
       data-pane={pane.id}
       data-focus={String(focused)}
       data-empty={key ? undefined : ""}
+      data-split-col={inColSplit ? "true" : undefined}
       data-mobile-folded={mobileFolded ? "true" : undefined}
       aria-hidden={mobileHidden ? true : undefined}
       inert={mobileHidden ? true : undefined}

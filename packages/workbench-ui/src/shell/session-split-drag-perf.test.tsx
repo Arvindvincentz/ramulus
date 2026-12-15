@@ -11,7 +11,7 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider, type T } from "../i18n.tsx";
 import { webPlatform } from "../platform.ts";
-import { createGroup, panes, splitWith } from "../state/layout.ts";
+import { createGroup, dropKey, moveTab, panes, splitWith, swapSplitChildren } from "../state/layout.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import type { Overlays } from "../ui/overlays.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
@@ -97,6 +97,9 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
     expect(shellCss).toMatch(
       /\.pane-body\s*>\s*\[data-tab-panel\^="browser:"\]\[data-inactive="true"\]\s*\{[\s\S]*?content-visibility:\s*visible;/,
     );
+
+    // Flat-pane overlay layout slots must occupy CSS Grid tracks (`display: block`) so `.divider` stays on the 6px gap track.
+    expect(shellCss).toMatch(/\.grp-layout\s+\.pane-slot\s*\{[\s\S]*?display:\s*block;/);
 
     // Co-Pilot drawer must slide via GPU-composited transform and never animate margin-right across webview frames.
     expect(browserCss).not.toMatch(
@@ -806,6 +809,225 @@ describe("Session split-drag performance, webview shielding, cross-pane preserva
       expect(origTerm.isConnected).toBe(true);
       expect(origBrowser.isConnected).toBe(true);
     } finally {
+      host.stop();
+      client.dispose();
+    }
+  });
+
+  it("performs ZERO DOM moves on live browser tab panels across splits, left-splits, swaps, closes, tab reorders, browser-sticky drag-to-split, and merges under StrictMode", () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const host = createHostStore(client, { reconnectDelayMs: 50 });
+    const ui = createUiStore(null);
+    const i18n = createI18n("en");
+    const t: T = (key, values) => translate(i18n, key, values);
+
+    const dest: DestDef = {
+      id: "workbench",
+      label: "rail.workbench",
+      icon: "panels",
+      Crumb: () => null,
+      tabs: {
+        seed: () => ["browser:b1"],
+        useInfo: (key) => ({ title: key }),
+        Render: ({ tabKey, paneId }) => (
+          <div className="zero-move-surface" data-key={tabKey} data-pane-prop={paneId}>
+            {tabKey.startsWith("browser:") ? <div className="wbb-webview" data-browser={tabKey} /> : null}
+          </div>
+        ),
+        bodyFlex: () => true,
+      },
+    };
+    const singleDest = (id: DestDef["id"]): DestDef => ({
+      id,
+      label: "rail.workbench",
+      icon: "panels",
+      Crumb: () => null,
+      Single: () => null,
+    });
+    const dests: Record<DestDef["id"], DestDef> = {
+      workbench: dest,
+      computer: singleDest("computer"),
+      companion: singleDest("companion"),
+      history: singleDest("history"),
+      plans: singleDest("plans"),
+      spec: singleDest("spec"),
+      library: singleDest("library"),
+    };
+    const nativePlatform = {
+      ...webPlatform(),
+      browser: { nativeWebview: true } as NonNullable<ReturnType<typeof webPlatform>["browser"]>,
+    };
+    const api = createShellApi({
+      host,
+      ui,
+      dests,
+      platform: nativePlatform,
+      actions: createWorkbenchActions,
+      overlays: stubOverlays(),
+      t,
+    });
+
+    ui.getState().set(() => ({
+      ws: "w-ramulus",
+      onboarded: true,
+      groups: {
+        "workbench@w-ramulus": createGroup(["agent:a1", "browser:b1", "file:w:a.ts"], "p1"),
+      },
+    }));
+
+    const domMoves: string[] = [];
+    const origInsertBefore = Node.prototype.insertBefore;
+    const origAppendChild = Node.prototype.appendChild;
+    const origRemoveChild = Node.prototype.removeChild;
+    const origMoveBefore = (Element.prototype as unknown as { moveBefore?: (n: Node, ref: Node | null) => void })
+      .moveBefore;
+
+    let trackedWebview: HTMLElement | null = null;
+    const touchesTracked = (node: Node) =>
+      trackedWebview !== null &&
+      (node === trackedWebview || (node instanceof Element && node.contains(trackedWebview)));
+
+    try {
+      render(
+        <StrictMode>
+          <I18nProvider i18n={i18n}>
+            <HostProvider store={host}>
+              <UiContext.Provider value={ui}>
+                <ShellContext.Provider value={api}>
+                  <div className="app">
+                    <Stage dest={dest} scope="workbench@w-ramulus" />
+                  </div>
+                </ShellContext.Provider>
+              </UiContext.Provider>
+            </HostProvider>
+          </I18nProvider>
+        </StrictMode>,
+      );
+
+      // Activate browser:b1 so its <webview> mounts inside p1.
+      const browserTabBtn = document.querySelector<HTMLElement>('.tab[data-key="browser:b1"]')!;
+      fireEvent.click(browserTabBtn);
+
+      const wv = document.querySelector<HTMLElement>('[data-browser="browser:b1"]')!;
+      expect(wv).toBeTruthy();
+      expect(document.querySelector('.grp[data-flat-panes="true"]')).toBeTruthy();
+      trackedWebview = wv;
+
+      const nodeLabel = (n: Node) => (n instanceof HTMLElement && n.className ? n.className : n.nodeName);
+      // Spy on ALL DOM tree mutations that would destroy/reload an Electron <webview> guest.
+      Node.prototype.insertBefore = function <T extends Node>(this: Node, node: T, child: Node | null): T {
+        if (touchesTracked(node)) domMoves.push(`insertBefore:${nodeLabel(node)}`);
+        return origInsertBefore.call(this, node, child) as T;
+      };
+      Node.prototype.appendChild = function <T extends Node>(this: Node, node: T): T {
+        if (touchesTracked(node)) domMoves.push(`appendChild:${nodeLabel(node)}`);
+        return origAppendChild.call(this, node) as T;
+      };
+      Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
+        if (touchesTracked(child)) domMoves.push(`removeChild:${nodeLabel(child)}`);
+        return origRemoveChild.call(this, child) as T;
+      };
+      if (origMoveBefore) {
+        (Element.prototype as unknown as { moveBefore: (n: Node, ref: Node | null) => void }).moveBefore = function (
+          this: Element,
+          node: Node,
+          ref: Node | null,
+        ) {
+          if (touchesTracked(node)) domMoves.push(`moveBefore:${nodeLabel(node)}`);
+          return origMoveBefore.call(this, node, ref);
+        };
+      }
+
+      // 1. Open split to the RIGHT.
+      act(() => {
+        api.updateGroup((g) => splitWith(g, "term:t1", "right", "p1", (prefix) => `${prefix}-r`));
+      });
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+
+      // 2. Open split to the LEFT (tests stable insertion order when new pane precedes p1 in layout tree).
+      act(() => {
+        api.updateGroup((g) => splitWith(g, "file:w:left.ts", "left", "p1", (prefix) => `${prefix}-l`));
+      });
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+      const leftPane = panes(api.group().root).find((p) => p.tabs.includes("file:w:left.ts"))!;
+      const leftHost = document.querySelector<HTMLElement>(`.pane-host[data-pane-host="${leftPane.id}"]`)!;
+      expect(leftHost.style.getPropertyValue("--p-l")).toBe("0px");
+
+      // 3. Swap split children.
+      const rootSplit = api.group().root;
+      expect(rootSplit.kind).toBe("split");
+      if (rootSplit.kind === "split") {
+        act(() => {
+          api.updateGroup((g) => swapSplitChildren(g, rootSplit.id));
+        });
+      }
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+
+      // 4. Close sibling split panes back to single pane p1.
+      for (const pane of panes(api.group().root)) {
+        if (pane.id !== "p1") {
+          act(() => {
+            api.closeGroup(pane.id);
+          });
+        }
+      }
+      expect(panes(api.group().root)).toHaveLength(1);
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+
+      // 5. Reorder tabs inside p1 (move browser:b1 before agent:a1).
+      act(() => {
+        api.updateGroup((g) => moveTab(g, "browser:b1", "p1", "p1", "agent:a1"));
+      });
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+
+      // 6. Drag/split browser:b1 OUT of p1 into a brand-new pane p2 -> browser-sticky slot inheritance keeps 0 DOM moves!
+      act(() => {
+        api.updateGroup((g) => dropKey(g, "browser:b1", "p1", { pane: "p1", dir: "right" }, (p) => `${p}-b`).group);
+      });
+      const splitAfterBrowserMove = panes(api.group().root);
+      const browserPane = splitAfterBrowserMove.find((p) => p.tabs.includes("browser:b1"))!;
+      expect(browserPane.id).not.toBe("p1");
+      expect(
+        document.querySelector(`.pane[data-pane="${browserPane.id}"] .pane-body > [data-tab-panel="browser:b1"]`),
+      ).toBeTruthy();
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+
+      // 7. Merge browser:b1 BACK from browserPane into p1 -> browser-sticky slot inheritance STILL keeps 0 DOM moves!
+      act(() => {
+        api.updateGroup(
+          (g) => dropKey(g, "browser:b1", browserPane.id, { pane: "p1", dir: "center" }, () => "x").group,
+        );
+      });
+      expect(panes(api.group().root)).toHaveLength(1);
+      expect(document.querySelector('.pane[data-pane="p1"] .pane-body > [data-tab-panel="browser:b1"]')).toBeTruthy();
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+
+      // 8. Verify up to 6 browser tabs stay mounted simultaneously in one desktop pane (MAX_KEEP_ALIVE_BROWSERS = 6).
+      for (const id of ["b2", "b3", "b4", "b5", "b6"]) {
+        act(() => {
+          api.openTab(`browser:${id}`, { dest: "workbench", paneId: "p1" });
+        });
+      }
+      expect(document.querySelectorAll('.pane[data-pane="p1"] .pane-body > [data-tab-panel^="browser:"]')).toHaveLength(
+        6,
+      );
+      expect(domMoves).toEqual([]);
+      expect(wv.isConnected).toBe(true);
+    } finally {
+      Node.prototype.insertBefore = origInsertBefore;
+      Node.prototype.appendChild = origAppendChild;
+      Node.prototype.removeChild = origRemoveChild;
+      if (origMoveBefore) {
+        (Element.prototype as unknown as { moveBefore: (n: Node, ref: Node | null) => void }).moveBefore =
+          origMoveBefore;
+      }
       host.stop();
       client.dispose();
     }

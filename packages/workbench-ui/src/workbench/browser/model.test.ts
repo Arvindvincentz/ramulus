@@ -8,6 +8,7 @@ import {
   formatElementForClipboard,
   groupHistoryByDate,
   inspectCookieImportInput,
+  normalizeComparableUrl,
   parseBookmarksHtml,
   profileIdFromName,
   recordHistoryVisit,
@@ -173,5 +174,14 @@ describe("browser omnibox & navigation model", () => {
       },
     ]);
     expect(notesText).toContain("1. **button.cta** (`button.cta`): Increase contrast");
+  });
+
+  it("canonicalizes HTTP/HTTPS URLs consistently for trailing-slash, host case, and default port comparisons", () => {
+    expect(normalizeComparableUrl("http://127.0.0.1:5173")).toBe("http://127.0.0.1:5173/");
+    expect(normalizeComparableUrl("http://127.0.0.1:5173/")).toBe("http://127.0.0.1:5173/");
+    expect(normalizeComparableUrl("https://Example.COM:443")).toBe("https://example.com/");
+    expect(normalizeComparableUrl("http://LOCALHOST:80/docs?a=1#top")).toBe("http://localhost/docs?a=1#top");
+    expect(normalizeComparableUrl("about:blank")).toBe("about:blank");
+    expect(normalizeComparableUrl("   ")).toBe("");
   });
 });

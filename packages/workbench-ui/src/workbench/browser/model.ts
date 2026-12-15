@@ -54,6 +54,16 @@ const LOOPBACK_OR_IPV4_RE =
 const DOMAIN_LIKE_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(:\d{1,5})?([/?#].*)?$/i;
 
+export function normalizeComparableUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  const parsed = URL.parse(trimmed);
+  if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+    return parsed.href;
+  }
+  return trimmed;
+}
+
 export function resolveOmniboxInput(raw: string, searchEngine: BrowserSearchEngine = "google"): OmniboxResolution {
   const trimmed = raw.trim();
   if (!trimmed) return { kind: "empty" };

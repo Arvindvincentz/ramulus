@@ -562,8 +562,9 @@
   transform: translateY(0);
 }
 
-/* Keep coarse hover-reveal controls inside inactive keep-alive browser tabs hidden & non-interactive */
-:root .pane-body > [data-tab-panel^="browser:"][data-inactive="true"] * {
+/* Keep coarse hover-reveal controls inside inactive keep-alive browser tabs & scopes hidden & non-interactive */
+:root .pane-body > [data-tab-panel^="browser:"][data-inactive="true"] *,
+:root .stage > [data-stage-scope][data-has-browser="true"][data-stage-active="false"] * {
   visibility: hidden;
   pointer-events: none;
 }

@@ -54,6 +54,8 @@ function probeBrowserH264Codec(): Promise<string | null> {
   return cachedBrowserH264Codec;
 }
 
+const AUTO_RECONNECT_DELAYS_MS = [800, 1600, 3200] as const;
+
 export interface BrowserRemoteCanvasProps {
   session: BrowserSession;
   hidden?: boolean;
@@ -119,6 +121,8 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
   const streamErrorRef = useRef<string | null>(null);
   const streamClosedRef = useRef(false);
   const streamModeRef = useRef<BrowserStreamMode>("still_jpeg");
+  const autoReconnectAttemptsRef = useRef(0);
+  const autoReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Coalesced high-frequency input queues (rAF-paced)
   const movePendingRef = useRef<{ nx: number; ny: number } | null>(null);
@@ -388,7 +392,16 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     decodeWithImage();
   }, [commitSharedDrawable]);
 
-  const discardFrames = useCallback(() => {
+  const clearAutoReconnect = useCallback(() => {
+    if (autoReconnectTimerRef.current !== null) {
+      clearTimeout(autoReconnectTimerRef.current);
+      autoReconnectTimerRef.current = null;
+    }
+  }, []);
+
+  // Pause in-flight decode/paint work without erasing the last painted canvas frame so hiding a tab,
+  // switching windows, or transiently reconnecting never flashes a blank loading screen.
+  const pauseStreamDecoding = useCallback(() => {
     decodeGenRef.current += 1;
     pendingFrameRef.current = null;
     decodingRef.current = false;
@@ -401,7 +414,6 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     readyPaintRef.current = null;
     if (imageUrlRef.current) URL.revokeObjectURL(imageUrlRef.current);
     imageUrlRef.current = null;
-    hasFrameRef.current = false;
     cachedRectRef.current = null;
     movePendingRef.current = null;
     wheelPendingRef.current = null;
@@ -410,16 +422,23 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
       streamModeRef.current = "still_jpeg";
       setStreamMode("still_jpeg");
     }
+  }, [closeH264Decoder]);
+
+  const discardFrames = useCallback(() => {
+    pauseStreamDecoding();
+    hasFrameRef.current = false;
     const canvas = canvasRef.current;
     if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     setHasFrame(false);
-  }, [closeH264Decoder]);
+  }, [pauseStreamDecoding]);
 
   // Reset zoom when switching sessions. Never present a previous subscription's pending decode.
   const prevSessionIdRef = useRef(session.id);
   useEffect(() => {
     if (prevSessionIdRef.current === session.id) return;
     prevSessionIdRef.current = session.id;
+    clearAutoReconnect();
+    autoReconnectAttemptsRef.current = 0;
     discardFrames();
     connectedRef.current = false;
     streamErrorRef.current = null;
@@ -432,17 +451,26 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     setStreamClosed(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
-  }, [applyCanvasTransform, session.id, discardFrames]);
+  }, [applyCanvasTransform, clearAutoReconnect, session.id, discardFrames]);
+
+  useEffect(() => {
+    if (isHibernated) {
+      clearAutoReconnect();
+      autoReconnectAttemptsRef.current = 0;
+      discardFrames();
+    }
+  }, [clearAutoReconnect, discardFrames, isHibernated]);
 
   // Cancel any pending decode / rAF work on unmount
   useEffect(
     () => () => {
+      clearAutoReconnect();
       discardFrames();
       if (moveRafRef.current !== null) cancelAnimationFrame(moveRafRef.current);
       if (wheelRafRef.current !== null) cancelAnimationFrame(wheelRafRef.current);
       if (transformRafRef.current !== null) cancelAnimationFrame(transformRafRef.current);
     },
-    [discardFrames],
+    [clearAutoReconnect, discardFrames],
   );
 
   // Connect live WebSocket / Relay HTTP stream whenever visible & active
@@ -453,18 +481,35 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     return () => document.removeEventListener("visibilitychange", update);
   }, []);
 
+  const triggerManualReconnect = useCallback(() => {
+    clearAutoReconnect();
+    autoReconnectAttemptsRef.current = 0;
+    setReconnectSeq((n) => n + 1);
+  }, [clearAutoReconnect]);
+
   useEffect(() => {
     void reconnectSeq;
     if (hidden || pageHidden || isHibernated || !api.host.client.browser?.connectStream) {
+      clearAutoReconnect();
+      autoReconnectAttemptsRef.current = 0;
+      if (connectedRef.current) {
+        connectedRef.current = false;
+        setConnected(false);
+      }
       return;
     }
+    clearAutoReconnect();
     streamErrorRef.current = null;
     streamClosedRef.current = false;
     setStreamError(null);
     setStreamClosed(false);
+    let disposed = false;
     const browser = api.host.client.browser;
     const conn = api.host.client.browser.connectStream(session.id, {
       onReady: () => {
+        if (disposed) return;
+        autoReconnectAttemptsRef.current = 0;
+        clearAutoReconnect();
         if (!connectedRef.current) {
           connectedRef.current = true;
           setConnected(true);
@@ -479,12 +524,16 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         }
       },
       onStreamMode: ({ mode }) => {
+        if (disposed) return;
         if (streamModeRef.current !== mode) {
           streamModeRef.current = mode;
           setStreamMode(mode);
         }
       },
       onFrame: (next) => {
+        if (disposed) return;
+        autoReconnectAttemptsRef.current = 0;
+        clearAutoReconnect();
         if (!connectedRef.current) {
           connectedRef.current = true;
           setConnected(true);
@@ -511,20 +560,32 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         }
       },
       onError: (err) => {
+        if (disposed) return;
         connectedRef.current = false;
         streamErrorRef.current = err.message;
         setConnected(false);
         setStreamError(err.message);
       },
       onClose: () => {
-        discardFrames();
+        if (disposed) return;
+        pauseStreamDecoding();
         connectedRef.current = false;
-        streamClosedRef.current = true;
         setConnected(false);
+        const attempt = autoReconnectAttemptsRef.current;
+        if (!streamErrorRef.current && attempt < AUTO_RECONNECT_DELAYS_MS.length) {
+          const delay = AUTO_RECONNECT_DELAYS_MS[attempt] ?? 3200;
+          autoReconnectAttemptsRef.current = attempt + 1;
+          clearAutoReconnect();
+          autoReconnectTimerRef.current = setTimeout(() => {
+            autoReconnectTimerRef.current = null;
+            setReconnectSeq((n) => n + 1);
+          }, delay);
+          return;
+        }
+        streamClosedRef.current = true;
         setStreamClosed(true);
       },
     });
-    let disposed = false;
     if (conn.sendCapabilities) {
       void probeBrowserH264Codec().then((codec) => {
         if (disposed || !codec) return;
@@ -550,29 +611,32 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
     inputRef.current = input;
     return () => {
       disposed = true;
+      clearAutoReconnect();
+      connectedRef.current = false;
       inputRef.current = null;
       input.dispose();
       if (stageRef.current) {
         stageRef.current.style.cursor = "";
         stageRef.current.removeAttribute("aria-busy");
       }
-      discardFrames();
+      pauseStreamDecoding();
       conn.close();
     };
   }, [
     api.host.client.browser,
+    clearAutoReconnect,
     drainNextFrame,
-    discardFrames,
     feedH264Frame,
     hidden,
-    pageHidden,
     isHibernated,
+    pageHidden,
+    pauseStreamDecoding,
     reconnectSeq,
     session.id,
   ]);
 
   const sendRawInput = useCallback((action: BrowserRawInputAction) => {
-    if (hasFrameRef.current && !document.hidden) inputRef.current?.send(action);
+    if (connectedRef.current && hasFrameRef.current && !document.hidden) inputRef.current?.send(action);
   }, []);
 
   const flushPendingMove = useCallback(() => {
@@ -962,6 +1026,12 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
         {streamError ? <span className="wbb-remote-err ell">{streamError}</span> : <span className="grow" />}
 
         <div className="wbb-remote-bar-acts">
+          {hasFrame && (streamError || streamClosed) ? (
+            <button type="button" className="btn xs" onClick={triggerManualReconnect}>
+              <Icon name="reload" cls="xs" />
+              <span>{t("common.retry")}</span>
+            </button>
+          ) : null}
           {zoom > 1.02 ? (
             <button
               type="button"
@@ -1051,7 +1121,7 @@ export const BrowserRemoteCanvas = memo(function BrowserRemoteCanvas({
             <div className="wbb-remote-loading" role="status">
               <Icon name="info" cls="sm" />
               <span>{streamError || t("error.network_error")}</span>
-              <button type="button" className="btn xs" onClick={() => setReconnectSeq((n) => n + 1)}>
+              <button type="button" className="btn xs" onClick={triggerManualReconnect}>
                 <Icon name="reload" cls="xs" />
                 <span>{t("common.retry")}</span>
               </button>
