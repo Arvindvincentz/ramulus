@@ -238,6 +238,7 @@
   --muted: var(--secondary);
   --tertiary: color-mix(in oklab, var(--secondary) 78%, transparent);
   --status-ok: var(--status-accepted);
+  --status-live: var(--brand-accent);
   --elevation-pop: var(--elevation-overlay);
   --elevation-sheet: 0 -2px 8px #16232b0e, 0 -14px 38px -6px #16232b24;
   --elevation-peek-left: 1px 0 3px #16232b0e, 8px 6px 26px -6px #16232b1c, 22px 14px 50px -14px #16232b18;

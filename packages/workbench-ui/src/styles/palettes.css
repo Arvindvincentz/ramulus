@@ -506,6 +506,11 @@
   --rail: #131418;
 }
 
+/* Keep live/acting session indicators chromatic on the monochrome Neutral palette. */
+:root[data-theme="neutral"] {
+  --status-live: var(--status-running);
+}
+
 /* Computer agent cursor accent tokens per palette (keeps raw hex centralized in palettes.css). */
 :root[data-theme="neutral"],
 :root[data-appearance="dark"] {

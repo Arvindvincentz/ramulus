@@ -239,8 +239,8 @@
 }
 
 .sess-item-ic[data-tone="acting"] {
-  color: var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
+  color: var(--status-live);
+  background: color-mix(in oklab, var(--status-live) 14%, transparent);
 }
 
 .sess-item-ic[data-tone="attention"] {
@@ -253,10 +253,30 @@
   background: color-mix(in oklab, var(--danger) 14%, transparent);
 }
 
+.sess-item-ic:has(> img.sess-item-fav) {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--chrome-border);
+}
+
+.sess-item-ic[data-tone="acting"]:has(> img.sess-item-fav) {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--status-live) 48%, transparent);
+}
+
+.sess-item-ic[data-tone="attention"]:has(> img.sess-item-fav) {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--status-attention) 48%, transparent);
+}
+
+.sess-item-ic[data-tone="error"]:has(> img.sess-item-fav) {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--danger) 46%, transparent);
+}
+
 .sess-item-fav {
-  width: 15px;
-  height: 15px;
-  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: calc(var(--radius-mark) / 2);
   object-fit: contain;
 }
 
@@ -276,7 +296,7 @@
 }
 
 .sess-item-ic[data-tone="acting"] .sess-item-dot {
-  background: var(--brand-accent);
+  background: var(--status-live);
 }
 
 .sess-item-ic[data-tone="acting"] .sess-item-dot::after,
@@ -291,7 +311,7 @@
 }
 
 .sess-item-ic[data-tone="acting"] .sess-item-dot::after {
-  color: var(--brand-accent);
+  color: var(--status-live);
 }
 
 .sess-item-ic[data-tone="attention"] .sess-item-dot {

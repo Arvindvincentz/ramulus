@@ -5677,7 +5677,7 @@
 }
 
 .mob-sess-dot[data-tone="acting"] {
-  background: var(--brand-accent);
+  background: var(--status-live);
 }
 
 .mob-sess-dot[data-tone="attention"] {
