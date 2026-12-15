@@ -360,9 +360,16 @@
   display: flex;
   justify-content: center;
 }
-.subagent-managed-card {
+.subagent-managed-stack {
   width: 100%;
   max-width: var(--reading-width, 780px);
+  display: flex;
+  flex-direction: column;
+}
+.subagent-managed-card {
+  position: relative;
+  z-index: 1;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3415,7 +3422,8 @@ button.compact-pill:active {
   width: 15px;
   height: 15px;
 }
-.plan[data-complete="true"] h5 .i {
+.plan[data-complete="true"] h5 .i,
+.plan[data-complete="true"] .act-ico {
   color: var(--status-accepted);
 }
 .plan-count {
@@ -3443,6 +3451,22 @@ button.compact-pill:active {
 }
 .plan[data-complete="true"] .plan-progress-fill {
   background: var(--status-accepted);
+}
+.plan[data-nested="true"] {
+  margin: 4px 0 6px;
+}
+.plan.is-archived {
+  margin: 2px 0 8px;
+}
+.plan-head {
+  width: 100%;
+}
+.plan-label {
+  color: var(--secondary);
+  font-weight: 500;
+}
+.plan.is-archived[data-open="true"] .plan-head .chv {
+  transform: rotate(90deg);
 }
 .plan .todo {
   margin: 2px 0 0 7px;

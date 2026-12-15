@@ -124,6 +124,7 @@ import {
   resolveLeadingSlashInvocation,
 } from "./model/slash-router.ts";
 import { PermChip } from "./PermPicker.tsx";
+import { PlanDock } from "./PlanDock.tsx";
 import { attachmentTransfers, reserveImageProcessing } from "./rich/attachment-queue.ts";
 import { dataUrlToFile } from "./rich/data-url.ts";
 import { useImageLightbox } from "./rich/ImageLightbox.tsx";
@@ -231,6 +232,8 @@ export interface ComposerProps {
   /** Number of pending permission approval cards currently waiting in this conversation. */
   pendingApprovals?: number;
   followUps?: ReactNode;
+  /** Active running turn's live plan pinned as a collapsible shelf above the composer. */
+  plan?: ItemOf<"plan"> | null;
   savedDraft?: { restore: () => void; discard: () => void } | undefined;
   onRetryOutbox?: (itemId: string) => void;
   blocked: {
@@ -2256,6 +2259,9 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             executing={Boolean(p.running && submission.live)}
             onOpenEditor={goals.openEditor}
           />
+        ) : null}
+        {p.plan && p.plan.entries.length > 0 ? (
+          <PlanDock item={p.plan} executing={Boolean(p.running && submission.live)} />
         ) : null}
         {goalDraft && (!activeGoalShelf || !goalDraft.args || goalToolsUnavailable) ? (
           <GoalCommandPreview

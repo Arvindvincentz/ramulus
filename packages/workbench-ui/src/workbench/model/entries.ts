@@ -112,10 +112,11 @@ export interface OptimisticSend {
   steer?: boolean;
 }
 
-/** Chronological step inside a unified Level-1 process group (`think` or `tool_call`). */
+/** Chronological step inside a unified Level-1 process group (`think`, `tool_call`, or archived `plan`). */
 export type ProcessStep =
   | { k: "think"; id: string; item: ItemOf<"reasoning">; seconds: number | null; preview: string | null }
-  | { k: "tool"; id: string; item: ToolCallItem };
+  | { k: "tool"; id: string; item: ToolCallItem }
+  | { k: "plan"; id: string; item: ItemOf<"plan"> };
 
 export type Entry =
   | {
@@ -674,7 +675,12 @@ function turnEntries(
         break;
       }
       case "plan":
+        if (it.entries.length === 0) break;
         firstStepSeen = true;
+        // Live running-turn plans stay pinned in PlanDock above the composer so they do not
+        // scroll away with the stream or split the live ProcessGroup; once settled, they archive
+        // into the turn's timeline (`ProcessGroup` / `Worked for …`).
+        if (turn.status === "running" && latestTurn) break;
         raw.push({ k: "plan", id: it.id, item: it });
         break;
       case "permission_request":
@@ -774,13 +780,13 @@ function turnEntries(
     }
   }
 
-  // Pass 2: group every contiguous run of 2+ reasoning/tool_call steps into one flat ProcessGroup
-  // (identical structure while running and once settled); leave single steps flat without wrappers.
+  // Pass 2: group every contiguous run of 2+ reasoning/tool/archived-plan steps into one flat
+  // ProcessGroup (identical structure while running and once settled); leave single steps flat.
   const out: Entry[] = [];
   let hadWorkBefore = false;
   for (let i = 0; i < raw.length; ) {
     const cur = raw[i] as Entry;
-    if (cur.k !== "think" && cur.k !== "tool") {
+    if (cur.k !== "think" && cur.k !== "tool" && cur.k !== "plan") {
       if (cur.k !== "user" && cur.k !== "carriedContext" && cur.k !== "forkMarker") {
         hadWorkBefore = true;
       }
@@ -792,9 +798,11 @@ function turnEntries(
     const steps: ProcessStep[] = [];
     while (i < raw.length) {
       const cand = raw[i];
-      if (!cand || (cand.k !== "think" && cand.k !== "tool")) break;
+      if (!cand || (cand.k !== "think" && cand.k !== "tool" && cand.k !== "plan")) break;
       if (cand.k === "think") {
         steps.push({ k: "think", id: cand.id, item: cand.item, seconds: cand.seconds, preview: cand.preview });
+      } else if (cand.k === "plan") {
+        steps.push({ k: "plan", id: cand.id, item: cand.item });
       } else {
         steps.push({ k: "tool", id: cand.id, item: cand.item });
       }
@@ -1151,6 +1159,59 @@ export function buildEntries(turns: readonly Turn[], items: readonly Item[], opt
 /** Pending questions answered in the dock above the composer, oldest first. */
 export function pendingQuestions(items: readonly Item[]): ItemOf<"question">[] {
   return items.filter((i): i is ItemOf<"question"> => i.kind === "question" && i.status === "pending");
+}
+
+export interface PlanProgress {
+  total: number;
+  done: number;
+  ratio: number;
+  allDone: boolean;
+  currentStep: string | null;
+}
+
+/** Computes completion counters and the current focus step text for a plan checklist. */
+export function planProgress(entries: readonly ItemOf<"plan">["entries"][number][]): PlanProgress {
+  const total = entries.length;
+  let done = 0;
+  let inProgressText: string | null = null;
+  let firstPendingText: string | null = null;
+  for (const entry of entries) {
+    if (entry.status === "completed") {
+      done += 1;
+    } else if (entry.status === "in_progress" && inProgressText === null) {
+      inProgressText = entry.text;
+    } else if (entry.status === "pending" && firstPendingText === null) {
+      firstPendingText = entry.text;
+    }
+  }
+  const ratio = total > 0 ? done / total : 0;
+  const allDone = total > 0 && done === total;
+  const currentStep = allDone ? null : (inProgressText ?? firstPendingText ?? entries[total - 1]?.text ?? null);
+  return { total, done, ratio, allDone, currentStep };
+}
+
+/**
+ * Returns the active running turn's latest non-empty plan item for the above-composer `PlanDock`.
+ * Once the turn settles, the plan archives into that turn's timeline (`ProcessGroup` / `Worked for …`).
+ */
+export function activePlanOf(
+  turns: readonly Turn[],
+  items: readonly Item[],
+): { item: ItemOf<"plan">; turn: Turn } | null {
+  if (turns.length === 0 || items.length === 0) return null;
+  let latest = turns[0] as Turn;
+  for (let i = 1; i < turns.length; i++) {
+    const cand = turns[i] as Turn;
+    if (cand.index >= latest.index) latest = cand;
+  }
+  if (latest.status !== "running") return null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i] as Item;
+    if (it.kind === "plan" && it.turnId === latest.id && it.entries.length > 0) {
+      return { item: it, turn: latest };
+    }
+  }
+  return null;
 }
 
 /** Character offsets remain stable as lines arrive, even when adjacent lines have identical text. */

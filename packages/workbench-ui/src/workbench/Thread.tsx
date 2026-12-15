@@ -72,6 +72,7 @@ import {
   formatToolInput,
   type OptimisticSend,
   type ProcessStep,
+  planProgress,
   sameEntry,
   shouldShowTurnStatus,
   type ToolCallItem,
@@ -87,6 +88,7 @@ import {
   resolveToolPathTarget,
   toWorkspaceCandidates,
 } from "./model/file-navigation.ts";
+import { PlanChecklist } from "./PlanDock.tsx";
 import { hasRichUserMarkdown, UserMessageContent } from "./UserMessageContent.tsx";
 import { useMessageTap } from "./use-message-tap.ts";
 
@@ -1872,6 +1874,7 @@ function ProcessGroup({
       const prefix = `thread:${actions.agent.id}:`;
       const hasOpenChild = e.steps.some((step) => {
         if (step.k === "think") return openMap[`${prefix}think:${step.id}`] === true;
+        if (step.k === "plan") return false;
         if (openMap[`${prefix}tool:${step.id}`] === true) return true;
         if (step.item.diffs.length > 0) {
           const diffPrefix = `${prefix}diff:${step.id}:`;
@@ -1944,12 +1947,26 @@ function ProcessGroup({
   // When expanding into the full step list (`open === true`), hand off immediately without duplicating the spotlight row.
   const renderedSpotlight = open ? [] : spotlightSteps.length > 0 ? spotlightSteps : lastSpotlightRef.current;
 
-  const isPureReasoning = e.stats.stepCount === 0;
+  const archivedPlan = useMemo(() => {
+    for (let i = e.steps.length - 1; i >= 0; i--) {
+      const step = e.steps[i];
+      if (step?.k === "plan") return step.item;
+    }
+    return null;
+  }, [e.steps]);
+  const planDigest = archivedPlan
+    ? (() => {
+        const p = planProgress(archivedPlan.entries);
+        return p.total > 0 ? t("plan.summary", { done: p.done, total: p.total }) : "";
+      })()
+    : "";
+  const isPureReasoning = e.stats.stepCount === 0 && !archivedPlan;
   const countsDigest = formatWorkCounts(t, e.stats);
+  const workDigest = [countsDigest, planDigest].filter(Boolean).join(" · ");
   let primaryTitle: string;
   let secondaryDigest: string;
   if (e.active) {
-    primaryTitle = isPureReasoning ? (e.live ? t("think.live") : t("think.doneShort")) : countsDigest;
+    primaryTitle = isPureReasoning ? (e.live ? t("think.live") : t("think.doneShort")) : workDigest;
     secondaryDigest = isPureReasoning && e.reasoningCount > 1 ? t("think.n", { n: e.reasoningCount }) : "";
   } else if (isPureReasoning) {
     primaryTitle =
@@ -1957,9 +1974,9 @@ function ProcessGroup({
     secondaryDigest = e.reasoningCount > 1 ? t("think.n", { n: e.reasoningCount }) : "";
   } else if (e.seconds !== null) {
     primaryTitle = t("turn.worked", { dur: formatHumanDuration(t, e.seconds) });
-    secondaryDigest = countsDigest;
+    secondaryDigest = workDigest;
   } else {
-    primaryTitle = countsDigest || t("tool.process");
+    primaryTitle = workDigest || t("tool.process");
     secondaryDigest = "";
   }
 
@@ -1974,6 +1991,8 @@ function ProcessGroup({
         findState={itemFindState(step.id, meta)}
         autoExpandKey={itemAutoExpandKey(step.id, meta)}
       />
+    ) : step.k === "plan" ? (
+      <Plan key={step.id} item={step.item} fresh={isFresh} findState={itemFindState(step.id, meta)} nested />
     ) : (
       <Think
         key={step.id}
@@ -2046,73 +2065,80 @@ function ProcessGroup({
 
 function Plan({
   item,
+  agentId,
   fresh,
   findState,
+  autoExpandKey,
+  nested = false,
 }: {
   item: ItemOf<"plan">;
+  agentId?: string | undefined;
   fresh: boolean;
   findState?: "active" | "match" | undefined;
+  autoExpandKey?: string | null | undefined;
+  nested?: boolean;
 }) {
   const t = useT();
-  const total = item.entries.length;
-  const done = item.entries.filter((x) => x.status === "completed").length;
-  const ratio = total > 0 ? done / total : 0;
-  const prevStatusesRef = useRef<string[] | null>(null);
-  const prevStatuses = prevStatusesRef.current;
-  useEffect(() => {
-    prevStatusesRef.current = item.entries.map((x) => x.status);
-  }, [item.entries]);
+  const [open, toggle] = useFindAwareOpen(agentId ?? item.agentId, `plan:${item.id}`, false, autoExpandKey);
+  const { total, done, ratio, allDone } = planProgress(item.entries);
+  if (total === 0) return null;
 
-  return (
-    <section
-      className="plan"
-      aria-label={t("plan.title")}
-      data-find-entry={item.id}
-      data-find-hit={findState}
-      data-fresh={fresh ? "true" : undefined}
-      data-complete={total > 0 && done === total ? "true" : undefined}
-    >
-      <h5>
-        <span className="act-ico">
-          <ThreadIcon kind="plan" done={total > 0 && done === total} />
-        </span>
-        <span>{t("plan.title")}</span>
-        <span className="plan-count num">
-          {done}/{total}
-        </span>
-        {total > 0 ? (
+  if (nested) {
+    return (
+      <section
+        className="plan"
+        aria-label={t("plan.title")}
+        data-nested="true"
+        data-find-entry={item.id}
+        data-find-hit={findState}
+        data-fresh={fresh ? "true" : undefined}
+        data-complete={allDone ? "true" : undefined}
+      >
+        <h5>
+          <span className="act-ico">
+            <ThreadIcon kind="plan" done={allDone} />
+          </span>
+          <span>{t("plan.title")}</span>
+          <span className="plan-count num">
+            {done}/{total}
+          </span>
           <span className="plan-progress" aria-hidden="true">
             <span className="plan-progress-fill" style={{ transform: `scaleX(${ratio})` }} />
           </span>
-        ) : null}
-      </h5>
-      <ul className="todo">
-        {(() => {
-          const seenEntries = new Map<string, number>();
-          return item.entries.map((x, i) => {
-            const justDone = x.status === "completed" && prevStatuses !== null && prevStatuses[i] !== "completed";
-            const count = (seenEntries.get(x.text) ?? 0) + 1;
-            seenEntries.set(x.text, count);
-            const planEntryKey = count === 1 ? x.text : `${x.text}#${count}`;
-            return (
-              <li
-                key={planEntryKey}
-                className={x.status === "completed" ? "done" : x.status === "in_progress" ? "cur" : ""}
-                data-just-done={justDone ? "true" : undefined}
-              >
-                <span className="bx">
-                  {x.status === "completed" ? (
-                    <Icon name="check" />
-                  ) : x.status === "in_progress" ? (
-                    <span className="bx-pulse" aria-hidden="true" />
-                  ) : null}
-                </span>
-                <span className="todo-txt">{x.text}</span>
-              </li>
-            );
-          });
-        })()}
-      </ul>
+        </h5>
+        <PlanChecklist entries={item.entries} />
+      </section>
+    );
+  }
+
+  return (
+    <section
+      className="plan is-archived"
+      aria-label={t("plan.title")}
+      data-open={open ? "true" : undefined}
+      data-find-entry={item.id}
+      data-find-hit={findState}
+      data-fresh={fresh ? "true" : undefined}
+      data-complete={allDone ? "true" : undefined}
+    >
+      <button type="button" className="act-line plan-head" aria-expanded={open} onClick={toggle}>
+        <span className="act-ico">
+          <ThreadIcon kind="plan" done={allDone} />
+        </span>
+        <span className="plan-label">{t("plan.title")}</span>
+        <span className="plan-count num">
+          {done}/{total}
+        </span>
+        <span className="plan-progress" aria-hidden="true">
+          <span className="plan-progress-fill" style={{ transform: `scaleX(${ratio})` }} />
+        </span>
+        <span className="act-trail">
+          <Icon name="chev" cls="chv xs" />
+        </span>
+      </button>
+      <Collapsible open={open} className="act-collapse">
+        <PlanChecklist entries={item.entries} />
+      </Collapsible>
     </section>
   );
 }
@@ -3668,7 +3694,15 @@ const EntryView = memo(
           />
         );
       case "plan":
-        return <Plan item={e.item} fresh={fresh} findState={findState} />;
+        return (
+          <Plan
+            item={e.item}
+            agentId={actions.agent.id}
+            fresh={fresh}
+            findState={findState}
+            autoExpandKey={findAutoExpandKey}
+          />
+        );
       case "approval":
         return (
           <Approval
@@ -4048,7 +4082,7 @@ export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VI
     case "live":
       return 42;
     case "plan":
-      return Math.min(360, 44 + unit.entry.item.entries.length * (narrow ? 32 : 28));
+      return 40;
     case "approval":
     case "question":
       return narrow ? 156 : 132;

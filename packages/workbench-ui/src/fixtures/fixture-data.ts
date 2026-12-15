@@ -2307,6 +2307,18 @@ function conversations(now: number, list: Agent[]): Record<string, FixtureConver
     .turn("running", sc, null)
     .add(user("验证虚拟列表滚动修复：长对话跳到最新时不应抖动。"), sc)
     .add(
+      {
+        kind: "plan",
+        entries: [
+          { text: "复现长对话回跳与锚点抖动路径", status: "completed" },
+          { text: "运行 virtual-list 回归单测并核对测量时序", status: "in_progress" },
+          { text: "检查宽屏、平板与手机端滚动吸底表现", status: "pending" },
+          { text: "汇总验证结果并清理临时状态", status: "pending" },
+        ],
+      },
+      sc + 5_000,
+    )
+    .add(
       tool("call-sc1", "execute", "pnpm vitest --run virtual-list", { status: "running", output: "RUN  v4.1.11\n" }),
       sc + 20_000,
     )
