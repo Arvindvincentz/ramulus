@@ -1029,7 +1029,9 @@ export function useThreadScroll({
     const onDisclosure = (event: MouseEvent) => {
       if (!stickyRef.current || !(event.target instanceof Element)) return;
       disclosureRef.current = null;
-      const trigger = event.target.closest('button:is(.compact-pill, .act-line, .tool)[aria-expanded="false"]');
+      const trigger = event.target.closest(
+        'button:is(.compact-pill, .act-line, .tool, .q-answered-sum)[aria-expanded="false"]',
+      );
       if (!trigger) return;
       const viewport = el.getBoundingClientRect();
       const offset = (trigger.getBoundingClientRect().top - viewport.top) / threadScrollScale(el, viewport.height);

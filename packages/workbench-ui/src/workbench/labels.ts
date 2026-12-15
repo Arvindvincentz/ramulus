@@ -4,11 +4,17 @@ import { joinLocalizedClauses, type MessageKey } from "@ramulus/i18n/runtime";
 import { useMemo } from "react";
 import { useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
+import type { WorkStats } from "./model/entries.ts";
 
 export const stateKey = (s: AgentState) => `state.${s}` as MessageKey;
 export const attentionKey = (a: AttentionKind) => `attn.${a}` as MessageKey;
 export const verbKey = (k: ToolKind) => `tool.verb.${k}` as MessageKey;
 export const countKey = (k: ToolKind) => `tool.n.${k}` as MessageKey;
+
+/** Formats concise single-line execution summary text (e.g. `Read 1 file · Edited 1 file · Ran 1 command`). */
+export function formatWorkCounts(t: ReturnType<typeof useT>, stats: Pick<WorkStats, "counts">): string {
+  return stats.counts.map((c) => t(countKey(c.kind), { n: c.n })).join(" · ");
+}
 
 /** Compact tabular clock for live running timers: `0s`, `42s`, `1m 05s`, `15m 29s`, `1h 04m`. */
 export function formatCompactDuration(seconds: number): string {

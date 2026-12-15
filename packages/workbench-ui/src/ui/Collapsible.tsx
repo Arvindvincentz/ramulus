@@ -18,8 +18,11 @@ export function Collapsible({
 }) {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(open);
+  const [settled, setSettled] = useState(open);
   const openRef = useRef(open);
   openRef.current = open;
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
 
   // Mount synchronously when opening so screen readers and tests see content immediately.
   if (open && !mounted) {
@@ -29,23 +32,32 @@ export function Collapsible({
   useEffect(() => {
     const reduced = prefersReducedMotion();
     if (open) {
-      if (reduced) {
+      if (reduced || shownRef.current) {
         setShown(true);
+        setSettled(true);
         return;
       }
+      setSettled(false);
       // Two rAFs guarantee the browser commits `0fr` before transitioning to `1fr`.
       let raf2: number | null = null;
+      let settleTimer: ReturnType<typeof setTimeout> | null = null;
       const raf1 = requestAnimationFrame(() => {
         raf2 = requestAnimationFrame(() => {
-          if (openRef.current) setShown(true);
+          if (!openRef.current) return;
+          setShown(true);
+          settleTimer = setTimeout(() => {
+            if (openRef.current) setSettled(true);
+          }, COLLAPSE_FALLBACK_MS);
         });
       });
       return () => {
         cancelAnimationFrame(raf1);
         if (raf2 !== null) cancelAnimationFrame(raf2);
+        if (settleTimer !== null) clearTimeout(settleTimer);
       };
     }
 
+    setSettled(false);
     setShown(false);
     if (reduced) {
       setMounted(false);
@@ -63,12 +75,13 @@ export function Collapsible({
     <div
       className={`collapsible${className ? ` ${className}` : ""}`}
       data-open={shown ? "true" : "false"}
+      data-settled={settled ? "true" : undefined}
       aria-hidden={!open || undefined}
       inert={!open ? true : undefined}
       onTransitionEnd={(e) => {
-        if (!open && e.target === e.currentTarget && e.propertyName === "grid-template-rows") {
-          setMounted(false);
-        }
+        if (e.target !== e.currentTarget || e.propertyName !== "grid-template-rows") return;
+        if (open) setSettled(true);
+        else setMounted(false);
       }}
     >
       <div className={`collapsible-inner${innerClassName ? ` ${innerClassName}` : ""}`}>{children}</div>

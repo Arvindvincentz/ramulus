@@ -789,6 +789,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "thread.compactAfter": "To {n} tokens",
   "thread.compactRange": "{before} → {after} tokens",
   "think.doneShort": "Reasoning",
+  "think.n": "{n, plural, one {# thought} other {# thoughts}}",
   "duration.s": "{s}s",
   "duration.m": "{m}m",
   "duration.ms": "{m}m {s}s",

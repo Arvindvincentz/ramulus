@@ -1038,7 +1038,9 @@ describe("Companion mode UX overhaul regressions", () => {
       includePrompt: true,
       isLive: false,
     });
-    const toolEntries = built.flatMap((e) => (e.k === "tools" ? e.items : []));
+    const toolEntries = built.flatMap((e) =>
+      e.k === "tool" ? [e.item] : e.k === "process" ? e.steps.flatMap((s) => (s.k === "tool" ? [s.item] : [])) : [],
+    );
     expect(toolEntries[0]?.toolKind).toBe("read");
     expect(toolEntries[0]?.title).toBe("SOUL.md");
     expect(toolEntries[0]?.locations?.[0]?.path).toBe("SOUL.md");
@@ -1532,7 +1534,9 @@ describe("Companion mode UX overhaul regressions", () => {
     }
 
     // 2. Every shell tool call avoids duplicating the raw command into `toolInputPreview`.
-    const toolItems = withoutPub.flatMap((e) => (e.k === "tools" ? e.items : []));
+    const toolItems = withoutPub.flatMap((e) =>
+      e.k === "tool" ? [e.item] : e.k === "process" ? e.steps.flatMap((s) => (s.k === "tool" ? [s.item] : [])) : [],
+    );
     expect(toolItems).toHaveLength(4);
     for (const tool of toolItems) {
       expect(toolInputPreview(tool), `expected no duplicated arg preview for ${tool.title}`).toBeNull();
@@ -1608,7 +1612,9 @@ describe("Companion mode UX overhaul regressions", () => {
       steps: extWsNorm.steps,
       companionWorkspacePath: "/Volumes/Data/dev/home/companions/ramulus",
     });
-    const extTools = extEntries.flatMap((e) => (e.k === "tools" ? e.items : []));
+    const extTools = extEntries.flatMap((e) =>
+      e.k === "tool" ? [e.item] : e.k === "process" ? e.steps.flatMap((s) => (s.k === "tool" ? [s.item] : [])) : [],
+    );
     expect(extTools[0]?.title).toBe("cat .agents/skills/ramulus-companion-main/SKILL.md && cat SOUL.md");
   });
 });

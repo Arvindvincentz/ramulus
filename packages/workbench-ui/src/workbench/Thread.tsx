@@ -1,6 +1,6 @@
-// Conversation entries: user · prose · think · tools · plan · approval · question · fail · note ·
-// unknownTurn · live, plus 3-level collapsible turn execution traces (`Worked for ...` → commentary &
-// step clusters → individual commands, tools, reasoning & inline diffs) with bespoke animated icons.
+// Conversation entries: user · prose · think · tool · process · plan · approval · question · fail · note ·
+// unknownTurn · live — a unified 2-level model where contiguous reasoning/tool runs of 2+ steps share one
+// chronological ProcessGroup (compact live spotlight → settled summary, 1-click flat timeline) with bespoke icons.
 import {
   type Agent,
   type AttachmentRef,
@@ -61,7 +61,7 @@ import { extractGoalCommand, formatGoalDuration } from "./GoalDock.tsx";
 import { InlineDiff } from "./InlineDiff.tsx";
 import { agentKey } from "./keys.ts";
 import { LazyComposerEditor as ComposerEditor, type ComposerEditorHandle } from "./LazyComposerEditor.tsx";
-import { countKey, formatCompactDuration, formatHumanDuration, verbKey } from "./labels.ts";
+import { formatCompactDuration, formatHumanDuration, formatWorkCounts, verbKey } from "./labels.ts";
 import { approvalGuidanceKey, localizePermissionOption } from "./model/approval-guidance.ts";
 import { isCodemodeToolCall } from "./model/codemode.ts";
 import {
@@ -69,9 +69,9 @@ import {
   diffCounts,
   type Entry,
   entryKey,
-  type FoldBlock,
   formatToolInput,
   type OptimisticSend,
+  type ProcessStep,
   sameEntry,
   shouldShowTurnStatus,
   type ToolCallItem,
@@ -310,12 +310,12 @@ function escapeFindAttr(value: string): string {
 function entryContainsId(entry: Entry, targetId: string): boolean {
   if (entry.id === targetId) return true;
   switch (entry.k) {
-    case "tools":
-      return entry.items.some((it) => it.id === targetId);
+    case "process":
+      return entry.steps.some((step) => step.id === targetId);
     case "delegation":
       return entry.items.some((it) => it.id === targetId);
-    case "fold":
-      return entry.entries.some((sub) => entryContainsId(sub, targetId));
+    case "subagent":
+      return entry.items.some((it) => it.id === targetId);
     default:
       return false;
   }
@@ -354,38 +354,29 @@ function findStateOfEntry(entry: Entry, meta: ThreadMeta): "active" | "match" | 
   if (meta.activeFindEntryId && entryContainsId(entry, meta.activeFindEntryId)) return "active";
   if (meta.findMatchEntryIds && meta.findMatchEntryIds.size > 0) {
     if (meta.findMatchEntryIds.has(entry.id)) return "match";
-    if (entry.k === "tools" && entry.items.some((it) => meta.findMatchEntryIds?.has(it.id))) return "match";
+    if (entry.k === "process" && entry.steps.some((step) => meta.findMatchEntryIds?.has(step.id))) return "match";
     if (entry.k === "delegation" && entry.items.some((it) => meta.findMatchEntryIds?.has(it.id))) return "match";
-    if (entry.k === "fold" && entry.entries.some((sub) => findStateOfEntry(sub, meta) !== undefined)) return "match";
+    if (entry.k === "subagent" && entry.items.some((it) => meta.findMatchEntryIds?.has(it.id))) return "match";
   }
   return undefined;
 }
 
 function findSubSignature(entry: Entry, meta: ThreadMeta): string {
-  if (entry.k !== "tools" && entry.k !== "fold" && entry.k !== "delegation") return "";
+  if (entry.k !== "process" && entry.k !== "delegation") return "";
   if (!meta.activeFindEntryId && !meta.findMatchEntryIds?.size && !meta.findAutoExpandEntryIds?.size) return "";
   const parts: string[] = [];
-  const visit = (cur: Entry) => {
-    if (cur.k === "tools") {
-      for (const it of cur.items) {
-        const st = itemFindState(it.id, meta);
-        const ax = itemAutoExpandKey(it.id, meta);
-        if (st || ax) parts.push(`${it.id}:${st ?? ""}:${ax ?? ""}`);
-      }
-    } else if (cur.k === "delegation") {
-      for (const it of cur.items) {
-        const st = itemFindState(it.id, meta);
-        if (st) parts.push(`${it.id}:${st}`);
-      }
-    } else if (cur.k === "fold") {
-      for (const sub of cur.entries) visit(sub);
-    } else {
-      const st = itemFindState(cur.id, meta);
-      const ax = itemAutoExpandKey(cur.id, meta);
-      if (st || ax) parts.push(`${cur.id}:${st ?? ""}:${ax ?? ""}`);
+  if (entry.k === "process") {
+    for (const step of entry.steps) {
+      const st = itemFindState(step.id, meta);
+      const ax = itemAutoExpandKey(step.id, meta);
+      if (st || ax) parts.push(`${step.id}:${st ?? ""}:${ax ?? ""}`);
     }
-  };
-  visit(entry);
+  } else {
+    for (const it of entry.items) {
+      const st = itemFindState(it.id, meta);
+      if (st) parts.push(`${it.id}:${st}`);
+    }
+  }
   return parts.join("|");
 }
 
@@ -396,18 +387,26 @@ function Elapsed({ since, cls }: { since: number; cls: string }) {
   return <span className={cls}>{formatCompactDuration(secs)}</span>;
 }
 
-/** Granular disclosure subscription: toggling one item re-renders ONLY that single item. */
-function useThreadOpen(agentId: string, id: string, dflt = false): [boolean, () => void] {
+/** Raw persisted disclosure state (`undefined` = untouched default) for a single thread key. */
+function useThreadOpenState(agentId: string, id: string): [boolean | undefined, (next: boolean) => void] {
   const api = useShell();
   const key = `thread:${agentId}:${id}`;
-  const open = useUi((s) => s.open[key] ?? dflt);
-  const toggle = useCallback(
-    () =>
+  const stored = useUi((s) => s.open[key]);
+  const setStored = useCallback(
+    (next: boolean) =>
       api.ui.getState().set((s) => ({
-        open: { ...s.open, [key]: !(s.open[key] ?? dflt) },
+        open: { ...s.open, [key]: next },
       })),
-    [api, key, dflt],
+    [api, key],
   );
+  return [stored, setStored];
+}
+
+/** Granular disclosure subscription: toggling one item re-renders ONLY that single item. */
+function useThreadOpen(agentId: string, id: string, dflt = false): [boolean, () => void] {
+  const [stored, setStored] = useThreadOpenState(agentId, id);
+  const open = stored ?? dflt;
+  const toggle = useCallback(() => setStored(!open), [open, setStored]);
   return [open, toggle];
 }
 
@@ -498,12 +497,7 @@ function stripLeadingVerb(title: string, verb: string): string {
   return trimmed;
 }
 
-/** Formats concise single-line execution summary text (e.g. `Read 1 file · Edit 1 file · Run 1 command`). */
-function formatWorkCounts(t: ReturnType<typeof useT>, stats: WorkStats): string {
-  return stats.counts.map((c) => t(countKey(c.kind), { n: c.n })).join(" · ");
-}
-
-/** Inline diff summary chips shared by Level-0 work rows and Level-2 step clusters. */
+/** Inline diff summary chips shared by ProcessGroup headers. */
 function WorkBadges({ stats }: { stats: WorkStats }) {
   const hasDiff = stats.diffStats.add > 0 || stats.diffStats.del > 0;
   if (!hasDiff) return null;
@@ -1387,8 +1381,14 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
     }
     return out;
   }, [actions, item.diffs.length, item.locations, running, workspaces]);
-  const expandable = !!(item.detailOmitted || item.output || item.input != null || item.locations.length > 0);
-  const rendersStandaloneDiffs = !isCodemode && item.diffs.length > 0 && !running;
+  const expandable = !!(
+    item.detailOmitted ||
+    item.output ||
+    item.input != null ||
+    item.locations.length > 0 ||
+    item.diffs.length > 0
+  );
+  const rendersStandaloneDiffs = !isCodemode && item.diffs.length > 0 && !running && !failed;
   const detailHydration = useItemDetailHydration(
     item.id,
     Boolean(open && !running && !rendersStandaloneDiffs && item.detailOmitted && actions.loadItemDetail),
@@ -1622,6 +1622,42 @@ const ToolRowBody = memo(function ToolRowBody({ item, actions, live, fresh, find
             ) : null}
             {formattedInput && !isExec ? <ToolJsonInput text={formattedInput} /> : null}
             {renderedOutput ? <AnsiOutput text={renderedOutput} /> : null}
+            {item.diffs.length > 0 && !running
+              ? groupDiffsByPath(item.diffs).map((g) => {
+                  const target = resolveToolPathTarget(
+                    g.primary.path,
+                    g.primary.external,
+                    actions.agent.workspaceId,
+                    workspaces,
+                  );
+                  return (
+                    <InlineDiff
+                      key={`${item.id}:detail-diff:${g.path}`}
+                      diff={g.primary}
+                      diffs={g.all}
+                      onOpenFull={
+                        target && !target.hostFs
+                          ? () => {
+                              if (target.crossWorkspace) actions.openDiff(target.path, target.workspaceId);
+                              else actions.openDiff(target.path);
+                            }
+                          : undefined
+                      }
+                      onOpenAtLine={
+                        target
+                          ? (line) => {
+                              if (target.crossWorkspace) {
+                                actions.openFile(target.path, line, { workspaceId: target.workspaceId });
+                              } else {
+                                actions.openFile(target.path, line);
+                              }
+                            }
+                          : undefined
+                      }
+                    />
+                  );
+                })
+              : null}
             <ItemDetailHydrationBar
               pending={detailHydration.pending}
               error={detailHydration.error}
@@ -1689,10 +1725,13 @@ function ThinkStreamBody({
   );
 }
 
+type ThinkEntryLike = Pick<Extract<Entry, { k: "think" }>, "id" | "item" | "seconds" | "preview">;
+
 type ThinkProps = {
-  e: Extract<Entry, { k: "think" }>;
+  e: ThinkEntryLike;
   actions: ThreadActions;
   fresh: boolean;
+  nested?: boolean | undefined;
   findState?: "active" | "match" | undefined;
   autoExpandKey?: string | null | undefined;
 };
@@ -1714,9 +1753,10 @@ const ThinkBody = memo(function ThinkBody({
   item,
   actions,
   fresh,
+  nested,
   findState,
   autoExpandKey,
-}: ThinkProps & { item: Extract<Entry, { k: "think" }>["item"] }) {
+}: ThinkProps & { item: ThinkEntryLike["item"] }) {
   const t = useT();
   const [o, toggle] = useFindAwareOpen(actions.agent.id, `think:${e.id}`, false, autoExpandKey);
   const live = item.streaming;
@@ -1731,8 +1771,11 @@ const ThinkBody = memo(function ThinkBody({
       const text = stripMarkdownLine(row.text);
       if (text) cleaned.push({ offset: row.offset, text });
     }
-    return cleaned.slice(-2);
-  }, [item.text, live, o]);
+    const slice = cleaned.slice(-2);
+    // Avoid echoing the exact same single line already displayed in `.act-preview` on the header row.
+    if (slice.length === 1 && slice[0]?.text === preview) return [];
+    return slice;
+  }, [item.text, live, o, preview]);
   const lastPeekRef = useRef(livePeek);
   if (livePeek.length > 0) lastPeekRef.current = livePeek;
   const shownPeek = livePeek.length > 0 ? livePeek : lastPeekRef.current;
@@ -1743,7 +1786,7 @@ const ThinkBody = memo(function ThinkBody({
       : t("think.doneShort");
   return (
     <div
-      className="m tight"
+      className={nested ? "think-wrap" : "m tight"}
       data-find-entry={e.id}
       data-find-hit={findState}
       data-live={live ? "true" : undefined}
@@ -1763,7 +1806,9 @@ const ThinkBody = memo(function ThinkBody({
           <ActivityLabel active={live}>{heading}</ActivityLabel>
         </span>
         {!o && preview ? <span className="act-preview ell">{preview}</span> : null}
-        <Icon name="chev" cls="chv xs" />
+        <span className="act-trail">
+          <Icon name="chev" cls="chv xs" />
+        </span>
       </button>
       <Collapsible open={livePeek.length > 0} className="peek-collapse">
         {shownPeek.length > 0 ? (
@@ -1787,7 +1832,16 @@ const ThinkBody = memo(function ThinkBody({
   );
 });
 
-function Tools({
+/**
+ * Unified 2-level process group for any contiguous run of 2+ reasoning/tool steps.
+ * - While active: renders a calm categorized summary header + compact live spotlight of the active
+ *   frontier step(s) (zero redundant wrapper for single tools, zero 30-row tower).
+ * - On click: expands directly into the flat chronological timeline of Think / ToolRow / DiffRow
+ *   steps (maximum 2 clicks to any output/diff/reasoning; zero second-level StepCluster nesting).
+ * - On settle: keeps the exact same component & key in place, smoothly tucks the spotlight shut
+ *   (or keeps open if the user was reading an expanded step inside it).
+ */
+function ProcessGroup({
   e,
   actions,
   meta,
@@ -1795,165 +1849,195 @@ function Tools({
   findState,
   autoExpandKey,
 }: {
-  e: Extract<Entry, { k: "tools" }>;
+  e: Extract<Entry, { k: "process" }>;
   actions: ThreadActions;
   meta: ThreadMeta;
   fresh: boolean;
   findState?: "active" | "match" | undefined;
   autoExpandKey?: string | null | undefined;
 }) {
+  const api = useShell();
   const t = useT();
-  // A sequential tool batch has idle gaps between calls. Choose its default on
-  // first display so a status change never opens or closes the reader's list.
-  const initiallyLive = useRef(e.live).current;
-  const [o, toggle] = useFindAwareOpen(actions.agent.id, `tools:${e.id}`, initiallyLive, autoExpandKey);
-  const summaryText = formatWorkCounts(t, e.stats);
-  const label = e.live ? t("tool.running", { what: summaryText }) : summaryText;
+  const [storedOpen, setStoredOpen] = useThreadOpenState(actions.agent.id, e.id);
+  const [suppressedKey, setSuppressedKey] = useState<string | null>(null);
+  const [keepOpenOnSettle, setKeepOpenOnSettle] = useState(false);
+  const prevActiveRef = useRef(e.active);
 
-  // Track which tool call IDs existed on first sight of this group so newly spawned calls glide in once,
-  // then retire into `seenTools` so virtualizer remounts never replay `tool-row-in`.
-  const seenToolsRef = useRef<Set<string> | null>(null);
-  if (seenToolsRef.current === null) {
-    seenToolsRef.current = new Set(e.items.map((x) => x.id));
+  // If the user opened any step inside the live spotlight and the segment settles, keep this group
+  // open so the tool output, diff, or reasoning they are reading never slams shut in their face.
+  if (prevActiveRef.current && !e.active) {
+    prevActiveRef.current = false;
+    if (storedOpen === undefined && !keepOpenOnSettle) {
+      const openMap = api.ui.getState().open;
+      const prefix = `thread:${actions.agent.id}:`;
+      const hasOpenChild = e.steps.some((step) => {
+        if (step.k === "think") return openMap[`${prefix}think:${step.id}`] === true;
+        if (openMap[`${prefix}tool:${step.id}`] === true) return true;
+        if (step.item.diffs.length > 0) {
+          const diffPrefix = `${prefix}diff:${step.id}:`;
+          return Object.keys(openMap).some((k) => k.startsWith(diffPrefix) && openMap[k] === true);
+        }
+        return false;
+      });
+      if (hasOpenChild) setKeepOpenOnSettle(true);
+    }
+  } else {
+    prevActiveRef.current = e.active;
   }
-  const seenTools = seenToolsRef.current;
-  const unseenToolIds = useMemo(
-    () => e.items.filter((x) => !seenTools.has(x.id)).map((x) => x.id),
-    [e.items, seenTools],
+
+  const effectiveKey = autoExpandKey ?? null;
+  const autoOpen = effectiveKey !== null && suppressedKey !== effectiveKey;
+  const baseOpen = storedOpen !== undefined ? storedOpen : keepOpenOnSettle;
+  const open = baseOpen || autoOpen;
+  const explicitlyCollapsed = storedOpen === false && !autoOpen;
+  const showSpotlight = e.active && !open && !explicitlyCollapsed;
+
+  const toggle = useCallback(() => {
+    if (autoOpen && !baseOpen) {
+      setSuppressedKey(effectiveKey);
+      return;
+    }
+    if (suppressedKey !== null) setSuppressedKey(null);
+    const next = !open;
+    if (!next && keepOpenOnSettle) setKeepOpenOnSettle(false);
+    setStoredOpen(next);
+  }, [autoOpen, baseOpen, effectiveKey, keepOpenOnSettle, open, setStoredOpen, suppressedKey]);
+
+  // Track which step IDs existed on first sight so newly spawned steps glide in once,
+  // then retire into `seenSteps` so virtualizer remounts never replay entrance animations.
+  const seenStepsRef = useRef<Set<string> | null>(null);
+  if (seenStepsRef.current === null) {
+    seenStepsRef.current = new Set(e.steps.map((s) => s.id));
+  }
+  const seenSteps = seenStepsRef.current;
+  const unseenStepIds = useMemo(
+    () => e.steps.filter((s) => !seenSteps.has(s.id)).map((s) => s.id),
+    [e.steps, seenSteps],
   );
-  const [, setSeenToolsEpoch] = useState(0);
+  const [, setSeenStepsEpoch] = useState(0);
   useEffect(() => {
-    if (unseenToolIds.length === 0) return;
+    if (unseenStepIds.length === 0) return;
     const timer = setTimeout(() => {
       let added = false;
-      for (const id of unseenToolIds) {
-        if (!seenTools.has(id)) {
-          seenTools.add(id);
+      for (const id of unseenStepIds) {
+        if (!seenSteps.has(id)) {
+          seenSteps.add(id);
           added = true;
         }
       }
-      if (added) setSeenToolsEpoch((v) => v + 1);
+      if (added) setSeenStepsEpoch((v) => v + 1);
     }, 320);
     return () => clearTimeout(timer);
-  }, [seenTools, unseenToolIds]);
+  }, [seenSteps, unseenStepIds]);
 
-  // Single standalone completed tool renders directly on 1 crisp line (avoid redundant wrapper).
-  if (!initiallyLive && e.items.length === 1 && e.items[0]) {
-    const single = e.items[0];
-    return (
-      <div className="m tight" data-fresh={fresh ? "true" : undefined}>
-        <ToolRow
-          item={single}
-          actions={actions}
-          live={e.live}
-          findState={itemFindState(single.id, meta)}
-          autoExpandKey={itemAutoExpandKey(single.id, meta)}
-        />
-      </div>
+  const spotlightSteps = useMemo(() => {
+    if (!showSpotlight) return [];
+    const running = e.steps.filter(
+      (s) => (s.k === "tool" && s.item.status === "running") || (s.k === "think" && s.item.streaming),
     );
+    if (running.length > 0) return running.slice(-3);
+    const last = e.steps[e.steps.length - 1];
+    return last ? [last] : [];
+  }, [e.steps, showSpotlight]);
+  const lastSpotlightRef = useRef(spotlightSteps);
+  if (spotlightSteps.length > 0) lastSpotlightRef.current = spotlightSteps;
+  // When expanding into the full step list (`open === true`), hand off immediately without duplicating the spotlight row.
+  const renderedSpotlight = open ? [] : spotlightSteps.length > 0 ? spotlightSteps : lastSpotlightRef.current;
+
+  const isPureReasoning = e.stats.stepCount === 0;
+  const countsDigest = formatWorkCounts(t, e.stats);
+  let primaryTitle: string;
+  let secondaryDigest: string;
+  if (e.active) {
+    primaryTitle = isPureReasoning ? (e.live ? t("think.live") : t("think.doneShort")) : countsDigest;
+    secondaryDigest = isPureReasoning && e.reasoningCount > 1 ? t("think.n", { n: e.reasoningCount }) : "";
+  } else if (isPureReasoning) {
+    primaryTitle =
+      e.seconds !== null ? t("think.doneDur", { dur: formatHumanDuration(t, e.seconds) }) : t("think.doneShort");
+    secondaryDigest = e.reasoningCount > 1 ? t("think.n", { n: e.reasoningCount }) : "";
+  } else if (e.seconds !== null) {
+    primaryTitle = t("turn.worked", { dur: formatHumanDuration(t, e.seconds) });
+    secondaryDigest = countsDigest;
+  } else {
+    primaryTitle = countsDigest || t("tool.process");
+    secondaryDigest = "";
   }
+
+  const renderStep = (step: ProcessStep, isFresh: boolean) =>
+    step.k === "tool" ? (
+      <ToolRow
+        key={step.id}
+        item={step.item}
+        actions={actions}
+        live={step.item.status === "running"}
+        fresh={isFresh}
+        findState={itemFindState(step.id, meta)}
+        autoExpandKey={itemAutoExpandKey(step.id, meta)}
+      />
+    ) : (
+      <Think
+        key={step.id}
+        e={step}
+        actions={actions}
+        fresh={isFresh}
+        nested
+        findState={itemFindState(step.id, meta)}
+        autoExpandKey={itemAutoExpandKey(step.id, meta)}
+      />
+    );
 
   return (
     <div
-      className="m tight"
-      data-find-entry={!o ? e.id : undefined}
-      data-find-hit={!o ? findState : undefined}
+      className="m tight turn-group"
+      data-turn-process=""
+      data-active={e.active ? "true" : undefined}
       data-live={e.live ? "true" : undefined}
+      data-open={open ? "true" : undefined}
+      data-find-entry={!open ? e.id : undefined}
+      data-find-hit={!open ? findState : undefined}
       data-fresh={fresh ? "true" : undefined}
     >
       <button
         ref={e.live ? trackMotionVisibility : undefined}
         type="button"
-        className={`act-line${e.live ? " is-live" : ""}`}
-        aria-expanded={o}
+        className={`act-line work-head${e.live ? " is-live" : ""}`}
+        aria-expanded={open}
         onClick={toggle}
       >
         <span className="act-ico">
-          <ThreadIcon kind="cluster" live={e.live} />
-        </span>
-        <span className="act-title">
-          <ActivityLabel active={e.live}>{label}</ActivityLabel>
-        </span>
-        <WorkBadges stats={e.stats} />
-        <Icon name="chev" cls="chv xs" />
-      </button>
-      <Collapsible open={o} className="act-collapse">
-        <div className="act-body">
-          {e.items.map((x) => (
-            <ToolRow
-              key={x.id}
-              item={x}
-              actions={actions}
-              live={x.status === "running"}
-              fresh={!seenTools.has(x.id)}
-              findState={itemFindState(x.id, meta)}
-              autoExpandKey={itemAutoExpandKey(x.id, meta)}
-            />
-          ))}
-        </div>
-      </Collapsible>
-    </div>
-  );
-}
-
-/** Level-2 collapsible step cluster inside an expanded Level-0 turn work trace. */
-function StepCluster({
-  cluster,
-  actions,
-  meta,
-}: {
-  cluster: Extract<FoldBlock, { kind: "cluster" }>;
-  actions: ThreadActions;
-  meta: ThreadMeta;
-}) {
-  const t = useT();
-  const clusterAutoExpand =
-    cluster.entries.map((sub) => findAutoExpandTargetInEntry(sub, meta)).find((k) => k !== null) ?? null;
-  const [o, toggle] = useFindAwareOpen(actions.agent.id, cluster.id, false, clusterAutoExpand);
-  const summaryText = formatWorkCounts(t, cluster.stats) || t("tool.process");
-  const clusterFindState = !o
-    ? cluster.entries.reduce<"active" | "match" | undefined>((acc, sub) => {
-        const s = findStateOfEntry(sub, meta);
-        if (s === "active") return "active";
-        return acc ?? s;
-      }, undefined)
-    : undefined;
-
-  return (
-    <div className="work-cluster" data-find-hit={clusterFindState}>
-      <button type="button" className="act-line cluster-line" aria-expanded={o} onClick={toggle}>
-        <span className="act-ico">
-          <ThreadIcon kind="cluster" />
-        </span>
-        <span className="act-title">{summaryText}</span>
-        <WorkBadges stats={cluster.stats} />
-        <Icon name="chev" cls="chv xs" />
-      </button>
-      <Collapsible open={o} className="act-collapse">
-        <div className="act-body cluster-body">
-          {cluster.entries.map((entry) =>
-            entry.k === "tools" ? (
-              entry.items.map((it) => (
-                <ToolRow
-                  key={it.id}
-                  item={it}
-                  actions={actions}
-                  live={false}
-                  findState={itemFindState(it.id, meta)}
-                  autoExpandKey={itemAutoExpandKey(it.id, meta)}
-                />
-              ))
-            ) : (
-              <Think
-                key={entry.id}
-                e={entry}
-                actions={actions}
-                fresh={false}
-                findState={itemFindState(entry.id, meta)}
-                autoExpandKey={itemAutoExpandKey(entry.id, meta)}
-              />
-            ),
+          {e.active ? (
+            <ThreadIcon kind={isPureReasoning ? "think" : "cluster"} live={e.live} />
+          ) : isPureReasoning ? (
+            <ThreadIcon kind="think" />
+          ) : (
+            <ThreadIcon kind="work" done />
           )}
+        </span>
+        <span className="work-dur" title={primaryTitle}>
+          <ActivityLabel active={e.live && !showSpotlight}>{primaryTitle}</ActivityLabel>
+        </span>
+        {secondaryDigest ? (
+          <span className="work-digest ell" title={secondaryDigest}>
+            {secondaryDigest}
+          </span>
+        ) : null}
+        <span className="act-trail">
+          <WorkBadges stats={e.stats} />
+          <Icon name="chev" cls="chv xs" />
+        </span>
+      </button>
+      {!open ? (
+        <Collapsible open={showSpotlight} className="spotlight-collapse">
+          {renderedSpotlight.length > 0 ? (
+            <div className="proc-spotlight">
+              {renderedSpotlight.map((step) => renderStep(step, !seenSteps.has(step.id)))}
+            </div>
+          ) : null}
+        </Collapsible>
+      ) : null}
+      <Collapsible open={open} className="act-collapse">
+        <div className="act-body proc-body">
+          {e.steps.map((step) => renderStep(step, e.active && !seenSteps.has(step.id)))}
         </div>
       </Collapsible>
     </div>
@@ -2226,14 +2310,17 @@ function QuestionEntry({
   actions,
   fresh,
   findState,
+  autoExpandKey,
 }: {
   item: ItemOf<"question">;
   actions: ThreadActions;
   fresh: boolean;
   findState?: "active" | "match" | undefined;
+  autoExpandKey?: string | null | undefined;
 }) {
   const t = useT();
   const locale = useLocale();
+  const [open, toggle] = useFindAwareOpen(actions.agent.id, `q:${item.id}`, false, autoExpandKey);
   const first = item.questions[0];
   if (item.status === "pending") {
     return (
@@ -2274,30 +2361,34 @@ function QuestionEntry({
       .filter((p) => p.value.length > 0);
     const preview = pairs.map((p) => p.value).join(" · ");
     return (
-      <details
-        className="q-answered"
+      <div
+        className="m tight q-answered"
+        data-open={open ? "true" : undefined}
         data-find-entry={item.id}
         data-find-hit={findState}
         data-fresh={fresh ? "true" : undefined}
-        open={findState === "active" || undefined}
       >
-        <summary className="q-answered-sum">
+        <button type="button" className="q-answered-sum" aria-expanded={open} onClick={toggle}>
           <span className="q-answered-ic" aria-hidden="true">
             <Icon name="check" cls="xs" />
           </span>
           <span className="q-answered-title">{t("question.answeredMulti", { n: item.questions.length })}</span>
           {preview ? <span className="q-answered-preview ell">{preview}</span> : null}
-          <Icon name="chev" cls="chv xs" />
-        </summary>
-        <div className="q-answered-list">
-          {pairs.map((p) => (
-            <div key={p.id} className="q-answered-row">
-              <span className="q-answered-q">{p.prompt}</span>
-              <span className="q-answered-a">{p.value}</span>
-            </div>
-          ))}
-        </div>
-      </details>
+          <span className="act-trail">
+            <Icon name="chev" cls="chv xs" />
+          </span>
+        </button>
+        <Collapsible open={open}>
+          <div className="q-answered-list">
+            {pairs.map((p) => (
+              <div key={p.id} className="q-answered-row">
+                <span className="q-answered-q">{p.prompt}</span>
+                <span className="q-answered-a">{p.value}</span>
+              </div>
+            ))}
+          </div>
+        </Collapsible>
+      </div>
     );
   }
   const text = joinLocalizedClauses(
@@ -2405,7 +2496,7 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
     case "thinking":
       phaseIcon = "think";
       verbLabel = t("live.thinking");
-      detailText = reasoning ? textExcerpt(reasoning.text, true, 72) : a.preview;
+      detailText = e.detailVisibleAbove ? null : reasoning ? textExcerpt(reasoning.text, true, 72) : a.preview;
       break;
     case "replying":
       phaseIcon = "reply";
@@ -2414,9 +2505,11 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
     case "tool": {
       phaseIcon = a.toolKind;
       verbLabel = t(verbKey(a.toolKind));
-      const stripped = stripLeadingVerb(a.title, verbLabel);
-      detailText = stripped.toLowerCase() === verbLabel.toLowerCase() ? null : stripped;
-      detailMono = true;
+      if (!e.detailVisibleAbove) {
+        const stripped = stripLeadingVerb(a.title, verbLabel);
+        detailText = stripped.toLowerCase() === verbLabel.toLowerCase() ? null : stripped;
+        detailMono = true;
+      }
       break;
     }
     case "approval":
@@ -2491,131 +2584,6 @@ function Live({ e }: { e: Extract<Entry, { k: "live" }> }) {
         </span>
       ) : null}
       {replying ? null : <Elapsed since={e.startedAt} cls="el" />}
-    </div>
-  );
-}
-
-/** Level-0 turn work disclosure (`Worked for 15m 29s · summary v`) with multi-level expandable timeline. */
-function Fold({
-  e,
-  actions,
-  meta,
-  fresh,
-  findState,
-  autoExpandKey,
-}: {
-  e: Extract<Entry, { k: "fold" }>;
-  actions: ThreadActions;
-  meta: ThreadMeta;
-  fresh: boolean;
-  findState?: "active" | "match" | undefined;
-  autoExpandKey?: string | null | undefined;
-}) {
-  const t = useT();
-  const [o, toggle] = useFindAwareOpen(actions.agent.id, `fold:${e.turnId}`, false, autoExpandKey);
-  const workedTitle =
-    e.seconds !== null ? t("turn.worked", { dur: formatHumanDuration(t, e.seconds) }) : t("tool.process");
-  const digest = formatWorkCounts(t, e.stats);
-
-  return (
-    <div
-      className="m tight turn-group"
-      data-turn-process=""
-      data-find-entry={e.id}
-      data-find-hit={!o ? findState : undefined}
-      data-open={o ? "true" : undefined}
-      data-fresh={fresh ? "true" : undefined}
-    >
-      <button type="button" className="act-line work-head" aria-expanded={o} onClick={toggle}>
-        <span className="act-ico">
-          <ThreadIcon kind="work" done />
-        </span>
-        <span className="work-dur">{workedTitle}</span>
-        {digest ? <span className="work-digest ell">{digest}</span> : null}
-        <WorkBadges stats={e.stats} />
-        <Icon name="chev" cls="chv xs" />
-      </button>
-      <Collapsible open={o} className="act-collapse">
-        <div className="work-body">
-          {e.blocks.map((block) => {
-            switch (block.kind) {
-              case "prose":
-                return (
-                  <div
-                    key={block.entry.id}
-                    className="work-commentary"
-                    data-find-entry={block.entry.id}
-                    data-find-hit={itemFindState(block.entry.id, meta)}
-                  >
-                    <Markdown
-                      text={block.entry.item.text}
-                      cls="prose-a"
-                      renderVisualizations
-                      agentId={actions.agent.id}
-                      workspaceId={actions.agent.workspaceId}
-                      workspacePath={actions.agent.workspacePath}
-                      workspaces={actions.workspaces}
-                      knownFiles={actions.knownFiles}
-                      onLink={actions.onLink}
-                      onOpenFile={actions.openFile}
-                      onOpenDiff={actions.openDiff}
-                      onFillComposer={actions.fillComposer}
-                      onSendComposer={actions.sendComposer}
-                      onCopy={actions.copy}
-                    />
-                  </div>
-                );
-              case "single":
-                return block.entry.k === "tools" ? (
-                  block.entry.items.map((it) => (
-                    <ToolRow
-                      key={it.id}
-                      item={it}
-                      actions={actions}
-                      live={false}
-                      findState={itemFindState(it.id, meta)}
-                      autoExpandKey={itemAutoExpandKey(it.id, meta)}
-                    />
-                  ))
-                ) : (
-                  <Think
-                    key={block.entry.id}
-                    e={block.entry}
-                    actions={actions}
-                    fresh={false}
-                    findState={itemFindState(block.entry.id, meta)}
-                    autoExpandKey={itemAutoExpandKey(block.entry.id, meta)}
-                  />
-                );
-              case "cluster":
-                return <StepCluster key={block.id} cluster={block} actions={actions} meta={meta} />;
-              case "entry":
-                return (
-                  <EntryView
-                    key={block.entry.id}
-                    e={block.entry}
-                    actions={actions}
-                    meta={meta}
-                    fresh={false}
-                    canRestore={false}
-                    checking={false}
-                    unresolvedRun={false}
-                    authRecovered={false}
-                    reqErr={undefined}
-                    reqBusy={false}
-                    hasPendingNativeFork={false}
-                    forkingTurn={false}
-                    findState={findStateOfEntry(block.entry, meta)}
-                    findAutoExpandKey={findAutoExpandTargetInEntry(block.entry, meta)}
-                    findSubSig={findSubSignature(block.entry, meta)}
-                  />
-                );
-              default:
-                return null;
-            }
-          })}
-        </div>
-      </Collapsible>
     </div>
   );
 }
@@ -3676,9 +3644,21 @@ const EntryView = memo(
         );
       case "think":
         return <Think e={e} actions={actions} fresh={fresh} findState={findState} autoExpandKey={findAutoExpandKey} />;
-      case "tools":
+      case "tool":
         return (
-          <Tools
+          <div className="m tight" data-live={e.live ? "true" : undefined} data-fresh={fresh ? "true" : undefined}>
+            <ToolRow
+              item={e.item}
+              actions={actions}
+              live={e.live}
+              findState={findState}
+              autoExpandKey={findAutoExpandKey}
+            />
+          </div>
+        );
+      case "process":
+        return (
+          <ProcessGroup
             e={e}
             actions={actions}
             meta={meta}
@@ -3702,7 +3682,15 @@ const EntryView = memo(
           />
         );
       case "question":
-        return <QuestionEntry item={e.item} actions={actions} fresh={fresh} findState={findState} />;
+        return (
+          <QuestionEntry
+            item={e.item}
+            actions={actions}
+            fresh={fresh}
+            findState={findState}
+            autoExpandKey={findAutoExpandKey}
+          />
+        );
       case "fail":
         return (
           <ErrorEntryCard
@@ -3812,17 +3800,6 @@ const EntryView = memo(
         );
       case "live":
         return <Live e={e} />;
-      case "fold":
-        return (
-          <Fold
-            e={e}
-            actions={actions}
-            meta={meta}
-            fresh={fresh}
-            findState={findState}
-            autoExpandKey={findAutoExpandKey}
-          />
-        );
     }
   },
   (prev, next) =>
@@ -3995,15 +3972,17 @@ function groupThreadEntries(entries: Entry[]): ThreadUnit[] {
   const units: ThreadUnit[] = [];
   for (let i = 0; i < entries.length; ) {
     const e = entries[i] as Entry;
-    if (e.k !== "think" && e.k !== "tools") {
+    if (e.k !== "think" && e.k !== "tool") {
       units.push({ kind: "single", key: entryKey(e), entry: e });
       i++;
       continue;
     }
     let end = i + 1;
-    while (end < entries.length && ["think", "tools"].includes((entries[end] as Entry).k)) end++;
+    while (end < entries.length && ((entries[end] as Entry).k === "think" || (entries[end] as Entry).k === "tool")) {
+      end++;
+    }
     const group = entries.slice(i, end);
-    const live = group.some((x) => (x.k === "think" && x.item.streaming) || (x.k === "tools" && x.live));
+    const live = group.some((x) => (x.k === "think" && x.item.streaming) || (x.k === "tool" && x.live));
     units.push({ kind: "stack", key: `stack-${e.id}`, entries: group, live });
     i = end;
   }
@@ -4013,7 +3992,7 @@ function groupThreadEntries(entries: Entry[]): ThreadUnit[] {
 function threadRenderWeight(unit: ThreadUnit): number {
   if (unit.kind === "stack") return unit.entries.length;
   const entry = unit.entry;
-  if (entry.k === "fold")
+  if (entry.k === "process")
     return Math.max(1, Math.min(8, Math.ceil((entry.stats.stepCount + entry.reasoningCount) / 3)));
   if (entry.k === "prose" || entry.k === "user") {
     const text = entry.item.text;
@@ -4033,11 +4012,10 @@ export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VI
   if (unit.kind === "stack") {
     let height = 16;
     for (const entry of unit.entries) {
-      if (entry.k === "tools" && entry.live) {
-        // Live tool batches default expanded (`initiallyLive = true`); account for their rows to avoid large cold-mount drift.
-        height += (narrow ? 40 : 34) + entry.items.length * (narrow ? 36 : 30);
+      if (entry.k === "tool" && entry.live) {
+        height += narrow ? 48 : 42;
       } else {
-        height += narrow ? 46 : 42;
+        height += narrow ? 42 : 36;
       }
     }
     return Math.max(48, Math.min(1800, height));
@@ -4063,8 +4041,10 @@ export function estimateUnitHeight(unit: ThreadUnit, containerWidth = DEFAULT_VI
       const tableBoost = text.includes("\n|") ? 64 : 0;
       return Math.min(1400, Math.max(60, 28 + estLines * 25 + fenceBoost + tableBoost + (unit.entry.foot ? 28 : 0)));
     }
-    case "fold":
-      return 44;
+    case "process":
+      return unit.entry.active ? (narrow ? 96 : 82) : 44;
+    case "tool":
+      return narrow ? 44 : 38;
     case "live":
       return 42;
     case "plan":

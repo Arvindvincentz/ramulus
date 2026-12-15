@@ -763,6 +763,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "thread.compactAfter": "壓縮後 {n} tokens",
   "thread.compactRange": "{before} → {after} tokens",
   "think.doneShort": "思考過程",
+  "think.n": "{n} 段思考",
   "duration.s": "{s} 秒",
   "duration.m": "{m} 分",
   "duration.ms": "{m} 分 {s} 秒",

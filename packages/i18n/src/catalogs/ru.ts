@@ -798,6 +798,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "thread.compactAfter": "После сжатия — {n} ток.",
   "thread.compactRange": "{before} → {after} ток.",
   "think.doneShort": "Ход мыслей",
+  "think.n":
+    "{n, plural, one {# шаг рассуждений} few {# шага рассуждений} many {# шагов рассуждений} other {# шага рассуждений}}",
   "duration.s": "{s} с",
   "duration.m": "{m} мин",
   "duration.ms": "{m} мин {s} с",

@@ -414,9 +414,9 @@ function applyCssFindHighlights(scroller: HTMLElement, needles: readonly string[
 
 function entryHasItemId(entry: Entry, itemId: string): boolean {
   if (entry.id === itemId) return true;
-  if (entry.k === "tools") return entry.items.some((it) => it.id === itemId);
+  if (entry.k === "process") return entry.steps.some((step) => step.id === itemId);
   if (entry.k === "delegation") return entry.items.some((it) => it.id === itemId);
-  if (entry.k === "fold") return entry.entries.some((sub) => entryHasItemId(sub, itemId));
+  if (entry.k === "subagent") return entry.items.some((it) => it.id === itemId);
   return false;
 }
 
@@ -466,6 +466,32 @@ function collectLocalFindHits(
   const allowErr = scope === "all" || scope === "errors";
   const allowThink = scope === "all" || scope === "reasoning";
 
+  const matchToolItem = (it: ItemOf<"tool_call">) => {
+    if (!allowTools && !(allowErr && it.status === "failed")) return;
+    if (
+      test(it, () => {
+        const parts: string[] = [it.title, it.output];
+        const formattedIn = formatToolInput(it.input);
+        if (formattedIn) parts.push(formattedIn);
+        for (const loc of it.locations) parts.push(loc.path);
+        for (const nested of it.nestedCalls ?? []) {
+          parts.push(nested.name);
+          if (nested.summary) parts.push(nested.summary);
+          if (nested.error) parts.push(nested.error);
+        }
+        for (const d of it.diffs) {
+          parts.push(d.path);
+          if (d.patch) parts.push(d.patch);
+          if (d.oldText) parts.push(d.oldText);
+          if (d.newText) parts.push(d.newText);
+        }
+        return parts.join("\n");
+      })
+    ) {
+      out.push({ entryId: it.id, turnIndex: turnIndexById.get(it.turnId) ?? null });
+    }
+  };
+
   for (const e of entries) {
     switch (e.k) {
       case "user": {
@@ -508,30 +534,18 @@ function collectLocalFindHits(
         }
         break;
       }
-      case "tools": {
-        for (const it of e.items) {
-          if (!allowTools && !(allowErr && it.status === "failed")) continue;
-          if (
-            test(it, () => {
-              const parts: string[] = [it.title, it.output];
-              const formattedIn = formatToolInput(it.input);
-              if (formattedIn) parts.push(formattedIn);
-              for (const loc of it.locations) parts.push(loc.path);
-              for (const nested of it.nestedCalls ?? []) {
-                parts.push(nested.name);
-                if (nested.summary) parts.push(nested.summary);
-                if (nested.error) parts.push(nested.error);
-              }
-              for (const d of it.diffs) {
-                parts.push(d.path);
-                if (d.patch) parts.push(d.patch);
-                if (d.oldText) parts.push(d.oldText);
-                if (d.newText) parts.push(d.newText);
-              }
-              return parts.join("\n");
-            })
-          ) {
-            out.push({ entryId: it.id, turnIndex: turnIndexById.get(it.turnId) ?? null });
+      case "tool": {
+        matchToolItem(e.item);
+        break;
+      }
+      case "process": {
+        for (const step of e.steps) {
+          if (step.k === "think") {
+            if (allowThink && test(step.item, () => step.item.text)) {
+              out.push({ entryId: step.id, turnIndex: turnIndexById.get(step.item.turnId) ?? null });
+            }
+          } else {
+            matchToolItem(step.item);
           }
         }
         break;
@@ -620,10 +634,6 @@ function collectLocalFindHits(
         if (allowMsg && matchesNeedle(hay, q)) {
           out.push({ entryId: e.id, turnIndex: turnIndexById.get(e.items[0]?.turnId ?? "") ?? null });
         }
-        break;
-      }
-      case "fold": {
-        collectLocalFindHits(e.entries, matcher, scope, turnIndexById, out);
         break;
       }
     }
@@ -3820,7 +3830,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       if (!cur) return;
       const targetEl = e.target instanceof Element ? e.target : null;
       // A hold may dispatch contextmenu before the browser marks the selected word.
-      if (isTouchContextMenu(e.nativeEvent) && targetEl?.closest("[data-msg-role], .work-commentary")) return;
+      if (isTouchContextMenu(e.nativeEvent) && targetEl?.closest("[data-msg-role]")) return;
       if (globalThis.getSelection?.()?.toString()) return;
       if (targetEl?.closest("input, textarea, [contenteditable='true'], a[href], .composer")) return;
 

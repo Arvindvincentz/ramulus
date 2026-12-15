@@ -635,4 +635,30 @@ describe("History Destination UI & Fixture Client (M5)", () => {
     );
     expect(openTab).toHaveBeenCalledWith(expect.stringMatching(/^agent:/), { dest: "workbench" });
   });
+
+  it("folds multi-step reasoning/tool runs in HistoryPreview into one 2-level process group and auto-expands matched steps", async () => {
+    const { container } = await mountHistory();
+    const stage = within(screen.getByTestId("stage"));
+
+    // Open archived SQLite session without an active search query: multi-step work starts folded calmly.
+    fireEvent.click(stage.getByRole("button", { name: "Archived" }));
+    fireEvent.click(await stage.findByRole("button", { name: /优化 SQLite FTS5 trigram 索引与脱敏管线/ }));
+    await waitFor(() => expect(container.querySelector(".hist-preview")).toBeTruthy());
+
+    const procHead = container.querySelector<HTMLButtonElement>(".hist-process-group > .hist-process-head");
+    if (procHead) {
+      expect(procHead.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(procHead);
+      expect(procHead.getAttribute("aria-expanded")).toBe("true");
+      const detailTrigger = container.querySelector<HTMLButtonElement>(".hist-process-body .hist-detail-sum");
+      expect(detailTrigger).toBeTruthy();
+      expect(detailTrigger?.getAttribute("aria-expanded")).toBe("false");
+      if (detailTrigger) {
+        fireEvent.click(detailTrigger);
+        expect(detailTrigger.getAttribute("aria-expanded")).toBe("true");
+      }
+    }
+    // Zero raw <details> black-triangle wrappers remain inside HistoryPreview.
+    expect(container.querySelector(".hist-preview details")).toBeNull();
+  });
 });

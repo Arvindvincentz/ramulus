@@ -786,6 +786,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "thread.compactAfter": "Agora, {n} tokens",
   "thread.compactRange": "{before} → {after} tokens",
   "think.doneShort": "Raciocínio",
+  "think.n": "{n, plural, one {# raciocínio} other {# raciocínios}}",
   "duration.s": "{s}s",
   "duration.m": "{m}m",
   "duration.ms": "{m}m {s}s",

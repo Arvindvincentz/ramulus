@@ -1799,6 +1799,7 @@ const PERSISTED_KEYS = Object.keys(PERSISTED_KEY_MAP) as PersistedKey[];
 const PERSIST_VERSION = 1;
 const PERSIST_DEBOUNCE_MS = 300;
 const MAX_OPEN_KEYS = 250;
+const MAX_THREAD_OPEN_KEYS = 200;
 
 function safeLocalStorage(): Storage | null {
   try {
@@ -1811,9 +1812,22 @@ function safeLocalStorage(): Storage | null {
 function boundOpenMap(open: Record<string, boolean>): Record<string, boolean> {
   const keys = Object.keys(open);
   if (keys.length <= MAX_OPEN_KEYS) return open;
-  const keep = keys.slice(keys.length - MAX_OPEN_KEYS);
+  // Bound volatile `thread:` disclosure toggles separately so browsing long conversations
+  // never evicts the user's sidebar project/workspace/agent tree expansion preferences.
+  const structural: string[] = [];
+  const threadKeys: string[] = [];
+  for (const k of keys) {
+    if (k.startsWith("thread:")) threadKeys.push(k);
+    else structural.push(k);
+  }
+  const keepStructural =
+    structural.length > MAX_OPEN_KEYS ? structural.slice(structural.length - MAX_OPEN_KEYS) : structural;
+  const keepThread =
+    threadKeys.length > MAX_THREAD_OPEN_KEYS ? threadKeys.slice(threadKeys.length - MAX_THREAD_OPEN_KEYS) : threadKeys;
+  if (keepStructural.length + keepThread.length === keys.length) return open;
   const bounded: Record<string, boolean> = {};
-  for (const k of keep) bounded[k] = open[k] as boolean;
+  for (const k of keepStructural) bounded[k] = open[k] as boolean;
+  for (const k of keepThread) bounded[k] = open[k] as boolean;
   return bounded;
 }
 
