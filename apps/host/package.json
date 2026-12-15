@@ -8,7 +8,10 @@
     "dev": "node src/dev.ts",
     "start": "node src/main.ts",
     "typecheck": "tsrs -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:unit": "vitest run --exclude 'src/{host,wave5-host,cli-e2e,worktree-orchestration,runtime-fork,runtime-recovery,server-weaknet}.test.ts' --exclude 'src/storage/migrations.test.ts' --exclude 'src/connections/connectivity.test.ts' --exclude 'src/computer/{computer,media-broker}.test.ts' --exclude 'src/browser/browser.test.ts' --exclude 'src/application/history/history.test.ts' --exclude 'src/application/library/native-sync/service.test.ts' --exclude 'src/application/companion/concurrency-recovery-regression.test.ts'",
+    "test:integration": "vitest run src/host.test.ts src/wave5-host.test.ts src/cli-e2e.test.ts src/worktree-orchestration.test.ts src/runtime-fork.test.ts src/runtime-recovery.test.ts src/server-weaknet.test.ts src/storage/migrations.test.ts src/connections/connectivity.test.ts src/computer/computer.test.ts src/computer/media-broker.test.ts src/browser/browser.test.ts src/application/history/history.test.ts src/application/library/native-sync/service.test.ts src/application/companion/concurrency-recovery-regression.test.ts",
+    "test:related": "vitest related --run --passWithNoTests"
   },
   "dependencies": {
     "@hono/node-server": "catalog:",

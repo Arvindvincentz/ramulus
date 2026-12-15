@@ -132,13 +132,13 @@ jobs:
             export VITE_RAMULUS_WEB_MODE=remote VITE_RAMULUS_BUILD_SHA=dev VITE_RAMULUS_BUILD_TIME=dev
           fi
           pnpm --filter "@ramulus/$CLIENT" build
-      - name: Report client bundle size
+      - name: Report client bundle size and enforce budget
         env:
           CLIENT: ${{ matrix.client }}
         run: |
           dir="apps/$CLIENT/dist"
           if [[ "$CLIENT" == desktop ]]; then dir="apps/desktop/out"; fi
-          node scripts/ci/bundle-sizes.mjs "$CLIENT" "$dir"
+          node scripts/ci/bundle-sizes.mjs "$CLIENT" "$dir" --enforce-budget
       - name: Share the mobile bundle with native jobs
         if: matrix.client == 'mobile' && (fromJSON(needs.plan.outputs.plan).ios || fromJSON(needs.plan.outputs.plan).android)
         uses: actions/upload-artifact@v7
@@ -154,6 +154,23 @@ jobs:
       - name: Verify Electron main and preload self-containment
         if: matrix.client == 'desktop'
         run: node -e 'import("./apps/desktop/scripts/verify-packaged-host.mjs").then((m) => m.verifySelfContainedElectronEntries("./apps/desktop/out"))'
+
+      - name: Verify Electron Desktop boot and preload bridge (headless Xvfb)
+        if: matrix.client == 'desktop'
+        run: |
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+          fi
+          xvfb-run -a node scripts/ci/smoke-electron.mjs --root "$RUNNER_TEMP/electron-smoke" --json
+
+      - name: Upload Electron smoke logs on failure
+        if: failure() && matrix.client == 'desktop'
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-electron-smoke-logs
+          path: ${{ runner.temp }}/electron-smoke/
+          if-no-files-found: ignore
+          retention-days: 7
 
   tests:
     needs: plan
@@ -179,20 +196,64 @@ jobs:
       - name: Install Linux thumbnail backend
         if: matrix.target.package == 'host'
         run: FFMPEG_CACHE_DIR="$HOME/.cache/ramulus-ci/ffmpeg-apt" bash scripts/ci/install-ffmpeg.sh
-      - run: pnpm --filter @ramulus/${{ matrix.target.package }} test --shard=${{ matrix.target.shard }}/${{ matrix.target.total }}
+      - name: Run sharded package tests with GitHub annotations and JUnit
+        run: |
+          pnpm --filter @ramulus/${{ matrix.target.package }} test \
+            --shard=${{ matrix.target.shard }}/${{ matrix.target.total }} \
+            --reporter=default --reporter=github-actions --reporter=junit \
+            --outputFile.junit="$RUNNER_TEMP/junit-${{ matrix.target.package }}-${{ matrix.target.shard }}.xml"
+
+      - name: Upload shard JUnit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-vitest-junit-${{ matrix.target.package }}-${{ matrix.target.shard }}
+          path: ${{ runner.temp }}/junit-${{ matrix.target.package }}-${{ matrix.target.shard }}.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   smoke:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).smoke
-    name: Host and H5 recovery
+    name: Full Host, Prod-H5, tablet, multi-Host and media bench
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm accept:env smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json
+      - name: Run full isolated Dev-H5, Prod-H5 pairing, tablet CDP, and multi-Host smoke
+        run: pnpm accept:env smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --tablet-cdp --prod-h5 --build --multi-host --json
+
+      - name: Record media pipeline benchmark summary
+        run: |
+          node scripts/bench-media-pipeline.ts --out "$RUNNER_TEMP/media-bench.json"
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const r = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const b = r.benchmarks;
+            const lines = [
+              "### Media Pipeline Benchmark",
+              "",
+              "| Metric | Value |",
+              "| --- | --- |",
+              `| Browser framing savings | ${b.browserFraming.bandwidthSavingsPct}% (binary P95: ${b.browserFraming.binaryP95Us} us vs base64 P95: ${b.browserFraming.base64JsonP95Us} us) |`,
+              `| RMC2 header encode | mean ${b.rmc2Header.encodeMeanUs} us · P95 ${b.rmc2Header.encodeP95Us} us |`,
+              `| Node 120 FPS copy loop lag | P50 ${b.nodeEventLoop120FpsCopy.eventLoopLagP50Ms} ms · P95 ${b.nodeEventLoop120FpsCopy.eventLoopLagP95Ms} ms |`,
+              "",
+            ];
+            if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          ' "$RUNNER_TEMP/media-bench.json"
+
+      - name: Upload smoke logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nightly-accept-smoke-logs
+          path: ${{ runner.temp }}/accept/
+          if-no-files-found: ignore
+          retention-days: 7
 
   rust:
     needs: plan

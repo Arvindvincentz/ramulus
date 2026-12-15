@@ -28,7 +28,9 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "verify": "node scripts/verify.ts",
+    "verify:fast": "node scripts/verify.ts --fast",
     "verify:changed": "node scripts/verify.ts --changed",
+    "doctor:dev": "node scripts/doctor-dev.mjs",
     "accept:env": "node scripts/accept-env.ts",
     "accept:tablet": "node scripts/accept-tablet.ts",
     "accept:mobile": "node scripts/accept-mobile.ts",
@@ -38,11 +40,13 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "check": "biome check --error-on-warnings . && pnpm lint:arch && pnpm lint:deadcode",
+    "check:fast": "biome check --config-path=biome.fast.json --changed --error-on-warnings --no-errors-on-unmatched . && pnpm lint:arch",
     "check:ci": "biome check --reporter=github --error-on-warnings . && pnpm lint:arch && pnpm lint:deadcode && pnpm check:licenses",
     "check:licenses": "node scripts/check-licenses.ts && node scripts/integration-icons.ts",
     "check:changed": "biome check --changed --error-on-warnings .",
     "check:staged": "biome check --staged --error-on-warnings .",
     "computer:build": "cargo build --manifest-path native/computer/Cargo.toml --bin ramulus-computer",
+    "computer:test": "node scripts/computer-test.mjs",
     "computer:check-licenses": "node native/computer/scripts/check-licenses.mjs"
   },
   "devDependencies": {

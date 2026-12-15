@@ -8,8 +8,8 @@
 
 ## Verification
 
-- [ ] `pnpm verify:changed` passes (includes `pnpm check`)
-- [ ] Affected [acceptance tiers](https://github.com/ramulus-ai/ramulus/blob/main/docs/en/engineering/verification.md#acceptance-tiers), evidence and any untested paths are recorded below
+- [ ] Focused local checks pass (`pnpm verify:fast` / `pnpm verify:changed`; `pnpm computer:test --changed` if `native/computer/` changed)
+- [ ] Affected [acceptance tiers](https://github.com/ramulus-ai/ramulus/blob/main/docs/en/engineering/verification.md#acceptance-tiers), local evidence, and any paths deferred to online CI are recorded below
 - [ ] Visual evidence attached where helpful (short video for animations, complex interactions, multi-step UI flows, or dynamic visual effects; screenshots/before-after for frontend or styling changes; supporting images whenever they aid understanding)
 - [ ] Bilingual docs / `packages/i18n` parity updated (if user-facing)
 - [ ] `host.db` forward migration included (if `SCHEMA_VERSION` changed)

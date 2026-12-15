@@ -271,11 +271,17 @@ mod tests {
     }
 
     #[test]
-    fn a_test_process_started_by_cargo_is_not_its_own_responsible_process() {
-        // cargo, a shell or an agent host started this test binary, so TCC
-        // attributes it to that host: a daemon started the same way must
-        // disclaim, bundled or not.
-        assert!(!is_own_responsible_process());
+    fn own_responsible_process_matches_kernel_attribution() {
+        // Under an interactive terminal or GUI app host, macOS attributes TCC to that ancestor
+        // (`responsible != pid`). Under launchd, SSH, or headless CI runners without a GUI app
+        // ancestor, macOS attributes the process to itself (`responsible == pid`).
+        let pid = unsafe { libc::getpid() };
+        let responsible = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
+        if responsible > 0 {
+            assert_eq!(is_own_responsible_process(), responsible == pid);
+        } else {
+            assert_eq!(is_own_responsible_process(), unsafe { libc::getppid() == 1 });
+        }
     }
 
     #[test]
