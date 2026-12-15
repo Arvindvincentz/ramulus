@@ -7,6 +7,9 @@
   display: grid;
   gap: 12px;
 }
+.cts-wrap + .set-row {
+  border-top: 1px solid var(--hairline, var(--border));
+}
 
 .cts-head {
   display: flex;
@@ -279,10 +282,9 @@
   display: grid;
   gap: 14px;
   padding: 14px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--hairline, var(--border));
   background: color-mix(in oklab, var(--inset) 50%, var(--raised));
-  box-shadow: var(--elevation-raised);
 }
 
 .cts-editor-bar {

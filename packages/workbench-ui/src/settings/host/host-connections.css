@@ -628,6 +628,12 @@
 .wiz-body .host-storage-alert {
   margin: 0;
 }
+:where(.set-page) .host-storage-alert {
+  margin: 14px 0 0;
+}
+:where(.set-group) .host-storage-alert {
+  margin: 10px;
+}
 
 .host-storage-alert-head {
   display: flex;
@@ -670,6 +676,12 @@
   color: var(--secondary);
   font-size: var(--text-caption);
   line-height: 1.45;
+}
+:where(.set-page) .host-fallback-pill {
+  margin: 12px 0 0;
+}
+:where(.set-group) .host-fallback-pill {
+  margin: 10px 10px 0;
 }
 
 .host-fallback-pill > .i {
@@ -828,6 +840,18 @@
 
 .host-sheet-h {
   gap: 12px;
+}
+@media (max-width: 440px) {
+  .host-sheet-h {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .host-sheet-h .grow2 {
+    flex: 1 1 160px;
+  }
+  .host-sheet-h-acts {
+    margin-inline-start: auto;
+  }
 }
 
 .host-sheet-h .grow2 {
@@ -1698,6 +1722,8 @@
   flex: none;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .peer-dev-skel {

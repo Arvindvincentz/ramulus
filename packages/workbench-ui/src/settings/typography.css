@@ -2,13 +2,12 @@
    Uses strictly shared Workbench radius, palette, typography, and motion tokens. */
 
 .typo-page {
-  display: flex;
-  flex-direction: column;
+  display: block;
 }
 
 /* ── Live Multi-Scene Typography Studio Preview ────────────────────────────── */
 .typo-studio {
-  margin: 14px 0 6px;
+  margin: 16px 0 0;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
   background: var(--raised);
@@ -16,11 +15,11 @@
   overflow: hidden;
 }
 
-.typo-studio[data-studio-surface="dark"] .typo-studio-stage {
-  --surface: color-mix(in oklab, var(--text) 90%, #000000);
-  --raised: color-mix(in oklab, var(--text) 84%, #000000);
-  --inset: color-mix(in oklab, var(--text) 80%, #000000);
-  --code-surface: color-mix(in oklab, var(--text) 82%, #000000);
+:root:not([data-appearance="dark"]) .typo-studio[data-studio-surface="dark"] .typo-studio-stage {
+  --surface: #18191c;
+  --raised: #202226;
+  --inset: #131417;
+  --code-surface: #1d1f23;
   --text: #f3f4f6;
   --secondary: color-mix(in oklab, #f3f4f6 68%, transparent);
   --hairline: color-mix(in oklab, #ffffff 12%, transparent);
@@ -28,18 +27,7 @@
   background: var(--surface);
   color: var(--text);
 }
-:root[data-appearance="dark"] .typo-studio[data-studio-surface="dark"] .typo-studio-stage {
-  --surface: initial;
-  --raised: initial;
-  --inset: initial;
-  --code-surface: initial;
-  --text: initial;
-  --secondary: initial;
-  --hairline: initial;
-  --border: initial;
-  background: var(--surface);
-  color: var(--text);
-}
+.typo-studio[data-studio-surface="dark"] .typo-studio-stage,
 .typo-studio[data-studio-surface="light"] .typo-studio-stage {
   background: var(--surface);
   color: var(--text);
@@ -90,6 +78,7 @@
 .typo-studio-right {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
 }
@@ -228,7 +217,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--border) 76%, transparent);
   background: color-mix(in oklab, var(--text) 2.6%, transparent);
   cursor: pointer;
@@ -478,6 +467,13 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+:root[data-tier="mobile"] .set-veil[data-seat="push"] .set-stage > .set-sheet > .typo-sheet-hd {
+  padding: calc(12px + var(--sat-eff)) calc(14px + var(--sar)) 12px calc(16px + var(--sal));
+}
+:root[data-tier="mobile"] .set-veil[data-seat="push"] .set-stage > .set-sheet > .typo-sheet-body {
+  padding: 14px calc(16px + var(--sar)) calc(28px + var(--inset-bottom, max(var(--sab-eff), var(--kb-inset, 0px))))
+    calc(16px + var(--sal));
 }
 @media (hover: hover) and (pointer: fine) {
   .typo-sheet-body,
@@ -744,7 +740,30 @@
   .typo-style-presets {
     grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
+  .typo-role-row,
+  .set-row:has(.ctl > .typo-slider-with-chips) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .typo-role-row > .rt,
+  .set-row:has(.ctl > .typo-slider-with-chips) > .rt {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .typo-role-row > .ctl,
+  .set-row:has(.ctl > .typo-slider-with-chips) > .ctl {
+    position: static;
+    width: 100%;
+  }
+  .typo-role-row > .ctl > .set-save,
+  .set-row:has(.ctl > .typo-slider-with-chips) > .ctl > .set-save {
+    top: 12px;
+    inset-inline-end: 14px;
+    transform: none;
+  }
   .typo-role-trigger {
+    width: 100%;
     max-width: 100%;
   }
   .typo-slider-with-chips {

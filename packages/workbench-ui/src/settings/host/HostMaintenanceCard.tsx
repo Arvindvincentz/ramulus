@@ -449,7 +449,7 @@ export function HostMaintenanceCard({
     <div className={local ? "maint-section local-host-maintenance" : "set-section host-sheet-sec maint-section"}>
       {!local && (
         <div className="sec-h">
-          <span>{t("maintenance.permission")}</span>
+          <span className="sec-h-title">{t("maintenance.permission")}</span>
           {checkButton && <span className="sec-act">{checkButton}</span>}
         </div>
       )}
@@ -527,7 +527,7 @@ export function HostMaintenanceCard({
               </div>
             )
           )}
-          {error === "elevate" && <StepUpUnlockCard onUnlocked={retry} />}
+          {error === "elevate" && <StepUpUnlockCard inline onUnlocked={retry} />}
           {error === "unknown" && (
             <button type="button" className="btn sm" disabled={!!busy} onClick={clearUnknown}>
               {t("host.operationClose")}

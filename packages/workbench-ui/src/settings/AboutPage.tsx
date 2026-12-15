@@ -510,7 +510,7 @@ export function AboutPage({
         </div>
 
         <Row cls="is-remote-stack" setting="about.legalTitle" title={t("about.legalTitle")} sub={t("about.legalSub")}>
-          <div className="desk-upd-ctl">
+          <div className="set-row-acts">
             <button type="button" className="btn sm ghost" onClick={() => openExternalUrl(securityUrl, api.platform)}>
               <Icon name="shield" cls="xs" />
               <span>{t("about.security")}</span>

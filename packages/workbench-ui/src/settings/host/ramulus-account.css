@@ -588,6 +588,13 @@
   gap: 8px;
 }
 
+@container settings (max-width: 480px) {
+  .rm-acct-providers,
+  .rm-acct-quick-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 480px) {
   .rm-acct-quick-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -816,6 +823,9 @@
   border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
   background: color-mix(in oklab, var(--text) 3.2%, transparent);
 }
+.rm-bill-tier > .rm-acct-badge {
+  align-self: flex-start;
+}
 
 .rm-bill-tier-head {
   display: flex;
@@ -833,4 +843,10 @@
   .rm-fleet-user-chip {
     min-height: 44px;
   }
+}
+:root[data-pointer="coarse"] :is(.rm-acct-provider-btn, .rm-official-pill, .rm-acct-quick-tile, .rm-fleet-user-chip) {
+  min-height: 44px;
+}
+.set-group .rm-acct-host-item {
+  border-radius: var(--radius-nav);
 }

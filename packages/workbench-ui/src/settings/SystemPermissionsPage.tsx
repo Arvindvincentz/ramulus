@@ -577,7 +577,9 @@ export function SystemPermissionsPage({
     return (
       <>
         <PageHead title={t("set.sysPerms")} lead={t("sysPerm.leadGeneric")} />
-        <div className="set-empty-card">{t("sysPerm.status.unsupported")}</div>
+        <div className="set-group">
+          <div className="set-empty-card">{t("sysPerm.status.unsupported")}</div>
+        </div>
       </>
     );
   }

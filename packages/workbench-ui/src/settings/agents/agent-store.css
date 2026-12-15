@@ -801,8 +801,9 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   border: 1px solid var(--border);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
   background: var(--raised);
+  box-shadow: var(--elevation-raised);
   overflow: hidden;
   margin-bottom: 16px;
 }
@@ -839,6 +840,7 @@
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, var(--border));
   background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+  box-shadow: var(--elevation-raised);
   margin-top: 18px;
 }
 .acct-ready-banner {
@@ -848,16 +850,17 @@
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--status-accepted) 32%, var(--border));
   background: color-mix(in oklab, var(--status-accepted) 8%, var(--raised));
+  box-shadow: var(--elevation-raised);
   margin-top: 18px;
   animation: acct-fade-in var(--motion-surface) var(--ease-expo);
 }
 .set-section + .acct-service-banner,
 .set-section + .acct-ready-banner {
-  margin-top: 30px;
+  margin-top: 28px;
 }
 .acct-service-banner + .set-section,
 .acct-ready-banner + .set-section {
-  margin-top: 18px;
+  margin-top: 24px;
 }
 @keyframes acct-fade-in {
   from {
@@ -1775,6 +1778,7 @@
   border-radius: var(--radius-card);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 28%, var(--border));
   background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
+  box-shadow: var(--elevation-raised);
   margin: 14px 0 18px;
 }
 .auth-stepup-banner.is-compact {
@@ -1980,8 +1984,8 @@
   }
   .sheet-h.ag-sheet-h .ag-sheet-close {
     position: absolute;
-    top: 10px;
-    inset-inline-end: 10px;
+    top: calc(10px + var(--sat-eff));
+    inset-inline-end: calc(10px + var(--sar));
   }
 }
 
@@ -2003,8 +2007,8 @@
   }
   .sheet-h.ag-sheet-h .ag-sheet-close {
     position: absolute;
-    top: 10px;
-    inset-inline-end: 10px;
+    top: calc(10px + var(--sat-eff));
+    inset-inline-end: calc(10px + var(--sar));
   }
   .ag-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2610,10 +2614,13 @@
   gap: 12px;
   flex-wrap: wrap;
   padding: 12px 14px;
-  margin: 8px 12px 10px;
-  border-radius: var(--radius-control);
+  margin: 10px 12px;
+  border-radius: var(--radius-nav);
   border: 1px solid color-mix(in oklab, var(--brand-accent) 28%, var(--hairline));
   background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+}
+.acct-discover-banner + .set-row {
+  border-top: 1px solid var(--hairline, var(--border));
 }
 
 .acct-discover-banner-main {
@@ -2761,9 +2768,9 @@
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-nav);
   border: 1px solid var(--hairline);
-  background: var(--raised);
+  background: color-mix(in oklab, var(--text) 2.5%, transparent);
 }
 
 .acct-pool-rank {
@@ -2907,6 +2914,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+@container settings (max-width: 600px) {
+  .acct-pool-members {
+    padding-inline-start: 0;
+  }
+  .acct-pool-head {
+    flex-wrap: wrap;
+  }
+  .acct-pool-head-acts {
+    width: 100%;
+    justify-content: flex-end;
+    padding-top: 6px;
+    border-top: 1px solid var(--hairline);
+  }
+  .acct-pool-member {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .acct-pool-member-status {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 719px) {

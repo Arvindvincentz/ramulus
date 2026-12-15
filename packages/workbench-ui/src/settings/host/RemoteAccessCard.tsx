@@ -129,7 +129,7 @@ function collectCandidateOrigins(status: RemoteAccessStatus | null, baseUrl: str
 
 // ── Web/H5 Step-Up Admin Unlock Card ─────────────────────────────────────────
 
-export function StepUpUnlockCard({ onUnlocked }: { onUnlocked?: () => void }) {
+export function StepUpUnlockCard({ onUnlocked, inline = false }: { onUnlocked?: () => void; inline?: boolean }) {
   const api = useShell();
   const t = useT();
   const locale = useLocale();
@@ -243,103 +243,102 @@ export function StepUpUnlockCard({ onUnlocked }: { onUnlocked?: () => void }) {
 
   if (status.elevated) {
     const remainingMs = status.expiresAt ? Math.max(0, status.expiresAt - now) : 0;
-    return (
-      <SetSection title={t("stepUp.unlockedTitle")}>
-        <Row title={t("stepUp.unlockedTitle")} sub={t("stepUp.unlockedSub")}>
-          <span className="set-status ok num">
-            {status.expiresAt
-              ? t("stepUp.unlockedBadge", { time: formatCountdown(remainingMs, locale) })
-              : t("host.deviceReady")}
-          </span>
-        </Row>
-      </SetSection>
+    const unlockedRow = (
+      <Row title={t("stepUp.unlockedTitle")} sub={t("stepUp.unlockedSub")}>
+        <span className="set-status ok num">
+          {status.expiresAt
+            ? t("stepUp.unlockedBadge", { time: formatCountdown(remainingMs, locale) })
+            : t("host.deviceReady")}
+        </span>
+      </Row>
     );
+    return inline ? unlockedRow : <SetSection title={t("stepUp.unlockedTitle")}>{unlockedRow}</SetSection>;
   }
 
-  return (
-    <SetSection title={t("stepUp.title")}>
-      <div className="remote-stepup-card">
-        <div className="remote-stepup-head">
-          <span className="remote-stepup-ic" aria-hidden="true">
-            <Icon name="shield" cls="sm" />
-          </span>
-          <div className="remote-stepup-copy">
-            <b>{t("stepUp.title")}</b>
-            <p className="set-sub">{t("stepUp.sub")}</p>
-          </div>
+  const card = (
+    <div className="remote-stepup-card">
+      <div className="remote-stepup-head">
+        <span className="remote-stepup-ic" aria-hidden="true">
+          <Icon name="shield" cls="sm" />
+        </span>
+        <div className="remote-stepup-copy">
+          <b>{t("stepUp.title")}</b>
+          <p className="set-sub">{t("stepUp.sub")}</p>
         </div>
+      </div>
 
-        {!challenge ? (
-          <div className="remote-stepup-acts">
+      {!challenge ? (
+        <div className="remote-stepup-acts">
+          <button
+            type="button"
+            className="btn sm primary"
+            disabled={busy !== null}
+            aria-busy={busy === "start" || undefined}
+            onClick={() => void startUnlock()}
+          >
+            {busy === "start" ? <span className="spin" aria-hidden="true" /> : <Icon name="unlock" cls="xs" />}
+            <span>{busy === "start" ? t("stepUp.starting") : t("stepUp.unlockBtn")}</span>
+          </button>
+        </div>
+      ) : (
+        <form className="remote-stepup-form" onSubmit={(e) => void verifyUnlock(e)}>
+          <label htmlFor={codeInputId} className="lbl">
+            {t("stepUp.codeLabel")}
+          </label>
+          <p className="set-sub">
+            {challenge.code ? t("stepUp.codeLocalHint", { code: challenge.code }) : t("stepUp.codeCheckHostHint")}
+          </p>
+          <div className="remote-inline-row">
+            <input
+              id={codeInputId}
+              className="input mono remote-code-input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={16}
+              placeholder={t("stepUp.codePlaceholder")}
+              value={code}
+              disabled={busy === "verify"}
+              onChange={(e) => {
+                setCode(e.currentTarget.value);
+                if (error) setError("");
+              }}
+            />
+            <button
+              type="submit"
+              className="btn sm primary"
+              disabled={busy === "verify" || code.trim().length < 6}
+              aria-busy={busy === "verify" || undefined}
+            >
+              {busy === "verify" ? <span className="spin" aria-hidden="true" /> : <Icon name="check" cls="xs" />}
+              <span>{busy === "verify" ? t("stepUp.verifying") : t("stepUp.verifyBtn")}</span>
+            </button>
             <button
               type="button"
-              className="btn sm primary"
-              disabled={busy !== null}
-              aria-busy={busy === "start" || undefined}
-              onClick={() => void startUnlock()}
+              className="btn sm ghost"
+              disabled={busy === "verify"}
+              onClick={() => {
+                setChallenge(null);
+                setCode("");
+                setError("");
+              }}
             >
-              {busy === "start" ? <span className="spin" aria-hidden="true" /> : <Icon name="unlock" cls="xs" />}
-              <span>{busy === "start" ? t("stepUp.starting") : t("stepUp.unlockBtn")}</span>
+              {t("common.cancel")}
             </button>
           </div>
-        ) : (
-          <form className="remote-stepup-form" onSubmit={(e) => void verifyUnlock(e)}>
-            <label htmlFor={codeInputId} className="lbl">
-              {t("stepUp.codeLabel")}
-            </label>
-            <p className="set-sub">
-              {challenge.code ? t("stepUp.codeLocalHint", { code: challenge.code }) : t("stepUp.codeCheckHostHint")}
-            </p>
-            <div className="remote-inline-row">
-              <input
-                id={codeInputId}
-                className="input mono remote-code-input"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={16}
-                placeholder={t("stepUp.codePlaceholder")}
-                value={code}
-                disabled={busy === "verify"}
-                onChange={(e) => {
-                  setCode(e.currentTarget.value);
-                  if (error) setError("");
-                }}
-              />
-              <button
-                type="submit"
-                className="btn sm primary"
-                disabled={busy === "verify" || code.trim().length < 6}
-                aria-busy={busy === "verify" || undefined}
-              >
-                {busy === "verify" ? <span className="spin" aria-hidden="true" /> : <Icon name="check" cls="xs" />}
-                <span>{busy === "verify" ? t("stepUp.verifying") : t("stepUp.verifyBtn")}</span>
-              </button>
-              <button
-                type="button"
-                className="btn sm ghost"
-                disabled={busy === "verify"}
-                onClick={() => {
-                  setChallenge(null);
-                  setCode("");
-                  setError("");
-                }}
-              >
-                {t("common.cancel")}
-              </button>
-            </div>
-          </form>
-        )}
+        </form>
+      )}
 
-        {error ? (
-          <div className="notice err" role="alert">
-            <Icon name="info" cls="xs" />
-            <span>{error}</span>
-          </div>
-        ) : null}
-      </div>
-    </SetSection>
+      {error ? (
+        <div className="notice err" role="alert">
+          <Icon name="info" cls="xs" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+    </div>
   );
+
+  return inline ? card : <SetSection title={t("stepUp.title")}>{card}</SetSection>;
 }
 
 // ── Pending Browser Step-Up Codes (Local Desktop Operator Only) ──────────────
@@ -389,7 +388,7 @@ export function PendingStepUpCodesCard() {
           }
           sub={t("stepUp.pendingSub")}
         >
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <div className="set-row-acts">
             <span className="stepup-pending-code">{ch.code}</span>
             <button
               type="button"
@@ -496,7 +495,7 @@ export function BrowserSessionsSection() {
             title={s.label}
             sub={t("browserSessions.lastSeen", { time: new Date(s.lastSeenAt).toLocaleString(locale) })}
           >
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <div className="set-row-acts">
               {s.current ? <span className="set-status ok">{t("browserSessions.current")}</span> : null}
               {s.elevatedUntil ? <span className="set-status ok">{t("browserSessions.elevated")}</span> : null}
               {client.revokeBrowserSession ? (
@@ -1380,7 +1379,7 @@ export function RemoteAccessCard() {
                 sub={t("remoteAccess.lanEnabledSub")}
                 saved={savedKey === "lanEnabled"}
               >
-                <div className="remote-relay-ctl">
+                <div className="set-row-acts">
                   <span className={`set-status ${lanListening ? "ok" : ""}`}>
                     {t(lanListening ? "remoteAccess.lanListening" : "remoteAccess.lanLoopbackOnly")}
                   </span>
@@ -1399,7 +1398,7 @@ export function RemoteAccessCard() {
               {/* Advanced network: Tailscale, Self-Hosted Relay, and Custom LAN Origin (progressively disclosed) */}
               <Disclosure
                 variant="section"
-                className="remote-advanced-disc"
+                className="set-disc-in-group"
                 open={isSelfHosted ? true : undefined}
                 summary={t("remoteAccess.advancedSummary")}
               >

@@ -651,19 +651,23 @@ export function KeysPage() {
             </SetSection>
           ))
         ) : (
-          <div className="set-empty-card">
-            <p>{emptyMessage}</p>
-            <div className="acts">
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => {
-                  setQuery("");
-                  setFilter("all");
-                }}
-              >
-                {t("keys.showAll")}
-              </button>
+          <div className="set-section">
+            <div className="set-group">
+              <div className="set-empty-card">
+                <p>{emptyMessage}</p>
+                <div className="acts">
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => {
+                      setQuery("");
+                      setFilter("all");
+                    }}
+                  >
+                    {t("keys.showAll")}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
