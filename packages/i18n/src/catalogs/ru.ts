@@ -3404,6 +3404,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "Пошаговая настройка разрешений завершена",
   "sysPerm.status.granted": "Предоставлено",
   "sysPerm.status.appGranted": "Приложение: предоставлено",
+  "sysPerm.status.systemEventsGranted": "System Events: разрешено",
   "sysPerm.status.not_determined": "Не предоставлено",
   "sysPerm.status.denied": "Запрещено",
   "sysPerm.status.restricted": "Ограничено",
@@ -3420,6 +3421,25 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "Отправить тест",
   "sysPerm.act.restartComputer": "Перезапустить среду Компьютер",
   "sysPerm.act.relaunch": "Завершить и открыть заново",
+  "sysPerm.act.resetSingle": "Сбросить",
+  "sysPerm.act.resetStale": "Сбросить устаревшие разрешения",
+  "sysPerm.act.resetConfirm": "Сбросить",
+  "sysPerm.resetConfirmTitle": "Сбросить записи разрешений macOS?",
+  "sysPerm.resetConfirmBody":
+    "Очистит устаревшие записи конфиденциальности macOS для Ramulus ({names}), чтобы их можно было заново выдать после обновления или переподписи.",
+  "sysPerm.resetDone": "Устаревшие записи macOS очищены — включите разрешения заново в Системных настройках",
+  "sysPerm.appRelaunchNote":
+    "macOS уже выдала разрешение, но запущенное приложение кэширует прежний статус. Перезапустите Ramulus, чтобы применить изменения.",
+  "sysPerm.drift.adHoc":
+    "Эта локальная сборка подписана временно (ad-hoc), поэтому macOS сбрасывает разрешения TCC после каждой пересборки. Подпишите сборку доверенным сертификатом (setup:mac-cert) или тем же Developer ID.",
+  "sysPerm.drift.signatureChanged":
+    "Подпись кода Ramulus изменилась с прошлого запуска, поэтому macOS аннулировала прежние разрешения, даже если переключатели в Системных настройках выглядят включёнными. Сбросьте устаревшие записи и включите их снова.",
+  "sysPerm.drift.signatureChangedDetail":
+    "Подпись кода изменилась с «{previous}» на «{current}». macOS аннулировала прежние разрешения, даже если переключатели выглядят включёнными — сбросьте устаревшие записи и включите их снова.",
+  "sysPerm.drift.lostAfterUpdate":
+    "Разрешения macOS, выданные до обновления, перестали действовать, даже если переключатели выглядят включёнными. Сбросьте устаревшие записи или удалите и заново добавьте Ramulus в Системных настройках.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "После обновления с v{previous} до v{current} ранее выданные разрешения macOS перестали совпадать, даже если переключатели выглядят включёнными. Сбросьте устаревшие записи или удалите и заново добавьте Ramulus в Системных настройках.",
   "sysPerm.relaunchConfirmTitle": "Завершить и открыть Ramulus заново?",
   "sysPerm.relaunchConfirmBody":
     "Повторный запуск применит недавно выданные разрешения «Доступ к диску» или «Запись экрана». Локальный Host продолжит работать в фоне.",
@@ -3471,6 +3491,10 @@ export const ru: Record<keyof typeof zhCN, string> = {
     "Укажите порт (например, 192.168.1.1:80) или оставьте пустым для проверки mDNS.",
   "sysPerm.localNet.err.invalid_port": "Порт должен быть в диапазоне от 1 до 65535.",
   "sysPerm.localNet.err.invalid_target": "Введите корректный host:port в LAN или оставьте пустым для mDNS.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "mDNS-запрос отправлен, но другие устройства в локальной сети не ответили. Укажите конкретный локальный IP:порт для проверки подключения.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "macOS заблокировала доступ к локальной сети. Включите Ramulus в Системных настройках › Конфиденциальность и безопасность › Локальная сеть.",
   "sysPerm.localNet.probeSent": "Запрос доступа к локальной сети отправлен",
   "sysPerm.item.notifications": "Уведомления",
   "sysPerm.item.notifications.desc":

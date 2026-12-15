@@ -1,6 +1,7 @@
 // Public entry for @ramulus/workbench-ui. Responsibilities and boundaries: ../README.md
 export { completePairing, pairCodeFromLocation } from "./connection-helpers.ts";
 export {
+  type AppCodeSignatureKind,
   type BrowserActivity,
   type BrowserActivityAction,
   type BrowserAppearanceOverride,
@@ -48,7 +49,9 @@ export {
   type SystemPermissionActionResult,
   type SystemPermissionEntry,
   type SystemPermissionId,
+  type SystemPermissionResetResult,
   type SystemPermissionStatus,
+  type SystemPermissionsCodeSignature,
   type SystemPermissionsSnapshot,
   type SystemPrivacyPane,
   type WebAppInstallation,

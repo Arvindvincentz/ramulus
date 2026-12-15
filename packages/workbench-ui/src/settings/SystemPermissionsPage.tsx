@@ -3,10 +3,11 @@
 import type { ComputerStatus, HostSourceSummary } from "@ramulus/client";
 import type { LocalHostStatus } from "@ramulus/host-service";
 import type { MessageKey } from "@ramulus/i18n";
+import { formatList } from "@ramulus/i18n/runtime";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import type {
   LocalNetworkTestResult,
@@ -20,6 +21,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { PageHead, SetSection } from "./controls.tsx";
+import { reconcileSystemPermissions } from "./permission-reconcile.ts";
 
 const PRIVACY_IDS: readonly SystemPermissionId[] = [
   "microphone",
@@ -29,22 +31,6 @@ const PRIVACY_IDS: readonly SystemPermissionId[] = [
   "full_disk_access",
   "automation",
   "local_network",
-] as const;
-
-const VERIFIABLE_IDS = new Set<SystemPermissionId>([
-  "microphone",
-  "camera",
-  "screen_recording",
-  "accessibility",
-  "full_disk_access",
-]);
-
-const GUIDED_ORDER: readonly SystemPermissionId[] = [
-  "microphone",
-  "camera",
-  "accessibility",
-  "screen_recording",
-  "full_disk_access",
 ] as const;
 
 const PERM_ICON: Record<SystemPermissionId, IconName> = {
@@ -64,6 +50,8 @@ const LOCAL_NET_ERR_KEYS: Readonly<Record<string, MessageKey>> = {
   port_required: "sysPerm.localNet.err.port_required",
   invalid_port: "sysPerm.localNet.err.invalid_port",
   invalid_target: "sysPerm.localNet.err.invalid_target",
+  mdns_no_reply: "sysPerm.localNet.err.mdns_no_reply",
+  local_network_blocked: "sysPerm.localNet.err.local_network_blocked",
 };
 
 function statusTone(status: SystemPermissionStatus): "ok" | "att" | "err" | "" {
@@ -108,6 +96,7 @@ export function SystemPermissionsPage({
   onConsumeTarget?: (() => void) | undefined;
 } = {}) {
   const api = useShell();
+  const locale = useLocale();
   const t = useT();
   const adapter = api.platform.systemPermissions;
   const hostSources = useHostTree((s) => s.hostSources);
@@ -122,6 +111,7 @@ export function SystemPermissionsPage({
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<SystemPermissionId | null>(null);
+  const [resettingBatch, setResettingBatch] = useState(false);
   const [restartingComputer, setRestartingComputer] = useState(false);
   const [relaunchSuggested, setRelaunchSuggested] = useState(false);
 
@@ -175,7 +165,13 @@ export function SystemPermissionsPage({
         setSnapshot((prev) => {
           const prevTest = prev?.lastLocalNetworkTest ?? null;
           const nextTest = nextSnap.lastLocalNetworkTest ?? null;
-          const mergedTest = prevTest && (!nextTest || prevTest.checkedAt > nextTest.checkedAt) ? prevTest : nextTest;
+          const invalidatedByUpdate = Boolean(
+            nextSnap.signature?.changedSinceLastLaunch || nextSnap.signature?.appVersionChanged,
+          );
+          const mergedTest =
+            !invalidatedByUpdate && prevTest && (!nextTest || prevTest.checkedAt > nextTest.checkedAt)
+              ? prevTest
+              : nextTest;
           const merged: SystemPermissionsSnapshot = { ...nextSnap, lastLocalNetworkTest: mergedTest };
           SNAPSHOT_CACHE.set(adapter, merged);
           return merged;
@@ -188,6 +184,8 @@ export function SystemPermissionsPage({
           setAutomationFeedback("ok");
         } else if (autoEntry?.detail === "system_events_denied") {
           setAutomationFeedback("denied");
+        } else {
+          setAutomationFeedback(null);
         }
       } catch (err) {
         if (!mountedRef.current) return;
@@ -242,13 +240,12 @@ export function SystemPermissionsPage({
   }, [adapter, loadAll]);
 
   const isMac = snapshot ? snapshot.platform === "darwin" : true;
-  const entriesById = useMemo(() => {
-    const map = new Map<SystemPermissionId, SystemPermissionEntry>();
-    for (const item of snapshot?.permissions ?? []) {
-      map.set(item.id, item);
-    }
-    return map;
-  }, [snapshot]);
+  const isLocalManagedHost = localHostStatus?.instance ? localHostStatus.instance.managed : true;
+  const reconciled = useMemo(
+    () => reconcileSystemPermissions(snapshot, computerStatus, { isLocalManagedHost }),
+    [computerStatus, isLocalManagedHost, snapshot],
+  );
+  const entriesById = reconciled.entriesById;
 
   const privacyEntries = useMemo(
     () => PRIVACY_IDS.map((id) => entriesById.get(id)).filter((item): item is SystemPermissionEntry => Boolean(item)),
@@ -256,19 +253,70 @@ export function SystemPermissionsPage({
   );
   const notificationEntry = entriesById.get("notifications") ?? null;
 
-  const verifiableStats = useMemo(() => {
-    const items = (snapshot?.permissions ?? []).filter((p) => VERIFIABLE_IDS.has(p.id));
-    const granted = items.filter((p) => p.status === "granted").length;
-    const missing = GUIDED_ORDER.filter((id) => {
-      const entry = entriesById.get(id);
-      return entry && entry.status !== "granted" && entry.status !== "unsupported";
-    });
-    return { total: items.length, granted, missing };
-  }, [entriesById, snapshot]);
+  const verifiableStats = useMemo(
+    () => ({
+      total: reconciled.verifiableTotal,
+      granted: reconciled.verifiableGranted,
+      missing: reconciled.verifiableMissing,
+    }),
+    [reconciled.verifiableGranted, reconciled.verifiableMissing, reconciled.verifiableTotal],
+  );
 
   const computerRestartNeeded = Boolean(
-    computerStatus?.permissions?.restartRequired && typeof api.platform.refreshComputerRuntime === "function",
+    reconciled.computerRestartNeeded && typeof api.platform.refreshComputerRuntime === "function",
   );
+
+  const signature = isMac ? (snapshot?.signature ?? null) : null;
+  const resettableStaleIds = useMemo(() => {
+    if (!isMac || !adapter?.resetPermission) return [] as SystemPermissionId[];
+    const lostSet = new Set(signature?.lostAfterUpdate ?? []);
+    return verifiableStats.missing.filter((id) => {
+      const entry = entriesById.get(id);
+      if (!entry?.canReset) return false;
+      return Boolean(signature?.changedSinceLastLaunch || lostSet.has(id) || entry.status === "denied");
+    });
+  }, [
+    adapter?.resetPermission,
+    entriesById,
+    isMac,
+    signature?.changedSinceLastLaunch,
+    signature?.lostAfterUpdate,
+    verifiableStats.missing,
+  ]);
+
+  const driftBanner = useMemo(() => {
+    if (!isMac || !signature) return null;
+    if (signature.kind === "ad_hoc" || signature.kind === "unsigned") {
+      return {
+        kind: "ad_hoc" as const,
+        message: t("sysPerm.drift.adHoc"),
+      };
+    }
+    if (signature.changedSinceLastLaunch && verifiableStats.missing.length > 0) {
+      const prevLabel = signature.previousAuthority || signature.previousKind || "";
+      const currLabel = signature.authority || signature.kind || "";
+      return {
+        kind: "signature_changed" as const,
+        message:
+          prevLabel && currLabel && prevLabel !== currLabel
+            ? t("sysPerm.drift.signatureChangedDetail", { previous: prevLabel, current: currLabel })
+            : t("sysPerm.drift.signatureChanged"),
+      };
+    }
+    if ((signature.lostAfterUpdate?.length ?? 0) > 0 && verifiableStats.missing.length > 0) {
+      return {
+        kind: "lost_after_update" as const,
+        message:
+          signature.previousAppVersion && signature.currentAppVersion
+            ? t("sysPerm.drift.lostAfterUpdateVersion", {
+                previous: signature.previousAppVersion,
+                current: signature.currentAppVersion,
+              })
+            : t("sysPerm.drift.lostAfterUpdate"),
+      };
+    }
+    return null;
+  }, [isMac, signature, t, verifiableStats.missing.length]);
 
   const activeGuidedId = guidedPhase !== "idle" && guidedPhase !== "done" ? (guidedQueue[guidedIdx] ?? null) : null;
   const activeGuidedEntry = activeGuidedId ? (entriesById.get(activeGuidedId) ?? null) : null;
@@ -314,7 +362,13 @@ export function SystemPermissionsPage({
             setAutomationFeedback("denied");
           }
         } else if (id === "local_network") {
-          api.overlays.toast(t("sysPerm.localNet.probeSent"), { kind: "ok" });
+          if (res.triggered) {
+            api.overlays.toast(t("sysPerm.localNet.probeSent"), { kind: "ok" });
+          } else if (res.message === "local_network_blocked") {
+            api.overlays.toast(t("sysPerm.localNet.err.local_network_blocked"), { kind: "err" });
+          } else {
+            api.overlays.toast(t("sysPerm.localNet.probeSent"), { kind: "ok" });
+          }
         } else if (id === "notifications" && res.triggered) {
           api.overlays.toast(t("sysPerm.item.notifications.sent"), { kind: "ok" });
         }
@@ -404,6 +458,57 @@ export function SystemPermissionsPage({
     }
   };
 
+  const handleResetPermissions = useCallback(
+    async (ids: readonly SystemPermissionId[]) => {
+      const resetFn = adapter?.resetPermission;
+      if (!resetFn || ids.length === 0 || busyId || resettingBatch) return;
+      const names = formatList(
+        ids.map((id) => t(`sysPerm.item.${id}` as MessageKey)),
+        locale,
+      );
+      const ok = await api.overlays.confirm({
+        title: t("sysPerm.resetConfirmTitle"),
+        body: t("sysPerm.resetConfirmBody", { names }),
+        ok: t("sysPerm.act.resetConfirm"),
+      });
+      if (!ok || !mountedRef.current) return;
+      if (ids.length === 1 && ids[0]) {
+        setBusyId(ids[0]);
+      } else {
+        setResettingBatch(true);
+      }
+      try {
+        let succeeded = 0;
+        let lastError: string | null = null;
+        for (const id of ids) {
+          const res = await resetFn(id);
+          if (res.ok) {
+            succeeded += 1;
+          } else if (res.message) {
+            lastError = res.message;
+          }
+        }
+        if (!mountedRef.current) return;
+        if (succeeded > 0) {
+          api.overlays.toast(t("sysPerm.resetDone"), { kind: "ok" });
+          triggerHaptic(api.platform, api.ui, "selection");
+        } else {
+          api.overlays.toast(lastError || t("err.generic"), { kind: "err" });
+        }
+        await loadAll({ silent: true });
+      } catch (err) {
+        if (!mountedRef.current) return;
+        api.overlays.toast(formatUserError(err, t), { kind: "err" });
+      } finally {
+        if (mountedRef.current) {
+          setBusyId(null);
+          setResettingBatch(false);
+        }
+      }
+    },
+    [adapter?.resetPermission, api.overlays, api.platform, api.ui, busyId, loadAll, locale, resettingBatch, t],
+  );
+
   const handleRelaunchApp = async () => {
     if (!adapter?.relaunchApp) return;
     const ok = await api.overlays.confirm({
@@ -448,7 +553,10 @@ export function SystemPermissionsPage({
 
   const formatStatusLabel = (entry: SystemPermissionEntry): string => {
     if (entry.id === "full_disk_access" && entry.status === "granted") {
-      return t("sysPerm.status.appGranted");
+      return entry.detail === "restart_required" ? t("sysPerm.status.granted") : t("sysPerm.status.appGranted");
+    }
+    if (entry.id === "automation" && entry.status === "granted") {
+      return t("sysPerm.status.systemEventsGranted");
     }
     if (entry.status === "managed_by_os") {
       return t(isMac ? "sysPerm.status.managed_by_os" : "sysPerm.status.managed_by_os_generic");
@@ -477,11 +585,7 @@ export function SystemPermissionsPage({
   const lastSavedTest = snapshot?.lastLocalNetworkTest ?? null;
   const pct = verifiableStats.total > 0 ? Math.round((verifiableStats.granted / verifiableStats.total) * 100) : 100;
   const showRelaunchBanner = Boolean(
-    isMac &&
-      snapshot?.canRelaunch &&
-      (relaunchSuggested ||
-        (entriesById.get("full_disk_access")?.restartRecommended === true &&
-          entriesById.get("full_disk_access")?.status === "granted")),
+    isMac && snapshot?.canRelaunch && (relaunchSuggested || reconciled.appRestartNeeded),
   );
 
   const renderPermissionRow = (entry: SystemPermissionEntry) => {
@@ -491,6 +595,28 @@ export function SystemPermissionsPage({
     const titleKey = `sysPerm.item.${entry.id}` as MessageKey;
     const descKey = `sysPerm.item.${entry.id}.desc` as MessageKey;
 
+    const canOfferRowReset = Boolean(
+      isMac &&
+        adapter?.resetPermission &&
+        entry.canReset &&
+        entry.status !== "granted" &&
+        (entry.status === "denied" ||
+          signature?.changedSinceLastLaunch ||
+          signature?.lostAfterUpdate?.includes(entry.id)),
+    );
+
+    const renderResetBtn = () =>
+      canOfferRowReset ? (
+        <button
+          type="button"
+          className="btn sm ghost"
+          disabled={busyId !== null || resettingBatch}
+          onClick={() => void handleResetPermissions([entry.id])}
+        >
+          <span>{t("sysPerm.act.resetSingle")}</span>
+        </button>
+      ) : null;
+
     const renderActions = () => {
       if (entry.id === "local_network") {
         return (
@@ -498,7 +624,7 @@ export function SystemPermissionsPage({
             <button
               type="button"
               className={`btn sm${entry.status !== "granted" ? " primary" : ""}`}
-              disabled={busyId !== null}
+              disabled={busyId !== null || resettingBatch}
               aria-busy={isBusy || undefined}
               onClick={() => void runPermissionAction("local_network", "request")}
             >
@@ -509,7 +635,7 @@ export function SystemPermissionsPage({
               <button
                 type="button"
                 className="btn sm ghost"
-                disabled={busyId !== null}
+                disabled={busyId !== null || resettingBatch}
                 onClick={() => void runPermissionAction("local_network", "open_settings")}
               >
                 <span>{t("sysPerm.act.openSystemSettings")}</span>
@@ -525,7 +651,7 @@ export function SystemPermissionsPage({
             <button
               type="button"
               className="btn sm"
-              disabled={busyId !== null}
+              disabled={busyId !== null || resettingBatch}
               aria-busy={isBusy || undefined}
               onClick={() => void runPermissionAction("automation", "request")}
             >
@@ -536,12 +662,13 @@ export function SystemPermissionsPage({
               <button
                 type="button"
                 className="btn sm ghost"
-                disabled={busyId !== null}
+                disabled={busyId !== null || resettingBatch}
                 onClick={() => void runPermissionAction("automation", "open_settings")}
               >
                 <span>{t("sysPerm.act.openSettings")}</span>
               </button>
             ) : null}
+            {renderResetBtn()}
           </div>
         );
       }
@@ -553,7 +680,7 @@ export function SystemPermissionsPage({
               <button
                 type="button"
                 className="btn sm"
-                disabled={busyId !== null}
+                disabled={busyId !== null || resettingBatch}
                 aria-busy={isBusy || undefined}
                 onClick={() => void runPermissionAction("notifications", "request")}
               >
@@ -565,7 +692,7 @@ export function SystemPermissionsPage({
               <button
                 type="button"
                 className="btn sm ghost"
-                disabled={busyId !== null}
+                disabled={busyId !== null || resettingBatch}
                 onClick={() => void runPermissionAction("notifications", "open_settings")}
               >
                 <Icon name="externalLink" cls="xs" />
@@ -583,7 +710,7 @@ export function SystemPermissionsPage({
               <button
                 type="button"
                 className={`btn sm${entry.status !== "granted" ? " primary" : " ghost"}`}
-                disabled={busyId !== null}
+                disabled={busyId !== null || resettingBatch}
                 aria-busy={isBusy || undefined}
                 onClick={() => void runPermissionAction("full_disk_access", "open_settings")}
               >
@@ -591,6 +718,7 @@ export function SystemPermissionsPage({
                 <span>{t("sysPerm.act.openSettings")}</span>
               </button>
             ) : null}
+            {renderResetBtn()}
           </div>
         );
       }
@@ -601,7 +729,7 @@ export function SystemPermissionsPage({
             <button
               type="button"
               className={`btn sm${entry.status !== "granted" ? " primary" : " ghost"}`}
-              disabled={busyId !== null}
+              disabled={busyId !== null || resettingBatch}
               aria-busy={isBusy || undefined}
               onClick={() =>
                 void runPermissionAction("screen_recording", entry.status === "granted" ? "open_settings" : "request")
@@ -610,6 +738,7 @@ export function SystemPermissionsPage({
               {isBusy ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
               <span>{t("sysPerm.act.openSettings")}</span>
             </button>
+            {renderResetBtn()}
           </div>
         );
       }
@@ -632,7 +761,7 @@ export function SystemPermissionsPage({
             <button
               type="button"
               className={`btn sm${showPrimary ? " primary" : " ghost"}`}
-              disabled={busyId !== null}
+              disabled={busyId !== null || resettingBatch}
               aria-busy={isBusy || undefined}
               onClick={() => void runPermissionAction(entry.id, isDirectRequest ? "request" : "open_settings")}
             >
@@ -640,12 +769,14 @@ export function SystemPermissionsPage({
               <span>{label}</span>
             </button>
           ) : null}
+          {renderResetBtn()}
         </div>
       );
     };
 
-    const showComputerRestartBadge =
-      computerRestartNeeded && (entry.id === "screen_recording" || entry.id === "accessibility");
+    const showRowRestartBadge =
+      (entry.status === "granted" && (entry.detail === "restart_required" || entry.restartRecommended === true)) ||
+      (computerRestartNeeded && (entry.id === "screen_recording" || entry.id === "accessibility"));
 
     return (
       <div
@@ -665,9 +796,7 @@ export function SystemPermissionsPage({
             <div className="rt-title">
               <b>{t(titleKey)}</b>
               <span className={`set-status ${tone}`}>{formatStatusLabel(entry)}</span>
-              {showComputerRestartBadge ? (
-                <span className="set-status att">{t("sysPerm.status.restartNeeded")}</span>
-              ) : null}
+              {showRowRestartBadge ? <span className="set-status att">{t("sysPerm.status.restartNeeded")}</span> : null}
             </div>
             <span className="set-sub">{t(descKey)}</span>
 
@@ -867,6 +996,25 @@ export function SystemPermissionsPage({
         </div>
       ) : null}
 
+      {driftBanner ? (
+        <div className="set-note warn sysperm-action-note" role="status" data-drift-kind={driftBanner.kind}>
+          <Icon name="shield" cls="sm" />
+          <span className="grow2">{driftBanner.message}</span>
+          {resettableStaleIds.length > 0 ? (
+            <button
+              type="button"
+              className="btn sm primary"
+              disabled={busyId !== null || resettingBatch}
+              aria-busy={resettingBatch || undefined}
+              onClick={() => void handleResetPermissions(resettableStaleIds)}
+            >
+              {resettingBatch ? <span className="spin" aria-hidden="true" /> : <Icon name="reload" cls="xs" />}
+              <span>{t("sysPerm.act.resetStale")}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {computerRestartNeeded ? (
         <div className="set-note warn sysperm-action-note" role="status">
           <Icon name="info" cls="sm" />
@@ -887,8 +1035,14 @@ export function SystemPermissionsPage({
       {showRelaunchBanner ? (
         <div className="set-note sysperm-action-note" role="status">
           <Icon name="info" cls="sm" />
-          <span className="grow2">{t("sysPerm.fdaRelaunchNote")}</span>
-          <button type="button" className="btn sm" onClick={() => void handleRelaunchApp()}>
+          <span className="grow2">
+            {t(reconciled.appRestartNeeded ? "sysPerm.appRelaunchNote" : "sysPerm.fdaRelaunchNote")}
+          </span>
+          <button
+            type="button"
+            className={`btn sm${reconciled.appRestartNeeded ? " primary" : ""}`}
+            onClick={() => void handleRelaunchApp()}
+          >
             <Icon name="reload" cls="xs" />
             <span>{t("sysPerm.act.relaunch")}</span>
           </button>

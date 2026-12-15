@@ -3371,6 +3371,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "Configuração guiada de permissões concluída",
   "sysPerm.status.granted": "Concedida",
   "sysPerm.status.appGranted": "App: Concedida",
+  "sysPerm.status.systemEventsGranted": "System Events: concedido",
   "sysPerm.status.not_determined": "Não concedida",
   "sysPerm.status.denied": "Negada",
   "sysPerm.status.restricted": "Restrita",
@@ -3387,6 +3388,25 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "Enviar teste",
   "sysPerm.act.restartComputer": "Reiniciar runtime do Computador",
   "sysPerm.act.relaunch": "Sair e reabrir",
+  "sysPerm.act.resetSingle": "Redefinir",
+  "sysPerm.act.resetStale": "Redefinir permissões antigas",
+  "sysPerm.act.resetConfirm": "Redefinir",
+  "sysPerm.resetConfirmTitle": "Redefinir registros de permissão do macOS?",
+  "sysPerm.resetConfirmBody":
+    "Remove entradas antigas de privacidade do macOS para {names} no Ramulus para que você possa concedê-las novamente após uma atualização ou nova assinatura.",
+  "sysPerm.resetDone": "Registros antigos removidos — ative as permissões novamente nos Ajustes do Sistema",
+  "sysPerm.appRelaunchNote":
+    "O macOS já concedeu a permissão, mas o app em execução ainda mantém o estado anterior em cache. Encerre e abra o Ramulus novamente para aplicar.",
+  "sysPerm.drift.adHoc":
+    "Esta compilação local usa assinatura ad-hoc, fazendo o macOS redefinir as permissões TCC a cada recompilação. Assine com um certificado local confiável (setup:mac-cert) ou com o mesmo Developer ID.",
+  "sysPerm.drift.signatureChanged":
+    "A assinatura de código do Ramulus mudou desde a última execução e o macOS invalidou as permissões anteriores, mesmo que os controles pareçam ativados nos Ajustes do Sistema. Redefina as permissões antigas e ative-as novamente.",
+  "sysPerm.drift.signatureChangedDetail":
+    "A assinatura mudou de “{previous}” para “{current}”. O macOS invalidou as permissões anteriores mesmo que os controles pareçam ativados — redefina as permissões antigas e ative-as novamente.",
+  "sysPerm.drift.lostAfterUpdate":
+    "Permissões concedidas antes desta atualização não estão mais ativas no macOS, mesmo que os controles pareçam ativados. Redefina as permissões antigas ou remova e adicione o Ramulus novamente nos Ajustes do Sistema.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "Após atualizar de v{previous} para v{current}, permissões concedidas anteriormente no macOS deixaram de corresponder, mesmo que os controles pareçam ativados. Redefina as permissões antigas ou remova e adicione o Ramulus novamente nos Ajustes do Sistema.",
   "sysPerm.relaunchConfirmTitle": "Sair e reabrir o Ramulus?",
   "sysPerm.relaunchConfirmBody":
     "Reabrir aplica as permissões de Acesso Total ao Disco ou Gravação de Tela recém-concedidas. O Host local continua em execução em segundo plano.",
@@ -3437,6 +3457,10 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
     "Inclua uma porta (por exemplo, 192.168.1.1:80) ou deixe em branco para uma sondagem mDNS.",
   "sysPerm.localNet.err.invalid_port": "A porta deve estar entre 1 e 65535.",
   "sysPerm.localNet.err.invalid_target": "Informe um host:porta válido na LAN ou deixe em branco para mDNS.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "Sonda mDNS enviada, mas nenhum outro dispositivo na LAN respondeu. Informe um IP:porta local específico para validar a conectividade.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "O acesso à rede local foi bloqueado pelo macOS. Ative o Ramulus em Ajustes do Sistema › Privacidade e Segurança › Rede Local.",
   "sysPerm.localNet.probeSent": "Solicitação de acesso à rede local acionada",
   "sysPerm.item.notifications": "Notificações",
   "sysPerm.item.notifications.desc":

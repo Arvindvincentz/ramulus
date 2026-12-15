@@ -246,6 +246,35 @@ export type SystemPermissionStatus =
   | "managed_by_os"
   | "unsupported";
 
+export type AppCodeSignatureKind = "developer_id" | "local_cert" | "ad_hoc" | "unsigned" | "dev_runtime" | "unknown";
+
+export interface SystemPermissionsCodeSignature {
+  /** Signing category of the currently running macOS Desktop app bundle. */
+  kind: AppCodeSignatureKind;
+  /** Bundle/signing identifier reported by `codesign` (e.g. "dev.ramulus.desktop"). */
+  identifier?: string | null;
+  /** Primary leaf certificate authority / common name (e.g. "Developer ID Application: …" or "Ramulus Local"). */
+  authority?: string | null;
+  /** Apple Developer Team ID when signed with Developer ID. */
+  teamId?: string | null;
+  /** Truncated SHA-256 fingerprint of the bundle's normalized Designated Requirement (or CDHash for ad-hoc). */
+  requirementHash?: string | null;
+  /** True when the bundle's Designated Requirement changed since the previous Desktop launch. */
+  changedSinceLastLaunch?: boolean;
+  /** Previous launch's signing category when a signature change was detected. */
+  previousKind?: AppCodeSignatureKind | null;
+  /** Previous launch's signing authority when a signature change was detected. */
+  previousAuthority?: string | null;
+  /** True when the Desktop app version changed since the previous launch. */
+  appVersionChanged?: boolean;
+  /** Previous launch's Desktop app version. */
+  previousAppVersion?: string | null;
+  /** Current Desktop app version. */
+  currentAppVersion?: string | null;
+  /** Verifiable macOS permissions that were granted on a previous launch and are now missing after update/re-sign. */
+  lostAfterUpdate?: SystemPermissionId[];
+}
+
 export interface SystemPermissionEntry {
   id: SystemPermissionId;
   status: SystemPermissionStatus;
@@ -253,9 +282,11 @@ export interface SystemPermissionEntry {
   canRequest: boolean;
   /** True when the OS exposes a direct System Settings / Preferences pane for this item. */
   canOpenSettings: boolean;
+  /** True when this permission can be safely reset for the app's own bundle ID via macOS `tccutil reset`. */
+  canReset?: boolean;
   /** True when granting or toggling this permission typically requires restarting the app or runtime. */
   restartRecommended?: boolean;
-  /** Optional supplementary fact token or short note (e.g. "prompt_verified" or host-specific status). */
+  /** Optional supplementary fact token or short note (e.g. "app_granted", "restart_required", "system_events_ok"). */
   detail?: string | null;
 }
 
@@ -277,6 +308,10 @@ export interface SystemPermissionsSnapshot {
   permissions: SystemPermissionEntry[];
   /** Most recent persisted Local Network test result (if any). */
   lastLocalNetworkTest?: LocalNetworkTestResult | null;
+  /** True when Accessibility & Screen Recording came from a live non-cached out-of-process macOS TCC probe. */
+  liveTccProbed?: boolean;
+  /** macOS code-signing & update-drift metadata for diagnosing TCC invalidations across updates. */
+  signature?: SystemPermissionsCodeSignature | null;
 }
 
 export interface SystemPermissionActionResult {
@@ -284,6 +319,12 @@ export interface SystemPermissionActionResult {
   action: "request" | "open_settings";
   triggered: boolean;
   status: SystemPermissionStatus;
+  message?: string | null;
+}
+
+export interface SystemPermissionResetResult {
+  id: SystemPermissionId;
+  ok: boolean;
   message?: string | null;
 }
 
@@ -296,6 +337,8 @@ export interface WorkbenchSystemPermissionsAdapter {
   openSettings(id: SystemPermissionId): Promise<boolean>;
   /** Probe local network connectivity (mDNS multicast or explicit private LAN host:port) and persist result. */
   testLocalNetwork(target?: string | null): Promise<LocalNetworkTestResult>;
+  /** Safely reset a stale macOS TCC entry for this app's own bundle ID (allowlisted services only). */
+  resetPermission?: (id: SystemPermissionId) => Promise<SystemPermissionResetResult>;
   /** Relaunch Desktop cleanly so newly granted macOS TCC permissions take full effect. */
   relaunchApp?: () => Promise<boolean>;
 }

@@ -43,6 +43,7 @@ import type {
   ResolvedWindowAppearance,
   SystemPermissionActionResult,
   SystemPermissionId,
+  SystemPermissionResetResult,
   SystemPermissionsSnapshot,
   SystemPrivacyPane,
   WindowAppearance,
@@ -236,6 +237,8 @@ const bridge: RamulusDesktopBridge = {
       ipcRenderer.invoke("ramulus:system-permissions-open-settings", id),
     testLocalNetwork: (target?: string | null): Promise<LocalNetworkTestResult> =>
       ipcRenderer.invoke("ramulus:system-permissions-test-local-network", target ?? null),
+    resetPermission: (id: SystemPermissionId): Promise<SystemPermissionResetResult> =>
+      ipcRenderer.invoke("ramulus:system-permissions-reset", id),
     relaunchApp: (): Promise<boolean> => ipcRenderer.invoke("ramulus:desktop-relaunch"),
   },
   refreshComputerRuntime: () => ipcRenderer.invoke("ramulus:refresh-computer-runtime"),

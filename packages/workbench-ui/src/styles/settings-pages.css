@@ -5450,6 +5450,18 @@
   .sysperm-env-head > .set-status {
     margin-left: 48px;
   }
+  .sysperm-action-note {
+    align-items: flex-start;
+  }
+  .sysperm-action-note > .ic {
+    margin-top: 2px;
+  }
+  .sysperm-action-note > .grow2 {
+    flex: 1 1 200px;
+  }
+  .sysperm-action-note > .btn {
+    margin-left: auto;
+  }
   .sysperm-guide-bar {
     flex-direction: column;
     align-items: stretch;

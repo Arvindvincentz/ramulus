@@ -701,45 +701,58 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
   const mode = params.get("sysPerms");
   const allGranted = mode === "all-granted";
   const allMissing = mode === "missing";
+  const updateDrift = mode === "update-drift";
+  const signatureChanged = mode === "signature-changed";
+  const restartNeeded = mode === "restart-needed";
   let entries: SystemPermissionEntry[] = [
     {
       id: "microphone",
       status: allMissing ? "not_determined" : "granted",
       canRequest: allMissing,
       canOpenSettings: true,
+      canReset: true,
     },
     {
       id: "camera",
-      status: allGranted ? "granted" : allMissing ? "not_determined" : "not_determined",
-      canRequest: !allGranted,
+      status: allGranted || restartNeeded ? "granted" : "not_determined",
+      canRequest: !(allGranted || restartNeeded),
       canOpenSettings: true,
+      canReset: true,
     },
     {
       id: "screen_recording",
-      status: allMissing ? "denied" : "granted",
-      canRequest: allMissing,
+      status: allMissing || updateDrift || signatureChanged ? "not_determined" : "granted",
+      canRequest: allMissing || updateDrift || signatureChanged,
       canOpenSettings: true,
-      restartRecommended: allMissing,
+      canReset: true,
+      restartRecommended: restartNeeded,
+      detail: restartNeeded ? "restart_required" : null,
     },
     {
       id: "accessibility",
-      status: allGranted ? "granted" : "not_determined",
-      canRequest: !allGranted,
+      status: allGranted || restartNeeded ? "granted" : "not_determined",
+      canRequest: !(allGranted || restartNeeded),
       canOpenSettings: true,
+      canReset: true,
+      restartRecommended: restartNeeded,
+      detail: restartNeeded ? "restart_required" : null,
     },
     {
       id: "full_disk_access",
-      status: allGranted ? "granted" : allMissing ? "not_determined" : "granted",
+      status: allMissing ? "not_determined" : "granted",
       canRequest: false,
       canOpenSettings: true,
-      detail: allMissing ? null : "app_granted",
+      canReset: true,
+      restartRecommended: restartNeeded,
+      detail: allMissing ? null : restartNeeded ? "restart_required" : "app_granted",
     },
     {
       id: "automation",
-      status: "check_manually",
+      status: allGranted ? "granted" : "check_manually",
       canRequest: true,
       canOpenSettings: true,
-      detail: null,
+      canReset: true,
+      detail: allGranted ? "system_events_ok" : null,
     },
     {
       id: "local_network",
@@ -757,6 +770,8 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
   let lastLocalNetworkTest: LocalNetworkTestResult | null = allGranted
     ? { ok: true, target: "192.168.1.42:4317", latencyMs: 11, checkedAt: Date.now() - 45_000, message: null }
     : null;
+  let lostAfterUpdate: SystemPermissionId[] = updateDrift ? ["accessibility", "screen_recording"] : [];
+  let changedSinceLastLaunch = signatureChanged;
 
   const setStatus = (id: SystemPermissionId, status: SystemPermissionEntry["status"], detail?: string | null) => {
     entries = entries.map((e) =>
@@ -765,11 +780,16 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
             ...e,
             status,
             canRequest:
-              status === "not_determined" && (id === "microphone" || id === "camera" || id === "accessibility"),
+              status === "not_determined" &&
+              (id === "microphone" || id === "camera" || id === "accessibility" || id === "screen_recording"),
+            restartRecommended: detail === "restart_required",
             ...(detail !== undefined ? { detail } : {}),
           }
         : e,
     );
+    if (status === "granted") {
+      lostAfterUpdate = lostAfterUpdate.filter((item) => item !== id);
+    }
   };
 
   return {
@@ -781,21 +801,42 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
         canRelaunch: true,
         permissions: entries.map((e) => ({ ...e })),
         lastLocalNetworkTest,
+        liveTccProbed: true,
+        signature: {
+          kind: "developer_id",
+          identifier: "dev.ramulus.desktop",
+          authority: "Developer ID Application: Ramulus (ABCDE12345)",
+          teamId: "ABCDE12345",
+          requirementHash: "a1b2c3d4e5f60718",
+          changedSinceLastLaunch,
+          previousKind: changedSinceLastLaunch ? "local_cert" : null,
+          previousAuthority: changedSinceLastLaunch ? "Ramulus Local" : null,
+          appVersionChanged: updateDrift,
+          previousAppVersion: updateDrift ? "0.1.0" : null,
+          currentAppVersion: "0.1.1",
+          lostAfterUpdate: [...lostAfterUpdate],
+        },
       };
     },
     async request(id) {
       if (id === "microphone" || id === "camera" || id === "accessibility" || id === "screen_recording") {
-        setStatus(id, "granted");
+        setStatus(id, "granted", id === "screen_recording" ? "restart_required" : null);
         return { id, action: "request", triggered: true, status: "granted", message: null };
       }
       if (id === "automation") {
-        setStatus(id, "check_manually", "system_events_ok");
-        return { id, action: "request", triggered: true, status: "check_manually", message: "system_events_ok" };
+        setStatus(id, "granted", "system_events_ok");
+        return { id, action: "request", triggered: true, status: "granted", message: "system_events_ok" };
       }
       if (id === "local_network" || id === "notifications") {
         return { id, action: "request", triggered: true, status: "managed_by_os", message: null };
       }
       return { id, action: "open_settings", triggered: true, status: "not_determined", message: null };
+    },
+    async resetPermission(id) {
+      setStatus(id, "not_determined", null);
+      lostAfterUpdate = lostAfterUpdate.filter((item) => item !== id);
+      if (lostAfterUpdate.length === 0) changedSinceLastLaunch = false;
+      return { id, ok: true, message: null };
     },
     async openSettings() {
       return true;

@@ -52,6 +52,11 @@ export interface CaptureDesktopScreenOptions {
   ownWindowMediaSourceIds?: ReadonlySet<string>;
   /** Preferred display ID when capturing a screen on multi-display setups. */
   preferredDisplayId?: string | null;
+  /**
+   * Optional live macOS Screen Recording check (e.g. out-of-process TCC probe).
+   * Avoids reading Electron's stale per-process `getMediaAccessStatus("screen")` cache.
+   */
+  probeScreenRecordingGranted?: () => Promise<boolean | null>;
 }
 
 interface CapturerSourceLike {
@@ -134,13 +139,26 @@ export async function captureDesktopScreen(
   }
 
   if (process.platform === "darwin") {
-    try {
-      const access = systemPreferences?.getMediaAccessStatus?.("screen");
-      if (access === "denied" || access === "restricted") {
-        return null;
+    let liveScreenGranted: boolean | null = null;
+    if (typeof options.probeScreenRecordingGranted === "function") {
+      try {
+        liveScreenGranted = await options.probeScreenRecordingGranted();
+      } catch {
+        liveScreenGranted = null;
       }
-    } catch {
-      // Proceed to desktopCapturer if status probe is unavailable.
+    }
+    if (liveScreenGranted === false) {
+      return null;
+    }
+    if (liveScreenGranted === null) {
+      try {
+        const access = systemPreferences?.getMediaAccessStatus?.("screen");
+        if (access === "denied" || access === "restricted") {
+          return null;
+        }
+      } catch {
+        // Proceed to desktopCapturer if status probe is unavailable.
+      }
     }
   }
 

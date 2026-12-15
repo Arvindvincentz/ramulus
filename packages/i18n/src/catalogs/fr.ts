@@ -3405,6 +3405,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "Configuration guidée des autorisations terminée",
   "sysPerm.status.granted": "Accordée",
   "sysPerm.status.appGranted": "Application : Accordée",
+  "sysPerm.status.systemEventsGranted": "System Events : autorisé",
   "sysPerm.status.not_determined": "Non accordée",
   "sysPerm.status.denied": "Refusée",
   "sysPerm.status.restricted": "Restreinte",
@@ -3421,6 +3422,25 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "Envoyer un test",
   "sysPerm.act.restartComputer": "Redémarrer le runtime Ordinateur",
   "sysPerm.act.relaunch": "Quitter et rouvrir",
+  "sysPerm.act.resetSingle": "Réinitialiser",
+  "sysPerm.act.resetStale": "Réinitialiser les accès obsolètes",
+  "sysPerm.act.resetConfirm": "Réinitialiser",
+  "sysPerm.resetConfirmTitle": "Réinitialiser les entrées de confidentialité macOS ?",
+  "sysPerm.resetConfirmBody":
+    "Efface les anciennes entrées macOS pour {names} liées à Ramulus afin de les réautoriser proprement après une mise à jour ou une nouvelle signature.",
+  "sysPerm.resetDone": "Anciennes autorisations macOS effacées — réactivez-les dans Réglages Système",
+  "sysPerm.appRelaunchNote":
+    "macOS a accordé l’autorisation, mais l’application en cours d’exécution garde l’état précédent en cache. Quittez et rouvrez Ramulus pour l’appliquer.",
+  "sysPerm.drift.adHoc":
+    "Cette version locale utilise une signature ad-hoc : macOS réinitialise les autorisations TCC à chaque recompilation. Signez avec un certificat local approuvé (setup:mac-cert) ou le même Developer ID.",
+  "sysPerm.drift.signatureChanged":
+    "La signature de code de Ramulus a changé depuis le dernier lancement : macOS a invalidé les autorisations précédentes même si les interrupteurs semblent activés dans Réglages Système. Réinitialisez-les puis réactivez-les.",
+  "sysPerm.drift.signatureChangedDetail":
+    "La signature de code est passée de « {previous} » à « {current} ». macOS a invalidé les autorisations précédentes même si les interrupteurs semblent activés — réinitialisez les accès obsolètes puis réactivez-les.",
+  "sysPerm.drift.lostAfterUpdate":
+    "Les autorisations accordées avant cette mise à jour ne sont plus actives sous macOS, même si les interrupteurs semblent activés. Réinitialisez les accès obsolètes ou supprimez puis réajoutez Ramulus dans Réglages Système.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "Après la mise à jour de v{previous} vers v{current}, les autorisations macOS précédentes ne correspondent plus même si les interrupteurs semblent activés. Réinitialisez les accès obsolètes ou supprimez puis réajoutez Ramulus dans Réglages Système.",
   "sysPerm.relaunchConfirmTitle": "Quitter et rouvrir Ramulus ?",
   "sysPerm.relaunchConfirmBody":
     "La réouverture applique les autorisations Accès complet au disque ou Enregistrement de l’écran nouvellement accordées. Le Host local continue de fonctionner en arrière-plan.",
@@ -3474,6 +3494,10 @@ export const fr: Record<keyof typeof zhCN, string> = {
     "Indiquez un port (par exemple 192.168.1.1:80) ou laissez vide pour une sonde mDNS.",
   "sysPerm.localNet.err.invalid_port": "Le port doit être compris entre 1 et 65535.",
   "sysPerm.localNet.err.invalid_target": "Saisissez un hôte:port LAN valide ou laissez vide pour mDNS.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "Requête mDNS envoyée, mais aucun autre appareil du réseau local n’a répondu. Saisissez une adresse IP:port locale pour vérifier la connectivité.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "L’accès au réseau local a été bloqué par macOS. Activez Ramulus dans Réglages Système › Confidentialité et sécurité › Réseau local.",
   "sysPerm.localNet.probeSent": "Demande d’accès au réseau local déclenchée",
   "sysPerm.item.notifications": "Notifications",
   "sysPerm.item.notifications.desc":

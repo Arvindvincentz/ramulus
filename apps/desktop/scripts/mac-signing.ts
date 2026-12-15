@@ -27,6 +27,45 @@ import { basename, join, resolve } from "node:path";
 export const DEFAULT_LOCAL_MAC_SIGNING_IDENTITY = "Ramulus Local";
 export const COMPUTER_BINARY_IDENTIFIER = "dev.ramulus.computer";
 
+const DEVELOPER_ID_APP_PREFIX = "Developer ID Application:";
+const TEAM_ID_RE = /^[A-Z0-9]{10}$/;
+
+export function isDeveloperIdIdentityLabel(label: string): boolean {
+  return label.startsWith(DEVELOPER_ID_APP_PREFIX);
+}
+
+export function parseDeveloperIdTeamId(label: string): string | null {
+  if (!isDeveloperIdIdentityLabel(label)) return null;
+  const match = /\(([A-Z0-9]{10})\)\s*$/.exec(label.trim());
+  return match?.[1] ?? null;
+}
+
+export function extractDeveloperIdTeamFromRequirement(designatedRequirement: string | null): string | null {
+  if (!designatedRequirement) return null;
+  if (!designatedRequirement.includes("anchor apple generic")) return null;
+  const match = /certificate leaf\[subject\.OU\]\s*=\s*"?([A-Z0-9]{10})"?/.exec(designatedRequirement);
+  return match?.[1] ?? null;
+}
+
+export function inspectBundleSigningRequirement(
+  appPath: string,
+  options: { platform?: NodeJS.Platform; execCapture?: ExecCapture } = {},
+): { designatedRequirement: string | null; developerIdTeamId: string | null } | null {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "darwin" || !existsSync(appPath)) return null;
+  const execCapture = options.execCapture ?? defaultExecCapture;
+  try {
+    const out = execCapture("codesign", ["-d", "-r", "-", appPath]);
+    const designatedRequirement = parseDesignatedRequirement(out);
+    return {
+      designatedRequirement,
+      developerIdTeamId: extractDeveloperIdTeamFromRequirement(designatedRequirement),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface MacSigningIdentity {
   sha1: string;
   name: string;
@@ -95,6 +134,13 @@ export interface ResolveMacSigningIdentityOptions {
   env?: NodeJS.ProcessEnv | undefined;
   platform?: NodeJS.Platform | undefined;
   preferredName?: string | undefined;
+  /**
+   * Optional Apple Developer Team ID (e.g. detected from an installed `/Applications/Ramulus.app`).
+   * When a matching valid `Developer ID Application: … (<TEAM_ID>)` certificate exists in the
+   * keychain, prefer it over self-signed `"Ramulus Local"` so local builds keep the exact same
+   * macOS TCC Designated Requirement (`csreq`) as official releases.
+   */
+  matchingTeamId?: string | null | undefined;
   identities?: readonly MacSigningIdentity[] | undefined;
   execCapture?: ExecCapture | undefined;
 }
@@ -129,6 +175,21 @@ export function resolveMacSigningIdentity(options: ResolveMacSigningIdentityOpti
   }
 
   const identities = loadIdentities();
+  const envTeamId = env.APPLE_TEAM_ID?.trim().toUpperCase() || "";
+  const matchedTeamId = options.matchingTeamId?.trim().toUpperCase() || "";
+  const targetTeamId = TEAM_ID_RE.test(envTeamId) ? envTeamId : TEAM_ID_RE.test(matchedTeamId) ? matchedTeamId : "";
+  if (targetTeamId) {
+    const devId = identities.find((id) => parseDeveloperIdTeamId(id.name) === targetTeamId);
+    if (devId) {
+      return {
+        identity: devId.sha1,
+        label: devId.name,
+        mode: "signed",
+        source: TEAM_ID_RE.test(envTeamId) ? "env" : "keychain",
+      };
+    }
+  }
+
   const preferred = identities.find((id) => id.name === preferredName);
   if (preferred) {
     return { identity: preferred.sha1, label: preferred.name, mode: "signed", source: "keychain" };
@@ -222,6 +283,8 @@ export interface SignMacAppBundleOptions {
   resolved?: ResolvedMacSigningIdentity | undefined;
   entitlementsPath?: string | undefined;
   computerIdentifier?: string | undefined;
+  /** Enable macOS Hardened Runtime (`--options runtime`). Defaults to true for Developer ID certs. */
+  hardenedRuntime?: boolean | undefined;
   verify?: boolean | undefined;
   execRun?: ExecRun | undefined;
   execCapture?: ExecCapture | undefined;
@@ -248,9 +311,12 @@ function signTarget(
   execRun: ExecRun,
   targetPath: string,
   identity: string,
-  options: { identifier?: string; entitlementsPath?: string } = {},
+  options: { identifier?: string; entitlementsPath?: string; hardenedRuntime?: boolean } = {},
 ): void {
   const args = ["--force", "--sign", identity];
+  if (options.hardenedRuntime) {
+    args.push("--options", "runtime");
+  }
   if (options.identifier) {
     args.push("--identifier", options.identifier);
   }
@@ -270,6 +336,7 @@ export function signMacAppBundle(appPath: string, options: SignMacAppBundleOptio
   const execRun = options.execRun ?? defaultExecRun;
   const execCapture = options.execCapture ?? defaultExecCapture;
   const resolved = options.resolved ?? resolveMacSigningIdentity({ execCapture });
+  const hardenedRuntime = options.hardenedRuntime ?? isDeveloperIdIdentityLabel(resolved.label);
   const entitlementsPath =
     options.entitlementsPath && existsSync(options.entitlementsPath) ? options.entitlementsPath : undefined;
   const computerIdentifier = options.computerIdentifier ?? COMPUTER_BINARY_IDENTIFIER;
@@ -282,19 +349,22 @@ export function signMacAppBundle(appPath: string, options: SignMacAppBundleOptio
   // 1. Embedded Ramulus Computer daemon (with stable explicit bundle-style identifier).
   const computerBin = join(resourcesDir, "bin", "ramulus-computer");
   if (existsSync(computerBin)) {
-    signTarget(execRun, computerBin, resolved.identity, { identifier: computerIdentifier });
+    signTarget(execRun, computerBin, resolved.identity, {
+      identifier: computerIdentifier,
+      ...(hardenedRuntime ? { hardenedRuntime: true, ...(entitlementsPath ? { entitlementsPath } : {}) } : {}),
+    });
     signedTargets.push(computerBin);
   }
 
   // 2. Staged managed runtime Mach-O binaries (uv, uvx, rg; skips #! shell shims).
   for (const binPath of findMachOBinaries(join(resourcesDir, "runtimes", "bin"))) {
-    signTarget(execRun, binPath, resolved.identity);
+    signTarget(execRun, binPath, resolved.identity, hardenedRuntime ? { hardenedRuntime: true } : {});
     signedTargets.push(binPath);
   }
 
   // 3. Bundled Host native Node addons & helpers (better-sqlite3, node-pty, spawn-helper).
   for (const nativePath of findMachOBinaries(join(resourcesDir, "host", "node_modules"))) {
-    signTarget(execRun, nativePath, resolved.identity);
+    signTarget(execRun, nativePath, resolved.identity, hardenedRuntime ? { hardenedRuntime: true } : {});
     signedTargets.push(nativePath);
   }
 
@@ -309,10 +379,10 @@ export function signMacAppBundle(appPath: string, options: SignMacAppBundleOptio
       for (const inner of innerMachOs) {
         // The framework's main Mach-O executable is signed when signing the `.framework` bundle.
         if (basename(inner) === frameworkName) continue;
-        signTarget(execRun, inner, resolved.identity);
+        signTarget(execRun, inner, resolved.identity, hardenedRuntime ? { hardenedRuntime: true } : {});
         signedTargets.push(inner);
       }
-      signTarget(execRun, frameworkPath, resolved.identity);
+      signTarget(execRun, frameworkPath, resolved.identity, hardenedRuntime ? { hardenedRuntime: true } : {});
       signedTargets.push(frameworkPath);
     }
 
@@ -320,13 +390,19 @@ export function signMacAppBundle(appPath: string, options: SignMacAppBundleOptio
     for (const entry of entries) {
       if (!entry.endsWith(".app")) continue;
       const helperAppPath = join(frameworksDir, entry);
-      signTarget(execRun, helperAppPath, resolved.identity, entitlementsPath ? { entitlementsPath } : {});
+      signTarget(execRun, helperAppPath, resolved.identity, {
+        ...(hardenedRuntime ? { hardenedRuntime: true } : {}),
+        ...(entitlementsPath ? { entitlementsPath } : {}),
+      });
       signedTargets.push(helperAppPath);
     }
   }
 
   // 6. Outer `.app` bundle (no `--deep` so inner identifiers and signatures stay intact).
-  signTarget(execRun, appPath, resolved.identity, entitlementsPath ? { entitlementsPath } : {});
+  signTarget(execRun, appPath, resolved.identity, {
+    ...(hardenedRuntime ? { hardenedRuntime: true } : {}),
+    ...(entitlementsPath ? { entitlementsPath } : {}),
+  });
   signedTargets.push(appPath);
 
   if (options.verify !== false) {

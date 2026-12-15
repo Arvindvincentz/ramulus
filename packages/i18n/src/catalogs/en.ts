@@ -3330,6 +3330,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "Guided permission setup complete",
   "sysPerm.status.granted": "Granted",
   "sysPerm.status.appGranted": "App: Granted",
+  "sysPerm.status.systemEventsGranted": "System Events: Granted",
   "sysPerm.status.not_determined": "Not granted",
   "sysPerm.status.denied": "Denied",
   "sysPerm.status.restricted": "Restricted",
@@ -3346,6 +3347,25 @@ export const en: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "Send test",
   "sysPerm.act.restartComputer": "Restart Computer runtime",
   "sysPerm.act.relaunch": "Quit & Reopen",
+  "sysPerm.act.resetSingle": "Reset",
+  "sysPerm.act.resetStale": "Reset stale grants",
+  "sysPerm.act.resetConfirm": "Reset",
+  "sysPerm.resetConfirmTitle": "Reset macOS permission records?",
+  "sysPerm.resetConfirmBody":
+    "Clears stale macOS privacy entries for {names} on Ramulus so you can grant them cleanly after an update or re-sign.",
+  "sysPerm.resetDone": "Stale macOS permission records cleared — grant them again in System Settings",
+  "sysPerm.appRelaunchNote":
+    "macOS has granted the permission, but this running app still holds an earlier status. Quit and reopen Ramulus to apply.",
+  "sysPerm.drift.adHoc":
+    "This local build uses an ad-hoc signature, so macOS resets TCC permissions after each rebuild. Sign locally with a trusted certificate (setup:mac-cert) or matching Developer ID to keep permissions stable.",
+  "sysPerm.drift.signatureChanged":
+    "Ramulus’s macOS code signature changed since the last launch, so macOS invalidated earlier privacy entries even if switches still appear on in System Settings. Reset stale grants and re-enable them.",
+  "sysPerm.drift.signatureChangedDetail":
+    "Code signing changed from “{previous}” to “{current}”. macOS invalidated earlier privacy entries even if switches still appear on in System Settings — reset stale grants and re-enable them.",
+  "sysPerm.drift.lostAfterUpdate":
+    "Permissions granted before this update are no longer active in macOS, even if System Settings switches still look enabled. Reset stale grants or remove and re-add Ramulus in System Settings.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "After updating from v{previous} to v{current}, previously granted macOS permissions stopped matching even if switches still look enabled. Reset stale grants or remove and re-add Ramulus in System Settings.",
   "sysPerm.relaunchConfirmTitle": "Quit and reopen Ramulus?",
   "sysPerm.relaunchConfirmBody":
     "Reopening applies newly granted Full Disk Access or Screen Recording permissions. The local Host continues running in the background.",
@@ -3393,6 +3413,10 @@ export const en: Record<keyof typeof zhCN, string> = {
     "Include a port (for example 192.168.1.1:80), or leave blank for an mDNS probe.",
   "sysPerm.localNet.err.invalid_port": "Port must be between 1 and 65535.",
   "sysPerm.localNet.err.invalid_target": "Enter a valid LAN host:port or leave blank for mDNS.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "mDNS probe sent, but no other LAN device replied. Enter a specific LAN IP:port to verify connectivity.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "Local network access was blocked by macOS. Enable Ramulus in System Settings › Privacy & Security › Local Network.",
   "sysPerm.localNet.probeSent": "Local network access request triggered",
   "sysPerm.item.notifications": "Notifications",
   "sysPerm.item.notifications.desc":

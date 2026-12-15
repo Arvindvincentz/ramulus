@@ -53,7 +53,7 @@ Ramulus Desktop 基于 Electron 运行。
 
 打包后的 CLI 将其 `cli/main.mjs` 入口与 `cli/chunks/` 分包模块一并置于桌面端资源目录下，由 Host 管理的 CLI 垫片脚本指向该入口。
 
-本地 macOS 打包（`pnpm --filter @ramulus/desktop package:local`）前，请先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`，在登录钥匙串中创建并信任自签名的 `"Ramulus Local"` 代码签名证书。`package:local` 会自动发现 `"Ramulus Local"`（也可通过 `APPLE_SIGNING_IDENTITY` 覆盖，或传 `APPLE_SIGNING_IDENTITY=-` 强制 ad-hoc 签名），并按由内而外顺序签署嵌套的 Mach-O 二进制、框架、辅助进程与外层 `.app` 应用包，从而保证 macOS TCC 权限（辅助功能、录屏、本地网络、麦克风/相机）与钥匙串 ACL（`Ramulus Safe Storage`）在多次重建之间保持稳定。
+本地 macOS 打包（`pnpm --filter @ramulus/desktop package:local`）前，请先运行一次 `pnpm --filter @ramulus/desktop setup:mac-cert`，在登录钥匙串中创建并信任自签名的 `"Ramulus Local"` 代码签名证书。若本机已安装的 `/Applications/Ramulus.app`（或 `APPLE_TEAM_ID`）对应钥匙串中存在的 Developer ID Application 证书，`package:local` 会优先复用该 Developer ID 与 Hardened Runtime，确保本地打包与官方正式版保持完全一致的 macOS TCC Designated Requirement；否则自动发现 `"Ramulus Local"`（也可通过 `APPLE_SIGNING_IDENTITY` 覆盖，或传 `APPLE_SIGNING_IDENTITY=-` 强制 ad-hoc 签名），并按由内而外顺序签署嵌套的 Mach-O 二进制、框架、辅助进程与外层 `.app` 应用包，从而保证 macOS TCC 权限（辅助功能、录屏、本地网络、麦克风/相机）与钥匙串 ACL（`Ramulus Safe Storage`）在多次重建之间保持稳定。在 macOS 上，`systemPermissions`（`src/main/system-permissions.ts`）通过短命子进程实时探测辅助功能、屏幕录制与完全磁盘访问状态（避免 Electron 主进程 `CGPreflightScreenCaptureAccess()` 负缓存污染），跨启动检测签名与版本变更、要求 mDNS 测试收到真实局域网对端响应，并仅对打包后的自身 Bundle ID 提供白名单 `tccutil reset` 清理入口。
 
 Electron 将其配置档与会话数据保存在 `RAMULUS_HOME`（默认为 `~/.ramulus`）下的 `desktop` 目录中。执行隔离试用时，将 `RAMULUS_HOME` 指向该试用专属目录即可（用户空间也会自动隔离到 `<RAMULUS_HOME>/spaces`；仅在需要单独重定向位置时才传入 `RAMULUS_SPACES_DIR` 或 `RAMULUS_PERSONAL_DIR`）。
 

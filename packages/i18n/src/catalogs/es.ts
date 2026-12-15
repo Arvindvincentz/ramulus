@@ -3390,6 +3390,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "sysPerm.guideDone": "Configuración guiada de permisos completada",
   "sysPerm.status.granted": "Concedido",
   "sysPerm.status.appGranted": "App: Concedido",
+  "sysPerm.status.systemEventsGranted": "System Events: concedido",
   "sysPerm.status.not_determined": "Sin conceder",
   "sysPerm.status.denied": "Denegado",
   "sysPerm.status.restricted": "Restringido",
@@ -3406,6 +3407,25 @@ export const es: Record<keyof typeof zhCN, string> = {
   "sysPerm.act.sendTest": "Enviar prueba",
   "sysPerm.act.restartComputer": "Reiniciar entorno de Equipo",
   "sysPerm.act.relaunch": "Salir y volver a abrir",
+  "sysPerm.act.resetSingle": "Restablecer",
+  "sysPerm.act.resetStale": "Restablecer permisos obsoletos",
+  "sysPerm.act.resetConfirm": "Restablecer",
+  "sysPerm.resetConfirmTitle": "¿Restablecer los registros de permisos de macOS?",
+  "sysPerm.resetConfirmBody":
+    "Borra las entradas de privacidad obsoletas de macOS para {names} en Ramulus para que puedas volver a concederlas limpiamente tras una actualización o nueva firma.",
+  "sysPerm.resetDone": "Registros de permisos obsoletos borrados; vuelve a activarlos en Ajustes del Sistema",
+  "sysPerm.appRelaunchNote":
+    "macOS ya concedió el permiso, pero la aplicación en ejecución conserva el estado anterior. Cierra y vuelve a abrir Ramulus para aplicarlo.",
+  "sysPerm.drift.adHoc":
+    "Esta compilación local usa firma ad-hoc, por lo que macOS restablece los permisos TCC tras cada compilación. Firma con un certificado local de confianza (setup:mac-cert) o el mismo Developer ID.",
+  "sysPerm.drift.signatureChanged":
+    "La firma de código de Ramulus cambió desde el último inicio, así que macOS invalidó los permisos anteriores aunque los interruptores parezcan activados en Ajustes del Sistema. Restablece los permisos obsoletos y vuelve a activarlos.",
+  "sysPerm.drift.signatureChangedDetail":
+    "La firma de código cambió de «{previous}» a «{current}». macOS invalidó los permisos anteriores aunque los interruptores parezcan activados en Ajustes del Sistema; restablece los permisos obsoletos y vuelve a activarlos.",
+  "sysPerm.drift.lostAfterUpdate":
+    "Los permisos concedidos antes de esta actualización dejaron de estar activos en macOS aunque los interruptores parezcan activados. Restablece los permisos obsoletos o elimina y vuelve a añadir Ramulus en Ajustes del Sistema.",
+  "sysPerm.drift.lostAfterUpdateVersion":
+    "Tras actualizar de v{previous} a v{current}, los permisos de macOS concedidos anteriormente dejaron de coincidir aunque los interruptores parezcan activados. Restablece los permisos obsoletos o elimina y vuelve a añadir Ramulus en Ajustes del Sistema.",
   "sysPerm.relaunchConfirmTitle": "¿Salir y volver a abrir Ramulus?",
   "sysPerm.relaunchConfirmBody":
     "Al volver a abrir se aplican los permisos de Acceso total al disco o Grabación de pantalla recién concedidos. El Host local sigue ejecutándose en segundo plano.",
@@ -3456,6 +3476,10 @@ export const es: Record<keyof typeof zhCN, string> = {
     "Incluye un puerto (por ejemplo, 192.168.1.1:80) o déjalo vacío para una sonda mDNS.",
   "sysPerm.localNet.err.invalid_port": "El puerto debe estar entre 1 y 65535.",
   "sysPerm.localNet.err.invalid_target": "Introduce un host:puerto LAN válido o déjalo vacío para mDNS.",
+  "sysPerm.localNet.err.mdns_no_reply":
+    "Sonda mDNS enviada, pero ningún otro dispositivo de la LAN respondió. Introduce una IP:puerto de red local para comprobar la conectividad.",
+  "sysPerm.localNet.err.local_network_blocked":
+    "macOS bloqueó el acceso a la red local. Activa Ramulus en Ajustes del Sistema › Privacidad y seguridad › Red local.",
   "sysPerm.localNet.probeSent": "Solicitud de acceso a la red local activada",
   "sysPerm.item.notifications": "Notificaciones",
   "sysPerm.item.notifications.desc":

@@ -7,6 +7,7 @@ import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import type { SystemPermissionEntry, SystemPermissionId, SystemPermissionsSnapshot } from "../platform.ts";
+import { reconcileSystemPermissions } from "../settings/permission-reconcile.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 
@@ -25,6 +26,7 @@ export interface ComputerReadinessState {
   scrGranted: boolean;
   grantedCount: number;
   allGranted: boolean;
+  appRestartRequired: boolean;
   restartRequired: boolean;
   driverUnavailable: boolean;
   needsAttention: boolean;
@@ -97,19 +99,20 @@ export function useComputerReadiness(): ComputerReadinessState {
     };
   }, [recheck]);
 
+  const reconciled = reconcileSystemPermissions(snapshot, computerStatus);
   const entryFor = useCallback(
-    (id: SystemPermissionId): SystemPermissionEntry | null => snapshot?.permissions.find((p) => p.id === id) ?? null,
-    [snapshot],
+    (id: SystemPermissionId): SystemPermissionEntry | null => reconciled.entriesById.get(id) ?? null,
+    [reconciled],
   );
 
-  const accEntry = entryFor("accessibility");
-  const scrEntry = entryFor("screen_recording");
-  const hasPermsData = Boolean(accEntry || scrEntry || computerStatus?.permissions);
-  const accGranted = accEntry ? accEntry.status === "granted" : Boolean(computerStatus?.permissions?.accessibility);
-  const scrGranted = scrEntry ? scrEntry.status === "granted" : Boolean(computerStatus?.permissions?.screenRecording);
+  const { hasPermsData, accGranted, scrGranted } = reconciled;
   const grantedCount = Number(accGranted) + Number(scrGranted);
   const allGranted = hasPermsData ? grantedCount === 2 : Boolean(computerStatus?.ready);
-  const restartRequired = Boolean(computerStatus?.permissions?.restartRequired);
+  const appRestartRequired =
+    reconciled.appRestartNeeded &&
+    (reconciled.entriesById.get("accessibility")?.detail === "restart_required" ||
+      reconciled.entriesById.get("screen_recording")?.detail === "restart_required");
+  const restartRequired = reconciled.computerRestartNeeded || appRestartRequired;
   const driverUnavailable =
     computerStatus !== null &&
     (computerStatus.status === "not-installed" ||
@@ -128,6 +131,7 @@ export function useComputerReadiness(): ComputerReadinessState {
     scrGranted,
     grantedCount,
     allGranted,
+    appRestartRequired,
     restartRequired,
     driverUnavailable,
     needsAttention,
@@ -179,6 +183,16 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
     if (refreshingRuntime) return;
     setRefreshingRuntime(true);
     try {
+      if (state.appRestartRequired && typeof sysPerm?.relaunchApp === "function") {
+        const ok = await api.overlays.confirm({
+          title: t("sysPerm.relaunchConfirmTitle"),
+          body: t("sysPerm.relaunchConfirmBody"),
+          ok: t("sysPerm.act.relaunch"),
+        });
+        if (!ok) return;
+        await sysPerm.relaunchApp();
+        return;
+      }
       if (typeof api.platform.refreshComputerRuntime === "function") {
         await api.platform.refreshComputerRuntime();
         api.overlays.toast(t("companion.computer.perm.runtimeRefreshed"), { kind: "ok" });
@@ -319,7 +333,7 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
       {state.restartRequired ? (
         <div className="companion-comp-perm-note" data-tone="att" role="status">
           <Icon name="reload" cls="xs" />
-          <span>{t("companion.computer.perm.restartHint")}</span>
+          <span>{t(state.appRestartRequired ? "sysPerm.appRelaunchNote" : "companion.computer.perm.restartHint")}</span>
           {typeof api.platform.refreshComputerRuntime === "function" || typeof sysPerm?.relaunchApp === "function" ? (
             <button
               type="button"
@@ -328,7 +342,13 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
               onClick={() => void handleRefreshRuntime()}
             >
               {refreshingRuntime ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-              <span>{t("companion.computer.perm.refreshRuntime")}</span>
+              <span>
+                {t(
+                  state.appRestartRequired && typeof sysPerm?.relaunchApp === "function"
+                    ? "sysPerm.act.relaunch"
+                    : "companion.computer.perm.refreshRuntime",
+                )}
+              </span>
             </button>
           ) : null}
         </div>
