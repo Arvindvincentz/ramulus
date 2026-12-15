@@ -107,7 +107,7 @@ SSE 订阅范围更新遇到暂时性故障时，客户端按最新选择重试�
 
 待发送跟进消息通过 HTTP 与 SSE 从会话条目投影而来。条目修订号防止重放事件覆盖会话读取中已获得的更新编辑、排序位置或准入状态。
 
-终端输入传输层会批量合并待发送按键，并按终端在单个客户端上逐次串行发送请求。某次写入失败会拒绝队列中的后续输入，便于操作者在继续输入前检查终端状态。
+交互式终端会话在直连回环、局域网与 Tailscale 路由上优先使用单次票据鉴权的全双工二进制 WebSocket（`POST /api/terminals/:id/stream-ticket` → `/api/terminals/:id/ws`，子协议 `ramulus-terminal-v1`），在单条连接上传输原生 UTF-8 PTY 输出、输入、窗口尺寸、心跳与信用 ACK 流控帧，不占用 HTTP/1.1 连接池；经由 Relay 或旧版 Host 时平滑回退至 SSE 与串行合批 HTTP 输入队列（`terminalInput`，致命写入失败时会拒绝队列中的后续输入）。
 
 Changes 以 `HostState.changesByWorkspace` 投影。Host 存储按 Workspace 去重请求，并在被观察或在途投影之外为每个 Host 最多保留 16 个空闲投影。Host 目录会将键限定到各自所属来源。资源缓存将热结果缓存在 `changes:<workspaceId>`，默认流配置档下复用 15 秒内的新鲜结果。失去授权或 Host 数据纪元变化会清空对应作用域。重连时保留上次有效结果并对仍有读取者的 Workspace 重新校验。
 

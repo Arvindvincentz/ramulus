@@ -690,7 +690,12 @@ interface QueuedFrame {
  */
 function createEventStream(pingMs = PING_MS) {
   let active = 0;
-  return (c: Context, subscribe: Subscribe, replay?: () => Iterable<ReplayFrame>) => {
+  return (
+    c: Context,
+    subscribe: Subscribe,
+    replay?: () => Iterable<ReplayFrame>,
+    options?: { onBackpressure?: (paused: boolean) => void },
+  ) => {
     const signal = c.req.raw.signal;
     // Hono dispatches HEAD through GET and discards its body without cancelling it.
     if (c.req.method === "HEAD" || signal.aborted) return c.body(null, 200, { "content-type": "text/event-stream" });
@@ -713,7 +718,19 @@ function createEventStream(pingMs = PING_MS) {
       let count = 0;
       let pendingBytes = 0;
       let droppedSinceDrain = 0;
+      let backpressured = false;
       let finished = false;
+      const updateBackpressure = () => {
+        const onBp = options?.onBackpressure;
+        if (!onBp) return;
+        if (!backpressured && (count >= 128 || pendingBytes >= 512 * 1024)) {
+          backpressured = true;
+          onBp(true);
+        } else if (backpressured && count <= 32 && pendingBytes <= 128 * 1024) {
+          backpressured = false;
+          onBp(false);
+        }
+      };
       let replayDone = !replay;
       let lastReplayedSeq = -1;
       let wake: (() => void) | undefined;
@@ -795,7 +812,10 @@ function createEventStream(pingMs = PING_MS) {
           queue = queue.slice(head);
           head = 0;
         }
-        if (next) pendingBytes -= next.bytes;
+        if (next) {
+          pendingBytes -= next.bytes;
+          updateBackpressure();
+        }
         return next;
       };
 
@@ -830,6 +850,7 @@ function createEventStream(pingMs = PING_MS) {
             queue.push({ value, bytes, seq, droppable });
             count++;
             pendingBytes += bytes;
+            updateBackpressure();
             wake?.();
           },
           () => {
@@ -912,6 +933,10 @@ function createEventStream(pingMs = PING_MS) {
         }
       } finally {
         signal.removeEventListener("abort", abort);
+        if (backpressured) {
+          backpressured = false;
+          options?.onBackpressure?.(false);
+        }
         releaseSlot();
         off?.();
       }
@@ -7519,6 +7544,9 @@ export function createApp(
   const SignalTerminalBody = z.object({
     signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
   });
+  const TerminalInputBody = z.object({
+    data: z.string().max(TERMINAL_INPUT_MAX_LENGTH),
+  });
   const resolveContainedTerminalCwd = async (workspaceRoot: string, requestedCwd: string): Promise<string | null> => {
     try {
       const rootReal = await realpath(workspaceRoot);
@@ -7544,9 +7572,9 @@ export function createApp(
   });
   app.get("/api/terminals/:id", (c) => {
     const id = c.req.param("id");
-    const term = terminals.get(id);
-    if (!term || !terminalReadAccess(c, term.info.workspaceId)) return fail(c, 404, "not_found", "Terminal not found");
-    return c.json(term.info);
+    const info = terminals.info(id);
+    if (!info || !terminalReadAccess(c, info.workspaceId)) return fail(c, 404, "not_found", "Terminal not found");
+    return c.json(info);
   });
   app.patch("/api/terminals/:id", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const id = c.req.param("id");
@@ -7658,9 +7686,7 @@ export function createApp(
   });
   app.post("/api/terminals/:id/input", limitBody(TERMINAL_INPUT_BODY_BYTES), async (c) => {
     const id = c.req.param("id");
-    const body = z
-      .object({ data: z.string().max(TERMINAL_INPUT_MAX_LENGTH) })
-      .safeParse(await c.req.json().catch(() => null));
+    const body = TerminalInputBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "bad_request", "Invalid input format");
     const term = terminals.get(id);
     if (!term || !terminalWriteAccess(c, term.info.workspaceId)) {
@@ -7720,6 +7746,21 @@ export function createApp(
     if (!terminals.sendSignal(id, body.data.signal)) return fail(c, 404, "not_found", "Terminal is closed");
     return c.json({ ok: true });
   });
+  app.post("/api/terminals/:id/stream-ticket", limitBody(CONTROL_BODY_BYTES), (c) => {
+    const id = c.req.param("id");
+    const terminal = terminals.get(id);
+    if (!terminal || !terminalReadAccess(c, terminal.info.workspaceId)) {
+      return fail(c, 404, "not_found", "Terminal is closed");
+    }
+    const grant = grantOf(c);
+    const writable = terminalWriteAccess(c, terminal.info.workspaceId);
+    const ticket = host.terminalWs.issueStreamTicket(id, {
+      workspaceId: terminal.info.workspaceId,
+      writable,
+      deviceGrantId: grant?.id ?? null,
+    });
+    return c.json(ticket);
+  });
   app.get("/api/terminals/:id/stream", (c) => {
     const id = c.req.param("id");
     const terminal = terminals.get(id);
@@ -7729,24 +7770,33 @@ export function createApp(
     const since = sinceRaw !== undefined ? Number.parseInt(sinceRaw, 10) : undefined;
     const grant = grantOf(c);
     c.header("x-ramulus-instance-id", host.identity.identity.instanceId);
-    return streamEvents(c, (push, finish, abort) => {
-      const unwatch = grant ? host.devices.watch(grant, abort) : undefined;
-      const detach = terminals.attach(
-        id,
-        (m) => {
-          if (m.type === "data") push(frame("data", m.data, m.cursor));
-          else {
-            push(frame("exit", m.exitCode));
-            finish();
-          }
-        },
-        since !== undefined && Number.isFinite(since) ? { since } : undefined,
-      );
-      return () => {
-        detach();
-        unwatch?.();
-      };
-    });
+    const bpToken = Symbol(`term-sse:${id}`);
+    return streamEvents(
+      c,
+      (push, finish, abort) => {
+        const unwatch = grant ? host.devices.watch(grant, abort) : undefined;
+        const detach = terminals.attach(
+          id,
+          (m) => {
+            if (m.type === "data") push(frame("data", m.data, m.cursor));
+            else {
+              push(frame("exit", m.exitCode));
+              finish();
+            }
+          },
+          since !== undefined && Number.isFinite(since) ? { since } : undefined,
+        );
+        return () => {
+          terminals.setBackpressure(id, bpToken, false);
+          detach();
+          unwatch?.();
+        };
+      },
+      undefined,
+      {
+        onBackpressure: (paused) => terminals.setBackpressure(id, bpToken, paused),
+      },
+    );
   });
 
   registerKnowledgeRoutes(app, host, {
@@ -8179,7 +8229,7 @@ export function createApp(
   return app;
 }
 
-/** Attaches HTTP WebSocket upgrade handling for `/api/computer/sessions/:id/stream`. */
+/** Attaches HTTP WebSocket upgrade handling for Computer, Browser, and Terminal streams. */
 export function attachServerUpgrade(server: Pick<HttpServer, "on" | "off">, host: HostInstance): () => void {
   const upgraded = new Set<Duplex>();
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -8188,7 +8238,10 @@ export function attachServerUpgrade(server: Pick<HttpServer, "on" | "off">, host
     });
     let handled = false;
     try {
-      handled = host.mediaBroker.handleUpgrade(req, socket, head) || host.browser.handleUpgrade(req, socket, head);
+      handled =
+        host.terminalWs.handleUpgrade(req, socket, head) ||
+        host.mediaBroker.handleUpgrade(req, socket, head) ||
+        host.browser.handleUpgrade(req, socket, head);
     } catch (error) {
       host.health.record({
         subsystem: "transport",

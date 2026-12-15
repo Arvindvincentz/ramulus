@@ -162,6 +162,7 @@ import {
   RELAY_STALE_IDLE_MS,
   retainConversationLayout,
 } from "./store.ts";
+import { connectTerminalSession } from "./terminal-socket.ts";
 import type { WorkspaceFileIndex, WorkspaceFilesInvalidatedListener } from "./workspace-files.ts";
 
 type RemoteTransport = ReturnType<typeof createRemoteHostConnection>;
@@ -8097,6 +8098,34 @@ export function createHostDirectoryStore(
     async terminalResize(id, size) {
       const { entry, value } = route(id);
       return entry.store.client.terminalResize(value, size);
+    },
+    async createTerminalStreamTicket(id, signal) {
+      const { entry, value } = route(id);
+      if (!entry.store.client.createTerminalStreamTicket) {
+        throw new HostRequestError(404, "terminal_stream_ticket_unavailable", "Terminal WebSocket stream unavailable");
+      }
+      return entry.store.client.createTerminalStreamTicket(value, signal);
+    },
+    connectTerminal(id, callbacks, opts) {
+      const { entry, value } = route(id);
+      const target = entry.store.client;
+      if (target.connectTerminal) {
+        return target.connectTerminal(value, callbacks, opts);
+      }
+      return connectTerminalSession(
+        value,
+        callbacks,
+        {
+          getBaseUrl: () => "",
+          getRouteKind: () => "relay",
+          issueTicket: () =>
+            Promise.reject(new HostRequestError(404, "terminal_connect_unavailable", "Terminal WebSocket unavailable")),
+          sseStream: (termId, signal, streamOpts) => target.streamTerminal(termId, signal, streamOpts),
+          httpInput: (termId, data) => target.terminalInput(termId, data),
+          httpResize: (termId, size) => target.terminalResize(termId, size),
+        },
+        opts,
+      );
     },
     async *streamTerminal(id, signal, opts) {
       const { entry, value } = route(id);

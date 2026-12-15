@@ -197,15 +197,77 @@ const DARK_ANSI: Partial<ITheme> = {
   brightWhite: "#f5f7fa",
 };
 
+const SAFE_XTERM_COLOR_RE = /^(?:#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+\s*,[\s\d.,%]+\))$/i;
+const COLOR_SRGB_RE = /^color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)$/i;
+
+let colorNormCtx: CanvasRenderingContext2D | null | undefined;
+const normalizedColorCache = new Map<string, string>();
+
+/** Normalizes modern CSS colors (e.g. `color-mix(in oklab, ...)`, `oklab(...)`) into xterm-safe `#hex`/`rgb()`. */
+export function resolveXtermColor(raw: string, fallback: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  if (SAFE_XTERM_COLOR_RE.test(trimmed)) return trimmed;
+  const cached = normalizedColorCache.get(trimmed);
+  if (cached) return cached;
+
+  let candidate = trimmed;
+  if (typeof document !== "undefined") {
+    if (colorNormCtx === undefined) {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1;
+        canvas.height = 1;
+        colorNormCtx = canvas.getContext("2d");
+      } catch {
+        colorNormCtx = null;
+      }
+    }
+    if (colorNormCtx) {
+      colorNormCtx.fillStyle = "#000000";
+      colorNormCtx.fillStyle = trimmed;
+      const first = String(colorNormCtx.fillStyle);
+      if (first !== "#000000") {
+        candidate = first;
+      } else {
+        colorNormCtx.fillStyle = "#ffffff";
+        colorNormCtx.fillStyle = trimmed;
+        const second = String(colorNormCtx.fillStyle);
+        candidate = second === "#000000" ? "#000000" : second !== "#ffffff" ? second : "";
+      }
+    }
+  }
+
+  let resolved: string | null = null;
+  if (SAFE_XTERM_COLOR_RE.test(candidate)) {
+    resolved = candidate;
+  } else {
+    const srgb = COLOR_SRGB_RE.exec(candidate);
+    if (srgb) {
+      const r = Math.max(0, Math.min(255, Math.round(Number(srgb[1]) * 255)));
+      const g = Math.max(0, Math.min(255, Math.round(Number(srgb[2]) * 255)));
+      const b = Math.max(0, Math.min(255, Math.round(Number(srgb[3]) * 255)));
+      const a = srgb[4] !== undefined ? Math.max(0, Math.min(1, Number(srgb[4]))) : 1;
+      resolved = a < 1 ? `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(3))})` : `rgb(${r}, ${g}, ${b})`;
+    }
+  }
+  if (!resolved) return fallback;
+  if (normalizedColorCache.size >= 64) normalizedColorCache.clear();
+  normalizedColorCache.set(trimmed, resolved);
+  return resolved;
+}
+
 export function buildTerminalTheme(
   appearance: "light" | "dark",
   readVar: (name: string, fallback: string) => string,
   backgroundToken = "--inset",
 ): ITheme {
   const dark = appearance === "dark";
-  const background = readVar(backgroundToken, dark ? "#121316" : "#f4f4f6");
-  const foreground = readVar("--text", dark ? "#f1f2f5" : "#1d1e21");
-  const cursor = readVar("--brand-accent", foreground);
+  const bgFallback = dark ? "#121316" : "#f4f4f6";
+  const fgFallback = dark ? "#f1f2f5" : "#1d1e21";
+  const background = resolveXtermColor(readVar(backgroundToken, bgFallback), bgFallback);
+  const foreground = resolveXtermColor(readVar("--text", fgFallback), fgFallback);
+  const cursor = resolveXtermColor(readVar("--brand-accent", foreground), foreground);
   const selectionBackground = dark ? "#3b425299" : "#2d5ea82e";
   const selectionInactiveBackground = dark ? "#3b425259" : "#2d5ea81a";
   return {
@@ -216,6 +278,10 @@ export function buildTerminalTheme(
     cursorAccent: background,
     selectionBackground,
     selectionInactiveBackground,
+    scrollbarSliderBackground: dark ? "rgba(235, 240, 248, 0.16)" : "rgba(24, 25, 29, 0.16)",
+    scrollbarSliderHoverBackground: dark ? "rgba(235, 240, 248, 0.30)" : "rgba(24, 25, 29, 0.30)",
+    scrollbarSliderActiveBackground: dark ? "rgba(235, 240, 248, 0.42)" : "rgba(24, 25, 29, 0.42)",
+    overviewRulerBorder: "transparent",
   };
 }
 

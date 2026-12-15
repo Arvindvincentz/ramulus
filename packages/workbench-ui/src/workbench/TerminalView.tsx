@@ -2,7 +2,7 @@ import "@xterm/xterm/css/xterm.css";
 // Terminal tab: full-bleed xterm.js over the Host terminal API (create · stream · input · resize · close).
 // Actions live in the window topbar (TopActions), context menus and contextual overlays; no redundant header bar.
 // Closing the tab does not end the process; 终止进程 does.
-import { HostRequestError } from "@ramulus/client";
+import { HostRequestError, type TerminalConnection } from "@ramulus/client";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -42,6 +42,14 @@ import {
   updateTerminalRuntime,
 } from "./model/terminal.ts";
 import { terminalBacklog } from "./model/terminal-backlog.ts";
+import {
+  acquireTerminalWebgl,
+  isSharedTerminalViewer,
+  markTerminalWebglHidden,
+  markTerminalWebglVisible,
+  registerTerminalViewer,
+  releaseTerminalWebgl,
+} from "./model/terminal-webgl-pool.ts";
 import { TerminalAccessoryBar } from "./TerminalAccessoryBar.tsx";
 
 function cssVar(name: string, fallback: string): string {
@@ -153,6 +161,10 @@ function TerminalSession({
   const searchInput = useRef<HTMLInputElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
+  const webglTokenRef = useRef<symbol | null>(null);
+  const atlasDirtyRef = useRef(false);
+  const prevHiddenRef = useRef(hidden);
+  const connRef = useRef<TerminalConnection | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const terminalIdRef = useRef<string | null>(meta.terminalId);
   const lastCursorRef = useRef<number | undefined>(undefined);
@@ -189,7 +201,9 @@ function TerminalSession({
     (data: string) => {
       const id = terminalIdRef.current;
       if (!id) return;
-      void api.host.client.terminalInput(id, data).then(
+      const conn = connRef.current;
+      const req = conn ? conn.sendInput(data) : api.host.client.terminalInput(id, data);
+      void req.then(
         () => {
           setInputError((prev) => (prev !== null ? null : prev));
         },
@@ -380,7 +394,7 @@ function TerminalSession({
       letterSpacing: 0,
       cursorStyle: initTermPrefs.cursorStyle,
       cursorWidth: 2,
-      cursorInactiveStyle: "none",
+      cursorInactiveStyle: "outline",
       cursorBlink: !reducedMotion && initTermPrefs.cursorBlink,
       customGlyphs: true,
       rescaleOverlappingGlyphs: true,
@@ -414,21 +428,32 @@ function TerminalSession({
     term.open(el);
     term.textarea?.setAttribute("aria-label", api.t("term.input"));
 
-    let webgl: WebglAddon | null = null;
-    if (envRef.current.formFactor === "desktop" && !hiddenRef.current) {
-      try {
-        const addon = new WebglAddon();
-        addon.onContextLoss(() => {
-          addon.dispose();
-          if (webgl === addon) webgl = null;
-          if (webglRef.current === addon) webglRef.current = null;
-        });
-        term.loadAddon(addon);
-        webgl = addon;
-        webglRef.current = addon;
-      } catch {
-        // Headless / non-WebGL environments gracefully stay on the DOM renderer.
-      }
+    const webglToken = Symbol(`term-webgl:${localId}`);
+    webglTokenRef.current = webglToken;
+    const canUseWebgl = () => envRef.current.formFactor === "desktop" || envRef.current.runtime === "electron";
+    if (canUseWebgl() && !hiddenRef.current) {
+      acquireTerminalWebgl(
+        webglToken,
+        () => {
+          try {
+            const addon = new WebglAddon();
+            addon.onContextLoss(() => {
+              releaseTerminalWebgl(webglToken, false);
+              addon.dispose();
+              if (webglRef.current === addon) webglRef.current = null;
+            });
+            term.loadAddon(addon);
+            webglRef.current = addon;
+            return addon;
+          } catch {
+            // Headless / non-WebGL environments gracefully stay on the DOM renderer.
+            return null;
+          }
+        },
+        () => {
+          webglRef.current = null;
+        },
+      );
     }
 
     if (el.clientWidth > 0 && el.clientHeight > 0) fit.fit();
@@ -441,6 +466,10 @@ function TerminalSession({
       (/macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1);
     const isMacDesktop = /mac/i.test(plat) && !isAppleMobile;
     term.attachCustomKeyEventHandler((e) => {
+      // Fast path: plain printable characters without modifiers go straight to PTY without scanning shortcuts.
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.length === 1) {
+        return true;
+      }
       const isMac = isMacDesktop || (isAppleMobile && envRef.current.input.keyboardMode === "hardware");
       const k = e.key.toLowerCase();
       const shortcuts = api.ui.getState().prefs.shortcuts;
@@ -533,10 +562,20 @@ function TerminalSession({
     let disposed = false;
     lastSizeRef.current = "";
 
-    const updateScrollState = () => {
+    let scrollRaf: number | null = null;
+    const syncScrollStateNow = () => {
+      scrollRaf = null;
       if (disposed) return;
       const buf = term.buffer.active;
       setScrolledUp(buf.baseY > 0 && buf.viewportY < buf.baseY - 1);
+    };
+    const updateScrollState = () => {
+      if (disposed || scrollRaf !== null) return;
+      if (typeof requestAnimationFrame === "function") {
+        scrollRaf = requestAnimationFrame(syncScrollStateNow);
+      } else {
+        syncScrollStateNow();
+      }
     };
     updateScrollStateRef.current = updateScrollState;
 
@@ -547,12 +586,17 @@ function TerminalSession({
       const { cols, rows } = term;
       const size = `${cols}:${rows}`;
       const id = terminalIdRef.current;
-      // Resolve `.pane` dynamically so moving a live terminal tab across split panes via Stage's
-      // tab host pool never reads a stale pane reference.
-      const currentPane = el.closest<HTMLElement>(".pane");
-      if (currentPane?.dataset.focus !== "true" || !id || size === lastSizeRef.current) return;
+      if (!id || size === lastSizeRef.current) return;
+      // Only arbitrate PTY resize by pane focus when multiple panes share the same live PTY.
+      // Single-pane terminals (e.g. split alongside an Agent) always keep their PTY sized accurately.
+      if (isSharedTerminalViewer(id)) {
+        const currentPane = el.closest<HTMLElement>(".pane");
+        if (currentPane?.dataset.focus !== "true") return;
+      }
       lastSizeRef.current = size;
-      void client.terminalResize(id, { cols, rows }).catch(() => {
+      const conn = connRef.current;
+      const req = conn ? conn.resize(cols, rows) : client.terminalResize(id, { cols, rows });
+      void req.catch(() => {
         if (lastSizeRef.current === size) lastSizeRef.current = "";
       });
     };
@@ -561,7 +605,9 @@ function TerminalSession({
     const dataSub = term.onData((data) => {
       const id = terminalIdRef.current;
       if (id) {
-        void client.terminalInput(id, data).then(
+        const conn = connRef.current;
+        const req = conn ? conn.sendInput(data) : client.terminalInput(id, data);
+        void req.then(
           () => {
             if (!disposed) setInputError((prev) => (prev !== null ? null : prev));
           },
@@ -594,7 +640,11 @@ function TerminalSession({
 
     void document.fonts?.ready.then(() => {
       if (disposed) return;
-      webgl?.clearTextureAtlas();
+      if (hiddenRef.current) {
+        atlasDirtyRef.current = true;
+        return;
+      }
+      webglRef.current?.clearTextureAtlas();
       term.clearTextureAtlas();
       resize();
     });
@@ -622,7 +672,10 @@ function TerminalSession({
     ro.observe(el);
     let zoomRaf: number | null = null;
     const onZoomChange = () => {
-      if (hiddenRef.current) return;
+      if (hiddenRef.current) {
+        atlasDirtyRef.current = true;
+        return;
+      }
       if (zoomRaf !== null) cancelAnimationFrame(zoomRaf);
       zoomRaf = requestAnimationFrame(() => {
         zoomRaf = null;
@@ -643,6 +696,7 @@ function TerminalSession({
 
     return () => {
       disposed = true;
+      if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
       if (zoomRaf !== null) cancelAnimationFrame(zoomRaf);
       window.removeEventListener("ramulus:zoom-change", onZoomChange);
       ro.disconnect();
@@ -653,9 +707,9 @@ function TerminalSession({
       titleSub.dispose();
       selectionSub.dispose();
       scrollSub.dispose();
-      webglRef.current?.dispose();
+      releaseTerminalWebgl(webglToken, true);
       webglRef.current = null;
-      webgl = null;
+      webglTokenRef.current = null;
       term.dispose();
       termRef.current = null;
       searchRef.current = null;
@@ -663,6 +717,8 @@ function TerminalSession({
   }, [api, localId]);
 
   // Rebind `.pane[data-focus]` observation whenever this live terminal tab moves across split panes.
+  // Only resync PTY dimensions on focus changes when multiple panes share the same terminal session,
+  // avoiding spurious SIGWINCH redraws on ordinary pane focus clicks.
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -670,50 +726,85 @@ function TerminalSession({
     if (!pane) return;
     const paneFocus = new MutationObserver(() => {
       if (hiddenRef.current) return;
-      lastSizeRef.current = "";
-      resizeRef.current();
+      const id = terminalIdRef.current;
+      if (id && isSharedTerminalViewer(id) && pane.dataset.focus === "true") {
+        lastSizeRef.current = "";
+        resizeRef.current();
+      }
     });
     paneFocus.observe(pane, { attributes: true, attributeFilter: ["data-focus"] });
     if (!hiddenRef.current && paneId) {
-      lastSizeRef.current = "";
       resizeRef.current();
     }
     return () => paneFocus.disconnect();
   }, [paneId]);
 
-  // Hibernate GPU WebGL contexts when kept-alive terminal tabs are hidden so Chromium never hits
-  // its 8–16 WebGL context limit across kept-alive terminals, and re-attach cleanly on reveal.
+  // Keep recently used terminal WebGL contexts warm in a bounded LRU pool (<= 4) so tab switches
+  // reveal instantaneously without recompiling shaders or rebuilding the glyph texture atlas.
   useEffect(() => {
+    const wasHidden = prevHiddenRef.current;
+    prevHiddenRef.current = hidden;
     const term = termRef.current;
-    if (!term) return;
+    const webglToken = webglTokenRef.current;
+    if (!term || !webglToken) return;
     if (hidden) {
-      if (webglRef.current) {
-        try {
-          webglRef.current.dispose();
-        } catch {
-          // Ignore teardown errors if context was already lost
-        }
-        webglRef.current = null;
-      }
+      markTerminalWebglHidden(webglToken);
       return;
     }
-    if (envRef.current.formFactor === "desktop" && !webglRef.current) {
-      try {
-        const addon = new WebglAddon();
-        addon.onContextLoss(() => {
-          addon.dispose();
-          if (webglRef.current === addon) webglRef.current = null;
-        });
-        term.loadAddon(addon);
-        webglRef.current = addon;
-      } catch {
-        // Fallback to DOM renderer when WebGL is unavailable
+    const canUseWebgl = envRef.current.formFactor === "desktop" || envRef.current.runtime === "electron";
+    if (canUseWebgl) {
+      const stillWarm = markTerminalWebglVisible(webglToken);
+      if (!stillWarm && !webglRef.current) {
+        acquireTerminalWebgl(
+          webglToken,
+          () => {
+            try {
+              const addon = new WebglAddon();
+              addon.onContextLoss(() => {
+                releaseTerminalWebgl(webglToken, false);
+                addon.dispose();
+                if (webglRef.current === addon) webglRef.current = null;
+              });
+              term.loadAddon(addon);
+              webglRef.current = addon;
+              return addon;
+            } catch {
+              // Fallback to DOM renderer when WebGL is unavailable.
+              return null;
+            }
+          },
+          () => {
+            webglRef.current = null;
+          },
+        );
       }
     }
-    lastSizeRef.current = "";
+    if (atlasDirtyRef.current) {
+      atlasDirtyRef.current = false;
+      webglRef.current?.clearTextureAtlas();
+      term.clearTextureAtlas();
+    }
     resizeRef.current();
+    if (term.rows > 0) term.refresh(0, term.rows - 1);
     updateScrollStateRef.current();
-  }, [hidden]);
+
+    if (
+      wasHidden &&
+      !isVirtualKbRef.current &&
+      !api.overlays.hasOverlay() &&
+      globalThis.matchMedia?.("(pointer: fine)").matches
+    ) {
+      const pane = box.current?.closest<HTMLElement>(".pane");
+      if (pane?.dataset.focus === "true") {
+        const raf = requestAnimationFrame(() => {
+          if (!hiddenRef.current && !api.overlays.hasOverlay()) {
+            termRef.current?.focus();
+          }
+        });
+        return () => cancelAnimationFrame(raf);
+      }
+    }
+  }, [api.overlays, hidden]);
 
   // Apply live Terminal, Typography & Stage Scale preferences without recreating PTY.
   const typography = useUi((s) => s.prefs.typography);
@@ -749,7 +840,11 @@ function TerminalSession({
   useEffect(() => {
     const onFontsLoaded = () => {
       const term = termRef.current;
-      if (!term || hiddenRef.current) return;
+      if (!term) return;
+      if (hiddenRef.current) {
+        atlasDirtyRef.current = true;
+        return;
+      }
       webglRef.current?.clearTextureAtlas();
       term.clearTextureAtlas();
       resizeRef.current();
@@ -758,13 +853,17 @@ function TerminalSession({
     return () => window.removeEventListener(FONTS_LOADED_EVENT, onFontsLoaded);
   }, []);
 
-  // Stream lifecycle: reconnects without disposing the xterm instance so 5,000-line scrollback is preserved.
+  // Stream lifecycle: prefers full-duplex binary WebSocket on local/direct Hosts with seamless SSE fallback,
+  // reconnecting without disposing the xterm instance so scrollback is preserved across blips.
   // biome-ignore lint/correctness/useExhaustiveDependencies: streamEpoch triggers PTY stream reconnect without recreating xterm
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
     const client = api.host.client;
     const abort = new AbortController();
+    const viewerToken = Symbol(`term-viewer:${localId}`);
+    let unregisterViewer: (() => void) | null = null;
+    let activeConn: TerminalConnection | null = null;
     let cancelled = false;
     let stableTimer: ReturnType<typeof setTimeout> | undefined;
     const backlog = terminalBacklog();
@@ -781,8 +880,110 @@ function TerminalSession({
         backoffAttemptRef.current = 0;
       }, 5000);
     };
+
+    // Leading-edge immediate write for 0ms interactive echo + rAF batching during rapid bursts.
+    const pendingChunks: string[] = [];
+    let pendingLen = 0;
+    let pendingCursor: number | undefined;
+    let flushKind: "none" | "raf" | "timer" = "none";
+    let flushHandle: number | ReturnType<typeof setTimeout> | null = null;
+    let lastImmediateWriteAt = 0;
+
+    const cancelPendingFlush = () => {
+      if (flushHandle === null) return;
+      if (flushKind === "raf" && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(flushHandle as number);
+      } else if (flushKind === "timer") {
+        clearTimeout(flushHandle as ReturnType<typeof setTimeout>);
+      }
+      flushKind = "none";
+      flushHandle = null;
+    };
+
+    const commitToXterm = (data: string, cursor: number | undefined): Promise<void> | undefined => {
+      if (cancelled || !data) return undefined;
+      const chunkLen = data.length;
+      return backlog.enqueue(
+        chunkLen,
+        (ack) =>
+          term.write(data, () => {
+            ack();
+            connRef.current?.ack(chunkLen);
+            if (cancelled) return;
+            if (cursor !== undefined) lastCursorRef.current = cursor;
+            if (!hasOutputRef.current) {
+              hasOutputRef.current = true;
+              setHasOutput(true);
+            }
+            if (!hiddenRef.current) updateScrollStateRef.current();
+          }),
+        hiddenRef.current,
+      );
+    };
+
+    const flushPendingChunks = (): Promise<void> | undefined => {
+      cancelPendingFlush();
+      if (pendingLen === 0) return undefined;
+      const merged = pendingChunks.length === 1 ? (pendingChunks[0] ?? "") : pendingChunks.join("");
+      const cursor = pendingCursor;
+      pendingChunks.length = 0;
+      pendingLen = 0;
+      pendingCursor = undefined;
+      lastImmediateWriteAt = performance.now();
+      return commitToXterm(merged, cursor);
+    };
+
+    const enqueueOutput = (data: string, cursor: number | undefined): Promise<void> | undefined => {
+      if (cancelled || !data) return undefined;
+      markOpen();
+      backoffAttemptRef.current = 0;
+      const now = performance.now();
+      // Leading-edge write when quiet so keystroke echoes hit xterm with 0ms frame delay.
+      if (flushKind === "none" && pendingLen === 0 && !hiddenRef.current && now - lastImmediateWriteAt >= 12) {
+        lastImmediateWriteAt = now;
+        return commitToXterm(data, cursor);
+      }
+      pendingChunks.push(data);
+      pendingLen += data.length;
+      if (cursor !== undefined) pendingCursor = cursor;
+      if (pendingLen >= 65_536) {
+        return flushPendingChunks();
+      }
+      if (flushKind === "none") {
+        if (!hiddenRef.current && typeof requestAnimationFrame === "function") {
+          flushKind = "raf";
+          flushHandle = requestAnimationFrame(() => {
+            flushKind = "none";
+            flushHandle = null;
+            void flushPendingChunks();
+          });
+        } else {
+          flushKind = "timer";
+          flushHandle = setTimeout(() => {
+            flushKind = "none";
+            flushHandle = null;
+            void flushPendingChunks();
+          }, 32);
+        }
+      }
+      return undefined;
+    };
+
     let id = terminalIdRef.current ?? api.ui.getState().terms[localId]?.terminalId ?? null;
     terminalIdRef.current = id;
+
+    const handleDisconnect = async (err?: unknown) => {
+      if (cancelled) return;
+      term.options.disableStdin = true;
+      clearTimeout(stableTimer);
+      void flushPendingChunks();
+      await backlog.drain();
+      if (cancelled) return;
+      if (connRef.current === activeConn) connRef.current = null;
+      if (id && err instanceof HostRequestError && err.status === 404) setStatus({ kind: "gone" });
+      else if (err) setStatus({ kind: id ? "disconnected" : "error", message: formatUserError(err, tRef.current) });
+      else setStatus({ kind: "disconnected", message: api.t("term.disconnected") });
+    };
 
     const connect = async () => {
       try {
@@ -793,8 +994,44 @@ function TerminalSession({
         if (!session || cancelled) return;
         id = session.id;
         terminalIdRef.current = id;
+        unregisterViewer = registerTerminalViewer(id, viewerToken);
         if (session.initialSize) lastSizeRef.current = `${session.initialSize.cols}:${session.initialSize.rows}`;
         else lastSizeRef.current = "";
+
+        if (client.connectTerminal) {
+          const conn = client.connectTerminal(
+            id,
+            {
+              onOpen: () => {
+                markOpen();
+                resizeRef.current();
+              },
+              onData: (data, cursor) => enqueueOutput(data, cursor),
+              onExit: async (exitCode) => {
+                if (cancelled) return;
+                term.options.disableStdin = true;
+                clearTimeout(stableTimer);
+                void flushPendingChunks();
+                await backlog.drain();
+                if (cancelled) return;
+                if (connRef.current === activeConn) connRef.current = null;
+                setStatus({ kind: "exited", code: exitCode });
+              },
+              onClose: (err) => {
+                void handleDisconnect(err);
+              },
+            },
+            {
+              signal: abort.signal,
+              ...(lastCursorRef.current !== undefined ? { since: lastCursorRef.current } : {}),
+            },
+          );
+          activeConn = conn;
+          connRef.current = conn;
+          resizeRef.current();
+          return;
+        }
+
         resizeRef.current();
         let exited = false;
         const streamOpts = {
@@ -804,28 +1041,13 @@ function TerminalSession({
         for await (const m of client.streamTerminal(id, abort.signal, streamOpts)) {
           if (cancelled) return;
           if (m.type === "data") {
-            markOpen();
-            backoffAttemptRef.current = 0;
-            const wait = backlog.enqueue(
-              m.data.length,
-              (ack) =>
-                term.write(m.data, () => {
-                  ack();
-                  if (cancelled) return;
-                  if (m.cursor !== undefined) lastCursorRef.current = m.cursor;
-                  if (!hasOutputRef.current) {
-                    hasOutputRef.current = true;
-                    setHasOutput(true);
-                  }
-                  if (!hiddenRef.current) updateScrollStateRef.current();
-                }),
-              hiddenRef.current,
-            );
+            const wait = enqueueOutput(m.data, m.cursor);
             if (wait) await wait;
             if (cancelled) return;
           } else {
             term.options.disableStdin = true;
             clearTimeout(stableTimer);
+            void flushPendingChunks();
             await backlog.drain();
             if (cancelled) return;
             exited = true;
@@ -833,19 +1055,10 @@ function TerminalSession({
           }
         }
         if (!cancelled && !exited) {
-          term.options.disableStdin = true;
-          clearTimeout(stableTimer);
-          await backlog.drain();
-          if (!cancelled) setStatus({ kind: "disconnected", message: api.t("term.disconnected") });
+          await handleDisconnect();
         }
       } catch (err) {
-        if (cancelled) return;
-        term.options.disableStdin = true;
-        clearTimeout(stableTimer);
-        await backlog.drain();
-        if (cancelled) return;
-        if (id && err instanceof HostRequestError && err.status === 404) setStatus({ kind: "gone" });
-        else setStatus({ kind: id ? "disconnected" : "error", message: formatUserError(err, tRef.current) });
+        await handleDisconnect(err);
       } finally {
         clearTimeout(stableTimer);
       }
@@ -854,8 +1067,16 @@ function TerminalSession({
 
     return () => {
       cancelled = true;
+      cancelPendingFlush();
+      pendingChunks.length = 0;
+      pendingLen = 0;
       clearTimeout(stableTimer);
       backlog.cancel();
+      if (connRef.current === activeConn) connRef.current = null;
+      activeConn?.close();
+      activeConn = null;
+      unregisterViewer?.();
+      unregisterViewer = null;
       abort.abort();
     };
   }, [api, localId, streamEpoch]);
@@ -1101,11 +1322,15 @@ function TerminalSession({
 
       <div
         className="xterm-host"
-        ref={box}
         role="log"
         aria-label={t("term.output")}
         data-pressing={termLongPress.pressing ? "true" : undefined}
         style={touchSelectMode ? { userSelect: "text", WebkitUserSelect: "text" } : undefined}
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !isVirtualKbRef.current) {
+            termRef.current?.focus();
+          }
+        }}
         onPointerDown={termLongPress.onPointerDown}
         onPointerMove={termLongPress.onPointerMove}
         onPointerUp={termLongPress.onPointerUp}
@@ -1120,7 +1345,9 @@ function TerminalSession({
             },
           );
         }}
-      />
+      >
+        <div className="xterm-canvas" ref={box} />
+      </div>
 
       {status.kind === "starting" && !hasOutput ? (
         <div

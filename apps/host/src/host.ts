@@ -130,6 +130,7 @@ import {
 import { GitCloneTracker, runGitClone } from "./workspace/git-clone.ts";
 import { GitHubAvatarService } from "./workspace/github-avatar.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
+import { TerminalWsGateway } from "./workspace/terminal-ws.ts";
 import { Terminals } from "./workspace/terminals.ts";
 import { WorkspaceChangesWatcher } from "./workspace/watcher.ts";
 import { probeGhCli, readGitWorktreesFast, readWorktreesDirFingerprint } from "./workspace/worktree.ts";
@@ -249,6 +250,7 @@ export interface HostInstance {
   history: HistoryService;
   scheduler: Scheduler;
   terminals: Terminals;
+  terminalWs: TerminalWsGateway;
   auth: Auth;
   token: string;
   snapshot(
@@ -1290,7 +1292,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   });
 
   const terminals = new Terminals();
+  let terminalWsRef: TerminalWsGateway | null = null;
   terminals.setChangeListener((ev) => {
+    if (ev.kind === "removed") terminalWsRef?.closeForTerminal(ev.terminalId);
     repo.terminalChanged(
       ev.kind === "upserted"
         ? { type: "terminal.upserted", terminal: ev.terminal }
@@ -1544,6 +1548,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       effectiveDirectRoutes().flatMap((r) => (r.kind === "lan" || r.kind === "tailscale" ? [r.origin] : [])),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
+  const terminalWs = new TerminalWsGateway({
+    terminals,
+    devices,
+    allowedOrigins: () =>
+      effectiveDirectRoutes().flatMap((r) => (r.kind === "lan" || r.kind === "tailscale" ? [r.origin] : [])),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  terminalWsRef = terminalWs;
   browser.attachComputer(computer);
   computer.attachMediaBroker(mediaBroker);
   agentAccess.setCompanionLifecycleHooks({
@@ -2489,6 +2501,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     history,
     scheduler,
     terminals,
+    terminalWs,
     auth,
     token,
     snapshot(
@@ -2871,6 +2884,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       agentAccess.clearSessions();
       // Shut down MediaBroker before ComputerCoordinator closes the daemon IPC channel so
       // active `stream.close` RPCs land cleanly before the socket tears down.
+      terminalWs.shutdown();
       const mediaShutdown = await Promise.allSettled([mediaBroker.shutdown()]);
       const results = [
         ...mediaShutdown,
