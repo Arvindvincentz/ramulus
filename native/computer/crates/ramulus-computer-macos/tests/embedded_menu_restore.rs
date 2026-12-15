@@ -7,6 +7,10 @@ fn main() {}
 #[cfg(target_os = "macos")]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // This standalone GUI probe has no libtest cases to enumerate for nextest.
+    if args.iter().any(|arg| arg == "--list") {
+        return;
+    }
     let request = args.iter().any(|arg| arg == "--request-accessibility");
     if !request && !args.iter().any(|arg| arg == "--run-gui") {
         println!("embedded_menu_restore: skipped; pass --run-gui in a TCC-authorized Aqua session");

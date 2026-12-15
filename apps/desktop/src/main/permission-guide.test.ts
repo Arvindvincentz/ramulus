@@ -109,6 +109,7 @@ describe("MacPermissionGuideController", () => {
     const controller: DesktopSystemPermissionsController = {
       inspect,
       request: vi.fn(),
+      resetPermission: vi.fn(),
       openSettings,
       testLocalNetwork: vi.fn(),
       getAppBundlePath: () => "/Applications/Ramulus.app",

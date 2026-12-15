@@ -36,7 +36,7 @@ import { useUi } from "../state/ui-store.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { hoverCard, useHoverCard } from "../ui/HoverCard.tsx";
-import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import type { MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";

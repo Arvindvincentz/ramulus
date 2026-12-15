@@ -1001,7 +1001,8 @@ describe("Composer local-first Voice Dictation", () => {
       await waitFor(() => expect(screen.getByText("Recording…")).toBeTruthy());
       expect(micBtn.getAttribute("aria-label")).toBe("Stop dictation");
       expect(micBtn.getAttribute("aria-pressed")).toBe("true");
-      fireEvent.click(micBtn);
+      // The mic ignores rapid double taps. The recording dock can finish immediately.
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
       await waitFor(() => expect(transcribeSpy).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(ui.getState().drafts["agent:a1"]).toContain("Hello from offline SenseVoice"));
@@ -1071,9 +1072,10 @@ describe("Composer local-first Voice Dictation", () => {
         });
       });
       await waitFor(() => expect(ui.getState().drafts["agent:a2"]).toContain("Native OS dictation"));
-      act(() => {
-        activeRec?.stop();
-      });
+      // A native end event resumes dictation after a pause. Finish through the UI instead.
+      const done = document.querySelector<HTMLButtonElement>(".voice-dock-done");
+      expect(done).not.toBeNull();
+      fireEvent.click(done!);
 
       // Now remove OS SpeechRecognition -> unavailable toast offers Settings › Voice action!
       vi.stubGlobal("webkitSpeechRecognition", undefined);

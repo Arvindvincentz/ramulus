@@ -1559,6 +1559,7 @@ export function createSystemPermissionsController(deps: SystemPermissionsDeps): 
         permissions,
         lastLocalNetworkTest: getPersistedState().lastLocalNetworkTest ?? null,
         liveTccProbed,
+        dragTarget: getDragTarget(),
         ...(signature ? { signature } : {}),
       };
     }

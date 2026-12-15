@@ -769,9 +769,11 @@ mod tests {
     }
 
     #[test]
-    fn badge_font_has_the_mac_modifier_symbols() {
+    fn badge_font_supports_the_platform_modifier_labels() {
         let font = font().expect("badge font");
-        for symbol in ['⌘', '⇧', '⌥', '⌃'] {
+        let keys = ["ctrl", "alt", "shift", "cmd", "k"].map(str::to_owned);
+        let label = crate::badge_mode::format_key_combo(&keys).expect("modifier label");
+        for symbol in label.chars() {
             assert_ne!(font.lookup_glyph_index(symbol), 0, "{symbol}");
         }
     }
