@@ -525,10 +525,10 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
     ? null
     : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
       genuiDelivery +
-      ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, >=2 shots (`data-rm-showcase`) or choices (`ramulus.submit`). For UI motion, consider a short replay with optional slow motion (capture tips in `ramulus-genui`). Use `.rm-card`, theme vars, `data-rm-ic` icons and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (never raw `src` or `./`). Skip brief prose.";
+      ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, or choices (`ramulus.submit`). Add a short replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and visuals when they aid clarity (`ramulus-genui`). Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
   const conciseGenuiLine = !hasGenui
     ? null
-    : "- **Visual replies (GenUI)** Prefer `genui` for charts, flows, >=3 options, >=2 shots (`data-rm-showcase`), UI motion replays (`data-rm-video`) and choices. Use `.rm-card` and absolute media paths (`ramulus-genui`). Skip brief prose.";
+    : "- **Visual replies (GenUI)** Prefer `genui` for charts, flows, >=3 options, choices, replays (`data-rm-video`) for UI motion/complex flows, and shots (`data-rm-showcase`) for style changes or clarity. Use `.rm-card` & abs paths (`ramulus-genui`).";
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&

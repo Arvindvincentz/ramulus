@@ -1,6 +1,6 @@
-# Capture and replay UI motion
+# Capture and replay UI motion and interactions
 
-Choose the lightest way to show what the user wants to judge. A short replay helps with timing, easing, focus changes and interrupted transitions. A still comparison can show a change in spacing. If capture is unavailable, share the frames or observations you have and say what remains unverified.
+Choose the lightest way to show what the user wants to judge. A short replay helps with animations, complex interactions, multi-step UI flows, dynamic visual effects, timing, easing, focus changes, and interrupted transitions. A still screenshot or before/after comparison works well for static frontend/styling changes or spacing, and supporting images help whenever visuals speed up understanding. If capture is unavailable, share the frames or observations you have and say what remains unverified.
 
 ## Choose a capture method
 

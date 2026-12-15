@@ -1024,6 +1024,8 @@ describe("portable package security & export/import round-trip", () => {
     expect(defaultL0).toContain("Visual replies (GenUI");
     expect(defaultL0).toContain("Prefer `genui` over ASCII art");
     expect(defaultL0).toContain("UI motion");
+    expect(defaultL0).toContain("complex flows");
+    expect(defaultL0).toContain("style changes");
     expect(defaultL0).toContain("replay");
     expect(defaultL0).toContain(".rm-card");
     expect(defaultL0).toContain("abs paths in `data-rm-img`/`data-src`/`data-rm-video`");

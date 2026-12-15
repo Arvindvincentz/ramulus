@@ -16,7 +16,7 @@ Always choose `ramulus browser` (`--json` recommended) as your **first tool** fo
 4. **Inspect Telemetry & Deliver Visuals**: Check `ramulus browser console <session> --level error --json` (levels: `error|warn|info|log|debug`), `ramulus browser network <session> --failed --json`, or export a full trace via `ramulus browser har <session> --json`. Present verified screenshots via `ramulus-genui` `data-rm-showcase` using the exact absolute `screenshotPath` in `data-src` (never raw `<img src>` or relative paths).
 5. **Respect Boundaries & Escalate Cleanly**: Never enter credentials into password/payment fields (Host refuses with exit `3`, auto-triggers handoff, and returns `error.nextAction`). For login, CAPTCHA, or 2FA, call `ramulus browser handoff <session> --kind login --reason "..." --wait --json` (humans can interactively complete it live from Desktop, Web, or Phone). When a full browser is needed, use `ramulus browser escalate <session> --json` before a handoff. This reopens the URL in Chromium with a linked Computer session. Electron logins do not transfer. During a handoff the person chooses the browser and completes any passkey prompts. Close temporary `--lifecycle task` sessions when done; never close user-owned sessions.
 
-For UI motion, consider a short replay. See `ramulus-genui` → `references/motion-replay.md` for recording, browser frame sampling and optional slow motion.
+For animations, complex interactions, or dynamic UI flows, prefer a short replay (and screenshots for static UI/style changes or clarity); see `ramulus-genui` → `references/motion-replay.md`.
 
 ## References
 | Need | Read |
