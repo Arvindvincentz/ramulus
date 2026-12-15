@@ -52,6 +52,8 @@ Account summaries in `McpHealthReport` cover the server’s MCP OAuth accounts a
 
 [Browser streaming](src/browser-stream.ts) uses an eight-byte big-endian header followed by a JPEG. The header carries a 32-bit payload length and two 16-bit viewport dimensions in CSS pixels. Zero length signals a heartbeat. `BrowserFrameReader` accepts fragmented or consecutive packets and rejects payloads above 8 MiB before allocation. [Image probes](src/image-dimensions.ts) read the encoded size separately.
 
+`ComputerOpenSession` requires an existing target ID. `ComputerTargetKind` accepts windows and displays, and `BrowserBackendKind` identifies the Desktop bridge, headless CDP or an unavailable backend. Legacy `smart` input resolves to `background_only`. See [target selection and upgrades](../../docs/en/architecture/computer-control.md#target-selection-and-upgrades).
+
 Computer contracts include binary media framing and the direct WebSocket frame acknowledgment used to bound the receive window. An acknowledgment can carry the viewer's 60 or 90 FPS playback limit.
 
 The Computer statistics envelope can carry capture and encoder measurements alongside the daemon's outgoing frame rate.

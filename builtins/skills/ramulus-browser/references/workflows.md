@@ -32,11 +32,10 @@
   `ramulus browser screenshot preview --format png --json`
   Inspect `screenshotPath` with your vision tool and embed 2+ shots in `ramulus-genui` `<div class="rm-card" data-rm-showcase>` using the exact absolute `screenshotPath` in `data-src` (never raw `<img src>`, relative paths, or base64-encoded PNGs in prose).
 
-## 3. Sensitive Pages, Live Mobile Handoff & Escalation to Virtual Display
+## 3. Sensitive pages and live human handoff
 - Password and payment fields are marked `sensitive: true` in `snapshot` and blocked by the Host (`exit 3`, with `error.nextAction` pointing to `handoff`).
 - Pause cleanly and wait for the human operator (who can interact live even from Web/Phone via CDP Screencast):
   `ramulus browser handoff preview --kind login --reason "Sign in to staging account" --wait --timeout 300s --json`
   Cancel an unneeded handoff via `ramulus browser handoff cancel preview --json`.
-- If a page triggers an OS file picker, system print dialog, macOS Passkey, or rejects headless browsers:
-  `ramulus browser escalate preview --json`
-  This reopens the URL in full Chromium and returns a linked `computerSessionId`. The Browser session and profile name stay the same. Electron cookies, page state and passkeys are not transferred. A person may have to start sign-in again. Escalate before requesting a login handoff. During a handoff, let the person choose the browser and handle every credential prompt. Wait for explicit resumption.
+- For a file picker or print dialog, stay on the current page. If an accessible native dialog exists, identify its exact window with `ramulus computer targets --json` before using `ramulus-computer`. Otherwise ask the person to complete the step.
+- If a site refuses headless access, or a passkey, credential or CAPTCHA is required, request a human handoff. Do not switch backends, relaunch a URL to bypass a challenge, or assume that system browser credentials transfer into Ramulus. Wait for explicit resumption.

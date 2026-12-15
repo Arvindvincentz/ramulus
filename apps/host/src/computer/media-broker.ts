@@ -1434,7 +1434,6 @@ export class MediaBroker {
           throw new ComputerError(503, "computer_unavailable", "Ramulus Computer daemon is not connected");
         }
       }
-      await this.coordinator.ensureSessionTargetAlive(sessionId);
       const liveSession = await this.coordinator.refreshSessionTarget(sessionId);
       const rate = computerStreamRate(liveSession.qualityPreset, settings);
       const captureSize = computerCaptureSize(
@@ -2315,7 +2314,6 @@ export class MediaBroker {
         }
       }
       if (fanout.subscribers.size === 0 || this.closed) return;
-      await this.coordinator.ensureSessionTargetAlive(fanout.sessionId);
       const liveSession = await this.coordinator.refreshSessionTarget(fanout.sessionId);
       if (fanout.subscribers.size === 0 || this.closed) return;
       const allRelayLite = fanout.subscribers.size > 0 && [...fanout.subscribers].every((s) => s.relayLite);

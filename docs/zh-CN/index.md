@@ -30,7 +30,7 @@
 - [项目多源导入、多级 Worktree 转移交付与跨 Host 协同](architecture/project-worktree-workflows.md) — 多文件夹 / 根文件夹扫描 / GitHub 克隆导入、递归多级子 Worktree 与堆叠交付、Main → Worktree 转移与脏改动迁移及宽松 Bootstrap、Open Beside 分屏编排与就地审批、跨 Host `CompositeProject` 聚合组织与远程调度 UX、Push & PR 交付台（3 分钟低频刷新）以及 CLI/Skill 全量对齐
 - [Host 扩展](architecture/host-extensions.md) — 版本化的 Agent 与 Computer 能力
 - [电脑控制体系](architecture/computer-control.md) — V2 全平台 MIT 原生驱动、三路径流媒体传输、移动端手势光标与 Agent 闭环控制
-- [浏览器架构](architecture/browser.md) — Host 托管浏览器协调器、桌面/无头/虚拟显示器 CDP 三后端、`@eN` 增量快照、批处理、遥测与实时人类接管
+- [浏览器架构](architecture/browser.md) — Host 托管浏览器协调器、桌面桥接与无头 CDP 后端、`@eN` 增量快照、批处理、遥测与实时人类接管
 - [Spec 架构](architecture/spec.md) — 轻量通用 + 增强 Spec 工作流、Planning Boundary 行内批注修订、全局与项目双模式存储
 - [对话分叉与复制上下文](architecture/fork-and-context-carry.md) — 内置与外部 ACP 执行器原生分叉矩阵、上下文携带分叉降级、右键复制上下文基础能力与专属 UI 渲染
 - [历史与全链路搜索](architecture/history-and-search.md) — SQLite 提升索引（当前 Schema v25）与外部内容 FTS5 混合检索、零进程原生会话流式扫描去重、多 Host 联邦与离线降级、三主体权限围栏及全端入口

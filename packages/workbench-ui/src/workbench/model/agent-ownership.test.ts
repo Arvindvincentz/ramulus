@@ -219,11 +219,11 @@ describe("agent-ownership index", () => {
     const computerSessions: ComputerSession[] = [
       {
         id: "c-1",
-        targetId: "vd-1",
+        targetId: "display:1",
         target: {
-          id: "vd-1",
-          kind: "virtual_display",
-          label: "Virtual Display #1",
+          id: "display:1",
+          kind: "display",
+          label: "External Display #1",
           appName: null,
           detail: null,
           pid: null,

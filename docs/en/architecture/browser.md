@@ -11,24 +11,21 @@ Workbench Browser Pane / CLI (`ramulus browser ...`)
   → Client SDK (`packages/client/src/browser-client.ts`)
   → Host BrowserCoordinator (`apps/host/src/browser/coordinator.ts`)
        ├── Desktop Live Bridge (`apps/desktop/src/main/browser.ts` · isolated `<webview>` partitions)
-       ├── Headless CDP Driver (`apps/host/src/browser/driver.ts`)
-       └── Virtual-Display CDP Driver (escalates with linked Computer session)
+       └── Headless CDP Driver (`apps/host/src/browser/driver.ts`)
 ```
 
 - **Sole Host authority**: `BrowserCoordinator` (`apps/host/src/browser/coordinator.ts`, HTTP/WS routes in `apps/host/src/browser/http.ts`) owns durable `BrowserSession` lifecycles (`br-<id>` / `ramulus://browser/<sessionId>`), single-writer input leases, human preemption, origin safety fences, and telemetry buffers.
-- **Three execution backends (`BrowserBackendKind`)**:
+- **Two execution backends (`BrowserBackendKind`)**:
   1. `desktop_bridge`: attaches live to Electron Desktop's isolated per-profile `<webview>` partition via the main-process browser controller (`apps/desktop/src/main/browser.ts`).
   2. `headless_cdp`: launches or attaches to a Host-managed headless Chromium CDP session when Desktop is absent or background automation is preferred.
-  3. `virtual_display_cdp`: runs full Chromium inside a virtual display paired with a linked `ComputerSession` (`ramulus browser escalate`) when OS file pickers, Passkeys, GPU rendering, or stricter environment isolation are required.
 
 ## Passkey sign-in
 
 If a site shows no prompt, open **Browser menu → Passkey sign-in**. On macOS, [app signing and site authorization](../../../apps/desktop/README.md#passkey-sign-in) determine which platform authenticators the embedded browser can use.
 
-- **Use virtual display** retains the Browser session and profile name and reopens the current URL in full Chromium on the Host. Electron cookies, page state and passkeys are not copied. Start again from the site’s sign-in page if necessary. Complete system prompts yourself in the linked Computer view.
-- **Open in system browser** signs in separately in the local browser. The original tab stays open and its login state does not change.
+**Open in system browser** signs in separately in the local browser. The original tab stays open and its login state does not change.
 
-Navigation and switching to a virtual display preserve an active human handoff. Resume the Agent only after confirming sign-in in the browser used for the task.
+Navigation preserves an active human handoff. Resume the Agent only after confirming sign-in in the browser used for the task.
 
 ## Remote Browser viewing
 
@@ -36,7 +33,7 @@ The [Client SDK](../../../packages/client/src/browser-client.ts) selects the pic
 
 | Path | Picture delivery | Input |
 | --- | --- | --- |
-| Direct, including same-origin Web/H5 | The client exchanges a session ticket for a binary WebSocket (`encodeBrowserFrame` 8-byte viewport header + raw JPEG, zero Base64 JSON). Electron Desktop `<webview>` sessions push dirty frames at up to 60 FPS via `webContents.beginFrameSubscription(onlyDirty=true)` over `/session/stream`, and `ramulus-media-browser` handles direct `headless_cdp` single-pass decoding and `virtual_display` native capture binding. HTTPS pages skip plain WS for non-loopback HTTP Hosts. | The socket carries input while open. HTTP handles fallback input. |
+| Direct, including same-origin Web/H5 | The client exchanges a session ticket for a binary WebSocket (`encodeBrowserFrame` 8-byte viewport header + raw JPEG, zero Base64 JSON). Electron Desktop `<webview>` sessions push dirty frames at up to 60 FPS via `webContents.beginFrameSubscription(onlyDirty=true)` over `/session/stream`, and `ramulus-media-browser` handles direct `headless_cdp` single-pass decoding. HTTPS pages skip plain WS for non-loopback HTTP Hosts. | The socket carries input while open. HTTP handles fallback input. |
 | Unmetered Relay with push capture | A paired device with read access to the session opens `GET /api/browser/sessions/:id/stream-http`. The Host pushes binary JPEG frames as the page changes. | Authenticated HTTP sends input independently of picture updates. |
 | Metered Relay or unknown budget | The client requests one JPEG at a time at quality 52, normally every 2.5 seconds (carrying true image dimensions and CSS viewport size). The first authenticated response can confirm an unmetered route and trigger a stream attempt. | After input, the client schedules a refresh within 250 ms of the first completed action in a burst. An in-flight request finishes before the refresh. |
 
@@ -44,7 +41,7 @@ The [Host](../../../apps/host/src/browser/http.ts) returns `204` when the Relay 
 
 The [CDP driver](../../../apps/host/src/browser/driver.ts) shares one screencast per page. Each [Relay subscriber](../../../apps/host/src/browser/live-frames.ts) keeps only the newest capture awaiting transport credit. Chrome acknowledgments slow down only when all receivers report pressure. Static pages use empty packets to keep the stream alive. The [binary framing](../../../packages/core/src/browser-stream.ts) carries the page viewport in CSS pixels. The SDK reads the encoded image dimensions separately.
 
-[BrowserRemoteCanvas](../../../packages/workbench-ui/src/workbench/browser/BrowserRemoteCanvas.tsx) decodes one frame at a time and keeps only the latest pending frame. It maps input through the displayed picture after scaling and panning, excluding letterbox margins. Hiding the tab or document closes the connection and discards pending paints. Returning creates a fresh subscription. Browser viewing captures the page. Opening a linked [Computer session](computer-control.md) uses its own display capture and permissions.
+[BrowserRemoteCanvas](../../../packages/workbench-ui/src/workbench/browser/BrowserRemoteCanvas.tsx) decodes one frame at a time and keeps only the latest pending frame. It maps input through the displayed picture after scaling and panning, excluding letterbox margins. Hiding the tab or document closes the connection and discards pending paints. Returning creates a fresh subscription. Browser viewing captures the page. Opening a separate [Computer session](computer-control.md) uses its own window or display capture and permissions.
 
 ## Observation, batching, and telemetry
 

@@ -54,33 +54,29 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): { [K in keyo
 const CONTROL_BODY_BYTES = 128 * 1024;
 const EVAL_BODY_BYTES = 256 * 1024;
 
-const OpenBrowserSessionBody = z.object({
-  workspaceId: z.string().min(1).nullable().optional(),
-  agentId: z.string().min(1).nullable().optional(),
-  url: z.string().max(4096).optional(),
-  name: z.string().trim().max(80).nullable().optional(),
-  customTitle: z.string().trim().max(160).nullable().optional(),
-  profileId: z.string().min(1).max(32).optional(),
-  viewport: BrowserViewportPreset.optional(),
-  customViewport: BrowserCustomViewport.nullable().optional(),
-  rotated: z.boolean().optional(),
-  zoom: z.number().min(0.25).max(3).optional(),
-  appearance: BrowserAppearanceOverride.optional(),
-  lifecycle: RuntimeSessionLifecycle.optional(),
-  backend: z.union([BrowserBackendKind, z.literal("auto")]).optional(),
-  reuse: z.boolean().optional(),
-  lazy: z.boolean().optional(),
-});
+const OpenBrowserSessionBody = z
+  .object({
+    workspaceId: z.string().min(1).nullable().optional(),
+    agentId: z.string().min(1).nullable().optional(),
+    url: z.string().max(4096).optional(),
+    name: z.string().trim().max(80).nullable().optional(),
+    customTitle: z.string().trim().max(160).nullable().optional(),
+    profileId: z.string().min(1).max(32).optional(),
+    viewport: BrowserViewportPreset.optional(),
+    customViewport: BrowserCustomViewport.nullable().optional(),
+    rotated: z.boolean().optional(),
+    zoom: z.number().min(0.25).max(3).optional(),
+    appearance: BrowserAppearanceOverride.optional(),
+    lifecycle: RuntimeSessionLifecycle.optional(),
+    backend: z.union([BrowserBackendKind, z.literal("auto")]).optional(),
+    reuse: z.boolean().optional(),
+    lazy: z.boolean().optional(),
+  })
+  .strict();
 
 const BatchBody = z.object({
   steps: z.array(BrowserBatchStep).min(1).max(64),
   includeSnapshot: z.boolean().optional(),
-});
-
-const EscalateBody = z.object({
-  width: z.number().int().min(640).max(3840).optional(),
-  height: z.number().int().min(480).max(2400).optional(),
-  scale: z.number().positive().max(4).optional(),
 });
 
 const CreateProfileBody = z.object({
@@ -448,19 +444,6 @@ export function browserHttpRoutes(host: HostInstance, relay = false): Hono<Brows
   app.post("/sessions/:id/stream-ticket", (c) => {
     c.header("cache-control", "no-store");
     return c.json(browser.issueStreamTicket(c.req.param("id"), actorFrom(c)), 201);
-  });
-
-  app.post("/sessions/:id/escalate", limitBody(CONTROL_BODY_BYTES), async (c) => {
-    const parsed = EscalateBody.safeParse(await c.req.json().catch(() => ({})));
-    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid browser escalation payload");
-    return c.json(
-      await browser.escalateToVirtualDisplay(
-        c.req.param("id"),
-        stripUndefined(parsed.data),
-        actorFrom(c),
-        c.req.raw.signal,
-      ),
-    );
   });
 
   app.post("/sessions/:id/emergency-stop", limitBody(CONTROL_BODY_BYTES), async (c) => {

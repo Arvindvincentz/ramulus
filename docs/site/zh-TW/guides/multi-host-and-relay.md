@@ -20,7 +20,7 @@ order: 6
 - **多格式渲染與即時預覽** — 瀏覽程式碼高亮、Markdown、文件以及沙箱內的 HTML / React 產物。
 - **互動式 Generative UI（GenUI）** — 在手機與平板上直接點選並提交 Agent 輸出的圖表與決策卡片。
 - **完整審閱程式碼變更（Diff）** — 觸控最佳化的虛擬化 Git Diff 與 Worktree 改動對比。
-- **隨時調度遞迴式 Orchestration Agent** — 直接發起、接續、分岔並追蹤多 Agent 編排任務，必要時接管瀏覽器與虛擬桌面。
+- **隨時調度遞迴式 Orchestration Agent** — 直接發起、接續、分岔並追蹤多 Agent 編排任務，必要時接管瀏覽器或電腦工作階段。
 
 ## 三種傳輸路由（自動容錯切換）
 

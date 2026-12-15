@@ -87,7 +87,6 @@ pub struct DaemonMediaCapabilities {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonCapabilities {
-    pub virtual_display: bool,
     #[serde(default)]
     pub targeted_recording: bool,
     pub pointer_shape: bool,
@@ -144,25 +143,6 @@ pub struct TargetSummary {
     pub on_current_space: Option<bool>,
     pub background_capable: bool,
     pub geometry_epoch: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VirtualDisplaySummary {
-    pub display_id: u32,
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-    pub x: f64,
-    pub y: f64,
-    pub scale: f64,
-    pub owner_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub placement: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor_guard_active: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub physical_display_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,36 +341,6 @@ pub trait IpcV2Backend: Send + Sync {
     async fn permissions_request(&self) -> Result<PermissionsStatusResult, RpcError>;
     async fn targets_list(&self) -> Result<Vec<TargetSummary>, RpcError>;
     async fn resolve_target_bounds(&self, target_id: Option<&str>) -> Result<(TargetBounds, u32), RpcError>;
-    async fn display_create(
-        &self,
-        width: u32,
-        height: u32,
-        name: Option<&str>,
-    ) -> Result<VirtualDisplaySummary, RpcError>;
-    async fn display_create_with_scale(
-        &self,
-        width: u32,
-        height: u32,
-        scale: Option<f64>,
-        name: Option<&str>,
-    ) -> Result<VirtualDisplaySummary, RpcError> {
-        let _ = scale;
-        self.display_create(width, height, name).await
-    }
-    async fn display_list(&self) -> Result<Vec<VirtualDisplaySummary>, RpcError>;
-    async fn display_resize(&self, display_id: u32, width: u32, height: u32)
-        -> Result<VirtualDisplaySummary, RpcError>;
-    async fn display_resize_with_scale(
-        &self,
-        display_id: u32,
-        width: u32,
-        height: u32,
-        scale: Option<f64>,
-    ) -> Result<VirtualDisplaySummary, RpcError> {
-        let _ = scale;
-        self.display_resize(display_id, width, height).await
-    }
-    async fn display_remove(&self, display_id: u32) -> Result<(), RpcError>;
     async fn display_windows(&self, _display_id: u32) -> Result<Value, RpcError> {
         Ok(serde_json::json!({ "windows": [] }))
     }
@@ -423,9 +373,6 @@ pub trait IpcV2Backend: Send + Sync {
     async fn input_key(&self, params: InputKeyParams) -> Result<Value, RpcError>;
     async fn input_text(&self, params: InputTextParams) -> Result<Value, RpcError>;
     async fn call_agent_tool(&self, params: AgentToolParams) -> Result<Value, RpcError>;
-    async fn cursor_rescue(&self) -> Result<Value, RpcError> {
-        Ok(serde_json::json!({ "rescued": false }))
-    }
 
     // ── Rust Media Engine Control Plane RPCs ──
 
@@ -1063,63 +1010,6 @@ impl IpcV2Server {
                 let epoch = targets.iter().map(|t| t.geometry_epoch).max().unwrap_or(0);
                 Ok(json!({ "subscribed": true, "targets": targets, "geometryEpoch": epoch }))
             }
-            "display.create" => {
-                let width = params
-                    .get("width")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .unwrap_or(1440);
-                let height = params
-                    .get("height")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .unwrap_or(900);
-                let scale = params.get("scale").and_then(Value::as_f64);
-                let name = params.get("name").and_then(Value::as_str);
-                let info = self
-                    .backend
-                    .display_create_with_scale(width, height, scale, name)
-                    .await?;
-                serde_json::to_value(info).map_err(|e| RpcError::internal(e.to_string()))
-            }
-            "display.list" => {
-                let displays = self.backend.display_list().await?;
-                Ok(json!({ "displays": displays }))
-            }
-            "display.resize" => {
-                let display_id = params
-                    .get("displayId")
-                    .or_else(|| params.get("display_id"))
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .ok_or_else(|| RpcError::invalid_params("displayId is required"))?;
-                let width = params
-                    .get("width")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .ok_or_else(|| RpcError::invalid_params("width is required"))?;
-                let height = params
-                    .get("height")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .ok_or_else(|| RpcError::invalid_params("height is required"))?;
-                let scale = params.get("scale").and_then(Value::as_f64);
-                let info = self
-                    .backend
-                    .display_resize_with_scale(display_id, width, height, scale)
-                    .await?;
-                serde_json::to_value(info).map_err(|e| RpcError::internal(e.to_string()))
-            }
-            "display.remove" => {
-                let display_id = params
-                    .get("displayId")
-                    .or_else(|| params.get("display_id"))
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok())
-                    .ok_or_else(|| RpcError::invalid_params("displayId is required"))?;
-                self.backend.display_remove(display_id).await?;
-                Ok(json!({ "removed": true, "displayId": display_id }))
-            }
             "display.windows" => {
                 let display_id = params
                     .get("displayId")
@@ -1299,7 +1189,6 @@ impl IpcV2Server {
                     .map_err(|e| RpcError::internal(format!("cursor.hit_test task failed: {e}")))?;
                 serde_json::to_value(res).map_err(|e| RpcError::internal(e.to_string()))
             }
-            "cursor.rescue" => self.backend.cursor_rescue().await,
             "agent.tool" => {
                 let tool_params: AgentToolParams = serde_json::from_value(params)
                     .map_err(|e| RpcError::invalid_params(format!("invalid agent.tool params: {e}")))?;
@@ -1809,7 +1698,6 @@ mod tests {
                 arch: "aarch64".into(),
                 encoders: vec!["videotoolbox".into()],
                 capabilities: DaemonCapabilities {
-                    virtual_display: true,
                     targeted_recording: true,
                     pointer_shape: true,
                     background_input: true,
@@ -1867,52 +1755,6 @@ mod tests {
                 },
                 self.epoch.load(Ordering::SeqCst),
             ))
-        }
-        async fn display_create(
-            &self,
-            width: u32,
-            height: u32,
-            name: Option<&str>,
-        ) -> Result<VirtualDisplaySummary, RpcError> {
-            Ok(VirtualDisplaySummary {
-                display_id: 99,
-                name: name.unwrap_or("Ramulus").into(),
-                width,
-                height,
-                x: 1920.0,
-                y: 0.0,
-                scale: 1.0,
-                owner_session_id: None,
-                placement: None,
-                cursor_guard_active: None,
-                physical_display_count: None,
-            })
-        }
-        async fn display_list(&self) -> Result<Vec<VirtualDisplaySummary>, RpcError> {
-            Ok(vec![])
-        }
-        async fn display_resize(
-            &self,
-            display_id: u32,
-            width: u32,
-            height: u32,
-        ) -> Result<VirtualDisplaySummary, RpcError> {
-            Ok(VirtualDisplaySummary {
-                display_id,
-                name: "Ramulus".into(),
-                width,
-                height,
-                x: 1920.0,
-                y: 0.0,
-                scale: 1.0,
-                owner_session_id: None,
-                placement: None,
-                cursor_guard_active: None,
-                physical_display_count: None,
-            })
-        }
-        async fn display_remove(&self, _display_id: u32) -> Result<(), RpcError> {
-            Ok(())
         }
         async fn input_pointer(&self, params: InputPointerParams) -> Result<Value, RpcError> {
             let expected = self.epoch.load(Ordering::Acquire);
@@ -2186,12 +2028,17 @@ mod tests {
         assert!(targets["result"]["targets"].is_array());
         assert_eq!(targets["result"]["geometryEpoch"], 5);
 
-        // display.list returns `{ displays }`
-        write_control_frame(&mut cw, &rpc(3, "display.list", json!({})))
-            .await
-            .unwrap();
-        let displays: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
-        assert!(displays["result"]["displays"].is_array());
+        for method in [
+            "display.create",
+            "display.list",
+            "display.resize",
+            "display.remove",
+            "cursor.rescue",
+        ] {
+            write_control_frame(&mut cw, &rpc(3, method, json!({}))).await.unwrap();
+            let response: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+            assert_eq!(response["error"]["code"], -32601, "{method}");
+        }
 
         // daemon.configure updates walk_defaults::active()
         write_control_frame(
@@ -2295,7 +2142,6 @@ mod tests {
                     arch: "aarch64".into(),
                     encoders: vec![],
                     capabilities: DaemonCapabilities {
-                        virtual_display: true,
                         targeted_recording: true,
                         pointer_shape: true,
                         background_input: true,
@@ -2329,38 +2175,6 @@ mod tests {
                     },
                     1,
                 ))
-            }
-            async fn display_create(
-                &self,
-                w: u32,
-                h: u32,
-                _name: Option<&str>,
-            ) -> Result<VirtualDisplaySummary, RpcError> {
-                Ok(VirtualDisplaySummary {
-                    display_id: 1,
-                    name: "d".into(),
-                    width: w,
-                    height: h,
-                    x: 0.0,
-                    y: 0.0,
-                    scale: 2.0,
-                    owner_session_id: None,
-                    placement: None,
-                    cursor_guard_active: None,
-                    physical_display_count: None,
-                })
-            }
-            async fn display_list(&self) -> Result<Vec<VirtualDisplaySummary>, RpcError> {
-                Ok(vec![])
-            }
-            async fn display_resize(&self, id: u32, w: u32, h: u32) -> Result<VirtualDisplaySummary, RpcError> {
-                self.display_create(w, h, None).await.map(|mut d| {
-                    d.display_id = id;
-                    d
-                })
-            }
-            async fn display_remove(&self, _id: u32) -> Result<(), RpcError> {
-                Ok(())
             }
             async fn input_pointer(&self, params: InputPointerParams) -> Result<Value, RpcError> {
                 tokio::time::sleep(Duration::from_millis(12)).await;

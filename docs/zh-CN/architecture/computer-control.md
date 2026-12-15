@@ -13,7 +13,7 @@
 | 保留并重构集成（MIT 兼容核心） | 强制剔除或替换 |
 | --- | --- |
 | `ramulus-computer-contract`、`ramulus-computer-core`、`ramulus-computer-runtime`、`ramulus-computer-macos`、`ramulus-computer-windows`、`ramulus-computer-linux`、`ramulus-computer-uia`、`ramulus-computer-overlay`、`ramulus-computer-motion`、`ramulus-media-core`、`ramulus-media-rtc`、`ramulus-media-transport`、`ramulus-media-browser`、`ramulus-relay-core`、`ramulus-computer` 守护进程与 CLI | `cua-perception` 与 OmniParser/YOLO 模型（**AGPL-3.0-only**，彻底剔除）；JS `werift`（已退役并由原生 Rust `str0m` 取代） |
-| 全平台原生后端：macOS（AX、ScreenCaptureKit、VideoToolbox、`CGVirtualDisplay`）、Windows（Win32、UIA、D3D11/WGC、Media Foundation）、Linux（PipeWire、X11 MIT-SHM + `XDamage`、动态加载 `libva`/NVENC、AT-SPI、`winrects@ramulus`） | Cua Spaces 与 `cua-driver-bench`（**FSL-1.1-MIT**，彻底剔除） |
+| 全平台原生后端：macOS（AX、ScreenCaptureKit、VideoToolbox）、Windows（Win32、UIA、D3D11/WGC、Media Foundation）、Linux（PipeWire、X11 MIT-SHM + `XDamage`、动态加载 `libva`/NVENC、AT-SPI、`winrects@ramulus`） | Cua Spaces 与 `cua-driver-bench`（**FSL-1.1-MIT**，彻底剔除） |
 | 常驻 UDS / Windows Named Pipe JSON-RPC 2.0 + 二进制 Media Pipe | `uniffi` 绑定（`uniffi.toml`，**MPL-2.0**，彻底剔除） |
 | 纯 MIT/标准库路径解析、Host 下发 `daemon.configure` 与矢量/系统徽章渲染 | `dirs`（传递依赖 `option-ext` 为 **MPL-2.0**，替换）；内嵌 `Inter` 字体（**OFL-1.1**，替换） |
 | 纯本地运行、零外部网络遥测 | 遥测、自更新、Skill 下载器与 VNC RFB 模块（全部移除） |
@@ -23,7 +23,7 @@
 1. **Desktop 内嵌托管模式（macOS / Windows / Linux 桌面端主路径）：**
    - Electron 主进程（`apps/desktop`）直接以子进程方式启动内置 `ramulus-computer serve --embedded --socket <ctrl-socket> --media-socket <media-socket>`（绝不经由 `open(1)` 或 LaunchServices 拉起）。
    - 在 macOS 上，子进程保持在 `Ramulus.app` 的 TCC 责任链内，辅助功能与录屏权限直接归属 Ramulus 单一应用，用户只需授权一次、无需第二个独立驱动 App。
-   - Electron 通过 `RAMULUS_COMPUTER_SOCKET` 与 `RAMULUS_COMPUTER_MEDIA_SOCKET` 将私有端点交给本地 Host。应用退出时，在 `before-quit` 的 3,000 ms 预算内完成会话关闭、通过 `virtual_display::restore_windows_on_exit()` 将虚拟屏上存活窗口安全归还主屏，并优雅终止内嵌守护进程。
+   - Electron 通过 `RAMULUS_COMPUTER_SOCKET` 与 `RAMULUS_COMPUTER_MEDIA_SOCKET` 将私有端点交给本地 Host。应用退出时，在 `before-quit` 的 3,000 ms 预算内关闭会话并终止内嵌守护进程。
 2. **Headless / 独立 Host 模式（CLI、服务端与无界面开发兜底）：**
    - 当不存在 Desktop 托管的内嵌驱动端点时，`apps/host` 解析 `RAMULUS_COMPUTER_BIN` 或打包路径中的 `ramulus-computer` 二进制自行托管私有守护进程生命周期；无图形会话环境诚实回报 `unsupported` 或 `unavailable`。
 
@@ -34,7 +34,7 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
 1. **统一 Rust 媒体内核（`ramulus-media-core`、`ramulus-media-rtc`、`ramulus-media-transport`）与薄 `NativeVideoSource` 后端（`ramulus-computer-core/src/stream_engine.rs`）：**
    - 唯一一份零拷贝 `StreamEngine` + `SubscriberHub` 调度器负责按订阅者能力掩码按需开关无损 PNG 与音频编码、`RenditionGraph`（单次 OS 采集 → 最多 2 路按需硬编 + 零额外编码预览 Tap + 10 秒空闲释放）、`ResolutionFpsScheduler`（macOS Smooth 动态将 Retina H.264 `2880×1800` 缩放至 `1728×1080@120` 并保留 HEVC `2880×1800@120`，带 1.5 秒防抖）、统一 `BweController`（220 ms 稳定高 RTT 零误降级）、原像素 BGRA 清晰细节补帧（`LOSSLESS_REFRESH`/`ROI_REFRESH`/`CLEAR_DETAIL`，SIMD BGRA→RGB）、原子 `geometryEpoch` 打标、`RMC2 v2` 64 字节帧头（兼容 v1 32 字节），以及 **30 秒空闲编码器释放**。
    - 三端 crate 仅实现薄 `NativeVideoSource` Trait：
-     - **macOS（`ramulus-computer-macos`）：** 单路持久化 `SCStream` 与 `damage_watch` 合并；NV12 `CVPixelBuffer` 零拷贝直入 VideoToolbox（含按需第二档硬编）；非阻塞 `SCStream` 音频直编 `rusty-opus` 48 kHz 立体声 64 kbps + DTX；原始分辨率 4:4:4 BGRA ROI 裁剪 + 四像素展开 NEON/AVX2 RGB 转换；无打扰 `CGVirtualDisplay` 拓扑与 `kCGSessionEventTap` **指针防护（Cursor Guard）**、原子 `ViewerPointerRestore`、动态 `resize()` 及级联窗口归还。
+     - **macOS（`ramulus-computer-macos`）：** 单路持久化 `SCStream` 与 `damage_watch` 合并；NV12 `CVPixelBuffer` 零拷贝直入 VideoToolbox（含按需第二档硬编）；非阻塞 `SCStream` 音频直编 `rusty-opus` 48 kHz 立体声 64 kbps + DTX；原始分辨率 4:4:4 BGRA ROI 裁剪 + 四像素展开 NEON/AVX2 RGB 转换。显示器输入使用全局逻辑坐标，画面采集和录屏不会切换显示模式。
      - **Windows（`ramulus-computer-windows`）：** 进程单例 `ID3D11Device` + 持久化 `Direct3D11CaptureFramePool` + 事件驱动 `FrameArrived`；D3D11 VideoProcessor 单纹理双路 GPU 缩放进入 Media Foundation 硬件 MFT，补齐原像素 BGRA ROI、WASAPI Loopback → Opus 与 `StreamPipelineStats`；UIA `pointer_shape.rs` 接入 `cursor.hit_test`。
      - **Linux（`ramulus-computer-linux`）：** Wayland 持久化 PipeWire DMA-BUF/`MemFd` 流或 X11 MIT-SHM + `XDamage` 脏区 ROI 裁剪；通过 `libloading` 运行时动态加载系统 `libva.so.2` / `libnvidia-encode.so.1` / `libopenh264.so.7`（仅首帧自检通过后才广告 `"h264"`），PipeWire 音频编码为 Opus，配套 `winrects@ramulus` GNOME 辅助模块。
 2. **传输无关统一协议 `ComputerControlProto` 与 `RMC2 v2` 64 字节帧头（`packages/core/src/computer.ts`、`ramulus-media-core/src/frame.rs`）：**
@@ -45,20 +45,28 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
    - `<GestureCursorEngine>` 在常规桌面鼠标模式下直接复用零延迟原生 OS 硬件光标，仅在触控板、直接点触、指针锁定与 Agent 光标场景渲染矢量 SVG 光标，并在首次点击自动接管后无缝重放该次点击。
    - L3 默认折叠的高级调优抽屉（`ComputerSettingsSection.tsx`）提供完整双语（`zh-CN`/`en` 及全 10 语种）全阶段实时诊断 HUD，展示传输通道、渲染管线、分辨率、FPS/RTT/码率/丢帧、6 阶段耗时条（采集、编码、排队、网络、解码、呈现）与本地化 `limiterReason`。
 4. **直接激活 `native/computer/` 已有核心资产：**
-   - 直接复用并激活仓库内已有的 `virtual_display.rs`、`pointer_shape.rs`、`damage_watch.rs` / `damage_settle.rs`、`fast_path`、`batch_tools`（`run_steps`）、QuickJS 沙箱（`run_script`）、`ramulus-computer-overlay` 与 `ramulus-computer-motion`。
+   - 直接复用并激活仓库内已有的 `display.rs`、`pointer_shape.rs`、`damage_watch.rs` / `damage_settle.rs`、`fast_path`、`batch_tools`（`run_steps`）、QuickJS 沙箱（`run_script`）、`ramulus-computer-overlay` 与 `ramulus-computer-motion`。
 
-## 智能零配置默认值（Smart Auto）与三层渐进式配置
+## 目标选择与升级
 
-- **Smart Auto 开箱默认行为（`ComputerSettings`）：**
-  - **智能无打扰隔离（`mode: "smart"`）：** 单窗口操作默认后台无抢焦投递（`delivery_mode: "background"`）；需要多窗协作或前台渲染的 Agent 任务在 macOS 自动拉起并复用 Agent 专属 `CGVirtualDisplay`（`1440×900` 或匹配当前分屏），会话结束后自动销毁并归还存活窗口。
-  - **自适应串流画质（`qualityPreset: "auto"`）：** Host 默认目标为 60 FPS。「高帧流畅」最高请求 120 FPS，「省流」请求 15 FPS。观看端重连后继续使用会话保存的档位。在 macOS 上，「自动」与「高帧流畅」使用采集目标的实际像素，最高 2880×1800，「极致清晰」最高 3840×2400。「高帧流畅」可向守护进程创建的虚拟显示器请求 120 Hz。macOS 会依据可读取的显示器刷新率限制编码帧率，超过 1080p 的 H.264 最高为 60 FPS。传输和客户端刷新节拍也会限制实际显示帧率。
+运行 `ramulus computer targets --json`，按应用、标题、PID 和 ID 核对目标窗口。使用 `ramulus computer session open <targetId> --lifecycle task --json` 打开会话。选择显示器会共享整块屏幕，只在确实需要时使用。工作台会恢复已有会话；没有会话时，会提示选择目标。目标消失时应刷新列表并重新确认，不能自动改用主屏。
+
+旧版本可以分配独立显示器，或将浏览器会话切换到关联的桌面。当前版本已移除创建、调整和移除这类显示器、找回光标及切换浏览器后端的操作。请将 Host、驱动、CLI 和客户端一并升级。升级前先用原版本结束录屏并关闭旧会话。已停用会话的数据库记录仍保留在磁盘上，但不会恢复或显示为可用目标。请为已有窗口新开会话，网页任务则使用[浏览器](browser.md)。
+
+原来的 `smart` 输入模式会解析为 `background_only`。如果旧策略要求使用独立显示器，升级后「应用访问边界」会设为「禁止 Agent 访问」。如需恢复访问，请在「设置 → AI 与能力 → 电脑控制 → 应用访问边界」中选择其他策略。伙伴有此限制时，需要在该伙伴的设置中复核并重新开启电脑访问权限。其他设置与审计记录均保留。
+
+## 输入方式与三层渐进式配置
+
+- **默认行为（`ComputerSettings`）：**
+  - **后台输入（`mode: "background_only"`）：** 优先通过窗口级无障碍接口执行操作。应用要求切换到前台时，请求人工接管。Host 不会在打开会话时移动所选窗口。
+  - **自适应串流画质（`qualityPreset: "auto"`）：** Host 默认目标为 60 FPS。「高帧流畅」最高请求 120 FPS，「省流」请求 15 FPS。观看端重连后继续使用会话保存的档位。在 macOS 上，「自动」与「高帧流畅」使用采集目标的实际像素，最高 2880×1800，「极致清晰」最高 3840×2400。macOS 会依据可读取的显示器刷新率限制编码帧率，超过 1080p 的 H.264 最高为 60 FPS。传输和客户端刷新节拍也会限制实际显示帧率。
   - **移动端默认手势触控板：** 打开即进入触控板光标跟随模式，首次展示 3 秒微提示、触屏即消。
   - **大白话设备授权开关：** 配对新设备时提供 **查看电脑画面**（`computer.view`）与 **接管操控电脑**（`computer.control`）直观开关。
   - **实时系统权限引导：** 缺少 macOS 辅助功能或录屏权限时弹出 `.dlg.wiz` 引导向导，Daemon 推送 `permissions.changed` 事件后即时点亮绿灯并进入画面。
   - **默认安全护栏：** 密码输入框（`AXSecureTextField` / `UIA_IsPassword`）、钥匙串与密码管理器默认对 Agent 拦截并柔和转交人工 `handoff`。
 - **三层渐进式设置体系：**
   - **L1（画布内悬浮控件）**在桌面和平板上提供目标切换、随状态切换的接管或仅观看，以及紧急停止（`⌘⇧.` 或连按三次 Esc）。等待人工交接时，接管操作位于交接横幅中。可从电脑页页眉或工作台查看器工具栏进入沉浸全屏。画面缩放、分辨率、链路、画质、输入和会话工具可以从控制栏菜单打开。录制时，主栏会显示停止录制按钮。手机上的手势工具条保留了便于单手操作的触控和缩放入口。
-  - **L2（`Settings › Host › Ramulus Computer`）：** 严格使用 `WizardOptionCard`、`WizardToggleList` 与 `RangeSlider`（零裸 `<select>`）组织为 5 组：工作隔离与虚拟屏、显示与串流体验、移动端与触控手势、Agent 自动化与安全围栏（可视化敏感 App 列表、QuickJS 开关、动作速率上限、自动 `handoff`、自动录屏）、自适应光效光标（带实时互动预览框）。
+  - **L2（`设置 › AI 与能力 › 电脑控制`）：** 严格使用 `WizardOptionCard`、`WizardToggleList` 与 `RangeSlider`（零裸 `<select>`）组织为 5 组：Agent 输入方式、实时推流与传输、移动端与触控手势、Agent 自动化与安全围栏（可视化敏感 App 列表、QuickJS 开关、动作速率上限、自动 `handoff`、自动录屏）、自适应光效光标（带实时互动预览框）。
   - **L3（默认折叠的高级与性能调优抽屉）：** 实时性能诊断仪表盘（`FPS`、`encodeUs`、`decodeMs`、`RTT`、`encoder`、`dropped`、`loss`）、一键恢复默认，以及 `transportLock`、`queueDepth`、码率上下限、关键帧间隔、`RAMULUS_COMPUTER_*` 输入节奏、`fastPath`、`axMaxElements`/`axMaxDepth`、截图编码与 `idleEncoderReleaseS` 微调。
 
 ## 移动端手势移动光标与动效系统
@@ -74,7 +82,7 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
   - 双指轻点 → 右键单击 + 暖琥珀双环 + 中等震动；双指平行滑 → 双轴平滑滚轮 + 惯性动量；双指捏合 → 以指心为锚点 `100%–400%` 缩放 + 毛玻璃比例胶囊。
   - 三指轻点 → 可配（`中键` / `唤出键盘` / `切换模式`）；三指上下滑 → 展开/收起悬浮功能键坞；三指左右扫 → 可配（`前进后退` / `切换标签` / `无`）。
 - **原生光标变形与感官工艺：**
-  - 进入触控板模式即显示光标。画面、光标叠层和输入坐标以同一视口为基准缩放和平移。当前控制端可按视口的宽高比调整虚拟显示器，软键盘打开期间保持分辨率稳定。
+  - 进入触控板模式即显示光标。画面、光标叠层和输入坐标以同一视口为基准缩放和平移。调整查看器大小只改变本地显示效果。
   - 通过 `cursor.hit_test` 复用 `PointerShapeBackend::hit_test`，**完全不移动物理鼠标** 即可返回语义光标形态（`default`、`text`、`pointer`、`grab`、`grabbing`、`ns-resize`、`ew-resize` 等）与命中元素 `elementRect`，前端按元素矩形本地缓存实现零重复查询与瞬间光标变形。
   - 可选 **目标微磁吸** 在低速进入小尺寸可点击元素（`< 36 px`）时提供柔和光晕与轻粘滞阻尼。
   - **触点微光（Touch Halo）**、**点击水波纹（Click Ripple）**、**拖拽状态胶囊（Drag Pill）**、**精密放大镜（Precision Loupe）** 与分级触觉震动（Capacitor `WorkbenchPlatform.haptics` + Web `navigator.vibrate` 兜底）严格沿用 `DESIGN.md` 令牌。
@@ -108,16 +116,16 @@ Ramulus Computer V2 严格避免多端、多网络割裂实现，收口为四个
 
 遵循 [Skill + CLI 与递归编排](skill-cli-system.md) 体系：
 
-- **统一 `permissionMode` 与硬红线安全围栏（`packages/core/src/agent-access.ts`、`apps/host/src/application/agents/access.ts`）：** 交互式工作区会话（`ask`、`auto`、`full`）在其工作区/同仓库家族可见性范围内（由 `ComputerCoordinator.assertSessionVisible` 统一校验）可观测并操作 Computer 会话（显示器、AX/输入动作、批处理与 QuickJS 脚本；Host 托管的 Browser 自动化独立使用 `ramulus browser` 与 `/api/browser/*` 路由）。`read-only` 会话仅限只读观测（`status`/`targets`/`inspect`/`wait`），阻断会话开关/更新、虚拟屏变更以及全部动作/脚本路由；非代码写领域围栏（`scopeFence`）完全禁止 Computer 访问。所有 Agent 电脑操控始终受**不可松动的硬红线**保护：人类专属控制（`computer.emergencyStop`、`computer.handoff.resume`、`computer.session.resume`、`computer.settings.update`、物理屏隐私幕布以及剪贴板/文件/审批接口）、人类毫秒级抢占租约、`ComputerSettings.safety` 安全围栏（`sensitiveAppBlocklist`、`blockPasswordFields`、`maxActionsPerMinute`、`autoHandoffOnSensitive`、`allowQuickJs`，以及面向 Companion 轮次的 `CompanionTokenPrincipal.computerScope`）。`HostCapacitySnapshot.platform.tags` 自动上报 `computer:ready`、`display:virtual` 与 `encoder:<active>` 用于跨 Host Peer 调度。
-- **12 个 `ramulus computer` CLI 命令族（`apps/cli/src/commands/computer.ts`）：** 全部经由 `@ramulus/client` 执行、遵守 Pinned Agent Mode、支持 `--json` 统一信封与确定性退出码（越权/敏感拦截返回 `3`，未知结果返回 `5`，超时返回 `6`）：
-  1. `status` · 2. `targets` · 3. `session list|open|close|resume` · 4. `display create|list|resize|remove` · 5. `inspect`（返回紧凑 AX 树、`element_token` 与 `--since <rev>` 增量 diff；按需 `--screenshot` 写会话私有文件并返回 `screenshotPath`，绝不将 Base64 塞入 stdout）· 6. `act`（语义优先 `element_token` / 菜单 / 设值）· 7. `click|type|key|hotkey|scroll|drag` · 8. `batch`（最多 64 步 `run_steps` + 增量 AX diff）· 9. `script`（QuickJS 无网无文件 `run_script`）· 10. `wait`（事件驱动 `damage.event`）· 11. `handoff`（挂起并通过 Host SSE 阻塞等待人类交还）· 12. `record start|stop`（硬件录制 MP4 证据以对接 `ramulus agent report --artifact`）。
-- **经由 `ramulus-env` 发现的内置 `ramulus-computer` Skill（`builtins/`）：** `ramulus-computer` 通过零安装 `ramulus-env` 系统 Skill 路由器始终按需可见（顶层提示词开销恒为 `O(1)`，零修改用户主目录与仓库），不再依赖条件物化门控；所有交互式工作区会话以及内置 `builder` / `coordinator` 角色均可直接在各 Suite 中调用虚拟屏完成端到端 GUI 验收，无需额外拆分专职界面验收角色。
+- **统一 `permissionMode` 与硬红线安全围栏（`packages/core/src/agent-access.ts`、`apps/host/src/application/agents/access.ts`）：** 交互式工作区会话（`ask`、`auto`、`full`）在其工作区/同仓库家族可见性范围内（由 `ComputerCoordinator.assertSessionVisible` 统一校验）可观测并操作 Computer 会话（显示器、AX/输入动作、批处理与 QuickJS 脚本；Host 托管的 Browser 自动化独立使用 `ramulus browser` 与 `/api/browser/*` 路由）。`read-only` 会话仅限只读观测（`status`/`targets`/`inspect`/`wait`），阻断会话开关/更新、移动窗口与启动应用以及全部动作/脚本路由；非代码写领域围栏（`scopeFence`）完全禁止 Computer 访问。所有 Agent 电脑操控始终受**不可松动的硬红线**保护：人类专属控制（`computer.emergencyStop`、`computer.handoff.resume`、`computer.session.resume`、`computer.settings.update`、物理屏隐私幕布以及剪贴板/文件/审批接口）、人类毫秒级抢占租约、`ComputerSettings.safety` 安全围栏（`sensitiveAppBlocklist`、`blockPasswordFields`、`maxActionsPerMinute`、`autoHandoffOnSensitive`、`allowQuickJs`，以及面向 Companion 轮次的 `CompanionTokenPrincipal.computerScope`）。`HostCapacitySnapshot.platform.tags` 自动上报 `computer:ready` 与 `encoder:<active>` 用于跨 Host Peer 调度。
+- **`ramulus computer` CLI 命令族（`apps/cli/src/commands/computer.ts`）：** 全部经由 `@ramulus/client` 执行、遵守 Pinned Agent Mode、支持 `--json` 统一信封与确定性退出码（越权/敏感拦截返回 `3`，超时返回 `5`，未知结果返回 `6`）：
+  1. `status` · 2. `targets` · 3. `session list|open|close|resume` · 4. `display windows|move-window|launch` · 5. `inspect`（返回紧凑 AX 树、`element_token` 与 `--since <rev>` 增量 diff；按需 `--screenshot` 写会话私有文件并返回 `screenshotPath`，绝不将 Base64 塞入 stdout）· 6. `act`（语义优先 `element_token` / 菜单 / 设值）· 7. `click|type|key|hotkey|scroll|drag` · 8. `batch`（最多 64 步 `run_steps` + 增量 AX diff）· 9. `script`（QuickJS 无网无文件 `run_script`）· 10. `wait`（事件驱动 `damage.event`）· 11. `handoff`（挂起并通过 Host SSE 阻塞等待人类交还）· 12. `record start|stop`（硬件录制 MP4 证据以对接 `ramulus agent report --artifact`）。
+- **经由 `ramulus-env` 发现的内置 `ramulus-computer` Skill（`builtins/`）：** `ramulus-computer` 通过零安装 `ramulus-env` 系统 Skill 路由器始终按需可见（顶层提示词开销恒为 `O(1)`，零修改用户主目录与仓库），不再依赖条件物化门控；所有交互式工作区会话以及内置 `builder` / `coordinator` 角色均可直接在各 Suite 中通过指定窗口完成端到端 GUI 验收，无需额外拆分专职界面验收角色。
 
 ### 指定目标录制 MP4
 
-当 `computer status --json` 返回 `data.capabilities.targetedRecording` 时，有 Computer 控制权限的 Agent 可以从 `computer targets --json` 中选取实体显示器、虚拟显示器或单个窗口。Host 从会话解析显示器 ID 或窗口 ID 与进程 PID，macOS 驱动在采集前核验身份。同一时间由一个会话持有录制器。用开始时返回的 `data.sessionId` 停止录制，并读取最终的 `data.path`。
+当 `computer status --json` 返回 `data.capabilities.targetedRecording` 时，有 Computer 控制权限的 Agent 可以从 `computer targets --json` 中选取已连接的显示器或单个窗口。Host 从会话解析显示器 ID 或窗口 ID 与进程 PID，macOS 驱动在采集前核验身份。同一时间由一个会话持有录制器。用开始时返回的 `data.sessionId` 停止录制，并读取最终的 `data.path`。
 
-macOS 默认使用 30 FPS、H.264 和标准画质。`--fps 60` 和 `--fps 120` 可请求更高的采集帧率。`--quality high` 会根据编码格式、像素数量和帧率提高码率预算。`--codec hevc` 可提高压缩效率，但需要播放端支持。仅守护进程自建的虚拟显示器可自动切到 120 Hz，实体屏的刷新设置保持不变。无声视频保留画面的实际像素和原始时间间隔，包括静止时长。可对比 `video.targetFps` 与 `video.averageFps`、`video.sourceFrames` 与 `video.frames`。`video.droppedFrames` 只统计编码器来不及接收的帧。驱动不会为达到目标帧率而补帧。
+macOS 默认使用 30 FPS、H.264 和标准画质。`--fps 60` 和 `--fps 120` 可请求更高的采集帧率。`--quality high` 会根据编码格式、像素数量和帧率提高码率预算。`--codec hevc` 可提高压缩效率，但需要播放端支持。录屏不会改变显示器的刷新率。无声视频保留画面的实际像素和原始时间间隔，包括静止时长。可对比 `video.targetFps` 与 `video.averageFps`、`video.sourceFrames` 与 `video.frames`。`video.droppedFrames` 只统计编码器来不及接收的帧。驱动不会为达到目标帧率而补帧。
 
 ## 端到端性能目标与验收标准
 

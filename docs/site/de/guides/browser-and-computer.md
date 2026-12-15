@@ -1,6 +1,6 @@
 ---
 title: Ramulus Browser & Computer-Steuerung
-description: Automatisieren Sie Web-Apps mit Host-verwalteten Browser-Snapshots und steuern Sie native GUI-Anwendungen auf virtuellen HiDPI-Displays über den MIT-lizenzierten Rust-Treiber Computer.
+description: Automatisieren Sie Webseiten mit Ramulus Browser und steuern Sie vorhandene Fenster und Bildschirme mit Ramulus Computer.
 section: guides
 order: 5
 ---
@@ -13,11 +13,10 @@ Coding-Agents enden nicht bei Terminal-Tests. Ramulus integriert **Ramulus Brows
 
 ## Ramulus Browser
 
-Der vom Host verwaltete Browser-Koordinator betreibt je nach Umgebung drei sauber getrennte Backends:
+Je nach Umgebung verwendet der Host eines von zwei Browser-Backends:
 
-- **`desktop_webview`** – Isolierte Electron-`<webview>`-Gäste in Desktop (`persist:ramulus-browser-*`-Partitionen, reduzierte Guest-Preloads, kein Node-Zugriff) mit DevTools, Live-Elementinspektion, Erkennung lokaler Dev-Server sowie Cookie- und Lesezeichen-Import.
+- **`desktop_bridge`** – Isolierte Electron-`<webview>`-Gäste in Desktop (`persist:ramulus-browser-*`-Partitionen, reduzierte Guest-Preloads, kein Node-Zugriff) mit DevTools, Live-Elementinspektion, Erkennung lokaler Dev-Server sowie Cookie- und Lesezeichen-Import.
 - **`headless_cdp`** – Schnelle, isolierte Chromium-CDP-Sitzungen für Headless-Server, automatisierte UI-Prüfungen, DOM-/Konsolen-/Netzwerk-Telemetrie und Screenshots.
-- **`virtual_display_cdp`** – Vollständiger visueller Browser auf einem virtuellen Display zur optischen Überprüfung von Seiten, ohne Ihrem Vordergrund-Desktop den Fokus zu stehlen.
 
 Kernfunktionen sowohl in der Workbench-Oberfläche als auch über die `ramulus browser`-CLI:
 
@@ -28,9 +27,9 @@ Kernfunktionen sowohl in der Workbench-Oberfläche als auch über die `ramulus b
 
 **Ramulus Computer** (`native/computer/`, MIT-Lizenz, unabhängiger Fork des `libs/cua-driver/rust`-Kerns von [`trycua/cua`](https://github.com/trycua/cua)) gibt Agents und gekoppelten Remote-Geräten strukturierte, sichere Kontrolle über native macOS-, Windows- und Linux-Anwendungen:
 
-- **Virtuelle HiDPI-Displays zuerst**: Starten Sie Anwendungen auf einem isolierten virtuellen Display, sodass Agents im Hintergrund arbeiten, während Ihr physischer Bildschirm sowie Tastatur und Maus völlig ungestört bleiben.
+- **Ziel auswählen**: Prüfen Sie App, Titel und ID des Fensters mit `ramulus computer targets --json`. Wählen Sie einen Bildschirm nur aus, wenn sein gesamter Inhalt freigegeben werden soll.
 - **Hintergrund-first über Accessibility (AX)**: Inspizieren Sie native Accessibility-Bäume und agieren Sie über Snapshot-gebundene Tokens, Menüs oder exakte Fenstergeometrie, bevor überhaupt Vordergrund-Eingaben genutzt werden.
-- **Dreipfad-Live-Mediastreaming**: Beobachten und bedienen Sie Ihren Desktop oder das virtuelle Display mit bis zu 120 FPS (H.264 / WebSocket / ABR HTTP) von Desktop, Web/H5 oder Smartphone mit einem eigenen **mobilen Gesten-Cursor**.
+- **Dreipfad-Live-Mediastreaming**: Beobachten und bedienen Sie ein Fenster oder einen Bildschirm mit bis zu 120 FPS (H.264 / WebSocket / ABR HTTP) von Desktop, Web/H5 oder Smartphone mit einem eigenen **mobilen Gesten-Cursor**.
 - **Harte Sicherheitsleitplanken**:
   - Lease-basierte Übergabe zwischen Mensch und Agent (`ramulus computer control take` / `release`) mit `geometryEpoch`-Prüfung.
   - Automatische Sperrung von Passwort- und sensiblen Feldern sowie ein Datenschutzvorhang für den physischen Bildschirm (ausschließlich durch Menschen schaltbar).

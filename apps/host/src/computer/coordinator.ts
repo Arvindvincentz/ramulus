@@ -1,5 +1,4 @@
-// Sole Host authority for Computer Control V2: session lifecycle, Smart Isolation
-// (background-first + auto CGVirtualDisplay + window restoration), single-writer input leases
+// Sole Host authority for Computer Control V2: session lifecycle, single-writer input leases
 // with human preemption, disconnect & input_unknown revocation, Agent safety fence + auto-handoff,
 // emergency stop, and durable SQLite persistence + audit logging.
 import { createHash, randomUUID } from "node:crypto";
@@ -36,7 +35,6 @@ import {
   type RuntimeSessionLifecycle,
   type RuntimeSessionOwnerKind,
   resolveCompanionWorkspaceAccess,
-  type VirtualDisplayInfo,
 } from "@ramulus/core";
 import type { AgentPrincipal } from "../application/agents/access.ts";
 import type { CommandStore } from "../application/ports.ts";
@@ -56,6 +54,7 @@ import {
 function sameComputerSurface(left: ComputerTarget, right: ComputerTarget): boolean {
   return (
     left.id === right.id &&
+    left.kind === right.kind &&
     left.pid === right.pid &&
     left.windowId === right.windowId &&
     (left.kind === "window" || left.displayId === right.displayId)
@@ -201,20 +200,6 @@ interface ActiveLease {
   deviceGrantId: string | null;
 }
 
-function parseResolutionPreset(preset: ComputerSettings["isolation"]["virtualDisplayResolution"]): {
-  width: number;
-  height: number;
-} {
-  switch (preset) {
-    case "1920x1080":
-      return { width: 1920, height: 1080 };
-    case "2560x1440":
-      return { width: 2560, height: 1440 };
-    default:
-      return { width: 1440, height: 900 };
-  }
-}
-
 function isSensitiveAppMatch(target: ComputerTarget, appPattern: string): boolean {
   const needle = appPattern.trim().toLowerCase();
   if (!needle) return false;
@@ -332,8 +317,8 @@ function unwrapAgentToolResult(
         summary:
           suggestion ??
           (reason === "popup_menu_would_raise_window"
-            ? "Opening this popup menu in the background would flash over the user's window; prefer set_value, a virtual display, or human handoff."
-            : "Opening a context menu in the background would flash over the user's window; prefer invoke_menu, a keyboard shortcut, a virtual display, or human handoff."),
+            ? "Opening this popup menu in the background would flash over the user's window; prefer set_value or human handoff."
+            : "Opening a context menu in the background would flash over the user's window; prefer invoke_menu, a keyboard shortcut, or human handoff."),
       });
     }
     throw new ComputerError(400, code ?? "tool_error", message, structured);
@@ -350,7 +335,6 @@ type ProbeFallbackResult = {
 
 const PROBE_FALLBACK_TTL_MS = 5_000;
 const TARGETS_CACHE_TTL_MS = 800;
-const DISPLAYS_CACHE_TTL_MS = 1_000;
 const PERMISSIONS_CACHE_TTL_MS = 2_000;
 const DEFAULT_COMPUTER_TASK_IDLE_CLOSE_MS = 30 * 60_000;
 const DEFAULT_COMPUTER_UNOWNED_TASK_IDLE_CLOSE_MS = 15 * 60_000;
@@ -378,31 +362,6 @@ function matchElementText(item: unknown, needle: string): boolean {
   return false;
 }
 
-function raceCallerAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    return Promise.reject(
-      signal.reason instanceof Error ? signal.reason : new ComputerError(409, "cancelled", "Aborted"),
-    );
-  }
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      reject(signal.reason instanceof Error ? signal.reason : new ComputerError(409, "cancelled", "Aborted"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (v) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(v);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
-}
-
 export class ComputerCoordinator {
   readonly repo: CommandStore;
   readonly ipc: PersistentIpcClient;
@@ -414,7 +373,6 @@ export class ComputerCoordinator {
   private readonly onAgentActivity: ComputerCoordinatorOptions["onAgentActivity"];
   private readonly probeCache: CachedFetcher<string, ProbeFallbackResult>;
   private readonly targetsCache: CachedFetcher<string, ComputerTarget[]>;
-  private readonly displaysCache: CachedFetcher<string, VirtualDisplayInfo[]>;
   private readonly permissionsCache: CachedFetcher<string, DaemonPermissionsStatus>;
   private cachedSettings: ComputerSettings | null = null;
   private cachedSensitivePatterns: string[] | null = null;
@@ -422,15 +380,12 @@ export class ComputerCoordinator {
   private readonly unsubscribeRepo: (() => void) | null = null;
 
   private readonly leases = new Map<string, ActiveLease>();
-  private readonly ownedVirtualDisplays = new Map<string, number>();
-  private readonly pendingOrphanDisplayIds = new Set<number>();
-  private readonly recoveringVirtualDisplays = new Map<string, Promise<ComputerSession | null>>();
   private readonly inFlightControllers = new Map<string, Set<AbortController>>();
   private readonly agentActionTimestamps = new Map<string, number[]>();
   private readonly inspectRevisions = new Map<string, number>();
   private readonly sensitiveTokensBySession = new Map<string, Set<string>>();
   // The daemon owns one recorder. Serialize changes across sessions and let
-  // session teardown wait for a pending start before releasing its display.
+  // session teardown wait for a pending start.
   private activeRecording: {
     sessionId: string;
     outputDir: string;
@@ -587,9 +542,7 @@ export class ComputerCoordinator {
   private readonly onIpcConnectedListener = () => {
     if (this.closed) return;
     this.targetsCache.clear();
-    this.displaysCache.clear();
     this.permissionsCache.clear();
-    void this.reapPendingOrphanDisplays();
     if (typeof this.ipc.subscribeTargets === "function") {
       void this.ipc
         .subscribeTargets(AbortSignal.timeout(3_000))
@@ -602,7 +555,6 @@ export class ComputerCoordinator {
 
   private readonly onIpcDisconnectedListener = () => {
     this.targetsCache.clear();
-    this.displaysCache.clear();
     this.permissionsCache.clear();
     this.sessionStreams.clear();
     this.sessionCache.clear();
@@ -645,11 +597,6 @@ export class ComputerCoordinator {
     this.targetsCache = new CachedFetcher<string, ComputerTarget[]>({
       ttlMs: TARGETS_CACHE_TTL_MS,
       maxEntries: 4,
-      now: this.now,
-    });
-    this.displaysCache = new CachedFetcher<string, VirtualDisplayInfo[]>({
-      ttlMs: DISPLAYS_CACHE_TTL_MS,
-      maxEntries: 1,
       now: this.now,
     });
     this.permissionsCache = new CachedFetcher<string, DaemonPermissionsStatus>({
@@ -705,46 +652,6 @@ export class ComputerCoordinator {
     this.lastActivityBySession.set(sessionId, this.now());
   }
 
-  private isDisplayReferencedByOtherSession(displayId: number, excludeSessionId?: string): boolean {
-    for (const [sid, ownedId] of this.ownedVirtualDisplays) {
-      if (sid !== excludeSessionId && ownedId === displayId) return true;
-    }
-    for (const s of this.repo.computerSessions()) {
-      if (s.id === excludeSessionId || s.state === "closed") continue;
-      if (s.ownedVirtualDisplayId === displayId || s.target.displayId === displayId) return true;
-    }
-    return false;
-  }
-
-  private async removeOwnedDisplaySafe(displayId: number, excludeSessionId?: string): Promise<void> {
-    if (this.isDisplayReferencedByOtherSession(displayId, excludeSessionId)) return;
-    this.displaysCache.clear();
-    this.targetsCache.clear();
-    if (!this.ipc.isConnected()) {
-      this.pendingOrphanDisplayIds.add(displayId);
-      return;
-    }
-    try {
-      await this.ipc.removeDisplay({ displayId }, AbortSignal.timeout(2_000));
-    } catch {
-      // Best-effort virtual display removal; daemon may have already removed it.
-    }
-  }
-
-  private async reapPendingOrphanDisplays(): Promise<void> {
-    if (this.closed || !this.ipc.isConnected() || this.pendingOrphanDisplayIds.size === 0) return;
-    const ids = [...this.pendingOrphanDisplayIds];
-    this.pendingOrphanDisplayIds.clear();
-    await Promise.allSettled(
-      ids.map(async (displayId) => {
-        if (this.isDisplayReferencedByOtherSession(displayId)) return;
-        await this.ipc.removeDisplay({ displayId }, AbortSignal.timeout(2_000)).catch(() => {});
-      }),
-    );
-    this.displaysCache.clear();
-    this.targetsCache.clear();
-  }
-
   private emitAgentActivity(
     session: ComputerSession,
     actor: ComputerActor,
@@ -773,13 +680,9 @@ export class ComputerCoordinator {
     const sessions = this.repo.computerSessions();
     let recovered = 0;
     let pruned = 0;
-    const candidateOrphanDisplayIds = new Set<number>();
 
     for (const session of sessions) {
       if (session.state === "closed") {
-        if (session.ownedVirtualDisplayId != null) {
-          candidateOrphanDisplayIds.add(session.ownedVirtualDisplayId);
-        }
         this.mediaBroker?.closeSession(session.id);
         this.repo.write(() => this.repo.deleteComputerSession(session.id));
         pruned += 1;
@@ -787,23 +690,10 @@ export class ComputerCoordinator {
       }
       // Reap ephemeral task sessions whose owning agent is no longer active across restart.
       if (session.lifecycle === "task" && (!session.agentId || !activeAgents.has(session.agentId))) {
-        if (session.ownedVirtualDisplayId != null) {
-          candidateOrphanDisplayIds.add(session.ownedVirtualDisplayId);
-        }
         this.mediaBroker?.closeSession(session.id);
         this.repo.write(() => this.repo.deleteComputerSession(session.id));
         pruned += 1;
         continue;
-      }
-
-      // Restore durable virtual-display ownership so close/shutdown & virtualDisplayOnly policy work across restarts.
-      const restoredOwnedDisplayId =
-        session.ownedVirtualDisplayId ??
-        (session.target.kind === "virtual_display" && session.target.displayId !== null
-          ? session.target.displayId
-          : null);
-      if (restoredOwnedDisplayId !== null) {
-        this.ownedVirtualDisplays.set(session.id, restoredOwnedDisplayId);
       }
 
       const hadStaleLease = session.controller.kind !== "none" || session.controller.leaseId !== null;
@@ -852,15 +742,6 @@ export class ComputerCoordinator {
       }
     }
 
-    for (const displayId of candidateOrphanDisplayIds) {
-      if (!this.isDisplayReferencedByOtherSession(displayId)) {
-        this.pendingOrphanDisplayIds.add(displayId);
-      }
-    }
-    if (this.pendingOrphanDisplayIds.size > 0 && this.ipc.isConnected()) {
-      void this.reapPendingOrphanDisplays();
-    }
-
     return { recovered, pruned };
   }
 
@@ -894,6 +775,7 @@ export class ComputerCoordinator {
 
   private onTargetsChanged(targets: readonly ComputerTarget[], geometryEpoch: number): void {
     if (this.closed) return;
+    this.targetsCache.clear();
     const byId = new Map(targets.map((t) => [t.id, t]));
     const existing = this.repo.computerSessions();
     for (const session of existing) {
@@ -966,76 +848,6 @@ export class ComputerCoordinator {
     return this.ipc.isConnected();
   }
 
-  /**
-   * Self-heals virtual-display sessions after a daemon crash/restart. Because macOS ties
-   * CGVirtualDisplay lifetime to the daemon process, a restarted daemon loses the old
-   * display ID; recreate an equivalent virtual display and update the session atomically.
-   */
-  async ensureSessionTargetAlive(sessionId: string, signal?: AbortSignal): Promise<ComputerSession | null> {
-    let task = this.recoveringVirtualDisplays.get(sessionId);
-    if (!task) {
-      task = (async (): Promise<ComputerSession | null> => {
-        const session = this.repo.computerSession(sessionId);
-        if (!session || session.state === "closed" || session.target.kind !== "virtual_display") {
-          return session ?? null;
-        }
-        if (!this.ipc.isConnected() || this.ipc.helloInfo()?.capabilities.virtualDisplay === false) {
-          return session;
-        }
-        const internalSignal = AbortSignal.timeout(10_000);
-        let displays: VirtualDisplayInfo[];
-        try {
-          ({ displays } = await this.ipc.listDisplays(internalSignal));
-        } catch {
-          return session;
-        }
-        if (session.target.displayId !== null && displays.some((d) => d.displayId === session.target.displayId)) {
-          return session;
-        }
-        const settings = this.getSettings();
-        const fallback = parseResolutionPreset(settings.isolation.virtualDisplayResolution);
-        const width = Math.max(640, Math.round(session.target.bounds.width) || fallback.width);
-        const height = Math.max(400, Math.round(session.target.bounds.height) || fallback.height);
-        const scale = session.target.pixelScale ?? settings.isolation.virtualDisplayScale;
-        const display = await this.ipc.createDisplay(
-          { width, height, scale, name: `Ramulus Desktop (${session.id.slice(-6)})` },
-          internalSignal,
-        );
-        // Re-check session liveness after awaiting createDisplay so a concurrent close never resurrects a ghost session or leaks the display.
-        const latest = this.repo.computerSession(sessionId);
-        if (!latest || latest.state === "closed" || this.closed || this.closingSessions.has(sessionId)) {
-          await this.removeOwnedDisplaySafe(display.displayId, sessionId);
-          return null;
-        }
-        const next: ComputerSession = {
-          ...latest,
-          targetId: `display:${display.displayId}`,
-          ownedVirtualDisplayId: display.displayId,
-          target: {
-            ...latest.target,
-            id: `display:${display.displayId}`,
-            label: `Virtual Display ${display.displayId} (${display.width}x${display.height})`,
-            detail: `${display.width}×${display.height}`,
-            displayId: display.displayId,
-            bounds: { x: display.x, y: display.y, width: display.width, height: display.height },
-            pixelScale: display.scale,
-            geometryEpoch: latest.target.geometryEpoch + 1,
-          },
-          updatedAt: this.now(),
-        };
-        this.ownedVirtualDisplays.set(sessionId, display.displayId);
-        this.displaysCache.clear();
-        this.targetsCache.clear();
-        this.repo.write(() => this.repo.saveComputerSession(next));
-        return next;
-      })().finally(() => {
-        this.recoveringVirtualDisplays.delete(sessionId);
-      });
-      this.recoveringVirtualDisplays.set(sessionId, task);
-    }
-    return raceCallerAbort(task, signal);
-  }
-
   async refreshSessionTarget(sessionId: string, signal?: AbortSignal): Promise<ComputerSession> {
     const session = this.repo.computerSession(sessionId);
     if (!session || session.state === "closed")
@@ -1074,7 +886,6 @@ export class ComputerCoordinator {
     this.probeCache.invalidate("fallback");
     this.permissionsCache.clear();
     this.targetsCache.clear();
-    this.displaysCache.clear();
     await this.ensureConnected(signal);
     return this.status(signal, { fresh: true });
   }
@@ -1146,7 +957,14 @@ export class ComputerCoordinator {
           platform: hello.platform || this.platform,
           arch: hello.arch || this.arch,
           encoders: hello.encoders,
-          capabilities: hello.capabilities,
+          capabilities: {
+            pointerShape: hello.capabilities.pointerShape,
+            backgroundInput: hello.capabilities.backgroundInput,
+            ...(hello.capabilities.targetedRecording !== undefined
+              ? { targetedRecording: hello.capabilities.targetedRecording }
+              : {}),
+            ...(hello.capabilities.media ? { media: hello.capabilities.media } : {}),
+          },
           ...(permissions ? { permissions } : {}),
           activeSessions: sessions.length,
         };
@@ -1181,7 +999,6 @@ export class ComputerCoordinator {
         arch: this.arch,
         encoders: [],
         capabilities: {
-          virtualDisplay: this.platform === "darwin",
           pointerShape: true,
           backgroundInput: true,
         },
@@ -1199,7 +1016,6 @@ export class ComputerCoordinator {
       arch: this.arch,
       encoders: [],
       capabilities: {
-        virtualDisplay: this.platform === "darwin",
         pointerShape: false,
         backgroundInput: false,
       },
@@ -1216,6 +1032,7 @@ export class ComputerCoordinator {
   }
 
   capacityTags(): string[] {
+    if (this.getSettings().safety.scopeMode === "disabled") return [];
     if (!this.ipc.isConnected()) {
       this.triggerBackgroundReconnect();
       return [];
@@ -1223,7 +1040,6 @@ export class ComputerCoordinator {
     const hello = this.ipc.helloInfo();
     if (!hello) return [];
     const tags = ["computer:ready"];
-    if (hello.capabilities.virtualDisplay) tags.push("display:virtual");
     for (const enc of hello.encoders) {
       if (enc === "videotoolbox" || enc === "mf" || enc === "vaapi") {
         tags.push(`encoder:${enc}`);
@@ -1267,128 +1083,6 @@ export class ComputerCoordinator {
       targets = targets.filter((t) => t.displayId === filter.displayId);
     }
     return targets;
-  }
-
-  async listDisplays(actor?: ComputerActor, signal?: AbortSignal): Promise<VirtualDisplayInfo[]> {
-    if (actor) this.assertCanObserve(actor);
-    if (!this.ipc.isConnected() && !signal?.aborted) {
-      await this.ensureConnected(signal);
-    }
-    try {
-      const displays = await this.displaysCache.get(
-        "displays",
-        async (fetchSignal) => {
-          const res = await this.ipc.listDisplays(fetchSignal);
-          return res.displays ?? [];
-        },
-        signal,
-      );
-      return [...displays];
-    } catch (err) {
-      throw this.mapIpcError(err);
-    }
-  }
-
-  async createDisplay(
-    input: { width?: number; height?: number; name?: string; scale?: number },
-    actor: ComputerActor,
-    signal?: AbortSignal,
-  ): Promise<VirtualDisplayInfo> {
-    this.assertCanDisplay(actor);
-    if (!this.ipc.isConnected() && !signal?.aborted) {
-      await this.ensureConnected(signal);
-    }
-    const defaultScale = this.getSettings().isolation.virtualDisplayScale;
-    try {
-      const created = await this.ipc.createDisplay({ scale: defaultScale, ...input }, signal);
-      this.displaysCache.clear();
-      this.targetsCache.clear();
-      return created;
-    } catch (err) {
-      throw this.mapIpcError(err);
-    }
-  }
-
-  async resizeDisplay(
-    displayId: number,
-    input: { width: number; height: number; scale?: number },
-    actor: ComputerActor,
-    signal?: AbortSignal,
-  ): Promise<VirtualDisplayInfo> {
-    this.assertCanDisplay(actor);
-    try {
-      const info = await this.ipc.resizeDisplay({ displayId, ...input }, signal);
-      this.displaysCache.clear();
-      this.targetsCache.clear();
-      const { targets } = await this.ipc.listTargets({ displayId }, signal);
-      const resizedTarget = targets.find((target) => target.displayId === displayId && target.kind !== "window");
-      const matching = this.repo
-        .computerSessions()
-        .filter((s) => s.state !== "closed" && s.targetId === `display:${displayId}`);
-      if (matching.length > 0) {
-        const now = this.now();
-        this.repo.write(() => {
-          for (const sess of matching) {
-            const nextX = Number.isFinite(info.x) ? info.x : (resizedTarget?.bounds.x ?? sess.target.bounds.x);
-            const nextY = Number.isFinite(info.y) ? info.y : (resizedTarget?.bounds.y ?? sess.target.bounds.y);
-            if (
-              sess.target.bounds.x === nextX &&
-              sess.target.bounds.y === nextY &&
-              sess.target.bounds.width === info.width &&
-              sess.target.bounds.height === info.height &&
-              (sess.target.pixelScale ?? 1) === info.scale
-            ) {
-              continue;
-            }
-            const next: ComputerSession = {
-              ...sess,
-              target: {
-                ...sess.target,
-                detail: `${Math.round(info.width)}×${Math.round(info.height)}`,
-                bounds: {
-                  x: nextX,
-                  y: nextY,
-                  width: info.width,
-                  height: info.height,
-                },
-                pixelScale: info.scale,
-                geometryEpoch: resizedTarget?.geometryEpoch ?? sess.target.geometryEpoch + 1,
-              },
-              updatedAt: now,
-            };
-            this.repo.saveComputerSession(next);
-          }
-        });
-        // Capture sources keep the size they were opened with until reconfigured.
-        // Route through the serialized reconfigure queue so resizes never race ABR or preset changes.
-        await Promise.allSettled(
-          matching.map((session) => {
-            const stream = this.sessionStreams.get(session.id);
-            if (!stream) return undefined;
-            const size = computerCaptureSize(
-              { ...session.target.bounds, width: info.width, height: info.height },
-              session.qualityPreset,
-              info.scale,
-            );
-            return this.reconfigureSessionStream(session.id, stream, size, signal);
-          }),
-        );
-      }
-      return info;
-    } catch (err) {
-      throw this.mapIpcError(err);
-    }
-  }
-
-  async removeDisplay(displayId: number, actor: ComputerActor, signal?: AbortSignal): Promise<void> {
-    this.assertCanDisplay(actor);
-    try {
-      await this.ipc.removeDisplay({ displayId }, signal);
-      this.displaysCache.clear();
-      this.targetsCache.clear();
-    } catch (err) {
-      throw this.mapIpcError(err);
-    }
   }
 
   async listDisplayWindows(
@@ -1491,18 +1185,6 @@ export class ComputerCoordinator {
     }
   }
 
-  async rescueCursor(actor: ComputerActor, signal?: AbortSignal): Promise<{ rescued: boolean }> {
-    this.assertCanObserve(actor);
-    if (!this.ipc.isConnected() && !signal?.aborted) {
-      await this.ensureConnected(signal);
-    }
-    try {
-      return await this.ipc.cursorRescue(signal);
-    } catch (err) {
-      throw this.mapIpcError(err);
-    }
-  }
-
   listSessions(actor?: ComputerActor): ComputerSession[] {
     const all = this.repo.computerSessions();
     if (!actor || actor.kind === "local-operator" || actor.kind === "browser") return all;
@@ -1559,7 +1241,6 @@ export class ComputerCoordinator {
       reuse?: boolean;
       qualityPreset?: ComputerQualityPreset;
       isolationMode?: ComputerIsolationMode;
-      createVirtualDisplay?: { width?: number; height?: number; scale?: number; name?: string } | null;
     },
     actor: ComputerActor,
     signal?: AbortSignal,
@@ -1571,230 +1252,76 @@ export class ComputerCoordinator {
     const resolvedWorkspaceId = input.workspaceId ?? actor.agentPrincipal?.workspaceId ?? null;
     const resolvedAgentId = input.agentId ?? autonomousComputerActorId(actor) ?? null;
 
+    const targets = await this.listTargets({}, actor, signal);
+    const target = targets.find((candidate) => candidate.id === input.targetId);
+    if (!target) throw new ComputerError(404, "target_lost", `Target ${input.targetId} not found`);
+    if (signal?.aborted) throw new ComputerError(409, "cancelled", "Session open aborted");
+
+    let match: ComputerSession | undefined;
     if (input.reuse && normalizedName) {
-      const visible = this.listSessions(actor);
-      const match = visible.find(
+      match = this.listSessions(actor).find(
         (s) =>
           s.state !== "closed" &&
           s.state !== "stopped" &&
+          sameComputerSurface(s.target, target) &&
+          s.isolationMode === input.isolationMode &&
           s.name?.toLowerCase() === normalizedName.toLowerCase() &&
           (!resolvedWorkspaceId || s.workspaceId === resolvedWorkspaceId),
       );
-      if (match) return match;
     }
 
+    // A named session may predate a change to the Host or Companion's app restrictions.
     const settings = this.getSettings();
-    const wantsNewVirtualDisplay = input.targetId === "virtual_display" || Boolean(input.createVirtualDisplay);
-    let target: ComputerTarget | null = null;
-    if (!wantsNewVirtualDisplay) {
-      const targets = await this.listTargets({}, undefined, signal);
-      target = targets.find((t) => t.id === input.targetId) ?? null;
-    } else if (!this.ipc.isConnected() && !signal?.aborted) {
-      await this.ensureConnected(signal);
-    }
-
     const effectiveIsolation = this.resolveIsolationMode(settings, actor, input.isolationMode);
-    let createdDisplayId: number | null = null;
-    let newlyCreatedDisplayId: number | null = null;
-    const sessionId = newId("cs");
-
-    try {
-      if (!target && wantsNewVirtualDisplay) {
-        const res = parseResolutionPreset(settings.isolation.virtualDisplayResolution);
-        const reqWidth = input.createVirtualDisplay?.width ?? res.width;
-        const reqHeight = input.createVirtualDisplay?.height ?? res.height;
-        const reqScale = input.createVirtualDisplay?.scale ?? settings.isolation.virtualDisplayScale;
-        const reqName =
-          input.createVirtualDisplay?.name?.trim() ||
-          normalizedCustomTitle ||
-          normalizedName ||
-          `Ramulus ${isAutonomousComputerActor(actor) ? "Agent" : "Desktop"} (${sessionId.slice(-6)})`;
-        let display: VirtualDisplayInfo;
-        try {
-          display = await this.ipc.createDisplay(
-            { width: reqWidth, height: reqHeight, scale: reqScale, name: reqName },
-            signal,
-          );
-        } catch (err) {
-          throw this.mapIpcError(err);
-        }
-        createdDisplayId = display.displayId;
-        newlyCreatedDisplayId = display.displayId;
-        this.displaysCache.clear();
-        this.targetsCache.clear();
-        target = {
-          id: `display:${display.displayId}`,
-          kind: "virtual_display",
-          label: display.name,
-          detail: `${display.width}×${display.height}`,
-          appName: null,
-          pid: null,
-          windowId: null,
-          displayId: display.displayId,
-          bounds: { x: display.x, y: display.y, width: display.width, height: display.height },
-          pixelScale: display.scale,
-          spaceId: null,
-          onCurrentSpace: true,
-          backgroundCapable: true,
-          geometryEpoch: 0,
-        };
-        const listed = await this.ipc.listTargets({ displayId: display.displayId }, signal);
-        const created = listed.targets.find((candidate) => candidate.id === target?.id);
-        if (!created) throw new ComputerError(503, "computer_unavailable", "The new virtual display is not ready");
-        target = { ...created, label: display.name };
-      }
-
-      if (!target) {
-        throw new ComputerError(404, "target_lost", `Target ${input.targetId} not found`);
-      }
-
-      // Track ownership of already-created daemon virtual displays opened via `display:<id>` so closing the session cleans them up.
-      if (createdDisplayId === null && target.kind === "virtual_display" && target.displayId !== null) {
-        const alreadyOwned = [...this.ownedVirtualDisplays.values()].includes(target.displayId);
-        if (!alreadyOwned) {
-          createdDisplayId = target.displayId;
-        }
-      }
-
-      if (isAutonomousComputerActor(actor)) {
-        if (actor.kind === "agent" && actor.agentPrincipal) {
-          this.checkAgentTargetPolicy(target, actor.agentPrincipal, settings, effectiveIsolation, sessionId);
-        } else if (actor.kind === "companion_turn" && actor.companionPrincipal) {
-          this.checkCompanionTargetPolicy(target, actor.companionPrincipal, settings, effectiveIsolation, sessionId);
-        }
-        const needsVirtualDisplay =
-          effectiveIsolation === "virtual_display" ||
-          (actor.kind === "companion_turn" && Boolean(actor.companionPrincipal?.computerScope?.virtualDisplayOnly)) ||
-          (effectiveIsolation === "smart" && !target.backgroundCapable && target.kind === "window");
-        if (
-          needsVirtualDisplay &&
-          target.kind === "window" &&
-          this.ipc.helloInfo()?.capabilities.virtualDisplay !== false
-        ) {
-          let vd: VirtualDisplayInfo | null = null;
-          try {
-            const res = parseResolutionPreset(settings.isolation.virtualDisplayResolution);
-            vd = await this.ipc.createDisplay(
-              {
-                width: res.width,
-                height: res.height,
-                scale: settings.isolation.virtualDisplayScale,
-                name: `Ramulus Isolation (${sessionId.slice(-6)})`,
-              },
-              signal,
-            );
-            createdDisplayId = vd.displayId;
-            newlyCreatedDisplayId = vd.displayId;
-            this.displaysCache.clear();
-            this.targetsCache.clear();
-            const nextWidth = Math.max(320, Math.min(target.bounds.width || vd.width - 40, vd.width - 40));
-            const nextHeight = Math.max(240, Math.min(target.bounds.height || vd.height - 40, vd.height - 40));
-            const nextX = vd.x + 20;
-            const nextY = vd.y + 20;
-            let placed = false;
-            if (target.pid !== null && target.windowId !== null) {
-              const moveRaw = await this.ipc.agentTool(
-                {
-                  name: "set_window_frame",
-                  session: sessionId,
-                  args: {
-                    pid: target.pid,
-                    window_id: target.windowId,
-                    x: nextX,
-                    y: nextY,
-                    width: nextWidth,
-                    height: nextHeight,
-                  },
-                },
-                signal,
-              );
-              unwrapAgentToolResult(moveRaw, "set_window_frame");
-              placed = true;
-            }
-            target = {
-              ...target,
-              displayId: vd.displayId,
-              geometryEpoch: placed ? target.geometryEpoch + 1 : target.geometryEpoch,
-              ...(placed ? { bounds: { x: nextX, y: nextY, width: nextWidth, height: nextHeight } } : {}),
-            };
-          } catch (err) {
-            if (vd) {
-              await this.removeOwnedDisplaySafe(vd.displayId, sessionId);
-              if (newlyCreatedDisplayId === vd.displayId) newlyCreatedDisplayId = null;
-              if (createdDisplayId === vd.displayId) createdDisplayId = null;
-            }
-            if (effectiveIsolation === "virtual_display") {
-              if (err instanceof ComputerError && err.code === "virtual_display_required") throw err;
-              throw new ComputerError(
-                403,
-                "virtual_display_required",
-                err instanceof Error
-                  ? `Failed to isolate target onto virtual display: ${err.message}`
-                  : "Failed to create required virtual display",
-              );
-            }
-          }
-        }
-      }
-
-      if (signal?.aborted) {
-        throw new ComputerError(409, "cancelled", "Session open aborted");
-      }
-
-      if (createdDisplayId !== null) {
-        this.ownedVirtualDisplays.set(sessionId, createdDisplayId);
-      }
-
-      const resolvedTarget = target;
-      const now = this.now();
-      const ownerKind: RuntimeSessionOwnerKind = isAutonomousComputerActor(actor) ? "agent" : "user";
-      const session: ComputerSession = {
-        id: sessionId,
-        targetId: resolvedTarget.id,
-        target: resolvedTarget,
-        workspaceId: resolvedWorkspaceId,
-        agentId: resolvedAgentId,
-        ownerKind,
-        ...(normalizedName !== null ? { name: normalizedName } : {}),
-        ...(normalizedCustomTitle !== null ? { customTitle: normalizedCustomTitle } : {}),
-        lifecycle: input.lifecycle ?? (ownerKind === "agent" ? "task" : "workspace"),
-        state: "observing",
-        controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
-        transport: "none",
-        qualityPreset: input.qualityPreset ?? settings.streaming.qualityPreset,
-        recordingPath: null,
-        handoff: null,
-        ...(createdDisplayId !== null ? { ownedVirtualDisplayId: createdDisplayId } : {}),
-        createdAt: now,
-        updatedAt: now,
-        lastActivityAt: now,
-      };
-      this.lastActivityBySession.set(sessionId, now);
-
-      this.repo.write(() => {
-        this.repo.saveComputerSession(session);
-        this.writeAudit({
-          sessionId: session.id,
-          actor,
-          eventType: "session.open",
-          targetId: resolvedTarget.id,
-          detail: { isolationMode: effectiveIsolation, ownedVirtualDisplayId: createdDisplayId },
-          outcome: "ok",
-        });
-      });
-      if (actor.kind === "agent") {
-        this.emitAgentActivity(session, actor, `Opened ${resolvedTarget.label}`, 0);
-      }
-
-      return session;
-    } catch (err) {
-      this.ownedVirtualDisplays.delete(sessionId);
-      this.lastActivityBySession.delete(sessionId);
-      if (newlyCreatedDisplayId !== null) {
-        await this.removeOwnedDisplaySafe(newlyCreatedDisplayId, sessionId);
-      }
-      throw this.mapIpcError(err);
+    const sessionId = match?.id ?? newId("cs");
+    if (actor.kind === "agent" && actor.agentPrincipal) {
+      this.checkAgentTargetPolicy(target, actor.agentPrincipal, settings, effectiveIsolation, sessionId);
+    } else if (actor.kind === "companion_turn" && actor.companionPrincipal) {
+      this.checkCompanionTargetPolicy(target, actor.companionPrincipal, settings, effectiveIsolation, sessionId);
     }
+    if (match) return match;
+
+    const now = this.now();
+    const ownerKind: RuntimeSessionOwnerKind = isAutonomousComputerActor(actor) ? "agent" : "user";
+    const session: ComputerSession = {
+      id: sessionId,
+      targetId: target.id,
+      target,
+      workspaceId: resolvedWorkspaceId,
+      agentId: resolvedAgentId,
+      ownerKind,
+      ...(normalizedName !== null ? { name: normalizedName } : {}),
+      ...(normalizedCustomTitle !== null ? { customTitle: normalizedCustomTitle } : {}),
+      lifecycle: input.lifecycle ?? (ownerKind === "agent" ? "task" : "workspace"),
+      state: "observing",
+      controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
+      transport: "none",
+      qualityPreset: input.qualityPreset ?? settings.streaming.qualityPreset,
+      ...(input.isolationMode ? { isolationMode: input.isolationMode } : {}),
+      recordingPath: null,
+      handoff: null,
+      createdAt: now,
+      updatedAt: now,
+      lastActivityAt: now,
+    };
+
+    this.repo.write(() => {
+      this.repo.saveComputerSession(session);
+      this.writeAudit({
+        sessionId: session.id,
+        actor,
+        eventType: "session.open",
+        targetId: target.id,
+        detail: { isolationMode: effectiveIsolation },
+        outcome: "ok",
+      });
+    });
+    this.lastActivityBySession.set(sessionId, now);
+    if (actor.kind === "agent") {
+      this.emitAgentActivity(session, actor, `Opened ${target.label}`, 0);
+    }
+
+    return session;
   }
 
   updateSession(
@@ -1876,7 +1403,7 @@ export class ComputerCoordinator {
     return settled.filter((r) => r.status === "fulfilled").length;
   }
 
-  /** Releases streams, recordings, approvals, and virtual displays for sessions already cascade-deleted in SQLite. */
+  /** Releases streams, recordings, and approvals for sessions already cascade-deleted in SQLite. */
   async cleanupDeletedSessions(sessions: readonly ComputerSession[]): Promise<number> {
     if (sessions.length === 0) return 0;
     const systemActor: ComputerActor = { kind: "local-operator", actorId: "system" };
@@ -1903,7 +1430,7 @@ export class ComputerCoordinator {
     pending.resolve(decision);
   }
 
-  private async cleanupSessionRuntime(session: ComputerSession, actor: ComputerActor): Promise<number | null> {
+  private async cleanupSessionRuntime(session: ComputerSession, actor: ComputerActor): Promise<void> {
     const sessionId = session.id;
     this.cancelInFlightForSession(sessionId);
     this.cancelPendingApproval(sessionId, "deny");
@@ -1918,14 +1445,8 @@ export class ComputerCoordinator {
         ops.push(this.ipc.closeStream({ streamId }, AbortSignal.timeout(2_000)).catch(() => {}));
       }
     }
-    // Finalize the recording and honor --output before destroying its source.
     await this.finishSessionRecording(session).catch(() => {});
 
-    const ownedDisplay = this.ownedVirtualDisplays.get(sessionId) ?? session.ownedVirtualDisplayId ?? null;
-    this.ownedVirtualDisplays.delete(sessionId);
-    if (ownedDisplay !== null) {
-      ops.push(this.removeOwnedDisplaySafe(ownedDisplay, sessionId));
-    }
     if (ops.length > 0) {
       await Promise.allSettled(ops);
     }
@@ -1936,7 +1457,6 @@ export class ComputerCoordinator {
     this.sessionAuditRing.delete(sessionId);
     this.sessionFiles.delete(sessionId);
     this.lastActivityBySession.delete(sessionId);
-    return ownedDisplay;
   }
 
   releaseAgentLeases(agentId: string): void {
@@ -1964,7 +1484,7 @@ export class ComputerCoordinator {
     }
     this.closingSessions.add(sessionId);
     try {
-      const ownedDisplay = await this.cleanupSessionRuntime(session, actor);
+      await this.cleanupSessionRuntime(session, actor);
       const closedSession: ComputerSession = {
         ...session,
         state: "closed",
@@ -1979,7 +1499,7 @@ export class ComputerCoordinator {
           actor,
           eventType: "session.close",
           targetId: session.targetId,
-          detail: { restoredDisplayId: ownedDisplay },
+          detail: {},
           outcome: "ok",
         });
       });
@@ -2561,14 +2081,14 @@ export class ComputerCoordinator {
     actor: ComputerActor,
     signal?: AbortSignal,
   ) {
-    let session = this.getSession(sessionId, actor);
+    const session = this.getSession(sessionId, actor);
     this.assertSessionViewable(session, actor);
     if (actor.kind === "agent" && actor.agentPrincipal) {
       this.checkAgentTargetPolicy(
         session.target,
         actor.agentPrincipal,
         this.getSettings(),
-        this.resolveIsolationMode(this.getSettings(), actor),
+        this.resolveIsolationMode(this.getSettings(), actor, session.isolationMode),
         sessionId,
       );
     } else if (actor.kind === "companion_turn" && actor.companionPrincipal) {
@@ -2576,7 +2096,7 @@ export class ComputerCoordinator {
         session.target,
         actor.companionPrincipal,
         this.getSettings(),
-        this.resolveIsolationMode(this.getSettings(), actor),
+        this.resolveIsolationMode(this.getSettings(), actor, session.isolationMode),
         sessionId,
       );
     }
@@ -2585,11 +2105,6 @@ export class ComputerCoordinator {
     const screenshotFormat =
       opts.screenshot ?? (isAutonomousComputerActor(actor) ? settings.advanced.agentScreenshotFormat : "none");
     this.touchActivity(sessionId);
-
-    if (screenshotFormat !== "none" && session.target.kind === "virtual_display") {
-      session = (await this.ensureSessionTargetAlive(sessionId, signal)) ?? session;
-      signal?.throwIfAborted();
-    }
 
     return this.runTrackedSessionCall(sessionId, signal, async (bounded) => {
       try {
@@ -2601,7 +2116,7 @@ export class ComputerCoordinator {
             "The selected window's owner could not be verified",
           );
         }
-        // Display/virtual-display targets have no AX tree; skip full PNG capture when screenshot === "none".
+        // Display targets have no AX tree; skip full PNG capture when screenshot === "none".
         if (!isWindowTarget && screenshotFormat === "none") {
           const rev = (this.inspectRevisions.get(sessionId) ?? 0) + 1;
           this.inspectRevisions.set(sessionId, rev);
@@ -2838,7 +2353,7 @@ export class ComputerCoordinator {
                   ? "right_click"
                   : "click";
 
-        const isolationMode = this.resolveIsolationMode(this.getSettings(), actor);
+        const isolationMode = this.resolveIsolationMode(this.getSettings(), actor, session.isolationMode);
         const deliveryMode = isolationMode === "allow_foreground" ? "foreground" : "background";
 
         let args: Record<string, unknown>;
@@ -2934,7 +2449,7 @@ export class ComputerCoordinator {
     if (isAutonomousComputerActor(actor)) {
       this.enforceAgentActionRateAndFence(session, actor, Math.max(1, steps.length));
     }
-    const isolationMode = this.resolveIsolationMode(this.getSettings(), actor);
+    const isolationMode = this.resolveIsolationMode(this.getSettings(), actor, session.isolationMode);
     const disallowForeground = isolationMode !== "allow_foreground";
     if (disallowForeground) {
       assertBatchStepsRespectIsolation(steps, session.target.kind === "window");
@@ -3034,7 +2549,7 @@ export class ComputerCoordinator {
     if (isAutonomousComputerActor(actor)) {
       this.enforceAgentActionRateAndFence(session, actor);
     }
-    const isolationMode = this.resolveIsolationMode(settings, actor);
+    const isolationMode = this.resolveIsolationMode(settings, actor, session.isolationMode);
     const disallowForeground = isolationMode !== "allow_foreground";
     const lease = this.ensureControlLease(session, actor);
     this.touchActivity(sessionId);
@@ -3131,7 +2646,7 @@ export class ComputerCoordinator {
         }
         return { sig: hash.digest("hex"), geometryEpoch: epoch };
       }
-      // Display / virtual display target: lightweight low-quality JPEG hash detects visual change headlessly.
+      // Display target: lightweight low-quality JPEG hash detects visual change headlessly.
       const raw = await this.ipc.agentTool<AgentToolResult>(
         {
           name: "get_desktop_state",
@@ -3981,10 +3496,8 @@ export class ComputerCoordinator {
     const matched = browserSessionId
       ? allBrowsers.find((b) => b.id === browserSessionId)
       : allBrowsers.find(
-          (b) =>
-            b.computerSessionId === sessionId ||
-            (session.target.displayId != null && b.virtualDisplayId === session.target.displayId) ||
-            (session.workspaceId && b.workspaceId === session.workspaceId && b.state !== "hibernated"),
+          (browser) =>
+            session.workspaceId && browser.workspaceId === session.workspaceId && browser.state !== "hibernated",
         );
     if (!matched) {
       throw new ComputerError(
@@ -4153,7 +3666,6 @@ export class ComputerCoordinator {
     this.flushHumanAudits();
     this.probeCache.clear();
     this.targetsCache.clear();
-    this.displaysCache.clear();
     this.permissionsCache.clear();
     for (const [sessionId, active] of this.leases) {
       clearTimeout(active.timer);
@@ -4174,16 +3686,6 @@ export class ComputerCoordinator {
         this.finishSessionRecording(recording).catch(() => {}),
         delay(5_000, undefined, { ref: false }),
       ]);
-    }
-    const displayIds = new Set<number>([...this.ownedVirtualDisplays.values(), ...this.pendingOrphanDisplayIds]);
-    this.ownedVirtualDisplays.clear();
-    this.pendingOrphanDisplayIds.clear();
-    if (this.ipc.isConnected() && displayIds.size > 0) {
-      await Promise.allSettled(
-        [...displayIds].map((displayId) =>
-          this.ipc.removeDisplay({ displayId }, AbortSignal.timeout(1_500)).catch(() => {}),
-        ),
-      );
     }
     this.sessionStreams.clear();
     this.sessionCache.clear();
@@ -4214,15 +3716,21 @@ export class ComputerCoordinator {
   }
 
   private agentCanObserve(p: AgentPrincipal): boolean {
-    return !this.isDomainFenced(p);
+    return !this.isDomainFenced(p) && this.getSettings().safety.scopeMode !== "disabled";
   }
 
   private agentCanAct(p: AgentPrincipal): boolean {
-    return !p.readOnly && !this.isDomainFenced(p);
+    return !p.readOnly && this.agentCanObserve(p);
   }
 
   private companionCanUseComputer(p: CompanionTokenPrincipal | null | undefined): boolean {
-    return Boolean(p && p.role === "main" && !isCompanionPrincipalReadOnly(p) && p.computerScope);
+    return Boolean(
+      p &&
+        p.role === "main" &&
+        !isCompanionPrincipalReadOnly(p) &&
+        p.computerScope &&
+        this.getSettings().safety.scopeMode !== "disabled",
+    );
   }
 
   private companionWorkspaceVisible(p: CompanionTokenPrincipal, workspaceId: string | null | undefined): boolean {
@@ -4253,7 +3761,7 @@ export class ComputerCoordinator {
       throw new ComputerError(
         403,
         "agent_scope_forbidden",
-        "Computer access is not available in this domain-fenced session",
+        "Computer access is disabled by the Host or this session’s scope",
       );
     }
     if (actor.kind === "companion_turn" && !this.companionCanUseComputer(actor.companionPrincipal)) {
@@ -4270,17 +3778,13 @@ export class ComputerCoordinator {
       throw new ComputerError(403, "forbidden", "Device grant lacks computer capability");
     }
     if (actor.kind === "agent" && (!actor.agentPrincipal || !this.agentCanAct(actor.agentPrincipal))) {
-      throw new ComputerError(
-        403,
-        "agent_scope_forbidden",
-        "Virtual display control is blocked in read-only or fenced mode",
-      );
+      throw new ComputerError(403, "agent_scope_forbidden", "Display control is blocked in read-only or fenced mode");
     }
     if (actor.kind === "companion_turn" && !this.companionCanUseComputer(actor.companionPrincipal)) {
       throw new ComputerError(
         403,
         "companion_scope_forbidden",
-        "Virtual display control requires a writable Companion Main turn with Computer scope enabled",
+        "Display control requires a writable Companion Main turn with Computer scope enabled",
       );
     }
   }
@@ -4294,7 +3798,7 @@ export class ComputerCoordinator {
         throw new ComputerError(
           403,
           "agent_scope_forbidden",
-          "Opening Computer sessions is blocked in read-only or fenced mode",
+          "Computer sessions are disabled by the Host or this Agent’s permissions",
         );
       }
     }
@@ -4308,10 +3812,7 @@ export class ComputerCoordinator {
           "Opening Computer sessions requires a writable Companion Main turn with Computer scope enabled",
         );
       }
-      if (
-        isolationMode === "allow_foreground" &&
-        (scope.virtualDisplayOnly || scope.isolationMode !== "allow_foreground")
-      ) {
+      if (isolationMode === "allow_foreground" && scope.isolationMode !== "allow_foreground") {
         throw new ComputerError(
           403,
           "companion_scope_forbidden",
@@ -4446,12 +3947,11 @@ export class ComputerCoordinator {
     actor: ComputerActor,
     requested?: ComputerIsolationMode,
   ): ComputerIsolationMode {
+    if (requested === "background_only") return "background_only";
     if (actor.kind === "companion_turn" && actor.companionPrincipal?.computerScope) {
-      const scope = actor.companionPrincipal.computerScope;
-      if (scope.virtualDisplayOnly) return "virtual_display";
-      return requested ?? scope.isolationMode ?? settings.isolation.mode;
+      return actor.companionPrincipal.computerScope.isolationMode;
     }
-    return requested ?? settings.isolation.mode;
+    return settings.isolation.mode;
   }
 
   private checkAgentTargetPolicy(
@@ -4497,24 +3997,6 @@ export class ComputerCoordinator {
         403,
         "app_not_allowed",
         `Target application '${target.appName ?? target.label}' is blocked because allowlist-only mode permits no applications`,
-      );
-    }
-
-    if (settings.safety.scopeMode === "virtual_display_only" && target.kind === "display") {
-      this.repo.write(() =>
-        this.writeAudit({
-          sessionId,
-          actor: { kind: "agent", actorId: principal.agentId, agentPrincipal: principal },
-          eventType: "safety.virtual_display_required",
-          targetId: target.id,
-          detail: { targetKind: target.kind },
-          outcome: "denied",
-        }),
-      );
-      throw new ComputerError(
-        403,
-        "virtual_display_required",
-        "Physical display access is blocked when virtualDisplayOnly is active",
       );
     }
 
@@ -4566,10 +4048,7 @@ export class ComputerCoordinator {
     }
 
     if (scope.allowedAppsRestricted || settings.safety.scopeMode === "allowlist_only") {
-      const allowedList = scope.allowedApps;
-      const matchesAllowed =
-        target.kind === "virtual_display" ||
-        (allowedList.length > 0 && allowedList.some((pattern) => isSensitiveAppMatch(target, pattern)));
+      const matchesAllowed = scope.allowedApps.some((pattern) => isSensitiveAppMatch(target, pattern));
       if (!matchesAllowed) {
         this.repo.write(() =>
           this.writeAudit({
@@ -4577,7 +4056,7 @@ export class ComputerCoordinator {
             actor: companionActor,
             eventType: "safety.app_not_allowed",
             targetId: target.id,
-            detail: { appName: target.appName, allowedApps: allowedList },
+            detail: { appName: target.appName, allowedApps: scope.allowedApps },
             outcome: "denied",
           }),
         );
@@ -4589,31 +4068,7 @@ export class ComputerCoordinator {
       }
     }
 
-    if (
-      (scope.virtualDisplayOnly || settings.safety.scopeMode === "virtual_display_only") &&
-      target.kind === "display"
-    ) {
-      this.repo.write(() =>
-        this.writeAudit({
-          sessionId,
-          actor: companionActor,
-          eventType: "safety.virtual_display_required",
-          targetId: target.id,
-          detail: { targetKind: target.kind },
-          outcome: "denied",
-        }),
-      );
-      throw new ComputerError(
-        403,
-        "virtual_display_required",
-        "Physical display access is blocked when virtualDisplayOnly is active",
-      );
-    }
-
-    if (
-      isolationMode === "allow_foreground" &&
-      (scope.virtualDisplayOnly || scope.isolationMode !== "allow_foreground")
-    ) {
+    if (isolationMode === "allow_foreground" && scope.isolationMode !== "allow_foreground") {
       throw new ComputerError(
         403,
         "companion_scope_forbidden",
@@ -4626,7 +4081,6 @@ export class ComputerCoordinator {
     const settings = this.getSettings();
     let actorKey: string;
     let limit = settings.safety.maxActionsPerMinute;
-    let requireVirtualDisplay = settings.safety.scopeMode === "virtual_display_only";
 
     if (actor.kind === "agent" && actor.agentPrincipal) {
       const principal = actor.agentPrincipal;
@@ -4641,7 +4095,7 @@ export class ComputerCoordinator {
         session.target,
         principal,
         settings,
-        this.resolveIsolationMode(settings, actor),
+        this.resolveIsolationMode(settings, actor, session.isolationMode),
         session.id,
       );
       actorKey = principal.agentId;
@@ -4659,22 +4113,13 @@ export class ComputerCoordinator {
         session.target,
         principal,
         settings,
-        this.resolveIsolationMode(settings, actor),
+        this.resolveIsolationMode(settings, actor, session.isolationMode),
         session.id,
       );
       actorKey = `companion:${principal.companionId}`;
       limit = Math.min(limit, scope.maxActionsPerMinute);
-      requireVirtualDisplay = requireVirtualDisplay || scope.virtualDisplayOnly;
     } else {
       return;
-    }
-
-    if (
-      requireVirtualDisplay &&
-      session.target.kind !== "virtual_display" &&
-      !this.ownedVirtualDisplays.has(session.id)
-    ) {
-      throw new ComputerError(403, "virtual_display_required", "Session must run in a virtual display");
     }
 
     const now = this.now();

@@ -39,13 +39,15 @@ On the computer running the Host, use `ramulus host devices --json` to find the 
 
 ## Computer input
 
+Run `ramulus computer targets --json`, verify the app and window ID, then use `ramulus computer session open <targetId> --lifecycle task --isolation background_only --json`. Use the returned ID for inspection, handoff and cleanup. A missing target is an error, not permission to use the primary screen.
+
 Operators and paired devices with `computer.control` acquire control for one target with `ramulus computer control take <target> --json`. Pass the returned `sessionId` and `id` to raw input commands, for example `ramulus computer type <sessionId> --lease-id <id> --text "Hello"`. Release control with `ramulus computer control release <sessionId> --lease-id <id>`. Agents can continue to use raw input commands without a lease ID, with acquisition subject to their Host grant.
 
 Linux background input depends on the target application's supported input route. Use `ramulus terminal` for shell commands when a terminal emulator refuses background GUI input.
 
 ## Screen recording
 
-On macOS, check `ramulus computer status --json` for `data.capabilities.targetedRecording`. Choose the exact ID from `ramulus computer targets --json` or use an existing session. Targets include `primary`, `display:<id>` for another physical or virtual display, and `window:<id>`.
+On macOS, check `ramulus computer status --json` for `data.capabilities.targetedRecording`. Choose the exact ID from `ramulus computer targets --json` or use an existing session. Targets include `primary`, `display:<id>` for another connected display, and `window:<id>`.
 
 ```sh
 ramulus computer record start display:2 --fps 60 --quality high --output /path/to/demo.mp4 --json

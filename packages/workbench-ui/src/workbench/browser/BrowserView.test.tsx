@@ -53,7 +53,7 @@ function makeMockAdapter(): WorkbenchBrowserAdapter {
 }
 
 describe("BrowserView end-to-end interactions", () => {
-  it("offers passkey alternatives only in the requesting guest and keeps the virtual browser after switching", async () => {
+  it("offers system sign-in only to the requesting guest without changing browser or desktop sessions", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const browser = client.browser!;
     const url = "https://example.test/signin";
@@ -75,7 +75,7 @@ describe("BrowserView end-to-end interactions", () => {
       },
     };
     const openExternal = vi.fn();
-    const escalate = vi.spyOn(browser, "escalate");
+    const openDesktop = vi.spyOn(client.computer, "openSession");
     const { container } = render(
       <Workbench store={store} platform={{ ...webPlatform(), browser: adapter, openExternal }} storageKey={null} />,
     );
@@ -96,7 +96,7 @@ describe("BrowserView end-to-end interactions", () => {
       expect(container.querySelector(".wbb-passkeys")).toBeNull();
       act(() => hint?.(17));
       expect(openExternal).not.toHaveBeenCalled();
-      expect(escalate).not.toHaveBeenCalled();
+      expect(openDesktop).not.toHaveBeenCalled();
       const notice = within(container.querySelector<HTMLElement>(".wbb-passkeys")!);
       fireEvent.click(notice.getByRole("button", { name: "在系统浏览器中打开" }));
       expect(openExternal).toHaveBeenCalledExactlyOnceWith(url);
@@ -104,20 +104,11 @@ describe("BrowserView end-to-end interactions", () => {
       expect(container.querySelector(".wbb-passkeys")).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "浏览器菜单" }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "通行密钥登录" }));
-      escalate.mockRejectedValueOnce(new Error("Display unavailable"));
-      fireEvent.click(await screen.findByRole("button", { name: "在虚拟屏中打开" }));
-      await waitFor(() => expect(escalate).toHaveBeenCalledTimes(1));
-      expect(await screen.findByText("无法打开虚拟屏。请重试，或在系统浏览器中单独登录。")).toBeTruthy();
+      await waitFor(() => expect(container.querySelector(".wbb-passkeys")).toBeTruthy());
       expect(container.querySelector(".wbb-webview")).toBe(view);
-      const retry = screen.getByRole("button", { name: "在虚拟屏中打开" });
-      fireEvent.click(retry);
-      fireEvent.click(retry);
-      await waitFor(() =>
-        expect(store.getState().browserSessions?.find((b) => b.id === session.id)?.backend).toBe("virtual_display_cdp"),
-      );
-      await waitFor(() => expect(container.querySelector(".wbb-webview")).toBeNull());
-      expect(escalate).toHaveBeenCalledTimes(2);
-      expect(hint).toBeUndefined();
+      expect(store.getState().browserSessions?.find((page) => page.id === session.id)?.url).toBe(url);
+      expect(openDesktop).not.toHaveBeenCalled();
+      expect(openExternal).toHaveBeenCalledTimes(1);
     } finally {
       store.stop();
       client.dispose();

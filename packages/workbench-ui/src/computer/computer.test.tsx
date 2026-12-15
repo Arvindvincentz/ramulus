@@ -1076,17 +1076,39 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     expect(modeToggle.textContent).toBe("Direct");
   });
 
-  it("ComputerWizard renders zero naked <select> controls and shows Virtual Display + running targets", async () => {
-    const close = vi.fn();
+  it("opens only the selected live window and clears a stale selection after refresh", async () => {
+    const opened = vi.fn();
+    let hasWindow = true;
     const { container } = render(
-      <TestHarness>
-        <ComputerWizard close={close} initialStep="target" />
+      <TestHarness
+        customizeClient={(client) => {
+          const list = client.computer.listTargets;
+          vi.spyOn(client.computer, "listTargets").mockImplementation(async () =>
+            (await list()).filter((target) => hasWindow || target.kind !== "window"),
+          );
+        }}
+      >
+        <ComputerWizard close={vi.fn()} onOpened={opened} initialStep="target" />
       </TestHarness>,
     );
-
-    await waitFor(() => expect(screen.getByText(/Create Agent Virtual Display/i)).toBeTruthy());
+    const target = await screen.findByRole("radio", { name: /Ramulus Preview/i });
     expect(container.querySelectorAll("select")).toHaveLength(0);
-    await waitFor(() => expect(screen.getByText(/Ramulus Preview/i)).toBeTruthy());
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(screen.getByRole("radio", { name: /Studio Display.*Entire display/i })).toBeTruthy();
+    const start = screen.getByRole("button", { name: /Open Session/i }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    fireEvent.click(target);
+    expect(start.disabled).toBe(false);
+    hasWindow = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(screen.queryByRole("radio", { name: /Ramulus Preview/i })).toBeNull());
+    expect(start.disabled).toBe(true);
+    expect(opened).not.toHaveBeenCalled();
+    hasWindow = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/i }));
+    fireEvent.click(start);
+    await waitFor(() => expect(opened).toHaveBeenCalledWith(expect.objectContaining({ targetId: "win:101" })));
   });
 
   it("ComputerWizard opens macOS privacy settings through the platform bridge, tracks per-permission grants, and advances on Recheck", async () => {
@@ -1101,7 +1123,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       platform: "darwin",
       arch: "arm64",
       encoders: ["videotoolbox"],
-      capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+      capabilities: { pointerShape: true, backgroundInput: true },
       permissions: { accessibility: true, screenRecording: false },
       activeSessions: 0,
     };
@@ -1155,7 +1177,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       permissions: { accessibility: true, screenRecording: true },
     };
     fireEvent.click(screen.getByRole("button", { name: /Recheck/i }));
-    await waitFor(() => expect(screen.getByText(/Create Agent Virtual Display/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Ramulus Preview/i)).toBeTruthy());
   });
 
   it("ComputerWizard shows manual privacy instructions instead of dead buttons when openSystemPrivacySettings is unavailable", async () => {
@@ -1177,7 +1199,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
                 platform: "darwin",
                 arch: "arm64",
                 encoders: ["videotoolbox"],
-                capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+                capabilities: { pointerShape: true, backgroundInput: true },
                 permissions: { accessibility: false, screenRecording: false },
                 activeSessions: 0,
               })),
@@ -1215,7 +1237,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
                 platform: "darwin",
                 arch: "arm64",
                 encoders: ["videotoolbox"],
-                capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+                capabilities: { pointerShape: true, backgroundInput: true },
                 permissions: { accessibility: true, screenRecording: true, restartRequired: true },
                 activeSessions: 0,
               })),
@@ -1243,7 +1265,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       platform: "darwin",
       arch: "arm64",
       encoders: ["videotoolbox"],
-      capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+      capabilities: { pointerShape: true, backgroundInput: true },
       permissions: { accessibility: false, screenRecording: true } as {
         accessibility: boolean;
         screenRecording: boolean;
@@ -1296,7 +1318,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     fireEvent.click(screen.getByRole("button", { name: /Recheck/i }));
 
     await waitFor(() => expect(refreshComputerRuntime).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByText(/Create Agent Virtual Display/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Ramulus Preview/i)).toBeTruthy());
     // Device Deck cache must immediately reflect ready=true without waiting for a manual refresh.
     expect(useComputerDestStore.getState().hostSnapshots.local?.status?.ready).toBe(true);
 
@@ -1324,7 +1346,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
                 platform: "darwin",
                 arch: "arm64",
                 encoders: [],
-                capabilities: { virtualDisplay: true, pointerShape: false, backgroundInput: false },
+                capabilities: { pointerShape: false, backgroundInput: false },
                 activeSessions: 0,
               })),
             },
@@ -1363,7 +1385,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
                 platform: "win32",
                 arch: "x64",
                 encoders: ["mf"],
-                capabilities: { virtualDisplay: false, pointerShape: true, backgroundInput: true },
+                capabilities: { pointerShape: true, backgroundInput: true },
                 permissions: { accessibility: false, screenRecording: false },
                 activeSessions: 0,
               })),
@@ -1402,7 +1424,7 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
                 platform: "linux",
                 arch: "x64",
                 encoders: ["vaapi"],
-                capabilities: { virtualDisplay: false, pointerShape: true, backgroundInput: true },
+                capabilities: { pointerShape: true, backgroundInput: true },
                 permissions: { accessibility: false, screenRecording: false },
                 activeSessions: 0,
               })),
@@ -2095,23 +2117,20 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
     );
   });
 
-  it("ComputerSettingsSection renders virtual display corner placement schematic and Cursor Guard toggle", async () => {
+  it("offers only background and foreground input choices without display configuration", async () => {
     const { container } = render(
       <TestHarness>
         <ComputerSettingsSection connected />
       </TestHarness>,
     );
 
-    const map = container.querySelector<HTMLElement>(".comp-display-map");
-    expect(map).toBeTruthy();
-    expect(map?.dataset.placement).toBe("bottom_right");
-    expect(map?.dataset.guard).toBe("on");
+    const section = container.querySelector<HTMLElement>('[data-setting="computer.settings.isolation"]')!;
+    expect(section.querySelectorAll('[role="radio"]')).toHaveLength(2);
+    expect(section.querySelector('[aria-checked="true"]')?.textContent).toMatch(/background only/i);
     expect(container.querySelectorAll("select")).toHaveLength(0);
-
-    fireEvent.click(screen.getByRole("button", { name: "Top-left" }));
-    await waitFor(() =>
-      expect(container.querySelector<HTMLElement>(".comp-display-map")?.dataset.placement).toBe("top_left"),
-    );
+    const foreground = screen.getByRole("radio", { name: /allow foreground/i });
+    fireEvent.click(foreground);
+    await waitFor(() => expect(foreground.getAttribute("aria-checked")).toBe("true"));
   });
 
   it("ComputerTabView pauses its media stream when TabVisibilityContext becomes hidden and resumes on reveal", async () => {

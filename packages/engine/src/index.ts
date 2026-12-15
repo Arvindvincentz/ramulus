@@ -334,7 +334,7 @@ function buildEngineCapabilityRoutingLines(builtinSkills: readonly { name: strin
   }
   if (hasComputer) {
     lines.push(
-      `${lines.length}. Native desktop apps, OS file/print/Passkey dialogs, or escalated browser gates → use \`ramulus-computer\` (\`ramulus computer\`, isolate on a HiDPI virtual display first).`,
+      `${lines.length}. Native desktop apps, OS dialogs and screen recording → use \`ramulus-computer\` (\`ramulus computer\`). Match the existing window, prefer background input and never substitute the primary display.`,
     );
   }
   if (hasBrowser || hasComputer) {

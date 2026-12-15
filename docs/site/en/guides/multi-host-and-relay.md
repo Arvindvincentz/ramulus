@@ -22,7 +22,7 @@ Because every surface shares the same Host and `@ramulus/client` contract, switc
 - **Rich rendering & live previews** — Read syntax-highlighted code, Markdown, documents, and sandboxed HTML / React artifacts.
 - **Interactive Generative UI (`GenUI`)** — Interact with agent-generated charts, option cards, and forms directly on touch screens.
 - **Inspect full code diffs** — Review virtualized Git diffs and Worktree changes before merging or pushing.
-- **Dispatch & monitor recursive Orchestration Agents** — Start, steer, fork, and track multi-agent DAG workflows—and hand off Browser or virtual Computer sessions when needed.
+- **Dispatch & monitor recursive Orchestration Agents** — Start, steer, fork, and track multi-agent DAG workflows—and hand off Browser or Computer sessions when needed.
 
 ## Three Transport Routes (Automatic Failover)
 

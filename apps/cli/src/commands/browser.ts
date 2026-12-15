@@ -238,7 +238,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
         return {
           data: st,
           renderText: () =>
-            `ready=${st.ready} backend=${st.backend} desktopBridge=${st.desktopBridgeConnected} headless=${st.headlessAvailable} virtualDisplay=${st.virtualDisplayAvailable ?? false} activeSessions=${st.activeSessions}${st.message ? `\n${st.message}` : ""}`,
+            `ready=${st.ready} backend=${st.backend} desktopBridge=${st.desktopBridgeConnected} headless=${st.headlessAvailable} activeSessions=${st.activeSessions}${st.message ? `\n${st.message}` : ""}`,
         };
       } finally {
         target.close();
@@ -250,8 +250,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
   registry.register({
     family: "browser",
     subcommand: "profiles",
-    summary:
-      "List Host-managed named Browser profiles shared across Desktop, Headless, Virtual Display, Web, and Mobile",
+    summary: "List Host-managed named Browser profiles shared across Desktop, Headless, Web, and Mobile",
     usage: "ramulus browser profiles [--json]",
     requiredCapabilities: ["browser.observe"],
     handler: async ({ parsed, env }) => {
@@ -422,7 +421,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
     subcommand: "open",
     summary: "Open (or reuse by --name --reuse) a Host-managed Browser session",
     usage:
-      "ramulus browser open [url] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--profile <id>] [--backend auto|desktop_bridge|headless_cdp|virtual_display_cdp] [--viewport responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--appearance system|light|dark] [--lifecycle task|workspace] [--json]",
+      "ramulus browser open [url] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--profile <id>] [--backend auto|desktop_bridge|headless_cdp] [--viewport responsive|desktop|laptop|tablet|phone|custom] [--width <w>] [--height <h>] [--appearance system|light|dark] [--lifecycle task|workspace] [--json]",
     flags: [
       { name: "url", type: "string", description: "Initial URL to open (or pass as first positional argument)" },
       { name: "workspace", type: "string", description: "Workspace ID (defaults to RAMULUS_WORKSPACE_ID)" },
@@ -430,7 +429,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
       { name: "reuse", type: "boolean", description: "Reuse an existing session matching --name" },
       { name: "title", type: "string", description: "Custom display title" },
       { name: "profile", type: "string", description: "Browser profile ID (default: default)" },
-      { name: "backend", type: "string", description: "auto | desktop_bridge | headless_cdp | virtual_display_cdp" },
+      { name: "backend", type: "string", description: "auto | desktop_bridge | headless_cdp" },
       { name: "viewport", type: "string", description: "responsive | desktop | laptop | tablet | phone | custom" },
       { name: "width", type: "integer", description: "Custom viewport width" },
       { name: "height", type: "integer", description: "Custom viewport height" },
@@ -453,11 +452,11 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
             ? "auto"
             : (() => {
                 const ok = BrowserBackendKind.safeParse(backendRaw);
-                if (!ok.success) {
+                if (!ok.success || ok.data === "unavailable") {
                   throw new CliError({
                     exitCode: EXIT_USAGE,
                     code: "invalid_flag",
-                    message: "--backend must be auto, desktop_bridge, headless_cdp, or virtual_display_cdp",
+                    message: "--backend must be auto, desktop_bridge, or headless_cdp",
                   });
                 }
                 return ok.data;
@@ -1317,7 +1316,7 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
     },
   });
 
-  // 12b. handoff cancel, control take/release, escalate, emergency-stop
+  // 12b. handoff cancel, control take/release, emergency-stop
   registry.register({
     family: "browser",
     subcommand: "handoff cancel",
@@ -1393,55 +1392,6 @@ export function registerBrowserCommands(registry: CommandRegistry): void {
           return resolved;
         });
         return { data: { sessionId: sid, leaseId }, renderText: () => `Released browser lease ${leaseId}` };
-      } finally {
-        target.close();
-      }
-    },
-  });
-
-  registry.register({
-    family: "browser",
-    subcommand: "escalate",
-    summary:
-      "Escalate a Browser session into headful Chrome inside an isolated Virtual Display + linked Computer session",
-    usage: "ramulus browser escalate <session> [--width 1440] [--height 900] [--scale 2] [--json]",
-    flags: [
-      { name: "width", type: "integer", description: "Virtual display logical width (default 1440)" },
-      { name: "height", type: "integer", description: "Virtual display logical height (default 900)" },
-      { name: "scale", type: "integer", description: "Virtual display scale factor: 1 or 2 (HiDPI)" },
-    ],
-    mutating: true,
-    requiredCapabilities: ["browser.act"],
-    handler: async ({ parsed, args, env }) => {
-      const idOrName = needSessionArg(parsed, args, "ramulus browser escalate <session>");
-      const width = flagInt(parsed, "width");
-      const height = flagInt(parsed, "height");
-      const scale = flagInt(parsed, "scale");
-      if (scale !== undefined && scale !== 1 && scale !== 2) {
-        throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_flag", message: "--scale must be 1 or 2" });
-      }
-      const target = await resolveBrowserTarget(parsed, env);
-      try {
-        const res = await runBrowser(async () => {
-          if (!target.client.browser.escalate) {
-            throw new CliError({
-              exitCode: EXIT_ERROR,
-              code: "unsupported",
-              message: "Browser escalation to virtual display is not supported by this Host",
-            });
-          }
-          const sid = await resolveBrowserSessionId(target.client.browser, idOrName, env.RAMULUS_WORKSPACE_ID);
-          return target.client.browser.escalate(sid, {
-            ...(width !== undefined ? { width } : {}),
-            ...(height !== undefined ? { height } : {}),
-            ...(scale !== undefined ? { scale } : {}),
-          });
-        });
-        return {
-          data: res,
-          renderText: () =>
-            `escalated ${res.session.id} -> backend=${res.session.backend} computerSession=${res.computerSessionId ?? "—"} virtualDisplay=${res.virtualDisplayId ?? "—"}`,
-        };
       } finally {
         target.close();
       }

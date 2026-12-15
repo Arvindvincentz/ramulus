@@ -34,7 +34,6 @@ import {
   type BrowserScreencastFrame,
   DESKTOP_BROWSER_BRIDGE_FILE,
   DesktopBrowserBridgeDriver,
-  VirtualDisplayCdpDriver,
 } from "./driver.ts";
 
 class StubBrowserDriver implements BrowserDriver {
@@ -329,35 +328,39 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
-  it("keeps the human login handoff and ignores late Desktop mirrors after virtual display escalation", async () => {
+  it("keeps login handoff on the original page and rejects retired backend requests before session creation", async () => {
     const driver = new StubBrowserDriver();
-    const { host } = await bootHost(driver);
+    const { host, appFetch } = await bootHost(driver);
     const operator = { kind: "local-operator" as const, actorId: "operator" };
     const session = await host.browser.openSession({ url: "https://example.test/login" }, operator);
     const handoff = host.browser.requestHandoff(session.id, { kind: "login", reason: "Sign in" }, operator);
-    host.browser.attachComputer({
-      openSession: async () => ({ id: "cs-passkey", target: { displayId: 7, bounds: {} } }),
-      closeSession: async () => {},
-      attachBrowser: vi.fn(),
-    } as never);
-    const available = vi.spyOn(VirtualDisplayCdpDriver.prototype, "isAvailable").mockResolvedValue(true);
-    const open = vi.spyOn(VirtualDisplayCdpDriver.prototype, "ensureSession").mockResolvedValue({
-      url: "https://example.test/continue",
-      title: "Sign in",
-      loading: false,
-      canGoBack: false,
-      canGoForward: false,
+    const headers = { Authorization: `Bearer ${host.token}`, "Content-Type": "application/json" };
+    const open = await appFetch("/api/browser/sessions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ backend: "virtual_display_cdp", url: session.url }),
     });
-    try {
-      const result = await host.browser.escalateToVirtualDisplay(session.id, {}, operator);
-      expect(result.session).toMatchObject({ state: "handoff_waiting", handoff, backend: "virtual_display_cdp" });
-      const current = host.browser.syncRendererState(session.id, { url: session.url, title: "Old guest" }, operator);
-      expect(current).toMatchObject({ url: "https://example.test/continue", backend: "virtual_display_cdp", handoff });
-      expect(host.browser.resumeHandoff(session.id, { handoffId: handoff.handoffId }, operator).state).toBe("ready");
-    } finally {
-      available.mockRestore();
-      open.mockRestore();
-    }
+    expect(open.status).toBe(400);
+    expect(
+      Command.safeParse({ type: "browser.session.open", commandId: "old-browser", backend: "virtual_display_cdp" })
+        .success,
+    ).toBe(false);
+    const escalation = await appFetch(`/api/browser/sessions/${session.id}/escalate`, {
+      method: "POST",
+      headers,
+      body: "{}",
+    });
+    expect(escalation.status).toBe(404);
+    expect(host.repo.browserSessions()).toHaveLength(1);
+    expect(host.repo.computerSessions()).toHaveLength(0);
+    const current = host.browser.syncRendererState(session.id, { title: "Signing in" }, operator);
+    expect(current).toMatchObject({ url: session.url, state: "handoff_waiting", backend: session.backend, handoff });
+    expect(host.browser.resumeHandoff(session.id, { handoffId: handoff.handoffId }, operator).state).toBe("ready");
+    host.repo.db
+      .prepare("UPDATE runtime_browser_sessions SET data = ? WHERE id = ?")
+      .run(JSON.stringify({ ...session, backend: "virtual_display_cdp", computerSessionId: "old" }), session.id);
+    expect(host.repo.browserSession(session.id)).toBeNull();
+    expect(host.repo.browserSessions()).toHaveLength(0);
   });
 
   it("manages session lifecycle, snapshot diffs, password auto-handoff, human preemption, and ownership fences", async () => {
@@ -475,13 +478,6 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
       headers: workerHeaders,
     });
     expect(leaseDenied.status).toBe(403);
-    const switchDenied = await appFetch(`/api/browser/sessions/${agentSess.id}/escalate`, {
-      method: "POST",
-      headers: workerHeaders,
-      body: JSON.stringify({}),
-    });
-    expect(switchDenied.status).toBe(403);
-
     // Agent CANNOT resume its own handoff (human-only redline -> 403)
     const resumeDenied = await appFetch(`/api/browser/sessions/${agentSess.id}/handoff/resume`, {
       method: "POST",

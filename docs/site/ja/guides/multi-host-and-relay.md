@@ -20,7 +20,7 @@ Ramulusは最初の日から **M:N トポロジー**を前提に設計されて�
 - **リッチ描画とプレビュー** — コード、Markdown、ドキュメント、HTML / React 成果物を即座にレンダリング。
 - **インタラクティブ GenUI** — Agent が生成したチャートや意思決定カードをタッチ操作で選択・送信。
 - **コード差分（Diff）確認** — 仮想化 Git Diff と Worktree 変更を快適にレビュー。
-- **再帰的 Orchestration Agent の起動・制御** — マルチ Agent 編排の起動・分岐・追跡に加え、必要なら Browser や仮想 Computer 画面も引き継ぎ。
+- **再帰的 Orchestration Agent の起動・制御** — マルチ Agent 編排の起動・分岐・追跡に加え、必要なら Browser や Computer セッションの操作を引き継ぎ。
 
 ## 3つのトランスポート経路（自動フェイルオーバー）
 

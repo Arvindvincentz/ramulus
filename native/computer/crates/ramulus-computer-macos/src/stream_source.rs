@@ -1402,7 +1402,7 @@ enum ResolvedTarget {
 impl ResolvedTarget {
     fn refresh_hz(self) -> Option<f64> {
         match self {
-            Self::Display { id } => crate::virtual_display::refresh_hz(id),
+            Self::Display { id } => crate::display::refresh_hz(id),
             Self::Window { .. } => None,
         }
     }
@@ -1412,6 +1412,7 @@ const STANDARD_REFRESH_FPS: u32 = 60;
 const CACHED_KEYFRAME_DELAY: Duration = Duration::from_millis(50);
 const TRAILING_FRAME_GRACE: Duration = Duration::from_millis(4);
 
+#[cfg(test)]
 fn bounded_video_fps(config: &VideoSourceConfig, display_hz: Option<f64>) -> u32 {
     let (_, _, fps) = resolve_dynamic_smooth_dimensions(config, display_hz);
     fps
@@ -1685,7 +1686,6 @@ impl MacVideoSource {
         let (eff_w, eff_h, eff_fps) = resolve_dynamic_smooth_dimensions(&config, self.target.refresh_hz());
         config.width = eff_w;
         config.height = eff_h;
-        enable_virtual_display_high_refresh(self.target, bounded_video_fps(&config, None));
         config.max_fps = eff_fps;
         let capture_config_fps = Self::capture_rate_for(config.max_fps);
 
@@ -1881,9 +1881,6 @@ impl MacVideoSource {
         let (eff_w, eff_h, eff_fps) = resolve_dynamic_smooth_dimensions(&config, self.target.refresh_hz());
         config.width = eff_w;
         config.height = eff_h;
-        if self.capture_config_fps <= STANDARD_REFRESH_FPS {
-            enable_virtual_display_high_refresh(self.target, bounded_video_fps(&config, None));
-        }
         config.max_fps = eff_fps;
         let target_capture_fps = Self::capture_rate_for(config.max_fps);
 
@@ -2022,14 +2019,6 @@ impl MacVideoSource {
         self.unit_rx = None;
         self.observer_unit_rx = None;
         self.audio_rx = None;
-    }
-}
-
-fn enable_virtual_display_high_refresh(target: ResolvedTarget, max_fps: u32) {
-    if max_fps > STANDARD_REFRESH_FPS {
-        if let ResolvedTarget::Display { id } = target {
-            crate::virtual_display::enable_high_refresh(id);
-        }
     }
 }
 

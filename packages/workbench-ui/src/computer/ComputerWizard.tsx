@@ -165,7 +165,7 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
 
   const [status, setStatus] = useState<ComputerStatus | null>(null);
   const [targets, setTargets] = useState<ComputerTarget[]>([]);
-  const [selectedId, setSelectedId] = useState<string>("__virtual_display__");
+  const [selectedId, setSelectedId] = useState("");
   const [step, setStep] = useState<number>(initialStep === "target" ? 1 : 0);
   const [highest, setHighest] = useState<number>(initialStep === "target" ? 1 : 0);
   const [loading, setLoading] = useState(true);
@@ -178,8 +178,6 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
   const refreshAbortRef = useRef<AbortController | null>(null);
   const runtimeAbortRef = useRef<AbortController | null>(null);
   const autoRefreshedRef = useRef(false);
-  const stepRef = useRef(step);
-  stepRef.current = step;
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -208,15 +206,18 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
   const applyStatusAndTargets = useCallback(
     (st: ComputerStatus, list: ComputerTarget[] | null, opts?: { autoAdvance?: boolean }) => {
       setStatus(st);
-      if (list) setTargets(list);
+      if (list) {
+        setTargets(list);
+        setSelectedId((previous) => (list.some((target) => target.id === previous) ? previous : ""));
+      }
       syncHostSnapshot(st, list ?? undefined);
-      if (st.ready && opts?.autoAdvance) {
+      if (!st.ready) {
+        setStep(0);
+        setHighest(0);
+        setSelectedId("");
+      } else if (opts?.autoAdvance) {
         setStep(1);
         setHighest(1);
-      }
-      const firstTarget = list?.[0];
-      if (firstTarget && !st.capabilities.virtualDisplay) {
-        setSelectedId((prev) => (prev === "__virtual_display__" ? firstTarget.id : prev));
       }
     },
     [syncHostSnapshot],
@@ -232,15 +233,14 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       try {
         const st = await computer.status(controller.signal, opts?.fresh ? { fresh: true } : undefined);
         if (!mountedRef.current || controller.signal.aborted) return null;
-        const shouldListTargets = st.ready || stepRef.current === 1;
-        const list = shouldListTargets
-          ? await computer.listTargets({ signal: controller.signal }).catch(() => [])
-          : null;
+        const list = st.ready ? await computer.listTargets({ signal: controller.signal }) : null;
         if (!mountedRef.current || controller.signal.aborted) return null;
         applyStatusAndTargets(st, list, { autoAdvance: initialStep !== "perms" });
         return st;
       } catch (err) {
         if (!mountedRef.current || controller.signal.aborted) return null;
+        setSelectedId("");
+        setTargets([]);
         setError(formatUserError(err, t));
         return null;
       } finally {
@@ -395,6 +395,8 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
     }
   };
 
+  const canStart = !loading && status?.ready && targets.some((target) => target.id === selectedId);
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (busy || rechecking || refreshingRuntime) return;
@@ -442,10 +444,10 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       return;
     }
 
+    if (!canStart) return;
     setBusy(true);
     setError("");
     try {
-      const isVirtual = selectedId === "__virtual_display__";
       const resolvedWorkspaceId = (() => {
         if (workspaceId !== undefined) return workspaceId;
         if (hostKey) return null;
@@ -463,10 +465,9 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
         const paneWs = tabKey ? api.dests.workbench.tabs?.wsOf?.(tabKey, hostState, uiState) : null;
         return paneWs ?? uiState.ws ?? null;
       })();
-      const session = await computer.openSession(isVirtual ? "virtual:new" : selectedId, {
+      const session = await computer.openSession(selectedId, {
         ...(hostKey ? { hostKey } : {}),
         workspaceId: resolvedWorkspaceId,
-        ...(isVirtual ? { createVirtualDisplay: { width: 1440, height: 900, name: "Ramulus Agent Display" } } : {}),
       });
       close();
       if (onOpened) onOpened(session);
@@ -484,7 +485,6 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
   const axGranted = status ? (status.permissions?.accessibility ?? status.ready) : false;
   const srGranted = status ? (status.permissions?.screenRecording ?? status.ready) : false;
   const restartRequired = Boolean(status?.permissions?.restartRequired);
-  const showVirtualDisplay = status?.capabilities.virtualDisplay !== false;
 
   const axState = isCheckingInitial ? "checking" : daemonOffline ? "unknown" : axGranted ? "ok" : "missing";
   const srState = isCheckingInitial ? "checking" : daemonOffline ? "unknown" : srGranted ? "ok" : "missing";
@@ -615,20 +615,8 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
             }
           />
           <div className="wiz-scroll">
-            <div className="comp-wiz-targets" data-has-vdisplay={showVirtualDisplay ? "true" : undefined}>
+            <div className="comp-wiz-targets">
               <WizardOptionGroup mode="radio" layout="grid" label={t("computer.wizard.stepTarget")}>
-                {showVirtualDisplay ? (
-                  <WizardOptionCard
-                    mode="radio"
-                    icon="deck"
-                    title={t("computer.wizard.virtualDisplay")}
-                    description={t("computer.wizard.virtualDisplayDesc")}
-                    badge="1440×900"
-                    selected={selectedId === "__virtual_display__"}
-                    onSelect={() => setSelectedId("__virtual_display__")}
-                  />
-                ) : null}
-
                 {targets.map((target) => (
                   <WizardOptionCard
                     key={target.id}
@@ -638,18 +626,24 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
                     description={[
                       target.appName,
                       `${Math.round(target.bounds.width)}×${Math.round(target.bounds.height)}`,
-                      target.onCurrentSpace ? t("computer.wizard.currentSpace") : null,
+                      target.kind === "window" && target.onCurrentSpace ? t("computer.wizard.currentSpace") : null,
                     ]
                       .filter(Boolean)
                       .join(" · ")}
-                    badge={t(target.backgroundCapable ? "computer.wizard.bgCapable" : "computer.wizard.fgOnly")}
+                    badge={t(
+                      target.kind === "display"
+                        ? "computer.wizard.fullDisplay"
+                        : target.backgroundCapable
+                          ? "computer.wizard.bgCapable"
+                          : "computer.wizard.fgOnly",
+                    )}
                     selected={selectedId === target.id}
                     onSelect={() => setSelectedId(target.id)}
                   />
                 ))}
               </WizardOptionGroup>
             </div>
-            {!loading && !showVirtualDisplay && targets.length === 0 ? (
+            {!loading && !error && targets.length === 0 ? (
               <div className="notice">
                 <Icon name="info" cls="sm" />
                 <span>{t("computer.wizard.noTargets")}</span>
@@ -669,7 +663,6 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
       <WizardFooter
         onBack={step > 0 ? () => setStep(0) : undefined}
         backDisabled={busy}
-        stepLabel={t("wizard.stepOf", { current: step + 1, total: steps.length })}
         onCancel={close}
         cancelDisabled={busy}
         primaryLabel={
@@ -682,7 +675,7 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
             : t("computer.wizard.startSession")
         }
         primaryArrow={step === 0 && !rechecking && !refreshingRuntime}
-        primaryDisabled={busy || rechecking || refreshingRuntime || (step === 1 && !selectedId)}
+        primaryDisabled={busy || rechecking || refreshingRuntime || (step === 1 && !canStart)}
       />
     </form>
   );

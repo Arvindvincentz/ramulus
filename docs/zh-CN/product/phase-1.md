@@ -29,7 +29,7 @@
 - 创建：多源 Project/Workspace 导入（本地多选、根目录扫描、GitHub 克隆、新建目录）、带执行器选择器的新 Agent 草稿（首次发送前不落库），以及 Worktree 创建与转移。
 - 对话：user/prose/think/tools/edit/plan/approval/question/subagent/delegation/worktree_op/report/genui/fail/unknownTurn/live/note 条目、轮次折叠、回执、停止、后续消息队列以及沙箱 GenUI 交互卡片。
 - 输入框：编辑器、执行器选择器、原生模型与推理/极速档位选择器、映射到原生模式的四档权限选择器（只读 / 始终询问 / 自动判断 / 完全访问）、`@file` 提及、图片/文件附件、语音听写与 `/` 斜杠指令。
-- 标签页：Agent 对话、新 Agent 草稿、上下文检查器（Context Inspector）、文件查看器、Git 差异 / Worktree 差异、终端（xterm.js）、内嵌 Ramulus Browser（`desktop_webview`、`headless_cdp`、`virtual_display_cdp`、DevTools、Co-Pilot 与远端画布接管——见[浏览器架构](../architecture/browser.md)）、Ramulus Computer 实时桌面/虚拟显示器串流（见[电脑控制体系](../architecture/computer-control.md)）、编排图谱（Coordination Graph）与项目详情。
+- 标签页：Agent 对话、新 Agent 草稿、上下文检查器（Context Inspector）、文件查看器、Git 差异 / Worktree 差异、终端（xterm.js）、内嵌 Ramulus Browser（`desktop_bridge`、`headless_cdp`、DevTools、Co-Pilot 与远端画布接管——见[浏览器架构](../architecture/browser.md)）、Ramulus Computer 实时窗口与屏幕串流（见[电脑控制体系](../architecture/computer-control.md)）、编排图谱（Coordination Graph）与项目详情。
 - 文件查看器：支持源码高亮与查找（CodeMirror）、Markdown 和静态 HTML 阅读视图、CSV/TSV 表格、图片缩放、音视频播放、PDF 翻页、DOCX 文档、XLSX 工作表和 PPTX 幻灯片文字。
 - 右侧边栏：「文件」「变更」（支持暂存、取消暂存、丢弃、提交以及 Worktree Sync/Merge/Push & PR 交付）与「Agent 结构 / 谱系」。
 

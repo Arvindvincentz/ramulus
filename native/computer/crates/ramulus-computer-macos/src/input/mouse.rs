@@ -78,10 +78,6 @@ fn dispatch_mouse_event(route: PostRoute, pid: i32, event: &CGEvent) {
         PostRoute::PublicPid => event.post_to_pid(pid as libc::pid_t),
         PostRoute::Hid => {
             crate::focus_arbiter::note_synthetic_hid_mouse();
-            event.set_integer_value_field(
-                crate::cursor_fence::K_CG_EVENT_SOURCE_USER_DATA,
-                crate::cursor_fence::RAMULUS_SYNTHETIC_USER_DATA,
-            );
             event.post(core_graphics::event::CGEventTapLocation::HID);
         }
         PostRoute::SkyLightAndPublic => {
@@ -98,7 +94,9 @@ fn warp_cursor(point: CGPoint) -> Result<(), core_graphics::base::CGError> {
     if post_sink::record_warp(point) {
         return Ok(());
     }
-    crate::cursor_fence::disable_local_suppression_on_hid_source();
+    if let Ok(source) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) {
+        disable_local_suppression(&source);
+    }
     core_graphics::display::CGDisplay::warp_mouse_cursor_position(point)
 }
 
@@ -190,38 +188,17 @@ enum DesktopClickMode {
 
 const VIEWER_MOUSE_SETTLE: std::time::Duration = std::time::Duration::from_millis(2);
 
-/// Restores the physical hardware cursor after a same-host viewer drives a
-/// different (typically virtual) display.
-///
-/// Holds a [`SyntheticActionGuard`] for the entire gesture and unconditionally
-/// returns the cursor to the user's physical display on drop — even if the
-/// user bumped their physical mouse during the click/scroll/drag — so the
-/// real pointer can NEVER get stranded on an invisible virtual display.
 pub struct ViewerPointerRestore {
     prior: CGPoint,
     destination: CGPoint,
-    _guard: crate::cursor_fence::SyntheticActionGuard,
 }
 
 impl ViewerPointerRestore {
     pub fn capture(x: f64, y: f64) -> Option<Self> {
-        let current = desktop_pointer_position()?;
-        let prior = if crate::cursor_fence::is_on_virtual_display(current.x, current.y) {
-            // Never record a virtual-display coordinate as the restore target
-            // (e.g. during rapid back-to-back clicks).
-            crate::cursor_fence::last_physical_position()
-                .or_else(|| crate::cursor_fence::clamp_to_physical(current.x, current.y))
-                .map(|(px, py)| CGPoint::new(px, py))
-                .unwrap_or(current)
-        } else {
-            crate::cursor_fence::record_physical_position(current.x, current.y);
-            current
-        };
-        let guard = crate::cursor_fence::SyntheticActionGuard::enter();
+        let prior = desktop_pointer_position()?;
         Some(Self {
             prior,
             destination: CGPoint::new(x, y),
-            _guard: guard,
         })
     }
 }
@@ -231,44 +208,21 @@ impl Drop for ViewerPointerRestore {
         let Some(current) = desktop_pointer_position() else {
             return;
         };
-        let on_virtual = crate::cursor_fence::is_on_virtual_display(current.x, current.y);
-        if on_virtual {
-            // Preserve small physical hand delta made during the synthetic
-            // action while clamping strictly inside the user's physical screens.
-            let dx = (current.x - self.destination.x).clamp(-160.0, 160.0);
-            let dy = (current.y - self.destination.y).clamp(-160.0, 160.0);
-            let target = crate::cursor_fence::clamp_to_physical(self.prior.x + dx, self.prior.y + dy)
-                .map(|(rx, ry)| CGPoint::new(rx, ry))
-                .unwrap_or(self.prior);
-            let _ = warp_desktop_pointer(target);
-            crate::cursor_fence::record_physical_position(target.x, target.y);
-            return;
-        }
         if (current.x - self.destination.x).hypot(current.y - self.destination.y) <= 2.0
             && (current.x - self.prior.x).hypot(current.y - self.prior.y) > 2.0
         {
             let _ = warp_desktop_pointer(self.prior);
-            crate::cursor_fence::record_physical_position(self.prior.x, self.prior.y);
         }
     }
 }
 
-/// Restores the user's frontmost app and key window after a synthetic global
-/// HID pointer action on a virtual display (e.g. popup menu click, titlebar
-/// drag, or empty desktop click where PID-targeted background delivery cannot
-/// handle WindowServer chrome).
-///
-/// macOS shares a single global active application across physical and virtual
-/// displays, so a HID click on a virtual display pulls OS focus away from the
-/// user's physical-screen app (or Ramulus Desktop's own Viewer). Restoring
-/// `(prior_front, prior_key_wid)` on drop keeps the user's keyboard intact.
-pub struct VirtualDisplayFocusRestore {
+pub struct AgentFocusRestore {
     prior_front: i32,
     prior_key_wid: Option<u32>,
     watch: crate::focus_arbiter::UndoWatch,
 }
 
-impl VirtualDisplayFocusRestore {
+impl AgentFocusRestore {
     pub fn capture() -> Option<Self> {
         let prior_front = crate::apps::frontmost_pid()?;
         let prior_key_wid = crate::input::skylight::key_window_of_pid(prior_front);
@@ -280,7 +234,7 @@ impl VirtualDisplayFocusRestore {
     }
 }
 
-impl Drop for VirtualDisplayFocusRestore {
+impl Drop for AgentFocusRestore {
     fn drop(&mut self) {
         let mut current = crate::apps::frontmost_pid();
         if current == Some(self.prior_front) {
@@ -344,16 +298,22 @@ fn button_event_types(button: &str) -> (CGEventType, CGEventType, CGEventType, C
     }
 }
 
+fn disable_local_suppression(source: &CGEventSource) {
+    extern "C" {
+        fn CGEventSourceSetLocalEventsSuppressionInterval(source: *mut std::ffi::c_void, seconds: f64);
+    }
+    unsafe { CGEventSourceSetLocalEventsSuppressionInterval(source.as_ptr().cast(), 0.0) }
+}
+
 fn zero_suppress_hid_source() -> anyhow::Result<CGEventSource> {
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .map_err(|_| anyhow::anyhow!("CGEventSource::new failed"))?;
-    crate::cursor_fence::disable_local_suppression_on_hid_source();
+    disable_local_suppression(&source);
     Ok(source)
 }
 
-/// Zero-sleep interactive pointer move on a desktop / virtual display.
+/// Zero-sleep interactive pointer move on a desktop.
 pub fn human_move_desktop(x: f64, y: f64) -> anyhow::Result<()> {
-    let _guard = crate::cursor_fence::SyntheticActionGuard::enter();
     let point = CGPoint::new(x, y);
     warp_desktop_pointer(point)?;
     let source = zero_suppress_hid_source()?;
@@ -373,7 +333,6 @@ pub fn human_pointer_button_desktop(
     click_count: i64,
     modifiers: &[&str],
 ) -> anyhow::Result<()> {
-    let _guard = crate::cursor_fence::SyntheticActionGuard::enter();
     let point = CGPoint::new(x, y);
     let (down_ty, _drag_ty, up_ty, btn) = button_event_types(button);
     let flags = modifier_flags_from_names(modifiers);
@@ -399,7 +358,6 @@ pub fn human_pointer_button_desktop(
 
 /// Zero-sleep live pointer drag step (`Left/Right/OtherMouseDragged`) at `(x, y)`.
 pub fn human_drag_step_desktop(x: f64, y: f64, button: &str, modifiers: &[&str]) -> anyhow::Result<()> {
-    let _guard = crate::cursor_fence::SyntheticActionGuard::enter();
     let point = CGPoint::new(x, y);
     let (_down_ty, drag_ty, _up_ty, btn) = button_event_types(button);
     let flags = modifier_flags_from_names(modifiers);
@@ -413,7 +371,7 @@ pub fn human_drag_step_desktop(x: f64, y: f64, button: &str, modifiers: &[&str])
 }
 
 /// Low-latency interactive human click (single, double, right, or modified) on
-/// a desktop or virtual display without the 80–120ms agent pacing sleeps.
+/// a desktop without the 80–120ms agent pacing sleeps.
 pub fn human_click_desktop(
     x: f64,
     y: f64,
@@ -422,7 +380,6 @@ pub fn human_click_desktop(
     modifiers: &[&str],
     settle_for_restore: bool,
 ) -> anyhow::Result<()> {
-    let _guard = crate::cursor_fence::SyntheticActionGuard::enter();
     let point = CGPoint::new(x, y);
     let (down_ty, _drag_ty, up_ty, btn) = button_event_types(button);
     let flags = modifier_flags_from_names(modifiers);
@@ -482,7 +439,6 @@ pub fn human_scroll_desktop(
 ) -> anyhow::Result<()> {
     use core_graphics::event::{EventField, ScrollEventUnit};
 
-    let _guard = crate::cursor_fence::SyntheticActionGuard::enter();
     let point = CGPoint::new(x, y);
     warp_desktop_pointer(point)?;
     let wheel_y = (-dy_px).round().clamp(-480.0, 480.0) as i32;
@@ -559,7 +515,7 @@ pub fn human_move_window(
 }
 
 /// Zero-sleep background window live pointer down/up for real-time dragging and
-/// multi-click on isolated windows and local virtual displays (no focus steal or
+/// multi-click on windows (no focus steal or
 /// 74–217ms MCP automation sleeps).
 #[allow(clippy::too_many_arguments)]
 pub fn human_pointer_button_window(
@@ -806,7 +762,6 @@ pub fn human_drag_desktop(
     button: &str,
     modifiers: &[&str],
 ) -> anyhow::Result<()> {
-    let _guard = crate::cursor_fence::SyntheticActionGuard::enter();
     let (down_ty, drag_ty, up_ty, btn) = button_event_types(button);
     let flags = modifier_flags_from_names(modifiers);
     let source = zero_suppress_hid_source()?;

@@ -1,6 +1,6 @@
 ---
 title: Ramulus Browser 與 Computer 桌面控制
-description: 透過 Host 託管的瀏覽器快照自動化操作 Web 應用程式，並藉由 MIT 授權的 Rust Computer 驅動程式在虛擬 HiDPI 顯示器上操控原生 GUI 應用程式。
+description: 使用 Ramulus Browser 操作網頁，或透過 Ramulus Computer 控制現有視窗和顯示器。
 section: guides
 order: 5
 ---
@@ -13,11 +13,10 @@ order: 5
 
 ## Ramulus Browser
 
-Host 託管的瀏覽器協調器會依據你的執行環境提供三種清晰的後端：
+Host 會依執行環境選擇下列兩種瀏覽器後端之一：
 
-- **`desktop_webview`** — 桌面版內的沙盒化 Electron `<webview>` 訪客實例（獨立 `persist:ramulus-browser-*` 分區、移除訪客 preload、無 Node 存取權限），內建 DevTools、即時元素檢視、本機開發伺服器自動探索與 Cookie／書籤匯入。
+- **`desktop_bridge`** — 桌面版內的沙盒化 Electron `<webview>` 訪客實例（獨立 `persist:ramulus-browser-*` 分區、移除訪客 preload、無 Node 存取權限），內建 DevTools、即時元素檢視、本機開發伺服器自動探索與 Cookie／書籤匯入。
 - **`headless_cdp`** — 輕量快速的隔離式 Chromium CDP 工作階段，適用於無頭伺服器、自動化介面檢查、DOM／Console／網路遙測與截圖。
-- **`virtual_display_cdp`** — 運行於虛擬顯示器內的完整視覺瀏覽器，可在不搶占前景桌面焦點的情況下進行真實畫面驗證。
 
 Workbench 介面與 `ramulus browser` CLI 共享以下核心能力：
 
@@ -28,9 +27,9 @@ Workbench 介面與 `ramulus browser` CLI 共享以下核心能力：
 
 **Ramulus Computer**（`native/computer/`，基於 [`trycua/cua`](https://github.com/trycua/cua) 的 `libs/cua-driver/rust` 核心獨立 Fork 並維持 MIT 授權）為 Agent 與已配對的遠端裝置提供跨 macOS、Windows 與 Linux 原生應用程式的結構化安全控制：
 
-- **HiDPI 虛擬顯示器優先**：在隔離的虛擬顯示器上啟動應用程式，讓 Agent 在背景作業，而你的實體螢幕、鍵盤與滑鼠完全不受干擾。
+- **先選擇目標**：執行 `ramulus computer targets --json`，依應用程式、標題和 ID 確認視窗。只有需要分享全部內容時才選擇整個螢幕。
 - **背景優先的輔助使用（AX）輸入**：在觸及前景輸入之前，優先檢視原生輔助使用樹並透過快照綁定的元素權杖、選單或精確視窗幾何座標執行操作。
-- **三路徑即時媒體串流**：從桌面版、Web/H5 或手機以最高 120 FPS（H.264 / WebSocket / ABR HTTP）觀看並操控桌面或虛擬顯示器，手機端並配備專屬的**行動手勢游標**。
+- **三路徑即時媒體串流**：從桌面版、Web/H5 或手機以最高 120 FPS（H.264 / WebSocket / ABR HTTP）觀看並操控視窗或顯示器，手機端並配備專屬的**行動手勢游標**。
 - **硬性安全護欄**：
   - 租約制人類／Agent 控制權管理（`ramulus computer control take` / `release`）搭配 `geometryEpoch` 幾何防護。
   - 密碼與敏感欄位自動封鎖，以及僅限人類切換的實體螢幕隱私遮罩幕。

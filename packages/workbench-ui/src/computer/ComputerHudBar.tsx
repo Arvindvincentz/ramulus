@@ -1,7 +1,6 @@
 // Shared floating controls for desktop and tablet Computer sessions.
 import type { HostSourceSummary } from "@ramulus/client";
 import type {
-  ComputerDisplayWindow,
   ComputerQualityPreset,
   ComputerSession,
   ComputerSessionState,
@@ -19,12 +18,6 @@ import type { ComputerStreamTelemetry } from "./ComputerCanvas.tsx";
 import { resolveRemoteOsKind } from "./host-helpers.ts";
 
 const QUALITY_PRESETS: readonly ComputerQualityPreset[] = ["auto", "sharp", "smooth", "saver"];
-const DISPLAY_RESOLUTIONS = [
-  { id: "match_pane", labelKey: "computer.res.match_pane" as const, w: 0, h: 0 },
-  { id: "1440x900", labelKey: "computer.res.1440x900" as const, w: 1440, h: 900 },
-  { id: "1920x1080", labelKey: "computer.res.1920x1080" as const, w: 1920, h: 1080 },
-  { id: "2560x1440", labelKey: "computer.res.2560x1440" as const, w: 2560, h: 1440 },
-] as const;
 
 export interface ComputerHudBarProps {
   api: ShellApi;
@@ -55,17 +48,13 @@ export interface ComputerHudBarProps {
   annotating: boolean;
   busyControl: boolean;
   busyRecord: boolean;
-  busyResize: boolean;
   onCollapsedChange(next: boolean): void;
   onAnchorChange(anchor: ComputerHudAnchor): void;
   onToggleControlQuick(): void;
   onEmergencyStop(): void;
   onQualityChange(preset: ComputerQualityPreset): void;
   onScaleModeChange(mode: ComputerScaleModePref): void;
-  onToggleAutoMatchViewport(): void;
-  onSwitchResolution(resId: string): void;
   onSwitchTarget(target: ComputerTarget): void;
-  onCreateVirtualDisplay(): void;
   onOpenTargetWizard(): void;
   onSwitchHost?(hostKey: string): void;
   onForceIdr(): void;
@@ -83,15 +72,6 @@ export interface ComputerHudBarProps {
   onToggleCoPilot(): void;
   onToggleImmersive(): void;
   onToggleAutoHideHud(): void;
-  cursorGuardEnabled?: boolean;
-  onToggleCursorGuard?(): void;
-  onRescueCursor?(): void;
-  vdWindows?: readonly ComputerDisplayWindow[];
-  vdScale?: number;
-  onToggleVdScale?: (() => void) | undefined;
-  onLaunchOnDisplay?: (() => void) | undefined;
-  onMoveWindowHere?: ((win: { pid: number; windowId: number }) => void) | undefined;
-  onReturnWindowToPrimary?: ((win: ComputerDisplayWindow) => void) | undefined;
   curtainActive?: boolean;
   onToggleCurtain?: (() => void) | undefined;
   audioEnabled?: boolean;
@@ -185,7 +165,7 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
   };
 
   const openDeviceDisplayMenu = (anchor: HTMLElement) => {
-    const displays = p.hostTargets.filter((x) => x.kind === "display" || x.kind === "virtual_display");
+    const displays = p.hostTargets.filter((x) => x.kind === "display");
     const windows = p.hostTargets.filter((x) => x.kind === "window").slice(0, 8);
     const items: MenuItem[] = [];
 
@@ -195,72 +175,9 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
         items.push({
           label: d.label,
           sub: `${Math.round(d.bounds.width)}×${Math.round(d.bounds.height)}`,
-          icon: d.kind === "virtual_display" ? "deck" : "monitor",
+          icon: "monitor",
           checked: p.session?.targetId === d.id,
           run: () => p.onSwitchTarget(d),
-        });
-      }
-    }
-
-    if (p.canControl) {
-      items.push({
-        label: t("computer.dest.newVirtualDisplay"),
-        icon: "plus",
-        run: p.onCreateVirtualDisplay,
-      });
-    }
-
-    if (p.session?.target.kind === "virtual_display") {
-      items.push({ sep: true }, { group: t("computer.vd.studio") });
-      if (p.canControl && p.onLaunchOnDisplay) {
-        items.push({
-          label: t("computer.vd.launchApp"),
-          icon: "plus",
-          run: p.onLaunchOnDisplay,
-        });
-      }
-      const otherWindows = p.hostTargets
-        .filter((x) => x.kind === "window" && x.pid && x.windowId && x.displayId !== p.session?.target.displayId)
-        .slice(0, 8);
-      if (p.canControl && p.onMoveWindowHere && otherWindows.length > 0) {
-        items.push({
-          label: t("computer.vd.moveWindowHere"),
-          icon: "panels",
-          submenu: otherWindows.map((w) => ({
-            label: w.label,
-            ...(w.appName ? { sub: w.appName } : {}),
-            run: () => {
-              if (w.pid != null && w.windowId != null) {
-                p.onMoveWindowHere?.({ pid: w.pid, windowId: w.windowId });
-              }
-            },
-          })),
-        });
-      }
-      if (p.vdWindows && p.vdWindows.length > 0 && p.onReturnWindowToPrimary) {
-        items.push({
-          label: t("computer.vd.residentWindows", { n: p.vdWindows.length }),
-          icon: "monitor",
-          submenu: p.vdWindows.map((w) => ({
-            label: `${w.appName}${w.title ? ` — ${w.title}` : ""}`,
-            sub: t("computer.vd.returnPrimary"),
-            run: () => p.onReturnWindowToPrimary?.(w),
-          })),
-        });
-      }
-      if (p.onToggleCursorGuard) {
-        items.push({
-          label: t(p.cursorGuardEnabled ? "computer.isolation.guardOn" : "computer.isolation.guardOff"),
-          icon: "shield",
-          checked: Boolean(p.cursorGuardEnabled),
-          run: p.onToggleCursorGuard,
-        });
-      }
-      if (p.onRescueCursor) {
-        items.push({
-          label: t("computer.isolation.rescueCursor"),
-          icon: "target",
-          run: p.onRescueCursor,
         });
       }
     }
@@ -343,53 +260,23 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
     p.api.overlays.menu(anchor, items, { align: "start" });
   };
 
-  const scaleMenuItems = () => {
-    const items: MenuItem[] = [
-      {
-        label: t("computer.scale.fit"),
-        checked: p.localPrefs.scaleMode === "fit",
-        run: () => p.onScaleModeChange("fit"),
-      },
-      {
-        label: t("computer.scale.fill"),
-        checked: p.localPrefs.scaleMode === "fill",
-        run: () => p.onScaleModeChange("fill"),
-      },
-      {
-        label: t("computer.scale.actual"),
-        checked: p.localPrefs.scaleMode === "actual",
-        run: () => p.onScaleModeChange("actual"),
-      },
-    ];
-
-    if (p.session?.target.kind === "virtual_display" && p.canControl) {
-      items.push(
-        { sep: true },
-        ...(p.onToggleVdScale
-          ? [
-              {
-                label: t((p.vdScale ?? 2) >= 2 ? "computer.scale.hidpiOn" : "computer.scale.hidpiOff"),
-                checked: (p.vdScale ?? 2) >= 2,
-                disabled: p.busyResize,
-                run: p.onToggleVdScale,
-              },
-            ]
-          : []),
-        {
-          label: t("computer.scale.autoMatch"),
-          checked: p.localPrefs.autoMatchViewport,
-          run: p.onToggleAutoMatchViewport,
-        },
-        ...DISPLAY_RESOLUTIONS.map((r) => ({
-          label: t(r.labelKey),
-          disabled: p.busyResize,
-          run: () => p.onSwitchResolution(r.id),
-        })),
-      );
-    }
-
-    return items;
-  };
+  const scaleMenuItems = (): MenuItem[] => [
+    {
+      label: t("computer.scale.fit"),
+      checked: p.localPrefs.scaleMode === "fit",
+      run: () => p.onScaleModeChange("fit"),
+    },
+    {
+      label: t("computer.scale.fill"),
+      checked: p.localPrefs.scaleMode === "fill",
+      run: () => p.onScaleModeChange("fill"),
+    },
+    {
+      label: t("computer.scale.actual"),
+      checked: p.localPrefs.scaleMode === "actual",
+      run: () => p.onScaleModeChange("actual"),
+    },
+  ];
 
   const networkMenuItems = () => {
     const routeLabel = p.hostSource?.path
@@ -649,10 +536,7 @@ export function ComputerHudBar(p: ComputerHudBarProps) {
           data-tip={deviceLabel}
           onClick={(e) => openDeviceDisplayMenu(e.currentTarget)}
         >
-          <Icon
-            name={p.session?.target.kind === "virtual_display" ? "deck" : isRemote ? "server" : "monitor"}
-            cls="xs"
-          />
+          <Icon name={isRemote ? "server" : "monitor"} cls="xs" />
           <span className="ell comp-l1-target-label">{deviceLabel}</span>
           <Icon name="down" cls="xs" />
         </button>

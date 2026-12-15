@@ -54,7 +54,6 @@ import {
   sortByExecutorOrder,
   type TerminalInfo,
   type Turn,
-  type VirtualDisplayInfo,
   type WorkRun,
   type Workspace,
   type WorktreeOperation,
@@ -117,7 +116,6 @@ export interface FixtureState {
   peerHosts: PeerHostSummary[];
   capacity: HostCapacitySnapshot;
   computerTargets: ComputerTarget[];
-  virtualDisplays: VirtualDisplayInfo[];
   terminals: TerminalInfo[];
   browserSessions: BrowserSession[];
   computerSessions: ComputerSession[];
@@ -2316,7 +2314,7 @@ function conversations(now: number, list: Agent[]): Record<string, FixtureConver
       {
         kind: "computer_activity",
         sessionId: "cs-fx-1",
-        targetLabel: "Ramulus Preview (Virtual Display)",
+        targetLabel: "Ramulus Preview",
         appName: "Safari",
         actionCount: 7,
         lastAction: "Clicked virtual-list jump pill · awaiting verification",
@@ -3234,7 +3232,7 @@ function fixtureBuiltinSkills(): SkillPackage[] {
       version: "1.0.0",
       digest: digest("2a55e7f30b050008"),
       description:
-        "Cross-platform GUI automation: virtual displays, background-first AX inspection, batched actions, QuickJS scripts, waits, human handoff, and MP4 recording.",
+        "Cross-platform GUI automation: background-first AX inspection, batched actions, QuickJS scripts, waits, human handoff, and MP4 recording.",
       domain: "computer",
       entryMarkdown:
         "# Ramulus Computer\n\nOperate desktop targets safely through `ramulus computer --json` under Host authorization.",
@@ -3769,18 +3767,18 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
 
   const companionData = fixtureCompanionEcosystem(now, primaryCompanion, owlCompanion, otterCompanion);
   const orch = fixtureOrchestration(now);
-  const vDisplayTarget: ComputerTarget = {
+  const displayTarget: ComputerTarget = {
     id: "display:901",
-    kind: "virtual_display",
-    label: "Ramulus Agent Display",
-    detail: "1440×900 · Isolated Virtual Display",
-    appName: "Ramulus Display",
+    kind: "display",
+    label: "Studio Display",
+    detail: "1440×900 · HiDPI",
+    appName: null,
     pid: null,
     windowId: null,
     displayId: 901,
     bounds: { x: 2000, y: 0, width: 1440, height: 900 },
     spaceId: null,
-    onCurrentSpace: false,
+    onCurrentSpace: true,
     backgroundCapable: true,
     geometryEpoch: 1,
   };
@@ -3960,8 +3958,8 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
   const computerSessions: ComputerSession[] = [
     {
       id: "cs-fx-1",
-      targetId: vDisplayTarget.id,
-      target: vDisplayTarget,
+      targetId: displayTarget.id,
+      target: displayTarget,
       workspaceId: "w-renderer",
       agentId: "a-scroll",
       ownerKind: "agent",
@@ -3993,19 +3991,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     library: fixtureLibrary(now),
     builtinSkills: fixtureBuiltinSkills(),
     ...orch,
-    computerTargets: [vDisplayTarget, windowTarget],
-    virtualDisplays: [
-      {
-        displayId: 901,
-        name: "Ramulus Agent Display",
-        width: 1440,
-        height: 900,
-        x: 2000,
-        y: 0,
-        scale: 2,
-        ownerSessionId: "cs-fx-1",
-      },
-    ],
+    computerTargets: [displayTarget, windowTarget],
     terminals,
     browserSessions,
     computerSessions,

@@ -12,7 +12,7 @@ export type RuntimeSessionOwnerKind = z.infer<typeof RuntimeSessionOwnerKind>;
 export const RuntimeSessionLifecycle = z.enum(["workspace", "task"]);
 export type RuntimeSessionLifecycle = z.infer<typeof RuntimeSessionLifecycle>;
 
-export const BrowserBackendKind = z.enum(["desktop_bridge", "headless_cdp", "virtual_display_cdp", "unavailable"]);
+export const BrowserBackendKind = z.enum(["desktop_bridge", "headless_cdp", "unavailable"]);
 export type BrowserBackendKind = z.infer<typeof BrowserBackendKind>;
 
 export const BrowserSessionState = z.enum([
@@ -113,10 +113,6 @@ export const BrowserSession = z.object({
   lastError: boundedTrimmedNullableString(400).default(null),
   controller: BrowserControllerState.default({ kind: "none", actorId: null, leaseId: null, expiresAt: null }),
   handoff: BrowserHandoffState.nullable().default(null),
-  /** Linked Computer session ID when running inside a virtual display (`virtual_display_cdp`) or escalated. */
-  computerSessionId: Id.nullable().optional(),
-  /** Virtual display ID hosting this browser when `backend === "virtual_display_cdp"`. */
-  virtualDisplayId: z.number().int().nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
   lastActivityAt: z.number(),
@@ -128,7 +124,6 @@ export const BrowserStatus = z.object({
   backend: BrowserBackendKind,
   desktopBridgeConnected: z.boolean(),
   headlessAvailable: z.boolean(),
-  virtualDisplayAvailable: z.boolean().optional(),
   headlessExecutable: z.string().nullable().optional(),
   activeSessions: z.number().int().nonnegative(),
   message: z.string().nullable().default(null),
@@ -375,13 +370,6 @@ export const BrowserHarResult = z.object({
 });
 export type BrowserHarResult = z.infer<typeof BrowserHarResult>;
 
-export const BrowserEscalateResult = z.object({
-  session: BrowserSession,
-  computerSessionId: Id.nullable(),
-  virtualDisplayId: z.number().int().nullable(),
-});
-export type BrowserEscalateResult = z.infer<typeof BrowserEscalateResult>;
-
 export const BrowserEvalResult = z.object({
   ok: z.boolean(),
   value: z.unknown(),
@@ -430,12 +418,7 @@ export const BrowserDiscoveredServer = z.object({
 });
 export type BrowserDiscoveredServer = z.infer<typeof BrowserDiscoveredServer>;
 
-export const BROWSER_CAPACITY_TAGS = [
-  "browser:ready",
-  "browser:desktop-bridge",
-  "browser:headless",
-  "browser:virtual-display",
-] as const;
+export const BROWSER_CAPACITY_TAGS = ["browser:ready", "browser:desktop-bridge", "browser:headless"] as const;
 export type BrowserCapacityTag = (typeof BROWSER_CAPACITY_TAGS)[number];
 
 const browserBase = "/api/browser";
@@ -466,7 +449,6 @@ export const BrowserRoutes = {
   streamTicket: (id: string) => `${browserSession(id)}/stream-ticket`,
   stream: (id: string) => `${browserSession(id)}/stream`,
   streamHttp: (id: string) => `${browserSession(id)}/stream-http`,
-  escalate: (id: string) => `${browserSession(id)}/escalate`,
   lease: (id: string) => `${browserSession(id)}/lease`,
   leaseRenew: (id: string, leaseId: string) => `${browserSession(id)}/lease/${encodeURIComponent(leaseId)}/renew`,
   releaseLease: (id: string, leaseId: string) => `${browserSession(id)}/lease/${encodeURIComponent(leaseId)}`,

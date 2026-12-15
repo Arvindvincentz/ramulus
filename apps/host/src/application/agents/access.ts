@@ -120,6 +120,7 @@ export class AgentAccessService {
   private readonly agentRootCache = new Map<string, string | null>();
   private static readonly MAX_WORKSPACE_SCOPE_CACHE = 512;
   private static readonly MAX_AGENT_SCOPE_CACHE = 2_000;
+  private computerEnabled: boolean;
   private readonly unsubscribeRepo: (() => void) | null;
 
   private putBounded<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
@@ -144,6 +145,7 @@ export class AgentAccessService {
     sessionTtlMs?: number;
   }) {
     this.repo = options.repo;
+    this.computerEnabled = this.repo.computerSettings().safety.scopeMode !== "disabled";
     this.hostId = options.hostId;
     this.hostName = options.hostName;
     this.hostOrigin = options.hostOrigin;
@@ -156,7 +158,9 @@ export class AgentAccessService {
     this.unsubscribeRepo =
       typeof options.repo.subscribe === "function"
         ? options.repo.subscribe((ev) => {
-            if (ev.type === "workspace.upserted") {
+            if (ev.type === "computer.settings.upserted") {
+              this.computerEnabled = ev.settings.safety.scopeMode !== "disabled";
+            } else if (ev.type === "workspace.upserted") {
               this.noteWorkspace(ev.workspace);
             } else if (ev.type === "workspace.deleted") {
               this.workspaceScopeCache.delete(ev.workspaceId);
@@ -636,12 +640,12 @@ export class AgentAccessService {
 
   /** Can observe/list Computer sessions (general workspace Agents only, not domain-fenced internal Agents). */
   canObserveComputer(p: AgentPrincipal): boolean {
-    return !this.isDomainFenced(p.scopeFence);
+    return this.computerEnabled && !this.isDomainFenced(p.scopeFence);
   }
 
   /** Can drive Computer sessions (mutating non-fenced workspace Agents). */
   canActComputer(p: AgentPrincipal): boolean {
-    return !p.readOnly && !this.isDomainFenced(p.scopeFence);
+    return !p.readOnly && this.canObserveComputer(p);
   }
 
   /** Can act on Browser sessions (mutating unfenced workspace Agents). */
@@ -762,7 +766,7 @@ export class AgentAccessService {
     // ── 3. Computer commands ──
     if (cmd.type === "computer.session.open") {
       if (!this.canObserveComputer(p)) {
-        return deny("agent_scope_forbidden", "Computer control is not available in this domain-fenced session");
+        return deny("agent_scope_forbidden", "Computer access is disabled by the Host or this session’s scope");
       }
       if (p.readOnly) {
         return deny("agent_scope_forbidden", "Opening Computer sessions is blocked in read-only permission mode");
@@ -788,7 +792,7 @@ export class AgentAccessService {
     }
     if (cmd.type === "computer.handoff.request" || cmd.type === "computer.handoff.cancel") {
       if (!this.canObserveComputer(p)) {
-        return deny("agent_scope_forbidden", "Computer control is not available in this domain-fenced session");
+        return deny("agent_scope_forbidden", "Computer access is disabled by the Host or this session’s scope");
       }
       const session = this.repo.computerSession(cmd.sessionId);
       if (
@@ -1301,7 +1305,7 @@ export class AgentAccessService {
         return true;
       }
       if (
-        /^\/api\/browser\/sessions\/[^/]+\/(navigate|back|forward|reload|act|batch|input|eval|viewport|escalate|lease)(\/[^/]+)*$/.test(
+        /^\/api\/browser\/sessions\/[^/]+\/(navigate|back|forward|reload|act|batch|input|eval|viewport|lease)(\/[^/]+)*$/.test(
           path,
         )
       ) {
@@ -1327,15 +1331,9 @@ export class AgentAccessService {
       if (path === ComputerRoutes.status || path === ComputerRoutes.targets || path === ComputerRoutes.settings) {
         return method === "GET";
       }
-      if (path === ComputerRoutes.cursorRescue) {
+      if (/^\/api\/computer\/displays\/[^/]+\/windows$/.test(path)) return method === "GET";
+      if (/^\/api\/computer\/displays\/[^/]+\/(move-window|launch)$/.test(path)) {
         return method === "POST" && this.canActComputer(p);
-      }
-      if (/^\/api\/computer\/displays\/[^/]+\/curtain$/.test(path)) {
-        return false; // Human-only physical display privacy curtain
-      }
-      if (path === ComputerRoutes.displays || path.startsWith(`${ComputerRoutes.displays}/`)) {
-        if (method === "GET") return true;
-        return this.canActComputer(p);
       }
       if (path === ComputerRoutes.sessions) {
         if (method === "GET") return true;
@@ -1392,9 +1390,10 @@ export class AgentAccessService {
     const canSpec = unfenced || fence?.kind === "spec";
     const canComputer = this.canObserveComputer(p);
     const canTerminal = true;
+    const { computerSettings, ...rest } = snapshot;
 
     return {
-      ...snapshot,
+      ...rest,
       workspaces,
       projects: snapshot.projects.filter((proj) => projectIds.has(proj.id)),
       agents,
@@ -1447,7 +1446,7 @@ export class AgentAccessService {
             (s) => s.agentId === p.agentId || (!!s.workspaceId && this.workspaceVisible(p, s.workspaceId)),
           )
         : [],
-      ...(canComputer && snapshot.computerSettings ? { computerSettings: snapshot.computerSettings } : {}),
+      ...(canComputer && computerSettings ? { computerSettings } : {}),
       terminals: canTerminal ? (snapshot.terminals ?? []).filter((t) => this.workspaceVisible(p, t.workspaceId)) : [],
       browserSessions: (snapshot.browserSessions ?? []).filter(
         (s) => s.agentId === p.agentId || (!!s.workspaceId && this.workspaceVisible(p, s.workspaceId)),
@@ -1974,16 +1973,13 @@ export class AgentAccessService {
       }
 
       case "computer.session.open": {
-        if (!isMainWritable || !principal.computerScope) {
+        if (!this.computerEnabled || !isMainWritable || !principal.computerScope) {
           return deny(
             "companion_scope_forbidden",
             "Computer control requires a writable Companion Main turn with Computer access",
           );
         }
-        if (
-          cmd.isolationMode === "allow_foreground" &&
-          (principal.computerScope.virtualDisplayOnly || principal.computerScope.isolationMode !== "allow_foreground")
-        ) {
+        if (cmd.isolationMode === "allow_foreground" && principal.computerScope.isolationMode !== "allow_foreground") {
           return deny(
             "companion_scope_forbidden",
             "Foreground Computer mode is not permitted by this Companion's Computer scope",
@@ -1999,7 +1995,7 @@ export class AgentAccessService {
       case "computer.session.update":
       case "computer.handoff.request":
       case "computer.handoff.cancel": {
-        if (!isMainWritable || !principal.computerScope) {
+        if (!this.computerEnabled || !isMainWritable || !principal.computerScope) {
           return deny(
             "companion_scope_forbidden",
             "Computer control requires a writable Companion Main turn with Computer access",
@@ -2179,7 +2175,7 @@ export class AgentAccessService {
       return isMainWritable;
     }
     if (path.startsWith("/api/computer/")) {
-      if (!isMainWritable || !principal.computerScope) return false;
+      if (!this.computerEnabled || !isMainWritable || !principal.computerScope) return false;
       if (
         path === "/api/computer/settings" ||
         path === "/api/computer/reconnect" ||
@@ -2213,9 +2209,11 @@ export class AgentAccessService {
     const projectIds = new Set(visibleWorkspaces.map((w) => w.projectId));
     const agents = isMain ? snapshot.agents.filter((a) => wsIds.has(a.workspaceId)) : [];
     const agentIds = new Set(agents.map((a) => a.id));
-    const canComputer = isMainWritable && Boolean(principal.computerScope);
+    const canComputer = this.computerEnabled && isMainWritable && Boolean(principal.computerScope);
+    const { computerSettings, ...rest } = snapshot;
     return {
-      ...snapshot,
+      ...rest,
+      ...(canComputer && computerSettings ? { computerSettings } : {}),
       workspaces: visibleWorkspaces,
       projects: snapshot.projects.filter((p) => projectIds.has(p.id)),
       agents,
@@ -2388,6 +2386,7 @@ export class AgentAccessService {
         return isMain && event.handoff.agentId === companionActorId;
       case "computer.session.upserted":
         return (
+          this.computerEnabled &&
           isMainWritable &&
           Boolean(principal.computerScope) &&
           (event.session.agentId === companionActorId ||
@@ -2395,9 +2394,14 @@ export class AgentAccessService {
               this.companionWorkspaceAccessFor(principal, event.session.workspaceId) !== "none"))
         );
       case "computer.session.removed":
-        return isMainWritable && Boolean(principal.computerScope);
+        return this.computerEnabled && isMainWritable && Boolean(principal.computerScope);
       case "computer.handoff.requested":
-        return isMainWritable && Boolean(principal.computerScope) && event.handoff.agentId === companionActorId;
+        return (
+          this.computerEnabled &&
+          isMainWritable &&
+          Boolean(principal.computerScope) &&
+          event.handoff.agentId === companionActorId
+        );
       case "schedule.upserted":
         return (
           isMain &&
@@ -2556,7 +2560,7 @@ export class AgentAccessService {
               : ["*"],
         depth: agentPrincipal ? agentPrincipal.depth : null,
         scopeFence: fence,
-        computerScope: companionPrincipal?.computerScope ?? null,
+        computerScope: this.computerEnabled ? (companionPrincipal?.computerScope ?? null) : null,
         specId: fence?.kind === "spec" ? (fence.specId ?? null) : null,
       },
       runtimeSurfaces: (() => {
@@ -2579,7 +2583,8 @@ export class AgentAccessService {
         const canSeeComputers = agentPrincipal
           ? this.canObserveComputer(agentPrincipal)
           : companionPrincipal
-            ? companionIsMain &&
+            ? this.computerEnabled &&
+              companionIsMain &&
               !isCompanionPrincipalReadOnly(companionPrincipal) &&
               Boolean(companionPrincipal.computerScope)
             : deviceGrant

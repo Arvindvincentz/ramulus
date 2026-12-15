@@ -1,6 +1,6 @@
 ---
 title: Ramulus Browser et contrôle Computer
-description: Automatisez des applications web grâce aux snapshots Browser gérés par le Host et pilotez des applications GUI natives sur des écrans virtuels HiDPI avec le pilote Rust Computer sous licence MIT.
+description: Automatisez les pages web avec Ramulus Browser et contrôlez les fenêtres et écrans existants avec Ramulus Computer.
 section: guides
 order: 5
 ---
@@ -13,11 +13,10 @@ Les Agents de codage ne s'arrêtent pas aux tests dans le terminal. Ramulus int�
 
 ## Ramulus Browser
 
-Le coordinateur Browser géré par le Host s'appuie sur trois moteurs dédiés selon votre environnement :
+Le Host utilise l’un des deux moteurs de navigateur suivants :
 
-- **`desktop_webview`** — Invités `<webview>` Electron isolés dans Desktop (partitions `persist:ramulus-browser-*`, preloads invités dépouillés, aucun accès Node) avec DevTools, inspection d'éléments en direct, découverte des serveurs de développement locaux et import de cookies/favoris.
+- **`desktop_bridge`** — Invités `<webview>` Electron isolés dans Desktop (partitions `persist:ramulus-browser-*`, preloads invités dépouillés, aucun accès Node) avec DevTools, inspection d'éléments en direct, découverte des serveurs de développement locaux et import de cookies/favoris.
 - **`headless_cdp`** — Sessions Chromium CDP rapides et isolées pour les serveurs sans écran, les contrôles d'interface automatisés, la télémétrie DOM/console/réseau et les captures d'écran.
-- **`virtual_display_cdp`** — Navigateur visuel complet sur écran virtuel pour vérifier visuellement les pages sans voler le focus de votre bureau principal.
 
 Fonctionnalités clés disponibles dans l'interface Workbench comme via le CLI `ramulus browser` :
 
@@ -28,9 +27,9 @@ Fonctionnalités clés disponibles dans l'interface Workbench comme via le CLI `
 
 **Ramulus Computer** (`native/computer/`, licence MIT, fork indépendant du cœur `libs/cua-driver/rust` de [`trycua/cua`](https://github.com/trycua/cua)) offre aux Agents et aux appareils distants appairés un contrôle structuré et sûr des applications natives macOS, Windows et Linux :
 
-- **Écrans virtuels HiDPI en priorité** : lancez des applications sur un écran virtuel isolé afin que les Agents travaillent en arrière-plan tandis que votre écran physique, votre clavier et votre souris restent totalement libres.
+- **Choisir la cible** : exécutez `ramulus computer targets --json` et vérifiez l’application, le titre et l’identifiant de la fenêtre. Ne choisissez un écran que pour partager tout son contenu.
 - **Saisie Accessibilité (AX) en arrière-plan d'abord** : inspectez les arbres d'accessibilité natifs et agissez via des jetons liés aux snapshots, des menus natifs ou des coordonnées de fenêtre exactes avant d'envisager toute saisie au premier plan.
-- **Diffusion média en direct à trois voies** : observez et pilotez votre bureau ou écran virtuel jusqu'à 120 FPS (H.264 / WebSocket / ABR HTTP) depuis Desktop, Web/H5 ou téléphone avec un **curseur gestuel mobile** dédié.
+- **Diffusion média en direct à trois voies** : observez et pilotez une fenêtre ou un écran jusqu'à 120 FPS (H.264 / WebSocket / ABR HTTP) depuis Desktop, Web/H5 ou téléphone avec un **curseur gestuel mobile** dédié.
 - **Garde-fous de sécurité stricts** :
   - Contrôle par bail humain/Agent (`ramulus computer control take` / `release`) avec protections `geometryEpoch`.
   - Blocage automatique des champs de mot de passe et données sensibles, et rideau de confidentialité de l'écran physique (activable uniquement par un humain).

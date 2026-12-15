@@ -19,7 +19,7 @@ order: 1
 - **一套统一多端 UI，手机与网页同样高度等同** — Desktop、平板、手机（iOS/Android）、Web/H5/PWA（`ramulus.app`）与 CLI 共用同一套 Host 与 `@ramulus/client` 契约。桌面端能力强大、功能完整；切到手机或平板浏览器同样不是“简陋遥控器”，可以**秒级审批权限与提问、直接浏览工作区文件、多格式渲染预览（代码/Markdown/文档/HTML & React 产物）、直接交互沙箱 GenUI 卡片、完整审阅 Git Diff 代码变更，并随时发起与调度编排 Agent**。
 - **递归式 Agent 调度、自动化与全程可视性** — 以 `Project → Workspace / Worktree → Agent` 组织并行工程，支持**递归式子 Agent 委派**、DAG 依赖在 **Coordination Graph** 实时可视化、原生或跨执行器分叉（Fork）、跨 Host 委派，以及关闭窗口依然持续运行的 **Plans** 定时与 Webhook 自动化，让每次调用、审批与改动轨迹清晰透明。
 - **克制细腻的 UI/UX 与 Generative UI（GenUI）探索** — Alabaster 亮色与 Obsidian 深色双外观、6 套精心调校的 OKLCH 配色、自适应桌面与触控手势体系，并在对话流内支持沙箱 **Generative UI（GenUI）** 交互卡片，让 Agent 直接在电脑、平板与手机上输出可交互的图表、方案对比与确认表单。
-- **内置浏览器与虚拟桌面闭环** — 通过 **Ramulus Browser**（`@eN` 快照、Co-Pilot 与移动端画布接管）检查操作 Web 应用；通过 MIT 开源 Rust 驱动 **Ramulus Computer** 在虚拟 HiDPI 屏上后台驱动原生桌面应用。
+- **内置浏览器与电脑控制** — 通过 **Ramulus Browser**（`@eN` 快照、Co-Pilot 与移动端画布接管）检查操作 Web 应用；通过 MIT 开源 Rust 驱动 **Ramulus Computer** 操作已有窗口与显示器。
 - **现在就能自部署打通多 Client × 多 Host，云端调度持续演进** — 代码、SQLite 状态（`host.db`）和系统钥匙串保护的 `SecretVault` 始终由你本地掌控；跨设备访问自动按 **局域网（LAN / Bonjour）→ Tailscale → 自建 Noise E2EE Relay** 择优加密传输，中继节点全程零明文。
 
 ## 快速导航

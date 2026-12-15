@@ -2247,7 +2247,7 @@ if (gotSingleInstanceLock) {
       setImmediate(() => app.quit());
     }, 3_800);
     forceQuitTimer.unref();
-    // Close active Computer sessions (virtual displays & streams) strictly before stopping
+    // Close active Computer sessions and streams strictly before stopping
     // the embedded daemon so Host cleanup RPCs never race with daemon teardown.
     void Promise.allSettled([
       activeBrowserBridge ? activeBrowserBridge.close().catch(() => {}) : Promise.resolve(),

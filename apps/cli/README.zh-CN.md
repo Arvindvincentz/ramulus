@@ -39,13 +39,15 @@ Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录�
 
 ## 电脑控制输入
 
+运行 `ramulus computer targets --json`，核对应用和窗口 ID，再用 `ramulus computer session open <targetId> --lifecycle task --isolation background_only --json` 创建会话。使用返回的 ID 检查窗口、交接或关闭会话。目标不存在时应报错，不能改用主屏。
+
 持有 `computer.control` 权限的操作者或已配对设备可通过 `ramulus computer control take <target> --json` 获取单个目标的控制租约，并将返回的 `sessionId` 与 `id` 传给底层输入命令（例如 `ramulus computer type <sessionId> --lease-id <id> --text "Hello"`）。完成后运行 `ramulus computer control release <sessionId> --lease-id <id>` 释放控制权。Agent 可继续在不传租约 ID 的情况下使用输入命令，由 Host 按其权限策略自动申请租约。
 
 Linux 下的后台输入取决于目标应用支持的输入通道；当终端模拟器拒绝后台 GUI 输入时，请改用 `ramulus terminal` 执行 shell 命令。
 
 ## 录屏
 
-在 macOS 上，先通过 `ramulus computer status --json` 确认 `data.capabilities.targetedRecording`。从 `ramulus computer targets --json` 中选取准确的 ID，或使用已有会话。主屏为 `primary`，其他实体屏或虚拟屏为 `display:<id>`，窗口为 `window:<id>`。
+在 macOS 上，先通过 `ramulus computer status --json` 确认 `data.capabilities.targetedRecording`。从 `ramulus computer targets --json` 中选取准确的 ID，或使用已有会话。主屏为 `primary`，其他已连接的屏幕为 `display:<id>`，窗口为 `window:<id>`。
 
 ```sh
 ramulus computer record start display:2 --fps 60 --quality high --output /path/to/demo.mp4 --json

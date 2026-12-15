@@ -1759,7 +1759,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   terminalWsRef = terminalWs;
-  browser.attachComputer(computer);
   computer.attachMediaBroker(mediaBroker);
   agentAccess.setCompanionLifecycleHooks({
     onCompanionTurnInactive: (companionId) => {
@@ -1791,7 +1790,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         tags.push("browser:ready");
         if (br.desktopBridge) tags.push("browser:desktop-bridge");
         if (br.headless) tags.push("browser:headless");
-        if (br.virtualDisplay) tags.push("browser:virtual-display");
       }
       return tags;
     },

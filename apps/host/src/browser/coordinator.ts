@@ -30,7 +30,6 @@ import {
   type BrowserConsoleEntry,
   type BrowserCustomViewport,
   type BrowserDiscoveredServer,
-  type BrowserEscalateResult,
   type BrowserEvalResult,
   type BrowserHandoffKind,
   type BrowserHandoffState,
@@ -62,7 +61,6 @@ import {
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 import type { AgentPrincipal } from "../application/agents/access.ts";
 import type { CommandStore } from "../application/ports.ts";
-import type { ComputerActor, ComputerCoordinator } from "../computer/coordinator.ts";
 import { newId } from "../util/ids.ts";
 import { DevServerDiscovery } from "./dev-servers.ts";
 import {
@@ -72,7 +70,6 @@ import {
   type BrowserScreencastFrame,
   DesktopBrowserBridgeDriver,
   HeadlessCdpDriver,
-  VirtualDisplayCdpDriver,
 } from "./driver.ts";
 import { browserLiveFrames } from "./live-frames.ts";
 import { buildBrowserSettleScript } from "./snapshot-script.ts";
@@ -238,9 +235,7 @@ export class BrowserCoordinator {
   private readonly now: () => number;
   private readonly desktopBridge: BrowserDriver;
   private readonly headlessDriver: BrowserDriver;
-  private readonly virtualDisplayDriver: BrowserDriver;
   private readonly devServers: DevServerDiscovery;
-  private computer: ComputerCoordinator | null = null;
 
   private readonly leases = new Map<string, ActiveBrowserLease>();
   private readonly activeBackends = new Map<string, BrowserDriver>();
@@ -266,7 +261,6 @@ export class BrowserCoordinator {
         ...(options.desktopDataDir !== undefined ? { desktopDataDir: options.desktopDataDir } : {}),
       });
     this.headlessDriver = options.headlessDriver ?? new HeadlessCdpDriver({ dataDir: options.dataDir });
-    this.virtualDisplayDriver = new VirtualDisplayCdpDriver({ dataDir: options.dataDir });
     this.devServers = new DevServerDiscovery({
       ...(options.excludeServerPorts ? { excludePorts: options.excludeServerPorts } : {}),
     });
@@ -275,26 +269,19 @@ export class BrowserCoordinator {
     }
   }
 
-  attachComputer(computer: ComputerCoordinator): void {
-    this.computer = computer;
-  }
-
   /** Fast O(1) cached readiness hint for L0 RamulusEnvContext & HostCapacitySnapshot. */
   cachedReadiness(): {
     ready: boolean;
     backend: BrowserBackendKind;
     desktopBridge: boolean;
     headless: boolean;
-    virtualDisplay: boolean;
   } {
-    const virtualDisplay = this.lastHeadlessReady && (this.computer?.capacityTags().length ?? 0) > 0;
     if (this.lastDesktopReady) {
       return {
         ready: true,
         backend: "desktop_bridge",
         desktopBridge: true,
         headless: this.lastHeadlessReady,
-        virtualDisplay,
       };
     }
     if (this.lastHeadlessReady) {
@@ -303,10 +290,9 @@ export class BrowserCoordinator {
         backend: "headless_cdp",
         desktopBridge: false,
         headless: true,
-        virtualDisplay,
       };
     }
-    return { ready: false, backend: "unavailable", desktopBridge: false, headless: false, virtualDisplay: false };
+    return { ready: false, backend: "unavailable", desktopBridge: false, headless: false };
   }
 
   async status(signal?: AbortSignal): Promise<BrowserStatus> {
@@ -316,7 +302,6 @@ export class BrowserCoordinator {
     ]);
     this.lastDesktopReady = desktopConnected;
     this.lastHeadlessReady = headlessAvailable;
-    const virtualDisplayAvailable = headlessAvailable && (this.computer?.capacityTags().length ?? 0) > 0;
     const backend: BrowserBackendKind = desktopConnected
       ? "desktop_bridge"
       : headlessAvailable
@@ -330,7 +315,6 @@ export class BrowserCoordinator {
       backend,
       desktopBridgeConnected: desktopConnected,
       headlessAvailable,
-      virtualDisplayAvailable,
       headlessExecutable,
       activeSessions,
       message:
@@ -424,7 +408,6 @@ export class BrowserCoordinator {
       if (
         activeDriver &&
         idleMs >= hibernateAfterMs &&
-        s.backend !== "virtual_display_cdp" &&
         (activeDriver.kind === "headless_cdp" || s.ownerKind === "agent")
       ) {
         await this.releaseActiveDriver(s.id);
@@ -460,7 +443,6 @@ export class BrowserCoordinator {
       if (this.activeBackends.has(s.id) || (s.state !== "hibernated" && s.state !== "idle")) {
         const safe = (s.profileId || "default").replace(/[^a-z0-9_-]/gi, "_").slice(0, 32) || "default";
         activeProfileIds.add(safe);
-        activeProfileIds.add(`${safe}-vd`);
       }
     }
     const prunedProfiles: string[] = [];
@@ -499,26 +481,10 @@ export class BrowserCoordinator {
     signal?: AbortSignal,
     preferred?: BrowserBackendKind | "auto",
   ): Promise<BrowserDriver> {
-    const effectivePreferred: BrowserBackendKind | undefined =
+    const effectivePreferred =
       preferred === "auto"
         ? undefined
-        : (preferred ??
-          (session.backend === "virtual_display_cdp" || session.backend === "headless_cdp"
-            ? session.backend
-            : undefined));
-    if (effectivePreferred === "virtual_display_cdp") {
-      if (await this.virtualDisplayDriver.isAvailable(signal).catch(() => false)) {
-        this.activeBackends.set(session.id, this.virtualDisplayDriver);
-        return this.virtualDisplayDriver;
-      }
-      if (preferred === "virtual_display_cdp") {
-        throw new BrowserError(
-          503,
-          "virtual_display_browser_unavailable",
-          "Chrome/Chromium executable not found for virtual_display_cdp backend.",
-        );
-      }
-    }
+        : (preferred ?? (session.backend === "headless_cdp" ? session.backend : undefined));
     if (effectivePreferred === "desktop_bridge") {
       if (await this.desktopBridge.isAvailable(signal).catch(() => false)) {
         this.lastDesktopReady = true;
@@ -772,16 +738,6 @@ export class BrowserCoordinator {
     this.repo.write(() => this.repo.saveBrowserSession(session));
 
     // When opened programmatically (e.g. by Agent/Companion/CLI) with a URL, immediately drive the backend so it is ready.
-    if (input.backend === "virtual_display_cdp") {
-      try {
-        const escalated = await this.escalateToVirtualDisplay(session.id, {}, actor, signal);
-        return escalated.session;
-      } catch (err) {
-        this.repo.write(() => this.repo.deleteBrowserSession(session.id));
-        if (err instanceof BrowserError) throw err;
-        throw new BrowserError(503, "browser_unavailable", err instanceof Error ? err.message : String(err));
-      }
-    }
     const hasExplicitBackend = Boolean(input.backend && input.backend !== "auto");
     if (!input.lazy && (isAutonomousBrowserActor(actor) || url || hasExplicitBackend)) {
       const explicitBackend: BrowserBackendKind | undefined =
@@ -883,9 +839,6 @@ export class BrowserCoordinator {
       throw new BrowserError(403, "human_only", "Syncing renderer browser state is restricted to UI clients");
     }
     const session = this.getSession(sessionId, actor);
-    // A debounced mirror from the previous Desktop guest can arrive after escalation.
-    // Its URL, profile and backend are no longer authoritative.
-    if (session.backend === "virtual_display_cdp") return session;
     const nextUrl = patch.url !== undefined ? sanitizeBrowserUrl(patch.url) : session.url;
     const now = this.now();
     const nextState =
@@ -1556,122 +1509,6 @@ export class BrowserCoordinator {
     );
     const dir = join(this.dataDir, "browser-profiles", id.replace(/[^a-z0-9_-]/gi, "_"));
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-  }
-
-  async escalateToVirtualDisplay(
-    sessionId: string,
-    options: { width?: number; height?: number; scale?: number },
-    actor: BrowserActor,
-    signal?: AbortSignal,
-  ): Promise<BrowserEscalateResult> {
-    const session = this.getSession(sessionId, actor);
-    const sid = session.id;
-    this.assertCanAct(actor);
-    if (isAutonomousBrowserActor(actor)) this.assertHandoffResolved(session);
-    // Avoid allocating a duplicate virtual display if already escalated and live.
-    if (
-      session.backend === "virtual_display_cdp" &&
-      session.computerSessionId &&
-      this.activeBackends.get(sid) === this.virtualDisplayDriver &&
-      this.virtualDisplayDriver.hasLiveSession?.(sid)
-    ) {
-      return {
-        session,
-        computerSessionId: session.computerSessionId,
-        virtualDisplayId: session.virtualDisplayId ?? null,
-      };
-    }
-    if (!(await this.virtualDisplayDriver.isAvailable(signal).catch(() => false))) {
-      throw new BrowserError(
-        503,
-        "virtual_display_browser_unavailable",
-        "Chrome/Chromium executable not found for virtual-display browser escalation",
-      );
-    }
-    if (!this.computer) {
-      throw new BrowserError(
-        503,
-        "computer_unavailable",
-        "Computer service is not connected for virtual display escalation",
-      );
-    }
-    const compActor: ComputerActor = {
-      kind: actor.kind,
-      actorId: actor.actorId,
-      deviceGrant: actor.deviceGrant ?? null,
-      agentPrincipal: actor.agentPrincipal ?? null,
-      companionPrincipal: actor.companionPrincipal ?? null,
-    };
-    const systemCompActor: ComputerActor = { kind: "local-operator", actorId: "system" };
-    if (session.computerSessionId) {
-      await this.computer.closeSession(session.computerSessionId, systemCompActor).catch(() => {});
-    }
-    const compSession = await this.computer.openSession(
-      {
-        targetId: "virtual_display",
-        workspaceId: session.workspaceId,
-        agentId: session.agentId,
-        customTitle: session.customTitle || session.title || "Browser Virtual Display",
-        lifecycle: session.lifecycle,
-        createVirtualDisplay: {
-          width: options.width ?? 1440,
-          height: options.height ?? 900,
-          scale: options.scale ?? 2,
-          name: `Browser · ${session.name || sid.slice(-5)}`,
-        },
-      },
-      compActor,
-      signal,
-    );
-    const prevDriver = this.activeBackends.get(sid);
-    if (prevDriver && prevDriver !== this.virtualDisplayDriver) {
-      await prevDriver.closeSession(sid).catch(() => {});
-    }
-    this.activeBackends.set(sid, this.virtualDisplayDriver);
-    let nav: BrowserDriverNavResult;
-    try {
-      nav = await this.virtualDisplayDriver.ensureSession(
-        sid,
-        {
-          profileId: session.profileId,
-          ...(session.url ? { url: session.url } : {}),
-          viewport: {
-            viewport: session.viewport,
-            customViewport: session.customViewport,
-            rotated: session.rotated,
-            appearance: session.appearance,
-            zoom: session.zoom,
-          },
-          windowBounds: compSession.target.bounds,
-        },
-        signal,
-      );
-    } catch (err) {
-      await this.virtualDisplayDriver.closeSession(sid).catch(() => {});
-      // Never re-register an already closed prevDriver; leaving activeBackends empty lets the next
-      // operation cleanly re-attach if the session still exists.
-      this.activeBackends.delete(sid);
-      await this.computer.closeSession(compSession.id, systemCompActor).catch(() => {});
-      throw err;
-    }
-    const updated = this.applyNavPatch(sid, {
-      ...nav,
-      backend: "virtual_display_cdp",
-      computerSessionId: compSession.id,
-      virtualDisplayId: compSession.target.displayId ?? null,
-      state: nav.url ? "ready" : "idle",
-    });
-    // Cross-link Computer session back to this Browser session for 1-click DOM attachment.
-    try {
-      this.computer.attachBrowser(compSession.id, sid, compActor);
-    } catch {
-      // non-fatal
-    }
-    return {
-      session: updated,
-      computerSessionId: compSession.id,
-      virtualDisplayId: compSession.target.displayId ?? null,
-    };
   }
 
   emergencyStop(sessionId: string, reason: string | undefined, actor: BrowserActor): BrowserSession {
@@ -2388,17 +2225,7 @@ export class BrowserCoordinator {
     this.activeBackends.delete(sid);
     this.snapshotRevisions.delete(sid);
     this.lastActivityBySession.delete(sid);
-    const ops: Array<Promise<unknown>> = [
-      (driver ? driver.closeSession(sid) : this.desktopBridge.closeSession(sid)).catch(() => {}),
-    ];
-    if (session.computerSessionId && this.computer) {
-      ops.push(
-        this.computer
-          .closeSession(session.computerSessionId, { kind: "local-operator", actorId: "system" })
-          .catch(() => {}),
-      );
-    }
-    await Promise.allSettled(ops);
+    await (driver ?? this.desktopBridge).closeSession(sid).catch(() => {});
   }
 
   async closeSession(sessionId: string, actor: BrowserActor): Promise<void> {
@@ -2507,11 +2334,7 @@ export class BrowserCoordinator {
     this.snapshotRevisions.clear();
     this.agentActionTimestamps.clear();
     this.lastActivityBySession.clear();
-    await Promise.allSettled([
-      this.desktopBridge.shutdown(),
-      this.headlessDriver.shutdown(),
-      this.virtualDisplayDriver.shutdown(),
-    ]);
+    await Promise.allSettled([this.desktopBridge.shutdown(), this.headlessDriver.shutdown()]);
   }
 
   // ── Internal helpers ──

@@ -1725,9 +1725,9 @@ async fn serve_claimed_socket_with_media(
         }
     }
 
-    // Stop active streams & rescue windows from any driver-created virtual displays within 3s.
+    // Stop active streams within 3s.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), stream_engine.close_all()).await;
-    crate::v2_backend::restore_platform_virtual_displays_on_exit();
+    crate::v2_backend::clear_privacy_curtains_on_exit();
 
     // Accepted connections may still own SDK/session state after the listener
     // stops. Abort and join them before tearing down the SDK runtime.
@@ -2575,7 +2575,7 @@ async fn serve_claimed_socket_with_media(
     }
 
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), stream_engine.close_all()).await;
-    crate::v2_backend::restore_platform_virtual_displays_on_exit();
+    crate::v2_backend::clear_privacy_curtains_on_exit();
 
     // Accepted connections may still own SDK/session state after the listener
     // stops. Abort and join them before tearing down the SDK runtime.

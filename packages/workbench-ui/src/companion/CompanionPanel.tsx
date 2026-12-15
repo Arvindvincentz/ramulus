@@ -77,12 +77,7 @@ import {
 } from "./use-companion.ts";
 
 const EMPTY_COMPUTER_SESSIONS: readonly ComputerSession[] = [];
-const COMPUTER_ISOLATION_MODES: readonly ComputerIsolationMode[] = [
-  "smart",
-  "virtual_display",
-  "background_only",
-  "allow_foreground",
-];
+const COMPUTER_ISOLATION_MODES: readonly ComputerIsolationMode[] = ["background_only", "allow_foreground"];
 
 function useActiveCompanion(): CompanionSummary | null {
   const { selectedCompanion, primaryCompanion } = useCompanionsDirectory();
@@ -2128,11 +2123,7 @@ function CompanionComputerPane({ companion }: { companion: CompanionSummary }) {
                 aria-checked={Boolean(scope)}
                 aria-label={t("companion.computer.scopeTitle")}
                 disabled={busy || !config}
-                onClick={() =>
-                  void updateScope(
-                    scope ? null : ComputerScope.parse({ isolationMode: "smart", blockPasswordFields: true }),
-                  )
-                }
+                onClick={() => void updateScope(scope ? null : ComputerScope.parse({ blockPasswordFields: true }))}
               />
             </div>
 

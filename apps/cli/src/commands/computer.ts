@@ -9,6 +9,7 @@ import {
   ComputerHandoffKind,
   ComputerInputAction,
   type ComputerModifierKey,
+  ComputerOpenSession,
   type ComputerPointerButton,
   ComputerRecordingOptions,
   type ComputerSession,
@@ -219,6 +220,16 @@ function needTargetArg(parsed: ParsedArgs, args: readonly string[], usage: strin
       exitCode: EXIT_USAGE,
       code: "missing_argument",
       message: `Usage: ${usage}`,
+    });
+  }
+  if (!ComputerOpenSession.shape.targetId.safeParse(id).success) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_target",
+      message: cliText(
+        "Select an existing window or display with `ramulus computer targets --json`.",
+        "请运行 `ramulus computer targets --json` 并选择已有窗口或显示器。",
+      ),
     });
   }
   return id;
@@ -432,7 +443,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "targets",
-    summary: "List observable windows, displays, and virtual displays",
+    summary: "List observable windows and displays",
     usage: "ramulus computer targets [--app <name>] [--display <id>] [--json]",
     flags: [
       { name: "app", type: "string", description: "Filter targets by application name" },
@@ -459,150 +470,6 @@ export function registerComputerCommands(registry: CommandRegistry): void {
                   `${t.id.padEnd(20)} [${t.kind}] ${t.label} (epoch=${t.geometryEpoch}, bg=${t.backgroundCapable})`,
               )
               .join("\n") || "No targets.",
-        };
-      } finally {
-        target.close();
-      }
-    },
-  });
-
-  // 3. display create|list|resize|remove
-  registry.register({
-    family: "computer",
-    subcommand: "display list",
-    summary: "List active virtual displays",
-    usage: "ramulus computer display list [--json]",
-    requiredCapabilities: ["computer.display"],
-    handler: async ({ parsed, env }) => {
-      const target = await resolveComputerTarget(parsed, env);
-      try {
-        const list = await runComputer(() => target.client.computer.displays.list());
-        return {
-          data: list,
-          renderText: () =>
-            list.map((d) => `${d.displayId}  ${d.name}  ${d.width}x${d.height}@${d.scale}x`).join("\n") ||
-            "No virtual displays.",
-        };
-      } finally {
-        target.close();
-      }
-    },
-  });
-
-  registry.register({
-    family: "computer",
-    subcommand: "display create",
-    summary: "Create an isolated virtual display (supports HiDPI --scale 2)",
-    usage: "ramulus computer display create [--width 1440] [--height 900] [--scale 2] [--name <label>] [--json]",
-    flags: [
-      { name: "width", type: "integer", description: "Logical width in pixels (default 1440)" },
-      { name: "height", type: "integer", description: "Logical height in pixels (default 900)" },
-      { name: "scale", type: "integer", description: "Backing scale factor: 1 or 2 (HiDPI)" },
-      { name: "name", type: "string", description: "Optional display name" },
-    ],
-    mutating: true,
-    requiredCapabilities: ["computer.display"],
-    handler: async ({ parsed, env }) => {
-      const width = flagInt(parsed, "width") ?? 1440;
-      const height = flagInt(parsed, "height") ?? 900;
-      const scale = flagInt(parsed, "scale");
-      if (scale !== undefined && scale !== 1 && scale !== 2) {
-        throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_flag", message: "--scale must be 1 or 2" });
-      }
-      const name = flagStr(parsed, "name");
-      const target = await resolveComputerTarget(parsed, env);
-      try {
-        const created = await runComputer(() =>
-          target.client.computer.displays.create({
-            width,
-            height,
-            ...(scale !== undefined ? { scale } : {}),
-            ...(name ? { name } : {}),
-          }),
-        );
-        return {
-          data: created,
-          renderText: () =>
-            `display ${created.displayId} (${created.name}) ${created.width}x${created.height}@${created.scale}x`,
-        };
-      } finally {
-        target.close();
-      }
-    },
-  });
-
-  registry.register({
-    family: "computer",
-    subcommand: "display resize",
-    summary: "Resize an existing virtual display",
-    usage: "ramulus computer display resize <displayId> --width <w> --height <h> [--scale 1|2] [--json]",
-    flags: [
-      { name: "id", type: "integer", description: "Virtual display ID" },
-      { name: "width", type: "integer", required: true, description: "New logical width in pixels" },
-      { name: "height", type: "integer", required: true, description: "New logical height in pixels" },
-      { name: "scale", type: "integer", description: "Optional backing scale factor: 1 or 2" },
-    ],
-    mutating: true,
-    requiredCapabilities: ["computer.display"],
-    handler: async ({ parsed, args, env }) => {
-      const rawId = args[0] ?? flagStr(parsed, "id", "display");
-      const displayId = rawId ? Number.parseInt(rawId, 10) : Number.NaN;
-      const width = flagInt(parsed, "width");
-      const height = flagInt(parsed, "height");
-      const scale = flagInt(parsed, "scale");
-      if (scale !== undefined && scale !== 1 && scale !== 2) {
-        throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_flag", message: "--scale must be 1 or 2" });
-      }
-      if (!Number.isInteger(displayId) || !width || !height) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "missing_argument",
-          message: "Usage: ramulus computer display resize <displayId> --width <w> --height <h> [--scale 1|2]",
-        });
-      }
-      const target = await resolveComputerTarget(parsed, env);
-      try {
-        const updated = await runComputer(() =>
-          target.client.computer.displays.resize(displayId, {
-            width,
-            height,
-            ...(scale !== undefined ? { scale } : {}),
-          }),
-        );
-        return {
-          data: updated,
-          renderText: () =>
-            `Resized display ${updated.displayId} to ${updated.width}x${updated.height}@${updated.scale}x`,
-        };
-      } finally {
-        target.close();
-      }
-    },
-  });
-
-  registry.register({
-    family: "computer",
-    subcommand: "display remove",
-    summary: "Remove a virtual display (restores surviving windows first)",
-    usage: "ramulus computer display remove <displayId> [--json]",
-    mutating: true,
-    requiredCapabilities: ["computer.display"],
-    handler: async ({ parsed, args, env }) => {
-      const rawId = args[0] ?? flagStr(parsed, "id", "display");
-      const displayId = rawId ? Number.parseInt(rawId, 10) : Number.NaN;
-      if (!Number.isInteger(displayId)) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "missing_argument",
-          message: "Usage: ramulus computer display remove <displayId>",
-        });
-      }
-      const target = await resolveComputerTarget(parsed, env);
-      try {
-        await runComputer(() => target.client.computer.displays.remove(displayId));
-        return {
-          data: { displayId, removed: true },
-          renderText: () => `Removed display ${displayId}`,
         };
       } finally {
         target.close();
@@ -692,7 +559,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "display launch",
-    summary: "Launch an app or open a URL directly onto a virtual display without stealing foreground focus",
+    summary: "Launch an app or open a URL on an existing display",
     usage: "ramulus computer display launch <displayId> [--app <name>] [--url <url>] [--json]",
     flags: [
       { name: "app", type: "string", description: "Application name or bundle ID (e.g. Safari, Visual Studio Code)" },
@@ -719,7 +586,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             throw new CliError({
               exitCode: EXIT_ERROR,
               code: "unsupported",
-              message: "Launching apps on virtual displays is not supported by this Host",
+              message: "Launching apps on a display is not supported by this Host",
             });
           }
           return target.client.computer.displays.launch(displayId, {
@@ -732,26 +599,6 @@ export function registerComputerCommands(registry: CommandRegistry): void {
           renderText: () =>
             `Launched ${res.launched} on display ${res.displayId} (moved=${res.movedToDisplay}${res.windowId ? `, wid=${res.windowId}` : ""})`,
         };
-      } finally {
-        target.close();
-      }
-    },
-  });
-
-  registry.register({
-    family: "computer",
-    subcommand: "cursor rescue",
-    summary: "Return the physical mouse cursor to the primary display if stuck on a virtual display",
-    usage: "ramulus computer cursor rescue [--json]",
-    mutating: true,
-    requiredCapabilities: ["computer.observe"],
-    handler: async ({ parsed, env }) => {
-      const target = await resolveComputerTarget(parsed, env);
-      try {
-        const res = await runComputer(async () =>
-          target.client.computer.rescueCursor ? target.client.computer.rescueCursor() : { rescued: false },
-        );
-        return { data: res, renderText: () => `rescued=${res.rescued}` };
       } finally {
         target.close();
       }
@@ -1881,47 +1728,33 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "session open",
-    summary: "Explicitly open (or reuse) a Computer session bound to a target or new virtual display",
+    summary: "Open a Computer session for an existing window or display",
     usage:
-      "ramulus computer session open [targetId] [--create-virtual-display] [--width 1440] [--height 900] [--scale 2] [--display-name <label>] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--isolation smart|background_only|virtual_display|allow_foreground] [--json]",
+      "ramulus computer session open <targetId> [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--isolation background_only|allow_foreground] [--json]",
     flags: [
-      { name: "create-virtual-display", type: "boolean", description: "Create a dedicated HiDPI virtual display" },
-      { name: "width", type: "integer", description: "Virtual display logical width (default 1440)" },
-      { name: "height", type: "integer", description: "Virtual display logical height (default 900)" },
-      { name: "scale", type: "integer", description: "Virtual display scale: 1 or 2 (HiDPI)" },
-      { name: "display-name", type: "string", description: "Optional virtual display label" },
       { name: "workspace", type: "string", description: "Workspace ID (defaults to RAMULUS_WORKSPACE_ID)" },
       { name: "name", type: "string", description: "Logical session name" },
-      { name: "reuse", type: "boolean", description: "Reuse an existing live session with matching --name or target" },
+      { name: "reuse", type: "boolean", description: "Reuse a live session with the same --name and target" },
       { name: "title", type: "string", description: "Custom display title" },
       { name: "lifecycle", type: "string", description: "task | workspace" },
       { name: "quality", type: "string", description: "auto | sharp | smooth | saver" },
       {
         name: "isolation",
         type: "string",
-        description: "smart | background_only | virtual_display | allow_foreground",
+        description: "background_only | allow_foreground",
       },
     ],
     mutating: true,
     requiredCapabilities: ["computer.observe"],
     handler: async ({ parsed, args, env }) => {
-      const createVd = flagBool(parsed, "create-virtual-display");
-      const targetId = createVd
-        ? (args[0] ?? flagStr(parsed, "target", "id") ?? "virtual:new")
-        : needTargetArg(parsed, args, "ramulus computer session open <targetId> | --create-virtual-display");
-      const vdWidth = flagInt(parsed, "width");
-      const vdHeight = flagInt(parsed, "height");
-      const vdScale = flagInt(parsed, "scale");
-      const vdName = flagStr(parsed, "display-name");
-      if (vdScale !== undefined && vdScale !== 1 && vdScale !== 2) {
-        throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_flag", message: "--scale must be 1 or 2" });
-      }
+      const targetId = needTargetArg(parsed, args, "ramulus computer session open <targetId>");
       const workspaceId = flagStr(parsed, "workspace") ?? env.RAMULUS_WORKSPACE_ID ?? null;
       const name = flagStr(parsed, "name");
       const customTitle = flagStr(parsed, "title");
       const lifecycle = flagStr(parsed, "lifecycle");
       const quality = flagStr(parsed, "quality");
-      const isolation = flagStr(parsed, "isolation");
+      const requestedIsolation = flagStr(parsed, "isolation");
+      const isolation = requestedIsolation === "smart" ? "background_only" : requestedIsolation;
       if (lifecycle !== undefined && lifecycle !== "task" && lifecycle !== "workspace") {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1942,17 +1775,11 @@ export function registerComputerCommands(registry: CommandRegistry): void {
           message: "--quality must be auto, sharp, smooth, or saver",
         });
       }
-      if (
-        isolation !== undefined &&
-        isolation !== "smart" &&
-        isolation !== "background_only" &&
-        isolation !== "virtual_display" &&
-        isolation !== "allow_foreground"
-      ) {
+      if (isolation !== undefined && isolation !== "background_only" && isolation !== "allow_foreground") {
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "invalid_flag",
-          message: "--isolation must be smart, background_only, virtual_display, or allow_foreground",
+          message: "--isolation must be background_only or allow_foreground",
         });
       }
       const target = await resolveComputerTarget(parsed, env);
@@ -1967,16 +1794,6 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             ...(flagBool(parsed, "reuse") ? { reuse: true } : {}),
             ...(quality ? { qualityPreset: quality } : {}),
             ...(isolation ? { isolationMode: isolation } : {}),
-            ...(createVd
-              ? {
-                  createVirtualDisplay: {
-                    ...(vdWidth !== undefined ? { width: vdWidth } : {}),
-                    ...(vdHeight !== undefined ? { height: vdHeight } : {}),
-                    ...(vdScale !== undefined ? { scale: vdScale } : {}),
-                    ...(vdName ? { name: vdName } : {}),
-                  },
-                }
-              : {}),
           }),
         );
         return {
@@ -2073,7 +1890,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "session close",
-    summary: "Close a Computer session and clean up any Agent-owned virtual display",
+    summary: "Close a Computer session and release its streams and control lease",
     usage: "ramulus computer session close <sessionId> [--json]",
     mutating: true,
     requiredCapabilities: ["computer.observe"],
