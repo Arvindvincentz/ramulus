@@ -1,5 +1,6 @@
 import { RAMULUS_URLS } from "@ramulus/core";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { formatNumber, type Locale } from "@ramulus/i18n/runtime";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
@@ -11,6 +12,22 @@ import { useShell } from "./context.ts";
 
 const noSubscription = () => () => {};
 const noStatus = () => null;
+
+function formatSize(value: number, locale: Locale, rate = false) {
+  const [unit, divisor] =
+    value >= 1e9
+      ? (["gigabyte", 1e9] as const)
+      : value >= 1e6
+        ? (["megabyte", 1e6] as const)
+        : value >= 1e3
+          ? (["kilobyte", 1e3] as const)
+          : (["byte", 1] as const);
+  return formatNumber(value / divisor, locale, {
+    style: "unit",
+    unit: rate ? `${unit}-per-second` : unit,
+    maximumFractionDigits: 1,
+  });
+}
 
 export function useWebUpdate() {
   const updates = useShell().platform.webUpdates;
@@ -37,6 +54,7 @@ export function ReleaseNotes({ version, hosted }: { version?: string; hosted?: H
 export function UpdateNotice({
   placement,
   desktopStatus,
+  checkAgain,
   slot,
   hidden = false,
 }: {
@@ -44,6 +62,7 @@ export function UpdateNotice({
   slot?: HTMLSpanElement | null;
   hidden?: boolean;
   desktopStatus?: DesktopUpdateStatus | null;
+  checkAgain?: ReactNode;
 }) {
   const api = useShell();
   const t = useT();
@@ -53,6 +72,7 @@ export function UpdateNotice({
   const locale = language.startsWith("zh") ? "zh-CN" : "en";
   const updater = api.platform.desktop?.updater;
   const [notice, setDesktop] = useState<DesktopUpdateStatus | null>(null);
+  const [deferredRelease, setDeferredRelease] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   const [installFailed, setInstallFailed] = useState(false);
   const dirty = useAnyDirtyFileSession();
@@ -98,15 +118,28 @@ export function UpdateNotice({
   const failed = installFailed || web?.state === "applyFailed" || desktop?.downloadFailed;
   const canDefer = web ? !web.deferred && hosted?.level !== "quiet" : desktop?.shouldNotify !== false;
   const title = downloading
-    ? t("updater.downloading", { percent: progress })
+    ? t("updater.transferring")
     : important
       ? t("updater.important")
       : offered
-        ? t("updater.available", { version })
+        ? t("updater.newVersion")
         : t("updater.ready");
-
-  const release = web?.release ?? (ready ? `${desktop.channel}:${version}:${desktop.urgency}:${desktop.state}` : null);
+  const label = downloading ? t("updater.downloading", { percent: progress }) : title;
+  const releaseKey = desktop ? `${desktop.channel}:${version}:${desktop.urgency}` : null;
+  const release = web?.release ?? (ready ? releaseKey : null);
   const collapsed = release && release === minimized;
+  const deferredHere = settings && !web && deferredRelease === releaseKey && !canDefer;
+  const warnDirty = dirty && !offered && !downloading;
+  const phase = failed ? "failed" : downloading ? "downloading" : offered ? "available" : "ready";
+  const size = offered && desktop.downloadBytes ? formatSize(desktop.downloadBytes, language) : null;
+  const transfer = downloading ? desktop.transfer : null;
+  const effect = web
+    ? t("updater.webEffect")
+    : desktop?.installOnQuit
+      ? t("updater.onQuit")
+      : offered || downloading
+        ? t("updater.downloadHint")
+        : t("updater.desktopEffect");
 
   // A routine reminder can shrink, but never disappear while it is being read or acted on.
   useEffect(() => {
@@ -135,16 +168,16 @@ export function UpdateNotice({
         ref={expand}
         type="button"
         className="btn sm update-entry"
-        aria-label={title}
-        data-tip={title}
+        aria-label={label}
+        data-tip={label}
         aria-expanded={false}
         onClick={() => {
           minimize(null);
           requestAnimationFrame(() => card.current?.focus({ preventScroll: true }));
         }}
       >
-        <Icon name="sparkles" cls="sm" />
-        <span className="ell">{title}</span>
+        <Icon name={downloading ? "download" : failed ? "info" : "sparkles"} cls="sm" />
+        <span className="ell">{label}</span>
       </button>,
       slot,
     );
@@ -160,6 +193,10 @@ export function UpdateNotice({
         api.overlays.toast(t("updater.errorGeneric"), { kind: "err" });
         return;
       }
+    }
+    if (settings && !web) {
+      setDeferredRelease(releaseKey);
+      return;
     }
     if (settings) api.ui.getState().set(() => ({ settings: null, settingsTarget: null }));
     api.overlays.toast(t("updater.deferred"), {
@@ -195,21 +232,23 @@ export function UpdateNotice({
       ref={card}
       tabIndex={-1}
       className={`update-notice is-${placement}`}
+      data-phase={phase}
       data-important={important || undefined}
       data-update-version={version}
-      aria-label={title}
+      aria-label={label}
     >
       <div className="update-copy">
         <div className="update-heading">
-          <span className="update-mark" aria-hidden="true">
-            <Icon name="sparkles" cls="sm" />
+          <span className="update-mark" aria-hidden="true" key={phase}>
+            <Icon
+              name={failed ? "info" : downloading ? "download" : offered ? "arrowUp" : web ? "sparkles" : "check"}
+            />
           </span>
           <span className="update-title">
             <strong role="status">{title}</strong>
-            {version && (!offered || important) && !version.startsWith("0.0.0") ? (
-              <span className="num">v{version}</span>
-            ) : null}
+            {version && !version.startsWith("0.0.0") ? <span className="num">v{version}</span> : null}
           </span>
+          {checkAgain}
           {!settings ? (
             <>
               <button
@@ -246,29 +285,41 @@ export function UpdateNotice({
             ))}
           </Disclosure>
         )}
-        {downloading ? (
-          <div
-            className="desk-upd-progress"
-            role="progressbar"
-            aria-label={t("set.desktop.updates")}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={progress}
-          >
-            <span className="desk-upd-progress-fill" style={{ width: `${progress}%` }} />
-          </div>
-        ) : (
-          <p>{t(web ? "updater.webEffect" : offered ? "updater.downloadHint" : "updater.desktopEffect")}</p>
-        )}
-        {(dirty && !offered && !downloading) || failed ? (
-          <p className="update-warning" role="status">
-            {t(offered ? "updater.downloadFailed" : dirty ? "updater.unsaved" : "updater.applyFailed")}
+        {warnDirty || failed ? (
+          <p className="update-warning" role="alert">
+            {t(offered ? "updater.downloadFailed" : warnDirty ? "updater.unsaved" : "updater.applyFailed")}
           </p>
+        ) : deferredHere ? (
+          <p role="status" className="update-muted">
+            <Icon name="check" cls="xs" />
+            {t("updater.remindersOff")}
+          </p>
+        ) : transfer ? (
+          <p className="update-stats num">
+            {formatSize(transfer.transferred, language)} / {formatSize(transfer.total, language)}
+            {transfer.bytesPerSecond ? <span>{formatSize(transfer.bytesPerSecond, language, true)}</span> : null}
+          </p>
+        ) : !summary || settings || (!offered && !downloading) || web ? (
+          <p>{effect}</p>
         ) : null}
       </div>
       <div className="update-actions">
         <ReleaseNotes version={version} hosted={hosted} />
-        {!downloading && (
+        {downloading ? (
+          <div className="update-transfer">
+            <div
+              className="desk-upd-progress"
+              role="progressbar"
+              aria-label={t("set.desktop.updates")}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <span className="desk-upd-progress-fill" style={{ transform: `scaleX(${progress / 100})` }} />
+            </div>
+            <span className="update-percent num">{formatNumber(progress / 100, language, { style: "percent" })}</span>
+          </div>
+        ) : (
           <div className="update-choices">
             {canDefer ? (
               <button type="button" className="btn ghost" disabled={busy} onClick={later}>
@@ -298,15 +349,7 @@ export function UpdateNotice({
                         ? "updater.refresh"
                         : "updater.restartToUpdate",
               )}
-              {offered && desktop.downloadBytes ? (
-                <span className="num">
-                  {new Intl.NumberFormat(language, {
-                    style: "unit",
-                    unit: "megabyte",
-                    maximumFractionDigits: 1,
-                  }).format(desktop.downloadBytes / 1_000_000)}
-                </span>
-              ) : null}
+              {offered && size ? <span className="update-size num">{size}</span> : null}
             </button>
           </div>
         )}

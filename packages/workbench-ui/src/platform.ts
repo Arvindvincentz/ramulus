@@ -167,7 +167,10 @@ export interface DesktopUpdateStatus {
   progressPercent?: number | null;
   checkedAt?: number;
   downloadBytes?: number;
+  transfer?: { transferred: number; total: number; bytesPerSecond?: number } | null;
   downloadFailed?: boolean;
+  /** The current release will install automatically only when Desktop actually quits. */
+  installOnQuit?: boolean;
   message?: string | null;
   channel: "stable" | "beta";
   urgency?: "normal" | "important";

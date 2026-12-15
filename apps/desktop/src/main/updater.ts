@@ -81,6 +81,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
   const autoInstall = () => mode() === "auto" && pausedUntil() <= Date.now();
   const candidateKey = () => `${state.channel}:${state.availableVersion}`;
   const dismissed = () => history.dismissed === `${candidateKey()}:${state.urgency}`;
+  const installWhenQuitting = () => state.state === "downloaded" && autoInstall() && !dismissed();
 
   function status(): DesktopUpdateStatus {
     const shouldNotify =
@@ -91,6 +92,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     return {
       ...state,
       shouldNotify,
+      ...(installWhenQuitting() ? { installOnQuit: true } : {}),
       ...(history.checkedAt && history.channel === policy.updateChannel ? { checkedAt: history.checkedAt } : {}),
     };
   }
@@ -119,7 +121,13 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
       // Retain the exact offer for an explicit retry. No automatic transfer after an error.
       history.reviewed = candidateKey();
       options.saveHistory?.(history);
-      setStatus("available", { ...state, state: "available", progressPercent: null, downloadFailed: true });
+      setStatus("available", {
+        ...state,
+        state: "available",
+        transfer: null,
+        progressPercent: null,
+        downloadFailed: true,
+      });
       return;
     }
     retryAt = Date.now() + RETRY_DELAY;
@@ -194,11 +202,28 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     });
     updater.on("download-progress", (raw) => {
       if (activeGeneration !== generation || state.state !== "downloading") return;
-      const percent = (raw as { percent?: number } | null)?.percent;
+      const { percent, total, transferred, bytesPerSecond } = (raw ?? {}) as Partial<
+        Record<"percent" | "total" | "transferred" | "bytesPerSecond", number>
+      >;
       if (typeof percent !== "number" || !Number.isFinite(percent)) return;
       const progressPercent = Math.max(0, Math.min(100, Math.round(percent)));
-      if (progressPercent !== state.progressPercent) {
-        setStatus("downloading", { ...state, state: "downloading", progressPercent });
+      // Differential downloads can transfer fewer bytes than the release archive.
+      const transfer =
+        typeof total === "number" &&
+        Number.isSafeInteger(total) &&
+        total > 0 &&
+        typeof transferred === "number" &&
+        Number.isSafeInteger(transferred) &&
+        transferred >= 0 &&
+        transferred <= total
+          ? {
+              total,
+              transferred,
+              ...(bytesPerSecond && Number.isFinite(bytesPerSecond) && bytesPerSecond > 0 ? { bytesPerSecond } : {}),
+            }
+          : null;
+      if (progressPercent !== state.progressPercent || transfer?.transferred !== state.transfer?.transferred) {
+        setStatus("downloading", { ...state, state: "downloading", progressPercent, transfer });
       }
     });
     updater.on("error", (error) => {
@@ -229,7 +254,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     setStatus("downloading", { ...state, state: "downloading", downloadFailed: false, progressPercent: 0 });
     await loaded.downloadUpdate();
     if (activeGeneration !== generation) return;
-    setStatus("downloaded", { ...state, state: "downloaded", progressPercent: 100 });
+    setStatus("downloaded", { ...state, state: "downloaded", progressPercent: 100, transfer: null });
   }
 
   function download(channel: string, version: string) {
@@ -351,7 +376,7 @@ export function createDesktopUpdaterController(options: DesktopUpdaterOptions) {
     },
     install: () => install(true),
     installOnQuit(): boolean {
-      return autoInstall() && !dismissed() && install(false);
+      return installWhenQuitting() && install(false);
     },
   };
 }

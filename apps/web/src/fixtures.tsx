@@ -639,6 +639,7 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
           availableVersion: "0.1.1",
           channel: prefs.updateChannel,
           downloadBytes: 179844272,
+          checkedAt: Date.now(),
           shouldNotify: true,
         }
       : requestedState === "downloading"
@@ -647,6 +648,7 @@ const createFixtureDesktop = (): NonNullable<WorkbenchPlatform["desktop"]> => {
             currentVersion: "0.9.0",
             availableVersion: "1.0.0",
             progressPercent: 42,
+            transfer: { transferred: 75600000, total: 180000000, bytesPerSecond: 4530000 },
             channel: prefs.updateChannel,
           }
         : requestedState === "downloaded"

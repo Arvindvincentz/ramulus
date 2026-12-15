@@ -233,6 +233,10 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
       fireEvent.click(within(dlg).getByRole("button", { name: "检查更新" }));
       await waitFor(() => expect(harness.spies.checkUpdate).toHaveBeenCalledTimes(1));
       await within(dlg).findByText("已是最新版本");
+      act(() => harness.emitUpdate({ state: "error", currentVersion: "0.9.0", channel: "beta", message: "HTTP 503" }));
+      const diagnostics = (await within(dlg).findByText("HTTP 503")).closest("details");
+      expect(diagnostics?.open).toBe(false);
+      expect(within(dlg).getByRole("button", { name: "重试" })).toBeTruthy();
       act(() =>
         harness.emitUpdate({
           state: "available",
@@ -257,10 +261,13 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
           currentVersion: "0.9.0",
           availableVersion: "1.0.0",
           progressPercent: 42,
+          transfer: { transferred: 42000000, total: 100000000, bytesPerSecond: 2500000 },
           channel: "beta",
         });
       });
-      await within(dlg).findByText("正在下载 (42%)");
+      await within(dlg).findByText("正在下载");
+      expect(within(dlg).getByText("42%")).toBeTruthy();
+      expect(within(dlg).getByText(/42 MB \/ 100 MB/)).toBeTruthy();
       expect(within(dlg).getByRole("progressbar").getAttribute("aria-valuenow")).toBe("42");
 
       // Review the downloaded release, defer it and return through the tray.
@@ -290,7 +297,12 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
       fireEvent.click(within(expanded).getByRole("button", { name: "关于与更新" }));
       const details = await screen.findByRole("dialog", { name: "设置" });
       await within(details).findByText("Restore reconnect");
+      expect(details.querySelector(".set-nav-about .set-nav-dot")).toBeTruthy();
       fireEvent.click(within(details).getByRole("button", { name: "稍后" }));
+      await within(details).findByText("已关闭此版本提醒");
+      expect(details.querySelector(".set-nav-about .set-nav-dot")).toBeNull();
+      expect(within(details).getByRole("button", { name: "重启并更新" })).toBeTruthy();
+      fireEvent.click(within(details).getByRole("button", { name: "关闭设置" }));
       await waitFor(() => expect(details.isConnected).toBe(false), { timeout: 10_000 });
       expect(screen.queryByText("Restore reconnect")).toBeNull();
       act(() => harness.emitMenu("open-updates"));
@@ -299,6 +311,39 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
       expect(harness.spies.installUpdate).not.toHaveBeenCalled();
       fireEvent.click(within(review).getByRole("button", { name: "重启并更新" }));
       await waitFor(() => expect(harness.spies.installUpdate).toHaveBeenCalledTimes(1));
+    } finally {
+      rendered.unmount();
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("keeps the same download collapsed through completion and surfaces a different version", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50, treeCacheKey: null });
+    const download = {
+      state: "downloading",
+      currentVersion: "0.9.0",
+      availableVersion: "1.0.0",
+      channel: "stable",
+      progressPercent: 36,
+      shouldNotify: true,
+    } as const;
+    const harness = createMockDesktopHarness({ initialUpdate: download });
+    const rendered = render(<Workbench store={store} platform={harness.platform} storageKey={null} />);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "收起更新提醒" }));
+      act(() => harness.emitUpdate({ ...download, progressPercent: 77 }));
+      expect(screen.getByRole("button", { name: "正在下载 (77%)" })).toBeTruthy();
+      act(() => harness.emitUpdate({ ...download, state: "downloaded", installOnQuit: true }));
+      const collapsed = screen.getByRole("button", { name: "更新已就绪" });
+      expect(screen.queryByText("重启并更新")).toBeNull();
+      fireEvent.click(collapsed);
+      expect(screen.getByText("退出 Ramulus 时会自动安装。")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "收起更新提醒" }));
+      act(() => harness.emitUpdate({ ...download, state: "available", availableVersion: "1.0.1" }));
+      expect(screen.getByRole("region", { name: "发现新版本" })).toBeTruthy();
+      expect(harness.spies.installUpdate).not.toHaveBeenCalled();
     } finally {
       rendered.unmount();
       store.stop();

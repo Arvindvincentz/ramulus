@@ -2140,72 +2140,185 @@
   margin: 8px 0 0;
 }
 .about-release {
-  background: var(--raised);
   margin-top: 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-card);
+  background: var(--raised);
   box-shadow: var(--elevation-raised);
   overflow: hidden;
+  container: release / inline-size;
 }
-.about-installed,
-.about-history,
+.about-installed {
+  --hills: color-mix(in oklab, var(--status-accepted) 70%, var(--brand-accent));
+  display: flex;
+  align-items: center;
+  isolation: isolate;
+  position: relative;
+  padding: 24px;
+  min-height: 112px;
+  gap: 16px;
+  background: linear-gradient(113deg, var(--raised), color-mix(in oklab, var(--hills) 7%, var(--raised)));
+}
+.about-landscape {
+  position: absolute;
+  inset: 0 0 0 auto;
+  height: 100%;
+  width: 52%;
+  z-index: -1;
+  pointer-events: none;
+  color: var(--hills);
+  mask-image: linear-gradient(to right, transparent, black 48%);
+}
+.about-landscape .release-sun {
+  fill: color-mix(in oklab, var(--status-attention) 32%, var(--raised));
+}
+.release-moon,
+:root[data-appearance="dark"] .release-sun {
+  display: none;
+}
+:root[data-appearance="dark"] .release-moon {
+  display: inline;
+  color: color-mix(in oklab, var(--status-attention) 64%, var(--text));
+}
+.about-build {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.about-build strong,
+.about-build-meta,
+.about-highlights,
+.about-update-row,
 .about-update-status {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 18px;
-}
-.about-installed {
-  background: linear-gradient(135deg, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 70%);
-}
-.about-build {
-  display: grid;
-  flex: 1 1 148px;
-  gap: 4px;
-  font-size: var(--text-nav);
-  color: var(--secondary);
-  overflow-wrap: anywhere;
 }
 .about-build strong {
-  font-size: var(--text-title);
   color: var(--text);
-  font-weight: 600;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 .about-build .num {
-  font-size: var(--text-control);
-  font-weight: 500;
-  margin-inline-start: 4px;
-}
-.about-update-status {
-  padding-top: 0;
-  align-items: flex-start;
-  gap: 8px;
   font-size: var(--text-nav);
+  font-weight: var(--weight-medium);
+  letter-spacing: normal;
   color: var(--secondary);
 }
-.about-update-status > div {
-  flex: 1;
+.about-build-meta {
+  font-size: var(--text-nav);
+  color: var(--secondary);
+  gap: 0 10px;
+  flex-wrap: wrap;
+}
+.about-highlights {
+  color: var(--brand-accent);
+  font-weight: var(--weight-medium);
+  gap: 3px;
+  min-height: 28px;
+  border-radius: var(--radius-pill);
+}
+.about-highlights::before {
+  content: "";
+  height: 1em;
+  border-left: 1px solid var(--border);
+  margin-inline-end: 7px;
+}
+.about-update {
+  border-top: 1px solid var(--hairline);
+}
+.update-recheck {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  min-width: 32px;
+  gap: 8px;
+  max-width: 46%;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-meta);
+  color: var(--secondary);
+}
+.update-recheck .i {
+  flex: none;
+}
+.about-update-row {
+  gap: 12px;
+  padding: 16px 24px;
+  flex-wrap: wrap;
+}
+.about-update-info {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  color: var(--secondary);
+  font-size: var(--text-nav);
   overflow-wrap: anywhere;
 }
-.about-update-status[data-error] {
+.about-update-status {
+  gap: 8px;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+.about-update-status .i {
+  flex: none;
+}
+.about-update-row[data-current] .about-update-status .i {
+  color: var(--status-accepted);
+}
+.about-update-row[data-error] .about-update-status {
   color: var(--status-error);
 }
-.about-history {
-  padding: 8px 18px 8px 10px;
-  border-top: 1px solid var(--hairline);
-  justify-content: space-between;
-}
-@container settings (max-width: 440px) {
-  .about-installed > .btn {
-    width: 100%;
+@media (hover: hover) and (pointer: fine) {
+  .update-recheck:hover {
+    color: var(--text);
   }
-  .about-history {
-    gap: 4px;
+  .about-highlights:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+@container release (max-width: 520px) {
+  .update-recheck span {
+    display: none;
+  }
+  .about-installed {
+    min-height: 96px;
+    padding: 16px;
+    gap: 12px;
+  }
+  .about-installed .brand-mark {
+    width: 46px;
+    height: 46px;
+  }
+  .about-landscape {
+    width: 42%;
+    mask-image: linear-gradient(to right, transparent, black 68%);
+  }
+  .about-update-row {
+    padding: 12px 16px;
+  }
+}
+@container release (max-width: 370px) {
+  .about-landscape {
+    width: 30%;
+  }
+  .about-update-row > .btn {
+    flex: 1 0 auto;
   }
 }
 @media (pointer: coarse) {
-  .about-release .btn {
+  .update-recheck {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .about-highlights {
     min-height: 44px;
   }
 }

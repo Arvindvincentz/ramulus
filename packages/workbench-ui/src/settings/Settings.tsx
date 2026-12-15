@@ -20,7 +20,7 @@ import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon, Kbd } from "../icons.tsx";
 import { activeCloudUser, cloudUserInitials, useCloudAccountState } from "../model/use-cloud-account.ts";
-import { isRemoteOnlyPlatform } from "../platform.ts";
+import { type DesktopUpdateStatus, isRemoteOnlyPlatform } from "../platform.ts";
 import { useFormTier, useSettingsClosing, useShell } from "../shell/context.ts";
 import { useDeviceEnvironment } from "../shell/environment.ts";
 import { useWebUpdate } from "../shell/UpdateNotice.tsx";
@@ -107,17 +107,23 @@ export function Settings() {
     const updater = api.platform.desktop?.updater;
     if (!updater) return;
     let alive = true;
-    const applyStatus = (st: { currentVersion?: string; state?: string }) => {
+    let receivedStatus = false;
+    const applyStatus = (st: DesktopUpdateStatus) => {
       if (!alive) return;
       const v = (st.currentVersion ?? "").replace(/^v/i, "").trim();
       if (v) setAppVersion(v);
-      setDesktopUpdate(st.state === "available" || st.state === "downloaded");
+      setDesktopUpdate(st.shouldNotify !== false && (st.state === "available" || st.state === "downloaded"));
     };
     void updater
       .status()
-      .then(applyStatus)
+      .then((initial) => {
+        if (!receivedStatus) applyStatus(initial);
+      })
       .catch(() => {});
-    const unsub = updater.onStatus(applyStatus);
+    const unsub = updater.onStatus((next) => {
+      receivedStatus = true;
+      applyStatus(next);
+    });
     return () => {
       alive = false;
       unsub();

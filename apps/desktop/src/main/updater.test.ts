@@ -39,8 +39,29 @@ function setup(mode: "manual" | "notify" | "auto", history: DesktopUpdateHistory
     loadAutoUpdater: async () => backend,
   });
   controller.start();
-  return { controller, backend, offer, saveHistory };
+  return { controller, backend, offer, saveHistory, listeners };
 }
+
+it("reports real delta transfer sizes independently of full package size and clears them on completion", async () => {
+  const { controller, backend, listeners } = setup("notify");
+  await controller.check();
+  backend.downloadUpdate.mockImplementationOnce(async () => {
+    const report = listeners.get("download-progress")!;
+    report({ percent: 42, total: 1000, transferred: 420, bytesPerSecond: 80 });
+    expect(controller.status()).toMatchObject({
+      downloadBytes: 180000000,
+      progressPercent: 42,
+      transfer: { total: 1000, transferred: 420, bytesPerSecond: 80 },
+    });
+    report({ percent: 42.1, total: 1000, transferred: 421, bytesPerSecond: NaN });
+    expect(controller.status().transfer).toEqual({ total: 1000, transferred: 421 });
+    report({ percent: 50, total: 0, transferred: 500 });
+    expect(controller.status().transfer).toBeNull();
+  });
+  const ready = await controller.download("stable", "0.1.1");
+  expect(ready.state).toBe("downloaded");
+  expect(ready.transfer).toBeNull();
+});
 
 it.each(["auto", "notify", "manual"] as const)(
   "checks without downloading in %s mode and binds consent to the exact offer",
@@ -61,6 +82,7 @@ it.each(["auto", "notify", "manual"] as const)(
     expect(controller.install()).toBe(false);
     await Promise.all([controller.download("stable", "0.1.1"), controller.download("stable", "0.1.1")]);
     expect(controller.status()).toMatchObject({ state: "downloaded", downloadFailed: false });
+    expect(Boolean(controller.status().installOnQuit)).toBe(mode === "auto");
     expect(backend.downloadUpdate).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(24 * hour);
     expect(controller.status().state).toBe("downloaded");

@@ -1,6 +1,7 @@
 // Settings › About & updates: app version, Desktop auto-updater, changelog highlights, and help resources.
 import { isOfficialWebAppHost, RAMULUS_URLS, ramulusSiteUrl } from "@ramulus/core";
 import { useEffect, useRef, useState } from "react";
+import { BRAND_MARK_BRANCH_PATH } from "../brand-mark.ts";
 import { formatUserError } from "../errors.ts";
 import { useLocale, useT } from "../i18n.tsx";
 import { BrandMark, Icon } from "../icons.tsx";
@@ -9,6 +10,7 @@ import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { ReleaseNotes, UpdateNotice, useWebUpdate } from "../shell/UpdateNotice.tsx";
+import { Disclosure } from "../ui/Disclosure.tsx";
 import { WizardFooter, WizardHead, WizardStep } from "../ui/Wizard.tsx";
 import { PageHead, Row, Seg, SetSection } from "./controls.tsx";
 import type { SettingPageId } from "./registry.ts";
@@ -20,6 +22,30 @@ const PAUSE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
 function isAlreadyOnOfficialWebApp(): boolean {
   if (typeof window === "undefined") return false;
   return isOfficialWebAppHost(window.location?.hostname);
+}
+
+// A small landscape echoes the branch on the installed app icon. All colors
+// come from the active palette, including the change from daylight to dusk.
+function ReleaseLandscape() {
+  return (
+    <svg className="about-landscape" aria-hidden="true" viewBox="0 0 340 116" preserveAspectRatio="xMaxYMax meet">
+      <circle className="release-sun" cx="205" cy="44" r="21" />
+      <g className="release-moon" fill="currentColor">
+        <path d="M209 23a21 21 0 1 0 16 31 22 22 0 0 1-16-31Z" />
+        <path d="M248 14q0 5 5 5-5 0-5 5 0-5-5-5 5 0 5-5M165 33q0 4 4 4-4 0-4 4 0-4-4-4 4 0 4-4" />
+        <circle cx="226" cy="33" r="1.6" />
+        <circle cx="301" cy="19" r="1.2" />
+      </g>
+      <g fill="currentColor">
+        <path opacity=".1" d="M0 116C49 112 68 54 136 74S263 37 340 44V116Z" />
+        <path opacity=".17" d="M0 116C65 116 94 42 182 78S294 99 340 65V116Z" />
+        <path opacity=".24" d="M54 116C138 115 166 94 212 80S288 58 340 83V116Z" />
+        <path opacity=".26" d="M119 116C170 89 199 91 243 98S310 99 340 91V116Z" />
+        <path transform="translate(250 23.5) scale(.56)" opacity=".82" d={BRAND_MARK_BRANCH_PATH} />
+        <path transform="translate(305 52) rotate(13) scale(.29)" opacity=".66" d={BRAND_MARK_BRANCH_PATH} />
+      </g>
+    </svg>
+  );
 }
 
 export function AboutPage({
@@ -160,13 +186,23 @@ export function AboutPage({
       case "unsupported":
         return updateStatus?.message || t("updater.unsupported");
       case "error":
-        return updateStatus?.message
-          ? t("updater.error", { message: updateStatus.message })
-          : t("updater.errorGeneric");
+        return t("updater.errorGeneric");
       default:
         return null;
     }
   })();
+
+  const checkedAt = updateStatus?.checkedAt;
+  const checkedLabel = checkedAt
+    ? t("updater.lastChecked", {
+        date: new Intl.DateTimeFormat(locale, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }).format(checkedAt),
+      })
+    : null;
 
   const openChangelog = () => {
     api.overlays.dialog(
@@ -185,7 +221,7 @@ export function AboutPage({
                 </>
               )}
             </ul>
-            <ReleaseNotes hosted={hosted} />
+            <ReleaseNotes version={version} hosted={hosted} />
           </WizardStep>
           <WizardFooter primaryLabel={t("wizard.done")} primaryType="button" onPrimary={close} />
         </div>
@@ -199,50 +235,85 @@ export function AboutPage({
       <PageHead title={t("set.about")} />
       <section className="about-release" data-setting="about.versionSection" aria-label={t("about.versionSection")}>
         <div className="about-installed" data-setting="about.version" tabIndex={-1}>
-          <BrandMark size={40} />
+          <ReleaseLandscape />
+          <BrandMark size={54} />
           <div className="about-build">
             <strong>
               Ramulus <span className="num">{versionLabel}</span>
             </strong>
-            <span>
-              {t(`about.platform.${api.platform.kind}`)}
-              {hosted && ` · ${hosted.revision.slice(0, 8)}`}
-              {updateStatus?.checkedAt
-                ? ` · ${t("updater.lastChecked", { date: new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(updateStatus.checkedAt) })}`
-                : null}
-            </span>
-          </div>
-          {(!pending || updState === "available") && (web || desktop) && updState !== "unsupported" && (
-            <button
-              type="button"
-              className="btn"
-              disabled={checking}
-              aria-busy={checking || undefined}
-              onClick={web ? api.platform.webUpdates?.check : handleCheckUpdates}
-            >
-              {checking ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
-              {t(checkFailed ? "common.retry" : "updater.check")}
-            </button>
-          )}
-        </div>
-        <div data-setting="set.desktop.updates" tabIndex={-1}>
-          {pending ? (
-            <UpdateNotice placement="settings" desktopStatus={updateStatus} />
-          ) : statusText ? (
-            <div className="about-update-status" role="status" data-error={checkFailed || undefined}>
-              <Icon name={upToDate ? "check" : "info"} cls="sm" />
-              <div>{statusText}</div>
+            <div className="about-build-meta">
+              <span>
+                {t(`about.platform.${api.platform.kind}`)}
+                {hosted && ` · ${hosted.revision.slice(0, 8)}`}
+              </span>
+              {(!hosted || hosted.notes.length > 0) && (
+                <button
+                  type="button"
+                  className="about-highlights"
+                  data-setting="about.changelogTitle"
+                  onClick={openChangelog}
+                >
+                  {t("about.changelogOpen")}
+                  <Icon name="chev" cls="xs" />
+                </button>
+              )}
             </div>
-          ) : null}
+          </div>
         </div>
-        <div className="about-history" data-setting="about.changelogTitle" tabIndex={-1}>
-          {(!hosted || hosted.notes.length > 0) && (
-            <button type="button" className="btn sm ghost" onClick={openChangelog}>
-              <Icon name="sparkles" cls="xs" />
-              {t("about.changelogOpen")}
-            </button>
+        <div className="about-update" data-setting="set.desktop.updates" tabIndex={-1}>
+          {pending ? (
+            <UpdateNotice
+              placement="settings"
+              desktopStatus={updateStatus}
+              checkAgain={
+                updState === "available" ? (
+                  <button
+                    type="button"
+                    className="update-recheck"
+                    aria-label={t("updater.check")}
+                    data-tip={t("updater.check")}
+                    disabled={checking}
+                    onClick={handleCheckUpdates}
+                  >
+                    {checkedLabel && <span>{checkedLabel}</span>}
+                    <Icon name="reload" cls="sm" />
+                  </button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <div
+              className="about-update-row"
+              data-error={checkFailed || undefined}
+              data-current={upToDate || undefined}
+            >
+              <div className="about-update-info">
+                {statusText && (
+                  <div className="about-update-status" role="status">
+                    {checking ? <span className="spin" /> : <Icon name={upToDate ? "check" : "info"} cls="sm" />}
+                    <span>{statusText}</span>
+                  </div>
+                )}
+                {checkedLabel && !checking && <span className="about-checked">{checkedLabel}</span>}
+                {checkFailed && updateStatus?.message && (
+                  <Disclosure summary={t("error.details")}>{updateStatus.message}</Disclosure>
+                )}
+                {!statusText && !checkedLabel && <ReleaseNotes version={version} hosted={hosted} />}
+              </div>
+              {(web || desktop) && updState !== "unsupported" && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={checking}
+                  aria-busy={checking || undefined}
+                  onClick={web ? api.platform.webUpdates?.check : handleCheckUpdates}
+                >
+                  <Icon name="reload" cls="xs" />
+                  {t(checkFailed ? "common.retry" : "updater.check")}
+                </button>
+              )}
+            </div>
           )}
-          {!pending && <ReleaseNotes hosted={hosted} />}
         </div>
       </section>
 
