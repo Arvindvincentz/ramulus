@@ -2312,10 +2312,7 @@ function MobileConnectionBanner({ hasLocalView }: { hasLocalView: boolean }) {
 
   const { phase, isBusy, isDegraded, graceElapsed, manualRetrying, displayName, statusText, localCtrl } = conn;
   if (!isDegraded || phase === "local_starting") return null;
-  if (
-    hasLocalView &&
-    (phase === "connecting" || phase === "reconnecting" || phase === "unreachable" || phase === "device_offline")
-  ) {
+  if (hasLocalView && (phase === "connecting" || phase === "reconnecting" || phase === "device_offline")) {
     return null;
   }
   if ((phase === "connecting" || phase === "reconnecting") && !graceElapsed && !manualRetrying) return null;

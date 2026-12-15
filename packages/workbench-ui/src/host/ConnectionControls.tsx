@@ -1,6 +1,6 @@
 // Shared ConnectionTag pill and ConnectionPopover / mobile bottom-sheet with truthful,
 // non-jittering status and platform-aware pairing & recovery guidance.
-import type { RouteObservation } from "@ramulus/client";
+import type { HostSourceSummary, RouteObservation } from "@ramulus/client";
 import { type CloudHostDirectoryEntry, RAMULUS_URLS, type RouteKind } from "@ramulus/core";
 import type { LocalHostRecoveryOption } from "@ramulus/host-service";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -112,10 +112,12 @@ export function ConnectionTag({ compact = false, inert = false }: { compact?: bo
   if (compact && !isDegraded) return null;
   const inlineStorageIssue =
     phase === "local_failed" && overview.localCtrl.status?.operation?.steps.some((step) => step.failure);
+  const inSilentGrace = Boolean(displaySource?.silentReconnectGrace);
   const preparing =
     phase === "local_starting" ||
     inlineStorageIssue ||
-    ((phase === "connecting" || phase === "reconnecting") && (overview.hasCachedContent || !knownHost));
+    (phase === "connecting" && !knownHost) ||
+    ((phase === "connecting" || phase === "reconnecting") && overview.hasCachedContent && inSilentGrace);
   // Keep an existing machine selector stable and usable throughout remote recovery.
   if (preparing && (compact || (!isMultiHost && !isRemoteActive))) return null;
 
@@ -249,6 +251,27 @@ function ConnectionPopover({ close }: { close: () => void }) {
     setBusyKey("__connect_all__");
     try {
       await overview.connectPausedHosts();
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const runSetMode = async (key: string, mode: HostSourceSummary["mode"]) => {
+    if (!api.host.directory || busyKey || localCtrl.starting) return;
+    setBusyKey(`mode:${key}:${mode}`);
+    try {
+      await api.host.directory.setMode(key, mode);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const runRetryDirect = async (key: string) => {
+    const retryDirect = api.host.directory?.retryDirect;
+    if (!retryDirect || busyKey || localCtrl.starting) return;
+    setBusyKey(`direct:${key}`);
+    try {
+      await retryDirect(key);
     } finally {
       setBusyKey(null);
     }
@@ -426,6 +449,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
     routeChips: { kind: RouteKind; status: RouteChipStatus }[];
     canRetry: boolean;
     canConnect: boolean;
+    source?: HostSourceSummary;
   }[] =
     hostSources && hostSources.length > 0
       ? hostSources.map((src) => {
@@ -496,6 +520,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
                   ),
             canRetry: src.enabled && status !== "unauthorized",
             canConnect: !src.local && !src.enabled && Boolean(api.host.directory),
+            source: src,
           };
         })
       : isRemoteOnly && (Array.isArray(hostSources) || !host)
@@ -765,6 +790,72 @@ function ConnectionPopover({ close }: { close: () => void }) {
               </div>
               <div className="conn-pop-copy">
                 <small>{row.capacityMeta ? `${row.subtitle} · ${row.capacityMeta}` : row.subtitle}</small>
+                {!row.local &&
+                row.status === "live" &&
+                row.source?.directState &&
+                row.source.paths.includes("relay") &&
+                row.source.allowNatTraversal !== false ? (
+                  <div className="conn-pop-direct" data-direct={row.source.directState}>
+                    {row.source.directState === "checking" ? (
+                      <span className="conn-pop-direct-pill">
+                        <span className="spin" aria-hidden="true" />
+                        <span>{t("conn.directChecking")}</span>
+                      </span>
+                    ) : row.source.directState === "active" ? (
+                      <span className="conn-pop-direct-pill is-active">
+                        <span>
+                          {t(
+                            row.source.directDiagnostics?.transportMode === "dtls-bound"
+                              ? "conn.directActiveFast"
+                              : "conn.directActive",
+                          )}
+                        </span>
+                      </span>
+                    ) : (
+                      <>
+                        <span className="conn-pop-direct-pill is-muted">
+                          <span>
+                            {row.source.directDiagnostics?.reason
+                              ? t(`conn.directReason.${row.source.directDiagnostics.reason}`)
+                              : t("conn.directRetrying")}
+                          </span>
+                        </span>
+                        {api.host.directory?.retryDirect ? (
+                          <button
+                            type="button"
+                            className="btn xs ghost conn-pop-direct-retry"
+                            disabled={busyKey !== null || startingLocal}
+                            onClick={() => void runRetryDirect(row.key)}
+                          >
+                            {busyKey === `direct:${row.key}` ? <span className="spin" /> : null}
+                            <span>{t("conn.directRetryNow")}</span>
+                          </button>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+                ) : null}
+                {!row.local && row.source && row.source.paths.length > 1 && api.host.directory ? (
+                  <Disclosure variant="pill" className="conn-pop-route-disc" summary={t("conn.switchRoute")}>
+                    <div className="conn-pop-route-modes">
+                      {(["auto", ...row.source.paths] as HostSourceSummary["mode"][]).map((mode) => {
+                        const activeMode = row.source?.mode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            className={`conn-pop-mode-pill${activeMode ? " is-active" : ""}`}
+                            aria-pressed={activeMode}
+                            disabled={busyKey !== null || startingLocal}
+                            onClick={() => void runSetMode(row.key, mode)}
+                          >
+                            {mode === "auto" ? t("host.path.auto") : t(routeLabelKey(mode))}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Disclosure>
+                ) : null}
                 {!row.local && row.status !== "live" && row.routeChips.length > 0 ? (
                   <div className="conn-pop-routes">
                     {row.routeChips.map((chip) => (
@@ -787,7 +878,7 @@ function ConnectionPopover({ close }: { close: () => void }) {
       {api.platform.kind === "web" &&
       env.formFactor === "desktop" &&
       overview.activeSource?.path === "relay" &&
-      !overview.activeSource.directState &&
+      overview.activeSource.directState !== "active" &&
       phase === "live" ? (
         <div className="conn-pop-relay-tip" role="note">
           <Icon name="info" cls="xs" />

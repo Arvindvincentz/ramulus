@@ -1117,6 +1117,11 @@
   gap: 5px;
 }
 
+.host-route-standby-pill {
+  color: var(--secondary);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+}
+
 .host-route-live-dot {
   width: 6px;
   height: 6px;

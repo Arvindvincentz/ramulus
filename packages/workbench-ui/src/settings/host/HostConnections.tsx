@@ -2130,9 +2130,30 @@ function buildRouteDiagnostics(source: HostSourceSummary): RouteMatrixRow[] {
     if (!list.includes(ep.origin)) list.push(ep.origin);
     endpointMap.set(ep.kind, list);
   }
+  const obsRank = (status: RouteObservation["status"]): number =>
+    status === "reachable" ? 3 : status === "rejected" ? 2 : 1;
   const obsMap = new Map<RouteKind, RouteObservation>();
   for (const obs of source.observations) {
-    obsMap.set(obs.kind, obs);
+    const prev = obsMap.get(obs.kind);
+    if (!prev) {
+      obsMap.set(obs.kind, obs);
+      continue;
+    }
+    const prevRank = obsRank(prev.status);
+    const nextRank = obsRank(obs.status);
+    if (nextRank > prevRank) {
+      obsMap.set(obs.kind, obs);
+    } else if (nextRank === prevRank) {
+      if (obs.status === "reachable") {
+        const prevRtt = typeof prev.rttMs === "number" ? prev.rttMs : Number.POSITIVE_INFINITY;
+        const nextRtt = typeof obs.rttMs === "number" ? obs.rttMs : Number.POSITIVE_INFINITY;
+        if (nextRtt < prevRtt || (nextRtt === prevRtt && obs.checkedAt > prev.checkedAt)) {
+          obsMap.set(obs.kind, obs);
+        }
+      } else if (obs.checkedAt > prev.checkedAt) {
+        obsMap.set(obs.kind, obs);
+      }
+    }
   }
   const kindSet = new Set<RouteKind>([
     ...source.paths,
@@ -2534,9 +2555,116 @@ function HostDetailSheet({
             ) : null}
 
             <div className="host-route-matrix">
+              {source.paths.includes("relay") && source.allowNatTraversal !== false && source.directState
+                ? (() => {
+                    const dState = source.directState;
+                    const dDiag = source.directDiagnostics;
+                    const directActive = source.enabled && dState === "active";
+                    const directRtt =
+                      typeof dDiag?.directRttMs === "number"
+                        ? Math.round(dDiag.directRttMs)
+                        : directActive && typeof source.rttMs === "number" && Number.isFinite(source.rttMs)
+                          ? Math.round(source.rttMs)
+                          : null;
+                    const directStatusInfo =
+                      dState === "active"
+                        ? {
+                            label: t(
+                              dDiag?.transportMode === "dtls-bound"
+                                ? "conn.directActiveFast"
+                                : "host.detail.routeActiveBadge",
+                            ),
+                            tone: "ok",
+                          }
+                        : dState === "checking"
+                          ? { label: t("conn.directChecking"), tone: "att" }
+                          : { label: t("conn.directRetrying"), tone: "" };
+                    const directSummary = (
+                      <span className="host-route-card-top">
+                        <span className="host-route-badges">
+                          <span className="host-chip-route" data-route="direct">
+                            {t("host.path.direct")}
+                          </span>
+                          {directActive ? (
+                            <span className="set-status ok host-route-active-pill">
+                              <span className="host-route-live-dot" aria-hidden="true" />
+                              <span>{directStatusInfo.label}</span>
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="host-route-right">
+                          {directRtt !== null ? (
+                            <span className="host-chip-rtt num" data-quality={rttQuality(directRtt)}>
+                              {directRtt}ms
+                            </span>
+                          ) : null}
+                          {!directActive ? (
+                            <span className={`set-status ${directStatusInfo.tone}`}>{directStatusInfo.label}</span>
+                          ) : null}
+                        </span>
+                      </span>
+                    );
+                    const hasDirectDetails = Boolean(
+                      dDiag?.reason ||
+                        typeof dDiag?.relayRttMs === "number" ||
+                        (dState !== "active" && dir?.retryDirect),
+                    );
+                    return (
+                      <div
+                        className={`host-route-card${directActive ? " is-active" : ""}`}
+                        data-route="direct"
+                        data-status={dState}
+                      >
+                        {hasDirectDetails ? (
+                          <Disclosure
+                            variant="card"
+                            summary={directSummary}
+                            open={directActive || dState === "unavailable" || dState === "retrying"}
+                            bodyClassName="host-route-details"
+                          >
+                            {dDiag?.reason ? (
+                              <div className="host-route-meta">
+                                <span>{t(`conn.directReason.${dDiag.reason}`)}</span>
+                              </div>
+                            ) : null}
+                            {typeof dDiag?.directRttMs === "number" && typeof dDiag?.relayRttMs === "number" ? (
+                              <div className="host-route-meta num">
+                                <span>
+                                  {t("host.path.direct")}: {Math.round(dDiag.directRttMs)}ms · {t("host.path.relay")}:{" "}
+                                  {Math.round(dDiag.relayRttMs)}ms
+                                </span>
+                              </div>
+                            ) : null}
+                            {dState !== "active" && dir?.retryDirect ? (
+                              <div className="host-route-meta">
+                                <button
+                                  type="button"
+                                  className="btn xs ghost"
+                                  disabled={working}
+                                  onClick={() =>
+                                    runForHost(source.key, async () => {
+                                      await dir.retryDirect?.(source.key);
+                                    })
+                                  }
+                                >
+                                  <Icon name="reload" cls="xs" />
+                                  <span>{t("conn.directRetryNow")}</span>
+                                </button>
+                              </div>
+                            ) : null}
+                          </Disclosure>
+                        ) : (
+                          directSummary
+                        )}
+                      </div>
+                    );
+                  })()
+                : null}
               {routes.map((row) => {
                 const obs = row.observation;
                 const rttText = obs ? formatRttMs(obs.rttMs) : null;
+                const isStandbyRelay =
+                  row.kind === "relay" && source.enabled && source.directState === "active" && source.path === "relay";
                 const statusInfo = !obs
                   ? { label: t("host.detail.routeStatusUntested"), tone: "" }
                   : obs.status === "reachable"
@@ -2555,6 +2683,8 @@ function HostDetailSheet({
                           <span className="host-route-live-dot" aria-hidden="true" />
                           <span>{t("host.detail.routeActiveBadge")}</span>
                         </span>
+                      ) : isStandbyRelay ? (
+                        <span className="set-status host-route-standby-pill">{t("conn.routeStandby")}</span>
                       ) : null}
                     </span>
                     <span className="host-route-right">
@@ -2563,7 +2693,7 @@ function HostDetailSheet({
                           {rttText}
                         </span>
                       ) : null}
-                      {!row.active || obs?.status !== "reachable" ? (
+                      {(!row.active || obs?.status !== "reachable") && !isStandbyRelay ? (
                         <span className={`set-status ${statusInfo.tone}`}>{statusInfo.label}</span>
                       ) : null}
                     </span>
@@ -3103,6 +3233,15 @@ export function HostConnections({
                       <span className="host-fleet-head">
                         <b className="ell">{displayName}</b>
                         <span className={`set-status ${badge.tone}`}>{badge.label}</span>
+                        {(() => {
+                          const fleetPath =
+                            source.enabled && source.connection === "live" ? connectionPath(source) : null;
+                          return fleetPath ? (
+                            <span className="host-chip-route" data-route={fleetPath}>
+                              {t(`host.path.${fleetPath}`)}
+                            </span>
+                          ) : null;
+                        })()}
                         {!isRemoteOnly ? <span className="host-role-tag">{t("host.roleWorkbench")}</span> : null}
                         {!isRemoteOnly && canDispatch ? (
                           <span className="host-role-tag is-dispatch">{t("host.roleDispatch")}</span>

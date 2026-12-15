@@ -106,7 +106,8 @@ interface ConnectionTrackerSnapshot {
   manualRetrying: boolean;
 }
 
-const trackers = new WeakMap<HostStore, ConnectionTracker>();
+const DEFAULT_TRACKER_KEY = "__default__";
+const trackers = new WeakMap<HostStore, Map<string, ConnectionTracker>>();
 
 function buildTrackerSnapshot(tr: ConnectionTracker): ConnectionTrackerSnapshot {
   return {
@@ -137,8 +138,13 @@ function clearTrackerTimers(tr: ConnectionTracker): void {
   }
 }
 
-function getTracker(store: HostStore): ConnectionTracker {
-  let tr = trackers.get(store);
+function getTracker(store: HostStore, sourceKey = DEFAULT_TRACKER_KEY): ConnectionTracker {
+  let bySource = trackers.get(store);
+  if (!bySource) {
+    bySource = new Map();
+    trackers.set(store, bySource);
+  }
+  let tr = bySource.get(sourceKey);
   if (!tr) {
     tr = {
       degradedSince: null,
@@ -152,13 +158,17 @@ function getTracker(store: HostStore): ConnectionTracker {
       snapshot: { degradedSince: null, graceElapsed: false, stalled: false, manualRetrying: false },
       listeners: new Set(),
     };
-    trackers.set(store, tr);
+    bySource.set(sourceKey, tr);
   }
   return tr;
 }
 
-function syncTrackerDegraded(store: HostStore, tryingKind: "connecting" | "reconnecting" | null): void {
-  const tr = getTracker(store);
+function syncTrackerDegraded(
+  store: HostStore,
+  sourceKey: string,
+  tryingKind: "connecting" | "reconnecting" | null,
+): void {
+  const tr = getTracker(store, sourceKey);
   if (tryingKind === null) {
     if (tr.degradedSince !== null || tr.graceElapsed || tr.stalled || tr.manualRetryUntil > 0) {
       clearTrackerTimers(tr);
@@ -201,8 +211,12 @@ function syncTrackerDegraded(store: HostStore, tryingKind: "connecting" | "recon
 }
 
 /** Starts a fresh bounded active-retry spinner window (e.g. after user taps Retry or network returns). */
-function markConnectionRetryStarted(store: HostStore, durationMs = MANUAL_RETRY_WINDOW_MS): void {
-  const tr = getTracker(store);
+function markConnectionRetryStarted(
+  store: HostStore,
+  sourceKey = DEFAULT_TRACKER_KEY,
+  durationMs = MANUAL_RETRY_WINDOW_MS,
+): void {
+  const tr = getTracker(store, sourceKey);
   const now = Date.now();
   tr.manualRetryUntil = now + durationMs;
   if (tr.retryTimer !== null) clearTimeout(tr.retryTimer);
@@ -216,8 +230,8 @@ function markConnectionRetryStarted(store: HostStore, durationMs = MANUAL_RETRY_
 }
 
 /** Marks an explicit manual retry as finished cleanly (e.g. once recheck resolves still offline). */
-function finishConnectionRetryEarly(store: HostStore, stillDegraded: boolean): void {
-  const tr = getTracker(store);
+function finishConnectionRetryEarly(store: HostStore, sourceKey: string, stillDegraded: boolean): void {
+  const tr = getTracker(store, sourceKey);
   if (stillDegraded && tr.degradedSince !== null && Date.now() - tr.degradedSince >= ACTIVE_RETRY_WINDOW_MS) {
     if (tr.retryTimer !== null) {
       clearTimeout(tr.retryTimer);
@@ -231,40 +245,46 @@ function finishConnectionRetryEarly(store: HostStore, stillDegraded: boolean): v
 
 function useConnectionTracker(
   store: HostStore,
+  sourceKey: string,
   tryingKind: "connecting" | "reconnecting" | null,
+  displaySource: HostSourceSummary | undefined,
 ): ConnectionTrackerSnapshot {
   const subscribe = useCallback(
     (listener: () => void) => {
-      const tr = getTracker(store);
+      const tr = getTracker(store, sourceKey);
       tr.listeners.add(listener);
       return () => {
         tr.listeners.delete(listener);
       };
     },
-    [store],
+    [sourceKey, store],
   );
 
   const snapshot = useSyncExternalStore(
     subscribe,
-    () => getTracker(store).snapshot,
-    () => getTracker(store).snapshot,
+    () => getTracker(store, sourceKey).snapshot,
+    () => getTracker(store, sourceKey).snapshot,
   );
 
   useEffect(() => {
     // An intentionally suspended stream spends no time retrying. Start its
     // retry window on return and leave an existing outage's timer untouched.
     if (tryingKind && globalThis.document?.visibilityState === "hidden") {
-      const { silentReconnectGrace, connectionError } = store.getState();
-      if (silentReconnectGrace && !connectionError) {
+      const state = store.getState();
+      const silentReconnectGrace = displaySource
+        ? Boolean(displaySource.silentReconnectGrace)
+        : Boolean(state.silentReconnectGrace);
+      const sourceError = displaySource ? displaySource.error : state.connectionError;
+      if (silentReconnectGrace && !sourceError) {
         const onShow = () => {
-          if (document.visibilityState === "visible") syncTrackerDegraded(store, tryingKind);
+          if (document.visibilityState === "visible") syncTrackerDegraded(store, sourceKey, tryingKind);
         };
         document.addEventListener("visibilitychange", onShow);
         return () => document.removeEventListener("visibilitychange", onShow);
       }
     }
-    syncTrackerDegraded(store, tryingKind);
-  }, [store, tryingKind]);
+    syncTrackerDegraded(store, sourceKey, tryingKind);
+  }, [displaySource, sourceKey, store, tryingKind]);
 
   return snapshot;
 }
@@ -693,7 +713,15 @@ export function useConnectionOverview(): ConnectionOverview {
       ? displayConn
       : null;
 
-  const tracker = useConnectionTracker(api.host, tryingKind);
+  const trackerKey = displaySource?.key ?? DEFAULT_TRACKER_KEY;
+  const tracker = useConnectionTracker(api.host, trackerKey, tryingKind, displaySource);
+
+  // Inform HostDirectory which Host is currently active so idle sibling Hosts can pause background DirectPath probing.
+  const activeHostKey = activeSource?.key ?? null;
+  useEffect(() => {
+    if (!activeHostKey) return;
+    api.host.directory?.setActiveHostKeys?.([activeHostKey]);
+  }, [activeHostKey, api.host.directory]);
 
   // Only start a fresh active-retry window when network actually recovers (offline -> online).
   const prevOnlineRef = useRef(online);
@@ -701,9 +729,9 @@ export function useConnectionOverview(): ConnectionOverview {
     const recovered = !prevOnlineRef.current && online;
     prevOnlineRef.current = online;
     if (recovered && tryingKind !== null) {
-      markConnectionRetryStarted(api.host, MANUAL_RETRY_WINDOW_MS);
+      markConnectionRetryStarted(api.host, trackerKey, MANUAL_RETRY_WINDOW_MS);
     }
-  }, [api.host, online, tryingKind]);
+  }, [api.host, online, trackerKey, tryingKind]);
 
   const phase = classifyConnectionPhase({
     platformKind: api.platform.kind,
@@ -806,6 +834,16 @@ export function useConnectionOverview(): ConnectionOverview {
     : (storeSyncWarnings ?? []);
 
   const rawError = phase === "no_host" || phase === "all_paused" ? null : (displaySource?.error ?? connectionError);
+  const activeRoute = connectionPath(displaySource);
+  const liveRemoteTip =
+    phase === "live" && isRemoteDisplay && activeRoute
+      ? [
+          displayName,
+          t(routeLabelKey(activeRoute)),
+          ...(rttMs !== null ? [`${rttMs}ms`] : []),
+          ...(displaySource?.directState === "checking" ? [t("conn.directChecking")] : []),
+        ].join(" · ")
+      : null;
   const tipText =
     phase === "no_host"
       ? t("conn.guide.noHostTitle")
@@ -815,11 +853,12 @@ export function useConnectionOverview(): ConnectionOverview {
           ? t("conn.guide.offlineTitle")
           : rawError
             ? `${displayName} · ${formatUserError(rawError, t)}`
-            : `${displayName} · ${statusText}`;
+            : (liveRemoteTip ?? `${displayName} · ${statusText}`);
 
   const retry = useCallback(
     async (hostKey?: string) => {
-      markConnectionRetryStarted(api.host, MANUAL_RETRY_WINDOW_MS);
+      const targetTrackerKey = hostKey ?? trackerKey;
+      markConnectionRetryStarted(api.host, targetTrackerKey, MANUAL_RETRY_WINDOW_MS);
       try {
         if (api.host.directory) {
           await api.host.directory.recheck(hostKey, { reason: "manual" });
@@ -834,10 +873,10 @@ export function useConnectionOverview(): ConnectionOverview {
         const stillDown = hostKey
           ? (nextState.hostSources?.find((s) => s.key === hostKey)?.connection ?? nextState.connection) !== "live"
           : nextState.connection !== "live";
-        finishConnectionRetryEarly(api.host, stillDown);
+        finishConnectionRetryEarly(api.host, targetTrackerKey, stillDown);
       }
     },
-    [api.host, localCtrl],
+    [api.host, localCtrl, trackerKey],
   );
 
   const connectPausedHosts = useCallback(async () => {
@@ -845,9 +884,9 @@ export function useConnectionOverview(): ConnectionOverview {
     if (!dir) return;
     const paused = (api.host.getState().hostSources ?? []).filter((s) => !s.local && !s.enabled);
     if (!paused.length) return;
-    markConnectionRetryStarted(api.host, MANUAL_RETRY_WINDOW_MS);
+    markConnectionRetryStarted(api.host, trackerKey, MANUAL_RETRY_WINDOW_MS);
     await Promise.all(paused.map((s) => dir.connect(s.key, true)));
-  }, [api.host]);
+  }, [api.host, trackerKey]);
 
   return {
     phase,

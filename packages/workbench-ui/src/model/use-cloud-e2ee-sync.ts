@@ -29,7 +29,7 @@ import {
 } from "@ramulus/core";
 import { useEffect, useRef } from "react";
 import { exportPreferencesBundle, parsePreferencesBundle, type UiStore } from "../state/ui-store.ts";
-import { ensureFreshCloudSession, setCloudSyncSnapshot } from "./use-cloud-account.ts";
+import { ensureFreshCloudSession, getRecentCloudDirectoryHosts, setCloudSyncSnapshot } from "./use-cloud-account.ts";
 
 /** Namespaces backed by real producers and restore/apply flows in the Workbench UI (omits unimplemented dead toggles). */
 export const VISIBLE_CLOUD_SYNC_NAMESPACES: readonly CloudSyncNamespace[] = [
@@ -188,12 +188,18 @@ export async function runWorkbenchCloudE2eeSync(
     }
   }
 
-  // Opportunistically auto-heal stale Host routes from Layer 1 Account Host Directory.
+  // Opportunistically auto-heal stale Host routes from Layer 1 Account Host Directory,
+  // reusing a freshly fetched directory snapshot (< 30s) when available to avoid duplicate RTTs.
   if (options.reconcileRoutes !== false && hostStore.directory?.reconcileCloudHostRoutes) {
-    void cloud
-      .listHosts(session.accessToken, options.signal)
-      .then((hosts) => hostStore.directory?.reconcileCloudHostRoutes?.(hosts))
-      .catch(() => {});
+    const recentHosts = getRecentCloudDirectoryHosts(30_000);
+    if (recentHosts) {
+      void Promise.resolve(hostStore.directory.reconcileCloudHostRoutes(recentHosts)).catch(() => {});
+    } else {
+      void cloud
+        .listHosts(session.accessToken, options.signal)
+        .then((hosts) => hostStore.directory?.reconcileCloudHostRoutes?.(hosts))
+        .catch(() => {});
+    }
   }
 
   const key = await importCachedSyncKey(keyRec.rawKeyB64);

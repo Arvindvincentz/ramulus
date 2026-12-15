@@ -219,10 +219,44 @@ describe("HostConnections Fleet Cards, Detail Sheet & per-Host concurrency", () 
     fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio" })[0]!);
     const sheet = await screen.findByRole("dialog", { name: "Studio" });
     expect(sheet.querySelector(".host-sheet-metrics")?.textContent).toContain("Direct");
-    expect(sheet.querySelector(".host-route-card.is-active")).toBeNull();
+    expect(sheet.querySelector('.host-route-card[data-route="direct"].is-active')).toBeTruthy();
+    expect(sheet.querySelector('.host-route-card[data-route="relay"].is-active')).toBeNull();
+    expect(sheet.querySelector('.host-route-card[data-route="relay"]')?.textContent).toContain("Standby");
     expect(within(sheet).getByText("1650ms")).toBeTruthy();
     fireEvent.click(within(sheet).getByRole("switch", { name: "Allow direct connections through NAT" }));
     await waitFor(() => expect(setNatTraversal).toHaveBeenCalledWith("desk", false));
+  });
+
+  it("shows direct P2P failure diagnostics and 1-tap Retry direct in Host Detail Sheet", async () => {
+    const retryDirect = vi.fn(async () => {});
+    const source = makeSource({
+      key: "desk",
+      name: "Studio",
+      path: "relay",
+      paths: ["relay"],
+      directState: "unavailable",
+      directDiagnostics: {
+        state: "unavailable",
+        reason: "nat_blocked",
+        relayRttMs: 145,
+        retryAt: Date.now() + 60_000,
+        attemptCount: 2,
+      },
+      allowNatTraversal: true,
+      observations: [{ kind: "relay", status: "reachable", checkedAt: Date.now(), rttMs: 145 }],
+    });
+    render(
+      <Harness directory={makeDirectory({ retryDirect })} sources={[source]}>
+        <HostConnections active={source} sources={[source]} select={vi.fn()} />
+      </Harness>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Inspect Studio" })[0]!);
+    const sheet = await screen.findByRole("dialog", { name: "Studio" });
+    const directCard = sheet.querySelector<HTMLElement>('.host-route-card[data-route="direct"]');
+    expect(directCard).toBeTruthy();
+    expect(directCard?.textContent).toContain("Blocked by firewall or symmetric NAT");
+    fireEvent.click(within(directCard!).getByRole("button", { name: "Retry direct" }));
+    await waitFor(() => expect(retryDirect).toHaveBeenCalledWith("desk"));
   });
 
   it("defaults to idle updates for the selected Web Host and submits only the confirmed operation", async () => {

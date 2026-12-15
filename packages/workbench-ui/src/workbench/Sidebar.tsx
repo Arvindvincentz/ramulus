@@ -786,12 +786,12 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     (agentId: string, immediate = false) => {
       cancelAgentPrefetch();
       if (immediate) {
-        void api.host.loadConversation(agentId, { silent: true, prefetch: true });
+        void api.host.loadConversation(agentId, { silent: true, prefetch: true, intent: "commit" });
         return;
       }
       prefetchTimerRef.current = setTimeout(() => {
         prefetchTimerRef.current = null;
-        void api.host.loadConversation(agentId, { silent: true, prefetch: true });
+        void api.host.loadConversation(agentId, { silent: true, prefetch: true, intent: "hover" });
       }, 80);
     },
     [api.host, cancelAgentPrefetch],

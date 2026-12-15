@@ -1529,4 +1529,99 @@ describe("Mobile & Tablet connection guidance UI", () => {
       client.dispose();
     }
   });
+
+  it("exposes inline Disclosure route switching and Direct P2P retry inside ConnectionPopover for live remote Hosts", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const baseStore = createHostStore(client, { reconnectDelayMs: 5000 });
+    const setModeSpy = vi.fn(async () => {});
+    const retryDirectSpy = vi.fn(async () => {});
+    const setActiveHostKeysSpy = vi.fn();
+    const remoteSource: HostSourceSummary = {
+      key: "host-relay",
+      reference: "host:relay",
+      host: { id: "host-relay", name: "Cloud Mac", kind: "local", status: "online", version: "1.0.0" },
+      name: "Cloud Mac",
+      local: false,
+      enabled: true,
+      path: "relay",
+      directState: "unavailable",
+      directDiagnostics: {
+        state: "unavailable",
+        reason: "nat_blocked",
+        relayRttMs: 132,
+        retryAt: Date.now() + 60_000,
+        attemptCount: 1,
+      },
+      allowNatTraversal: true,
+      observations: [{ kind: "relay", status: "reachable", checkedAt: Date.now(), rttMs: 132 }],
+      observedAt: Date.now(),
+      capabilities: ["read", "operate"],
+      authorization: null,
+      paths: ["lan", "relay"],
+      mode: "auto",
+      connection: "live",
+      error: null,
+      rttMs: 132,
+    };
+    const wrapped = wrapStoreState(baseStore, () => ({
+      host: remoteSource.host,
+      hostSources: [remoteSource],
+      connection: "live",
+      connectionError: null,
+    }));
+    const storeWithDir: HostStore = {
+      ...wrapped,
+      directory: {
+        ...wrapped.directory,
+        setMode: setModeSpy,
+        retryDirect: retryDirectSpy,
+        setActiveHostKeys: setActiveHostKeysSpy,
+      },
+    };
+
+    try {
+      setViewport(1440, 900);
+      render(<Workbench store={storeWithDir} platform={webPlatform()} storageKey={null} autoOnboard={false} />);
+
+      const tag = await waitFor(() => {
+        const el = document.querySelector<HTMLButtonElement>(".topbar .conn-tag");
+        expect(el).toBeTruthy();
+        return el!;
+      });
+      // Enriched tooltip includes machine name, active route, and live RTT
+      expect(tag.dataset.tip).toContain("Cloud Mac");
+      expect(tag.dataset.tip).toContain("132ms");
+      expect(setActiveHostKeysSpy).toHaveBeenCalledWith(["host-relay"]);
+
+      fireEvent.click(tag);
+      const pop = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>(".pop.conn-pop");
+        expect(el).toBeTruthy();
+        return el!;
+      });
+
+      // Direct P2P failure reason + 1-tap retry button
+      expect(pop.querySelector(".conn-pop-direct")).toBeTruthy();
+      const retryDirectBtn = pop.querySelector<HTMLButtonElement>(".conn-pop-direct-retry");
+      expect(retryDirectBtn).toBeTruthy();
+      fireEvent.click(retryDirectBtn!);
+      await waitFor(() => expect(retryDirectSpy).toHaveBeenCalledWith("host-relay"));
+
+      // Inline Disclosure route mode switcher (zero native triangles)
+      const routeDisc = pop.querySelector<HTMLDetailsElement>(".conn-pop-route-disc");
+      expect(routeDisc).toBeTruthy();
+      const relayModeBtn = Array.from(pop.querySelectorAll<HTMLButtonElement>(".conn-pop-mode-pill")).find((b) =>
+        /Relay|中继/.test(b.textContent ?? ""),
+      );
+      expect(relayModeBtn).toBeTruthy();
+      fireEvent.click(relayModeBtn!);
+      await waitFor(() => expect(setModeSpy).toHaveBeenCalledWith("host-relay", "relay"));
+    } finally {
+      setViewport(prevW, prevH);
+      baseStore.stop();
+      client.dispose();
+    }
+  });
 });

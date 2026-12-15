@@ -2029,6 +2029,9 @@ export function Workbench({
         mediaUrlPool.trimUnused();
       } else {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+        // Remote shells (Web remote-shell / Mobile) own foreground visibility resume & recheck;
+        // avoid a competing `resetBackoff: false` recheck that coalesces away their resume flags.
+        if (isRemoteOnly && !manageStore) return;
         const st = store.getState();
         if (isRemoteOnly) {
           if (!st.hostSources?.some((s) => s.enabled)) return;
@@ -2053,7 +2056,7 @@ export function Workbench({
       document.removeEventListener("visibilitychange", onVis);
       if (typeof document !== "undefined") delete document.documentElement.dataset.pageHidden;
     };
-  }, [isMobilePlatform, isRemoteOnly, storageKey, store, ui]);
+  }, [isMobilePlatform, isRemoteOnly, manageStore, storageKey, store, ui]);
   return (
     <UiContext.Provider value={ui}>
       <I18nProvider i18n={inst}>

@@ -119,6 +119,14 @@ export function getCloudAccountSnapshot(): CloudAccountSnapshot {
   return snapshot;
 }
 
+/** Returns cached Cloud Host Directory entries if refreshed within `maxAgeMs`, avoiding duplicate `listHosts` RTTs. */
+export function getRecentCloudDirectoryHosts(maxAgeMs = 30_000): readonly CloudHostDirectoryEntry[] | null {
+  if (lastDirectoryRefreshAt > 0 && Date.now() - lastDirectoryRefreshAt <= maxAgeMs) {
+    return snapshot.hosts;
+  }
+  return null;
+}
+
 export function subscribeCloudAccount(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

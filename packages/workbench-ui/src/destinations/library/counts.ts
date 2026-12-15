@@ -197,6 +197,11 @@ export function computeLibrarySectionCounts({
 export function useLibrarySectionCounts(): LibrarySectionCounts {
   const host = useHostStore();
   const entries = useHostTree((state) => state.library);
+  const live = useHostTree((state) =>
+    state.hostSources && state.hostSources.length > 0
+      ? state.hostSources.some((src) => src.enabled && src.connection === "live")
+      : state.connection === "live",
+  );
   const settings = useLibrarySettings();
 
   const invFn = host.client.libraryNativeInventory;
@@ -204,7 +209,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
     host,
     invFn ? "library:nativeInventory" : null,
     (signal) => (invFn ? invFn(signal) : Promise.reject(new Error("libraryNativeInventory unavailable"))),
-    { staleTimeMs: 15_000, tags: ["library:native"], enabled: Boolean(invFn) },
+    { staleTimeMs: 15_000, tags: ["library:native"], enabled: live && Boolean(invFn) },
   );
 
   const listSkillsFn = host.client.listSkills;
@@ -212,7 +217,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
     host,
     listSkillsFn ? "library:skills" : null,
     (signal) => (listSkillsFn ? listSkillsFn(signal) : Promise.resolve([])),
-    { staleTimeMs: 60_000, tags: ["library:skills"], enabled: Boolean(listSkillsFn) },
+    { staleTimeMs: 60_000, tags: ["library:skills"], enabled: live && Boolean(listSkillsFn) },
   );
 
   const listProfilesFn = host.client.listProfiles;
@@ -220,7 +225,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
     host,
     listProfilesFn ? "library:profiles" : null,
     (signal) => (listProfilesFn ? listProfilesFn(signal) : Promise.resolve([])),
-    { staleTimeMs: 60_000, tags: ["library:profiles"], enabled: Boolean(listProfilesFn) },
+    { staleTimeMs: 60_000, tags: ["library:profiles"], enabled: live && Boolean(listProfilesFn) },
   );
 
   const listSuitesFn = host.client.listSuites;
@@ -228,7 +233,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
     host,
     listSuitesFn ? "library:suites" : null,
     (signal) => (listSuitesFn ? listSuitesFn(signal) : Promise.resolve([])),
-    { staleTimeMs: 60_000, tags: ["library:suites"], enabled: Boolean(listSuitesFn) },
+    { staleTimeMs: 60_000, tags: ["library:suites"], enabled: live && Boolean(listSuitesFn) },
   );
 
   const listPluginsFn = host.client.libraryPlugins;
@@ -236,7 +241,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
     host,
     listPluginsFn ? "library:plugins" : null,
     (signal) => (listPluginsFn ? listPluginsFn(signal) : Promise.resolve([])),
-    { staleTimeMs: 30_000, tags: ["library:plugins"], enabled: Boolean(listPluginsFn) },
+    { staleTimeMs: 30_000, tags: ["library:plugins"], enabled: live && Boolean(listPluginsFn) },
   );
 
   const composioFn = host.client.libraryComposioStatus;
@@ -247,7 +252,7 @@ export function useLibrarySectionCounts(): LibrarySectionCounts {
       composioFn
         ? composioFn({ refresh: false, signal })
         : Promise.reject(new Error("libraryComposioStatus unavailable")),
-    { staleTimeMs: 30_000, tags: ["library:connectors"], enabled: Boolean(composioFn) },
+    { staleTimeMs: 30_000, tags: ["library:connectors"], enabled: live && Boolean(composioFn) },
   );
 
   return useMemo(

@@ -359,6 +359,7 @@ export function FileView({
       sizeOf: fileResourceBytes,
       tags: resourceTags,
       enabled: !hidden && !disconnected && !isStreamableBinary,
+      keepPreviousData: true,
     },
   );
 
