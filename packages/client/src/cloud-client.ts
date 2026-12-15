@@ -14,12 +14,15 @@ import {
   CloudHostDirectoryEntry,
   CloudIdentitiesResponse,
   type CloudOAuthProvider,
+  CloudProjectResourceRef,
   CloudProvidersDiscovery,
   type CloudPushNotifyKind,
   CloudPushSubscriptionSummary,
   CloudPushVapidKey,
   CloudSandboxAvailability,
+  CloudSandboxCheckpoint,
   CloudSandboxHost,
+  CloudSandboxPreviewUrl,
   CloudSessionTokens,
   CloudShareEnvelope,
   type CloudShareKind,
@@ -1099,6 +1102,202 @@ export function createCloudClient(options: CloudClientOptions = {}) {
         ...(signal ? { signal } : {}),
       });
       return data;
+    },
+
+    async getSandbox(accessToken: string, sandboxId: string, signal?: AbortSignal): Promise<CloudSandboxHost | null> {
+      try {
+        const { data } = await requestJson(
+          `/v1/sandboxes/${encodeURIComponent(sandboxId)}`,
+          {
+            method: "GET",
+            headers: { authorization: `Bearer ${accessToken}` },
+            ...(signal ? { signal } : {}),
+          },
+          CloudSandboxHost,
+        );
+        return data;
+      } catch (err) {
+        if (err instanceof CloudApiError && (err.status === 404 || err.status === 501)) {
+          return null;
+        }
+        throw err;
+      }
+    },
+
+    async wakeSandbox(accessToken: string, sandboxId: string, signal?: AbortSignal): Promise<CloudSandboxHost> {
+      const { data } = await requestJson(
+        `/v1/sandboxes/${encodeURIComponent(sandboxId)}/wake`,
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${accessToken}` },
+          ...(signal ? { signal } : {}),
+        },
+        CloudSandboxHost,
+      );
+      return data;
+    },
+
+    async sleepSandbox(accessToken: string, sandboxId: string, signal?: AbortSignal): Promise<CloudSandboxHost> {
+      const { data } = await requestJson(
+        `/v1/sandboxes/${encodeURIComponent(sandboxId)}/sleep`,
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${accessToken}` },
+          ...(signal ? { signal } : {}),
+        },
+        CloudSandboxHost,
+      );
+      return data;
+    },
+
+    async destroySandbox(
+      accessToken: string,
+      sandboxId: string,
+      signal?: AbortSignal,
+    ): Promise<{ ok: boolean; sandboxId?: string }> {
+      const { data } = await requestJson<{ ok: boolean; sandboxId?: string }>(
+        `/v1/sandboxes/${encodeURIComponent(sandboxId)}?destroy=1`,
+        {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${accessToken}` },
+          ...(signal ? { signal } : {}),
+        },
+      );
+      return data;
+    },
+
+    async listSandboxCheckpoints(
+      accessToken: string,
+      sandboxId: string,
+      signal?: AbortSignal,
+    ): Promise<CloudSandboxCheckpoint[]> {
+      try {
+        const { data } = await requestJson(
+          `/v1/sandboxes/${encodeURIComponent(sandboxId)}/checkpoints`,
+          {
+            method: "GET",
+            headers: { authorization: `Bearer ${accessToken}` },
+            ...(signal ? { signal } : {}),
+          },
+          z.object({ checkpoints: z.array(CloudSandboxCheckpoint) }),
+        );
+        return data.checkpoints;
+      } catch (err) {
+        if (err instanceof CloudApiError && (err.status === 404 || err.status === 501)) {
+          return [];
+        }
+        throw err;
+      }
+    },
+
+    async createSandboxCheckpoint(
+      accessToken: string,
+      sandboxId: string,
+      input: { label?: string } = {},
+      signal?: AbortSignal,
+    ): Promise<CloudSandboxCheckpoint> {
+      const { data } = await requestJson(
+        `/v1/sandboxes/${encodeURIComponent(sandboxId)}/checkpoints`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(input),
+          ...(signal ? { signal } : {}),
+        },
+        CloudSandboxCheckpoint,
+      );
+      return data;
+    },
+
+    async restoreSandboxCheckpoint(
+      accessToken: string,
+      sandboxId: string,
+      checkpointId: string,
+      signal?: AbortSignal,
+    ): Promise<CloudSandboxHost> {
+      const { data } = await requestJson(
+        `/v1/sandboxes/${encodeURIComponent(sandboxId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${accessToken}` },
+          ...(signal ? { signal } : {}),
+        },
+        CloudSandboxHost,
+      );
+      return data;
+    },
+
+    async listSandboxPreviews(
+      accessToken: string,
+      sandboxId: string,
+      signal?: AbortSignal,
+    ): Promise<CloudSandboxPreviewUrl[]> {
+      try {
+        const { data } = await requestJson(
+          `/v1/sandboxes/${encodeURIComponent(sandboxId)}/previews`,
+          {
+            method: "GET",
+            headers: { authorization: `Bearer ${accessToken}` },
+            ...(signal ? { signal } : {}),
+          },
+          z.object({ previews: z.array(CloudSandboxPreviewUrl) }),
+        );
+        return data.previews;
+      } catch (err) {
+        if (err instanceof CloudApiError && (err.status === 404 || err.status === 501)) {
+          return [];
+        }
+        throw err;
+      }
+    },
+
+    async createSandboxPreviewShare(
+      accessToken: string,
+      sandboxId: string,
+      input: { port: number; label?: string; ttlSec?: number },
+      signal?: AbortSignal,
+    ): Promise<CloudSandboxPreviewUrl> {
+      const { data } = await requestJson(
+        `/v1/sandboxes/${encodeURIComponent(sandboxId)}/previews`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${accessToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(input),
+          ...(signal ? { signal } : {}),
+        },
+        CloudSandboxPreviewUrl,
+      );
+      return data;
+    },
+
+    async listProjectCloudResources(
+      accessToken: string,
+      projectId: string,
+      signal?: AbortSignal,
+    ): Promise<CloudProjectResourceRef[]> {
+      try {
+        const { data } = await requestJson(
+          `/v1/projects/${encodeURIComponent(projectId)}/resources`,
+          {
+            method: "GET",
+            headers: { authorization: `Bearer ${accessToken}` },
+            ...(signal ? { signal } : {}),
+          },
+          z.object({ resources: z.array(CloudProjectResourceRef) }),
+        );
+        return data.resources;
+      } catch (err) {
+        if (err instanceof CloudApiError && (err.status === 404 || err.status === 501)) {
+          return [];
+        }
+        throw err;
+      }
     },
   };
 }

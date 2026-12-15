@@ -201,6 +201,7 @@ import {
   visibleSpec,
   visibleWorkspace,
 } from "./connections/scope.ts";
+import { checkCommandPolicy, checkRoutePolicy, emitHostAudit } from "./extensions/policy-guard.ts";
 import { registerHistoryRoutes } from "./history-routes.ts";
 import type { HostInstance } from "./host.ts";
 import { buildDoctorReport } from "./runtime/doctor.ts";
@@ -1037,6 +1038,12 @@ type RequestAccess = {
   grant: DeviceGrant | null;
   agentPrincipal?: AgentPrincipal | null;
   companionPrincipal?: CompanionTokenPrincipal | null;
+  externalPrincipal?: {
+    kind: "operator" | "scoped_device";
+    orgId?: string | undefined;
+    readOnly?: boolean | undefined;
+    allowedWorkspaceIds?: readonly string[] | undefined;
+  } | null;
 };
 type HostEnv = {
   Bindings: { relayPeer?: RelayPeer | undefined };
@@ -1048,6 +1055,8 @@ const companionPrincipalOf = (c: Context<HostEnv>) => c.get("access")?.companion
 const allowedWorkspace = (c: Context<HostEnv>, host: HostInstance, id: string) => {
   const grant = grantOf(c);
   if (grant && !visibleWorkspace(host, grant, id)) return false;
+  const extAllowed = c.get("access")?.externalPrincipal?.allowedWorkspaceIds;
+  if (extAllowed && !extAllowed.includes(id)) return false;
   const ap = agentPrincipalOf(c);
   if (ap && !host.agentAccess.workspaceVisible(ap, id)) return false;
   const companionPrincipal = companionPrincipalOf(c);
@@ -1451,6 +1460,94 @@ export function createApp(
     return useBrowser(c, session);
   };
 
+  const auditActor = (c: Context<HostEnv>) => {
+    const access = c.get("access");
+    if (!access) return { actorKind: "anonymous", actorId: "anonymous" };
+    return {
+      actorKind: access.externalPrincipal ? `external:${access.externalPrincipal.kind}` : access.actorKind,
+      actorId: access.authorityId,
+    };
+  };
+  const auditDeny = (
+    c: Context<HostEnv>,
+    status: 401 | 403,
+    code: string,
+    message: string,
+    extra?: { action?: string; resourceType?: string; resourceId?: string; metadata?: Record<string, unknown> },
+  ) => {
+    const actor = auditActor(c);
+    emitHostAudit(host.auditSink, {
+      ...actor,
+      action: extra?.action ?? `${c.req.method} ${c.req.path}`,
+      resourceType: extra?.resourceType ?? "http_route",
+      resourceId: extra?.resourceId ?? c.req.path,
+      outcome: "denied",
+      reason: code,
+      ...(extra?.metadata ? { metadata: extra.metadata } : {}),
+    });
+    return fail(c, status, code, message);
+  };
+  const tryExternalAuth = async (
+    c: Context<HostEnv>,
+  ): Promise<{ status: "matched"; access: RequestAccess } | { status: "denied" } | { status: "abstained" }> => {
+    if (!host.externalAuth) return { status: "abstained" };
+    const headers: Record<string, string | undefined> = {};
+    c.req.raw.headers.forEach((value, key) => {
+      headers[key.toLowerCase()] = value;
+    });
+    let result: Awaited<ReturnType<NonNullable<HostInstance["externalAuth"]>["verifyRequest"]>>;
+    try {
+      result = await host.externalAuth.verifyRequest({
+        authorization: c.req.header("authorization"),
+        headers,
+        method: c.req.method,
+        path: c.req.path,
+      });
+    } catch {
+      return { status: "denied" };
+    }
+    if (result === null) return { status: "abstained" };
+    if (!result.ok) return { status: "denied" };
+    const externalPrincipal = {
+      kind: result.kind,
+      ...(result.orgId ? { orgId: result.orgId } : {}),
+      ...(result.readOnly !== undefined ? { readOnly: result.readOnly } : {}),
+      ...(result.allowedWorkspaceIds ? { allowedWorkspaceIds: result.allowedWorkspaceIds } : {}),
+    };
+    if (result.kind === "scoped_device") {
+      const syntheticGrant: DeviceGrant = {
+        id: result.authorityId,
+        name: result.orgId ? `External (${result.orgId})` : "External",
+        devicePublicKey: "external",
+        expiresAt: Date.now() + 60_000,
+        scope: result.allowedWorkspaceIds ? "selected_workspaces" : "all_workspaces",
+        workspaceIds: result.allowedWorkspaceIds ? [...result.allowedWorkspaceIds] : [],
+        capabilities: result.readOnly ? ["read"] : ["read", "operate", "dispatch"],
+        paths: ["lan", "tailscale", "relay"],
+        revokedAt: null,
+        origin: "cloud",
+      };
+      return {
+        status: "matched",
+        access: {
+          authorityId: result.authorityId,
+          actorKind: "device",
+          grant: syntheticGrant,
+          externalPrincipal,
+        },
+      };
+    }
+    return {
+      status: "matched",
+      access: {
+        authorityId: result.authorityId,
+        actorKind: "local-operator",
+        grant: null,
+        externalPrincipal,
+      },
+    };
+  };
+
   app.use("/api/*", async (c, next) => {
     const maintenance = c.req.path === HOST_MAINTENANCE_PATH;
     const operatorOnly = isOperatorOnlyRoute(c.req.path, c.req.method);
@@ -1562,10 +1659,14 @@ export function createApp(
       return next();
     }
     if (/^\/api\/hooks\/public\/[^/]+$/.test(c.req.path)) {
+      const hookPolicy = checkRoutePolicy(host.policyProvider, c.req.path);
+      if (!hookPolicy.allowed) {
+        return auditDeny(c, 403, hookPolicy.code, hookPolicy.message);
+      }
       if (isInternalRelayWebhookRequest(c.req.raw)) {
         return next();
       }
-      return fail(c, 403, "forbidden", "Public hook bridge endpoint is internal-only");
+      return auditDeny(c, 403, "forbidden", "Public hook bridge endpoint is internal-only");
     }
     if (c.req.method === "POST" && /^\/api\/hooks\/companion\/[^/]+$/.test(c.req.path)) {
       return next();
@@ -1591,7 +1692,23 @@ export function createApp(
         c.set("access", elevated);
         return next();
       }
-      return fail(
+      if (host.externalAuth) {
+        const ext = await tryExternalAuth(c);
+        if (ext.status === "matched") {
+          c.set("access", ext.access);
+          if (ext.access.externalPrincipal?.kind !== "operator") {
+            return auditDeny(c, 403, "operator_required", "This operation requires operator authorization");
+          }
+          if (ext.access.externalPrincipal.readOnly && c.req.method !== "GET" && c.req.method !== "HEAD") {
+            return auditDeny(c, 403, "read_only_enforced", "External principal is read-only");
+          }
+          return next();
+        }
+        if (ext.status === "denied") {
+          return auditDeny(c, 401, "unauthorized", "External authentication rejected");
+        }
+      }
+      return auditDeny(
         c,
         403,
         "operator_required",
@@ -1665,7 +1782,30 @@ export function createApp(
         c.set("access", { authorityId: grant.id, actorKind: "device", grant });
         return next();
       }
-      return fail(
+      if (host.externalAuth) {
+        const ext = await tryExternalAuth(c);
+        if (ext.status === "matched") {
+          c.set("access", ext.access);
+          const isOperator = ext.access.externalPrincipal?.kind === "operator";
+          const allowed = isOperator || (softwareRoute && c.req.method === "GET");
+          if (!allowed) {
+            return auditDeny(
+              c,
+              403,
+              "operator_required",
+              "External principal does not have management permission for this endpoint",
+            );
+          }
+          if (ext.access.externalPrincipal?.readOnly && c.req.method !== "GET" && c.req.method !== "HEAD") {
+            return auditDeny(c, 403, "read_only_enforced", "External principal is read-only");
+          }
+          return next();
+        }
+        if (ext.status === "denied") {
+          return auditDeny(c, 401, "unauthorized", "External authentication rejected");
+        }
+      }
+      return auditDeny(
         c,
         403,
         "operator_required",
@@ -1750,9 +1890,25 @@ export function createApp(
       }
       return next();
     }
-    if (relay) return fail(c, 401, "device_unauthorized", "Relay connections require a device grant");
+    if (relay) {
+      if (host.externalAuth) {
+        const ext = await tryExternalAuth(c);
+        if (ext.status === "matched") {
+          c.set("access", ext.access);
+          c.header("cache-control", "no-store");
+          if (ext.access.externalPrincipal?.readOnly && c.req.method !== "GET" && c.req.method !== "HEAD") {
+            return auditDeny(c, 403, "read_only_enforced", "External principal is read-only");
+          }
+          return next();
+        }
+        if (ext.status === "denied") {
+          return auditDeny(c, 401, "unauthorized", "External authentication rejected");
+        }
+      }
+      return auditDeny(c, 401, "device_unauthorized", "Relay connections require a device grant");
+    }
     if (c.req.method === "POST" && c.req.path === Routes.pair) {
-      if (!strictSameOrigin(c)) return fail(c, 403, "forbidden", "Cross-site request rejected");
+      if (!strictSameOrigin(c)) return auditDeny(c, 403, "forbidden", "Cross-site request rejected");
       return next();
     }
     if (c.req.path === Routes.pairCodes) {
@@ -1761,7 +1917,7 @@ export function createApp(
         c.set("access", elevated);
         return next();
       }
-      return fail(
+      return auditDeny(
         c,
         403,
         "forbidden",
@@ -1770,7 +1926,21 @@ export function createApp(
     }
     const verified = verifyBrowser(c);
     if (!verified) {
-      return fail(c, 401, "unauthorized", "This browser is not paired with the Host");
+      if (host.externalAuth) {
+        const ext = await tryExternalAuth(c);
+        if (ext.status === "matched") {
+          c.set("access", ext.access);
+          c.header("cache-control", "no-store");
+          if (ext.access.externalPrincipal?.readOnly && c.req.method !== "GET" && c.req.method !== "HEAD") {
+            return auditDeny(c, 403, "read_only_enforced", "External principal is read-only");
+          }
+          return next();
+        }
+        if (ext.status === "denied") {
+          return auditDeny(c, 401, "unauthorized", "External authentication rejected");
+        }
+      }
+      return auditDeny(c, 401, "unauthorized", "This browser is not paired with the Host");
     }
     if (!strictSameOrigin(c)) return fail(c, 403, "forbidden", "Cross-site request rejected");
     if (
@@ -5245,6 +5415,17 @@ export function createApp(
     const result = host.uninstallCliFromPath();
     return c.json(result);
   });
+  const enforceRoutePolicy: MiddlewareHandler<HostEnv> = async (c, next) => {
+    const policy = checkRoutePolicy(host.policyProvider, c.req.path);
+    if (!policy.allowed) {
+      return auditDeny(c, 403, policy.code, policy.message);
+    }
+    return next();
+  };
+  app.use(ComputerRoutes.base, enforceRoutePolicy);
+  app.use(`${ComputerRoutes.base}/*`, enforceRoutePolicy);
+  app.use(BrowserRoutes.base, enforceRoutePolicy);
+  app.use(`${BrowserRoutes.base}/*`, enforceRoutePolicy);
   app.route(ComputerRoutes.base, computerHttpRoutes(host, { relay }));
   app.route(BrowserRoutes.base, browserHttpRoutes(host, relay));
   app.get("/api/workspaces/:id/dev-servers", async (c) => {
@@ -6882,42 +7063,90 @@ export function createApp(
     if (!parsed.success)
       return fail(c, 400, "invalid_command", formatZodIssue(parsed.error, "Invalid command parameters"));
     const access = c.get("access");
+    const cmdAuditMeta = {
+      action: parsed.data.type,
+      resourceType: "command",
+      resourceId: parsed.data.commandId,
+    };
     const grant = access?.grant;
     if (grant && !allowsCommand(host, grant, parsed.data)) {
       const required = requiredDeviceManagementCapability(parsed.data.type);
       if (required && !grant.capabilities.includes(required)) {
-        return fail(c, 403, "command_forbidden", `Device grant requires "${required}" for "${parsed.data.type}"`);
+        return auditDeny(
+          c,
+          403,
+          "command_forbidden",
+          `Device grant requires "${required}" for "${parsed.data.type}"`,
+          cmdAuditMeta,
+        );
       }
-      return fail(c, 403, "command_forbidden", "Device grant does not include this operation");
+      return auditDeny(c, 403, "command_forbidden", "Device grant does not include this operation", cmdAuditMeta);
     }
     const agentPrincipal = agentPrincipalOf(c);
     if (agentPrincipal) {
       const denied = host.agentAccess.checkCommand(agentPrincipal, parsed.data);
-      if (denied) return fail(c, denied.status, denied.code, denied.message);
+      if (denied) {
+        emitHostAudit(host.auditSink, {
+          ...auditActor(c),
+          ...cmdAuditMeta,
+          outcome: "denied",
+          reason: denied.code,
+        });
+        return fail(c, denied.status, denied.code, denied.message);
+      }
     }
     const companionPrincipal = companionPrincipalOf(c);
     if (companionPrincipal) {
       const denied = host.agentAccess.checkCompanionCommand(companionPrincipal, parsed.data);
-      if (denied) return fail(c, denied.status, denied.code, denied.message);
+      if (denied) {
+        emitHostAudit(host.auditSink, {
+          ...auditActor(c),
+          ...cmdAuditMeta,
+          outcome: "denied",
+          reason: denied.code,
+        });
+        return fail(c, denied.status, denied.code, denied.message);
+      }
     }
-    const receipt = await executeCommand(
-      {
-        ...host,
-        authority: {
-          id: access?.authorityId ?? "local-operator",
-          ...(grant
-            ? {
-                workspaceIds: grant.workspaceIds,
-                capabilities: grant.capabilities,
-                deviceGrant: grant,
-              }
-            : {}),
-          ...(agentPrincipal ? { agentPrincipal } : {}),
-          ...(companionPrincipal ? { companionPrincipal } : {}),
+    const policyDecision = checkCommandPolicy(host.policyProvider, parsed.data);
+    if (!policyDecision.allowed) {
+      return auditDeny(c, 403, policyDecision.code, policyDecision.message, cmdAuditMeta);
+    }
+    let receipt: Awaited<ReturnType<typeof executeCommand>>;
+    try {
+      receipt = await executeCommand(
+        {
+          ...host,
+          authority: {
+            id: access?.authorityId ?? "local-operator",
+            ...(grant
+              ? {
+                  workspaceIds: grant.workspaceIds,
+                  capabilities: grant.capabilities,
+                  deviceGrant: grant,
+                }
+              : {}),
+            ...(agentPrincipal ? { agentPrincipal } : {}),
+            ...(companionPrincipal ? { companionPrincipal } : {}),
+          },
         },
-      },
-      parsed.data,
-    );
+        parsed.data,
+      );
+    } catch (error) {
+      emitHostAudit(host.auditSink, {
+        ...auditActor(c),
+        ...cmdAuditMeta,
+        outcome: "error",
+        reason: error instanceof Error ? error.message.slice(0, 200) : "command_error",
+      });
+      throw error;
+    }
+    emitHostAudit(host.auditSink, {
+      ...auditActor(c),
+      ...cmdAuditMeta,
+      outcome: receipt.status === "accepted" ? "allowed" : "error",
+      ...(receipt.error?.code ? { reason: receipt.error.code } : {}),
+    });
     if (
       (parsed.data.type === "companion.publish" || parsed.data.type === "companion.turn.silence") &&
       receipt.status === "rejected" &&

@@ -25,6 +25,10 @@ export const CloudProvidersDiscovery = z.object({
   features: z
     .object({
       hostedSandbox: z.boolean().optional(),
+      aiGateway: z.boolean().optional(),
+      managedDb: z.boolean().optional(),
+      managedSites: z.boolean().optional(),
+      enterpriseOrg: z.boolean().optional(),
     })
     .optional(),
   legal: z.object({
@@ -70,6 +74,10 @@ export const CloudEntitlements = z.object({
   peerMesh: z.boolean().optional(),
   hostedSandbox: z.boolean().optional(),
   maxCloudSandboxes: z.number().int().nonnegative().optional(),
+  aiGateway: z.boolean().optional(),
+  managedDb: z.boolean().optional(),
+  managedSites: z.boolean().optional(),
+  enterpriseSso: z.boolean().optional(),
   issuedAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().nonnegative(),
   offlineGraceMs: z.number().int().nonnegative(),
@@ -465,6 +473,10 @@ export const CloudPlanTierSpec = z.object({
   peerMesh: z.boolean(),
   hostedSandbox: z.boolean().optional(),
   maxCloudSandboxes: z.number().int().nonnegative().optional(),
+  aiGateway: z.boolean().optional(),
+  managedDb: z.boolean().optional(),
+  managedSites: z.boolean().optional(),
+  enterpriseSso: z.boolean().optional(),
   monthlyPriceUsd: z.number().nonnegative().nullable(),
   monthlyPriceCny: z.number().nonnegative().nullable().optional(),
   yearlyPriceUsd: z.number().nonnegative().nullable(),
@@ -528,8 +540,13 @@ export const CloudSandboxStatus = z.enum([
   "provisioning",
   "starting",
   "running",
+  "sleeping",
+  "waking",
+  "snapshotting",
   "stopping",
   "stopped",
+  "destroying",
+  "destroyed",
   "error",
   "unavailable",
 ]);
@@ -541,6 +558,64 @@ export type CloudSandboxRegion = z.infer<typeof CloudSandboxRegion>;
 export const CloudSandboxTemplate = z.enum(["starter", "node", "python", "fullstack"]);
 export type CloudSandboxTemplate = z.infer<typeof CloudSandboxTemplate>;
 
+export const CloudSandboxSize = z.enum(["xs", "s", "m", "l", "xl"]);
+export type CloudSandboxSize = z.infer<typeof CloudSandboxSize>;
+
+export const CloudSandboxMode = z.enum(["ephemeral", "hibernating", "always_on"]);
+export type CloudSandboxMode = z.infer<typeof CloudSandboxMode>;
+
+export const CloudSandboxNetworkPolicy = z.enum(["standard", "restricted", "isolated"]);
+export type CloudSandboxNetworkPolicy = z.infer<typeof CloudSandboxNetworkPolicy>;
+
+export const CloudSandboxPreviewUrl = z.object({
+  port: z.number().int().min(1).max(65535),
+  url: z.url(),
+  label: z.string().max(80).optional(),
+  shareable: z.boolean().optional(),
+  expiresAt: z.number().int().nonnegative().nullable().optional(),
+});
+export type CloudSandboxPreviewUrl = z.infer<typeof CloudSandboxPreviewUrl>;
+
+export const CloudSandboxCheckpoint = z.object({
+  checkpointId: z.string().min(1).max(128),
+  sandboxId: z.string().min(1).max(128),
+  label: z.string().max(120).optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+  createdAt: z.number().int().nonnegative(),
+  status: z.enum(["creating", "ready", "restoring", "failed"]).optional(),
+});
+export type CloudSandboxCheckpoint = z.infer<typeof CloudSandboxCheckpoint>;
+
+export const CloudSandboxUsage = z.object({
+  activeMinutesMonth: z.number().nonnegative(),
+  activeMinutesQuota: z.number().nonnegative().nullable().optional(),
+  diskUsedBytes: z.number().int().nonnegative().optional(),
+  diskLimitBytes: z.number().int().nonnegative().optional(),
+});
+export type CloudSandboxUsage = z.infer<typeof CloudSandboxUsage>;
+
+export const CloudProjectResourceKind = z.enum(["sandbox", "gateway", "database", "site"]);
+export type CloudProjectResourceKind = z.infer<typeof CloudProjectResourceKind>;
+
+export const CloudProjectResourceRef = z.object({
+  id: z.string().min(1).max(128),
+  kind: CloudProjectResourceKind,
+  name: z.string().min(1).max(120),
+  status: z.string().max(48),
+  consoleUrl: z.url().nullable().optional(),
+  endpointUrl: z.url().nullable().optional(),
+  updatedAt: z.number().int().nonnegative().optional(),
+});
+export type CloudProjectResourceRef = z.infer<typeof CloudProjectResourceRef>;
+
+export const CloudGatewaySummary = z.object({
+  enabled: z.boolean(),
+  baseUrl: z.url().nullable().optional(),
+  modes: z.array(z.enum(["byok", "credits", "enterprise"])).optional(),
+  creditBalanceMicroUsd: z.number().int().optional(),
+});
+export type CloudGatewaySummary = z.infer<typeof CloudGatewaySummary>;
+
 export const CloudSandboxHost = z.object({
   sandboxId: z.string().min(1).max(128),
   hostId: z.string().min(1).max(128).nullable(),
@@ -548,6 +623,16 @@ export const CloudSandboxHost = z.object({
   status: CloudSandboxStatus,
   region: CloudSandboxRegion,
   template: CloudSandboxTemplate,
+  size: CloudSandboxSize.optional(),
+  mode: CloudSandboxMode.optional(),
+  orgId: z.string().min(1).max(128).nullable().optional(),
+  projectId: z.string().min(1).max(128).nullable().optional(),
+  previewUrls: z.array(CloudSandboxPreviewUrl).optional(),
+  checkpointsCount: z.number().int().nonnegative().optional(),
+  lastActiveAt: z.number().int().nonnegative().nullable().optional(),
+  idleTimeoutSec: z.number().int().nonnegative().nullable().optional(),
+  usage: CloudSandboxUsage.nullable().optional(),
+  networkPolicy: CloudSandboxNetworkPolicy.optional(),
   createdAt: z.number().int().nonnegative(),
   expiresAt: z.number().int().nonnegative().nullable(),
   hostEntry: CloudHostDirectoryEntry.nullable().optional(),
@@ -575,9 +660,23 @@ export const CloudSandboxAvailability = z.object({
 });
 export type CloudSandboxAvailability = z.infer<typeof CloudSandboxAvailability>;
 
+export const CloudSandboxSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("empty") }),
+  z.object({ kind: z.literal("git"), repoUrl: z.string(), branch: z.string().optional() }),
+  z.object({ kind: z.literal("handoff"), sourceHostId: z.string(), sourceWorkspaceId: z.string() }),
+]);
+export type CloudSandboxSource = z.infer<typeof CloudSandboxSource>;
+
 export const CreateCloudSandboxInput = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   region: CloudSandboxRegion.optional(),
   template: CloudSandboxTemplate.optional(),
+  size: CloudSandboxSize.optional(),
+  mode: CloudSandboxMode.optional(),
+  idleTimeoutSec: z.number().int().nonnegative().optional(),
+  orgId: z.string().min(1).max(128).optional(),
+  projectId: z.string().min(1).max(128).optional(),
+  networkPolicy: CloudSandboxNetworkPolicy.optional(),
+  source: CloudSandboxSource.optional(),
 });
 export type CreateCloudSandboxInput = z.infer<typeof CreateCloudSandboxInput>;

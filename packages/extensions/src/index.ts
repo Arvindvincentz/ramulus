@@ -1,4 +1,25 @@
-import type { AgentAdapter, ExtensionManifest, ExtensionReadiness } from "@ramulus/core";
+import type {
+  AgentAdapter,
+  ExtensionManifest,
+  ExtensionReadiness,
+  HostAuditRecord,
+  HostAuditSink,
+  HostExternalAuthHook,
+  HostExternalAuthResult,
+  HostIdleObservation,
+  HostPolicyBaseline,
+  HostPolicyProvider,
+} from "@ramulus/core";
+
+export type {
+  HostAuditRecord,
+  HostAuditSink,
+  HostExternalAuthHook,
+  HostExternalAuthResult,
+  HostIdleObservation,
+  HostPolicyBaseline,
+  HostPolicyProvider,
+};
 
 export const EXTENSION_CONTRACT_VERSION = 1 as const;
 export const COMPUTER_EXTENSION_ID = "computer" as const;
