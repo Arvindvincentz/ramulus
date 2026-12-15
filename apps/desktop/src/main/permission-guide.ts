@@ -3,7 +3,7 @@
 // snapshots, accelerating polls after a confirmed AppKit drop, and forwarding user actions.
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
 import { accessSync, existsSync, constants as fsConstants, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type {
   SystemPermissionGuideCopy,
   SystemPermissionGuideOpenOptions,
@@ -484,7 +484,7 @@ export function createMacPermissionGuideController(deps: MacPermissionGuideDeps)
     phase = statuses[opts.pane] === "granted" ? "granted" : "waiting_settings";
     emitState();
 
-    const bundleName = snap.dragTarget?.bundleName ?? bundlePath.split("/").pop() ?? "Ramulus.app";
+    const bundleName = snap.dragTarget?.bundleName ?? (basename(bundlePath) || "Ramulus.app");
     const iconPath = deps.resolveIconPath?.(lastAppearance) ?? undefined;
     sendCommand({
       type: "show",

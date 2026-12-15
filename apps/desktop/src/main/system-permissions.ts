@@ -15,7 +15,7 @@ import {
 import { rename, writeFile } from "node:fs/promises";
 import { isIP, createConnection as netCreateConnection } from "node:net";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join, parse, resolve } from "node:path";
 import type { Locale } from "@ramulus/i18n/runtime";
 import type {
   LocalNetworkTestResult,
@@ -58,12 +58,14 @@ export interface ResolvedMacAppBundle {
 export function resolveMacAppBundlePath(execPath: string = process.execPath): ResolvedMacAppBundle | null {
   if (!execPath || typeof execPath !== "string") return null;
   const resolved = resolve(execPath);
-  const parts = resolved.split("/");
-  let current = "";
-  for (let i = 1; i < parts.length; i += 1) {
-    const seg = parts[i];
-    if (!seg) continue;
-    current = `${current}/${seg}`;
+  const { root } = parse(resolved);
+  const parts = resolved
+    .slice(root.length)
+    .split(/[\\/]+/)
+    .filter(Boolean);
+  let current = root;
+  for (const seg of parts) {
+    current = join(current, seg);
     if (!seg.toLowerCase().endsWith(".app")) continue;
     try {
       const info = statSync(current);
