@@ -266,6 +266,7 @@ export function DiffView({
       staleTimeMs: isCommitDiff ? 300_000 : DIFF_RESOURCE_STALE_MS,
       tags: diffTags,
       enabled: live && !hidden,
+      keepPreviousData: true,
     },
   );
 
@@ -605,11 +606,25 @@ export function DiffView({
     [api, canSendToAgent, paneId, path, t, workspace?.branch, ws],
   );
 
-  const prefetchEntry = (entry: { area: ChangeArea; path: string } | null | undefined) => {
-    if (!entry) return;
-    if (commit) prefetchWorkspaceCommitDiff(host, ws, commit, entry.path, { priority: "hover" });
-    else prefetchWorkspaceDiff(host, ws, entry.area, entry.path, { priority: "hover" });
-  };
+  const prefetchEntry = useCallback(
+    (entry: { area: ChangeArea; path: string } | null | undefined) => {
+      if (!entry) return;
+      if (commit) prefetchWorkspaceCommitDiff(host, ws, commit, entry.path, { priority: "hover" });
+      else prefetchWorkspaceDiff(host, ws, entry.area, entry.path, { priority: "hover" });
+    },
+    [commit, host, ws],
+  );
+
+  // Quietly pre-warm ±1 adjacent files once the current diff settles so prev/next stepping feels instant over Relay.
+  useEffect(() => {
+    if (!live || hidden || visible?.kind !== "ready") return;
+    if (!prevEntry && !nextEntry) return;
+    const timer = setTimeout(() => {
+      if (nextEntry) prefetchEntry(nextEntry);
+      if (prevEntry) prefetchEntry(prevEntry);
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [hidden, live, nextEntry, prefetchEntry, prevEntry, visible?.kind]);
 
   const openDiffMenu = (anchor: HTMLElement) => {
     const items: MenuItem[] = [];
@@ -775,9 +790,14 @@ export function DiffView({
             type="button"
             className="btn xs ghost diff-stage-btn"
             disabled={mutating}
+            aria-busy={mutating || undefined}
             onClick={() => void toggleStageCurrent()}
           >
-            <Icon name={area === "unstaged" ? "plus" : "minus"} cls="xs" />
+            {mutating ? (
+              <span className="spin" aria-hidden="true" />
+            ) : (
+              <Icon name={area === "unstaged" ? "plus" : "minus"} cls="xs" />
+            )}
             <span>{t(area === "unstaged" ? "changes.stage" : "changes.unstage")}</span>
           </button>
         ) : null}

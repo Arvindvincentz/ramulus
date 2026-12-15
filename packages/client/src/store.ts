@@ -97,6 +97,7 @@ import {
   SILENT_RECONNECT_GRACE_MS,
 } from "./host-client.ts";
 import type { HostDirectory, HostSourceSummary } from "./host-directory.ts";
+import type { LowBandwidthMode } from "./link-quality.ts";
 import {
   type CachedCompanionHotMemoryRecord,
   type CachedCompanionMessagesRecord,
@@ -117,7 +118,12 @@ import {
 } from "./local-cache.ts";
 import { isTransientHostReadError } from "./remote-host.ts";
 import { createResourceCache, type ResourceCache, type ResourceInvalidationOptions } from "./resource-cache.ts";
-import { createSharedSseSession, type SharedSseEnvironment, type SharedSseSession } from "./shared-sse.ts";
+import {
+  createSharedSseSession,
+  SharedSseCatchupError,
+  type SharedSseEnvironment,
+  type SharedSseSession,
+} from "./shared-sse.ts";
 import {
   createWorkspaceFileIndex,
   type WorkspaceFileIndex,
@@ -391,6 +397,8 @@ export interface HostStore {
   }): Promise<void>;
   /** Timestamp (epoch ms) of the last received SSE event or `: ping` heartbeat. */
   lastActivityAt?(): number;
+  /** Sets weak-network data-saver mode (`"auto" | "on" | "off"`), updating SSE coalescing, cache stale windows & media budgets. */
+  setLowBandwidthMode?(mode: LowBandwidthMode): void;
   /** Stops observation, cleans listeners/timers/resources, and closes owned cache storage. */
   dispose?(): void;
   invalidate?(reason: string): void;
@@ -399,7 +407,7 @@ export interface HostStore {
   /** Navigation may reuse an idle tail at the live stream cursor. Refreshes always read by default. */
   loadConversation(
     agentId: string,
-    options?: { silent?: boolean; prefetch?: boolean; reuseCurrent?: boolean },
+    options?: { silent?: boolean; prefetch?: boolean; reuseCurrent?: boolean; intent?: "commit" | "hover" },
   ): Promise<void>;
   /** Hydrates a single `detailOmitted` conversation item on demand and patches it into the live conversation projection. */
   loadConversationItem?(agentId: string, itemId: string, signal?: AbortSignal): Promise<Item | null>;
@@ -461,6 +469,8 @@ export interface HostStoreOptions {
   }) => void;
   cache?: ClientCacheStorage;
   grantId?: string | null;
+  /** Known paired Host scope available synchronously at boot before IDB hydrates (e.g. Mobile Keychain). */
+  initialScope?: CacheScope | null;
   getProfile?: () => StreamProfile;
   maxRamConversations?: number;
   /** Soft limit for a paged conversation. Active and adjacent turns stay in memory even if larger. */
@@ -2207,6 +2217,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   let deferredIdleCancel: (() => void) | null = null;
   const scopeHintStorageKey = treeCacheKey ? `ramulus.scope:${treeCacheKey}` : null;
   let scopeHint: CacheScope | null = (() => {
+    if (options.initialScope) return options.initialScope;
     if (!scopeHintStorageKey || requireFreshSnapshot || options.isCurrentCacheScope?.() === false) return null;
     try {
       const raw = globalThis.localStorage?.getItem(scopeHintStorageKey);
@@ -2463,12 +2474,27 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     set({ ...state, silentReconnectGrace: false, disconnectNoticeVisible: true }, { treeChanged: true });
   });
 
+  let lowBandwidthMode: LowBandwidthMode = "auto";
   const resolveProfile = (): StreamProfile => {
     const rtt = client.observedRttMs?.() ?? null;
-    const next = options.getProfile
-      ? options.getProfile()
-      : detectStreamProfile(directRouteKind, rtt, currentProfile, { loopback: localLoopback });
-    mediaScheduler.setConstrained(next === "constrained" || client.isRelayMetered?.() === true);
+    const linkQuality = client.getLinkQuality?.();
+    let next: StreamProfile;
+    if (options.getProfile) {
+      next = options.getProfile();
+    } else if (lowBandwidthMode === "on" && !localLoopback) {
+      next = "constrained";
+    } else if (lowBandwidthMode === "off") {
+      next = directRouteKind === null && localLoopback ? "local" : "lan";
+    } else if (linkQuality?.constrained && !localLoopback) {
+      next = "constrained";
+    } else {
+      next = detectStreamProfile(directRouteKind, rtt, currentProfile, { loopback: localLoopback });
+    }
+    mediaScheduler.setConstrained(
+      lowBandwidthMode === "on" ||
+        next === "constrained" ||
+        (lowBandwidthMode === "auto" && client.isRelayMetered?.() === true),
+    );
     if (next !== currentProfile) {
       currentProfile = next;
       resources.setStaleMultiplier(next === "constrained" ? CONSTRAINED_STALE_MULTIPLIER : 1);
@@ -2961,6 +2987,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   };
 
   const resolveDeltaWindowMs = (profile: StreamProfile): number | null => {
+    if (profile === "constrained") {
+      const q = client.getLinkQuality?.();
+      return q?.grade === "poor" || lowBandwidthMode === "on" ? 160 : 120;
+    }
     if (profile !== "lan") return null;
     const rtt = client.observedRttMs?.();
     if (rtt === null || rtt === undefined || !Number.isFinite(rtt) || rtt < 50) return 16;
@@ -3816,7 +3846,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         lastHiddenAt = null;
         clearRelayBgSuspendTimer();
         resetAllCatchUpRetries();
-        if (catchUpOnShow || hiddenDuration >= 3_000) catchUpVisibleConversations();
+        const nonLocal = isRemoteOrNonLoopback();
+        const signal = abort?.signal;
+        if (catchUpOnShow || hiddenDuration >= 3_000) {
+          catchUpVisibleConversations();
+        }
         if (relayBgSuspended) {
           wakeStreamImmediately = true;
           reconnectAttemptRef = 0;
@@ -3827,21 +3861,24 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           if (localLoopback || !isBrowserOffline()) wakeReconnectLoop();
           return;
         }
-        const nonLocal = isRemoteOrNonLoopback();
         const onRelay = isRelayRoute();
-        // Relay SSE heartbeat is 110s (outer WS checks 55s zero-wake ping/pong), so allow 125s before declaring stale.
+        // Relay SSE heartbeat is 110s (outer WS checks 28s zero-wake ping/pong), so allow 125s before declaring stale.
         const staleThreshold = onRelay ? RELAY_STALE_IDLE_MS : nonLocal ? 18_000 : VISIBILITY_STALE_IDLE_MS;
         const missedWhileHidden =
           !onRelay && nonLocal && hiddenStart !== null && hiddenDuration >= 10_000 && lastEventAt <= hiddenStart;
         if (!snapshotInFlight && !isOpeningFreshStream() && (missedWhileHidden || now - lastEventAt > staleThreshold)) {
           wakeStalledStream();
-        } else if (state.connection === "live" && !snapshotInFlight && !isOpeningFreshStream()) {
+        } else if (
+          hiddenStart !== null &&
+          state.connection === "live" &&
+          !snapshotInFlight &&
+          !isOpeningFreshStream()
+        ) {
           // Immediately probe a nominally connected session with a 3s deadline so silently
           // OS-suspended sockets reconnect without waiting for the background heartbeat window.
-          runForegroundLivenessProbe(abort?.signal);
+          runForegroundLivenessProbe(signal);
         }
         // Longer absences also warrant a conditional probe for approvals and sibling Agents.
-        const signal = abort?.signal;
         if (
           nonLocal &&
           hiddenDuration >= 5_000 &&
@@ -4331,6 +4368,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
+  const companionPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
   const persistCompanionMessagesSnapshot = (companionId: string, conv: CompanionConversationState) => {
     const scope = currentScope();
     if (!scope || conv.status !== "ready" || conv.hasNewer) return;
@@ -4342,6 +4381,27 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       newestSeq: conv.newestSeq,
       ...(conv.seq !== undefined ? { hostSeq: conv.seq } : {}),
     });
+  };
+
+  /** Coalesces rapid companion message IDB writes instead of writing on every single event. */
+  const schedulePersistCompanionMessages = (companionId: string) => {
+    const prev = companionPersistTimers.get(companionId);
+    if (prev !== undefined) clearTimeout(prev);
+    const timer = setTimeout(() => {
+      companionPersistTimers.delete(companionId);
+      const conv = state.companionConversations?.[companionId];
+      if (conv) persistCompanionMessagesSnapshot(companionId, conv);
+    }, 1_200);
+    companionPersistTimers.set(companionId, timer);
+  };
+
+  const flushPendingCompanionPersists = () => {
+    for (const [companionId, timer] of companionPersistTimers) {
+      clearTimeout(timer);
+      const conv = state.companionConversations?.[companionId];
+      if (conv) persistCompanionMessagesSnapshot(companionId, conv);
+    }
+    companionPersistTimers.clear();
   };
 
   const setCompanionOutboxInState = (
@@ -5011,19 +5071,18 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         const read = cache.getTreeRecord
           ? cache.getTreeRecord(treeCacheKey)
           : cache.getTree(treeCacheKey).then((tree): CachedTreeRecord | null => (tree ? { tree } : null));
-        if (client.baseUrl === "") {
-          bootRead = {
-            started,
-            done: read.then(
-              (record) => {
-                if (record) hydrateTree(record);
-              },
-              () => {},
-            ),
-          };
-        } else {
-          await waitForCache(read, 60, hydrateTree);
-        }
+        // Always overlap IndexedDB tree hydration with the initial network dial & snapshot request
+        // (avoids stalling Relay/remote cold boot by 60ms and prevents `preloadSavedConversation` from
+        // stealing `selecting` away from `loadSnapshot`'s `RELAY_INITIAL_READ` piggyback!).
+        bootRead = {
+          started,
+          done: read.then(
+            (record) => {
+              if (record) hydrateTree(record);
+            },
+            () => {},
+          ),
+        };
         if (signal.aborted) return;
       }
     }
@@ -5158,6 +5217,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 openDirect: (since, sig, openCb, opts) => client.observe(since, sig, openCb, opts),
                 onOpen: onStreamOpen,
                 observeOpts,
+                silenceTimeoutMs: client.getRouteKind?.() === "relay" ? 160_000 : 50_000,
                 onLeaderFocusChange: () => syncFocus(),
                 ...(options.sharedSseEnv ? { env: options.sharedSseEnv } : {}),
               })
@@ -5353,7 +5413,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               }
               if (e.type === "companion.message.upserted") {
                 const updatedCompanionConv = next.companionConversations?.[e.message.companionId];
-                if (updatedCompanionConv) persistCompanionMessagesSnapshot(e.message.companionId, updatedCompanionConv);
+                if (updatedCompanionConv) schedulePersistCompanionMessages(e.message.companionId);
                 const prevOutboxList = prevState.companionOutbox?.[e.message.companionId];
                 const { prunedIds } = pruneCompanionOutboxForMessages(prevOutboxList, [e.message]);
                 if (prunedIds.length > 0) {
@@ -5526,17 +5586,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           settleAttemptWaiters();
           return;
         }
-        // A rejected cursor or unreadable durable event requires a fresh snapshot.
-        if (err instanceof HostEventDecodeError || isCursorExpiredError(err)) {
+        // A rejected cursor, Follower catchup gap, or unreadable durable event requires a fresh snapshot.
+        if (err instanceof HostEventDecodeError || err instanceof SharedSseCatchupError || isCursorExpiredError(err)) {
           ++snapshotRequest;
           cancelDeferredReads();
           needSnapshot = true;
           isResyncSnapshot = true;
-          if (isCursorExpiredError(err)) {
+          if (isCursorExpiredError(err) || err instanceof SharedSseCatchupError) {
             lastSseEventId = null;
           }
           cancelConversationReads();
-          if (isCursorExpiredError(err) && !loadedSnapshotInTurn) {
+          if ((isCursorExpiredError(err) || err instanceof SharedSseCatchupError) && !loadedSnapshotInTurn) {
             set({ ...state, connection: "reconnecting", silentReconnectGrace: true, disconnectNoticeVisible: false });
             resyncImmediately = true;
             continue;
@@ -5565,8 +5625,12 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     }
   }
 
-  function canPrefetchConversation() {
-    return !disposed && state.connection === "live" && currentProfile !== "constrained" && !client.isRelayMetered?.();
+  function canPrefetchConversation(intent?: "commit" | "hover") {
+    if (disposed || state.connection !== "live") return false;
+    // Pointer-down commit-intent prefetch always runs (even on Relay/constrained) because the user
+    // is already clicking into this conversation (~80–150ms headstart with zero wasted traffic).
+    if (intent === "commit") return true;
+    return currentProfile !== "constrained" && !client.isRelayMetered?.();
   }
 
   function loadConversation(
@@ -5577,6 +5641,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       aroundTurn?: number;
       signal?: AbortSignal;
       prefetch?: boolean;
+      intent?: "commit" | "hover";
       reuseCurrent?: boolean;
       foreground?: boolean;
     },
@@ -5584,8 +5649,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     const externalSignal = loadOptions?.signal;
     if (externalSignal?.aborted) return Promise.resolve();
     const isPrefetch = Boolean(loadOptions?.prefetch);
+    const prefetchIntent = loadOptions?.intent;
     if (isPrefetch) {
-      if (!canPrefetchConversation()) return Promise.resolve();
+      if (!canPrefetchConversation(prefetchIntent)) return Promise.resolve();
       const existing = state.conversations[agentId];
       if (
         existing &&
@@ -5711,8 +5777,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         // still reading. A late result may only fill the original empty view.
         let offlinePlaceholder: ConversationState | undefined;
         const generation = cacheReadGeneration;
-        // Start the same authenticated route selection as the snapshot. A
-        // late cache hit during that handshake can still supply sinceSeq.
+        // Start the same authenticated route selection as the snapshot (when not already dialed by loadSnapshot).
         const preparing =
           canHydrateTail && !memoryTail && scope && state.connection === "connecting" && !isBrowserOffline()
             ? client.prepareRoute?.().catch((error: unknown) => ({ error }))
@@ -5746,10 +5811,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           });
           if (signal.aborted) return;
         }
-        if (read.prefetch) {
+        if (read.prefetch && prefetchIntent !== "commit") {
           await waitForInteractiveIdle(signal, 1_500, read);
           if (signal.aborted) return;
-          if (read.prefetch && !canPrefetchConversation()) return read.cancel();
+          if (read.prefetch && !canPrefetchConversation(prefetchIntent)) return read.cancel();
         }
         // Reconnect will refresh observed conversations when the Host is reachable again.
         if (
@@ -7443,9 +7508,16 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       wakeStalledStream();
       if (settled) await settled;
     },
+    setLowBandwidthMode(mode: LowBandwidthMode) {
+      if (lowBandwidthMode === mode) return;
+      lowBandwidthMode = mode;
+      resolveProfile();
+      syncFocus();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      flushPendingCompanionPersists();
       stop();
       unsubScopePurge();
       unsubCompanionSync?.();

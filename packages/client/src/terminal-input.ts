@@ -46,10 +46,25 @@ function isTransientTerminalError(error: unknown): boolean {
   return false;
 }
 
+function shouldFlushImmediately(data: string): boolean {
+  // Interactive control & navigation keys flush at 0ms even under weak-network coalescing
+  // so Enter, Ctrl+C, Esc, Tab, and Backspace never feel sluggish on high-RTT links.
+  return (
+    data.length <= 4 &&
+    (data.includes("\r") ||
+      data.includes("\n") ||
+      data.includes("\x03") ||
+      data.includes("\x04") ||
+      data.includes("\x1b") ||
+      data.includes("\t") ||
+      data.includes("\x7f"))
+  );
+}
+
 /**
  * A single HTTP write at a time per terminal. An uncertain batch is never replayed.
- * Supports optional remote keystroke coalescing and isolates transient batch failures so
- * subsequent queued keystrokes can continue draining instead of rejecting the entire backlog.
+ * Supports optional remote keystroke coalescing (with 0ms fast-flush for control keys) and
+ * isolates transient batch failures so subsequent queued keystrokes can continue draining.
  */
 export function createTerminalInputQueue(
   send: (id: string, data: string) => Promise<void>,
@@ -61,9 +76,14 @@ export function createTerminalInputQueue(
     return Number.isFinite(raw) && raw > 0 ? raw : 0;
   };
 
-  function scheduleDrain(id: string, queue: Queue) {
-    if (queue.draining || queue.timer !== null) return;
-    const delay = resolveCoalesceMs();
+  function scheduleDrain(id: string, queue: Queue, urgent = false) {
+    if (queue.draining) return;
+    if (urgent && queue.timer !== null) {
+      clearTimeout(queue.timer);
+      queue.timer = null;
+    }
+    if (queue.timer !== null) return;
+    const delay = urgent ? 0 : resolveCoalesceMs();
     if (delay > 0) {
       queue.timer = setTimeout(() => {
         queue.timer = null;
@@ -130,7 +150,7 @@ export function createTerminalInputQueue(
     return new Promise<void>((resolve, reject) => {
       current.pending.push({ data, resolve, reject });
       current.length += data.length;
-      scheduleDrain(id, current);
+      scheduleDrain(id, current, shouldFlushImmediately(data));
     });
   };
 }

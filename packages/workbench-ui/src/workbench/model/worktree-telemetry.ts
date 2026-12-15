@@ -90,10 +90,31 @@ export function useWorktreeDiscovery(enabled = true) {
     async (projectId?: string): Promise<WorktreeDiscoverySnapshot | null> => {
       if (!worktreeDiscovery) return null;
       const fresh = await worktreeDiscovery({ ...(projectId ? { projectId } : {}), refresh: true });
-      await resource.refresh(true);
+      if (!projectId) {
+        host.resources?.prime("worktreeDiscovery:all", fresh, {
+          staleTimeMs: WORKTREE_DISCOVERY_STALE_MS,
+          tags: WORKTREE_DISCOVERY_TAGS,
+        });
+      } else {
+        const prev = host.resources?.peek<WorktreeDiscoverySnapshot>("worktreeDiscovery:all")?.data;
+        if (prev) {
+          const updatedByProject = new Map(fresh.projects.map((p) => [p.projectId, p]));
+          const mergedProjects = prev.projects.map((p) => updatedByProject.get(p.projectId) ?? p);
+          for (const p of fresh.projects) {
+            if (!mergedProjects.some((existing) => existing.projectId === p.projectId)) mergedProjects.push(p);
+          }
+          host.resources?.prime(
+            "worktreeDiscovery:all",
+            { ...prev, settings: fresh.settings, scannedAt: fresh.scannedAt, projects: mergedProjects },
+            { staleTimeMs: WORKTREE_DISCOVERY_STALE_MS, tags: WORKTREE_DISCOVERY_TAGS },
+          );
+        } else {
+          await resource.refresh(true);
+        }
+      }
       return fresh;
     },
-    [resource.refresh, worktreeDiscovery],
+    [host.resources, resource.refresh, worktreeDiscovery],
   );
 
   return {
@@ -241,7 +262,7 @@ export function useWorktreePrStatus(
   const forceRefresh = async () => {
     if (!wsId || !host.client.gitPrStatus) return null;
     const fresh = await host.client.gitPrStatus(wsId, { refresh: true });
-    void resource.refresh(true);
+    host.resources?.prime(`git-pr:${wsId}`, fresh, { staleTimeMs: PR_STATUS_TTL_MS, tags });
     return fresh;
   };
 

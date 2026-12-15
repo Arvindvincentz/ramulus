@@ -30,6 +30,7 @@ import {
   installWebChunkRecovery,
   mountWorkbench,
   preloadSavedConversation,
+  readSavedPriorityHostKey,
   type WorkbenchPlatform,
   webPlatform,
 } from "@ramulus/workbench-ui";
@@ -400,6 +401,10 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
   const disposeChunkRecovery = import.meta.env.PROD ? installWebChunkRecovery() : null;
   const resolvedStorageKey = options.storageKey === undefined ? "ramulus.workbench.remote.v1" : options.storageKey;
   store.directory.setNetworkType?.(detectBrowserNetworkType());
+  if (!initialInvite) {
+    const priorityHost = readSavedPriorityHostKey(resolvedStorageKey);
+    if (priorityHost) store.directory.setPriorityHostKey?.(priorityHost);
+  }
   store.start();
   if (!initialInvite) preloadSavedConversation(store, resolvedStorageKey);
 
@@ -560,13 +565,28 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
       window.dispatchEvent(new CustomEvent("ramulus:notification-click", { detail: data }));
     }
   };
-  const onPageHide = () => {
+  const onPageHide = (event: PageTransitionEvent) => {
     manager?.flushTrees();
+    if (event.persisted) {
+      // Release Web Lock / SSE cleanly so the browser can preserve this page in bfcache.
+      store.directory.suspend?.();
+    }
+  };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      if (backgroundSuspendTimer !== null) {
+        clearTimeout(backgroundSuspendTimer);
+        backgroundSuspendTimer = null;
+      }
+      store.directory.resume?.();
+      lastRecheckAt = Date.now();
+    }
   };
 
   window.addEventListener("hashchange", onHashChange);
   window.addEventListener("online", onOnline);
   window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
   document.addEventListener("visibilitychange", onVisibilityChange);
   const netConn = (navigator as { connection?: EventTarget } | undefined)?.connection;
   netConn?.addEventListener?.("change", onConnectionChange);
@@ -586,6 +606,7 @@ export function startWebRemoteWorkbench(root: HTMLElement, options: StartWebRemo
     window.removeEventListener("hashchange", onHashChange);
     window.removeEventListener("online", onOnline);
     window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("pageshow", onPageShow);
     document.removeEventListener("visibilitychange", onVisibilityChange);
     netConn?.removeEventListener?.("change", onConnectionChange);
     navigator.serviceWorker?.removeEventListener?.("message", onSwMessage);

@@ -414,6 +414,7 @@ describe("Desktop renderer bridge", () => {
       "onNotificationClick",
       "onOpenFile",
       "onPowerResume",
+      "onPowerSuspend",
       "onQuickEntrySubmit",
       "onTrayAction",
       "onWebviewShortcut",

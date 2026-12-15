@@ -46,6 +46,7 @@ import {
   mountWorkbench,
   preloadSavedConversation,
   type ResolvedWindowAppearance,
+  readSavedPriorityHostKey,
   type SafeAreaInsets,
   type SystemChromeOptions,
   setNativeDisplayCorners,
@@ -2412,9 +2413,12 @@ export async function startMobileWorkbench(
     },
   });
 
-  // Start HostDirectory immediately (parallel with any pending i18n catalog chunk) and prefetch the last active thread.
-  store.start();
+  // Prioritize saved active tab's Host in boot slot #0 before starting HostDirectory,
+  // and prefetch the last active thread in parallel with any pending i18n catalog chunk.
   const savedStorageKey = options.storageKey === undefined ? "ramulus.workbench.v1" : options.storageKey;
+  const priorityHost = readSavedPriorityHostKey(savedStorageKey);
+  if (priorityHost) store.directory.setPriorityHostKey?.(priorityHost);
+  store.start();
   preloadSavedConversation(store, savedStorageKey);
 
   let unmount: (() => void) | null = null;
@@ -2436,10 +2440,14 @@ export async function startMobileWorkbench(
   }
 
   // Native Push Notifications bridge (APNs / FCM): registers device token with every connected remote Host
-  // and routes notification taps directly into the deep-link router.
+  // and routes notification taps directly into the deep-link router (resuming suspended directory first so
+  // push-triggered prefetches never race against a suspended transport!).
   const pushBridge = installMobilePushBridge({
     getConnectedHosts: createHostDirectoryPushTargets(store),
-    onDeepLink: (url) => emitDeepLink(url, enqueueDeepLink),
+    onDeepLink: (url) => {
+      store.directory.resume?.();
+      emitDeepLink(url, enqueueDeepLink);
+    },
   });
   pushBridgeRef = pushBridge;
   let pushSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2458,12 +2466,14 @@ export async function startMobileWorkbench(
   let lastNetworkConnected: boolean | null = null;
   let onlineCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
   let backgroundSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+  let isAppActive = true;
   const recheck = (reason: "periodic" | "network" = "periodic") => {
     lastRecheckAt = Date.now();
     void store.directory.recheck(undefined, { reason }).catch(() => {});
   };
 
   const onResume = () => {
+    isAppActive = true;
     if (backgroundSuspendTimer !== null) {
       clearTimeout(backgroundSuspendTimer);
       backgroundSuspendTimer = null;
@@ -2600,12 +2610,17 @@ export async function startMobileWorkbench(
   const disposeLifecycle = installMobileLifecycleHooks({
     onResume,
     onBackground: () => {
+      isAppActive = false;
       manager?.flushTrees();
       if (backgroundSuspendTimer !== null) clearTimeout(backgroundSuspendTimer);
       // Grace period (25s) preserves live SSE across normal app switches (notifications/2FA/share/camera)
       // while still releasing radio/CPU on sustained backgrounding without wiping warm caches.
+      // Guard against iOS WKWebView frozen timers firing synchronously upon foreground return!
       backgroundSuspendTimer = setTimeout(() => {
         backgroundSuspendTimer = null;
+        if (disposed || isAppActive || (typeof document !== "undefined" && document.visibilityState === "visible")) {
+          return;
+        }
         store.directory.suspend?.();
       }, 25_000);
     },
@@ -2652,13 +2667,15 @@ export async function startMobileWorkbench(
     return 2;
   };
 
-  const needsPeriodicRecheck = () => {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  const periodicRecheckKeys = (): string[] => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return [];
     const onCellular = lastConnectionType === "cellular";
     const sources = store.getState().hostSources ?? [];
     const now = Date.now();
+    const keys: string[] = [];
     for (const source of sources) {
       if (!source.enabled || source.connection !== "live") continue;
+      let needs = false;
       if (source.mode === "auto" && source.path) {
         const endpoints = source.routeEndpoints;
         if (endpoints && endpoints.length > 0) {
@@ -2674,7 +2691,7 @@ export async function startMobileWorkbench(
                 routeRankFor(ep.kind, ep.origin, onCellular) < currentRank,
             )
           ) {
-            return true;
+            needs = true;
           }
         } else {
           const currentRank = ROUTE_PRIORITY[source.path];
@@ -2683,26 +2700,45 @@ export async function startMobileWorkbench(
               (candidate) => (!onCellular || candidate !== "lan") && ROUTE_PRIORITY[candidate] < currentRank,
             )
           ) {
-            return true;
+            needs = true;
           }
         }
       }
-      const lastAct = store.directory.lastActivityAt?.(source.key) ?? null;
-      if (lastAct === null || now - lastAct >= PERIODIC_HEARTBEAT_STALE_MS) {
-        return true;
+      if (!needs) {
+        const lastAct = store.directory.lastActivityAt?.(source.key) ?? null;
+        if (lastAct === null || now - lastAct >= PERIODIC_HEARTBEAT_STALE_MS) {
+          needs = true;
+        }
       }
+      if (needs) keys.push(source.key);
     }
-    return false;
+    return keys;
   };
 
   if (typeof window !== "undefined") {
     window.addEventListener("online", onOnline);
   }
   const timer = setInterval(() => {
-    if (typeof document === "undefined" || document.visibilityState === "visible") {
-      if (needsPeriodicRecheck()) recheck("periodic");
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    const keys = periodicRecheckKeys();
+    if (keys.length === 0) return;
+    lastRecheckAt = Date.now();
+    for (const key of keys) {
+      void store.directory.recheck(key, { reason: "periodic" }).catch(() => {});
     }
   }, 30_000);
+
+  const onPageHide = (event: PageTransitionEvent) => {
+    if (event.persisted) {
+      manager?.flushTrees();
+      store.directory.suspend?.();
+      return;
+    }
+    dispose();
+  };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) onResume();
+  };
 
   const dispose = () => {
     if (disposed) return;
@@ -2726,7 +2762,8 @@ export async function startMobileWorkbench(
     }
     if (typeof window !== "undefined") {
       window.removeEventListener("online", onOnline);
-      window.removeEventListener("pagehide", dispose);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
     }
     unsubPushSync();
     pushBridge.dispose();
@@ -2737,7 +2774,8 @@ export async function startMobileWorkbench(
   };
 
   if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", dispose, { once: true });
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
   }
 
   return dispose;

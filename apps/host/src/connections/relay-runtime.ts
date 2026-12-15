@@ -1,9 +1,13 @@
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { CompanionRoutes, HostRoute } from "@ramulus/core";
 import {
+  importRelayKey,
   isRelayToken,
   RELAY_INFO_PATH,
   relayHttpOrigin,
   relayPublicKey,
+  signNoiseIkAdvertisement,
   startRelayHost,
 } from "@ramulus/relay-transport";
 import type { DaemonMediaRelayStatusNotify } from "../computer/ipc-client.ts";
@@ -112,6 +116,7 @@ export async function startConfiguredRelay(
     throw new Error("Relay requires a valid WSS/loopback-WS URL and distinct 32–128 char URL-safe tokens");
   }
   const privateKey = await loadOrCreateRelayKey(host.config.dataDir);
+  const noiseIk = await signNoiseIkAdvertisement(importRelayKey(privateKey), host.hostId);
   const route = HostRoute.parse({
     kind: "relay",
     origin: relayUrl,
@@ -132,12 +137,92 @@ export async function startConfiguredRelay(
   const listHooks = () => host.companion.listPublicHooks?.() ?? [];
   let lastNotifiedConnected: boolean | null = null;
   let lastNotifiedEdge: string | null = null;
+  const direct = createDirectSessions(host, privateKey, fetch, noiseIk);
   // Canary Rust RelayMux (`RAMULUS_RUST_RELAY_MUX=1`): offloads Noise XX + 9-byte RelayMux
   // + 4-tier pre-encryption priority scheduling + zero-UDS-copy media streaming into `ramulus-computer`,
-  // while keeping Node.js Hono loopback sole authority for Auth/SQLite/Quotas/Revocation.
+  // while routing loopback traffic through an ephemeral `relayApp`-backed HTTP bridge so Relay auth,
+  // compression, NAT traversal (`directOffer`/`directIce`), and verified `relayPeer` context remain intact!
   if (isRustRelayMuxEnabled(host, env) && host.config.port > 0) {
     const ipc = host.computer.ipc;
-    const localHttpOrigin = `http://127.0.0.1:${host.config.port}`;
+    const relayBridge = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const method = req.method ?? "GET";
+      const url = `http://127.0.0.1${req.url ?? "/"}`;
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (v === undefined) continue;
+        const lower = k.toLowerCase();
+        if (
+          lower === "x-ramulus-relay-peer-key" ||
+          lower === "cookie" ||
+          lower === "forwarded" ||
+          lower.startsWith("x-forwarded-")
+        )
+          continue;
+        headers.set(k, Array.isArray(v) ? v.join(", ") : v);
+      }
+      const peerKey =
+        typeof req.headers["x-ramulus-relay-peer-key"] === "string"
+          ? req.headers["x-ramulus-relay-peer-key"].trim()
+          : "";
+      const ac = new AbortController();
+      req.once("close", () => ac.abort());
+      const hasBody = method !== "GET" && method !== "HEAD";
+      const body = hasBody
+        ? new ReadableStream<Uint8Array>({
+            start(controller) {
+              req.on("data", (chunk: Buffer) =>
+                controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)),
+              );
+              req.once("end", () => controller.close());
+              req.once("error", (err) => controller.error(err));
+            },
+            cancel() {
+              req.destroy();
+            },
+          })
+        : null;
+      const webReq = new Request(url, {
+        method,
+        headers,
+        body,
+        signal: ac.signal,
+        ...(hasBody ? ({ duplex: "half" } as RequestInit) : {}),
+      });
+      void Promise.resolve(peerKey ? direct.fetch(webReq, peerKey) : fetch(webReq))
+        .then(async (webRes) => {
+          const outHeaders: Record<string, string> = {};
+          webRes.headers.forEach((v, k) => {
+            outHeaders[k] = v;
+          });
+          res.writeHead(webRes.status, webRes.statusText, outHeaders);
+          if (!webRes.body) {
+            res.end();
+            return;
+          }
+          const reader = webRes.body.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!res.write(value)) {
+                await once(res, "drain");
+              }
+            }
+          } finally {
+            reader.releaseLock();
+            res.end();
+          }
+        })
+        .catch(() => {
+          if (!res.headersSent) res.writeHead(502).end();
+          else res.destroy();
+        });
+    });
+    relayBridge.listen(0, "127.0.0.1");
+    await once(relayBridge, "listening");
+    const bridgeAddr = relayBridge.address();
+    const bridgePort = typeof bridgeAddr === "object" && bridgeAddr ? bridgeAddr.port : host.config.port;
+    const localHttpOrigin = `http://127.0.0.1:${bridgePort}`;
     let lastStatus: DaemonMediaRelayStatusNotify = {
       enabled: true,
       state: "connecting",
@@ -227,31 +312,40 @@ export async function startConfiguredRelay(
       syncPublicHooks(hooks: ReturnType<typeof listHooks>) {
         void ipc.mediaRelayConfigure(configurePayload(hooks), AbortSignal.timeout(3_000)).catch(() => {});
       },
+      async probeNow(_timeoutMs = 3_000) {
+        if (disposed) return false;
+        const st = await ipc
+          .mediaRelayConfigure(configurePayload(listHooks()), AbortSignal.timeout(3_000))
+          .catch(() => null);
+        return Boolean(st?.connected);
+      },
       async close() {
         disposed = true;
         infoAbort.abort();
         unsub();
         ipc.off("media.relay.status", applyRustStatus);
-        await ipc
-          .mediaRelayConfigure(
-            {
-              enabled: false,
-              relayUrl,
-              hostId: host.hostId,
-              registrationToken,
-              privateKey,
-              localHttpOrigin,
-            },
-            AbortSignal.timeout(2_000),
-          )
-          .catch(() => {});
+        await Promise.all([
+          ipc
+            .mediaRelayConfigure(
+              {
+                enabled: false,
+                relayUrl,
+                hostId: host.hostId,
+                registrationToken,
+                privateKey,
+                localHttpOrigin,
+              },
+              AbortSignal.timeout(2_000),
+            )
+            .catch(() => {}),
+          direct.close(),
+          new Promise<void>((resolve) => relayBridge.close(() => resolve())),
+        ]);
       },
     };
     host.setRelayRoute(route);
     return rustConnector;
   }
-
-  const direct = createDirectSessions(host, privateKey, fetch);
 
   const connector = startRelayHost({
     relayUrl,
@@ -346,6 +440,9 @@ export async function startConfiguredRelay(
     route,
     syncPublicHooks(hooks: Parameters<typeof connector.syncPublicHooks>[0]) {
       connector.syncPublicHooks(hooks);
+    },
+    probeNow(timeoutMs = 3_000) {
+      return connector.probeNow(timeoutMs);
     },
     async close() {
       disposed = true;

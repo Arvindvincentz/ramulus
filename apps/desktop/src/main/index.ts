@@ -1853,6 +1853,8 @@ function notifyPowerSuspend() {
   const now = Date.now();
   if (quitting || now - lastPowerSuspendAt < 5_000) return;
   lastPowerSuspendAt = now;
+  // Notify renderers synchronously so active SSE/Relay streams enter clean suspend before OS sleep freezes TCP sockets.
+  broadcastToMainRenderers("ramulus:power-suspend");
   void Promise.resolve(localHost.connection(true))
     .then((conn) => {
       if (quitting || !conn?.baseUrl || !conn.token) return;
@@ -2176,7 +2178,10 @@ if (gotSingleInstanceLock) {
       // Pre-warm single-flight local Host token verification in parallel while Chromium parses
       // the renderer bootstrap bundle so the first `client.snapshot()` hits the warm 30s cache.
       void Promise.resolve(localHost.connection(true)).catch(() => {});
-      const browserBridgeReady = startDesktopBrowserBridge({
+      // Boot the local Host in parallel with Desktop Browser Bridge (Host discovers live bridge
+      // dynamically via `<desktopData>/browser-bridge.json`), eliminating serial startup stall!
+      if (!quitting) kickLocalHostBootstrap();
+      void startDesktopBrowserBridge({
         markerDir: desktopData,
         getBoundGuest: browserController.getBoundGuest,
       })
@@ -2189,16 +2194,10 @@ if (gotSingleInstanceLock) {
             void bridge.close().catch(() => {});
             return;
           }
-          // Host discovers live Desktop bridge endpoints via `<desktopData>/browser-bridge.json`
-          // (already published before `startDesktopBrowserBridge` resolves), so avoid baking this
-          // process's ephemeral port/token into the detached supervisor environment.
         })
         .catch((error) => {
           console.warn("[browser-bridge] failed to start:", error);
         });
-      void Promise.allSettled([browserBridgeReady]).finally(() => {
-        if (!quitting) kickLocalHostBootstrap();
-      });
     });
   });
 

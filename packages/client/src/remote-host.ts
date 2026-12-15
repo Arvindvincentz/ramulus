@@ -7,6 +7,8 @@ import {
   type HostBindingsDocument,
   HostInvitation,
   HostProof,
+  type HostProofDirectCapabilities,
+  type HostProofRelayCapabilities,
   HostRoute,
   hostProofPayload,
   InvitePreview,
@@ -23,13 +25,22 @@ import {
   Routes,
   supportsDirectTransport,
 } from "@ramulus/core";
-import { createDirectPath } from "./direct-path.ts";
+import { createDirectPath, type DirectPathDiagnostics } from "./direct-path.ts";
 import { createHostClient, HostRequestError } from "./host-client.ts";
+import {
+  computeAdaptiveTimeoutMs,
+  computeDirectHedgeDelayMs,
+  createLinkQualityTracker,
+  type LinkQualitySummary,
+  type LowBandwidthMode,
+} from "./link-quality.ts";
 import { SseTimeoutError } from "./sse.ts";
 
 type BoundIdentity = Pick<HostInvitation, "hostId" | "dataEpoch" | "publicKey">;
 export type RouteFetch = (route: HostRoute, hostId: string) => typeof fetch;
 export type { RemoteHostBinding } from "@ramulus/core";
+export type { DirectPathDiagnostics } from "./direct-path.ts";
+export type { LinkQualityGrade, LinkQualitySummary, LowBandwidthMode, WeakNetReason } from "./link-quality.ts";
 
 const VIRTUAL_ORIGIN = "https://ramulus-host.invalid";
 const ROUTE_GRACE_MS = 120;
@@ -467,6 +478,41 @@ export function isTransientHostReadError(error: unknown): boolean {
 const relayFetches = new WeakMap<HostRoute, Promise<typeof fetch>>();
 const relayFetchInstances = new WeakMap<HostRoute, typeof fetch>();
 let relayTransportModulePromise: Promise<typeof import("@ramulus/relay-transport")> | null = null;
+const NOISE_IK_STORAGE_PREFIX = "ramulus.relay.ik.v1:";
+
+function readCachedNoiseIk(hostId: string, hostPublicKey: string): { key: string; sig: string } | null {
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (!ls) return null;
+    const raw = ls.getItem(`${NOISE_IK_STORAGE_PREFIX}${hostId}:${hostPublicKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { key?: unknown; sig?: unknown };
+    return typeof parsed.key === "string" && typeof parsed.sig === "string"
+      ? { key: parsed.key, sig: parsed.sig }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedNoiseIk(hostId: string, hostPublicKey: string, key: string, sig: string): void {
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    if (!ls) return;
+    ls.setItem(`${NOISE_IK_STORAGE_PREFIX}${hostId}:${hostPublicKey}`, JSON.stringify({ key, sig }));
+  } catch {
+    /* private mode / quota / non-browser */
+  }
+}
+
+function parseServerTimingAppMs(response: Response): number {
+  const header = response.headers.get("server-timing");
+  if (!header) return 0;
+  const match = /\bapp\s*;\s*dur\s*=\s*([0-9]+(?:\.[0-9]+)?)/i.exec(header);
+  if (!match?.[1]) return 0;
+  const dur = Number(match[1]);
+  return Number.isFinite(dur) && dur > 0 ? dur : 0;
+}
 
 function loadRelayTransport() {
   relayTransportModulePromise ??= import("@ramulus/relay-transport");
@@ -493,6 +539,10 @@ function getRelayTransport(route: Extract<HostRoute, { kind: "relay" }>, hostId:
           hostPublicKey: route.hostPublicKey,
           accessToken: route.accessToken,
         });
+        const cachedIk = readCachedNoiseIk(hostId, route.hostPublicKey);
+        if (cachedIk) {
+          void mod.setRelayNoiseIkKey(fetchFn, cachedIk.key, cachedIk.sig).catch(() => {});
+        }
         relayFetchInstances.set(route, fetchFn);
         return fetchFn;
       })
@@ -581,7 +631,12 @@ async function prove(
   const headers = initial?.headers ?? options?.headers;
   if (initial) {
     url.search = initial.url.search;
-    initial.headers.set(RELAY_INITIAL_READ, initial.url.pathname);
+    if (route.kind === "relay") {
+      initial.headers.set(RELAY_INITIAL_READ, initial.url.pathname);
+    } else {
+      // CORS-preflight-safe piggyback for direct LAN/Tailscale routes (backward-compatible with older Hosts).
+      url.searchParams.set("initialRead", initial.url.pathname);
+    }
     for (const [name, value] of Object.entries(options?.headers ?? {})) initial.headers.set(name, value);
   }
   url.searchParams.set("nonce", nonce);
@@ -605,7 +660,10 @@ async function prove(
       ...(headers ? { headers } : {}),
       signal: requestSignal,
     });
-    const rttMs = loadedRelay?.getRelayResponseTime(response) ?? Math.max(0, Math.round(performance.now() - startedAt));
+    const rawRttMs =
+      loadedRelay?.getRelayResponseTime(response) ?? Math.max(0, Math.round(performance.now() - startedAt));
+    const appMs = parseServerTimingAppMs(response);
+    const rttMs = appMs > 0 && rawRttMs > appMs ? Math.max(1, Math.round(rawRttMs - appMs)) : rawRttMs;
     const inline = initial ? response.headers.get(RELAY_INITIAL_PROOF) : null;
     let payload: unknown;
     if (inline !== null) {
@@ -1311,6 +1369,8 @@ export interface RemoteRecheckOptions {
 interface ActiveRoute {
   route: HostRoute;
   direct?: ReturnType<typeof createDirectPath> | undefined;
+  directCapabilities?: HostProofDirectCapabilities | undefined;
+  relayCapabilities?: HostProofRelayCapabilities | undefined;
   controller: AbortController;
   instanceId: string;
   observedRtt: { ms: number; at: number } | null;
@@ -1324,6 +1384,7 @@ interface ActiveRoute {
   writesDrained?: Set<() => void>;
   confirmAfterWrite: boolean;
   consecutiveNonStreamFailures: number;
+  firstNonStreamFailureAt: number;
 }
 
 function waitForWriteHeaders(current: ActiveRoute, signal: AbortSignal): Promise<void> {
@@ -1338,6 +1399,102 @@ function waitForWriteHeaders(current: ActiveRoute, signal: AbortSignal): Promise
     current.writesDrained ??= new Set();
     current.writesDrained.add(finish);
     signal.addEventListener("abort", finish, { once: true });
+  });
+}
+
+/**
+ * Tailscale `magicsock`-inspired Make-Before-Break hedged read:
+ * sends an idempotent GET/HEAD over the active Direct P2P channel, and if response headers do not
+ * arrive within `hedgeDelayMs`, races a fallback read over the warm standby Relay channel.
+ * Whichever returns headers first wins and aborts the losing leg cleanly.
+ */
+function fetchWithDirectHedge(
+  directSend: typeof fetch,
+  relaySend: typeof fetch,
+  targetUrl: string,
+  reqInit: RequestInit,
+  parentSignal: AbortSignal,
+  hedgeDelayMs: number,
+  onRelayWon: () => void,
+): Promise<{ response: Response; viaRelayHedge: boolean }> {
+  parentSignal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let relayStarted = false;
+    let directFailed = false;
+    let directErr: unknown = null;
+    let relayFailed = false;
+    const directCtrl = new AbortController();
+    const relayCtrl = new AbortController();
+    let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      if (hedgeTimer !== undefined) {
+        clearTimeout(hedgeTimer);
+        hedgeTimer = undefined;
+      }
+      parentSignal.removeEventListener("abort", onParentAbort);
+    };
+
+    const finishResolve = (response: Response, viaRelayHedge: boolean) => {
+      if (settled) {
+        void response.body?.cancel().catch(() => {});
+        return;
+      }
+      settled = true;
+      cleanup();
+      if (viaRelayHedge) {
+        directCtrl.abort();
+        onRelayWon();
+      } else {
+        relayCtrl.abort();
+      }
+      resolve({ response, viaRelayHedge });
+    };
+
+    const finishReject = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      directCtrl.abort();
+      relayCtrl.abort();
+      reject(err);
+    };
+
+    const onParentAbort = () => finishReject(parentSignal.reason ?? new DOMException("Aborted", "AbortError"));
+    parentSignal.addEventListener("abort", onParentAbort, { once: true });
+
+    const launchRelayHedge = () => {
+      if (settled || relayStarted || parentSignal.aborted) return;
+      relayStarted = true;
+      void relaySend(targetUrl, { ...reqInit, signal: relayCtrl.signal }).then(
+        (res) => {
+          if (res.status >= 502 && res.status <= 504 && !directFailed) {
+            relayFailed = true;
+            void res.body?.cancel().catch(() => {});
+            return;
+          }
+          finishResolve(res, true);
+        },
+        () => {
+          relayFailed = true;
+          if (directFailed) finishReject(directErr);
+        },
+      );
+    };
+
+    hedgeTimer = setTimeout(launchRelayHedge, hedgeDelayMs);
+
+    void directSend(targetUrl, { ...reqInit, signal: directCtrl.signal }).then(
+      (res) => finishResolve(res, false),
+      (err) => {
+        directFailed = true;
+        directErr = err;
+        if (!relayStarted || relayFailed || parentSignal.aborted) {
+          finishReject(err);
+        }
+      },
+    );
   });
 }
 
@@ -1374,6 +1531,27 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
   const viewers = new Set<() => void>();
   const cooldowns = new Map<string, { until: number; failures: number }>();
   const traversalSupported = new WeakSet<HostRoute>();
+  const directCapsByRoute = new WeakMap<HostRoute, HostProofDirectCapabilities>();
+  const relayCapsByRoute = new WeakMap<HostRoute, HostProofRelayCapabilities>();
+  let backgroundIdle = false;
+  let hiddenAt: number | null = null;
+  let lowBandwidthMode: LowBandwidthMode = "auto";
+  let roamTimer: ReturnType<typeof setTimeout> | undefined;
+  const quality = createLinkQualityTracker();
+
+  const currentLinkQuality = (): LinkQualitySummary => {
+    const direct = active?.direct?.active;
+    return quality.snapshot({
+      loopback: false,
+      relayMetered: Boolean(active?.relayMetered && !direct),
+      lowBandwidthMode,
+      externalRttMs: direct ? direct.rttMs : (active?.latency?.ms ?? null),
+      externalJitterMs: direct ? direct.jitterMs : null,
+    });
+  };
+
+  const adaptiveRouteTimeoutMs = (route: HostRoute): number =>
+    computeAdaptiveTimeoutMs(routeTimeoutMs(route), currentLinkQuality());
 
   const rebuildObservationsSnapshot = () => {
     const byKind = new Map<RouteKind, RouteObservation>();
@@ -1406,7 +1584,11 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
 
   const noteActivity = () => {
     lastActivityAt = Date.now();
-    if (active) active.consecutiveNonStreamFailures = 0;
+    quality.noteSync(lastActivityAt);
+    if (active) {
+      active.consecutiveNonStreamFailures = 0;
+      active.firstNonStreamFailureAt = 0;
+    }
   };
 
   const isCooledDown = (route: HostRoute) => (cooldowns.get(routeKey(route))?.until ?? 0) > Date.now();
@@ -1529,7 +1711,8 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       traversalSupported.has(current.route) &&
       typeof globalThis.RTCPeerConnection === "function" &&
       fetchRoute === defaultRouteFetch;
-    const visible = online() && networkType !== "none" && globalThis.document?.visibilityState !== "hidden";
+    const visible =
+      !backgroundIdle && online() && networkType !== "none" && globalThis.document?.visibilityState !== "hidden";
     if (current.direct && (resetPath || !allowed || !relay)) {
       const wasDirect = !!current.direct.active;
       current.direct.close();
@@ -1548,6 +1731,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       instanceId: current.instanceId,
       grantId: binding.grant.id,
       headers: deviceHeaders(binding),
+      capabilities: current.directCapabilities ?? directCapsByRoute.get(route),
       async beforeConnect(lastFailureAt) {
         requireAccess();
         // Never gather public candidates on a stale permission after a long
@@ -1619,7 +1803,35 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     envMonitorCleanup = null;
     clearTimeout(latencyTimer);
     latencyTimer = undefined;
+    clearTimeout(roamTimer);
+    roamTimer = undefined;
   };
+
+  const triggerRoamRecovery = () => {
+    clearTimeout(roamTimer);
+    roamTimer = undefined;
+    if (stopped || invalid || !online() || networkType === "none") return;
+    resetCooldowns();
+    quality.resetForRouteChange();
+    const cur = active;
+    if (!cur) return;
+    cur.direct?.roamReset();
+    // Tailscale `netmon` fast roam: probe live Relay socket in <= 1s to detect dead NAT bindings
+    // immediately after Wi-Fi <-> 5G switches, and kick a Happy-Eyeballs route race right away.
+    if (cur.route.kind === "relay" && fetchRoute === defaultRouteFetch) {
+      const adapter = relayFetchInstances.get(cur.route);
+      if (adapter && loadedRelay) {
+        void loadedRelay.probeRelayFetch(adapter, 1_200).catch(() => {
+          if (active === cur && !cur.direct?.active) routeFailed(cur);
+        });
+      }
+    }
+    if (mode === "auto" && cur.route.kind !== "lan" && !checking) {
+      void apiRef?.recheck(false, { resetCooldowns: true, skipCurrentIfActiveWithinMs: 25_000 }).catch(() => {});
+    }
+  };
+
+  let apiRef: { recheck: (force?: boolean, opts?: RemoteRecheckOptions) => Promise<void> } | null = null;
 
   const attachEnvMonitors = () => {
     if (envMonitorCleanup) return;
@@ -1633,7 +1845,11 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           syncDirect(active, true);
           publish();
         }
-        if (online()) resetCooldowns();
+        if (online()) {
+          resetCooldowns();
+          clearTimeout(roamTimer);
+          roamTimer = setTimeout(triggerRoamRecovery, 150);
+        }
         scheduleLatencyRefresh(LATENCY_QUICK_REFRESH_MS);
       };
       globalThis.window.addEventListener("online", onNetworkChange);
@@ -1642,16 +1858,45 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
         globalThis.window.removeEventListener("online", onNetworkChange);
         globalThis.window.removeEventListener("offline", onNetworkChange);
       });
+      // Detect Wi-Fi <-> 5G / interface switches even when `navigator.onLine` stays `true`.
+      const navConn = (
+        globalThis.navigator as
+          | (Navigator & {
+              connection?: {
+                addEventListener?: (type: string, cb: () => void) => void;
+                removeEventListener?: (type: string, cb: () => void) => void;
+              };
+            })
+          | undefined
+      )?.connection;
+      if (navConn?.addEventListener && navConn.removeEventListener) {
+        navConn.addEventListener("change", onNetworkChange);
+        cleanups.push(() => navConn.removeEventListener?.("change", onNetworkChange));
+      }
     }
     if (typeof globalThis.document !== "undefined" && typeof globalThis.document.addEventListener === "function") {
       const onVisibility = () => {
         if (active) syncDirect(active);
         if (globalThis.document.visibilityState === "hidden") {
+          hiddenAt = Date.now();
           clearNetworkConfirmation();
           // The store pauses SSE separately. The Relay session keeps its normal idle deadline.
           clearTimeout(latencyTimer);
           latencyTimer = undefined;
           return;
+        }
+        const awayMs = hiddenAt !== null ? Date.now() - hiddenAt : 0;
+        hiddenAt = null;
+        // Happy-Eyeballs Resume: after >= 10s hidden on Relay, fire an immediate lightweight WS edge probe
+        // so dead mobile/NAT sockets recover in <= 1s instead of hanging until the 8s request timeout!
+        if (awayMs >= 10_000 && active?.route.kind === "relay" && fetchRoute === defaultRouteFetch && online()) {
+          const adapter = relayFetchInstances.get(active.route);
+          const cur = active;
+          if (adapter && loadedRelay) {
+            void loadedRelay.probeRelayFetch(adapter, awayMs >= 25_000 ? 1_000 : 1_500).catch(() => {
+              if (active === cur && !cur.direct?.active) routeFailed(cur);
+            });
+          }
         }
         // Do NOT wipe route cooldowns on ordinary tab/app switches (avoids doomed 1.5s LAN probes on cellular);
         // cooldowns reset on actual network changes or explicit recheck(true).
@@ -1685,6 +1930,8 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     active = route
       ? {
           route,
+          directCapabilities: directCapsByRoute.get(route),
+          relayCapabilities: relayCapsByRoute.get(route),
           controller: controller ?? new AbortController(),
           instanceId,
           observedRtt: null,
@@ -1697,10 +1944,12 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           pendingWrites: 0,
           confirmAfterWrite: false,
           consecutiveNonStreamFailures: 0,
+          firstNonStreamFailureAt: 0,
         }
       : null;
     if (route) {
       releaseSuspended(route);
+      quality.resetForRouteChange();
       noteActivity();
       writeRememberedRouteKey(binding.hostId, networkType, routeKey(route));
     }
@@ -1839,7 +2088,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       if (current && sameHealth && prevLatencyMs === nextLatencyMs) return;
       publish();
     };
-    const timeoutMs = routeTimeoutMs(route);
+    const timeoutMs = adaptiveRouteTimeoutMs(route);
     const skipAuth = Boolean(opts?.skipAuth && current && route.kind !== "relay");
     try {
       const retained = suspendedRelay?.route === route ? suspendedRelay : null;
@@ -1911,6 +2160,28 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       if (route.kind === "relay") {
         if (proof.sessionOk === true && proof.natTraversal === true) traversalSupported.add(route);
         else traversalSupported.delete(route);
+      }
+      if (proof.directCapabilities) {
+        directCapsByRoute.set(route, proof.directCapabilities);
+        if (current) current.directCapabilities = proof.directCapabilities;
+      }
+      if (proof.relayCapabilities) {
+        relayCapsByRoute.set(route, proof.relayCapabilities);
+        if (current) current.relayCapabilities = proof.relayCapabilities;
+        if (route.kind === "relay" && proof.relayCapabilities.noiseIkKey && proof.relayCapabilities.noiseIkSig) {
+          writeCachedNoiseIk(
+            binding.hostId,
+            route.hostPublicKey,
+            proof.relayCapabilities.noiseIkKey,
+            proof.relayCapabilities.noiseIkSig,
+          );
+          const adapter = relayFetchInstances.get(route);
+          if (adapter && loadedRelay) {
+            void loadedRelay
+              .setRelayNoiseIkKey(adapter, proof.relayCapabilities.noiseIkKey, proof.relayCapabilities.noiseIkSig)
+              .catch(() => {});
+          }
+        }
       }
       if (instanceChanged) {
         current.instanceId = proof.instanceId;
@@ -2114,9 +2385,19 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
         orderedPool,
         (route, routeSignal, isOnlyCandidate) =>
           check(route, routeSignal, undefined, {
-            // Do not open a speculative SSE stream or snapshot while another
-            // configured route can still win.
-            initial: initial && route.kind === "relay" ? () => (isOnlyCandidate() ? initial : undefined) : undefined,
+            // Allow piggybacking initial snapshot/SSE on both Relay and Direct routes!
+            // For SSE, require `isOnlyCandidate()` so we never open duplicate speculative streams;
+            // for idempotent `/api/snapshot`, also allow a remembered Relay (`hintedRoute`) to piggyback
+            // immediately instead of stalling 2.5s behind a blackholed LAN route.
+            initial: initial
+              ? () => {
+                  if (isOnlyCandidate()) return initial;
+                  if (initial.url.pathname === Routes.snapshot && route === hintedRoute && route.kind === "relay") {
+                    return initial;
+                  }
+                  return undefined;
+                }
+              : undefined,
           }),
         probe,
         onCellular,
@@ -2156,13 +2437,21 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
   }
 
   function protectStream(route: ActiveRoute, streaming: boolean) {
+    const now = Date.now();
     if (
       streaming ||
       active !== route ||
       route.activeSseCount === 0 ||
-      Date.now() - lastActivityAt >= LIVE_SSE_ERROR_PROTECT_WINDOW_MS
+      now - lastActivityAt >= LIVE_SSE_ERROR_PROTECT_WINDOW_MS
     )
       return false;
+    // Allow a single burst of concurrent resource failures without tearing down a healthy SSE stream,
+    // but stop masking failures once 3+ non-stream failures span >= 3s without any intervening activity.
+    if (route.consecutiveNonStreamFailures === 0) {
+      route.firstNonStreamFailureAt = now;
+    } else if (route.consecutiveNonStreamFailures >= 3 && now - route.firstNonStreamFailureAt >= 3_000) {
+      return false;
+    }
     route.consecutiveNonStreamFailures++;
     return true;
   }
@@ -2209,24 +2498,47 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       const openingTimer = opening
         ? setTimeout(
             () => opening.abort(new DOMException("Timed out waiting for Host event stream response", "TimeoutError")),
-            routeTimeoutMs(current.route),
+            adaptiveRouteTimeoutMs(current.route),
           )
         : undefined;
       if (writing) current.pendingWrites++;
+      let viaRelayHedge = false;
       try {
         const control = current.controller.signal;
         const signals = [control];
         if (init?.signal) signals.push(init.signal);
         if (opening) signals.push(opening.signal);
         const signal = signals.length === 1 ? control : AbortSignal.any(signals);
-        const response =
-          initial?.response ??
-          (await send(originOf(current.route) + url.pathname + url.search, {
-            ...init,
+        const targetUrl = originOf(current.route) + url.pathname + url.search;
+        const reqInit: RequestInit = {
+          ...init,
+          signal,
+          redirect: "error",
+          credentials: "omit",
+        };
+        let response: Response;
+        if (initial?.response) {
+          response = initial.response;
+        } else if (link && canFailoverRetry && current.route.kind === "relay") {
+          const hedgeMs = computeDirectHedgeDelayMs(link.srttMs, link.jitterMs, current.latency?.ms);
+          const relayFallbackSend = fetchRoute(current.route, binding.hostId);
+          const hedged = await fetchWithDirectHedge(
+            link.send,
+            relayFallbackSend,
+            targetUrl,
+            reqInit,
             signal,
-            redirect: "error",
-            credentials: "omit",
-          }));
+            hedgeMs,
+            () => {
+              quality.noteHedgedFallback();
+              current.direct?.noteHedgedFallback(link);
+            },
+          );
+          response = hedged.response;
+          viaRelayHedge = hedged.viaRelayHedge;
+        } else {
+          response = await send(targetUrl, reqInit);
+        }
         signal.throwIfAborted();
         if (response.status === 401) {
           const unauthorized = new HostRequestError(
@@ -2245,7 +2557,8 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           current.relayMetered = relayMetered === "1";
         }
         if (response.status >= 502 && response.status <= 504 && !hostAnswered) {
-          if (link) {
+          quality.recordOutcome(false);
+          if (link && !viaRelayHedge) {
             current.direct?.fail(link);
             if (attempt === 0 && canFailoverRetry && active === current && !init?.signal?.aborted) {
               void response.body?.cancel().catch(() => {});
@@ -2256,7 +2569,14 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           if (current.direct?.active) return response;
           if (!protectStream(current, isStreaming)) {
             routeFailed(current);
-            if (attempt === 0 && canFailoverRetry && hasOtherRoute && !init?.signal?.aborted && !stopped && !invalid) {
+            if (
+              attempt === 0 &&
+              canFailoverRetry &&
+              (hasOtherRoute || current.route.kind === "relay") &&
+              !init?.signal?.aborted &&
+              !stopped &&
+              !invalid
+            ) {
               void response.body?.cancel().catch(() => {});
               continue;
             }
@@ -2268,14 +2588,21 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
           !isStreaming &&
           (response.ok || response.status === 304) &&
           active === current &&
+          !viaRelayHedge &&
           (link ?? null) === (current.direct?.active ?? null)
         ) {
-          const sample =
+          const rawSample =
             loadedRelay?.getRelayResponseTime(response) ?? Math.max(0, Math.min(30_000, performance.now() - t0));
+          const appDur = parseServerTimingAppMs(response);
+          const sample = appDur > 0 && rawSample > appDur ? Math.max(1, rawSample - appDur) : rawSample;
+          const prevGrade = currentLinkQuality().grade;
+          quality.recordRtt(sample);
+          const nextGrade = currentLinkQuality().grade;
           const now = Date.now();
           const previous = current.observedRtt;
           const recent = previous && now - previous.at < latencySampleMaxAge(current.route) ? previous.ms : null;
           current.observedRtt = { ms: recent === null ? sample : recent * 0.7 + sample * 0.3, at: now };
+          if (prevGrade !== nextGrade) publish();
           // A snapshot can take longer to prepare than an ordinary request.
           // Reuse the first faster response without adding a metered probe.
           if (
@@ -2300,8 +2627,14 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
         }
         return response;
       } catch (error) {
+        if (!init?.signal?.aborted && routeUnavailable(error)) {
+          const prevGrade = currentLinkQuality().grade;
+          quality.recordOutcome(false);
+          if (prevGrade !== currentLinkQuality().grade) publish();
+        }
         if (
           link &&
+          !viaRelayHedge &&
           !init?.signal?.aborted &&
           active === current &&
           (routeUnavailable(error) || current.direct?.active !== link)
@@ -2327,7 +2660,13 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
         if (routeUnavailable(error) && !init?.signal?.aborted && !current.direct?.active) {
           if (!protectStream(current, isStreaming)) {
             routeFailed(current);
-            if (attempt === 0 && canFailoverRetry && hasOtherRoute && !stopped && !invalid) {
+            if (
+              attempt === 0 &&
+              canFailoverRetry &&
+              (hasOtherRoute || current.route.kind === "relay") &&
+              !stopped &&
+              !invalid
+            ) {
               continue;
             }
           }
@@ -2357,7 +2696,10 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     retryDelaysMs: [],
     getRouteKind: activeRouteKind,
     isRelayMetered: () => active?.relayMetered ?? false,
+    supportsTerminalDuplex: () => Boolean(active?.relayCapabilities?.terminalDuplex),
     getDirectBaseUrl: activeDirectOrigin,
+    getLinkQuality: currentLinkQuality,
+    getLowBandwidthMode: () => lowBandwidthMode,
     onRouteChange(restart, lifetime) {
       if (lifetime.aborted) return;
       viewers.add(restart);
@@ -2365,7 +2707,7 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
     },
   });
 
-  return {
+  const connection = {
     client: {
       ...baseClient,
       observedRttMs,
@@ -2443,9 +2785,60 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       if (mode !== "auto" || !allowNatTraversal || active?.route.kind !== "relay") return undefined;
       return active.direct?.state ?? ("unavailable" as const);
     },
+    directDiagnostics(): DirectPathDiagnostics | undefined {
+      if (mode !== "auto" || !allowNatTraversal || active?.route.kind !== "relay") return undefined;
+      if (active.direct) return active.direct.diagnostics();
+      return {
+        state: "unavailable",
+        reason:
+          typeof globalThis.RTCPeerConnection !== "function"
+            ? "webrtc_unavailable"
+            : traversalSupported.has(active.route)
+              ? "signaling_error"
+              : "host_unsupported",
+        ...(active.latency ? { relayRttMs: active.latency.ms } : {}),
+        attemptCount: 0,
+      };
+    },
+    retryDirect() {
+      if (active?.direct) {
+        active.direct.retry();
+      } else if (active?.route.kind === "relay") {
+        syncDirect(active, true);
+      }
+    },
+    async pingHost(timeoutMs = 3_000): Promise<number | null> {
+      const current = active;
+      if (!current || current.route.kind !== "relay" || fetchRoute !== defaultRouteFetch) return null;
+      if (!current.relayCapabilities?.muxPing) return null;
+      const adapter = relayFetchInstances.get(current.route);
+      if (!adapter || !loadedRelay) return null;
+      try {
+        return await loadedRelay.pingRelayHost(adapter, timeoutMs);
+      } catch {
+        return null;
+      }
+    },
+    supportsEventsSnapshot(): boolean {
+      return Boolean(active?.relayCapabilities?.eventsSnapshot);
+    },
+    supportsTerminalDuplex(): boolean {
+      return Boolean(active?.relayCapabilities?.terminalDuplex);
+    },
+    setBackgroundIdle(idle: boolean) {
+      if (backgroundIdle === idle) return;
+      backgroundIdle = idle;
+      if (active) syncDirect(active);
+    },
     setNatTraversal(enabled: boolean) {
       allowNatTraversal = enabled;
       if (active) syncDirect(active);
+    },
+    linkQuality: currentLinkQuality,
+    setLowBandwidthMode(nextMode: LowBandwidthMode) {
+      if (lowBandwidthMode === nextMode) return;
+      lowBandwidthMode = nextMode;
+      publish();
     },
     activeRouteKind,
     activeRttMs,
@@ -2642,6 +3035,8 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       if (next === "wifi" || next === "cellular") {
         lastAllRoutesExhaustedAt = 0;
         resetCooldowns();
+        clearTimeout(roamTimer);
+        roamTimer = setTimeout(triggerRoamRecovery, 150);
       }
     },
     start() {
@@ -2679,4 +3074,6 @@ export function createRemoteHostConnection(binding: RemoteHostBinding, fetchRout
       reset();
     },
   };
+  apiRef = connection;
+  return connection;
 }

@@ -2,7 +2,7 @@
 // 1 table (`specs`), 2 states (`active` / `archived`), 4-rule static validation, and independent Reviewer Verify.
 import "./spec/spec.css";
 import type { Spec, SpecFilesResponse, SpecValidationReport } from "@ramulus/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { runCommand, useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, FileIcon, Icon } from "../icons.tsx";
@@ -309,11 +309,10 @@ export function SpecStage() {
   const activeWs = useUi((s) => s.ws);
   const activeSpec = useActiveSpec();
   const { fileRelPath, workingCopyWorkspaceId, selectFile, setWorkingCopy, selectSpec, setStatusFilter } = useSpecUi();
-  const [refreshTick, setRefreshTick] = useState(0);
 
   const filesRes = useHostResource<SpecFilesResponse>(
     hostStore,
-    activeSpec ? `spec:files:${activeSpec.id}:${workingCopyWorkspaceId ?? ""}:${refreshTick}` : null,
+    activeSpec ? `spec:files:${activeSpec.id}:${workingCopyWorkspaceId ?? ""}` : null,
     async (signal) => {
       if (!activeSpec || !hostStore.client.specs) throw new Error("Spec unavailable");
       return hostStore.client.specs.files(activeSpec.id, { workingCopyWorkspaceId, signal });
@@ -321,6 +320,7 @@ export function SpecStage() {
     {
       tags: activeSpec ? [`spec:${activeSpec.id}`, "spec:"] : [],
       staleTimeMs: 15_000,
+      keepPreviousData: true,
     },
   );
 
@@ -338,8 +338,8 @@ export function SpecStage() {
   }, [activeFile, fileRelPath, selectFile]);
 
   const handleRefreshFiles = useCallback(() => {
-    setRefreshTick((n) => n + 1);
-  }, []);
+    void filesRes.refresh(true);
+  }, [filesRes.refresh]);
 
   if (!activeSpec) {
     const empty = specs.length === 0;
@@ -671,11 +671,10 @@ export function SpecRight({ tab, visible }: { tab: string; visible: boolean }) {
   const agents = useHostTree((s) => s.agents);
   const executors = useHostTree((s) => s.executors);
   const { selectFile } = useSpecUi();
-  const [valTick, setValTick] = useState(0);
 
   const validation = useHostResource<SpecValidationReport>(
     hostStore,
-    visible && tab === "checks" && activeSpec ? `spec:validate:${activeSpec.id}:${valTick}` : null,
+    visible && tab === "checks" && activeSpec ? `spec:validate:${activeSpec.id}` : null,
     async (signal) => {
       if (!activeSpec || !hostStore.client.specs) throw new Error("Spec unavailable");
       return hostStore.client.specs.validate(activeSpec.id, signal);
@@ -684,6 +683,7 @@ export function SpecRight({ tab, visible }: { tab: string; visible: boolean }) {
       tags: activeSpec ? [`spec:${activeSpec.id}`, "spec:"] : [],
       enabled: visible && tab === "checks" && Boolean(activeSpec),
       staleTimeMs: 10_000,
+      keepPreviousData: true,
     },
   );
 
@@ -829,7 +829,7 @@ export function SpecRight({ tab, visible }: { tab: string; visible: boolean }) {
             type="button"
             className="ibtn"
             aria-label={t("common.retry")}
-            onClick={() => setValTick((n) => n + 1)}
+            onClick={() => void validation.refresh(true)}
           >
             <Icon name="reload" cls="xs" />
           </button>

@@ -2750,18 +2750,26 @@ function StageEmptyPane({ dest, paneId }: { dest: DestDef; paneId: string }) {
     !overview.hasCachedContent &&
     (preparing || (showLocalRecovery && storageIssue))
   ) {
+    const preparingTitle =
+      preparing && overview.isRemoteDisplay && overview.displayName
+        ? `${overview.displayName} · ${overview.statusText}`
+        : t(
+            preparing ? "host.preparingWorkspace" : storageIssue === "storage_full" ? "host.noSpace" : "host.checkData",
+          );
     return (
       <div className="stage-empty" data-local-host-phase={overview.phase}>
         <EmptyState
           surface="stage"
           scene={preparing ? "stage" : "error"}
-          title={t(
-            preparing ? "host.preparingWorkspace" : storageIssue === "storage_full" ? "host.noSpace" : "host.checkData",
-          )}
+          title={preparingTitle}
           actions={
             localCtrl.supported && !overview.isRemoteDisplay ? (
               <button type="button" className="btn" onClick={() => api.openSettings("host")}>
                 {t(preparing ? "host.viewProgress" : "host.spaceHelp")}
+              </button>
+            ) : preparing && overview.isRemoteDisplay ? (
+              <button type="button" className="btn ghost" onClick={() => api.openSettings("host")}>
+                {t("conn.detailsCta")}
               </button>
             ) : undefined
           }
@@ -3124,7 +3132,8 @@ const TabView = memo(function TabView(p: {
               cancelTabPrefetch();
               prefetchTimerRef.current = setTimeout(() => {
                 prefetchTimerRef.current = null;
-                if (agentTabId) void api.host.loadConversation(agentTabId, { silent: true, prefetch: true });
+                if (agentTabId)
+                  void api.host.loadConversation(agentTabId, { silent: true, prefetch: true, intent: "hover" });
                 else p.dest.tabs?.prefetch?.(api.host, p.tabKey, "hover");
               }, 70);
             }
@@ -3134,7 +3143,8 @@ const TabView = memo(function TabView(p: {
       onPointerDown={(e) => {
         if (canPrefetchTab && e.button === 0 && !(e.target as Element | null)?.closest(".x")) {
           cancelTabPrefetch();
-          if (agentTabId) void api.host.loadConversation(agentTabId, { silent: true, prefetch: true });
+          if (agentTabId)
+            void api.host.loadConversation(agentTabId, { silent: true, prefetch: true, intent: "commit" });
           else p.dest.tabs?.prefetch?.(api.host, p.tabKey, "commit");
         }
         p.startDrag(e, p.tabKey, p.paneId, info.title);

@@ -458,6 +458,7 @@ function writeStoredRelayTokens(dataDir: string, tokens: StoredRelayTokens): voi
 export interface RemoteAccessRuntimeHooks {
   onLanEnabledChanged?: ((enabled: boolean) => Promise<void> | void) | undefined;
   onRelayConfigChanged?: (() => Promise<void> | void) | undefined;
+  onRelayPowerWake?: (() => Promise<void> | void) | undefined;
 }
 
 export interface RemoteAccessServiceOptions {
@@ -496,6 +497,7 @@ export class RemoteAccessService {
   private readonly onRoutesChanged: ((routes: readonly HostRoute[]) => void) | undefined;
   private onLanEnabledChanged: ((enabled: boolean) => Promise<void> | void) | undefined;
   private onRelayConfigChanged: (() => Promise<void> | void) | undefined;
+  private onRelayPowerWake: (() => Promise<void> | void) | undefined;
   private lanListenerActive: boolean;
   private natTraversal = new AbortController();
   private relayStatus: {
@@ -562,6 +564,7 @@ export class RemoteAccessService {
   setRuntimeHooks(hooks: RemoteAccessRuntimeHooks): void {
     this.onLanEnabledChanged = hooks.onLanEnabledChanged;
     this.onRelayConfigChanged = hooks.onRelayConfigChanged;
+    this.onRelayPowerWake = hooks.onRelayPowerWake;
   }
 
   /** A disabled generation stays aborted even if the operator immediately re-enables traversal. */
@@ -569,11 +572,12 @@ export class RemoteAccessService {
     return this.natTraversal.signal;
   }
 
-  /** Re-syncs secondary LAN listeners and publishes fresh routes after OS power-wake or network switch. */
+  /** Re-syncs secondary LAN listeners, pokes outbound Relay WS for fast dead-socket recovery, and publishes fresh routes after OS power-wake or network switch. */
   refreshRuntimeOnPowerWake(): void {
     if (this.getConfig().lanEnabled && isLoopbackBindHost(this.listenHost)) {
       void Promise.resolve(this.onLanEnabledChanged?.(true)).catch(() => {});
     }
+    void Promise.resolve(this.onRelayPowerWake?.()).catch(() => {});
     this.onRoutesChanged?.(this.effectiveDirectRoutes());
   }
 

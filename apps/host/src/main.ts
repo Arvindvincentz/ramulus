@@ -1,6 +1,7 @@
 // Entry point: `node apps/host/src/main.ts [--port 4317] [--listen 127.0.0.1]`.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -475,7 +476,9 @@ function desiredRelayConfigKey(): { key: string | null; hasAnyEnv: boolean } {
   );
   const cfg = host.remoteAccess.getRelayRuntimeConfig();
   if (!cfg) return { key: null, hasAnyEnv };
-  return { key: `${cfg.relayUrl}\0${cfg.registrationToken}\0${cfg.accessToken}`, hasAnyEnv };
+  const entitlementsJwt = host.cloudAccount?.getEntitlementsJwt()?.trim() ?? "";
+  const entHash = entitlementsJwt ? createHash("sha256").update(entitlementsJwt).digest("base64url").slice(0, 16) : "";
+  return { key: `${cfg.relayUrl}\0${cfg.registrationToken}\0${cfg.accessToken}\0${entHash}`, hasAnyEnv };
 }
 
 function syncRelayRuntime(): Promise<void> {
@@ -556,7 +559,40 @@ function syncRelayRuntime(): Promise<void> {
 host.remoteAccess.setRuntimeHooks({
   onLanEnabledChanged: (enabled) => syncLanListeners(enabled),
   onRelayConfigChanged: () => syncRelayRuntime(),
+  onRelayPowerWake: () => {
+    void relay?.probeNow(3_000).catch(() => {});
+  },
 });
+
+// Lightweight network-interface + clock-drift watcher so both Desktop and headless/server Hosts
+// detect OS sleep/wake and Wi-Fi/VPN/Ethernet changes in ~3s instead of waiting 70s for keepalive timeout.
+const netFingerprint = (): string => {
+  const ifaces = networkInterfaces();
+  const entries: string[] = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    for (const addr of list ?? []) {
+      if (addr.internal) continue;
+      entries.push(`${name}:${addr.family}:${addr.address}`);
+    }
+  }
+  entries.sort();
+  return entries.join("|");
+};
+let lastNetFingerprint = netFingerprint();
+let lastNetTickAt = Date.now();
+const NET_WATCH_INTERVAL_MS = 15_000;
+const netWatcherTimer = setInterval(() => {
+  if (closing) return;
+  const now = Date.now();
+  const drifted = now - lastNetTickAt > NET_WATCH_INTERVAL_MS + 10_000;
+  lastNetTickAt = now;
+  const nextFingerprint = netFingerprint();
+  if (drifted || nextFingerprint !== lastNetFingerprint) {
+    lastNetFingerprint = nextFingerprint;
+    host.remoteAccess.refreshRuntimeOnPowerWake();
+  }
+}, NET_WATCH_INTERVAL_MS);
+netWatcherTimer.unref?.();
 
 // Restore persisted LAN listener & Relay runtimes in the background after local HTTP is mounted.
 if (host.remoteAccess.getConfig().lanEnabled && isPrimaryLoopback) {
@@ -601,6 +637,7 @@ async function shutdown(signal: string, fatal = false) {
   hardWatchdog.unref?.();
   stopSelfHotWatcher?.();
   stopSelfHotWatcher = null;
+  clearInterval(netWatcherTimer);
   detachUpgrade();
   app = undefined;
   relayApp = undefined;

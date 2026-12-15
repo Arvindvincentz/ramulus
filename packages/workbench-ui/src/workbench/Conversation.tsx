@@ -1,7 +1,7 @@
 // Agent conversation tab: streamlined thread without redundant pinned header bar,
 // optimistic send + immediate 0s timing, critically-damped auto-follow scroll with floating
 // jump-to-latest pill, and composer dock. Reads through the store; writes only through commands.
-import { cacheScopeKey } from "@ramulus/client";
+import { cacheScopeKey, newCommandId } from "@ramulus/client";
 import type {
   Agent,
   AttachmentRef,
@@ -710,8 +710,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   );
   const isNativeSubagentEarly = Boolean(agent?.nativeSubagent);
   const canRun = !isNativeSubagentEarly && (!capabilities || capabilities.includes("operate"));
-  const canAnswer = live && (!capabilities || capabilities.includes("operate"));
-  const canStop = live && !isNativeSubagentEarly && (!capabilities || capabilities.includes("operate"));
+  const canOperate = !capabilities || capabilities.includes("operate");
+  const canAnswer = live && canOperate;
+  const canQueueAnswer = canOperate && connection !== "unauthorized";
+  const canStop = live && !isNativeSubagentEarly && canOperate;
   const transfers = useMemo(() => allAgents.filter((a) => !a.archived && a.forkOf === agentId), [allAgents, agentId]);
   const attentionWorkers = useMemo(() => {
     const out: Array<{
@@ -3128,18 +3130,54 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               );
             },
             answerPermission: (item: ItemOf<"permission_request">, optionId: string) => {
-              if (!canAnswer) return;
+              if (!canQueueAnswer) return;
+              const summaryLabel = item.options.find((o) => o.id === optionId)?.label ?? optionId;
+              const answerPayload = { kind: "permission" as const, optionId };
+              if (!liveRef.current || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+                outboxStore.getState().enqueueAnswer({
+                  agentId,
+                  requestId: item.requestId,
+                  answer: answerPayload,
+                  summaryLabel,
+                });
+                api.overlays.toast(t("conn.queuedOnReconnect"), { kind: "info" });
+                return;
+              }
+              const commandId = newCommandId();
               setBusyReq((s) => new Set(s).add(item.requestId));
-              void runCommand(api.host, "agent.answer", {
-                agentId,
-                requestId: item.requestId,
-                answer: { kind: "permission", optionId },
-              }).then((r) => {
+              void runCommand(
+                api.host,
+                "agent.answer",
+                {
+                  agentId,
+                  requestId: item.requestId,
+                  answer: answerPayload,
+                },
+                commandId,
+              ).then((r) => {
                 setBusyReq((s) => {
                   const n = new Set(s);
                   n.delete(item.requestId);
                   return n;
                 });
+                if (r.receipt === null && r.error) {
+                  // Preserve approval across transient Relay/network drops with the same idempotent commandId.
+                  outboxStore.getState().enqueueAnswer({
+                    id: commandId,
+                    agentId,
+                    requestId: item.requestId,
+                    answer: answerPayload,
+                    summaryLabel,
+                  });
+                  setReqErr((e) => {
+                    if (!(item.requestId in e)) return e;
+                    const n = { ...e };
+                    delete n[item.requestId];
+                    return n;
+                  });
+                  api.overlays.toast(t("conn.queuedOnReconnect"), { kind: "info" });
+                  return;
+                }
                 setReqErr((e) => {
                   const n = { ...e };
                   if (r.error) n[item.requestId] = r.error;
@@ -3357,6 +3395,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       agentIdentityWsPath,
       api,
       canAnswer,
+      canQueueAnswer,
       canRun,
       canStop,
       checkTurn,

@@ -9,14 +9,17 @@ export const RELAY_PONG = "pong";
 export const RELAY_CHALLENGE_PREFIX = "challenge:";
 export const RELAY_AUTH_PREFIX = "auth:";
 export const RELAY_CTRL_PREFIX = "ctrl:";
+export const RELAY_HOST_AUTH_HEADER = "x-ramulus-host-auth";
+export const RELAY_HOST_FAST_AUTH_MAX_SKEW_MS = 5 * 60 * 1000;
 export const RELAY_SUPERSEDED_CODE = 4001;
 export const RELAY_AUTH_FAILED_CODE = 4003;
 export const RELAY_HOST_OFFLINE_CODE = 4004;
 export const RELAY_QUOTA_EXCEEDED_CODE = 4029;
-/** Client/Host-initiated keepalive interval (answered at edge with zero DO wakeups on Cloudflare Hibernation). */
-export const RELAY_PING_INTERVAL_MS = 55_000;
+/** Client/Host-initiated keepalive interval (answered at edge with zero DO wakeups on Cloudflare Hibernation).
+ * 28s keeps cellular CGNAT / corporate NAT TCP mappings warm (commonly evicted at 30–45s). */
+export const RELAY_PING_INTERVAL_MS = 28_000;
 /** Maximum time a client/Host waits for a `"pong"` reply before considering the control link dead. */
-export const RELAY_PONG_TIMEOUT_MS = 15_000;
+export const RELAY_PONG_TIMEOUT_MS = 8_000;
 /** Server-side passive dead-socket timeout when no traffic or `"ping"` arrives from a peer. */
 export const RELAY_IDLE_TIMEOUT_MS = 180_000;
 export const RELAY_FRAME_BYTES = 65_542;
@@ -107,6 +110,10 @@ export function hostRegistrationPayload(hostId: string, nonce: string): Uint8Arr
   return new TextEncoder().encode(`ramulus-relay-host-v1:${hostId}:${nonce}`);
 }
 
+export function hostFastAuthPayload(hostId: string, hostPublicKey: string, timestamp: number): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`ramulus-relay-host-fast-v1:${hostId}:${hostPublicKey}:${timestamp}`);
+}
+
 export function relayProvisionPayload(
   hostId: string,
   hostPublicKey: string,
@@ -153,7 +160,11 @@ export function decodeSessionFrame(
   if (bytes.byteLength <= 4 || bytes.byteLength > RELAY_HOST_FRAME_BYTES) return null;
   const sid = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, false);
   if (!isRelaySessionId(sid)) return null;
-  const payload = bytes.slice(4);
+  // Zero-copy view when backed by an ordinary ArrayBuffer (all WS/Buffer inputs).
+  const payload =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset + 4, bytes.byteLength - 4)
+      : bytes.slice(4);
   return { sid, payload };
 }
 

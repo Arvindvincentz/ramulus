@@ -313,6 +313,12 @@ import {
   HostProtocolDecodeError,
   HostRequestError,
 } from "./errors.ts";
+import {
+  computeAdaptiveReadLimit,
+  computeAdaptiveTimeoutMs,
+  type LinkQualitySummary,
+  type LowBandwidthMode,
+} from "./link-quality.ts";
 import type { CacheScope, MediaFetchScheduler, MediaPriority } from "./local-cache.ts";
 import { readSse } from "./sse.ts";
 import { createTerminalInputQueue } from "./terminal-input.ts";
@@ -321,6 +327,7 @@ import {
   type TerminalConnection,
   type TerminalConnectionCallbacks,
   type TerminalConnectionOptions,
+  type TerminalDuplexHandle,
 } from "./terminal-socket.ts";
 
 export interface HostClientOptions {
@@ -337,8 +344,14 @@ export interface HostClientOptions {
   getRouteKind?: () => RouteKind | null;
   /** Optional resolver for the active Relay route's request budget. */
   isRelayMetered?: () => boolean;
+  /** Optional capability resolver indicating Host supports `POST /api/terminals/:id/stream-duplex`. */
+  supportsTerminalDuplex?: () => boolean;
   /** Optional direct origin resolver when the active route is LAN or Tailscale. */
   getDirectBaseUrl?: () => string | null;
+  /** Optional live RFC 6298 link-quality telemetry provider (for adaptive concurrency, timeouts & coalescing). */
+  getLinkQuality?: () => LinkQualitySummary;
+  /** Optional weak-network data-saver preference resolver (`"auto" | "on" | "off"`). */
+  getLowBandwidthMode?: () => LowBandwidthMode;
   /** Rebind live viewers only after a verified switch on the same Host instance. */
   onRouteChange?: (restart: () => void, lifetime: AbortSignal) => void;
   /** Optional external RTT provider (e.g. active route probe RTT from remote-host transport). */
@@ -556,6 +569,16 @@ export interface ObserveOptions {
   onHeartbeat?: () => void;
   /** Invoked when a non-fatal durable event decode issue is quarantined/skipped without dropping the stream. */
   onDecodeIssues?: (issues: readonly ProtocolDecodeIssue[]) => void;
+  /** Request combined snapshot + live SSE in 1 RTT (`GET /api/events?includeSnapshot=1`). */
+  includeSnapshot?: boolean;
+  snapshotCompact?: boolean;
+  snapshotDeferHeavy?: boolean;
+  snapshotArchivedLimit?: number;
+  snapshotEtag?: string | null;
+  /** Invoked when `event: snapshot` arrives on a combined `/api/events?includeSnapshot=1` stream. */
+  onSnapshot?: (snapshot: Snapshot, etag: string | null) => void;
+  /** Invoked when `event: snapshot.unchanged` arrives on a combined `/api/events?includeSnapshot=1` stream. */
+  onSnapshotUnchanged?: (seq: number, etag: string | null) => void;
 }
 
 export const SILENT_RECONNECT_GRACE_MS = 1200;
@@ -948,6 +971,8 @@ export interface HostClient {
   isRelayMetered?(): boolean;
   /** Smoothed time to ordinary HTTP response headers, in milliseconds. */
   observedRttMs?(): number | null;
+  /** Live RFC 6298 link quality snapshot (SRTT, jitter, loss rate, weak-net grade) when available. */
+  getLinkQuality?(): LinkQualitySummary;
   /** Last ordinary response body consumed by the SDK, measured from the start of its HTTP attempt. */
   observedResponseTiming?(): { headersMs: number; totalMs: number; completed: boolean } | null;
   /** Time to response headers on the configured Host's identity endpoint, independent of application requests. */
@@ -1289,7 +1314,13 @@ export interface HostClient {
   worktreeDiff?(
     baseWorkspaceId: string,
     targetWorkspaceId: string,
-    options?: { mode?: "three-dot" | "two-dot"; stat?: boolean; path?: string; signal?: AbortSignal },
+    options?: {
+      mode?: "three-dot" | "two-dot";
+      stat?: boolean;
+      includeFirstPatch?: boolean;
+      path?: string;
+      signal?: AbortSignal;
+    },
   ): Promise<WorktreeDiffResult>;
   worktreeCheckConflicts?(
     sourceWorkspaceId: string,
@@ -2047,6 +2078,88 @@ export function createHostClient(options: HostClientOptions): HostClient {
     etagCache.set(key, entry);
   }
 
+  // 4-lane priority concurrency limiter for non-streaming HTTP reads (P0 mutations/proof/snapshot never wait;
+  // P1 interactive > P2 deferred slices > P3 prefetch; adapts cleanly from 8 down to 2 under weak/poor links).
+  let activeReadSlots = 0;
+  const readWaiters: Array<{ priority: 1 | 2 | 3; grant: () => void; cancel: () => void }> = [];
+  const readConcurrencyLimit = () =>
+    computeAdaptiveReadLimit(
+      options.getRouteKind?.(),
+      options.getLinkQuality?.(),
+      options.getLowBandwidthMode?.() ?? "auto",
+    );
+
+  function classifyRequestPriority(method: string, path: string, headers: Headers): 0 | 1 | 2 | 3 {
+    if (
+      method !== "GET" ||
+      path.startsWith(HostAccessRoutes.proof) ||
+      (path.startsWith(Routes.snapshot) && !path.startsWith(Routes.snapshotDeferred))
+    ) {
+      return 0;
+    }
+    if (headers.get("x-ramulus-prefetch") === "1") return 3;
+    if (
+      path.startsWith(Routes.snapshotDeferred) ||
+      path.startsWith("/api/notifications") ||
+      path.startsWith("/api/library") ||
+      path.startsWith("/api/plans") ||
+      path.startsWith("/api/history") ||
+      path.startsWith("/api/executors") ||
+      path.startsWith("/api/worktrees/discovery")
+    ) {
+      return 2;
+    }
+    return 1;
+  }
+
+  function releaseReadSlot(): void {
+    activeReadSlots = Math.max(0, activeReadSlots - 1);
+    while (activeReadSlots < readConcurrencyLimit() && readWaiters.length > 0) {
+      let bestIdx = 0;
+      for (let i = 1; i < readWaiters.length; i++) {
+        if ((readWaiters[i]?.priority ?? 3) < (readWaiters[bestIdx]?.priority ?? 3)) bestIdx = i;
+      }
+      const next = readWaiters.splice(bestIdx, 1)[0];
+      if (next) {
+        activeReadSlots++;
+        next.grant();
+      }
+    }
+  }
+
+  function acquireReadSlotSync(priority: 0 | 1 | 2 | 3): (() => void) | null | "wait" {
+    if (priority === 0) return null;
+    if (activeReadSlots < readConcurrencyLimit()) {
+      activeReadSlots++;
+      return releaseReadSlot;
+    }
+    return "wait";
+  }
+
+  function waitForReadSlot(priority: 1 | 2 | 3, signal?: AbortSignal | null): Promise<() => void> {
+    signal?.throwIfAborted();
+    return new Promise<() => void>((resolve, reject) => {
+      const waiter = {
+        priority,
+        grant: () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve(releaseReadSlot);
+        },
+        cancel: () => {
+          signal?.removeEventListener("abort", onAbort);
+          reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+        },
+      };
+      const onAbort = () => {
+        const idx = readWaiters.indexOf(waiter);
+        if (idx >= 0) readWaiters.splice(idx, 1);
+        waiter.cancel();
+      };
+      readWaiters.push(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   async function resolveToken(): Promise<string | null> {
     if (!options.getToken) return options.token ?? null;
     if (cachedToken) return cachedToken;
@@ -2102,26 +2215,40 @@ export function createHostClient(options: HostClientOptions): HostClient {
 
     const method = (requestInit.method ?? "GET").toUpperCase();
     const isSse = headers.get("accept")?.toLowerCase().includes("text/event-stream") === true;
-    const isStreamingRead = isSse || headers.get("accept") === QWEN_PCM_TYPE || path.includes("/stream-http");
+    const isDuplex = headers.get("accept")?.toLowerCase() === "application/x-ramulus-terminal-v1";
+    const isStreamingRead =
+      isSse || isDuplex || headers.get("accept") === QWEN_PCM_TYPE || path.includes("/stream-http");
     const isRead = method === "GET" || method === "HEAD";
     const canRetry = isRead && retry !== false && !isStreamingRead;
+    const priority = isStreamingRead ? 0 : classifyRequestPriority(method, path, headers);
+    const linkQuality = options.getLinkQuality?.();
+    const lowBwMode = options.getLowBandwidthMode?.() ?? "auto";
+    // Weak-network load shedding: drop speculative P3 prefetches immediately on poor links or manual data-saver.
+    if (priority === 3 && (lowBwMode === "on" || linkQuality?.grade === "poor")) {
+      throw new DOMException("Prefetch deferred in low-bandwidth mode", "AbortError");
+    }
+    const effectiveTimeoutMs =
+      init.timeoutMs === undefined && timeoutMs > 0 ? computeAdaptiveTimeoutMs(timeoutMs, linkQuality) : timeoutMs;
 
     const instanceAtStart = observedInstanceId;
     let res!: Response;
     for (let attempt = 0; ; attempt++) {
       requestInit.signal?.throwIfAborted();
+      const syncSlot = acquireReadSlotSync(priority);
+      const releaseSlot =
+        syncSlot === "wait" ? await waitForReadSlot(priority as 1 | 2 | 3, requestInit.signal) : syncSlot;
       let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       let fetchSignal: AbortSignal | null = requestInit.signal ?? null;
-      if (timeoutMs > 0 && !isStreamingRead) {
+      if (effectiveTimeoutMs > 0 && !isStreamingRead) {
         // Fetch resolves at response headers. Keep the deadline on its signal while
         // JSON, text and Blob readers consume the body, including through Relay.
-        const deadline = AbortSignal.timeout(timeoutMs);
+        const deadline = AbortSignal.timeout(effectiveTimeoutMs);
         fetchSignal = requestInit.signal ? AbortSignal.any([requestInit.signal, deadline]) : deadline;
-      } else if (timeoutMs > 0) {
+      } else if (effectiveTimeoutMs > 0) {
         const timeoutController = new AbortController();
         timeoutTimer = setTimeout(
           () => timeoutController.abort(new DOMException("Host request timed out", "TimeoutError")),
-          timeoutMs,
+          effectiveTimeoutMs,
         );
         fetchSignal = requestInit.signal
           ? AbortSignal.any([requestInit.signal, timeoutController.signal])
@@ -2144,6 +2271,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         }
         const baseDelay = retryDelays[attempt];
         if (canRetry && !requestInit.signal?.aborted && baseDelay !== undefined && isTransientGetError(err)) {
+          releaseSlot?.();
           const waitMs = useRetryJitter ? Math.round(baseDelay * (0.8 + Math.random() * 0.4)) : baseDelay;
           await sleepWithAbort(waitMs, requestInit.signal);
           continue;
@@ -2151,6 +2279,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
         throw err;
       } finally {
         if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+        releaseSlot?.();
       }
 
       const retryBaseDelay = retryDelays[attempt];
@@ -2408,6 +2537,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       bypassCache?: boolean;
       isCurrentCacheScope?: () => boolean;
       onNotModified?: (res: Response, cachedValue: T) => T | null;
+      onResponse?: (res: Response, value: T) => T;
       onEtag?: (etag: string, keyPath: string) => void;
       onDecodeIssues?: (issues: readonly ProtocolDecodeIssue[]) => void;
     },
@@ -2504,20 +2634,21 @@ export function createHostClient(options: HostClientOptions): HostClient {
       reportDecodeIssues(decoded.issues, init?.onDecodeIssues);
       // Do not pin a degraded snapshot in ETag cache so a fixed Host payload is picked up immediately.
       dropEtag(etagKey(keyPath));
-      return decoded.value;
+      return init?.onResponse ? init.onResponse(res, decoded.value) : decoded.value;
     }
+    const finalValue = init?.onResponse ? init.onResponse(res, decoded.value) : decoded.value;
     if (etag && !init?.bypassCache && generation === conditionalGeneration && !init?.signal?.aborted) {
       const cacheControl = res.headers.get("cache-control")?.toLowerCase() ?? "";
       const immutable = cacheControl.includes("immutable");
       const targetKey = etagKey(keyPath);
-      setEtagCache(targetKey, etag, decoded.value, rawBytes);
+      setEtagCache(targetKey, etag, finalValue, rawBytes);
       if (immutable) {
         const saved = etagCache.get(targetKey);
         if (saved) saved.immutable = true;
       }
       init?.onEtag?.(etag, path);
     }
-    return decoded.value;
+    return finalValue;
   }
 
   async function openStreamWithMeta(
@@ -2555,7 +2686,19 @@ export function createHostClient(options: HostClientOptions): HostClient {
       });
       void res.body?.cancel().catch(() => {});
     },
-    { coalesceMs: options.terminalInputCoalesceMs ?? (remoteClient ? 16 : 0) },
+    {
+      coalesceMs:
+        options.terminalInputCoalesceMs !== undefined
+          ? options.terminalInputCoalesceMs
+          : () => {
+              if (!remoteClient) return 0;
+              const q = options.getLinkQuality?.();
+              if (q?.grade === "poor" || q?.grade === "degraded" || options.getLowBandwidthMode?.() === "on") {
+                return 32;
+              }
+              return 16;
+            },
+    },
   );
   const operatorAvailable = !options.agentToken && (options.token || options.getToken) && isLoopbackOrigin(base);
   const browserStepUpCapable = !options.agentToken && !options.device && !options.token && !options.getToken;
@@ -2587,6 +2730,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     getRouteKind: () => options.getRouteKind?.() ?? null,
     ...(options.isRelayMetered ? { isRelayMetered: options.isRelayMetered } : {}),
     observedRttMs,
+    ...(options.getLinkQuality ? { getLinkQuality: options.getLinkQuality } : {}),
     observedResponseTiming: () => responseTiming,
     async probeRttMs(signal) {
       const origin = base;
@@ -3744,6 +3888,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const qs = new URLSearchParams({ base: baseWs, target: targetWs });
       if (opts?.mode) qs.set("mode", opts.mode);
       if (opts?.stat) qs.set("statOnly", "1");
+      if (opts?.includeFirstPatch) qs.set("includeFirstPatch", "1");
       if (opts?.path) qs.set("path", opts.path);
       return json(WorktreeDiffResult, `${Routes.worktreeDiff}?${qs.toString()}`, { signal: opts?.signal ?? null });
     },
@@ -4522,6 +4667,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
           ...(opts?.isCurrentCacheScope ? { isCurrentCacheScope: opts.isCurrentCacheScope } : {}),
           ...(earlyResponse ? { earlyResponse, earlyEtag } : {}),
           ...(opts?.onEtag ? { onEtag: opts.onEtag } : {}),
+          onResponse: (res, snap) => {
+            const seqRaw = res.headers.get("x-ramulus-seq");
+            if (seqRaw !== null) {
+              const parsedSeq = Number.parseInt(seqRaw, 10);
+              if (Number.isSafeInteger(parsedSeq) && parsedSeq > snap.seq) {
+                return { ...snap, seq: parsedSeq };
+              }
+            }
+            return snap;
+          },
           onNotModified: (res, cachedSnap) => {
             const hostIdHeader = res.headers.get("x-ramulus-host-id");
             const epochHeader = res.headers.get("x-ramulus-data-epoch");
@@ -5395,6 +5550,106 @@ export function createHostClient(options: HostClientOptions): HostClient {
           }
         }
       };
+      const duplexStream = async (
+        termId: string,
+        signal: AbortSignal,
+        opts?: { since?: number },
+      ): Promise<TerminalDuplexHandle | null> => {
+        if (options.supportsTerminalDuplex && !options.supportsTerminalDuplex()) return null;
+        if (typeof ReadableStream === "undefined") return null;
+        const qs = new URLSearchParams();
+        if (opts?.since != null) qs.set("since", String(opts.since));
+        const suffix = qs.size ? `?${qs.toString()}` : "";
+        let inputCtrl: ReadableStreamDefaultController<Uint8Array> | null = null;
+        let inputClosed = false;
+        const bodyStream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            inputCtrl = controller;
+          },
+          cancel() {
+            inputClosed = true;
+            inputCtrl = null;
+          },
+        });
+        const send = (packet: Uint8Array) => {
+          if (inputClosed || !inputCtrl) return;
+          const framed = new Uint8Array(4 + packet.byteLength);
+          new DataView(framed.buffer).setUint32(0, packet.byteLength, false);
+          framed.set(packet, 4);
+          try {
+            inputCtrl.enqueue(framed);
+          } catch {
+            inputClosed = true;
+          }
+        };
+        const closeInput = () => {
+          if (inputClosed) return;
+          inputClosed = true;
+          try {
+            inputCtrl?.close();
+          } catch {
+            /* ignore */
+          }
+          inputCtrl = null;
+        };
+        signal.addEventListener("abort", closeInput, { once: true });
+        let response: Response;
+        try {
+          response = await request(`${Routes.terminalStreamDuplex(termId)}${suffix}`, {
+            method: "POST",
+            body: bodyStream as unknown as BodyInit,
+            headers: {
+              "content-type": "application/x-ramulus-terminal-v1",
+              accept: "application/x-ramulus-terminal-v1",
+            },
+            signal,
+            retry: false,
+            ...({ duplex: "half" } as Record<string, unknown>),
+          });
+        } catch (err) {
+          closeInput();
+          if (err instanceof HostRequestError && (err.status === 404 || err.status === 405)) return null;
+          throw err;
+        }
+        if (!response.body) {
+          closeInput();
+          return null;
+        }
+        const reader = response.body.getReader();
+        async function* readFrames(): AsyncGenerator<Uint8Array> {
+          let buf = new Uint8Array(0);
+          try {
+            while (!signal.aborted) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (!value?.byteLength) continue;
+              const merged = new Uint8Array(buf.byteLength + value.byteLength);
+              merged.set(buf, 0);
+              merged.set(value, buf.byteLength);
+              buf = merged;
+              let offset = 0;
+              while (buf.byteLength - offset >= 4) {
+                const len = new DataView(buf.buffer, buf.byteOffset + offset, 4).getUint32(0, false);
+                if (len === 0 || len > 4 * 1024 * 1024) {
+                  throw new Error("Invalid terminal duplex frame length");
+                }
+                if (buf.byteLength - offset < 4 + len) break;
+                yield buf.slice(offset + 4, offset + 4 + len);
+                offset += 4 + len;
+              }
+              if (offset > 0) buf = buf.slice(offset);
+            }
+          } finally {
+            closeInput();
+            try {
+              await reader.cancel();
+            } catch {
+              /* ignore */
+            }
+          }
+        }
+        return { send, closeInput, frames: readFrames() };
+      };
       return connectTerminalSession(
         id,
         callbacks,
@@ -5404,6 +5659,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
           ...(options.getRouteKind ? { getRouteKind: options.getRouteKind } : {}),
           ...(options.onRouteChange ? { onRouteChange: options.onRouteChange } : {}),
           issueTicket,
+          duplexStream,
           sseStream,
           httpInput: terminalInput,
           httpResize,
@@ -5443,8 +5699,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
       if (typeof opts?.deltaWindowMs === "number" && Number.isFinite(opts.deltaWindowMs)) {
         qs.set("deltaMs", String(Math.max(0, Math.min(250, Math.round(opts.deltaWindowMs)))));
       }
+      if (opts?.includeSnapshot) {
+        qs.set("includeSnapshot", "1");
+        if (opts.snapshotCompact) qs.set("compact", "1");
+        if (opts.snapshotDeferHeavy) qs.set("deferHeavy", "1");
+        if (opts.snapshotArchivedLimit !== undefined) qs.set("archivedLimit", String(opts.snapshotArchivedLimit));
+      }
       const streamHeaders = new Headers();
       if (opts?.lastEventId) streamHeaders.set("last-event-id", opts.lastEventId);
+      if (opts?.includeSnapshot && opts.snapshotEtag) streamHeaders.set("if-none-match", opts.snapshotEtag);
       let opened: { body: ReadableStream<Uint8Array>; instanceId: string | null };
       try {
         opened = await openStreamWithMeta(`${Routes.events}?${qs.toString()}`, signal, {
@@ -5465,7 +5728,31 @@ export function createHostClient(options: HostClientOptions): HostClient {
         ...(opts?.onHeartbeat ? { onHeartbeat: opts.onHeartbeat } : {}),
       })) {
         if (m.id !== null) opts?.onEventId?.(m.id);
-        if (m.event === "host") {
+        if (m.event === "snapshot" && opts?.onSnapshot) {
+          try {
+            const payload = JSON.parse(m.data) as { etag?: string | null; seq?: number; snapshot?: unknown };
+            const decoded = parseSnapshotResilient(payload.snapshot);
+            if (decoded.ok) {
+              if (decoded.issues.length > 0) reportDecodeIssues(decoded.issues, opts.onDecodeIssues);
+              const snap =
+                typeof payload.seq === "number" && payload.seq > decoded.snapshot.seq
+                  ? { ...decoded.snapshot, seq: payload.seq }
+                  : decoded.snapshot;
+              opts.onSnapshot(snap, typeof payload.etag === "string" ? payload.etag : null);
+            }
+          } catch {
+            /* ignore malformed combined snapshot frame */
+          }
+        } else if (m.event === "snapshot.unchanged" && opts?.onSnapshotUnchanged) {
+          try {
+            const payload = JSON.parse(m.data) as { seq?: number; etag?: string | null };
+            if (typeof payload.seq === "number" && Number.isSafeInteger(payload.seq)) {
+              opts.onSnapshotUnchanged(payload.seq, typeof payload.etag === "string" ? payload.etag : null);
+            }
+          } catch {
+            /* ignore malformed unchanged frame */
+          }
+        } else if (m.event === "host") {
           let rawJson: unknown;
           try {
             rawJson = JSON.parse(m.data);

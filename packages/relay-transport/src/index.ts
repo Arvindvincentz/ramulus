@@ -1,4 +1,5 @@
 export type {
+  AuthenticateRelayStreamOptions,
   BinaryChannel,
   RelayUnavailableReason,
   SignedRelayProvisionRequest,
@@ -16,10 +17,13 @@ export {
   relayPublicKey,
   SocketStream,
   signRelayHostChallenge,
+  signRelayHostFastAuth,
   signRelayProvisionRequest,
   verifyRelayHostAuth,
+  verifyRelayHostFastAuth,
   verifyRelayProvisionRequest,
 } from "./channel.ts";
+export { authenticateDirectBinding } from "./direct-binding.ts";
 export {
   generateAndSignEd25519Spki,
   unwrapEd25519Spki,
@@ -28,8 +32,15 @@ export {
 } from "./ed25519-spki.ts";
 export type { RelayHttpChannelOptions } from "./http.ts";
 export { RelayHttpChannel } from "./http.ts";
-export type { RelayMuxOptions, RelayMuxStats } from "./mux.ts";
-export { MUX_FRAME, RelayChannelOverflowError, RelayMux } from "./mux.ts";
+export type { PreparedEarlyMuxRequest, RelayMuxOptions, RelayMuxStats } from "./mux.ts";
+export { MUX_FRAME, prepareEarlyMuxGetRequest, RelayChannelOverflowError, RelayMux } from "./mux.ts";
+export {
+  deriveHostStaticX25519Key,
+  hasNoiseIkMagic,
+  NOISE_IK_MAGIC,
+  signNoiseIkAdvertisement,
+  verifyNoiseIkAdvertisement,
+} from "./noise-ik.ts";
 export type {
   RelayFetchOptions,
   RelayFetchTelemetry,
@@ -42,10 +53,15 @@ export type {
 export {
   closeRelayFetch,
   createDirectFetch,
+  createDirectMuxFetch,
   createRelayFetch,
   getRelayFetchTelemetry,
   getRelayResponseTime,
+  pingDirectMuxFetch,
+  pingRelayHost,
   prepareRelayFetch,
+  probeRelayFetch,
+  setRelayNoiseIkKey,
   startRelayHost,
   suspendRelayFetch,
 } from "./relay.ts";
@@ -71,6 +87,7 @@ export {
   decodeSessionFrame,
   encodeRelayControlMessage,
   encodeSessionFrame,
+  hostFastAuthPayload,
   hostRegistrationPayload,
   isRelayHostId,
   isRelayPublicHookId,
@@ -84,6 +101,8 @@ export {
   RELAY_CHALLENGE_PREFIX,
   RELAY_CTRL_PREFIX,
   RELAY_FRAME_BYTES,
+  RELAY_HOST_AUTH_HEADER,
+  RELAY_HOST_FAST_AUTH_MAX_SKEW_MS,
   RELAY_HOST_FRAME_BYTES,
   RELAY_HOST_OFFLINE_CODE,
   RELAY_HOST_SESSIONS,

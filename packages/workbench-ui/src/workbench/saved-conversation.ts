@@ -35,12 +35,42 @@ function savedTab(storageKey: string): unknown {
   return (paneId && legacy.groups?.panes?.[paneId]?.active) ?? legacy.active ?? legacy.activeTab;
 }
 
+/** Extracts the remote Host key (`<hostId>~<entityId>`) of the saved active workspace/tab so HostDirectory prioritizes it in boot slot #0. */
+export function readSavedPriorityHostKey(storageKey: string | null): string | null {
+  if (!storageKey) return null;
+  try {
+    const state = readPersistedUiState(storageKey);
+    if (!state) return null;
+    const candidates: unknown[] = [savedTab(storageKey), state.ws, state.selectedCompanionRef?.companionId];
+    for (const raw of candidates) {
+      if (typeof raw !== "string") continue;
+      const body = raw.startsWith("agent:")
+        ? raw.slice(6)
+        : raw.startsWith("companion-talk:")
+          ? raw.slice("companion-talk:".length)
+          : raw.startsWith("companion:")
+            ? raw.slice("companion:".length).split(":")[0]
+            : raw;
+      if (!body) continue;
+      const sep = body.indexOf("~");
+      if (sep > 0) return body.slice(0, sep);
+    }
+  } catch {
+    /* ignore malformed UI state */
+  }
+  return null;
+}
+
 /** Start the last focused conversation alongside Host startup and locale loading. */
 export function preloadSavedConversation(
-  store: Pick<HostStore, "loadConversation" | "loadCompanionMessages">,
+  store: Pick<HostStore, "loadConversation" | "loadCompanionMessages"> & {
+    directory?: { setPriorityHostKey?: (key: string | null) => void };
+  },
   storageKey: string | null,
 ): void {
   if (!storageKey) return;
+  const priorityHost = readSavedPriorityHostKey(storageKey);
+  if (priorityHost) store.directory?.setPriorityHostKey?.(priorityHost);
   let tab: unknown;
   try {
     tab = savedTab(storageKey);

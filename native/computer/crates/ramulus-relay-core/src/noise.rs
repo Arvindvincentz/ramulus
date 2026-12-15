@@ -15,6 +15,7 @@
 
 use anyhow::{anyhow, bail, Result};
 use base64::Engine as _;
+use bytes::BytesMut;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -71,6 +72,14 @@ pub fn sign_relay_host_challenge(signing: &SigningKey, host_id: &str, nonce: &st
         encode_base64url(signing.verifying_key().as_bytes()),
         encode_base64url(&sig.to_bytes())
     )
+}
+
+/// Sign timestamp-bound Host WS upgrade header (`x-ramulus-host-auth`) matching `signRelayHostFastAuth`.
+pub fn sign_relay_host_fast_auth(signing: &SigningKey, host_id: &str, timestamp_ms: u64) -> String {
+    let pub_b64 = encode_base64url(signing.verifying_key().as_bytes());
+    let payload = format!("ramulus-relay-host-fast-v1:{host_id}:{pub_b64}:{timestamp_ms}");
+    let sig = signing.sign(payload.as_bytes());
+    format!("{timestamp_ms}:{pub_b64}:{}", encode_base64url(&sig.to_bytes()))
 }
 
 /// Verify Relay Host challenge response matching `verifyRelayHostAuth`.
@@ -453,9 +462,10 @@ impl NoiseTransport {
 }
 
 /// Incremental `u16_be` length-prefixed Noise record framer (used for both handshake & transport).
+/// Backed by `BytesMut` for O(1) amortized front-split instead of O(N) `Vec::drain`.
 #[derive(Default)]
 pub struct NoiseFrameDecoder {
-    buf: Vec<u8>,
+    buf: BytesMut,
 }
 
 impl NoiseFrameDecoder {
@@ -475,9 +485,8 @@ impl NoiseFrameDecoder {
         if self.buf.len() < 2 + len {
             return None;
         }
-        let rec = self.buf[2..2 + len].to_vec();
-        self.buf.drain(..2 + len);
-        Some(rec)
+        let _ = self.buf.split_to(2);
+        Some(self.buf.split_to(len).to_vec())
     }
 }
 

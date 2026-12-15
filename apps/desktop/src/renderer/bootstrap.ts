@@ -18,6 +18,8 @@ import {
   type DesktopDeepLinkPayload,
   type DesktopOpenFilePayload,
   mountWorkbench,
+  preloadSavedConversation,
+  readSavedPriorityHostKey,
   setWindowInactive,
   type WorkbenchPlatform,
 } from "@ramulus/workbench-ui";
@@ -530,7 +532,10 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         .catch(() => grantChecks.delete(key));
     }
   });
+  const priorityHost = readSavedPriorityHostKey("ramulus.workbench.v1");
+  if (priorityHost) store.directory.setPriorityHostKey?.(priorityHost);
   store.start();
+  preloadSavedConversation(store, "ramulus.workbench.v1");
   refreshBindingsInBackground();
   mountWorkbench(root, { store, platform, autoOnboard: true, manageStore: false });
 
@@ -568,40 +573,73 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
         .finally(() => recheck("network"));
     }, 350);
   };
+  const onPowerSuspend = () => {
+    store.directory.suspend?.();
+  };
+  const onPowerResume = () => {
+    // Resume suspended Relay/SSE streams at 0ms without paying the 350ms network debounce!
+    const resumed = store.directory.resume?.() === true;
+    lastRecheckAt = Date.now();
+    void bridge
+      .host(false)
+      .then((next) => {
+        if (next?.baseUrl && next.baseUrl !== client.baseUrl) {
+          client.setBaseUrl?.(next.baseUrl);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!resumed) recheck("network");
+        else refreshBindingsInBackground();
+      });
+  };
   const onFocus = () => {
     if (Date.now() - lastRecheckAt < FOCUS_RECHECK_COOLDOWN_MS) return;
     recheck("periodic");
   };
-  const needsPeriodicRecheck = () => {
-    if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+  const periodicRecheckKeys = (): string[] => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return [];
     const sources = store.getState().hostSources ?? [];
     const now = Date.now();
+    const keys: string[] = [];
     for (const source of sources) {
       if (!source.enabled || source.connection !== "live") continue;
+      let needs = false;
       if (!source.local && source.mode === "auto" && source.path) {
         const currentRank = ROUTE_PRIORITY[source.path];
         if (source.paths.some((candidate) => ROUTE_PRIORITY[candidate] < currentRank)) {
-          return true;
+          needs = true;
         }
       }
-      const lastAct = store.directory.lastActivityAt?.(source.key) ?? null;
-      if (lastAct === null || now - lastAct >= PERIODIC_HEARTBEAT_STALE_MS) {
-        return true;
+      if (!needs) {
+        const lastAct = store.directory.lastActivityAt?.(source.key) ?? null;
+        if (lastAct === null || now - lastAct >= PERIODIC_HEARTBEAT_STALE_MS) {
+          needs = true;
+        }
       }
+      if (needs) keys.push(source.key);
     }
-    return false;
+    return keys;
   };
   window.addEventListener("online", onNetworkChange);
   window.addEventListener("focus", onFocus);
-  const unsubPowerResume = bridge.onPowerResume?.(onNetworkChange);
+  const unsubPowerSuspend = bridge.onPowerSuspend?.(onPowerSuspend);
+  const unsubPowerResume = bridge.onPowerResume?.(onPowerResume);
   const network = (navigator as Navigator & { connection?: EventTarget }).connection;
   network?.addEventListener("change", onNetworkChange);
   const timer = setInterval(() => {
-    if (document.visibilityState === "visible" && needsPeriodicRecheck()) recheck("periodic");
+    if (document.visibilityState !== "visible") return;
+    const keys = periodicRecheckKeys();
+    if (keys.length === 0) return;
+    lastRecheckAt = Date.now();
+    for (const key of keys) {
+      void store.directory.recheck(key, { reason: "periodic" }).catch(() => {});
+    }
   }, 30_000);
   window.addEventListener(
     "pagehide",
     () => {
+      unsubPowerSuspend?.();
       unsubPowerResume?.();
       unsubscribeGrantChecks?.();
       unsubDeepLink?.();
