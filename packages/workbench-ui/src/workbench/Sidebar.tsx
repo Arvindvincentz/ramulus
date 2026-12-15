@@ -354,16 +354,24 @@ const SidebarSessionMark = memo(function SidebarSessionMark({ sess }: { sess: Ru
   const favicon = sess.kind === "browser" ? (sess.browser?.favicon ?? null) : null;
   const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
   const favErr = favicon !== null && failedFavicon === favicon;
+  const hasFavicon = Boolean(favicon && !favErr);
   return (
     <span
       ref={sess.tone === "acting" ? trackMotionVisibility : undefined}
       className="sb-sess-mark"
       data-kind={sess.kind}
       data-tone={sess.tone}
+      data-has-favicon={hasFavicon ? "true" : undefined}
       aria-hidden="true"
     >
-      {favicon && !favErr ? (
-        <img src={favicon} alt="" className="sb-sess-fav" onError={() => setFailedFavicon(favicon)} />
+      {hasFavicon ? (
+        <img
+          src={favicon ?? undefined}
+          alt=""
+          className="sb-sess-fav"
+          draggable={false}
+          onError={() => setFailedFavicon(favicon)}
+        />
       ) : (
         <Icon name={sess.icon} cls="xs" />
       )}
