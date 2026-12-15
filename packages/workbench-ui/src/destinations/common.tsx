@@ -12,11 +12,6 @@ import { useUi } from "../state/ui-store.ts";
 import type { EmptyScene, EmptyTone } from "../ui/EmptyArt.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 
-export function LaterTag() {
-  const t = useT();
-  return <span className="tag later-tag">{t("phase.later")}</span>;
-}
-
 export function DestFilter({ dest, label }: { dest: string; label: MessageKey }) {
   const api = useShell();
   const t = useT();

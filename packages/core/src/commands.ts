@@ -34,15 +34,6 @@ import {
   ComputerScope,
   ComputerSettings,
 } from "./computer.ts";
-import {
-  KnowledgeDomain,
-  KnowledgeScope,
-  KnowledgeSourceConfig,
-  SpecCommentAnchor,
-  SpecCommentKind,
-  SpecMode,
-  SpecStatus,
-} from "./knowledge.ts";
 import { LibraryExecutor, LibraryOrigin, LibraryResource, LibrarySkillHomeOrigin, LibraryTarget } from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import {
@@ -59,6 +50,15 @@ import { ContextBundle, ReportArtifact, ReportFinding } from "./orchestration.ts
 import { ScheduleSpec } from "./scheduling.ts";
 import { PackageSlug } from "./skills.ts";
 import { BuiltinSkillsPolicy, GuidanceScenario } from "./skills-meta.ts";
+import {
+  SpecDispatchMode,
+  SpecImplementTarget,
+  SpecScope,
+  SpecStatus,
+  SpecStorageKind,
+  SpecTemplate,
+  SpecVerifyOutcome,
+} from "./spec.ts";
 import { WorkspaceCreateMode, WorktreeCarryChangesMode, WorktreeInlineCreateSpec } from "./worktree.ts";
 
 const cmd = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
@@ -915,105 +915,41 @@ export const Command = z
       handoffId: Id.optional(),
       note: z.string().trim().max(1000).nullable().optional(),
     }),
-    // ── Knowledge Sources (Global & Project dual-mode) ──
-    cmd("knowledge.source.mount", {
-      domain: KnowledgeDomain,
-      scope: KnowledgeScope,
+    // ── Spec ──
+    cmd("spec.create", {
+      scope: SpecScope.default("project"),
       projectId: Id.nullable().default(null),
       workspaceId: Id.nullable().default(null),
-      label: z.string().trim().min(1).max(160),
-      subPath: z.string().trim().max(512).default(""),
-      externalStoreRoot: z.string().trim().max(2048).nullable().default(null),
-      linkedWorkspaceIds: z.array(Id).max(32).default([]),
-      linkedProjectIds: z.array(Id).max(32).default([]),
-      initializeIfMissing: z.boolean().default(true),
-    }),
-    cmd("knowledge.source.update", {
-      sourceId: Id,
-      label: z.string().trim().min(1).max(160).optional(),
-      config: KnowledgeSourceConfig.partial().optional(),
-    }),
-    cmd("knowledge.source.unmount", {
-      sourceId: Id,
-      deleteManagedFiles: z.boolean().default(false),
-    }),
-    cmd("knowledge.source.promote", {
-      sourceId: Id,
-      targetWorkspaceId: Id,
-      targetSubPath: z.string().trim().min(1).max(512),
-      overwriteExisting: z.boolean().default(false),
-      switchToProjectScope: z.boolean().default(false),
-    }),
-    cmd("knowledge.source.reindex", {
-      sourceId: Id.nullable().default(null),
-    }),
-    cmd("knowledge.history.rollback", {
-      sourceId: Id,
-      commit: z.string().trim().min(4).max(64),
-    }),
-    // ── Spec ──
-    cmd("spec.change.create", {
-      sourceId: Id,
+      storageKind: SpecStorageKind.default("managed"),
+      inRepoSubPath: z.string().trim().max(512).optional(),
       title: z.string().trim().min(1).max(160),
       slug: z.string().trim().min(1).max(100).optional(),
-      mode: SpecMode.default("quick"),
+      template: SpecTemplate.default("standard"),
       summary: z.string().max(4000).default(""),
       initialContent: z.string().max(500_000).optional(),
-      linkedWorkspaceId: Id.nullable().default(null),
     }),
-    cmd("spec.change.updateStatus", {
-      changeId: Id,
-      status: SpecStatus,
-      note: z.string().max(1000).optional(),
+    cmd("spec.update", {
+      specId: Id,
+      title: z.string().trim().min(1).max(160).optional(),
+      status: SpecStatus.optional(),
+      workspaceId: Id.nullable().optional(),
+      projectId: Id.nullable().optional(),
     }),
-    cmd("spec.change.upgradeMode", {
-      changeId: Id,
-      targetMode: z.enum(["quick", "structured"]).default("structured"),
-      files: z.array(z.enum(["proposal", "design", "delta", "tasks"])).optional(),
-    }),
-    cmd("spec.doc.save", {
-      sourceId: Id,
-      relPath: z.string().min(1).max(512),
-      content: z.string().max(2_000_000),
-      expectedDigest: z.string().optional(),
-      workingCopyWorkspaceId: Id.nullable().optional(),
-    }),
-    cmd("spec.comment.add", {
-      sourceId: Id,
-      relPath: z.string().min(1).max(512),
-      changeId: Id.nullable().default(null),
-      kind: SpecCommentKind.default("change_request"),
-      anchor: SpecCommentAnchor,
-      body: z.string().trim().min(1).max(8000),
-    }),
-    cmd("spec.comment.reply", {
-      threadId: Id,
-      body: z.string().trim().min(1).max(8000),
-      resolve: z.boolean().default(false),
-    }),
-    cmd("spec.comment.resolve", {
-      threadId: Id,
-      resolved: z.boolean().default(true),
-    }),
-    cmd("spec.reviseWithAgent", {
-      changeId: Id,
-      relPath: z.string().min(1).max(512).optional(),
-      threadIds: z.array(Id).max(64).optional(),
-      instruction: z.string().max(4000).default(""),
-      executor: ExecutorId.nullable().optional(),
-      model: z.string().nullable().optional(),
-      effort: z.string().nullable().optional(),
-      agentId: Id.nullable().optional(),
+    cmd("spec.delete", {
+      specId: Id,
+      deleteFiles: z.boolean().default(false),
     }),
     cmd("spec.task.toggle", {
-      changeId: Id,
+      specId: Id,
       taskKey: z.string().min(1).max(160),
       checked: z.boolean(),
     }),
-    cmd("spec.task.dispatch", {
-      changeId: Id,
-      mode: z.enum(["single_agent", "worktree_agent", "suite_dag", "draft"]).default("worktree_agent"),
+    cmd("spec.dispatch", {
+      specId: Id,
+      mode: SpecDispatchMode.default("implement"),
+      target: SpecImplementTarget.default("worktree_agent"),
       workspaceId: Id.nullable().optional(),
+      relPath: z.string().min(1).max(512).optional(),
       taskKeys: z.array(z.string()).max(64).optional(),
       suiteName: PackageSlug.nullable().optional(),
       executor: ExecutorId.nullable().optional(),
@@ -1021,12 +957,13 @@ export const Command = z
       effort: z.string().nullable().optional(),
       permissionMode: PermissionMode.optional(),
       branch: z.string().trim().max(200).nullable().optional(),
-      extraInstructions: z.string().max(4000).default(""),
+      agentId: Id.nullable().optional(),
+      instructions: z.string().max(4000).default(""),
     }),
-    cmd("spec.change.archive", {
-      changeId: Id,
-      mergeDeltas: z.boolean().default(true),
-      summary: z.string().max(2000).default(""),
+    cmd("spec.verify.record", {
+      specId: Id,
+      outcome: SpecVerifyOutcome,
+      summary: z.string().trim().min(1).max(4000),
     }),
   ])
   .superRefine((val, ctx) => {

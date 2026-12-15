@@ -39,7 +39,6 @@ import type {
   HostEvent,
   HostWorktreeDiscoverySettings,
   Item,
-  KnowledgeSource,
   LibraryAdoption,
   LibraryEntry,
   LibraryResource,
@@ -51,9 +50,7 @@ import type {
   Receipt,
   SlashCommandsStreamEvent,
   SoftwareStreamEvent,
-  SpecChange,
-  SpecCommentThread,
-  SpecTaskLink,
+  Spec,
   StreamDelta,
   Turn,
   TurnUsage,
@@ -355,7 +352,7 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
     deletedWorkspaceIds: string[];
     deletedAgentIds: string[];
     deletedScheduleIds: string[];
-    deletedKnowledgeSourceIds: string[];
+    deletedSpecIds: string[];
   };
   workspaces(): Workspace[];
   workspaceByPath(hostId: string, path: string): Workspace | null;
@@ -363,7 +360,7 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
   deleteWorkspace(id: string): {
     deletedAgentIds: string[];
     deletedScheduleIds: string[];
-    deletedKnowledgeSourceIds: string[];
+    deletedSpecIds: string[];
   };
   library(): LibraryEntry[];
   libraryEntry(id: string): LibraryEntry | null;
@@ -463,25 +460,15 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
   accountPoolHealth(poolId: string): Record<string, AccountPoolMemberHealth>;
   saveAccountPoolMemberHealth(health: AccountPoolMemberHealth, opts?: { emit?: boolean }): void;
   clearAccountPoolMemberHealth(poolId: string, memberId: string): void;
-  knowledgeSources(domain?: "spec"): KnowledgeSource[];
-  knowledgeSource(id: string): KnowledgeSource | null;
-  saveKnowledgeSource(source: KnowledgeSource): void;
-  deleteKnowledgeSource(id: string): void;
-  docIndexUpdated(sourceId: string, docCount: number): void;
-  specChanges(sourceId?: string): SpecChange[];
-  specChange(id: string): SpecChange | null;
-  saveSpecChange(change: SpecChange): void;
-  deleteSpecChange(id: string): void;
-  specComments(filter?: { sourceId?: string; relPath?: string; changeId?: string }): SpecCommentThread[];
-  specComment(id: string): SpecCommentThread | null;
-  saveSpecComment(thread: SpecCommentThread): void;
-  specTaskLinks(changeId?: string): SpecTaskLink[];
-  saveSpecTaskLink(link: SpecTaskLink): void;
+  specs(): Spec[];
+  spec(id: string): Spec | null;
+  saveSpec(spec: Spec): void;
+  deleteSpec(id: string): void;
   workspaceEnvAssetCounts?(
     workspaceId: string,
     repoKey: string | null,
   ): {
-    activeSpecChangeCount: number;
+    activeSpecCount: number;
     peerHostCount: number;
   };
 }

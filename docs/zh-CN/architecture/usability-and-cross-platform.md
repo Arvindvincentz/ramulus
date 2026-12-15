@@ -66,10 +66,10 @@ flowchart TB
 | 编号 | 痛点领域 | 当前代码库实测问题（含精确路径） | 严重度 | 归属轨道 |
 | :-: | :--- | :--- | :-: | :--- |
 | **G1** | `ELECTRON_RUN_AS_NODE` 4 处干净机断链 | `apps/host/src/util/cli-shim.ts` 漏设 `ELECTRON_RUN_AS_NODE=1`；`apps/host/src/application/library/mcp-router.ts` 清空环境变量且 `bundle-computer.ts` 漏打 `mcp-code-worker.ts`；`packages/host-service/src/client.ts` Windows 漏查 `.exe`/`PATHEXT`；Electron 不含 `npm` 导致 `packages/agents/src/distribution/npm.ts` 在无系统 `npm` 时直接禁用 `ramulus_managed` | **P0** | 轨道 A |
-| **G2** | 缺失内置运行时 (`uv`/`bun`/`rg`/`git`/`ffmpeg`) | `packages/mcp-client/src/stdio.ts`、`apps/host/src/application/library/skills-source.ts`、`apps/host/src/workspace/changes.ts`、`apps/host/src/application/knowledge/git-store.ts` 强依赖系统 PATH 中的 `npx`/`uvx`/`python`/`git`；无 `rg`；无 `.mcpb` 一键扩展包支持；无 Environment Doctor | **P0** | 轨道 A |
+| **G2** | 缺失内置运行时 (`uv`/`bun`/`rg`/`git`/`ffmpeg`) | `packages/mcp-client/src/stdio.ts`、`apps/host/src/application/library/skills-source.ts` 与 `apps/host/src/workspace/changes.ts` 强依赖系统 PATH 中的 `npx`/`uvx`/`python`/`git`；无 `rg`；无 `.mcpb` 一键扩展包支持；无 Environment Doctor | **P0** | 轨道 A |
 | **G3** | HTML/PDF 导出与托管 Browser 渲染未复用 Electron Chromium | 独立渲染与浏览器探测在系统目录查找外部 Chrome/Edge（且缺 Windows `Program Files` 路径），未复用 Desktop 已打包的 Chromium 与托管 Browser 栈（`apps/host/src/browser/`） | **P0** | 轨道 A |
 | **G4** | 内置 Engine 仅限编程且丢弃非图片附件 | `packages/engine/src/index.ts` 硬编码 coding agent 提示词、`fileAttachment: false` 直接丢弃所有非图片附件、未向 PATH 注入 `cliShimDir`；`packages/engine/src/tools.ts` 仅 7 个工具，无联网搜索、网页抓取、Python 沙箱、图像/语音能力 | **P0** | 轨道 D |
-| **G5** | 附件上传限制过死且无后端文档抽取 | `apps/host/src/storage/attachments.ts` 文件硬限 2 MB、非纯文本存成丢失后缀的 `<sha256>.bin`；`packages/documents` 仅处理 Markdown；后端零 PDF/DOCX/XLSX/PPTX/CSV/音频正文提取与 OCR | **P0** | 轨道 D |
+| **G5** | 附件上传限制过死且无后端文档抽取 | `apps/host/src/storage/attachments.ts` 文件硬限 2 MB、非纯文本存成丢失后缀的 `<sha256>.bin`；后端零 PDF/DOCX/XLSX/PPTX/CSV/音频正文提取与 OCR | **P0** | 轨道 D |
 | **G6** | 多端配对极高门槛且默认 `503` | Host 默认只监听 `127.0.0.1:4317`；Desktop 设置页 `Settings.tsx` 仅展示 `ramulus host pair` 命令而未调通已有 `POST /api/pair-codes`；远程邀请路由全靠环境变量（`relay-runtime.ts`），无 UI 且默认空导致 `503`；HTTP LAN 触发安全上下文悬崖；`DeviceGrant` 30 天强过期不续期 | **P0** | 轨道 C |
 | **G7** | 无三端正式安装包、签名公证与自动更新 | 仅存 macOS 本地脚本 `apps/desktop/scripts/bundle-computer.ts`（ad-hoc 签名、无 Notarization）；无 `electron-builder`、无 Windows/Linux 安装包、无 `.ico`、无 `electron-updater`、无 CI 发布流 | **P0** | 轨道 B |
 | **G8** | Windows / Linux 桌面平权严重滞后 | Windows `apps/host/src/security/vault.ts` 无 DPAPI/Credential Manager 退化为明文 hex `vault.key`；`browser.ts` `lsof` 在 Win 返回空；`shell-env.ts` 在 Win 为空实现；`ramulus_managed` 与多数脚本缺 Win 支持；Linux `node-pty` 缺 prebuild 且隐私提示硬编码 macOS | **P0** | 轨道 B |
@@ -227,7 +227,7 @@ flowchart TB
        - **内置本地离线 ASR 引擎 + 多模型选择与一键下载管理**：内置轻量推理后端（`whisper.cpp` 与可选 ONNX/Sherpa-ONNX 后端，自动利用 Apple Silicon Metal/CoreML、Windows Vulkan/DirectML、Linux Vulkan/CPU 加速），在设置页提供多档模型选项供用户按设备性能与语言自由下载、切换与清理（例如：**极速轻量** `Whisper Tiny / Base` ~75–145 MB、**均衡推荐** `Whisper Small` ~460 MB、**高精度多语** `Whisper Large-v3-Turbo (q5_0)` ~550 MB、**中文/中英混合优化** `SenseVoice-Small (INT8)` ~230 MB）；模型权重存放在 `<RAMULUS_HOME>/models/stt/`，下载支持断点续传、SHA-256 校验、镜像源切换与进度条展示。
      - **TTS（本地优先消息朗读）**：默认使用系统高质量本地语音（OS Native / Web Speech）支持倍速与逐段播放，可选按需下载轻量本地 TTS 音色模型（如 Kokoro / Piper）。
 
-#### D2. 端到端文件与文档解析管线 (`packages/documents`, `apps/host/src/storage/attachments.ts`)
+#### D2. 端到端文件与文档解析管线 (`apps/host/src/storage/attachments.ts`)
 彻底打通“上传文件 → 后端解析缓存 → 内置 Engine 与外部 Agent 真正读懂”的完整闭环：
 
 1. **升级附件存储 (`apps/host/src/storage/attachments.ts`)**：

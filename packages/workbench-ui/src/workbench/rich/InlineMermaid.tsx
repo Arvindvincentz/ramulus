@@ -57,12 +57,16 @@ function readThemeVars(): { key: string; dark: boolean; vars: Record<string, str
   const cs = getComputedStyle(root);
   const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
   const surface = v("--surface", dark ? "#18191e" : "#ffffff");
+  const raised = v("--raised", dark ? "#22242c" : "#ffffff");
   const text = v("--text", dark ? "#edeff4" : "#18191d");
   const secondary = v("--secondary", dark ? "#9fa5b2" : "#5e626c");
+  const textDim = v("--text-dim", dark ? "#868c9a" : "#6c727f");
   const accent = v("--brand-accent", dark ? "#d5dae5" : "#2e3138");
   const inset = v("--inset", dark ? "#101114" : "#eceef2");
   const sidebar = v("--sidebar", dark ? "#131418" : "#f4f5f7");
   const border = v("--border", dark ? "#2a2d36" : "#e2e5ea");
+  const nodeFill = dark ? raised : surface;
+  const nodeStroke = dark ? textDim : border;
   const fontSans = v("--font-sans", "system-ui, sans-serif");
   const textScale = Number.parseFloat(v("--text-scale", "1")) || 1;
   const mermaidFontSize = `${Math.round(13 * textScale * 10) / 10}px`;
@@ -74,7 +78,7 @@ function readThemeVars(): { key: string; dark: boolean; vars: Record<string, str
       fontFamily: fontSans,
       fontSize: mermaidFontSize,
       background: "transparent",
-      primaryColor: surface,
+      primaryColor: nodeFill,
       primaryTextColor: text,
       primaryBorderColor: accent,
       lineColor: secondary,
@@ -82,23 +86,23 @@ function readThemeVars(): { key: string; dark: boolean; vars: Record<string, str
       tertiaryColor: sidebar,
       textColor: text,
       nodeTextColor: text,
-      mainBkg: surface,
-      nodeBorder: border,
-      clusterBkg: inset,
-      clusterBorder: border,
-      edgeLabelBackground: surface,
+      mainBkg: nodeFill,
+      nodeBorder: nodeStroke,
+      clusterBkg: dark ? surface : inset,
+      clusterBorder: nodeStroke,
+      edgeLabelBackground: nodeFill,
       titleColor: text,
-      actorBkg: surface,
+      actorBkg: nodeFill,
       actorBorder: accent,
       actorTextColor: text,
       actorLineColor: secondary,
       signalColor: secondary,
       signalTextColor: text,
       labelBoxBkgColor: inset,
-      labelBoxBorderColor: border,
+      labelBoxBorderColor: nodeStroke,
       labelTextColor: text,
       noteBkgColor: inset,
-      noteBorderColor: border,
+      noteBorderColor: nodeStroke,
       noteTextColor: text,
       pieTitleTextColor: text,
       pieLegendTextColor: text,

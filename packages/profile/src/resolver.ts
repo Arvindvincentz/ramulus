@@ -350,8 +350,8 @@ function formatEnvContextLine(
   }
 
   const assets: string[] = [];
-  if (ctx.activeSpecChangeCount && ctx.activeSpecChangeCount > 0) {
-    assets.push(`${ctx.activeSpecChangeCount} active spec ${ctx.activeSpecChangeCount === 1 ? "change" : "changes"}`);
+  if (ctx.activeSpecCount && ctx.activeSpecCount > 0) {
+    assets.push(`${ctx.activeSpecCount} active ${ctx.activeSpecCount === 1 ? "spec" : "specs"}`);
   }
   if (ctx.planCount && ctx.planCount > 0) {
     assets.push(`${ctx.planCount} ${ctx.planCount === 1 ? "plan" : "plans"}`);

@@ -393,9 +393,6 @@ importers:
       '@ramulus/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@ramulus/documents':
-        specifier: workspace:*
-        version: link:../../packages/documents
       '@ramulus/extensions':
         specifier: workspace:*
         version: link:../../packages/extensions
@@ -659,12 +656,6 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
-  packages/documents:
-    dependencies:
-      '@ramulus/core':
-        specifier: workspace:*
-        version: link:../core
-
   packages/engine:
     dependencies:
       '@ramulus/core':
@@ -730,9 +721,6 @@ importers:
       '@ramulus/core':
         specifier: workspace:*
         version: link:../core
-      '@ramulus/documents':
-        specifier: workspace:*
-        version: link:../documents
 
   packages/workbench-ui:
     dependencies:

@@ -776,9 +776,7 @@ describe("Host weak-network HTTP & SSE optimizations", () => {
     expect(snapJson.library).toEqual([]);
 
     // Advance seq via a non-structural event (does not bump snapshot structural version) -> conditional GET must fast-path 304 with new seq.
-    host.repo.write(() => {
-      host.repo.docIndexUpdated("src-seq-bump", 1);
-    });
+    host.repo.terminalChanged({ type: "terminal.removed", terminalId: "term-seq-bump" });
     const newSeq = host.repo.lastSeq();
     expect(newSeq).toBeGreaterThan(snapJson.seq);
     const revalRes = await app.request("/api/snapshot?compact=1&deferHeavy=1", {

@@ -44,12 +44,12 @@ import { executeAgentFork } from "./agents/fork.ts";
 import type { OrchestrationService } from "./agents/orchestration.ts";
 import { type AgentRuntime, RuntimeError } from "./agents/runtime.ts";
 import { CommandError } from "./command-error.ts";
-import type { KnowledgeCommand, KnowledgeService } from "./knowledge/service.ts";
 import type { LibraryCatalogService } from "./library/catalog.ts";
 import { changeLibrary } from "./library.ts";
 import type { NotificationService } from "./notifications.ts";
 import type { CommandStore, CompanionHostModule, WorkspaceDirectory } from "./ports.ts";
 import type { Scheduler } from "./scheduling/scheduler.ts";
+import type { SpecCommand, SpecService } from "./spec/service.ts";
 import type { WorktreeService } from "./worktree.ts";
 import type { WorktreeDiscoveryService } from "./worktree-discovery.ts";
 
@@ -66,7 +66,7 @@ export interface CommandContext {
   hostId: string;
   hostName?: string;
   companion?: CompanionHostModule;
-  knowledge?: KnowledgeService;
+  specs?: SpecService;
   worktrees?: WorktreeService;
   worktreeDiscovery?: WorktreeDiscoveryService;
   orchestration?: OrchestrationService;
@@ -1421,34 +1421,19 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       ctx.notifications?.markAllRead({ groupPrefix: `browser.handoff:${cmd.sessionId}:` });
       return { sessionId: session.id, handoffId: session.handoff?.handoffId ?? "" };
     }
-    case "knowledge.source.mount":
-    case "knowledge.source.update":
-    case "knowledge.source.unmount":
-    case "knowledge.source.promote":
-    case "knowledge.source.reindex":
-    case "knowledge.history.rollback":
-    case "spec.change.create":
-    case "spec.change.updateStatus":
-    case "spec.change.upgradeMode":
-    case "spec.doc.save":
-    case "spec.comment.add":
-    case "spec.comment.reply":
-    case "spec.comment.resolve":
-    case "spec.reviseWithAgent":
+    case "spec.create":
+    case "spec.update":
+    case "spec.delete":
     case "spec.task.toggle":
-    case "spec.task.dispatch":
-    case "spec.change.archive": {
-      const knowledge = need(ctx.knowledge, "Knowledge service");
+    case "spec.dispatch":
+    case "spec.verify.record": {
+      const specs = need(ctx.specs, "Spec service");
       const actor = ctx.authority?.agentPrincipal
         ? { kind: "agent" as const, agentPrincipal: ctx.authority.agentPrincipal }
         : ctx.authority?.companionPrincipal
-          ? {
-              kind: "agent" as const,
-              agentPrincipal: null,
-              label: `Companion (${ctx.authority.companionPrincipal.companionId})`,
-            }
+          ? { kind: "agent" as const, agentPrincipal: null }
           : { kind: "operator" as const };
-      return knowledge.applyCommand(cmd as KnowledgeCommand, actor);
+      return specs.applyCommand(cmd as SpecCommand, actor);
     }
   }
 }
@@ -1983,7 +1968,7 @@ function deleteProjectCascade(ctx: CommandContext, cmd: CommandOf<"project.delet
           deletedWorkspaceIds: [] as string[],
           deletedAgentIds: [] as string[],
           deletedScheduleIds: [] as string[],
-          deletedKnowledgeSourceIds: [] as string[],
+          deletedSpecIds: [] as string[],
         };
       }
       const latestWs = repo.workspaces().filter((w) => w.projectId === p.id);

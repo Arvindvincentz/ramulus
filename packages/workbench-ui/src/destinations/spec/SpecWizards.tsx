@@ -1,9 +1,20 @@
-// Guided wizards & dialogs for Spec destination (.dlg.wiz, WizardOptionCard, WizardToggleList — zero naked <select>).
+// Guided dialogs & wizards for Spec creation, implementation dispatch, and independent verification.
+// Uses shared Workbench .dlg.wiz, WizardOptionCard & WizardToggleList (zero naked <select>).
 import type { HostStore } from "@ramulus/client";
-import type { DocTask, ExecutorInfo, KnowledgeScope, SpecArchivePreview, SpecChange, Workspace } from "@ramulus/core";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { runCommand } from "../../host.tsx";
+import type {
+  ExecutorId,
+  ExecutorInfo,
+  Spec,
+  SpecDispatchMode,
+  SpecImplementTarget,
+  SpecScope,
+  SpecTemplate,
+  Workspace,
+} from "@ramulus/core";
+import { useId, useMemo, useState } from "react";
+import { runCommand, useHostTree } from "../../host.tsx";
 import type { T } from "../../i18n.tsx";
+import { ExecLogo } from "../../icons.tsx";
 import { copyClientText } from "../../platform-io.ts";
 import type { Overlays } from "../../ui/overlays.tsx";
 import {
@@ -11,22 +22,26 @@ import {
   WizardHead,
   WizardOptionCard,
   WizardOptionGroup,
-  WizardRail,
   WizardStep,
   WizardToggleList,
   WizardToggleRow,
 } from "../../ui/Wizard.tsx";
 import { suiteShortTitle } from "../../workbench/DraftOrchPickers.tsx";
-import { defaultExecutor, defaultModel, resolveModel } from "../../workbench/model/composer.ts";
-import { UnifiedDiffView } from "../knowledge/KnowledgeMarkdownView.tsx";
-import {
-  KnowledgeAgentModelSection,
-  KnowledgeWorkspaceField,
-  useKnowledgeWorkspaces,
-  useWorkspaceExecutors,
-} from "../knowledge/KnowledgePickers.tsx";
+import { defaultExecutor } from "../../workbench/model/composer.ts";
 
-function SpecSourceWizardBody({
+function useProjectWorkspaces(fallback?: readonly Workspace[]) {
+  const live = useHostTree((s) => s.workspaces);
+  const projects = useHostTree((s) => s.projects);
+  return useMemo(() => {
+    const all = (live.length ? live : (fallback ?? [])).filter((w) => !w.archived);
+    const personalIds = new Set(projects.filter((p) => p.personal).map((p) => p.id));
+    const nonPersonal = all.filter((w) => !personalIds.has(w.projectId));
+    return nonPersonal.length > 0 ? nonPersonal : all;
+  }, [fallback, live, projects]);
+}
+
+function NewSpecWizardBody({
+  defaultWorkspaceId,
   workspaces: fallbackWorkspaces,
   hostStore,
   overlays,
@@ -34,230 +49,55 @@ function SpecSourceWizardBody({
   onCreated,
   close,
 }: {
+  defaultWorkspaceId?: string | null | undefined;
   workspaces?: readonly Workspace[] | undefined;
   hostStore: HostStore;
   overlays: Overlays;
   t: T;
-  onCreated?: (sourceId: string) => void;
-  close: () => void;
-}) {
-  const labelId = useId();
-  const subPathId = useId();
-  const { projectWorkspaces, homeWorkspace } = useKnowledgeWorkspaces(fallbackWorkspaces);
-  const [step, setStep] = useState(0);
-  const [highest, setHighest] = useState(0);
-  const [scope, setScope] = useState<KnowledgeScope>("global_bound");
-  const [workspaceId, setWorkspaceId] = useState<string>(() => projectWorkspaces[0]?.id ?? "");
-  const [label, setLabel] = useState("");
-  const [labelEdited, setLabelEdited] = useState(false);
-  const [subPath, setSubPath] = useState("ramulspec");
-  const [busy, setBusy] = useState(false);
-
-  const steps = useMemo(
-    () => [
-      { id: "scope", label: t("spec.wizard.scopeStep") },
-      { id: "details", label: t("spec.wizard.targetStep") },
-    ],
-    [t],
-  );
-
-  const selectedWs = useMemo(() => {
-    const exact = projectWorkspaces.find((w) => w.id === workspaceId);
-    if (exact) return exact;
-    if (homeWorkspace && homeWorkspace.id === workspaceId) return homeWorkspace;
-    return projectWorkspaces[0];
-  }, [homeWorkspace, projectWorkspaces, workspaceId]);
-
-  useEffect(() => {
-    if (!workspaceId && projectWorkspaces[0]) {
-      setWorkspaceId(projectWorkspaces[0].id);
-    }
-  }, [projectWorkspaces, workspaceId]);
-
-  useEffect(() => {
-    if (labelEdited) return;
-    if (scope === "global_shared") setLabel(t("spec.wizard.globalDefault"));
-    else if (selectedWs) setLabel(t("spec.wizard.workspaceDefault", { name: selectedWs.name }));
-  }, [labelEdited, scope, selectedWs, t]);
-
-  const submit = async () => {
-    if (busy) return;
-    if (step === 0) {
-      setStep(1);
-      setHighest(1);
-      return;
-    }
-    const cleanLabel =
-      label.trim() || (selectedWs ? t("spec.wizard.workspaceDefault", { name: selectedWs.name }) : t("rail.spec"));
-    setBusy(true);
-    try {
-      const res = await runCommand(hostStore, "knowledge.source.mount", {
-        domain: "spec",
-        scope,
-        projectId: scope === "global_shared" ? null : (selectedWs?.projectId ?? null),
-        workspaceId: scope === "global_shared" ? null : (selectedWs?.id ?? null),
-        label: cleanLabel,
-        subPath: scope === "project" ? subPath.trim() || "ramulspec" : "",
-        externalStoreRoot: null,
-        linkedWorkspaceIds: [],
-        linkedProjectIds: [],
-        initializeIfMissing: true,
-      });
-      if (res.error) {
-        overlays.toast(res.error, { kind: "err" });
-        return;
-      }
-      const sid = res.receipt?.result?.sourceId;
-      if (sid) onCreated?.(sid);
-      close();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form
-      className="wiz-form"
-      onSubmit={(ev) => {
-        ev.preventDefault();
-        void submit();
-      }}
-    >
-      <WizardRail steps={steps} current={step} highest={highest} onSelect={setStep} disabled={busy} />
-      {step === 0 ? (
-        <WizardStep stepKey="scope">
-          <WizardHead title={t("spec.wizard.scopeHead")} sub={t("spec.wizard.scopeSub")} />
-          <WizardOptionGroup label={t("spec.wizard.scopeStep")}>
-            <WizardOptionCard
-              icon="globe"
-              title={t("spec.scope.globalBound")}
-              badge={t("knowledge.recommended")}
-              description={t("spec.wizard.globalBoundDesc")}
-              selected={scope === "global_bound"}
-              onSelect={() => setScope("global_bound")}
-            />
-            <WizardOptionCard
-              icon="folder"
-              title={t("spec.scope.projectRepo")}
-              description={t("spec.wizard.projectDesc")}
-              selected={scope === "project"}
-              onSelect={() => setScope("project")}
-            />
-            <WizardOptionCard
-              icon="spec"
-              title={t("spec.scope.globalShared")}
-              description={t("spec.wizard.globalSharedDesc")}
-              selected={scope === "global_shared"}
-              onSelect={() => setScope("global_shared")}
-            />
-          </WizardOptionGroup>
-        </WizardStep>
-      ) : (
-        <WizardStep stepKey="details">
-          <WizardHead title={t("spec.wizard.detailsHead")} />
-          {scope !== "global_shared" ? (
-            <KnowledgeWorkspaceField
-              label={t("spec.wizard.workspaceField")}
-              workspaceId={selectedWs?.id ?? ""}
-              onChange={setWorkspaceId}
-              hostStore={hostStore}
-              overlays={overlays}
-              t={t}
-              fallbackWorkspaces={fallbackWorkspaces}
-            />
-          ) : null}
-          <div className={scope === "project" ? "field-row" : undefined}>
-            <div className="field kn-wiz-field">
-              <label htmlFor={labelId}>{t("spec.wizard.labelField")}</label>
-              <input
-                id={labelId}
-                className="input"
-                value={label}
-                onChange={(e) => {
-                  setLabel(e.target.value);
-                  setLabelEdited(true);
-                }}
-                placeholder={selectedWs ? t("spec.wizard.workspaceDefault", { name: selectedWs.name }) : t("rail.spec")}
-              />
-            </div>
-            {scope === "project" ? (
-              <div className="field kn-wiz-field">
-                <label htmlFor={subPathId}>{t("spec.wizard.subpathField")}</label>
-                <input
-                  id={subPathId}
-                  className="input"
-                  value={subPath}
-                  onChange={(e) => setSubPath(e.target.value)}
-                  placeholder="ramulspec"
-                />
-              </div>
-            ) : null}
-          </div>
-        </WizardStep>
-      )}
-      <WizardFooter
-        onBack={step > 0 ? () => setStep(0) : undefined}
-        onCancel={close}
-        primaryLabel={step === 0 ? t("wizard.next") : t("spec.wizard.createBtn")}
-        primaryArrow={step === 0}
-        primaryDisabled={
-          busy || (step === 1 && scope !== "global_shared" && (!selectedWs || Boolean(selectedWs.unavailable)))
-        }
-      />
-    </form>
-  );
-}
-
-export function openSpecSourceWizard(opts: {
-  workspaces?: readonly Workspace[] | undefined;
-  hostStore: HostStore;
-  overlays: Overlays;
-  t: T;
-  onCreated?: (sourceId: string) => void;
-}): void {
-  opts.overlays.dialog((close) => <SpecSourceWizardBody {...opts} close={close} />, {
-    title: opts.t("spec.wizard.sourceTitle"),
-    cls: "wiz wide",
-  });
-}
-
-function CreateSpecChangeBody({
-  sourceId,
-  hostStore,
-  overlays,
-  t,
-  onCreated,
-  close,
-}: {
-  sourceId: string;
-  hostStore: HostStore;
-  overlays: Overlays;
-  t: T;
-  onCreated?: (changeId: string) => void;
+  onCreated?: (specId: string, primaryFile?: string) => void;
   close: () => void;
 }) {
   const titleId = useId();
+  const summaryId = useId();
+  const subPathId = useId();
+  const workspaces = useProjectWorkspaces(fallbackWorkspaces);
   const [title, setTitle] = useState("");
-  const [mode, setMode] = useState<"quick" | "structured">("quick");
+  const [summary, setSummary] = useState("");
+  const [scope, setScope] = useState<SpecScope>(workspaces.length > 0 ? "project" : "global");
+  const [workspaceId, setWorkspaceId] = useState<string>(
+    () =>
+      (defaultWorkspaceId && workspaces.some((w) => w.id === defaultWorkspaceId)
+        ? defaultWorkspaceId
+        : workspaces[0]?.id) ?? "",
+  );
+  const [saveInRepo, setSaveInRepo] = useState(false);
+  const [inRepoSubPath, setInRepoSubPath] = useState("specs");
+  const [template, setTemplate] = useState<SpecTemplate>("standard");
   const [busy, setBusy] = useState(false);
 
+  const selectedWs = workspaces.find((w) => w.id === workspaceId) ?? workspaces[0] ?? null;
+
   const submit = async () => {
-    const clean = title.trim();
-    if (!clean || busy) return;
+    if (busy || !title.trim()) return;
     setBusy(true);
     try {
-      const res = await runCommand(hostStore, "spec.change.create", {
-        sourceId,
-        title: clean,
-        mode,
-        summary: "",
-        linkedWorkspaceId: null,
+      const res = await runCommand(hostStore, "spec.create", {
+        scope,
+        projectId: scope === "project" ? (selectedWs?.projectId ?? null) : null,
+        workspaceId: scope === "project" ? (selectedWs?.id ?? null) : null,
+        storageKind: scope === "project" && saveInRepo && selectedWs ? "in_repo" : "managed",
+        ...(scope === "project" && saveInRepo ? { inRepoSubPath: inRepoSubPath.trim() || "specs" } : {}),
+        title: title.trim(),
+        template,
+        summary: summary.trim(),
       });
       if (res.error) {
         overlays.toast(res.error, { kind: "err" });
         return;
       }
-      if (res.receipt?.result?.changeId) onCreated?.(res.receipt.result.changeId);
+      const specId = res.receipt?.result?.specId;
+      const primaryFile = res.receipt?.result?.primaryFile;
+      if (specId) onCreated?.(specId, primaryFile);
       close();
     } finally {
       setBusy(false);
@@ -272,56 +112,131 @@ function CreateSpecChangeBody({
         void submit();
       }}
     >
-      <WizardStep stepKey="create">
-        <div className="field kn-wiz-field">
+      <WizardStep stepKey="new-spec">
+        <div className="field sp-wiz-field">
           <label htmlFor={titleId}>{t("spec.createChangeName")}</label>
           <input
             id={titleId}
             className="input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={t("spec.wizard.changePlaceholder")}
+            placeholder={t("spec.newSpec")}
+            required
           />
         </div>
-        <WizardOptionGroup label={t("spec.kind")}>
+
+        <div className="field sp-wiz-field">
+          <label htmlFor={summaryId}>{t("spec.wizard.extraLabel")}</label>
+          <textarea
+            id={summaryId}
+            className="input"
+            rows={2}
+            value={summary}
+            onChange={(e) => setSummary(e.target.value)}
+          />
+        </div>
+
+        <WizardOptionGroup label={t("spec.wizard.scopeStep")} layout="grid">
           <WizardOptionCard
-            compact
-            icon="file"
-            title={t("spec.createChangeQuick")}
-            badge={t("knowledge.recommended")}
-            selected={mode === "quick"}
-            onSelect={() => setMode("quick")}
+            icon="folder"
+            title={t("spec.scope.project")}
+            description={t("spec.storage.managed")}
+            selected={scope === "project"}
+            onSelect={() => setScope("project")}
           />
           <WizardOptionCard
-            compact
+            icon="globe"
+            title={t("spec.scope.global")}
+            description={t("spec.wizard.globalSharedDesc")}
+            selected={scope === "global"}
+            onSelect={() => setScope("global")}
+          />
+        </WizardOptionGroup>
+
+        {scope === "project" && workspaces.length > 0 ? (
+          <>
+            <div className="field sp-wiz-field">
+              <span className="lbl">{t("spec.wizard.workspaceField")}</span>
+              <div className="sp-wiz-chips">
+                {workspaces.slice(0, 12).map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`sp-pill${selectedWs?.id === w.id ? " is-accent" : ""}`}
+                    onClick={() => setWorkspaceId(w.id)}
+                  >
+                    {w.name}
+                    {w.branch ? ` · ${w.branch}` : ""}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <WizardToggleList>
+              <WizardToggleRow
+                icon="branch"
+                title={t("spec.wizard.inRepoToggle")}
+                description={t("spec.wizard.inRepoDesc")}
+                checked={saveInRepo}
+                onChange={setSaveInRepo}
+              />
+            </WizardToggleList>
+
+            {saveInRepo ? (
+              <div className="field sp-wiz-field">
+                <label htmlFor={subPathId}>{t("spec.wizard.subpathField")}</label>
+                <input
+                  id={subPathId}
+                  className="input"
+                  value={inRepoSubPath}
+                  onChange={(e) => setInRepoSubPath(e.target.value)}
+                  placeholder="specs"
+                />
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        <WizardOptionGroup label={t("spec.kind")} layout="grid">
+          <WizardOptionCard
             icon="spec"
-            title={t("spec.createChangeStructured")}
-            selected={mode === "structured"}
-            onSelect={() => setMode("structured")}
+            title={t("spec.wizard.templateStandard")}
+            description="proposal · design · spec · tasks"
+            badge={t("knowledge.recommended")}
+            selected={template === "standard"}
+            onSelect={() => setTemplate("standard")}
+          />
+          <WizardOptionCard
+            icon="file"
+            title={t("spec.wizard.templateSingle")}
+            description="spec.md"
+            selected={template === "single"}
+            onSelect={() => setTemplate("single")}
           />
         </WizardOptionGroup>
       </WizardStep>
-      <WizardFooter onCancel={close} primaryLabel={t("spec.newChange")} primaryDisabled={busy || !title.trim()} />
+      <WizardFooter onCancel={close} primaryLabel={t("spec.newSpec")} primaryDisabled={busy || !title.trim()} />
     </form>
   );
 }
 
-export function openCreateSpecChangeDialog(opts: {
-  sourceId: string;
+export function openNewSpecWizard(opts: {
+  defaultWorkspaceId?: string | null | undefined;
+  workspaces?: readonly Workspace[] | undefined;
   hostStore: HostStore;
   overlays: Overlays;
   t: T;
-  onCreated?: (changeId: string) => void;
+  onCreated?: (specId: string, primaryFile?: string) => void;
 }): void {
-  opts.overlays.dialog((close) => <CreateSpecChangeBody {...opts} close={close} />, {
-    title: opts.t("spec.createChangeTitle"),
-    cls: "wiz",
+  opts.overlays.dialog((close) => <NewSpecWizardBody {...opts} close={close} />, {
+    title: opts.t("spec.wizard.newTitle"),
+    cls: "wiz wide",
   });
 }
 
 function SpecDispatchWizardBody({
-  change,
-  tasks,
+  spec,
+  mode,
   executors: fallbackExecutors,
   hostStore,
   overlays,
@@ -329,8 +244,8 @@ function SpecDispatchWizardBody({
   onOpenAgent,
   close,
 }: {
-  change: SpecChange;
-  tasks: readonly DocTask[];
+  spec: Spec;
+  mode: SpecDispatchMode;
   executors?: readonly ExecutorInfo[] | undefined;
   hostStore: HostStore;
   overlays: Overlays;
@@ -339,91 +254,45 @@ function SpecDispatchWizardBody({
   close: () => void;
 }) {
   const extraId = useId();
-  const [step, setStep] = useState(0);
-  const [highest, setHighest] = useState(0);
-  const [mode, setMode] = useState<"worktree_agent" | "single_agent" | "suite_dag" | "draft">("worktree_agent");
-  const [selectedTasks, setSelectedTasks] = useState<Set<string>>(
-    () => new Set(tasks.filter((x) => !x.checked).map((x) => x.key)),
-  );
-  const executors = useWorkspaceExecutors(hostStore, change.linkedWorkspaceId, fallbackExecutors);
-  const initialExec = useMemo(() => defaultExecutor(executors, null), [executors]);
-  const initialDef = useMemo(() => defaultModel(initialExec), [initialExec]);
-  const [executorId, setExecutorId] = useState<string | null>(() => initialExec?.id ?? null);
-  const [modelId, setModelId] = useState<string | null>(() => initialDef.model);
-  const [effort, setEffort] = useState<string | null>(() => initialDef.effort);
+  const workspaces = useProjectWorkspaces();
+  const liveExecutors = useHostTree((s) => s.executors);
+  const executors = liveExecutors.length ? liveExecutors : (fallbackExecutors ?? []);
+  const [target, setTarget] = useState<SpecImplementTarget>("worktree_agent");
   const [suiteName, setSuiteName] = useState("spec-driven");
-  const [extra, setExtra] = useState("");
+  const [workspaceId, setWorkspaceId] = useState<string>(() => spec.workspaceId ?? workspaces[0]?.id ?? "");
+  const [executorId, setExecutorId] = useState<ExecutorId>(
+    () => defaultExecutor(executors, null)?.id ?? executors[0]?.id ?? "claude",
+  );
+  const [instructions, setInstructions] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const selectedExec = useMemo(
-    () => (executorId ? executors.find((e) => e.id === executorId) : undefined) ?? initialExec,
-    [executorId, executors, initialExec],
-  );
-  const resolved = useMemo(() => resolveModel(selectedExec, modelId, effort), [effort, modelId, selectedExec]);
-
-  const handleAgentChange = useCallback(
-    (next: { executor: string | null; model: string | null; effort: string | null }) => {
-      setExecutorId(next.executor);
-      setModelId(next.model);
-      setEffort(next.effort);
-    },
-    [],
-  );
-
-  const steps = useMemo(
-    () => [
-      { id: "mode", label: t("spec.wizard.modeStep") },
-      { id: "options", label: t("spec.wizard.optionsStep") },
-    ],
-    [t],
-  );
-
-  const toggleTask = (key: string, checked: boolean) => {
-    setSelectedTasks((prev) => {
-      const next = new Set(prev);
-      if (checked) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  };
+  const isImplement = mode === "implement";
+  const isVerify = mode === "verify";
 
   const submit = async () => {
     if (busy) return;
-    if (step === 0) {
-      setStep(1);
-      setHighest(1);
-      return;
-    }
     setBusy(true);
     try {
-      // Ensure status transitions smoothly when approving & implementing.
-      if (change.status === "draft" || change.status === "review") {
-        await runCommand(hostStore, "spec.change.updateStatus", {
-          changeId: change.id,
-          status: "approved",
-        });
-      }
-      const res = await runCommand(hostStore, "spec.task.dispatch", {
-        changeId: change.id,
+      const res = await runCommand(hostStore, "spec.dispatch", {
+        specId: spec.id,
         mode,
-        taskKeys: selectedTasks.size > 0 ? [...selectedTasks] : undefined,
-        suiteName: mode === "suite_dag" ? suiteName : null,
-        executor: selectedExec?.id ?? executorId,
-        model: resolved.modelId ?? modelId,
-        effort: resolved.effort ?? effort,
-        extraInstructions: extra.trim(),
+        target: isImplement ? target : "single_agent",
+        workspaceId: workspaceId || null,
+        suiteName: isImplement && target === "suite_dag" ? suiteName : null,
+        executor: target === "draft" && isImplement ? null : executorId,
+        instructions: instructions.trim(),
       });
       if (res.error) {
         overlays.toast(res.error, { kind: "err" });
         return;
       }
       const draftPrompt = res.receipt?.result?.draftPrompt;
-      if (mode === "draft" && draftPrompt) {
+      if (draftPrompt) {
         await copyClientText(draftPrompt);
         overlays.toast(t("spec.wizard.draftTitle"), { kind: "ok" });
-      } else if (res.receipt?.result?.agentId) {
-        onOpenAgent?.(res.receipt.result.agentId);
       }
+      const agentId = res.receipt?.result?.agentId;
+      if (agentId) onOpenAgent?.(agentId);
       close();
     } finally {
       setBusy(false);
@@ -438,110 +307,129 @@ function SpecDispatchWizardBody({
         void submit();
       }}
     >
-      <WizardRail steps={steps} current={step} highest={highest} onSelect={setStep} disabled={busy} />
-      {step === 0 ? (
-        <WizardStep stepKey="mode">
-          <WizardHead title={t("spec.wizard.dispatchHead")} sub={t("spec.wizard.dispatchSub")} />
-          <WizardOptionGroup label={t("spec.wizard.modeStep")}>
+      <WizardStep stepKey={mode}>
+        <WizardHead
+          title={
+            isVerify
+              ? t("spec.wizard.verifyTitle")
+              : isImplement
+                ? t("spec.wizard.dispatchHead")
+                : t("spec.reviseWithAgent")
+          }
+          sub={
+            isVerify
+              ? t("spec.wizard.verifySub")
+              : isImplement
+                ? t("spec.wizard.dispatchSub")
+                : t("spec.planningBoundary")
+          }
+        />
+
+        {isImplement ? (
+          <WizardOptionGroup label={t("spec.wizard.modeStep")} layout="grid">
             <WizardOptionCard
               icon="branch"
               title={t("spec.wizard.worktreeTitle")}
-              badge={t("knowledge.recommended")}
               description={t("spec.wizard.worktreeDesc")}
-              selected={mode === "worktree_agent"}
-              onSelect={() => setMode("worktree_agent")}
+              badge={t("knowledge.recommended")}
+              selected={target === "worktree_agent"}
+              onSelect={() => setTarget("worktree_agent")}
             />
             <WizardOptionCard
               icon="agent"
               title={t("spec.wizard.singleTitle")}
               description={t("spec.wizard.singleDesc")}
-              selected={mode === "single_agent"}
-              onSelect={() => setMode("single_agent")}
+              selected={target === "single_agent"}
+              onSelect={() => setTarget("single_agent")}
             />
             <WizardOptionCard
-              icon="suites"
+              icon="spec"
               title={t("spec.wizard.suiteTitle")}
               description={t("spec.wizard.suiteDesc")}
-              selected={mode === "suite_dag"}
-              onSelect={() => setMode("suite_dag")}
+              selected={target === "suite_dag"}
+              onSelect={() => setTarget("suite_dag")}
             />
             <WizardOptionCard
               icon="copy"
               title={t("spec.wizard.draftTitle")}
               description={t("spec.wizard.draftDesc")}
-              selected={mode === "draft"}
-              onSelect={() => setMode("draft")}
+              selected={target === "draft"}
+              onSelect={() => setTarget("draft")}
             />
           </WizardOptionGroup>
-        </WizardStep>
-      ) : (
-        <WizardStep stepKey="options">
-          {mode !== "draft" ? (
-            <KnowledgeAgentModelSection
-              title={t("knowledge.picker.engineSection")}
-              workspaceId={change.linkedWorkspaceId ?? ""}
-              executors={executors}
-              executorId={selectedExec?.id ?? executorId}
-              modelId={resolved.modelId ?? modelId}
-              effort={resolved.effort ?? effort}
-              onChange={handleAgentChange}
-              overlays={overlays}
-              t={t}
-            />
-          ) : null}
+        ) : null}
 
-          {mode === "suite_dag" ? (
-            <div className="field kn-wiz-field">
-              <span className="lbl">{t("spec.wizard.suiteLabel")}</span>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {["spec-driven", "parallel-fanout", "goal-driven", "pipeline"].map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    data-suite={s}
-                    className={`kn-pill${suiteName === s ? " is-accent" : ""}`}
-                    onClick={() => setSuiteName(s)}
-                  >
-                    {suiteShortTitle(t, s)}
-                  </button>
-                ))}
-              </div>
+        {isImplement && target === "suite_dag" ? (
+          <div className="field sp-wiz-field">
+            <span className="lbl">{t("spec.wizard.suiteLabel")}</span>
+            <div className="sp-wiz-chips">
+              {["spec-driven", "parallel-fanout", "pipeline"].map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={`sp-pill${suiteName === s ? " is-accent" : ""}`}
+                  onClick={() => setSuiteName(s)}
+                >
+                  {suiteShortTitle(t, s)}
+                </button>
+              ))}
             </div>
-          ) : null}
-
-          {tasks.length > 0 ? (
-            <div className="field kn-wiz-field">
-              <span className="lbl">{t("spec.wizard.tasksLabel")}</span>
-              <WizardToggleList>
-                {tasks.slice(0, 12).map((tk) => (
-                  <WizardToggleRow
-                    key={tk.key}
-                    title={tk.text}
-                    checked={selectedTasks.has(tk.key)}
-                    onChange={(v) => toggleTask(tk.key, v)}
-                  />
-                ))}
-              </WizardToggleList>
-            </div>
-          ) : null}
-
-          <div className="field kn-wiz-field">
-            <label htmlFor={extraId}>{t("spec.wizard.extraLabel")}</label>
-            <textarea
-              id={extraId}
-              className="input"
-              rows={3}
-              value={extra}
-              onChange={(e) => setExtra(e.target.value)}
-            />
           </div>
-        </WizardStep>
-      )}
+        ) : null}
+
+        {!spec.workspaceId && workspaces.length > 0 ? (
+          <div className="field sp-wiz-field">
+            <span className="lbl">{t("spec.wizard.workspaceField")}</span>
+            <div className="sp-wiz-chips">
+              {workspaces.slice(0, 10).map((w) => (
+                <button
+                  key={w.id}
+                  type="button"
+                  className={`sp-pill${workspaceId === w.id ? " is-accent" : ""}`}
+                  onClick={() => setWorkspaceId(w.id)}
+                >
+                  {w.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {!(isImplement && target === "draft") && executors.length > 0 ? (
+          <div className="field sp-wiz-field">
+            <span className="lbl">{t("knowledge.picker.agentField")}</span>
+            <div className="sp-wiz-chips">
+              {executors.map((ex) => (
+                <button
+                  key={ex.id}
+                  type="button"
+                  className={`sp-pill${executorId === ex.id ? " is-accent" : ""}`}
+                  onClick={() => setExecutorId(ex.id)}
+                >
+                  <ExecLogo executor={ex.id} />
+                  <span>{ex.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="field sp-wiz-field">
+          <label htmlFor={extraId}>{t("spec.wizard.extraLabel")}</label>
+          <textarea
+            id={extraId}
+            className="input"
+            rows={3}
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+          />
+        </div>
+      </WizardStep>
       <WizardFooter
-        onBack={step > 0 ? () => setStep(0) : undefined}
         onCancel={close}
-        primaryLabel={step === 0 ? t("wizard.next") : t("spec.wizard.dispatchBtn")}
-        primaryArrow={step === 0}
+        primaryLabel={
+          isVerify ? t("spec.wizard.verifyBtn") : isImplement ? t("spec.wizard.dispatchBtn") : t("spec.reviseWithAgent")
+        }
         primaryDisabled={busy}
       />
     </form>
@@ -549,120 +437,22 @@ function SpecDispatchWizardBody({
 }
 
 export function openSpecDispatchWizard(opts: {
-  change: SpecChange;
-  tasks: readonly DocTask[];
+  spec: Spec;
+  mode: SpecDispatchMode;
   executors?: readonly ExecutorInfo[] | undefined;
   hostStore: HostStore;
   overlays: Overlays;
   t: T;
   onOpenAgent?: (agentId: string) => void;
 }): void {
+  const heading =
+    opts.mode === "verify"
+      ? opts.t("spec.wizard.verifyTitle")
+      : opts.mode === "implement"
+        ? opts.t("spec.wizard.dispatchTitle")
+        : opts.t("spec.reviseWithAgent");
   opts.overlays.dialog((close) => <SpecDispatchWizardBody {...opts} close={close} />, {
-    title: `${opts.t("spec.wizard.dispatchTitle")} · ${opts.change.title}`,
-    cls: "wiz wide",
-  });
-}
-
-function ArchivePreviewBody({
-  change,
-  hostStore,
-  overlays,
-  t,
-  onArchived,
-  close,
-}: {
-  change: SpecChange;
-  hostStore: HostStore;
-  overlays: Overlays;
-  t: T;
-  onArchived?: () => void;
-  close: () => void;
-}) {
-  const [preview, setPreview] = useState<SpecArchivePreview | null>(null);
-  const [mergeDeltas, setMergeDeltas] = useState(true);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void hostStore.client.knowledge
-      ?.specArchivePreview(change.id)
-      .then((p) => {
-        if (alive) setPreview(p);
-      })
-      .catch(() => {
-        if (alive) setPreview(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [change.id, hostStore]);
-
-  const submit = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await runCommand(hostStore, "spec.change.archive", {
-        changeId: change.id,
-        mergeDeltas,
-        summary: "",
-      });
-      if (res.error) {
-        overlays.toast(res.error, { kind: "err" });
-        return;
-      }
-      overlays.toast(t("spec.status.archived"), { kind: "ok" });
-      onArchived?.();
-      close();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form
-      className="wiz-form"
-      onSubmit={(ev) => {
-        ev.preventDefault();
-        void submit();
-      }}
-    >
-      <WizardStep stepKey="archive">
-        <WizardToggleList>
-          <WizardToggleRow
-            icon="archive"
-            title={t("spec.archiveMergeDeltas")}
-            checked={mergeDeltas}
-            onChange={setMergeDeltas}
-          />
-        </WizardToggleList>
-
-        {preview ? (
-          preview.deltaMerges.length > 0 ? (
-            <UnifiedDiffView files={preview.deltaMerges} />
-          ) : (
-            <div style={{ fontSize: "var(--text-nav)", color: "var(--secondary)" }}>{t("spec.archiveNoDeltas")}</div>
-          )
-        ) : (
-          <div className="kn-scan-card">
-            <span className="spin" />
-            <span>…</span>
-          </div>
-        )}
-      </WizardStep>
-      <WizardFooter onCancel={close} primaryLabel={t("spec.archiveConfirm")} primaryDisabled={busy} />
-    </form>
-  );
-}
-
-export function openArchivePreviewDialog(opts: {
-  change: SpecChange;
-  hostStore: HostStore;
-  overlays: Overlays;
-  t: T;
-  onArchived?: () => void;
-}): void {
-  opts.overlays.dialog((close) => <ArchivePreviewBody {...opts} close={close} />, {
-    title: `${opts.t("spec.archivePreview")} · ${opts.change.title}`,
+    title: `${heading} · ${opts.spec.title}`,
     cls: "wiz wide",
   });
 }

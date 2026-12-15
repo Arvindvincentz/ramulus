@@ -25,12 +25,12 @@ delegationRules:
     requireExplicitReport: true
 acceptanceGates:
   - id: spec-approved
-    description: "Spec change is grounded by researcher, passes ramulus spec validate with open comments addressed, and receives explicit human approval before production edits."
+    description: "Spec is grounded by researcher, passes ramulus spec validate, and receives explicit human confirmation before production edits."
     requiredProfile: researcher
     requiredReportStatus: done
     humanApprovalRequired: true
   - id: spec-verified
-    description: "Independent reviewer verifies every Spec acceptance criterion and confirms verified tasks are checked off via ramulus spec task check."
+    description: "Independent reviewer verifies every Spec acceptance criterion with observed evidence, checks off verified tasks via ramulus spec task check, and records verdict via ramulus spec verify-record."
     requiredProfile: reviewer
     requiredReportStatus: done
     humanApprovalRequired: false

@@ -17,7 +17,6 @@ import {
   UserPreferencesDocument,
 } from "./events.ts";
 import { Item, Turn } from "./items.ts";
-import { KnowledgeSource, SpecChange } from "./knowledge.ts";
 import { LibraryEntry } from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import { Agent, Host, Id, Project, Workspace } from "./model.ts";
@@ -25,6 +24,7 @@ import { NotificationRecord } from "./notifications.ts";
 import { AgentReport, Assignment, CrossAgentQuestion } from "./orchestration.ts";
 import { HostPermissionSettings } from "./permission-settings.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
+import { Spec } from "./spec.ts";
 import { clampText } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
 import { HostWorktreeDiscoverySettings } from "./worktree-discovery.ts";
@@ -161,8 +161,7 @@ const SNAPSHOT_ARRAY_SCHEMAS = {
   agentProfiles: z.array(AgentProfile),
   executorBindings: z.array(ExecutorBinding),
   accountPools: z.array(AccountPool),
-  knowledgeSources: z.array(KnowledgeSource),
-  specChanges: z.array(SpecChange),
+  specs: z.array(Spec),
   notifications: z.array(NotificationRecord),
   turns: z.array(Turn),
   items: z.array(Item),
@@ -817,29 +816,17 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
   });
   if (accountPools !== undefined) snapshot.accountPools = accountPools;
 
-  const knowledgeSources = decodeArraySlice({
+  const specs = decodeArraySlice({
     scope,
-    slice: "knowledgeSources",
-    schema: KnowledgeSource,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.knowledgeSources,
-    raw: raw.knowledgeSources,
+    slice: "specs",
+    schema: Spec,
+    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.specs,
+    raw: raw.specs,
     required: false,
     issues,
     now,
   });
-  if (knowledgeSources !== undefined) snapshot.knowledgeSources = knowledgeSources;
-
-  const specChanges = decodeArraySlice({
-    scope,
-    slice: "specChanges",
-    schema: SpecChange,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.specChanges,
-    raw: raw.specChanges,
-    required: false,
-    issues,
-    now,
-  });
-  if (specChanges !== undefined) snapshot.specChanges = specChanges;
+  if (specs !== undefined) snapshot.specs = specs;
 
   const notifications = decodeArraySlice({
     scope,

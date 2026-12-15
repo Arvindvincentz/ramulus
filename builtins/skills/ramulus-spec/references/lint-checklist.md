@@ -1,5 +1,8 @@
-# Soft Lint & Delta Merge Checklist
+# Static Validation Checklist (`ramulus spec validate`)
 
-- Every Spec should have a clear heading, verifiable acceptance criteria or checklist tasks, and valid Mermaid diagrams (flowchart, graph, sequenceDiagram, stateDiagram-v2, classDiagram, erDiagram, xychart-beta).
-- Check relative links so no document references point to missing files.
-- Before archiving, verify delta headings match target main specs under `specs/<domain>/spec.md`.
+`ramulus spec validate <spec-id>` runs 4 fast, non-blocking checks directly against disk files:
+
+1. **Non-empty content (`thin_content`)** — Warns when total prose across Spec files is fewer than 8 words.
+2. **Mermaid syntax (`invalid_mermaid`)** — Warns on unsupported diagram types, raw HTML tags inside labels, or unbalanced quotes.
+3. **Links & code anchors (`broken_link`)** — Warns when relative Markdown links (`./design.md`) or workspace code links (`apps/host/src/server.ts#L10-L42`) point to missing files or out-of-range lines.
+4. **Acceptance & tasks (`missing_acceptance` / `unchecked_tasks`)** — Suggests adding an `Acceptance Criteria` heading or `- [ ]` checklist, and warns when an archived Spec still has unchecked tasks.

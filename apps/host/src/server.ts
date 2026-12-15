@@ -104,6 +104,7 @@ import {
   PushTokenRegistration,
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
+  parseSpecFsWorkspaceId,
   presetCompanionDefaultsPatch,
   projectAgentReports,
   projectCompactExecutor,
@@ -190,13 +191,14 @@ import {
   visibleEvent,
   visibleNotification,
   visibleProject,
+  visibleSpec,
   visibleWorkspace,
 } from "./connections/scope.ts";
 import { registerHistoryRoutes } from "./history-routes.ts";
 import type { HostInstance } from "./host.ts";
-import { registerKnowledgeRoutes } from "./knowledge-routes.ts";
 import { buildDoctorReport } from "./runtime/doctor.ts";
 import { SecretVaultError } from "./security/vault.ts";
+import { registerSpecRoutes } from "./spec-routes.ts";
 import { AttachmentError, SAFE_INLINE_IMAGE_MIMES } from "./storage/attachments.ts";
 import { createWorkspaceLocalAssetResolver, GenuiConflictError, GenuiValidationError } from "./storage/genui.ts";
 import { queryReadOnlySqlite } from "./storage/readonly-sqlite.ts";
@@ -2666,8 +2668,7 @@ export function createApp(
               agentProfiles: [],
               executorBindings: [],
               accountPools: [],
-              knowledgeSources: [],
-              specChanges: [],
+              specs: [],
               notifications: trimmedNotifications,
               deferredSlices: true,
             };
@@ -2772,8 +2773,7 @@ export function createApp(
             agentProfiles: scoped.agentProfiles ?? [],
             executorBindings: scoped.executorBindings ?? [],
             accountPools: scoped.accountPools ?? [],
-            knowledgeSources: scoped.knowledgeSources ?? [],
-            specChanges: scoped.specChanges ?? [],
+            specs: scoped.specs ?? [],
             notifications: scoped.notifications ?? [],
           };
           const body = Buffer.from(JSON.stringify(deferredPayload), "utf8");
@@ -5336,20 +5336,75 @@ export function createApp(
     }
     return windows ? `${root.toUpperCase()}:\\` : "/";
   };
-  const fileSystemRoot = (c: Context<HostEnv>) => {
+  const specFileSystemRoot = (c: Context<HostEnv>, specId: string, writable: boolean, requestedPath?: string) => {
+    const resolved = host.specs.resolveSpecFsRoot(specId);
+    if (!resolved) throw new FileAccessError(404, "Spec not found");
+    const grant = grantOf(c);
+    if (grant) {
+      if (!visibleSpec(host, grant, resolved.spec)) throw new FileAccessError(404, "Spec not found");
+      if (writable && !grant.capabilities.includes("operate")) {
+        throw new FileAccessError(403, "Device grant does not include Spec write permission", { code: "forbidden" });
+      }
+    }
+    const ap = agentPrincipalOf(c);
+    if (ap) {
+      if (!host.specs.specVisibleToAgent(ap, resolved.spec)) {
+        throw new FileAccessError(403, "Spec is outside this Agent's scope", { code: "agent_scope_forbidden" });
+      }
+      const inSpecFence =
+        ap.scopeFence?.kind === "spec" && (!ap.scopeFence.specId || ap.scopeFence.specId === resolved.spec.id);
+      if (writable && !host.agentAccess.canMutateWorkspace(ap) && !inSpecFence) {
+        throw new FileAccessError(403, "Modifying Spec files is blocked in read-only mode", {
+          code: "agent_scope_forbidden",
+        });
+      }
+    }
+    const cp = companionPrincipalOf(c);
+    if (cp) {
+      if (cp.role !== "main") {
+        throw new FileAccessError(403, "Companion token cannot access Spec files", { code: "agent_scope_forbidden" });
+      }
+      if (resolved.spec.workspaceId) {
+        const wsAccess = host.agentAccess.companionWorkspaceAccessFor(cp, resolved.spec.workspaceId);
+        if (wsAccess === "none" || (writable && (isCompanionPrincipalReadOnly(cp) || wsAccess !== "workspace"))) {
+          throw new FileAccessError(403, "Companion lacks access for this Spec's workspace", {
+            code: "agent_scope_forbidden",
+          });
+        }
+      } else if (writable && isCompanionPrincipalReadOnly(cp)) {
+        throw new FileAccessError(403, "Read-only Companion token cannot modify Spec files", {
+          code: "agent_scope_forbidden",
+        });
+      }
+    }
+    if (resolved.allowedSingleFile && requestedPath !== undefined) {
+      const clean = requestedPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      if (clean !== resolved.allowedSingleFile) {
+        throw new FileAccessError(403, "Single-file Spec restricts access to its primary file", {
+          code: "forbidden",
+        });
+      }
+    }
+    return resolved.rootDir;
+  };
+  const fileSystemRoot = (c: Context<HostEnv>, requestedPath?: string) => {
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, false);
     const companionId = parseCompanionFsWorkspaceId(id);
     if (companionId) return companionFileSystemRoot(c, companionId, false);
+    const specId = parseSpecFsWorkspaceId(id);
+    if (specId) return specFileSystemRoot(c, specId, false, requestedPath);
     return workspaceRoot(c);
   };
-  const writableFileSystemRoot = (c: Context<HostEnv>) => {
+  const writableFileSystemRoot = (c: Context<HostEnv>, requestedPath?: string) => {
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, true);
     const companionId = parseCompanionFsWorkspaceId(id);
     if (companionId) return companionFileSystemRoot(c, companionId, true);
+    const specId = parseSpecFsWorkspaceId(id);
+    if (specId) return specFileSystemRoot(c, specId, true, requestedPath);
     return writableWorkspaceRoot(c);
   };
   const invalidateWorkspaceFiles = (
@@ -5366,8 +5421,14 @@ export function createApp(
     if (reason === "git" || reason === "worktree") {
       invalidateSnapshotCache({ keepExecutorModels: true });
     }
+    const specId = workspaceId ? parseSpecFsWorkspaceId(workspaceId) : null;
+    if (specId) {
+      host.specs.syncSpecFromDisk(specId);
+      return;
+    }
     if (workspaceId && !parseCompanionFsWorkspaceId(workspaceId)) {
       const affectedPaths = host.workspaceWatcher.acknowledgeMutation(workspaceId, paths, reason);
+      host.specs.syncInRepoSpecsForWorkspace(workspaceId, paths);
       repo.delta({
         type: "workspace.changes.dirty",
         workspaceId,
@@ -5472,7 +5533,8 @@ export function createApp(
     return c.json(result.tree);
   });
   app.get("/api/workspaces/:id/file", async (c) => {
-    const content = await readText(fileSystemRoot(c), c.req.query("path") ?? "");
+    const reqPath = c.req.query("path") ?? "";
+    const content = await readText(fileSystemRoot(c, reqPath), reqPath);
     const etag = `"${content.version}"`;
     if (etagMatches(c.req.header("if-none-match"), etag)) {
       return c.body(null, 304, { etag });
@@ -5481,34 +5543,35 @@ export function createApp(
     return c.json(content);
   });
   app.put("/api/workspaces/:id/file", limitBody(FILE_WRITE_BODY_BYTES), async (c) => {
-    const root = writableFileSystemRoot(c);
     const input = FileWriteInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid file write request");
+    const root = writableFileSystemRoot(c, input.data.path);
     c.header("cache-control", "no-store");
     const written = await writeText(root, input.data.path, input.data.text, input.data.expectedVersion);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [written.path]);
     return c.json(written);
   });
   app.delete("/api/workspaces/:id/file", async (c) => {
-    const root = writableFileSystemRoot(c);
+    const reqPath = c.req.query("path") ?? "";
+    const root = writableFileSystemRoot(c, reqPath);
     c.header("cache-control", "no-store");
-    const deleted = await deleteEntry(root, c.req.query("path") ?? "");
+    const deleted = await deleteEntry(root, reqPath);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [deleted.path]);
     return c.json(deleted);
   });
   app.post("/api/workspaces/:id/files/create", limitBody(FILE_WRITE_BODY_BYTES), async (c) => {
-    const root = writableFileSystemRoot(c);
     const input = FileCreateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid create request");
+    const root = writableFileSystemRoot(c, input.data.path);
     c.header("cache-control", "no-store");
     const created = await createEntry(root, input.data.path, input.data.kind, input.data.text);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [created.entry.path]);
     return c.json(created);
   });
   app.post("/api/workspaces/:id/files/rename", limitBody(CONTROL_BODY_BYTES), async (c) => {
-    const root = writableFileSystemRoot(c);
     const input = FileRenameInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid rename request");
+    const root = writableFileSystemRoot(c, input.data.from);
     c.header("cache-control", "no-store");
     const renamed = await renameEntry(root, input.data.from, input.data.to);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [renamed.from, renamed.to]);
@@ -7882,7 +7945,7 @@ export function createApp(
     );
   });
 
-  registerKnowledgeRoutes(app, host, {
+  registerSpecRoutes(app, host, {
     grantOf: (c) => grantOf(c as Context<HostEnv>),
     agentPrincipalOf: (c) => agentPrincipalOf(c as Context<HostEnv>),
     companionPrincipalOf: (c) => companionPrincipalOf(c as Context<HostEnv>),

@@ -121,8 +121,7 @@ const sampleState = {
   reports: [],
   crossQuestions: [],
   worktreeOps: [],
-  specChanges: [],
-  knowledgeSources: [],
+  specs: [],
   computerSessions: [],
 } as unknown as Parameters<typeof buildRamulusEntityIndex>[0];
 

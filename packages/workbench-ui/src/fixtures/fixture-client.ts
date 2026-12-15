@@ -184,6 +184,7 @@ import {
   type PushTokenRegistration,
   parseCompanionFsWorkspaceId,
   parseHistoryQuery,
+  parseSpecFsWorkspaceId,
   parseTimeSpec,
   pendingFollowUps,
   permissionModeAvailable,
@@ -252,7 +253,7 @@ import {
   TOOL_TRICKLE_LINES,
   WIKI_STREAM_SCRIPT,
 } from "./fixture-data.ts";
-import { createFixtureKnowledge } from "./fixture-knowledge.ts";
+import { createFixtureSpecs } from "./fixture-specs.ts";
 
 export interface FixtureClientOptions {
   /** Delay before each request resolves, in ms. Default 120. */
@@ -1437,7 +1438,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       checkedAt: Date.now(),
     };
   };
-  const knowledge = createFixtureKnowledge(state, emit, uid, wait);
+  const fixtureSpecs = createFixtureSpecs(state, emit, uid, wait);
 
   const replace = <T>(list: T[], value: T, same: (x: T) => boolean) => {
     const i = list.findIndex(same);
@@ -5045,8 +5046,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         return null;
       }
       default: {
-        const kRes = knowledge.handleCommand(cmd);
-        if (kRes !== undefined) return kRes;
+        const sRes = fixtureSpecs.handleCommand(cmd);
+        if (sRes !== undefined) return sRes;
         return null;
       }
     }
@@ -5077,6 +5078,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         state.companionFiles[companionId] = files;
       }
       return files;
+    }
+    const specId = parseSpecFsWorkspaceId(workspaceId);
+    if (specId) {
+      return fixtureSpecs.getFilesForSpecId(specId) as FixtureFile[];
     }
     const w = state.workspaces.find((x) => x.id === workspaceId);
     if (!w) throw new HostRequestError(404, "not_found", "找不到这个工作区");
@@ -8492,11 +8497,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         agentProfiles: state.agentProfiles,
         executorBindings: state.executorBindings,
         accountPools: state.accountPools,
-        knowledgeSources: knowledge.sources,
-        specChanges: knowledge.specChanges,
+        specs: fixtureSpecs.specs,
       });
     },
-    knowledge: knowledge.client,
+    specs: fixtureSpecs.client,
     history: fixtureHistoryClient,
     companion: {
       async list(): Promise<CompanionSummary[]> {
@@ -14656,13 +14660,15 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
       const kind: "file" | "dir" = exact?.kind === "dir" || hasChildren ? "dir" : "file";
       const remaining = files.filter((f) => f.path !== p && !f.path.startsWith(prefix));
       const companionId = parseCompanionFsWorkspaceId(workspaceId);
+      const specId = parseSpecFsWorkspaceId(workspaceId);
       if (companionId) state.companionFiles[companionId] = remaining;
+      else if (specId) fixtureSpecs.setFilesForSpecId(specId, remaining);
       else state.files[workspaceId] = remaining;
       return { path: p, kind };
     },
     async readFilePreview(workspaceId, path) {
       await wait();
-      if (!parseCompanionFsWorkspaceId(workspaceId)) workspaceOf(workspaceId);
+      if (!parseCompanionFsWorkspaceId(workspaceId) && !parseSpecFsWorkspaceId(workspaceId)) workspaceOf(workspaceId);
       const p = relPath(path);
       const format = binaryFilePreview(p);
       const f = filesOf(workspaceId).find((x) => x.path === p && x.kind !== "dir");

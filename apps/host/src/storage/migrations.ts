@@ -102,6 +102,9 @@ export function verifyLedger(db: Database.Database, version: number, chain: Map<
     db.prepare("SELECT id, executor, data FROM account_pools LIMIT 0");
     db.prepare("SELECT pool_id, member_id, cooldown_until FROM account_pool_member_health LIMIT 0");
   }
+  if (version >= 33) {
+    db.prepare("SELECT id, scope, workspace_id, status, data FROM specs LIMIT 0");
+  }
 }
 
 export function validateMigrationChain(

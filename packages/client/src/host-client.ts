@@ -109,7 +109,6 @@ import {
   type CustomAcpTestRequest,
   DataPortabilityRoutes,
   DeviceGrant,
-  DocSearchHit,
   EffectiveLibraryPreview,
   ExecutorBinding,
   type ExecutorBindingUpsertInput,
@@ -168,12 +167,6 @@ import {
   type HostWorktreeDiscoverySettingsUpdate,
   type InviteRequest,
   Item,
-  type KnowledgeDomain,
-  KnowledgeHistoryEntry,
-  KnowledgePromotePreview,
-  KnowledgeRoutes,
-  type KnowledgeScope,
-  KnowledgeSource,
   LibraryPluginEntry,
   LibraryPluginProbeResult,
   LibraryRevisionItem,
@@ -257,11 +250,11 @@ import {
   type Snapshot,
   SnapshotDeferredSlices,
   SoftwareStreamEvent,
-  SpecArchivePreview,
-  SpecChange,
-  SpecCommentThread,
-  SpecDocumentView,
-  SpecSourceTree,
+  Spec,
+  SpecFilesResponse,
+  SpecRoutes,
+  type SpecScope,
+  SpecSearchHit,
   SpecValidationReport,
   StepUpPendingChallenge,
   StepUpStartResult,
@@ -908,41 +901,18 @@ export interface AccountPoolsClient {
   clearCooldown(id: string, memberId: string): Promise<AccountPool>;
 }
 
-export interface KnowledgeClient {
-  listSources(domain?: KnowledgeDomain, signal?: AbortSignal): Promise<KnowledgeSource[]>;
+export interface SpecsClient {
+  list(signal?: AbortSignal): Promise<Spec[]>;
+  get(specId: string, signal?: AbortSignal): Promise<Spec>;
+  files(
+    specId: string,
+    options?: { workingCopyWorkspaceId?: string | null; signal?: AbortSignal },
+  ): Promise<SpecFilesResponse>;
+  validate(specId: string, signal?: AbortSignal): Promise<SpecValidationReport>;
   search(
     query: string,
-    options?: {
-      domain?: KnowledgeDomain;
-      scope?: KnowledgeScope;
-      sourceId?: string;
-      limit?: number;
-      signal?: AbortSignal;
-    },
-  ): Promise<DocSearchHit[]>;
-  sourceHistory(sourceId: string, limit?: number, signal?: AbortSignal): Promise<KnowledgeHistoryEntry[]>;
-  promotePreview(
-    sourceId: string,
-    targetWorkspaceId: string,
-    targetSubPath: string,
-    signal?: AbortSignal,
-  ): Promise<KnowledgePromotePreview>;
-  specTree(sourceId: string, signal?: AbortSignal): Promise<SpecSourceTree>;
-  specChange(changeId: string, signal?: AbortSignal): Promise<SpecChange>;
-  specDoc(
-    sourceId: string,
-    relPath: string,
-    options?: { workingCopyWorkspaceId?: string | null; section?: string | null; signal?: AbortSignal },
-  ): Promise<SpecDocumentView>;
-  specValidate(changeId: string, signal?: AbortSignal): Promise<SpecValidationReport>;
-  specArchivePreview(changeId: string, signal?: AbortSignal): Promise<SpecArchivePreview>;
-  specComments(options?: {
-    sourceId?: string;
-    relPath?: string;
-    changeId?: string;
-    onlyOpen?: boolean;
-    signal?: AbortSignal;
-  }): Promise<SpecCommentThread[]>;
+    options?: { scope?: SpecScope; limit?: number; signal?: AbortSignal },
+  ): Promise<SpecSearchHit[]>;
 }
 
 export interface CustomAgentsClient {
@@ -996,7 +966,7 @@ export interface HostClient {
   readonly pools?: AccountPoolsClient;
   readonly computer: ComputerClient;
   readonly browser?: BrowserClient;
-  readonly knowledge?: KnowledgeClient;
+  readonly specs?: SpecsClient;
   readonly history?: HistoryClient;
   readonly companion?: CompanionClient;
   /** Machine-specific. Use directory.clientForHost(key), never the default Host of a merged directory. */
@@ -2707,65 +2677,30 @@ export function createHostClient(options: HostClientOptions): HostClient {
       },
     }),
     context: (signal) => json(ActorContext, Routes.context, { signal: signal ?? null }),
-    knowledge: {
-      listSources: (domain, signal) =>
-        json(
-          z.array(KnowledgeSource),
-          domain ? `${KnowledgeRoutes.sources}?domain=${encodeURIComponent(domain)}` : KnowledgeRoutes.sources,
-          { signal: signal ?? null },
-        ),
-      search: (query, opts) => {
-        const qs = new URLSearchParams({ q: query });
-        if (opts?.domain) qs.set("domain", opts.domain);
-        if (opts?.scope) qs.set("scope", opts.scope);
-        if (opts?.sourceId) qs.set("sourceId", opts.sourceId);
-        if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
-        return json(z.array(DocSearchHit), `${KnowledgeRoutes.search}?${qs.toString()}`, {
-          signal: opts?.signal ?? null,
-        });
-      },
-      sourceHistory: (sourceId, limit, signal) =>
-        json(
-          z.array(KnowledgeHistoryEntry),
-          limit !== undefined
-            ? `${KnowledgeRoutes.sourceHistory(sourceId)}?limit=${encodeURIComponent(String(limit))}`
-            : KnowledgeRoutes.sourceHistory(sourceId),
-          { signal: signal ?? null },
-        ),
-      promotePreview: (sourceId, targetWorkspaceId, targetSubPath, signal) => {
-        const qs = new URLSearchParams({ targetWorkspaceId, targetSubPath });
-        return json(KnowledgePromotePreview, `${KnowledgeRoutes.sourcePromotePreview(sourceId)}?${qs.toString()}`, {
-          signal: signal ?? null,
-        });
-      },
-      specTree: (sourceId, signal) =>
-        json(SpecSourceTree, KnowledgeRoutes.specTree(sourceId), { signal: signal ?? null }),
-      specChange: (changeId, signal) =>
-        json(SpecChange, KnowledgeRoutes.specChange(changeId), { signal: signal ?? null }),
-      specDoc: (sourceId, relPath, opts) => {
-        const qs = new URLSearchParams({ path: relPath });
-        if (opts?.workingCopyWorkspaceId) qs.set("workingCopyWorkspaceId", opts.workingCopyWorkspaceId);
-        if (opts?.section) qs.set("section", opts.section);
-        return json(SpecDocumentView, `${KnowledgeRoutes.specDoc(sourceId)}?${qs.toString()}`, {
-          signal: opts?.signal ?? null,
-        });
-      },
-      specValidate: (changeId, signal) =>
-        json(SpecValidationReport, KnowledgeRoutes.specValidate(changeId), { signal: signal ?? null }),
-      specArchivePreview: (changeId, signal) =>
-        json(SpecArchivePreview, KnowledgeRoutes.specArchivePreview(changeId), { signal: signal ?? null }),
-      specComments: (opts) => {
+    specs: {
+      list: (signal) => json(z.array(Spec), SpecRoutes.specs, { signal: signal ?? null }),
+      get: (specId, signal) => json(Spec, SpecRoutes.spec(specId), { signal: signal ?? null }),
+      files: (specId, opts) => {
         const qs = new URLSearchParams();
-        if (opts?.sourceId) qs.set("sourceId", opts.sourceId);
-        if (opts?.relPath) qs.set("path", opts.relPath);
-        if (opts?.changeId) qs.set("changeId", opts.changeId);
-        if (opts?.onlyOpen) qs.set("open", "1");
+        if (opts?.workingCopyWorkspaceId) qs.set("workingCopyWorkspaceId", opts.workingCopyWorkspaceId);
         const suffix = qs.toString();
         return json(
-          z.array(SpecCommentThread),
-          suffix ? `${KnowledgeRoutes.specComments}?${suffix}` : KnowledgeRoutes.specComments,
-          { signal: opts?.signal ?? null },
+          SpecFilesResponse,
+          suffix ? `${SpecRoutes.specFiles(specId)}?${suffix}` : SpecRoutes.specFiles(specId),
+          {
+            signal: opts?.signal ?? null,
+          },
         );
+      },
+      validate: (specId, signal) =>
+        json(SpecValidationReport, SpecRoutes.specValidate(specId), { signal: signal ?? null }),
+      search: (query, opts) => {
+        const qs = new URLSearchParams({ q: query });
+        if (opts?.scope) qs.set("scope", opts.scope);
+        if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+        return json(z.array(SpecSearchHit), `${SpecRoutes.specSearch}?${qs.toString()}`, {
+          signal: opts?.signal ?? null,
+        });
       },
     },
     history: (() => {

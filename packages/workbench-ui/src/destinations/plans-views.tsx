@@ -17,19 +17,18 @@ import { sortProjects, workspacesOf } from "../model/tree.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
-import { SidebarCollapse, SidebarEmptyCard } from "../shell/SidebarPrimitives.tsx";
+import { SidebarEmptyCard } from "../shell/SidebarPrimitives.tsx";
 import { TreeRow } from "../shell/TreeRow.tsx";
 import type { TabInfo } from "../shell/types.ts";
 import { type PlanSubmission, type PlansSourceFilter, useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
-import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { EntityIdChip } from "../workbench/EntityIdChip.tsx";
 import { agentKey, keyArg, keyType } from "../workbench/keys.ts";
 import { effortLabel } from "../workbench/ModelPicker.tsx";
-import { LaterTag, MobileDestToolbar, RightEmpty } from "./common.tsx";
+import { MobileDestToolbar, RightEmpty, Section, StaticRow } from "./common.tsx";
 import { PlanEditor, scheduleKey, scheduleTime, weekName } from "./plans-editor.tsx";
 import { canManagePlansWorkspace, type PlanInput, PlanMutationStatus, usePlanMutation } from "./plans-mutation.tsx";
 
@@ -238,21 +237,30 @@ function useNewPlan() {
   };
 }
 
-function NewPlan({ workspaceId, iconOnly = false }: { workspaceId?: string; iconOnly?: boolean }) {
+function NewPlan({
+  workspaceId,
+  iconOnly = false,
+  size,
+}: {
+  workspaceId?: string;
+  iconOnly?: boolean;
+  size?: "xs" | "sm";
+}) {
   const t = useT();
   const open = useNewPlan();
   const enabled = usePlanManagement(workspaceId);
+  const cls = iconOnly ? `ibtn${size ? ` ${size}` : ""}` : `btn primary${size ? ` ${size}` : ""}`;
   return (
     <button
       type="button"
-      className={iconOnly ? "ibtn" : "btn primary"}
+      className={cls}
       disabled={!enabled}
       aria-label={t("plans.create")}
       data-tip={t(enabled ? "plans.create" : "plans.createOnly")}
       onClick={() => open(workspaceId ? { workspaceId } : {})}
     >
-      <Icon name="plus" cls="sm" />
-      {iconOnly ? null : t("plans.create")}
+      <Icon name="plus" cls={size === "xs" ? "xs" : "sm"} />
+      {iconOnly ? null : <span>{t("plans.create")}</span>}
     </button>
   );
 }
@@ -269,12 +277,9 @@ function PlansBody() {
   const schedules = useHostTree((s) => s.schedules);
   const companions = useHostTree((s) => s.allCompanions ?? s.companions);
   const sourceFilter = useUi((s) => s.plansSourceFilter);
-  const open = useUi((s) => s.open);
   const sidebarOrder = useUi((s) => s.prefs.sidebarOrder);
   const q = useUi((s) => (s.filter.plans ?? "").trim().toLowerCase());
   const current = useUi((s) => (s.dest === "plans" ? api.activeKey() : null));
-  const isOpen = (id: string) => (q ? true : (open[`plans:${id}`] ?? true));
-  const toggle = (id: string) => api.ui.getState().set((s) => ({ open: { ...s.open, [`plans:${id}`]: !isOpen(id) } }));
   const orderedProjects = useMemo(() => {
     const grouped = new Map<string, typeof workspaces>();
     for (const workspace of workspaces) {
@@ -339,6 +344,35 @@ function PlansBody() {
       );
     });
   }, [locale, companionSchedules, companions, q, sourceFilter, t]);
+
+  const renderScheduleRow = (schedule: Schedule, si: number) => {
+    const state = planState(schedule);
+    const when =
+      schedule.nextAt === null ? t(`plans.state.${state}`) : scheduleTime(schedule.nextAt, schedule.timeZone, locale);
+    const compactWhen =
+      schedule.nextAt === null
+        ? t(`plans.state.${state}`)
+        : formatSidebarPlanTime(locale, schedule.timeZone, schedule.nextAt);
+    const key = scheduleKey(schedule.id);
+    return (
+      <TreeRow
+        key={key}
+        d={0}
+        index={si}
+        leaf
+        cls="sched"
+        title={schedule.title}
+        id={<span className="plans-sb-dot" data-state={state} aria-hidden="true" />}
+        meta={compactWhen}
+        aria={`${schedule.title} · ${cadenceText(schedule, t, locale)} · ${t(`plans.state.${state}`)}`}
+        current={current === key}
+        tabKey={key}
+        tip={`${cadenceText(schedule, t, locale)} · ${when}`}
+        onOpen={() => api.openTab(key, { dest: "plans" })}
+      />
+    );
+  };
+
   if (!rows.length && !companionEntries.length) {
     return (
       <SidebarEmptyCard
@@ -365,161 +399,44 @@ function PlansBody() {
     );
   }
   return (
-    <div className="sb-section">
-      {rows.map(({ project, workspaces: groups }, idx) => {
-        const projectNode = `p:${project.id}`;
-        const pOpen = isOpen(projectNode);
-        const sep = !project.personal && rows[idx - 1]?.project.personal;
-        return (
-          <div
-            key={project.id}
-            className="sb-proj-group"
-            data-personal={project.personal ? "true" : undefined}
-            data-group-sep={sep ? "true" : undefined}
-          >
-            <TreeRow
-              d={0}
-              folder
-              cls={`proj${project.personal ? " is-personal" : ""}`}
-              title={project.name}
-              expandable
-              open={pOpen}
-              onToggle={() => toggle(projectNode)}
-              id={
-                <span className="sb-ic-badge proj-badge" aria-hidden="true">
-                  <ProjectAvatar project={project} workspaces={workspaces} size="md" />
-                </span>
-              }
-              meta={String(groups.reduce((total, { entries }) => total + entries.length, 0))}
-              metaCls="ws-count"
-            />
-            <SidebarCollapse open={pOpen}>
-              {groups.map(({ workspace, entries }) => {
-                const workspaceNode = `w:${workspace.id}`;
-                const wOpen = isOpen(workspaceNode);
-                return (
-                  <div className="sb-ws-group" key={workspace.id}>
-                    <TreeRow
-                      d={1}
-                      folder
-                      cls="ws"
-                      title={workspace.name}
-                      expandable
-                      open={wOpen}
-                      onToggle={() => toggle(workspaceNode)}
-                      id={
-                        <span
-                          className={`sb-ic-badge ws-badge${workspace.role === "home" ? " is-home" : workspace.role === "companion" ? " is-companion" : ""}`}
-                          aria-hidden="true"
-                        >
-                          <WorkspaceAvatar workspace={workspace} size="sm" />
-                        </span>
-                      }
-                      meta={String(entries.length)}
-                      metaCls="ws-count"
-                      tip={workspace.path}
-                      hov={
-                        canManagePlansWorkspace(host, workspace.id) ? (
-                          <NewPlan workspaceId={workspace.id} iconOnly />
-                        ) : null
-                      }
-                    />
-                    <SidebarCollapse open={wOpen}>
-                      {entries.map((schedule, si) => {
-                        const state = planState(schedule);
-                        const when =
-                          schedule.nextAt === null
-                            ? t(`plans.state.${state}`)
-                            : scheduleTime(schedule.nextAt, schedule.timeZone, locale);
-                        const compactWhen =
-                          schedule.nextAt === null
-                            ? when
-                            : formatCompactPlanDate(locale, schedule.timeZone, schedule.nextAt);
-                        const key = scheduleKey(schedule.id);
-                        return (
-                          <TreeRow
-                            key={key}
-                            d={2}
-                            index={si}
-                            folder
-                            leaf
-                            cls="sched"
-                            title={schedule.title}
-                            id={
-                              <span className="sb-ic-badge" aria-hidden="true">
-                                <Icon name="calendarClock" />
-                              </span>
-                            }
-                            meta={compactWhen}
-                            aria={`${schedule.title} · ${cadenceText(schedule, t, locale)} · ${t(`plans.state.${state}`)}`}
-                            current={current === key}
-                            tabKey={key}
-                            tip={`${cadenceText(schedule, t, locale)} · ${when}`}
-                            onOpen={() => api.openTab(key, { dest: "plans" })}
-                          />
-                        );
-                      })}
-                    </SidebarCollapse>
-                  </div>
-                );
-              })}
-            </SidebarCollapse>
-          </div>
-        );
-      })}
-      {companionEntries.length > 0 ? (
-        <div className="sb-proj-group">
-          <TreeRow
-            d={0}
-            folder
-            cls="proj"
-            title={t("plans.filter.companion")}
-            expandable
-            open={isOpen("companion-group")}
-            onToggle={() => toggle("companion-group")}
-            id={
-              <span className="sb-ic-badge" aria-hidden="true">
-                <Icon name="companion" />
-              </span>
-            }
-            meta={String(companionEntries.length)}
-            metaCls="ws-count"
+    <div style={{ paddingBottom: 16 }}>
+      {!q ? (
+        <div className="plans-sb-overview">
+          <StaticRow
+            icon="calendarClock"
+            title={t("plans.title")}
+            meta={String(schedules.length)}
+            current={current === overviewKey}
+            onOpen={() => api.openTab(overviewKey, { dest: "plans" })}
           />
-          <SidebarCollapse open={isOpen("companion-group")}>
-            {companionEntries.map((schedule, si) => {
-              const state = planState(schedule);
-              const when =
-                schedule.nextAt === null
-                  ? t(`plans.state.${state}`)
-                  : scheduleTime(schedule.nextAt, schedule.timeZone, locale);
-              const compactWhen =
-                schedule.nextAt === null ? when : formatCompactPlanDate(locale, schedule.timeZone, schedule.nextAt);
-              const key = scheduleKey(schedule.id);
-              return (
-                <TreeRow
-                  key={key}
-                  d={1}
-                  index={si}
-                  folder
-                  leaf
-                  cls="sched"
-                  title={schedule.title}
-                  id={
-                    <span className="sb-ic-badge" aria-hidden="true">
-                      <Icon name="calendarClock" />
-                    </span>
-                  }
-                  meta={compactWhen}
-                  aria={`${schedule.title} · ${cadenceText(schedule, t, locale)} · ${t(`plans.state.${state}`)}`}
-                  current={current === key}
-                  tabKey={key}
-                  tip={`${cadenceText(schedule, t, locale)} · ${when}`}
-                  onOpen={() => api.openTab(key, { dest: "plans" })}
-                />
-              );
-            })}
-          </SidebarCollapse>
         </div>
+      ) : null}
+      {rows.flatMap(({ project, workspaces: groups }) =>
+        groups.map(({ workspace, entries }) => {
+          const title =
+            project.name && project.name !== workspace.name ? `${project.name} / ${workspace.name}` : workspace.name;
+          return (
+            <Section
+              key={workspace.id}
+              title={title}
+              n={entries.length}
+              action={
+                canManagePlansWorkspace(host, workspace.id) ? (
+                  <span className="plans-sec-add">
+                    <NewPlan workspaceId={workspace.id} iconOnly size="xs" />
+                  </span>
+                ) : undefined
+              }
+            >
+              {entries.map((schedule, si) => renderScheduleRow(schedule, si))}
+            </Section>
+          );
+        }),
+      )}
+      {companionEntries.length > 0 ? (
+        <Section title={t("plans.filter.companion")} n={companionEntries.length}>
+          {companionEntries.map((schedule, si) => renderScheduleRow(schedule, si))}
+        </Section>
       ) : null}
     </div>
   );
@@ -538,7 +455,7 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
   const when =
     schedule.nextAt === null
       ? label
-      : t("plans.nextAt", { time: scheduleTime(schedule.nextAt, schedule.timeZone, locale) });
+      : t("plans.nextAt", { time: formatCompactPlanDate(locale, schedule.timeZone, schedule.nextAt) });
   return (
     <div className="drow">
       <span className="dtile">
@@ -570,7 +487,7 @@ function ScheduleRow({ schedule, recent }: { schedule: Schedule; recent?: WorkRu
           {[cadenceText(schedule, t, locale), where].filter(Boolean).join(" · ")}
         </div>
       </div>
-      <div className="dtrail">{when}</div>
+      <div className="dtrail num">{when}</div>
     </div>
   );
 }
@@ -698,6 +615,38 @@ function RunRow({
   );
 }
 
+const sidebarTimeFmtCache = new Map<string, Intl.DateTimeFormat>();
+const sidebarDayFmtCache = new Map<string, Intl.DateTimeFormat>();
+function formatSidebarPlanTime(locale: string, timeZone: string | undefined, ts: number): string {
+  const diff = ts - Date.now();
+  const key = `${locale}|${timeZone ?? ""}`;
+  if (diff >= -3_600_000 && diff < 86_400_000) {
+    let fmt = sidebarTimeFmtCache.get(key);
+    if (!fmt) {
+      if (sidebarTimeFmtCache.size > 32) sidebarTimeFmtCache.clear();
+      fmt = new Intl.DateTimeFormat(locale, {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        ...(timeZone ? { timeZone } : {}),
+      });
+      sidebarTimeFmtCache.set(key, fmt);
+    }
+    return fmt.format(ts);
+  }
+  let fmt = sidebarDayFmtCache.get(key);
+  if (!fmt) {
+    if (sidebarDayFmtCache.size > 32) sidebarDayFmtCache.clear();
+    fmt = new Intl.DateTimeFormat(locale, {
+      month: "short",
+      day: "numeric",
+      ...(timeZone ? { timeZone } : {}),
+    });
+    sidebarDayFmtCache.set(key, fmt);
+  }
+  return fmt.format(ts);
+}
+
 const compactDateFmtCache = new Map<string, Intl.DateTimeFormat>();
 function formatCompactPlanDate(locale: string, timeZone: string | undefined, ts: number): string {
   const key = `${locale}|${timeZone ?? ""}`;
@@ -745,6 +694,7 @@ function Overview() {
   const connection = useHostTree((s) => s.connection);
   const localConnection = hostSources?.find((src) => src.local)?.connection ?? connection;
   const sourceFilter = useUi((s) => s.plansSourceFilter);
+  const pendingSubmissions = useUi((s) => s.planSubmissions);
   const setSourceFilter = (plansSourceFilter: PlansSourceFilter) =>
     api.ui.getState().set(() => ({ plansSourceFilter }));
   const storeCap = useHostTree((s) => s.capacity ?? null);
@@ -893,6 +843,86 @@ function Overview() {
     return { all: byScope.length, enabled, paused, failed };
   }, [latest, matchesSourceAndHost, schedules]);
 
+  const hasCompanionItems = useMemo(
+    () => schedules.some((s) => isCompanionSchedule(s)) || runs.some((r) => isCompanionRun(r)),
+    [runs, schedules],
+  );
+  const hasPendingSubmissions = useMemo(
+    () =>
+      Object.values(pendingSubmissions).some((req) => workspaces.some((workspace) => workspace.id === req.workspaceId)),
+    [pendingSubmissions, workspaces],
+  );
+  const isCompletelyEmpty =
+    schedules.length === 0 &&
+    queue.length === 0 &&
+    !hasPendingSubmissions &&
+    sourceFilter === "all" &&
+    hostFilter === null;
+  const showSourceFilter = hasCompanionItems || sourceFilter !== "all";
+  const showHostFilter = hostCards.length > 1 || hostFilter !== null;
+  const activeHostCard = hostFilter ? (hostCards.find((c) => c.id === hostFilter) ?? null) : null;
+
+  const openHostMenu = (anchor: HTMLElement) => {
+    const formatHostSub = (c: (typeof hostCards)[number]) => {
+      const parts: string[] = [];
+      if (c.used !== null) {
+        parts.push(
+          c.limit !== null
+            ? t("plans.capacitySlots", { used: c.used, limit: c.limit })
+            : t("plans.capacityActive", { used: c.used }),
+        );
+      }
+      if (c.queued) parts.push(t("plans.capacityQueued", { n: c.queued }));
+      if (!c.online) parts.push(t("conn.deviceOffline"));
+      return parts.join(" · ") || undefined;
+    };
+    api.overlays.menu(anchor, [
+      {
+        label: t("plans.filterHostAll"),
+        icon: "globe",
+        checked: hostFilter === null,
+        run: () => setHostFilter(null),
+      },
+      { sep: true },
+      ...hostCards.map((c) => {
+        const sub = formatHostSub(c);
+        return {
+          label: c.name,
+          icon: "server" as const,
+          ...(sub ? { sub } : {}),
+          checked: hostFilter === c.id,
+          run: () => setHostFilter(hostFilter === c.id ? null : c.id),
+        };
+      }),
+    ]);
+  };
+
+  if (isCompletelyEmpty) {
+    return (
+      <PullToRefresh
+        className="plans-ptr-empty"
+        onRefresh={async () => {
+          await host.recheck?.();
+        }}
+        onHaptic={(cue) => triggerHaptic(api.platform, api.ui, cue)}
+      >
+        <div className="stage-empty plans-empty-stage">
+          <EmptyState
+            surface="stage"
+            scene="plans"
+            title={t("plans.none")}
+            body={
+              activeConnection !== "live"
+                ? t(activeConnection === "connecting" ? "plans.loading" : "plans.unavailable")
+                : t("plans.noneHint")
+            }
+            actions={<NewPlan />}
+          />
+        </div>
+      </PullToRefresh>
+    );
+  }
+
   return (
     <PullToRefresh
       onRefresh={async () => {
@@ -952,68 +982,63 @@ function Overview() {
           <h1>{t("plans.title")}</h1>
           {tier !== "mobile" ? (
             <div className="acts">
-              <NewPlan />
+              <NewPlan size="sm" />
             </div>
           ) : null}
         </div>
-        <p className="lead">{t("plans.lead")}</p>
-        <fieldset
-          className="plans-source-bar"
-          aria-label={t("plans.filter")}
-          style={{ border: 0, margin: 0, padding: 0 }}
-        >
-          <div className="seg plans-segment">
-            {(["all", "workbench", "companion"] as const).map((src) => (
-              <button
-                key={src}
-                type="button"
-                aria-pressed={sourceFilter === src}
-                onClick={() => {
-                  triggerHaptic(api.platform, api.ui, "selection");
-                  setSourceFilter(src);
-                }}
+        {showSourceFilter || showHostFilter ? (
+          <div className="plans-toolbar">
+            {showSourceFilter ? (
+              <fieldset
+                className="plans-source-bar"
+                aria-label={t("plans.filter")}
+                style={{ border: 0, margin: 0, padding: 0 }}
               >
-                {t(`plans.filter.${src}`)}
+                <div className="seg plans-segment">
+                  {(["all", "workbench", "companion"] as const).map((src) => (
+                    <button
+                      key={src}
+                      type="button"
+                      aria-pressed={sourceFilter === src}
+                      onClick={() => {
+                        triggerHaptic(api.platform, api.ui, "selection");
+                        setSourceFilter(src);
+                      }}
+                    >
+                      {t(`plans.filter.${src}`)}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+            {showHostFilter ? (
+              <button
+                type="button"
+                className={`plans-cap-pill plans-host-trigger${hostFilter !== null ? " is-active" : ""}`}
+                aria-haspopup="menu"
+                aria-label={t("plans.capacityStrip")}
+                onClick={(ev) => openHostMenu(ev.currentTarget)}
+              >
+                <span
+                  className={`plans-cap-dot${activeHostCard ? (activeHostCard.online ? " is-ok" : " is-off") : hostCards.some((c) => c.online) ? " is-ok" : " is-off"}`}
+                  aria-hidden="true"
+                />
+                <span className="ell">{activeHostCard ? activeHostCard.name : t("plans.filterHostAll")}</span>
+                {activeHostCard && activeHostCard.used !== null ? (
+                  <span className="num dim">
+                    {activeHostCard.limit !== null
+                      ? t("plans.capacitySlots", { used: activeHostCard.used, limit: activeHostCard.limit })
+                      : t("plans.capacityActive", { used: activeHostCard.used })}
+                  </span>
+                ) : null}
+                <Icon name="down" cls="xs" />
               </button>
-            ))}
+            ) : null}
           </div>
-        </fieldset>
+        ) : null}
         {activeConnection !== "live" && (
           <p className="empty-note">{t(activeConnection === "connecting" ? "plans.loading" : "plans.unavailable")}</p>
         )}
-        {hostCards.length > 0 && (tier !== "mobile" || hostCards.length > 1 || hostFilter !== null) ? (
-          <section className="plans-capacity-strip" aria-label={t("plans.capacityStrip")}>
-            <button
-              type="button"
-              className={`plans-cap-pill${hostFilter === null ? " is-active" : ""}`}
-              aria-pressed={hostFilter === null}
-              onClick={() => setHostFilter(null)}
-            >
-              <span>{t("plans.filterHostAll")}</span>
-            </button>
-            {hostCards.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className={`plans-cap-pill${hostFilter === c.id ? " is-active" : ""}${!c.online ? " is-off" : ""}`}
-                aria-pressed={hostFilter === c.id}
-                onClick={() => setHostFilter(hostFilter === c.id ? null : c.id)}
-              >
-                <span className={`plans-cap-dot${c.online ? " is-ok" : " is-off"}`} aria-hidden="true" />
-                <b>{c.name}</b>
-                {c.used !== null ? (
-                  <span className="mono">
-                    {c.limit !== null
-                      ? t("plans.capacitySlots", { used: c.used, limit: c.limit })
-                      : t("plans.capacityActive", { used: c.used })}
-                  </span>
-                ) : null}
-                {c.queued ? <span>· {t("plans.capacityQueued", { n: c.queued })}</span> : null}
-                {c.platform ? <span className="dim mono">{c.platform}</span> : null}
-              </button>
-            ))}
-          </section>
-        ) : null}
         <PendingPlanResults />
         <h2 className="dsec">
           {t("plans.automations")} <span className="n">{filteredSchedules.length}</span>
@@ -1040,8 +1065,6 @@ function Overview() {
             </div>
           </>
         ) : null}
-        <h2 className="dsec">{t("plans.materials")}</h2>
-        <EmptyState surface="section" scene="files" title={t("plans.materialState")} badge={<LaterTag />} />
       </div>
     </PullToRefresh>
   );
@@ -1156,12 +1179,11 @@ function ScheduleFacts({ schedule }: { schedule: Schedule }) {
         <dd>
           {cadenceText(schedule, t, locale)}
           <small>
-            {schedule.timeZone}
             {schedule.nextAt !== null
-              ? ` · ${t("plans.nextAt", {
-                  time: scheduleTime(schedule.nextAt, schedule.timeZone, locale),
-                })}`
-              : ""}
+              ? t("plans.nextAt", {
+                  time: formatCompactPlanDate(locale, schedule.timeZone, schedule.nextAt),
+                })
+              : schedule.timeZone}
           </small>
         </dd>
       </div>
@@ -1282,31 +1304,29 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
       <div className="head-row">
         <h1>{schedule.title}</h1>
         <div className="acts plans-actions">
-          <span className="sw-l">
-            <span aria-hidden="true">{t(schedule.enabled ? "plans.state.enabled" : "plans.state.paused")}</span>
-            <button
-              type="button"
-              className="switch"
-              role="switch"
-              aria-checked={schedule.enabled}
-              disabled={!editable || (!schedule.enabled && !schedule.executionAuthorized)}
-              aria-label={t(schedule.enabled ? "plans.pause" : "plans.enable")}
-              onClick={() => void mutation.submit({ type: "schedule.enable", ...base, enabled: !schedule.enabled })}
-            />
-          </span>
           <button
             type="button"
-            className="btn"
+            className="switch"
+            role="switch"
+            aria-checked={schedule.enabled}
+            disabled={!editable || (!schedule.enabled && !schedule.executionAuthorized)}
+            aria-label={t(schedule.enabled ? "plans.pause" : "plans.enable")}
+            data-tip={t(schedule.enabled ? "plans.pause" : "plans.enable")}
+            onClick={() => void mutation.submit({ type: "schedule.enable", ...base, enabled: !schedule.enabled })}
+          />
+          <button
+            type="button"
+            className="btn sm"
             disabled={mutation.locked || !canRun || !schedule.enabled || !schedule.executionAuthorized}
             title={canRun ? undefined : t("plans.runScope")}
             onClick={() => void mutation.submit({ type: "schedule.run", ...base })}
           >
-            <Icon name="play" cls="sm" />
-            {t("plans.runOnce")}
+            <Icon name="play" cls="xs" />
+            <span>{t("plans.runOnce")}</span>
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn sm"
             disabled={!editable}
             onClick={() => {
               if (schedule.target.kind === "companion_trigger") {
@@ -1331,7 +1351,7 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
           </button>
           <button
             type="button"
-            className="ibtn"
+            className="ibtn sm"
             aria-label={t("common.more")}
             aria-haspopup="menu"
             disabled={!editable}
@@ -1357,7 +1377,7 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
               ])
             }
           >
-            <Icon name="more" />
+            <Icon name="more" cls="sm" />
           </button>
         </div>
       </div>
@@ -1382,10 +1402,11 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
       )}
       <PlanMutationStatus mutation={mutation} />
       <ScheduleFacts schedule={schedule} />
-      {schedule.target.kind !== "companion_trigger" ? (
-        <Disclosure variant="card" className="plans-instructions" summary={t("plans.instructions")}>
+      {schedule.target.kind !== "companion_trigger" && schedule.target.text.trim() ? (
+        <section className="plans-prompt-card" aria-label={t("plans.instructions")}>
+          <div className="plans-prompt-label">{t("plans.instructions")}</div>
           <p>{schedule.target.text}</p>
-        </Disclosure>
+        </section>
       ) : null}
       <h2 className="dsec">
         {t("plans.planRecords")} <span className="n">{runs.length}</span>
@@ -1399,7 +1420,6 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
       ) : (
         <p className="empty-note">{t("plans.noRuns")}</p>
       )}
-      <p className="note">{t("plans.runsNote")}</p>
     </div>
   );
 }
@@ -1407,6 +1427,7 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
 function RunDetail({ run }: { run: WorkRun }) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const host = useHostStore();
   const where = useWhere(run.workspaceId, run.companionId);
   const manage = usePlanManagement(run.workspaceId);
@@ -1429,7 +1450,11 @@ function RunDetail({ run }: { run: WorkRun }) {
   const cancellable = run.status === "queued" || resumable || run.status === "starting" || run.status === "running";
   const unresolvedUnknown = run.status === "unknown" && run.releasedAt === null;
   const releasable = manage && unresolvedUnknown;
-  const timestamps = [
+  const primaryTimestamps = [
+    ["plans.runStarted", run.startedAt ?? run.scheduledAt ?? run.createdAt],
+    ["plans.runEnded", run.endedAt],
+  ] as const;
+  const detailedTimestamps = [
     ["plans.runSubmitted", run.createdAt],
     ["plans.runScheduled", run.scheduledAt],
     ["plans.runMissedThrough", run.missedThroughAt],
@@ -1456,30 +1481,30 @@ function RunDetail({ run }: { run: WorkRun }) {
           {agent && (
             <button
               type="button"
-              className="btn"
+              className="btn sm"
               onClick={() => api.openTab(agentKey(agent.id), { dest: "workbench", beside: true })}
             >
-              <Icon name="arrowR" cls="sm" />
-              {t("plans.openAgent")}
+              <Icon name="arrowR" cls="xs" />
+              <span>{t("plans.openAgent")}</span>
             </button>
           )}
           {resumable && (
             <button
               type="button"
-              className="btn primary"
+              className="btn primary sm"
               disabled={mutation.locked || !canRun}
               aria-busy={mutation.locked || undefined}
               title={canRun ? undefined : t("plans.runScope")}
               onClick={() => void mutation.submit({ type: "workRun.resume", ...base })}
             >
               {mutation.locked ? <span className="spin" /> : <Icon name="play" cls="xs" />}
-              {t("plans.resumeRun")}
+              <span>{t("plans.resumeRun")}</span>
             </button>
           )}
           {cancellable && (
             <button
               type="button"
-              className="btn danger"
+              className="btn danger sm"
               disabled={mutation.locked || !canStop}
               title={canStop ? undefined : t("plans.stopScope")}
               onClick={() =>
@@ -1491,31 +1516,31 @@ function RunDetail({ run }: { run: WorkRun }) {
               }
             >
               <Icon name="stop" cls="xs" />
-              {t(run.turnId ? "plans.stopRun" : "plans.cancelRun")}
+              <span>{t(run.turnId ? "plans.stopRun" : "plans.cancelRun")}</span>
             </button>
           )}
           {releasable && run.agentId && (
             <button
               type="button"
-              className="btn"
+              className="btn sm"
               disabled={mutation.locked || unknownActions.busy}
               aria-busy={unknownActions.checking || undefined}
               onClick={() => void unknownActions.checkUnknown()}
             >
               {unknownActions.checking ? <span className="spin" /> : null}
-              {t(unknownActions.checking ? "recovery.checking" : "recovery.check")}
+              <span>{t(unknownActions.checking ? "recovery.checking" : "recovery.check")}</span>
             </button>
           )}
           {releasable && (
             <button
               type="button"
-              className="btn primary"
+              className="btn primary sm"
               disabled={mutation.locked || unknownActions.busy}
               aria-busy={unknownActions.dismissing || undefined}
               onClick={() => void unknownActions.dismissUnknown()}
             >
               {unknownActions.dismissing ? <span className="spin" /> : <Icon name="check" cls="xs" />}
-              {t(run.agentId ? "plans.dismissUnknown" : "plans.releaseRun")}
+              <span>{t(run.agentId ? "plans.dismissUnknown" : "plans.releaseRun")}</span>
             </button>
           )}
         </div>
@@ -1525,7 +1550,7 @@ function RunDetail({ run }: { run: WorkRun }) {
       {run.releasedAt !== null && <p className="notice">{t("plans.released")}</p>}
       {!mutation.live && <p className="empty-note">{t("plans.unavailable")}</p>}
       <PlanMutationStatus mutation={mutation} />
-      <dl className="facts plans-run-data">
+      <dl className="facts plans-facts">
         <div>
           <dt>{t("plans.trigger")}</dt>
           <dd>
@@ -1543,50 +1568,13 @@ function RunDetail({ run }: { run: WorkRun }) {
             )}
           </dd>
         </div>
-        <div>
-          <dt>{t("plans.number")}</dt>
-          <dd>
-            <EntityIdChip
-              icon="plan"
-              label={shortenIdentifier(unscopeIdentifier(run.id), 16)}
-              rawId={unscopeIdentifier(run.id)}
-              copyable
-            />
-          </dd>
-        </div>
-        {run.commandId && (
-          <div>
-            <dt>{t("plans.command")}</dt>
-            <dd>
-              <EntityIdChip
-                icon="command"
-                label={shortenIdentifier(unscopeIdentifier(run.commandId), 16)}
-                rawId={unscopeIdentifier(run.commandId)}
-                copyable
-              />
-            </dd>
-          </div>
-        )}
-        {run.turnId && (
-          <div>
-            <dt>{t("plans.turn")}</dt>
-            <dd>
-              <EntityIdChip
-                icon="session"
-                label={shortenIdentifier(unscopeIdentifier(run.turnId), 16)}
-                rawId={unscopeIdentifier(run.turnId)}
-                copyable
-              />
-            </dd>
-          </div>
-        )}
-        {timestamps.map(([key, time]) =>
+        {primaryTimestamps.map(([key, time]) =>
           time === null ? null : (
             <div key={key}>
               <dt>{t(key)}</dt>
               <dd>
-                <time className="mono" dateTime={new Date(time).toISOString()}>
-                  {new Date(time).toISOString()}
+                <time className="num" dateTime={new Date(time).toISOString()} title={new Date(time).toISOString()}>
+                  {formatShortDateTime(locale, time)}
                 </time>
               </dd>
             </div>
@@ -1594,6 +1582,57 @@ function RunDetail({ run }: { run: WorkRun }) {
         )}
       </dl>
       <Disclosure variant="card" className="plans-instructions" summary={t("plans.raw")}>
+        <dl className="facts plans-run-data plans-run-meta-inner">
+          <div>
+            <dt>{t("plans.number")}</dt>
+            <dd>
+              <EntityIdChip
+                icon="plan"
+                label={shortenIdentifier(unscopeIdentifier(run.id), 16)}
+                rawId={unscopeIdentifier(run.id)}
+                copyable
+              />
+            </dd>
+          </div>
+          {run.commandId && (
+            <div>
+              <dt>{t("plans.command")}</dt>
+              <dd>
+                <EntityIdChip
+                  icon="command"
+                  label={shortenIdentifier(unscopeIdentifier(run.commandId), 16)}
+                  rawId={unscopeIdentifier(run.commandId)}
+                  copyable
+                />
+              </dd>
+            </div>
+          )}
+          {run.turnId && (
+            <div>
+              <dt>{t("plans.turn")}</dt>
+              <dd>
+                <EntityIdChip
+                  icon="session"
+                  label={shortenIdentifier(unscopeIdentifier(run.turnId), 16)}
+                  rawId={unscopeIdentifier(run.turnId)}
+                  copyable
+                />
+              </dd>
+            </div>
+          )}
+          {detailedTimestamps.map(([key, time]) =>
+            time === null ? null : (
+              <div key={key}>
+                <dt>{t(key)}</dt>
+                <dd>
+                  <time className="mono" dateTime={new Date(time).toISOString()}>
+                    {new Date(time).toISOString()}
+                  </time>
+                </dd>
+              </div>
+            ),
+          )}
+        </dl>
         <pre>{JSON.stringify(run, null, 2)}</pre>
       </Disclosure>
     </div>

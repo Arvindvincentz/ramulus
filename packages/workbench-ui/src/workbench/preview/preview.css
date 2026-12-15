@@ -21,6 +21,21 @@
 .file-preview .fv-head > .btn {
   flex: none;
 }
+.file-preview .fv-head.is-embedded {
+  background: transparent;
+  padding-inline: 16px;
+}
+.file-preview .fv-embedded-lead {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.file-preview .fv-embedded-lead::-webkit-scrollbar {
+  display: none;
+}
 .fv-slot {
   display: inline-flex;
   align-items: center;

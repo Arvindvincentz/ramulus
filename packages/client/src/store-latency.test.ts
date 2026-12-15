@@ -28,8 +28,7 @@ const emptySlices: SnapshotDeferredSlices = {
   vaultCredentials: [],
   agentProfiles: [],
   executorBindings: [],
-  knowledgeSources: [],
-  specChanges: [],
+  specs: [],
   notifications: [],
 };
 const notification = NotificationRecord.parse({

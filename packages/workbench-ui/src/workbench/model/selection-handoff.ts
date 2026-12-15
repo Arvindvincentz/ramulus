@@ -4,7 +4,13 @@
 // - Delivers structured snippet materials without duplicating chips or spawning orphan drafts,
 //   supports stay-in-file batch collection and inline Quick Ask for live Agents.
 import type { EditorState } from "@codemirror/state";
-import { type Agent, isActiveAgentState, parseCompanionFsWorkspaceId, parseHostFsWorkspaceId } from "@ramulus/core";
+import {
+  type Agent,
+  isActiveAgentState,
+  parseCompanionFsWorkspaceId,
+  parseHostFsWorkspaceId,
+  parseSpecFsWorkspaceId,
+} from "@ramulus/core";
 import { useSyncExternalStore } from "react";
 import { runCommand } from "../../host.tsx";
 import type { T } from "../../i18n.tsx";
@@ -431,6 +437,7 @@ export function buildSnippetMaterialFromSelection(
       sel.sourceWorkspaceId !== targetWorkspaceId &&
       !parseHostFsWorkspaceId(sel.sourceWorkspaceId) &&
       !parseCompanionFsWorkspaceId(sel.sourceWorkspaceId) &&
+      !parseSpecFsWorkspaceId(sel.sourceWorkspaceId) &&
       sel.sourceBranch,
   );
   const ext = sel.lang ?? (sel.path.includes(".") ? (sel.path.split(".").pop()?.toLowerCase() ?? null) : null);
@@ -478,8 +485,10 @@ export function resolveHandoffTargets(
   const t = api.t;
 
   const companionId = parseCompanionFsWorkspaceId(sourceWorkspaceId);
+  const specId = parseSpecFsWorkspaceId(sourceWorkspaceId);
   const hostFs = parseHostFsWorkspaceId(sourceWorkspaceId);
   const allCompanions = (hostState.allCompanions ?? hostState.companions ?? []).filter((p) => p.status !== "archived");
+  const specOwner = specId ? (hostState.specs ?? []).find((sp) => sp.id === specId) : undefined;
 
   // Companion workspace files default directly to their owning Companion.
   if (companionId) {
@@ -503,10 +512,22 @@ export function resolveHandoffTargets(
 
   const targetWsId = hostFs
     ? hostFsDraftWorkspace(api, sourceWorkspaceId)
-    : (() => {
-        const w = hostState.workspaces.find((x) => x.id === sourceWorkspaceId);
-        return w && !w.archived ? w.id : null;
-      })();
+    : specId
+      ? (() => {
+          if (specOwner?.workspaceId) {
+            const linked = hostState.workspaces.find((x) => x.id === specOwner.workspaceId && !x.archived);
+            if (linked) return linked.id;
+          }
+          if (uiState.ws) {
+            const active = hostState.workspaces.find((x) => x.id === uiState.ws && !x.archived);
+            if (active) return active.id;
+          }
+          return hostState.workspaces.find((x) => !x.archived)?.id ?? null;
+        })()
+      : (() => {
+          const w = hostState.workspaces.find((x) => x.id === sourceWorkspaceId);
+          return w && !w.archived ? w.id : null;
+        })();
 
   if (!targetWsId) {
     return { targets: [], defaultTarget: null, adjacentTabKey: null, targetWorkspaceId: null };
@@ -590,6 +611,14 @@ export function resolveHandoffTargets(
     }
   }
 
+  // 1b. Linked Agents on the owning Spec (e.g. active Revision / Implementation / Reviewer sessions)
+  if (specOwner?.linkedAgentIds.length) {
+    for (const linkedId of [...specOwner.linkedAgentIds].reverse()) {
+      const ag = agentsById.get(linkedId);
+      if (ag) pushAgent(ag);
+    }
+  }
+
   // 2. Other open Agent & Draft tabs in the current workbench group
   for (const key of openTabKeys) {
     if (key.startsWith("agent:")) {
@@ -654,6 +683,14 @@ export function resolveHandoffTargets(
   // (b) Adjacent split-pane Agent or Draft
   const adjacentTarget = targets.find((x) => (x.kind === "agent" || x.kind === "draft") && x.inAdjacentPane) ?? null;
 
+  // (b2) Explicitly linked Agent on the owning Spec (most recent first)
+  const specLinkedTarget = specOwner?.linkedAgentIds.length
+    ? (() => {
+        const linkedSet = new Set(specOwner.linkedAgentIds);
+        return targets.find((x) => x.kind === "agent" && linkedSet.has(x.agentId)) ?? null;
+      })()
+    : null;
+
   // (c) Open tab Agent or Draft in same workspace
   const openTarget =
     targets.find((x) => x.kind === "agent" && x.inOpenTab && !x.crossWorktree) ??
@@ -670,7 +707,8 @@ export function resolveHandoffTargets(
         (isActiveAgentState(x.state) || now - (agentsById.get(x.agentId)?.updatedAt ?? 0) <= RECENT_AGENT_DEFAULT_MS),
     ) ?? null;
 
-  const defaultTarget = remembered ?? adjacentTarget ?? openTarget ?? recentWarmAgent ?? newAgentTarget;
+  const defaultTarget =
+    remembered ?? adjacentTarget ?? specLinkedTarget ?? openTarget ?? recentWarmAgent ?? newAgentTarget;
 
   return {
     targets,
