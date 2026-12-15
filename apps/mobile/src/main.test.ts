@@ -188,7 +188,27 @@ describe("@ramulus/mobile", () => {
       expect(setStyle).toHaveBeenCalledWith({ style: "LIGHT" });
     });
 
-    it("keeps syncMobileStatusBar backward-compatible", async () => {
+    it("keeps syncMobileStatusBar backward-compatible and prefers RamulusNativeChrome without letting SystemBars clobber decorView", async () => {
+      const setAppearance = vi.fn(async () => ({ resolved: "light" as const }));
+      const sysSetStyle = vi.fn(async () => {});
+      setCapacitorPlugins({
+        RamulusNativeChrome: { setAppearance, setSystemChrome: vi.fn(async () => {}) },
+        SystemBars: { setStyle: sysSetStyle },
+      });
+
+      await expect(syncMobileStatusBar("system")).resolves.toBe("light");
+      expect(setAppearance).toHaveBeenCalledWith({ appearance: "system" });
+      expect(sysSetStyle).not.toHaveBeenCalled();
+
+      // Even when RamulusNativeChrome only exposes setSystemChrome, never fall through to SystemBars.setStyle()
+      setCapacitorPlugins({
+        RamulusNativeChrome: { setSystemChrome: vi.fn(async () => {}) },
+        SystemBars: { setStyle: sysSetStyle },
+      });
+      await expect(syncMobileStatusBar("dark")).resolves.toBe("dark");
+      expect(sysSetStyle).not.toHaveBeenCalled();
+
+      // Pure fallback when first-party RamulusNativeChrome is absent
       const setStyle = vi.fn(async () => {});
       setCapacitorPlugins({ StatusBar: { setStyle } });
 

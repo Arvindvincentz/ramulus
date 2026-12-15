@@ -218,6 +218,10 @@ export interface RamulusNativeAccessibilityPayload {
 
 export interface RamulusNativeChromePlugin {
   getSafeAreaInsets?(): Promise<CapacitorSafeAreaPayload>;
+  setAppearance?(options: {
+    appearance: WindowAppearance;
+    bgColor?: string;
+  }): Promise<{ resolved?: ResolvedWindowAppearance } | void>;
   setSystemChrome?(options: SystemChromeOptions): Promise<void>;
   getAccessibilityPreferences?(): Promise<RamulusNativeAccessibilityPayload>;
   addListener?(eventName: "safeAreaChanged", listenerFunc: (payload: CapacitorSafeAreaPayload) => void): ListenerResult;
@@ -675,8 +679,31 @@ async function mediaResultToFile(
   return null;
 }
 
-/** Syncs native SystemBars / StatusBar icon polarity with the Workbench light/dark theme when available. */
-export async function syncMobileStatusBar(appearance: WindowAppearance = "system"): Promise<ResolvedWindowAppearance> {
+/** Syncs native window/SystemBars appearance polarity with the Workbench light/dark/system preference. */
+export async function syncMobileStatusBar(
+  appearance: WindowAppearance = "system",
+  bgColor?: string,
+): Promise<ResolvedWindowAppearance> {
+  const nativeChrome = getBridgePlugin("RamulusNativeChrome");
+  if (nativeChrome?.setAppearance) {
+    try {
+      const result = await nativeChrome.setAppearance({
+        appearance,
+        ...(bgColor ? { bgColor } : {}),
+      });
+      if (result && (result.resolved === "light" || result.resolved === "dark")) {
+        return result.resolved;
+      }
+      return resolveAppearance(appearance);
+    } catch {
+      // Fall through when native setAppearance is unavailable.
+    }
+  }
+  // When first-party RamulusNativeChrome owns system chrome, avoid calling Capacitor's built-in
+  // SystemBars.setStyle(), which resets Android decorView backgroundColor back to OS windowBackground.
+  if (nativeChrome?.setSystemChrome) {
+    return resolveAppearance(appearance);
+  }
   const resolved = resolveAppearance(appearance);
   const style = resolved === "dark" ? "DARK" : "LIGHT";
   try {

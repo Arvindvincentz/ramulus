@@ -1,5 +1,6 @@
 package dev.ramulus.mobile;
 
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.view.RoundedCorner;
@@ -68,13 +69,26 @@ public class RamulusNativeChromePlugin extends Plugin {
   private boolean listenersInstalled = false;
   private WebViewListener webViewListener;
 
+  private String lastAppearanceMode = "system";
+  private String lastResolvedAppearance = null;
+  private String lastStatusBarHex = null;
+  private String lastNavBarHex = null;
+  private boolean lastOverlay = true;
+  private Boolean lastHidden = null;
+  private boolean hasAppliedChrome = false;
+
   @Override
   public void load() {
     super.load();
     getBridge().executeOnMainThread(() -> {
-      configureEdgeToEdge(getActivity().getWindow());
+      Window window = getActivity().getWindow();
+      configureEdgeToEdge(window);
       configureWebView(getBridge().getWebView());
       installWindowInsetsOwnership();
+      // Re-assert after Capacitor's built-in SystemBars/StatusBar plugins finish startup main-thread work.
+      if (window != null) {
+        window.getDecorView().post(this::applyCurrentSystemChrome);
+      }
     });
   }
 
@@ -87,6 +101,9 @@ public class RamulusNativeChromePlugin extends Plugin {
         public void onPageCommitVisible(WebView view, String url) {
           super.onPageCommitVisible(view, url);
           configureWebView(view);
+          if (hasAppliedChrome) {
+            applyCurrentSystemChrome();
+          }
           injectSafeAreaCssVars(
             safeTop,
             safeRight,
@@ -107,8 +124,31 @@ public class RamulusNativeChromePlugin extends Plugin {
     getBridge().executeOnMainThread(() -> {
       configureWebView(getBridge().getWebView());
       installWindowInsetsOwnership();
+      if (hasAppliedChrome) {
+        applyCurrentSystemChrome();
+      }
       ViewCompat.requestApplyInsets(getActivity().getWindow().getDecorView());
     });
+  }
+
+  @Override
+  protected void handleOnResume() {
+    super.handleOnResume();
+    if (hasAppliedChrome) {
+      scheduleChromeReassert();
+    }
+  }
+
+  @Override
+  protected void handleOnConfigurationChanged(Configuration newConfig) {
+    super.handleOnConfigurationChanged(newConfig);
+    if ("system".equalsIgnoreCase(lastAppearanceMode)) {
+      lastResolvedAppearance = isSystemDarkMode(newConfig) ? "dark" : "light";
+    }
+    // Capacitor's SystemBars and StatusBarPlugin reset bar polarity and decorView windowBackground
+    // inside their own handleOnConfigurationChanged hooks (unordered HashMap iteration). Re-assert
+    // immediately AND post to the next UI queue turn so RamulusNativeChrome strictly wins last.
+    scheduleChromeReassert();
   }
 
   @Override
@@ -158,44 +198,115 @@ public class RamulusNativeChromePlugin extends Plugin {
   }
 
   @PluginMethod
+  public void setAppearance(PluginCall call) {
+    final String rawMode = call.getString("appearance", "system");
+    final String bgHex = call.getString("bgColor", null);
+    final String mode =
+      "dark".equalsIgnoreCase(rawMode) ? "dark" : "light".equalsIgnoreCase(rawMode) ? "light" : "system";
+
+    getBridge().executeOnMainThread(() -> {
+      lastAppearanceMode = mode;
+      String resolved = "system".equals(mode) ? (isSystemDarkMode(null) ? "dark" : "light") : mode;
+      lastResolvedAppearance = resolved;
+      if (bgHex != null && parseHexColor(bgHex) != null) {
+        lastStatusBarHex = bgHex;
+      }
+      hasAppliedChrome = true;
+      applyCurrentSystemChrome();
+      JSObject result = new JSObject();
+      result.put("resolved", resolved);
+      call.resolve(result);
+    });
+  }
+
+  @PluginMethod
   public void setSystemChrome(PluginCall call) {
-    final String appearance = call.getString("appearance", "light");
+    final String rawAppearance = call.getString("appearance", "light");
+    final String resolved = "dark".equalsIgnoreCase(rawAppearance) ? "dark" : "light";
     final String statusBarHex = call.getString("statusBarColor", null);
     final String navBarHex = call.getString("navigationBarColor", null);
     final boolean overlay = Boolean.TRUE.equals(call.getBoolean("overlay", true));
     final Boolean hidden = call.getBoolean("hidden", null);
 
     getBridge().executeOnMainThread(() -> {
-      Window window = getActivity().getWindow();
-      View decorView = window.getDecorView();
-      WebView webView = getBridge().getWebView();
-
-      boolean isLight = !"dark".equalsIgnoreCase(appearance);
-      WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
-      controller.setAppearanceLightStatusBars(isLight);
-      controller.setAppearanceLightNavigationBars(isLight);
-      controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-
-      if (hidden != null) {
-        if (hidden) {
-          controller.hide(WindowInsetsCompat.Type.statusBars());
-        } else {
-          controller.show(WindowInsetsCompat.Type.statusBars());
-        }
-        ViewCompat.requestApplyInsets(decorView);
+      lastResolvedAppearance = resolved;
+      if (statusBarHex != null) {
+        lastStatusBarHex = statusBarHex;
       }
+      if (navBarHex != null) {
+        lastNavBarHex = navBarHex;
+      }
+      lastOverlay = overlay;
+      if (hidden != null) {
+        lastHidden = hidden;
+      } else if (Boolean.TRUE.equals(lastHidden)) {
+        lastHidden = false;
+      }
+      hasAppliedChrome = true;
+      applyCurrentSystemChrome();
+      call.resolve();
+    });
+  }
 
-      Integer canvasColor = parseHexColor(statusBarHex != null ? statusBarHex : navBarHex);
+  private boolean isSystemDarkMode(Configuration config) {
+    if (getActivity() == null) return false;
+    Configuration effective = config != null ? config : getActivity().getResources().getConfiguration();
+    return (effective.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+  }
+
+  private void scheduleChromeReassert() {
+    if (getBridge() == null) return;
+    getBridge().executeOnMainThread(() -> {
+      applyCurrentSystemChrome();
+      if (getActivity() != null && getActivity().getWindow() != null) {
+        getActivity().getWindow().getDecorView().post(this::applyCurrentSystemChrome);
+      }
+    });
+  }
+
+  private void applyCurrentSystemChrome() {
+    if (getActivity() == null || getActivity().isFinishing()) return;
+    Window window = getActivity().getWindow();
+    if (window == null) return;
+    View decorView = window.getDecorView();
+    WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+
+    WindowCompat.setDecorFitsSystemWindows(window, false);
+
+    String effectiveAppearance =
+      lastResolvedAppearance != null
+        ? lastResolvedAppearance
+        : ("dark".equalsIgnoreCase(lastAppearanceMode)
+            ? "dark"
+            : "light".equalsIgnoreCase(lastAppearanceMode)
+              ? "light"
+              : (isSystemDarkMode(null) ? "dark" : "light"));
+    boolean isLight = !"dark".equalsIgnoreCase(effectiveAppearance);
+    WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decorView);
+    controller.setAppearanceLightStatusBars(isLight);
+    controller.setAppearanceLightNavigationBars(isLight);
+    controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+
+    if (lastHidden != null) {
+      if (lastHidden) {
+        controller.hide(WindowInsetsCompat.Type.statusBars());
+      } else {
+        controller.show(WindowInsetsCompat.Type.statusBars());
+      }
+      ViewCompat.requestApplyInsets(decorView);
+    }
+
+    if (hasAppliedChrome) {
+      Integer canvasColor = parseHexColor(lastStatusBarHex != null ? lastStatusBarHex : lastNavBarHex);
       if (canvasColor != null) {
         decorView.setBackgroundColor(canvasColor);
         if (webView != null) {
           webView.setBackgroundColor(canvasColor);
         }
       }
+    }
 
-      applySystemBarTransparency(window, overlay, statusBarHex, navBarHex);
-      call.resolve();
-    });
+    applySystemBarTransparency(window, lastOverlay, lastStatusBarHex, lastNavBarHex);
   }
 
   private static WeakReference<WebView> configuredWebViewRef = new WeakReference<>(null);

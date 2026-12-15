@@ -595,32 +595,59 @@ function ShareViewerApp({ shareId }: { shareId: string }) {
   const palette = PALETTES[theme];
 
   useEffect(() => {
-    const root = document.documentElement;
-    const colorScheme = theme === "dark" ? "dark" : "only light";
-    root.dataset.appearance = theme;
-    root.style.colorScheme = colorScheme;
-    root.style.backgroundColor = palette.bg;
+    const syncShareChrome = () => {
+      const root = document.documentElement;
+      const colorScheme = theme === "dark" ? "dark" : "only light";
+      root.dataset.appearance = theme;
+      root.style.colorScheme = colorScheme;
+      root.style.backgroundColor = palette.bg;
 
-    if (!document.head) return;
-    let csMeta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-    if (!csMeta) {
-      csMeta = document.createElement("meta");
+      if (!document.head) return;
+      const replaceMetas = (selector: string, nextMetas: HTMLMetaElement[]) => {
+        const oldMetas = Array.from(document.querySelectorAll<HTMLMetaElement>(selector));
+        const anchor = oldMetas.find((el) => el.parentNode === document.head) ?? null;
+        for (const meta of nextMetas) {
+          if (anchor && typeof document.head.insertBefore === "function") {
+            document.head.insertBefore(meta, anchor);
+          } else {
+            document.head.appendChild(meta);
+          }
+        }
+        for (const el of oldMetas) el.remove();
+      };
+
+      const csMeta = document.createElement("meta");
       csMeta.name = "color-scheme";
-      document.head.appendChild(csMeta);
-    }
-    csMeta.content = colorScheme;
+      csMeta.content = colorScheme;
+      replaceMetas('meta[name="color-scheme"]', [csMeta]);
 
-    const medias: Array<string | null> = ["(prefers-color-scheme: light)", "(prefers-color-scheme: dark)", null];
-    for (const el of Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))) {
-      el.remove();
-    }
-    for (const media of medias) {
-      const meta = document.createElement("meta");
-      meta.name = "theme-color";
-      if (media) meta.setAttribute("media", media);
-      meta.content = palette.bg;
-      document.head.appendChild(meta);
-    }
+      const nextThemeMetas = ["(prefers-color-scheme: light)", "(prefers-color-scheme: dark)"].map((media) => {
+        const meta = document.createElement("meta");
+        meta.name = "theme-color";
+        meta.setAttribute("media", media);
+        meta.content = palette.bg;
+        return meta;
+      });
+      replaceMetas('meta[name="theme-color"]', nextThemeMetas);
+    };
+
+    syncShareChrome();
+    const mq = globalThis.matchMedia?.("(prefers-color-scheme: dark)");
+    const onSchemeChange = () => syncShareChrome();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") syncShareChrome();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) syncShareChrome();
+    };
+    mq?.addEventListener?.("change", onSchemeChange);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      mq?.removeEventListener?.("change", onSchemeChange);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, [theme, palette.bg]);
 
   useEffect(() => {

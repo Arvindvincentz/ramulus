@@ -9,7 +9,20 @@ public final class RamulusBridgeViewController: CAPBridgeViewController {
     private let nativeChromePlugin = RamulusNativeChromePlugin()
 
     override public func capacitorDidLoad() {
+        view.backgroundColor = UIColor(named: "LaunchCanvas") ?? .systemBackground
         bridge?.registerPluginInstance(nativeChromePlugin)
+    }
+
+    override public func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        nativeChromePlugin.reapplySystemChromeIfNeeded()
+    }
+
+    override public func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            nativeChromePlugin.handleSystemAppearanceChanged()
+        }
     }
 
     override public func viewSafeAreaInsetsDidChange() {
@@ -37,6 +50,7 @@ public class RamulusNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "RamulusNativeChrome"
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "getSafeAreaInsets", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setAppearance", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSystemChrome", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAccessibilityPreferences", returnType: CAPPluginReturnPromise),
     ]
@@ -45,21 +59,33 @@ public class RamulusNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
     private static let uikitSpringEasing = "cubic-bezier(0.2, 0.1, 0.16, 1)"
 
     private var observers: [NSObjectProtocol] = []
+    private var observersInstalled: Bool = false
     private var contentOffsetObservation: NSKeyValueObservation?
     private var lastImeHeight: Double = 0
     private var lastEmittedPhase: String = "closed"
     private var lastEmittedHeight: Double = 0
     private var lastSafeInsets: (top: Int, right: Int, bottom: Int, left: Int)?
     private var lastReduceTransparency: Bool?
+    private var lastAppearanceMode: String = "system"
+    private var lastResolvedAppearance: String?
+    private var lastStatusBarHex: String?
+    private var lastNavBarHex: String?
+    private var lastHidden: Bool?
+    private var hasAppliedChrome: Bool = false
 
     override public func load() {
         super.load()
         DispatchQueue.main.async { [weak self] in
-            self?.configureWebViewScrollLock()
-            self?.installKeyboardObservers()
-            self?.installAccessibilityObservers()
-            self?.publishSafeAreaInsetsIfChanged()
-            self?.publishAccessibilityPreferencesIfChanged()
+            guard let self = self else { return }
+            self.configureWebViewScrollLock()
+            if !self.observersInstalled {
+                self.observersInstalled = true
+                self.installKeyboardObservers()
+                self.installAccessibilityObservers()
+                self.installLifecycleObservers()
+            }
+            self.publishSafeAreaInsetsIfChanged()
+            self.publishAccessibilityPreferencesIfChanged()
         }
     }
 
@@ -91,8 +117,32 @@ public class RamulusNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func setAppearance(_ call: CAPPluginCall) {
+        let rawMode = (call.getString("appearance") ?? "system").lowercased()
+        let mode = (rawMode == "dark" || rawMode == "light") ? rawMode : "system"
+        let bgHex = call.getString("bgColor")
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                call.resolve(["resolved": mode == "dark" ? "dark" : "light"])
+                return
+            }
+            self.lastAppearanceMode = mode
+            self.applyInterfaceStyleOverride()
+            let resolved = mode == "system" ? self.resolveSystemAppearance() : mode
+            self.lastResolvedAppearance = resolved
+            if let bgHex = bgHex, Self.parseHexColor(bgHex) != nil {
+                self.lastStatusBarHex = bgHex
+            }
+            self.hasAppliedChrome = true
+            self.applyCurrentSystemChrome()
+            call.resolve(["resolved": resolved])
+        }
+    }
+
     @objc func setSystemChrome(_ call: CAPPluginCall) {
-        let appearance = (call.getString("appearance") ?? "light").lowercased()
+        let rawAppearance = (call.getString("appearance") ?? "light").lowercased()
+        let resolved = rawAppearance == "dark" ? "dark" : "light"
         let statusBarHex = call.getString("statusBarColor")
         let navBarHex = call.getString("navigationBarColor")
         let hidden = call.getBool("hidden")
@@ -102,21 +152,90 @@ public class RamulusNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
                 call.resolve()
                 return
             }
-            let isDark = appearance == "dark"
-            self.bridge?.statusBarStyle = isDark ? .lightContent : .darkContent
+            self.lastResolvedAppearance = resolved
+            if let statusBarHex = statusBarHex {
+                self.lastStatusBarHex = statusBarHex
+            }
+            if let navBarHex = navBarHex {
+                self.lastNavBarHex = navBarHex
+            }
             if let hidden = hidden {
-                self.bridge?.statusBarVisible = !hidden
+                self.lastHidden = hidden
+            } else if self.lastHidden == true {
+                self.lastHidden = false
             }
-
-            if let hex = statusBarHex ?? navBarHex, let color = Self.parseHexColor(hex) {
-                self.bridge?.viewController?.view.backgroundColor = color
-                self.bridge?.viewController?.view.window?.backgroundColor = color
-                if let webView = self.webView {
-                    webView.backgroundColor = color
-                    webView.scrollView.backgroundColor = color
-                }
-            }
+            self.hasAppliedChrome = true
+            self.applyCurrentSystemChrome()
             call.resolve()
+        }
+    }
+
+    func reapplySystemChromeIfNeeded() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.hasAppliedChrome else { return }
+            if self.lastAppearanceMode == "system" {
+                self.lastResolvedAppearance = self.resolveSystemAppearance()
+            }
+            self.applyCurrentSystemChrome()
+        }
+    }
+
+    func handleSystemAppearanceChanged() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.hasAppliedChrome, self.lastAppearanceMode == "system" else { return }
+            self.lastResolvedAppearance = self.resolveSystemAppearance()
+            self.applyCurrentSystemChrome()
+        }
+    }
+
+    private func installLifecycleObservers() {
+        let nc = NotificationCenter.default
+        observers.append(
+            nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.reapplySystemChromeIfNeeded()
+            }
+        )
+    }
+
+    private func applyInterfaceStyleOverride() {
+        let style: UIUserInterfaceStyle
+        switch lastAppearanceMode {
+        case "dark":
+            style = .dark
+        case "light":
+            style = .light
+        default:
+            style = .unspecified
+        }
+        bridge?.viewController?.overrideUserInterfaceStyle = style
+        bridge?.viewController?.view.window?.overrideUserInterfaceStyle = style
+    }
+
+    private func resolveSystemAppearance() -> String {
+        let traitStyle =
+            bridge?.viewController?.view.window?.windowScene?.traitCollection.userInterfaceStyle
+            ?? bridge?.viewController?.traitCollection.userInterfaceStyle
+            ?? .light
+        return traitStyle == .dark ? "dark" : "light"
+    }
+
+    private func applyCurrentSystemChrome() {
+        applyInterfaceStyleOverride()
+        let resolved = lastResolvedAppearance ?? resolveSystemAppearance()
+        let isDark = resolved == "dark"
+        bridge?.statusBarStyle = isDark ? .lightContent : .darkContent
+        if let hidden = lastHidden {
+            bridge?.statusBarVisible = !hidden
+        }
+        bridge?.viewController?.setNeedsStatusBarAppearanceUpdate()
+
+        if let hex = lastStatusBarHex ?? lastNavBarHex, let color = Self.parseHexColor(hex) {
+            bridge?.viewController?.view.backgroundColor = color
+            bridge?.viewController?.view.window?.backgroundColor = color
+            if let webView = webView {
+                webView.backgroundColor = color
+                webView.scrollView.backgroundColor = color
+            }
         }
     }
 
@@ -170,7 +289,6 @@ public class RamulusNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: - Keyboard Notifications
 
     private func installKeyboardObservers() {
-        guard observers.isEmpty else { return }
         let nc = NotificationCenter.default
 
         observers.append(

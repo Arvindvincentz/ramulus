@@ -473,7 +473,7 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
         if (!canceled) {
           const cur = prefsRef.current;
           const customChrome = applyCustomThemeToDocument(root, cur, resolved);
-          applyThemeAttributes(root, cur.theme, appearance, resolved, cur.darkTheme, customChrome);
+          applyThemeAttributes(root, cur.theme, appearance, resolved, cur.darkTheme, customChrome, { force: true });
         }
       })
       .catch(() => {});
@@ -503,14 +503,17 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) syncChrome(true);
     };
+    const onAppResume = () => syncChrome(true);
     window.addEventListener("ramulus:tier-change", onTierChange);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("ramulus:app-resume", onAppResume);
     if (root.dataset.tier) syncChrome(false);
     return () => {
       window.removeEventListener("ramulus:tier-change", onTierChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("ramulus:app-resume", onAppResume);
     };
   }, []);
 

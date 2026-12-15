@@ -50,6 +50,7 @@ export interface SyncSystemChromeOptions {
 
 const LIGHT_SCHEME_MEDIA = "(prefers-color-scheme: light)";
 const DARK_SCHEME_MEDIA = "(prefers-color-scheme: dark)";
+const flushedChromeDocs = new WeakSet<Document>();
 
 function inferInitialMobileViewport(root: HTMLElement | null | undefined): boolean {
   if (typeof window === "undefined") return false;
@@ -57,6 +58,32 @@ function inferInitialMobileViewport(root: HTMLElement | null | undefined): boole
   const effW = window.innerWidth / zoom;
   const effH = window.innerHeight / zoom;
   return effW < 720 || (effW <= 900 && effH <= 500);
+}
+
+function createMeta(doc: Document, name: string, content: string, media?: string): HTMLMetaElement {
+  const meta = doc.createElement("meta");
+  meta.name = name;
+  if (media) meta.setAttribute("media", media);
+  meta.content = content;
+  return meta;
+}
+
+function replaceMetaGroup(
+  head: HTMLHeadElement,
+  oldNodes: readonly HTMLMetaElement[],
+  nextNodes: readonly HTMLMetaElement[],
+): void {
+  const anchor = oldNodes.find((node) => node.parentNode === head) ?? null;
+  for (const next of nextNodes) {
+    if (anchor && typeof head.insertBefore === "function") {
+      head.insertBefore(next, anchor);
+    } else {
+      head.appendChild(next);
+    }
+  }
+  for (const old of oldNodes) {
+    old.remove();
+  }
 }
 
 function syncDocumentChromeMeta(
@@ -67,66 +94,46 @@ function syncDocumentChromeMeta(
 ): void {
   if (!doc.head) return;
 
+  const firstFlush = !flushedChromeDocs.has(doc);
+  flushedChromeDocs.add(doc);
+
   const colorScheme = resolvedAppearance === "dark" ? "dark" : "only light";
-  let csMeta = doc.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-  if (!csMeta) {
-    csMeta = doc.createElement("meta");
-    csMeta.name = "color-scheme";
-    doc.head.appendChild(csMeta);
-  }
-  if (csMeta.content !== colorScheme) {
-    csMeta.content = colorScheme;
+  const existingColorSchemes = Array.from(doc.querySelectorAll<HTMLMetaElement>('meta[name="color-scheme"]'));
+  const colorSchemeChanged = existingColorSchemes.length !== 1 || existingColorSchemes[0]?.content !== colorScheme;
+  if (colorSchemeChanged || force || firstFlush) {
+    replaceMetaGroup(doc.head, existingColorSchemes, [createMeta(doc, "color-scheme", colorScheme)]);
   }
 
-  // Keep media-qualified light & dark tags AND an unconditional fallback synchronized to the active color.
+  // Keep exactly two mutually exclusive media-qualified theme-color tags (light & dark) in sync with
+  // the active status bar color, without mixing an unqualified fallback tag that can conflict across
+  // Chromium Android, WebAPK, OEM browsers, and WebKit.
   // - On Light OS + Dark App: `(prefers-color-scheme: light)` matches and supplies the dark status bar color.
   // - On Dark OS + Light App: `(prefers-color-scheme: dark)` explicitly opts in so Chrome Android Dark Mode
-  //   does not discard a light theme-color as a legacy unadapted value.
-  // - Re-inserting into <head> on change/force flushes Blink & WebKit DidChangeThemeColor IPC reliably across
-  //   iOS Safari, Android Chrome/WebAPK, OS polarity toggles, background resume, and View Transitions.
-  const existing = Array.from(doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
-  let lightMeta: HTMLMetaElement | null = null;
-  let darkMeta: HTMLMetaElement | null = null;
-  let fallbackMeta: HTMLMetaElement | null = null;
-  const extras: HTMLMetaElement[] = [];
-
-  for (const el of existing) {
+  //   does not discard a light theme-color as an unadapted legacy value.
+  // - Inserting fresh nodes BEFORE removing old nodes ensures <head> never transiently lacks a matching
+  //   theme-color (zero flash back to default OS surface) while still firing fresh HTMLMetaElement insertion
+  //   to flush Blink/WebKit DidChangeThemeColor IPC reliably.
+  const existingThemeColors = Array.from(doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  let lightMatches = false;
+  let darkMatches = false;
+  let hasUnexpected = false;
+  for (const el of existingThemeColors) {
     const media = (el.getAttribute("media") || "").trim();
-    if (media === LIGHT_SCHEME_MEDIA && !lightMeta) lightMeta = el;
-    else if (media === DARK_SCHEME_MEDIA && !darkMeta) darkMeta = el;
-    else if (!media && !fallbackMeta) fallbackMeta = el;
-    else extras.push(el);
-  }
-  for (const extra of extras) extra.remove();
-
-  let changed = extras.length > 0;
-  const ensureMeta = (current: HTMLMetaElement | null, media: string | null): HTMLMetaElement => {
-    if (current) return current;
-    changed = true;
-    const next = doc.createElement("meta");
-    next.name = "theme-color";
-    if (media) next.setAttribute("media", media);
-    return next;
-  };
-
-  lightMeta = ensureMeta(lightMeta, LIGHT_SCHEME_MEDIA);
-  darkMeta = ensureMeta(darkMeta, DARK_SCHEME_MEDIA);
-  fallbackMeta = ensureMeta(fallbackMeta, null);
-
-  const metas = [lightMeta, darkMeta, fallbackMeta];
-  for (const m of metas) {
-    if (m.content !== statusBarColor) {
-      m.content = statusBarColor;
-      changed = true;
+    if (media === LIGHT_SCHEME_MEDIA && !lightMatches && el.content === statusBarColor) {
+      lightMatches = true;
+    } else if (media === DARK_SCHEME_MEDIA && !darkMatches && el.content === statusBarColor) {
+      darkMatches = true;
+    } else {
+      hasUnexpected = true;
     }
-    if (!m.isConnected) changed = true;
   }
 
-  if (changed || force) {
-    for (const m of metas) {
-      if (m.parentNode) m.remove();
-      doc.head.appendChild(m);
-    }
+  const themeColorChanged = !lightMatches || !darkMatches || hasUnexpected;
+  if (themeColorChanged || force || firstFlush) {
+    replaceMetaGroup(doc.head, existingThemeColors, [
+      createMeta(doc, "theme-color", statusBarColor, LIGHT_SCHEME_MEDIA),
+      createMeta(doc, "theme-color", statusBarColor, DARK_SCHEME_MEDIA),
+    ]);
   }
 }
 

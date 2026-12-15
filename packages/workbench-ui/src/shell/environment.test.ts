@@ -81,13 +81,23 @@ describe("three-axis DeviceEnvironment, SafeArea, ThemeColor and KeyboardControl
     const root = document.documentElement;
     root.dataset.tier = "mobile";
     applyThemeAttributes(root, "paper", "dark");
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    expect(meta?.content).toBe(PALETTE_CHROME_COLORS.paper.dark.surface);
+    const readThemeColors = () =>
+      Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')).map((m) => m.content);
+    expect(readThemeColors()).toEqual([
+      PALETTE_CHROME_COLORS.paper.dark.surface,
+      PALETTE_CHROME_COLORS.paper.dark.surface,
+    ]);
 
-    pushSystemChromeOverride({ id: "test-immersive", appearance: "dark", statusBarColor: "#0c0e0d", hidden: true });
-    expect(meta?.content).toBe("#0c0e0d");
-    popSystemChromeOverride("test-immersive");
-    expect(meta?.content).toBe(PALETTE_CHROME_COLORS.paper.dark.surface);
+    try {
+      pushSystemChromeOverride({ id: "test-immersive", appearance: "dark", statusBarColor: "#0c0e0d", hidden: true });
+      expect(readThemeColors()).toEqual(["#0c0e0d", "#0c0e0d"]);
+    } finally {
+      popSystemChromeOverride("test-immersive");
+    }
+    expect(readThemeColors()).toEqual([
+      PALETTE_CHROME_COLORS.paper.dark.surface,
+      PALETTE_CHROME_COLORS.paper.dark.surface,
+    ]);
   });
 
   it("deduplicates native keyboard inset against layout viewport shrink", () => {
@@ -353,7 +363,7 @@ describe("three-axis DeviceEnvironment, SafeArea, ThemeColor and KeyboardControl
     }
   });
 
-  it("synchronizes dual-media theme-color, color-scheme, root canvas override, and forced re-flush for cross-polarity OS/app themes", () => {
+  it("synchronizes dual-media theme-color, color-scheme, root canvas override, and atomic re-flush for cross-polarity OS/app themes", () => {
     const root = document.documentElement;
     const prevTier = root.dataset.tier;
     const prevW = window.innerWidth;
@@ -362,17 +372,21 @@ describe("three-axis DeviceEnvironment, SafeArea, ThemeColor and KeyboardControl
       el.remove();
     }
     try {
-      // Even before Shell writes data-tier, mobile viewport size infers surface (not sidebar)
+      // Even before Shell writes data-tier, mobile viewport size infers surface (not sidebar),
+      // and any stray unqualified theme-color tag is pruned to avoid cross-browser media conflicts.
       delete root.dataset.tier;
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
       Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
+      const stray = document.createElement("meta");
+      stray.name = "theme-color";
+      stray.content = "#ffffff";
+      document.head.appendChild(stray);
 
       applyThemeAttributes(root, "neutral", "dark");
       const darkMetas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
       expect(darkMetas.map((m) => [m.getAttribute("media") ?? "", m.content])).toEqual([
         ["(prefers-color-scheme: light)", PALETTE_CHROME_COLORS.neutral.dark.surface],
         ["(prefers-color-scheme: dark)", PALETTE_CHROME_COLORS.neutral.dark.surface],
-        ["", PALETTE_CHROME_COLORS.neutral.dark.surface],
       ]);
       expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("dark");
       expect(root.style.colorScheme).toBe("dark");
@@ -385,17 +399,63 @@ describe("three-axis DeviceEnvironment, SafeArea, ThemeColor and KeyboardControl
       expect(lightMetas.map((m) => [m.getAttribute("media") ?? "", m.content])).toEqual([
         ["(prefers-color-scheme: light)", PALETTE_CHROME_COLORS.paper.light.surface],
         ["(prefers-color-scheme: dark)", PALETTE_CHROME_COLORS.paper.light.surface],
-        ["", PALETTE_CHROME_COLORS.paper.light.surface],
       ]);
       expect(document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')?.content).toBe("only light");
       expect(root.style.colorScheme).toBe("only light");
 
-      // Forced re-flush (OS polarity flip / background resume) re-inserts the meta nodes cleanly without duplicates
+      // Repeated non-forced sync with identical state performs zero DOM churn
+      const insertSpy = vi.spyOn(document.head, "insertBefore");
       const appendSpy = vi.spyOn(document.head, "appendChild");
+      syncSystemChromeColor(root, "paper", "light", null);
+      expect(insertSpy).not.toHaveBeenCalled();
+      expect(appendSpy).not.toHaveBeenCalled();
+
+      // Forced re-flush (OS polarity flip / background resume) inserts fresh meta nodes BEFORE removing old ones
+      const prevNodes = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+      let minConnectedDuringFlush = Number.POSITIVE_INFINITY;
+      const origRemove = Element.prototype.remove;
+      const removeSpy = vi.spyOn(Element.prototype, "remove").mockImplementation(function (this: Element) {
+        origRemove.call(this);
+        if (this.getAttribute("name") === "theme-color") {
+          minConnectedDuringFlush = Math.min(
+            minConnectedDuringFlush,
+            document.querySelectorAll('meta[name="theme-color"]').length,
+          );
+        }
+      });
       syncSystemChromeColor(root, "paper", "light", null, { force: true });
-      expect(appendSpy).toHaveBeenCalledTimes(3);
-      expect(document.querySelectorAll('meta[name="theme-color"]')).toHaveLength(3);
+      removeSpy.mockRestore();
+      expect(minConnectedDuringFlush).toBeGreaterThanOrEqual(2);
+      const nextNodes = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+      expect(nextNodes).toHaveLength(2);
+      expect(nextNodes[0]).not.toBe(prevNodes[0]);
+      expect(nextNodes[1]).not.toBe(prevNodes[1]);
+      expect(insertSpy).toHaveBeenCalledTimes(3); // 1 color-scheme + 2 theme-color
+      insertSpy.mockRestore();
       appendSpy.mockRestore();
+
+      // First runtime flush on a fresh Document replaces pre-boot meta tags even if content already matched
+      const freshDoc = document.implementation.createHTMLDocument("fresh");
+      const bootCs = freshDoc.createElement("meta");
+      bootCs.name = "color-scheme";
+      bootCs.content = "dark";
+      const bootLight = freshDoc.createElement("meta");
+      bootLight.name = "theme-color";
+      bootLight.setAttribute("media", "(prefers-color-scheme: light)");
+      bootLight.content = PALETTE_CHROME_COLORS.neutral.dark.surface;
+      const bootDark = freshDoc.createElement("meta");
+      bootDark.name = "theme-color";
+      bootDark.setAttribute("media", "(prefers-color-scheme: dark)");
+      bootDark.content = PALETTE_CHROME_COLORS.neutral.dark.surface;
+      freshDoc.head.append(bootCs, bootLight, bootDark);
+      freshDoc.documentElement.dataset.tier = "mobile";
+      syncSystemChromeColor(freshDoc.documentElement, "neutral", "dark");
+      const flushedNodes = Array.from(freshDoc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+      expect(flushedNodes).toHaveLength(2);
+      expect(flushedNodes[0]).not.toBe(bootLight);
+      expect(flushedNodes[1]).not.toBe(bootDark);
+      // Restore main document as active lastThemeState root for override tests below
+      syncSystemChromeColor(root, "paper", "light", null);
 
       // Immersive dark override paints --chrome-canvas-bg + dark color-scheme and restores cleanly on pop
       pushSystemChromeOverride({ id: "cross-polarity-immersive", appearance: "dark", statusBarColor: "#0c0e0d" });
@@ -415,6 +475,7 @@ describe("three-axis DeviceEnvironment, SafeArea, ThemeColor and KeyboardControl
         ),
       ).toBe(true);
     } finally {
+      popSystemChromeOverride("cross-polarity-immersive");
       if (prevTier) root.dataset.tier = prevTier;
       else delete root.dataset.tier;
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: prevW });

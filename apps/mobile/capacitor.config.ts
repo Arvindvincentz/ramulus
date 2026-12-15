@@ -8,7 +8,8 @@ const config: CapacitorConfig = {
   appId: "dev.ramulus.mobile",
   appName: "Ramulus",
   webDir: "dist",
-  backgroundColor: "#ffffff",
+  // Omit static backgroundColor so Android inherits values/styles.xml (#FFFFFF) & values-night/styles.xml (#18191E)
+  // and iOS inherits LaunchCanvas / UIColor.systemBackground before RamulusNativeChrome paints the active palette.
   ios: {
     contentInset: "never",
     preferredContentMode: "recommended",
