@@ -4,6 +4,7 @@ import type { MessageStream, StreamCloseEvent, StreamMessageEvent } from "@libp2
 // = 59,419 B, safely fitting inside one Noise record (max 65,537 B) and one Relay WS frame (65,542 B).
 const MUX_HEADER_BYTES = 9;
 const MAX_MUX_PAYLOAD_BYTES = 58 * 1024;
+const BULK_CONCURRENT_SLICE_BYTES = 24 * 1024;
 const INLINE_MAX_BODY_BYTES = 54 * 1024;
 const BODY_WINDOW_BYTES = 512 * 1024;
 const CREDIT_THRESHOLD_BYTES = 128 * 1024;
@@ -13,6 +14,8 @@ const DEFAULT_IO_TIMEOUT_MS = 45_000;
 const INLINE_PEEK_DELAY_MS = 2;
 const INTERACTIVE_FRAME_BYTES = 4 * 1024;
 const MAX_INTERACTIVE_BURST = 8;
+
+type MuxPriorityTier = 0 | 1 | 2 | 3;
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -24,6 +27,8 @@ export const MUX_FRAME = {
   credit: 4,
   reset: 5,
   inline: 6,
+  ping: 7,
+  pong: 8,
 } as const;
 
 const hopHeaders = new Set([
@@ -90,11 +95,13 @@ function isNodeRuntime(): boolean {
   return Boolean(proc?.versions?.node);
 }
 
-interface NodeGunzipStream {
+interface NodeDecompressStream {
   on(event: "data", listener: (chunk: Uint8Array) => void): void;
   on(event: "end", listener: () => void): void;
   on(event: "error", listener: (err: unknown) => void): void;
   once(event: "drain", listener: () => void): void;
+  pause(): void;
+  resume(): void;
   write(chunk: Uint8Array): boolean;
   end(): void;
   destroy(err?: Error): void;
@@ -104,48 +111,118 @@ function canDecompressGzip(): boolean {
   return typeof globalThis.DecompressionStream === "function" || isNodeRuntime();
 }
 
-async function decompressGzipStream(
+function canDecompressBrotli(): boolean {
+  return isNodeRuntime();
+}
+
+function preferredAcceptEncoding(): string | null {
+  if (canDecompressBrotli()) return "br, gzip";
+  if (canDecompressGzip()) return "gzip";
+  return null;
+}
+
+async function decompressBodyStream(
   rawStream: ReadableStream<Uint8Array<ArrayBuffer>>,
+  encoding: "gzip" | "br" | "deflate-raw",
 ): Promise<ReadableStream<Uint8Array>> {
-  if (typeof globalThis.DecompressionStream === "function") {
-    return rawStream.pipeThrough(new globalThis.DecompressionStream("gzip"));
+  if (encoding !== "br" && typeof globalThis.DecompressionStream === "function") {
+    return rawStream.pipeThrough(new globalThis.DecompressionStream(encoding));
   }
   if (isNodeRuntime()) {
     const mod = "node:zlib";
-    const zlib = (await import(/* @vite-ignore */ mod)) as { createGunzip: () => NodeGunzipStream };
-    const gunzip = zlib.createGunzip();
+    const zlib = (await import(/* @vite-ignore */ mod)) as {
+      createGunzip: () => NodeDecompressStream;
+      createBrotliDecompress: () => NodeDecompressStream;
+      createInflateRaw: () => NodeDecompressStream;
+    };
+    const dec =
+      encoding === "br"
+        ? zlib.createBrotliDecompress()
+        : encoding === "deflate-raw"
+          ? zlib.createInflateRaw()
+          : zlib.createGunzip();
     const reader = rawStream.getReader();
+    let paused = false;
     return new ReadableStream<Uint8Array>({
       start(controller) {
-        gunzip.on("data", (chunk: Uint8Array) => controller.enqueue(chunk.slice()));
-        gunzip.on("end", () => controller.close());
-        gunzip.on("error", (err: unknown) => controller.error(err));
+        dec.on("data", (chunk: Uint8Array) => {
+          controller.enqueue(chunk.slice());
+          if (controller.desiredSize !== null && controller.desiredSize <= 0 && !paused) {
+            paused = true;
+            dec.pause();
+          }
+        });
+        dec.on("end", () => controller.close());
+        dec.on("error", (err: unknown) => controller.error(err));
         void (async () => {
           try {
             while (true) {
               const { done, value } = await reader.read();
               if (done) {
-                gunzip.end();
+                dec.end();
                 break;
               }
-              if (!gunzip.write(value)) {
-                await new Promise<void>((resolve) => gunzip.once("drain", resolve));
+              if (!dec.write(value)) {
+                await new Promise<void>((resolve) => dec.once("drain", resolve));
               }
             }
           } catch (err) {
-            gunzip.destroy(err instanceof Error ? err : new Error(String(err)));
+            dec.destroy(err instanceof Error ? err : new Error(String(err)));
           } finally {
             reader.releaseLock();
           }
         })();
       },
+      pull() {
+        if (paused) {
+          paused = false;
+          dec.resume();
+        }
+      },
       cancel(reason) {
-        gunzip.destroy();
+        dec.destroy();
         return reader.cancel(reason).catch(() => {});
       },
     });
   }
-  throw new Error("Gzip decompression is unavailable in this runtime");
+  throw new Error(`${encoding} decompression is unavailable in this runtime`);
+}
+
+function classifyPathTier(path: string, headers?: Headers): MuxPriorityTier {
+  const ct = headers?.get("content-type")?.toLowerCase() ?? "";
+  if (
+    ct.includes("text/event-stream") ||
+    ct.includes("application/x-ndjson") ||
+    path.startsWith("/api/events") ||
+    path.startsWith("/api/host/identity") ||
+    path.startsWith("/api/host/session") ||
+    path.startsWith("/api/commands") ||
+    path.startsWith("/api/snapshot") ||
+    path.startsWith("/api/terminals/") ||
+    path.includes("/conversation") ||
+    path.includes("/messages")
+  ) {
+    return 1;
+  }
+  if (
+    path.includes("/stream-http") ||
+    path.includes("/screenshot") ||
+    ct.startsWith("video/") ||
+    ct.startsWith("audio/") ||
+    ct.startsWith("image/")
+  ) {
+    return 2;
+  }
+  if (
+    path.includes("/attachments") ||
+    path.includes("/file-preview") ||
+    path.includes("/file?") ||
+    path.includes("/media-stream") ||
+    ct === "application/octet-stream"
+  ) {
+    return 3;
+  }
+  return 1;
 }
 
 function isLongLivedStreamResponse(headers: Headers): boolean {
@@ -259,21 +336,31 @@ interface ActivityTimer {
   clear(): void;
 }
 
+// O(1) lazy resettable activity watchdog (zero clearTimeout/setTimeout churn per frame).
 function createStreamActivityTimer(timeoutMs: number, onTimeout: () => void): ActivityTimer {
   let cleared = false;
+  let lastActivityAt = Date.now();
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const touch = () => {
+  const arm = (delayMs: number) => {
     if (cleared || timeoutMs <= 0 || !Number.isFinite(timeoutMs)) return;
-    if (timer !== null) clearTimeout(timer);
     timer = setTimeout(() => {
       timer = null;
-      if (!cleared) onTimeout();
-    }, timeoutMs);
+      if (cleared) return;
+      const remaining = timeoutMs - (Date.now() - lastActivityAt);
+      if (remaining > 0) {
+        arm(remaining);
+        return;
+      }
+      onTimeout();
+    }, delayMs);
     unrefTimer(timer);
   };
-  touch();
+  arm(timeoutMs);
   return {
-    touch,
+    touch() {
+      lastActivityAt = Date.now();
+      if (!cleared && timer === null) arm(timeoutMs);
+    },
     clear() {
       cleared = true;
       if (timer !== null) {
@@ -446,11 +533,22 @@ export interface RelayMuxOptions {
   onActivity?: () => void;
   /** Called when the last outgoing request completes or is cancelled. */
   onClientIdle?: () => void;
+  /** Called when a client stream times out waiting for Host headers/body so the outer WS can probe immediately. */
+  onStreamTimeout?: () => void;
   onClose?: (error?: Error) => void;
+}
+
+export interface PreparedEarlyMuxRequest {
+  streamId: number;
+  wireFrame: Uint8Array<ArrayBuffer>;
+  method: string;
+  signal: AbortSignal;
+  isLongOp: boolean;
 }
 
 interface PendingWrite {
   wire: Uint8Array<ArrayBuffer>;
+  tier: MuxPriorityTier;
   signal: AbortSignal | undefined;
   resolve: () => void;
   reject: (error: unknown) => void;
@@ -459,6 +557,7 @@ interface PendingWrite {
 interface ClientStreamEntry {
   streamId: number;
   method: string;
+  tier: MuxPriorityTier;
   controller: AbortController;
   activity: ActivityTimer;
   sendCredits: StreamCreditGate;
@@ -471,12 +570,37 @@ interface ClientStreamEntry {
 
 interface HostStreamEntry {
   streamId: number;
+  tier: MuxPriorityTier;
   controller: AbortController;
   activity: ActivityTimer;
   sendCredits: StreamCreditGate;
   reqBodyQueue: AsyncChunkQueue | null;
   reqBodyClosed: boolean;
   task: Promise<void> | null;
+}
+
+/**
+ * Encodes an idempotent bodyless GET/HEAD request as a single mux frame for 0-RTT Noise IK Message 1.
+ * Must be paired with `RelayMux.attachEarlyRequest(prepared)` immediately after handshake completes.
+ */
+export function prepareEarlyMuxGetRequest(req: Request, streamId = 1): PreparedEarlyMuxRequest | null {
+  const method = req.method.toUpperCase();
+  if ((method !== "GET" && method !== "HEAD") || req.body !== null) return null;
+  const url = new URL(req.url);
+  const path = url.pathname + url.search;
+  requestUrl(path);
+  const isLongOp = req.headers.get("x-ramulus-long-op") === "1";
+  const wireHeaders = [...safeHeaders(req.headers)].filter(([name]) => name.toLowerCase() !== "x-ramulus-long-op");
+  const acceptEnc = preferredAcceptEncoding();
+  if (acceptEnc && !wireHeaders.some(([name]) => name.toLowerCase() === "accept-encoding")) {
+    wireHeaders.push(["accept-encoding", acceptEnc]);
+  }
+  const wireFrame = encodeMuxFrame(
+    streamId,
+    MUX_FRAME.head,
+    encoder.encode(JSON.stringify({ method, path, headers: wireHeaders, fin: true })),
+  );
+  return { streamId, wireFrame, method, signal: req.signal, isLongOp };
 }
 
 /**
@@ -489,6 +613,7 @@ export class RelayMux {
   private readonly ioTimeoutMs: number;
   private readonly onActivity: (() => void) | undefined;
   private readonly onClientIdle: (() => void) | undefined;
+  private readonly onStreamTimeout: (() => void) | undefined;
   private readonly onCloseCallback: ((error?: Error) => void) | undefined;
 
   private closed = false;
@@ -500,16 +625,29 @@ export class RelayMux {
 
   // Incoming binary reassembly buffer
   private rxBuf = new Uint8Array(0);
+  // Tier 0 control writes (credit, reset, ping, pong) bypass per-stream DATA queues.
+  private readonly controlWrites: PendingWrite[] = [];
   // Only the front of each stream can compete for the next Noise record.
   private readonly writes = new Map<number, PendingWrite[]>();
   private writing = false;
-  private interactiveBurst = 0;
+  private highTierBurst = 0;
+  private nextPingToken = 1;
+  private readonly pendingPings = new Map<
+    number,
+    {
+      sentAt: number;
+      resolve: (rttMs: number) => void;
+      reject: (err: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
 
   constructor(stream: MessageStream, options: RelayMuxOptions = {}) {
     this.stream = stream;
     this.ioTimeoutMs = options.ioTimeoutMs ?? DEFAULT_IO_TIMEOUT_MS;
     this.onActivity = options.onActivity;
     this.onClientIdle = options.onClientIdle;
+    this.onStreamTimeout = options.onStreamTimeout;
     this.onCloseCallback = options.onClose;
     this.stream.addEventListener("message", this.onMessage);
     this.stream.addEventListener("close", this.onStreamClose);
@@ -551,10 +689,16 @@ export class RelayMux {
     this.closeError = error;
     this.stream.removeEventListener("message", this.onMessage);
     this.stream.removeEventListener("close", this.onStreamClose);
+    for (const pending of this.controlWrites.splice(0)) pending.reject(error);
     for (const queue of this.writes.values()) {
       for (const pending of queue) pending.reject(error);
     }
     this.writes.clear();
+    for (const [, pending] of this.pendingPings) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pendingPings.clear();
 
     for (const entry of [...this.clientStreams.values()]) {
       this.failClientStream(entry, error, false);
@@ -565,14 +709,31 @@ export class RelayMux {
     this.onCloseCallback?.(error);
   }
 
-  private sendFrame(streamId: number, type: number, payload?: Uint8Array, signal?: AbortSignal): Promise<void> {
+  private sendFrame(
+    streamId: number,
+    type: number,
+    payload?: Uint8Array,
+    signal?: AbortSignal,
+    tier?: MuxPriorityTier,
+  ): Promise<void> {
     if (this.closed) return Promise.reject(this.closeError ?? new Error("Relay channel closed"));
     const wire = encodeMuxFrame(streamId, type, payload);
+    const resolvedTier: MuxPriorityTier =
+      tier ??
+      (type === MUX_FRAME.credit || type === MUX_FRAME.reset || type === MUX_FRAME.ping || type === MUX_FRAME.pong
+        ? 0
+        : type === MUX_FRAME.head || type === MUX_FRAME.inline || wire.byteLength <= INTERACTIVE_FRAME_BYTES
+          ? 1
+          : 3);
     return new Promise<void>((resolve, reject) => {
-      const pending = { wire, signal, resolve, reject };
-      const queue = this.writes.get(streamId);
-      if (queue) queue.push(pending);
-      else this.writes.set(streamId, [pending]);
+      const pending: PendingWrite = { wire, tier: resolvedTier, signal, resolve, reject };
+      if (resolvedTier === 0) {
+        this.controlWrites.push(pending);
+      } else {
+        const queue = this.writes.get(streamId);
+        if (queue) queue.push(pending);
+        else this.writes.set(streamId, [pending]);
+      }
       if (this.writing) return;
       this.writing = true;
       queueMicrotask(() => void this.flushWrites());
@@ -580,29 +741,81 @@ export class RelayMux {
   }
 
   private nextWrite(): PendingWrite | undefined {
-    // Rotate active streams after a record. Allow up to 32 KiB of small
-    // messages (credit, input, SSE) ahead of an older bulk record, keeping
-    // the existing wire size and therefore the same per-message quota cost.
-    const preferSmall = this.interactiveBurst < MAX_INTERACTIVE_BURST;
-    let selected: [number, PendingWrite[]] | undefined;
+    // Tier 0 (credit, reset, ping, pong) always preempts data queues to prevent deadlocks & slow liveness detection.
+    if (this.controlWrites.length > 0) {
+      return this.controlWrites.shift();
+    }
+    if (this.writes.size === 0) return;
+
+    // 4-tier pre-encryption scheduler: P1 Interactive > P2 Media > P3 Bulk, with anti-starvation fairness burst.
+    const yieldToBulk = this.highTierBurst >= MAX_INTERACTIVE_BURST;
+    let bestEntry: [number, PendingWrite[]] | undefined;
+    let bestTier = 4;
+    let bulkEntry: [number, PendingWrite[]] | undefined;
+
     for (const entry of this.writes) {
-      selected ??= entry;
       const head = entry[1][0];
-      const small = head && head.wire.byteLength <= INTERACTIVE_FRAME_BYTES;
-      if (small === preferSmall) {
-        selected = entry;
-        break;
+      if (!head) continue;
+      const small = head.wire.byteLength <= INTERACTIVE_FRAME_BYTES;
+      const effectiveTier = small ? Math.min(head.tier, 1) : Math.max(head.tier, 2);
+      if (effectiveTier >= 2 && !bulkEntry) bulkEntry = entry;
+      if (effectiveTier < bestTier) {
+        bestTier = effectiveTier;
+        bestEntry = entry;
+        if (bestTier <= 1 && !yieldToBulk) break;
       }
     }
+
+    const selected = yieldToBulk && bulkEntry ? bulkEntry : bestEntry;
     if (!selected) return;
     const [id, queue] = selected;
     const pending = queue.shift();
     this.writes.delete(id);
     if (queue.length > 0) this.writes.set(id, queue);
     if (!pending) return;
-    this.interactiveBurst =
-      pending.wire.byteLength <= INTERACTIVE_FRAME_BYTES && this.writes.size > 0 ? this.interactiveBurst + 1 : 0;
+
+    const chosenSmall = pending.wire.byteLength <= INTERACTIVE_FRAME_BYTES;
+    const chosenTier = chosenSmall ? Math.min(pending.tier, 1) : Math.max(pending.tier, 2);
+    this.highTierBurst = chosenTier <= 1 && this.writes.size > 0 ? this.highTierBurst + 1 : 0;
     return pending;
+  }
+
+  /** On-demand end-to-end ping through the Relay directly to the Host `RelayMux` (zero idle DO wakeups). */
+  ping(timeoutMs = 3_000): Promise<number> {
+    if (this.closed || this.stream.status !== "open") {
+      return Promise.reject(this.closeError ?? new Error("Relay channel closed"));
+    }
+    const token = this.nextPingToken;
+    this.nextPingToken = (this.nextPingToken + 1) >>> 0 || 1;
+    const payload = new Uint8Array(4);
+    new DataView(payload.buffer).setUint32(0, token, false);
+    const sentAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    return new Promise<number>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPings.delete(token);
+        reject(new DOMException("Relay end-to-end ping timed out", "TimeoutError"));
+      }, timeoutMs);
+      unrefTimer(timer);
+      this.pendingPings.set(token, { sentAt, resolve, reject, timer });
+      void this.sendFrame(0, MUX_FRAME.ping, payload, undefined, 0).catch((err) => {
+        const entry = this.pendingPings.get(token);
+        if (!entry) return;
+        this.pendingPings.delete(token);
+        clearTimeout(entry.timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+  }
+
+  private hasConcurrentHigherPriorityPeers(streamId: number): boolean {
+    if (this.controlWrites.length > 0) return true;
+    for (const [id, entry] of this.clientStreams) {
+      if (id !== streamId && entry.tier < 3) return true;
+    }
+    for (const [id, entry] of this.hostStreams) {
+      if (id !== streamId && entry.tier < 3) return true;
+    }
+    return false;
   }
 
   private async flushWrites(): Promise<void> {
@@ -652,29 +865,30 @@ export class RelayMux {
     if (incoming.byteLength === 0) return;
     this.onActivity?.();
 
+    let buf: Uint8Array;
     if (this.rxBuf.byteLength === 0) {
-      this.rxBuf = incoming.slice();
+      buf = incoming;
     } else {
       const merged = new Uint8Array(this.rxBuf.byteLength + incoming.byteLength);
       merged.set(this.rxBuf, 0);
       merged.set(incoming, this.rxBuf.byteLength);
-      this.rxBuf = merged;
+      buf = merged;
     }
 
     let offset = 0;
     try {
-      while (this.rxBuf.byteLength - offset >= MUX_HEADER_BYTES) {
-        const view = new DataView(this.rxBuf.buffer, this.rxBuf.byteOffset + offset, MUX_HEADER_BYTES);
+      while (buf.byteLength - offset >= MUX_HEADER_BYTES) {
+        const view = new DataView(buf.buffer, buf.byteOffset + offset, MUX_HEADER_BYTES);
         const streamId = view.getUint32(0, false);
         const type = view.getUint8(4);
         const length = view.getUint32(5, false);
         if (length > MAX_MUX_PAYLOAD_BYTES) {
           throw new Error("Invalid Relay HTTP frame length");
         }
-        if (this.rxBuf.byteLength - offset < MUX_HEADER_BYTES + length) {
+        if (buf.byteLength - offset < MUX_HEADER_BYTES + length) {
           break;
         }
-        const payload = this.rxBuf.slice(offset + MUX_HEADER_BYTES, offset + MUX_HEADER_BYTES + length);
+        const payload = buf.slice(offset + MUX_HEADER_BYTES, offset + MUX_HEADER_BYTES + length);
         offset += MUX_HEADER_BYTES + length;
         this.dispatchFrame(streamId, type, payload);
       }
@@ -684,13 +898,31 @@ export class RelayMux {
       return;
     }
 
-    if (offset > 0) {
-      this.rxBuf = offset >= this.rxBuf.byteLength ? new Uint8Array(0) : this.rxBuf.slice(offset);
+    if (offset >= buf.byteLength) {
+      this.rxBuf = new Uint8Array(0);
+    } else if (offset > 0 || this.rxBuf.byteLength === 0) {
+      this.rxBuf = buf.slice(offset);
+    } else {
+      this.rxBuf = buf.slice();
     }
   };
 
   private dispatchFrame(streamId: number, type: number, payload: Uint8Array<ArrayBuffer>): void {
-    if (streamId === 0) return;
+    if (streamId === 0) {
+      if (type === MUX_FRAME.ping && payload.byteLength <= 16) {
+        void this.sendFrame(0, MUX_FRAME.pong, payload, undefined, 0).catch(() => {});
+      } else if (type === MUX_FRAME.pong && payload.byteLength === 4) {
+        const token = new DataView(payload.buffer, payload.byteOffset, 4).getUint32(0, false);
+        const pending = this.pendingPings.get(token);
+        if (pending) {
+          this.pendingPings.delete(token);
+          clearTimeout(pending.timer);
+          const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+          pending.resolve(Math.max(0, Math.round(now - pending.sentAt)));
+        }
+      }
+      return;
+    }
     const clientEntry = this.clientStreams.get(streamId);
     if (clientEntry) {
       this.handleClientFrame(clientEntry, type, payload);
@@ -709,6 +941,52 @@ export class RelayMux {
   }
 
   // ── Client Side ──────────────────────────────────────────────────────────────
+
+  /** Registers a pre-sent 0-RTT Noise IK request so its response resolves cleanly when it arrives right after Message 2. */
+  attachEarlyRequest(prepared: PreparedEarlyMuxRequest): Promise<Response> {
+    if (this.closed || this.stream.status !== "open") {
+      return Promise.reject(this.closeError ?? new Error("Relay channel closed"));
+    }
+    if (prepared.signal.aborted) return Promise.reject(prepared.signal.reason);
+    if (prepared.streamId >= this.nextClientStreamId) {
+      this.nextClientStreamId = (prepared.streamId + 2) >>> 0 || 1;
+    }
+    const controller = new AbortController();
+    let resolveHead!: (res: Response) => void;
+    let rejectHead!: (err: Error) => void;
+    const responsePromise = new Promise<Response>((resolve, reject) => {
+      resolveHead = resolve;
+      rejectHead = reject;
+    });
+    const onCallerAbort = () => {
+      const reason =
+        prepared.signal.reason instanceof Error ? prepared.signal.reason : new Error("Relay HTTP channel aborted");
+      this.failClientStream(entry, reason, true);
+    };
+    const activity = createStreamActivityTimer(this.ioTimeoutMs, () => {
+      this.onStreamTimeout?.();
+      this.failClientStream(entry, new DOMException("Relay HTTP channel timed out", "TimeoutError"), true);
+    });
+    if (prepared.isLongOp) activity.clear();
+    const entry: ClientStreamEntry = {
+      streamId: prepared.streamId,
+      method: prepared.method,
+      tier: 1,
+      controller,
+      activity,
+      sendCredits: new StreamCreditGate(),
+      bodyQueue: null,
+      headResolved: false,
+      resolveHead,
+      rejectHead,
+      cleanupListeners: () => {
+        prepared.signal.removeEventListener("abort", onCallerAbort);
+      },
+    };
+    this.clientStreams.set(prepared.streamId, entry);
+    prepared.signal.addEventListener("abort", onCallerAbort, { once: true });
+    return responsePromise;
+  }
 
   request(req: Request): Promise<Response> {
     if (this.closed || this.stream.status !== "open") {
@@ -740,12 +1018,15 @@ export class RelayMux {
     };
 
     const activity = createStreamActivityTimer(this.ioTimeoutMs, () => {
+      this.onStreamTimeout?.();
       this.failClientStream(entry, new DOMException("Relay HTTP channel timed out", "TimeoutError"), true);
     });
 
+    const streamTier = classifyPathTier(path, req.headers);
     const entry: ClientStreamEntry = {
       streamId,
       method: req.method.toUpperCase(),
+      tier: streamTier,
       controller,
       activity,
       sendCredits: new StreamCreditGate(),
@@ -763,8 +1044,9 @@ export class RelayMux {
 
     const isLongOp = req.headers.get("x-ramulus-long-op") === "1";
     const wireHeaders = [...safeHeaders(req.headers)].filter(([name]) => name.toLowerCase() !== "x-ramulus-long-op");
-    if (canDecompressGzip() && !wireHeaders.some(([name]) => name.toLowerCase() === "accept-encoding")) {
-      wireHeaders.push(["accept-encoding", "gzip"]);
+    const acceptEnc = preferredAcceptEncoding();
+    if (acceptEnc && !wireHeaders.some(([name]) => name.toLowerCase() === "accept-encoding")) {
+      wireHeaders.push(["accept-encoding", acceptEnc]);
     }
 
     void this.writeClientRequest(entry, req, path, wireHeaders)
@@ -809,70 +1091,104 @@ export class RelayMux {
     type ChunkRead = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
     let pendingRead: Promise<ChunkRead> | null = null;
     let transferred = 0;
+    const isDuplex = path.includes("/stream-duplex") || req.headers.get("x-ramulus-duplex") === "1";
+    const reqContentLen = Number(req.headers.get("content-length") ?? "");
+    const tooLargeForInline = Number.isFinite(reqContentLen) && reqContentLen > INLINE_MAX_BODY_BYTES;
     try {
-      // Opportunistic inline pack: if the entire request body is available immediately and <= 54 KiB,
-      // send HEAD + body + FIN in 1 single WS/Noise frame (saves 2 frames on every small POST/PUT!).
-      const firstRead = reader.read();
-      const firstRace = await raceWithTick(firstRead, INLINE_PEEK_DELAY_MS);
-      if (firstRace.ready) {
-        if (firstRace.value.done) {
-          entry.activity.touch();
-          await this.sendFrame(
-            entry.streamId,
-            MUX_FRAME.head,
-            encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders, fin: true })),
-            signal,
-          );
-          return;
-        }
-        const firstChunk = firstRace.value.value;
-        if (firstChunk && firstChunk.byteLength <= INLINE_MAX_BODY_BYTES) {
-          const secondRead = reader.read();
-          const secondRace = await raceWithTick(secondRead, INLINE_PEEK_DELAY_MS);
-          if (secondRace.ready && secondRace.value.done) {
-            const inline = encodeInlinePayload({ method: req.method, path, headers: wireHeaders }, firstChunk);
-            if (inline) {
-              entry.activity.touch();
-              await this.sendFrame(entry.streamId, MUX_FRAME.inline, inline, signal);
-              return;
-            }
-          }
-          // Streaming / multi-chunk upload: send HEAD, then firstChunk, then continue from secondRead.
-          entry.activity.touch();
-          await this.sendFrame(
-            entry.streamId,
-            MUX_FRAME.head,
-            encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
-            signal,
-          );
-          transferred += firstChunk.byteLength;
-          if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
-          await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, firstChunk, signal);
-          pendingRead = secondRace.ready ? Promise.resolve(secondRace.value) : secondRead;
-        } else {
-          entry.activity.touch();
-          await this.sendFrame(
-            entry.streamId,
-            MUX_FRAME.head,
-            encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
-            signal,
-          );
-          if (firstChunk && firstChunk.byteLength > 0) {
-            transferred += firstChunk.byteLength;
-            if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
-            await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, firstChunk, signal);
-          }
-        }
-      } else {
-        // Slow streaming body (e.g. drip upload): emit HEAD immediately and keep pending firstRead!
+      if (isDuplex || tooLargeForInline) {
         entry.activity.touch();
         await this.sendFrame(
           entry.streamId,
           MUX_FRAME.head,
           encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
           signal,
+          1,
         );
-        pendingRead = firstRead;
+      } else {
+        // Opportunistic inline pack: if the entire request body is available immediately and <= 54 KiB,
+        // send HEAD + body + FIN in 1 single WS/Noise frame (saves 2 frames on every small POST/PUT!).
+        const firstRead = reader.read();
+        const firstRace = await raceWithTick(firstRead, INLINE_PEEK_DELAY_MS);
+        if (firstRace.ready) {
+          if (firstRace.value.done) {
+            entry.activity.touch();
+            await this.sendFrame(
+              entry.streamId,
+              MUX_FRAME.head,
+              encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders, fin: true })),
+              signal,
+              1,
+            );
+            return;
+          }
+          const firstChunk = firstRace.value.value;
+          if (firstChunk && firstChunk.byteLength <= INLINE_MAX_BODY_BYTES) {
+            const secondRead = reader.read();
+            const secondRace = await raceWithTick(secondRead, INLINE_PEEK_DELAY_MS);
+            if (secondRace.ready && secondRace.value.done) {
+              const inline = encodeInlinePayload({ method: req.method, path, headers: wireHeaders }, firstChunk);
+              if (inline) {
+                entry.activity.touch();
+                const inlineTier: MuxPriorityTier =
+                  inline.byteLength <= INTERACTIVE_FRAME_BYTES ? 1 : entry.tier === 1 ? 2 : 3;
+                await this.sendFrame(entry.streamId, MUX_FRAME.inline, inline, signal, inlineTier);
+                return;
+              }
+            }
+            // Streaming / multi-chunk upload: send HEAD, then firstChunk, then continue from secondRead.
+            entry.activity.touch();
+            await this.sendFrame(
+              entry.streamId,
+              MUX_FRAME.head,
+              encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
+              signal,
+              1,
+            );
+            transferred += firstChunk.byteLength;
+            if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
+            await this.writeDataChunk(
+              entry.streamId,
+              entry.sendCredits,
+              entry.activity,
+              firstChunk,
+              signal,
+              entry.tier,
+            );
+            pendingRead = secondRace.ready ? Promise.resolve(secondRace.value) : secondRead;
+          } else {
+            entry.activity.touch();
+            await this.sendFrame(
+              entry.streamId,
+              MUX_FRAME.head,
+              encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
+              signal,
+              1,
+            );
+            if (firstChunk && firstChunk.byteLength > 0) {
+              transferred += firstChunk.byteLength;
+              if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
+              await this.writeDataChunk(
+                entry.streamId,
+                entry.sendCredits,
+                entry.activity,
+                firstChunk,
+                signal,
+                entry.tier,
+              );
+            }
+          }
+        } else {
+          // Slow streaming body (e.g. drip upload): emit HEAD immediately and keep pending firstRead!
+          entry.activity.touch();
+          await this.sendFrame(
+            entry.streamId,
+            MUX_FRAME.head,
+            encoder.encode(JSON.stringify({ method: req.method, path, headers: wireHeaders })),
+            signal,
+            1,
+          );
+          pendingRead = firstRead;
+        }
       }
 
       while (true) {
@@ -884,11 +1200,11 @@ export class RelayMux {
         if (!value || value.byteLength === 0) continue;
         transferred += value.byteLength;
         if (transferred > MAX_REQUEST_BYTES) throw new Error("Relay HTTP request exceeds its body limit");
-        await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, value, signal);
+        await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, value, signal, entry.tier);
       }
       signal.throwIfAborted();
       entry.activity.touch();
-      await this.sendFrame(entry.streamId, MUX_FRAME.end, undefined, signal);
+      await this.sendFrame(entry.streamId, MUX_FRAME.end, undefined, signal, entry.tier);
     } finally {
       signal.removeEventListener("abort", cancelReader);
       void reader.cancel().catch(() => {});
@@ -902,14 +1218,21 @@ export class RelayMux {
     activity: ActivityTimer,
     chunk: Uint8Array,
     signal: AbortSignal,
+    tier: MuxPriorityTier = 3,
   ): Promise<void> {
-    for (let offset = 0; offset < chunk.byteLength; offset += MAX_MUX_PAYLOAD_BYTES) {
+    // Adaptive bulk slicing: slice P3 bulk at 24 KiB when interactive/media streams compete
+    // (cuts HoL latency by ~2.4x) while keeping 58 KiB when solo to preserve Cloudflare DO 20:1 quotas.
+    const maxSlice =
+      tier === 3 && this.hasConcurrentHigherPriorityPeers(streamId)
+        ? BULK_CONCURRENT_SLICE_BYTES
+        : MAX_MUX_PAYLOAD_BYTES;
+    for (let offset = 0; offset < chunk.byteLength; offset += maxSlice) {
       signal.throwIfAborted();
-      const slice = chunk.subarray(offset, offset + MAX_MUX_PAYLOAD_BYTES);
+      const slice = chunk.subarray(offset, offset + maxSlice);
       await credits.waitForWindow(slice.byteLength, signal);
       credits.addInFlight(slice.byteLength);
       activity.touch();
-      await this.sendFrame(streamId, MUX_FRAME.data, slice, signal);
+      await this.sendFrame(streamId, MUX_FRAME.data, slice, signal, tier);
     }
   }
 
@@ -978,7 +1301,14 @@ export class RelayMux {
       entry.headResolved = true;
       const bodyless = entry.method === "HEAD" || status === 204 || status === 205 || status === 304;
       const encoding = responseHeaders.get("content-encoding")?.trim().toLowerCase();
-      const isGzip = encoding === "gzip" || encoding === "x-gzip";
+      const decompressKind: "gzip" | "br" | "deflate-raw" | null =
+        encoding === "gzip" || encoding === "x-gzip"
+          ? "gzip"
+          : encoding === "br" && canDecompressBrotli()
+            ? "br"
+            : encoding === "deflate-raw"
+              ? "deflate-raw"
+              : null;
 
       if (bodyless) {
         if (inlineBody && inlineBody.byteLength > 0) {
@@ -993,7 +1323,7 @@ export class RelayMux {
       if (type === MUX_FRAME.inline || fin === true) {
         const bytes = inlineBody ?? new Uint8Array(0);
         this.completeClientStream(entry);
-        if (isGzip) {
+        if (decompressKind) {
           responseHeaders.delete("content-encoding");
           responseHeaders.delete("content-length");
           const raw = new ReadableStream<Uint8Array<ArrayBuffer>>({
@@ -1002,7 +1332,7 @@ export class RelayMux {
               controller.close();
             },
           });
-          void decompressGzipStream(raw).then(
+          void decompressBodyStream(raw, decompressKind).then(
             (decompressed) =>
               entry.resolveHead(new Response(decompressed, { status, statusText, headers: responseHeaders })),
             (err) => entry.rejectHead(err instanceof Error ? err : new Error(String(err))),
@@ -1020,7 +1350,7 @@ export class RelayMux {
         // Long-lived streams use application watchdogs and the Relay socket's keepalive.
         entry.activity.clear();
       }
-      if (isGzip) {
+      if (decompressKind) {
         responseHeaders.delete("content-encoding");
         responseHeaders.delete("content-length");
       }
@@ -1051,8 +1381,8 @@ export class RelayMux {
         },
       });
 
-      if (isGzip) {
-        void decompressGzipStream(rawStream).then(
+      if (decompressKind) {
+        void decompressBodyStream(rawStream, decompressKind).then(
           (decompressed) =>
             entry.resolveHead(new Response(decompressed, { status, statusText, headers: responseHeaders })),
           (err) => {
@@ -1161,6 +1491,7 @@ export class RelayMux {
 
     const entry: HostStreamEntry = {
       streamId,
+      tier: classifyPathTier(url.pathname + url.search, reqHeaders),
       controller,
       activity,
       sendCredits: new StreamCreditGate(),
@@ -1320,13 +1651,18 @@ export class RelayMux {
     }
 
     const streaming = isStreamingResponse(response.headers);
+    const respTier = classifyPathTier(url.pathname + url.search, response.headers);
+    entry.tier = respTier;
+    const declaredLen = Number(response.headers.get("content-length") ?? "");
+    const tooLargeForInline = Number.isFinite(declaredLen) && declaredLen > INLINE_MAX_BODY_BYTES;
     const reader = response.body.getReader();
     const cancelBody = () => void reader.cancel(signal.reason).catch(() => {});
     signal.addEventListener("abort", cancelBody, { once: true });
 
     try {
       // Fast single-frame INLINE path for complete non-streaming responses <= 54 KiB (95%+ of API JSON responses!).
-      if (!streaming) {
+      // Skip the 2ms peek race whenever Content-Length already proves the response cannot fit inline.
+      if (!streaming && !tooLargeForInline) {
         const firstRead = reader.read();
         const firstRace = await raceWithTick(firstRead, INLINE_PEEK_DELAY_MS);
         if (firstRace.ready) {
@@ -1336,6 +1672,7 @@ export class RelayMux {
               MUX_FRAME.head,
               encoder.encode(JSON.stringify({ ...baseHead, fin: true })),
               signal,
+              1,
             );
             return;
           }
@@ -1346,13 +1683,19 @@ export class RelayMux {
             if (secondRace.ready && secondRace.value.done) {
               const inline = encodeInlinePayload(baseHead, firstChunk);
               if (inline) {
-                await this.sendFrame(entry.streamId, MUX_FRAME.inline, inline, signal);
+                await this.sendFrame(
+                  entry.streamId,
+                  MUX_FRAME.inline,
+                  inline,
+                  signal,
+                  Math.min(respTier, 1) as MuxPriorityTier,
+                );
                 return;
               }
             }
             // Fall through to streaming HEAD + firstChunk + remainder
-            await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal);
-            await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, firstChunk, signal);
+            await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal, 1);
+            await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, firstChunk, signal, respTier);
             await this.streamRemainingBody(
               entry,
               reader,
@@ -1361,21 +1704,21 @@ export class RelayMux {
             );
             return;
           }
-          await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal);
+          await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal, 1);
           if (firstChunk && firstChunk.byteLength > 0) {
-            await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, firstChunk, signal);
+            await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, firstChunk, signal, respTier);
           }
           await this.streamRemainingBody(entry, reader, null, signal);
           return;
         }
         // Slow non-streaming body (e.g. open ReadableStream): send HEAD now and stream from pending firstRead!
-        await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal);
+        await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal, 1);
         await this.streamRemainingBody(entry, reader, firstRead, signal);
         return;
       }
 
-      // The producer controls batching and cadence for long-lived responses.
-      await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal);
+      // The producer controls batching and cadence for long-lived or known-large responses.
+      await this.sendFrame(entry.streamId, MUX_FRAME.head, encoder.encode(JSON.stringify(baseHead)), signal, 1);
       await this.streamRemainingBody(entry, reader, null, signal);
     } finally {
       entry.reqBodyClosed = true;
@@ -1400,11 +1743,11 @@ export class RelayMux {
       pendingRead = null;
       if (next.done) break;
       if (!next.value || next.value.byteLength === 0) continue;
-      await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, next.value, signal);
+      await this.writeDataChunk(entry.streamId, entry.sendCredits, entry.activity, next.value, signal, entry.tier);
     }
 
     signal.throwIfAborted();
-    await this.sendFrame(entry.streamId, MUX_FRAME.end, undefined, signal);
+    await this.sendFrame(entry.streamId, MUX_FRAME.end, undefined, signal, entry.tier);
   }
 
   private cleanupHostStream(entry: HostStreamEntry): void {

@@ -831,6 +831,7 @@ export const Routes = {
   terminal: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}`, // GET / PATCH / DELETE
   terminalBuffer: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/buffer`, // GET ?tailLines=&stripAnsi=&since=
   terminalStream: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream`, // SSE ?since=
+  terminalStreamDuplex: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream-duplex`, // Full-duplex RelayMux stream
   terminalStreamTicket: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream-ticket`, // POST -> single-use WS ticket
   terminalWs: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/ws`, // WS ?since=
   terminalInput: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/input`, // POST {data}

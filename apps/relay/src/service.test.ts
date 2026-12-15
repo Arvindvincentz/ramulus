@@ -1,16 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { gzipSync } from "node:zlib";
+import { brotliCompressSync, gzipSync } from "node:zlib";
 import {
+  authenticateDirectBinding,
   authenticateRelayStream,
   closeRelayFetch,
   createDirectFetch,
+  createDirectMuxFetch,
   createRelayFetch,
   generateRelayKey,
   getRelayFetchTelemetry,
   getRelayResponseTime,
   importRelayKey,
+  pingRelayHost,
   prepareRelayFetch,
+  probeRelayFetch,
   RELAY_AUTH_FAILED_CODE,
   RELAY_CHALLENGE_PREFIX,
   RELAY_PATH,
@@ -27,6 +31,8 @@ import {
   RelayMux,
   relayPublicKey,
   SocketStream,
+  setRelayNoiseIkKey,
+  signNoiseIkAdvertisement,
   signRelayHostChallenge,
   startRelayHost,
   suspendRelayFetch,
@@ -442,10 +448,10 @@ it("negotiates end-to-end gzip compression transparently while preserving conten
     });
   });
 
-  // Gzip response: client injects accept-encoding: gzip, transparently gunzips, strips content-encoding & content-length.
+  // Brotli / gzip response: client injects accept-encoding: br, gzip in Node, transparently decompresses both.
   const snapRes = await link.fetch(`${requestOrigin}/api/snapshot`);
   expect(snapRes.status).toBe(200);
-  expect(seenAcceptEncoding[0]).toBe("gzip");
+  expect(seenAcceptEncoding[0]).toBe("br, gzip");
   expect(snapRes.headers.get("content-encoding")).toBeNull();
   expect(snapRes.headers.get("content-length")).toBeNull();
   expect(snapRes.headers.get("etag")).toBe('W/"snap-1"');
@@ -818,3 +824,134 @@ it("streams request uploads larger than 16 MiB and preserves early 413 responses
     error: { code: "body_too_large", message: "Request body is too large" },
   });
 }, 20_000);
+
+it("decompresses Brotli responses transparently over RelayMux", async () => {
+  const payload = {
+    ok: true,
+    items: Array.from({ length: 120 }, (_, i) => ({ id: `i-${i}`, text: "brotli-payload" })),
+  };
+  const compressed = brotliCompressSync(Buffer.from(JSON.stringify(payload), "utf8"));
+  const link = await connectedRelay(() => {
+    return new Response(new Uint8Array(compressed), {
+      status: 200,
+      headers: {
+        "content-type": "application/json; charset=UTF-8",
+        "content-encoding": "br",
+        "content-length": String(compressed.byteLength),
+      },
+    });
+  });
+  const res = await link.fetch(`${requestOrigin}/api/snapshot`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-encoding")).toBeNull();
+  expect(await res.json()).toEqual(payload);
+});
+
+it("completes 0-RTT Noise IK with early GET payload, supports E2E mux ping and fast Host probeNow()", async () => {
+  const seenPeers: string[] = [];
+  const link = await connectedRelay((req, peerPublicKey) => {
+    seenPeers.push(peerPublicKey);
+    return Response.json({ path: new URL(req.url).pathname, ok: true });
+  });
+  const hostKey = importRelayKey(link.host.privateKey);
+  const { noiseIkKey, noiseIkSig } = await signNoiseIkAdvertisement(hostKey, link.hostId);
+
+  const ikFetch = createRelayFetch({
+    relayUrl: link.relayUrl,
+    hostId: link.hostId,
+    hostPublicKey: link.host.publicKey,
+    accessToken: link.accessToken,
+    privateKey: link.client.privateKey,
+  });
+  cleanups.push(async () => closeRelayFetch(ikFetch));
+  expect(await setRelayNoiseIkKey(ikFetch, noiseIkKey, noiseIkSig)).toBe(true);
+
+  // First GET travels 0-RTT inside Noise IK Message 1!
+  const res = await ikFetch(`${requestOrigin}/api/snapshot`);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ path: "/api/snapshot", ok: true });
+  expect(seenPeers[0]).toBe(link.client.publicKey);
+
+  // Subsequent multiplexed requests reuse the Noise IK session cleanly.
+  const res2 = await ikFetch(`${requestOrigin}/api/second`);
+  expect(await res2.json()).toEqual({ path: "/api/second", ok: true });
+
+  // Fast edge probe + on-demand end-to-end mux ping + Host probeNow() all succeed cleanly.
+  const edgeRtt = await probeRelayFetch(ikFetch, 2_000);
+  expect(edgeRtt).toBeGreaterThanOrEqual(0);
+  const hostE2eRtt = await pingRelayHost(ikFetch, 2_000);
+  expect(hostE2eRtt).toBeGreaterThanOrEqual(0);
+  expect(await link.connector.probeNow(2_000)).toBe(true);
+});
+
+it("authenticates zero-double-crypto DTLS-bound direct channel via createDirectMuxFetch", async () => {
+  const link = await connectedRelay(() => Response.json({ via: "relay" }));
+  await prepareRelayFetch(link.fetch, AbortSignal.timeout(5_000));
+  const clientBinding = randomBytes(32).toString("base64url");
+  const hostBinding = randomBytes(32).toString("base64url");
+
+  // Loopback in-memory BinaryChannel pair simulating an already-encrypted WebRTC DTLS DataChannel
+  const listenersA = new Map<string, Set<(e: Event) => void>>();
+  const listenersB = new Map<string, Set<(e: Event) => void>>();
+  const makeChannel = (selfL: Map<string, Set<(e: Event) => void>>, peerL: Map<string, Set<(e: Event) => void>>) => {
+    let state: "open" | "closed" = "open";
+    const emit = (map: Map<string, Set<(e: Event) => void>>, type: string, ev: Event) => {
+      for (const fn of [...(map.get(type) ?? [])]) fn(ev);
+    };
+    return {
+      get readyState() {
+        return state;
+      },
+      bufferedAmount: 0,
+      bufferedAmountLowThreshold: 0,
+      send(bytes: Uint8Array<ArrayBuffer>) {
+        const copy = bytes.slice().buffer;
+        queueMicrotask(() => emit(peerL, "message", new MessageEvent("message", { data: copy })));
+      },
+      addEventListener(type: string, fn: (e: Event) => void) {
+        let set = selfL.get(type);
+        if (!set) {
+          set = new Set();
+          selfL.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: (e: Event) => void) {
+        selfL.get(type)?.delete(fn);
+      },
+      close() {
+        if (state === "closed") return;
+        state = "closed";
+        emit(selfL, "close", new Event("close"));
+        emit(peerL, "close", new Event("close"));
+      },
+    };
+  };
+  const chClient = makeChannel(listenersA, listenersB);
+  const chHost = makeChannel(listenersB, listenersA);
+  const ac = new AbortController();
+  cleanups.push(async () => ac.abort());
+
+  const hostSide = (async () => {
+    const carrier = new SocketStream(chHost, "inbound", ac.signal, { frameBytes: 64 * 1024 });
+    const stream = await authenticateDirectBinding(carrier, {
+      localBinding: hostBinding,
+      expectedRemoteBinding: clientBinding,
+      signal: ac.signal,
+    });
+    const mux = new RelayMux(stream);
+    mux.serve(() => Response.json({ via: "dtls-bound-direct" }));
+    return mux;
+  })();
+
+  const directFetch = await createDirectMuxFetch(link.fetch, chClient, ac.signal, () => {}, {
+    localBinding: clientBinding,
+    expectedRemoteBinding: hostBinding,
+    maxMessageSize: 64 * 1024,
+  });
+  await hostSide;
+
+  const res = await directFetch(`${requestOrigin}/api/direct-check`);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ via: "dtls-bound-direct" });
+});
