@@ -2287,6 +2287,7 @@ describe("SQLite automatic forward migrations", () => {
     }
   });
 
+  // This case writes and backs up about 48 MiB before checking both migration boundaries.
   it("migrates v25 to v26: upgrades to slim contentless FTS5 split, adds agents.modified_files & doc_fts_map, sets history_reindex_needed, and prunes bloated events", () => {
     const dir = makeTempDir("ramulus-mig-v25-v26-");
     const dbPath = join(dir, "host.db");
@@ -2426,7 +2427,7 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       finalDb.close();
     }
-  });
+  }, 30_000);
 
   it("migrates a v26 database to v27 adding workspaces.created_by_agent_id while preserving existing rows", () => {
     const dir = makeTempDir("ramulus-mig-v26-v27-");
