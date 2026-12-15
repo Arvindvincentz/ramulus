@@ -15,7 +15,10 @@
   },
   "scripts": {
     "typecheck": "tsrs -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:unit": "vitest run --exclude 'src/**/*perf*.test.{ts,tsx}' --exclude 'src/**/*audit*.test.{ts,tsx}' --exclude 'src/workbench/{Thread,stream-stability}.test.tsx' --exclude 'src/workbench/rich/{genui,rich}.test.tsx' --exclude 'src/computer/computer.test.tsx'",
+    "test:heavy": "vitest run src/desktop-ui-perf.test.ts src/perf-optimizations.test.tsx src/shell/right-sidebar-perf.test.tsx src/shell/session-split-drag-perf.test.tsx src/styles/design-tokens-audit.test.ts src/styles/mobile-parity-audit.test.ts src/styles/tablet-landscape-audit.test.tsx src/styles/touch-audit.test.ts src/workbench/Thread.test.tsx src/workbench/stream-stability.test.tsx src/workbench/rich/genui.test.tsx src/workbench/rich/rich.test.tsx src/computer/computer.test.tsx",
+    "test:related": "vitest related --run --passWithNoTests"
   },
   "dependencies": {
     "@codemirror/autocomplete": "catalog:",

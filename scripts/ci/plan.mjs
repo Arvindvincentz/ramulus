@@ -6,7 +6,7 @@ const clients = ["desktop", "web", "mobile"];
 const large = ["host", "workbench-ui"];
 const shardCounts = { host: 3, "workbench-ui": 4 };
 const rustInputs =
-  /^(native\/computer\/|scripts\/(license-policy\.mjs|linux-driver-source\.sh|licenses\/linux-driver-rebuild\.txt)$|\.github\/workflows\/ci(-rust)?\.yml$)/;
+  /^(native\/computer\/|scripts\/(license-policy\.mjs|linux-driver-source\.sh|computer-test\.mjs|licenses\/linux-driver-rebuild\.txt)$|\.github\/workflows\/ci(-rust)?\.yml$)/;
 const rustLinuxOnly =
   /^(native\/computer\/crates\/ramulus-computer-linux\/|scripts\/(linux-driver-source\.sh|licenses\/linux-driver-rebuild\.txt)$)/;
 const rustMacosOnly = /^native\/computer\/crates\/ramulus-computer-macos\//;
@@ -15,9 +15,11 @@ const platformWorkflowInputs = /^(\.github\/workflows\/ci-platform\.yml|scripts\
 const windowsRuntimeInputs =
   /^(packages\/host-service\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
 const crossPlatformLabels = new Set(["test-cross-platform", "run-full-ci"]);
+const multiHostRuntimeInputs =
+  /^(apps\/relay\/|packages\/relay-transport\/|apps\/host\/src\/(connections\/|relay)|packages\/client\/src\/relay)/;
 // These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
 const supporting =
-  /^(\.github\/(dependabot\.yml$|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly|codeql|release|post-release|release-mobile)\.yml$)|scripts\/accept-mobile\.ts$|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-plan|nightly-gate|smoke-platform)\.mjs$|infra\/releases-worker\/)/;
+  /^(\.github\/(dependabot\.yml$|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly|codeql|release|post-release|release-mobile)\.yml$)|scripts\/(accept-mobile\.ts$|verify\.ts$|doctor-dev\.mjs$)|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-plan|nightly-gate|smoke-platform|smoke-electron|verify-plan)\.mjs$|infra\/releases-worker\/)/;
 const sharedMobile =
   /^(apps\/mobile\/(scripts\/(?!build-android\.ts$)|capacitor\.config\.|package\.json$)|scripts\/accept-mobile\.ts$)/;
 const docs =
@@ -169,15 +171,25 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
       total: shardCounts[name],
     })),
   );
+  const electronSmoke = includes("desktop") || files.some((file) => file === "scripts/ci/smoke-electron.mjs");
   return {
     event,
     base: full ? "" : diff.commit,
     scope: full ? "full" : verify ? "affected" : "supporting files",
     verify,
-    builds: clients.filter((name) => includes(name) || (name === "mobile" && (ios || android))),
+    builds: clients.filter(
+      (name) => includes(name) || (name === "mobile" && (ios || android)) || (name === "desktop" && electronSmoke),
+    ),
     shards,
     testShards,
-    smoke: ["host", "cli", "web"].some(includes),
+    smoke: ["host", "cli", "web", "relay", "relay-transport"].some(includes),
+    tabletAudit: includes("workbench-ui") || includes("web"),
+    multiHostSmoke:
+      full ||
+      includes("relay") ||
+      includes("relay-transport") ||
+      files.some((file) => multiHostRuntimeInputs.test(file)),
+    electronSmoke,
     rust,
     rustMacos,
     rustWindows,

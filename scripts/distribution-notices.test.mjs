@@ -105,7 +105,7 @@ test("Desktop rejects runtimes without a reviewed version and carries the accomp
   assert.match(deps, /Copyright \(c\) 2025 Astral Software Inc/);
   assert.match(deps, /Copyright \(c\) 2015 Andrew Gallant/);
   assert.match(deps, /Copyright \(c\) 1997-2024 University of Cambridge/);
-  assert.ok(deps.includes("https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz"));
+  assert.match(deps, /https:\/\/registry\.npmjs\.org\/mediabunny\/-\/mediabunny-\d+\.\d+\.\d+\.tgz/);
   assert.match(deps, /npm node-pty@/);
   assert.match(deps, /Ryan Prichard/);
   assert.match(deps, /npm better-sqlite3@/);

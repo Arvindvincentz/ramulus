@@ -35,8 +35,11 @@ ARTIFACTS_DIR="$(printf '%s' "$ENV_JSON" | node -e 'console.log(JSON.parse(requi
 "$RAMULUS_CLI_BIN" browser console "accept-<task>" --level error --json
 "$RAMULUS_CLI_BIN" browser network "accept-<task>" --failed --json
 
-# Optional: one-command end-to-end smoke sweep (inner CLI + WS proxy guard + live weak-net fault & recovery + Host restart + Light/Dark visual captures)
-pnpm -s accept:env smoke --name <task> --root "$ACCEPT_ROOT" --json
+# Optional: one-command end-to-end smoke sweep (inner CLI + WS proxy guard + live weak-net fault & recovery + Host restart + headless browser + standalone CDP tablet + Prod-H5 pairing + Multi-Host Relay)
+pnpm -s accept:env smoke --name <task> --root "$ACCEPT_ROOT" --browser-smoke --tablet-cdp --json
+# Escalated formal smoke flags (also run automatically in CI / Nightly):
+#   --prod-h5 [--build]   verify built Web unpaired 401 guard + /pair#<code> cookie reload survival
+#   --multi-host          verify primary + peer-1 + loopback Relay pairing & restart recovery
 
 # Optional: live Dev H5 proxy weak-net/offline/SSE/WebSocket fault injection (takes effect immediately without restarting Vite)
 pnpm -s accept:env fault --name <task> --root "$ACCEPT_ROOT" --offline --drop-ws --json
@@ -106,9 +109,11 @@ Run the automated landscape + portrait tablet H5/PWA geometry and screenshot ver
 
 ```sh
 RAMULUS_ACCEPT_ROOT="$ACCEPT_ROOT" pnpm accept:tablet --env <task> --json
+# Outside Ramulus or in CI (standalone headless Chrome CDP):
+RAMULUS_ACCEPT_ROOT="$ACCEPT_ROOT" pnpm accept:tablet --env <task> --driver cdp --json
 ```
 
-It opens a task-scoped outer `ramulus browser` session, verifies `860×640` (Light, `zh-CN`, coarse, root + Display & Language in-place drill-ins + Navigation rail live re-anchor + toggle-close), `1024×640` (Dark + `ramulus` palette, coarse), `1180×820` (Landscape PWA `wide`, `en`, coarse, zero footer clipping), and `820×1180` (Portrait `medium-sheet`, topbar avatar + left sheet `inert`), asserts zero console errors, saves PNGs under `<envRoot>/artifacts/tablet-shots/`, and closes its own browser session automatically. Inspect the captured PNGs directly — geometry assertions complement pixel review and never replace it.
+It opens a task-scoped outer `ramulus browser` session (or standalone headless Chrome CDP when `--driver cdp` is set or `RAMULUS_CLI_BIN` is absent), verifies `860×640` (Light, `zh-CN`, coarse, root + Display & Language in-place drill-ins + Navigation rail live re-anchor + toggle-close), `1024×640` (Dark + `ramulus` palette, coarse), `1180×820` (Landscape PWA `wide`, `en`, coarse, zero footer clipping), and `820×1180` (Portrait `medium-sheet`, topbar avatar + left sheet `inert`), asserts zero console errors, saves PNGs under `<envRoot>/artifacts/tablet-shots/`, and closes its own browser session automatically. Inspect the captured PNGs directly — geometry assertions complement pixel review and never replace it.
 
 Use `fixtures.html` to cover hard-to-trigger visual states deterministically (never as proof of T2+ Host E2E):
 
@@ -137,21 +142,22 @@ Escalate to Desktop **only** when changes touch `apps/desktop`, preload IPC, win
 
 ## 6. Native `ramulus-computer` driver (T0 / T3)
 
-Match Cargo work strictly to what changed — `native/computer/` is a 10-crate workspace (~4,500 unit tests, no `default-members`) whose `[profile.release]` enables `lto = "fat"` + `codegen-units = 1`:
+Match Cargo work strictly to what changed — `native/computer/` is a **15-crate workspace** (~5,000 unit tests across `ramulus-computer-*`, `ramulus-media-*`, and `ramulus-relay-core`) whose `[profile.release]` enables `lto = "fat"` + `codegen-units = 1`:
 
 - **TS-only Computer edits** (`apps/host/src/computer/`, `apps/desktop/src/main/computer.ts`, `packages/client/src/computer-client.ts`, or `packages/workbench-ui/src/computer/`, with **`native/computer/` untouched**):
-  - Skip `cargo test`, `pnpm computer:build`, and `pnpm computer:check-licenses`.
-  - Run `pnpm verify:changed` (plus targeted TS `computer*.test.ts(x)`), and if T2/T3 live verification is needed, reuse an already built `ramulus-computer` binary via `--computer isolated --computer-bin <path>` / `RAMULUS_COMPUTER_BIN` (and pass `--skip-cargo` when running `apps/desktop/scripts/prepare-bundle.ts` or `bundle-computer.ts`).
-- **Rust pure-logic / contract / rendering crates only** (`ramulus-computer-contract`, `ramulus-computer-motion`, `ramulus-computer-overlay`, pure logic in `ramulus-computer-core`, or `ramulus-computer-uia` policy):
+  - Skip `pnpm computer:test`, `cargo test`, `pnpm computer:build`, and `pnpm computer:check-licenses`.
+  - Run `pnpm verify:fast` / `pnpm verify:changed` (plus targeted TS `computer*.test.ts(x)`), and if T2/T3 live verification is needed, reuse an already built `ramulus-computer` binary via `--computer isolated --computer-bin <path>` / `RAMULUS_COMPUTER_BIN` (and pass `--skip-cargo` when running `apps/desktop/scripts/prepare-bundle.ts` or `bundle-computer.ts`).
+- **Rust pure-logic / contract / media / relay / rendering crates only** (`ramulus-computer-contract`, `ramulus-computer-motion`, `ramulus-computer-overlay`, `ramulus-media-*`, `ramulus-relay-core`, pure logic in `ramulus-computer-core`, or `ramulus-computer-uia` policy):
   - Run scoped T0 checks only — do **not** run bare `cargo test` / `--workspace`, `cargo build --release`, or live T3 streaming sessions:
     ```sh
-    cargo test --manifest-path native/computer/Cargo.toml -p <crate> [test_filter]
-    cargo check --manifest-path native/computer/Cargo.toml -p ramulus-computer
+    pnpm computer:test --changed --direct
+    # or explicitly target one crate / test filter (automatically follows with `cargo check -p ramulus-computer`):
+    pnpm computer:test -p <crate> -- [test_filter]
     ```
 - **Rust daemon, IPC/Media protocol, runtime, or OS backend edits** (`ramulus-computer`, `ramulus-computer-runtime`, `ramulus-computer-macos`/`windows`/`linux`, `helpers/`):
   1. Run scoped unit tests for the touched crate(s) on the current host OS (add `-- --ignored <test_name>` **only** for specific live display/hardware tests matching the changed path; do not run other OS crates' tests):
      ```sh
-     cargo test --manifest-path native/computer/Cargo.toml -p <crate> [test_filter]
+     pnpm computer:test --changed
      ```
   2. Run `pnpm computer:check-licenses` **only** when `Cargo.toml`, `Cargo.lock`, or `deny.toml` changed.
   3. Rebuild the **debug** daemon binary (avoid `cargo build --release` outside release packaging):
@@ -160,8 +166,8 @@ Match Cargo work strictly to what changed — `native/computer/` is a 10-crate w
      ```
   4. Start the isolated environment with `--computer isolated --computer-bin "$PWD/native/computer/target/debug/ramulus-computer"` (required because default resolution checks `target/release` before `target/debug`).
   5. Confirm readiness via `"$INNER_CLI" extensions --json`, open a real Computer session, verify frame delivery and input routing, and verify scope enforcement (`ComputerScope` deny / `computer.emergencyStop` / human-only handoff resume).
-- **Full Rust workspace / Release qualification** (`cargo test --manifest-path native/computer/Cargo.toml --workspace`, `cargo build --release`, or `prepare:bundle` without `--skip-cargo`):
-  - Reserve for cross-crate workspace refactors, Rust toolchain or workspace dependency upgrades, binary-size/performance benchmarking, or release packaging (`.github/workflows/release-desktop.yml`). Non-host OS crates compile stubs only and never substitute for native OS testing.
+- **Full Rust workspace / Release qualification** (`pnpm computer:test --ci` on host OS, `cargo build --release`, or `prepare:bundle` without `--skip-cargo`):
+  - Reserve for cross-crate workspace refactors, Rust toolchain or workspace dependency upgrades, binary-size/performance benchmarking, or release packaging (`.github/workflows/release.yml`). Online `ci-rust.yml` automatically discovers and tests all host-compatible crates across all 15 crates via `cargo-nextest` on Linux, macOS, and Windows. Non-host OS crates compile stubs only and never substitute for native OS testing.
 
 ## 7. Mobile / Capacitor via `pnpm accept:mobile` (T3 — only when touched)
 
