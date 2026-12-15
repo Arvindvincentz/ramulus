@@ -6,7 +6,10 @@ import { createFixtureClient } from "../fixtures/index.ts";
 import {
   type LocalNetworkTestResult,
   type SystemPermissionEntry,
+  type SystemPermissionGuideOpenOptions,
+  type SystemPermissionGuideState,
   type SystemPermissionId,
+  type SystemPermissionsSnapshot,
   type WorkbenchPlatform,
   type WorkbenchSystemPermissionsAdapter,
   webPlatform,
@@ -82,6 +85,11 @@ function createMockSystemPermissions(initial?: Partial<Record<SystemPermissionId
     liveTccProbed: true,
     permissions: entries.map((e) => ({ ...e })),
     lastLocalNetworkTest,
+    dragTarget: {
+      bundleName: "Ramulus.app",
+      isPackaged: true,
+      supportedPermissions: ["accessibility", "screen_recording", "full_disk_access"] as SystemPermissionId[],
+    },
   }));
 
   const request = vi.fn(async (id: SystemPermissionId) => {
@@ -121,6 +129,44 @@ function createMockSystemPermissions(initial?: Partial<Record<SystemPermissionId
     return res;
   });
   const relaunchApp = vi.fn(async () => true);
+  let guideState: SystemPermissionGuideState = { active: false, pane: null, phase: "idle", queue: [] };
+  const guideListeners = new Set<(state: SystemPermissionGuideState) => void>();
+  const permListeners = new Set<(snapshot: SystemPermissionsSnapshot) => void>();
+  const emitGuide = (next: SystemPermissionGuideState) => {
+    guideState = { ...next, queue: [...next.queue] };
+    for (const fn of guideListeners) fn({ ...guideState, queue: [...guideState.queue] });
+  };
+  const openDragGuide = vi.fn(async (opts: SystemPermissionGuideOpenOptions) => {
+    emitGuide({
+      active: true,
+      pane: opts.pane,
+      phase: "ready",
+      queue: [...(opts.queue ?? [opts.pane])],
+    });
+    return true;
+  });
+  const closeDragGuide = vi.fn(async () => {
+    emitGuide({ active: false, pane: null, phase: "idle", queue: [] });
+    return true;
+  });
+  const getDragGuideState = vi.fn(async () => ({ ...guideState, queue: [...guideState.queue] }));
+  const onDragGuideChange = (listener: (state: typeof guideState) => void) => {
+    guideListeners.add(listener);
+    return () => {
+      guideListeners.delete(listener);
+    };
+  };
+  const onPermissionsChanged = (listener: (snapshot: SystemPermissionsSnapshot) => void) => {
+    permListeners.add(listener);
+    return () => {
+      permListeners.delete(listener);
+    };
+  };
+  const pushPermissions = async () => {
+    const snap = await inspect();
+    for (const fn of permListeners) fn(snap);
+  };
+  const revealAppBundle = vi.fn(async () => true);
 
   const adapter: WorkbenchSystemPermissionsAdapter = {
     inspect,
@@ -128,9 +174,28 @@ function createMockSystemPermissions(initial?: Partial<Record<SystemPermissionId
     openSettings,
     testLocalNetwork,
     relaunchApp,
+    openDragGuide,
+    closeDragGuide,
+    getDragGuideState,
+    onDragGuideChange,
+    onPermissionsChanged,
+    revealAppBundle,
   };
 
-  return { adapter, setStatus, inspect, request, openSettings, testLocalNetwork, relaunchApp };
+  return {
+    adapter,
+    setStatus,
+    emitGuide,
+    pushPermissions,
+    inspect,
+    request,
+    openSettings,
+    testLocalNetwork,
+    relaunchApp,
+    openDragGuide,
+    closeDragGuide,
+    revealAppBundle,
+  };
 }
 
 function mountWorkbench(platformOverrides?: Partial<WorkbenchPlatform>) {
@@ -203,14 +268,22 @@ describe("Settings › System Permissions (macOS Permissions)", () => {
         "本地网络",
         "通知",
       ]) {
-        expect(within(panel).getByText(label)).toBeTruthy();
+        expect(within(panel).getAllByText(label).length).toBeGreaterThanOrEqual(1);
       }
 
       // Click one-click guided setup for remaining 2 verifiable items (camera -> accessibility)
       fireEvent.click(within(dlg).getByRole("button", { name: "一键配置剩余项 (2)" }));
-      // Camera auto-grants via direct prompt and advances smoothly to Accessibility (step 2/2)
+      // Camera auto-grants via direct prompt and advances smoothly to Accessibility (step 2/2),
+      // handing Accessibility off to the native floating drag guide.
       await waitFor(() => expect(sys.request).toHaveBeenCalledWith("camera"));
-      await waitFor(() => expect(sys.request).toHaveBeenCalledWith("accessibility"));
+      await waitFor(() =>
+        expect(sys.openDragGuide).toHaveBeenCalledWith(
+          expect.objectContaining({
+            pane: "accessibility",
+            queue: ["accessibility"],
+          }),
+        ),
+      );
       await waitFor(() => expect(within(dlg).getByText("一键连续配置 · 第 2 / 2 项")).toBeTruthy());
 
       // Simulate user granting Accessibility in System Settings and switching focus back to Ramulus
@@ -395,6 +468,102 @@ describe("Settings › System Permissions (macOS Permissions)", () => {
             "已发送 mDNS 探测，但局域网内未收到其他设备响应；请输入局域网设备的 IP:端口 进行 TCP 实测。",
           ),
         ).toBeTruthy(),
+      );
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it("automatically launches the native floating drag guide from row actions, tracks live drop & TCC updates, and keeps a single primary CTA", async () => {
+    const sys = createMockSystemPermissions({
+      accessibility: "not_determined",
+      screen_recording: "not_determined",
+      full_disk_access: "granted",
+    });
+    const app = mountWorkbench({
+      kind: "desktop",
+      systemPermissions: sys.adapter,
+      openSystemPrivacySettings: sys.openSettings,
+    });
+    try {
+      await waitFor(() => expect(app.store.getState().connection).toBe("live"));
+      const dlg = await openSettingsDialog();
+      const nav = dlg.querySelector<HTMLElement>(".set-nav") ?? dlg;
+      fireEvent.click(within(nav).getByRole("button", { name: "系统权限" }));
+      await within(dlg).findByRole("heading", { name: "macOS 权限" });
+
+      // No competing launcher card or duplicate drag-guide CTA — only the unified readiness CTA
+      await within(dlg).findByRole("button", { name: "一键配置剩余项 (3)" });
+      expect(within(dlg).queryByRole("button", { name: "打开拖拽引导" })).toBeNull();
+
+      // Clicking Authorize directly on Accessibility launches the native floating drag guide with remaining drag queue
+      const accRow = dlg.querySelector<HTMLElement>('[data-perm-id="accessibility"]');
+      expect(accRow).toBeTruthy();
+      fireEvent.click(within(accRow!).getByRole("button", { name: "请求权限" }));
+      await waitFor(() =>
+        expect(sys.openDragGuide).toHaveBeenCalledWith(
+          expect.objectContaining({
+            pane: "accessibility",
+            queue: ["accessibility", "screen_recording"],
+            copy: expect.objectContaining({
+              paneLabels: expect.objectContaining({ accessibility: "辅助功能" }),
+            }),
+          }),
+        ),
+      );
+
+      // Single inline live strip inside the readiness card reflects floating panel, Finder fallback, drop + live TCC push
+      await within(dlg).findByText("拖拽引导浮窗已停靠在系统设置下方 · 等待开启「辅助功能」");
+      fireEvent.click(within(dlg).getByRole("button", { name: "在访达中显示" }));
+      await waitFor(() => expect(sys.revealAppBundle).toHaveBeenCalledTimes(1));
+
+      sys.emitGuide({
+        active: true,
+        pane: "accessibility",
+        phase: "dropped",
+        queue: ["accessibility", "screen_recording"],
+      });
+      await within(dlg).findByText("Ramulus.app 已拖入列表 · 请在系统设置中完成 Touch ID 或密码验证");
+
+      // Push live TCC grant from Main -> UI updates immediately without manual reload
+      sys.setStatus("accessibility", "granted");
+      await sys.pushPermissions();
+      await waitFor(() => expect(within(dlg).getByText("已授权 3 / 5 项可检测权限")).toBeTruthy());
+
+      // Closing guide hides live strip
+      fireEvent.click(within(dlg).getByRole("button", { name: "关闭浮窗" }));
+      await waitFor(() => expect(sys.closeDragGuide).toHaveBeenCalledTimes(1));
+    } finally {
+      app.dispose();
+    }
+  });
+
+  it("keeps a quiet re-authorize footer inside the readiness card when all drag-capable permissions are granted", async () => {
+    const sys = createMockSystemPermissions({
+      accessibility: "granted",
+      screen_recording: "granted",
+      full_disk_access: "granted",
+    });
+    const app = mountWorkbench({
+      kind: "desktop",
+      systemPermissions: sys.adapter,
+    });
+    try {
+      await waitFor(() => expect(app.store.getState().connection).toBe("live"));
+      const dlg = await openSettingsDialog();
+      const nav = dlg.querySelector<HTMLElement>(".set-nav") ?? dlg;
+      fireEvent.click(within(nav).getByRole("button", { name: "系统权限" }));
+      await within(dlg).findByRole("heading", { name: "macOS 权限" });
+
+      await within(dlg).findByText("重装 Ramulus.app 后权限失效？");
+      fireEvent.click(within(dlg).getByRole("button", { name: "重新拖入授权" }));
+      await waitFor(() =>
+        expect(sys.openDragGuide).toHaveBeenCalledWith(
+          expect.objectContaining({
+            pane: "accessibility",
+            queue: ["accessibility", "screen_recording", "full_disk_access"],
+          }),
+        ),
       );
     } finally {
       app.dispose();

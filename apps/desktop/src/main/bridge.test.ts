@@ -16,6 +16,10 @@ const native = vi.hoisted(() => {
     string,
     (event: { sender: object; senderFrame: TestFrame | null }, ...args: unknown[]) => unknown
   >();
+  const onHandlers = new Map<
+    string,
+    (event: { sender: object; senderFrame: TestFrame | null }, ...args: unknown[]) => void
+  >();
   const events = new Map<string, NavigationHandler>();
   const mainFrame = { url: "" };
   const webContents = {
@@ -24,6 +28,7 @@ const native = vi.hoisted(() => {
     isDestroyed: vi.fn(() => false),
     on: vi.fn((event: string, handler: NavigationHandler) => events.set(event, handler)),
     send: vi.fn(),
+    startDrag: vi.fn(),
     setWindowOpenHandler: vi.fn<(handler: (details: { url: string }) => unknown) => void>(),
     session: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() },
   };
@@ -85,6 +90,10 @@ const native = vi.hoisted(() => {
     const handler = handlers.get(channel);
     if (!handler) throw new Error("unexpected channel");
     return handler(event, ...args);
+  });
+  const sendIpc = vi.fn((channel: string, ...args: unknown[]) => {
+    const handler = onHandlers.get(channel);
+    handler?.(event, ...args);
   });
   const expose = vi.fn<(key: string, bridge: RamulusDesktopBridge) => void>();
   const setName = vi.fn();
@@ -153,12 +162,14 @@ const native = vi.hoisted(() => {
   };
   return {
     handlers,
+    onHandlers,
     events,
     win,
     quickEntryWin,
     effects,
     event,
     invoke,
+    sendIpc,
     expose,
     setName,
     setPath,
@@ -219,9 +230,11 @@ vi.mock("electron", () => ({
   ipcMain: {
     handle: (channel: string, handler: Parameters<typeof native.handlers.set>[1]) =>
       native.handlers.set(channel, handler),
+    on: (channel: string, handler: Parameters<typeof native.onHandlers.set>[1]) =>
+      native.onHandlers.set(channel, handler),
     removeHandler: (channel: string) => native.handlers.delete(channel),
   },
-  ipcRenderer: { invoke: native.invoke, on: vi.fn(), removeListener: vi.fn() },
+  ipcRenderer: { invoke: native.invoke, send: native.sendIpc, on: vi.fn(), removeListener: vi.fn() },
   webFrame: { setZoomFactor: native.effects.setZoomFactor },
   contextBridge: { exposeInMainWorld: native.expose },
   crashReporter: { start: native.effects.crashReporterStart },
@@ -498,6 +511,17 @@ describe("Desktop renderer bridge", () => {
       const badLan = await bridge.systemPermissions.testLocalNetwork("example.com:80");
       expect(badLan.ok).toBe(false);
       expect(badLan.message).toBe("non_lan_target");
+      expect(typeof bridge.systemPermissions.openDragGuide).toBe("function");
+      expect(typeof bridge.systemPermissions.closeDragGuide).toBe("function");
+      expect(typeof bridge.systemPermissions.getDragGuideState).toBe("function");
+      expect(typeof bridge.systemPermissions.onDragGuideChange).toBe("function");
+      expect(typeof bridge.systemPermissions.onPermissionsChanged).toBe("function");
+      expect(typeof bridge.systemPermissions.revealAppBundle).toBe("function");
+      const guideState = await bridge.systemPermissions.getDragGuideState?.();
+      expect(guideState).toEqual({ active: false, pane: null, phase: "idle", queue: [] });
+      await expect(native.invoke("ramulus:system-permissions-guide-open", "invalid")).rejects.toThrow(
+        "Invalid permission guide options",
+      );
     } else {
       await expect(bridge.openSystemPrivacySettings("accessibility")).resolves.toBe(false);
     }
@@ -734,6 +758,14 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.systemPermissions.testLocalNetwork("192.168.1.1:80")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.resetPermission?.("screen_recording")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.relaunchApp?.()).rejects.toThrow("untrusted sender");
+      if (process.platform === "darwin") {
+        await expect(bridge.systemPermissions.openDragGuide?.({ pane: "accessibility" })).rejects.toThrow(
+          "untrusted sender",
+        );
+        await expect(bridge.systemPermissions.closeDragGuide?.()).rejects.toThrow("untrusted sender");
+        await expect(bridge.systemPermissions.getDragGuideState?.()).rejects.toThrow("untrusted sender");
+        await expect(bridge.systemPermissions.revealAppBundle?.()).rejects.toThrow("untrusted sender");
+      }
       await expect(bridge.refreshComputerRuntime()).rejects.toThrow("untrusted sender");
       await expect(bridge.revealPath(workspace)).rejects.toThrow("untrusted sender");
       await expect(bridge.setWindowAppearance("dark")).rejects.toThrow("untrusted sender");

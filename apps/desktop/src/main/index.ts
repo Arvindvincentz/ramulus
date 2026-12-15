@@ -19,6 +19,9 @@ import type {
   DesktopQuickEntryPayload,
   DesktopTrayAction,
   DesktopTrayState,
+  SystemPermissionGuideOpenOptions,
+  SystemPermissionGuideState,
+  SystemPermissionsSnapshot,
 } from "@ramulus/workbench-ui";
 import {
   app,
@@ -49,6 +52,7 @@ import { resolveBundledBuiltinsDir, resolveBundledRuntimesDir, resolveLocalHostE
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
 import { attachRendererLifecycle } from "./lifecycle.ts";
 import { buildDesktopMenuTemplate } from "./menu.ts";
+import { createMacPermissionGuideController, resolvePermissionGuideBinaryPath } from "./permission-guide.ts";
 import {
   loadDesktopShellPreferences,
   loadDesktopUpdateHistory,
@@ -178,16 +182,19 @@ const RENDERER_FILE = join(import.meta.dirname, "../renderer/index.html");
 const RENDERER_URL = DEV_URL ?? pathToFileURL(RENDERER_FILE);
 const PRELOAD_PATH = join(import.meta.dirname, "../preload/index.cjs");
 
-function resolveAppIconPath(): string | undefined {
+function resolveBrandAppIconPath(
+  filename: "ramulus-app-alabaster.png" | "ramulus-app-obsidian.png",
+): string | undefined {
   const candidates = [
-    ...(process.resourcesPath ? [join(process.resourcesPath, "ramulus-app-alabaster.png")] : []),
-    resolve(app.getAppPath(), "../../design/assets/brand/ramulus-app-alabaster.png"),
-    resolve(import.meta.dirname, "../../../../design/assets/brand/ramulus-app-alabaster.png"),
+    ...(process.resourcesPath ? [join(process.resourcesPath, filename)] : []),
+    resolve(app.getAppPath(), `../../design/assets/brand/${filename}`),
+    resolve(import.meta.dirname, `../../../../design/assets/brand/${filename}`),
   ];
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-const APP_ICON_PATH = resolveAppIconPath();
+const APP_ICON_PATH = resolveBrandAppIconPath("ramulus-app-alabaster.png");
+const APP_DARK_ICON_PATH = resolveBrandAppIconPath("ramulus-app-obsidian.png") ?? APP_ICON_PATH;
 const renderers = new WeakSet<WebContents>();
 const shutdown = new AbortController();
 const embeddedComputer = createEmbeddedComputerController({
@@ -449,7 +456,9 @@ type WorkbenchEvent =
   | ["ramulus:menu-action", DesktopMenuAction]
   | ["ramulus:tray-action", DesktopTrayAction]
   | ["ramulus:notification-click", DesktopNotificationClickPayload]
-  | ["ramulus:quick-entry-submit", DesktopQuickEntryPayload];
+  | ["ramulus:quick-entry-submit", DesktopQuickEntryPayload]
+  | ["ramulus:system-permissions-guide-state", SystemPermissionGuideState]
+  | ["ramulus:system-permissions-updated", SystemPermissionsSnapshot];
 
 // Tray and notification actions can open a new renderer. Drain them with the deep-link bootstrap handshake.
 const pendingWorkbenchEvents: WorkbenchEvent[] = [];
@@ -655,6 +664,13 @@ const systemPermissionsController = createSystemPermissionsController({
   ...(process.platform === "darwin" && app.isPackaged
     ? { probeLiveFullDiskAccess: createSubprocessFullDiskAccessProbe({ execPath: process.execPath }) }
     : {}),
+  hasNativeGuide: () =>
+    Boolean(
+      resolvePermissionGuideBinaryPath({
+        resourcesPath: process.resourcesPath,
+        mainDir: import.meta.dirname,
+      }),
+    ),
   systemPreferences,
   desktopCapturer,
   shell,
@@ -677,19 +693,55 @@ const systemPermissionsController = createSystemPermissionsController({
   },
 });
 
+const permissionGuideController = createMacPermissionGuideController({
+  resourcesPath: process.resourcesPath,
+  mainDir: import.meta.dirname,
+  isPackaged: app.isPackaged,
+  systemPermissions: systemPermissionsController,
+  resolveIconPath: (appearance) => (appearance === "dark" ? (APP_DARK_ICON_PATH ?? APP_ICON_PATH) : APP_ICON_PATH),
+  shouldUseDarkColors: () => nativeTheme.shouldUseDarkColors,
+  focusMainWindow: () => {
+    focusMainWindow();
+  },
+  relaunchApp: () => {
+    if (typeof app.relaunch !== "function") return;
+    app.relaunch();
+    app.quit?.();
+  },
+  onStateChange: (state: SystemPermissionGuideState) => {
+    const win = getMainWindow();
+    if (win) sendWorkbenchEvent(win, "ramulus:system-permissions-guide-state", state);
+  },
+  onPermissionsChanged: (snapshot: SystemPermissionsSnapshot) => {
+    const win = getMainWindow();
+    if (win) sendWorkbenchEvent(win, "ramulus:system-permissions-updated", snapshot);
+  },
+});
+
+function trustedRendererWindow(e: {
+  sender: WebContents;
+  senderFrame: WebContents["mainFrame"] | null;
+}): BrowserWindow | null {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const frame = e.senderFrame;
+  if (
+    quitting ||
+    !win ||
+    win.isDestroyed() ||
+    !renderers.has(e.sender) ||
+    !frame ||
+    frame !== e.sender.mainFrame ||
+    !matchesRenderer(frame.url, RENDERER_URL)
+  ) {
+    return null;
+  }
+  return win;
+}
+
 function handle<A extends unknown[], R>(channel: string, fn: (win: BrowserWindow, ...args: A) => R) {
   ipcMain.handle(channel, (e, ...args) => {
-    const win = BrowserWindow.fromWebContents(e.sender);
-    const frame = e.senderFrame;
-    if (
-      quitting ||
-      !win ||
-      win.isDestroyed() ||
-      !renderers.has(e.sender) ||
-      !frame ||
-      frame !== e.sender.mainFrame ||
-      !matchesRenderer(frame.url, RENDERER_URL)
-    ) {
+    const win = trustedRendererWindow(e);
+    if (!win) {
       throw new Error("untrusted sender");
     }
     return fn(win, ...(args as A));
@@ -889,6 +941,15 @@ handle("ramulus:system-permissions-reset", (_win, id: unknown) => {
   }
   return systemPermissionsController.resetPermission(id);
 });
+handle("ramulus:system-permissions-reveal-app", () => systemPermissionsController.revealAppBundle());
+handle("ramulus:system-permissions-guide-open", (_win, rawOpts: unknown) => {
+  if (!rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+    throw new Error("Invalid permission guide options");
+  }
+  return permissionGuideController.open(rawOpts as SystemPermissionGuideOpenOptions);
+});
+handle("ramulus:system-permissions-guide-close", () => permissionGuideController.close());
+handle("ramulus:system-permissions-guide-state", () => permissionGuideController.getState());
 handle("ramulus:desktop-relaunch", () => {
   if (typeof app.relaunch !== "function") return false;
   app.relaunch();
@@ -2209,6 +2270,7 @@ if (gotSingleInstanceLock) {
     void desktopHangWatchdog?.stop();
     shutdown.abort();
     updaterController.stop();
+    permissionGuideController.dispose();
     quickEntryController.dispose();
     stopDeferredUpgradeWatch();
     runtimePower.dispose();

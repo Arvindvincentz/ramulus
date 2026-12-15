@@ -42,6 +42,8 @@ import type {
   LocalNetworkTestResult,
   ResolvedWindowAppearance,
   SystemPermissionActionResult,
+  SystemPermissionGuideOpenOptions,
+  SystemPermissionGuideState,
   SystemPermissionId,
   SystemPermissionResetResult,
   SystemPermissionsSnapshot,
@@ -241,6 +243,30 @@ const bridge: RamulusDesktopBridge = {
     resetPermission: (id: SystemPermissionId): Promise<SystemPermissionResetResult> =>
       ipcRenderer.invoke("ramulus:system-permissions-reset", id),
     relaunchApp: (): Promise<boolean> => ipcRenderer.invoke("ramulus:desktop-relaunch"),
+    ...(process.platform === "darwin"
+      ? {
+          openDragGuide: (opts: SystemPermissionGuideOpenOptions): Promise<boolean> =>
+            ipcRenderer.invoke("ramulus:system-permissions-guide-open", opts),
+          closeDragGuide: (): Promise<boolean> => ipcRenderer.invoke("ramulus:system-permissions-guide-close"),
+          getDragGuideState: (): Promise<SystemPermissionGuideState> =>
+            ipcRenderer.invoke("ramulus:system-permissions-guide-state"),
+          onDragGuideChange: (listener: (state: SystemPermissionGuideState) => void) => {
+            const handler = (_event: Electron.IpcRendererEvent, state: unknown) => {
+              if (state && typeof state === "object") listener(state as SystemPermissionGuideState);
+            };
+            ipcRenderer.on("ramulus:system-permissions-guide-state", handler);
+            return () => ipcRenderer.removeListener("ramulus:system-permissions-guide-state", handler);
+          },
+          onPermissionsChanged: (listener: (snapshot: SystemPermissionsSnapshot) => void) => {
+            const handler = (_event: Electron.IpcRendererEvent, snap: unknown) => {
+              if (snap && typeof snap === "object") listener(snap as SystemPermissionsSnapshot);
+            };
+            ipcRenderer.on("ramulus:system-permissions-updated", handler);
+            return () => ipcRenderer.removeListener("ramulus:system-permissions-updated", handler);
+          },
+          revealAppBundle: (): Promise<boolean> => ipcRenderer.invoke("ramulus:system-permissions-reveal-app"),
+        }
+      : {}),
   },
   refreshComputerRuntime: () => ipcRenderer.invoke("ramulus:refresh-computer-runtime"),
   revealPath: (path) => ipcRenderer.invoke("ramulus:reveal-path", path),

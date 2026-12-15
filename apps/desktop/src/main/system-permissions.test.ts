@@ -1,14 +1,16 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createComputerBinaryTccProbe,
   createSystemPermissionsController,
+  MACOS_DRAG_SUPPORTED_PERMISSIONS,
   MACOS_SYSTEM_PRIVACY_URLS,
   parseCodesignInfo,
   parseLocalNetworkTarget,
   resolveMacAppBundleFromExecutable,
+  resolveMacAppBundlePath,
 } from "./system-permissions.ts";
 
 const tempDirs: string[] = [];
@@ -243,6 +245,9 @@ describe("createSystemPermissionsController", () => {
     const snap = await winCtrl.inspect();
     expect(snap.platform).toBe("win32");
     expect(snap.inheritsPrivacyEnvelope).toBe(false);
+    expect(snap.dragTarget).toBeNull();
+    expect(winCtrl.getAppBundlePath()).toBeNull();
+    expect(winCtrl.revealAppBundle()).toBe(false);
     expect(snap.permissions.map((p) => p.id)).toEqual(["microphone", "camera", "notifications"]);
     await expect(winCtrl.openSettings("microphone")).resolves.toBe(true);
     expect(openExternal).toHaveBeenCalledWith("ms-settings:privacy-microphone");
@@ -472,5 +477,49 @@ describe("createSystemPermissionsController", () => {
     expect(calls).toBe(1);
     expect(r1).toEqual({ accessibility: true, screenRecording: false });
     expect(r2).toEqual({ accessibility: true, screenRecording: false });
+  });
+
+  it("resolves outermost macOS .app bundle, exposes dragTarget metadata, and reveals the bundle in Finder", async () => {
+    const root = makeTempDir();
+    const appDir = join(root, "Ramulus.app");
+    const helperDir = join(appDir, "Contents", "Frameworks", "Ramulus Helper.app");
+    mkdirSync(join(appDir, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(appDir, "Contents", "Info.plist"), "<plist/>");
+    mkdirSync(join(helperDir, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(helperDir, "Contents", "Info.plist"), "<plist/>");
+    const fakeDir = join(root, "NotAnApp.app");
+    mkdirSync(fakeDir, { recursive: true });
+
+    expect(resolveMacAppBundlePath(join(appDir, "Contents", "MacOS", "Ramulus"))).toEqual({
+      path: appDir,
+      bundleName: "Ramulus.app",
+    });
+    expect(resolveMacAppBundlePath(join(helperDir, "Contents", "MacOS", "Ramulus Helper"))).toEqual({
+      path: appDir,
+      bundleName: "Ramulus.app",
+    });
+    expect(resolveMacAppBundlePath(join(fakeDir, "bin", "ramulus"))).toBeNull();
+    expect(resolveMacAppBundlePath("/usr/local/bin/node")).toBeNull();
+
+    const showItemInFolder = vi.fn();
+    const ctrl = createSystemPermissionsController({
+      desktopData: makeTempDir(),
+      platform: "darwin",
+      isPackaged: true,
+      execPath: join(appDir, "Contents", "MacOS", "Ramulus"),
+      hasNativeGuide: () => true,
+      shell: { openExternal: vi.fn(), showItemInFolder },
+    });
+
+    const snap = await ctrl.inspect();
+    expect(snap.dragTarget).toEqual({
+      bundleName: "Ramulus.app",
+      isPackaged: true,
+      hasNativeGuide: true,
+      supportedPermissions: [...MACOS_DRAG_SUPPORTED_PERMISSIONS],
+    });
+    expect(ctrl.getAppBundlePath()).toBe(appDir);
+    expect(ctrl.revealAppBundle()).toBe(true);
+    expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(appDir);
   });
 });

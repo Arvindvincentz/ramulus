@@ -305,6 +305,63 @@ export interface LocalNetworkTestResult {
   message?: string | null;
 }
 
+export interface SystemPermissionDragTarget {
+  /** Display name of the macOS .app bundle being dragged (e.g. "Ramulus.app" or "Electron.app"). */
+  bundleName: string;
+  /** True when running a packaged Ramulus.app build rather than a dev Electron host. */
+  isPackaged: boolean;
+  /** True when the native macOS floating drag-guide helper binary is available on this host. */
+  hasNativeGuide?: boolean;
+  /** Permission IDs on this platform whose OS privacy list accepts dragging the .app bundle directly. */
+  supportedPermissions: SystemPermissionId[];
+}
+
+export interface SystemPermissionGuideCopy {
+  waitingSettings: string;
+  instruction: string;
+  instructionDragging: string;
+  instructionDropped: string;
+  instructionGranted: string;
+  instructionAllGranted: string;
+  dragHint: string;
+  dragBadge: string;
+  draggingHint: string;
+  droppedHint: string;
+  grantedHint: string;
+  relaunchHint: string;
+  relaunchButton: string;
+  nextButton: string;
+  doneButton: string;
+  revealTooltip: string;
+  focusSettingsTooltip: string;
+  closeTooltip: string;
+  fallbackHint: string;
+  devBadge: string;
+  paneLabels: Partial<Record<SystemPermissionId, string>>;
+}
+
+export interface SystemPermissionGuideOpenOptions {
+  /** Target macOS privacy pane to open and anchor the floating drag helper to. */
+  pane: SystemPermissionId;
+  /** Ordered drag-supported permission IDs exposed as live step tabs inside the floating panel. */
+  queue?: readonly SystemPermissionId[] | undefined;
+  /** Preferred light/dark appearance matching the active Workbench theme. */
+  appearance?: "light" | "dark" | undefined;
+  /** Optional `#RRGGBB` accent tint matching the active Workbench palette. */
+  accentHex?: string | undefined;
+  /** Localized UI strings rendered inside the native floating panel. */
+  copy?: SystemPermissionGuideCopy | undefined;
+}
+
+export type SystemPermissionGuidePhase = "idle" | "waiting_settings" | "ready" | "dragging" | "dropped" | "granted";
+
+export interface SystemPermissionGuideState {
+  active: boolean;
+  pane: SystemPermissionId | null;
+  phase: SystemPermissionGuidePhase;
+  queue: SystemPermissionId[];
+}
+
 export interface SystemPermissionsSnapshot {
   platform: "darwin" | "win32" | "linux" | "unknown";
   checkedAt: number;
@@ -319,6 +376,8 @@ export interface SystemPermissionsSnapshot {
   liveTccProbed?: boolean;
   /** macOS code-signing & update-drift metadata for diagnosing TCC invalidations across updates. */
   signature?: SystemPermissionsCodeSignature | null;
+  /** Native drag-to-authorize metadata when the host OS supports dragging the .app bundle onto System Settings. */
+  dragTarget?: SystemPermissionDragTarget | null;
 }
 
 export interface SystemPermissionActionResult {
@@ -348,6 +407,18 @@ export interface WorkbenchSystemPermissionsAdapter {
   resetPermission?: (id: SystemPermissionId) => Promise<SystemPermissionResetResult>;
   /** Relaunch Desktop cleanly so newly granted macOS TCC permissions take full effect. */
   relaunchApp?: () => Promise<boolean>;
+  /** Open the target macOS privacy pane alongside the native floating AppKit drag-to-authorize panel. */
+  openDragGuide?: (opts: SystemPermissionGuideOpenOptions) => Promise<boolean>;
+  /** Dismiss the native floating drag-to-authorize panel if currently open. */
+  closeDragGuide?: () => Promise<boolean>;
+  /** Query the live state of the native floating drag-to-authorize panel. */
+  getDragGuideState?: () => Promise<SystemPermissionGuideState>;
+  /** Subscribe to live state changes emitted by the native floating drag-to-authorize panel. */
+  onDragGuideChange?: (listener: (state: SystemPermissionGuideState) => void) => () => void;
+  /** Subscribe to live permission snapshots pushed while the native floating drag guide polls TCC. */
+  onPermissionsChanged?: (listener: (snapshot: SystemPermissionsSnapshot) => void) => () => void;
+  /** Reveal the enclosing app bundle in Finder as a fallback for manual System Settings selection. */
+  revealAppBundle?: () => Promise<boolean>;
 }
 
 export type WindowAppearance = "system" | "light" | "dark";
