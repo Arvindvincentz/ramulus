@@ -39,8 +39,7 @@ const launches = new Set<CommandType>([
   "companion.delegate.relayDeliverResult",
   "companion.trigger.test",
   "companion.memory.organize",
-  "spec.reviseWithAgent",
-  "spec.task.dispatch",
+  "spec.dispatch",
 ]);
 
 function requiresReview({ command, getState }: RemoteCommandReview) {

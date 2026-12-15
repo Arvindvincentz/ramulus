@@ -294,6 +294,12 @@ const VALUE_FLAGS = new Set([
   "motion",
   "glow",
   "label",
+  "spec",
+  "scope",
+  "template",
+  "subpath",
+  "outcome",
+  "instructions",
 ]);
 
 export interface ParseArgvOptions {

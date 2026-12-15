@@ -641,7 +641,13 @@ export const CompanionMessageRef = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("diff"), workspaceId: Id, path: z.string().optional() }),
   z.object({ kind: z.literal("coordination"), coordinationId: Id }),
-  z.object({ kind: z.literal("spec"), sourceId: Id, changeId: Id.optional(), relPath: z.string() }),
+  z.object({
+    kind: z.literal("spec"),
+    specId: Id.optional(),
+    sourceId: Id.optional(),
+    changeId: Id.optional(),
+    relPath: z.string(),
+  }),
   z.object({ kind: z.literal("delegation"), delegationId: Id, targetCompanionName: z.string(), targetHostId: Id }),
 ]);
 export type CompanionMessageRef = z.infer<typeof CompanionMessageRef>;

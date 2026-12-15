@@ -12,8 +12,9 @@ import {
   hostFsRootPath,
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
+  parseSpecFsWorkspaceId,
 } from "@ramulus/core";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -128,7 +129,26 @@ type Read =
   | { kind: "range"; size: number; mime: string }
   | { kind: "error"; message: string; tooLarge: boolean; relayLargeMedia?: boolean };
 
-export function FileView({ ws, path, paneId }: { ws: string; path: string; paneId?: string }) {
+export interface EmbeddedFileViewOptions {
+  /** Replaces the leading path/icon slot (e.g. Spec file chips). */
+  headerLeading?: ReactNode | undefined;
+  /** Hides the default filename/path segment inside `.fv-head`. */
+  hidePath?: boolean | undefined;
+  /** Invoked after a successful save or interactive checkbox write. */
+  onSaved?: (() => void) | undefined;
+}
+
+export function FileView({
+  ws,
+  path,
+  paneId,
+  embedded,
+}: {
+  ws: string;
+  path: string;
+  paneId?: string;
+  embedded?: EmbeddedFileViewOptions | undefined;
+}) {
   const api = useShell();
   const hidden = useTabHidden();
   const tier = useFormTier();
@@ -140,16 +160,20 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
   const [narrowContainer, setNarrowContainer] = useState(false);
   const allWorkspaces = useHostTree((s) => s.workspaces);
   const companionId = parseCompanionFsWorkspaceId(ws);
+  const specId = parseSpecFsWorkspaceId(ws);
   const hostFs = parseHostFsWorkspaceId(ws);
   const companionOwner = useHostTree((s) =>
     companionId ? (s.allCompanions ?? s.companions ?? []).find((p) => p.companionId === companionId) : undefined,
   );
-  const workspace = companionId || hostFs ? undefined : allWorkspaces.find((w) => w.id === ws);
+  const specOwner = useHostTree((s) => (specId ? (s.specs ?? []).find((sp) => sp.id === specId) : undefined));
+  const workspace = companionId || specId || hostFs ? undefined : allWorkspaces.find((w) => w.id === ws);
   const wtFamily = useMemo(() => findWorktreeFamily(workspace, allWorkspaces), [allWorkspaces, workspace]);
   const activeGroupWs = useUi((s) => s.ws);
-  const isCrossWorkspace = Boolean(!companionId && !hostFs && activeGroupWs && activeGroupWs !== ws);
-  const wsName = workspace?.name ?? companionOwner?.name ?? "";
-  const rootPath = hostFs ? hostFsRootPath(hostFs.root) : (workspace?.path ?? companionOwner?.workspacePath ?? "");
+  const isCrossWorkspace = Boolean(!companionId && !specId && !hostFs && activeGroupWs && activeGroupWs !== ws);
+  const wsName = workspace?.name ?? companionOwner?.name ?? specOwner?.title ?? "";
+  const rootPath = hostFs
+    ? hostFsRootPath(hostFs.root)
+    : (workspace?.path ?? companionOwner?.workspacePath ?? specOwner?.rootPath ?? "");
   const isArchived = Boolean(workspace?.archived || companionOwner?.status === "archived");
   const cursorLineRef = useRef<number | undefined>(undefined);
   const healedColonRef = useRef<string | null>(null);
@@ -719,11 +743,12 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
           sizeOf: fileResourceBytes,
         });
         api.overlays.toast(t("file.savedToast", { name: path.split("/").at(-1) ?? path }), { kind: "ok" });
+        embedded?.onSaved?.();
       } else if (!result.conflict) {
         api.overlays.toast(result.error, { kind: "err" });
       }
     },
-    [api.overlays, canWrite, disconnected, host, path, resourceKey, resourceTags, session, t, ws],
+    [api.overlays, canWrite, disconnected, embedded, host, path, resourceKey, resourceTags, session, t, ws],
   );
 
   // Intercept configurable editor save shortcut (default ⌘S / Ctrl+S) inside this FileView.
@@ -1151,9 +1176,14 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
 
   const canGiveToAgent = companionId
     ? Boolean(companionOwner && companionOwner.status !== "archived")
-    : hostFs
-      ? Boolean(hostFsDraftWorkspace(api, ws))
-      : Boolean(workspace && !workspace.archived);
+    : specId
+      ? Boolean(
+          (specOwner?.workspaceId && allWorkspaces.some((w) => w.id === specOwner.workspaceId && !w.archived)) ||
+            allWorkspaces.some((w) => !w.archived),
+        )
+      : hostFs
+        ? Boolean(hostFsDraftWorkspace(api, ws))
+        : Boolean(workspace && !workspace.archived);
 
   const moreMenu = (anchor: HTMLElement) => {
     const items: MenuItem[] = [];
@@ -1441,44 +1471,49 @@ export function FileView({ ws, path, paneId }: { ws: string; path: string; paneI
       {/* biome-ignore lint/a11y/noStaticElementInteractions: handles scoped ⌘S save inside active file pane */}
       <div ref={rootRef} className="file-preview" onKeyDown={handleKeyDown}>
         {resource.refreshing || reloading ? <div className="swr-bar" aria-hidden="true" /> : null}
-        <div className="fv-head">
-          <span className="fv-icon" aria-hidden="true">
-            <FileIcon name={name} />
-          </span>
-          {showWorkspaceBadge ? (
-            siblings.length > 0 || isCrossWorkspace ? (
-              <button
-                type="button"
-                className={`fv-wt-pill${isCrossWorkspace ? " is-cross" : ""}`}
-                aria-haspopup="menu"
-                data-tip={
-                  siblings.length > 0
-                    ? `${wsName} (${wsBadgeLabel}) · ${t("wt.familyCount", { n: wtFamily.length })}`
-                    : t("file.crossWorkspace", { ws: wsName })
-                }
-                onClick={(e) => openWorktreeContextMenu(e.currentTarget)}
-              >
-                <Icon name={workspace?.git || workspace?.branch ? "branch" : "folder"} cls="xs" />
-                <span className="fv-wt-lbl">{wsBadgeLabel}</span>
-                {wtFamily.length > 1 ? <span className="fv-wt-n num">{wtFamily.length}</span> : null}
-                <Icon name="down" cls="xs" />
-              </button>
-            ) : (
-              <span className="fv-wt-pill" title={wsName}>
-                <Icon name="branch" cls="xs" />
-                <span className="fv-wt-lbl">{wsBadgeLabel}</span>
+        <div className={`fv-head${embedded ? " is-embedded" : ""}`}>
+          {embedded?.headerLeading ? <div className="fv-embedded-lead">{embedded.headerLeading}</div> : null}
+          {!embedded?.hidePath ? (
+            <>
+              <span className="fv-icon" aria-hidden="true">
+                <FileIcon name={name} />
               </span>
-            )
+              {showWorkspaceBadge ? (
+                siblings.length > 0 || isCrossWorkspace ? (
+                  <button
+                    type="button"
+                    className={`fv-wt-pill${isCrossWorkspace ? " is-cross" : ""}`}
+                    aria-haspopup="menu"
+                    data-tip={
+                      siblings.length > 0
+                        ? `${wsName} (${wsBadgeLabel}) · ${t("wt.familyCount", { n: wtFamily.length })}`
+                        : t("file.crossWorkspace", { ws: wsName })
+                    }
+                    onClick={(e) => openWorktreeContextMenu(e.currentTarget)}
+                  >
+                    <Icon name={workspace?.git || workspace?.branch ? "branch" : "folder"} cls="xs" />
+                    <span className="fv-wt-lbl">{wsBadgeLabel}</span>
+                    {wtFamily.length > 1 ? <span className="fv-wt-n num">{wtFamily.length}</span> : null}
+                    <Icon name="down" cls="xs" />
+                  </button>
+                ) : (
+                  <span className="fv-wt-pill" title={wsName}>
+                    <Icon name="branch" cls="xs" />
+                    <span className="fv-wt-lbl">{wsBadgeLabel}</span>
+                  </span>
+                )
+              ) : null}
+              <span className="fv-path" title={pathTitle}>
+                {hostFs || dir ? <span className="fv-dir">{hostFs ? `${rootPath}${dir}` : dir}</span> : null}
+                <FileNameCopyButton
+                  name={name}
+                  resetKey={tabKey}
+                  copied={nameCopy.copied}
+                  onClick={() => copyText(name, t("file.nameCopied"), nameCopy.markCopied)}
+                />
+              </span>
+            </>
           ) : null}
-          <span className="fv-path" title={pathTitle}>
-            {hostFs || dir ? <span className="fv-dir">{hostFs ? `${rootPath}${dir}` : dir}</span> : null}
-            <FileNameCopyButton
-              name={name}
-              resetKey={tabKey}
-              copied={nameCopy.copied}
-              onClick={() => copyText(name, t("file.nameCopied"), nameCopy.markCopied)}
-            />
-          </span>
 
           <div className="fv-slot" ref={headerHost.slotRef} />
 

@@ -49,7 +49,6 @@ import {
   type HostPermissionSettings,
   type Item,
   isAllBuiltinSkillsEnabled,
-  type KnowledgeSource,
   type LibraryEntry,
   type LibrarySettings,
   type McpOAuthStreamEvent,
@@ -72,7 +71,7 @@ import {
   type SlashCommand,
   type Snapshot,
   type SoftwareStreamEvent,
-  type SpecChange,
+  type Spec,
   type StreamDelta,
   type StreamProfile,
   type TerminalInfo,
@@ -263,10 +262,9 @@ export interface HostState {
   agentSoftwareLogs?: Readonly<Record<string, readonly string[]>>;
   mcpOAuthEvent?: McpOAuthStreamEvent | null;
   mcpOAuthSeq?: number;
-  knowledgeSources?: KnowledgeSource[];
-  specChanges?: SpecChange[];
+  specs?: Spec[];
   notifications?: NotificationRecord[];
-  /** True once secondary heavy slices (`library`, `reports`, `runs`, `specChanges`, etc.) are hydrated. */
+  /** True once secondary heavy slices (`library`, `reports`, `runs`, `specs`, etc.) are hydrated. */
   deferredSlicesHydrated?: boolean;
   /** Compact pending approval/question previews keyed by agentId for zero-N+1 Mobile Hub actions. */
   pendingPreviews?: Readonly<Record<string, AgentPendingPreview>>;
@@ -544,8 +542,7 @@ const initial: HostState = {
   agentSoftwareLogs: {},
   mcpOAuthEvent: null,
   mcpOAuthSeq: 0,
-  knowledgeSources: [],
-  specChanges: [],
+  specs: [],
   notifications: [],
   pendingPreviews: {},
   conversations: {},
@@ -930,24 +927,14 @@ function pruneDeletedWorkspaces(s: HostState, workspaceIds: ReadonlySet<string>,
     if (chChanged) changesByWorkspace = nextChanges;
   }
 
-  let knowledgeSources = s.knowledgeSources;
-  let specChanges = s.specChanges;
-  if (s.knowledgeSources && (workspaceIds.size > 0 || deletedProjectId)) {
-    const removedSourceIds = new Set<string>();
-    const keptSources: KnowledgeSource[] = [];
-    for (const ks of s.knowledgeSources) {
-      const drop =
-        (ks.workspaceId !== null && workspaceIds.has(ks.workspaceId)) ||
-        (deletedProjectId !== undefined && ks.projectId === deletedProjectId);
-      if (drop) removedSourceIds.add(ks.id);
-      else keptSources.push(ks);
-    }
-    if (removedSourceIds.size > 0) {
-      knowledgeSources = keptSources;
-      if (s.specChanges) {
-        specChanges = s.specChanges.filter((c) => !removedSourceIds.has(c.sourceId));
-      }
-    }
+  let specs = s.specs;
+  if (s.specs && (workspaceIds.size > 0 || deletedProjectId)) {
+    const keptSpecs = s.specs.filter(
+      (sp) =>
+        !(sp.workspaceId !== null && workspaceIds.has(sp.workspaceId)) &&
+        !(deletedProjectId !== undefined && sp.projectId === deletedProjectId),
+    );
+    if (keptSpecs.length !== s.specs.length) specs = keptSpecs;
   }
 
   const notifications =
@@ -1012,8 +999,7 @@ function pruneDeletedWorkspaces(s: HostState, workspaceIds: ReadonlySet<string>,
     runs,
     changesByWorkspace,
     ...(pendingPreviews !== undefined ? { pendingPreviews } : {}),
-    ...(knowledgeSources !== undefined ? { knowledgeSources } : {}),
-    ...(specChanges !== undefined ? { specChanges } : {}),
+    ...(specs !== undefined ? { specs } : {}),
     ...(notifications !== undefined ? { notifications } : {}),
     ...(terminals !== undefined ? { terminals } : {}),
     ...(browserSessions !== undefined ? { browserSessions } : {}),
@@ -1461,38 +1447,16 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       return { ...s, agentProfiles: e.profiles };
     case "bindings.updated":
       return { ...s, executorBindings: e.bindings };
-    case "knowledge.source.upserted":
+    case "spec.upserted":
       return {
         ...s,
-        knowledgeSources: upsert(s.knowledgeSources ?? [], e.source, (src) => src.id === e.source.id),
+        specs: upsert(s.specs ?? [], e.spec, (sp) => sp.id === e.spec.id).sort((a, b) => b.updatedAt - a.updatedAt),
       };
-    case "knowledge.source.removed":
+    case "spec.removed":
       return {
         ...s,
-        knowledgeSources: (s.knowledgeSources ?? []).filter((src) => src.id !== e.sourceId),
+        specs: (s.specs ?? []).filter((sp) => sp.id !== e.specId),
       };
-    case "doc.index.updated":
-      return {
-        ...s,
-        knowledgeSources: (s.knowledgeSources ?? []).map((src) =>
-          src.id === e.sourceId ? { ...src, docCount: e.docCount } : src,
-        ),
-      };
-    case "spec.change.upserted":
-      return {
-        ...s,
-        specChanges: upsert(s.specChanges ?? [], e.change, (c) => c.id === e.change.id).sort(
-          (a, b) => b.updatedAt - a.updatedAt,
-        ),
-      };
-    case "spec.change.removed":
-      return {
-        ...s,
-        specChanges: (s.specChanges ?? []).filter((c) => c.id !== e.changeId),
-      };
-    case "spec.comment.upserted":
-    case "spec.task.upserted":
-      return s;
     case "notification.upserted": {
       const cur = s.notifications ?? [];
       if (e.notification.dismissedAt !== null) {
@@ -4180,34 +4144,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         invalidateResource("slashCommands");
         invalidateResource("agentContextDetail:");
         break;
-      case "knowledge.source.upserted":
-      case "knowledge.source.removed":
-      case "doc.index.updated": {
-        const sourceId = e.type === "knowledge.source.upserted" ? e.source.id : e.sourceId;
-        invalidateResource(`knowledgeSource:${sourceId}`, { exact: true, hard: e.type === "knowledge.source.removed" });
-        invalidateResource("knowledge:");
+      case "spec.upserted":
+      case "spec.removed": {
+        const specId = e.type === "spec.upserted" ? e.spec.id : e.specId;
+        invalidateResource(`spec:${specId}`, { exact: true, hard: e.type === "spec.removed" });
         invalidateResource("spec:");
-        break;
-      }
-      case "spec.change.upserted":
-      case "spec.change.removed":
-      case "spec.comment.upserted":
-      case "spec.task.upserted": {
-        let tag: string;
-        if (e.type === "spec.comment.upserted") {
-          tag = e.thread.changeId ? `specChange:${e.thread.changeId}` : `knowledgeSource:${e.thread.sourceId}`;
-        } else {
-          const changeId =
-            e.type === "spec.change.upserted"
-              ? e.change.id
-              : e.type === "spec.change.removed"
-                ? e.changeId
-                : e.task.changeId;
-          tag = `specChange:${changeId}`;
-        }
-        invalidateResource(tag, { exact: true, hard: e.type === "spec.change.removed" });
-        invalidateResource("spec:");
-        invalidateResource("knowledge:history:");
         break;
       }
       case "companion.worker.upserted":
@@ -4641,9 +4582,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       } else {
         persistedSnapshotMeta = null;
       }
-      // A replacement snapshot can absorb knowledge events, including comment-only changes
-      // with unchanged file digests. Refresh displayed knowledge after a cursor gap.
-      if (sameTree && state.host && (isResync || state.seq !== snap.seq)) invalidateResource("knowledgeView:");
+      // A replacement snapshot can absorb spec events across a cursor gap. Refresh displayed specs.
+      if (sameTree && state.host && (isResync || state.seq !== snap.seq)) invalidateResource("spec:");
       if (!sameTree || isResync) {
         cancelConversationReads();
       }
@@ -4748,8 +4688,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         vaultCredentials: keepHydratedDeferred ? (state.vaultCredentials ?? []) : (snap.vaultCredentials ?? []),
         agentProfiles: keepHydratedDeferred ? (state.agentProfiles ?? []) : (snap.agentProfiles ?? []),
         executorBindings: keepHydratedDeferred ? (state.executorBindings ?? []) : (snap.executorBindings ?? []),
-        knowledgeSources: keepHydratedDeferred ? (state.knowledgeSources ?? []) : (snap.knowledgeSources ?? []),
-        specChanges: keepHydratedDeferred ? (state.specChanges ?? []) : (snap.specChanges ?? []),
+        specs: keepHydratedDeferred ? (state.specs ?? []) : (snap.specs ?? []),
         notifications: mergedNotifications,
         deferredSlicesHydrated: snap.deferredSlices ? keepHydratedDeferred : true,
         pendingPreviews: snap.pendingPreviews ?? {},
@@ -5090,8 +5029,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 next.vaultCredentials !== state.vaultCredentials ||
                 next.agentProfiles !== state.agentProfiles ||
                 next.executorBindings !== state.executorBindings ||
-                next.knowledgeSources !== state.knowledgeSources ||
-                next.specChanges !== state.specChanges
+                next.specs !== state.specs
               )
                 deferredMutationSeq = e.seq;
               if (e.type === "assignment.upserted") {

@@ -3,12 +3,11 @@
 import type {
   BrowserSession,
   ComputerSession,
-  KnowledgeSource,
   PeerHostSummary,
   Project,
   RamulusEnvContext,
   Schedule,
-  SpecChange,
+  Spec,
   TerminalInfo,
   Workspace,
 } from "@ramulus/core";
@@ -16,8 +15,7 @@ import type {
 export interface EnvContextStore {
   project?(id: string): Project | null;
   workspaces?(): Workspace[];
-  knowledgeSources?(domain?: "spec"): KnowledgeSource[];
-  specChanges?(sourceId?: string): SpecChange[];
+  specs?(): Spec[];
   schedules?(): Schedule[];
   peerHosts?(): PeerHostSummary[];
   browserSessions?(): BrowserSession[];
@@ -26,7 +24,7 @@ export interface EnvContextStore {
     workspaceId: string,
     repoKey: string | null,
   ): {
-    activeSpecChangeCount: number;
+    activeSpecCount: number;
     peerHostCount: number;
   };
 }
@@ -78,31 +76,17 @@ export function collectWorkspaceEnvContext(
   const schedules = options?.schedules ?? repo.schedules?.() ?? [];
   const planCount = schedules.filter((s) => s.workspaceId === workspace.id && s.enabled && s.deletedAt == null).length;
 
-  let activeSpecChangeCount: number;
+  let activeSpecCount: number;
   let peerHostCount: number;
 
   if (repo.workspaceEnvAssetCounts) {
     const counts = repo.workspaceEnvAssetCounts(workspace.id, repoKey);
-    activeSpecChangeCount = counts.activeSpecChangeCount;
+    activeSpecCount = counts.activeSpecCount;
     peerHostCount = counts.peerHostCount;
   } else {
-    const matchedSpecSourceIds = new Set(
-      (repo.knowledgeSources?.("spec") ?? [])
-        .filter((s) => s.workspaceId === workspace.id || (!!repoKey && s.repoKey === repoKey))
-        .map((s) => s.id),
-    );
-    activeSpecChangeCount =
-      matchedSpecSourceIds.size > 0
-        ? (repo.specChanges?.() ?? []).filter(
-            (c) =>
-              matchedSpecSourceIds.has(c.sourceId) &&
-              c.status !== "archived" &&
-              c.status !== "abandoned" &&
-              c.segment !== "archive" &&
-              c.archivedAt == null,
-          ).length
-        : 0;
-
+    activeSpecCount = (repo.specs?.() ?? []).filter(
+      (s) => s.status === "active" && (s.workspaceId === workspace.id || (!!repoKey && s.repoKey === repoKey)),
+    ).length;
     peerHostCount = (repo.peerHosts?.() ?? []).filter((p) => p.enabled).length;
   }
 
@@ -142,7 +126,7 @@ export function collectWorkspaceEnvContext(
     originWorkspaceName,
     baseRef: workspace.baseRef ?? null,
     siblingWorktreeCount,
-    activeSpecChangeCount,
+    activeSpecCount,
     planCount,
     peerHostCount,
     activeTerminalCount,

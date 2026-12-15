@@ -54,7 +54,6 @@ import { ContinuityService } from "./application/continuity.ts";
 import { DataPortabilityService } from "./application/data-portability.ts";
 import { ConversationSearchIndexer } from "./application/history/indexer.ts";
 import { HistoryService } from "./application/history/service.ts";
-import { KnowledgeService } from "./application/knowledge/service.ts";
 import { LibraryCatalogService, resolveEntryResource, resolveInstructionText } from "./application/library/catalog.ts";
 import { ComposioService } from "./application/library/composio.ts";
 import { McpHealthService } from "./application/library/mcp-health.ts";
@@ -69,6 +68,7 @@ import { SkillsSourceService } from "./application/library/skills-source.ts";
 import { NotificationService, type RecordNotificationInput } from "./application/notifications.ts";
 import type { WorkspaceDirectory } from "./application/ports.ts";
 import { Scheduler, type SchedulerOptions } from "./application/scheduling/scheduler.ts";
+import { SpecService } from "./application/spec/service.ts";
 import { UsageAnalyticsService } from "./application/usage.ts";
 import { WorktreeService } from "./application/worktree.ts";
 import { Auth, loadToken } from "./auth.ts";
@@ -237,7 +237,7 @@ export interface HostInstance {
   mediaBroker: MediaBroker;
   runtime: AgentRuntime;
   autoResume: AutoResumeCoordinator;
-  knowledge: KnowledgeService;
+  specs: SpecService;
   history: HistoryService;
   scheduler: Scheduler;
   terminals: Terminals;
@@ -1459,10 +1459,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
     ...(options.autoResume ? { overrides: options.autoResume } : {}),
   });
-  const knowledge = new KnowledgeService({
-    db,
+  const specs = new SpecService({
     repo,
-    hostId,
     hostName: config.hostName,
     dataDir: config.dataDir,
     executors,
@@ -1477,7 +1475,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       browserReady: browser.cachedReadiness().ready,
       computerReady: computer.capacityTags().length > 0,
     }),
-    getEnv: getRuntimeEnv,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const mediaBroker = new MediaBroker({
@@ -2027,7 +2024,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   health.runIsolated("startup", "companion_bootstrap", () => companion.bootstrapPrimaryCompanion());
   health.runIsolated("startup", "companion_recover", () => companion.recover());
   health.runIsolated("startup", "companion_stage3", () => companion.startStage3());
-  health.runIsolated("startup", "knowledge_start", () => knowledge.start());
   health.runIsolated("startup", "data_portability_scheduler", () => dataPortability.startScheduler());
   health.runIsolated("startup", "runtime_recover", () => runtime.recover());
   health.runIsolated("startup", "orchestration_recover", () => orchestration.recover());
@@ -2067,7 +2063,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   let startupGcTimer: ReturnType<typeof setTimeout> | null = null;
   let convNeedsReindex = false;
   const startupSteps: Array<() => void> = [
-    ...(["conv_fts", "conv_fts_aux", "doc_fts"] as const).map((ftsTable) => () => {
+    ...(["conv_fts", "conv_fts_aux"] as const).map((ftsTable) => () => {
       health.runIsolated("maintenance", `startup_fts_check_${ftsTable}`, () => {
         const res = repairFtsIndexIfCorrupt(db, ftsTable, { fast: true });
         if (res.status !== "ok") {
@@ -2428,7 +2424,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     mediaBroker,
     runtime,
     autoResume,
-    knowledge,
+    specs,
     history,
     scheduler,
     terminals,
@@ -2615,18 +2611,11 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
                 () => [],
               ),
           executorBindings,
-          knowledgeSources: deferHeavy
+          specs: deferHeavy
             ? []
             : health.safeSlice(
-                "knowledgeSources",
-                () => repo.knowledgeSources(),
-                () => [],
-              ),
-          specChanges: deferHeavy
-            ? []
-            : health.safeSlice(
-                "specChanges",
-                () => repo.specChanges(),
+                "specs",
+                () => repo.specs(),
                 () => [],
               ),
           notifications: health.safeSlice(
@@ -2800,7 +2789,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       peers.close();
       repo.setHistoryIndexerHook(null);
       history.dispose();
-      knowledge.dispose();
       agentAccess.clearSessions();
       // Shut down MediaBroker before ComputerCoordinator closes the daemon IPC channel so
       // active `stream.close` RPCs land cleanly before the socket tears down.

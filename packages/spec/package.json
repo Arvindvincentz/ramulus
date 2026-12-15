@@ -12,7 +12,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ramulus/core": "workspace:*",
-    "@ramulus/documents": "workspace:*"
+    "@ramulus/core": "workspace:*"
   }
 }

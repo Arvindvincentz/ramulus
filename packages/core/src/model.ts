@@ -168,13 +168,11 @@ export const PERMISSION_MODE_RANK: Record<PermissionMode, number> = {
 export const AgentAccessMode = z.enum(["workspace", "read-only"]);
 export type AgentAccessMode = z.infer<typeof AgentAccessMode>;
 
-/** Internal scope fence attached to Spec review / planning-boundary Agents. */
+/** Internal scope fence attached to Spec planning-boundary / review / implementation Agents. */
 export const SpecFence = z.object({
   kind: z.literal("spec"),
-  allowedSourceIds: z.array(Id).default([]),
-  allowedRelativePrefixes: z.array(z.string()).default([]),
+  specId: Id.nullable().optional(),
   allowCodeWrite: z.boolean().default(false),
-  changeId: Id.nullable().optional(),
 });
 export type SpecFence = z.infer<typeof SpecFence>;
 

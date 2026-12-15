@@ -24,6 +24,7 @@ import {
   type HostEvent,
   isCompanionPrincipalReadOnly,
   type PermissionMode,
+  parseSpecFsWorkspaceId,
   Routes,
   resolveCompanionWorkspaceAccess,
   type Snapshot,
@@ -622,10 +623,7 @@ export class AgentAccessService {
       RAMULUS_WORKSPACE_ID: principal.workspaceId,
       RAMULUS_PROJECT_ID: principal.projectId,
       ...(this.cliShimPath ? { RAMULUS_CLI_BIN: this.cliShimPath } : {}),
-      ...(fence?.kind === "spec" && fence.allowedSourceIds[0]
-        ? { RAMULUS_SPEC_SOURCE_ID: fence.allowedSourceIds[0] }
-        : {}),
-      ...(fence?.kind === "spec" && fence.changeId ? { RAMULUS_SPEC_CHANGE_ID: fence.changeId } : {}),
+      ...(fence?.kind === "spec" && fence.specId ? { RAMULUS_SPEC_ID: fence.specId } : {}),
     };
   }
 
@@ -735,28 +733,16 @@ export class AgentAccessService {
     ) {
       return deny("human_only", "This Computer/Browser control operation requires a human operator");
     }
-    if (
-      cmd.type === "knowledge.source.mount" ||
-      cmd.type === "knowledge.source.update" ||
-      cmd.type === "knowledge.source.unmount" ||
-      cmd.type === "knowledge.source.promote" ||
-      cmd.type === "knowledge.history.rollback" ||
-      cmd.type === "spec.change.archive"
-    ) {
-      return deny("human_only", `Operation ${cmd.type} requires a human operator`);
+    if (cmd.type === "spec.delete") {
+      return deny("human_only", "Deleting a Spec requires a human operator");
     }
-    if (cmd.type === "spec.change.updateStatus" && (cmd.status === "approved" || cmd.status === "archived")) {
-      return deny("human_only", "Approving or archiving Spec changes requires a human operator");
+    if (cmd.type === "spec.update" && cmd.status === "archived") {
+      return deny("human_only", "Archiving a Spec requires a human operator");
     }
 
     // ── 2. Spec commands (honor internal Spec fence & read-only mode) ──
-    if (cmd.type === "knowledge.source.reindex") {
-      return fullWorkspace || fence?.kind === "spec"
-        ? null
-        : deny("agent_scope_forbidden", "Rebuilding the knowledge index requires write access");
-    }
     if (cmd.type.startsWith("spec.")) {
-      if (cmd.type === "spec.task.dispatch") {
+      if (cmd.type === "spec.dispatch" && cmd.mode === "implement") {
         const canDispatch = !p.readOnly && (fence === null || (fence.kind === "spec" && fence.allowCodeWrite));
         if (!canDispatch) {
           return deny("agent_scope_forbidden", "Dispatching Spec implementation is not permitted in this mode");
@@ -767,27 +753,8 @@ export class AgentAccessService {
       if (!canWriteSpec) {
         return deny("agent_scope_forbidden", "Modifying Specs is blocked in read-only or fenced mode");
       }
-      if (fence?.kind === "spec") {
-        const sourceId =
-          "sourceId" in cmd
-            ? cmd.sourceId
-            : "changeId" in cmd
-              ? this.repo.specChange(cmd.changeId)?.sourceId
-              : "threadId" in cmd
-                ? this.repo.specComment(cmd.threadId)?.sourceId
-                : undefined;
-        if (sourceId && fence.allowedSourceIds.length > 0 && !fence.allowedSourceIds.includes(sourceId)) {
-          return deny("agent_scope_forbidden", "Target Spec source is outside this Agent's Spec fence");
-        }
-        if (cmd.type === "spec.doc.save" && fence.allowedRelativePrefixes.length > 0) {
-          const norm = cmd.relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-          const okPrefix = fence.allowedRelativePrefixes.some(
-            (pref) => norm === pref || norm.startsWith(`${pref.replace(/\/+$/, "")}/`),
-          );
-          if (!okPrefix) {
-            return deny("agent_scope_forbidden", "Target Spec file path is outside this Agent's Spec prefix fence");
-          }
-        }
+      if (fence?.kind === "spec" && fence.specId && "specId" in cmd && cmd.specId !== fence.specId) {
+        return deny("agent_scope_forbidden", "Target Spec is outside this Agent's Spec fence");
       }
       return null;
     }
@@ -1269,11 +1236,18 @@ export class AgentAccessService {
     if (/^\/api\/agents\/[^/]+$/.test(path) && method === "GET") {
       return fence === null;
     }
-    if (
-      /^\/api\/workspaces\/[^/]+\/(files(\/(create|rename))?|file|tree|changes(\/(stage|unstage|discard|commit))?|diff|worktrees|worktree-bootstrap|git\/(branches|fetch|push|pr|pr-status))$/.test(
+    const wsFileMatch =
+      /^\/api\/workspaces\/([^/]+)\/(files(\/(create|rename))?|file|tree|changes(\/(stage|unstage|discard|commit))?|diff|worktrees|worktree-bootstrap|git\/(branches|fetch|push|pr|pr-status))$/.exec(
         path,
-      )
-    ) {
+      );
+    if (wsFileMatch) {
+      const wsId = decodeURIComponent(wsFileMatch[1] ?? "");
+      const specId = parseSpecFsWorkspaceId(wsId);
+      if (specId) {
+        const inSpecFence = fence?.kind === "spec" && (!fence.specId || fence.specId === specId);
+        if (method === "GET") return fence === null || inSpecFence;
+        return fullWorkspace || inSpecFence;
+      }
       if (method === "GET") return true;
       return fullWorkspace;
     }
@@ -1331,13 +1305,7 @@ export class AgentAccessService {
     ) {
       return method === "GET";
     }
-    if (path === "/api/knowledge/sources" || path === "/api/knowledge/search") {
-      return method === "GET";
-    }
-    if (/^\/api\/knowledge\/sources\/[^/]+\/history$/.test(path)) {
-      return method === "GET";
-    }
-    if (path.startsWith("/api/spec/")) {
+    if (path === "/api/specs" || path.startsWith("/api/specs/")) {
       return method === "GET" && (fence === null || fence.kind === "spec");
     }
     if (path === ComputerRoutes.base || path.startsWith(`${ComputerRoutes.base}/`)) {
@@ -1473,17 +1441,11 @@ export class AgentAccessService {
       vaultCredentials: [],
       agentProfiles: [],
       executorBindings: [],
-      knowledgeSources: canSpec
-        ? (snapshot.knowledgeSources ?? []).filter(
-            (s) => s.scope === "global_shared" || !s.workspaceId || wsIds.has(s.workspaceId),
-          )
-        : [],
-      specChanges: canSpec
-        ? (snapshot.specChanges ?? []).filter(
-            (c) =>
-              fence?.kind !== "spec" ||
-              fence.allowedSourceIds.length === 0 ||
-              fence.allowedSourceIds.includes(c.sourceId),
+      specs: canSpec
+        ? (snapshot.specs ?? []).filter(
+            (s) =>
+              (s.scope === "global" || !s.workspaceId || wsIds.has(s.workspaceId)) &&
+              (fence?.kind !== "spec" || !fence.specId || fence.specId === s.id),
           )
         : [],
       notifications: [],
@@ -1571,14 +1533,12 @@ export class AgentAccessService {
         return true;
       case "browser.handoff.requested":
         return event.handoff.agentId === p.agentId;
-      case "knowledge.source.upserted":
-      case "knowledge.source.removed":
-      case "doc.index.updated":
-        return true;
-      case "spec.change.upserted":
-      case "spec.change.removed":
-      case "spec.comment.upserted":
-      case "spec.task.upserted":
+      case "spec.upserted":
+        return (
+          (unfenced || (fence?.kind === "spec" && (!fence.specId || fence.specId === event.spec.id))) &&
+          (event.spec.scope === "global" || !event.spec.workspaceId || this.workspaceVisible(p, event.spec.workspaceId))
+        );
+      case "spec.removed":
         return unfenced || fence?.kind === "spec";
       default:
         return false;
@@ -1612,20 +1572,20 @@ export class AgentAccessService {
     return Boolean(wsId && this.companionWorkspaceAccessFor(principal, wsId) === "workspace");
   }
 
-  private companionKnowledgeSourceVisible(principal: CompanionTokenPrincipal, sourceId: string): boolean {
+  private companionSpecVisible(principal: CompanionTokenPrincipal, specId: string): boolean {
     if (principal.role !== "main") return false;
-    const source = this.repo.knowledgeSource(sourceId);
-    if (!source) return false;
-    if (source.scope === "global_shared" || !source.workspaceId) return true;
-    return this.companionWorkspaceAccessFor(principal, source.workspaceId) !== "none";
+    const spec = this.repo.spec(specId);
+    if (!spec) return false;
+    if (spec.scope === "global" || !spec.workspaceId) return true;
+    return this.companionWorkspaceAccessFor(principal, spec.workspaceId) !== "none";
   }
 
-  private companionCanWriteKnowledgeSource(principal: CompanionTokenPrincipal, sourceId: string): boolean {
+  private companionCanWriteSpec(principal: CompanionTokenPrincipal, specId: string): boolean {
     if (principal.role !== "main" || isCompanionPrincipalReadOnly(principal)) return false;
-    const source = this.repo.knowledgeSource(sourceId);
-    if (!source) return false;
-    if (!source.workspaceId) return false;
-    return this.companionWorkspaceAccessFor(principal, source.workspaceId) === "workspace";
+    const spec = this.repo.spec(specId);
+    if (!spec) return false;
+    if (!spec.workspaceId) return true;
+    return this.companionWorkspaceAccessFor(principal, spec.workspaceId) === "workspace";
   }
 
   /** Evaluates whether a Companion turn token may execute a Command. */
@@ -1668,49 +1628,32 @@ export class AgentAccessService {
       cmd.type === "computer.emergencyStop" ||
       cmd.type === "computer.settings.update" ||
       cmd.type === "browser.handoff.resume" ||
-      cmd.type === "knowledge.source.mount" ||
-      cmd.type === "knowledge.source.update" ||
-      cmd.type === "knowledge.source.unmount" ||
-      cmd.type === "knowledge.source.promote" ||
-      cmd.type === "knowledge.history.rollback" ||
-      cmd.type === "spec.change.archive" ||
+      cmd.type === "spec.delete" ||
       cmd.type === "library.settings.update" ||
       cmd.type === "library.setOffHere" ||
       cmd.type === "companion.permission.answer"
     ) {
       return deny("companion_scope_forbidden", `Companion tokens cannot execute human-only command ${cmd.type}`);
     }
-    if (cmd.type === "spec.change.updateStatus" && (cmd.status === "approved" || cmd.status === "archived")) {
-      return deny("companion_scope_forbidden", "Approving or archiving Spec changes requires a human operator");
+    if (cmd.type === "spec.update" && cmd.status === "archived") {
+      return deny("companion_scope_forbidden", "Archiving Specs requires a human operator");
     }
 
-    // Spec & Knowledge mutations (Main writable + workspace grant on owning source workspace)
-    if (cmd.type === "knowledge.source.reindex") {
-      if (!isMainWritable)
-        return deny("companion_scope_forbidden", "Reindexing knowledge requires a writable Companion Main turn");
-      if (!cmd.sourceId || !this.companionCanWriteKnowledgeSource(principal, cmd.sourceId)) {
-        return deny(
-          "companion_workspace_forbidden",
-          `Companion lacks workspace write access for knowledge source ${cmd.sourceId ?? "(all)"}`,
-        );
-      }
-      return null;
-    }
+    // Spec mutations (Main writable + workspace grant on owning workspace)
     if (cmd.type.startsWith("spec.")) {
       if (!isMainWritable)
         return deny("companion_scope_forbidden", "Spec mutations require a writable Companion Main turn");
-      const sourceId =
-        "sourceId" in cmd
-          ? cmd.sourceId
-          : "changeId" in cmd
-            ? this.repo.specChange(cmd.changeId)?.sourceId
-            : "threadId" in cmd
-              ? this.repo.specComment(cmd.threadId)?.sourceId
-              : undefined;
-      if (typeof sourceId === "string" && sourceId && !this.companionCanWriteKnowledgeSource(principal, sourceId)) {
+      if ("specId" in cmd && typeof cmd.specId === "string" && !this.companionCanWriteSpec(principal, cmd.specId)) {
+        return deny("companion_workspace_forbidden", `Companion lacks workspace write access for Spec ${cmd.specId}`);
+      }
+      if (
+        cmd.type === "spec.create" &&
+        cmd.workspaceId &&
+        this.companionWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace"
+      ) {
         return deny(
           "companion_workspace_forbidden",
-          `Companion lacks workspace write access for Spec source ${sourceId}`,
+          `Companion lacks workspace write access for workspace ${cmd.workspaceId}`,
         );
       }
       return null;
@@ -2169,10 +2112,16 @@ export class AgentAccessService {
       return false;
     }
 
-    const wsMatch = /^\/api\/workspaces\/([^/]+)\/(files|file|tree|changes|diff|worktrees|terminals)$/.exec(path);
+    const wsMatch =
+      /^\/api\/workspaces\/([^/]+)\/(files(\/(create|rename))?|file|tree|changes|diff|worktrees|terminals)$/.exec(path);
     if (wsMatch) {
       const workspaceId = decodeURIComponent(wsMatch[1] ?? "");
       const sub = wsMatch[2] ?? "";
+      const specId = parseSpecFsWorkspaceId(workspaceId);
+      if (specId) {
+        if (method === "GET") return this.companionSpecVisible(principal, specId);
+        return this.companionCanWriteSpec(principal, specId);
+      }
       const access = this.companionWorkspaceAccessFor(principal, workspaceId);
       if (access === "none" || principal.role === "delegate") return false;
       if (sub === "terminals") {
@@ -2204,8 +2153,7 @@ export class AgentAccessService {
       if (path === "/api/history/status" || path.startsWith("/api/history/native/")) return false;
       return isMain;
     }
-    if ((path.startsWith("/api/knowledge/") || path.startsWith("/api/spec/")) && method === "GET") {
-      if (/^\/api\/knowledge\/sources\/[^/]+\/promote-preview$/.test(path)) return false;
+    if ((path === "/api/specs" || path.startsWith("/api/specs/")) && method === "GET") {
       return isMain;
     }
     if (path.startsWith("/api/browser/")) {
@@ -2283,14 +2231,7 @@ export class AgentAccessService {
               (op.workspaceId && wsIds.has(op.workspaceId)),
           )
         : [],
-      knowledgeSources: isMain
-        ? (snapshot.knowledgeSources ?? []).filter(
-            (s) => s.scope === "global_shared" || !s.workspaceId || wsIds.has(s.workspaceId),
-          )
-        : [],
-      specChanges: isMain
-        ? (snapshot.specChanges ?? []).filter((c) => this.companionKnowledgeSourceVisible(principal, c.sourceId))
-        : [],
+      specs: isMain ? (snapshot.specs ?? []).filter((s) => this.companionSpecVisible(principal, s.id)) : [],
       terminals: isMain ? (snapshot.terminals ?? []).filter((t) => wsIds.has(t.workspaceId)) : [],
       browserSessions: isMain
         ? (snapshot.browserSessions ?? []).filter(
@@ -2410,15 +2351,9 @@ export class AgentAccessService {
                 this.companionWorkspaceAccessFor(principal, event.operation.sourceWorkspaceId) !== "none"),
           )
         );
-      case "knowledge.source.upserted":
-      case "knowledge.source.removed":
-      case "doc.index.updated":
-        return isMain;
-      case "spec.change.upserted":
-        return this.companionKnowledgeSourceVisible(principal, event.change.sourceId);
-      case "spec.change.removed":
-      case "spec.comment.upserted":
-      case "spec.task.upserted":
+      case "spec.upserted":
+        return this.companionSpecVisible(principal, event.spec.id);
+      case "spec.removed":
         return isMain;
       case "terminal.upserted":
         return isMain && this.companionWorkspaceAccessFor(principal, event.terminal.workspaceId) !== "none";
@@ -2606,8 +2541,7 @@ export class AgentAccessService {
         depth: agentPrincipal ? agentPrincipal.depth : null,
         scopeFence: fence,
         computerScope: companionPrincipal?.computerScope ?? null,
-        specSourceId: fence?.kind === "spec" ? (fence.allowedSourceIds[0] ?? null) : null,
-        specChangeId: fence?.kind === "spec" ? (fence.changeId ?? null) : null,
+        specId: fence?.kind === "spec" ? (fence.specId ?? null) : null,
       },
       runtimeSurfaces: (() => {
         const companionIsMain = companionPrincipal?.role === "main";

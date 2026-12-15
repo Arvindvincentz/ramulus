@@ -2,6 +2,62 @@
   display: contents;
 }
 
+.pane-body > [data-tab-panel]:has(> .plans-ptr-empty) {
+  height: 100%;
+}
+.plans-ptr-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.plans-ptr-empty > .ptr-content {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.plans-empty-stage {
+  flex: 1;
+  min-height: 0;
+}
+
+.plans-sb-overview {
+  padding: 2px 0 4px;
+}
+
+.plans-sec-add {
+  margin-inline-start: auto;
+  display: inline-flex;
+  opacity: 0.72;
+  transition: opacity var(--motion-feedback) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .sb-section:hover .plans-sec-add,
+  .plans-sec-add:focus-within {
+    opacity: 1;
+  }
+}
+
+.plans-sb-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-round);
+  margin: 0 5px;
+  flex: none;
+  background: var(--status-accepted, var(--brand-accent));
+}
+.plans-sb-dot[data-state="paused"] {
+  background: transparent;
+  border: 1.5px solid color-mix(in oklab, var(--secondary) 68%, transparent);
+}
+.plans-sb-dot[data-state="revoked"] {
+  background: var(--status-attention);
+}
+.plans-sb-dot[data-state="failed"] {
+  background: var(--status-error);
+}
+
 .plans-page .head-row {
   flex-wrap: wrap;
   row-gap: 8px;
@@ -13,7 +69,9 @@
 }
 
 .plans-actions {
+  align-items: center;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .plans-page .dtrail time,
@@ -49,6 +107,11 @@
 .plans-facts {
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
 }
+@container pane (min-width: 560px) {
+  .plans-facts {
+    grid-template-columns: minmax(150px, 1fr) minmax(210px, 1.38fr) minmax(110px, 0.72fr);
+  }
+}
 
 .plans-run-data {
   grid-template-columns: repeat(auto-fit, minmax(min(185px, 100%), 1fr));
@@ -62,6 +125,32 @@
   margin-block: 16px;
   color: var(--secondary);
   font-size: var(--text-meta);
+}
+
+.plans-prompt-card {
+  margin-block: 14px 4px;
+  padding: 13px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  background: color-mix(in oklab, var(--text) 2.5%, var(--surface));
+}
+.plans-prompt-label {
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--secondary);
+  margin-bottom: 6px;
+}
+.plans-prompt-card p {
+  margin: 0;
+  font-size: var(--text-nav);
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plans-run-meta-inner {
+  margin: 0 0 12px;
 }
 
 .plans-instructions p,
@@ -1081,9 +1170,12 @@
     position: absolute;
     inset: -5px;
   }
+  .plans-sec-add {
+    opacity: 1;
+  }
   .plans-cap-pill {
     position: relative;
-    min-height: 32px;
+    min-height: 36px;
   }
   .plans-cap-pill::after {
     content: "";
@@ -1120,9 +1212,12 @@
     position: absolute;
     inset: -5px;
   }
+  .plans-sec-add {
+    opacity: 1;
+  }
   .plans-cap-pill {
     position: relative;
-    min-height: 32px;
+    min-height: 36px;
   }
   .plans-cap-pill::after {
     content: "";
@@ -1170,6 +1265,15 @@
   }
 }
 
+.plans-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin: 14px 0 4px;
+}
+
 .plans-source-bar {
   display: flex;
   align-items: center;
@@ -1177,10 +1281,21 @@
 
 .plans-source-bar > .plans-segment {
   width: fit-content;
-  min-width: 280px;
 }
 
-/* Mobile Plans Hub: trim redundant title/lead bloat so Plan cards rise cleanly above the fold */
+.plans-host-trigger {
+  min-height: 32px;
+  max-width: 100%;
+  padding: 0 10px 0 12px;
+  gap: 7px;
+  cursor: pointer;
+}
+.plans-host-trigger > svg {
+  flex: none;
+  color: var(--secondary);
+}
+
+/* Mobile Plans Hub: trim redundant title bloat so Plan cards rise cleanly above the fold */
 :root[data-tier="mobile"] .plans-page[data-mob-overview="true"] {
   padding-top: 8px;
 }
@@ -1190,8 +1305,14 @@
   display: none;
 }
 
+:root[data-tier="mobile"] .plans-page[data-mob-overview="true"] .plans-toolbar {
+  margin: 4px 0 8px;
+  gap: 8px;
+}
+
 :root[data-tier="mobile"] .plans-page[data-mob-overview="true"] .plans-source-bar {
-  margin-bottom: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 :root[data-tier="mobile"] .plans-page[data-mob-overview="true"] .plans-segment {
@@ -1200,55 +1321,21 @@
   min-width: 0;
 }
 
-:root[data-tier="mobile"] .plans-page[data-mob-overview="true"] .plans-capacity-strip {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  margin-bottom: 10px;
-}
-
-:root[data-tier="mobile"] .plans-page[data-mob-overview="true"] .plans-capacity-strip::-webkit-scrollbar {
-  display: none;
-}
-
-/* ── Plans Multi-Host Capacity Strip ───────────────────────────────────────── */
-.plans-capacity-strip {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  min-height: 30px;
-  gap: 8px;
-  margin: 14px 0 6px;
-  padding: 2px 26px 2px 0;
-  -webkit-mask-image: linear-gradient(90deg, black 0, black calc(100% - 26px), transparent 100%);
-  mask-image: linear-gradient(90deg, black 0, black calc(100% - 26px), transparent 100%);
-}
-.plans-capacity-strip::-webkit-scrollbar {
-  display: none;
-}
-@container pane (max-width: 600px) {
-  .plans-capacity-strip {
-    margin: 8px 0 4px;
-  }
-}
-:root[data-tier="mobile"] .plans-capacity-strip {
-  margin: 8px 0 4px;
-}
+/* ── Plans Host Filter Capsule ─────────────────────────────────────────────── */
 .plans-cap-pill {
   flex: none;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 5px 12px;
   border-radius: var(--radius-pill);
   font-size: var(--text-caption);
+  font-weight: 500;
   color: var(--text);
   background: var(--raised);
   border: 1px solid var(--border);
+  box-shadow: var(--elevation-raised);
   transition:
     background var(--motion-feedback) var(--ease-standard),
     border-color var(--motion-feedback) var(--ease-standard);
@@ -1256,11 +1343,12 @@
 @media (hover: hover) and (pointer: fine) {
   .plans-cap-pill:hover {
     background: var(--hover);
+    border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
   }
 }
 .plans-cap-pill.is-active {
-  background: var(--selection);
-  border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 10%, var(--raised));
+  border-color: color-mix(in oklab, var(--brand-accent) 38%, var(--border));
 }
 .plans-cap-pill.is-off {
   opacity: 0.72;
@@ -1269,6 +1357,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-round);
+  flex: none;
   background: var(--status-accepted);
 }
 .plans-cap-dot.is-off {

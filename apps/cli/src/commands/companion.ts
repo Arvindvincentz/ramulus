@@ -207,14 +207,13 @@ function parseMessageRefs(parsed: ParsedArgs, env: NodeJS.ProcessEnv): Companion
         if (parts.length >= 2 && p1 !== undefined) {
           refCandidate = {
             kind: "spec",
-            sourceId: p0,
+            specId: p0,
             relPath: p1,
-            ...(p2 ? { changeId: p2 } : {}),
           };
         } else {
           refCandidate = {
             kind: "spec",
-            sourceId: env.RAMULUS_SPEC_SOURCE_ID || "spec",
+            ...(env.RAMULUS_SPEC_ID ? { specId: env.RAMULUS_SPEC_ID } : {}),
             relPath: p0,
           };
         }

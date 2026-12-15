@@ -1,27 +1,12 @@
-# Optional Spec Templates
+# Spec File Format & Templates
 
-## Quick Change (`changes/<slug>/spec.md`)
-```markdown
----
-title: "Short clear title"
-status: draft
-mode: quick
----
-# Short clear title
+Ramulus Specs store plain Markdown directly on disk (single file or multi-file folder):
 
-## Objective
-Why this change matters and what outcome is expected.
+- **Single file (`--template single`)**: `spec.md` with light frontmatter (`title`, `status`), `## Objective`, `## Design`, `## Acceptance Criteria`, and `- [ ] [#T1] ...` tasks.
+- **Standard folder (`--template standard`)**:
+  - `proposal.md` — Problem, motivation, and scope
+  - `design.md` — Architecture (Mermaid diagrams), trade-offs, and code anchors `[path/to/file.ts#L10-L42](path/to/file.ts#L10-L42)`
+  - `spec.md` — Concrete requirements and `## Acceptance Criteria`
+  - `tasks.md` — Interactive checklist (`- [ ] [#T1] ...`)
 
-## Proposed Approach
-Key design choices and affected files.
-
-## Acceptance Criteria
-Concrete, verifiable checks.
-
-## Tasks
-- [ ] [#T1] Implement core logic
-- [ ] [#T2] Verify with automated tests
-```
-
-## Delta Spec (`changes/<slug>/specs/<domain>/spec.md`)
-Use `## ADDED Requirements`, `## MODIFIED Requirements`, and `## REMOVED Requirements` with `### <Requirement Name>` subsections so archive merge computes clean diffs.
+You may freely add or remove `.md` files inside a Spec folder at any time — no mode upgrades or delta merges are required.

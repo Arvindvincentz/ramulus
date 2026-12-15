@@ -151,8 +151,7 @@ export const ActorContext = z.object({
     depth: z.number().int().nullable(),
     scopeFence: AgentScopeFence.nullable().optional(),
     computerScope: ComputerScope.nullable().optional(),
-    specSourceId: Id.nullable().optional(),
-    specChangeId: Id.nullable().optional(),
+    specId: Id.nullable().optional(),
   }),
   runtimeSurfaces: z
     .object({

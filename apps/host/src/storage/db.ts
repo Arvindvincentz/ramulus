@@ -2,6 +2,7 @@
 // Fresh databases initialize directly at SCHEMA_VERSION; existing databases at >= MIN_MIGRATABLE_VERSION
 // take a WAL-consistent rolling backup and run sequential transactional migrations up to SCHEMA_VERSION.
 import { totalmem } from "node:os";
+import { join } from "node:path";
 import Database from "better-sqlite3";
 import {
   applySchemaAndMigrations,
@@ -31,7 +32,7 @@ export type Db = Database.Database & {
 };
 
 export const MIN_MIGRATABLE_VERSION = 17;
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 32;
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -542,113 +543,23 @@ CREATE TABLE IF NOT EXISTS turn_usage (
 );
 CREATE INDEX IF NOT EXISTS turn_usage_agent ON turn_usage(agent_id, recorded_at);
 CREATE INDEX IF NOT EXISTS turn_usage_recorded ON turn_usage(recorded_at DESC);
-CREATE TABLE IF NOT EXISTS knowledge_sources (
+CREATE TABLE IF NOT EXISTS specs (
   id TEXT PRIMARY KEY,
-  domain TEXT NOT NULL,
   scope TEXT NOT NULL,
-  host_id TEXT NOT NULL,
   project_id TEXT,
   workspace_id TEXT,
   repo_key TEXT,
+  storage_kind TEXT NOT NULL,
   root_path TEXT NOT NULL,
-  label TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS knowledge_sources_domain_scope ON knowledge_sources(domain, scope);
-CREATE INDEX IF NOT EXISTS knowledge_sources_workspace ON knowledge_sources(workspace_id);
-CREATE INDEX IF NOT EXISTS knowledge_sources_repo ON knowledge_sources(repo_key);
-CREATE TABLE IF NOT EXISTS spec_changes (
-  id TEXT PRIMARY KEY,
-  source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
   slug TEXT NOT NULL,
-  mode TEXT NOT NULL,
-  status TEXT NOT NULL,
-  segment TEXT NOT NULL,
-  rel_path TEXT NOT NULL,
-  updated_at INTEGER NOT NULL,
-  data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS spec_changes_source ON spec_changes(source_id, segment);
-CREATE TABLE IF NOT EXISTS spec_comments (
-  id TEXT PRIMARY KEY,
-  source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-  rel_path TEXT NOT NULL,
-  change_id TEXT,
-  status TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS spec_comments_source_path ON spec_comments(source_id, rel_path);
-CREATE INDEX IF NOT EXISTS spec_comments_change ON spec_comments(change_id);
-CREATE TABLE IF NOT EXISTS spec_task_links (
-  id TEXT PRIMARY KEY,
-  source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-  change_id TEXT NOT NULL,
-  task_key TEXT NOT NULL,
-  updated_at INTEGER NOT NULL,
-  data TEXT NOT NULL,
-  UNIQUE (change_id, task_key)
-);
-CREATE INDEX IF NOT EXISTS spec_task_links_change ON spec_task_links(change_id);
-CREATE TABLE IF NOT EXISTS doc_entries (
-  id TEXT PRIMARY KEY,
-  source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-  rel_path TEXT NOT NULL,
   title TEXT NOT NULL,
-  content_sha256 TEXT NOT NULL,
-  size_bytes INTEGER NOT NULL,
-  mtime_ms REAL NOT NULL,
-  word_count INTEGER NOT NULL,
-  indexed_at INTEGER NOT NULL,
-  data TEXT NOT NULL,
-  UNIQUE (source_id, rel_path)
+  status TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  data TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS doc_entries_source ON doc_entries(source_id);
-CREATE TABLE IF NOT EXISTS doc_links (
-  source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-  from_path TEXT NOT NULL,
-  to_raw TEXT NOT NULL,
-  to_resolved_path TEXT,
-  kind TEXT NOT NULL,
-  line INTEGER NOT NULL,
-  label TEXT NOT NULL,
-  broken INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS doc_links_source_from ON doc_links(source_id, from_path);
-CREATE INDEX IF NOT EXISTS doc_links_target ON doc_links(source_id, to_resolved_path);
-CREATE TABLE IF NOT EXISTS doc_code_anchors (
-  source_id TEXT NOT NULL REFERENCES knowledge_sources(id) ON DELETE CASCADE,
-  from_path TEXT NOT NULL,
-  target_workspace_id TEXT,
-  target_path TEXT NOT NULL,
-  line_start INTEGER,
-  line_end INTEGER,
-  source_line INTEGER NOT NULL,
-  label TEXT NOT NULL,
-  broken INTEGER NOT NULL DEFAULT 0,
-  reason TEXT
-);
-CREATE INDEX IF NOT EXISTS doc_code_anchors_source_from ON doc_code_anchors(source_id, from_path);
-CREATE INDEX IF NOT EXISTS doc_code_anchors_target ON doc_code_anchors(target_path);
-CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
-  entry_id UNINDEXED,
-  source_id UNINDEXED,
-  domain UNINDEXED,
-  rel_path,
-  title,
-  headings,
-  body,
-  tokenize='trigram'
-);
-CREATE TABLE IF NOT EXISTS doc_fts_map (
-  entry_id TEXT PRIMARY KEY,
-  source_id TEXT NOT NULL,
-  fts_rowid INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS doc_fts_map_source ON doc_fts_map(source_id);
+CREATE INDEX IF NOT EXISTS specs_scope_status ON specs(scope, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS specs_workspace ON specs(workspace_id);
+CREATE INDEX IF NOT EXISTS specs_repo ON specs(repo_key);
 CREATE TABLE IF NOT EXISTS conv_fts_docs (
   rowid INTEGER PRIMARY KEY AUTOINCREMENT,
   doc_key TEXT UNIQUE NOT NULL,
@@ -2549,6 +2460,208 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       `);
     },
   },
+  {
+    version: 32,
+    name: "consolidate_spec_model",
+    up(db) {
+      const hasTable = (name: string) =>
+        Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?").get(name));
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS specs (
+          id TEXT PRIMARY KEY,
+          scope TEXT NOT NULL,
+          project_id TEXT,
+          workspace_id TEXT,
+          repo_key TEXT,
+          storage_kind TEXT NOT NULL,
+          root_path TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          title TEXT NOT NULL,
+          status TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS specs_scope_status ON specs(scope, status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS specs_workspace ON specs(workspace_id);
+        CREATE INDEX IF NOT EXISTS specs_repo ON specs(repo_key);
+      `);
+
+      const sourceToSpec = new Map<string, string>();
+      if (hasTable("knowledge_sources") && hasTable("spec_changes")) {
+        const rows = db
+          .prepare(
+            `SELECT c.id, c.source_id, c.slug, c.status, c.segment, c.rel_path, c.updated_at, c.data AS change_data,
+                    s.scope AS source_scope, s.project_id, s.workspace_id, s.repo_key, s.root_path AS source_root
+             FROM spec_changes c
+             JOIN knowledge_sources s ON s.id = c.source_id`,
+          )
+          .all() as Array<{
+          id: string;
+          source_id: string;
+          slug: string;
+          status: string;
+          segment: string;
+          rel_path: string;
+          updated_at: number;
+          change_data: string;
+          source_scope: string;
+          project_id: string | null;
+          workspace_id: string | null;
+          repo_key: string | null;
+          source_root: string;
+        }>;
+
+        const insertSpec = db.prepare(
+          `INSERT OR REPLACE INTO specs
+            (id, scope, project_id, workspace_id, repo_key, storage_kind, root_path, slug, title, status, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+
+        for (const row of rows) {
+          let parsed: Record<string, unknown> = {};
+          try {
+            parsed = JSON.parse(row.change_data) as Record<string, unknown>;
+          } catch {
+            // Fall back to column values if JSON is malformed.
+          }
+          const scope = row.source_scope === "global_shared" ? "global" : "project";
+          const storageKind = row.source_scope === "project" ? "in_repo" : "managed";
+          const rootPath = row.rel_path ? join(row.source_root, row.rel_path) : row.source_root;
+          const isArchived =
+            row.status === "archived" ||
+            row.status === "abandoned" ||
+            row.segment === "archive" ||
+            Boolean(parsed.archivedAt);
+          const status = isArchived ? "archived" : "active";
+          const workspaceId =
+            typeof parsed.linkedWorkspaceId === "string" && parsed.linkedWorkspaceId
+              ? parsed.linkedWorkspaceId
+              : row.workspace_id;
+          const title = typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : row.slug;
+          const linkedAgentIds = Array.isArray(parsed.linkedAgentIds)
+            ? parsed.linkedAgentIds.filter((x): x is string => typeof x === "string")
+            : [];
+          const coordinationId = typeof parsed.coordinationId === "string" ? parsed.coordinationId : null;
+          const taskTotal = typeof parsed.taskTotal === "number" && parsed.taskTotal >= 0 ? parsed.taskTotal : 0;
+          const taskDone = typeof parsed.taskDone === "number" && parsed.taskDone >= 0 ? parsed.taskDone : 0;
+
+          const specObj = {
+            id: row.id,
+            scope,
+            projectId: row.project_id,
+            workspaceId,
+            repoKey: row.repo_key,
+            storageKind,
+            rootPath,
+            slug: row.slug,
+            title,
+            status,
+            linkedAgentIds,
+            coordinationId,
+            taskTotal,
+            taskDone,
+            lastVerify: null,
+            updatedAt: row.updated_at,
+          };
+          insertSpec.run(
+            specObj.id,
+            specObj.scope,
+            specObj.projectId,
+            specObj.workspaceId,
+            specObj.repoKey,
+            specObj.storageKind,
+            specObj.rootPath,
+            specObj.slug,
+            specObj.title,
+            specObj.status,
+            specObj.updatedAt,
+            JSON.stringify(specObj),
+          );
+          if (!sourceToSpec.has(row.source_id)) sourceToSpec.set(row.source_id, row.id);
+        }
+      }
+
+      if (hasTable("agents")) {
+        const agentRows = db.prepare("SELECT id, data FROM agents WHERE data LIKE '%\"scopeFence\"%'").all() as Array<{
+          id: string;
+          data: string;
+        }>;
+        const updateAgent = db.prepare("UPDATE agents SET data = ? WHERE id = ?");
+        for (const row of agentRows) {
+          try {
+            const parsed = JSON.parse(row.data) as Record<string, unknown>;
+            const fence = parsed.scopeFence as Record<string, unknown> | null | undefined;
+            if (fence && fence.kind === "spec") {
+              const allowedSources = Array.isArray(fence.allowedSourceIds) ? fence.allowedSourceIds : [];
+              const mappedSpecId =
+                (typeof fence.specId === "string" && fence.specId) ||
+                (typeof fence.changeId === "string" && fence.changeId) ||
+                (typeof allowedSources[0] === "string" ? (sourceToSpec.get(allowedSources[0]) ?? null) : null);
+              parsed.scopeFence = {
+                kind: "spec",
+                specId: mappedSpecId,
+                allowCodeWrite: Boolean(fence.allowCodeWrite),
+              };
+              updateAgent.run(JSON.stringify(parsed), row.id);
+            }
+          } catch {
+            // Skip malformed row
+          }
+        }
+      }
+
+      if (hasTable("library_adoptions")) {
+        const adoptionRows = db
+          .prepare("SELECT agent_id, data FROM library_adoptions WHERE data LIKE '%\"activeSpecChangeCount\"%'")
+          .all() as Array<{ agent_id: string; data: string }>;
+        const updateAdoption = db.prepare("UPDATE library_adoptions SET data = ? WHERE agent_id = ?");
+        for (const row of adoptionRows) {
+          try {
+            const parsed = JSON.parse(row.data) as Record<string, unknown>;
+            const env = parsed.envContext as Record<string, unknown> | undefined;
+            if (env && typeof env === "object" && "activeSpecChangeCount" in env) {
+              if (!("activeSpecCount" in env)) {
+                env.activeSpecCount = env.activeSpecChangeCount;
+              }
+              delete env.activeSpecChangeCount;
+              updateAdoption.run(JSON.stringify(parsed), row.agent_id);
+            }
+          } catch {
+            // Skip malformed row
+          }
+        }
+      }
+
+      if (hasTable("events")) {
+        db.exec(`
+          UPDATE events SET data = '{"type":"host.cursor"}'
+          WHERE json_valid(data) = 1
+            AND json_extract(data, '$.type') IN (
+              'knowledge.source.upserted',
+              'knowledge.source.removed',
+              'doc.index.updated',
+              'spec.change.upserted',
+              'spec.change.removed',
+              'spec.comment.upserted',
+              'spec.task.upserted'
+            );
+        `);
+      }
+
+      db.exec(`
+        DROP TABLE IF EXISTS doc_fts_map;
+        DROP TABLE IF EXISTS doc_fts;
+        DROP TABLE IF EXISTS doc_code_anchors;
+        DROP TABLE IF EXISTS doc_links;
+        DROP TABLE IF EXISTS doc_entries;
+        DROP TABLE IF EXISTS spec_task_links;
+        DROP TABLE IF EXISTS spec_comments;
+        DROP TABLE IF EXISTS spec_changes;
+        DROP TABLE IF EXISTS knowledge_sources;
+      `);
+    },
+  },
 ];
 
 /** Advisory check in the replacement runtime while the current Host still owns its lease. */
@@ -2649,8 +2762,7 @@ export function openDb(file: string, options?: OpenDbOptions): Db {
       "vault_credentials",
       "agent_profiles",
       "executor_bindings",
-      "knowledge_sources",
-      "spec_changes",
+      "specs",
       "notifications",
       "user_preferences",
       "device_grants",
@@ -2707,7 +2819,7 @@ export function openDb(file: string, options?: OpenDbOptions): Db {
   }
 }
 
-export type FtsTableName = "conv_fts" | "conv_fts_aux" | "doc_fts";
+export type FtsTableName = "conv_fts" | "conv_fts_aux";
 
 const FTS_TABLE_DDL: Record<FtsTableName, string> = {
   conv_fts: `CREATE VIRTUAL TABLE IF NOT EXISTS conv_fts USING fts5(
@@ -2722,16 +2834,6 @@ const FTS_TABLE_DDL: Record<FtsTableName, string> = {
     aux,
     content='',
     contentless_delete=1,
-    tokenize='trigram'
-  );`,
-  doc_fts: `CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
-    entry_id UNINDEXED,
-    source_id UNINDEXED,
-    domain UNINDEXED,
-    rel_path,
-    title,
-    headings,
-    body,
     tokenize='trigram'
   );`,
 };

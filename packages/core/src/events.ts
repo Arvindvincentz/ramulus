@@ -34,7 +34,6 @@ import {
 import { ComputerHandoffState, ComputerSession, ComputerSettings } from "./computer.ts";
 import { HistoryRoutes } from "./history.ts";
 import { Item, Turn } from "./items.ts";
-import { KnowledgeRoutes, KnowledgeSource, SpecChange, SpecCommentThread, SpecTaskLink } from "./knowledge.ts";
 import { LibraryEntry, LibraryResource } from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import { Agent, ExecutorId, Host, Id, Project, TurnUsage, Workspace } from "./model.ts";
@@ -42,6 +41,7 @@ import { NotificationRecord, NotificationRoutes } from "./notifications.ts";
 import { AgentReport, Assignment, CrossAgentQuestion } from "./orchestration.ts";
 import { HostPermissionSettings } from "./permission-settings.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
+import { Spec, SpecRoutes } from "./spec.ts";
 import { boundedTrimmedNullableString } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
 
@@ -142,13 +142,12 @@ export const Snapshot = z.object({
   vaultCredentials: z.array(HostCredential).optional(),
   agentProfiles: z.array(AgentProfile).optional(),
   executorBindings: z.array(ExecutorBinding).optional(),
-  knowledgeSources: z.array(KnowledgeSource).optional(),
-  specChanges: z.array(SpecChange).optional(),
+  specs: z.array(Spec).optional(),
   notifications: z.array(NotificationRecord).optional(),
   userPreferences: UserPreferencesDocument.nullable().optional(),
   autoResumeSettings: AutoResumeSettings.optional(),
   permissionSettings: HostPermissionSettings.optional(),
-  /** True when non-critical heavy slices (`library`, `reports`, `runs`, `specChanges`, etc.) were deferred to `GET /api/snapshot/deferred`. */
+  /** True when non-critical heavy slices (`library`, `reports`, `runs`, `specs`, etc.) were deferred to `GET /api/snapshot/deferred`. */
   deferredSlices: z.boolean().optional(),
   /** Lightweight pending permission/question previews keyed by agentId so Mobile Hub renders 1-tap actions with zero N+1 conversation fetches. */
   pendingPreviews: z.record(Id, AgentPendingPreview).optional(),
@@ -163,8 +162,7 @@ export const SnapshotDeferredSlices = z.object({
   vaultCredentials: z.array(HostCredential),
   agentProfiles: z.array(AgentProfile),
   executorBindings: z.array(ExecutorBinding),
-  knowledgeSources: z.array(KnowledgeSource),
-  specChanges: z.array(SpecChange),
+  specs: z.array(Spec),
   notifications: z.array(NotificationRecord),
 });
 export type SnapshotDeferredSlices = z.infer<typeof SnapshotDeferredSlices>;
@@ -305,18 +303,8 @@ export const HostEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number().int(), type: z.literal("profiles.updated"), profiles: z.array(AgentProfile) }),
   z.object({ seq: z.number().int(), type: z.literal("bindings.updated"), bindings: z.array(ExecutorBinding) }),
   z.object({ seq: z.number().int(), type: z.literal("turn.usage.updated"), usage: TurnUsage }),
-  z.object({ seq: z.number().int(), type: z.literal("knowledge.source.upserted"), source: KnowledgeSource }),
-  z.object({ seq: z.number().int(), type: z.literal("knowledge.source.removed"), sourceId: Id }),
-  z.object({
-    seq: z.number().int(),
-    type: z.literal("doc.index.updated"),
-    sourceId: Id,
-    docCount: z.number().int().nonnegative(),
-  }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.change.upserted"), change: SpecChange }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.change.removed"), changeId: Id }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.comment.upserted"), thread: SpecCommentThread }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.task.upserted"), task: SpecTaskLink }),
+  z.object({ seq: z.number().int(), type: z.literal("spec.upserted"), spec: Spec }),
+  z.object({ seq: z.number().int(), type: z.literal("spec.removed"), specId: Id }),
   z.object({ seq: z.number().int(), type: z.literal("notification.upserted"), notification: NotificationRecord }),
   z.object({ seq: z.number().int(), type: z.literal("notification.removed"), notificationId: Id }),
   z.object({ seq: z.number().int(), type: z.literal("notifications.cleared"), ids: z.array(Id) }),
@@ -782,7 +770,7 @@ export const Routes = {
   executorRefresh: (executor: string) => `/api/executors/${encodeURIComponent(executor)}/refresh`, // POST
   attachments: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/attachments`, // POST upload
   nativeSessions: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/native-sessions`, // GET ?executor=
-  ...KnowledgeRoutes,
+  ...SpecRoutes,
   ...HistoryRoutes,
   ...CompanionRoutes,
   ...NotificationRoutes,
