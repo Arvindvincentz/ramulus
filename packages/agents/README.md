@@ -26,6 +26,8 @@ Also exported: `createAcpAdapter(config, { env })` with `opencodeConfig`/`gemini
 
 `env` is the full environment used for discovery and for every spawned CLI; it defaults to `process.env`.
 
+For sessions attached to a loopback Ramulus Host, proxy exclusions come from the session environment first, then the Host environment, then custom ACP defaults. A single spelling of `NO_PROXY` or `no_proxy` supplies both names so a lower-priority entry cannot override it. Explicit empty strings, `*` and distinct values supplied together are preserved. Only when all three sources omit exclusions does the session default to `127.0.0.1,localhost,::1,[::1]`. This keeps the local Host and local gateways reachable when a CLI loads a proxy from its own settings. Discovery, installation and ordinary commands use their existing environments.
+
 | id         | name        | protocol            | command line                                                                                                                                                                                                                                                   |
 | ---------- | ----------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `codex`    | Codex       | app-server JSON-RPC | `codex app-server`                                                                                                                                                                                                                                             |

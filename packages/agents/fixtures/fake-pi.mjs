@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { log, onFrames, send } from "./lib.mjs";
 
 const args = process.argv.slice(2);
+if (process.env.FAKE_PI_LOG_PROXY === "1") {
+  log({ exclusions: [process.env.NO_PROXY, process.env.no_proxy], probe: args.includes("--no-session") });
+}
 const piStateFile = process.env.FAKE_PI_AUTH_STATE_FILE || null;
 const readPiState = () => {
   if (!piStateFile || !existsSync(piStateFile)) return null;

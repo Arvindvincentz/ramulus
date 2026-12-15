@@ -467,7 +467,7 @@ const CONTENT_FILTER_PATTERN =
   /\b(content[_ -]?filter(?:ed)?|content[_ -]?policy|safety[_ -]?(?:filter|block(?:ed)?)|prohibited[_ -]?content|recitation|moderation|cyberPolicy|bioPolicy|misalignmentPolicyViolation|inferenceHookDenied|tooManyDenials|output blocked|response was filtered|violates? (?:our )?(?:usage |safety |content )?policy|refused by (?:the )?model)\b|(?:\u5b89\u5168\u7b56\u7565|\u5185\u5bb9\u5ba1\u6838|\u5185\u5bb9\u8fc7\u6ee4|\u62d2\u7edd\u56de\u7b54)/i;
 
 const NETWORK_PATTERN =
-  /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|fetch failed|socket hang up|network error|connection (?:refused|reset|closed|timed out|lost|failed)|stream (?:disconnected|stalled|connection failed|closed unexpectedly)|request timed out|timed out|tls|ssl certificate|proxy error|dns lookup failed|no such host|dial tcp|name resolution failed|temporary failure in name resolution|httpConnectionFailed|responseStreamConnectionFailed|responseStreamDisconnected|responseTooManyFailedAttempts)\b|(?:\u7f51\u7edc\u8fde\u63a5\u5931\u8d25|\u8fde\u63a5\u8d85\u65f6|\u8bf7\u6c42\u8d85\u65f6|\u7f51\u7edc\u5f02\u5e38)/i;
+  /\b(ECONNREFUSED|ECONNRESET|UND_ERR_SOCKET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|fetch failed|socket hang up|network error|connection (?:refused|reset|closed|timed out|lost|failed)|stream (?:disconnected|stalled|connection failed|closed unexpectedly)|request timed out|timed out|tls|ssl certificate|proxy error|dns lookup failed|no such host|dial tcp|name resolution failed|temporary failure in name resolution|httpConnectionFailed|responseStreamConnectionFailed|responseStreamDisconnected|responseTooManyFailedAttempts)\b|(?:\u7f51\u7edc\u8fde\u63a5\u5931\u8d25|\u8fde\u63a5\u8d85\u65f6|\u8bf7\u6c42\u8d85\u65f6|\u7f51\u7edc\u5f02\u5e38)/i;
 
 const INVALID_REQUEST_PATTERN =
   /\b(invalid[_ -]?request(?:_error)?|bad[_ -]?request|badRequest|invalid[_ -]?params?|malformed|image_error|sandboxError|error_max_turns|error_max_structured_output_retries|unsupported media|unsupported image)\b/i;
@@ -642,6 +642,8 @@ export function classifyNativeErrorCode(
     case "responseStreamDisconnected":
     case "responseTooManyFailedAttempts":
     case "DEADLINE_EXCEEDED":
+    case "ECONNRESET":
+    case "UND_ERR_SOCKET":
     case "network_error":
       if (statusCode && statusCode >= 400 && statusCode <= 599) {
         return classifyHttpStatus(statusCode, message);

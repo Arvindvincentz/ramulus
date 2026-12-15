@@ -28,6 +28,31 @@ async function open(model: string | null = "prov/m2") {
 const text = (t: string) => ({ text: t, mentions: [] });
 
 describe("pi adapter", () => {
+  it("keeps discovery independent of local session defaults and applies overrides on resume", async () => {
+    const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_LOG_PROXY: "1" });
+    tempDirs.push(fx.dir);
+    for (const key of Object.keys(fx.env)) {
+      if (key.toLowerCase() === "no_proxy") delete fx.env[key];
+    }
+    const adapter = createPiAdapter({ env: fx.env });
+    await adapter.probe();
+    expect(fx.log()).toContainEqual({ probe: true, exclusions: [null, null] });
+
+    const env = { RAMULUS_HOST_URL: "http://127.0.0.1:4317" };
+    const options = startOptions(fx.dir, { permissionMode: "auto", env });
+    const session = await adapter.start(options);
+    sessions.push(session);
+    const loopback = "127.0.0.1,localhost,::1,[::1]";
+    expect(fx.log()).toContainEqual({ probe: false, exclusions: [loopback, loopback] });
+    const ref = session.nativeRef();
+    if (!ref) throw new Error("Missing Pi session");
+    await session.close();
+    sessions.pop();
+    const resumed = await adapter.resume(ref, { ...options, env: { ...env, NO_PROXY: "" } });
+    sessions.push(resumed);
+    expect(fx.log()).toContainEqual({ probe: false, exclusions: ["", ""] });
+  });
+
   it("retains RPC models without guessing defaults or sign-out when state and provider checks fail", async () => {
     const fx = fixtureEnv("pi", "fake-pi.mjs", { FAKE_PI_STATE_FAILURE: "1", FAKE_PI_AUTH_FAILURE: "1" });
     const result = await createPiAdapter({ env: fx.env }).probe();
