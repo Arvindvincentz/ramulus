@@ -424,7 +424,8 @@ function HostPermissions({
         {/* 2. Advanced & Per-Surface Fine-Tuning (collapsed cleanly by default) */}
         <div className="set-section">
           <Disclosure
-            variant="card"
+            variant="section"
+            className="set-disc-standalone"
             summary={t("set.perm.advancedTitle")}
             trailing={memoryTotalCount > 0 ? <span className="tag num">{memoryTotalCount}</span> : undefined}
           >

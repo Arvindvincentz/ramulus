@@ -519,8 +519,10 @@ export function EditorTerminalPage() {
                 )
               }
             >
-              <Icon name="user" cls="xs" />
-              <span>{activeProfileLabel}</span>
+              <span className="set-title-inline">
+                <Icon name="user" cls="xs" />
+                <span>{activeProfileLabel}</span>
+              </span>
               <Icon name="down" cls="xs" />
             </button>
           ) : (

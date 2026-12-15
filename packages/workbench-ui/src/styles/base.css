@@ -1526,6 +1526,11 @@ code {
   height: var(--ibtn-sm, 26px);
   border-radius: 50%;
 }
+.ibtn.xs {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
 .ibtn:disabled {
   opacity: 0.45;
 }
@@ -1713,6 +1718,21 @@ code {
     border-color var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
+}
+.pill.ok {
+  color: var(--status-accepted);
+  background: color-mix(in oklab, var(--status-accepted) 12%, transparent);
+  border-color: color-mix(in oklab, var(--status-accepted) 28%, var(--border));
+}
+.pill.att {
+  color: var(--status-attention);
+  background: color-mix(in oklab, var(--status-attention) 12%, transparent);
+  border-color: color-mix(in oklab, var(--status-attention) 28%, var(--border));
+}
+.pill.brand {
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+  border-color: color-mix(in oklab, var(--brand-accent) 28%, var(--border));
 }
 @media (hover: hover) and (pointer: fine) {
   button.pill:hover:not(:disabled) {
@@ -3190,6 +3210,13 @@ button.li {
 }
 .notice.info .i {
   color: var(--brand-accent);
+}
+.notice.ok {
+  background: color-mix(in oklab, var(--status-accepted) 9%, var(--raised));
+  border-color: color-mix(in oklab, var(--status-accepted) 28%, var(--border));
+}
+.notice.ok .i {
+  color: var(--status-accepted);
 }
 .notice .acts {
   margin-left: auto;

@@ -259,29 +259,31 @@ export function CloudPushAndEmailSection({
           ) : null
         }
       >
-        <div className="set-row-acts">
-          {browserPushSupported && vapidPublicKey && api.platform.kind !== "mobile" ? (
-            <button
-              type="button"
-              className="btn xs primary"
-              disabled={busy !== null}
-              onClick={() => void handleEnableBrowserPush()}
-            >
-              <Icon name="bell" cls="xs" />
-              <span>{t("cloudAccount.pushEnableCta")}</span>
-            </button>
-          ) : null}
-          {pushSubs.length > 0 ? (
-            <button
-              type="button"
-              className="btn xs ghost"
-              disabled={busy !== null}
-              onClick={() => void handleTestPush()}
-            >
-              {t("cloudAccount.pushTestCta")}
-            </button>
-          ) : null}
-        </div>
+        {(browserPushSupported && vapidPublicKey && api.platform.kind !== "mobile") || pushSubs.length > 0 ? (
+          <div className="set-row-acts">
+            {browserPushSupported && vapidPublicKey && api.platform.kind !== "mobile" ? (
+              <button
+                type="button"
+                className="btn xs primary"
+                disabled={busy !== null}
+                onClick={() => void handleEnableBrowserPush()}
+              >
+                <Icon name="bell" cls="xs" />
+                <span>{t("cloudAccount.pushEnableCta")}</span>
+              </button>
+            ) : null}
+            {pushSubs.length > 0 ? (
+              <button
+                type="button"
+                className="btn xs ghost"
+                disabled={busy !== null}
+                onClick={() => void handleTestPush()}
+              >
+                {t("cloudAccount.pushTestCta")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </Row>
 
       <Row title={t("cloudAccount.emailSecurityAlertsTitle")} sub={t("cloudAccount.emailSecurityAlertsSub")}>
@@ -518,7 +520,10 @@ export function CloudSessionsSection({
   };
 
   const body = (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8 }} data-setting="cloudAccount.sessionsTitle">
+    <div
+      style={{ display: "flex", flexDirection: "column", gap: 8 }}
+      data-setting={!asSetSection ? "cloudAccount.sessionsTitle" : undefined}
+    >
       {!asSetSection ? (
         <div className="rm-acct-section-label">
           <span>{t("cloudAccount.sessionsTitle")}</span>
@@ -569,7 +574,7 @@ export function CloudSessionsSection({
       title={t("cloudAccount.sessionsTitle")}
       actions={<span className="tag num">{loading ? "…" : String(sessions.length)}</span>}
     >
-      <div style={{ padding: "8px 10px 10px" }}>
+      <div style={{ padding: "12px 16px 14px" }}>
         <p className="rm-acct-sub" style={{ marginBottom: 10 }}>
           {t("cloudAccount.sessionsPeersLead")}
         </p>

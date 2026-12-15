@@ -200,6 +200,13 @@
   gap: 16px;
   container: lang-sheet / inline-size;
 }
+:root[data-tier="mobile"] .set-veil[data-seat="push"] .set-stage > .set-sheet > .lang-sheet-hd {
+  padding: calc(12px + var(--sat-eff)) calc(14px + var(--sar)) 12px calc(16px + var(--sal));
+}
+:root[data-tier="mobile"] .set-veil[data-seat="push"] .set-stage > .set-sheet > .lang-sheet-body {
+  padding: 14px calc(16px + var(--sar)) calc(24px + var(--inset-bottom, max(var(--sab-eff), var(--kb-inset, 0px))))
+    calc(16px + var(--sal));
+}
 
 @media (hover: hover) and (pointer: fine) {
   .lang-sheet-body {

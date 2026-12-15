@@ -1,6 +1,7 @@
 // Shared OS Computer Permissions readiness card & hook (reused by Companion sidebar, Computer Hub, etc.).
 // Inspects macOS Accessibility + Screen Recording grants and Host Computer runtime status,
 // auto-rechecks on window focus, hides quietly when healthy (`hideWhenReady`), and guides setup step-by-step.
+import "./computer.css";
 import type { ComputerStatus } from "@ramulus/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useHostTree } from "../host.tsx";
