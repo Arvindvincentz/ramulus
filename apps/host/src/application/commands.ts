@@ -49,6 +49,7 @@ import type { NotificationService } from "./notifications.ts";
 import type { CommandStore, CompanionHostModule, WorkspaceDirectory } from "./ports.ts";
 import type { Scheduler } from "./scheduling/scheduler.ts";
 import type { WorktreeService } from "./worktree.ts";
+import type { WorktreeDiscoveryService } from "./worktree-discovery.ts";
 
 export { CommandError } from "./command-error.ts";
 
@@ -63,6 +64,7 @@ export interface CommandContext {
   companion?: CompanionHostModule;
   knowledge?: KnowledgeService;
   worktrees?: WorktreeService;
+  worktreeDiscovery?: WorktreeDiscoveryService;
   orchestration?: OrchestrationService;
   agentAccess?: AgentAccessService;
   computer?: ComputerCoordinator;
@@ -595,8 +597,28 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     }
     case "worktree.bootstrap.trust":
       return () => need(ctx.worktrees, "Worktree service").trustBootstrap(cmd);
-    case "worktree.adopt":
-      return need(ctx.worktrees, "Worktree service").adoptWorktree(cmd);
+    case "worktree.adopt": {
+      const res = need(ctx.worktrees, "Worktree service").adoptWorktree(cmd);
+      const adoptedPath = res.path;
+      if (adoptedPath) {
+        repo.write(() => ctx.worktreeDiscovery?.unignoreAdoptedPaths([adoptedPath]));
+      }
+      return res;
+    }
+    case "worktree.adoptBatch": {
+      const res = repo.write(() => need(ctx.worktrees, "Worktree service").adoptWorktreeBatch(cmd));
+      if (res.adoptedPaths) {
+        try {
+          const parsedPaths = JSON.parse(res.adoptedPaths) as string[];
+          if (Array.isArray(parsedPaths) && parsedPaths.length > 0) {
+            repo.write(() => ctx.worktreeDiscovery?.unignoreAdoptedPaths(parsedPaths));
+          }
+        } catch {
+          // ignore malformed internal string
+        }
+      }
+      return res;
+    }
     case "worktree.sync":
       return need(ctx.worktrees, "Worktree service").prepareWorktreeSync(
         cmd,

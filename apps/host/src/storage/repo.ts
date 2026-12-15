@@ -48,6 +48,7 @@ import {
   type HostCredential,
   type HostEvent,
   HostPermissionSettings,
+  HostWorktreeDiscoverySettings,
   type Item,
   type KnowledgeSource,
   type LibraryAdoption,
@@ -70,6 +71,7 @@ import {
   type SpecTaskLink,
   type StreamDelta,
   sanitizeAutoResumeSettings,
+  sanitizeHostWorktreeDiscoverySettings,
   type Turn,
   type TurnUsage,
   toCompanionSummary,
@@ -79,6 +81,7 @@ import {
   type Workspace,
   type WorkspaceChangesStreamEvent,
   WorktreeBootstrapSettings,
+  type WorktreeDiscoveryStreamEvent,
   type WorktreeOperation,
 } from "@ramulus/core";
 import type {
@@ -98,6 +101,7 @@ import { type CorruptRowReporter, safeParseStoredJson, safeParseStoredRow, safeP
 
 const HOST_AUTO_RESUME_KV_KEY = "host.auto_resume";
 const HOST_PERMISSION_SETTINGS_KV_KEY = "host.permission_settings";
+const HOST_WORKTREE_DISCOVERY_KV_KEY = "host.worktree_discovery";
 
 // Host-authoritative policy (`autoResume`) and device-local UI/hardware/notification keys must never
 // persist into cross-device portable `user_preferences`, even if submitted by an older client.
@@ -146,6 +150,7 @@ export type EphemeralEvent =
   | SoftwareStreamEvent
   | SlashCommandsStreamEvent
   | WorkspaceChangesStreamEvent
+  | WorktreeDiscoveryStreamEvent
   | HistoryIndexStreamEvent
   | McpOAuthStreamEvent
   | GitCloneProgressEvent
@@ -266,6 +271,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   private cachedLibrary: LibraryEntry[] | null = null;
   private cachedLibraryById: Map<string, LibraryEntry> | null = null;
   private cachedLibrarySettings: LibrarySettings | null = null;
+  private cachedWorktreeDiscoverySettings: HostWorktreeDiscoverySettings | null = null;
 
   constructor(
     db: Db,
@@ -614,6 +620,22 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const parsed = AutoResumeSettings.parse(settings);
     this.setKv(HOST_AUTO_RESUME_KV_KEY, parsed);
     this.emit({ type: "host.autoResume.updated", settings: parsed });
+    return parsed;
+  }
+
+  worktreeDiscoverySettings(): HostWorktreeDiscoverySettings {
+    if (this.cachedWorktreeDiscoverySettings) return this.cachedWorktreeDiscoverySettings;
+    const stored = this.getKv<unknown>(HOST_WORKTREE_DISCOVERY_KV_KEY);
+    const parsed = sanitizeHostWorktreeDiscoverySettings(stored);
+    this.cachedWorktreeDiscoverySettings = parsed;
+    return parsed;
+  }
+
+  saveWorktreeDiscoverySettings(settings: HostWorktreeDiscoverySettings): HostWorktreeDiscoverySettings {
+    const parsed = sanitizeHostWorktreeDiscoverySettings(HostWorktreeDiscoverySettings.parse(settings));
+    this.setKv(HOST_WORKTREE_DISCOVERY_KV_KEY, parsed);
+    this.cachedWorktreeDiscoverySettings = parsed;
+    this.emit({ type: "host.worktreeDiscovery.updated", settings: parsed });
     return parsed;
   }
 

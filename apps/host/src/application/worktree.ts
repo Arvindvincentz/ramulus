@@ -15,6 +15,7 @@ import {
   type ItemOf,
   normalizeGitCloneInput,
   type Schedule,
+  suggestWorktreeDisplayName,
   type Turn,
   type WorkRun,
   type Workspace,
@@ -1664,28 +1665,124 @@ export class WorktreeService {
     const existing = this.repo.workspaceByPath(this.hostId, dir.path);
     if (existing) {
       if (existing.archived) this.repo.saveWorkspace({ ...existing, archived: false });
-      return { workspaceId: existing.id, projectId: existing.projectId };
+      this.invalidateTelemetry(source.git?.repoKey);
+      return { workspaceId: existing.id, projectId: existing.projectId, path: dir.path };
     }
     const projectId = cmd.projectId
       ? this.ensureProject(cmd.projectId, workspaceNameFromPath(dir.path))
       : source.projectId;
+    const details = readWorkspaceDetails(dir.path);
+    const repoKey = details.git?.repoKey ?? source.git?.repoKey ?? null;
+    const primaryInFamily =
+      !details.primary && repoKey
+        ? this.repo
+            .workspaces()
+            .find((w) => w.hostId === this.hostId && !w.archived && w.primary && w.git?.repoKey === repoKey)
+        : null;
     const wsId = newId("w");
     this.repo.saveWorkspace({
       id: wsId,
       projectId,
       hostId: this.hostId,
-      name: cmd.name ?? workspaceNameFromPath(dir.path),
+      name: cmd.name ?? suggestWorktreeDisplayName(details.branch, dir.path),
       path: dir.path,
-      branch: null,
-      primary: false,
-      worktree: true,
-      originWorkspaceId: source.id,
+      branch: details.branch,
+      primary: details.primary,
+      worktree: !details.primary,
+      originWorkspaceId: details.primary ? null : (primaryInFamily?.id ?? source.id),
       role: null,
       unavailable: null,
       archived: false,
       createdAt: this.now(),
     });
-    return { workspaceId: wsId, projectId };
+    this.invalidateTelemetry(repoKey);
+    return { workspaceId: wsId, projectId, path: dir.path };
+  }
+
+  /** Atomically adopts up to 50 discovered unmanaged Git Worktree directories into a Project in one transaction. */
+  adoptWorktreeBatch(cmd: CommandOf<"worktree.adoptBatch">): Record<string, string> {
+    const project = this.repo.project(cmd.projectId);
+    if (!project) throw new CommandError("not_found", "Project not found");
+    if (project.personal) {
+      throw new CommandError("forbidden", "Cannot adopt external worktrees into the Personal project");
+    }
+
+    const adoptedWorkspaceIds: string[] = [];
+    const adoptedPaths: string[] = [];
+    const skippedAlreadyRegistered: string[] = [];
+    const touchedRepoKeys = new Set<string>();
+    const seenPaths = new Set<string>();
+
+    const allHostWorkspaces = this.repo.workspaces().filter((w) => w.hostId === this.hostId);
+    const primaryByRepoKey = new Map<string, Workspace>();
+    for (const w of allHostWorkspaces) {
+      if (!w.archived && w.primary && w.git?.repoKey && !w.git.repoSubpath && !primaryByRepoKey.has(w.git.repoKey)) {
+        primaryByRepoKey.set(w.git.repoKey, w);
+      }
+    }
+
+    for (const item of cmd.items) {
+      const source = this.repo.workspace(item.sourceWorkspaceId);
+      if (!source)
+        throw new CommandError("not_found", `Source repository workspace not found: ${item.sourceWorkspaceId}`);
+      const dir = this.resolveWorkspaceDirectory(item.path);
+      if (dir.status !== "available") {
+        throw new CommandError(
+          "workspace_unavailable",
+          `Worktree directory does not exist or is inaccessible: ${item.path}`,
+        );
+      }
+      if (seenPaths.has(dir.path)) continue;
+      seenPaths.add(dir.path);
+
+      const existing = this.repo.workspaceByPath(this.hostId, dir.path);
+      if (existing) {
+        if (existing.archived) {
+          this.repo.saveWorkspace({ ...existing, archived: false });
+          adoptedWorkspaceIds.push(existing.id);
+          adoptedPaths.push(dir.path);
+        } else {
+          skippedAlreadyRegistered.push(existing.id);
+        }
+        if (source.git?.repoKey) touchedRepoKeys.add(source.git.repoKey);
+        continue;
+      }
+
+      const details = readWorkspaceDetails(dir.path);
+      const repoKey = details.git?.repoKey ?? source.git?.repoKey ?? null;
+      const primaryInFamily = !details.primary && repoKey ? primaryByRepoKey.get(repoKey) : undefined;
+      const wsId = newId("w");
+      this.repo.saveWorkspace({
+        id: wsId,
+        projectId: project.id,
+        hostId: this.hostId,
+        name: item.name ?? suggestWorktreeDisplayName(details.branch, dir.path),
+        path: dir.path,
+        branch: details.branch,
+        primary: details.primary,
+        worktree: !details.primary,
+        originWorkspaceId: details.primary ? null : (primaryInFamily?.id ?? source.id),
+        role: null,
+        unavailable: null,
+        archived: false,
+        createdAt: this.now(),
+      });
+      adoptedWorkspaceIds.push(wsId);
+      adoptedPaths.push(dir.path);
+      if (repoKey) touchedRepoKeys.add(repoKey);
+    }
+
+    for (const rk of touchedRepoKeys) {
+      this.invalidateTelemetry(rk);
+    }
+
+    return {
+      projectId: project.id,
+      adoptedCount: String(adoptedWorkspaceIds.length),
+      adoptedWorkspaceIds: adoptedWorkspaceIds.join(","),
+      ...(adoptedPaths.length > 0 ? { adoptedPaths: JSON.stringify(adoptedPaths) } : {}),
+      ...(skippedAlreadyRegistered.length > 0 ? { skippedAlreadyRegistered: skippedAlreadyRegistered.join(",") } : {}),
+    };
   }
 
   /** Syncs a Worktree onto another ref via rebase or merge. */

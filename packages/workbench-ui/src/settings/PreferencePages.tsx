@@ -47,6 +47,7 @@ import { PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
 import { DesktopSettingsSection } from "./DesktopSettingsSection.tsx";
 import { DisplayAppearancePreview } from "./DisplayAppearancePreview.tsx";
 import { FullscreenSetting, WebAppInstallSetting } from "./WebAppSettings.tsx";
+import { WorktreeDiscoverySection } from "./WorktreeDiscoverySection.tsx";
 
 function usePrefs(): [Prefs, (p: Partial<Prefs>) => void] {
   const api = useShell();
@@ -212,6 +213,8 @@ export function General() {
       </SetSection>
 
       <DesktopSettingsSection />
+
+      <WorktreeDiscoverySection />
 
       <SetSection setting="set.general.conversation" title={t("set.general.conversation")}>
         <Row

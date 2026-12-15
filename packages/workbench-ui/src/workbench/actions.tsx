@@ -1765,6 +1765,15 @@ export function projectMenuItems(api: ShellApi, p: Project, memberProjects?: rea
       icon: "info",
       run: () => api.openTab(`project:${p.id}`, { dest: "workbench", beside: true }),
     },
+    ...(!p.personal
+      ? [
+          {
+            label: t("wt.disc.menu"),
+            icon: "branch" as const,
+            run: () => api.openSettings("general", "set.wtDisc.section"),
+          },
+        ]
+      : []),
     ...(!p.personal &&
     (Boolean(p.groupKey) || (api.host.getState().hostSources?.filter((s) => s.enabled).length ?? 0) > 1)
       ? [

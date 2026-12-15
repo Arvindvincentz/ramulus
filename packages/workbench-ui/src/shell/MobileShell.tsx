@@ -112,6 +112,7 @@ import {
   collectWorkspaceRuntimeSessions,
   type RuntimeSessionView,
 } from "../workbench/model/runtime-sessions.ts";
+import { useWorktreeDiscovery } from "../workbench/model/worktree-telemetry.ts";
 import { useSettledRecentTimestamps } from "../workbench/use-settled-recent.ts";
 import type { ShellApi } from "./api.ts";
 import { useCssZoom, useShell, useStageSplitCapability } from "./context.ts";
@@ -258,6 +259,7 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
   const sidebarOrder = useUi((s) => s.prefs.sidebarOrder);
   const [hostFilter, setHostFilter] = useState<string>("__all__");
   const [removingWorktreeIds, setRemovingWorktreeIds] = useState<Set<string>>(() => new Set());
+  const worktreeDiscovery = useWorktreeDiscovery(true);
   const initialViewRef = useRef(mobileView);
   const isTargetMode = mode === "target";
 
@@ -409,6 +411,13 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
             const gh = p.personal
               ? null
               : (members.map((mp) => resolveProjectGitHub(mp, workspaces)).find(Boolean) ?? null);
+            const discMembers = p.personal
+              ? []
+              : members.filter((mp) => (worktreeDiscovery.byProject.get(mp.id)?.candidates.length ?? 0) > 0);
+            const discCount = discMembers.reduce(
+              (sum, mp) => sum + (worktreeDiscovery.byProject.get(mp.id)?.candidates.length ?? 0),
+              0,
+            );
             return (
               <section className="mob-scope-proj" key={p.id} aria-label={p.name}>
                 <div className="mob-scope-proj-h">
@@ -569,6 +578,33 @@ function MobileScopeSheet({ close, mode = "scope" }: { close: () => void; mode?:
                       );
                     })}
                   </div>
+                ) : null}
+                {discCount > 0 ? (
+                  <button
+                    type="button"
+                    className="mob-scope-wt-disc"
+                    onClick={() => {
+                      triggerHaptic(api.platform, api.ui, "selection");
+                      close();
+                      if (discMembers.length === 1 && discMembers[0]) {
+                        const targetProject = discMembers[0];
+                        void import("../workbench/WorktreeDiscoveryDialog.tsx").then((m) =>
+                          m.openWorktreeDiscoveryDialog(api, targetProject),
+                        );
+                      } else {
+                        api.openTab(`project:${p.id}`, { dest: "workbench" });
+                      }
+                    }}
+                  >
+                    <span className="mob-scope-wt-disc-ic" aria-hidden="true">
+                      <Icon name="branch" cls="xs" />
+                    </span>
+                    <span className="mob-scope-wt-disc-lbl ell">{t("wt.disc.foundCount", { n: discCount })}</span>
+                    <span className="mob-scope-wt-disc-act">
+                      <span>{t("wt.disc.sidebarReview")}</span>
+                      <Icon name="chev" cls="xs" />
+                    </span>
+                  </button>
                 ) : null}
               </section>
             );

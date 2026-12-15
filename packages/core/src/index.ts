@@ -57,3 +57,4 @@ export * from "./text-bounds.ts";
 export * from "./usage.ts";
 export * from "./voice.ts";
 export * from "./worktree.ts";
+export * from "./worktree-discovery.ts";

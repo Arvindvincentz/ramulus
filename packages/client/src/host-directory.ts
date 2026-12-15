@@ -39,6 +39,7 @@ import {
   type ComputerSession,
   type ConversationSearchResponse,
   type CrossAgentQuestion,
+  DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   type DeviceAccessScope,
   type DeviceCapability,
   type DeviceGrant,
@@ -61,6 +62,8 @@ import {
   type HostBindingsDocument,
   type HostCapacitySnapshot,
   type HostPermissionSettings,
+  type HostWorktreeDiscoverySettings,
+  type HostWorktreeDiscoverySettingsUpdate,
   type Item,
   isCompanionFsWorkspaceId,
   isHostFsWorkspaceId,
@@ -72,6 +75,7 @@ import {
   type NotificationRecord,
   type PendingNativeFork,
   type Project,
+  type ProjectWorktreeDiscovery,
   type PushTokenRegistration,
   parseCloudHostRoutes,
   parseHistoryQuery,
@@ -98,6 +102,7 @@ import {
   type Turn,
   type UserPreferencesDocument,
   type Workspace,
+  type WorktreeDiscoverySnapshot,
   type WorktreeEntry,
 } from "@ramulus/core";
 import type { BrowserClient } from "./browser-client.ts";
@@ -609,6 +614,16 @@ function mapResourceFields(
           ),
         ];
       }
+      if (key === "items" && Array.isArray(field)) {
+        return [
+          key,
+          field.map((item) =>
+            item !== null && typeof item === "object" && !Array.isArray(item)
+              ? mapResourceFields(item as Record<string, unknown>, map)
+              : item,
+          ),
+        ];
+      }
       if (
         (key === "spec" ||
           key === "target" ||
@@ -831,6 +846,7 @@ export function createHostDirectoryStore(
   const memoUserPrefsByHost = createMemo<Readonly<Record<string, UserPreferencesDocument | null>>>();
   const memoPermissionSettingsByHost = createMemo<Readonly<Record<string, HostPermissionSettings | undefined>>>();
   const memoAutoResumeByHost = createMemo<Readonly<Record<string, AutoResumeSettings | undefined>>>();
+  const memoWorktreeDiscoveryByHost = createMemo<Readonly<Record<string, HostWorktreeDiscoverySettings | undefined>>>();
   const refreshedCapacityByHost = new Map<string, HostCapacitySnapshot>();
   let refreshedCapacityVersion = 0;
   const memoCompanionConfigs = createMemo<Readonly<Record<string, CompanionInstanceConfig>>>();
@@ -2078,6 +2094,24 @@ export function createHostDirectoryStore(
         return map;
       },
     );
+    const worktreeDiscoverySettingsByHost = memoWorktreeDiscoveryByHost(
+      [
+        ...values.map((v) => v.binding?.hostId ?? v.store.getState().host?.id ?? v.key),
+        ...many.map((s) => s.worktreeDiscoverySettings),
+      ],
+      () => {
+        const map: Record<string, HostWorktreeDiscoverySettings | undefined> = {};
+        for (let i = 0; i < values.length; i++) {
+          const entry = values[i];
+          const s = many[i];
+          if (!entry || !s) continue;
+          const hid = s.host?.id ?? entry.binding?.hostId ?? entry.key;
+          map[hid] = s.worktreeDiscoverySettings;
+          map[entry.key] = s.worktreeDiscoverySettings;
+        }
+        return map;
+      },
+    );
     const vaultCredentials = memoVaultCredentials([base.vaultCredentials], () => base.vaultCredentials);
     const agentProfiles = memoAgentProfiles([base.agentProfiles], () => base.agentProfiles);
     const executorBindings = memoExecutorBindings([base.executorBindings], () => base.executorBindings);
@@ -2165,6 +2199,7 @@ export function createHostDirectoryStore(
       userPreferencesByHost,
       permissionSettingsByHost,
       autoResumeSettingsByHost,
+      worktreeDiscoverySettingsByHost,
       companionConfigs,
       companionConversations,
       companionPhases,
@@ -3242,7 +3277,11 @@ export function createHostDirectoryStore(
           if (key === "agentId" && targetAgentSource) return [key, scoped(targetAgentSource, value)];
           if (resourceKeys.has(key)) return [key, scoped(source, value)];
           if (
-            (key === "removedWorkspaceIds" || key === "reparentedWorkspaceIds" || key === "deletedWorkspaceIds") &&
+            (key === "removedWorkspaceIds" ||
+              key === "reparentedWorkspaceIds" ||
+              key === "deletedWorkspaceIds" ||
+              key === "adoptedWorkspaceIds" ||
+              key === "skippedAlreadyRegistered") &&
             value
           ) {
             return [
@@ -5856,6 +5895,42 @@ export function createHostDirectoryStore(
       }
       return target.store.client.updateAutoResumeSettings(settings, signal);
     },
+    async getWorktreeDiscoverySettings(signal, options): Promise<HostWorktreeDiscoverySettings> {
+      const target = options?.hostKey
+        ? (entries.get(options.hostKey) ?? null)
+        : options?.hostId
+          ? findHostEntryById(options.hostId)
+          : activePrimaryEntry();
+      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      if (!target.store.client.getWorktreeDiscoverySettings) {
+        throw new HostRequestError(
+          404,
+          "worktree_discovery_unavailable",
+          "Host worktree discovery settings unavailable",
+        );
+      }
+      return target.store.client.getWorktreeDiscoverySettings(signal);
+    },
+    async updateWorktreeDiscoverySettings(
+      settings: HostWorktreeDiscoverySettingsUpdate,
+      signal,
+      options,
+    ): Promise<HostWorktreeDiscoverySettings> {
+      const target = options?.hostKey
+        ? (entries.get(options.hostKey) ?? null)
+        : options?.hostId
+          ? findHostEntryById(options.hostId)
+          : activePrimaryEntry();
+      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      if (!target.store.client.updateWorktreeDiscoverySettings) {
+        throw new HostRequestError(
+          404,
+          "worktree_discovery_unavailable",
+          "Host worktree discovery settings unavailable",
+        );
+      }
+      return target.store.client.updateWorktreeDiscoverySettings(settings, signal);
+    },
     async getRemoteAccess(signal, options): Promise<RemoteAccessStatus> {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
@@ -6907,6 +6982,108 @@ export function createHostDirectoryStore(
           : {}),
         activeAgents: wt.activeAgents.map((a) => ({ ...a, id: scoped(source, a.id) })),
       }));
+    },
+    async worktreeDiscovery(opts): Promise<WorktreeDiscoverySnapshot> {
+      const scopeProjectDiscovery = (
+        source: string | null,
+        item: ProjectWorktreeDiscovery,
+      ): ProjectWorktreeDiscovery => {
+        if (!source) return item;
+        return {
+          ...item,
+          projectId: scoped(source, item.projectId),
+          candidates: item.candidates.map((c) => ({ ...c, sourceWorkspaceId: scoped(source, c.sourceWorkspaceId) })),
+          ignored: item.ignored.map((i) => ({ ...i, sourceWorkspaceId: scoped(source, i.sourceWorkspaceId) })),
+        };
+      };
+      if (opts?.projectId) {
+        const { entry, source, value } = route(opts.projectId);
+        if (!entry.store.client.worktreeDiscovery) {
+          throw new HostRequestError(
+            404,
+            "worktree_discovery_unavailable",
+            "Worktree auto-discovery is unavailable on this Host",
+          );
+        }
+        const snap = await entry.store.client.worktreeDiscovery({
+          projectId: value,
+          ...(opts.refresh ? { refresh: true } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+        return {
+          ...snap,
+          projects: snap.projects.map((p) => scopeProjectDiscovery(source, p)),
+        };
+      }
+      if (opts?.hostKey) {
+        const target = entries.get(opts.hostKey);
+        if (!target || !target.enabled || !target.store.client.worktreeDiscovery) {
+          return {
+            settings: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+            projects: [],
+            scannedAt: Date.now(),
+            scanDurationMs: 0,
+          };
+        }
+        const src = sourceId(target.store.getState(), target.binding);
+        const snap = await target.store.client.worktreeDiscovery({
+          ...(opts.refresh ? { refresh: true } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+        return {
+          ...snap,
+          projects: snap.projects.map((p) => scopeProjectDiscovery(src, p)),
+        };
+      }
+      const liveEntries = [...entries.values()].filter(
+        (e) => e.enabled && e.store.getState().connection === "live" && Boolean(e.store.client.worktreeDiscovery),
+      );
+      if (liveEntries.length === 0) {
+        return {
+          settings: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+          projects: [],
+          scannedAt: Date.now(),
+          scanDurationMs: 0,
+        };
+      }
+      const settled = await Promise.allSettled(
+        liveEntries.map(async (entry) => {
+          const discoverFn = entry.store.client.worktreeDiscovery;
+          if (!discoverFn) return null;
+          const src = sourceId(entry.store.getState(), entry.binding);
+          const snap = await discoverFn({
+            ...(opts?.refresh ? { refresh: true } : {}),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+          });
+          return {
+            entry,
+            snap: {
+              ...snap,
+              projects: snap.projects.map((p) => scopeProjectDiscovery(src, p)),
+            },
+          };
+        }),
+      );
+      const mergedProjects: ProjectWorktreeDiscovery[] = [];
+      let settings = DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS;
+      let scannedAt = 0;
+      let scanDurationMs = 0;
+      const primary = activePrimaryEntry();
+      for (const res of settled) {
+        if (res.status !== "fulfilled" || !res.value) continue;
+        if (res.value.entry === primary || mergedProjects.length === 0) {
+          settings = res.value.snap.settings;
+        }
+        mergedProjects.push(...res.value.snap.projects);
+        scannedAt = Math.max(scannedAt, res.value.snap.scannedAt);
+        scanDurationMs = Math.max(scanDurationMs, res.value.snap.scanDurationMs);
+      }
+      return {
+        settings,
+        projects: mergedProjects,
+        scannedAt: scannedAt || Date.now(),
+        scanDurationMs,
+      };
     },
     async worktreeBootstrap(id, signal) {
       const { entry, value } = route(id);

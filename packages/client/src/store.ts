@@ -48,6 +48,7 @@ import {
   type HostCredential,
   type HostEvent,
   type HostPermissionSettings,
+  type HostWorktreeDiscoverySettings,
   type Item,
   isAllBuiltinSkillsEnabled,
   type KnowledgeSource,
@@ -218,6 +219,8 @@ export interface HostState {
   permissionSettingsByHost?: Readonly<Record<string, HostPermissionSettings | undefined>>;
   autoResumeSettings?: AutoResumeSettings | undefined;
   autoResumeSettingsByHost?: Readonly<Record<string, AutoResumeSettings | undefined>>;
+  worktreeDiscoverySettings?: HostWorktreeDiscoverySettings | undefined;
+  worktreeDiscoverySettingsByHost?: Readonly<Record<string, HostWorktreeDiscoverySettings | undefined>>;
   schedules: Schedule[];
   runs: WorkRun[];
   companionDefaults: HostCompanionDefaults | null;
@@ -1090,6 +1093,8 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       return { ...s, permissionSettings: e.settings };
     case "host.autoResume.updated":
       return { ...s, autoResumeSettings: e.settings };
+    case "host.worktreeDiscovery.updated":
+      return { ...s, worktreeDiscoverySettings: e.settings };
     case "executors.updated":
       return { ...s, executors: preserveHydratedExecutorModels(s.executors, e.executors) };
     case "project.upserted":
@@ -4062,12 +4067,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         }
         break;
       }
+      case "host.worktreeDiscovery.updated":
+        invalidateResource("worktreeDiscovery:");
+        break;
       case "project.upserted":
         invalidateResource("history:");
+        invalidateResource("worktreeDiscovery:");
         break;
       case "project.deleted":
         invalidateResource("history:");
         invalidateResource("worktrees:");
+        invalidateResource("worktreeDiscovery:");
         for (const ws of prev.workspaces) {
           if (ws.projectId !== e.projectId) continue;
           files.invalidate(ws.id);
@@ -4081,6 +4091,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         files.invalidate(e.workspaceId);
         invalidateResource("history:");
         invalidateResource("worktrees:");
+        invalidateResource("worktreeDiscovery:");
         invalidateResource(`files:${e.workspaceId}`);
         invalidateResource(`tree:${e.workspaceId}`);
         invalidateResource(`changes:${e.workspaceId}`, { exact: true });
@@ -4093,6 +4104,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         invalidateResource(`worktrees:${e.workspace.id}`);
         if (!metadataOnly) {
           invalidateResource("worktrees:");
+          invalidateResource("worktreeDiscovery:");
           invalidateResource(`changes:${e.workspace.id}`, { exact: true });
           invalidateResource(`tree:${e.workspace.id}`);
           scheduleObservedChangesReload(e.workspace.id);
@@ -4101,6 +4113,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       }
       case "worktreeOp.upserted":
         invalidateResource("worktrees:");
+        invalidateResource("worktreeDiscovery:");
         if (e.operation.workspaceId) {
           files.invalidate(e.operation.workspaceId);
           invalidateResource(`changes:${e.operation.workspaceId}`, { exact: true });
@@ -4776,6 +4789,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         userPreferences: snap.userPreferences ?? null,
         permissionSettings: snap.permissionSettings,
         ...(snap.autoResumeSettings !== undefined ? { autoResumeSettings: snap.autoResumeSettings } : {}),
+        ...(snap.worktreeDiscoverySettings !== undefined
+          ? { worktreeDiscoverySettings: snap.worktreeDiscoverySettings }
+          : {}),
         schedules: snap.schedules ?? [],
         runs: keepHydratedDeferred ? state.runs : (snap.runs ?? []),
         companionDefaults: nextCompanionDefaults,
@@ -5388,6 +5404,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 invalidateResource(`commits:${e.workspaceId}`);
               }
               scheduleObservedChangesReload(e.workspaceId, 120);
+            } else if (e.type === "worktree.discovery.updated") {
+              invalidateResource("worktreeDiscovery:");
             } else if (e.type === "history.index.updated") {
               invalidateResource("history:");
             } else if (e.type === "mcp.oauth.updated") {

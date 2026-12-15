@@ -18,6 +18,7 @@ import {
   type SoftwareStreamEvent,
   type StreamDelta,
   type WorkspaceChangesStreamEvent,
+  type WorktreeDiscoveryStreamEvent,
   type WorktreeOperation,
 } from "@ramulus/core";
 import { visibleReports } from "../application/agents/access.ts";
@@ -96,7 +97,7 @@ export function allowsPeerDispatchWorkspace(host: HostInstance, grant: DeviceGra
   return workspaceInRepoFamily((id) => host.scopeCache.workspace(id), grant.agentDispatchWorkspaceIds, workspaceId);
 }
 
-function visibleProject(host: HostInstance, grant: DeviceGrant, id: string): boolean {
+export function visibleProject(host: HostInstance, grant: DeviceGrant, id: string): boolean {
   const workspaces = host.scopeCache.projectWorkspaces(id);
   if (workspaces.length === 0) {
     if (!grant.capabilities.includes("operate")) return false;
@@ -259,6 +260,13 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
       has("operate") &&
       usableWorkspace(host, grant, cmd.sourceWorkspaceId) &&
       (!cmd.projectId || visibleProject(host, grant, cmd.projectId))
+    );
+  }
+  if (cmd.type === "worktree.adoptBatch") {
+    return (
+      has("operate") &&
+      visibleProject(host, grant, cmd.projectId) &&
+      cmd.items.every((item) => usableWorkspace(host, grant, item.sourceWorkspaceId))
     );
   }
   if (
@@ -659,6 +667,7 @@ export function scopeSnapshot(host: HostInstance, grant: DeviceGrant, snapshot: 
     executorBindings: canAdmin ? (snapshot.executorBindings ?? []) : [],
     knowledgeSources,
     specChanges: (snapshot.specChanges ?? []).filter((change) => knowledgeSourceIds.has(change.sourceId)),
+    ...(snapshot.worktreeDiscoverySettings ? { worktreeDiscoverySettings: snapshot.worktreeDiscoverySettings } : {}),
     notifications: (snapshot.notifications ?? []).filter((n) => visibleNotification(host, grant, n)),
   };
 }
@@ -674,6 +683,7 @@ export function visibleEvent(
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
     | McpOAuthStreamEvent
     | GitCloneProgressEvent,
@@ -695,6 +705,11 @@ export function visibleEvent(
       return grant.capabilities.includes("read");
     case "workspace.changes.dirty":
       return visibleWorkspace(host, grant, event.workspaceId);
+    case "worktree.discovery.updated":
+      return (
+        grant.capabilities.includes("read") &&
+        (event.projectIds.length === 0 || event.projectIds.some((pid) => visibleProject(host, grant, pid)))
+      );
     case "agent.commands.updated":
       return (
         visibleWorkspace(host, grant, event.workspaceId) && (!event.agentId || visibleAgent(host, grant, event.agentId))
@@ -758,6 +773,7 @@ export function visibleEvent(
     case "preferences.updated":
     case "host.autoResume.updated":
     case "host.permissions.updated":
+    case "host.worktreeDiscovery.updated":
       return true;
     case "assignment.upserted":
       return (

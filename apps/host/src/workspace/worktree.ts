@@ -206,7 +206,197 @@ function prefetchDirtyFilesBounded(paths: readonly string[], signal?: AbortSigna
   }
 }
 
-export async function listWorktreesPorcelain(repoPath: string, signal?: AbortSignal): Promise<PorcelainWorktree[]> {
+export interface FastGitWorktreeEntry {
+  path: string;
+  branch: string | null;
+  headCommit: string | null;
+  primary: boolean;
+  detached: boolean;
+  locked: boolean;
+  updatedAt: number | null;
+}
+
+export interface FastGitWorktreesScanResult {
+  entries: FastGitWorktreeEntry[];
+  prunableCount: number;
+  initializingCount: number;
+  dirFingerprint: string | null;
+}
+
+function parseGitHeadFile(
+  gitCommonDir: string,
+  headFilePath: string,
+): { branch: string | null; headCommit: string | null; detached: boolean; updatedAt: number | null } {
+  try {
+    const st = statSync(headFilePath);
+    const raw = readFileSync(headFilePath, "utf8").trim();
+    const updatedAt = Number.isFinite(st.mtimeMs) ? Math.round(st.mtimeMs) : null;
+    if (!raw) return { branch: null, headCommit: null, detached: true, updatedAt };
+    const refMatch = /^ref:\s*(refs\/heads\/(.+))$/.exec(raw);
+    if (refMatch?.[1] && refMatch[2]) {
+      let headCommit: string | null = null;
+      try {
+        const loose = join(gitCommonDir, refMatch[1]);
+        if (existsSync(loose)) {
+          const sha = readFileSync(loose, "utf8").trim();
+          if (/^[a-f0-9]{7,40}$/i.test(sha)) headCommit = sha;
+        }
+      } catch {
+        // best-effort loose ref lookup (skip reading large packed-refs during fast discovery)
+      }
+      return { branch: refMatch[2], headCommit, detached: false, updatedAt };
+    }
+    if (/^[a-f0-9]{7,40}$/i.test(raw)) {
+      return { branch: null, headCommit: raw, detached: true, updatedAt };
+    }
+    return { branch: null, headCommit: null, detached: true, updatedAt };
+  } catch {
+    return { branch: null, headCommit: null, detached: true, updatedAt: null };
+  }
+}
+
+/** O(1) stat fingerprint of `<gitCommonDir>/worktrees` for fast discovery cache validation. */
+export function readWorktreesDirFingerprint(gitCommonDir: string): string | null {
+  try {
+    const wtDir = join(gitCommonDir, "worktrees");
+    const st = statSync(wtDir, { bigint: true });
+    if (!st.isDirectory()) return null;
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Zero-subprocess Git worktree inventory directly from `<gitCommonDir>/worktrees/{gitdir,HEAD,locked}`
+ * plus the primary checkout. Avoids spawning `git worktree list` or `git status` across worktrees.
+ */
+export function readGitWorktreesFast(
+  gitCommonDir: string,
+  options: { primaryPath?: string | null; maxEntries?: number } = {},
+): FastGitWorktreesScanResult {
+  const maxEntries = Math.max(1, Math.min(512, options.maxEntries ?? 256));
+  const entries: FastGitWorktreeEntry[] = [];
+  const seen = new Set<string>();
+  let prunableCount = 0;
+  let initializingCount = 0;
+
+  let canonicalCommonDir = gitCommonDir;
+  try {
+    canonicalCommonDir = realpathSync(gitCommonDir);
+  } catch {
+    return { entries: [], prunableCount: 0, initializingCount: 0, dirFingerprint: null };
+  }
+
+  // 1. Primary checkout (only when non-bare `.git` directory exists).
+  const inferredPrimary =
+    options.primaryPath ?? (basename(canonicalCommonDir) === ".git" ? dirname(canonicalCommonDir) : null);
+  if (inferredPrimary) {
+    try {
+      const canonicalPrimary = realpathSync(inferredPrimary);
+      if (lstatSync(join(canonicalPrimary, ".git")).isDirectory()) {
+        const head = parseGitHeadFile(canonicalCommonDir, join(canonicalCommonDir, "HEAD"));
+        seen.add(canonicalPrimary);
+        entries.push({
+          path: canonicalPrimary,
+          branch: head.branch,
+          headCommit: head.headCommit,
+          primary: true,
+          detached: head.detached,
+          locked: false,
+          updatedAt: head.updatedAt,
+        });
+      }
+    } catch {
+      // bare repo or missing primary checkout
+    }
+  }
+
+  // 2. Linked worktrees indexed inside `<gitCommonDir>/worktrees/<adminName>/`.
+  const worktreesDir = join(canonicalCommonDir, "worktrees");
+  const dirFingerprint = readWorktreesDirFingerprint(canonicalCommonDir);
+  if (!dirFingerprint) {
+    return { entries, prunableCount, initializingCount, dirFingerprint: null };
+  }
+
+  let dirEntries: import("node:fs").Dirent[];
+  try {
+    dirEntries = readdirSync(worktreesDir, { withFileTypes: true });
+  } catch {
+    return { entries, prunableCount, initializingCount, dirFingerprint };
+  }
+
+  for (const dirent of dirEntries) {
+    if (entries.length >= maxEntries) break;
+    if (!dirent.isDirectory()) continue;
+    const adminDir = join(worktreesDir, dirent.name);
+    const lockedPath = join(adminDir, "locked");
+    let locked = false;
+    try {
+      if (lstatSync(lockedPath).isFile()) {
+        locked = true;
+        const lockReason = readFileSync(lockedPath, "utf8").slice(0, 64).trim().toLowerCase();
+        if (lockReason.startsWith("initializing")) {
+          initializingCount += 1;
+          continue;
+        }
+      }
+    } catch {
+      // not locked
+    }
+
+    const gitdirFile = join(adminDir, "gitdir");
+    let rawGitdir = "";
+    let gitdirMtime: number | null = null;
+    try {
+      const st = statSync(gitdirFile);
+      gitdirMtime = Number.isFinite(st.mtimeMs) ? Math.round(st.mtimeMs) : null;
+      rawGitdir = readFileSync(gitdirFile, "utf8").trim();
+    } catch {
+      prunableCount += 1;
+      continue;
+    }
+    if (!rawGitdir) {
+      prunableCount += 1;
+      continue;
+    }
+
+    const resolvedDotGit = resolve(adminDir, rawGitdir);
+    const rawWorktreePath = basename(resolvedDotGit) === ".git" ? dirname(resolvedDotGit) : dirname(resolvedDotGit);
+    let canonicalWtPath = "";
+    try {
+      canonicalWtPath = realpathSync(rawWorktreePath);
+      if (!lstatSync(join(canonicalWtPath, ".git")).isFile()) {
+        prunableCount += 1;
+        continue;
+      }
+    } catch {
+      prunableCount += 1;
+      continue;
+    }
+    if (seen.has(canonicalWtPath)) continue;
+    seen.add(canonicalWtPath);
+
+    const head = parseGitHeadFile(canonicalCommonDir, join(adminDir, "HEAD"));
+    entries.push({
+      path: canonicalWtPath,
+      branch: head.branch,
+      headCommit: head.headCommit,
+      primary: false,
+      detached: head.detached,
+      locked,
+      updatedAt: head.updatedAt ?? gitdirMtime,
+    });
+  }
+
+  return { entries, prunableCount, initializingCount, dirFingerprint };
+}
+
+export async function listWorktreesPorcelain(
+  repoPath: string,
+  signal?: AbortSignal,
+  options?: { prefetchDirty?: boolean },
+): Promise<PorcelainWorktree[]> {
   const effectiveSignal = resolveSignal(signal);
   const res = await runGit(
     repoPath,
@@ -253,8 +443,10 @@ export async function listWorktreesPorcelain(repoPath: string, signal?: AbortSig
     }
     items.push({ path: canonical, head, branch, bare, detached, locked, prunable });
   }
-  const activePaths = items.filter((wt) => !wt.prunable && existsSync(wt.path)).map((wt) => wt.path);
-  prefetchDirtyFilesBounded(activePaths, effectiveSignal);
+  if (options?.prefetchDirty !== false) {
+    const activePaths = items.filter((wt) => !wt.prunable && existsSync(wt.path)).map((wt) => wt.path);
+    prefetchDirtyFilesBounded(activePaths, effectiveSignal);
+  }
   return items;
 }
 
@@ -452,7 +644,7 @@ export async function removeGitWorktree(options: {
   let branchToDelete = options.deleteBranch ?? null;
   if (!branchToDelete && options.inferDeleteBranch && baseExists) {
     try {
-      const entries = await listWorktreesPorcelain(effectiveBase);
+      const entries = await listWorktreesPorcelain(effectiveBase, undefined, { prefetchDirty: false });
       const matched = entries.find((entry) => canonicalizePath(entry.path) === canonicalTarget);
       if (matched?.branch) branchToDelete = matched.branch;
     } catch {

@@ -1089,6 +1089,14 @@ export class AgentAccessService {
           ? null
           : deny("agent_scope_forbidden", "Source workspace is outside this Agent's scope");
 
+      case "worktree.adoptBatch":
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Adopting worktrees is blocked in read-only or fenced mode");
+        }
+        return cmd.items.every((item) => this.workspaceVisible(p, item.sourceWorkspaceId))
+          ? null
+          : deny("agent_scope_forbidden", "Source workspace is outside this Agent's scope");
+
       case "worktree.reconcile": {
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Reconciling worktrees is blocked in read-only or fenced mode");
@@ -1232,6 +1240,9 @@ export class AgentAccessService {
     )
       return fence === null;
     if (path === Routes.workspaceLocate && method === "GET") return true;
+    if (path === Routes.worktreeDiscovery) {
+      return method === "GET";
+    }
     if (path === Routes.worktreeDiff || path === Routes.worktreeCheckConflicts) {
       return fence === null;
     }
