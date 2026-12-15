@@ -84,7 +84,7 @@ Conversation readers keep their first visible message and its offset during hist
 
 Conversation find scrolls to matching text when it is present in the rendered message. A viewport resize keeps a previously visible match in the reading area. Text highlights refresh when mounted rows change.
 
-The Agent sidebar builds archive and hierarchy indexes once for sibling rows and mounts child rows when their branches expand. Status filters use the same state as the row badges. The phone hub lists and counts matching child Agents directly when a status filter is active.
+The Agent sidebar builds archive and hierarchy indexes once for sibling rows and mounts child rows when their branches expand. Status and text filters match only top-level Agents (excluding level-2+ child Agents) using the same state as the row badges, and the phone hub filters and counts top-level Agents consistently across every status tab.
 
 Presentation, interaction, drafts, focus/IME and reader lifecycle. Reaches the Host only through `@ramulus/client`. Follows [DESIGN.md](../../DESIGN.md).
 
