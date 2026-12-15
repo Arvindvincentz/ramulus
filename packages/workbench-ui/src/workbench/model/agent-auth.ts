@@ -2,6 +2,8 @@
 // Used by Conversation (explicit non-default badges, error-card retry switcher, context menu),
 // agentMenuItems (topbar/tab/sidebar menus), and Right Inspector without cluttering normal threads.
 import {
+  type AccountPool,
+  type AccountPoolMember,
   type AccountSummary,
   type Agent,
   type AgentAuthOverride,
@@ -24,6 +26,7 @@ import type { MenuItem } from "../../ui/overlays.tsx";
 export const EMPTY_AGENT_PROFILES: readonly AgentProfile[] = [];
 export const EMPTY_VAULT_CREDENTIALS: readonly HostCredential[] = [];
 export const EMPTY_EXECUTOR_BINDINGS: readonly ExecutorBinding[] = [];
+export const EMPTY_ACCOUNT_POOLS: readonly AccountPool[] = [];
 export const EMPTY_AUTH_ACCOUNTS: readonly AccountSummary[] = [];
 
 export interface ResolveAgentAuthInput {
@@ -33,6 +36,7 @@ export interface ResolveAgentAuthInput {
   profiles: readonly AgentProfile[];
   credentials: readonly HostCredential[];
   bindings: readonly ExecutorBinding[];
+  pools?: readonly AccountPool[];
   hostKey: string;
   canRun: boolean;
   t: T;
@@ -46,6 +50,9 @@ export interface ResolvedAgentAuth {
   isolatedProfileName: string | null;
   customCredential: HostCredential | null;
   customCredentialLabel: string | null;
+  effectivePool: AccountPool | null;
+  activePoolMemberLabel: string | null;
+  matchingPools: readonly AccountPool[];
   matchingProfiles: readonly AgentProfile[];
   matchingCredentials: readonly HostCredential[];
   nativeAccounts: readonly AccountSummary[];
@@ -69,6 +76,7 @@ export interface ResolvedAgentAuth {
 
 export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAuth {
   const { agent, workspace, exec, profiles, credentials, bindings, hostKey, canRun, t } = input;
+  const pools = input.pools ?? EMPTY_ACCOUNT_POOLS;
   const execRawId = agent?.executor ? (rawExecutorKey(agent.executor) ?? "") : "";
   const override = agent?.authBindingOverride ?? null;
 
@@ -80,6 +88,7 @@ export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAut
     override?.kind === "host_credential" ? (credentials.find((c) => c.id === override.credentialId) ?? null) : null;
   const customCredentialLabel = customCredential?.label ?? null;
 
+  const matchingPools = execRawId ? pools.filter((p) => p.executor === execRawId) : EMPTY_ACCOUNT_POOLS;
   const matchingProfiles = execRawId ? profiles.filter((p) => p.executor === execRawId) : EMPTY_AGENT_PROFILES;
   const matchingCredentials = execRawId
     ? credentials.filter((c) => isExecutorCompatibleWithProvider(execRawId, c.provider, c.kind))
@@ -118,16 +127,46 @@ export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAut
     const profId = effBinding.target.profileId;
     const prof = profiles.find((p) => p.id === profId);
     if (prof) resolvedDefaultName = prof.name;
+  } else if (effBinding?.target.kind === "account_pool") {
+    const poolId = effBinding.target.poolId;
+    const pool = pools.find((p) => p.id === poolId);
+    if (pool) resolvedDefaultName = t("newAgent.authOverridePool", { name: pool.name });
   }
+
+  const effectivePoolId =
+    override?.kind === "account_pool"
+      ? override.poolId
+      : !override && effBinding?.target.kind === "account_pool"
+        ? effBinding.target.poolId
+        : !override && agent?.poolLease?.poolId
+          ? agent.poolLease.poolId
+          : null;
+  const effectivePool = effectivePoolId ? (pools.find((p) => p.id === effectivePoolId) ?? null) : null;
+  const activePoolMemberLabel =
+    effectivePool && agent?.poolLease?.poolId === effectivePool.id
+      ? (agent.poolLease.label ?? effectivePool.members.find((m) => m.id === agent.poolLease?.memberId)?.label ?? null)
+      : null;
 
   const hasKnownDefaultAccount = Boolean(resolvedDefaultName);
   const defaultDetail = resolvedDefaultName ?? t("newAgent.authEffectiveNative");
-  const hasExplicitOverride = Boolean(isolatedProfileName || customCredentialLabel);
+  const hasExplicitOverride = Boolean(
+    isolatedProfileName || customCredentialLabel || override?.kind === "account_pool",
+  );
+  const poolDisplayLabel = effectivePool
+    ? activePoolMemberLabel
+      ? t("conv.poolBadge", { member: activePoolMemberLabel, pool: effectivePool.name })
+      : t("conv.poolBadgeUnleased", { pool: effectivePool.name })
+    : null;
   const activeLabel = isolatedProfileName
     ? t("flow.isolatedBadge", { name: isolatedProfileName })
-    : (customCredentialLabel ?? resolvedDefaultName ?? t("newAgent.authOverrideDefault"));
+    : (customCredentialLabel ?? poolDisplayLabel ?? resolvedDefaultName ?? t("newAgent.authOverrideDefault"));
   const menuSummary =
-    isolatedProfileName ?? customCredentialLabel ?? resolvedDefaultName ?? t("newAgent.authOverrideDefault");
+    isolatedProfileName ??
+    customCredentialLabel ??
+    activePoolMemberLabel ??
+    effectivePool?.name ??
+    resolvedDefaultName ??
+    t("newAgent.authOverrideDefault");
 
   const canSwitch = Boolean(
     agent &&
@@ -136,10 +175,12 @@ export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAut
       !agent.archived &&
       !workspace?.archived &&
       !workspace?.unavailable &&
-      (matchingProfiles.length > 0 ||
+      (matchingPools.length > 0 ||
+        matchingProfiles.length > 0 ||
         matchingCredentials.length > 0 ||
         switchableNativeAccounts.length > 1 ||
-        Boolean(agent.authBindingOverride)),
+        Boolean(agent.authBindingOverride) ||
+        Boolean(effectivePool)),
   );
 
   const links = getProviderLinks(customCredential?.provider ?? execRawId);
@@ -153,6 +194,9 @@ export function resolveAgentAuth(input: ResolveAgentAuthInput): ResolvedAgentAut
     isolatedProfileName,
     customCredential,
     customCredentialLabel,
+    effectivePool,
+    activePoolMemberLabel,
+    matchingPools,
     matchingProfiles,
     matchingCredentials,
     nativeAccounts,
@@ -185,6 +229,7 @@ export function resolveAgentAuthFromApi(api: ShellApi, agent: Agent, opts?: { ca
     profiles: hostState.agentProfiles ?? rootState.agentProfiles ?? EMPTY_AGENT_PROFILES,
     credentials: hostState.vaultCredentials ?? rootState.vaultCredentials ?? EMPTY_VAULT_CREDENTIALS,
     bindings: hostState.executorBindings ?? rootState.executorBindings ?? EMPTY_EXECUTOR_BINDINGS,
+    pools: hostState.accountPools ?? rootState.accountPools ?? EMPTY_ACCOUNT_POOLS,
     hostKey,
     canRun,
     t: api.t,
@@ -245,10 +290,12 @@ export function buildAgentAuthMenuItems(
   const forRecovery = Boolean(opts?.forRecovery);
 
   const hasAnyOption =
+    auth.matchingPools.length > 0 ||
     auth.matchingProfiles.length > 0 ||
     auth.matchingCredentials.length > 0 ||
     auth.switchableNativeAccounts.length > 1 ||
-    Boolean(curOverride);
+    Boolean(curOverride) ||
+    Boolean(auth.effectivePool);
 
   if (!hasAnyOption && opts?.noAlternatesFallback) {
     return [
@@ -322,21 +369,90 @@ export function buildAgentAuthMenuItems(
     else if (bestCred) recommendedKey = `cred:${bestCred.id}`;
   }
 
-  const items: MenuItem[] = [
-    {
-      label: t("newAgent.authEffectiveDefault", { detail: auth.defaultDetail }),
-      checked: !curOverride,
-      run: () => {
-        void applyAgentAuthOverride(
-          api,
-          agent,
-          null,
-          null,
-          opts?.onSwitched ? { onSwitched: opts.onSwitched } : undefined,
-        );
-      },
+  const items: MenuItem[] = [];
+
+  if (auth.effectivePool && auth.effectivePool.members.some((m) => m.enabled)) {
+    const activePool = auth.effectivePool;
+    const now = Date.now();
+    const resolveMemberTitle = (m: AccountPoolMember): string => {
+      if (m.label?.trim()) return m.label.trim();
+      const target = m.target;
+      if (target.kind === "isolated_profile") {
+        return auth.matchingProfiles.find((p) => p.id === target.profileId)?.name ?? target.profileId;
+      }
+      if (target.kind === "host_credential") {
+        return auth.matchingCredentials.find((c) => c.id === target.credentialId)?.label ?? target.credentialId;
+      }
+      return t("accounts.poolMemberNativeDefault");
+    };
+    for (const member of activePool.members.filter((m) => m.enabled)) {
+      const label = resolveMemberTitle(member);
+      const h = activePool.health?.[member.id];
+      const coolingDown = h?.status === "cooling_down" && h.cooldownUntil !== null && h.cooldownUntil > now;
+      const statusSub =
+        h?.status === "invalid"
+          ? t("conv.poolInvalidTag")
+          : coolingDown
+            ? t("conv.poolCoolingDownTag")
+            : t("conv.poolMembersSection", { pool: activePool.name });
+      items.push({
+        label,
+        sub: statusSub,
+        icon: "bolt",
+        checked: agent.poolLease?.poolId === activePool.id && agent.poolLease.memberId === member.id,
+        run: async () => {
+          const r = await runCommand(api.host, "agent.switchAccount", {
+            agentId: agent.id,
+            poolId: activePool.id,
+            memberId: member.id,
+          });
+          if (r.error) {
+            api.overlays.toast(r.error, { kind: "err" });
+            return;
+          }
+          api.overlays.toast(t("conv.poolSwitchedToast", { member: label }), { kind: "ok" });
+          opts?.onSwitched?.();
+        },
+      });
+    }
+    items.push({ sep: true });
+  }
+
+  items.push({
+    label: t("newAgent.authEffectiveDefault", { detail: auth.defaultDetail }),
+    checked: !curOverride,
+    run: () => {
+      void applyAgentAuthOverride(
+        api,
+        agent,
+        null,
+        null,
+        opts?.onSwitched ? { onSwitched: opts.onSwitched } : undefined,
+      );
     },
-  ];
+  });
+
+  if (auth.matchingPools.length > 0) {
+    items.push({ sep: true });
+    for (const pool of auth.matchingPools) {
+      const label = t("newAgent.authOverridePool", { name: pool.name });
+      items.push({
+        label,
+        sub: t("accounts.poolMemberCount", { count: pool.members.length }),
+        icon: "bolt",
+        checked: curOverride?.kind === "account_pool" && curOverride.poolId === pool.id,
+        run: () => {
+          void applyAgentAuthOverride(
+            api,
+            agent,
+            { kind: "account_pool", poolId: pool.id },
+            label,
+            opts?.onSwitched ? { onSwitched: opts.onSwitched } : undefined,
+          );
+        },
+      });
+    }
+  }
 
   if (sortedNative.length > 1 && targetClient.agentAuth && auth.execRawId) {
     items.push({ sep: true });

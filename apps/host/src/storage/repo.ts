@@ -1,6 +1,8 @@
 // Durable state and the event log. Every state change and the event describing it commit in
 // one transaction; subscribers are notified after the commit.
 import {
+  type AccountPool,
+  type AccountPoolMemberHealth,
   type Agent,
   type AgentPendingPreview,
   type AgentProfile,
@@ -3874,7 +3876,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     return this.parseRow<AgentProfile>(row, "agent_profiles");
   }
 
-  saveAgentProfile(profile: AgentProfile) {
+  saveAgentProfile(profile: AgentProfile, opts: { emit?: boolean } = {}) {
     this.db
       .stmt<[string, string, string, number, number]>(
         `INSERT INTO agent_profiles (id, executor, data, created_at, updated_at)
@@ -3882,12 +3884,20 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
          ON CONFLICT(id) DO UPDATE SET executor = excluded.executor, data = excluded.data, updated_at = excluded.updated_at`,
       )
       .run(profile.id, profile.executor, JSON.stringify(profile), profile.createdAt, profile.updatedAt);
-    this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    if (opts.emit !== false) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
   }
 
-  deleteAgentProfile(id: string) {
+  deleteAgentProfile(id: string, opts: { emit?: boolean } = {}) {
     const r = this.db.stmt<[string]>("DELETE FROM agent_profiles WHERE id = ?").run(id);
-    if (r.changes) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    if (r.changes && opts.emit !== false) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+  }
+
+  emitProfilesUpdated() {
+    if (this.pending) {
+      this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    } else {
+      this.write(() => this.emit({ type: "profiles.updated", profiles: this.agentProfiles() }));
+    }
   }
 
   // ── executor bindings ──
@@ -3950,6 +3960,203 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       if (existing?.target.kind === "host_credential") {
         this.emit({ type: "vault.updated", credentials: this.enrichedVaultCredentials() });
       }
+    }
+  }
+
+  // ── account pools & member cooldown health ──
+  private mapPoolHealthRow(row: {
+    pool_id: string;
+    member_id: string;
+    status: string;
+    cooldown_until: number | null;
+    last_error_code: string | null;
+    last_error_message: string | null;
+    last_rate_limited_at: number | null;
+    consecutive_failures: number;
+    last_used_at: number | null;
+    updated_at: number;
+  }): AccountPoolMemberHealth {
+    const status = row.status === "cooling_down" || row.status === "invalid" ? row.status : ("healthy" as const);
+    return {
+      poolId: row.pool_id,
+      memberId: row.member_id,
+      status,
+      cooldownUntil: row.cooldown_until ?? null,
+      lastErrorCode: row.last_error_code ?? null,
+      lastErrorMessage: row.last_error_message ?? null,
+      lastRateLimitedAt: row.last_rate_limited_at ?? null,
+      consecutiveFailures: row.consecutive_failures ?? 0,
+      lastUsedAt: row.last_used_at ?? null,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  private allPoolHealthByPool(): Map<string, Record<string, AccountPoolMemberHealth>> {
+    const rows = this.db
+      .stmt<
+        [],
+        {
+          pool_id: string;
+          member_id: string;
+          status: string;
+          cooldown_until: number | null;
+          last_error_code: string | null;
+          last_error_message: string | null;
+          last_rate_limited_at: number | null;
+          consecutive_failures: number;
+          last_used_at: number | null;
+          updated_at: number;
+        }
+      >(
+        `SELECT pool_id, member_id, status, cooldown_until, last_error_code, last_error_message,
+                last_rate_limited_at, consecutive_failures, last_used_at, updated_at
+         FROM account_pool_member_health`,
+      )
+      .all();
+    const byPool = new Map<string, Record<string, AccountPoolMemberHealth>>();
+    for (const row of rows) {
+      const h = this.mapPoolHealthRow(row);
+      const bucket = byPool.get(h.poolId) ?? {};
+      bucket[h.memberId] = h;
+      byPool.set(h.poolId, bucket);
+    }
+    return byPool;
+  }
+
+  accountPoolHealth(poolId: string): Record<string, AccountPoolMemberHealth> {
+    const rows = this.db
+      .stmt<
+        [string],
+        {
+          pool_id: string;
+          member_id: string;
+          status: string;
+          cooldown_until: number | null;
+          last_error_code: string | null;
+          last_error_message: string | null;
+          last_rate_limited_at: number | null;
+          consecutive_failures: number;
+          last_used_at: number | null;
+          updated_at: number;
+        }
+      >(
+        `SELECT pool_id, member_id, status, cooldown_until, last_error_code, last_error_message,
+                last_rate_limited_at, consecutive_failures, last_used_at, updated_at
+         FROM account_pool_member_health WHERE pool_id = ?`,
+      )
+      .all(poolId);
+    const out: Record<string, AccountPoolMemberHealth> = {};
+    for (const row of rows) {
+      const h = this.mapPoolHealthRow(row);
+      out[h.memberId] = h;
+    }
+    return out;
+  }
+
+  accountPools(executor?: string): AccountPool[] {
+    const rows = executor
+      ? this.db
+          .stmt<[string], DataRow>("SELECT data FROM account_pools WHERE executor = ? ORDER BY created_at, id")
+          .all(executor)
+      : this.db.stmt<[], DataRow>("SELECT data FROM account_pools ORDER BY created_at, id").all();
+    const pools = this.parseRows<AccountPool>(rows, "account_pools");
+    if (pools.length === 0) return pools;
+    const healthByPool = this.allPoolHealthByPool();
+    return pools.map((p) => ({ ...p, health: healthByPool.get(p.id) ?? {} }));
+  }
+
+  accountPool(id: string): AccountPool | null {
+    const row = this.db.stmt<[string], DataRow>("SELECT data FROM account_pools WHERE id = ?").get(id);
+    const pool = this.parseRow<AccountPool>(row, "account_pools");
+    if (!pool) return null;
+    return { ...pool, health: this.accountPoolHealth(pool.id) };
+  }
+
+  saveAccountPool(pool: AccountPool) {
+    const { health: _health, ...stored } = pool;
+    this.db
+      .stmt<[string, string, string, number, number]>(
+        `INSERT INTO account_pools (id, executor, data, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET executor = excluded.executor, data = excluded.data, updated_at = excluded.updated_at`,
+      )
+      .run(pool.id, pool.executor, JSON.stringify(stored), pool.createdAt, pool.updatedAt);
+    // Prune health rows for removed members.
+    const validIds = new Set(pool.members.map((m) => m.id));
+    for (const existingId of Object.keys(this.accountPoolHealth(pool.id))) {
+      if (!validIds.has(existingId)) {
+        this.db
+          .stmt<[string, string]>("DELETE FROM account_pool_member_health WHERE pool_id = ? AND member_id = ?")
+          .run(pool.id, existingId);
+      }
+    }
+    this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  deleteAccountPool(id: string) {
+    const r = this.db.stmt<[string]>("DELETE FROM account_pools WHERE id = ?").run(id);
+    if (r.changes) this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  saveAccountPoolMemberHealth(health: AccountPoolMemberHealth, opts: { emit?: boolean } = {}) {
+    this.db
+      .stmt<
+        [
+          string,
+          string,
+          string,
+          number | null,
+          string | null,
+          string | null,
+          number | null,
+          number,
+          number | null,
+          number,
+        ]
+      >(
+        `INSERT INTO account_pool_member_health (
+           pool_id, member_id, status, cooldown_until, last_error_code, last_error_message,
+           last_rate_limited_at, consecutive_failures, last_used_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(pool_id, member_id) DO UPDATE SET
+           status = excluded.status,
+           cooldown_until = excluded.cooldown_until,
+           last_error_code = excluded.last_error_code,
+           last_error_message = excluded.last_error_message,
+           last_rate_limited_at = excluded.last_rate_limited_at,
+           consecutive_failures = excluded.consecutive_failures,
+           last_used_at = excluded.last_used_at,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        health.poolId,
+        health.memberId,
+        health.status,
+        health.cooldownUntil,
+        health.lastErrorCode,
+        health.lastErrorMessage,
+        health.lastRateLimitedAt,
+        health.consecutiveFailures,
+        health.lastUsedAt,
+        health.updatedAt,
+      );
+    if (opts.emit !== false) {
+      this.emit({ type: "pools.updated", pools: this.accountPools() });
+    }
+  }
+
+  clearAccountPoolMemberHealth(poolId: string, memberId: string) {
+    const r = this.db
+      .stmt<[string, string]>("DELETE FROM account_pool_member_health WHERE pool_id = ? AND member_id = ?")
+      .run(poolId, memberId);
+    if (r.changes) this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  emitAccountPoolsUpdated() {
+    if (this.pending) {
+      this.emit({ type: "pools.updated", pools: this.accountPools() });
+    } else {
+      this.write(() => this.emit({ type: "pools.updated", pools: this.accountPools() }));
     }
   }
 

@@ -521,7 +521,11 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   if (!("agentId" in cmd) || typeof cmd.agentId !== "string" || !visibleAgent(host, grant, cmd.agentId)) return false;
   if (cmd.type === "agent.markRead") return has("read");
   if (cmd.type === "agent.answer" || cmd.type === "agent.stop") return has("operate");
-  if (cmd.type === "agent.carriedContext.update" || cmd.type === "agent.switchExecutor") {
+  if (
+    cmd.type === "agent.carriedContext.update" ||
+    cmd.type === "agent.switchExecutor" ||
+    cmd.type === "agent.switchAccount"
+  ) {
     const agent = host.repo.agent(cmd.agentId);
     return has("operate") && !!agent && usableWorkspace(host, grant, agent.workspaceId);
   }
@@ -665,6 +669,7 @@ export function scopeSnapshot(host: HostInstance, grant: DeviceGrant, snapshot: 
     vaultCredentials: canAdmin ? (snapshot.vaultCredentials ?? []) : [],
     agentProfiles: canAdmin ? (snapshot.agentProfiles ?? []) : [],
     executorBindings: canAdmin ? (snapshot.executorBindings ?? []) : [],
+    accountPools: canAdmin ? (snapshot.accountPools ?? []) : [],
     knowledgeSources,
     specChanges: (snapshot.specChanges ?? []).filter((change) => knowledgeSourceIds.has(change.sourceId)),
     ...(snapshot.worktreeDiscoverySettings ? { worktreeDiscoverySettings: snapshot.worktreeDiscoverySettings } : {}),
@@ -719,6 +724,7 @@ export function visibleEvent(
     case "vault.updated":
     case "profiles.updated":
     case "bindings.updated":
+    case "pools.updated":
       return grant.capabilities.includes("admin");
     case "turn.usage.updated":
       return visibleAgent(host, grant, event.usage.agentId);

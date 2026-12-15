@@ -62,6 +62,7 @@ import {
   unwrapErrorPayload,
   type Workspace,
 } from "@ramulus/core";
+import type { AccountPoolService } from "../../agents/account-pools.ts";
 import { type MemoryPressureLevel, resolveWarmIdleSessionPolicy } from "../../runtime/memory-pressure.ts";
 import type { AttachmentStore } from "../../storage/attachments.ts";
 import {
@@ -88,7 +89,11 @@ import {
   extractPreviewLines,
   formatCarriedContextEnvelope,
 } from "./context-bundle.ts";
-import { markNativeSessionUnresumable, upsertAgentNativeSession } from "./executor-switch.ts";
+import {
+  findResumableNativeSessionByTarget,
+  markNativeSessionUnresumable,
+  upsertAgentNativeSession,
+} from "./executor-switch.ts";
 import type { Executors } from "./executors.ts";
 import { type ExecuteAgentForkResult, executeAgentFork, type ForkRequest } from "./fork.ts";
 import { formatInterruptedPriorTurnsEnvelope, selectPriorInterruptedTurns } from "./interrupted-carry.ts";
@@ -217,6 +222,14 @@ interface ActiveTurn {
   deferredPreviousNativeRef?: NativeRef | null;
   /** New `nativeRef` from a speculative fresh session, held until first real output or turn completion. */
   pendingFreshNativeRef?: NativeRef | null;
+  /** Bound account pool & active member owning this turn, when running under an `account_pool`. */
+  poolId?: string | null;
+  poolMemberId?: string | null;
+  poolMemberLabel?: string | null;
+  /** Failover hops already executed in the current turn / auto-failover continuation chain. */
+  poolSwitchAttempts?: number;
+  /** Member IDs already tried and failed during this turn / continuation chain. */
+  poolTriedMemberIds?: string[];
 }
 
 interface ActiveSubagent {
@@ -287,6 +300,10 @@ export interface TurnStartMeta {
   origin?: TurnOrigin;
   autoResumeOfTurnId?: string | null;
   autoResumeAttempt?: number | null;
+  /** Carried failover hop count across mid-turn automatic account-pool continuation turns. */
+  poolSwitchAttempts?: number;
+  /** Carried member IDs already attempted in this failover chain. */
+  poolTriedMemberIds?: string[];
 }
 
 export interface RuntimeOptions {
@@ -321,6 +338,8 @@ export interface AgentRuntimeHooks {
     executor: ExecutorId;
     authBindingOverride?: Agent["authBindingOverride"];
   }) => ResolvedAgentLaunchAuth;
+  accountPools?: AccountPoolService;
+  effectivePoolIdForAgent?: (agent: Agent) => string | null;
   prepareLibraryLaunch?: (agent: Agent, adoption: LibraryAdoption) => LibraryAdoption;
   onAgentImported?: (agent: Agent, workspace: Workspace, now: number) => void;
   onTurnStarted?: (agentId: string) => void;
@@ -937,6 +956,455 @@ export class AgentRuntime {
    * session carrying conversation context. Original `nativeRef` stays untouched unless the fresh
    * session actually succeeds.
    */
+  private formatPoolExhaustedMessage(
+    poolName: string,
+    earliestRecoveryAt: number | null,
+    earliestMemberLabel: string | null,
+  ): string {
+    if (earliestRecoveryAt !== null) {
+      const timeStr = new Date(earliestRecoveryAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const who = earliestMemberLabel ? ` (${earliestMemberLabel})` : "";
+      return `All accounts in pool "${poolName}" are cooling down or unavailable. Earliest recovery around ${timeStr}${who}.`;
+    }
+    return `All accounts in pool "${poolName}" are currently unavailable or cooling down.`;
+  }
+
+  private activePoolLeaseCounts(poolId: string, excludeAgentId: string): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const [id, run] of this.runs) {
+      if (id === excludeAgentId || !run.turn) continue;
+      if (run.turn.poolId === poolId && run.turn.poolMemberId) {
+        counts.set(run.turn.poolMemberId, (counts.get(run.turn.poolMemberId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * Resolves & pins the conversation's sticky `Agent.poolLease` before opening/reusing a native session.
+   * Protects Prompt Cache on healthy leases and switches seamlessly when the prior lease is cooling down or missing.
+   */
+  private resolvePoolLeaseBeforeTurn(agentId: string, active: ActiveTurn): void {
+    const pools = this.agentHooks?.accountPools;
+    const poolId = this.agentHooks?.effectivePoolIdForAgent?.(this.agent(agentId));
+    if (!pools || !poolId) {
+      active.poolId = null;
+      active.poolMemberId = null;
+      active.poolMemberLabel = null;
+      return;
+    }
+
+    const currentAgent = this.agent(agentId);
+    const activeCounts = this.activePoolLeaseCounts(poolId, agentId);
+    const selection = pools.selectMember(poolId, {
+      currentLease: currentAgent.poolLease,
+      excludeMemberIds: active.poolTriedMemberIds,
+      activeLeaseCounts: activeCounts,
+      now: this.now(),
+    });
+    if (!selection) {
+      active.poolId = null;
+      active.poolMemberId = null;
+      active.poolMemberLabel = null;
+      return;
+    }
+    if (selection.kind === "exhausted") {
+      const msg = this.formatPoolExhaustedMessage(
+        selection.pool.name,
+        selection.earliestRecoveryAt,
+        selection.earliestMemberLabel,
+      );
+      const retrySec =
+        selection.earliestRecoveryAt !== null && selection.earliestRecoveryAt > this.now()
+          ? Math.max(1, Math.ceil((selection.earliestRecoveryAt - this.now()) / 1000))
+          : null;
+      throw new AgentFailure("rate_limited", msg, false, {
+        ...(retrySec !== null ? { retryAfterSec: retrySec } : {}),
+      });
+    }
+
+    const nowTs = this.now();
+    const changed =
+      currentAgent.poolLease?.poolId !== poolId ||
+      currentAgent.poolLease?.memberId !== selection.member.id ||
+      currentAgent.poolLease?.targetKey !== selection.targetKey;
+
+    if (changed) {
+      const priorRealTurns = this.repo
+        .turns(agentId)
+        .filter((t) => t.index > 0 && t.id !== active.turn.id)
+        .sort((x, y) => x.index - y.index);
+      const lastPriorTurn = priorRealTurns.at(-1) ?? null;
+
+      this.repo.write(() => {
+        const cur = this.repo.agent(agentId);
+        if (!cur) return;
+        let nativeSessions = cur.nativeSessions ? cur.nativeSessions.slice() : [];
+        if (cur.nativeRef) {
+          nativeSessions = upsertAgentNativeSession(nativeSessions, {
+            executor: cur.nativeRef.executor,
+            nativeId: cur.nativeRef.nativeId,
+            authTargetKey: cur.poolLease?.targetKey ?? null,
+            lastSyncedTurnIndex: lastPriorTurn?.index ?? 0,
+            lastSyncedTurnId: lastPriorTurn?.id ?? null,
+            lastContextUsage: cur.lastContextUsage ?? null,
+            resumable: true,
+            updatedAt: nowTs,
+          });
+        }
+        const canResume = Boolean(this.executors.info(cur.executor)?.capabilities.resume);
+        const savedTarget = canResume
+          ? findResumableNativeSessionByTarget(nativeSessions, cur.executor, selection.targetKey)
+          : null;
+        const nextNativeRef: NativeRef | null = savedTarget
+          ? { executor: cur.executor, nativeId: savedTarget.nativeId }
+          : null;
+
+        if (lastPriorTurn && !nextNativeRef && !active.deferredCarriedBundle) {
+          active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(agentId, cur, active);
+        }
+
+        this.updateAgent(
+          agentId,
+          {
+            poolLease: {
+              poolId,
+              memberId: selection.member.id,
+              targetKey: selection.targetKey,
+              label: selection.label,
+              pinnedAt: nowTs,
+              switchCount: cur.poolLease ? (cur.poolLease.switchCount ?? 0) + 1 : 0,
+            },
+            nativeRef: nextNativeRef,
+            nativeSessions,
+          },
+          { touchUpdatedAt: false },
+        );
+      });
+    }
+
+    active.poolId = poolId;
+    active.poolMemberId = selection.member.id;
+    active.poolMemberLabel = selection.label;
+  }
+
+  /**
+   * Handles automatic account-pool failover on rate_limited / billing_required / auth_required.
+   * - Never triggers on `overloaded` (provider-wide 503/529), explicit stops, or pending human approvals/questions.
+   * - Zero-side-effect failure: switches lease and transparently retries the same turn.
+   * - Mid-turn failure (after tools/output): settles partial turn, switches lease, stages carried_context including
+   *   completed tool results & modified files, and automatically dispatches a continuation turn.
+   */
+  private tryPoolAccountFailover(
+    agentId: string,
+    r: Run,
+    active: ActiveTurn | null,
+    code: string,
+    message: string,
+    retryAfterSec: number | null,
+  ): { handled: boolean; exhaustedMessage?: string; exhaustedRetryAfterSec?: number | null } {
+    if (!active || active.initialGoal || active.stopping || active.stopTimer) return { handled: false };
+    if (this.closing || this.draining || r.turn !== active) return { handled: false };
+    if (r.requests.size > 0) return { handled: false };
+
+    const pools = this.agentHooks?.accountPools;
+    const poolId = active.poolId ?? null;
+    const failedMemberId = active.poolMemberId ?? null;
+    if (!pools || !poolId || !failedMemberId) return { handled: false };
+
+    const pool = pools.get(poolId);
+    if (!pool) return { handled: false };
+
+    // Strict error boundary: never failover on provider-wide `overloaded` (503/529).
+    const isRateOrBilling = code === "rate_limited" || code === "billing_required";
+    const isAuth = code === "auth_required";
+    if (!((isRateOrBilling && pool.autoSwitchOnRateLimit) || (isAuth && pool.autoSwitchOnAuthFailure))) {
+      return { handled: false };
+    }
+
+    const nowTs = this.now();
+    pools.recordFailure(pool.id, failedMemberId, {
+      code,
+      retryAfterSec,
+      message,
+      now: nowTs,
+    });
+
+    const attempts = active.poolSwitchAttempts ?? 0;
+    const tried = [...new Set([...(active.poolTriedMemberIds ?? []), failedMemberId])];
+    if (attempts >= pool.maxSwitchesPerTurn) {
+      return { handled: false };
+    }
+
+    const selection = pools.selectMember(pool.id, {
+      excludeMemberIds: tried,
+      activeLeaseCounts: this.activePoolLeaseCounts(pool.id, agentId),
+      now: nowTs,
+    });
+    if (!selection) return { handled: false };
+    if (selection.kind === "exhausted") {
+      const exhaustedMessage = this.formatPoolExhaustedMessage(
+        selection.pool.name,
+        selection.earliestRecoveryAt,
+        selection.earliestMemberLabel,
+      );
+      const exhaustedRetryAfterSec =
+        selection.earliestRecoveryAt !== null && selection.earliestRecoveryAt > nowTs
+          ? Math.max(1, Math.ceil((selection.earliestRecoveryAt - nowTs) / 1000))
+          : retryAfterSec;
+      return { handled: false, exhaustedMessage, exhaustedRetryAfterSec };
+    }
+
+    const prevLabel = active.poolMemberLabel ?? failedMemberId;
+    const nextLabel = selection.label;
+    const nextAttempts = attempts + 1;
+    const reasonLabel = isAuth ? "authentication error" : "rate limit";
+    const zeroSideEffects =
+      active.keys.size === 0 && active.tools.size === 0 && active.subagents.size === 0 && Boolean(active.input);
+
+    if (zeroSideEffects && active.input) {
+      // Case A: zero side effects -> switch lease & transparently retry same turn.
+      const latest = this.agent(agentId);
+      const priorRealTurns = this.repo
+        .turns(agentId)
+        .filter((t) => t.index > 0 && t.id !== active.turn.id)
+        .sort((x, y) => x.index - y.index);
+      const lastPriorTurn = priorRealTurns.at(-1) ?? null;
+
+      let targetResumableRef: NativeRef | null = null;
+      this.repo.write(() => {
+        const cur = this.repo.agent(agentId);
+        if (!cur) return;
+        let nativeSessions = cur.nativeSessions ? cur.nativeSessions.slice() : [];
+        if (cur.nativeRef) {
+          nativeSessions = upsertAgentNativeSession(nativeSessions, {
+            executor: cur.nativeRef.executor,
+            nativeId: cur.nativeRef.nativeId,
+            authTargetKey: cur.poolLease?.targetKey ?? null,
+            lastSyncedTurnIndex: lastPriorTurn?.index ?? 0,
+            lastSyncedTurnId: lastPriorTurn?.id ?? null,
+            lastContextUsage: cur.lastContextUsage ?? null,
+            resumable: true,
+            updatedAt: nowTs,
+          });
+        }
+        const canResume = Boolean(this.executors.info(cur.executor)?.capabilities.resume);
+        const savedTarget = canResume
+          ? findResumableNativeSessionByTarget(nativeSessions, cur.executor, selection.targetKey)
+          : null;
+        targetResumableRef = savedTarget ? { executor: cur.executor, nativeId: savedTarget.nativeId } : null;
+
+        this.updateAgent(
+          agentId,
+          {
+            poolLease: {
+              poolId: pool.id,
+              memberId: selection.member.id,
+              targetKey: selection.targetKey,
+              label: nextLabel,
+              pinnedAt: nowTs,
+              switchCount: (cur.poolLease?.switchCount ?? 0) + 1,
+            },
+            nativeRef: targetResumableRef,
+            nativeSessions,
+          },
+          { touchUpdatedAt: false },
+        );
+        this.addItem(
+          agentId,
+          {
+            kind: "note",
+            text: `Account "${prevLabel}" hit ${reasonLabel}; switched to "${nextLabel}" and retried.`,
+          },
+          active,
+        );
+      });
+
+      if (lastPriorTurn && !targetResumableRef) {
+        active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(agentId, latest, active);
+      }
+      active.poolId = pool.id;
+      active.poolMemberId = selection.member.id;
+      active.poolMemberLabel = nextLabel;
+      active.poolSwitchAttempts = nextAttempts;
+      active.poolTriedMemberIds = tried;
+      active.dispatched = false;
+      active.hasErrorItem = false;
+      this.recycleSession(agentId, r);
+      const retryInput = active.input;
+      queueMicrotask(() => void this.deliver(agentId, active, retryInput, { forceFreshSession: !targetResumableRef }));
+      return { handled: true };
+    }
+
+    // Case B: mid-turn failure (tools/output already emitted) -> settle partial turn cleanly,
+    // stage carried_context including partial tool results & modified files, and auto-continue on next member.
+    this.flushLiveState();
+    this.recycleSession(agentId, r);
+
+    const partialTurnId = active.turn.id;
+
+    this.repo.write(() => {
+      this.addItem(
+        agentId,
+        {
+          kind: "note",
+          text: `Account "${prevLabel}" hit ${reasonLabel} mid-turn; switched to "${nextLabel}" and continuing with carried context.`,
+        },
+        active,
+      );
+      this.endTurn(agentId, "failed", `${prevLabel} ${reasonLabel}; switching to ${nextLabel}`);
+
+      const cur = this.repo.agent(agentId);
+      if (!cur) return;
+      const allTurnsAfter = this.repo
+        .turns(agentId)
+        .filter((t) => t.index > 0)
+        .sort((x, y) => x.index - y.index);
+      let nativeSessions = cur.nativeSessions ? cur.nativeSessions.slice() : [];
+      if (cur.nativeRef) {
+        nativeSessions = upsertAgentNativeSession(nativeSessions, {
+          executor: cur.nativeRef.executor,
+          nativeId: cur.nativeRef.nativeId,
+          authTargetKey: cur.poolLease?.targetKey ?? null,
+          lastSyncedTurnIndex: active.turn.index,
+          lastSyncedTurnId: partialTurnId,
+          lastContextUsage: cur.lastContextUsage ?? null,
+          resumable: true,
+          updatedAt: nowTs,
+        });
+      }
+      const canResume = Boolean(this.executors.info(cur.executor)?.capabilities.resume);
+      const savedTarget = canResume
+        ? findResumableNativeSessionByTarget(nativeSessions, cur.executor, selection.targetKey)
+        : null;
+      const nextNativeRef: NativeRef | null = savedTarget
+        ? { executor: cur.executor, nativeId: savedTarget.nativeId }
+        : null;
+
+      const ws = this.repo.workspace(cur.workspaceId);
+      const bundle = buildCarriedContextBundle({
+        agent: cur,
+        workspace: ws,
+        turns: allTurnsAfter,
+        items: this.items(agentId),
+        upToTurnId: partialTurnId,
+        ...(savedTarget && nextNativeRef && savedTarget.lastSyncedTurnIndex < active.turn.index
+          ? { fromTurnIndex: savedTarget.lastSyncedTurnIndex + 1 }
+          : {}),
+        preset: "standard",
+        now: nowTs,
+      });
+
+      if (bundle.markdown.trim().length > 0) {
+        const nextOrder = (this.repo.maxItemOrder ? this.repo.maxItemOrder(agentId, partialTurnId) : active.order) + 1;
+        this.repo.saveItem({
+          id: newId("i"),
+          agentId,
+          turnId: partialTurnId,
+          order: nextOrder,
+          createdAt: nowTs,
+          kind: "carried_context",
+          bundle,
+          reason: "session_expired",
+          deliveryStatus: "pending",
+          injectedTurnId: null,
+        });
+      }
+
+      this.updateAgent(
+        agentId,
+        {
+          poolLease: {
+            poolId: pool.id,
+            memberId: selection.member.id,
+            targetKey: selection.targetKey,
+            label: nextLabel,
+            pinnedAt: nowTs,
+            switchCount: (cur.poolLease?.switchCount ?? 0) + 1,
+          },
+          nativeRef: nextNativeRef,
+          nativeSessions,
+          attention: null,
+        },
+        { touchUpdatedAt: false },
+      );
+    });
+
+    queueMicrotask(() => {
+      if (this.closing || this.draining) return;
+      const latestAfter = this.repo.agent(agentId);
+      if (!latestAfter || latestAfter.archived || this.isActive(agentId)) return;
+      this.admitTurn(
+        agentId,
+        {
+          text: "Continue the interrupted task from where the previous account hit a rate limit. Build directly on already completed tool results and file edits without repeating them.",
+          mentions: [],
+        },
+        {
+          origin: "auto_resume",
+          poolSwitchAttempts: nextAttempts,
+          poolTriedMemberIds: tried,
+        },
+      );
+    });
+    return { handled: true };
+  }
+
+  /** Passively updates an isolated profile's cached rate-limit summary from runtime notices (e.g. Claude rate_limit_event). */
+  private recordPassiveRateLimitOnProfile(agentId: string, retryDelayMs: number | null): void {
+    if (!this.repo.agentProfile || !this.repo.saveAgentProfile) return;
+    const ag = this.repo.agent(agentId);
+    if (!ag) return;
+    let profileId: string | null = null;
+    if (ag.poolLease?.targetKey.startsWith("profile:")) {
+      profileId = ag.poolLease.targetKey.slice("profile:".length);
+    } else if (ag.authBindingOverride?.kind === "isolated_profile") {
+      profileId = ag.authBindingOverride.profileId;
+    } else if (this.repo.executorBindings) {
+      const bindings = this.repo.executorBindings(ag.executor);
+      const def = bindings.find((b) => b.scope.kind === "executor_default");
+      if (def?.target.kind === "isolated_profile") profileId = def.target.profileId;
+    }
+    if (!profileId) return;
+    const profile = this.repo.agentProfile(profileId);
+    if (!profile) return;
+    const nowTs = this.now();
+    const resetsAt = retryDelayMs !== null && retryDelayMs > 0 ? nowTs + retryDelayMs : null;
+    const prevAcct = profile.lastAccountSummary;
+    const nextAcct = {
+      id: prevAcct?.id ?? profile.id,
+      provider: prevAcct?.provider ?? (ag.executor === "claude" ? "anthropic" : ag.executor),
+      source: "isolated_profile" as const,
+      authKind: prevAcct?.authKind ?? ("subscription_oauth" as const),
+      status: "rate_limited" as const,
+      email: prevAcct?.email ?? null,
+      displayName: prevAcct?.displayName ?? profile.name,
+      orgOrWorkspace: prevAcct?.orgOrWorkspace ?? null,
+      plan: prevAcct?.plan ?? null,
+      endpoint: prevAcct?.endpoint ?? null,
+      expiresAt: prevAcct?.expiresAt ?? null,
+      rateLimits: {
+        ordinaryUsageAllowed: false,
+        windows: [
+          {
+            id: "runtime-limit",
+            label: "Subscription limit",
+            usedPercent: 100,
+            resetsAt,
+          },
+        ],
+        spendControlReached: null,
+        updatedAt: nowTs,
+      },
+      isActive: true,
+    };
+    this.repo.write(() => {
+      const latest = this.repo.agentProfile?.(profileId);
+      if (!latest) return;
+      this.repo.saveAgentProfile?.({ ...latest, lastAccountSummary: nextAcct, updatedAt: nowTs });
+    });
+  }
+
   private tryFreshSessionFallback(
     agentId: string,
     r: Run,
@@ -2183,6 +2651,8 @@ export class AgentRuntime {
       usage: null,
       checkpoint: this.beginTurnCheckpoint(agentId, agent.workspaceId, turn.id),
       ...(meta?.initialGoal ? { initialGoal: meta.initialGoal } : {}),
+      ...(meta?.poolSwitchAttempts !== undefined ? { poolSwitchAttempts: meta.poolSwitchAttempts } : {}),
+      ...(meta?.poolTriedMemberIds !== undefined ? { poolTriedMemberIds: [...meta.poolTriedMemberIds] } : {}),
       input,
     };
     this.repo.write(() => {
@@ -2223,6 +2693,7 @@ export class AgentRuntime {
     if (this.closing || this.draining || r.turn !== active) return;
     try {
       if (!options?.forceFreshSession) {
+        this.resolvePoolLeaseBeforeTurn(agentId, active);
         const currentAgent = this.agent(agentId);
         const currentAuthFp = this.computeAuthFingerprint(currentAgent);
         const meta = this.authRecoveryMeta.get(agentId);
@@ -2422,6 +2893,7 @@ export class AgentRuntime {
               ? upsertAgentNativeSession(curAgent.nativeSessions, {
                   executor: curAgent.nativeRef.executor,
                   nativeId: curAgent.nativeRef.nativeId,
+                  ...(curAgent.poolLease?.targetKey ? { authTargetKey: curAgent.poolLease.targetKey } : {}),
                   lastSyncedTurnIndex: active.turn.index,
                   lastSyncedTurnId: active.turn.id,
                   resumable: true,
@@ -2504,6 +2976,18 @@ export class AgentRuntime {
 
     if (this.tryFreshSessionFallback(agentId, r, active, code, message)) {
       return;
+    }
+
+    const poolFailover = this.tryPoolAccountFailover(agentId, r, active, code, message, retryAfterSec);
+    if (poolFailover.handled) {
+      return;
+    }
+    if (poolFailover.exhaustedMessage) {
+      message = poolFailover.exhaustedMessage;
+      retryable = false;
+      if (poolFailover.exhaustedRetryAfterSec !== undefined) {
+        retryAfterSec = poolFailover.exhaustedRetryAfterSec;
+      }
     }
 
     if (shouldRecycleSessionOnError(code)) {
@@ -6162,6 +6646,9 @@ export class AgentRuntime {
     }
     switch (ev.type) {
       case "status.notice": {
+        if (ev.code === "rate_limited") {
+          this.recordPassiveRateLimitOnProfile(agentId, ev.retryDelayMs ?? null);
+        }
         if (ev.level === "retry") {
           const cleanMsg = ev.message.trim();
           if (!cleanMsg) return;
@@ -6225,6 +6712,23 @@ export class AgentRuntime {
           if (this.tryFreshSessionFallback(agentId, r, activeTurn, failedCode, failedCleanMsg)) {
             return;
           }
+          const poolFailover = this.tryPoolAccountFailover(
+            agentId,
+            r,
+            activeTurn,
+            failedCode,
+            failedCleanMsg,
+            failedUnwrapped.retryAfterSec,
+          );
+          if (poolFailover.handled) {
+            return;
+          }
+          if (poolFailover.exhaustedMessage) {
+            failedCleanMsg = poolFailover.exhaustedMessage;
+            if (poolFailover.exhaustedRetryAfterSec !== undefined) {
+              failedUnwrapped = { ...failedUnwrapped, retryAfterSec: poolFailover.exhaustedRetryAfterSec };
+            }
+          }
         }
         this.repo.write(() => {
           if (status === "completed" && activeTurn?.freshSessionRetried && !activeTurn.speculativeCommitted) {
@@ -6266,23 +6770,33 @@ export class AgentRuntime {
         if (this.tryFreshSessionFallback(agentId, r, t, ev.code, ev.message)) {
           return;
         }
+        const poolFailover = this.tryPoolAccountFailover(agentId, r, t, ev.code, ev.message, ev.retryAfterSec ?? null);
+        if (poolFailover.handled) {
+          return;
+        }
+        const effectiveErrorMsg = poolFailover.exhaustedMessage ?? ev.message;
+        const effectiveRetryable = poolFailover.exhaustedMessage ? false : ev.retryable;
+        const effectiveRetryAfterSec =
+          poolFailover.exhaustedRetryAfterSec !== undefined ? poolFailover.exhaustedRetryAfterSec : ev.retryAfterSec;
         const recoveryAction = this.resolveRecoveryAction(agentId, ev.code);
         if (t) t.hasErrorItem = true;
         this.repo.write(() => {
           this.addItem(agentId, {
             kind: "error",
             code: ev.code,
-            message: ev.message,
-            retryable: ev.retryable,
+            message: effectiveErrorMsg,
+            retryable: effectiveRetryable,
             ...(recoveryAction ? { recoveryAction } : {}),
             ...(ev.detail ? { detail: ev.detail } : {}),
             ...(ev.nativeCode ? { nativeCode: ev.nativeCode } : {}),
-            ...(ev.retryAfterSec !== undefined && ev.retryAfterSec !== null ? { retryAfterSec: ev.retryAfterSec } : {}),
+            ...(effectiveRetryAfterSec !== undefined && effectiveRetryAfterSec !== null
+              ? { retryAfterSec: effectiveRetryAfterSec }
+              : {}),
           });
           this.endTurn(
             agentId,
             ev.code === "transport_lost" ? "unknown" : "failed",
-            ev.message,
+            effectiveErrorMsg,
             ev.code === "transport_lost" ? "transport_lost" : undefined,
           );
         });
@@ -6476,6 +6990,7 @@ export class AgentRuntime {
         ? upsertAgentNativeSession(currentBeforeEnd.nativeSessions, {
             executor: currentBeforeEnd.nativeRef.executor,
             nativeId: currentBeforeEnd.nativeRef.nativeId,
+            ...(currentBeforeEnd.poolLease?.targetKey ? { authTargetKey: currentBeforeEnd.poolLease.targetKey } : {}),
             lastSyncedTurnIndex: finished.index,
             lastSyncedTurnId: finished.id,
             lastContextUsage: effectiveLastContextUsage,
@@ -6483,6 +6998,13 @@ export class AgentRuntime {
             updatedAt: this.now(),
           })
         : undefined;
+    if (status === "completed" && t.poolId && t.poolMemberId && this.agentHooks?.accountPools) {
+      const completedPoolId = t.poolId;
+      const completedMemberId = t.poolMemberId;
+      this.repo.afterCommit(() => {
+        this.agentHooks?.accountPools?.recordSuccess(completedPoolId, completedMemberId, this.now());
+      });
+    }
     const pending = this.repo
       .pendingFollowUps(agentId)
       .filter((item) => item.afterTurnId === t.turn.id && !this.steeringFollowUps.has(item.id));

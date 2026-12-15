@@ -192,7 +192,7 @@ Codex 将受管偏好设置同步失败归类为启动失败，并保留原始 R
 
 登录握手失败时，探测结果记录失败环节。登录和初始化成功但模型目录读取失败时，适配器报告部分就绪并保留已确认的账号。Hermes 探测在切换到临时主目录之前，将 `HERMES_RUNTIME_DIR` 解析为持久化工具目录的实际路径，避免已安装的启动器保存临时解释器路径。模型目录探测仅将模型元数据放入独立缓存，并跳过用户插件。清理时先核对独立网关的主目录、进程标识和空闲退出参数，再停止网关。
 
-Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录。隔离 Profile 检查仅调用账号与额度 RPC，跳过模型目录拉取。
+Codex 就绪检查通过同一条 app-server 连接读取账号与模型目录。隔离 Profile 检查仅调用账号与额度 RPC，跳过模型目录拉取。Antigravity（`agy`）隔离 Profile 额度探测会将 `<profileDir>` 挂载到临时隔离 `HOME/.gemini/antigravity-cli`，确保 `agy usage --json` 仅读取对应隔离账号而不污染宿主登录态；Claude Code 回合会将原生 `rate_limit_event` 流事件转发为 `status.notice`（`code: "rate_limited"`、`retryDelayMs`），供 Host 被动记录账号限流冷却。
 
 ACP 可以在初始化时直接返回模型。如果列举模型必须新建会话，而适配器既不能隔离也不能删除该会话，就会将模型选择和推理档位探测标为不可用。Agent 仍可使用原生默认配置。
 

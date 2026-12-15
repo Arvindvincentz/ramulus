@@ -1,5 +1,8 @@
 // Typed transport to one Host: commands, reads and SSE observation.
 import {
+  AccountPool,
+  type AccountPoolCreateInput,
+  type AccountPoolUpdateInput,
   AccountVaultRoutes,
   AcpRegistryCatalogResponse,
   type AcpRegistryInstallRequest,
@@ -211,6 +214,11 @@ import {
   PairCode,
   PeerHostRoutes,
   PeerHostSummary,
+  ProfileDiscoverResponse,
+  type ProfileImportPreviewRequest,
+  ProfileImportPreviewResponse,
+  type ProfileImportRequest,
+  ProfileImportResult,
   ProfilePackage,
   ProfileProbeResult,
   ProjectExportBundle,
@@ -880,12 +888,24 @@ export interface AgentProfilesClient {
   update(id: string, input: AgentProfileUpdateInput): Promise<AgentProfile>;
   remove(id: string): Promise<void>;
   probe(id: string, signal?: AbortSignal): Promise<ProfileProbeResult>;
+  discover(signal?: AbortSignal): Promise<ProfileDiscoverResponse>;
+  previewImport(input: ProfileImportPreviewRequest, signal?: AbortSignal): Promise<ProfileImportPreviewResponse>;
+  import(input: ProfileImportRequest, signal?: AbortSignal): Promise<ProfileImportResult>;
 }
 
 export interface ExecutorBindingsClient {
   list(executor?: ExecutorId, signal?: AbortSignal): Promise<ExecutorBinding[]>;
   upsert(input: ExecutorBindingUpsertInput): Promise<ExecutorBinding>;
   remove(id: string): Promise<void>;
+}
+
+export interface AccountPoolsClient {
+  list(executor?: ExecutorId, signal?: AbortSignal): Promise<AccountPool[]>;
+  create(input: AccountPoolCreateInput): Promise<AccountPool>;
+  update(id: string, input: AccountPoolUpdateInput): Promise<AccountPool>;
+  remove(id: string): Promise<void>;
+  probe(id: string, options?: { force?: boolean }, signal?: AbortSignal): Promise<AccountPool>;
+  clearCooldown(id: string, memberId: string): Promise<AccountPool>;
 }
 
 export interface KnowledgeClient {
@@ -973,6 +993,7 @@ export interface HostClient {
   readonly vault?: VaultClient;
   readonly profiles?: AgentProfilesClient;
   readonly bindings?: ExecutorBindingsClient;
+  readonly pools?: AccountPoolsClient;
   readonly computer: ComputerClient;
   readonly browser?: BrowserClient;
   readonly knowledge?: KnowledgeClient;
@@ -4431,6 +4452,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
         },
         probe: (id, signal) =>
           json(ProfileProbeResult, AccountVaultRoutes.profileProbe(id), operator(signal, "POST", {})),
+        discover: (signal) =>
+          json(ProfileDiscoverResponse, AccountVaultRoutes.profileDiscover, operator(signal, "POST", {})),
+        previewImport: (input, signal) =>
+          json(ProfileImportPreviewResponse, AccountVaultRoutes.profileImportPreview, operator(signal, "POST", input)),
+        import: (input, signal) =>
+          json(ProfileImportResult, AccountVaultRoutes.profileImport, operator(signal, "POST", input)),
       },
       bindings: {
         list: (executor, signal) =>
@@ -4445,6 +4472,29 @@ export function createHostClient(options: HostClientOptions): HostClient {
         async remove(id) {
           await request(AccountVaultRoutes.binding(id), operator(undefined, "DELETE"));
         },
+      },
+      pools: {
+        list: (executor, signal) =>
+          json(
+            z.array(AccountPool),
+            executor
+              ? `${AccountVaultRoutes.pools}?executor=${encodeURIComponent(executor)}`
+              : AccountVaultRoutes.pools,
+            operator(signal),
+          ),
+        create: (input) => json(AccountPool, AccountVaultRoutes.pools, operator(undefined, "POST", input)),
+        update: (id, input) => json(AccountPool, AccountVaultRoutes.pool(id), operator(undefined, "PUT", input)),
+        async remove(id) {
+          await request(AccountVaultRoutes.pool(id), operator(undefined, "DELETE"));
+        },
+        probe: (id, options, signal) =>
+          json(
+            AccountPool,
+            options?.force ? `${AccountVaultRoutes.poolProbe(id)}?force=true` : AccountVaultRoutes.poolProbe(id),
+            operator(signal, "POST", {}),
+          ),
+        clearCooldown: (id, memberId) =>
+          json(AccountPool, AccountVaultRoutes.poolClearCooldown(id, memberId), operator(undefined, "POST", {})),
       },
     }),
     async snapshot(signal, opts) {

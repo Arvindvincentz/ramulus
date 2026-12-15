@@ -31,7 +31,7 @@ export type Db = Database.Database & {
 };
 
 export const MIN_MIGRATABLE_VERSION = 17;
-export const SCHEMA_VERSION = 31;
+export const SCHEMA_VERSION = 32;
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -528,6 +528,27 @@ CREATE TABLE IF NOT EXISTS executor_bindings (
   data TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE (executor, scope_kind, scope_id)
+);
+CREATE TABLE IF NOT EXISTS account_pools (
+  id TEXT PRIMARY KEY,
+  executor TEXT NOT NULL,
+  data TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS account_pools_executor ON account_pools(executor);
+CREATE TABLE IF NOT EXISTS account_pool_member_health (
+  pool_id TEXT NOT NULL REFERENCES account_pools(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  cooldown_until INTEGER,
+  last_error_code TEXT,
+  last_error_message TEXT,
+  last_rate_limited_at INTEGER,
+  consecutive_failures INTEGER NOT NULL DEFAULT 0,
+  last_used_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (pool_id, member_id)
 );
 CREATE TABLE IF NOT EXISTS turn_usage (
   turn_id TEXT PRIMARY KEY REFERENCES turns(id),
@@ -2546,6 +2567,35 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
         DROP TABLE IF EXISTS pet_messages;
         DROP TABLE IF EXISTS pets;
         DROP TABLE IF EXISTS pet_defaults;
+      `);
+    },
+  },
+  {
+    version: 32,
+    name: "add_account_pools",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS account_pools (
+          id TEXT PRIMARY KEY,
+          executor TEXT NOT NULL,
+          data TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS account_pools_executor ON account_pools(executor);
+        CREATE TABLE IF NOT EXISTS account_pool_member_health (
+          pool_id TEXT NOT NULL REFERENCES account_pools(id) ON DELETE CASCADE,
+          member_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          cooldown_until INTEGER,
+          last_error_code TEXT,
+          last_error_message TEXT,
+          last_rate_limited_at INTEGER,
+          consecutive_failures INTEGER NOT NULL DEFAULT 0,
+          last_used_at INTEGER,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (pool_id, member_id)
+        );
       `);
     },
   },

@@ -878,6 +878,7 @@ export function createHostDirectoryStore(
   const memoVaultCredentials = createMemo<HostState["vaultCredentials"]>();
   const memoAgentProfiles = createMemo<HostState["agentProfiles"]>();
   const memoExecutorBindings = createMemo<HostState["executorBindings"]>();
+  const memoAccountPools = createMemo<HostState["accountPools"]>();
   const memoAgentSoftware = createMemo<HostState["agentSoftware"]>();
   const memoAgentSoftwareLogs = createMemo<HostState["agentSoftwareLogs"]>();
   const memoCapacity = createMemo<HostState["capacity"]>();
@@ -2116,6 +2117,7 @@ export function createHostDirectoryStore(
     const vaultCredentials = memoVaultCredentials([base.vaultCredentials], () => base.vaultCredentials);
     const agentProfiles = memoAgentProfiles([base.agentProfiles], () => base.agentProfiles);
     const executorBindings = memoExecutorBindings([base.executorBindings], () => base.executorBindings);
+    const accountPools = memoAccountPools([base.accountPools], () => base.accountPools);
     const agentSoftware = memoAgentSoftware([base.agentSoftware], () => base.agentSoftware);
     const agentSoftwareLogs = memoAgentSoftwareLogs([base.agentSoftwareLogs], () => base.agentSoftwareLogs);
     const capacity = memoCapacity([base.capacity], () => base.capacity);
@@ -2235,6 +2237,7 @@ export function createHostDirectoryStore(
       ...(vaultCredentials !== undefined ? { vaultCredentials } : {}),
       ...(agentProfiles !== undefined ? { agentProfiles } : {}),
       ...(executorBindings !== undefined ? { executorBindings } : {}),
+      ...(accountPools !== undefined ? { accountPools } : {}),
       ...(agentSoftware !== undefined ? { agentSoftware } : {}),
       ...(agentSoftwareLogs !== undefined ? { agentSoftwareLogs } : {}),
       ...(capacity !== undefined ? { capacity } : {}),

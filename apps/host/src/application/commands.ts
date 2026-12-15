@@ -26,17 +26,19 @@ import {
   workspaceNameFromPath,
 } from "@ramulus/core";
 import { type ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
+import type { AccountPoolService } from "../agents/account-pools.ts";
 import { type BrowserActor, type BrowserCoordinator, BrowserError } from "../browser/coordinator.ts";
 import { type ComputerActor, type ComputerCoordinator, ComputerError } from "../computer/coordinator.ts";
 import { AttachmentError } from "../storage/attachments.ts";
 import type { ToolOutputStore } from "../storage/tool-outputs.ts";
 import { newId } from "../util/ids.ts";
 import type { AgentAccessService, AgentPrincipal } from "./agents/access.ts";
+import type { AuthResolver } from "./agents/auth-resolver.ts";
 import type { AutoResumeCoordinator } from "./agents/auto-resume.ts";
 import { dispatchWork } from "./agents/dispatch.ts";
 import { collectWorkspaceEnvContext } from "./agents/env-context.ts";
 import { readComposerMemory, resolveSuitePreview } from "./agents/execution-defaults.ts";
-import { executeAgentSwitchExecutor } from "./agents/executor-switch.ts";
+import { executeAgentSwitchAccount, executeAgentSwitchExecutor } from "./agents/executor-switch.ts";
 import type { Executors } from "./agents/executors.ts";
 import { executeAgentFork } from "./agents/fork.ts";
 import type { OrchestrationService } from "./agents/orchestration.ts";
@@ -57,6 +59,8 @@ export interface CommandContext {
   repo: CommandStore;
   executors: Executors;
   runtime: AgentRuntime;
+  accountPools?: AccountPoolService;
+  authResolver?: AuthResolver;
   autoResume?: AutoResumeCoordinator;
   toolOutputs?: ToolOutputStore;
   hostId: string;
@@ -977,6 +981,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
         permissionMode: cmd.permissionMode,
         ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
         ...(cmd.authBindingOverride !== undefined ? { authBindingOverride: cmd.authBindingOverride } : {}),
+        ...(switchingExecutor || switchingAuth ? { poolLease: null } : {}),
         ...(orchRequested ? { suite: nextSuiteName, profile: nextProfileName } : {}),
         ...(builtinSkillsRequested
           ? { builtinSkills: isAllBuiltinSkillsEnabled(nextBuiltinSkills) ? null : nextBuiltinSkills }
@@ -1124,6 +1129,29 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
           now,
         },
         cmd,
+      );
+    }
+    case "agent.switchAccount": {
+      ctx.autoResume?.onManualActivity(cmd.agentId);
+      if (!ctx.accountPools || !ctx.authResolver) {
+        throw new CommandError("unsupported", "Account pools are unavailable on this Host");
+      }
+      return executeAgentSwitchAccount(
+        {
+          repo,
+          runtime,
+          executors: ctx.executors,
+          accountPools: ctx.accountPools,
+          authResolver: ctx.authResolver,
+          now,
+        },
+        {
+          agentId: cmd.agentId,
+          poolId: cmd.poolId,
+          memberId: cmd.memberId,
+          contextPreset: cmd.contextPreset,
+          skipContext: cmd.skipContext,
+        },
       );
     }
     case "agent.resetNativeSession": {

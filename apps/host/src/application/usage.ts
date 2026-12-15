@@ -48,7 +48,7 @@ const USAGE_BUDGET_KV_KEY = "usage_budget";
 const DAY_MS = 86_400_000;
 const NATIVE_SCAN_TTL_MS = 15_000;
 const LIVE_QUOTA_TTL_MS = 60_000;
-const LIVE_QUOTA_PROBE_TIMEOUT_MS = 6_500;
+const LIVE_QUOTA_PROBE_TIMEOUT_MS = 16_000;
 const MAX_PROBED_PROFILES = 6;
 const TOP_SESSIONS_LIMIT = 20;
 
@@ -460,6 +460,7 @@ export class UsageAnalyticsService {
   #inflightNativeScan: { sinceMs: number; refresh: boolean; task: Promise<NativeUsageScanResult> } | null = null;
   #cachedLiveQuotas: { probedAt: number; result: LiveQuotaProbeResult } | null = null;
   #inflightLiveQuotas: { refresh: boolean; task: Promise<LiveQuotaProbeResult> } | null = null;
+  readonly #seededExecutorRateLimits = new Map<string, RateLimitSummary>();
 
   constructor(options: UsageAnalyticsServiceOptions) {
     this.#db = options.db;
@@ -655,19 +656,23 @@ export class UsageAnalyticsService {
         const reader = adapter?.auth?.readRateLimits;
         if (!reader) continue;
         const activeAcct = ex.auth?.accounts.find((a) => a.isActive) ?? ex.auth?.accounts[0] ?? null;
+        const seededRl = this.#seededExecutorRateLimits.get(ex.id) ?? null;
+        const cachedRl =
+          seededRl && (!activeAcct?.rateLimits || seededRl.updatedAt >= activeAcct.rateLimits.updatedAt)
+            ? seededRl
+            : (activeAcct?.rateLimits ?? null);
         // Skip redundant cold probe only when executor already holds a fresh (< 60s) live rate limit with non-expired windows.
         const hasExpiredWindow =
-          activeAcct?.rateLimits?.windows.some(
-            (w) => !w.textOnly && w.resetsAt !== null && w.resetsAt > 0 && w.resetsAt <= now,
-          ) ?? false;
+          cachedRl?.windows.some((w) => !w.textOnly && w.resetsAt !== null && w.resetsAt > 0 && w.resetsAt <= now) ??
+          false;
         if (
           !refresh &&
           !hasExpiredWindow &&
-          activeAcct?.rateLimits &&
-          activeAcct.rateLimits.windows.length > 0 &&
-          now - activeAcct.rateLimits.updatedAt < LIVE_QUOTA_TTL_MS
+          cachedRl &&
+          cachedRl.windows.length > 0 &&
+          now - cachedRl.updatedAt < LIVE_QUOTA_TTL_MS
         ) {
-          byExecutor.set(ex.id, activeAcct.rateLimits);
+          byExecutor.set(ex.id, cachedRl);
           continue;
         }
         tasks.push(
@@ -696,8 +701,23 @@ export class UsageAnalyticsService {
         const adapter = this.#executors?.adapter(profile.executor);
         const reader = adapter?.auth?.readRateLimits;
         if (!reader) continue;
+        const cachedProfRl = profile.lastAccountSummary?.rateLimits ?? null;
+        const profExpired =
+          cachedProfRl?.windows.some(
+            (w) => !w.textOnly && w.resetsAt !== null && w.resetsAt > 0 && w.resetsAt <= now,
+          ) ?? false;
+        if (
+          !refresh &&
+          !profExpired &&
+          cachedProfRl &&
+          cachedProfRl.windows.length > 0 &&
+          now - cachedProfRl.updatedAt < LIVE_QUOTA_TTL_MS
+        ) {
+          byProfile.set(profile.id, cachedProfRl);
+          continue;
+        }
         probedProfileCount += 1;
-        const launchCfg = profileLaunchConfig(profile);
+        const launchCfg = profileLaunchConfig(profile, this.#vault);
         const mergedEnv = { ...runtimeEnv, ...launchCfg.env };
         tasks.push(
           (async () => {
@@ -1057,6 +1077,15 @@ export class UsageAnalyticsService {
       this.#probeLiveQuotas(refresh, signal),
     ]);
     return { nativeScan, quotas: this.#collectQuotas(nativeScan?.rateLimits ?? [], live) };
+  }
+
+  seedExecutorRateLimit(executor: string, rateLimits: RateLimitSummary): void {
+    this.#seededExecutorRateLimits.set(executor, rateLimits);
+    this.#cachedLiveQuotas = null;
+  }
+
+  invalidateQuotas(): void {
+    this.#cachedLiveQuotas = null;
   }
 
   async getQuotas(signal?: AbortSignal): Promise<UsageExecutorQuota[]> {

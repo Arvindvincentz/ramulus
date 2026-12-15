@@ -1,6 +1,6 @@
 // Host → client observation over SSE, and the HTTP read/route contract.
 import { z } from "zod";
-import { AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
+import { AccountPool, AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
 import { HostCapacitySnapshot, PeerHostSummary } from "./agent-access.ts";
 import { ExecutorInfo, ModelOption, PermissionOption, QuestionSpec, SlashCommand } from "./agent-protocol.ts";
 import { AgentSoftwareStatus } from "./agent-software.ts";
@@ -143,6 +143,7 @@ export const Snapshot = z.object({
   vaultCredentials: z.array(HostCredential).optional(),
   agentProfiles: z.array(AgentProfile).optional(),
   executorBindings: z.array(ExecutorBinding).optional(),
+  accountPools: z.array(AccountPool).optional(),
   knowledgeSources: z.array(KnowledgeSource).optional(),
   specChanges: z.array(SpecChange).optional(),
   notifications: z.array(NotificationRecord).optional(),
@@ -165,6 +166,7 @@ export const SnapshotDeferredSlices = z.object({
   vaultCredentials: z.array(HostCredential),
   agentProfiles: z.array(AgentProfile),
   executorBindings: z.array(ExecutorBinding),
+  accountPools: z.array(AccountPool).optional(),
   knowledgeSources: z.array(KnowledgeSource),
   specChanges: z.array(SpecChange),
   notifications: z.array(NotificationRecord),
@@ -311,6 +313,7 @@ export const HostEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number().int(), type: z.literal("vault.updated"), credentials: z.array(HostCredential) }),
   z.object({ seq: z.number().int(), type: z.literal("profiles.updated"), profiles: z.array(AgentProfile) }),
   z.object({ seq: z.number().int(), type: z.literal("bindings.updated"), bindings: z.array(ExecutorBinding) }),
+  z.object({ seq: z.number().int(), type: z.literal("pools.updated"), pools: z.array(AccountPool) }),
   z.object({ seq: z.number().int(), type: z.literal("turn.usage.updated"), usage: TurnUsage }),
   z.object({ seq: z.number().int(), type: z.literal("knowledge.source.upserted"), source: KnowledgeSource }),
   z.object({ seq: z.number().int(), type: z.literal("knowledge.source.removed"), sourceId: Id }),

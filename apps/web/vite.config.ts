@@ -254,7 +254,9 @@ export default defineConfig(({ command, mode }) => ({
           proxy.on("proxyReq", (req, incoming) => {
             if (req.getHeader("authorization") || !isAuthorizedLocalDevRequest(incoming)) return;
             const token = devToken();
-            if (token) req.setHeader("authorization", `Bearer ${token}`);
+            // Use the local operator scheme on loopback dev requests so Host management routes
+            // (vault, profiles, account pools, software) work identically to Desktop / prod-h5.
+            if (token) req.setHeader("authorization", `Ramulus-Host ${token}`);
           });
           proxy.on("proxyReqWs", (req, incoming, socket) => {
             if (!isAuthorizedLocalDevRequest(incoming)) {

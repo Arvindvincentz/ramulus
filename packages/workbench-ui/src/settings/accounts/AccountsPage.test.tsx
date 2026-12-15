@@ -235,6 +235,33 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       update: vi.fn(async () => profiles[0]!),
       remove: vi.fn(async () => {}),
       probe: vi.fn(),
+      discover: vi.fn(async () => ({ candidates: [], scannedAt: 200 })),
+      previewImport: vi.fn(async (input) => ({
+        ok: true,
+        executor: input.kind === "payload" ? input.executor : "codex",
+        detectedFormat: "codex_auth_json" as const,
+        suggestedName: "Imported Account",
+        email: "imported@example.com",
+        displayName: "Imported Account",
+        orgOrWorkspace: null,
+        plan: "Plus",
+        expiresAt: null,
+        hasRefreshToken: true,
+        isSetupToken: false,
+        credentialHint: "rt_…1234",
+        matchedProfileId: null,
+        matchedProfileName: null,
+        isOlderThanExisting: false,
+        warnings: ["single_use_rt_shared" as const],
+        errorCode: null,
+        errorMessage: null,
+      })),
+      import: vi.fn(async () => ({
+        profile: profiles[0]!,
+        probe: { state: "authenticated" as const, account: null },
+        warnings: [],
+        updatedExisting: false,
+      })),
     };
 
     const agentAuth: AgentAuthClient = {
@@ -554,6 +581,331 @@ describe("Accounts, Vault, Local Service Discovery, Bindings & Isolated Profiles
       if (!ollamaRow) throw new Error("Missing ollama row");
       expect(within(ollamaRow).queryByRole("button", { name: "去对话" })).toBeNull();
       expect(within(ollamaRow).queryByText(/内置引擎/)).toBeNull();
+    } finally {
+      view.unmount();
+      base.dispose();
+    }
+  });
+
+  it("auto-discovers local multi-account profiles on Accounts open, opens batch adopt wizard, and supports safe RT/setup-token import", async () => {
+    const importedProfile: AgentProfile = {
+      id: "prof-vault-1",
+      executor: "claude",
+      name: "Claude Setup Pro",
+      mode: "managed",
+      directory: "/tmp/prof-vault-1",
+      clonedFromDefault: true,
+      envOverrides: {},
+      origin: "imported",
+      sourceHint: "setup-token",
+      vaultSecretBacked: true,
+      authCredentialHint: "sk-ant-oat…abcd",
+      lastAccountSummary: {
+        id: "setup-user",
+        provider: "anthropic",
+        source: "isolated_profile",
+        authKind: "subscription_oauth",
+        status: "active",
+        email: "setup@anthropic.test",
+        displayName: "Setup User",
+        orgOrWorkspace: null,
+        plan: "Max",
+        endpoint: null,
+        expiresAt: null,
+        rateLimits: null,
+        isActive: true,
+      },
+      createdAt: 300,
+      updatedAt: 300,
+    };
+
+    const profilesClient: AgentProfilesClient = {
+      list: vi.fn(async () => []),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(async () => {}),
+      probe: vi.fn(),
+      discover: vi.fn(async () => ({
+        candidates: [
+          {
+            id: "cand_codex_work",
+            executor: "codex" as const,
+            sourceKind: "external_dir" as const,
+            suggestedName: "Work (alice)",
+            recommendedMode: "external" as const,
+            pathHint: "~/.codex-work",
+            email: "alice@openai.test",
+            displayName: "Alice",
+            orgOrWorkspace: null,
+            plan: "Plus",
+            expiresAt: null,
+            hasRefreshToken: true,
+            alreadyManagedProfileId: null,
+            warnings: [],
+          },
+        ],
+        scannedAt: 300,
+      })),
+      previewImport: vi.fn(async () => ({
+        ok: true,
+        executor: "claude" as const,
+        detectedFormat: "claude_setup_token" as const,
+        suggestedName: "Claude Setup Pro",
+        email: null,
+        displayName: "Claude Setup Token",
+        orgOrWorkspace: null,
+        plan: null,
+        expiresAt: null,
+        hasRefreshToken: false,
+        isSetupToken: true,
+        credentialHint: "sk-ant-oat…abcd",
+        matchedProfileId: null,
+        matchedProfileName: null,
+        isOlderThanExisting: false,
+        warnings: [],
+        errorCode: null,
+        errorMessage: null,
+      })),
+      import: vi.fn(async () => ({
+        profile: importedProfile,
+        probe: { state: "authenticated" as const, account: importedProfile.lastAccountSummary },
+        warnings: [],
+        updatedExisting: false,
+      })),
+    };
+
+    const base = createFixtureClient({ latencyMs: 0, script: false });
+    const store = createHostStore({
+      ...base,
+      baseUrl: "http://127.0.0.1:4317",
+      snapshot: async (signal) => {
+        const snap = await base.snapshot(signal);
+        return {
+          ...snap,
+          host: { ...snap.host, kind: "local" },
+          vaultCredentials: [],
+          agentProfiles: [],
+          executorBindings: [],
+        };
+      },
+      profiles: profilesClient,
+    });
+
+    const view = render(<Workbench store={store} platform={{ kind: "desktop" }} storageKey={null} />);
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+      await screen.findByRole("dialog", { name: "设置" });
+      const nav = view.container.querySelector<HTMLElement>(".set-nav");
+      if (!nav) throw new Error("Missing Settings nav");
+      fireEvent.click(within(nav).getByRole("button", { name: "账号与模型" }));
+
+      // Silent auto-discovery runs automatically and shows discovery banner
+      const banner = await screen.findByTestId("accounts-discover-banner");
+      expect(banner.textContent).toContain("发现 1 个本机账号可一键纳管");
+      expect(profilesClient.discover).toHaveBeenCalled();
+
+      // Open batch adopt wizard from discovery banner
+      fireEvent.click(within(banner).getByRole("button", { name: "查看并纳管" }));
+      const discWiz = await screen.findByRole("dialog", { name: "一键纳管本机账号" });
+      expect(discWiz.textContent).toContain("Work (alice)");
+      expect(discWiz.textContent).toContain("~/.codex-work");
+      fireEvent.click(within(discWiz).getByRole("button", { name: "取消" }));
+
+      // Open Import Credential wizard and preview Claude sk-ant-oat… setup-token
+      fireEvent.click(screen.getByRole("button", { name: "导入凭据 / RT" }));
+      const impWiz = await screen.findByRole("dialog", { name: "导入 OAuth 凭据 / 刷新令牌" });
+      fireEvent.click(within(impWiz).getByRole("radio", { name: /Claude Code/i }));
+      fireEvent.change(within(impWiz).getByLabelText("凭据 JSON 或令牌文本"), {
+        target: { value: "sk-ant-oat01-testSetupTokenPayload1234567890abcd" },
+      });
+      const previewBtn = impWiz.querySelector<HTMLButtonElement>(".wiz-f .btn.primary");
+      if (!previewBtn) throw new Error("Missing preview submit button");
+      await act(async () => fireEvent.click(previewBtn));
+      expect(impWiz.textContent).toContain("Host 加密保险箱（AES-256-GCM）");
+      const confirmBtn = impWiz.querySelector<HTMLButtonElement>(".wiz-f .btn.primary");
+      if (!confirmBtn) throw new Error("Missing confirm submit button");
+      await act(async () => fireEvent.click(confirmBtn));
+      expect(profilesClient.import).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "payload",
+          executor: "claude",
+          format: "claude_setup_token",
+        }),
+      );
+      expect(impWiz.textContent).toContain("凭据导入完成");
+    } finally {
+      view.unmount();
+      base.dispose();
+    }
+  });
+
+  it("creates an account pool via guided wizard, renders member quota & cooldown status, probes, and clears cooldown", async () => {
+    const base = createFixtureClient({ latencyMs: 0, script: false });
+    const now = Date.now();
+    const profA: AgentProfile = {
+      id: "prof-codex-a",
+      executor: "codex",
+      name: "Codex Main",
+      mode: "managed",
+      directory: "/tmp/codex-a",
+      clonedFromDefault: false,
+      envOverrides: {},
+      lastAccountSummary: {
+        id: "acct-a",
+        provider: "openai",
+        source: "isolated_profile",
+        authKind: "subscription_oauth",
+        status: "active",
+        email: "main@example.com",
+        displayName: "Main",
+        orgOrWorkspace: null,
+        plan: "Plus",
+        endpoint: null,
+        expiresAt: null,
+        rateLimits: {
+          windows: [
+            {
+              id: "5h",
+              label: "5h window",
+              usedPercent: 40,
+              resetsAt: now + 3_600_000,
+              textOnly: false,
+            },
+          ],
+          ordinaryUsageAllowed: true,
+          spendControlReached: false,
+          updatedAt: now,
+        },
+        isActive: true,
+      },
+      createdAt: now - 10_000,
+      updatedAt: now - 10_000,
+    };
+    const profB: AgentProfile = {
+      id: "prof-codex-b",
+      executor: "codex",
+      name: "Codex Backup",
+      mode: "managed",
+      directory: "/tmp/codex-b",
+      clonedFromDefault: false,
+      envOverrides: {},
+      lastAccountSummary: null,
+      createdAt: now - 5_000,
+      updatedAt: now - 5_000,
+    };
+
+    const existingPool = await base.pools!.create({
+      executor: "codex",
+      name: "Primary Codex Pool",
+      strategy: "priority",
+      members: [
+        {
+          id: "pm-a",
+          target: { kind: "isolated_profile", profileId: profA.id },
+          enabled: true,
+          priority: 0,
+          label: "Codex Main",
+        },
+        {
+          id: "pm-b",
+          target: { kind: "isolated_profile", profileId: profB.id },
+          enabled: true,
+          priority: 1,
+          label: "Codex Backup",
+        },
+      ],
+      autoSwitchOnRateLimit: true,
+      autoSwitchOnAuthFailure: true,
+      maxSwitchesPerTurn: 2,
+    });
+    const coolingPool = {
+      ...existingPool,
+      health: {
+        "pm-a": {
+          poolId: existingPool.id,
+          memberId: "pm-a",
+          status: "cooling_down" as const,
+          cooldownUntil: now + 900_000,
+          lastErrorCode: "rate_limited",
+          lastErrorMessage: "429",
+          lastRateLimitedAt: now,
+          consecutiveFailures: 1,
+          lastUsedAt: now,
+          updatedAt: now,
+        },
+      },
+    };
+    const probeSpy = vi.spyOn(base.pools!, "probe").mockResolvedValue(coolingPool);
+    const clearSpy = vi.spyOn(base.pools!, "clearCooldown").mockResolvedValue({ ...coolingPool, health: {} });
+    const createSpy = vi.spyOn(base.pools!, "create");
+
+    const store = createHostStore({
+      ...base,
+      baseUrl: "http://127.0.0.1:4317",
+      snapshot: async (signal) => {
+        const snap = await base.snapshot(signal);
+        return {
+          ...snap,
+          host: { ...snap.host, kind: "local" },
+          agentProfiles: [profA, profB],
+          accountPools: [coolingPool],
+        };
+      },
+    });
+
+    const view = render(<Workbench store={store} platform={{ kind: "desktop" }} storageKey={null} />);
+    try {
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+      await screen.findByRole("dialog", { name: "设置" });
+      const nav = view.container.querySelector<HTMLElement>(".set-nav");
+      if (!nav) throw new Error("Missing Settings nav");
+      fireEvent.click(within(nav).getByRole("button", { name: "账号与模型" }));
+
+      const poolsSection = await screen.findByTestId("accounts-pools-section");
+      expect(poolsSection.textContent).toContain("Primary Codex Pool");
+      expect(poolsSection.textContent).toContain("Codex Main");
+      expect(poolsSection.textContent).toContain("60%");
+      expect(poolsSection.textContent).toContain("冷却中");
+      // Verified profile row shows ready status + secondary relogin action, and pool quota bar fill matches remaining %
+      const profRow = view.container.querySelector<HTMLElement>('[data-od-id="profile.prof-codex-a"]');
+      expect(profRow?.textContent).toContain("可用");
+      expect(within(profRow!).getByRole("button", { name: "重新登录" })).toBeTruthy();
+      const quotaFill = poolsSection.querySelector<HTMLElement>(".acct-pool-quota-fill");
+      expect(quotaFill?.style.width).toBe("60%");
+
+      // Probe & Clear cooldown controls invoke Host pool APIs
+      await act(async () => fireEvent.click(within(poolsSection).getByRole("button", { name: "探测额度" })));
+      expect(probeSpy).toHaveBeenCalledWith(existingPool.id, { force: true });
+
+      await act(async () => fireEvent.click(within(poolsSection).getByRole("button", { name: "解除冷却" })));
+      expect(clearSpy).toHaveBeenCalledWith(existingPool.id, "pm-a");
+
+      // Create Pool Wizard: auto-fills selected agent's pool name, tracks agent switches, and supports Step 1 -> Step 2 save
+      fireEvent.click(screen.getByTestId("accounts-pools-new-btn"));
+      const wiz = await screen.findByRole("dialog", { name: "新建账号池" });
+      const nameInput = within(wiz).getByLabelText<HTMLInputElement>("账号池名称");
+      expect(nameInput.value).toBe("Codex 账号池");
+      fireEvent.click(within(wiz).getByRole("radio", { name: "Antigravity" }));
+      expect(nameInput.value).toBe("Antigravity 账号池");
+      fireEvent.click(within(wiz).getByRole("radio", { name: "Codex" }));
+      expect(nameInput.value).toBe("Codex 账号池");
+      fireEvent.change(nameInput, { target: { value: "Team Overflow" } });
+      const nextBtn = wiz.querySelector<HTMLButtonElement>(".wiz-f .btn.primary");
+      if (!nextBtn) throw new Error("Missing next button");
+      fireEvent.click(nextBtn);
+      expect(wiz.textContent).toContain("池内优先级顺序（2）");
+      const saveBtn = wiz.querySelector<HTMLButtonElement>(".wiz-f .btn.primary");
+      if (!saveBtn) throw new Error("Missing save button");
+      await act(async () => fireEvent.click(saveBtn));
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          executor: "codex",
+          name: "Team Overflow",
+          strategy: "priority",
+        }),
+      );
     } finally {
       view.unmount();
       base.dispose();

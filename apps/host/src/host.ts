@@ -36,7 +36,10 @@ import {
 } from "@ramulus/core";
 import { agentExtension, type ComputerExtension } from "@ramulus/extensions";
 import { ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
+import { AccountPoolService } from "./agents/account-pools.ts";
 import { CustomAgentsService } from "./agents/custom-agents.ts";
+import { ProfileDiscoveryService } from "./agents/profile-discovery.ts";
+import { ProfileImportService } from "./agents/profile-import.ts";
 import { ProfileService } from "./agents/profiles.ts";
 import { AgentSoftware, type AgentSoftwareOptions, agentSoftwareRoot } from "./agents/software.ts";
 import { AgentAccessService } from "./application/agents/access.ts";
@@ -233,6 +236,9 @@ export interface HostInstance {
   siteIcons: SiteIconService;
   vault: SecretVault;
   profiles: ProfileService;
+  accountPools: AccountPoolService;
+  profileDiscovery: ProfileDiscoveryService;
+  profileImport: ProfileImportService;
   authResolver: AuthResolver;
   authService: AgentAuthService;
   executors: Executors;
@@ -655,6 +661,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         break;
       case "profiles.updated":
       case "bindings.updated":
+      case "pools.updated":
       case "vault.updated":
         slashCommandsRef?.invalidateWorkspace();
         mcpHealthRef?.invalidate();
@@ -1277,7 +1284,28 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       )
     : null;
 
-  const profiles = new ProfileService(config.dataDir, repo, executors, getRuntimeEnv);
+  const profiles = new ProfileService(config.dataDir, repo, executors, getRuntimeEnv, vault);
+  const accountPools = new AccountPoolService({
+    repo,
+    profiles,
+    vault,
+    executors,
+    onNativeRateLimit: (executor, rateLimits) => usage.seedExecutorRateLimit(executor, rateLimits),
+    onProbeComplete: () => usage.invalidateQuotas(),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  authResolver.setAccountPoolService(accountPools);
+  const profileDiscovery = new ProfileDiscoveryService({
+    repo,
+    baseEnv: getRuntimeEnv,
+  });
+  const profileImport = new ProfileImportService({
+    repo,
+    profiles,
+    vault,
+    discovery: profileDiscovery,
+    baseEnv: getRuntimeEnv,
+  });
   const authService = new AgentAuthService({
     repo,
     executors,
@@ -1731,6 +1759,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     envForAgent: (agentId) => agentAccess.envForAgent(agentId),
     launchAuthForAgent: (agent, adoption) => authResolver.resolveForAgent(agent, adoption),
     launchAuthForTarget: (target) => authResolver.resolveForTarget(target, null),
+    accountPools,
+    effectivePoolIdForAgent: (agent) => authResolver.effectivePoolIdForTarget(agent),
     onAgentImported: (agent, workspace, now) => {
       const settings = repo.librarySettings();
       if (!isAllBuiltinSkillsEnabled(settings.builtinSkills)) {
@@ -2484,6 +2514,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     siteIcons,
     vault,
     profiles,
+    accountPools,
+    profileDiscovery,
+    profileImport,
     authResolver,
     authService,
     executors,
@@ -2685,6 +2718,13 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
                 () => [],
               ),
           executorBindings,
+          accountPools: deferHeavy
+            ? []
+            : health.safeSlice(
+                "accountPools",
+                () => accountPools.list(),
+                () => [],
+              ),
           knowledgeSources: deferHeavy
             ? []
             : health.safeSlice(

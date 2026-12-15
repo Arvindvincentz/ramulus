@@ -12,6 +12,8 @@ import { brotliCompress, gzip, constants as zlibConstants } from "node:zlib";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import {
   AccessSecret,
+  AccountPoolCreateInput,
+  AccountPoolUpdateInput,
   AccountVaultRoutes,
   AcpRegistryInstallRequest,
   AgentFailure,
@@ -95,6 +97,8 @@ import {
   normalizePersistedHostConnections,
   PeerHostRoutes,
   PermissionPrefs,
+  ProfileImportPreviewRequest,
+  ProfileImportRequest,
   ProjectExportBundle,
   ProjectImportItemSpec,
   PushTokenRegistration,
@@ -146,6 +150,7 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { AccountPoolError } from "./agents/account-pools.ts";
 import { CustomAgentError } from "./agents/custom-agents.ts";
 import { discoverLocalServices } from "./agents/local-services.ts";
 import { ProfileError, profileLaunchConfig } from "./agents/profiles.ts";
@@ -375,7 +380,7 @@ const ATTACHMENT_UPLOAD_BODY_BYTES = 70 * 1024 * 1024;
 
 const fail = (
   c: Context,
-  status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 429 | 500 | 501 | 502 | 503,
+  status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 500 | 501 | 502 | 503,
   code: string,
   message: string,
 ) => c.json({ error: { code, message } }, status, status === 413 ? { connection: "close" } : undefined);
@@ -492,6 +497,8 @@ function isAuthAdminRoute(path: string): boolean {
     path.startsWith(`${AccountVaultRoutes.profiles}/`) ||
     path === AccountVaultRoutes.bindings ||
     path.startsWith(`${AccountVaultRoutes.bindings}/`) ||
+    path === AccountVaultRoutes.pools ||
+    path.startsWith(`${AccountVaultRoutes.pools}/`) ||
     /^\/api\/executors\/[^/]+\/account\/(?:switch|logout)$/.test(path)
   );
 }
@@ -1216,6 +1223,7 @@ export function createApp(
       );
     }
     if (err instanceof ProfileError) return fail(c, err.status, err.code, err.message);
+    if (err instanceof AccountPoolError) return fail(c, err.status, err.code, err.message);
     if (err instanceof AuthSessionError) return fail(c, err.status, err.code, err.message);
     if (err instanceof RemoteAccessError) return fail(c, err.status, err.code, err.message);
     if (err instanceof CloudAccountError) return fail(c, err.status, err.code, err.message);
@@ -2604,6 +2612,7 @@ export function createApp(
                   vaultCredentials: [],
                   agentProfiles: [],
                   executorBindings: [],
+                  accountPools: [],
                   userPreferences: null,
                   autoResumeSettings: undefined,
                   permissionSettings: undefined,
@@ -2615,6 +2624,7 @@ export function createApp(
                     vaultCredentials: [],
                     agentProfiles: [],
                     executorBindings: [],
+                    accountPools: [],
                     userPreferences: null,
                     autoResumeSettings: undefined,
                     permissionSettings: undefined,
@@ -2655,6 +2665,7 @@ export function createApp(
               vaultCredentials: [],
               agentProfiles: [],
               executorBindings: [],
+              accountPools: [],
               knowledgeSources: [],
               specChanges: [],
               notifications: trimmedNotifications,
@@ -2738,6 +2749,7 @@ export function createApp(
                   vaultCredentials: [],
                   agentProfiles: [],
                   executorBindings: [],
+                  accountPools: [],
                 }
               : companionPrincipal
                 ? {
@@ -2745,6 +2757,7 @@ export function createApp(
                     vaultCredentials: [],
                     agentProfiles: [],
                     executorBindings: [],
+                    accountPools: [],
                   }
                 : snapshot;
           const reports =
@@ -2758,6 +2771,7 @@ export function createApp(
             vaultCredentials: scoped.vaultCredentials ?? [],
             agentProfiles: scoped.agentProfiles ?? [],
             executorBindings: scoped.executorBindings ?? [],
+            accountPools: scoped.accountPools ?? [],
             knowledgeSources: scoped.knowledgeSources ?? [],
             specChanges: scoped.specChanges ?? [],
             notifications: scoped.notifications ?? [],
@@ -6915,6 +6929,7 @@ export function createApp(
     const affected = credentialBindings(id);
     const ok = host.vault.remove(id, { force });
     if (!ok) return fail(c, 404, "not_found", "Credential not found");
+    host.accountPools.handleCredentialRemoved(id);
     for (const [executor, affectsDefault] of affected) invalidateBinding(executor, affectsDefault);
     return c.json({ ok: true });
   });
@@ -6923,18 +6938,35 @@ export function createApp(
     return c.json(await host.vault.verify(c.req.param("id"), c.req.raw.signal));
   });
 
-  app.get(AccountVaultRoutes.profiles, (c) => c.json(host.profiles.list(c.req.query("executor") || undefined)));
-  app.post(AccountVaultRoutes.profiles, limitBody(VAULT_BODY_BYTES), async (c) => {
-    const input = AgentProfileCreateInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid profile format");
-    return c.json(await host.profiles.create(input.data), 201);
-  });
   const isDefaultProfile = (executor: string, id: string) =>
     repo
       .executorBindings(executor)
       .some(
         (b) => b.scope.kind === "executor_default" && b.target.kind === "isolated_profile" && b.target.profileId === id,
       );
+  app.get(AccountVaultRoutes.profiles, (c) => c.json(host.profiles.list(c.req.query("executor") || undefined)));
+  app.post(AccountVaultRoutes.profileDiscover, async (c) => {
+    return c.json(await host.profileDiscovery.discover(c.req.raw.signal));
+  });
+  app.post(AccountVaultRoutes.profileImportPreview, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = ProfileImportPreviewRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import preview format");
+    return c.json(await host.profileImport.preview(input.data, c.req.raw.signal));
+  });
+  app.post(AccountVaultRoutes.profileImport, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = ProfileImportRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import format");
+    const result = await host.profileImport.import(input.data, c.req.raw.signal);
+    host.usage.invalidateQuotas();
+    invalidateBinding(result.profile.executor, isDefaultProfile(result.profile.executor, result.profile.id));
+    return c.json(result, result.updatedExisting ? 200 : 201);
+  });
+  app.post(AccountVaultRoutes.profiles, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AgentProfileCreateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid profile format");
+    return c.json(await host.profiles.create(input.data), 201);
+  });
   app.put(`${AccountVaultRoutes.profiles}/:id`, limitBody(VAULT_BODY_BYTES), async (c) => {
     const input = AgentProfileUpdateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid update format");
@@ -6946,14 +6978,20 @@ export function createApp(
     return c.json(updated);
   });
   app.delete(`${AccountVaultRoutes.profiles}/:id`, async (c) => {
-    const existingProfile = host.profiles.get(c.req.param("id"));
+    const profileId = c.req.param("id");
+    const existingProfile = host.profiles.get(profileId);
     const affectsDefault = existingProfile && isDefaultProfile(existingProfile.executor, existingProfile.id);
-    const ok = await host.profiles.remove(c.req.param("id"));
-    if (ok && existingProfile) invalidateBinding(existingProfile.executor, Boolean(affectsDefault));
+    const ok = await host.profiles.remove(profileId);
+    if (ok) {
+      host.accountPools.handleProfileRemoved(profileId);
+      if (existingProfile) invalidateBinding(existingProfile.executor, Boolean(affectsDefault));
+    }
     return ok ? c.json({ ok: true }) : fail(c, 404, "not_found", "Isolated account profile not found");
   });
   app.post(`${AccountVaultRoutes.profiles}/:id/probe`, async (c) => {
-    return c.json(await host.profiles.probe(c.req.param("id"), c.req.raw.signal));
+    const probed = await host.profiles.probe(c.req.param("id"), c.req.raw.signal);
+    host.usage.invalidateQuotas();
+    return c.json(probed);
   });
 
   app.get(AccountVaultRoutes.bindings, (c) => c.json(repo.executorBindings(c.req.query("executor") || undefined)));
@@ -6994,6 +7032,51 @@ export function createApp(
     return c.json({ ok: true });
   });
 
+  app.get(AccountVaultRoutes.pools, (c) => c.json(host.accountPools.list(c.req.query("executor") || undefined)));
+  app.post(AccountVaultRoutes.pools, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AccountPoolCreateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid account pool format");
+    return c.json(host.accountPools.create(input.data), 201);
+  });
+  app.put(`${AccountVaultRoutes.pools}/:id`, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AccountPoolUpdateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid account pool update");
+    const updated = host.accountPools.update(c.req.param("id"), input.data);
+    const affectsDefault = repo
+      .executorBindings(updated.executor)
+      .some(
+        (b) =>
+          b.scope.kind === "executor_default" && b.target.kind === "account_pool" && b.target.poolId === updated.id,
+      );
+    invalidateBinding(updated.executor, affectsDefault);
+    return c.json(updated);
+  });
+  app.delete(`${AccountVaultRoutes.pools}/:id`, (c) => {
+    const existing = host.accountPools.get(c.req.param("id"));
+    const affectsDefault =
+      existing &&
+      repo
+        .executorBindings(existing.executor)
+        .some(
+          (b) =>
+            b.scope.kind === "executor_default" && b.target.kind === "account_pool" && b.target.poolId === existing.id,
+        );
+    const ok = host.accountPools.remove(c.req.param("id"));
+    if (ok && existing) invalidateBinding(existing.executor, Boolean(affectsDefault));
+    return ok ? c.json({ ok: true }) : fail(c, 404, "not_found", "Account pool not found");
+  });
+  app.post(`${AccountVaultRoutes.pools}/:id/probe`, async (c) => {
+    const force = c.req.query("force") === "true";
+    const probed = await host.accountPools.probeAll(c.req.param("id"), c.req.raw.signal, { force });
+    host.usage.invalidateQuotas();
+    return c.json(probed);
+  });
+  app.post(`${AccountVaultRoutes.pools}/:id/members/:memberId/clear-cooldown`, (c) => {
+    return c.json(host.accountPools.clearCooldown(c.req.param("id"), c.req.param("memberId")));
+  });
+
   app.post("/api/executors/:executor/account/switch", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const execId = ExecutorId.safeParse(c.req.param("executor"));
     if (!execId.success) return fail(c, 404, "not_found", "Executor not found");
@@ -7018,7 +7101,7 @@ export function createApp(
       if (profile.executor !== execId.data) {
         return fail(c, 400, "bad_request", "Isolated account profile does not match this executor");
       }
-      const launch = profileLaunchConfig(profile);
+      const launch = profileLaunchConfig(profile, host.vault);
       env = { ...env, ...launch.env };
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }
@@ -7058,7 +7141,7 @@ export function createApp(
       if (profile.executor !== execId.data) {
         return fail(c, 400, "bad_request", "Isolated account profile does not match this executor");
       }
-      const launch = profileLaunchConfig(profile);
+      const launch = profileLaunchConfig(profile, host.vault);
       env = { ...env, ...launch.env };
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }

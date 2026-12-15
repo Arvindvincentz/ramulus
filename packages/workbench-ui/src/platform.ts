@@ -779,6 +779,8 @@ const WEB_NOTIFY_PATTERN: Record<"success" | "warning" | "error", number[]> = {
 
 function canVibrate(): boolean {
   if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") return false;
+  const userActivation = (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation;
+  if (userActivation && !userActivation.hasBeenActive) return false;
   if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
   return true;
 }

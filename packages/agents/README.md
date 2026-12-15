@@ -192,7 +192,7 @@ Each probe has a deadline and returns a readiness report. Login state comes from
 
 If a login handshake fails, discovery reports the failed stage. When authentication and initialization succeed but model discovery fails, the adapter reports partial readiness and keeps the confirmed account. Hermes discovery resolves `HERMES_RUNTIME_DIR` to the persistent tool directory before switching to a disposable home so startup cannot save a temporary interpreter path in the installed launchers. The catalog probe seeds a private cache with model metadata and omits user plugins. Cleanup checks the detached gateway’s home, process identity and idle-exit arguments before stopping it.
 
-Codex readiness reads its account and model catalog over one app-server connection. An isolated-profile check uses the account and quota RPCs and skips the model catalog.
+Codex readiness reads its account and model catalog over one app-server connection. An isolated-profile check uses the account and quota RPCs and skips the model catalog. Antigravity (`agy`) isolated-profile quota probing links `<profileDir>` into a temporary shim `HOME/.gemini/antigravity-cli` so `agy usage --json` inspects only the isolated account without reading the host login; Claude Code turns forward native `rate_limit_event` stream notices as `status.notice` (`code: "rate_limited"`, `retryDelayMs`) for passive profile cooldown tracking.
 
 ACP can advertise models during initialization. If listing them would require creating a session that the adapter can neither isolate nor delete, the adapter reports model selection and effort discovery as unavailable. The Agent can still use its own defaults.
 

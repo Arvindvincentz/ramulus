@@ -1,4 +1,6 @@
 import type {
+  AccountPool,
+  AccountPoolMemberHealth,
   Agent,
   AgentProfile,
   AgentReport,
@@ -454,6 +456,13 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
   executorBinding(id: string): ExecutorBinding | null;
   saveExecutorBinding(binding: ExecutorBinding): void;
   deleteExecutorBinding(id: string): void;
+  accountPools(executor?: string): AccountPool[];
+  accountPool(id: string): AccountPool | null;
+  saveAccountPool(pool: AccountPool): void;
+  deleteAccountPool(id: string): void;
+  accountPoolHealth(poolId: string): Record<string, AccountPoolMemberHealth>;
+  saveAccountPoolMemberHealth(health: AccountPoolMemberHealth, opts?: { emit?: boolean }): void;
+  clearAccountPoolMemberHealth(poolId: string, memberId: string): void;
   knowledgeSources(domain?: "spec"): KnowledgeSource[];
   knowledgeSource(id: string): KnowledgeSource | null;
   saveKnowledgeSource(source: KnowledgeSource): void;
@@ -503,6 +512,9 @@ export interface AgentRuntimeStore extends UnitOfWork, WorkspaceReader, AgentRec
   saveTurn(turn: Turn): void;
   item(id: string): Item | null;
   maxItemOrder?(agentId: string, turnId: string): number;
+  agentProfile?(id: string): AgentProfile | null;
+  saveAgentProfile?(profile: AgentProfile): void;
+  executorBindings?(executor?: string): ExecutorBinding[];
   items(agentId: string): Item[];
   firstAgentMessagePair?(agentId: string): { userText: string | null; assistantText: string | null };
   itemsForTurns(agentId: string, turnIds: readonly string[], includePendingFollowUps?: boolean): Item[];

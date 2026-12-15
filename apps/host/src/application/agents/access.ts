@@ -1003,6 +1003,9 @@ export class AgentAccessService {
         }
         return null;
 
+      case "agent.switchAccount":
+        return deny("human_only", "Switching an Agent's account pool member requires a human operator");
+
       case "agent.send":
       case "agent.stop":
       case "agent.rename":
@@ -1484,6 +1487,7 @@ export class AgentAccessService {
       vaultCredentials: [],
       agentProfiles: [],
       executorBindings: [],
+      accountPools: [],
       knowledgeSources: canSpec
         ? (snapshot.knowledgeSources ?? []).filter(
             (s) => s.scope === "global_shared" || !s.workspaceId || wsIds.has(s.workspaceId),
@@ -2329,6 +2333,7 @@ export class AgentAccessService {
       vaultCredentials: [],
       agentProfiles: [],
       executorBindings: [],
+      accountPools: [],
       notifications: [],
       userPreferences: null,
     };

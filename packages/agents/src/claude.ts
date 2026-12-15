@@ -1558,6 +1558,7 @@ class ClaudeSession implements AgentSession {
         const resetSec = extractRetryAfterSec(null, info);
         if (resetSec !== null) this.#lastRateLimitResetSec = resetSec;
         const status = str(info.status).trim().toLowerCase();
+        const retryDelay = resetSec !== null ? { retryDelayMs: Math.max(0, Math.trunc(resetSec * 1000)) } : {};
         if (status === "allowed") {
           this.#lastRateLimitNoticeKey = null;
           return;
@@ -1583,8 +1584,18 @@ class ClaudeSession implements AgentSession {
               title: status === "rejected" ? "Rate limit reached" : "Rate limit warning",
               message,
               code: "rate_limited",
+              ...retryDelay,
             });
           }
+        } else if (resetSec !== null) {
+          this.#core.emit({
+            type: "status.notice",
+            level: "info",
+            title: "Claude rate limit",
+            message: str(info.message) || "Claude rate limit status updated",
+            code: "rate_limited",
+            ...retryDelay,
+          });
         }
         return;
       }
