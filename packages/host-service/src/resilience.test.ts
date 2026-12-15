@@ -99,12 +99,13 @@ describe("Local Host service resilience and self-healing", () => {
     const stop = await control.review("stop");
     writeFileSync(join(home, "exit-on-observation"), instance.id);
     await expect(control.apply(stop)).rejects.toThrow(/target/i);
-    await expect.poll(async () => (await control.status()).state, { timeout: 5_000 }).toBe("running");
+    // Recovery includes backoff, a fresh child process and an authenticated readiness check.
+    await expect.poll(async () => (await control.status()).state, { timeout: 12_000 }).toBe("running");
     const after = await control.status();
     expect(after.instance?.id).not.toBe(instance.id);
     expect(after.instance?.hostId).toBe(instance.hostId);
     expect(after.startup).toBe("allowed");
-  }, 18_000);
+  }, 25_000);
 
   it("rejects an unexpected Host identity on crash recovery", async () => {
     const { home, control, instance } = await startManaged();

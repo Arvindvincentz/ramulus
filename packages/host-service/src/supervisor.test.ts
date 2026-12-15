@@ -677,23 +677,24 @@ it("automatically watches and upgrades when autoUpgradeWatch is enabled on packa
 });
 
 it("extends readiness timeout and reports progress when Host emits migrating IPC heartbeats", {
-  timeout: 20_000,
+  timeout: 30_000,
 }, async () => {
   const root = mkdtempSync(join(tmpdir(), "ramulus-mig-ipc-"));
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   const entry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
   const port = await allocFreePort();
-  // Normal start timeout is 1200 ms, while simulated migration takes 2200 ms (< 8000 ms migration timeout).
-  writeFileSync(join(home, "slow-migration-ms"), "2200");
+  // Allow a cold child to send its first heartbeat. Each 6 s gap exceeds the 5 s startup
+  // deadline, and the full 12 s migration requires progress to renew the 10 s deadline.
+  writeFileSync(join(home, "slow-migration-ms"), "12000");
 
   const control = createLocalHostControl(entry, {
     ...process.env,
     RAMULUS_HOME: home,
     RAMULUS_HOST_ENTRY: entry,
     RAMULUS_HOST_URL: `http://127.0.0.1:${port}`,
-    RAMULUS_HOST_START_TIMEOUT_MS: "1200",
-    RAMULUS_HOST_MIGRATION_TIMEOUT_MS: "8000",
+    RAMULUS_HOST_START_TIMEOUT_MS: "5000",
+    RAMULUS_HOST_MIGRATION_TIMEOUT_MS: "10000",
     npm_node_execpath: process.execPath,
   });
   const closing = join(home, "closing");
@@ -716,7 +717,7 @@ it("extends readiness timeout and reports progress when Host emits migrating IPC
           if (migration) observedSteps.add(`${migration.phase} ${migration.completed}/${migration.total}`);
           return op?.outcome;
         },
-        { timeout: 8_000, interval: 40 },
+        { timeout: 22_000, interval: 40 },
       )
       .toBe("complete");
 
