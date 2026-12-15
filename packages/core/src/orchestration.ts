@@ -84,7 +84,8 @@ export const ContextRef = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("spec"),
-    sourceId: Id,
+    specId: Id.optional(),
+    sourceId: Id.optional(),
     changeId: Id.optional(),
     relPath: z.string().min(1).max(512),
     section: z.string().max(160).optional(),
@@ -794,8 +795,10 @@ export function formatAssignmentPrompt(options: {
           return `- agent: ${r.agentRef.agentId} (host=${r.agentRef.hostId}) — ${r.summary}`;
         case "artifact":
           return `- artifact: ${r.label} (${r.uriOrPath})`;
-        case "spec":
-          return `- spec: ${r.relPath}${r.section ? `#${r.section}` : ""} (source=${r.sourceId}${r.changeId ? `, change=${r.changeId}` : ""}) — read via \`ramulus spec show ${r.changeId ?? r.relPath} --source ${r.sourceId}${r.section ? ` --section ${r.section}` : ""} --json\`${r.note ? ` — ${r.note}` : ""}`;
+        case "spec": {
+          const id = r.specId ?? r.changeId ?? r.sourceId ?? "";
+          return `- spec: ${r.relPath}${r.section ? `#${r.section}` : ""}${id ? ` (spec=${id})` : ""} — read via \`ramulus spec read ${id || "<specId>"} ${r.relPath} --json\`${r.note ? ` — ${r.note}` : ""}`;
+        }
         case "terminal":
           return `- terminal: ${r.name ?? r.terminalId} (id=${r.terminalId}${r.workspaceId ? `, ws=${r.workspaceId}` : ""}) — inspect via \`ramulus terminal read ${r.terminalId} --tail 120 --strip-ansi --json\`${r.note ? ` — ${r.note}` : ""}`;
         case "browser":

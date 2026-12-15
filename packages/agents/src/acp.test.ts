@@ -14,10 +14,12 @@ import {
 } from "./acp.ts";
 import { additionalAcpAgents, parseDevinModelsCatalogEfforts } from "./acp-agents.ts";
 import {
+  acpCatalogEnvironment,
   acpCatalogWithDetails,
   extractThoughtLevelOptions,
   nativeEffortValue,
   normalizeEffortOptions,
+  selectConfig,
 } from "./internal/acp-catalog.ts";
 import { AGY_API_KEY_MODE_ENV } from "./internal/acp-discovery.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
@@ -159,7 +161,7 @@ describe("ACP adapter", () => {
     expect(byId("goose")).toEqual(["read-only", "ask", "auto", "full"]);
     expect(byId("omp")).toEqual(["read-only", "ask", "auto", "full"]);
     expect(byId("deepseek-harness")).toEqual(["read-only", "ask", "auto", "full"]);
-    expect(byId("devin")).toEqual(["read-only", "auto", "full"]);
+    expect(byId("devin")).toEqual(["read-only", "ask", "auto", "full"]);
     expect(byId("agy")).toEqual(["read-only", "ask", "auto", "full"]);
     expect(acpCapabilities(geminiConfig)).toMatchObject({
       questions: false,
@@ -250,14 +252,6 @@ describe("ACP adapter", () => {
   });
 
   it("rejects a permission mode the Agent cannot express", async () => {
-    const devinConfig = requireAcpAgent("devin");
-    const fx = fixtureEnv("devin", "fake-acp.mjs");
-    await expect(
-      createAcpAdapter(devinConfig, { env: fx.env }).start(startOptions(fx.dir, { permissionMode: "ask" })),
-    ).rejects.toMatchObject({
-      code: "unsupported",
-    });
-
     const clineConfig = requireAcpAgent("cline");
     const clineFx = fixtureEnv("cline", "fake-acp.mjs");
     await expect(
@@ -631,8 +625,16 @@ describe("ACP adapter", () => {
   });
 
   it("keeps a native slash command at byte zero and defers the one-shot library header", async () => {
-    const config = requireAcpAgent("qoder");
-    const fx = fixtureEnv(config.id, "fake-acp.mjs");
+    const config = requireAcpAgent("goose");
+    const gooseModes = JSON.stringify({
+      currentModeId: "approve",
+      availableModes: [
+        { id: "approve", name: "Approve" },
+        { id: "smart_approve", name: "Smart Approve" },
+        { id: "auto", name: "Auto" },
+      ],
+    });
+    const fx = fixtureEnv(config.id, "fake-acp.mjs", { FAKE_ACP_MODES_JSON: gooseModes });
     const session = await createAcpAdapter(config, { env: fx.env }).start(
       startOptions(fx.dir, {
         permissionMode: "ask",
@@ -1015,6 +1017,35 @@ describe("ACP adapter", () => {
     expect(failFx.inbound().map((frame) => frame.method)).toEqual(["initialize"]);
   });
 
+  const missingModel = "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M535: model not found";
+
+  it.each([
+    [missingModel, "model_unavailable"],
+    ["failed to construct executor: quota exhausted", "rate_limited"],
+    ["failed to construct executor: initialization failed", "internal"],
+    ["agent executor error: initialization failed", "internal"],
+  ])("fails agy executor notices without streaming text: %s", async (message, code) => {
+    const { session, events } = await open(requireAcpAgent("agy"), "ask", { FAKE_ACP_MESSAGE: `⚠ ${message}` });
+    await session.send(text("run"));
+    expect(await events.waitFor("error")).toMatchObject({ code, message });
+    expect(events.of("text.delta")).toHaveLength(0);
+    expect(events.of("text.done")).toHaveLength(0);
+    expect(events.of("turn.done")).toHaveLength(0);
+  });
+
+  it("rejects agy compaction on an executor construction notice", async () => {
+    const { session } = await open(requireAcpAgent("agy"), "ask", { FAKE_ACP_MESSAGE: `⚠ ${missingModel}` });
+    await expect(session.compact!()).rejects.toMatchObject({ code: "model_unavailable", message: missingModel });
+  });
+
+  it.each([missingModel, `Example: ⚠ ${missingModel}`])("streams ordinary agy text: %s", async (message) => {
+    const { session, events } = await open(requireAcpAgent("agy"), "ask", { FAKE_ACP_MESSAGE: message });
+    await session.send(text("run"));
+    expect(await events.waitFor("turn.done")).toMatchObject({ status: "completed" });
+    expect(events.of("text.delta")).toMatchObject([{ delta: message }]);
+    expect(events.of("error")).toHaveLength(0);
+  });
+
   it("derives all agy family efforts in one probe, records tier plan, and disables auto-update", async () => {
     const agyConfig = additionalAcpAgents.find(({ id }) => id === "agy");
     if (!agyConfig) throw new Error("Missing agy config");
@@ -1269,19 +1300,19 @@ describe("ACP adapter", () => {
   });
 
   it("delivers one-shot prompt fallback context (instructions + staged skills) on turn 1 for generic ACP agents only", async () => {
-    const qoderConfig = additionalAcpAgents.find(({ id }) => id === "qoder");
-    if (!qoderConfig) throw new Error("Missing qoder config");
-    const qoderModes = JSON.stringify({
-      currentModeId: "default",
+    const gooseConfig = additionalAcpAgents.find(({ id }) => id === "goose");
+    if (!gooseConfig) throw new Error("Missing goose config");
+    const gooseModes = JSON.stringify({
+      currentModeId: "approve",
       availableModes: [
-        { id: "default", name: "Default" },
+        { id: "approve", name: "Approve" },
+        { id: "smart_approve", name: "Smart Approve" },
         { id: "auto", name: "Auto" },
-        { id: "yolo", name: "Bypass Permissions" },
       ],
     });
-    const fx = fixtureEnv("qoder", "fake-acp.mjs", { FAKE_ACP_RESUME: "1", FAKE_ACP_MODES_JSON: qoderModes });
-    const libDir = join(fx.dir, "qoder-lib");
-    const adapter = createAcpAdapter(qoderConfig, { env: fx.env });
+    const fx = fixtureEnv("goose", "fake-acp.mjs", { FAKE_ACP_RESUME: "1", FAKE_ACP_MODES_JSON: gooseModes });
+    const libDir = join(fx.dir, "goose-lib");
+    const adapter = createAcpAdapter(gooseConfig, { env: fx.env });
     expect(adapter.capabilities().skillInjectionMode).toBe("prompt-fallback");
 
     const session = await adapter.start(
@@ -1455,20 +1486,20 @@ describe("ACP adapter", () => {
   });
 
   it("re-arms compact post-compaction ramulus-env reminder on generic ACP only (never agy/opencode)", async () => {
-    // 1. Generic ACP (`qoder`): turn 1 gets <ramulus-library-context>, compaction re-arms <ramulus-env-reminder>, turn 4 is clean.
-    const qoderConfig = additionalAcpAgents.find(({ id }) => id === "qoder");
-    if (!qoderConfig) throw new Error("Missing qoder config");
-    const qoderModes = JSON.stringify({
-      currentModeId: "default",
+    // 1. Generic ACP (`goose`): turn 1 gets <ramulus-library-context>, compaction re-arms <ramulus-env-reminder>, turn 4 is clean.
+    const gooseConfig = additionalAcpAgents.find(({ id }) => id === "goose");
+    if (!gooseConfig) throw new Error("Missing goose config");
+    const gooseModes = JSON.stringify({
+      currentModeId: "approve",
       availableModes: [
-        { id: "default", name: "Default" },
+        { id: "approve", name: "Approve" },
+        { id: "smart_approve", name: "Smart Approve" },
         { id: "auto", name: "Auto" },
-        { id: "yolo", name: "Bypass Permissions" },
       ],
     });
-    const fx = fixtureEnv("qoder", "fake-acp.mjs", { FAKE_ACP_RESUME: "1", FAKE_ACP_MODES_JSON: qoderModes });
-    const libDir = join(fx.dir, "qoder-compact-lib");
-    const adapter = createAcpAdapter(qoderConfig, { env: fx.env });
+    const fx = fixtureEnv("goose", "fake-acp.mjs", { FAKE_ACP_RESUME: "1", FAKE_ACP_MODES_JSON: gooseModes });
+    const libDir = join(fx.dir, "goose-compact-lib");
+    const adapter = createAcpAdapter(gooseConfig, { env: fx.env });
     const library = {
       directory: libDir,
       instructions: "Full instructions header.\nDetailed workspace rules.",
@@ -2070,11 +2101,14 @@ describe("ACP adapter", () => {
     });
     const d = await open(devin, "auto", { FAKE_ACP_MODES_JSON: devinModes });
     expect(await d.session.setPermissionMode?.("full")).toBe(true);
+    expect(await d.session.setPermissionMode?.("ask")).toBe(true);
+    expect(await d.session.setPermissionMode?.("read-only")).toBe(true);
     expect(d.fx.inbound().filter((f) => f.method === "session/set_mode")).toMatchObject([
       { params: { modeId: "smart" } },
       { params: { modeId: "bypass" } },
+      { params: { modeId: "ask" } },
+      { params: { modeId: "plan" } },
     ]);
-    await expect(d.session.setPermissionMode?.("ask")).rejects.toMatchObject({ code: "unsupported" });
   });
 
   it("applies launch-time args/env/session-meta for Grok Build, Oh My Pi, DeepSeek Harness, and OpenCode and requests relaunch on switch", async () => {
@@ -3362,12 +3396,15 @@ rl.on("line", (line) => {
     }
   });
 
-  it("advertises compact capability on agy/opencode/copilot (not gemini) and completes ACP /compact without leaking chat text", async () => {
+  it("advertises compact capability on agy/opencode/copilot/devin/kimi/goose/grok (not gemini) and completes ACP /compact without leaking chat text", async () => {
     const agyConfig = requireAcpAgent("agy");
     const copilotConfig = requireAcpAgent("copilot");
     expect(createAcpAdapter(agyConfig, { env: {} }).capabilities().compact).toBe(true);
     expect(createAcpAdapter(opencodeConfig, { env: {} }).capabilities().compact).toBe(true);
     expect(createAcpAdapter(copilotConfig, { env: {} }).capabilities().compact).toBe(true);
+    for (const id of ["devin", "kimi", "goose", "grok"] as const) {
+      expect(createAcpAdapter(requireAcpAgent(id), { env: {} }).capabilities().compact, `${id} compact`).toBe(true);
+    }
     expect(createAcpAdapter(geminiConfig, { env: {} }).capabilities().compact).toBeFalsy();
 
     const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-compact-"));
@@ -4415,6 +4452,1769 @@ rl.on("line", (line) => {
         code: "model_unavailable",
         message: "Antigravity does not support model selection over ACP",
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("streams incremental tool outputDelta, refines toolKind/input/locations on update & done, and classifies MCP/fallback tools", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-tool-stream-"));
+    try {
+      const serverPath = join(dir, "tool-stream-acp.mjs");
+      writeFileSync(
+        serverPath,
+        `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "s-tools",
+        modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] },
+      },
+    });
+  } else if (msg.method === "session/prompt") {
+    // 1. Tool with empty title & generic kind -> classified from name, streamed incrementally, refined on update + done
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-tools",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t1",
+          title: "",
+          name: "run_command",
+          kind: "other",
+          status: "pending",
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-tools",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t1",
+          status: "in_progress",
+          title: "Run tests",
+          kind: "execute",
+          rawInput: { cmd: "pnpm test" },
+          locations: [{ path: ${JSON.stringify(join(dir, "app.ts"))}, line: 12 }],
+          content: [{ type: "content", content: { type: "text", text: "line1\\n" } }],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-tools",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t1",
+          status: "in_progress",
+          content: [{ type: "content", content: { type: "text", text: "line1\\nline2\\n" } }],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-tools",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t1",
+          status: "completed",
+          rawOutput: { stdout: "line1\\nline2\\n", stderr: "warn\\n", exitCode: 0 },
+        },
+      },
+    });
+    // 2. MCP tool with structured JSON rawOutput fallback
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-tools",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t2",
+          title: "mcp__github__search_issues",
+          name: "mcp__github__search_issues",
+          kind: "other",
+          status: "completed",
+          rawOutput: { ok: true, count: 3 },
+        },
+      },
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const adapter = createAcpAdapter(opencodeConfig, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("opencode")]: serverPath },
+      });
+      const session = await adapter.start(startOptions(dir, { permissionMode: "auto" }));
+      sessions.push(session);
+      const events = new EventLog(session);
+      await session.send(text("run"));
+      await events.waitFor("turn.done");
+
+      const started = events.of("tool.started");
+      expect(started[0]).toMatchObject({ callId: "t1", toolKind: "execute", title: "run_command" });
+      expect(started[1]).toMatchObject({ callId: "t2", toolKind: "mcp", title: "mcp__github__search_issues" });
+
+      const updated = events.of("tool.updated").filter((e) => e.callId === "t1");
+      expect(updated[0]).toMatchObject({
+        title: "Run tests",
+        input: { cmd: "pnpm test" },
+        outputDelta: "line1\n",
+        locations: [{ path: "app.ts", line: 12 }],
+      });
+      expect(updated[1]).toMatchObject({
+        outputDelta: "line2\n",
+      });
+
+      const done1 = events.of("tool.done").find((e) => e.callId === "t1");
+      expect(done1).toMatchObject({
+        status: "completed",
+        exitCode: 0,
+        output: "line1\nline2\n\nwarn\n",
+        details: { toolKind: "execute", title: "Run tests", input: { cmd: "pnpm test" } },
+        locations: [{ path: "app.ts", line: 12 }],
+      });
+      const done2 = events.of("tool.done").find((e) => e.callId === "t2");
+      expect(done2?.output).toContain('"count": 3');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("wires ACP v1 systemPrompt, additionalDirectories, embeddedContext, mcpCapabilities gating, dynamic /compress, and session/close", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-v1-caps-"));
+    try {
+      const serverPath = join(dir, "v1-caps-acp.mjs");
+      const logPath = join(dir, "rpc.jsonl");
+      const textFile = join(dir, "notes.txt");
+      const binFile = join(dir, "blob.bin");
+      writeFileSync(textFile, "hello embedded file");
+      writeFileSync(binFile, Buffer.from([0x00, 0x01, 0x02, 0x03]));
+
+      writeFileSync(
+        serverPath,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(msg) + "\\n");
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: "hermes-agent", version: "1.0.3" },
+        agentCapabilities: {
+          promptCapabilities: { image: true, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: false },
+          sessionCapabilities: {
+            systemPrompt: {},
+            additionalDirectories: {},
+            close: {},
+            delete: {},
+            resume: {},
+            fork: {},
+          },
+        },
+      },
+    });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-v1",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [{ name: "compress", description: "Compress context" }],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "s-v1",
+        modes: { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }] },
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            type: "select",
+            currentValue: "m1",
+            options: [{ value: "m1", name: "Model 1" }],
+          },
+        ],
+      },
+    });
+  } else if (msg.method === "session/prompt") {
+    const promptText = (msg.params?.prompt ?? []).filter((b) => b.type === "text").map((b) => b.text).join("\\n");
+    if (promptText.startsWith("/compress")) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-v1",
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: "c-1",
+            status: "completed",
+            tokensBefore: 1000,
+            tokensAfter: 300,
+            summary: "Compressed",
+          },
+        },
+      });
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  } else if (msg.method === "session/close" || msg.method === "session/delete") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const { isolateDiscovery: _omitIsolate, ...hermesBase } = requireAcpAgent("hermes");
+      const env = { PATH: process.env.PATH, [binaryOverrideVar("hermes")]: serverPath };
+      const adapter = createAcpAdapter({ ...hermesBase, probeLogin: async () => ({ state: "ready" }) }, { env });
+
+      // 1. Dynamic capabilities reflect embeddedContext, mcpCapabilities, systemPrompt -> acp-meta, Hermes >= 1.0.2 questions, and /compress -> compact!
+      const readiness = await adapter.probe();
+      expect(readiness.capabilities).toMatchObject({
+        attachments: { images: true, files: true },
+        mcpCapabilities: { http: true, sse: false },
+        skillInjectionMode: "acp-meta",
+        compact: true,
+        questions: true,
+      });
+
+      // 2. Rejects explicit SSE MCP when agent advertises mcpCapabilities.sse = false
+      const libDir = join(dir, "lib");
+      mkdirSync(libDir, { recursive: true });
+      await expect(
+        adapter.start(
+          startOptions(dir, {
+            permissionMode: "ask",
+            library: {
+              directory: libDir,
+              guidanceScenario: "default",
+              instructions: "Follow rules",
+              skills: [],
+              hooks: [],
+              servers: [
+                {
+                  name: "legacy-sse",
+                  server: { transport: "sse", url: "https://mcp.example.com/sse", bearerTokenEnv: null },
+                },
+              ],
+            },
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "unsupported" });
+
+      // 3. Passes systemPrompt + additionalDirectories + HTTP MCP on session/new, sends embedded resource, compacts via /compress, and calls session/close!
+      writeFileSync(logPath, "");
+      const session = await adapter.start(
+        startOptions(dir, {
+          permissionMode: "ask",
+          writableRoots: ["/extra/root"],
+          library: {
+            directory: libDir,
+            guidanceScenario: "default",
+            instructions: "Follow ACP v1 rules",
+            skills: [],
+            hooks: [],
+            servers: [
+              {
+                name: "stream-http",
+                server: {
+                  transport: "http",
+                  url: "https://mcp.example.com/http",
+                  bearerTokenEnv: null,
+                  startupTimeoutSec: 20,
+                  disabledTools: ["danger"],
+                },
+              },
+            ],
+          },
+        }),
+      );
+      const events = new EventLog(session);
+      await session.send({
+        text: "inspect files",
+        mentions: [],
+        attachments: [
+          {
+            id: "att-text",
+            kind: "file",
+            name: "notes.txt",
+            mime: "text/plain",
+            size: 19,
+            sha256: "a".repeat(64),
+            filePath: textFile,
+          },
+          {
+            id: "att-bin",
+            kind: "file",
+            name: "blob.bin",
+            mime: "application/octet-stream",
+            size: 4,
+            sha256: "b".repeat(64),
+            filePath: binFile,
+          },
+        ],
+      });
+      await events.waitFor("turn.done");
+      await session.compact?.("focus on auth");
+      await session.close();
+
+      const rpcs = readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+
+      const newCall = rpcs.find((m) => m.method === "session/new");
+      expect(newCall?.params?.additionalDirectories).toEqual(["/extra/root"]);
+      expect(newCall?.params?.systemPrompt).toEqual({
+        mode: "append",
+        content: [{ type: "text", text: "Follow ACP v1 rules" }],
+      });
+      expect(newCall?.params?.mcpServers).toEqual([
+        expect.objectContaining({
+          name: "stream-http",
+          type: "http",
+          _meta: { disabledTools: ["danger"], startupTimeoutSec: 20 },
+        }),
+      ]);
+
+      const promptCalls = rpcs.filter((m) => m.method === "session/prompt");
+      const firstPromptBlocks = promptCalls[0]?.params?.prompt as Array<Record<string, unknown>>;
+      // Native systemPrompt skipped redundant turn-1 <ramulus-library-context> injection!
+      expect(String(firstPromptBlocks[0]?.text ?? "")).not.toContain("<ramulus-library-context>");
+      // Readable text file sent as native ACP embedded resource block; binary file stayed in text fallback.
+      expect(firstPromptBlocks).toContainEqual({
+        type: "resource",
+        resource: {
+          uri: expect.stringMatching(/^file:\/\/.*notes\.txt$/),
+          text: "hello embedded file",
+          mimeType: "text/plain",
+        },
+      });
+      expect(String(firstPromptBlocks[0]?.text ?? "")).toContain("blob.bin");
+
+      // Dynamic compact used discovered `/compress` command!
+      const compactBlocks = promptCalls[1]?.params?.prompt as Array<Record<string, unknown>>;
+      expect(compactBlocks[0]?.text).toBe("/compress focus on auth");
+
+      // session/close was sent on session.close()!
+      expect(rpcs.some((m) => m.method === "session/close")).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles ACP v1 plan_update/plan_removed, mode/model sync, subagent_update statuses & usage, session_message upsert, child user_message_chunk, and request-scoped elicitation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-v1-updates-"));
+    try {
+      const serverPath = join(dir, "v1-updates-acp.mjs");
+      const elicitationRepliesPath = join(dir, "elicit.json");
+      writeFileSync(
+        serverPath,
+        `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let pendingPromptId = null;
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "s-upd",
+        modes: {
+          currentModeId: "default",
+          availableModes: [
+            { id: "default", name: "Ask" },
+            { id: "autoEdit", name: "Auto" },
+            { id: "plan", name: "Plan" },
+          ],
+        },
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue: "m1",
+            options: [{ value: "m1", name: "M1" }, { value: "m2", name: "M2" }],
+          },
+          {
+            id: "thought_level",
+            name: "Effort",
+            category: "thought_level",
+            type: "select",
+            currentValue: "medium",
+            options: [{ value: "medium", name: "Medium" }, { value: "high", name: "High" }],
+          },
+        ],
+      },
+    });
+  } else if (msg.method === "session/prompt") {
+    pendingPromptId = msg.id;
+    // 1. plan_update (markdown) + plan_removed
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-upd",
+        update: {
+          sessionUpdate: "plan_update",
+          plan: { type: "markdown", planId: "p1", content: "- [x] Done step\\n- [-] Active step\\n- [ ] Todo step" },
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "s-upd", update: { sessionUpdate: "plan_removed", planId: "p1" } },
+    });
+    // 2. current_mode_update + config_option_update
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "s-upd", update: { sessionUpdate: "current_mode_update", currentModeId: "autoEdit" } },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-upd",
+        update: {
+          sessionUpdate: "config_option_update",
+          configOptions: [
+            {
+              id: "model",
+              name: "Model",
+              category: "model",
+              type: "select",
+              currentValue: "m2",
+              options: [{ value: "m1", name: "M1" }, { value: "m2", name: "M2" }],
+            },
+            {
+              id: "thought_level",
+              name: "Effort",
+              category: "thought_level",
+              type: "select",
+              currentValue: "high",
+              options: [{ value: "medium", name: "Medium" }, { value: "high", name: "High" }],
+            },
+          ],
+        },
+      },
+    });
+    // 3. subagent_update: running -> child user_message_chunk -> session_message upsert -> unknown (no reopen) -> idle error with usage
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-upd",
+        update: { sessionUpdate: "subagent_update", sessionId: "sub-1", title: "Worker", state: { state: "running" } },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sub-1",
+        update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Check auth" } },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sub-1",
+        update: { sessionUpdate: "session_message", messageId: "m-1", content: [{ type: "text", text: "Draft" }] },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "sub-1",
+        update: { sessionUpdate: "session_message", messageId: "m-1", content: [{ type: "text", text: "Final" }] },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-upd",
+        update: { sessionUpdate: "subagent_update", sessionId: "sub-1", state: { state: "unknown" } },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-upd",
+        update: {
+          sessionUpdate: "subagent_update",
+          sessionId: "sub-1",
+          state: {
+            state: "idle",
+            stopReason: "error",
+            error: { message: "Subagent crashed" },
+            usage: { inputTokens: 120, outputTokens: 45 },
+          },
+        },
+      },
+    });
+    // 4. Request-scoped elicitation/create (no sessionId, has requestId)
+    send({
+      jsonrpc: "2.0",
+      id: 77,
+      method: "elicitation/create",
+      params: {
+        requestId: "req-scope-1",
+        mode: "form",
+        message: "Confirm deploy?",
+        requestedSchema: {
+          type: "object",
+          properties: { env: { type: "string", title: "Env" } },
+          required: ["env"],
+        },
+      },
+    });
+  } else if (msg.id === 77) {
+    writeFileSync(${JSON.stringify(elicitationRepliesPath)}, JSON.stringify(msg.result));
+    send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const adapter = createAcpAdapter(geminiConfig, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("gemini")]: serverPath },
+      });
+      const session = await adapter.start(startOptions(dir, { permissionMode: "ask" }));
+      sessions.push(session);
+      const events = new EventLog(session);
+
+      await session.send(text("go"));
+      const q = await events.waitFor("question.requested");
+      await session.answer(q.requestId, { kind: "question", answers: { env: ["prod"] } });
+      await events.waitFor("turn.done");
+
+      expect(JSON.parse(readFileSync(elicitationRepliesPath, "utf8"))).toEqual({
+        action: "accept",
+        content: { env: "prod" },
+      });
+
+      const plans = events.of("plan.updated");
+      expect(plans[0]?.entries).toEqual([
+        { text: "Done step", status: "completed" },
+        { text: "Active step", status: "in_progress" },
+        { text: "Todo step", status: "pending" },
+      ]);
+      expect(plans[1]?.entries).toEqual([]);
+
+      expect(events.of("session.mode")).toContainEqual({ type: "session.mode", mode: "auto" });
+      expect(events.of("session.model")).toContainEqual({ type: "session.model", model: "m2", effort: "high" });
+
+      expect(events.of("subagent.started")).toContainEqual(
+        expect.objectContaining({ subagentId: "sub-1", prompt: "Check auth" }),
+      );
+      const subTextDone = events.of("text.done").filter((e) => e.subagentId === "sub-1");
+      expect(subTextDone).toEqual([
+        { type: "text.done", key: "sub-1:m-1:text", text: "Draft", subagentId: "sub-1" },
+        { type: "text.done", key: "sub-1:m-1:text", text: "Final", subagentId: "sub-1" },
+      ]);
+      expect(events.of("subagent.updated")).toContainEqual(
+        expect.objectContaining({ subagentId: "sub-1", status: "idle" }),
+      );
+      expect(events.of("subagent.done")).toContainEqual(
+        expect.objectContaining({
+          subagentId: "sub-1",
+          status: "failed",
+          output: "Subagent crashed",
+        }),
+      );
+      expect(events.of("usage")).toContainEqual(
+        expect.objectContaining({ scope: "turn", inputTokens: 120, outputTokens: 45 }),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("paginates listNativeSessions with scope=all (omitting cwd) and captures tool summaries during readNativeHistory replay", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-list-replay-"));
+    try {
+      const serverPath = join(dir, "list-replay-acp.mjs");
+      const listParamsPath = join(dir, "list-params.jsonl");
+      writeFileSync(
+        serverPath,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
+      },
+    });
+  } else if (msg.method === "session/list") {
+    appendFileSync(${JSON.stringify(listParamsPath)}, JSON.stringify(msg.params) + "\\n");
+    if (!msg.params.cursor) {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          sessions: [{ sessionId: "s-1", title: "First", cwd: "/repo-a", updatedAt: "2026-10-01T00:00:00Z" }],
+          nextCursor: "c-2",
+        },
+      });
+    } else {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          sessions: [{ sessionId: "s-2", title: "Second", cwd: "/repo-b", updatedAt: "2026-10-02T00:00:00Z" }],
+          // Deliberately repeat cursor to verify loop guard stops cleanly
+          nextCursor: "c-2",
+        },
+      });
+    }
+  } else if (msg.method === "session/load") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Fix bug" } },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "tc-1",
+          title: "Edit main.ts",
+          kind: "edit",
+          locations: [{ path: ${JSON.stringify(join(dir, "main.ts"))}, line: 4 }],
+          status: "in_progress",
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "tc-1",
+          status: "completed",
+          content: [{ type: "content", content: { type: "text", text: "Patched 1 line" } }],
+        },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: msg.params.sessionId,
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Fixed." } },
+      },
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const adapter = createAcpAdapter(opencodeConfig, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("opencode")]: serverPath },
+      });
+      const listed = await adapter.listNativeSessions?.(dir, { scope: "all", limit: 10 });
+      expect(listed?.map((s) => s.nativeId)).toEqual(["s-1", "s-2"]);
+
+      const reqParams = readFileSync(listParamsPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(reqParams).toHaveLength(2);
+      expect(reqParams[0]).toEqual({});
+      expect(reqParams[1]).toEqual({ cursor: "c-2" });
+
+      const turns = await adapter.readNativeHistory?.({ executor: "opencode", nativeId: "s-1" }, dir);
+      expect(turns).toHaveLength(1);
+      expect(turns?.[0]).toMatchObject({
+        userText: "Fix bug",
+        assistantText: "Fixed.",
+        tools: [
+          {
+            toolKind: "edit",
+            title: "Edit main.ts",
+            status: "completed",
+            files: ["main.ts"],
+            outputPreview: "Patched 1 line",
+          },
+        ],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("verifies per-agent ACP fixes: Kiro v3 live-first full mode, Grok --plugin-dir before stdio & resume _meta.rules, Copilot --add-dir, DeepSeek Harness read-only/ask switch, OpenCode discovery/auth, and Agy readNativeHistoryPage", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-per-agent-"));
+    try {
+      // 1. Honest skillInjectionMode, nativeSubagents, dynamicModelEffortOptions & selectConfig id="model" fallback
+      const agyCfg = requireAcpAgent("agy");
+      const grokCfg = requireAcpAgent("grok");
+      const copilotCfg = requireAcpAgent("copilot");
+      const clineCfg = requireAcpAgent("cline");
+      const kiroCfg = requireAcpAgent("kiro");
+      const dshCfg = requireAcpAgent("deepseek-harness");
+
+      expect(acpCapabilities(agyCfg).skillInjectionMode).toBe("acp-meta");
+      expect(acpCapabilities(grokCfg).skillInjectionMode).toBe("acp-meta");
+      expect(acpCapabilities(grokCfg).nativeSubagents).toBe(true);
+      expect(acpCapabilities(copilotCfg).skillInjectionMode).toBe("native-root");
+      expect(acpCapabilities(copilotCfg).nativeSubagents).toBe(true);
+      expect(acpCapabilities(opencodeConfig).skillInjectionMode).toBe("native-config");
+      expect(acpCapabilities(geminiConfig).skillInjectionMode).toBe("isolated-home");
+      expect(geminiConfig.dynamicModelEffortOptions).toBe(true);
+      expect(copilotCfg.dynamicModelEffortOptions).toBe(true);
+      expect(clineCfg.dynamicModelEffortOptions).toBe(true);
+      expect(
+        selectConfig(
+          [{ id: "model", name: "Model", type: "select", currentValue: "m1", options: [{ value: "m1", name: "M1" }] }],
+          "model",
+        )?.id,
+      ).toBe("model");
+
+      // 2. Kiro v3 live-first full mode (avoids --trust-all-tools when trust-all advertised; falls back cleanly when absent)
+      const kiroArgLog = join(dir, "kiro-args.jsonl");
+      const kiroServer = join(dir, "kiro-acp.mjs");
+      writeFileSync(
+        kiroServer,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(kiroArgLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { delete: {} } } } });
+  } else if (msg.method === "session/new") {
+    const modes = process.env.KIRO_ADVERTISE_TRUST_ALL === "1"
+      ? [{ id: "default", name: "Default" }, { id: "trust-all", name: "Trust All" }]
+      : [{ id: "default", name: "Default" }];
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "kiro-s1", modes: { currentModeId: "default", availableModes: modes } } });
+  } else if (msg.method === "session/set_mode" || msg.method === "session/delete") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const kiroV3Adapter = createAcpAdapter(kiroCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("kiro")]: kiroServer, KIRO_ADVERTISE_TRUST_ALL: "1" },
+      });
+      const kiroV3Session = await kiroV3Adapter.start(startOptions(dir, { permissionMode: "full" }));
+      sessions.push(kiroV3Session);
+      const kiroV3Calls = readFileSync(kiroArgLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as string[]);
+      expect(kiroV3Calls).toHaveLength(1);
+      expect(kiroV3Calls[0]).not.toContain("--trust-all-tools");
+      await kiroV3Session.close();
+
+      writeFileSync(kiroArgLog, "");
+      const kiroFallbackAdapter = createAcpAdapter(kiroCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("kiro")]: kiroServer, KIRO_ADVERTISE_TRUST_ALL: "0" },
+      });
+      const kiroFallbackSession = await kiroFallbackAdapter.start(startOptions(dir, { permissionMode: "full" }));
+      sessions.push(kiroFallbackSession);
+      const kiroFbCalls = readFileSync(kiroArgLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as string[]);
+      expect(kiroFbCalls).toHaveLength(2);
+      expect(kiroFbCalls[0]).not.toContain("--trust-all-tools");
+      expect(kiroFbCalls[1]).toContain("--trust-all-tools");
+      await kiroFallbackSession.close();
+
+      // 3. Grok: passes --plugin-dir BEFORE stdio and sends _meta.rules on session/resume
+      const grokLog = join(dir, "grok-log.jsonl");
+      const grokServer = join(dir, "grok-acp.mjs");
+      writeFileSync(
+        grokServer,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(grokLog)}, JSON.stringify({ argv: process.argv.slice(2) }) + "\\n");
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(grokLog)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: 1, agentInfo: { name: "grok-build", version: "1.0.0" }, agentCapabilities: { sessionCapabilities: { resume: {} } } },
+    });
+  } else if (msg.method === "session/resume") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: msg.params.sessionId } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const grokLibDir = join(dir, "grok-lib");
+      mkdirSync(grokLibDir, { recursive: true });
+      const grokAdapter = createAcpAdapter(grokCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("grok")]: grokServer },
+      });
+      const grokSession = await grokAdapter.resume(
+        { executor: "grok", nativeId: "g-sess-1" },
+        startOptions(dir, {
+          permissionMode: "auto",
+          library: {
+            directory: grokLibDir,
+            guidanceScenario: "default",
+            instructions: "Grok standing rules",
+            skills: [],
+            servers: [],
+            hooks: [
+              {
+                id: "g-hook-id",
+                hook: {
+                  kind: "hook",
+                  name: "g-hook",
+                  event: "before-tool",
+                  matcher: "shell",
+                  command: "echo ok",
+                  timeout: 10,
+                },
+              },
+            ],
+          },
+        }),
+      );
+      sessions.push(grokSession);
+      const grokEntries = readFileSync(grokLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { argv?: string[]; method?: string; params?: Record<string, unknown> });
+      const grokArgv = grokEntries.find((e) => e.argv)?.argv ?? [];
+      expect(grokArgv.indexOf("--plugin-dir")).toBeGreaterThanOrEqual(0);
+      expect(grokArgv.indexOf("--plugin-dir")).toBeLessThan(grokArgv.indexOf("stdio"));
+      const grokResume = grokEntries.find((e) => e.method === "session/resume");
+      expect((grokResume?.params?._meta as Record<string, unknown>)?.rules).toContain("Grok standing rules");
+      await grokSession.close();
+
+      // 4. Copilot: passes --add-dir for library dir & writableRoots and avoids duplicating skills manifest on turn 1
+      const copilotLog = join(dir, "copilot-log.jsonl");
+      const copilotServer = join(dir, "copilot-acp.mjs");
+      writeFileSync(
+        copilotServer,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(copilotLog)}, JSON.stringify({ argv: process.argv.slice(2) }) + "\\n");
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(copilotLog)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "cp-s1",
+        configOptions: [
+          {
+            id: "allow_all",
+            name: "Allow All",
+            type: "select",
+            currentValue: "auto",
+            options: [
+              { value: "off", name: "Off" },
+              { value: "auto", name: "Auto" },
+              { value: "on", name: "On" },
+            ],
+          },
+        ],
+      },
+    });
+  } else if (msg.method === "session/prompt") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const copilotLibDir = join(dir, "copilot-lib");
+      mkdirSync(copilotLibDir, { recursive: true });
+      const copilotAdapter = createAcpAdapter(copilotCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("copilot")]: copilotServer },
+      });
+      const copilotSession = await copilotAdapter.start(
+        startOptions(dir, {
+          permissionMode: "auto",
+          writableRoots: ["/extra/copilot-root"],
+          library: {
+            directory: copilotLibDir,
+            guidanceScenario: "default",
+            instructions: "Copilot concise instructions",
+            skills: [
+              {
+                kind: "skill",
+                name: "review-code",
+                source: "library",
+                description: "Review code carefully",
+                text: "# Review Code",
+              },
+            ],
+            servers: [],
+            hooks: [],
+            subagents: [{ name: "reviewer", description: "Reviewer", text: "# Reviewer" }],
+          },
+        }),
+      );
+      sessions.push(copilotSession);
+      const copilotEvents = new EventLog(copilotSession);
+      await copilotSession.send(text("hello"));
+      await copilotEvents.waitFor("turn.done");
+      const copilotEntries = readFileSync(copilotLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { argv?: string[]; method?: string; params?: Record<string, unknown> });
+      const copilotArgv = copilotEntries.find((e) => e.argv)?.argv ?? [];
+      expect(copilotArgv).toContain("--add-dir");
+      expect(copilotArgv).toContain(copilotLibDir);
+      expect(copilotArgv).toContain("/extra/copilot-root");
+      const copilotPrompt = copilotEntries.find((e) => e.method === "session/prompt");
+      const copilotPromptText = String(
+        (copilotPrompt?.params?.prompt as Array<{ text?: string }> | undefined)?.[0]?.text ?? "",
+      );
+      expect(copilotPromptText).toContain("Copilot concise instructions");
+      expect(copilotPromptText).not.toContain("review-code");
+      await copilotSession.close();
+
+      // 5. DeepSeek Harness: switching read-only <-> ask does not force process restart; switching to full does
+      const dshServer = join(dir, "dsh-acp.mjs");
+      writeFileSync(
+        dshServer,
+        `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "dsh-s1" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const dshAdapter = createAcpAdapter(dshCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("deepseek-harness")]: dshServer },
+      });
+      const dshSession = await dshAdapter.start(startOptions(dir, { permissionMode: "read-only" }));
+      sessions.push(dshSession);
+      expect(await dshSession.setPermissionMode?.("ask")).toBe(true);
+      expect(await dshSession.setPermissionMode?.("read-only")).toBe(true);
+      expect(await dshSession.setPermissionMode?.("full")).toBe(false);
+      await dshSession.close();
+
+      // 5. OpenCode discovery disables user MCP servers in OPENCODE_CONFIG_CONTENT, and disk multi-account preserves real IDs
+      const ocHome = join(dir, "oc-home");
+      mkdirSync(join(ocHome, ".config", "opencode"), { recursive: true });
+      mkdirSync(join(ocHome, ".local", "share", "opencode"), { recursive: true });
+      writeFileSync(
+        join(ocHome, ".config", "opencode", "opencode.json"),
+        JSON.stringify({ mcp: { slowServer: { type: "local", command: ["npx", "slow"] } } }),
+      );
+      const ocDiscEnv = await acpCatalogEnvironment("opencode", join(dir, "oc-disc"), {
+        HOME: ocHome,
+        XDG_CONFIG_HOME: join(ocHome, ".config"),
+      });
+      expect(JSON.parse(ocDiscEnv.OPENCODE_CONFIG_CONTENT!)).toMatchObject({
+        mcp: { slowServer: { enabled: false } },
+      });
+
+      writeFileSync(
+        join(ocHome, ".local", "share", "opencode", "auth.json"),
+        JSON.stringify({
+          openai: {
+            accounts: [
+              { id: "acct-personal", type: "oauth", access: "tok-1", email: "a@example.com", active: true },
+              { id: "acct-work", type: "oauth", access: "tok-2", email: "b@example.com", active: false },
+            ],
+          },
+        }),
+      );
+      const ocAuthReport = await opencodeConfig.probeLogin?.("opencode", {
+        HOME: ocHome,
+        XDG_DATA_HOME: join(ocHome, ".local", "share"),
+        XDG_CONFIG_HOME: join(ocHome, ".config"),
+      });
+      expect(ocAuthReport?.auth?.canSwitchAccount).toBe(true);
+      expect(ocAuthReport?.auth?.accounts.map((a) => a.id)).toEqual(["acct-personal", "acct-work"]);
+
+      // 6. Antigravity exposes readNativeHistoryPage wrapping disk history
+      const agyHome = join(dir, "agy-hist-home");
+      const agySessId = "12345678-1234-4123-8123-1234567890ab";
+      const agyLogs = join(agyHome, ".gemini", "antigravity-cli", "brain", agySessId, ".system_generated", "logs");
+      mkdirSync(agyLogs, { recursive: true });
+      writeFileSync(
+        join(agyLogs, "transcript.jsonl"),
+        `${[
+          JSON.stringify({
+            source: "USER_EXPLICIT",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: "2026-12-06T10:00:00Z",
+            content: "<USER_REQUEST>\nTurn 1\n</USER_REQUEST>",
+          }),
+          JSON.stringify({
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Reply 1",
+          }),
+          JSON.stringify({
+            source: "USER_EXPLICIT",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: "2026-12-06T10:01:00Z",
+            content: "<USER_REQUEST>\nTurn 2\n</USER_REQUEST>",
+          }),
+          JSON.stringify({
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Reply 2",
+          }),
+        ].join("\n")}\n`,
+      );
+      const agyHistAdapter = createAcpAdapter(agyCfg, {
+        env: { PATH: "/nonexistent", HOME: agyHome },
+      });
+      const agyPage = await agyHistAdapter.readNativeHistoryPage?.({ executor: "agy", nativeId: agySessId }, dir, {
+        limit: 1,
+      });
+      expect(agyPage).toMatchObject({
+        totalTurns: 2,
+        hasMore: true,
+        turns: [expect.objectContaining({ turnIndex: 2, userText: "Turn 2", assistantText: "Reply 2" })],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces read-only parity and combined permissionConfigOption/launchMode + wire mode switching for Kimi, Cline, OMP, and OpenCode", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-mode-parity-"));
+    try {
+      // 1. Kimi: read-only -> plan, ask -> default, auto -> auto, full -> yolo (and graceful fallback without plan)
+      const kimiCfg = requireAcpAgent("kimi");
+      const kimiModes = JSON.stringify({
+        currentModeId: "default",
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "plan", name: "Plan" },
+          { id: "auto", name: "Auto" },
+          { id: "yolo", name: "YOLO" },
+        ],
+      });
+      const kimiRun = await open(kimiCfg, "read-only", { FAKE_ACP_MODES_JSON: kimiModes });
+      expect(await kimiRun.session.setPermissionMode?.("ask")).toBe(true);
+      expect(await kimiRun.session.setPermissionMode?.("auto")).toBe(true);
+      expect(await kimiRun.session.setPermissionMode?.("full")).toBe(true);
+      expect(kimiRun.fx.inbound().filter((f) => f.method === "session/set_mode")).toMatchObject([
+        { params: { modeId: "plan" } },
+        { params: { modeId: "default" } },
+        { params: { modeId: "auto" } },
+        { params: { modeId: "yolo" } },
+      ]);
+      const kimiOldModes = JSON.stringify({
+        currentModeId: "auto",
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "auto", name: "Auto" },
+          { id: "yolo", name: "YOLO" },
+        ],
+      });
+      const kimiOld = await open(kimiCfg, "read-only", { FAKE_ACP_MODES_JSON: kimiOldModes });
+      expect(kimiOld.fx.inbound().filter((f) => f.method === "session/set_mode")).toMatchObject([
+        { params: { modeId: "default" } },
+      ]);
+
+      // 2. Cline: applies BOTH auto_approve boolean AND plan/act modes, and reverse-maps plan + auto_approve:false -> read-only
+      const clineServer = join(dir, "cline-modes-acp.mjs");
+      const clineLog = join(dir, "cline-modes.jsonl");
+      writeFileSync(
+        clineServer,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let autoApprove = false;
+let modeId = "act";
+const opts = () => [{ id: "auto_approve", name: "Auto-approve", type: "boolean", currentValue: autoApprove }];
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(clineLog)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "cline-s1",
+        modes: { currentModeId: modeId, availableModes: [{ id: "plan", name: "Plan" }, { id: "act", name: "Act" }] },
+        configOptions: opts(),
+      },
+    });
+  } else if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId === "auto_approve") autoApprove = Boolean(msg.params.value);
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+  } else if (msg.method === "session/set_mode") {
+    modeId = msg.params?.modeId || modeId;
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else if (msg.method === "session/prompt") {
+    // Emit live mode/config transitions to test reverse mapping:
+    // (1) switch to act + auto_approve:false -> "ask"
+    modeId = "act";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cline-s1", update: { sessionUpdate: "current_mode_update", currentModeId: "act" } } });
+    // (2) toggle auto_approve:true while in act -> "full"
+    autoApprove = true;
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cline-s1", update: { sessionUpdate: "config_option_update", configOptions: opts() } } });
+    // (3) switch to plan while auto_approve:true -> "read-only"
+    modeId = "plan";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cline-s1", update: { sessionUpdate: "current_mode_update", currentModeId: "plan" } } });
+    // (4) toggle auto_approve:false while in plan -> stays "read-only" (must NOT misreport "ask"!)
+    autoApprove = false;
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cline-s1", update: { sessionUpdate: "config_option_update", configOptions: opts() } } });
+    // (5) toggle auto_approve:true then switch plan -> act -> "full"
+    autoApprove = true;
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cline-s1", update: { sessionUpdate: "config_option_update", configOptions: opts() } } });
+    modeId = "act";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "cline-s1", update: { sessionUpdate: "current_mode_update", currentModeId: "act" } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const clineAdapter = createAcpAdapter(requireAcpAgent("cline"), {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("cline")]: clineServer },
+      });
+      const clineSession = await clineAdapter.start(startOptions(dir, { permissionMode: "read-only" }));
+      sessions.push(clineSession);
+      const clineEvents = new EventLog(clineSession);
+      expect(await clineSession.setPermissionMode?.("full")).toBe(true);
+      expect(await clineSession.setPermissionMode?.("ask")).toBe(true);
+      expect(await clineSession.setPermissionMode?.("read-only")).toBe(true);
+      expect(await clineSession.setPermissionMode?.("full")).toBe(true);
+      expect(await clineSession.setPermissionMode?.("read-only")).toBe(true);
+      await clineSession.send(text("check-reverse-map"));
+      await clineEvents.waitFor("turn.done");
+
+      const clineRpcs = readFileSync(clineLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { method: string; params?: Record<string, unknown> })
+        .filter((r) => r.method === "session/set_mode" || r.method === "session/set_config_option");
+      expect(clineRpcs).toEqual([
+        // start(read-only): auto_approve already false, switches mode act -> plan
+        { method: "session/set_mode", params: { sessionId: "cline-s1", modeId: "plan" } },
+        // read-only -> full: BOTH auto_approve:true AND modeId:act
+        {
+          method: "session/set_config_option",
+          params: { sessionId: "cline-s1", configId: "auto_approve", type: "boolean", value: true },
+        },
+        { method: "session/set_mode", params: { sessionId: "cline-s1", modeId: "act" } },
+        // full -> ask: auto_approve:false (mode already act)
+        {
+          method: "session/set_config_option",
+          params: { sessionId: "cline-s1", configId: "auto_approve", type: "boolean", value: false },
+        },
+        // ask -> read-only: modeId:plan (auto_approve already false)
+        { method: "session/set_mode", params: { sessionId: "cline-s1", modeId: "plan" } },
+        // read-only -> full: BOTH auto_approve:true AND modeId:act
+        {
+          method: "session/set_config_option",
+          params: { sessionId: "cline-s1", configId: "auto_approve", type: "boolean", value: true },
+        },
+        { method: "session/set_mode", params: { sessionId: "cline-s1", modeId: "act" } },
+        // full -> read-only: BOTH auto_approve:false AND modeId:plan
+        {
+          method: "session/set_config_option",
+          params: { sessionId: "cline-s1", configId: "auto_approve", type: "boolean", value: false },
+        },
+        { method: "session/set_mode", params: { sessionId: "cline-s1", modeId: "plan" } },
+      ]);
+      // Notice step (4) plan + auto_approve:false did NOT emit "ask"!
+      expect(clineEvents.of("session.mode").map((e) => e.mode)).toEqual(["ask", "full", "read-only", "full"]);
+      await clineSession.close();
+
+      // 3. Oh My Pi: read-only uses --approval-mode=always-ask + wire mode `plan`, and switches read-only <-> ask LIVE
+      const ompModes = JSON.stringify({
+        currentModeId: "default",
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "plan", name: "Plan" },
+        ],
+      });
+      const ompRo = await open(requireAcpAgent("omp"), "read-only", { FAKE_ACP_MODES_JSON: ompModes });
+      expect(ompRo.fx.argv()).toEqual(["acp", "--approval-mode=always-ask"]);
+      expect(await ompRo.session.setPermissionMode?.("ask")).toBe(true);
+      expect(await ompRo.session.setPermissionMode?.("read-only")).toBe(true);
+      expect(await ompRo.session.setPermissionMode?.("auto")).toBe(false);
+      expect(ompRo.fx.inbound().filter((f) => f.method === "session/set_mode")).toMatchObject([
+        { params: { modeId: "plan" } },
+        { params: { modeId: "default" } },
+        { params: { modeId: "plan" } },
+      ]);
+
+      // 4. OpenCode: omits session.modes and uses configOptions[category="mode"] (`build` / `plan`) + live read-only <-> ask
+      const ocServer = join(dir, "opencode-mode-opt-acp.mjs");
+      const ocLog = join(dir, "opencode-mode-opt.jsonl");
+      writeFileSync(
+        ocServer,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(ocLog)}, JSON.stringify({ env: process.env.OPENCODE_CONFIG_CONTENT ?? null }) + "\\n");
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let modeVal = "build";
+const opts = () => [{
+  id: "mode",
+  name: "Mode",
+  category: "mode",
+  type: "select",
+  currentValue: modeVal,
+  options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }],
+}];
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(ocLog)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "oc-s1", configOptions: opts() } });
+  } else if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId === "mode") modeVal = String(msg.params.value);
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+  } else if (msg.method === "session/prompt") {
+    modeVal = "build";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "oc-s1", update: { sessionUpdate: "config_option_update", configOptions: opts() } } });
+    modeVal = "plan";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "oc-s1", update: { sessionUpdate: "config_option_update", configOptions: opts() } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const ocAdapter = createAcpAdapter(opencodeConfig, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("opencode")]: ocServer },
+      });
+      const ocSession = await ocAdapter.start(startOptions(dir, { permissionMode: "read-only" }));
+      sessions.push(ocSession);
+      const ocEvents = new EventLog(ocSession);
+      expect(await ocSession.setPermissionMode?.("ask")).toBe(true);
+      expect(await ocSession.setPermissionMode?.("read-only")).toBe(true);
+      expect(await ocSession.setPermissionMode?.("auto")).toBe(false);
+      expect(await ocSession.setPermissionMode?.("full")).toBe(false);
+      await ocSession.send(text("check-mode-update"));
+      await ocEvents.waitFor("turn.done");
+
+      const ocEntries = readFileSync(ocLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { env?: string | null; method?: string; params?: Record<string, unknown> });
+      expect(JSON.parse(ocEntries.find((e) => "env" in e)?.env ?? "{}")).toEqual({ permission: "ask" });
+      expect(ocEntries.filter((e) => e.method === "session/set_mode")).toHaveLength(0);
+      expect(ocEntries.filter((e) => e.method === "session/set_config_option").map((e) => e.params)).toEqual([
+        { sessionId: "oc-s1", configId: "mode", value: "plan" },
+        { sessionId: "oc-s1", configId: "mode", value: "build" },
+        { sessionId: "oc-s1", configId: "mode", value: "plan" },
+      ]);
+      expect(ocEvents.of("session.mode").map((e) => e.mode)).toEqual(["ask", "read-only"]);
+      await ocSession.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("wires native CLI library staging and writableRoots for OMP, Qoder, and CodeBuddy without duplicating turn-1 instructions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-native-stage-"));
+    try {
+      const ompCfg = requireAcpAgent("omp");
+      const qoderCfg = requireAcpAgent("qoder");
+      const codebuddyCfg = requireAcpAgent("codebuddy");
+      expect(acpCapabilities(ompCfg).skillInjectionMode).toBe("native-flag");
+      expect(acpCapabilities(qoderCfg)).toMatchObject({ skillInjectionMode: "native-root", nativeSubagents: true });
+      expect(acpCapabilities(codebuddyCfg)).toMatchObject({ skillInjectionMode: "native-root", nativeSubagents: true });
+
+      const makeMockServer = (logPath: string, opts?: { additionalDirectories?: boolean }) => {
+        const script = join(dir, `srv-${Math.random().toString(36).slice(2, 8)}.mjs`);
+        writeFileSync(
+          script,
+          `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ argv: process.argv.slice(2), skillsDir: process.env.RAMULUS_SKILLS_DIR ?? null }) + "\\n");
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: {
+          sessionCapabilities: {
+            delete: {},
+            systemPrompt: {},
+            ${opts?.additionalDirectories ? "additionalDirectories: {}," : ""}
+          },
+        },
+      },
+    });
+  } else if (msg.method === "session/new") {
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s-1",
+        update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "skill:probe-skill", description: "Probe" }] },
+      },
+    });
+    send({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {
+        sessionId: "s-1",
+        modes: {
+          currentModeId: "default",
+          availableModes: [
+            { id: "default", name: "Default" },
+            { id: "auto", name: "Auto" },
+            { id: "plan", name: "Plan" },
+            { id: "yolo", name: "YOLO" },
+          ],
+        },
+      },
+    });
+  } else if (msg.method === "session/set_mode") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  } else if (msg.method === "session/prompt") {
+    const promptText = msg.params?.prompt?.[0]?.text ?? "";
+    if (promptText === "compact-now") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s-1",
+          update: { sessionUpdate: "compaction_update", compactionId: "c-1", status: "completed", tokensBefore: 5000, tokensAfter: 1000 },
+        },
+      });
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  } else if (msg.method === "session/delete") {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+          { mode: 0o755 },
+        );
+        return script;
+      };
+
+      const baseLib = (libDir: string) => ({
+        directory: libDir,
+        guidanceScenario: "default" as const,
+        instructions: "Standing native instructions.",
+        l0Bootstrap: "L0 bootstrap.",
+        skills: [
+          {
+            kind: "skill" as const,
+            name: "ramulus-core",
+            source: "builtin" as const,
+            description: "Core CLI",
+            text: "# Core",
+          },
+          {
+            kind: "skill" as const,
+            name: "probe-skill",
+            source: "library" as const,
+            description: "Probe skill",
+            text: "# Probe",
+          },
+        ],
+        subagents: [{ name: "reviewer", description: "Reviewer", text: "# Reviewer" }],
+        hooks: [
+          {
+            id: "h-1",
+            hook: {
+              kind: "hook" as const,
+              name: "guard",
+              event: "before-tool" as const,
+              matcher: "shell",
+              command: "echo ok",
+              timeout: 10,
+            },
+          },
+        ],
+        servers: [],
+      });
+
+      // 1. OMP: --append-system-prompt=<file>, --skill=<dir>, --add-dir=<root>, clean turn 1 & post-compaction, listCommands stages skills
+      const ompLog = join(dir, "omp.jsonl");
+      const ompSrv = makeMockServer(ompLog);
+      const ompLibDir = join(dir, "omp-lib");
+      const ompAdapter = createAcpAdapter(ompCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("omp")]: ompSrv },
+      });
+      const ompSession = await ompAdapter.start(
+        startOptions(dir, {
+          permissionMode: "ask",
+          writableRoots: ["/extra/omp-root"],
+          library: { ...baseLib(ompLibDir), hooks: [] },
+        }),
+      );
+      sessions.push(ompSession);
+      const ompEvents = new EventLog(ompSession);
+      await ompSession.send(text("compact-now"));
+      await EventLog.until(() => ompEvents.of("turn.done").length >= 1);
+      await ompSession.send(text("after-compact"));
+      await EventLog.until(() => ompEvents.of("turn.done").length >= 2);
+      const ompEntries = readFileSync(ompLog, "utf8")
+        .trim()
+        .split("\n")
+        .map(
+          (l) =>
+            JSON.parse(l) as { argv?: string[]; skillsDir?: string; method?: string; params?: Record<string, unknown> },
+        );
+      const ompLaunch = ompEntries.find((e) => e.argv)!;
+      expect(ompLaunch.argv).toContain("--add-dir=/extra/omp-root");
+      expect(ompLaunch.argv).toContain(`--append-system-prompt=${join(ompLibDir, "instructions.md")}`);
+      expect(ompLaunch.argv).toContain(`--skill=${join(ompLibDir, "skills", "ramulus-env")}`);
+      expect(ompLaunch.argv).toContain(`--skill=${join(ompLibDir, "skills", "probe-skill")}`);
+      expect(ompLaunch.skillsDir).toBe(join(ompLibDir, "skills"));
+      // Must NOT duplicate systemPrompt over ACP or turn-1/post-compaction user text!
+      expect(ompEntries.find((e) => e.method === "session/new")?.params?.systemPrompt).toBeUndefined();
+      const ompPrompts = ompEntries
+        .filter((e) => e.method === "session/prompt")
+        .map((e) => (e.params?.prompt as Array<{ text?: string }>)?.[0]?.text);
+      expect(ompPrompts).toEqual(["compact-now", "after-compact"]);
+      await ompSession.close();
+
+      writeFileSync(ompLog, "");
+      const ompCmds = await ompAdapter.listCommands?.(dir, { library: { ...baseLib(ompLibDir), hooks: [] } });
+      expect(ompCmds?.some((c) => c.name === "probe-skill")).toBe(true);
+      const ompCmdArgv = (JSON.parse(readFileSync(ompLog, "utf8").trim().split("\n")[0]!) as { argv: string[] }).argv;
+      expect(ompCmdArgv).toContain(`--skill=${join(ompLibDir, "skills", "probe-skill")}`);
+
+      // 2. Qoder: --plugin-dir, --append-system-prompt, --settings, ACP additionalDirectories, no turn-1/compaction fallback
+      const qoderLog = join(dir, "qoder.jsonl");
+      const qoderSrv = makeMockServer(qoderLog, { additionalDirectories: true });
+      const qoderLibDir = join(dir, "qoder-lib");
+      const qoderAdapter = createAcpAdapter(qoderCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("qoder")]: qoderSrv },
+      });
+      const qoderSession = await qoderAdapter.start(
+        startOptions(dir, {
+          permissionMode: "auto",
+          writableRoots: ["/extra/qoder-root"],
+          library: baseLib(qoderLibDir),
+        }),
+      );
+      sessions.push(qoderSession);
+      const qoderEvents = new EventLog(qoderSession);
+      await qoderSession.send(text("compact-now"));
+      await EventLog.until(() => qoderEvents.of("turn.done").length >= 1);
+      await qoderSession.send(text("after-compact"));
+      await EventLog.until(() => qoderEvents.of("turn.done").length >= 2);
+      const qoderEntries = readFileSync(qoderLog, "utf8")
+        .trim()
+        .split("\n")
+        .map(
+          (l) =>
+            JSON.parse(l) as { argv?: string[]; skillsDir?: string; method?: string; params?: Record<string, unknown> },
+        );
+      const qoderLaunch = qoderEntries.find((e) => e.argv)!;
+      expect(qoderLaunch.argv).toContain("--plugin-dir");
+      expect(qoderLaunch.argv).toContain(join(qoderLibDir, "plugin"));
+      expect(qoderLaunch.argv).toContain("--append-system-prompt");
+      expect(qoderLaunch.argv).toContain("Standing native instructions.");
+      expect(qoderLaunch.argv).toContain("--settings");
+      expect(qoderLaunch.argv).toContain(join(qoderLibDir, "settings.json"));
+      expect(qoderLaunch.argv).not.toContain("--add-dir");
+      const qoderNew = qoderEntries.find((e) => e.method === "session/new");
+      expect(qoderNew?.params?.additionalDirectories).toEqual(["/extra/qoder-root"]);
+      expect(qoderNew?.params?.systemPrompt).toBeUndefined();
+      const qoderPrompts = qoderEntries
+        .filter((e) => e.method === "session/prompt")
+        .map((e) => (e.params?.prompt as Array<{ text?: string }>)?.[0]?.text);
+      expect(qoderPrompts).toEqual(["compact-now", "after-compact"]);
+      await qoderSession.close();
+
+      writeFileSync(qoderLog, "");
+      await qoderAdapter.listCommands?.(dir, { library: baseLib(qoderLibDir) });
+      const qoderCmdArgv = (JSON.parse(readFileSync(qoderLog, "utf8").trim().split("\n")[0]!) as { argv: string[] })
+        .argv;
+      expect(qoderCmdArgv).toContain("--plugin-dir");
+      expect(qoderCmdArgv).toContain(join(qoderLibDir, "plugin"));
+
+      // 3. CodeBuddy: --add-dir for writableRoots + --plugin-dir + --append-system-prompt + --settings, clean turn 1
+      const cbLog = join(dir, "cb.jsonl");
+      const cbSrv = makeMockServer(cbLog);
+      const cbLibDir = join(dir, "cb-lib");
+      const cbAdapter = createAcpAdapter(codebuddyCfg, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("codebuddy")]: cbSrv },
+      });
+      const cbSession = await cbAdapter.start(
+        startOptions(dir, {
+          permissionMode: "ask",
+          writableRoots: ["/extra/cb-root"],
+          library: baseLib(cbLibDir),
+        }),
+      );
+      sessions.push(cbSession);
+      const cbEvents = new EventLog(cbSession);
+      await cbSession.send(text("hello-cb"));
+      await cbEvents.waitFor("turn.done");
+      const cbEntries = readFileSync(cbLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { argv?: string[]; method?: string; params?: Record<string, unknown> });
+      const cbArgv = cbEntries.find((e) => e.argv)!.argv!;
+      expect(cbArgv).toContain("--add-dir");
+      expect(cbArgv).toContain("/extra/cb-root");
+      expect(cbArgv).toContain("--plugin-dir");
+      expect(cbArgv).toContain(join(cbLibDir, "plugin"));
+      expect(cbArgv).toContain("--append-system-prompt");
+      expect(cbArgv).toContain("Standing native instructions.");
+      expect(cbArgv).toContain("--settings");
+      expect(cbArgv).toContain(join(cbLibDir, "settings.json"));
+      const cbPrompt = cbEntries.find((e) => e.method === "session/prompt");
+      expect((cbPrompt?.params?.prompt as Array<{ text?: string }>)?.[0]?.text).toBe("hello-cb");
+      await cbSession.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("flattens and selects grouped model configOptions for DeepSeek Harness cleanly", async () => {
+    const groupedConfigOptions = [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select" as const,
+        currentValue: '["deepseek-official","deepseek-v4-flash"]',
+        options: [
+          {
+            group: "deepseek-official",
+            name: "DeepSeek",
+            options: [{ value: '["deepseek-official","deepseek-v4-flash"]', name: "deepseek-v4-flash" }],
+          },
+          {
+            group: "magpie-responses",
+            name: "Magpie · Responses",
+            options: [{ value: '["magpie-responses","auto/gpt-6-luna"]', name: "auto-gpt-6-luna · routing group" }],
+          },
+          {
+            group: "magpie",
+            name: "Magpie",
+            options: [{ value: '["magpie","claude/claude-opus-5-5"]', name: "Claude Opus 5.5 · Claude Code" }],
+          },
+          {
+            group: "magpie-anthropic",
+            name: "Magpie · Anthropic",
+            options: [
+              { value: '["magpie-anthropic","auto/claude-opus-5-5"]', name: "Claude Opus 5.5 · routing group" },
+            ],
+          },
+        ],
+      },
+      {
+        id: "reasoning_effort",
+        name: "Reasoning effort",
+        category: "thought_level",
+        type: "select" as const,
+        currentValue: "high",
+        options: [
+          { value: "off", name: "Off" },
+          { value: "low", name: "Low" },
+          { value: "high", name: "High" },
+          { value: "max", name: "Max" },
+        ],
+      },
+    ];
+
+    const catalog = acpCatalogWithDetails(groupedConfigOptions, {});
+    expect(catalog.hasThoughtLevel).toBe(true);
+    expect(catalog.models.map((m) => m.id)).toEqual([
+      '["deepseek-official","deepseek-v4-flash"]',
+      '["magpie-responses","auto/gpt-6-luna"]',
+      '["magpie","claude/claude-opus-5-5"]',
+      '["magpie-anthropic","auto/claude-opus-5-5"]',
+    ]);
+    expect(catalog.models[0]).toMatchObject({
+      id: '["deepseek-official","deepseek-v4-flash"]',
+      label: "deepseek-v4-flash",
+      efforts: ["off", "low", "high", "max"],
+      defaultEffort: "high",
+      isDefault: true,
+    });
+
+    // Live session selection across grouped model choices + reasoning_effort
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-dsh-grouped-"));
+    try {
+      const logPath = join(dir, "dsh-grouped.jsonl");
+      const serverPath = join(dir, "dsh-grouped-acp.mjs");
+      writeFileSync(
+        serverPath,
+        `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let currentModel = '["deepseek-official","deepseek-v4-flash"]';
+let currentEffort = "high";
+const opts = () => ${JSON.stringify(groupedConfigOptions)}.map((o) =>
+  o.id === "model" ? { ...o, currentValue: currentModel } : { ...o, currentValue: currentEffort }
+);
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ method: msg.method, params: msg.params }) + "\\n");
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "dsh-g1", configOptions: opts() } });
+  } else if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId === "model") currentModel = String(msg.params.value);
+    if (msg.params?.configId === "reasoning_effort") currentEffort = String(msg.params.value);
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: opts() } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+      const dshAdapter = createAcpAdapter(requireAcpAgent("deepseek-harness"), {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("deepseek-harness")]: serverPath },
+      });
+      const session = await dshAdapter.start(
+        startOptions(dir, {
+          permissionMode: "read-only",
+          model: '["magpie-anthropic","auto/claude-opus-5-5"]',
+          effort: "max",
+        }),
+      );
+      sessions.push(session);
+      expect(
+        await session.configureModel?.(
+          { model: '["magpie-responses","auto/gpt-6-luna"]', effort: "off" },
+          { model: '["magpie-anthropic","auto/claude-opus-5-5"]', effort: "max" },
+        ),
+      ).toBe(true);
+      const writes = readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { method: string; params?: Record<string, unknown> })
+        .filter((r) => r.method === "session/set_config_option")
+        .map((r) => r.params);
+      expect(writes).toEqual([
+        { sessionId: "dsh-g1", configId: "model", value: '["magpie-anthropic","auto/claude-opus-5-5"]' },
+        { sessionId: "dsh-g1", configId: "reasoning_effort", value: "max" },
+        { sessionId: "dsh-g1", configId: "model", value: '["magpie-responses","auto/gpt-6-luna"]' },
+        { sessionId: "dsh-g1", configId: "reasoning_effort", value: "off" },
+      ]);
+      await session.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

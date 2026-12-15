@@ -162,8 +162,37 @@ async function startFakeDaemon(
                   platform: "macos",
                   arch: "arm64",
                   encoders: ["videotoolbox", "h264", "hevc", "lossless"],
-                  capabilities: { virtualDisplay: true, pointerShape: true, backgroundInput: true },
+                  capabilities: {
+                    virtualDisplay: true,
+                    pointerShape: true,
+                    backgroundInput: true,
+                    media: {
+                      rustWebrtc: true,
+                      hevcWebrtc: true,
+                      opusAudio: true,
+                      directWs: false,
+                      browserMedia: true,
+                      inputFastPath: false,
+                      relayMux: false,
+                    },
+                  },
                 };
+                break;
+              case "media.rtc.offer":
+                result = {
+                  peerId: String(msg.params?.peerId ?? "peer-1"),
+                  type: "answer",
+                  sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=rust-str0m\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n",
+                  candidates: [],
+                  codec: "h264_annexb",
+                };
+                break;
+              case "media.rtc.ice":
+              case "media.rtc.close":
+              case "media.rtc.send_control":
+              case "media.session.revoke":
+              case "media.device.revoke":
+                result = { ok: true, closed: true, closedPeers: 0 };
                 break;
               case "daemon.configure":
               case "stream.reconfigure":
@@ -1378,28 +1407,15 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(decodeComputerFrameHeader(pkt!.payload)?.frameSeq).toBe(21);
     httpAc.abort();
 
-    // Path B WebRTC offer negotiation (werift)
-    const werift = await import("werift");
-    const offerPc = new werift.RTCPeerConnection({
-      codecs: {
-        video: [
-          werift.useH264({ payloadType: 96, rtcpFeedback: [werift.usePLI(), werift.useNACK(), werift.useTWCC()] }),
-        ],
-      },
-      iceUseDefaultStunServer: false,
-    });
-    cleanup.push(() => offerPc.close());
-    offerPc.addTransceiver("video", { direction: "recvonly" });
-    offerPc.createDataChannel("control", { ordered: true });
-    offerPc.createDataChannel("telemetry", { ordered: false, maxRetransmits: 0 });
-    const offer = await offerPc.createOffer();
-    await offerPc.setLocalDescription(offer);
-
+    // Path B WebRTC offer negotiation via native Rust `ramulus-media-rtc` (`str0m`)
     const previousOpenCount = daemon.rpcCalls.filter((call) => call.method === "stream.open").length;
     const webrtcRes = await fetch(`${h.origin}/api/computer/sessions/${sessionId}/webrtc/offer`, {
       method: "POST",
       headers: ctrlDevice.headers,
-      body: JSON.stringify({ type: "offer", sdp: offerPc.localDescription?.sdp ?? offer.sdp }),
+      body: JSON.stringify({
+        type: "offer",
+        sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=rtpmap:96 H264/90000\r\n",
+      }),
     });
     expect(webrtcRes.status).toBe(200);
     const answer = (await webrtcRes.json()) as { peerId: string; type: "answer"; sdp: string };
@@ -1408,20 +1424,22 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
     expect(daemon.rpcCalls.filter((call) => call.method === "stream.open")).toHaveLength(previousOpenCount);
     expect(h.host.computer.getSession(sessionId).transport).not.toBe("webrtc");
 
-    await offerPc.setRemoteDescription({ type: answer.type, sdp: answer.sdp });
+    daemon.pushNotify("media.rtc.state", { peerId: answer.peerId, sessionId, state: "connected" });
     await vi.waitFor(() => expect(h.host.computer.getSession(sessionId).transport).toBe("webrtc"), {
       timeout: 4_000,
     });
 
-    // Acquire lease for ctrlDevice, then verify closing WebRTC peer revokes its lease
+    // Acquire lease for ctrlDevice, then verify closing Rust WebRTC peer revokes its lease
     h.host.computer.takeControl(sessionId, {
       kind: "device",
       actorId: ctrlDevice.grant.id,
       deviceGrant: ctrlDevice.grant,
     });
     expect(h.host.computer.getSession(sessionId).controller.kind).toBe("human");
-    (h.host.mediaBroker as unknown as { closeWebRtcPeer(id: string): void }).closeWebRtcPeer(answer.peerId);
-    expect(h.host.computer.getSession(sessionId).controller.kind).toBe("none");
+    daemon.pushNotify("media.rtc.state", { peerId: answer.peerId, sessionId, state: "closed", reason: "peer_closed" });
+    await vi.waitFor(() => expect(h.host.computer.getSession(sessionId).controller.kind).toBe("none"), {
+      timeout: 4_000,
+    });
   });
 
   it("enforces Gate 1/2 security & daemon contract guarantees (view-only blocks, observer WS multi-tab, fail-closed allowlist, isError surfacing, Smart Isolation set_window_frame)", async () => {
@@ -2159,5 +2177,98 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
       status: 503,
       code: "direct_capture_consent_unreadable",
     });
+  });
+
+  it("syncs human leases to Rust fast-path, never syncs Agent leases, revokes on emergency stop, and persists media.audit.batch", async () => {
+    const daemon = await startFakeDaemon({
+      onRpc: (method, params) => {
+        if (method === "daemon.hello") {
+          return {
+            version: "0.2.0",
+            protocolVersion: 2,
+            platform: "macos",
+            arch: "arm64",
+            encoders: ["videotoolbox", "h264", "hevc", "lossless"],
+            capabilities: {
+              virtualDisplay: true,
+              pointerShape: true,
+              backgroundInput: true,
+              media: {
+                rustWebrtc: true,
+                hevcWebrtc: true,
+                opusAudio: true,
+                directWs: true,
+                browserMedia: true,
+                inputFastPath: true,
+                relayMux: false,
+              },
+            },
+          };
+        }
+        if (method === "media.lease.sync") {
+          return { synced: true, leaseId: params.leaseId, releasedKeys: 0, releasedButtons: 0 };
+        }
+        if (method === "media.lease.revoke") {
+          return { revoked: true, revokedCount: 1, releasedKeys: 0, releasedButtons: 0 };
+        }
+        return undefined;
+      },
+    });
+    const { host, stop } = await startHostServer(daemon);
+    cleanup.push(stop);
+
+    const { agent, principal } = createAgentSession(host);
+    const agentActor = { kind: "agent" as const, actorId: agent.id, agentPrincipal: principal };
+    const humanActor = { kind: "local-operator" as const, actorId: "operator-1" };
+    const session = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, agentId: agent.id }, agentActor);
+
+    // 1. Agent taking control must NEVER mirror into Rust fast-path
+    host.computer.takeControl(session.id, agentActor);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(daemon.rpcCalls.some((c) => c.method === "media.lease.sync")).toBe(false);
+
+    // 2. Human preempting Agent mirrors human lease to Rust fast-path
+    const humanLease = host.computer.takeControl(session.id, humanActor);
+    await vi.waitFor(() =>
+      expect(
+        daemon.rpcCalls.some(
+          (c) =>
+            c.method === "media.lease.sync" && c.params.leaseId === humanLease.id && c.params.actorKind === "human",
+        ),
+      ).toBe(true),
+    );
+
+    // 3. media.audit.batch from Rust records human audits
+    daemon.pushNotify("media.audit.batch", {
+      entries: [
+        {
+          sessionId: session.id,
+          leaseId: humanLease.id,
+          actorId: humanActor.actorId,
+          targetId: session.targetId,
+          eventType: "input.click",
+          count: 1,
+          outcome: "ok",
+          atMs: Date.now(),
+        },
+      ],
+    });
+    await vi.waitFor(() => {
+      const audits = host.repo.computerAuditEvents(session.id);
+      expect(audits.some((a) => a.eventType === "input.click" && a.detail.fastPath === true)).toBe(true);
+    });
+
+    // 4. Emergency stop immediately revokes fast-path lease in Rust
+    await host.computer.emergencyStop(session.id, "panic_test", humanActor);
+    await vi.waitFor(() =>
+      expect(
+        daemon.rpcCalls.some(
+          (c) =>
+            c.method === "media.lease.revoke" &&
+            c.params.sessionId === session.id &&
+            c.params.reason === "emergency_stop",
+        ),
+      ).toBe(true),
+    );
   });
 });

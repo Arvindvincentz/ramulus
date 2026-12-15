@@ -474,20 +474,14 @@ describe("Companion Mode Ramulbot parity & experience overhaul (Host E2E)", () =
     const reportsRes = await agentApp.request("/api/orchestration/reports", { headers: companionHeaders });
     expect(reportsRes.status).toBe(200);
 
-    // 4. History & Spec/Knowledge: scoped reads succeed; host-internal/human-only routes are 403
+    // 4. History & Spec: scoped reads succeed; host-internal/human-only routes are 403
     expect((await agentApp.request("/api/history/sessions", { headers: companionHeaders })).status).toBe(200);
     expect((await agentApp.request("/api/history/status", { headers: companionHeaders })).status).toBe(403);
     expect((await agentApp.request("/api/history/native/codex/fake-id", { headers: companionHeaders })).status).toBe(
       403,
     );
-    expect((await agentApp.request("/api/knowledge/sources", { headers: companionHeaders })).status).toBe(200);
-    expect(
-      (
-        await agentApp.request("/api/knowledge/sources/src-1/promote-preview?targetWorkspaceId=w1&targetSubPath=docs", {
-          headers: companionHeaders,
-        })
-      ).status,
-    ).toBe(403);
+    expect((await agentApp.request("/api/specs", { headers: companionHeaders })).status).toBe(200);
+    expect((await agentApp.request("/api/specs/search?q=spec", { headers: companionHeaders })).status).toBe(200);
 
     // 5. Browser wiring: list/open/close allowed, sync & handoff/resume human-only 403
     expect((await agentApp.request("/api/browser/sessions", { headers: companionHeaders })).status).toBe(200);

@@ -1,0 +1,19 @@
+[package]
+name = "ramulus-media-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Zero-copy media framing, multi-rendition scheduling, BWE, and subscriber fan-out core for Ramulus"
+
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+rusty-opus = { workspace = true }
+serde = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

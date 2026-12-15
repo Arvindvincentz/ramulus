@@ -24,6 +24,7 @@ import {
   BrowserSession,
   BrowserSnapshotResult,
   BrowserStatus,
+  type BrowserStreamMode,
   BrowserStreamTicket,
   type BrowserViewportPreset,
   type BrowserWaitInput,
@@ -43,7 +44,11 @@ export type BrowserStreamFrame = {
   viewportWidth?: number | undefined;
   viewportHeight?: number | undefined;
   timestamp: number;
-} & ({ dataBase64: string; jpeg?: never } | { jpeg: Uint8Array<ArrayBuffer>; dataBase64?: never });
+} & (
+  | { dataBase64: string; jpeg?: never; h264?: never; isKeyframe?: never }
+  | { jpeg: Uint8Array<ArrayBuffer>; dataBase64?: never; h264?: never; isKeyframe?: never }
+  | { h264: Uint8Array<ArrayBuffer>; isKeyframe: boolean; dataBase64?: never; jpeg?: never }
+);
 
 const Screenshot = z.object({
   base64: z.string(),
@@ -66,12 +71,14 @@ function frameDimensions(data: string, mime: string) {
 export interface BrowserStreamCallbacks {
   onFrame(frame: BrowserStreamFrame): void;
   onReady?(info: { sessionId: string; backend: string }): void;
+  onStreamMode?(info: { mode: BrowserStreamMode; fps: number }): void;
   onError?(error: Error): void;
   onClose?(reason?: string): void;
 }
 
 export interface BrowserStreamConnection {
   sendInput(action: BrowserRawInputAction): Promise<void>;
+  sendCapabilities?(caps: { h264: boolean }): void;
   navigate(url: string): void;
   back(): void;
   forward(): void;
@@ -549,6 +556,7 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
       };
 
       let generation = 0;
+      let advertisedCaps: { h264: boolean } | null = null;
       const start = async () => {
         if (closed) return;
         const attempt = ++generation;
@@ -566,13 +574,57 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
           const wsUrl = viewerSocketUrl(streamBase, ticket.wsPath);
           wsUrl.searchParams.set("ticket", ticket.id);
           const sock = new WsCtor(wsUrl.toString());
+          sock.binaryType = "arraybuffer";
           ws = sock;
           let opened = false;
+          const binaryParser = new BrowserFrameReader();
           sock.addEventListener("open", () => {
             opened = true;
+            if (advertisedCaps && ws === sock && sock.readyState === 1) {
+              sock.send(JSON.stringify({ type: "capabilities", h264: advertisedCaps.h264 }));
+            }
           });
           sock.addEventListener("message", (ev) => {
             if (stale() || ws !== sock) return;
+            // Unified binary Browser frame path (8-byte BE header + raw JPEG or H.264 Annex-B).
+            if (ev.data instanceof ArrayBuffer || ArrayBuffer.isView(ev.data)) {
+              const bytes =
+                ev.data instanceof ArrayBuffer
+                  ? new Uint8Array(ev.data)
+                  : new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+              try {
+                binaryParser.pushWithMeta(bytes, (payload, viewportWidth, viewportHeight, meta) => {
+                  if (stale() || payload.byteLength === 0) return;
+                  if (meta.codec === "h264") {
+                    callbacks.onFrame({
+                      h264: payload,
+                      isKeyframe: meta.isKeyframe,
+                      mime: "video/h264",
+                      width: viewportWidth,
+                      height: viewportHeight,
+                      viewportWidth,
+                      viewportHeight,
+                      timestamp: Date.now(),
+                    });
+                    return;
+                  }
+                  const size = probeImageDimensionsFromBytes(payload, "image/jpeg");
+                  if (!size) return;
+                  callbacks.onFrame({
+                    jpeg: payload,
+                    mime: "image/jpeg",
+                    width: size.width,
+                    height: size.height,
+                    viewportWidth: viewportWidth || size.width,
+                    viewportHeight: viewportHeight || size.height,
+                    timestamp: Date.now(),
+                  });
+                });
+              } catch {
+                // ignore malformed binary frame
+              }
+              return;
+            }
             try {
               const msg = JSON.parse(String(ev.data));
               if (msg?.type === "frame" && typeof msg.dataBase64 === "string") {
@@ -582,12 +634,14 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
                   mime: msg.mime || "image/jpeg",
                   width: dimensions?.width ?? Number(msg.width ?? 0),
                   height: dimensions?.height ?? Number(msg.height ?? 0),
-                  viewportWidth: Number(msg.width) || undefined,
-                  viewportHeight: Number(msg.height) || undefined,
+                  viewportWidth: Number(msg.viewportWidth ?? msg.width) || undefined,
+                  viewportHeight: Number(msg.viewportHeight ?? msg.height) || undefined,
                   timestamp: Number(msg.timestamp) || Date.now(),
                 });
               } else if (msg?.type === "ready") {
                 callbacks.onReady?.({ sessionId, backend: String(msg.backend || "cdp") });
+              } else if (msg?.type === "stream_mode" && (msg.mode === "still_jpeg" || msg.mode === "dynamic_h264")) {
+                callbacks.onStreamMode?.({ mode: msg.mode, fps: Number(msg.fps ?? 0) });
               } else if (msg?.type === "error") {
                 callbacks.onError?.(new Error(String(msg.message || "Browser stream error")));
               }
@@ -661,6 +715,13 @@ export function createBrowserClient(deps: BrowserClientDeps): BrowserClient {
           }
           await client.rawInput?.(sessionId, action, lifetime.signal);
           scheduleActionRefresh();
+        },
+        sendCapabilities(caps) {
+          if (closed) return;
+          advertisedCaps = { h264: Boolean(caps.h264) };
+          if (ws && ws.readyState === 1) {
+            ws.send(JSON.stringify({ type: "capabilities", h264: advertisedCaps.h264 }));
+          }
         },
         navigate(url) {
           if (closed) return;

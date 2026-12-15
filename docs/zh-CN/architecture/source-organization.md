@@ -45,12 +45,11 @@ ramulus/
 | 包 | 可依赖 |
 | --- | --- |
 | `core`、`host-service`、`i18n`、`relay-transport` | — |
-| `agents`、`documents`、`extensions`、`mcp-client`、`companion`、`profile` | `core` |
-| `spec` | `core`、`documents` |
+| `agents`、`extensions`、`mcp-client`、`companion`、`profile`、`spec` | `core` |
 | `engine` | `core`、`mcp-client` |
 | `client` | `core`、`relay-transport` |
 | `workbench-ui` | `core`、`client`、`host-service`、`i18n`、`companion` |
-| `host` | `core`、`client`、`agents`、`profile`、`spec`、`extensions`、`mcp-client`、`documents`、`companion`、`relay-transport`、`host-service`、`i18n` |
+| `host` | `core`、`client`、`agents`、`profile`、`spec`、`extensions`、`mcp-client`、`companion`、`relay-transport`、`host-service`、`i18n` |
 | `cli` | `core`、`client`、`host-service`、`profile`、`i18n` |
 | `desktop` | `core`、`client`、`host-service`、`workbench-ui`、`i18n` |
 | `mobile`、`web` | `core`、`client`、`workbench-ui`、`i18n` |
@@ -61,7 +60,7 @@ ramulus/
 ## 包与目录 README
 
 - **应用（Apps）：** [cli](../../../apps/cli/README.zh-CN.md) · [host](../../../apps/host/README.zh-CN.md) · [desktop](../../../apps/desktop/README.zh-CN.md) · [mobile](../../../apps/mobile/README.zh-CN.md) · [web](../../../apps/web/README.zh-CN.md) · [relay](../../../apps/relay/README.zh-CN.md)
-- **工作区包（Packages）：** [core](../../../packages/core/README.zh-CN.md) · [client](../../../packages/client/README.zh-CN.md) · [engine](../../../packages/engine/README.zh-CN.md) · [agents](../../../packages/agents/README.zh-CN.md) · [workbench-ui](../../../packages/workbench-ui/README.zh-CN.md) · [profile](../../../packages/profile/README.zh-CN.md) · [spec](../../../packages/spec/README.zh-CN.md) · [extensions](../../../packages/extensions/README.zh-CN.md) · [mcp-client](../../../packages/mcp-client/README.zh-CN.md) · [documents](../../../packages/documents/README.zh-CN.md) · [relay-transport](../../../packages/relay-transport/README.zh-CN.md) · [companion](../../../packages/companion/README.zh-CN.md) · [host-service](../../../packages/host-service/README.zh-CN.md) · [i18n](../../../packages/i18n/README.zh-CN.md)
+- **工作区包（Packages）：** [core](../../../packages/core/README.zh-CN.md) · [client](../../../packages/client/README.zh-CN.md) · [engine](../../../packages/engine/README.zh-CN.md) · [agents](../../../packages/agents/README.zh-CN.md) · [workbench-ui](../../../packages/workbench-ui/README.zh-CN.md) · [profile](../../../packages/profile/README.zh-CN.md) · [spec](../../../packages/spec/README.zh-CN.md) · [extensions](../../../packages/extensions/README.zh-CN.md) · [mcp-client](../../../packages/mcp-client/README.zh-CN.md) · [relay-transport](../../../packages/relay-transport/README.zh-CN.md) · [companion](../../../packages/companion/README.zh-CN.md) · [host-service](../../../packages/host-service/README.zh-CN.md) · [i18n](../../../packages/i18n/README.zh-CN.md)
 - **支撑目录：** [builtins](../../../builtins/README.zh-CN.md) · [native/computer](../../../native/computer/README.zh-CN.md) · [scripts](../../../scripts/README.zh-CN.md) · [fixtures](../../../fixtures/README.zh-CN.md)
 
 ## 包入口

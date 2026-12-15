@@ -1,4 +1,4 @@
-import type { SpecChange } from "@ramulus/core";
+import type { Spec } from "@ramulus/core";
 import { useMemo } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -7,16 +7,15 @@ import { useShell } from "../shell/context.ts";
 import type { DestDef, PaletteItem } from "../shell/types.ts";
 import { lazyModule, SurfacePending } from "../ui/lazy-chunk.tsx";
 import { useOverlays } from "../ui/overlays.tsx";
-import { staticDestinationTab } from "./common.tsx";
-import { useKnowledgeUi } from "./knowledge/store.ts";
+import { useSpecUi } from "./spec/store.ts";
 
-const EMPTY_CHANGES: readonly SpecChange[] = [];
+const EMPTY_SPECS: readonly Spec[] = [];
 
 function SpecCrumb() {
   const t = useT();
-  const changes = useHostTree((s) => s.specChanges ?? EMPTY_CHANGES);
-  const specChangeId = useKnowledgeUi((s) => s.specChangeId);
-  const active = changes.find((c) => c.id === specChangeId);
+  const specs = useHostTree((s) => s.specs ?? EMPTY_SPECS);
+  const specId = useSpecUi((s) => s.specId);
+  const active = specs.find((s) => s.id === specId);
   return (
     <>
       <Icon name="spec" cls="xs" />
@@ -41,12 +40,18 @@ function useSpecCommands(): PaletteItem[] {
     () => [
       {
         group: "rail.spec",
-        label: t("spec.mount"),
+        label: t("spec.newSpec"),
         icon: "spec",
         run: () => {
           api.go("spec");
           void import("./spec/SpecWizards.tsx").then((m) =>
-            m.openSpecSourceWizard({ workspaces, hostStore, overlays, t }),
+            m.openNewSpecWizard({
+              workspaces,
+              hostStore,
+              overlays,
+              t,
+              onCreated: (id, primaryFile) => useSpecUi.getState().selectSpec(id, primaryFile ?? null),
+            }),
           );
         },
       },
@@ -67,14 +72,13 @@ export const specDestination: DestDef = {
   icon: "spec",
   SidebarTop: SpecTop,
   SidebarBody: () => <SpecBody />,
-  tabs: { ...staticDestinationTab("spec:home", "rail.spec", "spec", SpecStage), bodyFlex: () => true },
+  Single: SpecStage,
   right: {
     tabs: [
-      { id: "files", icon: "file", title: "spec.tab.files" },
-      { id: "comments", icon: "comment", title: "spec.tab.comments" },
-      { id: "runs", icon: "agent", title: "spec.tab.runs" },
+      { id: "checks", icon: "checks", title: "spec.tab.checks" },
+      { id: "agents", icon: "agent", title: "spec.tab.agents" },
     ],
-    Render: ({ tab, visible }) => <SpecRight tab={tab} visible={visible} />,
+    Render: ({ tab, visible }) => <SpecRight tab={tab} visible={visible ?? true} />,
   },
   Crumb: SpecCrumb,
   preload: () => {

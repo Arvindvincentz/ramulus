@@ -11,6 +11,7 @@ import {
   isSafeRamulusHref,
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
+  parseSpecFsWorkspaceId,
 } from "@ramulus/core";
 import createDOMPurify from "dompurify";
 import { type MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -344,14 +345,18 @@ export default function DocumentPreview({
   const workspaces = useHostTree((s) => s.workspaces);
   const hostFs = parseHostFsWorkspaceId(ws);
   const companionId = parseCompanionFsWorkspaceId(ws);
+  const specId = parseSpecFsWorkspaceId(ws);
   const companionOwner = useHostTree((s) =>
     companionId ? (s.allCompanions ?? s.companions ?? []).find((p) => p.companionId === companionId) : undefined,
   );
+  const specOwner = useHostTree((s) => (specId ? (s.specs ?? []).find((sp) => sp.id === specId) : undefined));
   const wsPath = hostFs
     ? hostFsRootPath(hostFs.root)
     : companionId
       ? companionOwner?.workspacePath
-      : workspaces.find((w) => w.id === ws)?.path;
+      : specId
+        ? specOwner?.rootPath
+        : workspaces.find((w) => w.id === ws)?.path;
   const workspaceCandidates = useMemo(() => toWorkspaceCandidates(workspaces), [workspaces]);
   const workspaceCandidatesKey = useMemo(
     () => workspaceCandidates.map((w) => `${w.id}:${w.path}`).join("\0"),

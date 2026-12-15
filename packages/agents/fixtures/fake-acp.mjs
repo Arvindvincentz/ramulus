@@ -557,6 +557,9 @@ function scenario(text, promptId) {
         end("end_turn");
       },
     );
+  } else if (process.env.FAKE_ACP_MESSAGE) {
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: process.env.FAKE_ACP_MESSAGE } });
+    end("end_turn");
   } else if (text === "agy-401-notice") {
     update({
       sessionUpdate: "agent_message_chunk",

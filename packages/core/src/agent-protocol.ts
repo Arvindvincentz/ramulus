@@ -130,6 +130,13 @@ export const AgentCapabilities = z.object({
   nativeTitles: z.boolean().optional(),
   /** Native session rename write-back support (e.g. Codex `thread/name/set`, Claude `rename_session`, Pi `set_session_name`, Devin `_cognition.ai/session/rename`). */
   renameNativeSession: z.boolean().optional(),
+  /** Native MCP transport support advertised by the Agent protocol (used by Host MCP router). */
+  mcpCapabilities: z
+    .object({
+      http: z.boolean().optional(),
+      sse: z.boolean().optional(),
+    })
+    .optional(),
 });
 export type AgentCapabilities = z.infer<typeof AgentCapabilities>;
 
@@ -527,6 +534,18 @@ export const AgentEvent = z.discriminatedUnion("type", [
     title: z.string(),
     source: z.enum(["auto", "native", "user"]).optional(),
   }),
+  /** Agent-initiated permission mode update observed from native protocol (e.g. ACP `current_mode_update`). */
+  z.object({
+    type: z.literal("session.mode"),
+    mode: PermissionMode,
+  }),
+  /** Agent-initiated model/effort/fast update observed from native protocol (e.g. ACP `config_option_update`). */
+  z.object({
+    type: z.literal("session.model"),
+    model: z.string().nullable().optional(),
+    effort: z.string().nullable().optional(),
+    fast: z.boolean().optional(),
+  }),
   z.object({
     type: z.literal("text.delta"),
     key: z.string(),
@@ -563,7 +582,9 @@ export const AgentEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("tool.updated"),
     callId: z.string(),
+    toolKind: ToolKind.optional(),
     title: z.string().nullable(),
+    input: z.unknown().optional(),
     outputDelta: z.string().nullable(),
     diffs: z.array(FileDiff).nullable(),
     locations: z.array(Location).nullable().optional(),

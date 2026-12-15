@@ -1273,15 +1273,35 @@
 .xterm-host {
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: var(--space-3) var(--space-4);
   white-space: normal;
   overflow: hidden;
   position: relative;
 }
+/* Unpadded inner mount target so FitAddon measures the exact inner content box under box-sizing: border-box. */
+.xterm-canvas {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  position: relative;
+  overflow: hidden;
+}
 .xterm-host .xterm {
   height: 100%;
 }
+.xterm-host .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  border-radius: 999px;
+}
+/* xterm 6.0's xterm.css sets background-color: #000 on .xterm-viewport while applying theme.background
+   only to .xterm-scrollable-element (sized to whole rows). Keep the viewport transparent so the
+   sub-row margin beneath the last terminal row seamlessly matches the stage surface in every theme. */
+.xterm-host .xterm .xterm-viewport,
 .xterm-host .xterm-viewport {
+  background-color: transparent;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--text) 20%, transparent) transparent;
 }

@@ -1596,7 +1596,7 @@ class Supervisor {
     this.stopParentWatch();
     this.clearDeferredRestart();
     this.clearCrashAutoRestart();
-    rmSync(discoveryPath(this.config.home), { force: true });
+    rmSync(discoveryPath(this.config.home), { force: true, maxRetries: 5, retryDelay: 20 });
     const activeServer = this.server;
     this.server = null;
     if (activeServer) {
@@ -1627,6 +1627,7 @@ class Supervisor {
     try {
       const child = spawn(runtime.node, [handoff.nextSupervisorEntry, JSON.stringify(nextConfig)], {
         detached: true,
+        windowsHide: true,
         stdio: ["ignore", log, log],
         env: {
           ...baseEnv,
@@ -1743,10 +1744,16 @@ class Supervisor {
       }
       if (cleanClosureObservedAt === null && !sigtermSent && Date.now() >= sigtermEscalationAt) {
         sigtermSent = true;
-        try {
-          owned.child.kill("SIGTERM");
-        } catch {
-          // Process exited concurrently.
+        if (process.platform === "win32") {
+          // On Windows, child.kill("SIGTERM") calls TerminateProcess (hard kill) and would abort clean Host shutdown
+          // halfway through stopTimeout; re-send the IPC shutdown request instead so the full cleanup deadline applies.
+          requestShutdown(owned);
+        } else {
+          try {
+            owned.child.kill("SIGTERM");
+          } catch {
+            // Process exited concurrently.
+          }
         }
       }
       if (cleanClosureObservedAt !== null && Date.now() - cleanClosureObservedAt >= cleanClosureExitGraceMs) {
@@ -1916,6 +1923,10 @@ class Supervisor {
     try {
       const child = spawn(runtime.node, [build.entry, "--listen", listen, "--port", url.port || "80"], {
         cwd: this.config.home,
+        // On Windows, detached:false assigns the child to libuv's KILL_ON_JOB_CLOSE job object, so an unexpected
+        // supervisor crash or SIGKILL hard-kills the Host before it can handle IPC disconnect and record clean closure.
+        ...(process.platform === "win32" ? { detached: true } : {}),
+        windowsHide: true,
         stdio: ["ignore", log, log, "ipc"],
         env: {
           ...baseEnv,
@@ -2151,6 +2162,46 @@ class Supervisor {
     return clean;
   }
 
+  private async shutdown(opts?: { forceKillChild?: boolean }) {
+    if (this.closing) return;
+    this.closing = true;
+    this.stopBuildWatch();
+    this.stopLivenessWatch();
+    this.stopParentWatch();
+    this.clearDeferredRestart();
+    this.clearCrashAutoRestart();
+    const activeServer = this.server;
+    this.server = null;
+    if (activeServer) {
+      activeServer.close();
+      activeServer.closeIdleConnections?.();
+    }
+    const owned = this.owned;
+    if (owned && !owned.ended) {
+      requestShutdown(owned);
+      if (opts?.forceKillChild) {
+        try {
+          owned.child.kill("SIGTERM");
+        } catch {
+          // Child already exited.
+        }
+        await waitUntil(() => owned.ended, 1_500);
+        if (!owned.ended) {
+          try {
+            owned.child.kill("SIGKILL");
+          } catch {
+            // Child already exited.
+          }
+          await waitUntil(() => owned.ended, 500);
+        }
+      } else {
+        await waitUntil(() => owned.ended, stopTimeout);
+      }
+    }
+    this.releaseLease();
+    process.exit(owned && !owned.ended ? 1 : 0);
+  }
+
   async listen() {
     const pendingHandoff = this.journal.handoff ?? null;
     const latestOp = this.latest();
@@ -2213,39 +2264,6 @@ class Supervisor {
     } else if (this.config.autoBootstrap) {
       void this.bootstrap().catch(() => {});
     }
-    const close = async (opts?: { forceKillChild?: boolean }) => {
-      if (this.closing) return;
-      this.closing = true;
-      this.stopBuildWatch();
-      this.stopLivenessWatch();
-      this.stopParentWatch();
-      this.clearDeferredRestart();
-      this.clearCrashAutoRestart();
-      server.close();
-      const owned = this.owned;
-      if (owned && !owned.ended) {
-        requestShutdown(owned);
-        if (opts?.forceKillChild) {
-          try {
-            owned.child.kill("SIGTERM");
-          } catch {
-            // Child already exited.
-          }
-          await waitUntil(() => owned.ended, 1_500);
-          if (!owned.ended) {
-            try {
-              owned.child.kill("SIGKILL");
-            } catch {
-              // Child already exited.
-            }
-            await waitUntil(() => owned.ended, 500);
-          }
-        } else {
-          await waitUntil(() => owned.ended, stopTimeout);
-        }
-      }
-      process.exit(owned && !owned.ended ? 1 : 0);
-    };
     const watchPid =
       typeof this.config.watchParentPid === "number" &&
       Number.isInteger(this.config.watchParentPid) &&
@@ -2258,7 +2276,7 @@ class Supervisor {
           process.kill(watchPid, 0);
         } catch (err) {
           if ((err as NodeJS.ErrnoException | null)?.code === "ESRCH") {
-            void close({ forceKillChild: true });
+            void this.shutdown({ forceKillChild: true });
           }
         }
       };
@@ -2266,8 +2284,8 @@ class Supervisor {
       this.parentWatchTimer.unref?.();
       checkParent();
     }
-    process.on("SIGTERM", () => void close());
-    process.on("SIGINT", () => void close());
+    process.on("SIGTERM", () => void this.shutdown());
+    process.on("SIGINT", () => void this.shutdown());
     process.on("unhandledRejection", (reason) => {
       process.stderr.write(
         `[ramulus-supervisor] unhandled rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)}\n`,
@@ -2359,6 +2377,17 @@ class Supervisor {
       } else if (request.url === "/bootstrap") {
         const operationId = serviceId(input.operationId) ? input.operationId : undefined;
         send(response, 200, await this.bootstrap(operationId));
+      } else if (request.url === "/shutdown") {
+        if (input.pid !== undefined && input.pid !== process.pid) {
+          send(response, 409, { error: "Local Host supervisor PID mismatch" });
+          return;
+        }
+        const trigger = () => {
+          void this.shutdown();
+        };
+        response.once("finish", trigger);
+        response.once("close", trigger);
+        send(response, 200, { shuttingDown: true, pid: process.pid });
       } else {
         send(response, 404, { error: "Unknown local Host control request" });
       }

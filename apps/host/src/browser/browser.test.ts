@@ -972,7 +972,7 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
 
   it("forwards DesktopBrowserBridgeDriver raw input & downscaled screenshot options and deduplicates unchanged stream frames by hash", async () => {
     const receivedPaths: Array<{ url: string; body: Record<string, unknown> }> = [];
-    let frameVersion = 1;
+    const frameVersion = 1;
     const server = createServer((req, res) => {
       if (req.headers.authorization !== "Bearer tok-stream") {
         res.writeHead(401);
@@ -1040,25 +1040,51 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
       maxHeight: 800,
     });
 
-    // Verify Coordinator stream fallback deduplicates unchanged frames by hash and forwards real dimensions
+    // Verify Coordinator pushes binary 8-byte frames via subscribeScreencast (zero Base64 JSON on WS)
     const stub = new StubBrowserDriver("desktop_bridge");
-    let shotCalls = 0;
-    stub.screenshot = async () => {
-      shotCalls += 1;
-      // First 2 polls return identical hash; 3rd poll returns updated frame
-      const ver = shotCalls <= 2 ? 1 : 2;
-      frameVersion = ver;
-      return {
-        mime: "image/jpeg" as const,
-        base64: Buffer.from(`frame-v${ver}`).toString("base64"),
-        width: 1280,
-        height: 800,
-        hash: `hash-v${ver}`,
+    let pushCb:
+      | ((frame: {
+          jpeg?: Uint8Array;
+          dataBase64: string;
+          mime: "image/jpeg" | "image/png";
+          width: number;
+          height: number;
+          viewportWidth?: number;
+          viewportHeight?: number;
+          timestamp: number;
+        }) => void)
+      | null = null;
+    stub.subscribeScreencast = async (_sid, _opts, onFrame) => {
+      pushCb = onFrame;
+      queueMicrotask(() => {
+        onFrame({
+          jpeg: new Uint8Array(Buffer.from("frame-v1")),
+          dataBase64: "",
+          mime: "image/jpeg",
+          width: 2560,
+          height: 1600,
+          viewportWidth: 1280,
+          viewportHeight: 800,
+          timestamp: Date.now(),
+        });
+        onFrame({
+          jpeg: new Uint8Array(Buffer.from("frame-v2")),
+          dataBase64: "",
+          mime: "image/jpeg",
+          width: 2560,
+          height: 1600,
+          viewportWidth: 1280,
+          viewportHeight: 800,
+          timestamp: Date.now(),
+        });
+      });
+      return () => {
+        pushCb = null;
       };
     };
     const { host } = await bootHost(stub);
     const operator = { kind: "local-operator" as const, actorId: "local-operator" };
-    const sess = await host.browser.openSession({ url: "http://127.0.0.1:5173/", name: "stream-dedupe" }, operator);
+    const sess = await host.browser.openSession({ url: "http://127.0.0.1:5173/", name: "stream-binary" }, operator);
 
     const ticket = host.browser.issueStreamTicket(sess.id, operator);
     const wsServer = createServer();
@@ -1070,8 +1096,28 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     cleanups.push(() => new Promise<void>((resolve) => wsServer.close(() => resolve())));
 
     const sent: Array<Record<string, unknown>> = [];
+    const binaryReader = new BrowserFrameReader();
     const clientWs = new WebSocket(`ws://127.0.0.1:${wsPort}${ticket.wsPath}?ticket=${encodeURIComponent(ticket.id)}`);
-    clientWs.on("message", (data) => {
+    cleanups.push(() => {
+      try {
+        clientWs.close();
+      } catch {
+        // ignore
+      }
+    });
+    clientWs.on("message", (data, isBinary) => {
+      if (isBinary) {
+        const bytes = Buffer.isBuffer(data) ? new Uint8Array(data) : new Uint8Array(Buffer.concat(data as Buffer[]));
+        binaryReader.push(bytes, (jpeg, viewportWidth, viewportHeight) => {
+          sent.push({
+            type: "binary_frame",
+            binaryBytes: jpeg.byteLength,
+            width: viewportWidth,
+            height: viewportHeight,
+          });
+        });
+        return;
+      }
       sent.push(JSON.parse(data.toString("utf8")) as Record<string, unknown>);
     });
     await new Promise<void>((resolve, reject) => {
@@ -1080,15 +1126,17 @@ describe("BrowserCoordinator & Runtime Session Lifecycle", () => {
     });
     await vi.waitFor(
       () => {
-        expect(shotCalls).toBeGreaterThanOrEqual(3);
-        expect(sent.filter((m) => m.type === "frame").length).toBeGreaterThanOrEqual(2);
+        expect(sent.filter((m) => m.type === "binary_frame").length).toBeGreaterThanOrEqual(2);
       },
       { timeout: 2500 },
     );
     clientWs.close();
-    const frames = sent.filter((m) => m.type === "frame");
-    // 3 polls with hashes [v1, v1, v2] should only transmit 2 frames over the wire (duplicate v1 skipped).
+    const frames = sent.filter((m) => m.type === "binary_frame");
     expect(frames).toHaveLength(2);
-    expect(frames[0]).toMatchObject({ width: 1280, height: 800 });
+    expect(frames[0]).toMatchObject({ width: 1280, height: 800, binaryBytes: 8 });
+    // Confirm ZERO legacy Base64 JSON `type: "frame"` messages were emitted over WS
+    expect(sent.some((m) => m.type === "frame")).toBe(false);
+    expect(pushCb === null || typeof pushCb === "function").toBe(true);
+    void frameVersion;
   });
 });

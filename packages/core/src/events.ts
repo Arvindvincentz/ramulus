@@ -1,6 +1,6 @@
 // Host → client observation over SSE, and the HTTP read/route contract.
 import { z } from "zod";
-import { AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
+import { AccountPool, AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
 import { HostCapacitySnapshot, PeerHostSummary } from "./agent-access.ts";
 import { ExecutorInfo, ModelOption, PermissionOption, QuestionSpec, SlashCommand } from "./agent-protocol.ts";
 import { AgentSoftwareStatus } from "./agent-software.ts";
@@ -34,7 +34,6 @@ import {
 import { ComputerHandoffState, ComputerSession, ComputerSettings } from "./computer.ts";
 import { HistoryRoutes } from "./history.ts";
 import { Item, Turn } from "./items.ts";
-import { KnowledgeRoutes, KnowledgeSource, SpecChange, SpecCommentThread, SpecTaskLink } from "./knowledge.ts";
 import { LibraryEntry, LibraryResource } from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import { Agent, ExecutorId, Host, Id, Project, TurnUsage, Workspace } from "./model.ts";
@@ -42,8 +41,10 @@ import { NotificationRecord, NotificationRoutes } from "./notifications.ts";
 import { AgentReport, Assignment, CrossAgentQuestion } from "./orchestration.ts";
 import { HostPermissionSettings } from "./permission-settings.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
+import { Spec, SpecRoutes } from "./spec.ts";
 import { boundedTrimmedNullableString } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
+import { HostWorktreeDiscoverySettings } from "./worktree-discovery.ts";
 
 export const UserPreferencesDocument = z.object({
   version: z.literal(1),
@@ -142,13 +143,14 @@ export const Snapshot = z.object({
   vaultCredentials: z.array(HostCredential).optional(),
   agentProfiles: z.array(AgentProfile).optional(),
   executorBindings: z.array(ExecutorBinding).optional(),
-  knowledgeSources: z.array(KnowledgeSource).optional(),
-  specChanges: z.array(SpecChange).optional(),
+  accountPools: z.array(AccountPool).optional(),
+  specs: z.array(Spec).optional(),
   notifications: z.array(NotificationRecord).optional(),
   userPreferences: UserPreferencesDocument.nullable().optional(),
   autoResumeSettings: AutoResumeSettings.optional(),
   permissionSettings: HostPermissionSettings.optional(),
-  /** True when non-critical heavy slices (`library`, `reports`, `runs`, `specChanges`, etc.) were deferred to `GET /api/snapshot/deferred`. */
+  worktreeDiscoverySettings: HostWorktreeDiscoverySettings.optional(),
+  /** True when non-critical heavy slices (`library`, `reports`, `runs`, `specs`, etc.) were deferred to `GET /api/snapshot/deferred`. */
   deferredSlices: z.boolean().optional(),
   /** Lightweight pending permission/question previews keyed by agentId so Mobile Hub renders 1-tap actions with zero N+1 conversation fetches. */
   pendingPreviews: z.record(Id, AgentPendingPreview).optional(),
@@ -163,8 +165,8 @@ export const SnapshotDeferredSlices = z.object({
   vaultCredentials: z.array(HostCredential),
   agentProfiles: z.array(AgentProfile),
   executorBindings: z.array(ExecutorBinding),
-  knowledgeSources: z.array(KnowledgeSource),
-  specChanges: z.array(SpecChange),
+  accountPools: z.array(AccountPool).optional(),
+  specs: z.array(Spec),
   notifications: z.array(NotificationRecord),
 });
 export type SnapshotDeferredSlices = z.infer<typeof SnapshotDeferredSlices>;
@@ -219,6 +221,11 @@ export const HostEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number().int(), type: z.literal("preferences.updated"), preferences: UserPreferencesDocument }),
   z.object({ seq: z.number().int(), type: z.literal("host.autoResume.updated"), settings: AutoResumeSettings }),
   z.object({ seq: z.number().int(), type: z.literal("host.permissions.updated"), settings: HostPermissionSettings }),
+  z.object({
+    seq: z.number().int(),
+    type: z.literal("host.worktreeDiscovery.updated"),
+    settings: HostWorktreeDiscoverySettings,
+  }),
   z.object({ seq: z.number().int(), type: z.literal("executors.updated"), executors: z.array(ExecutorInfo) }),
   z.object({ seq: z.number().int(), type: z.literal("project.upserted"), project: Project }),
   z.object({ seq: z.number().int(), type: z.literal("project.deleted"), projectId: Id }),
@@ -304,19 +311,10 @@ export const HostEvent = z.discriminatedUnion("type", [
   z.object({ seq: z.number().int(), type: z.literal("vault.updated"), credentials: z.array(HostCredential) }),
   z.object({ seq: z.number().int(), type: z.literal("profiles.updated"), profiles: z.array(AgentProfile) }),
   z.object({ seq: z.number().int(), type: z.literal("bindings.updated"), bindings: z.array(ExecutorBinding) }),
+  z.object({ seq: z.number().int(), type: z.literal("pools.updated"), pools: z.array(AccountPool) }),
   z.object({ seq: z.number().int(), type: z.literal("turn.usage.updated"), usage: TurnUsage }),
-  z.object({ seq: z.number().int(), type: z.literal("knowledge.source.upserted"), source: KnowledgeSource }),
-  z.object({ seq: z.number().int(), type: z.literal("knowledge.source.removed"), sourceId: Id }),
-  z.object({
-    seq: z.number().int(),
-    type: z.literal("doc.index.updated"),
-    sourceId: Id,
-    docCount: z.number().int().nonnegative(),
-  }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.change.upserted"), change: SpecChange }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.change.removed"), changeId: Id }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.comment.upserted"), thread: SpecCommentThread }),
-  z.object({ seq: z.number().int(), type: z.literal("spec.task.upserted"), task: SpecTaskLink }),
+  z.object({ seq: z.number().int(), type: z.literal("spec.upserted"), spec: Spec }),
+  z.object({ seq: z.number().int(), type: z.literal("spec.removed"), specId: Id }),
   z.object({ seq: z.number().int(), type: z.literal("notification.upserted"), notification: NotificationRecord }),
   z.object({ seq: z.number().int(), type: z.literal("notification.removed"), notificationId: Id }),
   z.object({ seq: z.number().int(), type: z.literal("notifications.cleared"), ids: z.array(Id) }),
@@ -386,6 +384,15 @@ export const WorkspaceChangesStreamEvent = z.object({
 });
 export type WorkspaceChangesStreamEvent = z.infer<typeof WorkspaceChangesStreamEvent>;
 
+/** Ephemeral signal emitted when Git worktree discovery inventory changes on disk or via policy updates. */
+export const WorktreeDiscoveryStreamEvent = z.object({
+  type: z.literal("worktree.discovery.updated"),
+  projectIds: z.array(Id),
+  repoKey: z.string().nullable().optional(),
+  at: z.number().int(),
+});
+export type WorktreeDiscoveryStreamEvent = z.infer<typeof WorktreeDiscoveryStreamEvent>;
+
 /** Ephemeral pre-publish phase signal pushed over SSE for Companion turns without inflating durable SQLite event logs. */
 export const CompanionStreamPhase = z.object({
   type: z.literal("companion.phase"),
@@ -418,6 +425,49 @@ export const McpOAuthStreamEvent = z.object({
   at: z.number().int(),
 });
 export type McpOAuthStreamEvent = z.infer<typeof McpOAuthStreamEvent>;
+
+/** Canonical phases emitted during a streaming Git clone operation. */
+export const GitClonePhase = z.enum([
+  "preparing",
+  "connecting",
+  "counting",
+  "compressing",
+  "receiving",
+  "resolving",
+  "checking_out",
+  "registering",
+  "completed",
+  "failed",
+  "cancelled",
+]);
+export type GitClonePhase = z.infer<typeof GitClonePhase>;
+
+export const GitCloneScope = z.enum(["workspace", "library_skill", "library_package", "library_plugin"]);
+export type GitCloneScope = z.infer<typeof GitCloneScope>;
+
+/** Ephemeral live Git clone progress frame pushed over SSE without bloating SQLite event logs. */
+export const GitCloneProgressEvent = z.object({
+  type: z.literal("git.clone.progress"),
+  operationId: z.string().min(1),
+  commandId: Id.optional(),
+  scope: GitCloneScope,
+  label: z.string(),
+  targetPath: z.string().nullable().optional(),
+  phase: GitClonePhase,
+  percent: z.number().min(0).max(100).nullable(),
+  stagePercent: z.number().min(0).max(100).nullable().optional(),
+  current: z.number().int().nonnegative().nullable().optional(),
+  total: z.number().int().nonnegative().nullable().optional(),
+  transferred: z.string().nullable().optional(),
+  speed: z.string().nullable().optional(),
+  detail: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+  workspaceId: Id.nullable().optional(),
+  projectId: Id.nullable().optional(),
+  startedAt: z.number().int(),
+  updatedAt: z.number().int(),
+});
+export type GitCloneProgressEvent = z.infer<typeof GitCloneProgressEvent>;
 
 /** Ephemeral live trace entry streamed over SSE while a Companion turn is running. */
 export const CompanionTraceStreamEvent = z.object({
@@ -615,6 +665,14 @@ export const TerminalBuffer = z.object({
 });
 export type TerminalBuffer = z.infer<typeof TerminalBuffer>;
 
+export const TerminalStreamTicket = z.object({
+  ticket: z.string(),
+  expiresAt: z.number(),
+  wsPath: z.string(),
+  writable: z.boolean().optional(),
+});
+export type TerminalStreamTicket = z.infer<typeof TerminalStreamTicket>;
+
 /** One-time browser pairing code; open `/pair#<code>` on the Host's address. */
 export const PairCode = z.object({ code: z.string(), expiresAt: z.number() });
 export type PairCode = z.infer<typeof PairCode>;
@@ -639,6 +697,7 @@ export const Routes = {
   preferences: "/api/preferences",
   hostAutoResume: "/api/host/auto-resume",
   hostPermissionSettings: "/api/host/permission-settings",
+  hostWorktreeDiscovery: "/api/host/worktree-discovery",
   libraryNativeStatus: "/api/library/native-sync/status",
   libraryNativeSyncRun: "/api/library/native-sync/run",
   libraryNativeSyncResolve: "/api/library/native-sync/resolve",
@@ -727,7 +786,10 @@ export const Routes = {
   hostDirs: "/api/host/fs/list", // ?path=&showHidden=
   hostFsScan: "/api/host/fs/scan", // POST { path, maxDepth?, includeHidden? }
   githubRepos: "/api/github/repos", // GET ?query=&limit=30
+  gitCloneCancel: "/api/git/clone/cancel", // POST { operationId?, commandId? }
+  gitCloneStatus: "/api/git/clone/status", // GET → { operations: GitCloneProgressEvent[] }
   workspaceWorktrees: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/worktrees`,
+  worktreeDiscovery: "/api/worktrees/discovery", // GET ?projectId=&refresh=1
   workspaceBootstrap: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/worktree-bootstrap`,
   workspaceGitBranches: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/git/branches`,
   workspaceGitPrStatus: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/git/pr-status`,
@@ -769,6 +831,8 @@ export const Routes = {
   terminal: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}`, // GET / PATCH / DELETE
   terminalBuffer: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/buffer`, // GET ?tailLines=&stripAnsi=&since=
   terminalStream: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream`, // SSE ?since=
+  terminalStreamTicket: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/stream-ticket`, // POST -> single-use WS ticket
+  terminalWs: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/ws`, // WS ?since=
   terminalInput: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/input`, // POST {data}
   terminalResize: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/resize`, // POST {cols,rows}
   terminalRestart: (terminalId: string) => `/api/terminals/${encodeURIComponent(terminalId)}/restart`, // POST
@@ -782,7 +846,7 @@ export const Routes = {
   executorRefresh: (executor: string) => `/api/executors/${encodeURIComponent(executor)}/refresh`, // POST
   attachments: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/attachments`, // POST upload
   nativeSessions: (workspaceId: string) => `/api/workspaces/${encodeURIComponent(workspaceId)}/native-sessions`, // GET ?executor=
-  ...KnowledgeRoutes,
+  ...SpecRoutes,
   ...HistoryRoutes,
   ...CompanionRoutes,
   ...NotificationRoutes,

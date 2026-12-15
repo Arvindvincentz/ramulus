@@ -1,0 +1,24 @@
+[package]
+name = "ramulus-media-browser"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Native Rust Browser media plane: direct CDP screencast consumer, JPEG/PNG dimension probing, Electron dirty-frame ingest, and unified SubscriberHub fan-out"
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+futures-util = "0.3"
+ramulus-media-core = { path = "../ramulus-media-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-tungstenite = "0.24"
+tracing = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

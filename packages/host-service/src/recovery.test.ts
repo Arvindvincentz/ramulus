@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -7,19 +7,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createLocalHostControl } from "./client.ts";
-import { findFreeLoopbackPort, inspectPortOccupant, redactSensitiveText } from "./diagnostics.ts";
 import {
-  type Discovery,
-  discoveryPath,
-  journalPath,
-  listenConfigPath,
-  localConfig,
-  observe,
-  processExists,
-  readJournal,
-  readJson,
-  readListenOverride,
-} from "./private-state.ts";
+  findFreeLoopbackPort,
+  inspectPortOccupant,
+  parseSupervisorHomeFromArgs,
+  redactSensitiveText,
+} from "./diagnostics.ts";
+import { journalPath, listenConfigPath, localConfig, observe, readListenOverride } from "./private-state.ts";
+import { removeTestDir, stopTestSupervisor } from "./testing/stop-supervisor.ts";
 
 const entry = fileURLToPath(new URL("./testing/host.ts", import.meta.url));
 const cleanupFns: (() => Promise<void> | void)[] = [];
@@ -37,25 +32,8 @@ async function reserveEphemeralPort(): Promise<number> {
 function makeTempHome(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   cleanupFns.push(async () => {
-    const disc = readJson<Discovery>(discoveryPath(dir));
-    const journal = readJournal(dir);
-    const pids = [...new Set([disc?.pid, journal.managed?.pid].filter((p): p is number => typeof p === "number"))];
-    for (const pid of pids) {
-      if (!processExists(pid)) continue;
-      try {
-        process.kill(pid, "SIGTERM");
-      } catch {
-        // Ignore already exited.
-      }
-    }
-    // Release any testing/host.ts closing gate if present.
-    const closing = join(dir, "closing");
-    const deadline = Date.now() + 5_000;
-    while (pids.some((pid) => processExists(pid)) && Date.now() < deadline) {
-      if (existsSync(closing)) writeFileSync(closing, "allow exit");
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await stopTestSupervisor(dir);
+    removeTestDir(dir);
   });
   return dir;
 }
@@ -115,6 +93,22 @@ describe("Local Host diagnostics and fast recovery", () => {
     const port = await findFreeLoopbackPort("127.0.0.1", 43500, 16);
     expect(port).not.toBeNull();
     expect(port!).toBeGreaterThanOrEqual(1025);
+
+    expect(
+      parseSupervisorHomeFromArgs(
+        'node /app/packages/host-service/src/supervisor.ts {"home":"/Users/dev/.ramulus","baseUrl":"http://127.0.0.1:4317"}',
+      ),
+    ).toBe("/Users/dev/.ramulus");
+    expect(
+      parseSupervisorHomeFromArgs(
+        '"C:\\Program Files\\nodejs\\node.exe" D:\\a\\ramulus\\packages\\host-service\\src\\supervisor.ts "{\\"home\\":\\"C:\\\\Users\\\\runner\\\\AppData\\\\Local\\\\Temp\\\\ramulus-home-a\\",\\"baseUrl\\":\\"http://127.0.0.1:4317\\"}"',
+      ),
+    ).toBe("C:\\Users\\runner\\AppData\\Local\\Temp\\ramulus-home-a");
+    expect(
+      parseSupervisorHomeFromArgs(
+        '"C:\\Program Files\\nodejs\\node.exe" supervisor.mjs "{\\"home\\":\\"C:\\\\\\\\\\"}"',
+      ),
+    ).toBe("C:\\");
   });
 
   it("distinguishes foreign services from competing Ramulus Hosts and auto-falls back on bootstrap", {

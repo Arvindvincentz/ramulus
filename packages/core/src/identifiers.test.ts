@@ -161,6 +161,7 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     expect(classifyPrefixedEntityId("cs-session1")?.kind).toBe("computer");
     expect(classifyPrefixedEntityId("gen_01abc")?.kind).toBe("genui");
     expect(classifyPrefixedEntityId("companionfs_companion-1")?.kind).toBe("workspace");
+    expect(classifyPrefixedEntityId("specfs_spc-1")?.kind).toBe("workspace");
     expect(classifyPrefixedEntityId("plainword")).toBeNull();
   });
 
@@ -188,10 +189,8 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
         "ramulus://matter/q4-launch?companion=companion-ram",
         { kind: "matter", slugOrId: "q4-launch", companionId: "companion-ram" },
       ],
-      [
-        "ramulus://spec/ks-1/changes/auth/proposal.md?change=spc-1",
-        { kind: "spec", sourceId: "ks-1", relPath: "changes/auth/proposal.md", changeId: "spc-1" },
-      ],
+      ["ramulus://spec/spc-1/proposal.md", { kind: "spec", specId: "spc-1", relPath: "proposal.md" }],
+      ["ramulus://spec/spc-1", { kind: "spec", specId: "spc-1" }],
       ["ramulus://plans/s-nightly", { kind: "plan", scheduleId: "s-nightly" }],
       ["ramulus://computer/cs-1", { kind: "computer", sessionId: "cs-1" }],
       [

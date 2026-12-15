@@ -11,6 +11,11 @@ members = [
     "crates/ramulus-computer-uia",
     "crates/ramulus-computer-overlay",
     "crates/ramulus-computer-motion",
+    "crates/ramulus-media-core",
+    "crates/ramulus-media-rtc",
+    "crates/ramulus-media-transport",
+    "crates/ramulus-media-browser",
+    "crates/ramulus-relay-core",
 ]
 
 [workspace.package]
@@ -22,6 +27,7 @@ repository = "https://github.com/ramulus-ai/ramulus"
 
 [workspace.dependencies]
 tokio = { version = "1", features = ["full"] }
+bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
@@ -46,11 +52,39 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 getrandom = "0.4"
 fs2 = "0.4"
 hmac = "0.12"
+rusty-opus = "1.2"
 
 [profile.release]
+# Optimize control-plane/IPC/handshake crates for binary size ("s") while keeping
+# hot media, codec, audio, and packet-crypto crates at full -O3 below.
+opt-level = "s"
 strip = "symbols"
 lto = "fat"
 codegen-units = 1
+
+[profile.release.package.ramulus-media-core]
+opt-level = 3
+
+[profile.release.package.ramulus-media-rtc]
+opt-level = 3
+
+[profile.release.package.ramulus-media-transport]
+opt-level = 3
+
+[profile.release.package.ramulus-media-browser]
+opt-level = 3
+
+[profile.release.package.ramulus-relay-core]
+opt-level = 3
+
+[profile.release.package.rusty-opus]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.fdeflate]
+opt-level = 3
 
 [profile.release.build-override]
 strip = "none"

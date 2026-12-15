@@ -735,7 +735,7 @@ describe("Compact conversation projection, incremental delta sync, on-demand hyd
     expect(defSnap.library).toEqual([]);
     expect(defSnap.runs).toEqual([]);
     expect(defSnap.reports).toEqual([]);
-    expect(defSnap.specChanges).toEqual([]);
+    expect(defSnap.specs).toEqual([]);
 
     const agentScan = vi.spyOn(h.host.repo, "snapshotAgents");
     const deferredRes = await app.request(

@@ -12,6 +12,8 @@ import { brotliCompress, gzip, constants as zlibConstants } from "node:zlib";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import {
   AccessSecret,
+  AccountPoolCreateInput,
+  AccountPoolUpdateInput,
   AccountVaultRoutes,
   AcpRegistryInstallRequest,
   AgentFailure,
@@ -64,6 +66,7 @@ import {
   FileRenameInput,
   FileWriteInput,
   GenuiPublishInput,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   HOST_MAINTENANCE_PATH,
   HostAccessRoutes,
@@ -75,6 +78,7 @@ import {
   HostMaintenanceCommand,
   HostMaintenanceStatus,
   HostPermissionUpdate,
+  HostWorktreeDiscoverySettingsUpdate,
   Id,
   InviteCode,
   InviteRequest,
@@ -93,11 +97,14 @@ import {
   normalizePersistedHostConnections,
   PeerHostRoutes,
   PermissionPrefs,
+  ProfileImportPreviewRequest,
+  ProfileImportRequest,
   ProjectExportBundle,
   ProjectImportItemSpec,
   PushTokenRegistration,
   parseCompanionFsWorkspaceId,
   parseHostFsWorkspaceId,
+  parseSpecFsWorkspaceId,
   presetCompanionDefaultsPatch,
   projectAgentReports,
   projectCompactExecutor,
@@ -136,6 +143,7 @@ import {
   VoiceRoutes,
   VoiceSynthesizeRequest,
   type WorkspaceChangesStreamEvent,
+  type WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
 import type { MaintenancePort } from "@ramulus/host-service/runtime";
 import { type Context, Hono, type MiddlewareHandler } from "hono";
@@ -143,6 +151,7 @@ import { bodyLimit } from "hono/body-limit";
 import { getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { AccountPoolError } from "./agents/account-pools.ts";
 import { CustomAgentError } from "./agents/custom-agents.ts";
 import { discoverLocalServices } from "./agents/local-services.ts";
 import { ProfileError, profileLaunchConfig } from "./agents/profiles.ts";
@@ -181,13 +190,15 @@ import {
   visibleAgent,
   visibleEvent,
   visibleNotification,
+  visibleProject,
+  visibleSpec,
   visibleWorkspace,
 } from "./connections/scope.ts";
 import { registerHistoryRoutes } from "./history-routes.ts";
 import type { HostInstance } from "./host.ts";
-import { registerKnowledgeRoutes } from "./knowledge-routes.ts";
 import { buildDoctorReport } from "./runtime/doctor.ts";
 import { SecretVaultError } from "./security/vault.ts";
+import { registerSpecRoutes } from "./spec-routes.ts";
 import { AttachmentError, SAFE_INLINE_IMAGE_MIMES } from "./storage/attachments.ts";
 import { createWorkspaceLocalAssetResolver, GenuiConflictError, GenuiValidationError } from "./storage/genui.ts";
 import { queryReadOnlySqlite } from "./storage/readonly-sqlite.ts";
@@ -371,7 +382,7 @@ const ATTACHMENT_UPLOAD_BODY_BYTES = 70 * 1024 * 1024;
 
 const fail = (
   c: Context,
-  status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 429 | 500 | 501 | 502 | 503,
+  status: 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 500 | 501 | 502 | 503,
   code: string,
   message: string,
 ) => c.json({ error: { code, message } }, status, status === 413 ? { connection: "close" } : undefined);
@@ -488,6 +499,8 @@ function isAuthAdminRoute(path: string): boolean {
     path.startsWith(`${AccountVaultRoutes.profiles}/`) ||
     path === AccountVaultRoutes.bindings ||
     path.startsWith(`${AccountVaultRoutes.bindings}/`) ||
+    path === AccountVaultRoutes.pools ||
+    path.startsWith(`${AccountVaultRoutes.pools}/`) ||
     /^\/api\/executors\/[^/]+\/account\/(?:switch|logout)$/.test(path)
   );
 }
@@ -622,8 +635,10 @@ const hostFrame = (
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
-    | McpOAuthStreamEvent,
+    | McpOAuthStreamEvent
+    | GitCloneProgressEvent,
 ) =>
   "seq" in e
     ? frame("host", e, e.seq)
@@ -635,11 +650,15 @@ const hostFrame = (
           ? frame("commands", e)
           : e.type === "workspace.changes.dirty"
             ? frame("workspace", e)
-            : e.type === "history.index.updated"
-              ? frame("history", e)
-              : e.type === "mcp.oauth.updated"
-                ? frame("mcp_oauth", e)
-                : frame("delta", e);
+            : e.type === "worktree.discovery.updated"
+              ? frame("worktree_discovery", e)
+              : e.type === "history.index.updated"
+                ? frame("history", e)
+                : e.type === "mcp.oauth.updated"
+                  ? frame("mcp_oauth", e)
+                  : e.type === "git.clone.progress"
+                    ? frame("git_clone", e)
+                    : frame("delta", e);
 
 /** Builds an SSE `event: host` frame from a raw SQLite JSON payload without JSON.parse/stringify. */
 function rawHostFrame(seq: number, rawData: string): string {
@@ -680,7 +699,12 @@ interface QueuedFrame {
  */
 function createEventStream(pingMs = PING_MS) {
   let active = 0;
-  return (c: Context, subscribe: Subscribe, replay?: () => Iterable<ReplayFrame>) => {
+  return (
+    c: Context,
+    subscribe: Subscribe,
+    replay?: () => Iterable<ReplayFrame>,
+    options?: { onBackpressure?: (paused: boolean) => void },
+  ) => {
     const signal = c.req.raw.signal;
     // Hono dispatches HEAD through GET and discards its body without cancelling it.
     if (c.req.method === "HEAD" || signal.aborted) return c.body(null, 200, { "content-type": "text/event-stream" });
@@ -703,7 +727,19 @@ function createEventStream(pingMs = PING_MS) {
       let count = 0;
       let pendingBytes = 0;
       let droppedSinceDrain = 0;
+      let backpressured = false;
       let finished = false;
+      const updateBackpressure = () => {
+        const onBp = options?.onBackpressure;
+        if (!onBp) return;
+        if (!backpressured && (count >= 128 || pendingBytes >= 512 * 1024)) {
+          backpressured = true;
+          onBp(true);
+        } else if (backpressured && count <= 32 && pendingBytes <= 128 * 1024) {
+          backpressured = false;
+          onBp(false);
+        }
+      };
       let replayDone = !replay;
       let lastReplayedSeq = -1;
       let wake: (() => void) | undefined;
@@ -785,7 +821,10 @@ function createEventStream(pingMs = PING_MS) {
           queue = queue.slice(head);
           head = 0;
         }
-        if (next) pendingBytes -= next.bytes;
+        if (next) {
+          pendingBytes -= next.bytes;
+          updateBackpressure();
+        }
         return next;
       };
 
@@ -820,6 +859,7 @@ function createEventStream(pingMs = PING_MS) {
             queue.push({ value, bytes, seq, droppable });
             count++;
             pendingBytes += bytes;
+            updateBackpressure();
             wake?.();
           },
           () => {
@@ -902,6 +942,10 @@ function createEventStream(pingMs = PING_MS) {
         }
       } finally {
         signal.removeEventListener("abort", abort);
+        if (backpressured) {
+          backpressured = false;
+          options?.onBackpressure?.(false);
+        }
         releaseSlot();
         off?.();
       }
@@ -1091,8 +1135,10 @@ export function createApp(
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
-    | McpOAuthStreamEvent;
+    | McpOAuthStreamEvent
+    | GitCloneProgressEvent;
   type BroadcastListener = (
     raw: BroadcastEvent,
     getSerialized: () => { value: string; bytes: number },
@@ -1179,6 +1225,7 @@ export function createApp(
       );
     }
     if (err instanceof ProfileError) return fail(c, err.status, err.code, err.message);
+    if (err instanceof AccountPoolError) return fail(c, err.status, err.code, err.message);
     if (err instanceof AuthSessionError) return fail(c, err.status, err.code, err.message);
     if (err instanceof RemoteAccessError) return fail(c, err.status, err.code, err.message);
     if (err instanceof CloudAccountError) return fail(c, err.status, err.code, err.message);
@@ -2567,9 +2614,11 @@ export function createApp(
                   vaultCredentials: [],
                   agentProfiles: [],
                   executorBindings: [],
+                  accountPools: [],
                   userPreferences: null,
                   autoResumeSettings: undefined,
                   permissionSettings: undefined,
+                  worktreeDiscoverySettings: undefined,
                 }
               : companionPrincipal
                 ? {
@@ -2577,9 +2626,11 @@ export function createApp(
                     vaultCredentials: [],
                     agentProfiles: [],
                     executorBindings: [],
+                    accountPools: [],
                     userPreferences: null,
                     autoResumeSettings: undefined,
                     permissionSettings: undefined,
+                    worktreeDiscoverySettings: undefined,
                   }
                 : snapshot;
           if (payload !== snapshot && reportProjection === "latest") {
@@ -2616,8 +2667,8 @@ export function createApp(
               vaultCredentials: [],
               agentProfiles: [],
               executorBindings: [],
-              knowledgeSources: [],
-              specChanges: [],
+              accountPools: [],
+              specs: [],
               notifications: trimmedNotifications,
               deferredSlices: true,
             };
@@ -2699,6 +2750,7 @@ export function createApp(
                   vaultCredentials: [],
                   agentProfiles: [],
                   executorBindings: [],
+                  accountPools: [],
                 }
               : companionPrincipal
                 ? {
@@ -2706,6 +2758,7 @@ export function createApp(
                     vaultCredentials: [],
                     agentProfiles: [],
                     executorBindings: [],
+                    accountPools: [],
                   }
                 : snapshot;
           const reports =
@@ -2719,8 +2772,8 @@ export function createApp(
             vaultCredentials: scoped.vaultCredentials ?? [],
             agentProfiles: scoped.agentProfiles ?? [],
             executorBindings: scoped.executorBindings ?? [],
-            knowledgeSources: scoped.knowledgeSources ?? [],
-            specChanges: scoped.specChanges ?? [],
+            accountPools: scoped.accountPools ?? [],
+            specs: scoped.specs ?? [],
             notifications: scoped.notifications ?? [],
           };
           const body = Buffer.from(JSON.stringify(deferredPayload), "utf8");
@@ -3104,6 +3157,33 @@ export function createApp(
     const body = AutoResumeSettings.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid Host auto-resume settings");
     const saved = repo.write(() => repo.saveAutoResumeSettings(body.data));
+    invalidateSnapshotCache();
+    c.header("cache-control", "no-store");
+    return c.json(saved);
+  });
+
+  app.get(Routes.hostWorktreeDiscovery, (c) => {
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent") {
+      return fail(c, 403, "human_only", "Host worktree discovery settings can only be accessed by a client operator");
+    }
+    c.header("cache-control", "no-store");
+    return c.json(repo.worktreeDiscoverySettings());
+  });
+
+  app.put(Routes.hostWorktreeDiscovery, limitBody(32 * 1024), async (c) => {
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent") {
+      return fail(c, 403, "human_only", "Host worktree discovery settings can only be updated by a client operator");
+    }
+    const g = grantOf(c);
+    if (g && !g.capabilities.includes("operate")) {
+      return fail(c, 403, "forbidden", "Device grant does not include worktree discovery configuration permission");
+    }
+    if (!isJson(c)) return fail(c, 400, "bad_request", "Request must be JSON");
+    const body = HostWorktreeDiscoverySettingsUpdate.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return fail(c, 400, "invalid", "Invalid Host worktree discovery settings");
+    const saved = host.worktreeDiscovery.updateSettings(body.data);
     invalidateSnapshotCache();
     c.header("cache-control", "no-store");
     return c.json(saved);
@@ -3693,10 +3773,17 @@ export function createApp(
   app.post(Routes.librarySkillsProbe, async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
-    const body = z.object({ source: z.string().trim().min(1) }).safeParse(await c.req.json().catch(() => null));
+    const body = z
+      .object({ source: z.string().trim().min(1), operationId: z.string().trim().min(1).max(128).optional() })
+      .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide a repository URL or local directory path");
     try {
-      return c.json(await host.skillsSource.probeSource(body.data.source));
+      return c.json(
+        await host.skillsSource.probeSource(body.data.source, {
+          operationId: body.data.operationId,
+          signal: c.req.raw.signal,
+        }),
+      );
     } catch (err) {
       return fail(c, 400, "probe_failed", err instanceof Error ? err.message : String(err));
     }
@@ -3714,6 +3801,7 @@ export function createApp(
         replaceExisting: z.boolean().optional(),
         linkLocal: z.boolean().optional(),
         coexistOnConflict: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid Skill installation parameters");
@@ -3726,6 +3814,8 @@ export function createApp(
         ...(body.data.replaceExisting !== undefined ? { replaceExisting: body.data.replaceExisting } : {}),
         ...(body.data.linkLocal !== undefined ? { linkLocal: body.data.linkLocal } : {}),
         ...(body.data.coexistOnConflict !== undefined ? { coexistOnConflict: body.data.coexistOnConflict } : {}),
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       host.onLibraryChanged();
       return c.json(res);
@@ -3744,12 +3834,18 @@ export function createApp(
     const denied = requireOperator(c);
     if (denied) return denied;
     const body = z
-      .object({ entryId: z.string().min(1), replaceEdits: z.boolean().optional() })
+      .object({
+        entryId: z.string().min(1),
+        replaceEdits: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
+      })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide entryId");
     try {
       const res = await host.skillsSource.applyUpdate(body.data.entryId, {
         ...(body.data.replaceEdits ? { replaceEdits: true } : {}),
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       host.onLibraryChanged();
       return c.json(res);
@@ -3936,11 +4032,18 @@ export function createApp(
   app.post(Routes.libraryPluginsProbe, async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
-    const body = z.object({ source: z.string().trim().min(1) }).safeParse(await c.req.json().catch(() => null));
+    const body = z
+      .object({ source: z.string().trim().min(1), operationId: z.string().trim().min(1).max(128).optional() })
+      .safeParse(await c.req.json().catch(() => null));
     if (!body.success)
       return fail(c, 400, "invalid", "Provide plugin source (GitHub repo, git URL, or local directory)");
     try {
-      return c.json(await host.libraryPlugins.probe(body.data.source));
+      return c.json(
+        await host.libraryPlugins.probe(body.data.source, {
+          operationId: body.data.operationId,
+          signal: c.req.raw.signal,
+        }),
+      );
     } catch (err) {
       return fail(c, 400, "probe_failed", err instanceof Error ? err.message : String(err));
     }
@@ -3955,6 +4058,7 @@ export function createApp(
         names: z.array(z.string().min(1)).optional(),
         executors: z.array(ExecutorId).optional(),
         replaceExisting: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid plugin install parameters");
@@ -3964,6 +4068,8 @@ export function createApp(
         ...(body.data.names ? { names: body.data.names } : {}),
         ...(body.data.executors ? { executors: body.data.executors } : {}),
         ...(body.data.replaceExisting ? { replaceExisting: true } : {}),
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       host.onLibraryChanged();
       return c.json(res);
@@ -3975,8 +4081,13 @@ export function createApp(
   app.post("/api/library/plugins/:name/update", async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = z.object({ operationId: z.string().trim().min(1).max(128).optional() }).safeParse(rawBody ?? {});
     try {
-      const updated = await host.libraryPlugins.update(c.req.param("name"));
+      const updated = await host.libraryPlugins.update(c.req.param("name"), {
+        operationId: parsed.success ? parsed.data.operationId : undefined,
+        signal: c.req.raw.signal,
+      });
       host.onLibraryChanged();
       return c.json(updated);
     } catch (err) {
@@ -4077,6 +4188,7 @@ export function createApp(
       .object({
         source: z.string().trim().min(1),
         kinds: z.array(z.enum(["skill", "profile", "suite"])).optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success)
@@ -4086,6 +4198,8 @@ export function createApp(
       const res = await host.skillsSource.probePackageSource(body.data.source, {
         ...(body.data.kinds?.length ? { kinds: body.data.kinds } : {}),
         knownProfileNames,
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       return c.json(res);
     } catch (err) {
@@ -4103,6 +4217,7 @@ export function createApp(
         subpaths: z.array(z.string()).optional(),
         replaceExisting: z.boolean().optional(),
         skipCache: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide package source to install");
@@ -4117,6 +4232,8 @@ export function createApp(
         ...(body.data.skipCache !== undefined ? { skipCache: body.data.skipCache } : {}),
         knownProfileNames,
         knownSkillNames,
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       if (res.installed.length > 0) host.onLibraryChanged();
       return c.json(res);
@@ -4335,6 +4452,54 @@ export function createApp(
     );
   });
 
+  app.get(Routes.gitCloneStatus, (c) => {
+    c.header("cache-control", "no-store");
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
+      return fail(c, 403, "agent_scope_forbidden", "Git clone status is restricted to Host operators");
+    }
+    const grant = grantOf(c);
+    const operations = host.gitClones.list().filter((op) => {
+      if (!grant) return true;
+      return visibleEvent(host, grant, op);
+    });
+    return c.json({ operations });
+  });
+
+  app.post(Routes.gitCloneCancel, async (c) => {
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
+      return fail(c, 403, "agent_scope_forbidden", "Cancelling Git clones is restricted to Host operators");
+    }
+    const body = z
+      .object({
+        operationId: z.string().trim().min(1).max(128).optional(),
+        commandId: z.string().trim().min(1).max(128).optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || (!body.data.operationId && !body.data.commandId)) {
+      return fail(c, 400, "invalid", "Provide operationId or commandId");
+    }
+    const lookupId = body.data.operationId ?? body.data.commandId ?? "";
+    const targetOp = host.gitClones.get(lookupId);
+    const grant = grantOf(c);
+    if (grant) {
+      if (targetOp) {
+        if (targetOp.scope === "workspace") {
+          if (grant.scope !== "full" || !grant.capabilities.includes("admin")) {
+            return fail(c, 403, "forbidden", "Device grant cannot cancel workspace clone operations");
+          }
+        } else if (!grant.capabilities.includes("operate") && !grant.capabilities.includes("admin")) {
+          return fail(c, 403, "forbidden", "Device grant requires operate permission");
+        }
+      } else if (!grant.capabilities.includes("operate") && !grant.capabilities.includes("admin")) {
+        return fail(c, 403, "forbidden", "Device grant requires operate permission");
+      }
+    }
+    const cancelled = host.gitClones.cancel(lookupId);
+    return c.json({ cancelled });
+  });
+
   app.get(Routes.workspaceLocate, (c) => {
     const rawPath = c.req.query("path") ?? process.cwd();
     const located = host.worktrees.locate(rawPath);
@@ -4392,6 +4557,50 @@ export function createApp(
     return c.json(
       await withGitAbortSignal(c.req.raw.signal, () => host.worktrees.getPrStatus(id, { forceRefresh: refresh })),
     );
+  });
+
+  app.get(Routes.worktreeDiscovery, (c) => {
+    const g = grantOf(c);
+    if (g && !g.capabilities.includes("read")) {
+      return fail(c, 403, "forbidden", "Device grant does not include read permission");
+    }
+    const ap = agentPrincipalOf(c);
+    const projectId = c.req.query("projectId")?.trim() || null;
+    const refresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
+    const canAutoAdopt = refresh && !ap && (!g || g.capabilities.includes("operate"));
+
+    const canSeeProject = (pid: string): boolean => {
+      if (g && !visibleProject(host, g, pid)) return false;
+      if (ap) {
+        return repo
+          .workspaces()
+          .some((w) => w.projectId === pid && !w.archived && host.agentAccess.workspaceVisible(ap, w.id));
+      }
+      return true;
+    };
+
+    if (projectId) {
+      if (!canSeeProject(projectId)) return fail(c, 404, "not_found", "Project not found");
+      const one = host.worktreeDiscovery.scanProject(projectId, { refresh, runAutoAdopt: canAutoAdopt });
+      const payload = {
+        settings: repo.worktreeDiscoverySettings(),
+        projects: [one],
+        scannedAt: one.scannedAt,
+        scanDurationMs: one.scanDurationMs,
+      };
+      return refresh ? c.json(payload) : jsonWithEtag(c, payload);
+    }
+
+    const visibleIds = repo
+      .projects()
+      .filter((p) => !p.personal && canSeeProject(p.id))
+      .map((p) => p.id);
+    const payload = host.worktreeDiscovery.scanAll({
+      projectIds: visibleIds,
+      refresh,
+      runAutoAdopt: canAutoAdopt,
+    });
+    return refresh ? c.json(payload) : jsonWithEtag(c, payload);
   });
 
   app.get(Routes.worktreeDiff, async (c) => {
@@ -5127,20 +5336,75 @@ export function createApp(
     }
     return windows ? `${root.toUpperCase()}:\\` : "/";
   };
-  const fileSystemRoot = (c: Context<HostEnv>) => {
+  const specFileSystemRoot = (c: Context<HostEnv>, specId: string, writable: boolean, requestedPath?: string) => {
+    const resolved = host.specs.resolveSpecFsRoot(specId);
+    if (!resolved) throw new FileAccessError(404, "Spec not found");
+    const grant = grantOf(c);
+    if (grant) {
+      if (!visibleSpec(host, grant, resolved.spec)) throw new FileAccessError(404, "Spec not found");
+      if (writable && !grant.capabilities.includes("operate")) {
+        throw new FileAccessError(403, "Device grant does not include Spec write permission", { code: "forbidden" });
+      }
+    }
+    const ap = agentPrincipalOf(c);
+    if (ap) {
+      if (!host.specs.specVisibleToAgent(ap, resolved.spec)) {
+        throw new FileAccessError(403, "Spec is outside this Agent's scope", { code: "agent_scope_forbidden" });
+      }
+      const inSpecFence =
+        ap.scopeFence?.kind === "spec" && (!ap.scopeFence.specId || ap.scopeFence.specId === resolved.spec.id);
+      if (writable && !host.agentAccess.canMutateWorkspace(ap) && !inSpecFence) {
+        throw new FileAccessError(403, "Modifying Spec files is blocked in read-only mode", {
+          code: "agent_scope_forbidden",
+        });
+      }
+    }
+    const cp = companionPrincipalOf(c);
+    if (cp) {
+      if (cp.role !== "main") {
+        throw new FileAccessError(403, "Companion token cannot access Spec files", { code: "agent_scope_forbidden" });
+      }
+      if (resolved.spec.workspaceId) {
+        const wsAccess = host.agentAccess.companionWorkspaceAccessFor(cp, resolved.spec.workspaceId);
+        if (wsAccess === "none" || (writable && (isCompanionPrincipalReadOnly(cp) || wsAccess !== "workspace"))) {
+          throw new FileAccessError(403, "Companion lacks access for this Spec's workspace", {
+            code: "agent_scope_forbidden",
+          });
+        }
+      } else if (writable && isCompanionPrincipalReadOnly(cp)) {
+        throw new FileAccessError(403, "Read-only Companion token cannot modify Spec files", {
+          code: "agent_scope_forbidden",
+        });
+      }
+    }
+    if (resolved.allowedSingleFile && requestedPath !== undefined) {
+      const clean = requestedPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      if (clean !== resolved.allowedSingleFile) {
+        throw new FileAccessError(403, "Single-file Spec restricts access to its primary file", {
+          code: "forbidden",
+        });
+      }
+    }
+    return resolved.rootDir;
+  };
+  const fileSystemRoot = (c: Context<HostEnv>, requestedPath?: string) => {
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, false);
     const companionId = parseCompanionFsWorkspaceId(id);
     if (companionId) return companionFileSystemRoot(c, companionId, false);
+    const specId = parseSpecFsWorkspaceId(id);
+    if (specId) return specFileSystemRoot(c, specId, false, requestedPath);
     return workspaceRoot(c);
   };
-  const writableFileSystemRoot = (c: Context<HostEnv>) => {
+  const writableFileSystemRoot = (c: Context<HostEnv>, requestedPath?: string) => {
     const id = c.req.param("id") ?? "";
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, true);
     const companionId = parseCompanionFsWorkspaceId(id);
     if (companionId) return companionFileSystemRoot(c, companionId, true);
+    const specId = parseSpecFsWorkspaceId(id);
+    if (specId) return specFileSystemRoot(c, specId, true, requestedPath);
     return writableWorkspaceRoot(c);
   };
   const invalidateWorkspaceFiles = (
@@ -5157,8 +5421,14 @@ export function createApp(
     if (reason === "git" || reason === "worktree") {
       invalidateSnapshotCache({ keepExecutorModels: true });
     }
+    const specId = workspaceId ? parseSpecFsWorkspaceId(workspaceId) : null;
+    if (specId) {
+      host.specs.syncSpecFromDisk(specId);
+      return;
+    }
     if (workspaceId && !parseCompanionFsWorkspaceId(workspaceId)) {
       const affectedPaths = host.workspaceWatcher.acknowledgeMutation(workspaceId, paths, reason);
+      host.specs.syncInRepoSpecsForWorkspace(workspaceId, paths);
       repo.delta({
         type: "workspace.changes.dirty",
         workspaceId,
@@ -5263,7 +5533,8 @@ export function createApp(
     return c.json(result.tree);
   });
   app.get("/api/workspaces/:id/file", async (c) => {
-    const content = await readText(fileSystemRoot(c), c.req.query("path") ?? "");
+    const reqPath = c.req.query("path") ?? "";
+    const content = await readText(fileSystemRoot(c, reqPath), reqPath);
     const etag = `"${content.version}"`;
     if (etagMatches(c.req.header("if-none-match"), etag)) {
       return c.body(null, 304, { etag });
@@ -5272,34 +5543,38 @@ export function createApp(
     return c.json(content);
   });
   app.put("/api/workspaces/:id/file", limitBody(FILE_WRITE_BODY_BYTES), async (c) => {
-    const root = writableFileSystemRoot(c);
+    writableFileSystemRoot(c);
     const input = FileWriteInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid file write request");
+    const root = writableFileSystemRoot(c, input.data.path);
     c.header("cache-control", "no-store");
     const written = await writeText(root, input.data.path, input.data.text, input.data.expectedVersion);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [written.path]);
     return c.json(written);
   });
   app.delete("/api/workspaces/:id/file", async (c) => {
-    const root = writableFileSystemRoot(c);
+    const reqPath = c.req.query("path") ?? "";
+    const root = writableFileSystemRoot(c, reqPath);
     c.header("cache-control", "no-store");
-    const deleted = await deleteEntry(root, c.req.query("path") ?? "");
+    const deleted = await deleteEntry(root, reqPath);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [deleted.path]);
     return c.json(deleted);
   });
   app.post("/api/workspaces/:id/files/create", limitBody(FILE_WRITE_BODY_BYTES), async (c) => {
-    const root = writableFileSystemRoot(c);
+    writableFileSystemRoot(c);
     const input = FileCreateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid create request");
+    const root = writableFileSystemRoot(c, input.data.path);
     c.header("cache-control", "no-store");
     const created = await createEntry(root, input.data.path, input.data.kind, input.data.text);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [created.entry.path]);
     return c.json(created);
   });
   app.post("/api/workspaces/:id/files/rename", limitBody(CONTROL_BODY_BYTES), async (c) => {
-    const root = writableFileSystemRoot(c);
+    writableFileSystemRoot(c);
     const input = FileRenameInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", "Invalid rename request");
+    const root = writableFileSystemRoot(c, input.data.from);
     c.header("cache-control", "no-store");
     const renamed = await renameEntry(root, input.data.from, input.data.to);
     invalidateWorkspaceFiles(root, c.req.param("id"), "file_api", [renamed.from, renamed.to]);
@@ -5869,13 +6144,18 @@ export function createApp(
   app.get("/api/avatars/github/:owner", async (c) => {
     const owner = c.req.param("owner");
     const refresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
-    const result = await host.githubAvatars.get(owner, {
+    const resolved = await host.githubAvatars.resolve(owner, {
       refresh,
       signal: c.req.raw.signal,
     });
-    if (!result) {
+    if (resolved.kind === "not_found") {
       return fail(c, 404, "avatar_not_found", "Unable to fetch avatar from GitHub");
     }
+    if (resolved.kind === "transient_error") {
+      c.header("retry-after", String(resolved.retryAfterSec));
+      return fail(c, 503, "avatar_upstream_unavailable", "GitHub avatar upstream temporarily unavailable");
+    }
+    const result = resolved.avatar;
     if (!refresh && etagMatches(c.req.header("if-none-match"), result.etag)) {
       return c.body(null, 304, {
         etag: result.etag,
@@ -6715,6 +6995,7 @@ export function createApp(
     const affected = credentialBindings(id);
     const ok = host.vault.remove(id, { force });
     if (!ok) return fail(c, 404, "not_found", "Credential not found");
+    host.accountPools.handleCredentialRemoved(id);
     for (const [executor, affectsDefault] of affected) invalidateBinding(executor, affectsDefault);
     return c.json({ ok: true });
   });
@@ -6723,18 +7004,35 @@ export function createApp(
     return c.json(await host.vault.verify(c.req.param("id"), c.req.raw.signal));
   });
 
-  app.get(AccountVaultRoutes.profiles, (c) => c.json(host.profiles.list(c.req.query("executor") || undefined)));
-  app.post(AccountVaultRoutes.profiles, limitBody(VAULT_BODY_BYTES), async (c) => {
-    const input = AgentProfileCreateInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid profile format");
-    return c.json(await host.profiles.create(input.data), 201);
-  });
   const isDefaultProfile = (executor: string, id: string) =>
     repo
       .executorBindings(executor)
       .some(
         (b) => b.scope.kind === "executor_default" && b.target.kind === "isolated_profile" && b.target.profileId === id,
       );
+  app.get(AccountVaultRoutes.profiles, (c) => c.json(host.profiles.list(c.req.query("executor") || undefined)));
+  app.post(AccountVaultRoutes.profileDiscover, async (c) => {
+    return c.json(await host.profileDiscovery.discover(c.req.raw.signal));
+  });
+  app.post(AccountVaultRoutes.profileImportPreview, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = ProfileImportPreviewRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import preview format");
+    return c.json(await host.profileImport.preview(input.data, c.req.raw.signal));
+  });
+  app.post(AccountVaultRoutes.profileImport, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = ProfileImportRequest.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid import format");
+    const result = await host.profileImport.import(input.data, c.req.raw.signal);
+    host.usage.invalidateQuotas();
+    invalidateBinding(result.profile.executor, isDefaultProfile(result.profile.executor, result.profile.id));
+    return c.json(result, result.updatedExisting ? 200 : 201);
+  });
+  app.post(AccountVaultRoutes.profiles, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AgentProfileCreateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid profile format");
+    return c.json(await host.profiles.create(input.data), 201);
+  });
   app.put(`${AccountVaultRoutes.profiles}/:id`, limitBody(VAULT_BODY_BYTES), async (c) => {
     const input = AgentProfileUpdateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid update format");
@@ -6746,14 +7044,20 @@ export function createApp(
     return c.json(updated);
   });
   app.delete(`${AccountVaultRoutes.profiles}/:id`, async (c) => {
-    const existingProfile = host.profiles.get(c.req.param("id"));
+    const profileId = c.req.param("id");
+    const existingProfile = host.profiles.get(profileId);
     const affectsDefault = existingProfile && isDefaultProfile(existingProfile.executor, existingProfile.id);
-    const ok = await host.profiles.remove(c.req.param("id"));
-    if (ok && existingProfile) invalidateBinding(existingProfile.executor, Boolean(affectsDefault));
+    const ok = await host.profiles.remove(profileId);
+    if (ok) {
+      host.accountPools.handleProfileRemoved(profileId);
+      if (existingProfile) invalidateBinding(existingProfile.executor, Boolean(affectsDefault));
+    }
     return ok ? c.json({ ok: true }) : fail(c, 404, "not_found", "Isolated account profile not found");
   });
   app.post(`${AccountVaultRoutes.profiles}/:id/probe`, async (c) => {
-    return c.json(await host.profiles.probe(c.req.param("id"), c.req.raw.signal));
+    const probed = await host.profiles.probe(c.req.param("id"), c.req.raw.signal);
+    host.usage.invalidateQuotas();
+    return c.json(probed);
   });
 
   app.get(AccountVaultRoutes.bindings, (c) => c.json(repo.executorBindings(c.req.query("executor") || undefined)));
@@ -6794,6 +7098,51 @@ export function createApp(
     return c.json({ ok: true });
   });
 
+  app.get(AccountVaultRoutes.pools, (c) => c.json(host.accountPools.list(c.req.query("executor") || undefined)));
+  app.post(AccountVaultRoutes.pools, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AccountPoolCreateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid account pool format");
+    return c.json(host.accountPools.create(input.data), 201);
+  });
+  app.put(`${AccountVaultRoutes.pools}/:id`, limitBody(VAULT_BODY_BYTES), async (c) => {
+    const input = AccountPoolUpdateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success)
+      return fail(c, 400, "bad_request", input.error.issues[0]?.message ?? "Invalid account pool update");
+    const updated = host.accountPools.update(c.req.param("id"), input.data);
+    const affectsDefault = repo
+      .executorBindings(updated.executor)
+      .some(
+        (b) =>
+          b.scope.kind === "executor_default" && b.target.kind === "account_pool" && b.target.poolId === updated.id,
+      );
+    invalidateBinding(updated.executor, affectsDefault);
+    return c.json(updated);
+  });
+  app.delete(`${AccountVaultRoutes.pools}/:id`, (c) => {
+    const existing = host.accountPools.get(c.req.param("id"));
+    const affectsDefault =
+      existing &&
+      repo
+        .executorBindings(existing.executor)
+        .some(
+          (b) =>
+            b.scope.kind === "executor_default" && b.target.kind === "account_pool" && b.target.poolId === existing.id,
+        );
+    const ok = host.accountPools.remove(c.req.param("id"));
+    if (ok && existing) invalidateBinding(existing.executor, Boolean(affectsDefault));
+    return ok ? c.json({ ok: true }) : fail(c, 404, "not_found", "Account pool not found");
+  });
+  app.post(`${AccountVaultRoutes.pools}/:id/probe`, async (c) => {
+    const force = c.req.query("force") === "true";
+    const probed = await host.accountPools.probeAll(c.req.param("id"), c.req.raw.signal, { force });
+    host.usage.invalidateQuotas();
+    return c.json(probed);
+  });
+  app.post(`${AccountVaultRoutes.pools}/:id/members/:memberId/clear-cooldown`, (c) => {
+    return c.json(host.accountPools.clearCooldown(c.req.param("id"), c.req.param("memberId")));
+  });
+
   app.post("/api/executors/:executor/account/switch", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const execId = ExecutorId.safeParse(c.req.param("executor"));
     if (!execId.success) return fail(c, 404, "not_found", "Executor not found");
@@ -6818,7 +7167,7 @@ export function createApp(
       if (profile.executor !== execId.data) {
         return fail(c, 400, "bad_request", "Isolated account profile does not match this executor");
       }
-      const launch = profileLaunchConfig(profile);
+      const launch = profileLaunchConfig(profile, host.vault);
       env = { ...env, ...launch.env };
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }
@@ -6858,7 +7207,7 @@ export function createApp(
       if (profile.executor !== execId.data) {
         return fail(c, 400, "bad_request", "Isolated account profile does not match this executor");
       }
-      const launch = profileLaunchConfig(profile);
+      const launch = profileLaunchConfig(profile, host.vault);
       env = { ...env, ...launch.env };
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }
@@ -6964,8 +7313,10 @@ export function createApp(
         | SoftwareStreamEvent
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
+        | WorktreeDiscoveryStreamEvent
         | HistoryIndexStreamEvent
-        | McpOAuthStreamEvent,
+        | McpOAuthStreamEvent
+        | GitCloneProgressEvent,
     ): boolean => {
       if (grant && !visibleEvent(host, grant, event)) return false;
       if (ap) {
@@ -7088,6 +7439,12 @@ export function createApp(
             return;
           }
           if (raw.type !== "item.delta") {
+            if (grant && raw.type === "worktree.discovery.updated") {
+              const scopedIds = raw.projectIds.filter((pid) => visibleProject(host, grant, pid));
+              if (raw.projectIds.length > 0 && scopedIds.length === 0) return;
+              push(hostFrame({ ...raw, projectIds: scopedIds }));
+              return;
+            }
             const serialized = getSerialized();
             push(serialized.value, { bytes: serialized.bytes });
             return;
@@ -7336,6 +7693,9 @@ export function createApp(
   const SignalTerminalBody = z.object({
     signal: z.enum(["SIGINT", "SIGTERM", "SIGKILL"]),
   });
+  const TerminalInputBody = z.object({
+    data: z.string().max(TERMINAL_INPUT_MAX_LENGTH),
+  });
   const resolveContainedTerminalCwd = async (workspaceRoot: string, requestedCwd: string): Promise<string | null> => {
     try {
       const rootReal = await realpath(workspaceRoot);
@@ -7361,9 +7721,9 @@ export function createApp(
   });
   app.get("/api/terminals/:id", (c) => {
     const id = c.req.param("id");
-    const term = terminals.get(id);
-    if (!term || !terminalReadAccess(c, term.info.workspaceId)) return fail(c, 404, "not_found", "Terminal not found");
-    return c.json(term.info);
+    const info = terminals.info(id);
+    if (!info || !terminalReadAccess(c, info.workspaceId)) return fail(c, 404, "not_found", "Terminal not found");
+    return c.json(info);
   });
   app.patch("/api/terminals/:id", limitBody(CONTROL_BODY_BYTES), async (c) => {
     const id = c.req.param("id");
@@ -7475,9 +7835,7 @@ export function createApp(
   });
   app.post("/api/terminals/:id/input", limitBody(TERMINAL_INPUT_BODY_BYTES), async (c) => {
     const id = c.req.param("id");
-    const body = z
-      .object({ data: z.string().max(TERMINAL_INPUT_MAX_LENGTH) })
-      .safeParse(await c.req.json().catch(() => null));
+    const body = TerminalInputBody.safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "bad_request", "Invalid input format");
     const term = terminals.get(id);
     if (!term || !terminalWriteAccess(c, term.info.workspaceId)) {
@@ -7537,6 +7895,21 @@ export function createApp(
     if (!terminals.sendSignal(id, body.data.signal)) return fail(c, 404, "not_found", "Terminal is closed");
     return c.json({ ok: true });
   });
+  app.post("/api/terminals/:id/stream-ticket", limitBody(CONTROL_BODY_BYTES), (c) => {
+    const id = c.req.param("id");
+    const terminal = terminals.get(id);
+    if (!terminal || !terminalReadAccess(c, terminal.info.workspaceId)) {
+      return fail(c, 404, "not_found", "Terminal is closed");
+    }
+    const grant = grantOf(c);
+    const writable = terminalWriteAccess(c, terminal.info.workspaceId);
+    const ticket = host.terminalWs.issueStreamTicket(id, {
+      workspaceId: terminal.info.workspaceId,
+      writable,
+      deviceGrantId: grant?.id ?? null,
+    });
+    return c.json(ticket);
+  });
   app.get("/api/terminals/:id/stream", (c) => {
     const id = c.req.param("id");
     const terminal = terminals.get(id);
@@ -7546,27 +7919,36 @@ export function createApp(
     const since = sinceRaw !== undefined ? Number.parseInt(sinceRaw, 10) : undefined;
     const grant = grantOf(c);
     c.header("x-ramulus-instance-id", host.identity.identity.instanceId);
-    return streamEvents(c, (push, finish, abort) => {
-      const unwatch = grant ? host.devices.watch(grant, abort) : undefined;
-      const detach = terminals.attach(
-        id,
-        (m) => {
-          if (m.type === "data") push(frame("data", m.data, m.cursor));
-          else {
-            push(frame("exit", m.exitCode));
-            finish();
-          }
-        },
-        since !== undefined && Number.isFinite(since) ? { since } : undefined,
-      );
-      return () => {
-        detach();
-        unwatch?.();
-      };
-    });
+    const bpToken = Symbol(`term-sse:${id}`);
+    return streamEvents(
+      c,
+      (push, finish, abort) => {
+        const unwatch = grant ? host.devices.watch(grant, abort) : undefined;
+        const detach = terminals.attach(
+          id,
+          (m) => {
+            if (m.type === "data") push(frame("data", m.data, m.cursor));
+            else {
+              push(frame("exit", m.exitCode));
+              finish();
+            }
+          },
+          since !== undefined && Number.isFinite(since) ? { since } : undefined,
+        );
+        return () => {
+          terminals.setBackpressure(id, bpToken, false);
+          detach();
+          unwatch?.();
+        };
+      },
+      undefined,
+      {
+        onBackpressure: (paused) => terminals.setBackpressure(id, bpToken, paused),
+      },
+    );
   });
 
-  registerKnowledgeRoutes(app, host, {
+  registerSpecRoutes(app, host, {
     grantOf: (c) => grantOf(c as Context<HostEnv>),
     agentPrincipalOf: (c) => agentPrincipalOf(c as Context<HostEnv>),
     companionPrincipalOf: (c) => companionPrincipalOf(c as Context<HostEnv>),
@@ -7996,7 +8378,7 @@ export function createApp(
   return app;
 }
 
-/** Attaches HTTP WebSocket upgrade handling for `/api/computer/sessions/:id/stream`. */
+/** Attaches HTTP WebSocket upgrade handling for Computer, Browser, and Terminal streams. */
 export function attachServerUpgrade(server: Pick<HttpServer, "on" | "off">, host: HostInstance): () => void {
   const upgraded = new Set<Duplex>();
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -8005,7 +8387,10 @@ export function attachServerUpgrade(server: Pick<HttpServer, "on" | "off">, host
     });
     let handled = false;
     try {
-      handled = host.mediaBroker.handleUpgrade(req, socket, head) || host.browser.handleUpgrade(req, socket, head);
+      handled =
+        host.terminalWs.handleUpgrade(req, socket, head) ||
+        host.mediaBroker.handleUpgrade(req, socket, head) ||
+        host.browser.handleUpgrade(req, socket, head);
     } catch (error) {
       host.health.record({
         subsystem: "transport",

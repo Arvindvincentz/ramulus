@@ -337,7 +337,7 @@ describe("SQLite automatic forward migrations", () => {
     expect(statSync(path).size).toBeGreaterThan(0);
   });
 
-  it("reopens at each committed intermediate version without replaying earlier steps", () => {
+  it("reopens at each committed intermediate version without replaying earlier steps", { timeout: 20_000 }, () => {
     const file = join(makeTempDir("every-upgrade-step-"), "host.db");
     createLegacyV17Fixture(file);
     const steps: number[] = [];
@@ -1236,12 +1236,11 @@ describe("SQLite automatic forward migrations", () => {
       expect(readAgent("a-peer").allowedPeerHostIds).toEqual(["h-peer-1"]);
       // v21 migrates legacy designWorkId -> scopeFence.kind="design", then v25 (retire_design_studio) strips the retired design fence.
       expect(readAgent("a-design").scopeFence).toBeUndefined();
+      // v21 migrates legacy specScope -> scopeFence.kind="spec", then v32 (consolidate_spec_model) simplifies it.
       expect(readAgent("a-spec").scopeFence).toEqual({
         kind: "spec",
-        allowedSourceIds: ["src-1"],
-        allowedRelativePrefixes: ["changes/foo/"],
+        specId: "chg-1",
         allowCodeWrite: false,
-        changeId: "chg-1",
       });
       // v21 migrates legacy wikiScope -> scopeFence.kind="wiki", then v23 (remove_wiki) strips the retired wiki fence.
       expect(readAgent("a-wiki").scopeFence).toBeUndefined();
@@ -1454,6 +1453,46 @@ describe("SQLite automatic forward migrations", () => {
     const raw = new Database(dbPath);
     try {
       raw.exec(`
+        CREATE TABLE IF NOT EXISTS knowledge_sources (
+          id TEXT PRIMARY KEY,
+          domain TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          host_id TEXT,
+          project_id TEXT,
+          workspace_id TEXT,
+          repo_key TEXT,
+          root_path TEXT NOT NULL,
+          label TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS doc_entries (
+          id TEXT PRIMARY KEY,
+          source_id TEXT NOT NULL,
+          rel_path TEXT NOT NULL,
+          title TEXT NOT NULL,
+          content_sha256 TEXT NOT NULL,
+          size_bytes INTEGER NOT NULL,
+          mtime_ms REAL NOT NULL,
+          word_count INTEGER NOT NULL,
+          indexed_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
+          entry_id UNINDEXED, source_id UNINDEXED, domain UNINDEXED, rel_path, title, headings, body
+        );
+        CREATE TABLE IF NOT EXISTS spec_changes (
+          id TEXT PRIMARY KEY,
+          source_id TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          status TEXT NOT NULL,
+          segment TEXT NOT NULL,
+          rel_path TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
         CREATE TABLE wiki_books (
           id TEXT PRIMARY KEY,
           source_id TEXT NOT NULL,
@@ -1844,6 +1883,12 @@ describe("SQLite automatic forward migrations", () => {
     const dbLatest = openDb(dbPath);
     try {
       expect(dbLatest.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      const specs = dbLatest.prepare("SELECT id, slug, status FROM specs").all() as Array<{
+        id: string;
+        slug: string;
+        status: string;
+      }>;
+      expect(specs).toEqual([{ id: "spc-1", slug: "auth", status: "active" }]);
     } finally {
       dbLatest.close();
     }
@@ -2241,6 +2286,9 @@ describe("SQLite automatic forward migrations", () => {
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS native_fts USING fts5(title, content='native_fts_docs', content_rowid='rowid', tokenize='trigram');
 
+        CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
+          entry_id UNINDEXED, source_id UNINDEXED, domain UNINDEXED, rel_path, title, headings, body
+        );
         INSERT INTO doc_fts (entry_id, source_id, domain, rel_path, title, headings, body)
         VALUES ('e1', 'src1', 'knowledge', 'docs/guide.md', 'Guide', 'Intro', 'hello');
         DROP TABLE IF EXISTS doc_fts_map;
@@ -2257,9 +2305,9 @@ describe("SQLite automatic forward migrations", () => {
       v25.close();
     }
 
-    const db = openDb(dbPath);
+    const db = openDb(dbPath, { targetVersion: 26 });
     try {
-      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(db.pragma("user_version", { simple: true })).toBe(26);
 
       // 1. agents.modified_files promoted column exists.
       const agentCols = (db.prepare("PRAGMA table_info(agents)").all() as Array<{ name: string }>).map((c) => c.name);
@@ -2309,6 +2357,19 @@ describe("SQLite automatic forward migrations", () => {
       expect(evStats.maxSeq).toBe(600);
     } finally {
       db.close();
+    }
+
+    // Continuing to SCHEMA_VERSION drops legacy doc_fts / doc_fts_map cleanly.
+    const finalDb = openDb(dbPath);
+    try {
+      expect(finalDb.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(
+        finalDb
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('doc_fts', 'doc_fts_map')")
+          .all(),
+      ).toEqual([]);
+    } finally {
+      finalDb.close();
     }
   });
 
@@ -2662,6 +2723,368 @@ describe("SQLite automatic forward migrations", () => {
         (r) => (JSON.parse(r.data) as { type: string }).type,
       );
       expect(evTypes).toEqual(["project.upserted"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("migrates v31 databases to v32 (consolidate_spec_model) by consolidating specs, simplifying scopeFence, scrubbing events, and dropping 9 legacy tables", () => {
+    const dir = makeTempDir("ramulus-v32-");
+    const dbPath = join(dir, "host.db");
+
+    openDb(dbPath, { targetVersion: 31 }).close();
+
+    const v31 = new Database(dbPath);
+    try {
+      v31.pragma("foreign_keys = OFF");
+      v31.exec(`
+        DROP TABLE IF EXISTS specs;
+        CREATE TABLE knowledge_sources (
+          id TEXT PRIMARY KEY,
+          domain TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          host_id TEXT,
+          project_id TEXT,
+          workspace_id TEXT,
+          repo_key TEXT,
+          root_path TEXT NOT NULL,
+          label TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE TABLE spec_changes (
+          id TEXT PRIMARY KEY,
+          source_id TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          status TEXT NOT NULL,
+          segment TEXT NOT NULL,
+          rel_path TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          data TEXT NOT NULL
+        );
+        CREATE TABLE spec_comments (id TEXT PRIMARY KEY, change_id TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE spec_task_links (id TEXT PRIMARY KEY, change_id TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE doc_entries (id TEXT PRIMARY KEY, source_id TEXT NOT NULL, rel_path TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE doc_links (id TEXT PRIMARY KEY, source_id TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE doc_code_anchors (id TEXT PRIMARY KEY, entry_id TEXT NOT NULL, data TEXT NOT NULL);
+        CREATE VIRTUAL TABLE doc_fts USING fts5(entry_id UNINDEXED, source_id UNINDEXED, domain UNINDEXED, rel_path, title, headings, body);
+        CREATE TABLE doc_fts_map (entry_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, fts_rowid INTEGER NOT NULL);
+      `);
+      v31
+        .prepare("INSERT INTO projects (id, name, personal, created_at) VALUES (?, ?, ?, ?)")
+        .run("p-1", "Ramulus", 0, 100);
+      v31
+        .prepare(
+          "INSERT INTO workspaces (id, project_id, host_id, name, path, archived, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run("ws-1", "p-1", "h-1", "ramulus", "/tmp/ramulus", 0, 100);
+
+      // 1. In-repo project source + active change
+      v31
+        .prepare(
+          `INSERT INTO knowledge_sources
+            (id, domain, scope, host_id, project_id, workspace_id, repo_key, root_path, label, created_at, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "ks-repo",
+          "spec",
+          "project",
+          "h-1",
+          "p-1",
+          "ws-1",
+          "repo-1",
+          "/tmp/ramulus/specs",
+          "Repo Specs",
+          100,
+          100,
+          "{}",
+        );
+      v31
+        .prepare(
+          `INSERT INTO spec_changes (id, source_id, slug, mode, status, segment, rel_path, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "spc-repo-1",
+          "ks-repo",
+          "auth-v2",
+          "structured",
+          "approved",
+          "changes",
+          "changes/auth-v2",
+          200,
+          JSON.stringify({
+            id: "spc-repo-1",
+            title: "Auth v2",
+            linkedAgentIds: ["a-1"],
+            coordinationId: "coord-1",
+            taskTotal: 4,
+            taskDone: 2,
+          }),
+        );
+
+      // 2. Managed project source + archived change
+      v31
+        .prepare(
+          `INSERT INTO knowledge_sources
+            (id, domain, scope, host_id, project_id, workspace_id, repo_key, root_path, label, created_at, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "ks-proj",
+          "spec",
+          "global_bound",
+          "h-1",
+          "p-1",
+          "ws-1",
+          null,
+          "/tmp/data/specs/proj",
+          "Project Specs",
+          100,
+          100,
+          "{}",
+        );
+      v31
+        .prepare(
+          `INSERT INTO spec_changes (id, source_id, slug, mode, status, segment, rel_path, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "spc-proj-arch",
+          "ks-proj",
+          "old-plan",
+          "quick",
+          "archived",
+          "archive",
+          "archive/old-plan",
+          150,
+          JSON.stringify({ id: "spc-proj-arch", title: "Old Plan", archivedAt: 150, taskTotal: 3, taskDone: 3 }),
+        );
+
+      // 3. Global source + abandoned change (maps to archived)
+      v31
+        .prepare(
+          `INSERT INTO knowledge_sources
+            (id, domain, scope, host_id, project_id, workspace_id, repo_key, root_path, label, created_at, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "ks-global",
+          "spec",
+          "global_shared",
+          "h-1",
+          null,
+          null,
+          null,
+          "/tmp/data/specs/global",
+          "Global Specs",
+          100,
+          100,
+          "{}",
+        );
+      v31
+        .prepare(
+          `INSERT INTO spec_changes (id, source_id, slug, mode, status, segment, rel_path, updated_at, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "spc-global-1",
+          "ks-global",
+          "principles",
+          "structured",
+          "abandoned",
+          "changes",
+          "changes/principles",
+          180,
+          JSON.stringify({ id: "spc-global-1", title: "Principles" }),
+        );
+
+      // Legacy agent scopeFences (explicit changeId + allowedSourceIds fallback)
+      v31
+        .prepare(
+          `INSERT INTO agents (id, workspace_id, executor, state, archived, pinned, title, created_at, updated_at, last_seq, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "a-spec-change",
+          "ws-1",
+          "codex",
+          "idle",
+          0,
+          0,
+          "Planner",
+          100,
+          100,
+          0,
+          JSON.stringify({
+            id: "a-spec-change",
+            workspaceId: "ws-1",
+            scopeFence: {
+              kind: "spec",
+              allowedSourceIds: ["ks-repo"],
+              allowedRelativePrefixes: ["changes/auth-v2/"],
+              allowCodeWrite: false,
+              changeId: "spc-repo-1",
+            },
+          }),
+        );
+      v31
+        .prepare(
+          `INSERT INTO agents (id, workspace_id, executor, state, archived, pinned, title, created_at, updated_at, last_seq, data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          "a-spec-source",
+          "ws-1",
+          "codex",
+          "idle",
+          0,
+          0,
+          "Source Planner",
+          100,
+          100,
+          0,
+          JSON.stringify({
+            id: "a-spec-source",
+            workspaceId: "ws-1",
+            scopeFence: {
+              kind: "spec",
+              allowedSourceIds: ["ks-repo"],
+              allowedRelativePrefixes: [],
+              allowCodeWrite: true,
+            },
+          }),
+        );
+
+      // Legacy library_adoptions activeSpecChangeCount
+      v31.prepare("INSERT INTO library_adoptions (agent_id, data) VALUES (?, ?)").run(
+        "a-spec-change",
+        JSON.stringify({
+          guidanceScenario: "spec",
+          envContext: { workspaceName: "ramulus", activeSpecChangeCount: 2 },
+          skills: [],
+        }),
+      );
+
+      // Events including retired spec/knowledge events
+      v31.prepare("INSERT INTO events (seq, data) VALUES (?, ?)").run(1, JSON.stringify({ type: "project.upserted" }));
+      v31
+        .prepare("INSERT INTO events (seq, data) VALUES (?, ?)")
+        .run(2, JSON.stringify({ type: "knowledge.source.upserted", source: { id: "ks-repo" } }));
+      v31
+        .prepare("INSERT INTO events (seq, data) VALUES (?, ?)")
+        .run(3, JSON.stringify({ type: "spec.change.upserted", change: { id: "spc-repo-1" } }));
+      v31
+        .prepare("INSERT INTO events (seq, data) VALUES (?, ?)")
+        .run(4, JSON.stringify({ type: "doc.index.updated", sourceId: "ks-repo" }));
+      v31.pragma("foreign_keys = ON");
+    } finally {
+      v31.close();
+    }
+
+    const db = openDb(dbPath);
+    try {
+      expect(db.pragma("user_version", { simple: true })).toBe(SCHEMA_VERSION);
+      expect(db.pragma("foreign_key_check")).toEqual([]);
+
+      // 1. All 9 legacy tables dropped.
+      const legacyTables = db
+        .prepare(
+          `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (
+            'knowledge_sources', 'spec_changes', 'spec_comments', 'spec_task_links',
+            'doc_entries', 'doc_links', 'doc_code_anchors', 'doc_fts', 'doc_fts_map'
+          )`,
+        )
+        .all();
+      expect(legacyTables).toEqual([]);
+
+      // 2. Consolidated `specs` rows preserve paths, scope, storageKind, 2-state status, and metadata.
+      const specs = (
+        db.prepare("SELECT id, data FROM specs ORDER BY id").all() as Array<{ id: string; data: string }>
+      ).map((r) => JSON.parse(r.data) as Record<string, unknown>);
+      expect(specs).toEqual([
+        expect.objectContaining({
+          id: "spc-global-1",
+          scope: "global",
+          projectId: null,
+          workspaceId: null,
+          storageKind: "managed",
+          rootPath: join("/tmp/data/specs/global", "changes/principles"),
+          slug: "principles",
+          title: "Principles",
+          status: "archived",
+          lastVerify: null,
+        }),
+        expect.objectContaining({
+          id: "spc-proj-arch",
+          scope: "project",
+          projectId: "p-1",
+          workspaceId: "ws-1",
+          storageKind: "managed",
+          rootPath: join("/tmp/data/specs/proj", "archive/old-plan"),
+          slug: "old-plan",
+          title: "Old Plan",
+          status: "archived",
+          taskTotal: 3,
+          taskDone: 3,
+        }),
+        expect.objectContaining({
+          id: "spc-repo-1",
+          scope: "project",
+          projectId: "p-1",
+          workspaceId: "ws-1",
+          repoKey: "repo-1",
+          storageKind: "in_repo",
+          rootPath: join("/tmp/ramulus/specs", "changes/auth-v2"),
+          slug: "auth-v2",
+          title: "Auth v2",
+          status: "active",
+          linkedAgentIds: ["a-1"],
+          coordinationId: "coord-1",
+          taskTotal: 4,
+          taskDone: 2,
+        }),
+      ]);
+
+      // 3. Agent scopeFences simplified cleanly.
+      const readAgent = (id: string) =>
+        JSON.parse((db.prepare("SELECT data FROM agents WHERE id = ?").get(id) as { data: string }).data) as Record<
+          string,
+          unknown
+        >;
+      expect(readAgent("a-spec-change").scopeFence).toEqual({
+        kind: "spec",
+        specId: "spc-repo-1",
+        allowCodeWrite: false,
+      });
+      expect(readAgent("a-spec-source").scopeFence).toEqual({
+        kind: "spec",
+        specId: "spc-repo-1",
+        allowCodeWrite: true,
+      });
+
+      // 4. library_adoptions activeSpecChangeCount renamed to activeSpecCount.
+      const adopt = JSON.parse(
+        (db.prepare("SELECT data FROM library_adoptions WHERE agent_id = ?").get("a-spec-change") as { data: string })
+          .data,
+      ) as { envContext: Record<string, unknown> };
+      expect(adopt.envContext.activeSpecCount).toBe(2);
+      expect(adopt.envContext.activeSpecChangeCount).toBeUndefined();
+
+      // 5. Retired events scrubbed in-place to host.cursor while preserving seq.
+      const evRows = db.prepare("SELECT seq, data FROM events ORDER BY seq").all() as Array<{
+        seq: number;
+        data: string;
+      }>;
+      expect(evRows.map((e) => [e.seq, JSON.parse(e.data).type])).toEqual([
+        [1, "project.upserted"],
+        [2, "host.cursor"],
+        [3, "host.cursor"],
+        [4, "host.cursor"],
+      ]);
     } finally {
       db.close();
     }

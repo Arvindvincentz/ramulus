@@ -20,7 +20,8 @@ import {
 } from "./private-state.ts";
 
 const execFileAsync = promisify(execFile);
-const PROBE_TIMEOUT_MS = 1_500;
+// Cold PowerShell + CIM probes on Windows routinely take 2-4s under load, whereas POSIX lsof/ps complete well under 1.5s.
+const PROBE_TIMEOUT_MS = process.platform === "win32" ? 6_000 : 1_500;
 const LOG_TAIL_BYTES = 12_288;
 
 export function redactSensitiveText(input: string): string {
@@ -131,12 +132,22 @@ export function parseSupervisorHomeFromArgs(args: string): string | null {
   const start = args.indexOf("{");
   const end = args.lastIndexOf("}");
   if (start === -1 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(args.slice(start, end + 1)) as { home?: unknown };
-    return typeof parsed?.home === "string" && parsed.home.trim() ? parsed.home.trim() : null;
-  } catch {
-    return null;
+  const raw = args.slice(start, end + 1);
+  // On Windows, Win32_Process.CommandLine preserves CreateProcessW argv quoting where `"` is escaped as `\"`
+  // and N preceding backslashes become `2N+1` backslashes before `"`.
+  const unescapedWin32 = raw.replace(
+    /(\\+)"/g,
+    (_match, slashes: string) => `${"\\".repeat(Math.floor(slashes.length / 2))}"`,
+  );
+  for (const candidate of unescapedWin32 === raw ? [raw] : [raw, unescapedWin32]) {
+    try {
+      const parsed = JSON.parse(candidate) as { home?: unknown };
+      if (typeof parsed?.home === "string" && parsed.home.trim()) return parsed.home.trim();
+    } catch {
+      // Try next candidate.
+    }
   }
+  return null;
 }
 
 function looksLikeRamulusHostCommand(args: string): boolean {

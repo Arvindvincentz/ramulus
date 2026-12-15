@@ -23,7 +23,7 @@ export type IsolateAcpDiscovery = (
   directory: string,
   cwd: string,
   launch: DiscoveryLaunch,
-  purpose: "catalog" | "commands",
+  purpose: "catalog" | "commands" | "history",
 ) => Promise<DiscoveryLaunch>;
 
 function isMissing(error: unknown): boolean {
@@ -269,6 +269,8 @@ export const isolateAgyDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
       linkSkills(join(parsed.geminiHome, "config"), join(gemini, "config")),
       linkSkills(source, target),
     ]);
+  } else if (purpose === "history") {
+    await linkDirIfPresent(join(source, "brain"), join(target, "brain"));
   }
   return {
     env: { ...sanitizeAgyChildEnv(env), ANTIGRAVITY_APP_DATA_DIR: target },
@@ -301,13 +303,21 @@ export const isolateDshDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
     mkdir(join(directory, profile), { recursive: true, mode: 0o700 }).then(() =>
       linkFiles(join(source, profile), join(directory, profile), ["package.json", "cordis.patch.yml"]),
     ),
-    ...(purpose === "commands" ? [linkSkills(source, directory)] : []),
+    ...(purpose === "commands"
+      ? [linkSkills(source, directory)]
+      : purpose === "history"
+        ? [linkDirIfPresent(join(source, "sessions"), join(directory, "sessions"))]
+        : []),
     // A native profile may override the default DSH_HOME-relative storage paths.
     writeFile(
       patch,
       JSON.stringify([
-        { id: "session-persistence-jsonl", config: { root: join(directory, "sessions") } },
-        { id: "session-query-sqlite", config: { path: ":memory:" } },
+        ...(purpose === "history"
+          ? []
+          : [
+              { id: "session-persistence-jsonl", config: { root: join(directory, "sessions") } },
+              { id: "session-query-sqlite", config: { path: ":memory:" } },
+            ]),
         { id: "storage-json", config: { root: join(directory, "storages") } },
       ]),
       { mode: 0o600 },
@@ -317,12 +327,42 @@ export const isolateDshDiscovery: IsolateAcpDiscovery = async (directory, cwd, {
   return { env: { ...env, DSH_HOME: directory }, extraArgs: [...flags, "--patch", patch, ...trailing] };
 };
 
-export const isolateOmpDiscovery: IsolateAcpDiscovery = async (directory, _cwd, { env, extraArgs }) => {
+export const isolateOmpDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
   const { flags, trailing } = splitArgs(extraArgs);
-  // Keep the active native profile, including its auth database and model providers.
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const configRoot = env.XDG_CONFIG_HOME?.trim() || join(home, ".config");
+  const explicit = env.OMP_AGENT_DIR?.trim() || env.PI_CODING_AGENT_DIR?.trim() || "";
+  let source = explicit ? resolve(cwd, explicit) : join(home, ".omp", "agent");
+  if (!explicit) {
+    for (const candidate of [join(home, ".omp", "agent"), join(home, ".omp"), join(configRoot, "omp")]) {
+      const ok = await stat(candidate)
+        .then((s) => s.isDirectory())
+        .catch(() => false);
+      if (ok) {
+        source = candidate;
+        break;
+      }
+    }
+  }
+  const agentDir = join(directory, "agent");
+  const sessionsDir = join(directory, "sessions");
+  const exclude = purpose === "history" ? new Set(["mcp.json", "logs"]) : new Set(["mcp.json", "sessions", "logs"]);
+  await Promise.all([
+    mkdir(agentDir, { recursive: true, mode: 0o700 }),
+    ...(purpose === "history" ? [] : [mkdir(sessionsDir, { recursive: true, mode: 0o700 })]),
+  ]);
+  // Mirror auth/models/settings while excluding mcp.json (and sessions/ outside history reads)
+  // so discovery probes never boot user MCP servers or duplicate secrets.
+  await mirrorDirExcluding(source, agentDir, exclude);
+  if (purpose === "history") {
+    return {
+      env: { ...env, OMP_AGENT_DIR: agentDir },
+      extraArgs: [...flags, ...trailing],
+    };
+  }
   return {
-    env: { ...env, PI_CODING_AGENT_SESSION_DIR: directory },
-    extraArgs: [...flags, "--session-dir", directory, ...trailing],
+    env: { ...env, OMP_AGENT_DIR: agentDir, PI_CODING_AGENT_SESSION_DIR: sessionsDir },
+    extraArgs: [...flags, "--session-dir", sessionsDir, ...trailing],
   };
 };
 
@@ -335,7 +375,9 @@ export const isolateGrokDiscovery: IsolateAcpDiscovery = async (directory, cwd, 
     linkFileIfPresent(join(source, "trusted_folders.toml"), join(directory, "trusted_folders.toml")),
     ...(purpose === "commands"
       ? [linkSkills(source, directory), linkDirIfPresent(join(source, "commands"), join(directory, "commands"))]
-      : []),
+      : purpose === "history"
+        ? [linkDirIfPresent(join(source, "sessions"), join(directory, "sessions"))]
+        : []),
   ]);
   return {
     env: { ...env, GROK_HOME: directory },
@@ -358,7 +400,9 @@ export const isolateKiroDiscovery: IsolateAcpDiscovery = async (directory, cwd, 
           linkDirIfPresent(join(source, "agents"), join(directory, "agents")),
           linkDirIfPresent(join(source, "powers"), join(directory, "powers")),
         ]
-      : []),
+      : purpose === "history"
+        ? [linkDirIfPresent(join(source, "sessions"), join(directory, "sessions"))]
+        : []),
   ]);
   return {
     env: { ...env, KIRO_HOME: directory },
@@ -391,7 +435,12 @@ export const isolateKimiDiscovery: IsolateAcpDiscovery = async (directory, cwd, 
     linkDirIfPresent(join(source, "oauth"), join(directory, "oauth")),
     ...(purpose === "commands"
       ? [linkSkills(source, directory), linkDirIfPresent(join(source, "agents"), join(directory, "agents"))]
-      : []),
+      : purpose === "history"
+        ? [
+            linkDirIfPresent(join(source, "sessions"), join(directory, "sessions")),
+            linkFileIfPresent(join(source, "session_index.jsonl"), join(directory, "session_index.jsonl")),
+          ]
+        : []),
   ]);
   return {
     env: { ...env, KIMI_CODE_HOME: directory, KIMI_DISABLE_TELEMETRY: env.KIMI_DISABLE_TELEMETRY || "1" },
@@ -415,7 +464,12 @@ export const isolateCodebuddyDiscovery: IsolateAcpDiscovery = async (directory, 
           linkDirIfPresent(join(source, "commands"), join(directory, "commands")),
           linkDirIfPresent(join(source, "agents"), join(directory, "agents")),
         ]
-      : []),
+      : purpose === "history"
+        ? [
+            linkDirIfPresent(join(source, "sessions"), join(directory, "sessions")),
+            linkDirIfPresent(join(source, "projects"), join(directory, "projects")),
+          ]
+        : []),
   ]);
   return {
     env: { ...env, CODEBUDDY_CONFIG_DIR: directory },
@@ -549,7 +603,12 @@ export const isolateHermesDiscovery: IsolateAcpDiscovery = async (directory, cwd
     ),
     ...(purpose === "commands"
       ? [linkSkills(source, directory), linkDirIfPresent(join(source, "plugins"), join(directory, "plugins"))]
-      : []),
+      : purpose === "history"
+        ? [
+            linkDirIfPresent(join(source, "sessions"), join(directory, "sessions")),
+            linkFiles(source, directory, ["state.db", "state.db-wal", "state.db-shm"]),
+          ]
+        : []),
   ]);
   return {
     env: {
@@ -650,7 +709,12 @@ export const isolateQoderDiscovery: IsolateAcpDiscovery = async (directory, cwd,
           linkDirIfPresent(join(source, "external-commands"), join(directory, "external-commands")),
           linkDirIfPresent(join(source, "agents"), join(directory, "agents")),
         ]
-      : []),
+      : purpose === "history"
+        ? [
+            linkDirIfPresent(join(source, "projects"), join(directory, "projects")),
+            linkDirIfPresent(join(source, "sessions"), join(directory, "sessions")),
+          ]
+        : []),
   ]);
   return {
     env: { ...env },
@@ -683,13 +747,16 @@ export const isolateGooseDiscovery: IsolateAcpDiscovery = async (directory, cwd,
       if (!isMissing(error)) throw error;
     }
   };
+  const sourceDataRoot = resolve(cwd, env.XDG_DATA_HOME?.trim() || join(home, ".local", "share"));
   await Promise.all([
     writeSanitizedConfig(),
     linkFileIfPresent(join(source, "secrets.yaml"), join(targetGoose, "secrets.yaml")),
     linkDirIfPresent(join(source, "custom_providers"), join(targetGoose, "custom_providers")),
     ...(purpose === "commands"
       ? [linkSkills(source, targetGoose), linkDirIfPresent(join(source, "recipes"), join(targetGoose, "recipes"))]
-      : []),
+      : purpose === "history"
+        ? [linkDirIfPresent(join(sourceDataRoot, "goose"), join(targetDataRoot, "goose"))]
+        : []),
   ]);
   return {
     env: { ...env, XDG_CONFIG_HOME: targetConfigRoot, XDG_DATA_HOME: targetDataRoot },
@@ -704,6 +771,7 @@ export const isolateGooseDiscovery: IsolateAcpDiscovery = async (directory, cwd,
  * so probes never boot user MCP servers, never duplicate credentials, and never touch `sessions.db`.
  */
 export const isolateDevinDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
+  const parsed = extractDirFlag(extraArgs, "--config", cwd);
   const home = env.HOME || env.USERPROFILE || homedir();
   const sourceConfigRoot = resolve(cwd, env.XDG_CONFIG_HOME?.trim() || join(home, ".config"));
   const sourceDataRoot = resolve(cwd, env.XDG_DATA_HOME?.trim() || join(home, ".local", "share"));
@@ -718,18 +786,33 @@ export const isolateDevinDiscovery: IsolateAcpDiscovery = async (directory, cwd,
     mkdir(targetConfig, { recursive: true, mode: 0o700 }),
     mkdir(targetCli, { recursive: true, mode: 0o700 }),
   ]);
+  const linkDevinConfig = async () => {
+    if (parsed.dir) {
+      const info = await stat(parsed.dir).catch(() => null);
+      if (info?.isFile()) {
+        if (await linkFileIfPresent(parsed.dir, join(targetConfig, "config.json"))) return;
+      } else if (info?.isDirectory()) {
+        if (await linkFileIfPresent(join(parsed.dir, "config.json"), join(targetConfig, "config.json"))) return;
+      }
+    }
+    await linkFileIfPresent(join(sourceConfig, "config.json"), join(targetConfig, "config.json"));
+  };
   await Promise.all([
-    linkFileIfPresent(join(sourceConfig, "config.json"), join(targetConfig, "config.json")),
+    linkDevinConfig(),
     linkFileIfPresent(join(sourceData, "credentials.toml"), join(targetData, "credentials.toml")),
     linkDirIfPresent(join(sourceData, "cli", "_versions"), join(targetCli, "_versions")),
     linkDirIfPresent(join(sourceData, "cli", "plugins"), join(targetCli, "plugins")),
     linkDirIfPresent(join(sourceData, "cli", "plugins_cache"), join(targetCli, "plugins_cache")),
     linkFiles(join(sourceData, "cli"), targetCli, ["app_state.json", "installation_id"]),
-    ...(purpose === "commands" ? [linkSkills(sourceConfig, targetConfig)] : []),
+    ...(purpose === "commands"
+      ? [linkSkills(sourceConfig, targetConfig)]
+      : purpose === "history"
+        ? [linkFiles(join(sourceData, "cli"), targetCli, ["sessions.db", "sessions.db-wal", "sessions.db-shm"])]
+        : []),
   ]);
   return {
     env: { ...env, XDG_CONFIG_HOME: targetConfigRoot, XDG_DATA_HOME: targetDataRoot },
-    extraArgs: [...extraArgs],
+    extraArgs: [...parsed.retained, ...parsed.trailing],
   };
 };
 
@@ -785,6 +868,10 @@ export const isolateCopilotDiscovery: IsolateAcpDiscovery = async (directory, cw
         linkDirIfPresent(join(dir, "installed-plugins"), join(targetHome, "installed-plugins")),
       ]);
     }
+  } else if (purpose === "history") {
+    for (const dir of candidateDirs) {
+      await linkDirIfPresent(join(dir, "session-state"), join(targetHome, "session-state"));
+    }
   }
   return {
     env: { ...env, COPILOT_HOME: targetHome, XDG_CONFIG_HOME: targetXdg },
@@ -808,7 +895,9 @@ export const isolateClineDiscovery: IsolateAcpDiscovery = async (directory, cwd,
     linkFiles(join(source, "data"), targetData, ["secrets.json", "globalState.json"]),
     ...(purpose === "commands"
       ? [linkSkills(source, directory), linkDirIfPresent(join(source, "agents"), join(directory, "agents"))]
-      : []),
+      : purpose === "history"
+        ? [linkDirIfPresent(join(source, "tasks"), join(directory, "tasks"))]
+        : []),
   ]);
   return {
     env: { ...env, CLINE_DIR: directory },

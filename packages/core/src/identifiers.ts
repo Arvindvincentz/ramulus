@@ -358,6 +358,7 @@ const ENTITY_PREFIX_MAP: readonly (readonly [string, RamulusEntityKind])[] = [
   ["cart-", "artifact"],
   ["trig-", "companion"],
   ["companionfs_", "workspace"],
+  ["specfs_", "workspace"],
   ["hostfs_", "workspace"],
   ["gen_", "genui"],
   ["companion-", "companion"],
@@ -420,7 +421,7 @@ export type RamulusUriTarget =
   | { kind: "worktree_op"; operationId: string; hostId?: string | undefined }
   | { kind: "companion"; companionId: string; hostId?: string | undefined }
   | { kind: "matter"; slugOrId: string; companionId?: string | undefined; hostId?: string | undefined }
-  | { kind: "spec"; sourceId?: string | undefined; changeId?: string | undefined; relPath?: string | undefined }
+  | { kind: "spec"; specId?: string | undefined; relPath?: string | undefined }
   | { kind: "plan"; scheduleId?: string | undefined; hostId?: string | undefined }
   | { kind: "run"; runId: string; scheduleId?: string | undefined; hostId?: string | undefined }
   | { kind: "computer"; sessionId: string; hostId?: string | undefined }
@@ -651,36 +652,34 @@ export function parseRamulusUri(raw: string): RamulusUriTarget | null {
     }
 
     case "spec": {
-      const changeId = parsed.searchParams.get("change") || parsed.searchParams.get("changeId") || undefined;
-      const sourceQuery = parsed.searchParams.get("source") || parsed.searchParams.get("sourceId") || undefined;
+      const legacyChange = parsed.searchParams.get("change") || parsed.searchParams.get("changeId") || undefined;
+      const specQuery = parsed.searchParams.get("spec") || parsed.searchParams.get("specId") || legacyChange;
       if (parts.length >= 2) {
+        if (parts[0]?.startsWith("spc-")) {
+          return {
+            kind: "spec",
+            specId: parts[0],
+            relPath: parts.slice(1).join("/"),
+          };
+        }
+        // Tolerate legacy `ramulus://spec/ks-1/<relPath>?change=spc-1` links.
         return {
           kind: "spec",
-          sourceId: sourceQuery ?? parts[0],
+          ...(specQuery ? { specId: specQuery } : {}),
           relPath: parts.slice(1).join("/"),
-          ...(changeId ? { changeId } : {}),
         };
       }
       if (parts[0]) {
         if (parts[0].startsWith("spc-")) {
-          return { kind: "spec", changeId: parts[0], ...(sourceQuery ? { sourceId: sourceQuery } : {}) };
-        }
-        if (parts[0].startsWith("ks-")) {
-          return { kind: "spec", sourceId: parts[0], ...(changeId ? { changeId } : {}) };
+          return { kind: "spec", specId: parts[0] };
         }
         return {
           kind: "spec",
-          relPath: parts[0],
-          ...(sourceQuery ? { sourceId: sourceQuery } : {}),
-          ...(changeId ? { changeId } : {}),
+          ...(specQuery ? { specId: specQuery } : { specId: parts[0] }),
         };
       }
-      if (changeId || sourceQuery) {
-        return {
-          kind: "spec",
-          ...(sourceQuery ? { sourceId: sourceQuery } : {}),
-          ...(changeId ? { changeId } : {}),
-        };
+      if (specQuery) {
+        return { kind: "spec", specId: specQuery };
       }
       return null;
     }
@@ -866,12 +865,10 @@ export function formatRamulusUri(target: RamulusUriTarget): string {
     }
     case "spec": {
       const pathPart = target.relPath ? target.relPath.split("/").map(encodeURIComponent).join("/") : "";
-      const base = target.sourceId
-        ? `ramulus://spec/${encodeURIComponent(target.sourceId)}${pathPart ? `/${pathPart}` : ""}`
-        : `ramulus://spec/${pathPart || encodeURIComponent(target.changeId ?? "")}`;
-      return target.changeId && (target.sourceId || pathPart)
-        ? `${base}?change=${encodeURIComponent(target.changeId)}`
-        : base;
+      if (target.specId) {
+        return `ramulus://spec/${encodeURIComponent(target.specId)}${pathPart ? `/${pathPart}` : ""}`;
+      }
+      return `ramulus://spec/${pathPart}`;
     }
     case "plan":
       return target.scheduleId ? `ramulus://plan/${encodeURIComponent(target.scheduleId)}` : "ramulus://plans";
@@ -944,9 +941,8 @@ export function companionMessageRefToRamulusUri(ref: CompanionMessageRef): strin
     case "spec":
       return formatRamulusUri({
         kind: "spec",
-        sourceId: ref.sourceId,
+        ...((ref.specId ?? ref.changeId) ? { specId: ref.specId ?? ref.changeId } : {}),
         relPath: ref.relPath,
-        ...(ref.changeId ? { changeId: ref.changeId } : {}),
       });
     case "delegation":
       return formatRamulusUri({ kind: "companion", hostId: ref.targetHostId, companionId: ref.delegationId });
@@ -982,9 +978,8 @@ export function contextRefToRamulusUri(ref: ContextRef): string | null {
     case "spec":
       return formatRamulusUri({
         kind: "spec",
-        sourceId: ref.sourceId,
+        ...((ref.specId ?? ref.changeId) ? { specId: ref.specId ?? ref.changeId } : {}),
         relPath: ref.relPath,
-        ...(ref.changeId ? { changeId: ref.changeId } : {}),
       });
     case "terminal":
       return formatRamulusUri({
@@ -1069,12 +1064,11 @@ export function contextRefFromRamulusUri(
       return { kind: "artifact", label: label.slice(0, 160), uriOrPath: uri.target };
     }
     case "spec":
-      if (!uri.sourceId || !uri.relPath) return null;
+      if (!uri.specId || !uri.relPath) return null;
       return {
         kind: "spec",
-        sourceId: uri.sourceId,
+        specId: uri.specId,
         relPath: uri.relPath,
-        ...(uri.changeId ? { changeId: uri.changeId } : {}),
       };
     case "terminal":
       return {
@@ -1518,7 +1512,7 @@ function formatRamulusUriFallbackLabel(rawUri: string, mode: RamulusDegradeMode)
     case "matter":
       return `Matter ${parsed.slugOrId}`;
     case "spec":
-      return parsed.relPath || parsed.changeId || "Spec";
+      return parsed.relPath || parsed.specId || "Spec";
     case "plan":
       return parsed.scheduleId ? `Plan ${shortenIdentifier(parsed.scheduleId)}` : "Plans";
     case "run":

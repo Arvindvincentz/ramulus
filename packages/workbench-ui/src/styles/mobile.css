@@ -1582,6 +1582,65 @@
   gap: 5px;
 }
 
+.mob-scope-wt-disc {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 22%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+  color: var(--text);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard);
+}
+
+.mob-scope-wt-disc-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
+  color: var(--brand-accent);
+}
+
+.mob-scope-wt-disc-lbl {
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.mob-scope-wt-disc-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--brand-accent);
+}
+
+.mob-scope-wt-disc:active {
+  border-color: color-mix(in oklab, var(--brand-accent) 40%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 13%, var(--raised));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mob-scope-wt-disc {
+    transition: none;
+  }
+}
+
 .mob-scope-ws-row {
   position: relative;
   display: flex;

@@ -966,70 +966,47 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
         name,
       });
       const workspaceId = workspace.result!.workspaceId!;
-      const source = await executeCommand(fixture.host, {
-        type: "knowledge.source.mount",
-        commandId: `knowledge-mount-${name}`,
-        domain: "spec",
+      const created = await executeCommand(fixture.host, {
+        type: "spec.create",
+        commandId: `spec-create-${name}`,
         scope: "project",
         projectId: null,
         workspaceId,
-        label: name,
-        subPath: "spec",
-        externalStoreRoot: null,
-        linkedWorkspaceIds: [],
-        linkedProjectIds: [],
-        initializeIfMissing: true,
+        storageKind: "in_repo",
+        inRepoSubPath: "spec",
+        title: `Spec ${name}`,
+        template: "single",
+        summary: "",
       });
-      return { workspaceId, sourceId: source.result!.sourceId! };
+      return { workspaceId, specId: created.result!.specId! };
     };
     const allowed = await prepareSpec("allowed");
     const hidden = await prepareSpec("hidden");
     const device = await pairDevice(fixture.host, { workspaceIds: [allowed.workspaceId], capabilities: ["operate"] });
     const send = (command: Record<string, unknown>, headers: HeadersInit = device.headers) =>
       fetch(fixture.origin + Routes.commands, { method: "POST", headers, body: JSON.stringify(command) });
-    const change = await send(
-      { type: "spec.change.create", commandId: "hidden-spec-change", sourceId: hidden.sourceId, title: "Hidden Spec" },
-      fixture.operator,
-    );
-    expect(change.status).toBe(200);
-    const { result } = (await change.json()) as Receipt;
-    const changeId = result!.changeId;
-    expect(changeId).toBeTruthy();
 
     expect(
-      (
-        await send({
-          type: "spec.doc.save",
-          commandId: "hidden-save",
-          sourceId: hidden.sourceId,
-          relPath: "notes.md",
-          content: "denied",
-        })
-      ).status,
-    ).toBe(403);
-    expect(
-      (await send({ type: "spec.change.updateStatus", commandId: "hidden-change", changeId, status: "approved" }))
-        .status,
+      (await send({ type: "spec.update", commandId: "hidden-update", specId: hidden.specId, title: "Nope" })).status,
     ).toBe(403);
     expect(
       (
         await send({
-          type: "spec.change.create",
-          commandId: "hidden-link",
-          sourceId: allowed.sourceId,
-          title: "Wrong link",
-          linkedWorkspaceId: hidden.workspaceId,
+          type: "spec.create",
+          commandId: "hidden-ws-create",
+          scope: "project",
+          workspaceId: hidden.workspaceId,
+          title: "Wrong workspace",
         })
       ).status,
     ).toBe(403);
     expect(
       await (
         await send({
-          type: "spec.doc.save",
-          commandId: "visible-save",
-          sourceId: allowed.sourceId,
-          relPath: "notes.md",
-          content: "allowed",
+          type: "spec.update",
+          commandId: "visible-update",
+          specId: allowed.specId,
+          title: "Allowed Updated",
         })
       ).json(),
     ).toMatchObject({ status: "accepted" });
@@ -1037,10 +1014,7 @@ describe("Wave 4 Track A: Multi-Device Connectivity, Discovery, Scope Parity, Pu
     const snapshot = (await (
       await fetch(fixture.origin + Routes.snapshot, { headers: device.headers })
     ).json()) as Snapshot;
-    expect(snapshot.knowledgeSources?.filter((source) => source.domain === "spec").map(({ id }) => id)).toEqual([
-      allowed.sourceId,
-    ]);
-    expect(snapshot.specChanges?.map(({ sourceId }) => sourceId)).toEqual([allowed.sourceId]);
+    expect(snapshot.specs?.map(({ id }) => id)).toEqual([allowed.specId]);
   });
 
   it("persists remote access config & 0o600 relay tokens, honors env locks, updates dynamic routes, and detects Tailscale/LAN", async () => {

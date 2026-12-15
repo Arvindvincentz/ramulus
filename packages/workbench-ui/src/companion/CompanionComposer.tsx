@@ -4,6 +4,7 @@
 // `.send` / `.send-split` + `.stopb`, `.composer-voice-status`, and `useImageLightbox`).
 import type { CompanionLocalDraft } from "@ramulus/client";
 import type {
+  AgentCapabilities,
   AttachmentRef,
   CompanionConfigurePatch,
   CompanionInstanceConfig,
@@ -18,7 +19,7 @@ import { rawExecutorKey, unscopeIdentifier } from "@ramulus/core";
 import { type DragEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
-import { useT } from "../i18n.tsx";
+import { type T, useT } from "../i18n.tsx";
 import { FileIcon, Icon } from "../icons.tsx";
 import { confirmHostFullAccess, permissionHostKey } from "../model/host-permission-settings.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
@@ -122,6 +123,26 @@ export interface CompanionComposerProps {
     attachments: AttachmentRef[];
     refs: CompanionMessageRef[];
   }) => Promise<unknown>;
+}
+
+export function resolveCompanionAttachmentCapabilityWarning(
+  caps: Pick<AgentCapabilities, "imageInput" | "fileAttachment" | "attachments">,
+  execName: string,
+  attachments: readonly { kind: string }[],
+  t: T,
+): string | null {
+  if (attachments.length === 0) return null;
+  const hasImg = attachments.some((a) => a.kind === "image");
+  const hasFile = attachments.some((a) => a.kind === "file");
+  const imgsUnsupported =
+    hasImg && (caps.imageInput === false || (caps.imageInput === undefined && caps.attachments?.images === false));
+  const filesUnsupported =
+    hasFile &&
+    (caps.fileAttachment === false || (caps.fileAttachment === undefined && caps.attachments?.files === false));
+  if (imgsUnsupported && filesUnsupported) return t("companion.composer.unsupportedBoth", { exec: execName });
+  if (imgsUnsupported) return t("companion.composer.unsupportedImages", { exec: execName });
+  if (filesUnsupported) return t("companion.composer.unsupportedFiles", { exec: execName });
+  return null;
 }
 
 export const CompanionComposer = memo(function CompanionComposer({
@@ -811,15 +832,7 @@ export const CompanionComposer = memo(function CompanionComposer({
 
   const attachmentCapabilityWarning = useMemo(() => {
     if (!activeExec || attachments.length === 0) return null;
-    const caps = activeExec.capabilities;
-    const hasImg = attachments.some((a) => a.kind === "image");
-    const hasFile = attachments.some((a) => a.kind === "file");
-    const imgsUnsupported = hasImg && (caps.attachments?.images === false || caps.imageInput === false);
-    const filesUnsupported = hasFile && (caps.attachments?.files === false || caps.fileAttachment === false);
-    if (imgsUnsupported && filesUnsupported) return t("companion.composer.unsupportedBoth", { exec: activeExec.name });
-    if (imgsUnsupported) return t("companion.composer.unsupportedImages", { exec: activeExec.name });
-    if (filesUnsupported) return t("companion.composer.unsupportedFiles", { exec: activeExec.name });
-    return null;
+    return resolveCompanionAttachmentCapabilityWarning(activeExec.capabilities, activeExec.name, attachments, t);
   }, [activeExec, attachments, t]);
 
   const focusEditor = useCallback(() => {

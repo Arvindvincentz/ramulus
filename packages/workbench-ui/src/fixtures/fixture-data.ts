@@ -2,6 +2,7 @@
 // is illustrative sample data for UI verification without a Host — never a product fact. Shapes follow
 // @ramulus/core contracts.
 import {
+  type AccountPool,
   type Agent,
   type AgentCapabilities,
   type AgentProfile,
@@ -156,6 +157,7 @@ export interface FixtureState {
   vaultCredentials: HostCredential[];
   agentProfiles: AgentProfile[];
   executorBindings: ExecutorBinding[];
+  accountPools: AccountPool[];
   localServices: DiscoveredLocalService[];
   softwareStatuses: AgentSoftwareStatus[];
 }
@@ -830,7 +832,7 @@ function fixtureAccountFixtures(
   now: number,
 ): Pick<
   FixtureState,
-  "vaultCredentials" | "agentProfiles" | "executorBindings" | "localServices" | "softwareStatuses"
+  "vaultCredentials" | "agentProfiles" | "executorBindings" | "accountPools" | "localServices" | "softwareStatuses"
 > {
   return {
     localServices: [
@@ -916,6 +918,7 @@ function fixtureAccountFixtures(
       },
     ],
     executorBindings: [],
+    accountPools: [],
     softwareStatuses: [
       {
         executor: "codex",

@@ -1,17 +1,24 @@
-// SSRF-safe, disk-cached GitHub avatar fetcher for Projects and Workspaces/Worktrees.
-// Follows redirects strictly within github.com / *.githubusercontent.com, verifies image magic bytes,
-// serves fresh disk hits (15m TTL), conditionally revalidates stale entries via upstream If-None-Match (304),
-// retains stale disk bytes as offline fallback, and bounds failed probes (10m TTL) with single-flight deduplication.
+// SSRF-safe, proxy-aware, disk-cached GitHub avatar fetcher for Projects and Workspaces/Worktrees.
+// Follows redirects strictly within github.com / *.githubusercontent.com (plus Gravatar redirect hops),
+// verifies image magic bytes, serves fresh disk hits (15m TTL), conditionally revalidates stale entries via
+// upstream If-None-Match (304), retains stale disk bytes as offline fallback, decouples single-flight fetches
+// from individual caller aborts, paces concurrent upstream calls, and separates definitive 404 misses (10m TTL)
+// from transient network/5xx/429 failures (15s backoff + retry).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isValidGitHubOwner } from "@ramulus/core";
+import { createProxyAwareFetch } from "./proxy-fetch.ts";
 
-const MAX_REDIRECTS = 3;
-const FETCH_TIMEOUT_MS = 6_000;
-const MAX_AVATAR_BYTES = 512 * 1024;
+const MAX_REDIRECTS = 4;
+const FETCH_TIMEOUT_MS = 10_000;
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const FRESH_TTL_MS = 15 * 60_000;
-const NEGATIVE_TTL_MS = 10 * 60_000;
+const NEGATIVE_NOT_FOUND_TTL_MS = 10 * 60_000;
+const NEGATIVE_TRANSIENT_TTL_MS = 15_000;
+const STALE_REVALIDATE_BACKOFF_TTL_MS = 10 * 60_000;
+const RETRY_DELAY_MS = 350;
+const MAX_CONCURRENT_UPSTREAM = 6;
 
 export interface CachedAvatarResult {
   bytes: Uint8Array;
@@ -19,6 +26,11 @@ export interface CachedAvatarResult {
   etag: string;
   fetchedAt: number;
 }
+
+export type ResolveGitHubAvatarResult =
+  | { kind: "ok"; avatar: CachedAvatarResult }
+  | { kind: "not_found" }
+  | { kind: "transient_error"; retryAfterSec: number };
 
 interface DiskAvatarMeta {
   mime: string;
@@ -33,19 +45,37 @@ interface DiskAvatarEntry extends CachedAvatarResult {
   upstreamEtag?: string;
 }
 
+interface NegativeCacheEntry {
+  until: number;
+  reason: "not_found" | "transient_error";
+}
+
+type FetchOutcome =
+  | { kind: "fresh"; entry: DiskAvatarEntry }
+  | { kind: "not_modified"; upstreamEtag?: string }
+  | { kind: "not_found" }
+  | { kind: "transient_error" };
+
 export interface GitHubAvatarServiceOptions {
   dataDir: string;
   fetch?: typeof fetch;
+  getEnv?: () => NodeJS.ProcessEnv;
   now?: () => number;
+  /** Optional retry delay override for deterministic tests (defaults to 350ms). */
+  retryDelayMs?: number;
 }
 
-function isAllowedAvatarUrl(raw: string): URL | null {
+function isAllowedAvatarUrl(raw: string, hop: number): URL | null {
   try {
     const url = new URL(raw);
     if (url.protocol !== "https:") return null;
     if (url.username || url.password) return null;
     const host = url.hostname.toLowerCase();
     if (host === "github.com" || host === "avatars.githubusercontent.com" || host.endsWith(".githubusercontent.com")) {
+      return url;
+    }
+    // GitHub occasionally redirects legacy accounts with Gravatar linked to *.gravatar.com.
+    if (hop > 0 && (host === "gravatar.com" || host === "secure.gravatar.com" || host === "www.gravatar.com")) {
       return url;
     }
     return null;
@@ -138,17 +168,59 @@ async function readBoundedBytes(response: Response, maxBytes: number): Promise<U
   return merged;
 }
 
+function sleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | "aborted"> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.resolve("aborted");
+  return new Promise((resolve, reject) => {
+    const onAbort = () => resolve("aborted");
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export class GitHubAvatarService {
   private readonly cacheDir: string;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
-  private readonly inflight = new Map<string, Promise<CachedAvatarResult | null>>();
-  private readonly negativeCache = new Map<string, number>();
+  private readonly retryDelayMs: number;
+  private readonly inflight = new Map<string, Promise<ResolveGitHubAvatarResult>>();
+  private readonly negativeCache = new Map<string, NegativeCacheEntry>();
+  private activeUpstream = 0;
+  private readonly upstreamQueue: Array<() => void> = [];
 
   constructor(options: GitHubAvatarServiceOptions) {
     this.cacheDir = join(options.dataDir, "avatars", "github");
-    this.fetchImpl = options.fetch ?? globalThis.fetch;
+    this.fetchImpl = options.fetch ?? createProxyAwareFetch(options.getEnv ? { getEnv: options.getEnv } : undefined);
     this.now = options.now ?? Date.now;
+    this.retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
+  }
+
+  private async runWithUpstreamSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeUpstream >= MAX_CONCURRENT_UPSTREAM) {
+      await new Promise<void>((resolve) => this.upstreamQueue.push(resolve));
+    }
+    this.activeUpstream += 1;
+    try {
+      return await task();
+    } finally {
+      this.activeUpstream = Math.max(0, this.activeUpstream - 1);
+      const next = this.upstreamQueue.shift();
+      next?.();
+    }
   }
 
   private diskPaths(key: string): { binPath: string; metaPath: string } {
@@ -218,25 +290,21 @@ export class GitHubAvatarService {
     }
   }
 
-  private async fetchFromGitHub(
+  private async fetchAvatarUrl(
     owner: string,
-    options?: { signal?: AbortSignal | undefined; conditional?: { url: string; etag: string } | undefined },
-  ): Promise<
-    { kind: "fresh"; entry: DiskAvatarEntry } | { kind: "not_modified"; upstreamEtag?: string } | { kind: "error" }
-  > {
-    let currentUrl = `https://github.com/${encodeURIComponent(owner)}.png?size=160`;
+    initialUrl: string,
+    conditional?: { url: string; etag: string },
+  ): Promise<FetchOutcome> {
+    let currentUrl = initialUrl;
     const timeoutController = new AbortController();
     const timer = setTimeout(() => timeoutController.abort(), FETCH_TIMEOUT_MS);
-    const combinedSignal = options?.signal
-      ? AbortSignal.any([options.signal, timeoutController.signal])
-      : timeoutController.signal;
 
     try {
       for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-        const checked = isAllowedAvatarUrl(currentUrl);
-        if (!checked) return { kind: "error" };
+        const checked = isAllowedAvatarUrl(currentUrl, hop);
+        if (!checked) return { kind: "not_found" };
         const hopUrl = checked.toString();
-        const conditionalMatch = options?.conditional?.url === hopUrl ? options.conditional.etag : null;
+        const conditionalMatch = conditional?.url === hopUrl ? conditional.etag : null;
         const headers: Record<string, string> = {
           accept: "image/png,image/webp,image/jpeg,image/gif;q=0.9,*/*;q=0.1",
           "user-agent": "Ramulus-Host/1.0",
@@ -246,12 +314,12 @@ export class GitHubAvatarService {
           method: "GET",
           redirect: "manual",
           headers,
-          signal: combinedSignal,
+          signal: timeoutController.signal,
         });
 
         if (response.status === 304) {
           await response.body?.cancel().catch(() => {});
-          if (!conditionalMatch) return { kind: "error" };
+          if (!conditionalMatch) return { kind: "transient_error" };
           const nextEtag = response.headers.get("etag")?.trim();
           return { kind: "not_modified", ...(nextEtag ? { upstreamEtag: nextEtag } : {}) };
         }
@@ -259,24 +327,29 @@ export class GitHubAvatarService {
         if (response.status >= 300 && response.status < 400) {
           const location = response.headers.get("location");
           await response.body?.cancel().catch(() => {});
-          if (!location || hop === MAX_REDIRECTS) return { kind: "error" };
+          if (!location || hop === MAX_REDIRECTS) return { kind: "not_found" };
           try {
             currentUrl = new URL(location, checked).toString();
           } catch {
-            return { kind: "error" };
+            return { kind: "not_found" };
           }
           continue;
         }
 
+        if (response.status === 404 || response.status === 410) {
+          await response.body?.cancel().catch(() => {});
+          return { kind: "not_found" };
+        }
+
         if (!response.ok) {
           await response.body?.cancel().catch(() => {});
-          return { kind: "error" };
+          return { kind: "transient_error" };
         }
 
         const bytes = await readBoundedBytes(response, MAX_AVATAR_BYTES);
-        if (!bytes) return { kind: "error" };
+        if (!bytes) return { kind: "not_found" };
         const mime = detectSafeImageMime(bytes);
-        if (!mime) return { kind: "error" };
+        if (!mime) return { kind: "not_found" };
 
         const digest = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
         const upstreamEtag = response.headers.get("etag")?.trim();
@@ -292,88 +365,183 @@ export class GitHubAvatarService {
           },
         };
       }
-      return { kind: "error" };
+      return { kind: "not_found" };
     } catch {
-      return { kind: "error" };
+      return { kind: "transient_error" };
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private recordNegativeBackoff(key: string): void {
-    const exp = this.now() + NEGATIVE_TTL_MS;
+  /**
+   * Fallback when `github.com/<owner>.png` encounters a transient failure: query GitHub's REST user API
+   * (served from `api.github.com`, a distinct edge path) to resolve the canonical `avatars.githubusercontent.com` URL.
+   */
+  private async resolveAvatarUrlViaApi(owner: string): Promise<string | "not_found" | null> {
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await this.fetchImpl(`https://api.github.com/users/${encodeURIComponent(owner)}`, {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          accept: "application/vnd.github+json",
+          "user-agent": "Ramulus-Host/1.0",
+        },
+        signal: timeoutController.signal,
+      });
+      if (res.status === 404 || res.status === 410) {
+        await res.body?.cancel().catch(() => {});
+        return "not_found";
+      }
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return null;
+      }
+      const data = (await res.json()) as { avatar_url?: unknown };
+      if (typeof data.avatar_url !== "string" || !data.avatar_url.trim()) return null;
+      const checked = isAllowedAvatarUrl(data.avatar_url.trim(), 1);
+      if (!checked) return null;
+      if (!checked.searchParams.has("s") && !checked.searchParams.has("size")) {
+        checked.searchParams.set("s", "160");
+      }
+      return checked.toString();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async fetchFromGitHub(
+    owner: string,
+    options?: {
+      conditional?: { url: string; etag: string } | undefined;
+      retryOnTransient?: boolean | undefined;
+    },
+  ): Promise<FetchOutcome> {
+    const primaryUrl = `https://github.com/${encodeURIComponent(owner)}.png?size=160`;
+    let outcome = await this.fetchAvatarUrl(owner, primaryUrl, options?.conditional);
+    if (outcome.kind !== "transient_error" || !options?.retryOnTransient) {
+      return outcome;
+    }
+
+    // Retry once after a brief delay for transient TLS/TCP/5xx/429 hiccups.
+    await sleep(this.retryDelayMs);
+    outcome = await this.fetchAvatarUrl(owner, primaryUrl, options?.conditional);
+    if (outcome.kind !== "transient_error") {
+      return outcome;
+    }
+
+    // Secondary fallback: resolve avatar_url via api.github.com if github.com web edge is impaired.
+    const apiAvatarUrl = await this.resolveAvatarUrlViaApi(owner);
+    if (apiAvatarUrl === "not_found") return { kind: "not_found" };
+    if (apiAvatarUrl) {
+      return this.fetchAvatarUrl(owner, apiAvatarUrl, options?.conditional);
+    }
+    return outcome;
+  }
+
+  private recordNegativeBackoff(key: string, ttlMs: number, reason: "not_found" | "transient_error"): void {
+    const exp = this.now() + ttlMs;
     if (this.negativeCache.size >= 256) {
       const nowTs = this.now();
-      for (const [k, until] of this.negativeCache) {
-        if (until <= nowTs) this.negativeCache.delete(k);
+      for (const [k, entry] of this.negativeCache) {
+        if (entry.until <= nowTs) this.negativeCache.delete(k);
       }
       if (this.negativeCache.size >= 256) {
         const oldest = this.negativeCache.keys().next().value;
         if (oldest !== undefined) this.negativeCache.delete(oldest);
       }
     }
-    this.negativeCache.set(key, exp);
+    this.negativeCache.set(key, { until: exp, reason });
   }
 
-  async get(owner: string, options?: { refresh?: boolean; signal?: AbortSignal }): Promise<CachedAvatarResult | null> {
+  /**
+   * Resolves a GitHub avatar with structured failure classification (`ok` | `not_found` | `transient_error`)
+   * so HTTP callers can distinguish definitive 404s from retryable 503 upstream/network errors.
+   */
+  async resolve(
+    owner: string,
+    options?: { refresh?: boolean; signal?: AbortSignal },
+  ): Promise<ResolveGitHubAvatarResult> {
     const trimmed = owner.trim();
-    if (!isValidGitHubOwner(trimmed)) return null;
+    if (!isValidGitHubOwner(trimmed)) return { kind: "not_found" };
     const key = trimmed.toLowerCase();
     const now = this.now();
     const disk = this.readDisk(key);
 
     if (!options?.refresh) {
       if (disk && now - disk.fetchedAt < FRESH_TTL_MS) {
-        return disk;
+        return { kind: "ok", avatar: disk };
       }
-      const negUntil = this.negativeCache.get(key);
-      if (negUntil !== undefined && now < negUntil) {
-        return disk;
+      const neg = this.negativeCache.get(key);
+      if (neg !== undefined && now < neg.until) {
+        if (disk) return { kind: "ok", avatar: disk };
+        if (neg.reason === "not_found") return { kind: "not_found" };
+        return { kind: "transient_error", retryAfterSec: Math.max(1, Math.ceil((neg.until - now) / 1000)) };
       }
     }
 
     const inflightKey = options?.refresh ? `${key}:refresh` : key;
-    const existing = this.inflight.get(inflightKey);
-    if (existing) return existing;
+    let sharedPromise = this.inflight.get(inflightKey);
+    if (!sharedPromise) {
+      const conditional =
+        !options?.refresh && disk?.upstreamUrl && disk?.upstreamEtag
+          ? { url: disk.upstreamUrl, etag: disk.upstreamEtag }
+          : undefined;
+      // Retry transiently when the user has no cached avatar yet or explicitly requested refresh;
+      // when a stale disk avatar is already available, a single non-intrusive revalidation suffices.
+      const retryOnTransient = Boolean(options?.refresh || !disk);
 
-    const conditional =
-      !options?.refresh && disk?.upstreamUrl && disk?.upstreamEtag
-        ? { url: disk.upstreamUrl, etag: disk.upstreamEtag }
-        : undefined;
-
-    const promise = (async () => {
-      const outcome = await this.fetchFromGitHub(trimmed, {
-        ...(options?.signal ? { signal: options.signal } : {}),
-        ...(conditional ? { conditional } : {}),
+      sharedPromise = this.runWithUpstreamSlot(async (): Promise<ResolveGitHubAvatarResult> => {
+        const outcome = await this.fetchFromGitHub(trimmed, {
+          ...(conditional ? { conditional } : {}),
+          retryOnTransient,
+        });
+        if (outcome.kind === "fresh") {
+          this.negativeCache.delete(key);
+          this.writeDisk(key, outcome.entry);
+          return { kind: "ok", avatar: outcome.entry };
+        }
+        if (outcome.kind === "not_modified" && disk) {
+          const updated: DiskAvatarEntry = {
+            ...disk,
+            fetchedAt: this.now(),
+            ...(outcome.upstreamEtag ? { upstreamEtag: outcome.upstreamEtag } : {}),
+          };
+          this.negativeCache.delete(key);
+          this.writeMeta(key, updated);
+          return { kind: "ok", avatar: updated };
+        }
+        if (outcome.kind === "not_found") {
+          this.recordNegativeBackoff(key, NEGATIVE_NOT_FOUND_TTL_MS, "not_found");
+          if (!options?.refresh && disk) return { kind: "ok", avatar: disk };
+          return { kind: "not_found" };
+        }
+        // Transient upstream/network error:
+        // - If stale disk avatar exists, serve it and back off revalidation for 10m.
+        // - If no disk avatar exists yet, only back off for 15s so the UI recovers quickly!
+        const backoffMs = disk ? STALE_REVALIDATE_BACKOFF_TTL_MS : NEGATIVE_TRANSIENT_TTL_MS;
+        this.recordNegativeBackoff(key, backoffMs, "transient_error");
+        if (!options?.refresh && disk) return { kind: "ok", avatar: disk };
+        return { kind: "transient_error", retryAfterSec: Math.ceil(NEGATIVE_TRANSIENT_TTL_MS / 1000) };
+      }).finally(() => {
+        this.inflight.delete(inflightKey);
       });
-      if (outcome.kind === "fresh") {
-        this.negativeCache.delete(key);
-        this.writeDisk(key, outcome.entry);
-        return outcome.entry;
-      }
-      if (outcome.kind === "not_modified" && disk) {
-        const updated: DiskAvatarEntry = {
-          ...disk,
-          fetchedAt: this.now(),
-          ...(outcome.upstreamEtag ? { upstreamEtag: outcome.upstreamEtag } : {}),
-        };
-        this.negativeCache.delete(key);
-        this.writeMeta(key, updated);
-        return updated;
-      }
-      // Do not poison negative cache when a single caller aborted the request.
-      if (options?.signal?.aborted) {
-        return !options?.refresh && disk ? disk : null;
-      }
-      // Record brief backoff so offline/unreachable upstreams are not hammered; keep stale disk avatar for normal reads.
-      this.recordNegativeBackoff(key);
-      if (!options?.refresh && disk) return disk;
-      return null;
-    })().finally(() => {
-      this.inflight.delete(inflightKey);
-    });
 
-    this.inflight.set(inflightKey, promise);
-    return promise;
+      this.inflight.set(inflightKey, sharedPromise);
+    }
+
+    const awaited = await awaitWithAbort(sharedPromise, options?.signal);
+    if (awaited === "aborted") {
+      return !options?.refresh && disk ? { kind: "ok", avatar: disk } : { kind: "transient_error", retryAfterSec: 1 };
+    }
+    return awaited;
+  }
+
+  async get(owner: string, options?: { refresh?: boolean; signal?: AbortSignal }): Promise<CachedAvatarResult | null> {
+    const res = await this.resolve(owner, options);
+    return res.kind === "ok" ? res.avatar : null;
   }
 }

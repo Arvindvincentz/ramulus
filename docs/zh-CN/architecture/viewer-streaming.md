@@ -4,16 +4,16 @@
 
 **让用户随时看清 Agent 正在做什么，接管时立即跟手，放手后自动节流。** 建议以一次获授权的观看会话为单位重建媒体层。保留 Host 的权限与输入租约、原生采集、现有直连和中继。将观看意图、网络路径、画面质量和托管资源额度分开决策。以下是 2026-12-12 的方案，数值是实验起点。当前实现与基线实验见[中继改造](relay-modernization.md)。
 
-## 2026-12-12 实施状态
+## 实施状态（Rust 媒体引擎已落地）
 
-下列改动已进入工作树。后文的场景和性能预算描述目标体验。
+在 2026-12-12 基线之上，全链路 Rust 化（`ramulus-media-core`、`ramulus-media-rtc`、`ramulus-media-transport`、`ramulus-media-browser`、`ramulus-relay-core`）已完成落地：
 
-- **观看。** 预览可观察和紧急停止，接管须等到实时画面。普通重连在同一会话内保留末帧。撤权、终止或切换目标时清除画面、声音、批注和缩略图。局部补帧需要序号连续、几何匹配、解码代次仍有效。RMC2 尚无显式基准帧标识。
-- **公网直连。** 本地操作者在「设置 → Computer」把串流范围调到包含 Relay，再允许打洞。已配对设备须在本次观看中单独确认交换 IP 和使用 Cloudflare STUN。两端默认关闭。普通局域网和已有私网 RTC 不配置公网 STUN。通过鉴权的准备请求可预留一张 15 秒有效的一次性票据。Host 在分配和订阅前检查当前设备授权、会话和设置。
-- **TURN 试点。** 单独授权后，加密媒体可通过托管 TURN 转发。两端各用独立短期凭据，ICE 仅允许中继。签发需要 Host 已绑定账号且实时媒体权益验证通过。Host 和 SDK 在到期时结束试点连接并回退 HTTP。拒绝、服务不可用、票据过期均不会触发打洞。公网服务尚未启用。
-- **切换。** 原 HTTP 画面一直保留到 ICE 连通、首帧解码且控制通道打开。公网直连总时限仍为 8 秒，默认给 ICE 最多 5 秒。候选画面解码后，如有按键或鼠标按钮未松开、输入未确认，就在原链路等待释放和确认。撤回授权、协商期间切到后台、输入中断、通道关闭或等待超时则保留 HTTP。已建立的直连异常断开时，前台观看且没有未结束的输入可自动恢复一次，先恢复 HTTP，再向 Host 重新申请直连票据。托管 TURN 仍需单独操作。试点将实时控制和视频一起切换，信令、日常请求与恢复仍用已验证的 Host 路由。目前只检查新路径是否就绪。切换前比较延迟、切换后保持热备以及控制独立选路仍待验证。
-- **Host 换路。** Browser 停用旧连接或截图轮询，根据已验证的新线路重新选择传输方式，丢弃迟到的票据和画面。Computer 等待输入确认并松开按键或鼠标按钮后，重新建立依赖线路的媒体连接。连续切换时只采用最新地址。已经建立的公网点对点视频可以跨控制线路继续传输。切换 Host 线路不会额外授权公网打洞或托管 TURN。当前测试使用模拟 Viewer，实际显示帧间隔仍须在真机上单独测量。
-- **画质与成本。** [中继报告](relay-modernization.md) 区分混合流量延迟与视频帧延迟。[Browser](browser.md) 对符合条件的 CDP 会话支持有界变化推送。新增原生编码档位、原像素裁切、音频传输改造、SFU 和用户计费仍待真机测量与用量核对。
+- **原生 Rust WebRTC 与 Opus（`ramulus-media-rtc`，已退役 `werift`）：** 使用纯 Rust `str0m` + `dimpl` + `str0m-rust-crypto` + `rusty-opus`（48 kHz 立体声 64 kbps + DTX）彻底取代旧版 JS `werift`。落地 H.264/HEVC RTP 漏桶平滑发送、TWCC/GCC 反馈直连 `BweController`、NACK/RTX、250 ms 合并 PLI、`control`/`telemetry`/`detail` 三条 SCTP DataChannel，并在 Socket 驱动层强制 `LanOnly` / `PublicDirect` / `ManagedTurnRelayOnly` 三态隐私策略。
+- **统一媒体内核、动态 120 FPS 与原像素细节层（`ramulus-media-core` + 三端后端）：** `RMC2 v2` 64 字节帧头携带 `baseFrameSeq`、`regionRev`、`sourceKind`、`renditionId`、`encodeUs`、`captureToSendUs` 与 Browser 视口元数据（兼容 v1 32 字节）。`RenditionGraph` 实现单次 OS 采集按需扇出最多 2 路硬编 + 零额外编码预览 Tap；`ResolutionFpsScheduler` 将 macOS Retina H.264 `2880×1800` 动态缩放至 `1728×1080@120` 并保持 HEVC `2880×1800@120`；原像素 BGRA ROI 裁剪 + SIMD RGB 转换直供 Layer 1 清晰细节层；Windows（D3D11 单纹理双路 + WASAPI Opus）与 Linux（`libloading` VA-API/NVENC/OpenH264 + `XDamage` + PipeWire Opus）齐平。
+- **直连 Rust WS、有序控制批处理与人类租约快路径（`ramulus-media-transport`、`lease_fastpath.rs`）：** 一步到位交付 Loopback + LAN + Tailscale 直连二进制 WS（Host 签发 30 秒单次 SHA-256 票据、并发候选探测、`ramulus-computer-flow-v2` 双确认 `frame_ack`）、Relay `POST /api/computer/sessions/:id/control-batch`（单批 ≤ 16 条有序输入）及活跃人类租约 Rust 微秒级原地校验（`RAMULUS_RUST_INPUT_FASTPATH`，严格禁止 Agent/Pet 进入，抢占/撤权/急停仅释放该租约按键）。
+- **Browser Rust 媒体与 Electron 推送（`ramulus-media-browser`、`apps/desktop`）：** 彻底移除 Browser 直连 WS Base64 JSON 与 Electron `<webview>` `capturePage()` 轮询，改用 8 字节二进制 `encodeBrowserFrame`、`webContents.beginFrameSubscription(onlyDirty=true)`（最高 60 FPS）及 Rust 侧 `headless_cdp`/`virtual_display` 原生采集绑定。
+- **Host 侧 Rust `RelayMux` 与 Noise XX（`ramulus-relay-core`）：** 实现与 `@libp2p/noise` 和 `@ramulus/relay-transport` 字节级互通的 `Noise_XX_25519_ChaChaPoly_SHA256` 与 9 字节 `RelayMux`，内置 4 级加密前优先级调度器（P0 控制 > P1 交互 > P2 媒体 > P3 24 KiB 公平大流量分片）与零 UDS 拷贝媒体直入（`RAMULUS_RUST_RELAY_MUX`）。
+- **Workbench Worker 渲染与诊断 HUD（`packages/workbench-ui`）：** `<ComputerCanvas>` 落地 Dedicated Worker + `OffscreenCanvas` 离屏 WebCodecs 解码绘制与三层防残影合成器（Layer 0 视频、Layer 1 原像素细节、Layer 2 光标/批注），支持 WebRTC/WebCodecs Opus 播放，并在 L3 高级抽屉提供本地化 6 阶段实时性能诊断 HUD。
 
 ## 先定义用户体验
 
@@ -69,7 +69,7 @@
 
 **路线。** 已验证低延迟直连保留二进制 WS 与 WebCodecs。公网连续画面优先试 WebRTC，已允许的直接路径和仅中继 TURN 分开授权，业务 WSS 保持热备。未授权公网探测、能力不符或协商失败时保留原路径。经授权的托管中继允许拒绝打洞的用户获得连续画面。TCP 受限网络对比 TURN/TLS 与 HTTP，选实际可用且排队少的通道。打洞开关、凭据和回退遵循[中继方案](relay-modernization.md)。
 
-**发包实验。** 在 `werift@0.29.2` 中以现有 Annex B 参数将单个模拟 IDR 单元分包，16/96/256 KiB 分别产生 14/83/219 个 RTP 包。在 8 Mbps 下即使忽略头部，96 KiB 也需约 98 ms 串行发送。默认轻量估计器的 `getPacingBitrateBps()` 返回 0。该实验只验证分包与默认配置，实际出口节奏需抓取测试流时间戳。对照启用有节奏的拥塞控制，跟踪可用码率到编码器的传递，记录发送队列年龄、重传与关键帧峰值。参照 [WebRTC 发送调度](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/pacing/g3doc/index.md)。
+**发包基线与 Rust 替代。** 在 Rust 化前的 `werift@0.29.2` 基线中，16/96/256 KiB 模拟 IDR 分别产生 14/83/219 个无节奏 RTP 包（`getPacingBitrateBps() = 0`），96 KiB 在 8 Mbps 下会产生约 98 ms 连续突发。如今 `ramulus-media-rtc`（`str0m` + 漏桶 Pacing + TWCC/GCC → `BweController`）已彻底取代 `werift`，大关键帧按平滑节奏发送并保持零拷贝共享。参照 [WebRTC 发送调度](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/pacing/g3doc/index.md)。
 
 **闭环。** 每个接收者选择一个吞吐估计来源。先预留控制、音频与重传空间，再分配视频和补丁。每 250 ms 检查队列年龄和接收端积压，按新反馈更新。超过两帧目标周期先丢过期补丁和未编码旧帧，持续拥塞才降视频预算。慢解码优先降像素或帧率，稳定高 RTT 只参与选路。受限与恢复均记录原因。共享编码不能被最慢订阅者反复重设。若资源不足以开第二路，旁观端转独立预览并明确原因。
 

@@ -1,6 +1,6 @@
 // Host composition: storage, vault, profiles, auth sessions, executors, built-in engine, runtime, terminals and access.
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   findAgentBinary,
@@ -12,7 +12,6 @@ import {
 import {
   type Agent,
   type AgentAdapter,
-  type AgentCapabilities,
   type AttentionKind,
   type BrowserSession,
   type ComputerSession,
@@ -37,7 +36,10 @@ import {
 } from "@ramulus/core";
 import { agentExtension, type ComputerExtension } from "@ramulus/extensions";
 import { ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
+import { AccountPoolService } from "./agents/account-pools.ts";
 import { CustomAgentsService } from "./agents/custom-agents.ts";
+import { ProfileDiscoveryService } from "./agents/profile-discovery.ts";
+import { ProfileImportService } from "./agents/profile-import.ts";
 import { ProfileService } from "./agents/profiles.ts";
 import { AgentSoftware, type AgentSoftwareOptions, agentSoftwareRoot } from "./agents/software.ts";
 import { AgentAccessService } from "./application/agents/access.ts";
@@ -54,7 +56,6 @@ import { ContinuityService } from "./application/continuity.ts";
 import { DataPortabilityService } from "./application/data-portability.ts";
 import { ConversationSearchIndexer } from "./application/history/indexer.ts";
 import { HistoryService } from "./application/history/service.ts";
-import { KnowledgeService } from "./application/knowledge/service.ts";
 import { LibraryCatalogService, resolveEntryResource, resolveInstructionText } from "./application/library/catalog.ts";
 import { ComposioService } from "./application/library/composio.ts";
 import { McpHealthService } from "./application/library/mcp-health.ts";
@@ -67,10 +68,12 @@ import { LibraryPluginService } from "./application/library/plugins.ts";
 import { SkillStoreService } from "./application/library/skill-store.ts";
 import { SkillsSourceService } from "./application/library/skills-source.ts";
 import { NotificationService, type RecordNotificationInput } from "./application/notifications.ts";
-import type { WorkspaceDirectory } from "./application/ports.ts";
+import type { GitCloneRunner, WorkspaceDirectory } from "./application/ports.ts";
 import { Scheduler, type SchedulerOptions } from "./application/scheduling/scheduler.ts";
+import { SpecService } from "./application/spec/service.ts";
 import { UsageAnalyticsService } from "./application/usage.ts";
 import { WorktreeService } from "./application/worktree.ts";
+import { WorktreeDiscoveryService } from "./application/worktree-discovery.ts";
 import { Auth, loadToken } from "./auth.ts";
 import { BrowserCoordinator } from "./browser/coordinator.ts";
 import type { BrowserDriver } from "./browser/driver.ts";
@@ -122,11 +125,18 @@ import { LocalVoiceManager, type VoiceExecFileFn } from "./voice/stt-manager.ts"
 import type { EdgeSynthesizeFn } from "./voice/tts-service.ts";
 import { invalidateChangesCache } from "./workspace/changes-cache.ts";
 import { CheckpointService } from "./workspace/checkpoints.ts";
-import { createWorkspaceMetadataCache, resolveWorkspaceDirectory } from "./workspace/directory.ts";
+import {
+  createWorkspaceMetadataCache,
+  readWorkspaceDetails,
+  resolveWorkspaceDirectory,
+} from "./workspace/directory.ts";
+import { GitCloneTracker, runGitClone } from "./workspace/git-clone.ts";
 import { GitHubAvatarService } from "./workspace/github-avatar.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
+import { TerminalWsGateway } from "./workspace/terminal-ws.ts";
 import { Terminals } from "./workspace/terminals.ts";
 import { WorkspaceChangesWatcher } from "./workspace/watcher.ts";
+import { probeGhCli, readGitWorktreesFast, readWorktreesDirFingerprint } from "./workspace/worktree.ts";
 
 export const HOST_VERSION = process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1";
 const EVENTS_KEPT = 20_000;
@@ -203,6 +213,8 @@ export interface HostInstance {
   onLibrarySkillSaved: (entryId: string) => void;
   onLibrarySkillRemoved: (entry: import("@ramulus/core").LibraryEntry, putBack: boolean) => void;
   worktrees: WorktreeService;
+  gitClones: GitCloneTracker;
+  worktreeDiscovery: WorktreeDiscoveryService;
   peers: PeerHostManager;
   orchestration: OrchestrationService;
   setBoundPort(port: number): void;
@@ -224,6 +236,9 @@ export interface HostInstance {
   siteIcons: SiteIconService;
   vault: SecretVault;
   profiles: ProfileService;
+  accountPools: AccountPoolService;
+  profileDiscovery: ProfileDiscoveryService;
+  profileImport: ProfileImportService;
   authResolver: AuthResolver;
   authService: AgentAuthService;
   executors: Executors;
@@ -237,10 +252,11 @@ export interface HostInstance {
   mediaBroker: MediaBroker;
   runtime: AgentRuntime;
   autoResume: AutoResumeCoordinator;
-  knowledge: KnowledgeService;
+  specs: SpecService;
   history: HistoryService;
   scheduler: Scheduler;
   terminals: Terminals;
+  terminalWs: TerminalWsGateway;
   auth: Auth;
   token: string;
   snapshot(
@@ -517,6 +533,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   let globalWorkspaceEpoch = 0;
   const workspaceEpochs = new Map<string, number>();
   let worktreesRef: WorktreeService | null = null;
+  let worktreeDiscoveryRef: WorktreeDiscoveryService | null = null;
   const invalidateWorkspaceCaches = (workspacePath?: string) => {
     if (!workspacePath) {
       globalWorkspaceEpoch += 1;
@@ -574,6 +591,10 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         if (ev.workspace.archived || ev.workspace.unavailable) {
           workspaceWatcher.dropWorkspace(ev.workspace.id);
         }
+        worktreeDiscoveryRef?.onTopologyMutated({
+          projectIds: [ev.workspace.projectId],
+          repoKey: ev.workspace.git?.repoKey ?? null,
+        });
         break;
       case "workspace.deleted": {
         const cachedWs = scopeCache.workspace(ev.workspaceId);
@@ -585,11 +606,15 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
           invalidateChangesCache(cachedWs.path);
         }
         slashCommandsRef?.invalidateWorkspace();
+        worktreeDiscoveryRef?.onTopologyMutated({
+          ...(cachedWs ? { projectIds: [cachedWs.projectId] } : {}),
+        });
         break;
       }
       case "project.deleted":
         scopeCache.removeProject(ev.projectId);
         slashCommandsRef?.invalidateWorkspace();
+        worktreeDiscoveryRef?.onTopologyMutated();
         break;
       case "agent.upserted":
         scopeCache.noteAgent(ev.agent);
@@ -636,6 +661,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         break;
       case "profiles.updated":
       case "bindings.updated":
+      case "pools.updated":
       case "vault.updated":
         slashCommandsRef?.invalidateWorkspace();
         mcpHealthRef?.invalidate();
@@ -718,6 +744,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const checkpoints = new CheckpointService(db, config.dataDir, options.runtime?.now);
   const githubAvatars = new GitHubAvatarService({
     dataDir: config.dataDir,
+    getEnv: getRuntimeEnv,
     ...(options.githubAvatarFetch ? { fetch: options.githubAvatarFetch } : {}),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
@@ -987,6 +1014,17 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     skillStore,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
+  const gitClones = new GitCloneTracker({
+    emit: (ev) => repo.delta(ev),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  const cloneRepo: GitCloneRunner = (cloneOptions) =>
+    runGitClone({
+      ...cloneOptions,
+      isGhAuthenticated: async () =>
+        (await probeGhCli(tmpdir(), cloneOptions.signal ? { signal: cloneOptions.signal } : undefined)).status ===
+        "ready",
+    });
   const libraryPlugins = new LibraryPluginService({
     repo,
     skillStore,
@@ -994,6 +1032,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     home: nativeSyncHome,
     env: nativeSyncEnv,
     checkPath: nativeSyncCheckPath,
+    gitClones,
+    cloneRepo,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const nativeSync = new NativeSyncService({
@@ -1053,7 +1093,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const mcpMarket = new McpMarketService(repo);
-  const skillsSource = new SkillsSourceService(repo, options.runtime?.now, getRuntimeEnv, skillStore);
+  const skillsSource = new SkillsSourceService(
+    repo,
+    options.runtime?.now,
+    getRuntimeEnv,
+    skillStore,
+    gitClones,
+    cloneRepo,
+  );
   if (!process.env.VITEST) {
     skillsSource.startUpdateScheduler(onLibraryChanged);
   }
@@ -1136,6 +1183,10 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     profileCatalog,
     hostId,
     hostName: config.hostName,
+    resolveWritableRoots: (dir) => {
+      const details = readWorkspaceDetails(dir);
+      return details.worktree && details.git?.gitCommonDir ? [details.git.gitCommonDir] : undefined;
+    },
     dataEpoch: identity.identity.dataEpoch,
     dataDir: config.dataDir,
     companionsDir,
@@ -1233,7 +1284,28 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       )
     : null;
 
-  const profiles = new ProfileService(config.dataDir, repo, executors, getRuntimeEnv);
+  const profiles = new ProfileService(config.dataDir, repo, executors, getRuntimeEnv, vault);
+  const accountPools = new AccountPoolService({
+    repo,
+    profiles,
+    vault,
+    executors,
+    onNativeRateLimit: (executor, rateLimits) => usage.seedExecutorRateLimit(executor, rateLimits),
+    onProbeComplete: () => usage.invalidateQuotas(),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  authResolver.setAccountPoolService(accountPools);
+  const profileDiscovery = new ProfileDiscoveryService({
+    repo,
+    baseEnv: getRuntimeEnv,
+  });
+  const profileImport = new ProfileImportService({
+    repo,
+    profiles,
+    vault,
+    discovery: profileDiscovery,
+    baseEnv: getRuntimeEnv,
+  });
   const authService = new AgentAuthService({
     repo,
     executors,
@@ -1248,7 +1320,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   });
 
   const terminals = new Terminals();
+  let terminalWsRef: TerminalWsGateway | null = null;
   terminals.setChangeListener((ev) => {
+    if (ev.kind === "removed") terminalWsRef?.closeForTerminal(ev.terminalId);
     repo.terminalChanged(
       ev.kind === "upserted"
         ? { type: "terminal.upserted", terminal: ev.terminal }
@@ -1445,9 +1519,23 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     revokeAgentSession: (agentId) => agentAccess.revokeSession(agentId),
     reserveTurnOrder: (agentId, turnId, order) => runtime.reserveTurnOrder(agentId, turnId, order),
     getEnv: getRuntimeEnv,
+    gitClones,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   worktreesRef = worktrees;
+  const worktreeDiscovery = new WorktreeDiscoveryService({
+    repo,
+    hostId,
+    resolveWorkspaceDirectory,
+    scanner: {
+      readWorktreesFast: (gitCommonDir, opts) => readGitWorktreesFast(gitCommonDir, opts),
+      readWorktreesDirFingerprint: (gitCommonDir) => readWorktreesDirFingerprint(gitCommonDir),
+    },
+    invalidateWorkspaceCache: (path) => invalidateWorkspaceCaches(path),
+    invalidateTelemetry: (repoKey) => worktrees.invalidateTelemetry(repoKey),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  worktreeDiscoveryRef = worktreeDiscovery;
   schedulerRef = scheduler;
   const autoResume = new AutoResumeCoordinator({
     repo,
@@ -1459,10 +1547,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
     ...(options.autoResume ? { overrides: options.autoResume } : {}),
   });
-  const knowledge = new KnowledgeService({
-    db,
+  const specs = new SpecService({
     repo,
-    hostId,
     hostName: config.hostName,
     dataDir: config.dataDir,
     executors,
@@ -1477,7 +1563,6 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       browserReady: browser.cachedReadiness().ready,
       computerReady: computer.capacityTags().length > 0,
     }),
-    getEnv: getRuntimeEnv,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const mediaBroker = new MediaBroker({
@@ -1488,6 +1573,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       effectiveDirectRoutes().flatMap((r) => (r.kind === "lan" || r.kind === "tailscale" ? [r.origin] : [])),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
+  const terminalWs = new TerminalWsGateway({
+    terminals,
+    devices,
+    allowedOrigins: () =>
+      effectiveDirectRoutes().flatMap((r) => (r.kind === "lan" || r.kind === "tailscale" ? [r.origin] : [])),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  terminalWsRef = terminalWs;
   browser.attachComputer(computer);
   computer.attachMediaBroker(mediaBroker);
   agentAccess.setCompanionLifecycleHooks({
@@ -1663,6 +1756,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     envForAgent: (agentId) => agentAccess.envForAgent(agentId),
     launchAuthForAgent: (agent, adoption) => authResolver.resolveForAgent(agent, adoption),
     launchAuthForTarget: (target) => authResolver.resolveForTarget(target, null),
+    accountPools,
+    effectivePoolIdForAgent: (agent) => authResolver.effectivePoolIdForTarget(agent),
     onAgentImported: (agent, workspace, now) => {
       const settings = repo.librarySettings();
       if (!isAllBuiltinSkillsEnabled(settings.builtinSkills)) {
@@ -1753,9 +1848,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
         return item;
       };
 
-      const probedCaps = executors.info(agent.executor)?.capabilities as
-        | (AgentCapabilities & { mcpCapabilities?: { http?: boolean; sse?: boolean } })
-        | undefined;
+      const probedCaps = executors.info(agent.executor)?.capabilities;
       const nativeSyncSpec = getNativeSyncSpec(agent.executor);
       const executorSupportsHttpMcp =
         probedCaps?.mcpCapabilities?.http === false
@@ -2027,11 +2120,11 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   health.runIsolated("startup", "companion_bootstrap", () => companion.bootstrapPrimaryCompanion());
   health.runIsolated("startup", "companion_recover", () => companion.recover());
   health.runIsolated("startup", "companion_stage3", () => companion.startStage3());
-  health.runIsolated("startup", "knowledge_start", () => knowledge.start());
   health.runIsolated("startup", "data_portability_scheduler", () => dataPortability.startScheduler());
   health.runIsolated("startup", "runtime_recover", () => runtime.recover());
   health.runIsolated("startup", "orchestration_recover", () => orchestration.recover());
   health.runIsolated("startup", "worktrees_recover", () => worktrees.recover());
+  health.runIsolated("startup", "worktree_discovery_start", () => worktreeDiscovery.start());
   health.runIsolated("startup", "runtime_sessions_recover", () => {
     const activeAgentRows = db
       .stmt<[], { id: string }>(
@@ -2067,7 +2160,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   let startupGcTimer: ReturnType<typeof setTimeout> | null = null;
   let convNeedsReindex = false;
   const startupSteps: Array<() => void> = [
-    ...(["conv_fts", "conv_fts_aux", "doc_fts"] as const).map((ftsTable) => () => {
+    ...(["conv_fts", "conv_fts_aux"] as const).map((ftsTable) => () => {
       health.runIsolated("maintenance", `startup_fts_check_${ftsTable}`, () => {
         const res = repairFtsIndexIfCorrupt(db, ftsTable, { fast: true });
         if (res.status !== "ok") {
@@ -2385,6 +2478,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     onLibrarySkillSaved,
     onLibrarySkillRemoved,
     worktrees,
+    gitClones,
+    worktreeDiscovery,
     peers,
     orchestration,
     setBoundPort: (port) => {
@@ -2415,6 +2510,9 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     siteIcons,
     vault,
     profiles,
+    accountPools,
+    profileDiscovery,
+    profileImport,
     authResolver,
     authService,
     executors,
@@ -2428,10 +2526,11 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     mediaBroker,
     runtime,
     autoResume,
-    knowledge,
+    specs,
     history,
     scheduler,
     terminals,
+    terminalWs,
     auth,
     token,
     snapshot(
@@ -2615,18 +2714,18 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
                 () => [],
               ),
           executorBindings,
-          knowledgeSources: deferHeavy
+          accountPools: deferHeavy
             ? []
             : health.safeSlice(
-                "knowledgeSources",
-                () => repo.knowledgeSources(),
+                "accountPools",
+                () => accountPools.list(),
                 () => [],
               ),
-          specChanges: deferHeavy
+          specs: deferHeavy
             ? []
             : health.safeSlice(
-                "specChanges",
-                () => repo.specChanges(),
+                "specs",
+                () => repo.specs(),
                 () => [],
               ),
           notifications: health.safeSlice(
@@ -2668,6 +2767,13 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
             : health.safeSlice(
                 "autoResumeSettings",
                 () => repo.autoResumeSettings(),
+                () => undefined,
+              ),
+          worktreeDiscoverySettings: onlyDeferred
+            ? undefined
+            : health.safeSlice(
+                "worktreeDiscoverySettings",
+                () => repo.worktreeDiscoverySettings(),
                 () => undefined,
               ),
           pendingPreviews: onlyDeferred
@@ -2781,6 +2887,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       clearInterval(memoryPressureTimer);
       if (linkedFileWatcher) clearInterval(linkedFileWatcher);
       skillsSource.stop();
+      libraryPlugins.stop();
+      gitClones.cancelAll();
       await dataPortability.stopScheduler();
       unsubscribeNotificationFeed();
       unsubscribeCacheSync();
@@ -2788,6 +2896,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       cloudAccount.close();
       remoteAccess.close();
       workspaceWatcher.close();
+      worktreeDiscovery.close();
       scopeCache.clear();
       workspaceMetaCache.invalidateAll();
       workspaceTreeCache.clear();
@@ -2800,10 +2909,10 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       peers.close();
       repo.setHistoryIndexerHook(null);
       history.dispose();
-      knowledge.dispose();
       agentAccess.clearSessions();
       // Shut down MediaBroker before ComputerCoordinator closes the daemon IPC channel so
       // active `stream.close` RPCs land cleanly before the socket tears down.
+      terminalWs.shutdown();
       const mediaShutdown = await Promise.allSettled([mediaBroker.shutdown()]);
       const results = [
         ...mediaShutdown,

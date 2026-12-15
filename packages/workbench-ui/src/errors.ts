@@ -322,6 +322,19 @@ export function classifyUserError(err: unknown, translator?: T): FormattedUserEr
           message: !msg || isRawZodMessage(msg) ? t("err.invalidInput") : msg,
           retryable: false,
         };
+      case "git_clone_cancelled":
+        return { kind: "domain", message: msg || t("clone.cancelledNotice"), retryable: true };
+      case "git_clone_timeout":
+        return { kind: "timeout", message: msg || t("err.timeout"), retryable: true };
+      case "git_clone_network_failed":
+        return { kind: "network", message: msg || t("err.networkUnreachable"), retryable: true };
+      case "git_clone_auth_failed":
+        return { kind: "unauthorized", message: msg || t("err.unauthorized"), retryable: false };
+      case "git_clone_branch_not_found":
+      case "git_clone_repo_not_found":
+        return { kind: "not_found", message: msg || t("err.notFound"), retryable: false };
+      case "git_clone_failed":
+        return { kind: "domain", message: msg || t("clone.phase.failed"), retryable: true };
       case "internal":
         return { kind: "server", message: t("err.serverInternal"), retryable: true };
       case "http_error": {
@@ -368,6 +381,24 @@ export function classifyUserError(err: unknown, translator?: T): FormattedUserEr
     }
     if (code === "host_disconnected") {
       return { kind: "host_disconnected", message: t("err.hostDisconnected"), retryable: true };
+    }
+    if (code === "git_clone_cancelled") {
+      return { kind: "domain", message: msg || t("clone.cancelledNotice"), retryable: true };
+    }
+    if (code === "git_clone_timeout") {
+      return { kind: "timeout", message: msg || t("err.timeout"), retryable: true };
+    }
+    if (code === "git_clone_network_failed") {
+      return { kind: "network", message: msg || t("err.networkUnreachable"), retryable: true };
+    }
+    if (code === "git_clone_auth_failed") {
+      return { kind: "unauthorized", message: msg || t("err.unauthorized"), retryable: false };
+    }
+    if (code === "git_clone_branch_not_found" || code === "git_clone_repo_not_found") {
+      return { kind: "not_found", message: msg || t("err.notFound"), retryable: false };
+    }
+    if (code === "git_clone_failed") {
+      return { kind: "domain", message: msg || t("clone.phase.failed"), retryable: true };
     }
     if (code === "internal") {
       return { kind: "server", message: t("err.serverInternal"), retryable: true };

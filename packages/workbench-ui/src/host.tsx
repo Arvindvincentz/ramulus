@@ -191,7 +191,7 @@ export function useEnsureExecutorModels(enabled = true, executor?: string): void
 }
 
 /**
- * Lazily hydrates deferred secondary snapshot slices (`library`, `reports`, `runs`, `specChanges`,
+ * Lazily hydrates deferred secondary snapshot slices (`library`, `reports`, `runs`, `specs`,
  * `vaultCredentials`, `agentProfiles`, `executorBindings`, `notifications`) on demand when `enabled` is true.
  */
 export function useEnsureDeferredSnapshot(enabled = true): void {

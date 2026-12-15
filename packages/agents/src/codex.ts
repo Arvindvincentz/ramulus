@@ -13,6 +13,7 @@ import {
   canonicalizeEffort,
   type FileDiff,
   isManagedPreferencesFailure,
+  type Location,
   type ModelOption,
   type ModelSelection,
   NativeGoal,
@@ -23,6 +24,7 @@ import {
   normalizeCanonicalEfforts,
   type PermissionMode,
   type PermissionOption,
+  type PlanEntry,
   type QuestionSpec,
   type RateLimitSummary,
   type Readiness,
@@ -42,6 +44,7 @@ import {
   extractApprovalPaths,
 } from "./internal/approval.ts";
 import { composeTurnText, isImageAttachment } from "./internal/attachments.ts";
+import { classifyCodexCommand } from "./internal/codex-commands.ts";
 import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationForm } from "./internal/elicitation.ts";
 import { AgentError, buildAgentError, errorMessage, transportLost } from "./internal/errors.ts";
 import { arr, contentText, type JsonObject, num, obj, str } from "./internal/json.ts";
@@ -116,6 +119,7 @@ const codexCapabilities: AgentCapabilities = {
   goals: true,
   nativeTitles: true,
   renameNativeSession: true,
+  mcpCapabilities: { http: true, sse: false },
 };
 
 export const codexAuthMethods: AuthMethodDescriptor[] = [
@@ -237,10 +241,41 @@ async function initialize(rpc: JsonRpcConnection, experimentalApi = false, timeo
   return result;
 }
 
+function isUnsupportedExperimentalApiError(error: unknown): boolean {
+  if (!(error instanceof RpcError)) return false;
+  const msg = error.message.toLowerCase();
+  if (!msg.includes("experimental")) return false;
+  return (
+    error.code === -32602 ||
+    error.code === -32600 ||
+    /\b(unsupported|unknown|invalid|unrecognized|not supported|disabled|disallowed)\b/.test(msg)
+  );
+}
+
+async function initializeWithExperimentalFallback(rpc: JsonRpcConnection, timeoutMs = 15_000): Promise<JsonObject> {
+  try {
+    return await initialize(rpc, true, timeoutMs);
+  } catch (error) {
+    if (!isUnsupportedExperimentalApiError(error)) throw error;
+    return await initialize(rpc, false, timeoutMs);
+  }
+}
+
 function codexWireEffort(effort: string): string {
   const canonical = canonicalizeEffort(effort);
   if (canonical === "off") return "none";
   return canonical || effort;
+}
+
+function isFastServiceTier(raw: unknown): boolean {
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase();
+    return normalized === "fast" || normalized === "priority";
+  }
+  const rec = obj(raw);
+  const id = str(rec.id).trim().toLowerCase();
+  const name = str(rec.name).trim().toLowerCase();
+  return id === "fast" || id === "priority" || name === "fast" || name === "priority";
 }
 
 function toModelOption(entry: JsonObject): ModelOption | null {
@@ -251,11 +286,16 @@ function toModelOption(entry: JsonObject): ModelOption | null {
     .filter(Boolean);
   const rawDefaultEffort = str(entry.defaultReasoningEffort) || null;
   const normalized = normalizeCanonicalEfforts(rawEfforts, rawDefaultEffort);
-  const tiers = arr(entry.supportedServiceTiers).map(str).filter(Boolean);
+  const serviceTiers = arr(entry.serviceTiers);
+  const additionalSpeedTiers = arr(entry.additionalSpeedTiers);
+  const supportedServiceTiers = arr(entry.supportedServiceTiers);
+  const hasFastTier = [...serviceTiers, ...additionalSpeedTiers, ...supportedServiceTiers].some(isFastServiceTier);
+  const hasKnownTierInfo =
+    Array.isArray(entry.serviceTiers) || Array.isArray(entry.additionalSpeedTiers) || supportedServiceTiers.length > 0;
   const supportsFast =
-    entry.supportsFast === true || entry.supportsFastMode === true || tiers.includes("fast") || normalized.supportsFast
+    entry.supportsFast === true || entry.supportsFastMode === true || hasFastTier || normalized.supportsFast
       ? true
-      : entry.supportsFast === false || entry.supportsFastMode === false || tiers.length > 0
+      : entry.supportsFast === false || entry.supportsFastMode === false || hasKnownTierInfo
         ? false
         : undefined;
   return {
@@ -666,7 +706,7 @@ async function probeCodexAppServer(
 type CodexElicitationField = ElicitationFieldMeta & { required: boolean };
 
 type Pending =
-  | { kind: "command"; rpcId: RpcId; amendment: unknown }
+  | { kind: "command"; rpcId: RpcId; decisions: Map<string, unknown> }
   | { kind: "file"; rpcId: RpcId }
   | { kind: "permissions"; rpcId: RpcId; permissions: JsonObject }
   | { kind: "question"; rpcId: RpcId }
@@ -700,6 +740,7 @@ const TOOL_ITEMS = new Set([
   "collabAgentToolCall",
   "imageView",
   "imageGeneration",
+  "sleep",
 ]);
 
 function codexChangeKind(kind: unknown): FileDiff["changeKind"] {
@@ -744,7 +785,7 @@ export function changeDiffs(changes: unknown, cwd = ""): FileDiff[] {
 function toolTitle(item: JsonObject, cwd = ""): string {
   switch (str(item.type)) {
     case "commandExecution":
-      return str(item.command) || "Run command";
+      return classifyCodexCommand(item, cwd).title;
     case "fileChange": {
       const paths = arr(item.changes).map((c) => normalizeWorkspacePath(str(obj(c).path), cwd).path);
       return paths.length ? `Edit ${paths.join(", ")}` : "Edit files";
@@ -758,6 +799,14 @@ function toolTitle(item: JsonObject, cwd = ""): string {
     case "imageView": {
       const raw = str(item.path);
       return raw ? normalizeWorkspacePath(raw, cwd).path : "View image";
+    }
+    case "imageGeneration": {
+      const revisedPrompt = str(item.revisedPrompt).trim();
+      return revisedPrompt ? `Generate image: ${revisedPrompt.slice(0, 80)}` : "Generate image";
+    }
+    case "sleep": {
+      const ms = num(item.durationMs);
+      return ms !== null && ms >= 0 ? `Wait ${Math.trunc(ms)}ms` : "Wait";
     }
     default:
       return str(item.type);
@@ -775,6 +824,20 @@ function toolInput(item: JsonObject): unknown {
       return item.arguments;
     case "collabAgentToolCall":
       return { prompt: item.prompt, receiverThreadIds: item.receiverThreadIds };
+    case "imageGeneration": {
+      const revisedPrompt = str(item.revisedPrompt).trim();
+      const savedPath = str(item.savedPath).trim();
+      const generationId = str(item.generationId).trim();
+      const out: JsonObject = {};
+      if (revisedPrompt) out.revisedPrompt = revisedPrompt;
+      if (savedPath) out.savedPath = savedPath;
+      if (generationId) out.generationId = generationId;
+      return Object.keys(out).length > 0 ? out : null;
+    }
+    case "sleep": {
+      const ms = num(item.durationMs);
+      return ms !== null && ms >= 0 ? { durationMs: Math.trunc(ms) } : {};
+    }
     default:
       return item;
   }
@@ -806,26 +869,48 @@ function webSearchDetails(item: JsonObject): NonNullable<Extract<AgentEvent, { t
   };
 }
 
-function toolDetails(item: JsonObject, cwd: string) {
-  if (item.type === "webSearch") return webSearchDetails(item);
-  return { toolKind: toolKindOf(str(item.type)), title: toolTitle(item, cwd), input: toolInput(item) };
+function imageGenerationDetails(item: JsonObject): NonNullable<Extract<AgentEvent, { type: "tool.done" }>["details"]> {
+  return {
+    toolKind: "other",
+    title: toolTitle(item),
+    input: toolInput(item),
+  };
 }
 
-function toolLocations(item: JsonObject, cwd = ""): { path: string; line: number | null; external?: boolean }[] {
-  if (str(item.type) === "fileChange") {
+function toolDetails(item: JsonObject, cwd: string): { toolKind: ToolKind; title: string; input: unknown } {
+  const type = str(item.type);
+  if (type === "webSearch") return webSearchDetails(item);
+  if (type === "commandExecution") {
+    const classified = classifyCodexCommand(item, cwd);
+    return { toolKind: classified.toolKind, title: classified.title, input: toolInput(item) };
+  }
+  if (type === "imageGeneration") return imageGenerationDetails(item);
+  return { toolKind: toolKindOf(type), title: toolTitle(item, cwd), input: toolInput(item) };
+}
+
+function toolLocations(item: JsonObject, cwd = ""): Location[] {
+  const type = str(item.type);
+  if (type === "commandExecution") {
+    return classifyCodexCommand(item, cwd).locations;
+  }
+  if (type === "fileChange") {
     return arr(item.changes).map((c) => {
       const norm = normalizeWorkspacePath(str(obj(c).path), cwd);
       return { path: norm.path, line: null, ...(norm.external ? { external: true } : {}) };
     });
   }
-  if (str(item.type) === "imageView" && str(item.path)) {
+  if (type === "imageView" && str(item.path)) {
     const norm = normalizeWorkspacePath(str(item.path), cwd);
+    return [{ path: norm.path, line: null, ...(norm.external ? { external: true } : {}) }];
+  }
+  if (type === "imageGeneration" && str(item.savedPath).trim()) {
+    const norm = normalizeWorkspacePath(str(item.savedPath), cwd);
     return [{ path: norm.path, line: null, ...(norm.external ? { external: true } : {}) }];
   }
   return [];
 }
 
-function toolOutput(item: JsonObject): string | null {
+function toolOutput(item: JsonObject, cwd = ""): string | null {
   switch (str(item.type)) {
     case "commandExecution":
       return typeof item.aggregatedOutput === "string" ? item.aggregatedOutput : null;
@@ -845,6 +930,28 @@ function toolOutput(item: JsonObject): string | null {
         .filter((lines) => lines.length > 0);
       return results.map((lines, index) => `${index + 1}. ${lines.join("\n   ")}`).join("\n\n") || null;
     }
+    case "imageGeneration": {
+      if (item.failure !== undefined && item.failure !== null) {
+        if (typeof item.failure === "string" && item.failure.trim()) return item.failure.trim();
+        const fail = obj(item.failure);
+        const failMsg = str(fail.message).trim();
+        if (failMsg) return failMsg;
+        const failType = str(fail.type).trim();
+        if (failType === "usageLimitExceeded") {
+          const limitId = str(fail.limitId).trim();
+          return limitId
+            ? `Image generation usage limit exceeded (${limitId})`
+            : "Image generation usage limit exceeded";
+        }
+        return failType ? `Image generation failed (${failType})` : "Image generation failed";
+      }
+      const parts: string[] = [];
+      const savedPath = str(item.savedPath).trim();
+      if (savedPath) parts.push(`Saved to ${normalizeWorkspacePath(savedPath, cwd).path}`);
+      const revisedPrompt = str(item.revisedPrompt).trim();
+      if (revisedPrompt) parts.push(revisedPrompt);
+      return parts.length > 0 ? parts.join("\n") : null;
+    }
     case "collabAgentToolCall": {
       const states = obj(item.agentsStates);
       const msgs = Object.values(states)
@@ -862,7 +969,211 @@ function toolFailed(item: JsonObject): boolean {
   if (status === "failed" || status === "declined") return true;
   if (str(item.type) === "dynamicToolCall" && item.success === false) return true;
   if (str(item.type) === "mcpToolCall" && item.error) return true;
+  if (str(item.type) === "imageGeneration" && item.failure !== undefined && item.failure !== null) return true;
   return false;
+}
+
+function parseMarkdownChecklist(text: string): PlanEntry[] {
+  const entries: PlanEntry[] = [];
+  let inFence = false;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (/^(?:`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.+?)\s*$/.exec(rawLine);
+    const mark = match?.[1];
+    const itemText = match?.[2]?.trim() ?? "";
+    if (!mark || !itemText) continue;
+    entries.push({
+      text: itemText,
+      status: mark === "x" || mark === "X" ? "completed" : "pending",
+    });
+  }
+  return entries;
+}
+
+function formatAsyncQuestions(rawQuestions: unknown, existingText: string): string {
+  const existingLower = existingText.toLowerCase();
+  const missing: { title: string; options: string[] }[] = [];
+  for (const entry of arr(rawQuestions)) {
+    const q = obj(entry);
+    const title = str(q.title).trim() || str(q.question).trim();
+    if (!title) continue;
+    if (existingLower.includes(title.toLowerCase())) continue;
+    const options = arr(q.options)
+      .map((o) => (typeof o === "string" ? o.trim() : str(obj(o).label).trim()))
+      .filter(Boolean);
+    missing.push({ title, options });
+  }
+  if (missing.length === 0) return "";
+  return missing
+    .map((q, idx) => {
+      const prefix = missing.length > 1 ? `${idx + 1}. ` : "- ";
+      return q.options.length > 0 ? `${prefix}${q.title} (${q.options.join(" / ")})` : `${prefix}${q.title}`;
+    })
+    .join("\n");
+}
+
+function describeGuardianAction(action: JsonObject, cwd = ""): string {
+  const type = str(action.type);
+  switch (type) {
+    case "command": {
+      const cmd = str(action.command).trim();
+      return cmd ? (cmd.length > 100 ? `${cmd.slice(0, 99)}…` : cmd) : "Command";
+    }
+    case "execve": {
+      const program = str(action.program).trim();
+      return program || "Command";
+    }
+    case "applyPatch": {
+      const files = arr(action.files)
+        .map((f) => normalizeWorkspacePath(str(f), cwd).path)
+        .filter(Boolean);
+      if (files.length === 0) return "File changes";
+      if (files.length <= 2) return `Patch ${files.join(", ")}`;
+      return `Patch ${files.slice(0, 2).join(", ")} (+${files.length - 2})`;
+    }
+    case "networkAccess": {
+      const target = str(action.target).trim() || str(action.host).trim();
+      return target ? `Network access (${target})` : "Network access";
+    }
+    case "mcpToolCall": {
+      const toolTitle = str(action.toolTitle).trim();
+      if (toolTitle) return toolTitle;
+      const server = str(action.server).trim();
+      const toolName = str(action.toolName).trim();
+      return [server, toolName].filter(Boolean).join(".") || "MCP tool call";
+    }
+    case "writeStdin":
+      return "Terminal input";
+    case "requestPermissions":
+      return str(action.reason).trim() || "Additional permissions";
+    default:
+      return "";
+  }
+}
+
+function buildCommandApprovalOptions(params: JsonObject): {
+  options: PermissionOption[];
+  decisions: Map<string, unknown>;
+} {
+  const options: PermissionOption[] = [];
+  const decisions = new Map<string, unknown>();
+
+  const registerOption = (baseId: string, label: string, kind: PermissionOption["kind"], decision: unknown) => {
+    let id = baseId;
+    let suffix = 2;
+    while (decisions.has(id)) {
+      id = `${baseId}#${suffix++}`;
+    }
+    decisions.set(id, decision);
+    options.push({ id, label, kind });
+  };
+
+  const addSimpleDecision = (name: string): boolean => {
+    switch (name) {
+      case "accept":
+        registerOption("accept", "Allow once", "allow_once", "accept");
+        return true;
+      case "acceptForSession":
+        registerOption("acceptForSession", "Allow for session", "allow_always", "acceptForSession");
+        return true;
+      case "decline":
+        registerOption("decline", "Deny", "reject_once", "decline");
+        return true;
+      case "cancel":
+        registerOption("cancel", "Deny and stop turn", "reject_once", "cancel");
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  const addNetworkAmendment = (
+    wireKey: "applyNetworkPolicyAmendment" | "acceptWithNetworkPolicyAmendment",
+    amendmentRaw: unknown,
+    exactDecision?: unknown,
+  ) => {
+    const amendment = obj(amendmentRaw);
+    const host = str(amendment.host).trim();
+    const action = str(amendment.action).trim().toLowerCase();
+    if (!host && !action) return;
+    const isDeny = action === "deny";
+    const id = host ? `${wireKey}:${isDeny ? "deny" : "allow"}:${host}` : `${wireKey}:${isDeny ? "deny" : "allow"}`;
+    const label = isDeny
+      ? host
+        ? `Always deny ${host}`
+        : "Deny host always"
+      : host
+        ? `Always allow ${host}`
+        : "Allow host always";
+    const kind: PermissionOption["kind"] = isDeny ? "reject_always" : "allow_always";
+    const decision = exactDecision ?? { [wireKey]: { network_policy_amendment: amendmentRaw } };
+    registerOption(id, label, kind, decision);
+  };
+
+  const available = arr(params.availableDecisions);
+  if (available.length > 0) {
+    for (const rawDecision of available) {
+      if (typeof rawDecision === "string") {
+        if (addSimpleDecision(rawDecision)) continue;
+        if (
+          rawDecision === "acceptWithExecpolicyAmendment" &&
+          params.proposedExecpolicyAmendment !== undefined &&
+          params.proposedExecpolicyAmendment !== null
+        ) {
+          registerOption("acceptWithExecpolicyAmendment", "Allow always", "allow_always", {
+            acceptWithExecpolicyAmendment: { execpolicy_amendment: params.proposedExecpolicyAmendment },
+          });
+          continue;
+        }
+        if (rawDecision === "applyNetworkPolicyAmendment" || rawDecision === "acceptWithNetworkPolicyAmendment") {
+          for (const amendment of arr(params.proposedNetworkPolicyAmendments)) {
+            addNetworkAmendment(rawDecision, amendment);
+          }
+        }
+        continue;
+      }
+      const rec = obj(rawDecision);
+      if ("acceptWithExecpolicyAmendment" in rec) {
+        registerOption("acceptWithExecpolicyAmendment", "Allow always", "allow_always", rawDecision);
+      } else if ("applyNetworkPolicyAmendment" in rec) {
+        const inner = obj(rec.applyNetworkPolicyAmendment);
+        addNetworkAmendment(
+          "applyNetworkPolicyAmendment",
+          inner.network_policy_amendment ?? inner.networkPolicyAmendment,
+          rawDecision,
+        );
+      } else if ("acceptWithNetworkPolicyAmendment" in rec) {
+        const inner = obj(rec.acceptWithNetworkPolicyAmendment);
+        addNetworkAmendment(
+          "acceptWithNetworkPolicyAmendment",
+          inner.network_policy_amendment ?? inner.networkPolicyAmendment,
+          rawDecision,
+        );
+      }
+    }
+  }
+
+  if (options.length === 0) {
+    addSimpleDecision("accept");
+    addSimpleDecision("acceptForSession");
+    if (params.proposedExecpolicyAmendment !== undefined && params.proposedExecpolicyAmendment !== null) {
+      registerOption("acceptWithExecpolicyAmendment", "Allow always", "allow_always", {
+        acceptWithExecpolicyAmendment: { execpolicy_amendment: params.proposedExecpolicyAmendment },
+      });
+    }
+    for (const amendment of arr(params.proposedNetworkPolicyAmendments)) {
+      addNetworkAmendment("applyNetworkPolicyAmendment", amendment);
+    }
+    addSimpleDecision("decline");
+    addSimpleDecision("cancel");
+  }
+
+  return { options, decisions };
 }
 
 interface CodexTurnErrorInfo {
@@ -998,6 +1309,10 @@ class CodexSession implements AgentSession {
   #turnProducedActivity = false;
   /** Reasoning items whose summary or raw text streamed in this turn. */
   #reasoningKeys = new Map<string, Set<string>>();
+  /** Plan items whose streaming deltas arrived in this turn. */
+  #planStreamed = new Set<string>();
+  /** Review-mode items already announced via status.notice in the active turn. */
+  #seenReviewItems = new Set<string>();
   /** Tool call IDs already emitted as `tool.started` in the active turn. */
   #startedTools = new Set<string>();
   #suppressedWaitTools = new Set<string>();
@@ -1072,7 +1387,7 @@ class CodexSession implements AgentSession {
   async open(resumeId: string | null, forkOpts?: CodexForkOptions | null): Promise<void> {
     try {
       if (forkOpts?.forkOnly) {
-        await initialize(this.#rpc, true);
+        await initializeWithExperimentalFallback(this.#rpc);
         const result = await this.#rpc.request("thread/fork", {
           cwd: this.#options.cwd,
           threadId: forkOpts.fromThreadId,
@@ -1095,7 +1410,7 @@ class CodexSession implements AgentSession {
       const skillsDir = library ? join(library.directory, "skills") : null;
       // Overlap local disk staging (skills + subagents) with `initialize` handshake over stdio.
       const [, , stagedSubagents] = await Promise.all([
-        initialize(this.#rpc, !!(library?.skills.length || library?.hooks.length || useSocketProfile || forkOpts)),
+        initializeWithExperimentalFallback(this.#rpc),
         skillsDir && library
           ? stageLibrary({ ...library, instructions: "" }, join(library.directory, "instructions.md"), skillsDir, {
               executor: "codex",
@@ -1420,6 +1735,8 @@ class CodexSession implements AgentSession {
     this.#turnProducedActivity = false;
     this.#lastTurnError = null;
     this.#reasoningKeys.clear();
+    this.#planStreamed.clear();
+    this.#seenReviewItems.clear();
     this.#startedTools.clear();
     this.#fileChanges.clear();
   }
@@ -1589,15 +1906,7 @@ class CodexSession implements AgentSession {
   }
 
   async review(target: ReviewTarget): Promise<void> {
-    this.#core.beginTurn();
-    this.#turnId = null;
-    this.#emittedTurnAnchor = null;
-    this.#interruptWanted = false;
-    this.#turnProducedActivity = false;
-    this.#lastTurnError = null;
-    this.#reasoningKeys.clear();
-    this.#startedTools.clear();
-    this.#fileChanges.clear();
+    this.#beginTurn();
     const rpcTarget: JsonObject =
       target.type === "uncommittedChanges"
         ? { type: "uncommittedChanges" }
@@ -1686,10 +1995,9 @@ class CodexSession implements AgentSession {
     const option = answer.optionId;
     switch (pending.kind) {
       case "command":
-        if (option === "acceptWithExecpolicyAmendment" && pending.amendment !== undefined) {
-          return { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: pending.amendment } } };
+        if (pending.decisions.has(option)) {
+          return { decision: pending.decisions.get(option) };
         }
-        if (["accept", "acceptForSession", "decline", "cancel"].includes(option)) return { decision: option };
         break;
       case "file":
         if (["accept", "acceptForSession", "decline", "cancel"].includes(option)) return { decision: option };
@@ -1767,18 +2075,8 @@ class CodexSession implements AgentSession {
     const subProp = subagentId ? { subagentId } : {};
     switch (method) {
       case "item/commandExecution/requestApproval": {
-        const amendment = params.proposedExecpolicyAmendment ?? undefined;
-        const options: PermissionOption[] = [
-          { id: "accept", label: "Allow once", kind: "allow_once" },
-          { id: "acceptForSession", label: "Allow for session", kind: "allow_always" },
-        ];
-        if (amendment)
-          options.push({ id: "acceptWithExecpolicyAmendment", label: "Allow always", kind: "allow_always" });
-        options.push(
-          { id: "decline", label: "Deny", kind: "reject_once" },
-          { id: "cancel", label: "Deny and stop turn", kind: "reject_once" },
-        );
-        this.#core.pending.set(requestId, { kind: "command", rpcId, amendment });
+        const { options, decisions } = buildCommandApprovalOptions(params);
+        this.#core.pending.set(requestId, { kind: "command", rpcId, decisions });
         const netCtx = obj(params.networkApprovalContext);
         const netHost = str(netCtx.host);
         const netProto = str(netCtx.protocol);
@@ -2245,7 +2543,13 @@ class CodexSession implements AgentSession {
             });
           }
         } else if (type === "agentMessage") {
-          const text = str(item.text) || contentText(item.content);
+          const rawText = str(item.text) || contentText(item.content);
+          const questionsBlock = formatAsyncQuestions(item.questions, rawText);
+          const text = questionsBlock
+            ? rawText.trim()
+              ? `${rawText.trimEnd()}\n\n${questionsBlock}`
+              : questionsBlock
+            : rawText;
           if (text) {
             entry.lastAssistantText = text;
             const prevLen = entry.hydratedTextLen.get(id) ?? 0;
@@ -2257,6 +2561,25 @@ class CodexSession implements AgentSession {
             if (turnSettled && !entry.hydratedTextDone.has(id)) {
               entry.hydratedTextDone.add(id);
               this.#core.emit({ type: "text.done", key: id, text, ...subProp });
+            }
+          }
+        } else if (type === "plan") {
+          const planText = str(item.text);
+          if (planText) {
+            const key = `${id}#plan`;
+            const prevLen = entry.hydratedTextLen.get(key) ?? 0;
+            if (planText.length > prevLen) {
+              this.#core.emit({ type: "text.delta", key, delta: planText.slice(prevLen), ...subProp });
+              entry.hydratedTextLen.set(key, planText.length);
+              entry.revision++;
+            }
+            if (turnSettled && !entry.hydratedTextDone.has(key)) {
+              entry.hydratedTextDone.add(key);
+              this.#core.emit({ type: "text.done", key, text: planText, ...subProp });
+              const planEntries = parseMarkdownChecklist(planText);
+              if (planEntries.length > 0) {
+                this.#core.emit({ type: "plan.updated", entries: planEntries, ...subProp });
+              }
             }
           }
         } else if (type === "reasoning") {
@@ -2305,10 +2628,15 @@ class CodexSession implements AgentSession {
               type: "tool.done",
               callId: id,
               status: failed ? "failed" : "completed",
-              ...(type === "webSearch" ? { details: webSearchDetails(item) } : {}),
-              output: toolOutput(item),
+              ...(type === "webSearch" || type === "commandExecution" || type === "imageGeneration"
+                ? { details: toolDetails(item, this.#options.cwd) }
+                : {}),
+              output: toolOutput(item, this.#options.cwd),
               exitCode: exitCode === null ? null : Math.trunc(exitCode),
               diffs: type === "fileChange" ? changeDiffs(item.changes, this.#options.cwd) : null,
+              ...(type === "commandExecution" || type === "imageGeneration"
+                ? { locations: toolLocations(item, this.#options.cwd) }
+                : {}),
               ...subProp,
             });
           }
@@ -2383,6 +2711,31 @@ class CodexSession implements AgentSession {
             this.#core.emit({ type: "text.delta", key: str(params.itemId), delta: str(params.delta), ...subProp });
           }
           return;
+        case "item/plan/delta": {
+          const delta = str(params.delta);
+          const itemId = str(params.itemId);
+          if (delta && itemId) {
+            this.#markSubagentStreamed(notifThreadId);
+            this.#planStreamed.add(itemId);
+            this.#core.emit({ type: "text.delta", key: `${itemId}#plan`, delta, ...subProp });
+          }
+          return;
+        }
+        case "item/reasoning/summaryPartAdded": {
+          const itemId = str(params.itemId);
+          const summaryIndex = num(params.summaryIndex);
+          if (
+            itemId &&
+            ((summaryIndex !== null && summaryIndex > 0) || Boolean(this.#reasoningKeys.get(itemId)?.has(itemId)))
+          ) {
+            const keys = this.#reasoningKeys.get(itemId) ?? new Set<string>();
+            keys.add(itemId);
+            this.#reasoningKeys.set(itemId, keys);
+            this.#markSubagentStreamed(notifThreadId);
+            this.#core.emit({ type: "reasoning.delta", key: itemId, delta: "\n\n", ...subProp });
+          }
+          return;
+        }
         case "item/reasoning/summaryTextDelta":
         case "item/reasoning/textDelta": {
           const itemId = str(params.itemId);
@@ -2405,16 +2758,35 @@ class CodexSession implements AgentSession {
           this.#itemCompleted(obj(params.item), notifThreadId);
           return;
         case "item/commandExecution/outputDelta":
+        case "item/fileChange/outputDelta": {
+          const delta = str(params.delta);
+          if (!delta) return;
           this.#markSubagentStreamed(notifThreadId);
           this.#core.emit({
             type: "tool.updated",
             callId: str(params.itemId),
             title: null,
-            outputDelta: str(params.delta),
+            outputDelta: delta,
             diffs: null,
             ...subProp,
           });
           return;
+        }
+        case "item/mcpToolCall/progress": {
+          const callId = str(params.itemId);
+          const msg = str(params.message);
+          if (!callId || !msg) return;
+          this.#markSubagentStreamed(notifThreadId);
+          this.#core.emit({
+            type: "tool.updated",
+            callId,
+            title: null,
+            outputDelta: msg.endsWith("\n") ? msg : `${msg}\n`,
+            diffs: null,
+            ...subProp,
+          });
+          return;
+        }
         case "item/fileChange/patchUpdated":
           this.#markSubagentStreamed(notifThreadId);
           this.#core.emit({
@@ -2502,6 +2874,31 @@ class CodexSession implements AgentSession {
           core.emit({ type: "text.delta", key: str(params.itemId), delta: str(params.delta) });
         }
         return;
+      case "item/plan/delta": {
+        const delta = str(params.delta);
+        const itemId = str(params.itemId);
+        if (delta && itemId) {
+          this.#turnProducedActivity = true;
+          this.#planStreamed.add(itemId);
+          core.emit({ type: "text.delta", key: `${itemId}#plan`, delta });
+        }
+        return;
+      }
+      case "item/reasoning/summaryPartAdded": {
+        const itemId = str(params.itemId);
+        const summaryIndex = num(params.summaryIndex);
+        if (
+          itemId &&
+          ((summaryIndex !== null && summaryIndex > 0) || Boolean(this.#reasoningKeys.get(itemId)?.has(itemId)))
+        ) {
+          const keys = this.#reasoningKeys.get(itemId) ?? new Set<string>();
+          keys.add(itemId);
+          this.#reasoningKeys.set(itemId, keys);
+          this.#turnProducedActivity = true;
+          core.emit({ type: "reasoning.delta", key: itemId, delta: "\n\n" });
+        }
+        return;
+      }
       case "item/reasoning/summaryTextDelta":
       case "item/reasoning/textDelta": {
         const itemId = str(params.itemId);
@@ -2539,14 +2936,31 @@ class CodexSession implements AgentSession {
         return;
       }
       case "item/commandExecution/outputDelta":
+      case "item/fileChange/outputDelta": {
+        const delta = str(params.delta);
+        if (!delta) return;
         core.emit({
           type: "tool.updated",
           callId: str(params.itemId),
           title: null,
-          outputDelta: str(params.delta),
+          outputDelta: delta,
           diffs: null,
         });
         return;
+      }
+      case "item/mcpToolCall/progress": {
+        const callId = str(params.itemId);
+        const msg = str(params.message);
+        if (!callId || !msg) return;
+        core.emit({
+          type: "tool.updated",
+          callId,
+          title: null,
+          outputDelta: msg.endsWith("\n") ? msg : `${msg}\n`,
+          diffs: null,
+        });
+        return;
+      }
       case "item/fileChange/patchUpdated": {
         const callId = str(params.itemId);
         const changes = arr(params.changes);
@@ -2720,6 +3134,55 @@ class CodexSession implements AgentSession {
         }
         return;
       }
+      case "guardianWarning": {
+        const msg = str(params.message).trim();
+        if (msg) {
+          core.emit({ type: "status.notice", level: "warning", title: "Guardian warning", message: msg });
+        }
+        return;
+      }
+      case "item/autoApprovalReview/started":
+      case "autoApprovalReview/strictReviewRequired":
+        // Routine in-progress auto-approval checks do not emit noisy notices.
+        return;
+      case "item/autoApprovalReview/completed": {
+        const review = obj(params.review);
+        const status = str(review.status);
+        const riskLevel = str(review.riskLevel);
+        const rationale = str(review.rationale).trim();
+        const isRejection = status === "denied" || status === "timedOut" || status === "aborted";
+        const isHighRiskWarning = status === "approved" && (riskLevel === "high" || riskLevel === "critical");
+        if (!isRejection && !isHighRiskWarning) return;
+        const actionLabel = describeGuardianAction(obj(params.action), this.#options.cwd);
+        const riskSuffix = riskLevel ? ` (${riskLevel} risk)` : "";
+        const title =
+          status === "denied"
+            ? "Auto-approval denied"
+            : status === "timedOut"
+              ? "Auto-approval timed out"
+              : status === "aborted"
+                ? "Auto-approval aborted"
+                : "Auto-approval warning";
+        const defaultMsg =
+          status === "timedOut"
+            ? "Auto-approval review timed out"
+            : status === "aborted"
+              ? "Auto-approval review was aborted"
+              : "Action was not auto-approved";
+        const message =
+          actionLabel && rationale
+            ? `${actionLabel}${riskSuffix}: ${rationale}`
+            : rationale
+              ? `${rationale}${riskSuffix}`
+              : actionLabel
+                ? `${actionLabel}${riskSuffix}`
+                : defaultMsg;
+        core.emit({ type: "status.notice", level: "warning", title, message });
+        return;
+      }
+      case "account/rateLimits/updated":
+        // Rolling rate-limit snapshots are queried on demand via `auth.readRateLimits`; ignore silently here.
+        return;
       case "configWarning": {
         const summary = str(params.summary).trim();
         const details = str(params.details).trim();
@@ -2737,6 +3200,15 @@ class CodexSession implements AgentSession {
         if (msg) {
           core.emit({ type: "status.notice", level: "info", title: "Deprecation notice", message: msg });
         }
+        return;
+      }
+      case "model/rerouted": {
+        const fromModel = str(params.fromModel).trim();
+        const toModel = str(params.toModel).trim();
+        const reason = str(params.reason).trim();
+        const route = fromModel && toModel ? `${fromModel} → ${toModel}` : toModel || fromModel;
+        const message = [route, reason ? `(${reason})` : ""].filter(Boolean).join(" ") || "Model was rerouted";
+        core.emit({ type: "status.notice", level: "warning", title: "Model rerouted", message });
         return;
       }
       case "thread/status/changed": {
@@ -2809,6 +3281,22 @@ class CodexSession implements AgentSession {
           prompt: promptText,
           ...(entry.model ? { model: entry.model } : {}),
         });
+      }
+      return;
+    }
+    if (type === "enteredReviewMode") {
+      if (!subagentId) {
+        this.#turnProducedActivity = true;
+        if (!id || !this.#seenReviewItems.has(id)) {
+          if (id) this.#seenReviewItems.add(id);
+          const target = str(item.review).trim();
+          this.#core.emit({
+            type: "status.notice",
+            level: "info",
+            title: "Review started",
+            message: target ? `Reviewing ${target}` : "Entered code review mode",
+          });
+        }
       }
       return;
     }
@@ -2921,7 +3409,13 @@ class CodexSession implements AgentSession {
       return;
     }
     if (type === "agentMessage") {
-      const msgText = str(item.text) || contentText(item.content);
+      const rawMsgText = str(item.text) || contentText(item.content);
+      const questionsBlock = formatAsyncQuestions(item.questions, rawMsgText);
+      const msgText = questionsBlock
+        ? rawMsgText.trim()
+          ? `${rawMsgText.trimEnd()}\n\n${questionsBlock}`
+          : questionsBlock
+        : rawMsgText;
       if (subagentId) {
         const entry = this.#subagents.get(subagentId);
         if (entry && msgText.trim()) entry.lastAssistantText = msgText;
@@ -2929,6 +3423,37 @@ class CodexSession implements AgentSession {
         this.#turnProducedActivity = true;
       }
       this.#core.emit({ type: "text.done", key: id, text: msgText, ...subProp });
+      return;
+    }
+    if (type === "plan") {
+      const planText = str(item.text);
+      const wasStreamed = this.#planStreamed.delete(id);
+      if (!subagentId && (planText || wasStreamed)) this.#turnProducedActivity = true;
+      if (planText || wasStreamed) {
+        this.#core.emit({ type: "text.done", key: `${id || "plan"}#plan`, text: planText, ...subProp });
+      }
+      if (planText) {
+        const entries = parseMarkdownChecklist(planText);
+        if (entries.length > 0) {
+          this.#core.emit({ type: "plan.updated", entries, ...subProp });
+        }
+      }
+      return;
+    }
+    if (type === "enteredReviewMode") {
+      if (!subagentId) {
+        this.#turnProducedActivity = true;
+        if (!id || !this.#seenReviewItems.has(id)) {
+          if (id) this.#seenReviewItems.add(id);
+          const target = str(item.review).trim();
+          this.#core.emit({
+            type: "status.notice",
+            level: "info",
+            title: "Review started",
+            message: target ? `Reviewing ${target}` : "Entered code review mode",
+          });
+        }
+      }
       return;
     }
     if (type === "exitedReviewMode") {
@@ -2951,9 +3476,25 @@ class CodexSession implements AgentSession {
       }
       return;
     }
+    if (type === "enteredReviewMode") {
+      if (!subagentId) {
+        this.#turnProducedActivity = true;
+        if (!id || !this.#seenReviewItems.has(id)) {
+          if (id) this.#seenReviewItems.add(id);
+          const target = str(item.review).trim();
+          this.#core.emit({
+            type: "status.notice",
+            level: "info",
+            title: "Review started",
+            message: target ? `Reviewing ${target}` : "Entered code review mode",
+          });
+        }
+      }
+      return;
+    }
     if (!TOOL_ITEMS.has(type)) return;
     const failed = toolFailed(item);
-    const output = toolOutput(item);
+    const output = toolOutput(item, this.#options.cwd);
     if (type === "collabAgentToolCall") {
       const receiverIds = arr(item.receiverThreadIds).map(str).filter(Boolean);
       const agentsStates = obj(item.agentsStates);
@@ -3013,17 +3554,24 @@ class CodexSession implements AgentSession {
         ...subProp,
       });
     }
-    // Some searches arrive with only a completed item.
-    if (type === "webSearch" && !this.#startedTools.has(id)) this.#itemStarted(item, subagentId);
+    // Some searches, image generations, or sleeps arrive with only a completed item.
+    if ((type === "webSearch" || type === "imageGeneration" || type === "sleep") && !this.#startedTools.has(id)) {
+      this.#itemStarted(item, subagentId);
+    }
     const exitCode = num(item.exitCode);
     this.#core.emit({
       type: "tool.done",
       callId: id,
       status: failed ? "failed" : "completed",
-      ...(type === "webSearch" ? { details: webSearchDetails(item) } : {}),
+      ...(type === "webSearch" || type === "commandExecution" || type === "imageGeneration"
+        ? { details: toolDetails(item, this.#options.cwd) }
+        : {}),
       output,
       exitCode: exitCode === null ? null : Math.trunc(exitCode),
       diffs: type === "fileChange" ? changeDiffs(item.changes, this.#options.cwd) : null,
+      ...(type === "commandExecution" || type === "imageGeneration"
+        ? { locations: toolLocations(item, this.#options.cwd) }
+        : {}),
       ...subProp,
     });
   }

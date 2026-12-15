@@ -22,6 +22,7 @@ time = { workspace = true }
 ramulus-computer-core = { path = "../ramulus-computer-core" }
 ramulus-computer-contract = { path = "../ramulus-computer-contract" }
 ramulus-computer-overlay = { path = "../ramulus-computer-overlay" }
+ramulus-media-core = { path = "../ramulus-media-core" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 clipboard-rs = "0.3.5"

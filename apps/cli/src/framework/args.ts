@@ -33,6 +33,10 @@ const VALUE_FLAGS = new Set([
   "branch",
   "base",
   "base-ref",
+  "watch",
+  "detached",
+  "ignore",
+  "unignore",
   "carry-changes",
   "to-workspace",
   "new-worktree",
@@ -294,6 +298,12 @@ const VALUE_FLAGS = new Set([
   "motion",
   "glow",
   "label",
+  "spec",
+  "scope",
+  "template",
+  "subpath",
+  "outcome",
+  "instructions",
 ]);
 
 export interface ParseArgvOptions {

@@ -15,7 +15,7 @@ import {
 import { resolveCompanionFromList, toCompanionRef } from "../companion/companion-ref.ts";
 import { openCompanionViewTab } from "../companion/keys.ts";
 import { useHistoryUi } from "../destinations/history/store.ts";
-import { useKnowledgeUi } from "../destinations/knowledge/store.ts";
+import { useSpecUi } from "../destinations/spec/store.ts";
 import type { OpenBesideOption, ShellApi } from "../shell/api.ts";
 import { agentKey, browserKey, computerKey, diffKey, fileKey, graphKey, termKey } from "../workbench/keys.ts";
 import { requestFileJump } from "../workbench/model/file-sessions.ts";
@@ -296,17 +296,14 @@ export function openRamulusUri(
     }
 
     case "spec": {
-      const ku = useKnowledgeUi.getState();
-      if (target.sourceId && target.changeId) {
-        ku.selectSpecChange(target.sourceId, target.changeId, target.relPath ?? "proposal.md");
-      } else if (target.changeId) {
-        const sc = state.specChanges?.find(
-          (c) => c.id === target.changeId || unscopeIdentifier(c.id) === unscopeIdentifier(target.changeId ?? ""),
+      const su = useSpecUi.getState();
+      if (target.specId) {
+        const sp = state.specs?.find(
+          (s) => s.id === target.specId || unscopeIdentifier(s.id) === unscopeIdentifier(target.specId ?? ""),
         );
-        if (sc) ku.selectSpecChange(sc.sourceId, sc.id, target.relPath ?? sc.files[0]?.relPath ?? "proposal.md");
-        else if (target.relPath) ku.selectSpecFile(target.relPath);
+        su.selectSpec(sp?.id ?? target.specId, target.relPath ?? null);
       } else if (target.relPath) {
-        ku.selectSpecFile(target.relPath);
+        su.selectFile(target.relPath);
       }
       api.go("spec");
       return true;

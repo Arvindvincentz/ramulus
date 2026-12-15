@@ -6,6 +6,7 @@ import type { HostClient } from "@ramulus/client/host-client";
 import type {
   CompanionStreamPhase,
   CompanionTraceStreamEvent,
+  GitCloneProgressEvent,
   HistoryIndexStreamEvent,
   HostEvent,
   McpOAuthStreamEvent,
@@ -15,6 +16,7 @@ import type {
   StreamDelta,
   StreamDeltaBatch,
   WorkspaceChangesStreamEvent,
+  WorktreeDiscoveryStreamEvent,
 } from "@ramulus/core";
 import { resolveRamulusHome } from "@ramulus/host-service/paths";
 import { bindingAlias, findHost, readCliDefaultHost } from "../host-bindings.ts";
@@ -270,8 +272,10 @@ export async function waitUntilHostEvent<T>(
         | SoftwareStreamEvent
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
+        | WorktreeDiscoveryStreamEvent
         | HistoryIndexStreamEvent
-        | McpOAuthStreamEvent,
+        | McpOAuthStreamEvent
+        | GitCloneProgressEvent,
     ) => T | null | undefined;
   },
 ): Promise<{ timedOut: false; result: T } | { timedOut: true }> {

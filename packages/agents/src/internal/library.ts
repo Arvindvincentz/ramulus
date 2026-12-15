@@ -2,10 +2,18 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import type { LibraryLaunch, LibraryMcp } from "@ramulus/core";
+import {
+  type LibraryLaunch,
+  type LibraryMcp,
+  libraryNativeHookEvent,
+  translateLibraryHookMatcher,
+} from "@ramulus/core";
+import stripJsonComments from "strip-json-comments";
+import { parseAgyDirArgs } from "./acp-discovery.ts";
 import { AgentError } from "./errors.ts";
 import { libraryJsonHooks } from "./library-hooks.ts";
 import {
+  cleanupClaudeCommandStubs,
   isBuiltinSystemSkill,
   isSkillRoutable,
   SKILL_ROUTER_NAME,
@@ -96,6 +104,7 @@ export async function stageLibrary(
   const [, systemRouter] = await Promise.all([
     instructionsTask,
     stageSystemSkillRouter({ skills: builtinSkills, skillsRoot, sharedCacheRoot }),
+    options.claudeCommandsDir ? cleanupClaudeCommandStubs(options.claudeCommandsDir) : Promise.resolve(),
     (async () => {
       const existing = await readdir(skillsRoot).catch(() => [] as string[]);
       const stale = existing.filter((name) => !activeNames.has(name));
@@ -178,6 +187,24 @@ export async function stageCodexSubagents(
   );
 }
 
+async function stageAndPruneSubagents(
+  agentsDir: string,
+  subagents: NonNullable<LibraryLaunch["subagents"]>,
+  format: Parameters<typeof renderSubagentFile>[0],
+  extension = ".md",
+): Promise<void> {
+  const activeSubFiles = new Set(subagents.map((sub) => `${sub.name}${extension}`));
+  const existing = await readdir(agentsDir).catch(() => [] as string[]);
+  const stale = existing.filter((name) => !activeSubFiles.has(name));
+  if (subagents.length > 0) await mkdir(agentsDir, { recursive: true, mode: 0o700 });
+  await Promise.all([
+    ...stale.map((name) => rm(join(agentsDir, name), { recursive: true, force: true })),
+    ...subagents.map((sub) =>
+      writeOwnedIfChanged(join(agentsDir, `${sub.name}${extension}`), renderSubagentFile(format, sub)),
+    ),
+  ]);
+}
+
 export async function stageClaudeLibrary(library: LibraryLaunch) {
   const instructions = join(library.directory, "instructions.md");
   const skillsDir = join(library.directory, ".claude", "skills");
@@ -191,23 +218,8 @@ export async function stageClaudeLibrary(library: LibraryLaunch) {
   }
   const tasks: Promise<unknown>[] = [
     stageLibrary(library, instructions, skillsDir, { executor: "claude", claudeCommandsDir: commandsDir }),
+    stageAndPruneSubagents(join(library.directory, ".claude", "agents"), library.subagents ?? [], "claude-md"),
   ];
-  const agentsDir = join(library.directory, ".claude", "agents");
-  const subagents = library.subagents ?? [];
-  const activeSubFiles = new Set(subagents.map((sub) => `${sub.name}.md`));
-  tasks.push(
-    (async () => {
-      const existing = await readdir(agentsDir).catch(() => [] as string[]);
-      const stale = existing.filter((name) => !activeSubFiles.has(name));
-      if (subagents.length > 0) await mkdir(agentsDir, { recursive: true, mode: 0o700 });
-      await Promise.all([
-        ...stale.map((name) => rm(join(agentsDir, name), { recursive: true, force: true })),
-        ...subagents.map((sub) =>
-          writeOwnedIfChanged(join(agentsDir, `${sub.name}.md`), renderSubagentFile("claude-md", sub)),
-        ),
-      ]);
-    })(),
-  );
   if (library.hooks.length || deniedMcpTools.length) {
     const path = join(library.directory, "claude-settings.json");
     const settingsPayload: Record<string, unknown> = {};
@@ -342,14 +354,19 @@ export async function stagePiLibrary(library: LibraryLaunch, env: NodeJS.Process
   if (library.servers.length) {
     // Pi calls this extension's registration on native startup. The file contains only
     // variable references and trusted code generated here, never executable Skill content.
-    // Pi's `@earendil-works/pi-mcp` rejects `type: "sse"` (streamable HTTP only), accepts
+    // Pi's `@earendil-works/pi-mcp` only supports Streamable HTTP (not legacy SSE), accepts
     // `timeout` in seconds, and hides disabled tools via `toolExposure: { [tool]: "hidden" }`.
     const entries = library.servers.map(({ name, server }) => {
+      if (server.transport === "sse") {
+        throw new AgentError(
+          "unsupported",
+          `Pi does not support legacy SSE MCP servers (${name}); use Streamable HTTP or stdio instead`,
+        );
+      }
       const base: Record<string, unknown> = mcpConfig(server, (key) => {
         requiredVariable(env, key);
         return `\${${key}}`;
       });
-      if (base.type === "sse") base.type = "http";
       if (typeof server.startupTimeoutSec === "number" && server.startupTimeoutSec > 0) {
         base.timeout = server.startupTimeoutSec;
       }
@@ -393,11 +410,31 @@ export function mergeOpenCodePermissionConfig(env: NodeJS.ProcessEnv, permission
 }
 
 export async function stageOpenCodeLibrary(library: LibraryLaunch, env: NodeJS.ProcessEnv) {
-  if (!library.instructions && !library.skills.length && !library.subagents?.length) return env;
+  const disabledMcpTools: string[] = [];
+  for (const { name, server } of library.servers) {
+    for (const tool of server.disabledTools ?? []) {
+      disabledMcpTools.push(`${name}_${tool}`);
+    }
+  }
+  if (!library.instructions && !library.skills.length && !library.subagents?.length && !disabledMcpTools.length) {
+    return env;
+  }
   const instructions = join(library.directory, "instructions.md");
   const skills = join(library.directory, "skills");
-  await stageLibrary(library, instructions, skills, { executor: "opencode" });
+  if (library.instructions || library.skills.length) {
+    await stageLibrary(library, instructions, skills, { executor: "opencode" });
+  }
   const overrides = parseOpenCodeOverrides(env.OPENCODE_CONFIG_CONTENT);
+  if (disabledMcpTools.length) {
+    const existingTools =
+      overrides.tools && typeof overrides.tools === "object" && !Array.isArray(overrides.tools)
+        ? { ...(overrides.tools as Record<string, unknown>) }
+        : {};
+    for (const toolKey of disabledMcpTools) {
+      existingTools[toolKey] = false;
+    }
+    overrides.tools = existingTools;
+  }
   if (library.subagents?.length) {
     const agentsDir = join(library.directory, "agents");
     const existingAgents =
@@ -459,7 +496,16 @@ async function mirrorChildren(source: string, destination: string, except: reado
 
 export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.ProcessEnv) {
   const home = join(library.directory, "gemini");
-  if (!library.instructions && !library.skills.length && !library.hooks.length && !library.subagents?.length) {
+  const excludedMcpTools = [
+    ...new Set(library.servers.flatMap(({ server }) => server.disabledTools ?? []).filter(Boolean)),
+  ];
+  if (
+    !library.instructions &&
+    !library.skills.length &&
+    !library.hooks.length &&
+    !library.subagents?.length &&
+    !excludedMcpTools.length
+  ) {
     // Preserve a resumed Agent's native home after its only Hook was revoked.
     try {
       await stat(home);
@@ -516,7 +562,12 @@ export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.Pro
     ),
     writeOwnedIfChanged(
       join(extension, "gemini-extension.json"),
-      JSON.stringify({ name, version: "1.0.0", ...(library.instructions ? { contextFileName: "GEMINI.md" } : {}) }),
+      JSON.stringify({
+        name,
+        version: "1.0.0",
+        ...(library.instructions ? { contextFileName: "GEMINI.md" } : {}),
+        ...(excludedMcpTools.length ? { excludeTools: excludedMcpTools } : {}),
+      }),
     ),
   ];
   if (library.subagents?.length) {
@@ -533,5 +584,310 @@ export async function stageGeminiLibrary(library: LibraryLaunch, env: NodeJS.Pro
     ...env,
     GEMINI_CLI_HOME: home,
     ...(library.skills.length ? { RAMULUS_SKILLS_DIR: join(extension, "skills") } : {}),
+  };
+}
+
+/**
+ * Stages GitHub Copilot CLI Library instructions, `.github/skills`, and `.github/agents/*.agent.md`
+ * inside the Agent-owned directory, returning `--add-dir <library.directory>` so Copilot loads
+ * Library skills and subagents natively without mutating user repos or `~/.copilot`.
+ */
+export async function stageCopilotLibrary(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+): Promise<{ env: NodeJS.ProcessEnv; args: string[] }> {
+  const instructions = join(library.directory, "instructions.md");
+  const skillsDir = join(library.directory, ".github", "skills");
+  const agentsDir = join(library.directory, ".github", "agents");
+  const subagents = library.subagents ?? [];
+
+  if (!library.instructions && !library.skills.length && !subagents.length) {
+    await stageAndPruneSubagents(agentsDir, subagents, "copilot-md", ".agent.md");
+    return { env, args: [] };
+  }
+
+  await Promise.all([
+    stageLibrary(library, instructions, skillsDir, { executor: "copilot" }),
+    stageAndPruneSubagents(agentsDir, subagents, "copilot-md", ".agent.md"),
+  ]);
+
+  const args = library.skills.length || subagents.length ? ["--add-dir", library.directory] : [];
+  return {
+    env: {
+      ...env,
+      ...(library.skills.length ? { RAMULUS_SKILLS_DIR: skillsDir } : {}),
+      ...(library.instructions ? { RAMULUS_INSTRUCTIONS_FILE: instructions } : {}),
+    },
+    args,
+  };
+}
+
+const MAX_CLI_APPEND_SYSTEM_PROMPT_CHARS = 32_768;
+
+function boundCliSystemPrompt(raw: string, instructionsPath: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length <= MAX_CLI_APPEND_SYSTEM_PROMPT_CHARS) return trimmed;
+  const suffix = `\n\n[Truncated for CLI argument limit; read full instructions at ${instructionsPath}]`;
+  const budget = MAX_CLI_APPEND_SYSTEM_PROMPT_CHARS - suffix.length;
+  const slice = trimmed.slice(0, budget);
+  const cut = Math.max(slice.lastIndexOf("\n"), slice.lastIndexOf(" "));
+  const head = cut > budget * 0.7 ? slice.slice(0, cut) : slice;
+  return `${head.trimEnd()}${suffix}`;
+}
+
+/**
+ * Stages Oh My Pi (`omp acp`) Library instructions and skills inside the Agent-owned directory,
+ * returning repeatable `--append-system-prompt=<file>` and `--skill=<dir>` CLI flags.
+ */
+export async function stageOmpLibrary(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+): Promise<{ env: NodeJS.ProcessEnv; extraArgs: string[] }> {
+  const instructions = join(library.directory, "instructions.md");
+  const skills = join(library.directory, "skills");
+  const hasInstructions = Boolean(library.instructions.trim());
+  const staged = await stageLibrary(
+    hasInstructions ? library : { ...library, instructions: "" },
+    instructions,
+    skills,
+    { executor: "omp" },
+  );
+
+  const skillDirs: string[] = [];
+  const pushDir = (dir: string) => {
+    if (!skillDirs.includes(dir)) skillDirs.push(dir);
+  };
+  if (staged.systemRouterPath) pushDir(dirname(staged.systemRouterPath));
+  if (staged.userRouter) {
+    if (staged.userRouter.routerSkillPath) pushDir(dirname(staged.userRouter.routerSkillPath));
+    for (const name of staged.userRouter.directNames) pushDir(join(skills, name));
+    for (const stubPath of staged.userRouter.stubPaths) pushDir(dirname(stubPath));
+  } else {
+    for (const name of staged.directUserNames) pushDir(join(skills, name));
+  }
+
+  const extraArgs: string[] = [];
+  if (hasInstructions) extraArgs.push(`--append-system-prompt=${instructions}`);
+  for (const dir of skillDirs) extraArgs.push(`--skill=${dir}`);
+
+  return {
+    env: {
+      ...env,
+      ...(library.skills.length ? { RAMULUS_SKILLS_DIR: skills } : {}),
+      ...(hasInstructions ? { RAMULUS_INSTRUCTIONS_FILE: instructions } : {}),
+    },
+    extraArgs,
+  };
+}
+
+/**
+ * Stages a Claude-compatible plugin directory (`.claude-plugin/plugin.json`, `skills/`, `agents/*.md`),
+ * optional `settings.json` hooks, and `--append-system-prompt` for ACP CLIs that share Claude's
+ * plugin + settings CLI contract (`qodercli --acp`, `codebuddy --acp`).
+ */
+export async function stageClaudePluginAcpLibrary(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+  executor: "qoder" | "codebuddy",
+): Promise<{ env: NodeJS.ProcessEnv; extraArgs: string[] }> {
+  const hooksPayload = library.hooks.length > 0 ? libraryJsonHooks("claude", library.hooks) : null;
+  const instructionsPath = join(library.directory, "instructions.md");
+  const pluginDir = join(library.directory, "plugin");
+  const manifestPath = join(pluginDir, ".claude-plugin", "plugin.json");
+  const skillsDir = join(pluginDir, "skills");
+  const agentsDir = join(pluginDir, "agents");
+  const settingsPath = join(library.directory, "settings.json");
+  const subagents = library.subagents ?? [];
+  const hasInstructions = Boolean(library.instructions.trim());
+  const hasPluginContent = library.skills.length > 0 || subagents.length > 0;
+
+  const tasks: Promise<unknown>[] = [
+    stageLibrary(hasInstructions ? library : { ...library, instructions: "" }, instructionsPath, skillsDir, {
+      executor,
+    }),
+    stageAndPruneSubagents(agentsDir, subagents, "claude-md"),
+  ];
+
+  const extraArgs: string[] = [];
+  if (hasPluginContent) {
+    tasks.push(
+      writeOwnedIfChanged(
+        manifestPath,
+        JSON.stringify({
+          name: "ramulus-library",
+          version: "1.0.0",
+          description: "Ramulus staged session library",
+        }),
+      ),
+    );
+    extraArgs.push("--plugin-dir", pluginDir);
+  }
+  if (hasInstructions) {
+    extraArgs.push("--append-system-prompt", boundCliSystemPrompt(library.instructions, instructionsPath));
+  }
+  if (hooksPayload) {
+    tasks.push(writeOwnedIfChanged(settingsPath, JSON.stringify({ hooks: hooksPayload })));
+    extraArgs.push("--settings", settingsPath);
+  } else {
+    tasks.push(rm(settingsPath, { force: true }).catch(() => {}));
+  }
+
+  await Promise.all(tasks);
+  return {
+    env: {
+      ...env,
+      ...(library.skills.length ? { RAMULUS_SKILLS_DIR: skillsDir } : {}),
+      ...(hasInstructions ? { RAMULUS_INSTRUCTIONS_FILE: instructionsPath } : {}),
+    },
+    extraArgs,
+  };
+}
+
+function buildGrokHooksJson(hooks: LibraryLaunch["hooks"]): Record<string, unknown> {
+  const groups: Record<
+    string,
+    Array<{ matcher: string; hooks: Array<{ type: "command"; command: string; timeout: number }> }>
+  > = {};
+  for (const { hook } of hooks) {
+    const event = libraryNativeHookEvent("grok", hook.event);
+    if (!event) {
+      throw new AgentError("unsupported", "Grok Build does not support the selected Library Hook event");
+    }
+    const matcher = translateLibraryHookMatcher("grok", hook.event, hook.matcher);
+    groups[event] ??= [];
+    groups[event].push({
+      matcher,
+      hooks: [{ type: "command", command: hook.command, timeout: hook.timeout }],
+    });
+  }
+  return { hooks: groups };
+}
+
+/**
+ * Stages Grok Build instructions/skills plus a session-scoped `--plugin-dir` containing
+ * `.claude-plugin/plugin.json`, `hooks/hooks.json`, and `agents/*.md` whenever hooks or subagents
+ * are adopted. Returns `pluginDir` (non-null only when hooks or subagents are present).
+ */
+export async function stageGrokLibrary(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+): Promise<{ env: NodeJS.ProcessEnv; pluginDir: string | null }> {
+  const stagedEnv = await stageGenericAcpLibrary(library, env, "grok");
+  const subagents = library.subagents ?? [];
+  const pluginDir = join(library.directory, "grok-plugin");
+  if (!library.hooks.length && !subagents.length) {
+    return { env: stagedEnv, pluginDir: null };
+  }
+
+  const manifestPath = join(pluginDir, ".claude-plugin", "plugin.json");
+  const hooksPath = join(pluginDir, "hooks", "hooks.json");
+  const agentsDir = join(pluginDir, "agents");
+  const grokHooks = library.hooks.length > 0 ? buildGrokHooksJson(library.hooks) : null;
+
+  const tasks: Promise<unknown>[] = [
+    writeOwnedIfChanged(
+      manifestPath,
+      JSON.stringify({
+        name: "ramulus-library",
+        version: "1.0.0",
+        description: "Ramulus session library",
+      }),
+    ),
+    grokHooks
+      ? writeOwnedIfChanged(hooksPath, JSON.stringify(grokHooks))
+      : rm(hooksPath, { force: true }).catch(() => {}),
+    stageAndPruneSubagents(agentsDir, subagents, "grok-md"),
+  ];
+
+  await Promise.all(tasks);
+  return { env: stagedEnv, pluginDir };
+}
+
+function buildAgyHooksBundle(hooks: LibraryLaunch["hooks"]): Record<string, unknown[]> {
+  const bundle: Record<string, unknown[]> = {};
+  for (const { hook } of hooks) {
+    const event = libraryNativeHookEvent("agy", hook.event);
+    if (!event) {
+      throw new AgentError("unsupported", "Antigravity does not support the selected Library Hook event");
+    }
+    const matcher = translateLibraryHookMatcher("agy", hook.event, hook.matcher);
+    const entry =
+      event === "PreToolUse" || event === "PostToolUse"
+        ? {
+            matcher: matcher || "*",
+            hooks: [{ type: "command", command: hook.command, timeout: hook.timeout }],
+          }
+        : { type: "command", command: hook.command, timeout: hook.timeout };
+    bundle[event] ??= [];
+    bundle[event].push(entry);
+  }
+  return bundle;
+}
+
+/**
+ * Merges Ramulus session Library hooks into an Antigravity `config/hooks.json` without mutating
+ * the user's real `~/.gemini/config/hooks.json` (preserving any existing user hook bundles).
+ */
+export async function writeAgyHooksJson(
+  sourceGeminiDir: string,
+  targetConfigDir: string,
+  hooks: LibraryLaunch["hooks"],
+): Promise<string> {
+  const bundle = buildAgyHooksBundle(hooks);
+  let root: Record<string, unknown> = {};
+  try {
+    const raw = await readFile(join(sourceGeminiDir, "config", "hooks.json"), "utf8");
+    const parsed = JSON.parse(stripJsonComments(raw)) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      root = { ...(parsed as Record<string, unknown>) };
+    }
+  } catch {
+    // Missing or unreadable user hooks.json — start from empty object.
+  }
+  root["ramulus-library"] = bundle;
+  const hooksPath = join(targetConfigDir, "hooks.json");
+  await writeOwnedIfChanged(hooksPath, `${JSON.stringify(root, null, 2)}\n`);
+  return hooksPath;
+}
+
+/**
+ * Builds a non-mutating `--gemini-dir` overlay for Antigravity (`agy`) ONLY when session Library hooks
+ * are adopted: symlinks `antigravity-cli` (keeping OAuth credentials, settings, and brain sessions in place)
+ * and all other config files while providing session-local `config/hooks.json`.
+ */
+export async function stageAgyHooksOverlay(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+  extraArgs: readonly string[],
+  cwd: string,
+): Promise<{ extraArgs: string[]; hooksPath: string }> {
+  const parsed = parseAgyDirArgs(env, extraArgs, cwd);
+  const overlayGemini = join(library.directory, "agy-hooks", ".gemini");
+  const overlayConfig = join(overlayGemini, "config");
+  await mkdir(overlayConfig, { recursive: true, mode: 0o700 });
+
+  // Clean stale symlinks inside overlay before mirroring so revoked entries never linger.
+  await Promise.all([
+    mirrorChildren(parsed.geminiHome, overlayGemini, ["config"]),
+    mirrorChildren(join(parsed.geminiHome, "config"), overlayConfig, ["hooks.json"]),
+  ]);
+  // Ensure `<overlayGemini>/<appData>` links to the resolved appDataPath if it exists on disk.
+  const appDataExists = await stat(parsed.appDataPath)
+    .then(() => true)
+    .catch(() => false);
+  if (appDataExists) {
+    await link(parsed.appDataPath, join(overlayGemini, parsed.appData));
+  }
+  const hooksPath = await writeAgyHooksJson(parsed.geminiHome, overlayConfig, library.hooks);
+  return {
+    extraArgs: [
+      ...parsed.retained,
+      "--gemini-dir",
+      overlayGemini,
+      "--app-data-dir",
+      parsed.appData,
+      ...parsed.trailing,
+    ],
+    hooksPath,
   };
 }

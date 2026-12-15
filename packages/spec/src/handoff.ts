@@ -1,120 +1,126 @@
-// Reference-first ContextBundle builder for Spec -> Agent/Worktree/Suite dispatch
-// and Planning Boundary inline-comment batch revision prompt assembly.
-import type { ContextBundle, ContextRef, SpecChange, SpecCommentThread } from "@ramulus/core";
-import { extractSectionBySlug, parseDocumentStructure } from "@ramulus/documents";
+// Reference-first handoff prompt & ContextBundle builders for Spec revise, implement, and verify flows.
+import type { ContextBundle, Spec } from "@ramulus/core";
+import { parseSpecMarkdown } from "./markdown.ts";
 
-function extractBulletLines(sectionContent: string | null | undefined, maxItems = 12): string[] {
-  if (!sectionContent) return [];
-  const out: string[] = [];
-  for (const raw of sectionContent.split(/\r?\n/)) {
-    const m = /^\s*[-*+]\s+(?:\[[ xX]\]\s+)?(.+)$/.exec(raw);
-    if (m?.[1]) {
-      const cleaned = m[1].trim().slice(0, 480);
-      if (cleaned) out.push(cleaned);
-    }
-    if (out.length >= maxItems) break;
-  }
-  return out;
+export interface SpecHandoffFile {
+  relPath: string;
+  content: string;
 }
 
-export function buildSpecContextBundle(input: {
-  change: SpecChange;
-  files: ReadonlyArray<{ relPath: string; content: string }>;
-  taskKeys?: readonly string[];
-  extraInstructions?: string;
+/** Builds a compact, reference-first ContextBundle for implementation dispatch (single agent, worktree, or suite). */
+export function buildSpecImplementBundle(input: {
+  spec: Spec;
+  files: readonly SpecHandoffFile[];
+  taskKeys?: readonly string[] | undefined;
+  instructions?: string | undefined;
 }): ContextBundle {
-  const primary = input.files.find((f) => f.relPath === input.change.primaryFile) ?? input.files[0];
-  const designFile = input.files.find((f) => f.relPath.toLowerCase().endsWith("design.md"));
-  const tasksFile = input.files.find((f) => f.relPath.toLowerCase().endsWith("tasks.md")) ?? primary;
-
-  const primaryText = primary?.content ?? "";
-  const objectiveSection =
-    extractSectionBySlug(primaryText, "objective") ??
-    extractSectionBySlug(primaryText, "why") ??
-    parseDocumentStructure(primaryText, input.change.title).sections[0];
-  const acceptanceSection =
-    extractSectionBySlug(primaryText, "acceptance-criteria") ??
-    extractSectionBySlug(primaryText, "acceptance") ??
-    extractSectionBySlug(primaryText, "验收标准");
-  const decisionSection = designFile
-    ? (extractSectionBySlug(designFile.content, "architecture-key-decisions") ??
-      extractSectionBySlug(designFile.content, "decisions"))
-    : null;
-
-  const tasks = tasksFile ? parseDocumentStructure(tasksFile.content).tasks : [];
-  const taskKeys = input.taskKeys;
+  const allTasks = input.files.flatMap((f) =>
+    parseSpecMarkdown(f.content, f.relPath).tasks.map((t) => ({ ...t, relPath: f.relPath })),
+  );
   const selectedTasks =
-    taskKeys && taskKeys.length > 0
-      ? tasks.filter((t) => taskKeys.includes(t.key) || (t.explicitId ? taskKeys.includes(t.explicitId) : false))
-      : tasks.filter((t) => !t.checked);
+    input.taskKeys && input.taskKeys.length > 0
+      ? allTasks.filter(
+          (t) => input.taskKeys?.includes(t.key) || (t.explicitId && input.taskKeys?.includes(t.explicitId)),
+        )
+      : allTasks.filter((t) => !t.checked);
 
-  const refs: ContextRef[] = input.files.slice(0, 24).map((f) => ({
-    kind: "spec" as const,
-    sourceId: input.change.sourceId,
-    changeId: input.change.id,
+  const refs: ContextBundle["refs"] = input.files.map((f) => ({
+    kind: "spec",
+    specId: input.spec.id,
     relPath: f.relPath,
-    note: f.relPath === input.change.primaryFile ? "Primary Spec document" : undefined,
+    note: `Spec file ${f.relPath}`,
   }));
 
-  const objective = `Implement Spec "${input.change.title}" (${input.change.slug})${
-    input.extraInstructions?.trim() ? ` — ${input.extraInstructions.trim()}` : ""
-  }`.slice(0, 4000);
+  const criteria = selectedTasks.map((t) => `[${t.explicitId ?? t.key}] (${t.relPath}:${t.line}) ${t.text}`);
+  if (criteria.length === 0) {
+    criteria.push("Implement the requirements described in the Spec and verify with tests.");
+  }
 
-  const background = [
-    objectiveSection?.content.slice(0, 3500) ?? "",
-    selectedTasks.length > 0
-      ? `Target Tasks:\n${selectedTasks.map((t) => `- [${t.checked ? "x" : " "}] (${t.key}) ${t.text}`).join("\n")}`
-      : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n")
-    .slice(0, 8000);
+  const backgroundLines = [
+    `Spec: "${input.spec.title}" (id=${input.spec.id}, scope=${input.spec.scope})`,
+    `Read Spec files on demand via \`ramulus spec read ${input.spec.id} <file>\` or directly under \`${input.spec.rootPath}\`.`,
+  ];
+  if (input.instructions?.trim()) {
+    backgroundLines.push(`Additional instructions: ${input.instructions.trim()}`);
+  }
 
   return {
-    objective,
-    background,
-    decisions: extractBulletLines(decisionSection?.content, 16),
+    objective: `Implement Spec: ${input.spec.title}`,
+    background: backgroundLines.join("\n"),
+    decisions: [],
     constraints: [
-      `Follow the Spec contract in source ${input.change.sourceId} (change ${input.change.id}).`,
-      "Update completed Spec checklist items via `ramulus spec task check` once verified.",
+      "Keep edits aligned with the Spec design and existing repository conventions.",
+      `Check off completed tasks ONLY after verifying them via \`ramulus spec task check ${input.spec.id} <task-key> --done\`.`,
+      "Do not archive the Spec; archiving is human-only.",
     ],
-    acceptanceCriteria: [
-      ...extractBulletLines(acceptanceSection?.content, 16),
-      ...selectedTasks.slice(0, 8).map((t) => `Task ${t.key}: ${t.text}`),
-    ].slice(0, 24),
+    acceptanceCriteria: criteria,
     refs,
-    expectedReportFormat:
-      "Summarize implemented changes, verification commands run, and any remaining blockers or deviations from the Spec.",
+    expectedReportFormat: "Summarize implemented changes, verified checklist items, and any remaining gaps.",
   };
 }
 
-/** Builds a clean Planning Boundary prompt packaging open inline review comments for Agent revision. */
-export function buildSpecRevisionPrompt(input: {
-  change: SpecChange;
-  relPath: string;
-  threads: readonly SpecCommentThread[];
-  instruction?: string;
+/** Builds a Planning Boundary revision prompt (read codebase freely, edit only Spec files). */
+export function buildSpecRevisePrompt(input: {
+  spec: Spec;
+  relPath?: string | undefined;
+  instructions?: string | undefined;
 }): string {
-  const lines: string[] = [
-    `[Ramulus Spec Planning Revision · source=${input.change.sourceId} · change=${input.change.id} · file=${input.relPath}]`,
-    "PLANNING BOUNDARY: You may inspect repository code read-only, and you MUST ONLY modify the Spec documents in this change. Do NOT edit production/application source code.",
+  const lines = [
+    `[Ramulus Spec Revision · Planning Boundary ACTIVE (allowCodeWrite=false)]`,
+    `Spec: ${input.spec.title} (id=${input.spec.id})`,
+    input.relPath ? `Focus file: ${input.relPath}` : `Spec directory: ${input.spec.rootPath}`,
+    "",
+    "Rules:",
+    "- You may inspect repository code freely to ground design decisions in real facts.",
+    "- Do NOT modify production source code; only update Spec Markdown files under this Spec.",
+    "- Keep the Spec clear, concise, and verifiable with concrete Acceptance Criteria and checklist tasks (`- [ ]`).",
+    `- Read/save Spec files via \`ramulus spec read ${input.spec.id} <file>\` / \`ramulus spec save ${input.spec.id} <file>\` (or direct edits inside \`${input.spec.rootPath}\`).`,
   ];
-  if (input.instruction?.trim()) {
-    lines.push(`Operator instruction:\n${input.instruction.trim()}`);
+  if (input.instructions?.trim()) {
+    lines.push("", "Operator instructions:", input.instructions.trim());
   }
-  if (input.threads.length > 0) {
-    lines.push("Open inline review comments to address:");
-    for (const [idx, thread] of input.threads.entries()) {
-      const latestBody = thread.messages.map((m) => `[${m.authorLabel}]: ${m.body}`).join("\n  ");
-      lines.push(
-        `${idx + 1}. Thread \`${thread.id}\` (${thread.kind}, lines ${thread.anchor.lineStart}-${thread.anchor.lineEnd})`,
-        `   Quoted text: "${thread.anchor.quote}"`,
-        `   Notes:\n  ${latestBody}`,
-      );
-    }
-    lines.push(
-      'After updating the Spec file(s), reply to each addressed thread via `ramulus spec comment reply <threadId> --body "<what changed>"`.',
-    );
+  return lines.join("\n");
+}
+
+/**
+ * Builds an independent read-only Reviewer verification prompt grounded in the Spec's
+ * Acceptance Criteria, checklist tasks, and real evidence boundaries.
+ */
+export function buildSpecVerifyPrompt(input: {
+  spec: Spec;
+  files: readonly SpecHandoffFile[];
+  instructions?: string | undefined;
+}): string {
+  const allTasks = input.files.flatMap((f) =>
+    parseSpecMarkdown(f.content, f.relPath).tasks.map((t) => ({ ...t, relPath: f.relPath })),
+  );
+  const checklistLines =
+    allTasks.length > 0
+      ? allTasks.map(
+          (t) => `- [${t.checked ? "x" : " "}] [${t.explicitId ?? t.key}] (${t.relPath}:${t.line}) ${t.text}`,
+        )
+      : ["- (No checklist tasks found — inspect Acceptance Criteria in the Spec files directly.)"];
+
+  const fileList = input.files.map((f) => `- ${f.relPath}`).join("\n");
+
+  const lines = [
+    `[Ramulus Spec Verification · Independent Reviewer (allowCodeWrite=false)]`,
+    `Spec: ${input.spec.title} (id=${input.spec.id})`,
+    `Spec files:\n${fileList}`,
+    "",
+    "Checklist:",
+    ...checklistLines,
+    "",
+    "Verification protocol:",
+    `1. Read the Spec requirements & Acceptance Criteria (\`ramulus spec read ${input.spec.id} <file>\`) and inspect the current workspace changes (\`git diff\`, tests, or live UI/CLI checks as applicable).`,
+    "2. Do NOT edit production source code — you are an independent verifier.",
+    "3. Require real observed evidence for every item (command exit codes, test output, or rendered verification). Never mark an item passed by assumption.",
+    `4. For each item you directly verify as passing, check it off: \`ramulus spec task check ${input.spec.id} <task-key> --done\`. If an already-checked item fails verification, uncheck it with \`--todo\`.`,
+    `5. Record your final verdict before concluding: \`ramulus spec verify-record ${input.spec.id} --outcome <passed|issues_found> --summary "<concise evidence summary>"\`.`,
+    "6. Never archive the Spec — leave final archival to the human operator.",
+  ];
+  if (input.instructions?.trim()) {
+    lines.push("", "Additional verification focus:", input.instructions.trim());
   }
-  return lines.join("\n\n");
+  return lines.join("\n");
 }

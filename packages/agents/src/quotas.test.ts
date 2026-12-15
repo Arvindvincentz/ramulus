@@ -198,7 +198,7 @@ describe("native Agent quota and account probing", () => {
     const defaultRl = await adapter.auth?.readRateLimits?.({ HOME: dir });
     expect(defaultRl?.windows[0]).toMatchObject({ group: "Gemini Models", label: "5-hour window", usedPercent: 75 });
 
-    // Isolated profile (`--gemini-dir` / `--app-data-dir`) returns null rather than failing on invalid flags or leaking host quota.
+    // Empty isolated profile returns null without invoking CLI or leaking host quota.
     const isoDir = join(dir, "isolated-agy");
     mkdirSync(isoDir, { recursive: true });
     const isoRl = await adapter.auth?.readRateLimits?.({ HOME: dir }, [
@@ -208,6 +208,50 @@ describe("native Agent quota and account probing", () => {
       "antigravity-cli",
     ]);
     expect(isoRl).toBeNull();
+
+    // Populated isolated profile invokes `agy usage --json` strictly under an isolated shim HOME linked to isoDir.
+    const isoAppData = join(isoDir, "antigravity-cli");
+    mkdirSync(isoAppData, { recursive: true });
+    writeFileSync(join(isoAppData, "antigravity-oauth-token"), JSON.stringify({ refresh_token: "1//0g_isolated" }));
+    const fakeIsoAgy = writeFakeCli(
+      dir,
+      "agy-iso",
+      `
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const home = process.env.HOME || "";
+      const tokenPath = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+      if (!fs.existsSync(tokenPath) || !fs.readFileSync(tokenPath, "utf8").includes("1//0g_isolated")) {
+        console.error("wrong HOME:", home);
+        process.exit(4);
+      }
+      process.stdout.write(JSON.stringify({
+        status: "SUCCESS",
+        command: {
+          name: "usage",
+          data: {
+            groups: [{
+              name: "Gemini Models",
+              buckets: [{ id: "gemini-5h", window: "5h", remaining_fraction: 0.6, reset_time: "2026-12-04T15:00:00Z" }]
+            }]
+          }
+        }
+      }));
+      process.exit(0);
+      `,
+    );
+    const isoAdapter = createAcpAdapter(agyConfig, { env: { ...process.env, RAMULUS_AGENT_AGY_BIN: fakeIsoAgy } });
+    const populatedIsoRl = await isoAdapter.auth?.readRateLimits?.({ HOME: dir }, [
+      "--gemini-dir",
+      isoDir,
+      "--app-data-dir",
+      "antigravity-cli",
+    ]);
+    expect(populatedIsoRl?.windows[0]).toMatchObject({
+      group: "Gemini Models",
+      label: "5-hour window",
+      usedPercent: 40,
+    });
   });
 
   it("parses Devin auth status Tier, Plan, Name, and Email (including --config extraArgs before auth status)", async () => {

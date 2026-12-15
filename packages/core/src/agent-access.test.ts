@@ -26,17 +26,13 @@ describe("unified permission mode, access summary, and companion capabilities", 
 
     const specFence = AgentScopeFence.parse({
       kind: "spec",
-      allowedSourceIds: ["src_1"],
-      allowedRelativePrefixes: ["changes/feat/"],
+      specId: "spc-1",
       allowCodeWrite: false,
-      changeId: "chg_1",
     });
     expect(specFence).toEqual({
       kind: "spec",
-      allowedSourceIds: ["src_1"],
-      allowedRelativePrefixes: ["changes/feat/"],
+      specId: "spc-1",
       allowCodeWrite: false,
-      changeId: "chg_1",
     });
 
     const summary = AgentAccessSummary.parse({
@@ -59,12 +55,12 @@ describe("unified permission mode, access summary, and companion capabilities", 
       gitBranch: "main",
       isWorktree: false,
       siblingWorktreeCount: 2,
-      activeSpecChangeCount: 1,
+      activeSpecCount: 1,
       planCount: 3,
       peerHostCount: 2,
     });
     expect(envCtx.gitBranch).toBe("main");
-    expect(() => RamulusEnvContext.parse({ activeSpecChangeCount: -1 })).toThrow();
+    expect(() => RamulusEnvContext.parse({ activeSpecCount: -1 })).toThrow();
 
     const parsedAdoption = LibraryAdoption.parse({
       instructions: "## Ramulus Environment",

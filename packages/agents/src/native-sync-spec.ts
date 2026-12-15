@@ -462,10 +462,10 @@ export const NATIVE_SYNC_SPECS: readonly NativeSyncTargetSpec[] = [
     mcp: {
       path: (home, env) => join(piDir(home, env), "mcp.json"),
       format: "standard",
-      supportsSse: true,
+      supportsSse: false,
       supportsHttp: true,
-      supportsDisabledTools: false,
-      supportsStartupTimeout: false,
+      supportsDisabledTools: true,
+      supportsStartupTimeout: true,
       supportsEnvPlaceholder: true,
     },
     skillsDir: (home, env) => join(piDir(home, env), "skills"),

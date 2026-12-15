@@ -19,14 +19,13 @@ import {
   formatRamulusUri,
   type HistorySessionSummary,
   KNOWN_EXECUTOR_IDS,
-  type KnowledgeSource,
   type Project,
   parseRamulusUri,
   parseSessionIdentifier,
   type RamulusEntityKind,
   type RamulusUriTarget,
   type Schedule,
-  type SpecChange,
+  type Spec,
   shortenIdentifier,
   type TerminalInfo,
   unscopeIdentifier,
@@ -69,8 +68,7 @@ export interface RamulusEntityIndex {
   reports: ReadonlyMap<string, AgentReport>;
   crossQuestions: ReadonlyMap<string, CrossAgentQuestion>;
   worktreeOps: ReadonlyMap<string, WorktreeOperation>;
-  specChanges: ReadonlyMap<string, SpecChange>;
-  knowledgeSources: ReadonlyMap<string, KnowledgeSource>;
+  specs: ReadonlyMap<string, Spec>;
   schedules: ReadonlyMap<string, Schedule>;
   runs: ReadonlyMap<string, WorkRun>;
   companions: ReadonlyMap<string, CompanionSummary>;
@@ -112,8 +110,7 @@ export const EMPTY_ENTITY_INDEX: RamulusEntityIndex = {
   reports: EMPTY_MAP,
   crossQuestions: EMPTY_MAP,
   worktreeOps: EMPTY_MAP,
-  specChanges: EMPTY_MAP,
-  knowledgeSources: EMPTY_MAP,
+  specs: EMPTY_MAP,
   schedules: EMPTY_MAP,
   runs: EMPTY_MAP,
   companions: EMPTY_MAP,
@@ -330,11 +327,8 @@ function computeEntityIndexTag(
   for (const op of state?.worktreeOps ?? []) {
     sigParts.push(`wto:${op.id}:${op.kind}:${op.branch ?? ""}:${op.status}`);
   }
-  for (const sc of state?.specChanges ?? []) {
-    sigParts.push(`sc:${sc.id}:${sc.slug ?? ""}:${sc.title}`);
-  }
-  for (const ks of state?.knowledgeSources ?? []) {
-    sigParts.push(`ks:${ks.id}:${ks.label}`);
+  for (const sp of state?.specs ?? []) {
+    sigParts.push(`sp:${sp.id}:${sp.slug}:${sp.title}:${sp.status}`);
   }
   for (const s of state?.schedules ?? []) {
     sigParts.push(`s:${s.id}:${s.title}:${s.enabled ? 1 : 0}`);
@@ -471,15 +465,10 @@ export function buildRamulusEntityIndex(
     setWithUnscoped(worktreeOps, op.id, op);
   }
 
-  const specChanges = new Map<string, SpecChange>();
-  for (const sc of state?.specChanges ?? []) {
-    setWithUnscoped(specChanges, sc.id, sc);
-    if (sc.slug) specChanges.set(sc.slug, sc);
-  }
-
-  const knowledgeSources = new Map<string, KnowledgeSource>();
-  for (const ks of state?.knowledgeSources ?? []) {
-    setWithUnscoped(knowledgeSources, ks.id, ks);
+  const specs = new Map<string, Spec>();
+  for (const sp of state?.specs ?? []) {
+    setWithUnscoped(specs, sp.id, sp);
+    if (sp.slug) specs.set(sp.slug, sp);
   }
 
   const schedules = new Map<string, Schedule>();
@@ -536,8 +525,7 @@ export function buildRamulusEntityIndex(
     reports,
     crossQuestions,
     worktreeOps,
-    specChanges,
-    knowledgeSources,
+    specs,
     schedules,
     runs,
     companions,
@@ -564,8 +552,7 @@ interface LastIndexSnapshot {
   reports: HostState["reports"];
   crossQuestions: HostState["crossQuestions"];
   worktreeOps: HostState["worktreeOps"];
-  specChanges: HostState["specChanges"];
-  knowledgeSources: HostState["knowledgeSources"];
+  specs: HostState["specs"];
   schedules: HostState["schedules"];
   runs: HostState["runs"];
   allCompanions: HostState["allCompanions"];
@@ -596,8 +583,7 @@ function entitySlicesMatch(
     prev.reports === state.reports &&
     prev.crossQuestions === state.crossQuestions &&
     prev.worktreeOps === state.worktreeOps &&
-    prev.specChanges === state.specChanges &&
-    prev.knowledgeSources === state.knowledgeSources &&
+    prev.specs === state.specs &&
     prev.schedules === state.schedules &&
     prev.runs === state.runs &&
     prev.allCompanions === state.allCompanions &&
@@ -624,8 +610,7 @@ function rememberLastSnapshot(
     reports: state.reports,
     crossQuestions: state.crossQuestions,
     worktreeOps: state.worktreeOps,
-    specChanges: state.specChanges,
-    knowledgeSources: state.knowledgeSources,
+    specs: state.specs,
     schedules: state.schedules,
     runs: state.runs,
     allCompanions: state.allCompanions,
@@ -1224,24 +1209,20 @@ export function resolveRamulusUriTarget(
     }
 
     case "spec": {
-      const sc = target.changeId
-        ? (index.specChanges.get(target.changeId) ?? index.specChanges.get(unscopeIdentifier(target.changeId)))
+      const sp = target.specId
+        ? (index.specs.get(target.specId) ?? index.specs.get(unscopeIdentifier(target.specId)))
         : undefined;
-      const ks = target.sourceId
-        ? (index.knowledgeSources.get(target.sourceId) ??
-          index.knowledgeSources.get(unscopeIdentifier(target.sourceId)))
-        : undefined;
-      const fallback = target.relPath || sc?.title || ks?.label || target.changeId || target.sourceId || "Spec";
-      const label = pickLabel(explicitLabel, sc?.title ?? target.relPath ?? ks?.label, fallback);
-      const rawId = target.relPath ?? target.changeId ?? target.sourceId ?? "spec";
+      const fallback = target.relPath || sp?.title || target.specId || "Spec";
+      const label = pickLabel(explicitLabel, sp?.title ?? target.relPath, fallback);
+      const rawId = target.relPath ?? target.specId ?? "spec";
       return {
         kind: "spec",
         icon: "spec",
         label,
-        tooltip: [sc?.title, target.relPath, ks?.label, rawId].filter(Boolean).join(" · "),
+        tooltip: [sp?.title, target.relPath, rawId].filter(Boolean).join(" · "),
         uri: canonicalUri,
         rawId,
-        found: Boolean(sc || ks || target.relPath),
+        found: Boolean(sp || target.relPath),
         target,
       };
     }
@@ -1474,7 +1455,7 @@ function classifiedToTarget(kind: RamulusEntityKind, fullId: string): RamulusUri
     case "matter":
       return { kind: "matter", slugOrId: fullId };
     case "spec":
-      return fullId.startsWith("ks-") ? { kind: "spec", sourceId: fullId } : { kind: "spec", changeId: fullId };
+      return { kind: "spec", specId: fullId };
     case "plan":
       return { kind: "plan", scheduleId: fullId };
     case "run":

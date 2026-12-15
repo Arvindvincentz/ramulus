@@ -801,4 +801,192 @@ describe("BrowserView end-to-end interactions", () => {
     store.stop();
     client.dispose();
   });
+
+  it("BrowserRemoteCanvas announces H.264 WebCodecs capability and switches seamlessly between H.264 video and crisp JPEG settle frames on one canvas", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const hostStore = createHostStore(client, { reconnectDelayMs: 50 });
+    const i18n = createI18n("en");
+    let streamCbs: {
+      onFrame: (frame: Record<string, unknown>) => void;
+      onStreamMode?: (info: { mode: "still_jpeg" | "dynamic_h264"; fps: number }) => void;
+    } | null = null;
+    const sendCapabilities = vi.fn();
+    const fakeShell = {
+      platform: webPlatform(),
+      host: {
+        client: {
+          ...client,
+          browser: {
+            ...client.browser,
+            connectStream: (_id: string, cbs: typeof streamCbs) => {
+              streamCbs = cbs;
+              return {
+                sendInput: vi.fn(async () => {}),
+                sendCapabilities,
+                navigate: vi.fn(),
+                back: vi.fn(),
+                forward: vi.fn(),
+                reload: vi.fn(),
+                close: vi.fn(),
+              };
+            },
+          },
+        },
+      },
+      overlays: { toast: vi.fn() },
+    };
+
+    const vfClose = vi.fn();
+    const bmpClose = vi.fn();
+    let decodedCount = 0;
+    const origVD = globalThis.VideoDecoder;
+    const origChunk = globalThis.EncodedVideoChunk;
+    const origBitmap = globalThis.createImageBitmap;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    class FakeVideoDecoder {
+      state = "unconfigured";
+      decodeQueueSize = 0;
+      private readonly onOut: (vf: unknown) => void;
+      static async isConfigSupported() {
+        return { supported: true };
+      }
+      constructor(init: { output: (vf: unknown) => void }) {
+        this.onOut = init.output;
+      }
+      configure() {
+        this.state = "configured";
+      }
+      decode() {
+        decodedCount += 1;
+        this.onOut({ displayWidth: 1280, displayHeight: 720, codedWidth: 1280, codedHeight: 720, close: vfClose });
+      }
+      close() {
+        this.state = "closed";
+      }
+    }
+    class FakeEncodedVideoChunk {
+      init: unknown;
+      constructor(init: unknown) {
+        this.init = init;
+      }
+    }
+
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal("VideoDecoder", FakeVideoDecoder);
+    vi.stubGlobal("EncodedVideoChunk", FakeEncodedVideoChunk);
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => ({ width: 1280, height: 720, close: bmpClose })),
+    );
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    const flushRaf = () => {
+      for (const cb of rafQueue.splice(0, rafQueue.length)) cb(performance.now());
+    };
+
+    try {
+      const { container } = render(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={hostStore}>
+            <ShellContext.Provider value={fakeShell as never}>
+              <BrowserRemoteCanvas
+                session={
+                  {
+                    id: "br-h264-1",
+                    workspaceId: "ws-1",
+                    agentId: null,
+                    ownerKind: "user",
+                    name: null,
+                    customTitle: null,
+                    lifecycle: "workspace",
+                    url: "https://example.com",
+                    title: "Example",
+                    favicon: null,
+                    profileId: "default",
+                    viewport: "responsive",
+                    customViewport: null,
+                    rotated: false,
+                    zoom: 1,
+                    appearance: "system",
+                    state: "ready",
+                    backend: "headless_cdp",
+                    loading: false,
+                    canGoBack: false,
+                    canGoForward: false,
+                    audible: false,
+                    muted: false,
+                    consoleErrorCount: 0,
+                    networkErrorCount: 0,
+                    lastError: null,
+                    controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
+                    handoff: null,
+                    createdAt: 1,
+                    updatedAt: 1,
+                  } as never
+                }
+              />
+            </ShellContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+
+      await waitFor(() => expect(sendCapabilities).toHaveBeenCalledWith({ h264: true }));
+
+      // 1. Escalate to H.264 video stream: decodes IDR + delta and lights up subtle H.264 badge
+      await act(async () => {
+        streamCbs?.onStreamMode?.({ mode: "dynamic_h264", fps: 60 });
+        streamCbs?.onFrame({
+          mime: "video/h264",
+          h264: new Uint8Array([0, 0, 0, 1, 0x65, 0x88]),
+          isKeyframe: true,
+          width: 1280,
+          height: 720,
+          viewportWidth: 1280,
+          viewportHeight: 720,
+          timestamp: 100,
+        });
+        flushRaf();
+      });
+
+      const canvas = container.querySelector<HTMLCanvasElement>("canvas.wbb-remote-frame")!;
+      expect(canvas.dataset.ready).toBe("true");
+      expect(canvas.dataset.streamMode).toBe("dynamic_h264");
+      expect(container.querySelector('[data-testid="browser-stream-codec"]')?.textContent).toBe("H.264");
+      expect(decodedCount).toBe(1);
+      expect(vfClose).toHaveBeenCalledTimes(1);
+
+      // 2. De-escalate to crisp static JPEG settle frame on the exact same canvas (zero blanking)
+      await act(async () => {
+        streamCbs?.onStreamMode?.({ mode: "still_jpeg", fps: 0 });
+        streamCbs?.onFrame({
+          mime: "image/jpeg",
+          jpeg: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]),
+          width: 1280,
+          height: 720,
+          viewportWidth: 1280,
+          viewportHeight: 720,
+          timestamp: 500,
+        });
+        await Promise.resolve();
+        flushRaf();
+      });
+      expect(canvas.dataset.ready).toBe("true");
+      expect(canvas.dataset.streamMode).toBe("still_jpeg");
+      expect(container.querySelector('[data-testid="browser-stream-codec"]')).toBeNull();
+      expect(bmpClose).toHaveBeenCalledTimes(1);
+    } finally {
+      hostStore.stop();
+      client.dispose();
+      vi.stubGlobal("VideoDecoder", origVD);
+      vi.stubGlobal("EncodedVideoChunk", origChunk);
+      vi.stubGlobal("createImageBitmap", origBitmap);
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
 });

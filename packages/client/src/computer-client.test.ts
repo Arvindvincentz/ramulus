@@ -1540,3 +1540,163 @@ describe("Computer relay media consent", () => {
     }
   });
 });
+
+describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)", () => {
+  it("races directCandidates concurrently, negotiates flow-v2, and falls back to fallbackWsPath on failure", async () => {
+    const dialedUrls: string[] = [];
+    class RacingMockWs {
+      readyState = 0;
+      protocol = "ramulus-computer-flow-v2";
+      binaryType = "arraybuffer";
+      listeners = new Map<string, Set<(ev: unknown) => void>>();
+      constructor(url: string) {
+        dialedUrls.push(url);
+        if (url.includes("192.168.1.9")) {
+          // LAN candidate wins the race
+          queueMicrotask(() => {
+            this.readyState = 1;
+            this.dispatch("open", {});
+          });
+        } else {
+          // Loopback candidate fails fast
+          queueMicrotask(() => {
+            this.readyState = 3;
+            this.dispatch("error", {});
+          });
+        }
+      }
+      addEventListener(t: string, fn: (ev: unknown) => void) {
+        let s = this.listeners.get(t);
+        if (!s) {
+          s = new Set();
+          this.listeners.set(t, s);
+        }
+        s.add(fn);
+      }
+      removeEventListener(t: string, fn: (ev: unknown) => void) {
+        this.listeners.get(t)?.delete(fn);
+      }
+      dispatch(t: string, ev: unknown) {
+        for (const fn of [...(this.listeners.get(t) ?? [])]) fn(ev);
+      }
+      send() {}
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    const client = createComputerClient({
+      baseUrl: "http://127.0.0.1:4317",
+      request: async (path) => {
+        if (path.endsWith("/stream-ticket")) {
+          return Response.json({
+            ticket: "tok-race-1234567890",
+            expiresAt: Date.now() + 30_000,
+            wsPath: "/api/computer/sessions/cs-1/stream",
+            fallbackWsPath: "/api/computer/sessions/cs-1/stream",
+            directCandidates: [
+              { kind: "loopback", url: "ws://127.0.0.1:49900/media" },
+              { kind: "lan", url: "ws://192.168.1.9:49900/media" },
+            ],
+          });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+    const conn = client.connectStream(
+      "cs-1",
+      { onFrame: () => {} },
+      { WebSocketImpl: RacingMockWs as unknown as typeof WebSocket, reconnect: false },
+    );
+    try {
+      await vi.waitFor(() => expect(conn.transport).toBe("local_ws"));
+      expect(dialedUrls).toContain("ws://127.0.0.1:49900/media");
+      expect(dialedUrls).toContain("ws://192.168.1.9:49900/media");
+      expect(dialedUrls.some((u) => u.includes("/api/computer/sessions/cs-1/stream"))).toBe(false);
+    } finally {
+      conn.close();
+    }
+  });
+
+  it("batches queued Relay HTTP inputs into a single ordered /control-batch request (1 RTT instead of N RTTs)", async () => {
+    const batchCalls: Array<{ items: Array<{ seq: number; action: { kind: string } }> }> = [];
+    const singleCalls: unknown[] = [];
+
+    const client = createComputerClient({
+      baseUrl: "https://relay.example.test",
+      getRouteKind: () => "relay",
+      request: async (path, init) => {
+        if (path.endsWith("/stream-http")) {
+          return new Response(
+            new ReadableStream({
+              start() {
+                // Keep HTTP stream open until aborted
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (path.endsWith("/control-batch")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as {
+            items: Array<{ seq: number; action: { kind: string } }>;
+          };
+          batchCalls.push(body);
+          return Response.json({
+            results: body.items.map((it) => ({ seq: it.seq, outcome: { ok: true } })),
+            lastAppliedSeq: body.items.at(-1)?.seq ?? null,
+            abortedAtSeq: null,
+          });
+        }
+        if (path.endsWith("/control")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { type?: string };
+          if (body.type === "input") singleCalls.push(body);
+          return Response.json({ ok: true });
+        }
+        return Response.json({ ok: true });
+      },
+    });
+
+    const conn = client.connectStream("cs-relay", { onFrame: () => {} }, { reconnect: false });
+    try {
+      await vi.waitFor(() => expect(conn.transport).toBe("relay_abr"));
+      // First click starts immediately; 4 more clicks queue up behind it and flush in ONE /control-batch RTT!
+      const p1 = conn.sendControl({
+        type: "input",
+        seq: 1,
+        leaseId: "lease-1",
+        action: { kind: "click", nx: 0.1, ny: 0.1, button: "left", geometryEpoch: 1 },
+      });
+      const p2 = conn.sendControl({
+        type: "input",
+        seq: 2,
+        leaseId: "lease-1",
+        action: { kind: "click", nx: 0.2, ny: 0.2, button: "left", geometryEpoch: 1 },
+      });
+      const p3 = conn.sendControl({
+        type: "input",
+        seq: 3,
+        leaseId: "lease-1",
+        action: { kind: "click", nx: 0.3, ny: 0.3, button: "left", geometryEpoch: 1 },
+      });
+      const p4 = conn.sendControl({
+        type: "input",
+        seq: 4,
+        leaseId: "lease-1",
+        action: { kind: "click", nx: 0.4, ny: 0.4, button: "left", geometryEpoch: 1 },
+      });
+      const p5 = conn.sendControl({
+        type: "input",
+        seq: 5,
+        leaseId: "lease-1",
+        action: { kind: "click", nx: 0.5, ny: 0.5, button: "left", geometryEpoch: 1 },
+      });
+      await Promise.all([p1, p2, p3, p4, p5]);
+
+      expect(singleCalls).toHaveLength(1);
+      expect(batchCalls).toHaveLength(1);
+      expect(batchCalls[0]!.items.map((i) => i.seq)).toEqual([2, 3, 4, 5]);
+    } finally {
+      conn.close();
+    }
+  });
+});

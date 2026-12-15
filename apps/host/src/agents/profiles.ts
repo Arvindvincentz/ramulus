@@ -8,14 +8,17 @@ import { isDeepStrictEqual } from "node:util";
 import { getAgentManifest, stripJsonProviderSecrets, stripYamlInlineApiKeys } from "@ramulus/agents";
 import type { AgentProfile, AgentProfileCreateInput, AgentProfileUpdateInput, ProfileProbeResult } from "@ramulus/core";
 import type { Executors } from "../application/agents/executors.ts";
+import type { SecretVault } from "../security/vault.ts";
 import type { Repo } from "../storage/repo.ts";
 import { CachedFetcher } from "../util/cached-fetcher.ts";
 import { newId } from "../util/ids.ts";
 
+export const PROFILE_OAUTH_VAULT_NAMESPACE = "profile_oauth";
+
 export class ProfileError extends Error {
-  readonly status: 400 | 404 | 409;
+  readonly status: 400 | 404 | 409 | 422;
   readonly code: string;
-  constructor(status: 400 | 404 | 409, code: string, message: string) {
+  constructor(status: 400 | 404 | 409 | 422, code: string, message: string) {
     super(message);
     this.status = status;
     this.code = code;
@@ -34,7 +37,7 @@ export interface ProfileLaunchConfig {
   extraArgs: string[];
 }
 
-export function profileLaunchConfig(profile: AgentProfile): ProfileLaunchConfig {
+export function profileLaunchConfig(profile: AgentProfile, vault?: SecretVault | null): ProfileLaunchConfig {
   const manifest = getAgentManifest(profile.executor);
   const env: Record<string, string> = { ...profile.envOverrides };
   const extraArgs: string[] = [];
@@ -55,6 +58,14 @@ export function profileLaunchConfig(profile: AgentProfile): ProfileLaunchConfig 
       extraArgs.push(...manifest.profile.cliArgs(profile.directory));
     }
   }
+  if (profile.vaultSecretBacked && vault) {
+    const setupToken = vault.readInternalSecret(PROFILE_OAUTH_VAULT_NAMESPACE, profile.id);
+    if (setupToken) {
+      if (profile.executor === "claude") {
+        env.CLAUDE_CODE_OAUTH_TOKEN = setupToken;
+      }
+    }
+  }
   return { env, extraArgs };
 }
 
@@ -62,6 +73,7 @@ export class ProfileService {
   readonly #root: string;
   readonly #repo: Repo;
   readonly #executors: Executors;
+  readonly #vault: SecretVault | null;
   readonly #getBaseEnv: () => NodeJS.ProcessEnv;
   readonly #probes = new CachedFetcher<string, ProfileProbeResult>({ ttlMs: 0 });
 
@@ -70,10 +82,12 @@ export class ProfileService {
     repo: Repo,
     executors: Executors,
     baseEnv: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv) = process.env,
+    vault?: SecretVault | null,
   ) {
     this.#root = agentProfilesRoot(dataDir);
     this.#repo = repo;
     this.#executors = executors;
+    this.#vault = vault ?? null;
     this.#getBaseEnv = typeof baseEnv === "function" ? baseEnv : () => baseEnv;
   }
 
@@ -89,7 +103,7 @@ export class ProfileService {
     return this.#repo.agentProfile(id);
   }
 
-  async create(input: AgentProfileCreateInput): Promise<AgentProfile> {
+  async create(input: AgentProfileCreateInput, opts: { emit?: boolean } = {}): Promise<AgentProfile> {
     const manifest = getAgentManifest(input.executor);
     if (!manifest || !manifest.profile.supported) {
       throw new ProfileError(
@@ -150,7 +164,7 @@ export class ProfileService {
       createdAt: now,
       updatedAt: now,
     };
-    this.#repo.write(() => this.#repo.saveAgentProfile(profile));
+    this.#repo.write(() => this.#repo.saveAgentProfile(profile, opts));
     return profile;
   }
 
@@ -237,7 +251,7 @@ export class ProfileService {
     return next;
   }
 
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string, opts: { emit?: boolean } = {}): Promise<boolean> {
     const existing = this.#repo.agentProfile(id);
     if (!existing) return false;
 
@@ -248,9 +262,18 @@ export class ProfileService {
           this.#repo.deleteExecutorBinding(binding.id);
         }
       }
-      this.#repo.deleteAgentProfile(id);
+      this.#repo.deleteAgentProfile(id, opts);
     });
     this.#probes.invalidate(id);
+
+    // Clear any Vault-backed profile setup token (e.g. Claude sk-ant-oat...) owned by this profile.
+    if (existing.vaultSecretBacked && this.#vault) {
+      try {
+        this.#vault.setInternalSecret(PROFILE_OAUTH_VAULT_NAMESPACE, id, null);
+      } catch {
+        // best-effort cleanup
+      }
+    }
 
     // Security & safety invariant: ONLY delete disk directory for `mode === "managed"` strictly inside #root.
     // External mounted directories are NEVER deleted or modified on disk!
@@ -268,7 +291,7 @@ export class ProfileService {
     return true;
   }
 
-  async probe(id: string, signal?: AbortSignal): Promise<ProfileProbeResult> {
+  async probe(id: string, signal?: AbortSignal, opts: { emit?: boolean } = {}): Promise<ProfileProbeResult> {
     const profile = this.#repo.agentProfile(id);
     if (!profile) throw new ProfileError(404, "not_found", "Isolated account profile not found");
     const auth = this.#executors.adapter(profile.executor)?.auth;
@@ -279,7 +302,7 @@ export class ProfileService {
     return this.#probes.get(
       id,
       async (probeSignal) => {
-        const launch = profileLaunchConfig(profile);
+        const launch = profileLaunchConfig(profile, this.#vault);
         const result = await probeProfile.call(
           auth,
           { ...this.#getBaseEnv(), ...launch.env },
@@ -297,7 +320,7 @@ export class ProfileService {
           ) {
             throw new ProfileError(409, "profile_changed", "Isolated account profile changed during the probe");
           }
-          this.#repo.saveAgentProfile({ ...current, lastAccountSummary: account, updatedAt: Date.now() });
+          this.#repo.saveAgentProfile({ ...current, lastAccountSummary: account, updatedAt: Date.now() }, opts);
         });
         return { state: result.state, account };
       },

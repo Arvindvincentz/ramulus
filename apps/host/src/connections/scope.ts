@@ -4,10 +4,10 @@ import {
   type CompanionTraceStreamEvent,
   type DeviceCapability,
   type DeviceGrant,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   type HostEvent,
   type HostPermissionSettings,
-  type KnowledgeSource,
   type LibraryEntry,
   type McpOAuthStreamEvent,
   type NotificationRecord,
@@ -15,8 +15,10 @@ import {
   type SlashCommandsStreamEvent,
   type Snapshot,
   type SoftwareStreamEvent,
+  type Spec,
   type StreamDelta,
   type WorkspaceChangesStreamEvent,
+  type WorktreeDiscoveryStreamEvent,
   type WorktreeOperation,
 } from "@ramulus/core";
 import { visibleReports } from "../application/agents/access.ts";
@@ -95,7 +97,7 @@ export function allowsPeerDispatchWorkspace(host: HostInstance, grant: DeviceGra
   return workspaceInRepoFamily((id) => host.scopeCache.workspace(id), grant.agentDispatchWorkspaceIds, workspaceId);
 }
 
-function visibleProject(host: HostInstance, grant: DeviceGrant, id: string): boolean {
+export function visibleProject(host: HostInstance, grant: DeviceGrant, id: string): boolean {
   const workspaces = host.scopeCache.projectWorkspaces(id);
   if (workspaces.length === 0) {
     if (!grant.capabilities.includes("operate")) return false;
@@ -105,17 +107,11 @@ function visibleProject(host: HostInstance, grant: DeviceGrant, id: string): boo
   return workspaces.some((ws) => ws.hostId === host.hostId && grantAllowsWorkspace(grant, ws));
 }
 
-export function visibleKnowledgeSource(host: HostInstance, grant: DeviceGrant, source: KnowledgeSource): boolean {
-  return (
-    source.hostId === host.hostId &&
-    (source.scope === "global_shared" ||
-      (source.workspaceId ? visibleWorkspace(host, grant, source.workspaceId) : grant.scope === "full"))
-  );
-}
-
-function visibleKnowledgeId(host: HostInstance, grant: DeviceGrant, id: string | undefined): boolean {
-  const source = id && host.repo.knowledgeSource(id);
-  return !!source && visibleKnowledgeSource(host, grant, source);
+export function visibleSpec(host: HostInstance, grant: DeviceGrant, spec: Spec): boolean {
+  if (spec.scope === "global") return true;
+  if (spec.workspaceId) return visibleWorkspace(host, grant, spec.workspaceId);
+  if (spec.projectId) return visibleProject(host, grant, spec.projectId);
+  return grant.scope === "full";
 }
 
 function visibleWorktreeOperation(host: HostInstance, grant: DeviceGrant, op: WorktreeOperation): boolean {
@@ -126,65 +122,37 @@ function visibleWorktreeOperation(host: HostInstance, grant: DeviceGrant, op: Wo
   );
 }
 
-function allowsKnowledgeCommand(host: HostInstance, grant: DeviceGrant, cmd: Command): boolean {
+function allowsSpecCommand(host: HostInstance, grant: DeviceGrant, cmd: Command): boolean {
   const operate = grant.capabilities.includes("operate");
-  const hostWide = grant.scope === "full" && operate;
+  if (!operate) return false;
+  const hostWide = grant.scope === "full";
   const visible = (id: string) => visibleWorkspace(host, grant, id);
   const usable = (id: string) => usableWorkspace(host, grant, id);
 
-  if (cmd.type === "knowledge.source.mount") {
-    if (!operate) return false;
-    if (cmd.externalStoreRoot && !hostWide) return false;
+  if (cmd.type === "spec.create") {
     if (cmd.workspaceId && !usable(cmd.workspaceId)) return false;
     if (cmd.projectId && !visibleProject(host, grant, cmd.projectId)) return false;
-    if (!cmd.linkedWorkspaceIds.every(visible)) return false;
-    if (!cmd.linkedProjectIds.every((id) => visibleProject(host, grant, id))) {
-      return false;
-    }
-    return cmd.scope !== "global_shared" && cmd.workspaceId ? true : hostWide;
+    return cmd.scope === "global" || !cmd.workspaceId ? hostWide : true;
   }
-  if (cmd.type === "knowledge.source.reindex" && !cmd.sourceId) return hostWide;
 
-  const change = "changeId" in cmd && cmd.changeId ? host.repo.specChange(cmd.changeId) : null;
-  const sourceId =
-    "sourceId" in cmd
-      ? cmd.sourceId
-      : "changeId" in cmd
-        ? change?.sourceId
-        : "threadId" in cmd
-          ? host.repo.specComment(cmd.threadId)?.sourceId
-          : undefined;
-  const source = sourceId && host.repo.knowledgeSource(sourceId);
-  if (!source || !visibleKnowledgeSource(host, grant, source)) return false;
-  if (source.scope === "global_shared" || !source.workspaceId) {
-    if (grant.scope !== "full") return false;
-  } else if (!usable(source.workspaceId)) {
+  const specId = "specId" in cmd ? cmd.specId : undefined;
+  const spec = specId ? host.repo.spec(specId) : null;
+  if (!spec || !visibleSpec(host, grant, spec)) return false;
+  if (spec.scope === "global" || !spec.workspaceId) {
+    if (!hostWide) return false;
+  } else if (!usable(spec.workspaceId)) {
     return false;
   }
-  if (change?.linkedWorkspaceId && !visible(change.linkedWorkspaceId)) return false;
 
-  switch (cmd.type) {
-    case "knowledge.source.update":
-      return (
-        operate &&
-        (!cmd.config?.linkedWorkspaceIds || cmd.config.linkedWorkspaceIds.every(visible)) &&
-        (!cmd.config?.linkedProjectIds || cmd.config.linkedProjectIds.every((id) => visibleProject(host, grant, id)))
-      );
-    case "knowledge.source.promote":
-      return operate && usable(cmd.targetWorkspaceId);
-    case "spec.change.create":
-      return operate && (!cmd.linkedWorkspaceId || visible(cmd.linkedWorkspaceId));
-    case "spec.comment.add":
-      return operate && (!cmd.changeId || change?.sourceId === source.id);
-    case "spec.doc.save":
-      return operate && (!cmd.workingCopyWorkspaceId || usable(cmd.workingCopyWorkspaceId));
-    case "spec.reviseWithAgent":
-      return operate && (!cmd.agentId || visibleAgent(host, grant, cmd.agentId));
-    case "spec.task.dispatch":
-      return operate && (!cmd.workspaceId || usable(cmd.workspaceId));
-    default:
-      return operate;
+  if (cmd.type === "spec.update") {
+    if (cmd.workspaceId && !visible(cmd.workspaceId)) return false;
+    if (cmd.projectId && !visibleProject(host, grant, cmd.projectId)) return false;
   }
+  if (cmd.type === "spec.dispatch") {
+    if (cmd.workspaceId && !usable(cmd.workspaceId)) return false;
+    if (cmd.agentId && !visibleAgent(host, grant, cmd.agentId)) return false;
+  }
+  return true;
 }
 
 function visibleLibraryEntry(host: HostInstance, grant: DeviceGrant, entry: LibraryEntry | null): boolean {
@@ -258,6 +226,13 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
       has("operate") &&
       usableWorkspace(host, grant, cmd.sourceWorkspaceId) &&
       (!cmd.projectId || visibleProject(host, grant, cmd.projectId))
+    );
+  }
+  if (cmd.type === "worktree.adoptBatch") {
+    return (
+      has("operate") &&
+      visibleProject(host, grant, cmd.projectId) &&
+      cmd.items.every((item) => usableWorkspace(host, grant, item.sourceWorkspaceId))
     );
   }
   if (
@@ -498,8 +473,8 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   ) {
     return false;
   }
-  if (cmd.type.startsWith("knowledge.") || cmd.type.startsWith("spec.")) {
-    return allowsKnowledgeCommand(host, grant, cmd);
+  if (cmd.type.startsWith("spec.")) {
+    return allowsSpecCommand(host, grant, cmd);
   }
   if (cmd.type === "autoResume.cancel" || cmd.type === "autoResume.triggerNow") {
     if (!has("operate")) return false;
@@ -512,7 +487,11 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   if (!("agentId" in cmd) || typeof cmd.agentId !== "string" || !visibleAgent(host, grant, cmd.agentId)) return false;
   if (cmd.type === "agent.markRead") return has("read");
   if (cmd.type === "agent.answer" || cmd.type === "agent.stop") return has("operate");
-  if (cmd.type === "agent.carriedContext.update" || cmd.type === "agent.switchExecutor") {
+  if (
+    cmd.type === "agent.carriedContext.update" ||
+    cmd.type === "agent.switchExecutor" ||
+    cmd.type === "agent.switchAccount"
+  ) {
     const agent = host.repo.agent(cmd.agentId);
     return has("operate") && !!agent && usableWorkspace(host, grant, agent.workspaceId);
   }
@@ -594,10 +573,7 @@ export function scopeSnapshot(host: HostInstance, grant: DeviceGrant, snapshot: 
   const canOperate = grant.capabilities.includes("operate");
   const canComputer = grant.capabilities.includes("computer");
   const projectsWithAnyWorkspace = new Set(snapshot.workspaces.map((ws) => ws.projectId));
-  const knowledgeSources = (snapshot.knowledgeSources ?? []).filter((source) =>
-    visibleKnowledgeSource(host, grant, source),
-  );
-  const knowledgeSourceIds = new Set(knowledgeSources.map((source) => source.id));
+  const specs = (snapshot.specs ?? []).filter((spec) => visibleSpec(host, grant, spec));
   return {
     ...snapshot,
     workspaces,
@@ -656,8 +632,9 @@ export function scopeSnapshot(host: HostInstance, grant: DeviceGrant, snapshot: 
     vaultCredentials: canAdmin ? (snapshot.vaultCredentials ?? []) : [],
     agentProfiles: canAdmin ? (snapshot.agentProfiles ?? []) : [],
     executorBindings: canAdmin ? (snapshot.executorBindings ?? []) : [],
-    knowledgeSources,
-    specChanges: (snapshot.specChanges ?? []).filter((change) => knowledgeSourceIds.has(change.sourceId)),
+    accountPools: canAdmin ? (snapshot.accountPools ?? []) : [],
+    specs,
+    ...(snapshot.worktreeDiscoverySettings ? { worktreeDiscoverySettings: snapshot.worktreeDiscoverySettings } : {}),
     notifications: (snapshot.notifications ?? []).filter((n) => visibleNotification(host, grant, n)),
   };
 }
@@ -673,17 +650,33 @@ export function visibleEvent(
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
-    | McpOAuthStreamEvent,
+    | McpOAuthStreamEvent
+    | GitCloneProgressEvent,
 ): boolean {
   switch (event.type) {
     case "executors.updated":
       return true;
+    case "git.clone.progress":
+      if (event.scope === "workspace") {
+        return grant.scope === "full" && grant.capabilities.includes("admin");
+      }
+      return (
+        grant.capabilities.includes("read") ||
+        grant.capabilities.includes("operate") ||
+        grant.capabilities.includes("admin")
+      );
     case "history.index.updated":
     case "mcp.oauth.updated":
       return grant.capabilities.includes("read");
     case "workspace.changes.dirty":
       return visibleWorkspace(host, grant, event.workspaceId);
+    case "worktree.discovery.updated":
+      return (
+        grant.capabilities.includes("read") &&
+        (event.projectIds.length === 0 || event.projectIds.some((pid) => visibleProject(host, grant, pid)))
+      );
     case "agent.commands.updated":
       return (
         visibleWorkspace(host, grant, event.workspaceId) && (!event.agentId || visibleAgent(host, grant, event.agentId))
@@ -693,6 +686,7 @@ export function visibleEvent(
     case "vault.updated":
     case "profiles.updated":
     case "bindings.updated":
+    case "pools.updated":
       return grant.capabilities.includes("admin");
     case "turn.usage.updated":
       return visibleAgent(host, grant, event.usage.agentId);
@@ -747,6 +741,7 @@ export function visibleEvent(
     case "preferences.updated":
     case "host.autoResume.updated":
     case "host.permissions.updated":
+    case "host.worktreeDiscovery.updated":
       return true;
     case "assignment.upserted":
       return (
@@ -784,19 +779,10 @@ export function visibleEvent(
     case "browser.session.removed":
     case "browser.handoff.requested":
       return grant.capabilities.includes("read");
-    case "knowledge.source.upserted":
-      return visibleKnowledgeSource(host, grant, event.source);
-    case "knowledge.source.removed":
-    case "spec.change.removed":
+    case "spec.upserted":
+      return visibleSpec(host, grant, event.spec);
+    case "spec.removed":
       return true;
-    case "doc.index.updated":
-      return visibleKnowledgeId(host, grant, event.sourceId);
-    case "spec.change.upserted":
-      return visibleKnowledgeId(host, grant, event.change.sourceId);
-    case "spec.comment.upserted":
-      return visibleKnowledgeId(host, grant, event.thread.sourceId);
-    case "spec.task.upserted":
-      return visibleKnowledgeId(host, grant, event.task.sourceId);
     case "notification.upserted":
       return visibleNotification(host, grant, event.notification);
     case "notification.removed":

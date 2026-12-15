@@ -310,3 +310,215 @@ export const GitHubRepoListResult = z.object({
   repos: z.array(GitHubRepoItem).default([]),
 });
 export type GitHubRepoListResult = z.infer<typeof GitHubRepoListResult>;
+
+export interface NormalizedGitCloneInput {
+  /** Normalized clone URL ready for `git clone -- <url>`. */
+  url: string;
+  /** Redacted display URL with any embedded HTTP(S) credentials stripped. */
+  displayUrl: string;
+  /** Lowercased `owner/repo` slug when the remote is GitHub, otherwise null. */
+  slug: string | null;
+  /** Safe target directory basename inferred from the remote URL. */
+  repoName: string;
+  /** Optional branch inferred from a pasted `git clone -b ...`, `owner/repo@branch`, or GitHub `/tree/<branch>` URL. */
+  branch: string | null;
+  /** Optional shallow depth inferred from a pasted `git clone --depth <n>` command. */
+  depth: number | null;
+}
+
+/** Strips embedded `user[:pass]@` credentials from HTTP(S)/FTP Git URLs (preserving standard SSH `git@host:`). */
+export function redactGitUrlCredentials(raw: string): string {
+  return raw.replace(/\b(https?:\/\/)([^/\s@]+)@/gi, "$1");
+}
+
+function safeRepoBasename(raw: string | undefined): string {
+  const cleaned = (raw ?? "")
+    .trim()
+    .replace(/\.git$/i, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!cleaned || cleaned === "." || cleaned === "..") return "repo";
+  return cleaned;
+}
+
+function tokenizeCloneCommand(raw: string): string[] {
+  const tokens: string[] = [];
+  let cur = "";
+  let quote: '"' | "'" | null = null;
+  for (const ch of raw) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur);
+        cur = "";
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+/**
+ * Normalizes user-pasted Git clone inputs:
+ * - Full `git clone ...` shell commands (extracting URL, `-b`/`--branch`, and `--depth`)
+ * - `owner/repo`, `owner/repo@branch`, `github:owner/repo`
+ * - GitHub web URLs including `/tree/<branch>` or `/blob/<branch>/...`
+ * - HTTPS, SSH (`git@host:org/repo.git`, `ssh://...`), `file://`, and local bare repo paths
+ */
+export function normalizeGitCloneInput(raw: string): NormalizedGitCloneInput {
+  let trimmed = raw
+    .trim()
+    .replace(/^`+|`+$/g, "")
+    .trim();
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+
+  let parsedBranch: string | null = null;
+  let parsedDepth: number | null = null;
+
+  if (/^git\s+clone(?:\s|$)/i.test(trimmed)) {
+    const tokens = tokenizeCloneCommand(trimmed).slice(2);
+    let urlToken: string | null = null;
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) continue;
+      if (tok === "--") {
+        urlToken = tokens[i + 1] ?? null;
+        break;
+      }
+      if (tok === "-b" || tok === "--branch") {
+        const next = tokens[i + 1];
+        if (next && !next.startsWith("-")) {
+          parsedBranch = next;
+          i++;
+        }
+        continue;
+      }
+      if (tok.startsWith("--branch=")) {
+        const val = tok.slice("--branch=".length).trim();
+        if (val) parsedBranch = val;
+        continue;
+      }
+      if (tok === "--depth") {
+        const next = tokens[i + 1];
+        const n = next ? Number.parseInt(next, 10) : Number.NaN;
+        if (Number.isFinite(n) && n > 0 && n <= 1000) {
+          parsedDepth = n;
+          i++;
+        }
+        continue;
+      }
+      if (tok.startsWith("--depth=")) {
+        const n = Number.parseInt(tok.slice("--depth=".length), 10);
+        if (Number.isFinite(n) && n > 0 && n <= 1000) parsedDepth = n;
+        continue;
+      }
+      if (tok === "-o" || tok === "--origin" || tok === "-c" || tok === "--config" || tok === "--filter") {
+        i++;
+        continue;
+      }
+      if (tok.startsWith("-")) continue;
+      urlToken = tok;
+      break;
+    }
+    if (urlToken) trimmed = urlToken;
+  }
+
+  const ghPrefix = /^github:([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?(?:@([^\s]+))?$/i.exec(trimmed);
+  if (ghPrefix?.[1] && ghPrefix[2]) {
+    const owner = ghPrefix[1];
+    const repo = ghPrefix[2];
+    const url = `https://github.com/${owner}/${repo}.git`;
+    return {
+      url,
+      displayUrl: url,
+      slug: `${owner}/${repo}`.toLowerCase(),
+      repoName: safeRepoBasename(repo),
+      branch: parsedBranch ?? ghPrefix[3] ?? null,
+      depth: parsedDepth,
+    };
+  }
+
+  const shortMatch = /^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?(?:@([^\s/]+))?$/.exec(trimmed);
+  if (shortMatch?.[1] && shortMatch[2] && !trimmed.startsWith(".") && !trimmed.startsWith("/")) {
+    const owner = shortMatch[1];
+    const repo = shortMatch[2];
+    const url = `https://github.com/${owner}/${repo}.git`;
+    return {
+      url,
+      displayUrl: url,
+      slug: `${owner}/${repo}`.toLowerCase(),
+      repoName: safeRepoBasename(repo),
+      branch: parsedBranch ?? shortMatch[3] ?? null,
+      depth: parsedDepth,
+    };
+  }
+
+  const ghWebMatch =
+    /^https?:\/\/(?:[^/\s@]+@)?(?:www\.)?github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/?#\s]+)(?:\/[^?#\s]*)?)?(?:[?#].*)?\/?$/i.exec(
+      trimmed,
+    );
+  if (ghWebMatch?.[1] && ghWebMatch[2]) {
+    const owner = ghWebMatch[1];
+    const repo = ghWebMatch[2];
+    let webBranch: string | null = null;
+    if (ghWebMatch[3]) {
+      try {
+        webBranch = decodeURIComponent(ghWebMatch[3]);
+      } catch {
+        webBranch = ghWebMatch[3];
+      }
+    }
+    const authPrefix = /^(https?:\/\/[^/\s@]+@)/i.exec(trimmed)?.[1] ?? "https://";
+    const url = `${authPrefix}github.com/${owner}/${repo}.git`;
+    return {
+      url,
+      displayUrl: `https://github.com/${owner}/${repo}.git`,
+      slug: `${owner}/${repo}`.toLowerCase(),
+      repoName: safeRepoBasename(repo),
+      branch: parsedBranch ?? webBranch,
+      depth: parsedDepth,
+    };
+  }
+
+  const ghSshMatch = /^(?:ssh:\/\/)?git@github\.com[:/]([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?\/?$/i.exec(
+    trimmed,
+  );
+  if (ghSshMatch?.[1] && ghSshMatch[2]) {
+    const owner = ghSshMatch[1];
+    const repo = ghSshMatch[2];
+    return {
+      url: trimmed,
+      displayUrl: trimmed,
+      slug: `${owner}/${repo}`.toLowerCase(),
+      repoName: safeRepoBasename(repo),
+      branch: parsedBranch,
+      depth: parsedDepth,
+    };
+  }
+
+  const strippedQuery = /^https?:\/\//i.test(trimmed) ? trimmed.replace(/[?#].*$/, "") : trimmed;
+  const lastSeg = strippedQuery
+    .replace(/\/+$/, "")
+    .split(/[/:\\]/)
+    .pop();
+  return {
+    url: strippedQuery,
+    displayUrl: redactGitUrlCredentials(strippedQuery),
+    slug: null,
+    repoName: safeRepoBasename(lastSeg),
+    branch: parsedBranch,
+    depth: parsedDepth,
+  };
+}

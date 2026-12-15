@@ -600,10 +600,12 @@ const RAW_AGENT_MANIFESTS: readonly AgentManifestEntry[] = [
     },
     profile: {
       supported: true,
-      cliArgs: (dir) => ["--config", `${dir}/config.json`],
+      usesXdg: true,
+      cliArgs: (dir) => ["--config", `${dir}/config/devin/config.json`],
       defaultHomeRelPaths: [".config/devin", ".devin"],
+      configSubpath: "config/devin",
       cloneInclude: ["config.json", "AGENTS.md", "mcp.json", "skills"],
-      cloneExclude: ["auth.json", "credentials.json", "sessions", "logs"],
+      cloneExclude: ["auth.json", "credentials.json", "credentials.toml", "sessions", "sessions.db", "logs"],
     },
     nativeEnv: {
       configFiles: [{ relPath: ".config/devin/config.json", label: "Devin CLI Config" }],

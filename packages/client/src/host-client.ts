@@ -1,5 +1,8 @@
 // Typed transport to one Host: commands, reads and SSE observation.
 import {
+  AccountPool,
+  type AccountPoolCreateInput,
+  type AccountPoolUpdateInput,
   AccountVaultRoutes,
   AcpRegistryCatalogResponse,
   type AcpRegistryInstallRequest,
@@ -106,7 +109,6 @@ import {
   type CustomAcpTestRequest,
   DataPortabilityRoutes,
   DeviceGrant,
-  DocSearchHit,
   EffectiveLibraryPreview,
   ExecutorBinding,
   type ExecutorBindingUpsertInput,
@@ -121,6 +123,7 @@ import {
   GenuiSurfaceDocument,
   GenuiSurfaceMeta,
   GitBranchListResult,
+  GitCloneProgressEvent,
   GitHubRepoListResult,
   GitPrStatusResult,
   GlobalAgentFileContent,
@@ -160,14 +163,10 @@ import {
   HostPermissionSettings,
   type HostPermissionUpdate,
   HostProof,
+  HostWorktreeDiscoverySettings,
+  type HostWorktreeDiscoverySettingsUpdate,
   type InviteRequest,
   Item,
-  type KnowledgeDomain,
-  KnowledgeHistoryEntry,
-  KnowledgePromotePreview,
-  KnowledgeRoutes,
-  type KnowledgeScope,
-  KnowledgeSource,
   LibraryPluginEntry,
   LibraryPluginProbeResult,
   LibraryRevisionItem,
@@ -208,6 +207,11 @@ import {
   PairCode,
   PeerHostRoutes,
   PeerHostSummary,
+  ProfileDiscoverResponse,
+  type ProfileImportPreviewRequest,
+  ProfileImportPreviewResponse,
+  type ProfileImportRequest,
+  ProfileImportResult,
   ProfilePackage,
   ProfileProbeResult,
   ProjectExportBundle,
@@ -246,11 +250,11 @@ import {
   type Snapshot,
   SnapshotDeferredSlices,
   SoftwareStreamEvent,
-  SpecArchivePreview,
-  SpecChange,
-  SpecCommentThread,
-  SpecDocumentView,
-  SpecSourceTree,
+  Spec,
+  SpecFilesResponse,
+  SpecRoutes,
+  type SpecScope,
+  SpecSearchHit,
   SpecValidationReport,
   StepUpPendingChallenge,
   StepUpStartResult,
@@ -266,6 +270,7 @@ import {
   type TailscaleServeEnableInput,
   TerminalBuffer,
   TerminalInfo,
+  TerminalStreamTicket,
   ToolOutputChunk,
   TurnCheckpoint,
   type UpdateDeviceGrant,
@@ -294,6 +299,8 @@ import {
   WorktreeBootstrapDiscovery,
   WorktreeConflictReport,
   WorktreeDiffResult,
+  WorktreeDiscoverySnapshot,
+  WorktreeDiscoveryStreamEvent,
   WorktreeEntry,
   zodErrorToDecodeIssues,
 } from "@ramulus/core";
@@ -309,6 +316,12 @@ import {
 import type { CacheScope, MediaFetchScheduler, MediaPriority } from "./local-cache.ts";
 import { readSse } from "./sse.ts";
 import { createTerminalInputQueue } from "./terminal-input.ts";
+import {
+  connectTerminalSession,
+  type TerminalConnection,
+  type TerminalConnectionCallbacks,
+  type TerminalConnectionOptions,
+} from "./terminal-socket.ts";
 
 export interface HostClientOptions {
   /** Host origin, e.g. "http://127.0.0.1:4317". Empty string means same origin (Web/H5 served by the Host). */
@@ -868,6 +881,9 @@ export interface AgentProfilesClient {
   update(id: string, input: AgentProfileUpdateInput): Promise<AgentProfile>;
   remove(id: string): Promise<void>;
   probe(id: string, signal?: AbortSignal): Promise<ProfileProbeResult>;
+  discover(signal?: AbortSignal): Promise<ProfileDiscoverResponse>;
+  previewImport(input: ProfileImportPreviewRequest, signal?: AbortSignal): Promise<ProfileImportPreviewResponse>;
+  import(input: ProfileImportRequest, signal?: AbortSignal): Promise<ProfileImportResult>;
 }
 
 export interface ExecutorBindingsClient {
@@ -876,41 +892,27 @@ export interface ExecutorBindingsClient {
   remove(id: string): Promise<void>;
 }
 
-export interface KnowledgeClient {
-  listSources(domain?: KnowledgeDomain, signal?: AbortSignal): Promise<KnowledgeSource[]>;
+export interface AccountPoolsClient {
+  list(executor?: ExecutorId, signal?: AbortSignal): Promise<AccountPool[]>;
+  create(input: AccountPoolCreateInput): Promise<AccountPool>;
+  update(id: string, input: AccountPoolUpdateInput): Promise<AccountPool>;
+  remove(id: string): Promise<void>;
+  probe(id: string, options?: { force?: boolean }, signal?: AbortSignal): Promise<AccountPool>;
+  clearCooldown(id: string, memberId: string): Promise<AccountPool>;
+}
+
+export interface SpecsClient {
+  list(signal?: AbortSignal): Promise<Spec[]>;
+  get(specId: string, signal?: AbortSignal): Promise<Spec>;
+  files(
+    specId: string,
+    options?: { workingCopyWorkspaceId?: string | null; signal?: AbortSignal },
+  ): Promise<SpecFilesResponse>;
+  validate(specId: string, signal?: AbortSignal): Promise<SpecValidationReport>;
   search(
     query: string,
-    options?: {
-      domain?: KnowledgeDomain;
-      scope?: KnowledgeScope;
-      sourceId?: string;
-      limit?: number;
-      signal?: AbortSignal;
-    },
-  ): Promise<DocSearchHit[]>;
-  sourceHistory(sourceId: string, limit?: number, signal?: AbortSignal): Promise<KnowledgeHistoryEntry[]>;
-  promotePreview(
-    sourceId: string,
-    targetWorkspaceId: string,
-    targetSubPath: string,
-    signal?: AbortSignal,
-  ): Promise<KnowledgePromotePreview>;
-  specTree(sourceId: string, signal?: AbortSignal): Promise<SpecSourceTree>;
-  specChange(changeId: string, signal?: AbortSignal): Promise<SpecChange>;
-  specDoc(
-    sourceId: string,
-    relPath: string,
-    options?: { workingCopyWorkspaceId?: string | null; section?: string | null; signal?: AbortSignal },
-  ): Promise<SpecDocumentView>;
-  specValidate(changeId: string, signal?: AbortSignal): Promise<SpecValidationReport>;
-  specArchivePreview(changeId: string, signal?: AbortSignal): Promise<SpecArchivePreview>;
-  specComments(options?: {
-    sourceId?: string;
-    relPath?: string;
-    changeId?: string;
-    onlyOpen?: boolean;
-    signal?: AbortSignal;
-  }): Promise<SpecCommentThread[]>;
+    options?: { scope?: SpecScope; limit?: number; signal?: AbortSignal },
+  ): Promise<SpecSearchHit[]>;
 }
 
 export interface CustomAgentsClient {
@@ -929,7 +931,8 @@ export interface AcpRegistryClient {
 export type GitHubAvatarFetchResult =
   | { status: "ok"; blob: Blob; etag?: string | undefined }
   | { status: "not_modified"; etag?: string | undefined }
-  | { status: "not_found" };
+  | { status: "not_found" }
+  | { status: "error"; retryAfterMs?: number | undefined };
 
 export interface HostClient {
   readonly baseUrl: string;
@@ -960,9 +963,10 @@ export interface HostClient {
   readonly vault?: VaultClient;
   readonly profiles?: AgentProfilesClient;
   readonly bindings?: ExecutorBindingsClient;
+  readonly pools?: AccountPoolsClient;
   readonly computer: ComputerClient;
   readonly browser?: BrowserClient;
-  readonly knowledge?: KnowledgeClient;
+  readonly specs?: SpecsClient;
   readonly history?: HistoryClient;
   readonly companion?: CompanionClient;
   /** Machine-specific. Use directory.clientForHost(key), never the default Host of a merged directory. */
@@ -1038,6 +1042,15 @@ export interface HostClient {
     signal?: AbortSignal,
     options?: { hostKey?: string; hostId?: string },
   ): Promise<AutoResumeSettings>;
+  getWorktreeDiscoverySettings?(
+    signal?: AbortSignal,
+    options?: { hostKey?: string; hostId?: string },
+  ): Promise<HostWorktreeDiscoverySettings>;
+  updateWorktreeDiscoverySettings?(
+    settings: HostWorktreeDiscoverySettingsUpdate,
+    signal?: AbortSignal,
+    options?: { hostKey?: string; hostId?: string },
+  ): Promise<HostWorktreeDiscoverySettings>;
   libraryNativeStatus?(signal?: AbortSignal): Promise<NativeSyncStatus>;
   libraryNativeSyncRun?(signal?: AbortSignal): Promise<NativeSyncStatus>;
   libraryNativeSyncResolve?(
@@ -1140,7 +1153,10 @@ export interface HostClient {
     input: { repo: string; name: string; ref?: string | undefined; subpath?: string | undefined },
     signal?: AbortSignal,
   ): Promise<MarketSkillPreview>;
-  librarySkillsProbe?(source: string, signal?: AbortSignal): Promise<SkillSourceProbeResult>;
+  librarySkillsProbe?(
+    source: string,
+    options?: AbortSignal | { signal?: AbortSignal; operationId?: string },
+  ): Promise<SkillSourceProbeResult>;
   librarySkillsInstall?(
     input: {
       source: string;
@@ -1150,13 +1166,14 @@ export interface HostClient {
       replaceExisting?: boolean;
       linkLocal?: boolean;
       coexistOnConflict?: boolean;
+      operationId?: string;
     },
     signal?: AbortSignal,
   ): Promise<{ installed: Array<{ entryId: string; name: string }>; skipped: string[] }>;
   librarySkillsUpdates?(signal?: AbortSignal): Promise<SkillUpdateReport>;
   librarySkillsUpdate?(
     entryId: string,
-    options?: { replaceEdits?: boolean; signal?: AbortSignal },
+    options?: { replaceEdits?: boolean; operationId?: string; signal?: AbortSignal },
   ): Promise<{ updated: boolean; reason?: string | undefined }>;
   librarySkillsRemoveGone?(signal?: AbortSignal): Promise<{ removed: Array<{ entryId: string; name: string }> }>;
   librarySkillFiles?(entryId: string, signal?: AbortSignal): Promise<SkillFileList>;
@@ -1182,12 +1199,24 @@ export interface HostClient {
   ): Promise<ProjectImportResult>;
   libraryPlugins?(signal?: AbortSignal): Promise<LibraryPluginEntry[]>;
   libraryPluginsMarket?(signal?: AbortSignal): Promise<MarketPluginItem[]>;
-  libraryPluginsProbe?(source: string, signal?: AbortSignal): Promise<LibraryPluginProbeResult>;
+  libraryPluginsProbe?(
+    source: string,
+    options?: AbortSignal | { signal?: AbortSignal; operationId?: string },
+  ): Promise<LibraryPluginProbeResult>;
   libraryPluginsInstall?(
-    input: { source: string; names?: string[]; executors?: ExecutorId[]; replaceExisting?: boolean },
+    input: {
+      source: string;
+      names?: string[];
+      executors?: ExecutorId[];
+      replaceExisting?: boolean;
+      operationId?: string;
+    },
     signal?: AbortSignal,
   ): Promise<{ installed: LibraryPluginEntry[]; skipped: string[] }>;
-  libraryPluginUpdate?(name: string, signal?: AbortSignal): Promise<LibraryPluginEntry>;
+  libraryPluginUpdate?(
+    name: string,
+    options?: AbortSignal | { signal?: AbortSignal; operationId?: string },
+  ): Promise<LibraryPluginEntry>;
   libraryPluginToggle?(name: string, disabled: boolean, signal?: AbortSignal): Promise<LibraryPluginEntry>;
   libraryPluginRemove?(name: string, signal?: AbortSignal): Promise<{ removedEntries: number }>;
   libraryPackageExport?(
@@ -1205,7 +1234,7 @@ export interface HostClient {
   ): Promise<{ entryId: string; kind: "skill" | "profile" | "suite"; name: string }>;
   libraryPackagesProbe?(
     source: string,
-    options?: AbortSignal | { kinds?: PackageKind[]; signal?: AbortSignal },
+    options?: AbortSignal | { kinds?: PackageKind[]; operationId?: string; signal?: AbortSignal },
   ): Promise<PackageSourceProbeResult>;
   libraryPackagesInstall?(
     input: {
@@ -1214,6 +1243,7 @@ export interface HostClient {
       subpaths?: string[];
       replaceExisting?: boolean;
       skipCache?: boolean;
+      operationId?: string;
     },
     signal?: AbortSignal,
   ): Promise<PackageSourceInstallResult>;
@@ -1241,7 +1271,18 @@ export interface HostClient {
     hostKey?: string;
     signal?: AbortSignal;
   }): Promise<GitHubRepoListResult>;
+  gitCloneStatus?(signal?: AbortSignal): Promise<{ operations: GitCloneProgressEvent[] }>;
+  cancelGitClone?(
+    input: { operationId?: string; commandId?: string; hostKey?: string },
+    signal?: AbortSignal,
+  ): Promise<{ cancelled: boolean }>;
   workspaceWorktrees?(workspaceId: string, signal?: AbortSignal): Promise<WorktreeEntry[]>;
+  worktreeDiscovery?(options?: {
+    projectId?: string;
+    refresh?: boolean;
+    hostKey?: string;
+    signal?: AbortSignal;
+  }): Promise<WorktreeDiscoverySnapshot>;
   worktreeBootstrap?(workspaceId: string, signal?: AbortSignal): Promise<WorktreeBootstrapDiscovery>;
   gitBranches?(workspaceId: string, signal?: AbortSignal): Promise<GitBranchListResult>;
   gitPrStatus?(workspaceId: string, options?: { refresh?: boolean; signal?: AbortSignal }): Promise<GitPrStatusResult>;
@@ -1651,6 +1692,12 @@ export interface HostClient {
   closeTerminal(terminalId: string): Promise<void>;
   terminalInput(terminalId: string, data: string): Promise<void>;
   terminalResize(terminalId: string, size: { cols: number; rows: number }): Promise<void>;
+  createTerminalStreamTicket?(terminalId: string, signal?: AbortSignal): Promise<TerminalStreamTicket>;
+  connectTerminal?(
+    terminalId: string,
+    callbacks: TerminalConnectionCallbacks,
+    options?: TerminalConnectionOptions,
+  ): TerminalConnection;
   streamTerminal(
     terminalId: string,
     signal: AbortSignal,
@@ -1671,8 +1718,10 @@ export interface HostClient {
     | SoftwareStreamEvent
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
+    | WorktreeDiscoveryStreamEvent
     | HistoryIndexStreamEvent
     | McpOAuthStreamEvent
+    | GitCloneProgressEvent
   >;
 }
 
@@ -1725,7 +1774,6 @@ const BackupScheduleRunResultResponse = z.union([
   BackupScheduleRunResult,
 ]);
 const AccountActionResponse = z.object({ ok: z.boolean(), executor: ExecutorInfo.optional() });
-const TerminalData = z.string();
 const TerminalExit = z.number().int().nullable();
 type AccessInit = RequestInit & {
   operator?: boolean;
@@ -1735,6 +1783,31 @@ type AccessInit = RequestInit & {
 };
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const GIT_COMMAND_TIMEOUT_MS = 180_000;
+const WORKSPACE_CLONE_COMMAND_TIMEOUT_MS = 15 * 60_000;
+const LIBRARY_CLONE_TIMEOUT_MS = 5 * 60_000;
+const LONG_OP_HEADERS = { "x-ramulus-long-op": "1" } as const;
+
+function commandRequestBudget(type: CommandType, input: unknown): { timeoutMs: number; longOp: boolean } {
+  if (type === "workspace.create") {
+    const mode = (input as { mode?: { kind?: string } } | null | undefined)?.mode;
+    if (mode?.kind === "clone") {
+      return { timeoutMs: WORKSPACE_CLONE_COMMAND_TIMEOUT_MS, longOp: true };
+    }
+    return { timeoutMs: GIT_COMMAND_TIMEOUT_MS, longOp: true };
+  }
+  if (
+    type === "worktree.create" ||
+    type === "worktree.transfer" ||
+    type === "git.fetch" ||
+    type === "git.push" ||
+    type === "git.pr.create"
+  ) {
+    return { timeoutMs: GIT_COMMAND_TIMEOUT_MS, longOp: true };
+  }
+  return { timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS, longOp: false };
+}
 // Local loopback binary transfers fail fast (30s) instead of silently hanging 3 minutes if a local Host stalls;
 // remote/Relay transfers retain a generous 180s budget while caller AbortSignal and Relay watchdogs still cancel stalls.
 const LOCAL_BINARY_TRANSFER_TIMEOUT_MS = 30_000;
@@ -2464,11 +2537,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
   const remoteClient = isRemoteHostOrigin(options, base);
   const terminalInput = createTerminalInputQueue(
     async (id, data) => {
-      await request(Routes.terminalInput(id), {
+      const res = await request(Routes.terminalInput(id), {
         method: "POST",
         body: JSON.stringify({ data }),
         signal: AbortSignal.timeout(15_000),
       });
+      void res.body?.cancel().catch(() => {});
     },
     { coalesceMs: options.terminalInputCoalesceMs ?? (remoteClient ? 16 : 0) },
   );
@@ -2603,65 +2677,30 @@ export function createHostClient(options: HostClientOptions): HostClient {
       },
     }),
     context: (signal) => json(ActorContext, Routes.context, { signal: signal ?? null }),
-    knowledge: {
-      listSources: (domain, signal) =>
-        json(
-          z.array(KnowledgeSource),
-          domain ? `${KnowledgeRoutes.sources}?domain=${encodeURIComponent(domain)}` : KnowledgeRoutes.sources,
-          { signal: signal ?? null },
-        ),
-      search: (query, opts) => {
-        const qs = new URLSearchParams({ q: query });
-        if (opts?.domain) qs.set("domain", opts.domain);
-        if (opts?.scope) qs.set("scope", opts.scope);
-        if (opts?.sourceId) qs.set("sourceId", opts.sourceId);
-        if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
-        return json(z.array(DocSearchHit), `${KnowledgeRoutes.search}?${qs.toString()}`, {
-          signal: opts?.signal ?? null,
-        });
-      },
-      sourceHistory: (sourceId, limit, signal) =>
-        json(
-          z.array(KnowledgeHistoryEntry),
-          limit !== undefined
-            ? `${KnowledgeRoutes.sourceHistory(sourceId)}?limit=${encodeURIComponent(String(limit))}`
-            : KnowledgeRoutes.sourceHistory(sourceId),
-          { signal: signal ?? null },
-        ),
-      promotePreview: (sourceId, targetWorkspaceId, targetSubPath, signal) => {
-        const qs = new URLSearchParams({ targetWorkspaceId, targetSubPath });
-        return json(KnowledgePromotePreview, `${KnowledgeRoutes.sourcePromotePreview(sourceId)}?${qs.toString()}`, {
-          signal: signal ?? null,
-        });
-      },
-      specTree: (sourceId, signal) =>
-        json(SpecSourceTree, KnowledgeRoutes.specTree(sourceId), { signal: signal ?? null }),
-      specChange: (changeId, signal) =>
-        json(SpecChange, KnowledgeRoutes.specChange(changeId), { signal: signal ?? null }),
-      specDoc: (sourceId, relPath, opts) => {
-        const qs = new URLSearchParams({ path: relPath });
-        if (opts?.workingCopyWorkspaceId) qs.set("workingCopyWorkspaceId", opts.workingCopyWorkspaceId);
-        if (opts?.section) qs.set("section", opts.section);
-        return json(SpecDocumentView, `${KnowledgeRoutes.specDoc(sourceId)}?${qs.toString()}`, {
-          signal: opts?.signal ?? null,
-        });
-      },
-      specValidate: (changeId, signal) =>
-        json(SpecValidationReport, KnowledgeRoutes.specValidate(changeId), { signal: signal ?? null }),
-      specArchivePreview: (changeId, signal) =>
-        json(SpecArchivePreview, KnowledgeRoutes.specArchivePreview(changeId), { signal: signal ?? null }),
-      specComments: (opts) => {
+    specs: {
+      list: (signal) => json(z.array(Spec), SpecRoutes.specs, { signal: signal ?? null }),
+      get: (specId, signal) => json(Spec, SpecRoutes.spec(specId), { signal: signal ?? null }),
+      files: (specId, opts) => {
         const qs = new URLSearchParams();
-        if (opts?.sourceId) qs.set("sourceId", opts.sourceId);
-        if (opts?.relPath) qs.set("path", opts.relPath);
-        if (opts?.changeId) qs.set("changeId", opts.changeId);
-        if (opts?.onlyOpen) qs.set("open", "1");
+        if (opts?.workingCopyWorkspaceId) qs.set("workingCopyWorkspaceId", opts.workingCopyWorkspaceId);
         const suffix = qs.toString();
         return json(
-          z.array(SpecCommentThread),
-          suffix ? `${KnowledgeRoutes.specComments}?${suffix}` : KnowledgeRoutes.specComments,
-          { signal: opts?.signal ?? null },
+          SpecFilesResponse,
+          suffix ? `${SpecRoutes.specFiles(specId)}?${suffix}` : SpecRoutes.specFiles(specId),
+          {
+            signal: opts?.signal ?? null,
+          },
         );
+      },
+      validate: (specId, signal) =>
+        json(SpecValidationReport, SpecRoutes.specValidate(specId), { signal: signal ?? null }),
+      search: (query, opts) => {
+        const qs = new URLSearchParams({ q: query });
+        if (opts?.scope) qs.set("scope", opts.scope);
+        if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+        return json(z.array(SpecSearchHit), `${SpecRoutes.specSearch}?${qs.toString()}`, {
+          signal: opts?.signal ?? null,
+        });
       },
     },
     history: (() => {
@@ -3231,6 +3270,14 @@ export function createHostClient(options: HostClientOptions): HostClient {
         body: JSON.stringify(settings),
         signal: signal ?? null,
       }),
+    getWorktreeDiscoverySettings: (signal) =>
+      json(HostWorktreeDiscoverySettings, Routes.hostWorktreeDiscovery, { signal: signal ?? null }),
+    updateWorktreeDiscoverySettings: (settings, signal) =>
+      json(HostWorktreeDiscoverySettings, Routes.hostWorktreeDiscovery, {
+        method: "PUT",
+        body: JSON.stringify(settings),
+        signal: signal ?? null,
+      }),
     libraryNativeStatus: (signal) => json(NativeSyncStatus, Routes.libraryNativeStatus, { signal: signal ?? null }),
     libraryNativeSyncRun: (signal) =>
       json(NativeSyncStatus, Routes.libraryNativeSyncRun, { method: "POST", body: "{}", signal: signal ?? null }),
@@ -3415,12 +3462,18 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: signal ?? null,
       });
     },
-    librarySkillsProbe: (source, signal) =>
-      json(SkillSourceProbeResult, Routes.librarySkillsProbe, {
+    librarySkillsProbe: (source, options) => {
+      const isSignal = options instanceof AbortSignal;
+      const signal = isSignal ? options : (options?.signal ?? null);
+      const operationId = !isSignal ? options?.operationId : undefined;
+      return json(SkillSourceProbeResult, Routes.librarySkillsProbe, {
         method: "POST",
-        body: JSON.stringify({ source }),
-        signal: signal ?? null,
-      }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({ source, ...(operationId ? { operationId } : {}) }),
+        signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+      });
+    },
     librarySkillsInstall: (input, signal) =>
       json(
         z.object({
@@ -3428,14 +3481,26 @@ export function createHostClient(options: HostClientOptions): HostClient {
           skipped: z.array(z.string()),
         }),
         Routes.librarySkillsInstall,
-        { method: "POST", body: JSON.stringify(input), signal: signal ?? null },
+        {
+          method: "POST",
+          headers: LONG_OP_HEADERS,
+          body: JSON.stringify(input),
+          signal: signal ?? null,
+          timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+        },
       ),
     librarySkillsUpdates: (signal) => json(SkillUpdateReport, Routes.librarySkillsUpdates, { signal: signal ?? null }),
     librarySkillsUpdate: (entryId, opts) =>
       json(z.object({ updated: z.boolean(), reason: z.string().optional() }), Routes.librarySkillsUpdate, {
         method: "POST",
-        body: JSON.stringify({ entryId, ...(opts?.replaceEdits ? { replaceEdits: true } : {}) }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({
+          entryId,
+          ...(opts?.replaceEdits ? { replaceEdits: true } : {}),
+          ...(opts?.operationId ? { operationId: opts.operationId } : {}),
+        }),
         signal: opts?.signal ?? null,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
       }),
     librarySkillsRemoveGone: (signal) =>
       json(
@@ -3484,24 +3549,42 @@ export function createHostClient(options: HostClientOptions): HostClient {
     libraryPlugins: (signal) => json(z.array(LibraryPluginEntry), Routes.libraryPlugins, { signal: signal ?? null }),
     libraryPluginsMarket: (signal) =>
       json(z.array(MarketPluginItem), Routes.libraryPluginsMarket, { signal: signal ?? null }),
-    libraryPluginsProbe: (source, signal) =>
-      json(LibraryPluginProbeResult, Routes.libraryPluginsProbe, {
+    libraryPluginsProbe: (source, options) => {
+      const isSignal = options instanceof AbortSignal;
+      const signal = isSignal ? options : (options?.signal ?? null);
+      const operationId = !isSignal ? options?.operationId : undefined;
+      return json(LibraryPluginProbeResult, Routes.libraryPluginsProbe, {
         method: "POST",
-        body: JSON.stringify({ source }),
-        signal: signal ?? null,
-      }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({ source, ...(operationId ? { operationId } : {}) }),
+        signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+      });
+    },
     libraryPluginsInstall: (input, signal) =>
       json(
         z.object({ installed: z.array(LibraryPluginEntry), skipped: z.array(z.string()) }),
         Routes.libraryPluginsInstall,
-        { method: "POST", body: JSON.stringify(input), signal: signal ?? null },
+        {
+          method: "POST",
+          headers: LONG_OP_HEADERS,
+          body: JSON.stringify(input),
+          signal: signal ?? null,
+          timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+        },
       ),
-    libraryPluginUpdate: (name, signal) =>
-      json(LibraryPluginEntry, Routes.libraryPluginUpdate(name), {
+    libraryPluginUpdate: (name, options) => {
+      const isSignal = options instanceof AbortSignal;
+      const signal = isSignal ? options : (options?.signal ?? null);
+      const operationId = !isSignal ? options?.operationId : undefined;
+      return json(LibraryPluginEntry, Routes.libraryPluginUpdate(name), {
         method: "POST",
-        body: "{}",
-        signal: signal ?? null,
-      }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify(operationId ? { operationId } : {}),
+        signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+      });
+    },
     libraryPluginToggle: (name, disabled, signal) =>
       json(LibraryPluginEntry, Routes.libraryPluginToggle(name), {
         method: "POST",
@@ -3546,17 +3629,26 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const isSignal = options instanceof AbortSignal;
       const signal = isSignal ? options : (options?.signal ?? null);
       const kinds = !isSignal ? options?.kinds : undefined;
+      const operationId = !isSignal ? options?.operationId : undefined;
       return json(PackageSourceProbeResult, Routes.libraryPackagesProbe, {
         method: "POST",
-        body: JSON.stringify({ source, ...(kinds?.length ? { kinds } : {}) }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({
+          source,
+          ...(kinds?.length ? { kinds } : {}),
+          ...(operationId ? { operationId } : {}),
+        }),
         signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
       });
     },
     libraryPackagesInstall: (input, signal) =>
       json(PackageSourceInstallResult, Routes.libraryPackagesInstall, {
         method: "POST",
+        headers: LONG_OP_HEADERS,
         body: JSON.stringify(input),
         signal: signal ?? null,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
       }),
     libraryHookTest: (entryId, workspaceId, signal) =>
       json(HookTestResult, Routes.libraryHookTest(entryId), {
@@ -3605,8 +3697,31 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: opts?.signal ?? null,
       });
     },
+    gitCloneStatus: (signal) =>
+      json(z.object({ operations: z.array(GitCloneProgressEvent) }), Routes.gitCloneStatus, {
+        signal: signal ?? null,
+      }),
+    cancelGitClone: (input, signal) =>
+      json(z.object({ cancelled: z.boolean() }), Routes.gitCloneCancel, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(input.operationId ? { operationId: input.operationId } : {}),
+          ...(input.commandId ? { commandId: input.commandId } : {}),
+        }),
+        signal: signal ?? null,
+      }),
     workspaceWorktrees: (ws, signal) =>
       json(z.array(WorktreeEntry), Routes.workspaceWorktrees(ws), { signal: signal ?? null }),
+    worktreeDiscovery: (opts) => {
+      const qs = new URLSearchParams();
+      if (opts?.projectId) qs.set("projectId", opts.projectId);
+      if (opts?.refresh) qs.set("refresh", "1");
+      const q = qs.toString();
+      const url = q ? `${Routes.worktreeDiscovery}?${q}` : Routes.worktreeDiscovery;
+      return opts?.refresh
+        ? json(WorktreeDiscoverySnapshot, url, { signal: opts?.signal ?? null })
+        : jsonConditional(WorktreeDiscoverySnapshot, url, { signal: opts?.signal ?? null });
+    },
     worktreeBootstrap: (ws, signal) =>
       json(WorktreeBootstrapDiscovery, Routes.workspaceBootstrap(ws), { signal: signal ?? null }),
     gitBranches: (ws, signal) => json(GitBranchListResult, Routes.workspaceGitBranches(ws), { signal: signal ?? null }),
@@ -4272,6 +4387,12 @@ export function createHostClient(options: HostClientOptions): HostClient {
         },
         probe: (id, signal) =>
           json(ProfileProbeResult, AccountVaultRoutes.profileProbe(id), operator(signal, "POST", {})),
+        discover: (signal) =>
+          json(ProfileDiscoverResponse, AccountVaultRoutes.profileDiscover, operator(signal, "POST", {})),
+        previewImport: (input, signal) =>
+          json(ProfileImportPreviewResponse, AccountVaultRoutes.profileImportPreview, operator(signal, "POST", input)),
+        import: (input, signal) =>
+          json(ProfileImportResult, AccountVaultRoutes.profileImport, operator(signal, "POST", input)),
       },
       bindings: {
         list: (executor, signal) =>
@@ -4286,6 +4407,29 @@ export function createHostClient(options: HostClientOptions): HostClient {
         async remove(id) {
           await request(AccountVaultRoutes.binding(id), operator(undefined, "DELETE"));
         },
+      },
+      pools: {
+        list: (executor, signal) =>
+          json(
+            z.array(AccountPool),
+            executor
+              ? `${AccountVaultRoutes.pools}?executor=${encodeURIComponent(executor)}`
+              : AccountVaultRoutes.pools,
+            operator(signal),
+          ),
+        create: (input) => json(AccountPool, AccountVaultRoutes.pools, operator(undefined, "POST", input)),
+        update: (id, input) => json(AccountPool, AccountVaultRoutes.pool(id), operator(undefined, "PUT", input)),
+        async remove(id) {
+          await request(AccountVaultRoutes.pool(id), operator(undefined, "DELETE"));
+        },
+        probe: (id, options, signal) =>
+          json(
+            AccountPool,
+            options?.force ? `${AccountVaultRoutes.poolProbe(id)}?force=true` : AccountVaultRoutes.poolProbe(id),
+            operator(signal, "POST", {}),
+          ),
+        clearCooldown: (id, memberId) =>
+          json(AccountPool, AccountVaultRoutes.poolClearCooldown(id, memberId), operator(undefined, "POST", {})),
       },
     }),
     async snapshot(signal, opts) {
@@ -4406,11 +4550,13 @@ export function createHostClient(options: HostClientOptions): HostClient {
     },
     async command(type, input, commandId = newCommandId()) {
       const body = JSON.stringify({ ...input, type, commandId });
+      const { timeoutMs, longOp } = commandRequestBudget(type, input);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error("Host command timed out")), 30_000);
+      const timer = setTimeout(() => controller.abort(new Error("Host command timed out")), timeoutMs);
       try {
         const receipt = await json(Receipt, Routes.commands, {
           method: "POST",
+          ...(longOp ? { headers: LONG_OP_HEADERS } : {}),
           body,
           signal: controller.signal,
           timeoutMs: 0,
@@ -5149,11 +5295,73 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: signal ?? null,
       }),
     async closeTerminal(id) {
-      await request(Routes.terminal(id), { method: "DELETE" });
+      const res = await request(Routes.terminal(id), { method: "DELETE" });
+      void res.body?.cancel().catch(() => {});
     },
     terminalInput,
     async terminalResize(id, size) {
-      await request(Routes.terminalResize(id), { method: "POST", body: JSON.stringify(size) });
+      const res = await request(Routes.terminalResize(id), { method: "POST", body: JSON.stringify(size) });
+      void res.body?.cancel().catch(() => {});
+    },
+    createTerminalStreamTicket: (id, signal) =>
+      json(TerminalStreamTicket, Routes.terminalStreamTicket(id), {
+        method: "POST",
+        body: "{}",
+        signal: signal ?? null,
+      }),
+    connectTerminal(id, callbacks, connOpts) {
+      const issueTicket = (termId: string, signal?: AbortSignal) =>
+        json(TerminalStreamTicket, Routes.terminalStreamTicket(termId), {
+          method: "POST",
+          body: "{}",
+          signal: signal ?? null,
+        });
+      const httpResize = async (termId: string, size: { cols: number; rows: number }) => {
+        const res = await request(Routes.terminalResize(termId), { method: "POST", body: JSON.stringify(size) });
+        void res.body?.cancel().catch(() => {});
+      };
+      const sseStream = async function* (
+        termId: string,
+        signal: AbortSignal,
+        opts?: { since?: number; onOpen?: () => void },
+      ): AsyncGenerator<TerminalStreamMessage> {
+        const qs = new URLSearchParams();
+        if (opts?.since != null) qs.set("since", String(opts.since));
+        const suffix = qs.size ? `?${qs.toString()}` : "";
+        const response = await openStream(`${Routes.terminalStream(termId)}${suffix}`, signal);
+        if (!signal.aborted) opts?.onOpen?.();
+        for await (const m of readSse(response, signal, {
+          readTimeoutMs: options.getRouteKind?.() === "relay" ? RELAY_SSE_ACTIVITY_TIMEOUT_MS : SSE_ACTIVITY_TIMEOUT_MS,
+        })) {
+          if (m.event === "data") {
+            const parsedCursor = m.id ? Number.parseInt(m.id, 10) : NaN;
+            const parsed = JSON.parse(m.data);
+            if (typeof parsed !== "string") throw new Error("Invalid terminal stream data");
+            yield {
+              type: "data",
+              data: parsed,
+              ...(Number.isFinite(parsedCursor) ? { cursor: parsedCursor } : {}),
+            };
+          } else if (m.event === "exit") {
+            yield { type: "exit", exitCode: TerminalExit.parse(JSON.parse(m.data)) };
+          }
+        }
+      };
+      return connectTerminalSession(
+        id,
+        callbacks,
+        {
+          getBaseUrl: () => base,
+          ...(options.getDirectBaseUrl ? { getDirectBaseUrl: options.getDirectBaseUrl } : {}),
+          ...(options.getRouteKind ? { getRouteKind: options.getRouteKind } : {}),
+          ...(options.onRouteChange ? { onRouteChange: options.onRouteChange } : {}),
+          issueTicket,
+          sseStream,
+          httpInput: terminalInput,
+          httpResize,
+        },
+        connOpts,
+      );
     },
     async *streamTerminal(id, signal, opts) {
       const qs = new URLSearchParams();
@@ -5166,9 +5374,11 @@ export function createHostClient(options: HostClientOptions): HostClient {
       })) {
         if (m.event === "data") {
           const parsedCursor = m.id ? Number.parseInt(m.id, 10) : NaN;
+          const parsed = JSON.parse(m.data);
+          if (typeof parsed !== "string") throw new Error("Invalid terminal stream data");
           yield {
             type: "data",
-            data: TerminalData.parse(JSON.parse(m.data)),
+            data: parsed,
             ...(Number.isFinite(parsedCursor) ? { cursor: parsedCursor } : {}),
           };
         } else if (m.event === "exit") {
@@ -5280,6 +5490,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
           }
           const ev = WorkspaceChangesStreamEvent.safeParse(data);
           if (ev.success) yield ev.data;
+        } else if (m.event === "worktree_discovery") {
+          let data: unknown;
+          try {
+            data = JSON.parse(m.data);
+          } catch {
+            continue;
+          }
+          const ev = WorktreeDiscoveryStreamEvent.safeParse(data);
+          if (ev.success) yield ev.data;
         } else if (m.event === "history") {
           let data: unknown;
           try {
@@ -5297,6 +5516,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
             continue;
           }
           const ev = McpOAuthStreamEvent.safeParse(data);
+          if (ev.success) yield ev.data;
+        } else if (m.event === "git_clone") {
+          let data: unknown;
+          try {
+            data = JSON.parse(m.data);
+          } catch {
+            continue;
+          }
+          const ev = GitCloneProgressEvent.safeParse(data);
           if (ev.success) yield ev.data;
         }
       }

@@ -35,6 +35,16 @@ const MAX_BACKOFF_MS = 5_000;
 const MAX_ENOENT_BACKOFF_MS = 60_000;
 const MAX_MEDIA_RECONNECT_ATTEMPT = 10;
 
+export interface DaemonMediaCapabilities {
+  rustWebrtc: boolean;
+  hevcWebrtc: boolean;
+  opusAudio: boolean;
+  directWs: boolean;
+  browserMedia: boolean;
+  inputFastPath: boolean;
+  relayMux: boolean;
+}
+
 export interface DaemonHelloInfo {
   version: string;
   protocolVersion: number;
@@ -46,7 +56,100 @@ export interface DaemonHelloInfo {
     targetedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;
+    media?: DaemonMediaCapabilities;
   };
+}
+
+export interface DaemonMediaRtcStateNotify {
+  peerId: string;
+  sessionId?: string | null;
+  state: "connected" | "disconnected" | "closed";
+  reason?: string;
+}
+
+export interface DaemonMediaRtcControlNotify {
+  peerId: string;
+  sessionId?: string | null;
+  text: string;
+}
+
+export interface DaemonMediaRtcPoseNotify {
+  peerId: string;
+  sessionId?: string | null;
+  binaryBase64: string;
+}
+
+export interface DaemonMediaTelemetryNotify {
+  peerId: string;
+  sessionId?: string | null;
+  stats: Record<string, unknown>;
+}
+
+export interface DaemonMediaDirectCandidate {
+  scope: "loopback" | "lan" | "tailscale" | "public";
+  url: string;
+  ip: string;
+  port: number;
+  protocol: string;
+}
+
+export interface DaemonMediaDirectStateNotify {
+  connId: string;
+  sessionId: string;
+  actorId: string;
+  deviceGrantId?: string | null;
+  scope?: "loopback" | "lan" | "tailscale" | "public";
+  protocol?: string;
+  state: "connected" | "disconnected";
+  reason?: string;
+}
+
+export interface DaemonMediaDirectControlNotify {
+  connId: string;
+  sessionId: string;
+  actorId: string;
+  deviceGrantId?: string | null;
+  text: string;
+}
+
+export interface DaemonMediaDirectPoseNotify {
+  connId: string;
+  sessionId: string;
+  actorId: string;
+  binaryBase64: string;
+}
+
+export interface DaemonMediaAuditBatchEntry {
+  sessionId: string;
+  leaseId: string;
+  actorId: string;
+  targetId: string;
+  deviceGrantId?: string | null;
+  eventType: string;
+  count: number;
+  outcome: "ok" | "error" | "unknown";
+  atMs: number;
+}
+
+export interface DaemonMediaAuditBatchNotify {
+  entries: DaemonMediaAuditBatchEntry[];
+}
+
+export interface DaemonMediaRelayStatusNotify {
+  enabled: boolean;
+  state: "idle" | "connecting" | "connected" | "reconnecting" | "closed";
+  connected: boolean;
+  error: string | null;
+  hostPublicKey: string | null;
+  edgeRegion: string | null;
+  edgeRttMs: number | null;
+  tier: string | null;
+  quotaState: "ok" | "near_limit" | "limited" | null;
+  quotaResetAt: number | null;
+  webAppUrl: string | null;
+  activeSessions: number;
+  activeStreams: number;
+  directMediaFramesForwarded: number;
 }
 
 export interface DaemonPermissionsStatus {
@@ -228,6 +331,15 @@ export interface PersistentIpcEvents {
   "cursor.pose": [DaemonCursorPoseNotify];
   "stream.stats": [DaemonStreamStatsNotify];
   "damage.event": [DaemonDamageNotify];
+  "media.rtc.state": [DaemonMediaRtcStateNotify];
+  "media.rtc.control": [DaemonMediaRtcControlNotify];
+  "media.rtc.pose": [DaemonMediaRtcPoseNotify];
+  "media.telemetry": [DaemonMediaTelemetryNotify];
+  "media.direct.state": [DaemonMediaDirectStateNotify];
+  "media.direct.control": [DaemonMediaDirectControlNotify];
+  "media.direct.pose": [DaemonMediaDirectPoseNotify];
+  "media.audit.batch": [DaemonMediaAuditBatchNotify];
+  "media.relay.status": [DaemonMediaRelayStatusNotify];
 }
 
 export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
@@ -563,6 +675,33 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       case "damage.event":
         this.emit("damage.event", params as DaemonDamageNotify);
         break;
+      case "media.rtc.state":
+        this.emit("media.rtc.state", params as DaemonMediaRtcStateNotify);
+        break;
+      case "media.rtc.control":
+        this.emit("media.rtc.control", params as DaemonMediaRtcControlNotify);
+        break;
+      case "media.rtc.pose":
+        this.emit("media.rtc.pose", params as DaemonMediaRtcPoseNotify);
+        break;
+      case "media.telemetry":
+        this.emit("media.telemetry", params as DaemonMediaTelemetryNotify);
+        break;
+      case "media.direct.state":
+        this.emit("media.direct.state", params as DaemonMediaDirectStateNotify);
+        break;
+      case "media.direct.control":
+        this.emit("media.direct.control", params as DaemonMediaDirectControlNotify);
+        break;
+      case "media.direct.pose":
+        this.emit("media.direct.pose", params as DaemonMediaDirectPoseNotify);
+        break;
+      case "media.audit.batch":
+        this.emit("media.audit.batch", params as DaemonMediaAuditBatchNotify);
+        break;
+      case "media.relay.status":
+        this.emit("media.relay.status", params as DaemonMediaRelayStatusNotify);
+        break;
     }
   }
 
@@ -796,7 +935,9 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       maxBitrateBps?: number;
       losslessDelayMs?: number;
       chromaMode?: "420" | "444";
+      hevcHighChroma?: boolean;
       audioEnabled?: boolean;
+      audioCodec?: "opus" | "pcm16";
       mediaChannelId?: string;
     },
     signal?: AbortSignal,
@@ -849,6 +990,190 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
     timeoutMs?: number,
   ): Promise<T> {
     return this.call("agent.tool", params, signal, timeoutMs);
+  }
+
+  mediaRtcOffer(
+    params: {
+      peerId: string;
+      sessionId: string;
+      streamId: string;
+      sdp: string;
+      policy: "lan_only" | "public_direct" | "managed_turn_relay_only";
+      stunUrl?: string;
+      turn?: { urls: string | string[]; username: string; credential: string; expiresAtMs?: number };
+      actorId?: string | null;
+      deviceGrantId?: string | null;
+      preferHevc?: boolean;
+      enableOpus?: boolean;
+      enableLosslessDetail?: boolean;
+      maxBitrateBps?: number;
+      maxFps?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
+    peerId: string;
+    type: "answer";
+    sdp: string;
+    candidates: Array<{ candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }>;
+    codec?: string;
+  }> {
+    return this.call("media.rtc.offer", params, signal);
+  }
+
+  mediaRtcIce(
+    params: {
+      peerId: string;
+      candidate: { candidate: string; sdpMid?: string | null | undefined; sdpMLineIndex?: number | null | undefined };
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean }> {
+    return this.call("media.rtc.ice", params, signal);
+  }
+
+  mediaRtcClose(params: { peerId: string; reason?: string }, signal?: AbortSignal): Promise<{ closed: boolean }> {
+    return this.call("media.rtc.close", params, signal);
+  }
+
+  mediaRtcSendControl(params: { peerId: string; json: string }, signal?: AbortSignal): Promise<{ ok: boolean }> {
+    return this.call("media.rtc.send_control", params, signal);
+  }
+
+  mediaSessionRevoke(
+    params: { sessionId: string; reason?: string },
+    signal?: AbortSignal,
+  ): Promise<{ closedPeers: number }> {
+    return this.call("media.session.revoke", params, signal);
+  }
+
+  mediaDeviceRevoke(
+    params: { deviceGrantId: string; reason?: string },
+    signal?: AbortSignal,
+  ): Promise<{ closedPeers: number; closedDirectWs?: number; closedSubscribers?: number }> {
+    return this.call("media.device.revoke", params, signal);
+  }
+
+  mediaDirectConfigure(
+    params: {
+      bindLoopback?: boolean;
+      bindLan?: boolean;
+      bindTailscale?: boolean;
+      allowedOrigins?: string[];
+      port?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ candidates: DaemonMediaDirectCandidate[] }> {
+    return this.call("media.direct.configure", params, signal);
+  }
+
+  mediaTicketRegister(
+    params: {
+      ticketHash: string;
+      sessionId: string;
+      streamId: string;
+      actorId: string;
+      deviceGrantId?: string | null;
+      expiresAtMs: number;
+      allowLan: boolean;
+      allowTailscale: boolean;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ registered: boolean; candidates: DaemonMediaDirectCandidate[] }> {
+    return this.call("media.ticket.register", params, signal);
+  }
+
+  mediaTicketRevoke(params: { ticketHash: string }, signal?: AbortSignal): Promise<{ revoked: boolean }> {
+    return this.call("media.ticket.revoke", params, signal);
+  }
+
+  mediaDirectSendControl(params: { connId: string; json: string }, signal?: AbortSignal): Promise<{ sent: boolean }> {
+    return this.call("media.direct.send_control", params, signal);
+  }
+
+  mediaBrowserOpen(
+    params:
+      | {
+          mode: "headless_cdp";
+          sessionId: string;
+          cdpWsUrl: string;
+          quality?: number;
+          maxWidth?: number;
+          maxHeight?: number;
+          everyNthFrame?: number;
+        }
+      | { mode: "desktop_ingest"; sessionId: string }
+      | { mode: "virtual_display"; sessionId: string; nativeStreamId: string },
+    signal?: AbortSignal,
+  ): Promise<{ sessionId: string; streamId: string }> {
+    return this.call("media.browser.open", params, signal);
+  }
+
+  mediaBrowserReconfigure(
+    params: {
+      sessionId: string;
+      cdpWsUrl: string;
+      quality?: number;
+      maxWidth?: number;
+      maxHeight?: number;
+      everyNthFrame?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean }> {
+    return this.call("media.browser.reconfigure", params, signal);
+  }
+
+  mediaBrowserClose(params: { sessionId: string }, signal?: AbortSignal): Promise<{ closed: boolean }> {
+    return this.call("media.browser.close", params, signal);
+  }
+
+  mediaLeaseSync(
+    params: {
+      leaseId: string;
+      sessionId: string;
+      targetId: string;
+      actorId: string;
+      actorKind: "human";
+      deviceGrantId?: string | null;
+      geometryEpoch: number;
+      expectedPid?: number | null;
+      expectedWidth?: number;
+      expectedHeight?: number;
+      expiresAtMs: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ synced: boolean; leaseId: string; releasedKeys?: number; releasedButtons?: number }> {
+    return this.call("media.lease.sync", params, signal);
+  }
+
+  mediaLeaseRevoke(
+    params: {
+      sessionId?: string;
+      leaseId?: string;
+      deviceGrantId?: string;
+      reason: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ revoked: boolean; revokedCount?: number; releasedKeys?: number; releasedButtons?: number }> {
+    return this.call("media.lease.revoke", params, signal);
+  }
+
+  mediaRelayConfigure(
+    params: {
+      enabled: boolean;
+      relayUrl: string;
+      hostId: string;
+      registrationToken: string;
+      privateKey: string;
+      localHttpOrigin: string;
+      entitlementsJwt?: string | null;
+      publicHooks?: Array<{ publicHookId: string; offlinePolicy: string }>;
+    },
+    signal?: AbortSignal,
+  ): Promise<DaemonMediaRelayStatusNotify> {
+    return this.call("media.relay.configure", params, signal);
+  }
+
+  mediaRelayStatus(signal?: AbortSignal): Promise<DaemonMediaRelayStatusNotify> {
+    return this.call("media.relay.status", {}, signal);
   }
 
   // ── Media Binary Pipe Channel ──

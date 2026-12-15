@@ -19,6 +19,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import {
+  BROWSER_DEESCALATE_IDLE_MS,
   type BrowserActInput,
   type BrowserActResult,
   type BrowserAppearanceOverride,
@@ -35,6 +36,7 @@ import {
   type BrowserHandoffState,
   type BrowserHarResult,
   type BrowserInputLease,
+  BrowserMotionEscalator,
   type BrowserNetworkEntry,
   type BrowserProfileInfo,
   BrowserRawInputAction,
@@ -49,6 +51,8 @@ import {
   type BrowserWaitResult,
   type CompanionTokenPrincipal,
   type DeviceGrant,
+  encodeBrowserFrame,
+  encodeBrowserVideoFrame,
   isCompanionPrincipalReadOnly,
   probeImageDimensionsFromBytes,
   type RuntimeSessionLifecycle,
@@ -1791,8 +1795,6 @@ export class BrowserCoordinator {
   private attachStreamSocket(ws: WebSocket, sessionId: string, actor: BrowserActor): void {
     this.activeStreamSockets.add(ws);
     let unsub: (() => void) | null = null;
-    let pollTimer: NodeJS.Timeout | null = null;
-    let kickPoll: (() => void) | null = null;
     let closed = false;
 
     const cleanup = () => {
@@ -1804,11 +1806,6 @@ export class BrowserCoordinator {
         set.delete(forceClose);
         if (set.size === 0) this.streamCleanupsBySession.delete(sessionId);
       }
-      if (pollTimer) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
-      }
-      kickPoll = null;
       unsub?.();
       unsub = null;
     };
@@ -1836,20 +1833,75 @@ export class BrowserCoordinator {
       return ws.bufferedAmount < 512 * 1024;
     };
 
+    let clientSupportsH264 = false;
+    const escalator = new BrowserMotionEscalator();
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let activeDriver: BrowserDriver | null = null;
+    const clearSettleTimer = () => {
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+    };
+    let sendBinaryRef: ((packet: Uint8Array) => boolean) | null = null;
+
+    const scheduleIdleSettle = () => {
+      clearSettleTimer();
+      if (escalator.currentMode !== "dynamic_h264" || closed) return;
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        if (closed) return;
+        const settled = escalator.checkIdle(Date.now());
+        if (settled.changed) {
+          sendJson({ type: "stream_mode", mode: settled.mode, fps: settled.fps });
+        }
+        if (settled.needsCrispSettleFrame && activeDriver && sendBinaryRef) {
+          const driverRef = activeDriver;
+          const emitBin = sendBinaryRef;
+          void driverRef
+            .screenshot(sessionId, { format: "jpeg", quality: 92, maxWidth: 1600, maxHeight: 1000 })
+            .then((shot) => {
+              if (closed || !shot.base64) return;
+              const bytes = Buffer.from(shot.base64, "base64");
+              const vw = shot.viewportWidth || shot.width || 0;
+              const vh = shot.viewportHeight || shot.height || 0;
+              emitBin(encodeBrowserFrame(bytes, vw, vh));
+            })
+            .catch(() => {});
+        }
+      }, BROWSER_DEESCALATE_IDLE_MS);
+    };
+
     const startStream = async () => {
       try {
         const session = this.getSession(sessionId, actor);
         const driver = await this.ensureLiveDriver(session);
+        activeDriver = driver;
         if (closed || ws.readyState !== WebSocket.OPEN) return;
+        const sendBinary = (packet: Uint8Array): boolean => {
+          if (closed || ws.readyState !== WebSocket.OPEN) return false;
+          if (ws.bufferedAmount > 1.5 * 1024 * 1024) return false;
+          ws.send(packet, { binary: true }, () => {});
+          return ws.bufferedAmount < 512 * 1024;
+        };
+        sendBinaryRef = sendBinary;
         const pushFrame = (frame: BrowserScreencastFrame): boolean => {
-          return sendJson({
-            type: "frame",
-            dataBase64: frame.dataBase64,
-            mime: frame.mime,
-            width: frame.width,
-            height: frame.height,
-            timestamp: frame.timestamp,
-          });
+          const nowMs = Date.now();
+          const transition = escalator.recordFrame(nowMs, clientSupportsH264);
+          if (transition.changed) {
+            sendJson({ type: "stream_mode", mode: transition.mode, fps: transition.fps });
+          }
+          if (transition.mode === "dynamic_h264") {
+            scheduleIdleSettle();
+          }
+          const vw = frame.viewportWidth || frame.width || 0;
+          const vh = frame.viewportHeight || frame.height || 0;
+          if (clientSupportsH264 && frame.h264 && frame.h264.byteLength > 0) {
+            return sendBinary(encodeBrowserVideoFrame(frame.h264, vw, vh, Boolean(frame.isKeyframe)));
+          }
+          const rawBytes = frame.jpeg ?? (frame.dataBase64 ? Buffer.from(frame.dataBase64, "base64") : null);
+          if (!rawBytes || rawBytes.byteLength === 0) return false;
+          return sendBinary(encodeBrowserFrame(rawBytes, vw, vh));
         };
         if (driver.subscribeScreencast) {
           const nextUnsub = await driver.subscribeScreencast(sessionId, { quality: 78 }, pushFrame);
@@ -1859,64 +1911,28 @@ export class BrowserCoordinator {
           }
           unsub = nextUnsub;
         } else {
-          // Adaptive, hash-deduplicated polling for DesktopBridge (<webview> / BrowserWindow):
-          // downscales Retina captures, skips identical frames, and backs off while static.
-          let inFlight = false;
-          let lastHash: string | null = null;
-          let idleStreak = 0;
-          const scheduleNext = (delayMs: number) => {
-            if (closed || ws.readyState !== WebSocket.OPEN) return;
-            if (pollTimer) clearTimeout(pollTimer);
-            pollTimer = setTimeout(() => {
-              pollTimer = null;
-              void tick();
-            }, delayMs);
-            pollTimer.unref?.();
-          };
-          const tick = async () => {
-            if (closed || inFlight || ws.readyState !== WebSocket.OPEN) return;
-            if (ws.bufferedAmount > 512 * 1024) {
-              scheduleNext(220);
-              return;
-            }
-            inFlight = true;
-            let changed = false;
-            try {
-              const shot = await driver.screenshot(sessionId, {
-                format: "jpeg",
-                quality: 72,
-                maxWidth: 1280,
-                maxHeight: 800,
+          // Single-frame initial binary snapshot for drivers without push screencast (legacy polling loop retired in T19).
+          try {
+            const shot = await driver.screenshot(sessionId, {
+              format: "jpeg",
+              quality: 72,
+              maxWidth: 1280,
+              maxHeight: 800,
+            });
+            if (!closed && shot.base64) {
+              pushFrame({
+                dataBase64: shot.base64,
+                mime: shot.mime,
+                width: shot.width ?? 0,
+                height: shot.height ?? 0,
+                ...(shot.viewportWidth ? { viewportWidth: shot.viewportWidth } : {}),
+                ...(shot.viewportHeight ? { viewportHeight: shot.viewportHeight } : {}),
+                timestamp: Date.now(),
               });
-              if (!closed && shot.base64) {
-                const frameHash = shot.hash ?? null;
-                if (!frameHash || frameHash !== lastHash) {
-                  lastHash = frameHash;
-                  changed = true;
-                  pushFrame({
-                    dataBase64: shot.base64,
-                    mime: shot.mime,
-                    width: shot.width ?? 0,
-                    height: shot.height ?? 0,
-                    timestamp: Date.now(),
-                  });
-                }
-              }
-            } catch {
-              // ignore transient capture failure
-            } finally {
-              inFlight = false;
-              idleStreak = changed ? 0 : Math.min(idleStreak + 1, 10);
-              const nextDelay = idleStreak === 0 ? 110 : idleStreak < 4 ? 180 : 420;
-              scheduleNext(nextDelay);
             }
-          };
-          kickPoll = () => {
-            idleStreak = 0;
-            if (!inFlight) scheduleNext(40);
-          };
-          if (closed || ws.readyState !== WebSocket.OPEN) return;
-          void tick();
+          } catch {
+            // ignore transient capture failure
+          }
         }
         sendJson({ type: "ready", sessionId, backend: driver.kind });
       } catch (err) {
@@ -1936,41 +1952,47 @@ export class BrowserCoordinator {
           sendJson({ type: "pong", id: msg.id ?? 0 });
           return;
         }
+        if (msg?.type === "capabilities") {
+          clientSupportsH264 = Boolean(msg.h264);
+          if (!clientSupportsH264 && escalator.currentMode !== "still_jpeg") {
+            clearSettleTimer();
+            escalator.reset();
+            sendJson({ type: "stream_mode", mode: "still_jpeg", fps: 0 });
+          }
+          return;
+        }
         if (msg?.type === "input") {
           const parsedAction = BrowserRawInputAction.safeParse(msg.action);
           if (!parsedAction.success) return;
-          void this.dispatchRawInput(sessionId, parsedAction.data, actor)
-            .then(() => kickPoll?.())
-            .catch((err) => {
-              sendJson({ type: "input_error", message: err instanceof Error ? err.message : "Input failed" });
-            });
+          if (parsedAction.data.kind === "wheel") {
+            escalator.recordWheel(Date.now());
+          }
+          void this.dispatchRawInput(sessionId, parsedAction.data, actor).catch((err) => {
+            sendJson({ type: "input_error", message: err instanceof Error ? err.message : "Input failed" });
+          });
           return;
         }
         if (msg?.type === "navigate" && typeof msg.url === "string") {
-          void this.navigate(sessionId, msg.url, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
+          void this.navigate(sessionId, msg.url, actor).catch(() => {});
           return;
         }
-        if (msg?.type === "back")
-          void this.back(sessionId, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
-        else if (msg?.type === "forward")
-          void this.forward(sessionId, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
+        if (msg?.type === "back") void this.back(sessionId, actor).catch(() => {});
+        else if (msg?.type === "forward") void this.forward(sessionId, actor).catch(() => {});
         else if (msg?.type === "reload")
-          void this.reload(sessionId, { hard: Boolean(msg.hard) }, actor)
-            .then(() => kickPoll?.())
-            .catch(() => {});
+          void this.reload(sessionId, { hard: Boolean(msg.hard) }, actor).catch(() => {});
       } catch {
         // ignore malformed message
       }
     });
 
-    ws.once("close", cleanup);
-    ws.on("error", cleanup);
+    ws.once("close", () => {
+      clearSettleTimer();
+      cleanup();
+    });
+    ws.on("error", () => {
+      clearSettleTimer();
+      cleanup();
+    });
   }
 
   async evaluate(
@@ -2103,7 +2125,14 @@ export class BrowserCoordinator {
       Buffer.from(result.base64.slice(0, 131_072), "base64"),
       result.mime,
     );
-    return { ...result, ...dimensions };
+    const fallbackVp = session.customViewport ?? null;
+    const viewportWidth = result.viewportWidth ?? fallbackVp?.width ?? result.width ?? dimensions?.width;
+    const viewportHeight = result.viewportHeight ?? fallbackVp?.height ?? result.height ?? dimensions?.height;
+    return {
+      ...result,
+      ...dimensions,
+      ...(viewportWidth && viewportHeight ? { viewportWidth, viewportHeight } : {}),
+    };
   }
 
   async waitFor(

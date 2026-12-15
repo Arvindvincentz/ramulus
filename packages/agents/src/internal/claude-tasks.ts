@@ -4,42 +4,77 @@ import type { PlanEntry } from "@ramulus/core";
 import { arr, type JsonObject, obj, str } from "./json.ts";
 
 function status(value: unknown): PlanEntry["status"] | null {
-  return value === "pending" || value === "in_progress" || value === "completed" ? value : null;
+  if (value === "pending" || value === "in_progress" || value === "completed") return value;
+  if (value === "in-progress") return "in_progress";
+  if (value === "done") return "completed";
+  return null;
+}
+
+function extractCreatedTaskId(outputText: string): string {
+  const m = /Task\s*#?([^\s:]+)\s+created/i.exec(outputText);
+  return m?.[1]?.trim() ?? "";
 }
 
 export class ClaudeTaskPlan {
   #tasks = new Map<string, PlanEntry>();
 
-  apply(name: string, input: JsonObject, result: JsonObject): PlanEntry[] | null {
+  apply(name: string, input: JsonObject, result: JsonObject, outputText = ""): PlanEntry[] | null {
     if (name === "TaskList" && Array.isArray(result.tasks)) {
       const next = new Map<string, PlanEntry>();
       for (const item of result.tasks) {
         const task = obj(item);
         const id = str(task.id);
         const text = str(task.subject).trim();
-        const state = status(task.status);
-        if (!id || !text || !state || next.has(id)) return null;
+        const rawStatus = str(task.status);
+        if (
+          !id ||
+          !text ||
+          next.has(id) ||
+          rawStatus === "deleted" ||
+          rawStatus === "cancelled" ||
+          rawStatus === "canceled"
+        ) {
+          continue;
+        }
+        const state = status(rawStatus);
+        if (!state) continue;
         next.set(id, { text, status: state });
       }
       this.#tasks = next;
     } else if (name === "TaskCreate") {
       const task = obj(result.task);
-      const id = str(task.id);
-      const text = str(task.subject).trim();
-      if (!id || !text || this.#tasks.has(id)) return null;
+      const id = str(task.id) || str(result.taskId) || extractCreatedTaskId(outputText);
+      const text = str(task.subject).trim() || str(input.subject).trim();
+      if (!id || !text) return null;
+      const existing = this.#tasks.get(id);
+      if (existing && existing.text === text && existing.status === "pending") return null;
       this.#tasks.set(id, { text, status: "pending" });
-    } else if (name === "TaskUpdate" && result.success === true) {
-      const id = str(result.taskId);
+    } else if (name === "TaskUpdate" && result.success !== false) {
+      const resultId = str(result.taskId);
+      const inputId = str(input.taskId);
+      if (resultId && inputId && resultId !== inputId) return null;
+      const id = resultId || inputId;
+      if (!id) return null;
       const previous = this.#tasks.get(id);
-      if (!previous || input.taskId !== id) return null;
       const fields = arr(result.updatedFields);
       const change = obj(result.statusChange);
-      if (fields.includes("deleted") && change.to === "deleted") {
+      const deleted =
+        (fields.includes("deleted") && change.to === "deleted") ||
+        str(change.to) === "deleted" ||
+        str(input.status) === "deleted";
+      if (deleted) {
+        if (!previous) return null;
         this.#tasks.delete(id);
       } else {
-        const state = fields.includes("status") ? status(change.to) : previous.status;
-        const text = fields.includes("subject") ? str(input.subject).trim() : previous.text;
-        if (!state || !text || (state === previous.status && text === previous.text)) return null;
+        const hasStatusUpdate = fields.includes("status") || change.to !== undefined || input.status !== undefined;
+        const state = hasStatusUpdate ? (status(change.to) ?? status(input.status)) : (previous?.status ?? "pending");
+        const inputSubject = str(input.subject).trim();
+        const resultSubject = str(obj(result.task).subject).trim() || str(result.subject).trim();
+        const text = fields.includes("subject")
+          ? inputSubject || resultSubject
+          : inputSubject || resultSubject || previous?.text || `Task #${id}`;
+        if (!state || !text) return null;
+        if (previous && state === previous.status && text === previous.text) return null;
         this.#tasks.set(id, { text, status: state });
       }
     } else {

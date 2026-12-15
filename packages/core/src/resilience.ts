@@ -1,7 +1,7 @@
 // Layered, convergent fault-tolerant decoding for Host read-model payloads (Snapshot, HostEvent, Conversation).
 // Isolates malformed optional/collection records instead of rejecting an entire snapshot or dropping SSE.
 import { z } from "zod";
-import { AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
+import { AccountPool, AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
 import { HostCapacitySnapshot, PeerHostSummary } from "./agent-access.ts";
 import { ExecutorInfo } from "./agent-protocol.ts";
 import { AutoResumeSettings } from "./auto-resume.ts";
@@ -17,7 +17,6 @@ import {
   UserPreferencesDocument,
 } from "./events.ts";
 import { Item, Turn } from "./items.ts";
-import { KnowledgeSource, SpecChange } from "./knowledge.ts";
 import { LibraryEntry } from "./library.ts";
 import { LibrarySettings } from "./library-ops.ts";
 import { Agent, Host, Id, Project, Workspace } from "./model.ts";
@@ -25,8 +24,10 @@ import { NotificationRecord } from "./notifications.ts";
 import { AgentReport, Assignment, CrossAgentQuestion } from "./orchestration.ts";
 import { HostPermissionSettings } from "./permission-settings.ts";
 import { Schedule, WorkRun } from "./scheduling.ts";
+import { Spec } from "./spec.ts";
 import { clampText } from "./text-bounds.ts";
 import { WorktreeOperation } from "./worktree.ts";
+import { HostWorktreeDiscoverySettings } from "./worktree-discovery.ts";
 
 export type ProtocolDecodeScope = "snapshot" | "event" | "conversation" | "response";
 
@@ -159,8 +160,8 @@ const SNAPSHOT_ARRAY_SCHEMAS = {
   vaultCredentials: z.array(HostCredential),
   agentProfiles: z.array(AgentProfile),
   executorBindings: z.array(ExecutorBinding),
-  knowledgeSources: z.array(KnowledgeSource),
-  specChanges: z.array(SpecChange),
+  accountPools: z.array(AccountPool),
+  specs: z.array(Spec),
   notifications: z.array(NotificationRecord),
   turns: z.array(Turn),
   items: z.array(Item),
@@ -398,6 +399,31 @@ function salvageAgent(item: Record<string, unknown>): { candidate: Record<string
   if ("pendingNativeTitle" in item && item.pendingNativeTitle !== null && item.pendingNativeTitle !== undefined) {
     patch.pendingNativeTitle = null;
     paths.push("pendingNativeTitle");
+  }
+  if ("authBindingOverride" in item && item.authBindingOverride !== null && item.authBindingOverride !== undefined) {
+    const override = item.authBindingOverride;
+    if (
+      !isRecord(override) ||
+      (override.kind !== "native_default" &&
+        override.kind !== "isolated_profile" &&
+        override.kind !== "host_credential" &&
+        override.kind !== "account_pool")
+    ) {
+      patch.authBindingOverride = null;
+      paths.push("authBindingOverride");
+    }
+  }
+  if ("poolLease" in item && item.poolLease !== null && item.poolLease !== undefined) {
+    const lease = item.poolLease;
+    if (
+      !isRecord(lease) ||
+      typeof lease.poolId !== "string" ||
+      typeof lease.memberId !== "string" ||
+      !isRecord(lease.target)
+    ) {
+      patch.poolLease = null;
+      paths.push("poolLease");
+    }
   }
   if (paths.length === 0) return null;
   return { candidate: { ...item, ...patch }, path: paths.join(",") };
@@ -778,29 +804,29 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
   });
   if (executorBindings !== undefined) snapshot.executorBindings = executorBindings;
 
-  const knowledgeSources = decodeArraySlice({
+  const accountPools = decodeArraySlice({
     scope,
-    slice: "knowledgeSources",
-    schema: KnowledgeSource,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.knowledgeSources,
-    raw: raw.knowledgeSources,
+    slice: "accountPools",
+    schema: AccountPool,
+    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.accountPools,
+    raw: raw.accountPools,
     required: false,
     issues,
     now,
   });
-  if (knowledgeSources !== undefined) snapshot.knowledgeSources = knowledgeSources;
+  if (accountPools !== undefined) snapshot.accountPools = accountPools;
 
-  const specChanges = decodeArraySlice({
+  const specs = decodeArraySlice({
     scope,
-    slice: "specChanges",
-    schema: SpecChange,
-    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.specChanges,
-    raw: raw.specChanges,
+    slice: "specs",
+    schema: Spec,
+    arraySchema: SNAPSHOT_ARRAY_SCHEMAS.specs,
+    raw: raw.specs,
     required: false,
     issues,
     now,
   });
-  if (specChanges !== undefined) snapshot.specChanges = specChanges;
+  if (specs !== undefined) snapshot.specs = specs;
 
   const notifications = decodeArraySlice({
     scope,
@@ -843,6 +869,16 @@ export function parseSnapshotResilient(raw: unknown, now = Date.now()): Resilien
     now,
   });
   if (autoResumeSettings !== undefined) snapshot.autoResumeSettings = autoResumeSettings;
+
+  const worktreeDiscoverySettings = decodeOptionalField({
+    scope,
+    slice: "worktreeDiscoverySettings",
+    schema: HostWorktreeDiscoverySettings,
+    raw: raw.worktreeDiscoverySettings,
+    issues,
+    now,
+  });
+  if (worktreeDiscoverySettings !== undefined) snapshot.worktreeDiscoverySettings = worktreeDiscoverySettings;
 
   if (raw.pendingPreviews !== undefined && isRecord(raw.pendingPreviews)) {
     const cleanPreviews: Record<string, AgentPendingPreview> = {};

@@ -18,23 +18,26 @@ import {
   symlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type {
-  GhCliStatus,
-  GitBranchInfo,
-  GitBranchListResult,
-  GitHubRepoItem,
-  GitHubRepoListResult,
-  GitPullRequestSummary,
-  HostFsEntryKind,
-  HostFsScanEntry,
-  HostFsScanResult,
-  Project,
-  Workspace,
-  WorktreeBootstrapDiscovery,
-  WorktreeConflictReport,
-  WorktreeDiffResult,
+import {
+  type GhCliStatus,
+  type GitBranchInfo,
+  type GitBranchListResult,
+  type GitHubRepoItem,
+  type GitHubRepoListResult,
+  type GitPullRequestSummary,
+  type HostFsEntryKind,
+  type HostFsScanEntry,
+  type HostFsScanResult,
+  normalizeGitCloneInput,
+  type Project,
+  type Workspace,
+  type WorktreeBootstrapDiscovery,
+  type WorktreeConflictReport,
+  type WorktreeDiffResult,
 } from "@ramulus/core";
+import { expandHomePath } from "../util/paths.ts";
 import { readWorkspaceDetails } from "./directory.ts";
+import { buildCloneGitEnv, GitCloneError, type ParsedGitCloneProgress, runGitClone } from "./git-clone.ts";
 
 const DIRTY_FILES_CONCURRENCY = 4;
 const PREFETCH_TTL_MS = 2_000;
@@ -90,17 +93,9 @@ export class GitWorktreeError extends Error {
   }
 }
 
-/** Strips GIT_* environment variables so inherited Git hooks/dirs never hijack target repo operations. */
+/** Strips repo-hijacking GIT_* variables while preserving safe transport vars (SSH/SSL). */
 function cleanGitEnv(baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const source = baseEnv ?? gitRequestContext.getStore()?.env ?? process.env;
-  const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(source)) {
-    if (v === undefined) continue;
-    if (k.startsWith("GIT_")) continue;
-    env[k] = v;
-  }
-  env.GIT_TERMINAL_PROMPT = "0";
-  return env;
+  return buildCloneGitEnv(baseEnv ?? gitRequestContext.getStore()?.env ?? process.env);
 }
 
 function runGit(
@@ -211,7 +206,197 @@ function prefetchDirtyFilesBounded(paths: readonly string[], signal?: AbortSigna
   }
 }
 
-export async function listWorktreesPorcelain(repoPath: string, signal?: AbortSignal): Promise<PorcelainWorktree[]> {
+export interface FastGitWorktreeEntry {
+  path: string;
+  branch: string | null;
+  headCommit: string | null;
+  primary: boolean;
+  detached: boolean;
+  locked: boolean;
+  updatedAt: number | null;
+}
+
+export interface FastGitWorktreesScanResult {
+  entries: FastGitWorktreeEntry[];
+  prunableCount: number;
+  initializingCount: number;
+  dirFingerprint: string | null;
+}
+
+function parseGitHeadFile(
+  gitCommonDir: string,
+  headFilePath: string,
+): { branch: string | null; headCommit: string | null; detached: boolean; updatedAt: number | null } {
+  try {
+    const st = statSync(headFilePath);
+    const raw = readFileSync(headFilePath, "utf8").trim();
+    const updatedAt = Number.isFinite(st.mtimeMs) ? Math.round(st.mtimeMs) : null;
+    if (!raw) return { branch: null, headCommit: null, detached: true, updatedAt };
+    const refMatch = /^ref:\s*(refs\/heads\/(.+))$/.exec(raw);
+    if (refMatch?.[1] && refMatch[2]) {
+      let headCommit: string | null = null;
+      try {
+        const loose = join(gitCommonDir, refMatch[1]);
+        if (existsSync(loose)) {
+          const sha = readFileSync(loose, "utf8").trim();
+          if (/^[a-f0-9]{7,40}$/i.test(sha)) headCommit = sha;
+        }
+      } catch {
+        // best-effort loose ref lookup (skip reading large packed-refs during fast discovery)
+      }
+      return { branch: refMatch[2], headCommit, detached: false, updatedAt };
+    }
+    if (/^[a-f0-9]{7,40}$/i.test(raw)) {
+      return { branch: null, headCommit: raw, detached: true, updatedAt };
+    }
+    return { branch: null, headCommit: null, detached: true, updatedAt };
+  } catch {
+    return { branch: null, headCommit: null, detached: true, updatedAt: null };
+  }
+}
+
+/** O(1) stat fingerprint of `<gitCommonDir>/worktrees` for fast discovery cache validation. */
+export function readWorktreesDirFingerprint(gitCommonDir: string): string | null {
+  try {
+    const wtDir = join(gitCommonDir, "worktrees");
+    const st = statSync(wtDir, { bigint: true });
+    if (!st.isDirectory()) return null;
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Zero-subprocess Git worktree inventory directly from `<gitCommonDir>/worktrees/{gitdir,HEAD,locked}`
+ * plus the primary checkout. Avoids spawning `git worktree list` or `git status` across worktrees.
+ */
+export function readGitWorktreesFast(
+  gitCommonDir: string,
+  options: { primaryPath?: string | null; maxEntries?: number } = {},
+): FastGitWorktreesScanResult {
+  const maxEntries = Math.max(1, Math.min(512, options.maxEntries ?? 256));
+  const entries: FastGitWorktreeEntry[] = [];
+  const seen = new Set<string>();
+  let prunableCount = 0;
+  let initializingCount = 0;
+
+  let canonicalCommonDir = gitCommonDir;
+  try {
+    canonicalCommonDir = realpathSync(gitCommonDir);
+  } catch {
+    return { entries: [], prunableCount: 0, initializingCount: 0, dirFingerprint: null };
+  }
+
+  // 1. Primary checkout (only when non-bare `.git` directory exists).
+  const inferredPrimary =
+    options.primaryPath ?? (basename(canonicalCommonDir) === ".git" ? dirname(canonicalCommonDir) : null);
+  if (inferredPrimary) {
+    try {
+      const canonicalPrimary = realpathSync(inferredPrimary);
+      if (lstatSync(join(canonicalPrimary, ".git")).isDirectory()) {
+        const head = parseGitHeadFile(canonicalCommonDir, join(canonicalCommonDir, "HEAD"));
+        seen.add(canonicalPrimary);
+        entries.push({
+          path: canonicalPrimary,
+          branch: head.branch,
+          headCommit: head.headCommit,
+          primary: true,
+          detached: head.detached,
+          locked: false,
+          updatedAt: head.updatedAt,
+        });
+      }
+    } catch {
+      // bare repo or missing primary checkout
+    }
+  }
+
+  // 2. Linked worktrees indexed inside `<gitCommonDir>/worktrees/<adminName>/`.
+  const worktreesDir = join(canonicalCommonDir, "worktrees");
+  const dirFingerprint = readWorktreesDirFingerprint(canonicalCommonDir);
+  if (!dirFingerprint) {
+    return { entries, prunableCount, initializingCount, dirFingerprint: null };
+  }
+
+  let dirEntries: import("node:fs").Dirent[];
+  try {
+    dirEntries = readdirSync(worktreesDir, { withFileTypes: true });
+  } catch {
+    return { entries, prunableCount, initializingCount, dirFingerprint };
+  }
+
+  for (const dirent of dirEntries) {
+    if (entries.length >= maxEntries) break;
+    if (!dirent.isDirectory()) continue;
+    const adminDir = join(worktreesDir, dirent.name);
+    const lockedPath = join(adminDir, "locked");
+    let locked = false;
+    try {
+      if (lstatSync(lockedPath).isFile()) {
+        locked = true;
+        const lockReason = readFileSync(lockedPath, "utf8").slice(0, 64).trim().toLowerCase();
+        if (lockReason.startsWith("initializing")) {
+          initializingCount += 1;
+          continue;
+        }
+      }
+    } catch {
+      // not locked
+    }
+
+    const gitdirFile = join(adminDir, "gitdir");
+    let rawGitdir = "";
+    let gitdirMtime: number | null = null;
+    try {
+      const st = statSync(gitdirFile);
+      gitdirMtime = Number.isFinite(st.mtimeMs) ? Math.round(st.mtimeMs) : null;
+      rawGitdir = readFileSync(gitdirFile, "utf8").trim();
+    } catch {
+      prunableCount += 1;
+      continue;
+    }
+    if (!rawGitdir) {
+      prunableCount += 1;
+      continue;
+    }
+
+    const resolvedDotGit = resolve(adminDir, rawGitdir);
+    const rawWorktreePath = basename(resolvedDotGit) === ".git" ? dirname(resolvedDotGit) : dirname(resolvedDotGit);
+    let canonicalWtPath = "";
+    try {
+      canonicalWtPath = realpathSync(rawWorktreePath);
+      if (!lstatSync(join(canonicalWtPath, ".git")).isFile()) {
+        prunableCount += 1;
+        continue;
+      }
+    } catch {
+      prunableCount += 1;
+      continue;
+    }
+    if (seen.has(canonicalWtPath)) continue;
+    seen.add(canonicalWtPath);
+
+    const head = parseGitHeadFile(canonicalCommonDir, join(adminDir, "HEAD"));
+    entries.push({
+      path: canonicalWtPath,
+      branch: head.branch,
+      headCommit: head.headCommit,
+      primary: false,
+      detached: head.detached,
+      locked,
+      updatedAt: head.updatedAt ?? gitdirMtime,
+    });
+  }
+
+  return { entries, prunableCount, initializingCount, dirFingerprint };
+}
+
+export async function listWorktreesPorcelain(
+  repoPath: string,
+  signal?: AbortSignal,
+  options?: { prefetchDirty?: boolean },
+): Promise<PorcelainWorktree[]> {
   const effectiveSignal = resolveSignal(signal);
   const res = await runGit(
     repoPath,
@@ -258,8 +443,10 @@ export async function listWorktreesPorcelain(repoPath: string, signal?: AbortSig
     }
     items.push({ path: canonical, head, branch, bare, detached, locked, prunable });
   }
-  const activePaths = items.filter((wt) => !wt.prunable && existsSync(wt.path)).map((wt) => wt.path);
-  prefetchDirtyFilesBounded(activePaths, effectiveSignal);
+  if (options?.prefetchDirty !== false) {
+    const activePaths = items.filter((wt) => !wt.prunable && existsSync(wt.path)).map((wt) => wt.path);
+    prefetchDirtyFilesBounded(activePaths, effectiveSignal);
+  }
   return items;
 }
 
@@ -457,7 +644,7 @@ export async function removeGitWorktree(options: {
   let branchToDelete = options.deleteBranch ?? null;
   if (!branchToDelete && options.inferDeleteBranch && baseExists) {
     try {
-      const entries = await listWorktreesPorcelain(effectiveBase);
+      const entries = await listWorktreesPorcelain(effectiveBase, undefined, { prefetchDirty: false });
       const matched = entries.find((entry) => canonicalizePath(entry.path) === canonicalTarget);
       if (matched?.branch) branchToDelete = matched.branch;
     } catch {
@@ -705,20 +892,39 @@ export async function createWorkspaceOnDisk(options: {
   url?: string;
   branch?: string;
   depth?: number;
+  signal?: AbortSignal | undefined;
+  onProgress?: ((progress: ParsedGitCloneProgress) => void) | undefined;
 }): Promise<{ path: string }> {
-  const absTarget = resolve(options.targetPath);
+  const absTarget = expandHomePath(options.targetPath);
   if (options.kind === "clone") {
-    if (!options.url) throw new GitWorktreeError("invalid", "URL is required in clone mode");
+    if (!options.url?.trim()) throw new GitWorktreeError("invalid", "URL is required in clone mode");
     if (existsSync(absTarget))
       throw new GitWorktreeError("already_exists", `Target directory already exists: ${absTarget}`);
-    mkdirSync(dirname(absTarget), { recursive: true });
-    const args = ["clone"];
-    if (options.branch) args.push("-b", options.branch);
-    if (options.depth) args.push("--depth", String(options.depth));
-    args.push("--", options.url, absTarget);
-    const res = await runGit(dirname(absTarget), args, 120_000);
-    if (!res.ok)
-      throw new GitWorktreeError("git_clone_failed", `Failed to clone repository: ${res.stderr.trim()}`, res.stderr);
+    const normalized = normalizeGitCloneInput(options.url);
+    const effectiveUrl = normalized.url;
+    const effectiveBranch = options.branch?.trim() || normalized.branch || undefined;
+    const effectiveDepth = options.depth ?? normalized.depth ?? undefined;
+    const effectiveSignal = resolveSignal(options.signal);
+    const parentDir = dirname(absTarget);
+    mkdirSync(parentDir, { recursive: true });
+    try {
+      await runGitClone({
+        url: effectiveUrl,
+        targetPath: absTarget,
+        branch: effectiveBranch,
+        depth: effectiveDepth,
+        env: gitRequestContext.getStore()?.env ?? process.env,
+        signal: effectiveSignal,
+        isGhAuthenticated: async () =>
+          (await probeGhCli(parentDir, effectiveSignal ? { signal: effectiveSignal } : undefined)).status === "ready",
+        onProgress: options.onProgress,
+      });
+    } catch (err) {
+      if (err instanceof GitCloneError) {
+        throw new GitWorktreeError(err.code, err.message, err.stderr);
+      }
+      throw err;
+    }
     return { path: realpathSync(absTarget) };
   }
   mkdirSync(absTarget, { recursive: true });
@@ -1577,6 +1783,9 @@ export function scanRootDirectory(
   };
 }
 
+let cachedGhRepos: { repos: GitHubRepoItem[]; expiresAt: number } | null = null;
+const GH_REPOS_CACHE_TTL_MS = 30_000;
+
 /** Lists accessible GitHub repositories via authenticated `gh` CLI (gracefully reporting unavailability). */
 export async function listGitHubReposViaGh(
   cwd: string,
@@ -1584,6 +1793,7 @@ export async function listGitHubReposViaGh(
 ): Promise<GitHubRepoListResult> {
   const probe = await probeGhCli(cwd);
   if (probe.status !== "ready") {
+    cachedGhRepos = null;
     return {
       available: false,
       reason: probe.message ?? probe.status,
@@ -1591,60 +1801,66 @@ export async function listGitHubReposViaGh(
     };
   }
   const limit = Math.max(1, Math.min(options.limit ?? 30, 100));
-  const res = await runGh(
-    cwd,
-    [
-      "repo",
-      "list",
-      "--limit",
-      String(limit),
-      "--json",
-      "nameWithOwner,name,description,url,sshUrl,defaultBranchRef,isPrivate,updatedAt",
-    ],
-    15_000,
-  );
-  if (!res.ok) {
-    return {
-      available: false,
-      reason: res.stderr.trim() || "Failed to list repositories via gh CLI",
-      repos: [],
-    };
-  }
-  try {
-    const parsed = JSON.parse(res.stdout) as Array<{
-      nameWithOwner?: string;
-      name?: string;
-      description?: string | null;
-      url?: string;
-      sshUrl?: string | null;
-      defaultBranchRef?: { name?: string } | null;
-      isPrivate?: boolean;
-      updatedAt?: string | null;
-    }>;
-    const needle = (options.query ?? "").trim().toLowerCase();
-    const repos: GitHubRepoItem[] = [];
-    for (const r of parsed) {
-      if (!r.nameWithOwner || !r.url) continue;
-      if (
-        needle &&
-        !r.nameWithOwner.toLowerCase().includes(needle) &&
-        !(r.description ?? "").toLowerCase().includes(needle)
-      ) {
-        continue;
-      }
-      repos.push({
-        nameWithOwner: r.nameWithOwner,
-        name: r.name ?? r.nameWithOwner.split("/").pop() ?? r.nameWithOwner,
-        description: r.description ?? null,
-        url: r.url,
-        sshUrl: r.sshUrl ?? null,
-        defaultBranch: r.defaultBranchRef?.name ?? null,
-        isPrivate: Boolean(r.isPrivate),
-        updatedAt: r.updatedAt ?? null,
-      });
+  const now = Date.now();
+  let allRepos: GitHubRepoItem[];
+  if (cachedGhRepos && cachedGhRepos.expiresAt > now) {
+    allRepos = cachedGhRepos.repos;
+  } else {
+    const fetchLimit = Math.max(limit, 100);
+    const res = await runGh(
+      cwd,
+      [
+        "repo",
+        "list",
+        "--limit",
+        String(fetchLimit),
+        "--json",
+        "nameWithOwner,name,description,url,sshUrl,defaultBranchRef,isPrivate,updatedAt",
+      ],
+      15_000,
+    );
+    if (!res.ok) {
+      return {
+        available: false,
+        reason: res.stderr.trim() || "Failed to list repositories via gh CLI",
+        repos: [],
+      };
     }
-    return { available: true, reason: null, repos };
-  } catch {
-    return { available: false, reason: "Failed to parse gh repo list output", repos: [] };
+    try {
+      const parsed = JSON.parse(res.stdout) as Array<{
+        nameWithOwner?: string;
+        name?: string;
+        description?: string | null;
+        url?: string;
+        sshUrl?: string | null;
+        defaultBranchRef?: { name?: string } | null;
+        isPrivate?: boolean;
+        updatedAt?: string | null;
+      }>;
+      allRepos = [];
+      for (const r of parsed) {
+        if (!r.nameWithOwner || !r.url) continue;
+        allRepos.push({
+          nameWithOwner: r.nameWithOwner,
+          name: r.name ?? r.nameWithOwner.split("/").pop() ?? r.nameWithOwner,
+          description: r.description ?? null,
+          url: r.url,
+          sshUrl: r.sshUrl ?? null,
+          defaultBranch: r.defaultBranchRef?.name ?? null,
+          isPrivate: Boolean(r.isPrivate),
+          updatedAt: r.updatedAt ?? null,
+        });
+      }
+      cachedGhRepos = { repos: allRepos, expiresAt: now + GH_REPOS_CACHE_TTL_MS };
+    } catch {
+      return { available: false, reason: "Failed to parse gh repo list output", repos: [] };
+    }
   }
+  const needle = (options.query ?? "").trim().toLowerCase();
+  const filtered = needle
+    ? allRepos.filter(
+        (r) => r.nameWithOwner.toLowerCase().includes(needle) || (r.description ?? "").toLowerCase().includes(needle),
+      )
+    : allRepos;
+  return { available: true, reason: null, repos: filtered.slice(0, limit) };
 }

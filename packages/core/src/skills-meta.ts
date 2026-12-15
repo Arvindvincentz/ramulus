@@ -61,7 +61,7 @@ export const RamulusEnvContext = z.object({
   originWorkspaceName: z.string().nullable().optional(),
   baseRef: z.string().nullable().optional(),
   siblingWorktreeCount: z.number().int().nonnegative().optional(),
-  activeSpecChangeCount: z.number().int().nonnegative().optional(),
+  activeSpecCount: z.number().int().nonnegative().optional(),
   planCount: z.number().int().nonnegative().optional(),
   peerHostCount: z.number().int().nonnegative().optional(),
   activeTerminalCount: z.number().int().nonnegative().optional(),

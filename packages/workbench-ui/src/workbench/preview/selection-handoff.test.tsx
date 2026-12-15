@@ -1,6 +1,6 @@
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { createHostStore } from "@ramulus/client";
-import { companionFsWorkspaceId, hostFsLocation } from "@ramulus/core";
+import { companionFsWorkspaceId, hostFsLocation, specFsWorkspaceId } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -635,6 +635,24 @@ describe("SelectionHandoffBar, SnippetPopover, Diff & JSON preview UI integratio
       expect(nodeBtns.length).toBeGreaterThan(0);
       fireEvent.click(nodeBtns[0]!);
       expect(onSendNode).toHaveBeenCalledTimes(1);
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("resolves specfs_<specId> selections to the owning workspace and pins linked Spec Agents first", async () => {
+    const { host, api, client } = createTestHarness();
+    try {
+      await connectHost(host);
+      const spec = (host.getState().specs ?? []).find((s) => s.linkedAgentIds.length > 0);
+      expect(spec).toBeTruthy();
+      const linkedId = spec!.linkedAgentIds[0]!;
+      const resolved = resolveHandoffTargets(api, specFsWorkspaceId(spec!.id));
+      expect(resolved.defaultTarget?.kind).toBe("agent");
+      if (resolved.defaultTarget?.kind === "agent") {
+        expect(resolved.defaultTarget.agentId).toBe(linkedId);
+      }
+      expect(resolved.targets[0]?.kind).toBe("agent");
     } finally {
       client.dispose();
     }

@@ -1,7 +1,7 @@
 // Full enablement of the 13 additional ACP v1 Agents with real login probes,
 // accurate auth methods, and zero fake-ready states.
-import { access, readdir, readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   type AccountSummary,
@@ -1121,6 +1121,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     authTopology: "single-account",
     authMethods: copilotMethods,
     modelCatalog: true,
+    dynamicModelEffortOptions: true,
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateCopilotDiscovery,
     modes: {},
@@ -1346,14 +1347,20 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     authTopology: "multi-provider",
     authMethods: clineMethods,
     modelCatalog: true,
+    dynamicModelEffortOptions: true,
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateClineDiscovery,
-    modes: {},
-    // Cline ACP defaults to asking for every tool (`auto_approve: false`) and toggles full auto-approval (`true`).
+    // Live-verified against Cline CLI v3.0.76+: ACP advertises `modes: [plan, act]` alongside
+    // boolean `configOptions: auto_approve`.
+    modes: {
+      "read-only": "plan",
+      ask: "act",
+      full: "act",
+    },
     permissionConfigOption: {
       id: "auto_approve",
       type: "boolean",
-      values: { ask: false, full: true },
+      values: { "read-only": false, ask: false, full: true },
     },
     probeLogin: async (_binary, env, _signal, extraArgs): Promise<ProbeLoginReport> => {
       const home =
@@ -1434,6 +1441,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     command: "grok",
     args: ["agent", "--no-leader", "stdio"],
     loginCommand: "grok login",
+    supportsCompactSlash: true,
     authTopology: "multi-provider",
     authMethods: grokMethods,
     logoutArgs: ["logout"],
@@ -1693,6 +1701,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     command: "goose",
     args: ["acp"],
     loginCommand: "goose configure",
+    supportsCompactSlash: true,
     authTopology: "multi-provider",
     authMethods: gooseMethods,
     modelCatalog: true,
@@ -1817,9 +1826,16 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     preferHandshakeVersion: true,
     catalogTimeoutMs: 24_000,
     isolateDiscovery: isolateOmpDiscovery,
-    modes: {},
-    // Oh My Pi overrides `tools.approvalMode` per process via `--approval-mode` (`always-ask`, `write`, `yolo`).
+    // Live-verified against Oh My Pi v19.5+: ACP advertises `modes: [default, plan]` (`plan` is read-only planning),
+    // while `--approval-mode` (`always-ask`, `write`, `yolo`) sets process-level tool approval policy.
+    modes: {
+      "read-only": "plan",
+      ask: "default",
+      auto: "default",
+      full: "default",
+    },
     launchModes: {
+      "read-only": { args: ["--approval-mode=always-ask"] },
       ask: { args: ["--approval-mode=always-ask"] },
       auto: { args: ["--approval-mode=write"] },
       full: { args: ["--approval-mode=yolo"] },
@@ -2096,6 +2112,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     command: "devin",
     args: ["acp"],
     loginCommand: "devin auth login",
+    supportsCompactSlash: true,
     authTopology: "single-account",
     authMethods: devinMethods,
     logoutArgs: ["auth", "logout"],
@@ -2106,9 +2123,11 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     enrichCatalogEfforts: enrichDevinCatalogEfforts,
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateDevinDiscovery,
-    // Devin ACP `ask` is read-only Q&A; native permission modes are `ask` (`read-only`), `smart`/`accept-edits` (`auto`) and `bypass` (`full`).
+    // Live-verified against Devin CLI v3000.17+: ACP advertises `plan` ("Plan"), `ask` ("Ask"),
+    // `smart` ("Smart"), `accept-edits` ("Code"), and `bypass` ("Bypass Permissions").
     modes: {
-      "read-only": "ask",
+      "read-only": "plan",
+      ask: "ask",
       auto: ["smart", "accept-edits"],
       full: "bypass",
     },
@@ -2202,22 +2221,56 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
         return null;
       }
       // `agy usage` accepts only `--json` / `--output-format` (rejects `--gemini-dir` / `--app-data-dir`
-      // both before and after `usage`, and ignores `ANTIGRAVITY_APP_DATA_DIR`). Skip isolated directories
-      // rather than leaking the default host account's quota into an isolated profile.
+      // both before and after `usage`, and ignores `ANTIGRAVITY_APP_DATA_DIR`). For isolated profiles
+      // that actually hold stored OAuth files, isolate via a disposable shim HOME with `.gemini` linked
+      // strictly to the profile's `geminiHome` so `agy usage --json` never reads host credentials.
       const effectiveHomeAppData = resolve(env.HOME || env.USERPROFILE || homedir(), ".gemini", "antigravity-cli");
       const hostHomeAppData = resolve(homedir(), ".gemini", "antigravity-cli");
       const resolvedAppData = resolve(parsedDirs.appDataPath);
-      if (
+      const isIsolatedDir =
         (parsedDirs.hasExplicitArgs && resolvedAppData !== effectiveHomeAppData) ||
         (Boolean(env.ANTIGRAVITY_APP_DATA_DIR?.trim()) &&
           resolvedAppData !== effectiveHomeAppData &&
-          resolvedAppData !== hostHomeAppData)
-      ) {
-        return null;
+          resolvedAppData !== hostHomeAppData);
+
+      if (isIsolatedDir) {
+        const hasIsolatedFiles =
+          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "antigravity-oauth-token"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.geminiHome, "jetski-standalone-oauth-token"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "auth.json"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.geminiHome, "oauth_creds.json"))) ||
+          (await nonEmptyFileExists(join(parsedDirs.appDataPath, "user_settings.pb")));
+        if (!hasIsolatedFiles) return null;
+
+        let shimHome: string | null = null;
+        try {
+          shimHome = await mkdtemp(join(tmpdir(), "ramulus-agy-usage-"));
+          await symlink(
+            parsedDirs.geminiHome,
+            join(shimHome, ".gemini"),
+            process.platform === "win32" ? "junction" : "dir",
+          );
+          const isolatedEnv: NodeJS.ProcessEnv = {
+            ...sanitizeAgyChildEnv(env),
+            HOME: shimHome,
+            USERPROFILE: shimHome,
+          };
+          delete isolatedEnv.ANTIGRAVITY_APP_DATA_DIR;
+          const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
+            env: isolatedEnv,
+            timeoutMs: 16_000,
+            ...(signal ? { signal } : {}),
+          });
+          return parseAgyUsageOutput(res.parsed);
+        } catch {
+          return null;
+        } finally {
+          if (shimHome) await rm(shimHome, { recursive: true, force: true }).catch(() => {});
+        }
       }
       const res = await runJsonStatusCommand(binary, ["usage", "--json"], {
         env: sanitizeAgyChildEnv(env),
-        timeoutMs: 8_000,
+        timeoutMs: 16_000,
         ...(signal ? { signal } : {}),
       });
       return parseAgyUsageOutput(res.parsed);
@@ -2323,16 +2376,20 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     catalogTimeoutMs: 14_000,
     loginTimeoutMs: 12_000,
     isolateDiscovery: isolateKiroDiscovery,
-    // Kiro ACP v3 handles native approval policies by default (`auto`) and advertises modes via `session/set_mode`;
-    // `full` prefers a live trust-all/yolo mode when advertised and falls back to `--trust-all-tools` (v2).
-    nativeModes: ["auto"],
+    // Kiro ACP v3 handles native approval policies by default (`ask`/`auto`) and switches `full` live when advertised;
+    // `--trust-all-tools` is v2-only (silently downgrades v3 -> v2), so prefer live mode first and only fall back on v2.
+    nativeModes: ["ask", "auto"],
     modes: {
       ask: ["default", "ask", "manual"],
       auto: ["auto", "smart", "accept_edits", "acceptEdits"],
-      full: ["trust-all", "yolo", "bypass"],
+      full: ["trust-all", "yolo", "bypass", "full"],
     },
     launchModes: {
-      full: { args: ["--trust-all-tools"], liveModeFallback: ["trust-all", "yolo", "bypass"] },
+      full: {
+        args: ["--trust-all-tools"],
+        liveModeFallback: ["trust-all", "yolo", "bypass", "full"],
+        preferLiveOverLaunch: true,
+      },
     },
     probeLogin: async (binary, env, signal): Promise<ProbeLoginReport> => {
       if (env.KIRO_API_KEY?.trim()) {
@@ -2510,6 +2567,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     args: ["acp"],
     defaultEnv: { KIMI_DISABLE_TELEMETRY: "1" },
     loginCommand: "kimi login",
+    supportsCompactSlash: true,
     authTopology: "multi-provider",
     authMethods: kimiMethods,
     logoutArgs: ["logout"],
@@ -2519,8 +2577,9 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     preferHandshakeVersion: true,
     catalogTimeoutMs: 24_000,
     isolateDiscovery: isolateKimiDiscovery,
-    // Verified against Kimi Code CLI v2.8+: ACP advertises `default` (manual), `auto` (safe ops), and `yolo` (everything).
+    // Verified against Kimi Code CLI v2.8+: ACP advertises `plan` (read-only planning), `default` (manual), `auto` (safe ops), and `yolo` (everything).
     modes: {
+      "read-only": "plan",
       ask: ["default", "manual"],
       auto: ["auto", "accept_edits", "acceptEdits"],
       full: ["yolo", "bypass"],

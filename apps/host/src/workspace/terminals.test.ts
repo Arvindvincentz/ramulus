@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { TerminalScrollback, terminalEnv, terminalShell, terminalShellArgs, trimScrollback } from "./terminals.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  TerminalScrollback,
+  Terminals,
+  terminalEnv,
+  terminalShell,
+  terminalShellArgs,
+  trimScrollback,
+} from "./terminals.ts";
 
 describe("terminalShell", () => {
   it("preserves the portable Linux tool path without changing other login shells", () => {
@@ -85,4 +92,40 @@ it("replays the same ANSI and Unicode tail for small and oversized PTY writes", 
     expected = trimScrollback(expected + chunk, 5000);
     expect(buffer.text()).toBe(expected);
   }
+});
+
+describe("Terminals idempotent resize and ref-counted backpressure", () => {
+  it("skips redundant pty.resize calls when dimensions are unchanged and ref-counts pause/resume", async () => {
+    const terminals = new Terminals();
+    try {
+      const info = await terminals.create("w-1", process.cwd(), { cols: 80, rows: 24 });
+      const internal = terminals.get(info.id)!;
+      const resizeSpy = vi.spyOn(internal.pty!, "resize");
+      const pauseSpy = vi.spyOn(internal.pty!, "pause");
+      const resumeSpy = vi.spyOn(internal.pty!, "resume");
+
+      // Identical dimensions must not send a spurious SIGWINCH.
+      expect(terminals.resize(info.id, 80, 24)).toBe(true);
+      expect(resizeSpy).not.toHaveBeenCalled();
+
+      // Changed dimensions call pty.resize once; repeating the same dimensions is a no-op.
+      expect(terminals.resize(info.id, 100, 30)).toBe(true);
+      expect(terminals.resize(info.id, 100, 30)).toBe(true);
+      expect(resizeSpy).toHaveBeenCalledTimes(1);
+      expect(resizeSpy).toHaveBeenCalledWith(100, 30);
+
+      // Two subscribers pausing hold the PTY paused until both release.
+      const t1 = Symbol("sub1");
+      const t2 = Symbol("sub2");
+      terminals.setBackpressure(info.id, t1, true);
+      terminals.setBackpressure(info.id, t2, true);
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      terminals.setBackpressure(info.id, t1, false);
+      expect(resumeSpy).not.toHaveBeenCalled();
+      terminals.setBackpressure(info.id, t2, false);
+      expect(resumeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      await terminals.closeAll();
+    }
+  });
 });

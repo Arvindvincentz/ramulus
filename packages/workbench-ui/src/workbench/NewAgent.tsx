@@ -2,6 +2,7 @@
 // issues agent.create and turns this tab into the Agent's conversation in place.
 import "./new-agent-orchestration.css";
 import {
+  type AccountPool,
   type AgentProfile,
   type BuiltinSkillsPolicy,
   builtinSkillsPoliciesEqual,
@@ -143,6 +144,7 @@ function firstPromptFromSubmission(submission: DraftSubmission | undefined, tabK
 const EMPTY_PROFILES: readonly AgentProfile[] = [];
 const EMPTY_CREDS: readonly HostCredential[] = [];
 const EMPTY_BINDINGS: readonly ExecutorBinding[] = [];
+const EMPTY_POOLS: readonly AccountPool[] = [];
 
 export function NewAgentDraft({
   tabKey,
@@ -189,6 +191,7 @@ export function NewAgentDraft({
   const agentProfiles = useHostTree((s) => s.agentProfiles ?? EMPTY_PROFILES);
   const vaultCredentials = useHostTree((s) => s.vaultCredentials ?? EMPTY_CREDS);
   const executorBindings = useHostTree((s) => s.executorBindings ?? EMPTY_BINDINGS);
+  const accountPools = useHostTree((s) => s.accountPools ?? EMPTY_POOLS);
   const [authOverride, setAuthOverride] = useState<{
     executor: string;
     target: Exclude<ExecutorBindingTarget, { kind: "native_default" }>;
@@ -929,13 +932,19 @@ export function NewAgentDraft({
         let authChip: ReactNode = null;
         if (rawExec) {
           const activeExec = executors.find((e) => rawExecutorKey(e.id) === rawExec);
+          const matchingPools = accountPools.filter((p) => p.executor === rawExec);
           const matchingProfiles = agentProfiles.filter((p) => p.executor === rawExec);
           const matchingCreds = vaultCredentials.filter((c) =>
             isExecutorCompatibleWithProvider(rawExec, c.provider, c.kind),
           );
           const nativeAccounts =
             activeExec?.auth?.canSwitchAccount && activeExec.auth.accounts.length > 1 ? activeExec.auth.accounts : [];
-          if (matchingProfiles.length > 0 || matchingCreds.length > 0 || nativeAccounts.length > 0) {
+          if (
+            matchingPools.length > 0 ||
+            matchingProfiles.length > 0 ||
+            matchingCreds.length > 0 ||
+            nativeAccounts.length > 0
+          ) {
             const activeOverride = authOverride?.executor === rawExec ? authOverride : null;
             const execBindings = executorBindings.filter((b) => b.executor === rawExec);
             const effBinding =
@@ -954,6 +963,10 @@ export function NewAgentDraft({
               const profId = effBinding.target.profileId;
               const prof = agentProfiles.find((p) => p.id === profId);
               if (prof) defaultDetail = prof.name;
+            } else if (effBinding?.target.kind === "account_pool") {
+              const poolId = effBinding.target.poolId;
+              const pool = accountPools.find((p) => p.id === poolId);
+              if (pool) defaultDetail = t("newAgent.authOverridePool", { name: pool.name });
             }
             const wsSourceKey = ws ? (api.host.directory?.sourceForWorkspace(ws.id)?.key ?? "local") : "local";
             const targetClient = api.host.directory?.clientForHost?.(wsSourceKey) ?? api.host.client;
@@ -1004,6 +1017,23 @@ export function NewAgentDraft({
                             }),
                           ]
                         : []),
+                      ...(matchingPools.length ? [{ sep: true as const }] : []),
+                      ...matchingPools.map((pool) => {
+                        const label = t("newAgent.authOverridePool", { name: pool.name });
+                        return {
+                          label,
+                          sub: t("accounts.poolMemberCount", { count: pool.members.length }),
+                          icon: "bolt" as const,
+                          checked:
+                            activeOverride?.target.kind === "account_pool" && activeOverride.target.poolId === pool.id,
+                          run: () =>
+                            setAuthOverride({
+                              executor: rawExec,
+                              target: { kind: "account_pool", poolId: pool.id },
+                              label,
+                            }),
+                        };
+                      }),
                       ...(matchingProfiles.length ? [{ sep: true as const }] : []),
                       ...matchingProfiles.map((p) => {
                         const sub = p.lastAccountSummary?.email ?? p.lastAccountSummary?.displayName ?? null;

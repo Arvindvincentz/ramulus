@@ -5,6 +5,7 @@ import {
   CarriedContextBundle,
   type CompanionStreamPhase,
   type CompanionTraceStreamEvent,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   type HostEvent,
   type ItemKind,
@@ -130,6 +131,8 @@ describe("fixture client", () => {
       | WorkspaceChangesStreamEvent
       | HistoryIndexStreamEvent
       | McpOAuthStreamEvent
+      | GitCloneProgressEvent
+      | { type: "worktree.discovery.updated"; projectIds: string[]; repoKey?: string | null | undefined; at: number }
     )[] = [];
     const reader = (async () => {
       for await (const e of client.observe(0, abort.signal)) seen.push(e);

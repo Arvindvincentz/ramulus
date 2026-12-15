@@ -25,7 +25,6 @@ const REQUIRED_README_PAIRS: readonly [string, string][] = [
   ["packages/agents/README.md", "packages/agents/README.zh-CN.md"],
   ["packages/client/README.md", "packages/client/README.zh-CN.md"],
   ["packages/core/README.md", "packages/core/README.zh-CN.md"],
-  ["packages/documents/README.md", "packages/documents/README.zh-CN.md"],
   ["packages/engine/README.md", "packages/engine/README.zh-CN.md"],
   ["packages/extensions/README.md", "packages/extensions/README.zh-CN.md"],
   ["packages/host-service/README.md", "packages/host-service/README.zh-CN.md"],

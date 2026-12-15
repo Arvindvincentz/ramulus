@@ -78,6 +78,7 @@ import { HostChip, useWorkspaceHostSource } from "./HostChip.tsx";
 import { agentKey, diffKey, goalKey, graphKey, wtDiffKey } from "./keys.ts";
 import {
   buildAgentAuthMenuItems,
+  EMPTY_ACCOUNT_POOLS,
   EMPTY_AGENT_PROFILES,
   EMPTY_EXECUTOR_BINDINGS,
   EMPTY_VAULT_CREDENTIALS,
@@ -2439,6 +2440,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const hostBindings = useVisibleHostTree(
     (s) => api.host.directory?.hostState?.(hostKey)?.executorBindings ?? s.executorBindings ?? EMPTY_EXECUTOR_BINDINGS,
   );
+  const hostPools = useVisibleHostTree(
+    (s) => api.host.directory?.hostState?.(hostKey)?.accountPools ?? s.accountPools ?? EMPTY_ACCOUNT_POOLS,
+  );
   const convAuth = useMemo(
     () =>
       resolveAgentAuth({
@@ -2448,16 +2452,19 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         profiles: hostProfiles,
         credentials: hostCredentials,
         bindings: hostBindings,
+        pools: hostPools,
         hostKey,
         canRun,
         t,
       }),
-    [agent, canRun, exec, hostBindings, hostCredentials, hostKey, hostProfiles, t, ws],
+    [agent, canRun, exec, hostBindings, hostCredentials, hostKey, hostPools, hostProfiles, t, ws],
   );
   const {
     isolatedProfileName,
     customCredential,
     customCredentialLabel,
+    effectivePool,
+    activePoolMemberLabel,
     canSwitch: canSwitchConvAuth,
     billingUrl: authBillingUrl,
   } = convAuth;
@@ -4699,7 +4706,8 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             forkSrc ||
             transfers.length > 0 ||
             isolatedProfileName ||
-            customCredentialLabel ? (
+            customCredentialLabel ||
+            effectivePool ? (
               <div className="conv-lineage">
                 {showThreadHost ? <HostChip source={wsSource} fallbackName={ws?.hostId} showLocal compact /> : null}
                 {parent ? (
@@ -4829,6 +4837,23 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                       <Icon name="key" cls="xs" />
                     )}
                     <span>{customCredentialLabel}</span>
+                    {canSwitchConvAuth ? <Icon name="down" cls="xs" /> : null}
+                  </button>
+                ) : effectivePool ? (
+                  <button
+                    type="button"
+                    className="profile-warn-pill conv-auth-pill"
+                    data-testid="conv-pool-pill"
+                    aria-label={t("conv.authSwitcherAria")}
+                    title={t("conv.authSwitchTitle")}
+                    onClick={(ev) => (canSwitchConvAuth ? openConvAuthMenu(ev.currentTarget) : openAccountsSettings())}
+                  >
+                    <Icon name="bolt" cls="xs" />
+                    <span>
+                      {activePoolMemberLabel
+                        ? t("conv.poolBadge", { member: activePoolMemberLabel, pool: effectivePool.name })
+                        : t("conv.poolBadgeUnleased", { pool: effectivePool.name })}
+                    </span>
                     {canSwitchConvAuth ? <Icon name="down" cls="xs" /> : null}
                   </button>
                 ) : null}

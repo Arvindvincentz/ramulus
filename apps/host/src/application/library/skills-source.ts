@@ -44,7 +44,9 @@ import {
   validatePackageDirectory,
 } from "@ramulus/profile";
 import { newId } from "../../util/ids.ts";
-import type { CommandStore } from "../ports.ts";
+import { expandHomePath } from "../../util/paths.ts";
+import type { GitCloneTracker } from "../../workspace/git-clone.ts";
+import type { CommandStore, GitCloneRunner } from "../ports.ts";
 import {
   computeSkillDirDigest,
   extractSkillMetadataFromDir,
@@ -95,7 +97,7 @@ function parseSkillSource(raw: string): ParsedSource {
     input.startsWith("~") ||
     /^[A-Za-z]:\\/.test(input)
   ) {
-    return { kind: "local_dir", repo: null, ref: "", subpath: "", url: null, localPath: resolve(input) };
+    return { kind: "local_dir", repo: null, ref: "", subpath: "", url: null, localPath: expandHomePath(input) };
   }
   // 2. GitHub URL (https://github.com/owner/repo[/tree/ref/subpath])
   const ghUrl =
@@ -353,6 +355,8 @@ export class SkillsSourceService {
   readonly #now: () => number;
   readonly #getEnv: () => NodeJS.ProcessEnv;
   readonly #skillStore: SkillStoreService | null;
+  readonly #gitClones: GitCloneTracker | null;
+  readonly #cloneRepo: GitCloneRunner | null;
   readonly #marketCache = new Map<string, { at: number; items: Omit<MarketSkillItem, "installedEntryId">[] }>();
   readonly #descCache = new Map<string, { at: number; description: string | null }>();
   readonly #previewCache = new Map<string, { at: number; preview: MarketSkillPreview }>();
@@ -375,11 +379,15 @@ export class SkillsSourceService {
     now: () => number = () => Date.now(),
     env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv),
     skillStore?: SkillStoreService | null,
+    gitClones?: GitCloneTracker | null,
+    cloneRepo?: GitCloneRunner | null,
   ) {
     this.#repo = repo;
     this.#now = now;
     this.#getEnv = typeof env === "function" ? env : () => env ?? process.env;
     this.#skillStore = skillStore ?? null;
+    this.#gitClones = gitClones ?? null;
+    this.#cloneRepo = cloneRepo ?? null;
   }
 
   get lastUpdateReport(): SkillUpdateReport | null {
@@ -939,36 +947,73 @@ export class SkillsSourceService {
     }
   }
 
-  private async cloneToTemp(url: string, ref?: string): Promise<{ dir: string; commit: string | null }> {
+  private async cloneToTemp(
+    url: string,
+    ref?: string,
+    options?: {
+      operationId?: string | undefined;
+      scope?: "library_skill" | "library_package" | undefined;
+      label?: string | undefined;
+      signal?: AbortSignal | undefined;
+    },
+  ): Promise<{ dir: string; commit: string | null }> {
     const dir = mkdtempSync(join(tmpdir(), "ramulus-skill-clone-"));
     const cleanEnv = this.cleanGitEnv();
     const hardenedFlags = ["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false"];
+    const opId = options?.operationId;
+    const handle =
+      opId && this.#gitClones
+        ? this.#gitClones.begin({
+            operationId: opId,
+            scope: options?.scope ?? "library_skill",
+            label: options?.label ?? url,
+            targetPath: null,
+            externalSignal: options?.signal,
+          })
+        : null;
     try {
-      const args = [...hardenedFlags, "clone", "--depth", "1", ...(ref ? ["--branch", ref] : []), url, dir];
-      await execFileAsync("git", args, { env: cleanEnv, timeout: 60_000 }).catch(async (err) => {
-        if (!ref) throw err;
-        // Retry default branch if explicit ref wasn't found (e.g. repo uses master instead of main)
-        rmSync(dir, { recursive: true, force: true });
-        mkdirSync(dir, { recursive: true });
-        await execFileAsync("git", [...hardenedFlags, "clone", "--depth", "1", url, dir], {
-          env: cleanEnv,
-          timeout: 60_000,
-        });
+      if (!this.#cloneRepo) {
+        throw new Error("Git clone runner is not configured for SkillsSourceService");
+      }
+      await this.#cloneRepo({
+        url,
+        targetPath: dir,
+        branch: ref || undefined,
+        depth: 1,
+        gitPrefixArgs: hardenedFlags,
+        env: this.#getEnv(),
+        signal: handle?.signal ?? options?.signal,
+        stallTimeoutMs: 120_000,
+        maxTotalTimeoutMs: 5 * 60_000,
+        cleanTargetOnFailure: true,
+        fallbackToDefaultBranchOnMissingRef: Boolean(ref),
+        onProgress: handle ? (p) => handle.fromParsed(p) : undefined,
       });
+      handle?.update({ phase: "registering", percent: 98, detail: null });
       const rev = await execFileAsync("git", ["-C", dir, "rev-parse", "HEAD"], {
         env: cleanEnv,
         timeout: 10_000,
       }).catch(() => ({ stdout: "" }));
+      handle?.complete();
       return { dir, commit: rev.stdout.trim() || null };
     } catch (err) {
       rmSync(dir, { recursive: true, force: true });
+      const cancelled =
+        (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "git_clone_cancelled") ||
+        Boolean(handle?.signal.aborted || options?.signal?.aborted);
+      handle?.fail(err instanceof Error ? err.message : String(err), cancelled);
       throw err;
     }
   }
 
   async #fetchSourceToCachedDir(
     parsed: ParsedSource,
-    options: { skipCache?: boolean } = {},
+    options: {
+      skipCache?: boolean;
+      operationId?: string | undefined;
+      scope?: "library_skill" | "library_package" | undefined;
+      signal?: AbortSignal | undefined;
+    } = {},
   ): Promise<{ baseRoot: string; commit: string | null; ref: string; cached: boolean }> {
     if (parsed.kind === "local_dir") {
       if (!parsed.localPath || !existsSync(parsed.localPath) || !statSync(parsed.localPath).isDirectory()) {
@@ -982,6 +1027,14 @@ export class SkillsSourceService {
     if (!options.skipCache) {
       const hit = this.#probeCache.get(cacheKey);
       if (hit && hit.expiresAt > this.#now() && existsSync(hit.dir)) {
+        if (options.operationId && this.#gitClones) {
+          const cachedHandle = this.#gitClones.begin({
+            operationId: options.operationId,
+            scope: options.scope ?? "library_skill",
+            label: parsed.repo ?? parsed.url ?? cacheKey,
+          });
+          cachedHandle.complete();
+        }
         return { baseRoot: hit.dir, commit: hit.commit, ref: hit.ref, cached: true };
       }
     }
@@ -991,20 +1044,42 @@ export class SkillsSourceService {
     let resolvedRef = parsed.ref || "main";
 
     if (parsed.kind === "github" && parsed.repo && parsed.subpath) {
+      const sparseHandle =
+        options.operationId && this.#gitClones
+          ? this.#gitClones.begin({
+              operationId: options.operationId,
+              scope: options.scope ?? "library_skill",
+              label: parsed.repo,
+              externalSignal: options.signal,
+            })
+          : null;
+      sparseHandle?.update({ phase: "connecting", percent: 15, detail: `GitHub ${parsed.repo}/${parsed.subpath}` });
       const sparse = await this.#tryFetchGitHubSparse(parsed.repo, resolvedRef, parsed.subpath);
       if (sparse) {
         dir = sparse.dir;
         commit = sparse.commit;
         resolvedRef = sparse.ref;
+        sparseHandle?.complete();
       } else {
+        sparseHandle?.dispose();
         if (!parsed.url) throw new Error("Skill source URL is missing");
-        const cloned = await this.cloneToTemp(parsed.url, parsed.ref);
+        const cloned = await this.cloneToTemp(parsed.url, parsed.ref, {
+          operationId: options.operationId,
+          scope: options.scope,
+          label: parsed.repo ?? parsed.url,
+          signal: options.signal,
+        });
         dir = cloned.dir;
         commit = cloned.commit;
       }
     } else {
       if (!parsed.url) throw new Error("Skill source URL is missing");
-      const cloned = await this.cloneToTemp(parsed.url, parsed.ref);
+      const cloned = await this.cloneToTemp(parsed.url, parsed.ref, {
+        operationId: options.operationId,
+        scope: options.scope,
+        label: parsed.repo ?? parsed.url,
+        signal: options.signal,
+      });
       dir = cloned.dir;
       commit = cloned.commit;
     }
@@ -1022,9 +1097,16 @@ export class SkillsSourceService {
     return { baseRoot: dir, commit, ref: resolvedRef, cached: true };
   }
 
-  async probeSource(rawSource: string): Promise<SkillSourceProbeResult> {
+  async probeSource(
+    rawSource: string,
+    options: { operationId?: string | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<SkillSourceProbeResult> {
     const parsed = parseSkillSource(rawSource);
-    const fetched = await this.#fetchSourceToCachedDir(parsed);
+    const fetched = await this.#fetchSourceToCachedDir(parsed, {
+      operationId: options.operationId,
+      scope: "library_skill",
+      signal: options.signal,
+    });
     const scanRoot =
       parsed.kind !== "local_dir" && parsed.subpath ? join(fetched.baseRoot, parsed.subpath) : fetched.baseRoot;
     if (!existsSync(scanRoot) || !statSync(scanRoot).isDirectory()) {
@@ -1093,6 +1175,8 @@ export class SkillsSourceService {
     skipCache?: boolean;
     /** Allow cross-source same-name coexistence by auto-disambiguating to `<name>-<owner>`. */
     coexistOnConflict?: boolean;
+    operationId?: string | undefined;
+    signal?: AbortSignal | undefined;
   }): Promise<{ installed: Array<{ entryId: string; name: string }>; skipped: string[] }> {
     const parsed = parseSkillSource(options.source);
     const now = this.#now();
@@ -1115,7 +1199,12 @@ export class SkillsSourceService {
       }
     }
 
-    const fetched = await this.#fetchSourceToCachedDir(parsed, options.skipCache ? { skipCache: true } : {});
+    const fetched = await this.#fetchSourceToCachedDir(parsed, {
+      ...(options.skipCache ? { skipCache: true } : {}),
+      operationId: options.operationId,
+      scope: "library_skill",
+      signal: options.signal,
+    });
     const baseRoot = fetched.baseRoot;
     const commit = fetched.commit;
     const resolvedRef = fetched.ref || parsed.ref || "main";
@@ -1573,7 +1662,7 @@ export class SkillsSourceService {
 
   async applyUpdate(
     entryId: string,
-    options: { replaceEdits?: boolean } = {},
+    options: { replaceEdits?: boolean; operationId?: string | undefined; signal?: AbortSignal | undefined } = {},
   ): Promise<{ updated: boolean; reason?: string }> {
     const entry = this.#repo.libraryEntry(entryId);
     if (!entry || entry.resource.kind !== "skill") throw new Error("Skill entry not found");
@@ -1598,6 +1687,8 @@ export class SkillsSourceService {
       replaceExisting: true,
       skipCache: true,
       linkLocal: Boolean(entry.resource.linkedDir),
+      operationId: options.operationId,
+      signal: options.signal,
     });
     return { updated: res.installed.length > 0 };
   }
@@ -1706,10 +1797,19 @@ export class SkillsSourceService {
   /** Probes a GitHub repo, Git URL, or local directory for portable Skill, Profile, and Suite packages. */
   async probePackageSource(
     rawSource: string,
-    options: { kinds?: readonly PackageKind[]; knownProfileNames?: ReadonlySet<string> } = {},
+    options: {
+      kinds?: readonly PackageKind[];
+      knownProfileNames?: ReadonlySet<string>;
+      operationId?: string | undefined;
+      signal?: AbortSignal | undefined;
+    } = {},
   ): Promise<PackageSourceProbeResult> {
     const parsed = parseSkillSource(rawSource);
-    const fetched = await this.#fetchSourceToCachedDir(parsed);
+    const fetched = await this.#fetchSourceToCachedDir(parsed, {
+      operationId: options.operationId,
+      scope: "library_package",
+      signal: options.signal,
+    });
     const scanRoot =
       parsed.kind !== "local_dir" && parsed.subpath ? join(fetched.baseRoot, parsed.subpath) : fetched.baseRoot;
     if (!existsSync(scanRoot) || !statSync(scanRoot).isDirectory()) {
@@ -1822,9 +1922,16 @@ export class SkillsSourceService {
     skipCache?: boolean;
     knownProfileNames?: ReadonlySet<string>;
     knownSkillNames?: ReadonlySet<string>;
+    operationId?: string | undefined;
+    signal?: AbortSignal | undefined;
   }): Promise<PackageSourceInstallResult> {
     const parsed = parseSkillSource(options.source);
-    const fetched = await this.#fetchSourceToCachedDir(parsed, options.skipCache ? { skipCache: true } : {});
+    const fetched = await this.#fetchSourceToCachedDir(parsed, {
+      ...(options.skipCache ? { skipCache: true } : {}),
+      operationId: options.operationId,
+      scope: "library_package",
+      signal: options.signal,
+    });
     const baseRoot = fetched.baseRoot;
     const scanRoot = parsed.kind !== "local_dir" && parsed.subpath ? join(baseRoot, parsed.subpath) : baseRoot;
     if (!existsSync(scanRoot) || !statSync(scanRoot).isDirectory()) {

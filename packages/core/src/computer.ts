@@ -11,7 +11,9 @@ import { boundedNonEmptyString, boundedTrimmedNullableString } from "./text-boun
 /** Magic header bytes `"RMC2"` in big-endian hex (`0x524d4332`), written LE on wire (`32 43 4d 52`). */
 export const COMPUTER_FRAME_MAGIC = 0x524d4332;
 export const COMPUTER_FRAME_VERSION = 1;
+export const COMPUTER_FRAME_VERSION_V2 = 2;
 export const COMPUTER_FRAME_HEADER_BYTES = 32;
+export const COMPUTER_FRAME_HEADER_BYTES_V2 = 64;
 export const COMPUTER_ROI_HEADER_BYTES = 8;
 export const COMPUTER_FRAME_MAX_BYTES = 8 * 1024 * 1024;
 export const COMPUTER_FRAME_MAX_DIMENSION = 4096;
@@ -21,6 +23,9 @@ export const COMPUTER_FRAME_FLAG_LOSSLESS_REFRESH = 1 << 1;
 export const COMPUTER_FRAME_FLAG_ROI_REFRESH = 1 << 2;
 export const COMPUTER_FRAME_FLAG_CONFIG_CHANGE = 1 << 3;
 
+export const COMPUTER_FRAME_EXT_FLAG_CLEAR_DETAIL = 1 << 0;
+export const COMPUTER_FRAME_EXT_FLAG_BROWSER_DYNAMIC = 1 << 1;
+
 export const ComputerFrameCodec = z.enum([
   "h264_annexb",
   "hevc_annexb",
@@ -28,6 +33,7 @@ export const ComputerFrameCodec = z.enum([
   "png_lossless",
   "jpeg",
   "audio_pcm16",
+  "audio_opus",
 ]);
 export type ComputerFrameCodec = z.infer<typeof ComputerFrameCodec>;
 
@@ -38,6 +44,7 @@ const CODEC_TO_ID: Record<ComputerFrameCodec, number> = {
   png_lossless: 3,
   jpeg: 4,
   audio_pcm16: 5,
+  audio_opus: 6,
 };
 
 const ID_TO_CODEC: readonly ComputerFrameCodec[] = [
@@ -47,7 +54,18 @@ const ID_TO_CODEC: readonly ComputerFrameCodec[] = [
   "png_lossless",
   "jpeg",
   "audio_pcm16",
+  "audio_opus",
 ];
+
+export const ComputerRenditionId = z.enum(["primary", "observer", "preview_lite"]);
+export type ComputerRenditionId = z.infer<typeof ComputerRenditionId>;
+const RENDITION_TO_ID: Record<ComputerRenditionId, number> = { primary: 0, observer: 1, preview_lite: 2 };
+const ID_TO_RENDITION: readonly ComputerRenditionId[] = ["primary", "observer", "preview_lite"];
+
+export const ComputerSourceKind = z.enum(["computer", "browser_cdp", "browser_surface"]);
+export type ComputerSourceKind = z.infer<typeof ComputerSourceKind>;
+const SOURCE_KIND_TO_ID: Record<ComputerSourceKind, number> = { computer: 0, browser_cdp: 1, browser_surface: 2 };
+const ID_TO_SOURCE_KIND: readonly ComputerSourceKind[] = ["computer", "browser_cdp", "browser_surface"];
 
 export interface ComputerBinaryFrameMeta {
   version?: number;
@@ -60,6 +78,25 @@ export interface ComputerBinaryFrameMeta {
   payloadLen: number;
   captureTsUs: number;
 }
+
+export interface ComputerBinaryFrameMetaV2 extends ComputerBinaryFrameMeta {
+  version: 2;
+  generation: number;
+  baseFrameSeq: number;
+  regionRev: number;
+  renditionId: ComputerRenditionId;
+  sourceKind: ComputerSourceKind;
+  encodeUs: number;
+  sendQueueUs: number;
+  viewportW: number;
+  viewportH: number;
+  scrollX: number;
+  scrollY: number;
+  zoomX1000: number;
+  extFlags: number;
+}
+
+export type ComputerBinaryFrameMetaAny = (ComputerBinaryFrameMeta & { version: 1 }) | ComputerBinaryFrameMetaV2;
 
 export function encodeComputerFrameHeader(meta: ComputerBinaryFrameMeta): Uint8Array<ArrayBuffer> {
   const version = meta.version ?? COMPUTER_FRAME_VERSION;
@@ -136,6 +173,118 @@ export function decodeComputerFrameHeader(buf: Uint8Array): (ComputerBinaryFrame
     height,
     payloadLen,
     captureTsUs,
+  };
+}
+
+function isAudioFrameCodec(codec: ComputerFrameCodec): boolean {
+  return codec === "audio_pcm16" || codec === "audio_opus";
+}
+
+/** Encode the 64-byte little-endian `RMC2 v2` header matching `ramulus-media-core/src/frame.rs`. */
+export function encodeComputerFrameHeaderV2(
+  meta: Omit<ComputerBinaryFrameMetaV2, "version"> & { version?: 2 },
+): Uint8Array<ArrayBuffer> {
+  if (!isAudioFrameCodec(meta.codec)) {
+    if (!Number.isInteger(meta.width) || meta.width < 1 || meta.width > COMPUTER_FRAME_MAX_DIMENSION) {
+      throw new RangeError(`Invalid computer frame width: ${meta.width}`);
+    }
+    if (!Number.isInteger(meta.height) || meta.height < 1 || meta.height > COMPUTER_FRAME_MAX_DIMENSION) {
+      throw new RangeError(`Invalid computer frame height: ${meta.height}`);
+    }
+  }
+  if (!Number.isInteger(meta.payloadLen) || meta.payloadLen < 0 || meta.payloadLen > COMPUTER_FRAME_MAX_BYTES) {
+    throw new RangeError(`Invalid computer frame payloadLen: ${meta.payloadLen}`);
+  }
+  if (!Number.isSafeInteger(meta.captureTsUs) || meta.captureTsUs < 0) {
+    throw new RangeError(`Invalid computer frame captureTsUs: ${meta.captureTsUs}`);
+  }
+
+  const out = new Uint8Array(new ArrayBuffer(COMPUTER_FRAME_HEADER_BYTES_V2));
+  const view = new DataView(out.buffer);
+  view.setUint32(0, COMPUTER_FRAME_MAGIC, true);
+  view.setUint8(4, COMPUTER_FRAME_VERSION_V2);
+  view.setUint8(5, CODEC_TO_ID[meta.codec]);
+  view.setUint8(6, meta.flags & 0xff);
+  view.setUint8(7, 0);
+  view.setUint32(8, meta.frameSeq >>> 0, true);
+  view.setUint32(12, meta.geometryEpoch >>> 0, true);
+  view.setUint16(16, Math.max(1, meta.width) & 0xffff, true);
+  view.setUint16(18, Math.max(1, meta.height) & 0xffff, true);
+  view.setUint32(20, meta.payloadLen >>> 0, true);
+  view.setBigUint64(24, BigInt(meta.captureTsUs), true);
+  // v2 extension fields 32..64
+  view.setUint32(32, meta.generation >>> 0, true);
+  view.setUint32(36, meta.baseFrameSeq >>> 0, true);
+  view.setUint16(40, meta.regionRev & 0xffff, true);
+  view.setUint8(42, RENDITION_TO_ID[meta.renditionId]);
+  view.setUint8(43, SOURCE_KIND_TO_ID[meta.sourceKind]);
+  view.setUint32(44, meta.encodeUs >>> 0, true);
+  view.setUint32(48, meta.sendQueueUs >>> 0, true);
+  view.setUint16(52, meta.viewportW & 0xffff, true);
+  view.setUint16(54, meta.viewportH & 0xffff, true);
+  view.setUint16(56, meta.scrollX & 0xffff, true);
+  view.setUint16(58, meta.scrollY & 0xffff, true);
+  view.setUint16(60, meta.zoomX1000 & 0xffff, true);
+  view.setUint16(62, meta.extFlags & 0xffff, true);
+  return out;
+}
+
+/** Decode either `RMC2 v1` (32B) or `RMC2 v2` (64B) header. */
+export function decodeComputerFrameHeaderAny(buf: Uint8Array): ComputerBinaryFrameMetaAny | null {
+  if (buf.byteLength < COMPUTER_FRAME_HEADER_BYTES) return null;
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (view.getUint32(0, true) !== COMPUTER_FRAME_MAGIC) return null;
+  const version = view.getUint8(4);
+  if (version === COMPUTER_FRAME_VERSION) {
+    return decodeComputerFrameHeader(buf);
+  }
+  if (version !== COMPUTER_FRAME_VERSION_V2 || buf.byteLength < COMPUTER_FRAME_HEADER_BYTES_V2) {
+    return null;
+  }
+  const codec = ID_TO_CODEC[view.getUint8(5)];
+  if (!codec) return null;
+  const flags = view.getUint8(6);
+  const frameSeq = view.getUint32(8, true);
+  const geometryEpoch = view.getUint32(12, true);
+  const width = view.getUint16(16, true);
+  const height = view.getUint16(18, true);
+  const payloadLen = view.getUint32(20, true);
+  if (
+    (!isAudioFrameCodec(codec) &&
+      (width < 1 || width > COMPUTER_FRAME_MAX_DIMENSION || height < 1 || height > COMPUTER_FRAME_MAX_DIMENSION)) ||
+    payloadLen > COMPUTER_FRAME_MAX_BYTES
+  ) {
+    return null;
+  }
+  const captureTsUs = Number(view.getBigUint64(24, true));
+  if (!Number.isSafeInteger(captureTsUs)) return null;
+  const renditionId = ID_TO_RENDITION[view.getUint8(42)];
+  const sourceKind = ID_TO_SOURCE_KIND[view.getUint8(43)];
+  if (!renditionId || !sourceKind) return null;
+
+  return {
+    version: 2,
+    codec,
+    flags,
+    frameSeq,
+    geometryEpoch,
+    width,
+    height,
+    payloadLen,
+    captureTsUs,
+    generation: view.getUint32(32, true),
+    baseFrameSeq: view.getUint32(36, true),
+    regionRev: view.getUint16(40, true),
+    renditionId,
+    sourceKind,
+    encodeUs: view.getUint32(44, true),
+    sendQueueUs: view.getUint32(48, true),
+    viewportW: view.getUint16(52, true),
+    viewportH: view.getUint16(54, true),
+    scrollX: view.getUint16(56, true),
+    scrollY: view.getUint16(58, true),
+    zoomX1000: view.getUint16(60, true),
+    extFlags: view.getUint16(62, true),
   };
 }
 
@@ -624,6 +773,82 @@ export const ComputerStreamPipelineStats = z.object({
 });
 export type ComputerStreamPipelineStats = z.infer<typeof ComputerStreamPipelineStats>;
 
+export const ComputerLimiterReason = z.enum([
+  "none",
+  "network_bwe",
+  "encoder_budget",
+  "decoder_backlog",
+  "display_hz",
+  "quota_lite",
+]);
+export type ComputerLimiterReason = z.infer<typeof ComputerLimiterReason>;
+
+export const ComputerStageTimingsUs = z.object({
+  captureWaitUs: z.number().nonnegative(),
+  encodeUs: z.number().nonnegative(),
+  sendQueueUs: z.number().nonnegative(),
+  pacingDelayUs: z.number().nonnegative(),
+  networkRttUs: z.number().nonnegative(),
+  jitterBufferUs: z.number().nonnegative(),
+  decodeUs: z.number().nonnegative(),
+  presentWaitUs: z.number().nonnegative(),
+});
+export type ComputerStageTimingsUs = z.infer<typeof ComputerStageTimingsUs>;
+
+export const ComputerSubscriberTelemetry = z.object({
+  subscriberId: z.string(),
+  transport: z.string(),
+  renditionId: ComputerRenditionId,
+  fps: z.number().nonnegative(),
+  bweBps: z.number().nonnegative(),
+  actualBitrateBps: z.number().nonnegative(),
+  rttUs: z.number().nonnegative(),
+  baselineRttUs: z.number().nonnegative(),
+  lossPct: z.number().nonnegative(),
+  nackCount: z.number().int().nonnegative(),
+  pliCount: z.number().int().nonnegative(),
+  droppedFrames: z.number().int().nonnegative(),
+  freezeCount: z.number().int().nonnegative(),
+  queueAgeMs: z.number().int().nonnegative(),
+  limiterReason: ComputerLimiterReason,
+  stages: ComputerStageTimingsUs,
+});
+export type ComputerSubscriberTelemetry = z.infer<typeof ComputerSubscriberTelemetry>;
+
+export const ComputerDirectMediaCandidate = z.object({
+  kind: z.enum(["loopback", "lan", "tailscale"]),
+  url: z.string().min(1),
+});
+export type ComputerDirectMediaCandidate = z.infer<typeof ComputerDirectMediaCandidate>;
+
+export const ComputerControlBatchItem = z.object({
+  seq: z.number().int().nonnegative(),
+  leaseId: z.string().min(1),
+  preserveHostPointer: z.boolean().optional(),
+  action: ComputerInputAction,
+});
+export type ComputerControlBatchItem = z.infer<typeof ComputerControlBatchItem>;
+
+export const ComputerControlBatchRequest = z.object({
+  items: z.array(ComputerControlBatchItem).min(1).max(16),
+});
+export type ComputerControlBatchRequest = z.infer<typeof ComputerControlBatchRequest>;
+
+export const ComputerControlBatchResult = z.object({
+  results: z.array(
+    z.object({
+      seq: z.number().int().nonnegative(),
+      outcome: z.discriminatedUnion("ok", [
+        z.object({ ok: z.literal(true) }),
+        z.object({ ok: z.literal(false), code: z.string(), message: z.string() }),
+      ]),
+    }),
+  ),
+  lastAppliedSeq: z.number().int().nonnegative().nullable(),
+  abortedAtSeq: z.number().int().nonnegative().nullable(),
+});
+export type ComputerControlBatchResult = z.infer<typeof ComputerControlBatchResult>;
+
 export const ComputerControlEnvelope = z.discriminatedUnion("type", [
   z.object({ type: z.literal("stream.ping"), id: z.number().int().nonnegative() }),
   z.object({ type: z.literal("stream.pong"), id: z.number().int().nonnegative() }),
@@ -905,10 +1130,12 @@ export const COMPUTER_STREAM_PACKET_CURSOR_POSE = 0x03 as const;
 export const COMPUTER_STREAM_PACKET_AUDIO = 0x04 as const;
 export const COMPUTER_AUDIO_HEADER_BYTES = 16;
 export const COMPUTER_WS_FLOW_PROTOCOL = "ramulus-computer-flow-v1";
+export const COMPUTER_WS_FLOW_PROTOCOL_V2 = "ramulus-computer-flow-v2";
 export const ComputerStreamFrameAck = z.object({
   type: z.literal("stream.frame_ack"),
   frameSeq: z.number().int().min(0).max(0xffffffff),
-  playbackFpsLimit: z.union([z.literal(60), z.literal(90)]).optional(),
+  presentedFrameSeq: z.number().int().min(0).max(0xffffffff).optional(),
+  playbackFpsLimit: z.union([z.literal(60), z.literal(90), z.literal(120)]).optional(),
 });
 export type ComputerStreamFrameAck = z.infer<typeof ComputerStreamFrameAck>;
 export type ComputerStreamPacketType =
@@ -958,7 +1185,7 @@ export function decodeComputerAudioFrame(buf: Uint8Array): ComputerAudioFrame | 
   };
 }
 
-const MAX_STREAM_PACKET_PAYLOAD = COMPUTER_FRAME_MAX_BYTES + COMPUTER_FRAME_HEADER_BYTES;
+const MAX_STREAM_PACKET_PAYLOAD = COMPUTER_FRAME_MAX_BYTES + COMPUTER_FRAME_HEADER_BYTES_V2;
 
 export function encodeComputerStreamPacket(
   packetType: ComputerStreamPacketType,
@@ -1021,6 +1248,7 @@ export const ComputerRoutes = {
   stream: (id: string) => `${session(id)}/stream`,
   streamHttp: (id: string) => `${session(id)}/stream-http`,
   control: (id: string) => `${session(id)}/control`,
+  controlBatch: (id: string) => `${session(id)}/control-batch`,
   webrtcPrepare: (id: string) => `${session(id)}/webrtc/prepare`,
   webrtcOffer: (id: string) => `${session(id)}/webrtc/offer`,
   webrtcIce: (id: string) => `${session(id)}/webrtc/ice`,

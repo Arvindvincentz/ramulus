@@ -1,10 +1,136 @@
-// Shared Repo-Family Worktree telemetry & 3-minute TTL coalesced PR status hooks.
-import type { GitBranchListResult, GitPrStatusResult, Workspace, WorktreeEntry } from "@ramulus/core";
-import { useEffect, useMemo } from "react";
+// Shared Repo-Family Worktree telemetry, fast auto-discovery hook & 3-minute TTL coalesced PR status hooks.
+import {
+  DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+  type GitBranchListResult,
+  type GitPrStatusResult,
+  type ProjectWorktreeDiscovery,
+  type Workspace,
+  type WorktreeDiscoverySnapshot,
+  type WorktreeEntry,
+} from "@ramulus/core";
+import { useCallback, useEffect, useMemo } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 
 const PR_STATUS_TTL_MS = 180_000;
+const WORKTREE_DISCOVERY_STALE_MS = 60_000;
+const WORKTREE_DISCOVERY_TAGS = ["worktreeDiscovery"] as const;
+const EMPTY_PROJECT_DISCOVERY_MAP: ReadonlyMap<string, ProjectWorktreeDiscovery> = new Map();
+
+/**
+ * Shared coalesced Worktree auto-discovery snapshot across Sidebar, ProjectDetail and Right inspector.
+ * Uses a single resource key (`worktreeDiscovery:all`), ETag 304 on the Host, and SSE invalidation.
+ * Never triggers `workspaceWorktrees` or any `git status` subprocesses.
+ */
+export function useWorktreeDiscovery(enabled = true) {
+  const host = useHostStore();
+  const projects = useHostTree((s) => s.projects);
+  const workspaces = useHostTree((s) => s.workspaces);
+  const connection = useHostTree((s) => s.connection);
+  const hostSources = useHostTree((s) => s.hostSources);
+  const worktreeDiscovery = host.client.worktreeDiscovery;
+
+  const hasLiveHost = useMemo(() => {
+    if (hostSources && hostSources.length > 0) {
+      return hostSources.some((src) => src.enabled && src.connection === "live");
+    }
+    return connection === "live";
+  }, [connection, hostSources]);
+
+  const hasGitProject = useMemo(() => {
+    if (!workspaces.length) return false;
+    const personalIds = new Set<string>();
+    for (const p of projects) {
+      if (p.personal) personalIds.add(p.id);
+    }
+    return workspaces.some(
+      (w) =>
+        !w.archived &&
+        !w.unavailable &&
+        !personalIds.has(w.projectId) &&
+        Boolean(w.git?.repoKey || w.git?.gitCommonDir || w.branch !== null),
+    );
+  }, [projects, workspaces]);
+
+  const canRead = Boolean(enabled && hasGitProject && worktreeDiscovery);
+  const resource = useHostResource<WorktreeDiscoverySnapshot>(
+    host,
+    canRead ? "worktreeDiscovery:all" : null,
+    (signal) => {
+      if (!worktreeDiscovery) {
+        return Promise.resolve({
+          settings: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+          projects: [],
+          scannedAt: Date.now(),
+          scanDurationMs: 0,
+        });
+      }
+      return worktreeDiscovery({ signal });
+    },
+    { staleTimeMs: WORKTREE_DISCOVERY_STALE_MS, tags: WORKTREE_DISCOVERY_TAGS, enabled: canRead && hasLiveHost },
+  );
+
+  const byProject = useMemo<ReadonlyMap<string, ProjectWorktreeDiscovery>>(() => {
+    const list = resource.data?.projects;
+    if (!list || list.length === 0) return EMPTY_PROJECT_DISCOVERY_MAP;
+    const map = new Map<string, ProjectWorktreeDiscovery>();
+    for (const item of list) map.set(item.projectId, item);
+    return map;
+  }, [resource.data]);
+
+  const totalCandidates = useMemo(() => {
+    let total = 0;
+    for (const item of byProject.values()) {
+      total += item.candidates.length;
+    }
+    return total;
+  }, [byProject]);
+
+  const forceRefresh = useCallback(
+    async (projectId?: string): Promise<WorktreeDiscoverySnapshot | null> => {
+      if (!worktreeDiscovery) return null;
+      const fresh = await worktreeDiscovery({ ...(projectId ? { projectId } : {}), refresh: true });
+      await resource.refresh(true);
+      return fresh;
+    },
+    [resource.refresh, worktreeDiscovery],
+  );
+
+  return {
+    data: resource.data,
+    settings: resource.data?.settings ?? null,
+    byProject,
+    totalCandidates,
+    loading: resource.loading,
+    refreshing: resource.refreshing,
+    error: resource.error,
+    refresh: resource.refresh,
+    forceRefresh,
+    live: hasLiveHost,
+  };
+}
+
+/** Per-Project slice over the single shared `useWorktreeDiscovery` resource. */
+export function useProjectWorktreeDiscovery(projectId: string | null | undefined, enabled = true) {
+  const all = useWorktreeDiscovery(enabled && Boolean(projectId));
+  const discovery = projectId ? (all.byProject.get(projectId) ?? null) : null;
+  const forceScan = useCallback(async (): Promise<ProjectWorktreeDiscovery | null> => {
+    if (!projectId) return null;
+    const snap = await all.forceRefresh(projectId);
+    return snap?.projects.find((item) => item.projectId === projectId) ?? null;
+  }, [all.forceRefresh, projectId]);
+
+  return {
+    discovery,
+    settings: all.settings,
+    loading: all.loading,
+    refreshing: all.refreshing,
+    error: all.error,
+    refresh: all.refresh,
+    forceScan,
+    live: all.live,
+  };
+}
 
 /** Shared deduplicated Worktree Family inventory (real ahead/behind, dirty count, upstream, cached PR). */
 export function useWorktreeFamilyTelemetry(ws: Workspace | null | undefined, enabled = true) {

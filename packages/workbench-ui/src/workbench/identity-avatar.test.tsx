@@ -458,4 +458,40 @@ describe("Project & Worktree identity avatars", () => {
       client.dispose();
     }
   });
+
+  it("recovers transient GitHub avatar errors immediately on window online event", async () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const fixtureFetch = client.fetchGitHubAvatar!;
+    let attempts = 0;
+    const fetchAvatar = vi.spyOn(client, "fetchGitHubAvatar").mockImplementation(async (owner, opts) => {
+      attempts += 1;
+      if (attempts === 1) return { status: "error", retryAfterMs: 15_000 };
+      return fixtureFetch(owner, opts);
+    });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const api = { host: store } as ShellApi;
+
+    store.start();
+    try {
+      const { container } = render(
+        <ShellContext.Provider value={api}>
+          <EntityAvatar name="Recoverable" githubOwner="ramulus-ai" resourceId="p-recover" />
+        </ShellContext.Provider>,
+      );
+
+      // First attempt hits transient error -> falls back to monogram while unavailable.
+      await waitFor(() => expect(fetchAvatar).toHaveBeenCalledTimes(1));
+      expect(container.querySelector(".eav-mono")).not.toBeNull();
+
+      // Network comes back online -> immediately clears backoff and renders the real GitHub avatar.
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() => expect(container.querySelector(".eav.has-img img")).not.toBeNull());
+      expect(fetchAvatar).toHaveBeenCalledTimes(2);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
 });

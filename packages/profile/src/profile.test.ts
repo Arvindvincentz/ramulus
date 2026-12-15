@@ -372,7 +372,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
         gitBranch: "main",
         isWorktree: false,
         siblingWorktreeCount: 2,
-        activeSpecChangeCount: 2,
+        activeSpecCount: 2,
         planCount: 0,
         peerHostCount: 0,
       },
@@ -387,7 +387,7 @@ describe("resolveAgentAdoption guidance-first L0 & ramulus-env skill routing", (
     expect(res.adoption.l0Bootstrap).toContain("Host Mac-Studio");
     expect(res.adoption.l0Bootstrap).toContain("Workspace ramulus");
     expect(res.adoption.l0Bootstrap).toContain("Git main (+2 sibling worktrees)");
-    expect(res.adoption.l0Bootstrap).toContain("2 active spec changes");
+    expect(res.adoption.l0Bootstrap).toContain("2 active specs");
     expect(res.adoption.l0Bootstrap).not.toContain("plan");
     expect(res.adoption.l0Bootstrap).not.toContain("peer host");
     expect(res.adoption.l0Bootstrap).toContain("ramulus-env");
@@ -1006,7 +1006,7 @@ describe("portable package security & export/import round-trip", () => {
         gitBranch: "feat/very-long-branch-name-for-stress-testing-budget",
         isWorktree: true,
         siblingWorktreeCount: 4,
-        activeSpecChangeCount: 5,
+        activeSpecCount: 5,
         planCount: 4,
         peerHostCount: 3,
       },

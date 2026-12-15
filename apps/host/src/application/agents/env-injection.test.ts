@@ -12,11 +12,10 @@ import { join } from "node:path";
 import {
   Command,
   type ComputerSession,
-  KnowledgeRoutes,
-  type KnowledgeSource,
   type PeerHostSummary,
   type Schedule,
-  type SpecChange,
+  type Spec,
+  SpecRoutes,
   type Workspace,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
@@ -107,22 +106,13 @@ describe("collectWorkspaceEnvContext", () => {
 
     const store: EnvContextStore = {
       workspaces: () => [mainWs, siblingActive, siblingArchived, unrelatedWs],
-      knowledgeSources: (domain) =>
-        (domain === "spec"
-          ? [
-              { id: "ks-1", domain: "spec", workspaceId: mainWs.id, repoKey: null },
-              { id: "ks-2", domain: "spec", workspaceId: siblingActive.id, repoKey: mainWs.git!.repoKey },
-              { id: "ks-other", domain: "spec", workspaceId: unrelatedWs.id, repoKey: unrelatedWs.git!.repoKey },
-            ]
-          : []) as unknown as KnowledgeSource[],
-      specChanges: () =>
+      specs: () =>
         [
-          { id: "sc-1", sourceId: "ks-1", status: "review", segment: "changes", archivedAt: null },
-          { id: "sc-2", sourceId: "ks-2", status: "implementing", segment: "changes", archivedAt: null },
-          { id: "sc-arch", sourceId: "ks-1", status: "archived", segment: "archive", archivedAt: 100 },
-          { id: "sc-abandoned", sourceId: "ks-1", status: "abandoned", segment: "changes", archivedAt: null },
-          { id: "sc-other", sourceId: "ks-other", status: "draft", segment: "changes", archivedAt: null },
-        ] as unknown as SpecChange[],
+          { id: "spc-1", workspaceId: mainWs.id, repoKey: null, status: "active" },
+          { id: "spc-2", workspaceId: siblingActive.id, repoKey: mainWs.git!.repoKey, status: "active" },
+          { id: "spc-arch", workspaceId: mainWs.id, repoKey: null, status: "archived" },
+          { id: "spc-other", workspaceId: unrelatedWs.id, repoKey: unrelatedWs.git!.repoKey, status: "active" },
+        ] as unknown as Spec[],
       peerHosts: () =>
         [
           { hostId: "peer-1", enabled: true },
@@ -150,7 +140,7 @@ describe("collectWorkspaceEnvContext", () => {
       originWorkspaceName: null,
       baseRef: null,
       siblingWorktreeCount: 1,
-      activeSpecChangeCount: 2,
+      activeSpecCount: 2,
       planCount: 1,
       peerHostCount: 1,
       activeTerminalCount: 0,
@@ -174,7 +164,7 @@ describe("collectWorkspaceEnvContext", () => {
       originWorkspaceName: null,
       baseRef: null,
       siblingWorktreeCount: 0,
-      activeSpecChangeCount: 0,
+      activeSpecCount: 0,
       planCount: 0,
       peerHostCount: 0,
       activeTerminalCount: 0,
@@ -256,25 +246,17 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     expect(wtRes.status).toBe("accepted");
     const wtId = wtRes.result!.workspaceId!;
 
-    const specSrc = await send({
-      type: "knowledge.source.mount",
-      commandId: "env-spec-mount",
-      domain: "spec",
-      scope: "global_bound",
+    const specRes = await send({
+      type: "spec.create",
+      commandId: "env-spec-create",
+      scope: "project",
       workspaceId,
-      label: "Demo Spec",
-    });
-    expect(specSrc.status).toBe("accepted");
-    const specSourceId = specSrc.result!.sourceId!;
-    const specCh = await send({
-      type: "spec.change.create",
-      commandId: "env-spec-change",
-      sourceId: specSourceId,
+      storageKind: "managed",
       title: "Add Env Context",
-      mode: "quick",
+      template: "single",
     });
-    expect(specCh.status).toBe("accepted");
-    const changeId = specCh.result!.changeId!;
+    expect(specRes.status).toBe("accepted");
+    const specId = specRes.result!.specId!;
 
     const planRes = await send({
       type: "schedule.create",
@@ -322,7 +304,7 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     expect(adoption?.l0Bootstrap).toContain("Host Studio Host");
     expect(adoption?.l0Bootstrap).toContain("Workspace demo-repo");
     expect(adoption?.l0Bootstrap).toContain("Git main (+1 sibling worktree)");
-    expect(adoption?.l0Bootstrap).toContain("1 active spec change");
+    expect(adoption?.l0Bootstrap).toContain("1 active spec");
     expect(adoption?.l0Bootstrap).toContain("1 plan");
     expect(adoption?.skills.some((s) => s.name === "ramulus-core" && s.source === "builtin")).toBe(true);
     expect(adoption?.skills.some((s) => s.name === "ramulus-computer" && s.source === "builtin")).toBe(true);
@@ -364,7 +346,7 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     expect(wtListRes.status).toBe(200);
 
     // - spec.read endpoint
-    const specListRes = await appFetch(KnowledgeRoutes.specTree(specSourceId), { headers: workerHeaders });
+    const specListRes = await appFetch(SpecRoutes.specFiles(specId), { headers: workerHeaders });
     expect(specListRes.status, await specListRes.clone().text()).toBe(200);
 
     // - computer read endpoints (status / sessions)
@@ -432,10 +414,10 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
         sessionId: "cs-none",
       },
       {
-        type: "spec.change.updateStatus",
-        commandId: "red-spec-approve",
-        changeId,
-        status: "approved",
+        type: "spec.update",
+        commandId: "red-spec-archive",
+        specId,
+        status: "archived",
       },
     ];
     for (const body of redlineCommands) {
@@ -582,40 +564,25 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     const { host, codex, send, workspaceId } = await bootFixture();
 
     // 1. Spec dispatch (`single_agent` -> worktree-worker, `suite_dag` -> coordinator) preserves workspace access.
-    const specSrc = await send({
-      type: "knowledge.source.mount",
-      commandId: "disp-spec-mount",
-      domain: "spec",
+    const spRes = await send({
+      type: "spec.create",
+      commandId: "disp-spec-create",
       scope: "project",
       workspaceId,
-      subPath: "ramulspec",
-      label: "Repo Spec",
-    });
-    expect(specSrc.status).toBe("accepted");
-    const specSourceId = specSrc.result!.sourceId!;
-
-    const chRes = await send({
-      type: "spec.change.create",
-      commandId: "disp-spec-ch",
-      sourceId: specSourceId,
+      storageKind: "in_repo",
+      inRepoSubPath: "specs",
       title: "Dispatch Capabilities",
-      mode: "quick",
+      template: "single",
     });
-    expect(chRes.status).toBe("accepted");
-    const changeId = chRes.result!.changeId!;
-
-    await send({
-      type: "spec.change.updateStatus",
-      commandId: "disp-spec-approve",
-      changeId,
-      status: "approved",
-    });
+    expect(spRes.status).toBe("accepted");
+    const specId = spRes.result!.specId!;
 
     const singleDisp = await send({
-      type: "spec.task.dispatch",
+      type: "spec.dispatch",
       commandId: "disp-single",
-      changeId,
-      mode: "single_agent",
+      specId,
+      mode: "implement",
+      target: "single_agent",
       executor: "codex",
     });
     expect(singleDisp.status).toBe("accepted");
@@ -628,10 +595,11 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     expect(singleAdoption?.l0Bootstrap).toContain("Host Studio Host");
 
     const suiteDisp = await send({
-      type: "spec.task.dispatch",
+      type: "spec.dispatch",
       commandId: "disp-suite",
-      changeId,
-      mode: "suite_dag",
+      specId,
+      mode: "implement",
+      target: "suite_dag",
       suiteName: "parallel-fanout",
       executor: "codex",
     });

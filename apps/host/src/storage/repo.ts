@@ -1,6 +1,8 @@
 // Durable state and the event log. Every state change and the event describing it commit in
 // one transaction; subscribers are notified after the commit.
 import {
+  type AccountPool,
+  type AccountPoolMemberHealth,
   type Agent,
   type AgentPendingPreview,
   type AgentProfile,
@@ -42,13 +44,14 @@ import {
   defaultPermissionPrefs,
   EntityAvatar,
   type ExecutorBinding,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   type HostCompanionDefaults,
   type HostCredential,
   type HostEvent,
   HostPermissionSettings,
+  HostWorktreeDiscoverySettings,
   type Item,
-  type KnowledgeSource,
   type LibraryAdoption,
   type LibraryEntry,
   type LibraryResource,
@@ -64,11 +67,10 @@ import {
   type Receipt,
   type SlashCommandsStreamEvent,
   type SoftwareStreamEvent,
-  type SpecChange,
-  type SpecCommentThread,
-  type SpecTaskLink,
+  type Spec,
   type StreamDelta,
   sanitizeAutoResumeSettings,
+  sanitizeHostWorktreeDiscoverySettings,
   type Turn,
   type TurnUsage,
   toCompanionSummary,
@@ -78,6 +80,7 @@ import {
   type Workspace,
   type WorkspaceChangesStreamEvent,
   WorktreeBootstrapSettings,
+  type WorktreeDiscoveryStreamEvent,
   type WorktreeOperation,
 } from "@ramulus/core";
 import type {
@@ -97,6 +100,7 @@ import { type CorruptRowReporter, safeParseStoredJson, safeParseStoredRow, safeP
 
 const HOST_AUTO_RESUME_KV_KEY = "host.auto_resume";
 const HOST_PERMISSION_SETTINGS_KV_KEY = "host.permission_settings";
+const HOST_WORKTREE_DISCOVERY_KV_KEY = "host.worktree_discovery";
 
 // Host-authoritative policy (`autoResume`) and device-local UI/hardware/notification keys must never
 // persist into cross-device portable `user_preferences`, even if submitted by an older client.
@@ -145,8 +149,10 @@ export type EphemeralEvent =
   | SoftwareStreamEvent
   | SlashCommandsStreamEvent
   | WorkspaceChangesStreamEvent
+  | WorktreeDiscoveryStreamEvent
   | HistoryIndexStreamEvent
   | McpOAuthStreamEvent
+  | GitCloneProgressEvent
   | CompanionStreamPhase
   | CompanionTraceStreamEvent;
 export type Listener = (e: HostEvent | EphemeralEvent) => void;
@@ -264,6 +270,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   private cachedLibrary: LibraryEntry[] | null = null;
   private cachedLibraryById: Map<string, LibraryEntry> | null = null;
   private cachedLibrarySettings: LibrarySettings | null = null;
+  private cachedWorktreeDiscoverySettings: HostWorktreeDiscoverySettings | null = null;
 
   constructor(
     db: Db,
@@ -612,6 +619,22 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const parsed = AutoResumeSettings.parse(settings);
     this.setKv(HOST_AUTO_RESUME_KV_KEY, parsed);
     this.emit({ type: "host.autoResume.updated", settings: parsed });
+    return parsed;
+  }
+
+  worktreeDiscoverySettings(): HostWorktreeDiscoverySettings {
+    if (this.cachedWorktreeDiscoverySettings) return this.cachedWorktreeDiscoverySettings;
+    const stored = this.getKv<unknown>(HOST_WORKTREE_DISCOVERY_KV_KEY);
+    const parsed = sanitizeHostWorktreeDiscoverySettings(stored);
+    this.cachedWorktreeDiscoverySettings = parsed;
+    return parsed;
+  }
+
+  saveWorktreeDiscoverySettings(settings: HostWorktreeDiscoverySettings): HostWorktreeDiscoverySettings {
+    const parsed = sanitizeHostWorktreeDiscoverySettings(HostWorktreeDiscoverySettings.parse(settings));
+    this.setKv(HOST_WORKTREE_DISCOVERY_KV_KEY, parsed);
+    this.cachedWorktreeDiscoverySettings = parsed;
+    this.emit({ type: "host.worktreeDiscovery.updated", settings: parsed });
     return parsed;
   }
 
@@ -979,7 +1002,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     deletedWorkspaceIds: string[];
     deletedAgentIds: string[];
     deletedScheduleIds: string[];
-    deletedKnowledgeSourceIds: string[];
+    deletedSpecIds: string[];
   } {
     const wsRows = this.db
       .stmt<[string], { id: string }>("SELECT id FROM workspaces WHERE project_id = ? ORDER BY created_at DESC")
@@ -987,22 +1010,20 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     const deletedWorkspaceIds: string[] = [];
     const deletedAgentIds: string[] = [];
     const deletedScheduleIds: string[] = [];
-    const deletedKnowledgeSourceIds: string[] = [];
+    const deletedSpecIds: string[] = [];
 
     for (const row of wsRows) {
       const res = this.deleteWorkspace(row.id);
       deletedWorkspaceIds.push(row.id);
       deletedAgentIds.push(...res.deletedAgentIds);
       deletedScheduleIds.push(...res.deletedScheduleIds);
-      deletedKnowledgeSourceIds.push(...res.deletedKnowledgeSourceIds);
+      deletedSpecIds.push(...res.deletedSpecIds);
     }
 
-    const projectKnowledgeRows = this.db
-      .stmt<[string], { id: string }>("SELECT id FROM knowledge_sources WHERE project_id = ?")
-      .all(id);
-    for (const row of projectKnowledgeRows) {
-      this.deleteKnowledgeSource(row.id);
-      deletedKnowledgeSourceIds.push(row.id);
+    const projectSpecRows = this.db.stmt<[string], { id: string }>("SELECT id FROM specs WHERE project_id = ?").all(id);
+    for (const row of projectSpecRows) {
+      this.deleteSpec(row.id);
+      deletedSpecIds.push(row.id);
     }
 
     this.db.stmt<[string]>("DELETE FROM executor_bindings WHERE scope_kind = 'project' AND scope_id = ?").run(id);
@@ -1012,7 +1033,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       deletedWorkspaceIds,
       deletedAgentIds,
       deletedScheduleIds,
-      deletedKnowledgeSourceIds,
+      deletedSpecIds,
     };
   }
 
@@ -1133,7 +1154,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
   deleteWorkspace(id: string): {
     deletedAgentIds: string[];
     deletedScheduleIds: string[];
-    deletedKnowledgeSourceIds: string[];
+    deletedSpecIds: string[];
   } {
     const agentRows = this.db.stmt<[string], { id: string }>("SELECT id FROM agents WHERE workspace_id = ?").all(id);
     const deletedAgentIds = agentRows.map((r) => r.id);
@@ -1141,10 +1162,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
       .stmt<[string], { id: string }>("SELECT id FROM schedules WHERE workspace_id = ?")
       .all(id);
     const deletedScheduleIds = scheduleRows.map((r) => r.id);
-    const knowledgeRows = this.db
-      .stmt<[string], { id: string }>("SELECT id FROM knowledge_sources WHERE workspace_id = ?")
-      .all(id);
-    const deletedKnowledgeSourceIds = knowledgeRows.map((r) => r.id);
+    const specRows = this.db.stmt<[string], { id: string }>("SELECT id FROM specs WHERE workspace_id = ?").all(id);
+    const deletedSpecIds = specRows.map((r) => r.id);
 
     // 1. Delete work_runs before schedules, turns, agents, and workspace (FK order).
     this.db.stmt<[string]>("DELETE FROM work_runs WHERE workspace_id = ?").run(id);
@@ -1192,8 +1211,8 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     }
 
     // 3. Delete workspace-owned records.
-    for (const sourceId of deletedKnowledgeSourceIds) {
-      this.deleteKnowledgeSource(sourceId);
+    for (const specId of deletedSpecIds) {
+      this.deleteSpec(specId);
     }
     this.db.stmt<[string]>("DELETE FROM attachments WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM turn_checkpoints WHERE workspace_id = ?").run(id);
@@ -1204,9 +1223,6 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     this.db.stmt<[string]>("DELETE FROM genui_surfaces WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM executor_bindings WHERE scope_kind = 'workspace' AND scope_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM assignments WHERE json_extract(data, '$.targetWorkspaceId') = ?").run(id);
-    this.db
-      .stmt<[string]>("UPDATE doc_code_anchors SET target_workspace_id = NULL WHERE target_workspace_id = ?")
-      .run(id);
     this.db.stmt<[string]>("UPDATE workspaces SET origin_workspace_id = NULL WHERE origin_workspace_id = ?").run(id);
 
     const r = this.db.stmt<[string]>("DELETE FROM workspaces WHERE id = ?").run(id);
@@ -1216,7 +1232,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     return {
       deletedAgentIds,
       deletedScheduleIds,
-      deletedKnowledgeSourceIds,
+      deletedSpecIds,
     };
   }
 
@@ -2470,31 +2486,17 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     workspaceId: string,
     repoKey: string | null,
   ): {
-    activeSpecChangeCount: number;
+    activeSpecCount: number;
     peerHostCount: number;
   } {
-    const activeSpecChangeCount = repoKey
+    const activeSpecCount = repoKey
       ? (this.db
           .stmt<[string, string], { n: number }>(
-            `SELECT COUNT(*) AS n FROM spec_changes c
-             JOIN knowledge_sources s ON s.id = c.source_id
-             WHERE s.domain = 'spec'
-               AND (s.workspace_id = ? OR s.repo_key = ?)
-               AND c.status NOT IN ('archived', 'abandoned')
-               AND c.segment != 'archive'
-               AND json_extract(c.data, '$.archivedAt') IS NULL`,
+            "SELECT COUNT(*) AS n FROM specs WHERE (workspace_id = ? OR repo_key = ?) AND status = 'active'",
           )
           .get(workspaceId, repoKey)?.n ?? 0)
       : (this.db
-          .stmt<[string], { n: number }>(
-            `SELECT COUNT(*) AS n FROM spec_changes c
-             JOIN knowledge_sources s ON s.id = c.source_id
-             WHERE s.domain = 'spec'
-               AND s.workspace_id = ?
-               AND c.status NOT IN ('archived', 'abandoned')
-               AND c.segment != 'archive'
-               AND json_extract(c.data, '$.archivedAt') IS NULL`,
-          )
+          .stmt<[string], { n: number }>("SELECT COUNT(*) AS n FROM specs WHERE workspace_id = ? AND status = 'active'")
           .get(workspaceId)?.n ?? 0);
 
     const peerHostCount =
@@ -2502,7 +2504,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         .stmt<[], { n: number }>("SELECT COUNT(*) AS n FROM peer_hosts WHERE json_extract(data, '$.enabled') = 1")
         .get()?.n ?? 0;
 
-    return { activeSpecChangeCount, peerHostCount };
+    return { activeSpecCount, peerHostCount };
   }
 
   private normalizeAgent(agent: Agent): Agent {
@@ -3850,7 +3852,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     return this.parseRow<AgentProfile>(row, "agent_profiles");
   }
 
-  saveAgentProfile(profile: AgentProfile) {
+  saveAgentProfile(profile: AgentProfile, opts: { emit?: boolean } = {}) {
     this.db
       .stmt<[string, string, string, number, number]>(
         `INSERT INTO agent_profiles (id, executor, data, created_at, updated_at)
@@ -3858,12 +3860,20 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
          ON CONFLICT(id) DO UPDATE SET executor = excluded.executor, data = excluded.data, updated_at = excluded.updated_at`,
       )
       .run(profile.id, profile.executor, JSON.stringify(profile), profile.createdAt, profile.updatedAt);
-    this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    if (opts.emit !== false) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
   }
 
-  deleteAgentProfile(id: string) {
+  deleteAgentProfile(id: string, opts: { emit?: boolean } = {}) {
     const r = this.db.stmt<[string]>("DELETE FROM agent_profiles WHERE id = ?").run(id);
-    if (r.changes) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    if (r.changes && opts.emit !== false) this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+  }
+
+  emitProfilesUpdated() {
+    if (this.pending) {
+      this.emit({ type: "profiles.updated", profiles: this.agentProfiles() });
+    } else {
+      this.write(() => this.emit({ type: "profiles.updated", profiles: this.agentProfiles() }));
+    }
   }
 
   // ── executor bindings ──
@@ -3929,208 +3939,261 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     }
   }
 
-  // ── knowledge sources and spec ──
-  knowledgeSources(domain?: "spec"): KnowledgeSource[] {
-    const rows = domain
+  // ── account pools & member cooldown health ──
+  private mapPoolHealthRow(row: {
+    pool_id: string;
+    member_id: string;
+    status: string;
+    cooldown_until: number | null;
+    last_error_code: string | null;
+    last_error_message: string | null;
+    last_rate_limited_at: number | null;
+    consecutive_failures: number;
+    last_used_at: number | null;
+    updated_at: number;
+  }): AccountPoolMemberHealth {
+    const status = row.status === "cooling_down" || row.status === "invalid" ? row.status : ("healthy" as const);
+    return {
+      poolId: row.pool_id,
+      memberId: row.member_id,
+      status,
+      cooldownUntil: row.cooldown_until ?? null,
+      lastErrorCode: row.last_error_code ?? null,
+      lastErrorMessage: row.last_error_message ?? null,
+      lastRateLimitedAt: row.last_rate_limited_at ?? null,
+      consecutiveFailures: row.consecutive_failures ?? 0,
+      lastUsedAt: row.last_used_at ?? null,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  private allPoolHealthByPool(): Map<string, Record<string, AccountPoolMemberHealth>> {
+    const rows = this.db
+      .stmt<
+        [],
+        {
+          pool_id: string;
+          member_id: string;
+          status: string;
+          cooldown_until: number | null;
+          last_error_code: string | null;
+          last_error_message: string | null;
+          last_rate_limited_at: number | null;
+          consecutive_failures: number;
+          last_used_at: number | null;
+          updated_at: number;
+        }
+      >(
+        `SELECT pool_id, member_id, status, cooldown_until, last_error_code, last_error_message,
+                last_rate_limited_at, consecutive_failures, last_used_at, updated_at
+         FROM account_pool_member_health`,
+      )
+      .all();
+    const byPool = new Map<string, Record<string, AccountPoolMemberHealth>>();
+    for (const row of rows) {
+      const h = this.mapPoolHealthRow(row);
+      const bucket = byPool.get(h.poolId) ?? {};
+      bucket[h.memberId] = h;
+      byPool.set(h.poolId, bucket);
+    }
+    return byPool;
+  }
+
+  accountPoolHealth(poolId: string): Record<string, AccountPoolMemberHealth> {
+    const rows = this.db
+      .stmt<
+        [string],
+        {
+          pool_id: string;
+          member_id: string;
+          status: string;
+          cooldown_until: number | null;
+          last_error_code: string | null;
+          last_error_message: string | null;
+          last_rate_limited_at: number | null;
+          consecutive_failures: number;
+          last_used_at: number | null;
+          updated_at: number;
+        }
+      >(
+        `SELECT pool_id, member_id, status, cooldown_until, last_error_code, last_error_message,
+                last_rate_limited_at, consecutive_failures, last_used_at, updated_at
+         FROM account_pool_member_health WHERE pool_id = ?`,
+      )
+      .all(poolId);
+    const out: Record<string, AccountPoolMemberHealth> = {};
+    for (const row of rows) {
+      const h = this.mapPoolHealthRow(row);
+      out[h.memberId] = h;
+    }
+    return out;
+  }
+
+  accountPools(executor?: string): AccountPool[] {
+    const rows = executor
       ? this.db
-          .stmt<[string], DataRow>("SELECT data FROM knowledge_sources WHERE domain = ? ORDER BY created_at, id")
-          .all(domain)
-      : this.db.stmt<[], DataRow>("SELECT data FROM knowledge_sources ORDER BY created_at, id").all();
-    return this.parseRows<KnowledgeSource>(rows, "knowledge_sources");
+          .stmt<[string], DataRow>("SELECT data FROM account_pools WHERE executor = ? ORDER BY created_at, id")
+          .all(executor)
+      : this.db.stmt<[], DataRow>("SELECT data FROM account_pools ORDER BY created_at, id").all();
+    const pools = this.parseRows<AccountPool>(rows, "account_pools");
+    if (pools.length === 0) return pools;
+    const healthByPool = this.allPoolHealthByPool();
+    return pools.map((p) => ({ ...p, health: healthByPool.get(p.id) ?? {} }));
   }
 
-  knowledgeSource(id: string): KnowledgeSource | null {
-    const row = this.db.stmt<[string], DataRow>("SELECT data FROM knowledge_sources WHERE id = ?").get(id);
-    return this.parseRow<KnowledgeSource>(row, "knowledge_sources");
+  accountPool(id: string): AccountPool | null {
+    const row = this.db.stmt<[string], DataRow>("SELECT data FROM account_pools WHERE id = ?").get(id);
+    const pool = this.parseRow<AccountPool>(row, "account_pools");
+    if (!pool) return null;
+    return { ...pool, health: this.accountPoolHealth(pool.id) };
   }
 
-  saveKnowledgeSource(source: KnowledgeSource) {
+  saveAccountPool(pool: AccountPool) {
+    const { health: _health, ...stored } = pool;
+    this.db
+      .stmt<[string, string, string, number, number]>(
+        `INSERT INTO account_pools (id, executor, data, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET executor = excluded.executor, data = excluded.data, updated_at = excluded.updated_at`,
+      )
+      .run(pool.id, pool.executor, JSON.stringify(stored), pool.createdAt, pool.updatedAt);
+    // Prune health rows for removed members.
+    const validIds = new Set(pool.members.map((m) => m.id));
+    for (const existingId of Object.keys(this.accountPoolHealth(pool.id))) {
+      if (!validIds.has(existingId)) {
+        this.db
+          .stmt<[string, string]>("DELETE FROM account_pool_member_health WHERE pool_id = ? AND member_id = ?")
+          .run(pool.id, existingId);
+      }
+    }
+    this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  deleteAccountPool(id: string) {
+    const r = this.db.stmt<[string]>("DELETE FROM account_pools WHERE id = ?").run(id);
+    if (r.changes) this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  saveAccountPoolMemberHealth(health: AccountPoolMemberHealth, opts: { emit?: boolean } = {}) {
     this.db
       .stmt<
         [
           string,
           string,
           string,
-          string,
+          number | null,
           string | null,
           string | null,
-          string | null,
-          string,
-          string,
+          number | null,
           number,
+          number | null,
+          number,
+        ]
+      >(
+        `INSERT INTO account_pool_member_health (
+           pool_id, member_id, status, cooldown_until, last_error_code, last_error_message,
+           last_rate_limited_at, consecutive_failures, last_used_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(pool_id, member_id) DO UPDATE SET
+           status = excluded.status,
+           cooldown_until = excluded.cooldown_until,
+           last_error_code = excluded.last_error_code,
+           last_error_message = excluded.last_error_message,
+           last_rate_limited_at = excluded.last_rate_limited_at,
+           consecutive_failures = excluded.consecutive_failures,
+           last_used_at = excluded.last_used_at,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        health.poolId,
+        health.memberId,
+        health.status,
+        health.cooldownUntil,
+        health.lastErrorCode,
+        health.lastErrorMessage,
+        health.lastRateLimitedAt,
+        health.consecutiveFailures,
+        health.lastUsedAt,
+        health.updatedAt,
+      );
+    if (opts.emit !== false) {
+      this.emit({ type: "pools.updated", pools: this.accountPools() });
+    }
+  }
+
+  clearAccountPoolMemberHealth(poolId: string, memberId: string) {
+    const r = this.db
+      .stmt<[string, string]>("DELETE FROM account_pool_member_health WHERE pool_id = ? AND member_id = ?")
+      .run(poolId, memberId);
+    if (r.changes) this.emit({ type: "pools.updated", pools: this.accountPools() });
+  }
+
+  emitAccountPoolsUpdated() {
+    if (this.pending) {
+      this.emit({ type: "pools.updated", pools: this.accountPools() });
+    } else {
+      this.write(() => this.emit({ type: "pools.updated", pools: this.accountPools() }));
+    }
+  }
+
+  // ── specs (1 durable table; disk Markdown is source of truth) ──
+  specs(): Spec[] {
+    const rows = this.db.stmt<[], DataRow>("SELECT data FROM specs ORDER BY updated_at DESC, id").all();
+    return this.parseRows<Spec>(rows, "specs");
+  }
+
+  spec(id: string): Spec | null {
+    const row = this.db.stmt<[string], DataRow>("SELECT data FROM specs WHERE id = ?").get(id);
+    return this.parseRow<Spec>(row, "specs");
+  }
+
+  saveSpec(spec: Spec) {
+    this.db
+      .stmt<
+        [
+          string,
+          string,
+          string | null,
+          string | null,
+          string | null,
+          string,
+          string,
+          string,
+          string,
+          string,
           number,
           string,
         ]
       >(
-        `INSERT INTO knowledge_sources
-          (id, domain, scope, host_id, project_id, workspace_id, repo_key, root_path, label, created_at, updated_at, data)
+        `INSERT INTO specs
+          (id, scope, project_id, workspace_id, repo_key, storage_kind, root_path, slug, title, status, updated_at, data)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
           scope = excluded.scope, project_id = excluded.project_id, workspace_id = excluded.workspace_id,
-          repo_key = excluded.repo_key, root_path = excluded.root_path, label = excluded.label,
+          repo_key = excluded.repo_key, storage_kind = excluded.storage_kind, root_path = excluded.root_path,
+          slug = excluded.slug, title = excluded.title, status = excluded.status,
           updated_at = excluded.updated_at, data = excluded.data`,
       )
       .run(
-        source.id,
-        source.domain,
-        source.scope,
-        source.hostId,
-        source.projectId,
-        source.workspaceId,
-        source.repoKey,
-        source.rootPath,
-        source.label,
-        source.createdAt,
-        source.updatedAt,
-        JSON.stringify(source),
+        spec.id,
+        spec.scope,
+        spec.projectId,
+        spec.workspaceId,
+        spec.repoKey,
+        spec.storageKind,
+        spec.rootPath,
+        spec.slug,
+        spec.title,
+        spec.status,
+        spec.updatedAt,
+        JSON.stringify(spec),
       );
-    this.emit({ type: "knowledge.source.upserted", source });
+    this.emit({ type: "spec.upserted", spec });
   }
 
-  deleteKnowledgeSource(id: string) {
-    const changes = this.db.stmt<[string], { id: string }>("SELECT id FROM spec_changes WHERE source_id = ?").all(id);
-    const mapped = this.db
-      .stmt<[string], { fts_rowid: number }>("SELECT fts_rowid FROM doc_fts_map WHERE source_id = ?")
-      .all(id);
-    if (mapped.length > 0) {
-      const delRow = this.db.stmt<[number]>("DELETE FROM doc_fts WHERE rowid = ?");
-      for (const row of mapped) delRow.run(row.fts_rowid);
-      this.db.stmt<[string]>("DELETE FROM doc_fts_map WHERE source_id = ?").run(id);
-    } else {
-      this.db.stmt<[string]>("DELETE FROM doc_fts WHERE source_id = ?").run(id);
-    }
-    const r = this.db.stmt<[string]>("DELETE FROM knowledge_sources WHERE id = ?").run(id);
-    if (r.changes) {
-      for (const c of changes) this.emit({ type: "spec.change.removed", changeId: c.id });
-      this.emit({ type: "knowledge.source.removed", sourceId: id });
-    }
-  }
-
-  docIndexUpdated(sourceId: string, docCount: number) {
-    this.emit({ type: "doc.index.updated", sourceId, docCount });
-  }
-
-  specChanges(sourceId?: string): SpecChange[] {
-    const rows = sourceId
-      ? this.db
-          .stmt<[string], DataRow>("SELECT data FROM spec_changes WHERE source_id = ? ORDER BY updated_at DESC, id")
-          .all(sourceId)
-      : this.db.stmt<[], DataRow>("SELECT data FROM spec_changes ORDER BY updated_at DESC, id").all();
-    return this.parseRows<SpecChange>(rows, "spec_changes");
-  }
-
-  specChange(id: string): SpecChange | null {
-    const row = this.db.stmt<[string], DataRow>("SELECT data FROM spec_changes WHERE id = ?").get(id);
-    return this.parseRow<SpecChange>(row, "spec_changes");
-  }
-
-  saveSpecChange(change: SpecChange) {
-    this.db
-      .stmt<[string, string, string, string, string, string, string, number, string]>(
-        `INSERT INTO spec_changes (id, source_id, slug, mode, status, segment, rel_path, updated_at, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-          slug = excluded.slug, mode = excluded.mode, status = excluded.status, segment = excluded.segment,
-          rel_path = excluded.rel_path, updated_at = excluded.updated_at, data = excluded.data`,
-      )
-      .run(
-        change.id,
-        change.sourceId,
-        change.slug,
-        change.mode,
-        change.status,
-        change.segment,
-        change.relPath,
-        change.updatedAt,
-        JSON.stringify(change),
-      );
-    this.emit({ type: "spec.change.upserted", change });
-  }
-
-  deleteSpecChange(id: string) {
-    const r = this.db.stmt<[string]>("DELETE FROM spec_changes WHERE id = ?").run(id);
-    if (r.changes) this.emit({ type: "spec.change.removed", changeId: id });
-  }
-
-  specComments(filter?: { sourceId?: string; relPath?: string; changeId?: string }): SpecCommentThread[] {
-    if (filter?.changeId) {
-      return this.parseRows<SpecCommentThread>(
-        this.db
-          .stmt<[string], DataRow>("SELECT data FROM spec_comments WHERE change_id = ? ORDER BY created_at, id")
-          .all(filter.changeId),
-        "spec_comments",
-      );
-    }
-    if (filter?.sourceId && filter?.relPath) {
-      return this.parseRows<SpecCommentThread>(
-        this.db
-          .stmt<[string, string], DataRow>(
-            "SELECT data FROM spec_comments WHERE source_id = ? AND rel_path = ? ORDER BY created_at, id",
-          )
-          .all(filter.sourceId, filter.relPath),
-        "spec_comments",
-      );
-    }
-    if (filter?.sourceId) {
-      return this.parseRows<SpecCommentThread>(
-        this.db
-          .stmt<[string], DataRow>("SELECT data FROM spec_comments WHERE source_id = ? ORDER BY created_at, id")
-          .all(filter.sourceId),
-        "spec_comments",
-      );
-    }
-    return this.parseRows<SpecCommentThread>(
-      this.db.stmt<[], DataRow>("SELECT data FROM spec_comments ORDER BY created_at, id").all(),
-      "spec_comments",
-    );
-  }
-
-  specComment(id: string): SpecCommentThread | null {
-    const row = this.db.stmt<[string], DataRow>("SELECT data FROM spec_comments WHERE id = ?").get(id);
-    return this.parseRow<SpecCommentThread>(row, "spec_comments");
-  }
-
-  saveSpecComment(thread: SpecCommentThread) {
-    this.db
-      .stmt<[string, string, string, string | null, string, number, number, string]>(
-        `INSERT INTO spec_comments (id, source_id, rel_path, change_id, status, created_at, updated_at, data)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-          rel_path = excluded.rel_path, change_id = excluded.change_id, status = excluded.status,
-          updated_at = excluded.updated_at, data = excluded.data`,
-      )
-      .run(
-        thread.id,
-        thread.sourceId,
-        thread.relPath,
-        thread.changeId,
-        thread.status,
-        thread.createdAt,
-        thread.updatedAt,
-        JSON.stringify(thread),
-      );
-    this.emit({ type: "spec.comment.upserted", thread });
-  }
-
-  specTaskLinks(changeId?: string): SpecTaskLink[] {
-    const rows = changeId
-      ? this.db
-          .stmt<[string], DataRow>("SELECT data FROM spec_task_links WHERE change_id = ? ORDER BY updated_at DESC")
-          .all(changeId)
-      : this.db.stmt<[], DataRow>("SELECT data FROM spec_task_links ORDER BY updated_at DESC").all();
-    return this.parseRows<SpecTaskLink>(rows, "spec_task_links");
-  }
-
-  saveSpecTaskLink(link: SpecTaskLink) {
-    this.db
-      .stmt<[string, string, string, string, number, string]>(
-        `INSERT INTO spec_task_links (id, source_id, change_id, task_key, updated_at, data)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(change_id, task_key) DO UPDATE SET
-          id = excluded.id, updated_at = excluded.updated_at, data = excluded.data`,
-      )
-      .run(link.id, link.sourceId, link.changeId, link.taskKey, link.updatedAt, JSON.stringify(link));
-    this.emit({ type: "spec.task.upserted", task: link });
+  deleteSpec(id: string) {
+    const r = this.db.stmt<[string]>("DELETE FROM specs WHERE id = ?").run(id);
+    if (r.changes) this.emit({ type: "spec.removed", specId: id });
   }
 
   // ── host_kv settings store ──

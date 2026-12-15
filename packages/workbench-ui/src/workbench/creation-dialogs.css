@@ -431,12 +431,95 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.ws-gh-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 200px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.ws-gh-proto {
+  --seg-h: 28px;
+  flex: none;
+  margin: 0;
+  min-inline-size: 0;
+}
+.ws-gh-proto button {
+  padding: 0 9px;
+  font-size: var(--text-micro);
+}
 .ws-gh-search {
   width: auto;
-  flex: 1 1 180px;
-  max-width: 240px;
+  flex: 1 1 140px;
+  max-width: 220px;
   height: 30px;
   font-size: var(--text-caption);
+}
+.ws-recent-parents {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.ws-recent-lbl {
+  font-size: var(--text-micro);
+  color: var(--secondary);
+}
+.ws-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: var(--raised);
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  cursor: pointer;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ws-recent-chip:hover {
+    background: var(--hover);
+    border-color: var(--border);
+    color: var(--text);
+  }
+}
+.ws-recent-chip.is-active {
+  border-color: color-mix(in oklab, var(--brand-accent) 44%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 9%, var(--raised));
+  color: var(--brand-accent);
+}
+.ws-recent-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-glow);
+}
+.ws-clone-fence-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-nav);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 36%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 7%, var(--raised));
+  font-size: var(--text-caption);
+  color: var(--text);
+}
+.ws-clone-fence-bar > .acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ws-bg-clones {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .ws-git-branch-row {

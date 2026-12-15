@@ -31,6 +31,7 @@ import {
 import { HostChip } from "./HostChip.tsx";
 import { openProjectIdentityDialog, openWorkspaceIdentityDialog } from "./IdentityPickerDialog.tsx";
 import { openLinkProjectDialog } from "./LinkProjectDialog.tsx";
+import { ProjectWorktreeDiscoveryCard } from "./WorktreeDiscoveryDialog.tsx";
 import { openWorktreeWizard } from "./WorktreeWizard.tsx";
 
 const EMPTY_SOURCES: readonly HostSourceSummary[] = [];
@@ -552,6 +553,10 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         </div>
       ) : null}
 
+      {!isMultiHostComposite && !project.personal ? (
+        <ProjectWorktreeDiscoveryCard project={project} offline={Boolean(source && source.connection !== "live")} />
+      ) : null}
+
       <h2>
         {t("project.workspaces")} <span className="n">{visibleWorkspaces.length}</span>
       </h2>
@@ -582,6 +587,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
                       <span>{t("project.addWorkspace")}</span>
                     </button>
                   </div>
+                  <ProjectWorktreeDiscoveryCard project={sec.project} offline={offline} />
                   {renderForestList(sec.forest)}
                 </section>
               );

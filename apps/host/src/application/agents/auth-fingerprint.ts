@@ -227,13 +227,14 @@ export function computeAuthSessionFingerprint(input: {
 
 /**
  * Whether an error should immediately close the live child process so the next turn
- * starts fresh and picks up updated credentials, switched accounts, or new gateway routes.
+ * starts fresh and picks up updated credentials, switched accounts, refreshed models, or new gateway routes.
  */
 export function shouldRecycleSessionOnError(code: string): boolean {
   return (
     code === "transport_lost" ||
     code === "session_expired" ||
     code === "protocol_error" ||
+    code === "model_unavailable" ||
     code === "auth_required" ||
     code === "rate_limited" ||
     code === "billing_required" ||

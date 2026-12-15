@@ -26,29 +26,32 @@ import {
   workspaceNameFromPath,
 } from "@ramulus/core";
 import { type ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
+import type { AccountPoolService } from "../agents/account-pools.ts";
 import { type BrowserActor, type BrowserCoordinator, BrowserError } from "../browser/coordinator.ts";
 import { type ComputerActor, type ComputerCoordinator, ComputerError } from "../computer/coordinator.ts";
 import { AttachmentError } from "../storage/attachments.ts";
 import type { ToolOutputStore } from "../storage/tool-outputs.ts";
 import { newId } from "../util/ids.ts";
 import type { AgentAccessService, AgentPrincipal } from "./agents/access.ts";
+import type { AuthResolver } from "./agents/auth-resolver.ts";
 import type { AutoResumeCoordinator } from "./agents/auto-resume.ts";
 import { dispatchWork } from "./agents/dispatch.ts";
 import { collectWorkspaceEnvContext } from "./agents/env-context.ts";
 import { readComposerMemory, resolveSuitePreview } from "./agents/execution-defaults.ts";
-import { executeAgentSwitchExecutor } from "./agents/executor-switch.ts";
+import { executeAgentSwitchAccount, executeAgentSwitchExecutor } from "./agents/executor-switch.ts";
 import type { Executors } from "./agents/executors.ts";
 import { executeAgentFork } from "./agents/fork.ts";
 import type { OrchestrationService } from "./agents/orchestration.ts";
 import { type AgentRuntime, RuntimeError } from "./agents/runtime.ts";
 import { CommandError } from "./command-error.ts";
-import type { KnowledgeCommand, KnowledgeService } from "./knowledge/service.ts";
 import type { LibraryCatalogService } from "./library/catalog.ts";
 import { changeLibrary } from "./library.ts";
 import type { NotificationService } from "./notifications.ts";
 import type { CommandStore, CompanionHostModule, WorkspaceDirectory } from "./ports.ts";
 import type { Scheduler } from "./scheduling/scheduler.ts";
+import type { SpecCommand, SpecService } from "./spec/service.ts";
 import type { WorktreeService } from "./worktree.ts";
+import type { WorktreeDiscoveryService } from "./worktree-discovery.ts";
 
 export { CommandError } from "./command-error.ts";
 
@@ -56,13 +59,16 @@ export interface CommandContext {
   repo: CommandStore;
   executors: Executors;
   runtime: AgentRuntime;
+  accountPools?: AccountPoolService;
+  authResolver?: AuthResolver;
   autoResume?: AutoResumeCoordinator;
   toolOutputs?: ToolOutputStore;
   hostId: string;
   hostName?: string;
   companion?: CompanionHostModule;
-  knowledge?: KnowledgeService;
+  specs?: SpecService;
   worktrees?: WorktreeService;
+  worktreeDiscovery?: WorktreeDiscoveryService;
   orchestration?: OrchestrationService;
   agentAccess?: AgentAccessService;
   computer?: ComputerCoordinator;
@@ -595,8 +601,28 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
     }
     case "worktree.bootstrap.trust":
       return () => need(ctx.worktrees, "Worktree service").trustBootstrap(cmd);
-    case "worktree.adopt":
-      return need(ctx.worktrees, "Worktree service").adoptWorktree(cmd);
+    case "worktree.adopt": {
+      const res = need(ctx.worktrees, "Worktree service").adoptWorktree(cmd);
+      const adoptedPath = res.path;
+      if (adoptedPath) {
+        repo.write(() => ctx.worktreeDiscovery?.unignoreAdoptedPaths([adoptedPath]));
+      }
+      return res;
+    }
+    case "worktree.adoptBatch": {
+      const res = repo.write(() => need(ctx.worktrees, "Worktree service").adoptWorktreeBatch(cmd));
+      if (res.adoptedPaths) {
+        try {
+          const parsedPaths = JSON.parse(res.adoptedPaths) as string[];
+          if (Array.isArray(parsedPaths) && parsedPaths.length > 0) {
+            repo.write(() => ctx.worktreeDiscovery?.unignoreAdoptedPaths(parsedPaths));
+          }
+        } catch {
+          // ignore malformed internal string
+        }
+      }
+      return res;
+    }
     case "worktree.sync":
       return need(ctx.worktrees, "Worktree service").prepareWorktreeSync(
         cmd,
@@ -955,6 +981,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
         permissionMode: cmd.permissionMode,
         ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
         ...(cmd.authBindingOverride !== undefined ? { authBindingOverride: cmd.authBindingOverride } : {}),
+        ...(switchingExecutor || switchingAuth ? { poolLease: null } : {}),
         ...(orchRequested ? { suite: nextSuiteName, profile: nextProfileName } : {}),
         ...(builtinSkillsRequested
           ? { builtinSkills: isAllBuiltinSkillsEnabled(nextBuiltinSkills) ? null : nextBuiltinSkills }
@@ -1102,6 +1129,29 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
           now,
         },
         cmd,
+      );
+    }
+    case "agent.switchAccount": {
+      ctx.autoResume?.onManualActivity(cmd.agentId);
+      if (!ctx.accountPools || !ctx.authResolver) {
+        throw new CommandError("unsupported", "Account pools are unavailable on this Host");
+      }
+      return executeAgentSwitchAccount(
+        {
+          repo,
+          runtime,
+          executors: ctx.executors,
+          accountPools: ctx.accountPools,
+          authResolver: ctx.authResolver,
+          now,
+        },
+        {
+          agentId: cmd.agentId,
+          poolId: cmd.poolId,
+          memberId: cmd.memberId,
+          contextPreset: cmd.contextPreset,
+          skipContext: cmd.skipContext,
+        },
       );
     }
     case "agent.resetNativeSession": {
@@ -1371,34 +1421,19 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       ctx.notifications?.markAllRead({ groupPrefix: `browser.handoff:${cmd.sessionId}:` });
       return { sessionId: session.id, handoffId: session.handoff?.handoffId ?? "" };
     }
-    case "knowledge.source.mount":
-    case "knowledge.source.update":
-    case "knowledge.source.unmount":
-    case "knowledge.source.promote":
-    case "knowledge.source.reindex":
-    case "knowledge.history.rollback":
-    case "spec.change.create":
-    case "spec.change.updateStatus":
-    case "spec.change.upgradeMode":
-    case "spec.doc.save":
-    case "spec.comment.add":
-    case "spec.comment.reply":
-    case "spec.comment.resolve":
-    case "spec.reviseWithAgent":
+    case "spec.create":
+    case "spec.update":
+    case "spec.delete":
     case "spec.task.toggle":
-    case "spec.task.dispatch":
-    case "spec.change.archive": {
-      const knowledge = need(ctx.knowledge, "Knowledge service");
+    case "spec.dispatch":
+    case "spec.verify.record": {
+      const specs = need(ctx.specs, "Spec service");
       const actor = ctx.authority?.agentPrincipal
         ? { kind: "agent" as const, agentPrincipal: ctx.authority.agentPrincipal }
         : ctx.authority?.companionPrincipal
-          ? {
-              kind: "agent" as const,
-              agentPrincipal: null,
-              label: `Companion (${ctx.authority.companionPrincipal.companionId})`,
-            }
+          ? { kind: "agent" as const, agentPrincipal: null }
           : { kind: "operator" as const };
-      return knowledge.applyCommand(cmd as KnowledgeCommand, actor);
+      return specs.applyCommand(cmd as SpecCommand, actor);
     }
   }
 }
@@ -1933,7 +1968,7 @@ function deleteProjectCascade(ctx: CommandContext, cmd: CommandOf<"project.delet
           deletedWorkspaceIds: [] as string[],
           deletedAgentIds: [] as string[],
           deletedScheduleIds: [] as string[],
-          deletedKnowledgeSourceIds: [] as string[],
+          deletedSpecIds: [] as string[],
         };
       }
       const latestWs = repo.workspaces().filter((w) => w.projectId === p.id);

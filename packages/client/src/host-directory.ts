@@ -39,11 +39,13 @@ import {
   type ComputerSession,
   type ConversationSearchResponse,
   type CrossAgentQuestion,
+  DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   type DeviceAccessScope,
   type DeviceCapability,
   type DeviceGrant,
   type ExecutorId,
   type ExecutorInfo,
+  type GitCloneProgressEvent,
   type GraphDag,
   type GraphImpact,
   type GraphLineage,
@@ -60,10 +62,12 @@ import {
   type HostBindingsDocument,
   type HostCapacitySnapshot,
   type HostPermissionSettings,
+  type HostWorktreeDiscoverySettings,
+  type HostWorktreeDiscoverySettingsUpdate,
   type Item,
   isCompanionFsWorkspaceId,
   isHostFsWorkspaceId,
-  type KnowledgeSource,
+  isSpecFsWorkspaceId,
   type NativeRef,
   type NotificationClearInput,
   type NotificationListResponse,
@@ -71,6 +75,7 @@ import {
   type NotificationRecord,
   type PendingNativeFork,
   type Project,
+  type ProjectWorktreeDiscovery,
   type PushTokenRegistration,
   parseCloudHostRoutes,
   parseHistoryQuery,
@@ -86,7 +91,7 @@ import {
   resolveProjectGitHub,
   type Schedule,
   type SlashCommand,
-  type SpecChange,
+  type Spec,
   type StepUpPendingChallenge,
   type StepUpStartResult,
   type StepUpStatus,
@@ -97,6 +102,7 @@ import {
   type Turn,
   type UserPreferencesDocument,
   type Workspace,
+  type WorktreeDiscoverySnapshot,
   type WorktreeEntry,
 } from "@ramulus/core";
 import type { BrowserClient } from "./browser-client.ts";
@@ -156,6 +162,7 @@ import {
   RELAY_STALE_IDLE_MS,
   retainConversationLayout,
 } from "./store.ts";
+import { connectTerminalSession } from "./terminal-socket.ts";
 import type { WorkspaceFileIndex, WorkspaceFilesInvalidatedListener } from "./workspace-files.ts";
 
 type RemoteTransport = ReturnType<typeof createRemoteHostConnection>;
@@ -608,6 +615,16 @@ function mapResourceFields(
           ),
         ];
       }
+      if (key === "items" && Array.isArray(field)) {
+        return [
+          key,
+          field.map((item) =>
+            item !== null && typeof item === "object" && !Array.isArray(item)
+              ? mapResourceFields(item as Record<string, unknown>, map)
+              : item,
+          ),
+        ];
+      }
       if (
         (key === "spec" ||
           key === "target" ||
@@ -663,7 +680,7 @@ export function createHostDirectoryStore(
     if (colon > 0 && colon < prefixOrTag.length - 1) {
       const prefix = prefixOrTag.slice(0, colon);
       const rest = prefixOrTag.slice(colon + 1);
-      if (prefix !== "vault" && !(prefix === "knowledge" && rest.startsWith("history:"))) {
+      if (prefix !== "vault") {
         const src = sourceId(entry.store.getState(), entry.binding);
         if (src) {
           // Scope only the resource-ID segment between the first and second `:` so trailing `:` prefixes
@@ -823,12 +840,14 @@ export function createHostDirectoryStore(
   const memoReports = createMemo<AgentReport[]>();
   const memoCrossQuestions = createMemo<CrossAgentQuestion[]>();
   const memoWorktreeOps = createMemo<NonNullable<HostState["worktreeOps"]>>();
+  const memoGitCloneProgress = createMemo<Readonly<Record<string, GitCloneProgressEvent>>>();
   const memoCompanions = createMemo<readonly CompanionSummary[]>();
   const memoCompanionsByHost = createMemo<Readonly<Record<string, readonly CompanionSummary[]>>>();
   const memoCapacityByHost = createMemo<Readonly<Record<string, HostCapacitySnapshot | null>>>();
   const memoUserPrefsByHost = createMemo<Readonly<Record<string, UserPreferencesDocument | null>>>();
   const memoPermissionSettingsByHost = createMemo<Readonly<Record<string, HostPermissionSettings | undefined>>>();
   const memoAutoResumeByHost = createMemo<Readonly<Record<string, AutoResumeSettings | undefined>>>();
+  const memoWorktreeDiscoveryByHost = createMemo<Readonly<Record<string, HostWorktreeDiscoverySettings | undefined>>>();
   const refreshedCapacityByHost = new Map<string, HostCapacitySnapshot>();
   let refreshedCapacityVersion = 0;
   const memoCompanionConfigs = createMemo<Readonly<Record<string, CompanionInstanceConfig>>>();
@@ -848,8 +867,7 @@ export function createHostDirectoryStore(
   const memoCompanionOutbox = createMemo<Readonly<Record<string, readonly CompanionOutboxItem[]>>>();
   const memoCompanionDrafts = createMemo<Readonly<Record<string, CompanionLocalDraft>>>();
   const memoCompanionHotMemory = createMemo<Readonly<Record<string, CachedCompanionHotMemoryRecord>>>();
-  const memoKnowledgeSources = createMemo<KnowledgeSource[]>();
-  const memoSpecChanges = createMemo<SpecChange[]>();
+  const memoSpecs = createMemo<Spec[]>();
   const memoNotifications = createMemo<NotificationRecord[]>();
   const memoPendingPreviews = createMemo<Readonly<Record<string, AgentPendingPreview>>>();
   const memoComputerSessions = createMemo<ComputerSession[]>();
@@ -859,6 +877,7 @@ export function createHostDirectoryStore(
   const memoVaultCredentials = createMemo<HostState["vaultCredentials"]>();
   const memoAgentProfiles = createMemo<HostState["agentProfiles"]>();
   const memoExecutorBindings = createMemo<HostState["executorBindings"]>();
+  const memoAccountPools = createMemo<HostState["accountPools"]>();
   const memoAgentSoftware = createMemo<HostState["agentSoftware"]>();
   const memoAgentSoftwareLogs = createMemo<HostState["agentSoftwareLogs"]>();
   const memoCapacity = createMemo<HostState["capacity"]>();
@@ -1615,30 +1634,19 @@ export function createHostDirectoryStore(
         cached && old?.browserSessions === raw.browserSessions
           ? (cached.browserSessions ?? [])
           : (raw.browserSessions ?? []).map((sess) => scopeBrowserSession(sess, source)),
-      knowledgeSources:
-        cached && old?.knowledgeSources === raw.knowledgeSources
-          ? (cached.knowledgeSources ?? [])
-          : (raw.knowledgeSources ?? []).map((src) => ({
-              ...src,
-              id: id(src.id),
-              projectId: src.projectId ? id(src.projectId) : null,
-              workspaceId: src.workspaceId ? id(src.workspaceId) : null,
-              config: {
-                ...src.config,
-                linkedWorkspaceIds: src.config.linkedWorkspaceIds.map(id),
-                linkedProjectIds: src.config.linkedProjectIds.map(id),
-              },
-            })),
-      specChanges:
-        cached && old?.specChanges === raw.specChanges
-          ? (cached.specChanges ?? [])
-          : (raw.specChanges ?? []).map((chg) => ({
-              ...chg,
-              id: id(chg.id),
-              sourceId: id(chg.sourceId),
-              linkedWorkspaceId: chg.linkedWorkspaceId ? id(chg.linkedWorkspaceId) : null,
-              linkedAgentIds: chg.linkedAgentIds.map(id),
-              coordinationId: chg.coordinationId ? id(chg.coordinationId) : null,
+      specs:
+        cached && old?.specs === raw.specs
+          ? (cached.specs ?? [])
+          : (raw.specs ?? []).map((sp) => ({
+              ...sp,
+              id: id(sp.id),
+              projectId: sp.projectId ? id(sp.projectId) : null,
+              workspaceId: sp.workspaceId ? id(sp.workspaceId) : null,
+              linkedAgentIds: sp.linkedAgentIds.map(id),
+              coordinationId: sp.coordinationId ? id(sp.coordinationId) : null,
+              lastVerify: sp.lastVerify
+                ? { ...sp.lastVerify, agentId: sp.lastVerify.agentId ? id(sp.lastVerify.agentId) : null }
+                : null,
             })),
       notifications:
         cached && old?.notifications === raw.notifications
@@ -1848,6 +1856,30 @@ export function createHostDirectoryStore(
       many.map((s) => s.worktreeOps),
       () => (only ? (only.worktreeOps ?? []) : many.flatMap((s) => s.worktreeOps ?? [])),
     );
+    const gitCloneProgress = memoGitCloneProgress(
+      many.map((s) => s.gitCloneProgress),
+      () => {
+        if (only) return only.gitCloneProgress ?? {};
+        const merged: Record<string, GitCloneProgressEvent> = {};
+        for (let i = 0; i < many.length; i++) {
+          const entry = values[i];
+          const s = many[i];
+          if (!s?.gitCloneProgress) continue;
+          const src = entry ? sourceId(entry.store.getState(), entry.binding) : null;
+          for (const [opId, ev] of Object.entries(s.gitCloneProgress)) {
+            merged[opId] =
+              src && ev.scope === "workspace"
+                ? {
+                    ...ev,
+                    ...(ev.workspaceId ? { workspaceId: scoped(src, ev.workspaceId) } : {}),
+                    ...(ev.projectId ? { projectId: scoped(src, ev.projectId) } : {}),
+                  }
+                : ev;
+          }
+        }
+        return merged;
+      },
+    );
     const companions = memoCompanions(
       many.map((s) => s.companions),
       () => (only ? only.companions : many.flatMap((s) => s.companions)),
@@ -1975,16 +2007,9 @@ export function createHostDirectoryStore(
       () =>
         only ? (only.companionHotMemory ?? {}) : Object.assign({}, ...many.map((s) => s.companionHotMemory ?? {})),
     );
-    const knowledgeSources = memoKnowledgeSources(
-      many.map((s) => s.knowledgeSources),
-      () => (only ? (only.knowledgeSources ?? []) : many.flatMap((s) => s.knowledgeSources ?? [])),
-    );
-    const specChanges = memoSpecChanges(
-      many.map((s) => s.specChanges),
-      () =>
-        only
-          ? (only.specChanges ?? [])
-          : many.flatMap((s) => s.specChanges ?? []).sort((a, b) => b.updatedAt - a.updatedAt),
+    const specs = memoSpecs(
+      many.map((s) => s.specs),
+      () => (only ? (only.specs ?? []) : many.flatMap((s) => s.specs ?? []).sort((a, b) => b.updatedAt - a.updatedAt)),
     );
     const notifications = memoNotifications(
       many.map((s) => s.notifications),
@@ -2052,9 +2077,28 @@ export function createHostDirectoryStore(
         return map;
       },
     );
+    const worktreeDiscoverySettingsByHost = memoWorktreeDiscoveryByHost(
+      [
+        ...values.map((v) => v.binding?.hostId ?? v.store.getState().host?.id ?? v.key),
+        ...many.map((s) => s.worktreeDiscoverySettings),
+      ],
+      () => {
+        const map: Record<string, HostWorktreeDiscoverySettings | undefined> = {};
+        for (let i = 0; i < values.length; i++) {
+          const entry = values[i];
+          const s = many[i];
+          if (!entry || !s) continue;
+          const hid = s.host?.id ?? entry.binding?.hostId ?? entry.key;
+          map[hid] = s.worktreeDiscoverySettings;
+          map[entry.key] = s.worktreeDiscoverySettings;
+        }
+        return map;
+      },
+    );
     const vaultCredentials = memoVaultCredentials([base.vaultCredentials], () => base.vaultCredentials);
     const agentProfiles = memoAgentProfiles([base.agentProfiles], () => base.agentProfiles);
     const executorBindings = memoExecutorBindings([base.executorBindings], () => base.executorBindings);
+    const accountPools = memoAccountPools([base.accountPools], () => base.accountPools);
     const agentSoftware = memoAgentSoftware([base.agentSoftware], () => base.agentSoftware);
     const agentSoftwareLogs = memoAgentSoftwareLogs([base.agentSoftwareLogs], () => base.agentSoftwareLogs);
     const capacity = memoCapacity([base.capacity], () => base.capacity);
@@ -2127,6 +2171,7 @@ export function createHostDirectoryStore(
       reports,
       crossQuestions,
       worktreeOps,
+      gitCloneProgress,
       peerHosts,
       companionDefaults: base.companionDefaults ?? null,
       companions,
@@ -2138,6 +2183,7 @@ export function createHostDirectoryStore(
       userPreferencesByHost,
       permissionSettingsByHost,
       autoResumeSettingsByHost,
+      worktreeDiscoverySettingsByHost,
       companionConfigs,
       companionConversations,
       companionPhases,
@@ -2158,8 +2204,7 @@ export function createHostDirectoryStore(
       silentReconnectGrace: enabledEntries.some((entry) => entry.store.getState().silentReconnectGrace),
       disconnectNoticeVisible:
         !online && enabledEntries.some((entry) => entry.store.getState().disconnectNoticeVisible),
-      knowledgeSources,
-      specChanges,
+      specs,
       notifications,
       pendingPreviews,
       deferredSlicesHydrated:
@@ -2172,6 +2217,7 @@ export function createHostDirectoryStore(
       ...(vaultCredentials !== undefined ? { vaultCredentials } : {}),
       ...(agentProfiles !== undefined ? { agentProfiles } : {}),
       ...(executorBindings !== undefined ? { executorBindings } : {}),
+      ...(accountPools !== undefined ? { accountPools } : {}),
       ...(agentSoftware !== undefined ? { agentSoftware } : {}),
       ...(agentSoftwareLogs !== undefined ? { agentSoftwareLogs } : {}),
       ...(capacity !== undefined ? { capacity } : {}),
@@ -3215,7 +3261,11 @@ export function createHostDirectoryStore(
           if (key === "agentId" && targetAgentSource) return [key, scoped(targetAgentSource, value)];
           if (resourceKeys.has(key)) return [key, scoped(source, value)];
           if (
-            (key === "removedWorkspaceIds" || key === "reparentedWorkspaceIds" || key === "deletedWorkspaceIds") &&
+            (key === "removedWorkspaceIds" ||
+              key === "reparentedWorkspaceIds" ||
+              key === "deletedWorkspaceIds" ||
+              key === "adoptedWorkspaceIds" ||
+              key === "skippedAlreadyRegistered") &&
             value
           ) {
             return [
@@ -4520,193 +4570,86 @@ export function createHostDirectoryStore(
     },
     computer: computerClient,
     browser: browserClient,
-    knowledge: (() => {
+    specs: (() => {
       const sc = (src: string | null, val: string) => (src ? scoped(src, val) : val);
-      const requireKnowledge = (entry: Entry) => {
-        const k = entry.store.client.knowledge;
-        if (!k) {
-          throw new HostRequestError(404, "knowledge_unavailable", "Knowledge endpoints are unavailable on this Host");
+      const scopeSpec = (src: string | null, sp: Spec): Spec => ({
+        ...sp,
+        id: sc(src, sp.id),
+        projectId: sp.projectId ? sc(src, sp.projectId) : null,
+        workspaceId: sp.workspaceId ? sc(src, sp.workspaceId) : null,
+        linkedAgentIds: sp.linkedAgentIds.map((a) => sc(src, a)),
+        coordinationId: sp.coordinationId ? sc(src, sp.coordinationId) : null,
+        lastVerify: sp.lastVerify
+          ? { ...sp.lastVerify, agentId: sp.lastVerify.agentId ? sc(src, sp.lastVerify.agentId) : null }
+          : null,
+      });
+      const requireSpecs = (entry: Entry) => {
+        const s = entry.store.client.specs;
+        if (!s) {
+          throw new HostRequestError(404, "specs_unavailable", "Spec endpoints are unavailable on this Host");
         }
-        return k;
+        return s;
       };
       return {
-        async listSources(domain, signal) {
-          const active = [...entries.values()].filter((e) => e.enabled && e.store.client.knowledge);
+        async list(signal) {
+          const active = [...entries.values()].filter((e) => e.enabled && e.store.client.specs);
           const batches = await Promise.all(
             active.map(async (e) => {
-              const k = e.store.client.knowledge;
-              if (!k) return [];
+              const s = e.store.client.specs;
+              if (!s) return [];
               try {
                 const src = sourceId(e.store.getState(), e.binding);
-                const rows = await k.listSources(domain, signal);
-                return rows.map((r) => ({
-                  ...r,
-                  id: sc(src, r.id),
-                  projectId: r.projectId ? sc(src, r.projectId) : null,
-                  workspaceId: r.workspaceId ? sc(src, r.workspaceId) : null,
-                }));
+                return (await s.list(signal)).map((sp) => scopeSpec(src, sp));
               } catch {
                 return [];
               }
             }),
           );
-          return batches.flat();
+          return batches.flat().sort((a, b) => b.updatedAt - a.updatedAt);
         },
-        async search(query, opts) {
-          if (opts?.sourceId) {
-            const res = resolve(opts.sourceId);
-            const k = res.entry.store.client.knowledge;
-            if (!k) return [];
-            const src = res.source;
-            const hits = await k.search(query, { ...opts, sourceId: res.value });
-            return hits.map((h) => ({ ...h, sourceId: sc(src, h.sourceId) }));
-          }
-          const active = [...entries.values()].filter((e) => e.enabled && e.store.client.knowledge);
-          const batches = await Promise.all(
-            active.map(async (e) => {
-              const k = e.store.client.knowledge;
-              if (!k) return [];
-              try {
-                const src = sourceId(e.store.getState(), e.binding);
-                const hits = await k.search(query, opts);
-                return hits.map((h) => ({ ...h, sourceId: sc(src, h.sourceId) }));
-              } catch {
-                return [];
-              }
-            }),
-          );
-          return batches
-            .flat()
-            .sort((a, b) => a.score - b.score)
-            .slice(0, opts?.limit ?? 20);
+        async get(specIdInput, signal) {
+          const res = resolve(specIdInput);
+          const sp = await requireSpecs(res.entry).get(res.value, signal);
+          return scopeSpec(res.source, sp);
         },
-        async sourceHistory(sourceIdInput, limit, signal) {
-          const res = resolve(sourceIdInput);
-          return requireKnowledge(res.entry).sourceHistory(res.value, limit, signal);
-        },
-        async promotePreview(sourceIdInput, targetWorkspaceId, targetSubPath, signal) {
-          const res = resolve(sourceIdInput);
-          const ws = resolve(targetWorkspaceId);
-          return requireKnowledge(res.entry).promotePreview(res.value, ws.value, targetSubPath, signal);
-        },
-        async specTree(sourceIdInput, signal) {
-          const res = resolve(sourceIdInput);
-          const tree = await requireKnowledge(res.entry).specTree(res.value, signal);
-          const src = res.source;
-          return {
-            source: {
-              ...tree.source,
-              id: sc(src, tree.source.id),
-              projectId: tree.source.projectId ? sc(src, tree.source.projectId) : null,
-              workspaceId: tree.source.workspaceId ? sc(src, tree.source.workspaceId) : null,
-            },
-            changes: tree.changes.map((c) => ({
-              ...c,
-              id: sc(src, c.id),
-              sourceId: sc(src, c.sourceId),
-              linkedWorkspaceId: c.linkedWorkspaceId ? sc(src, c.linkedWorkspaceId) : null,
-              linkedAgentIds: c.linkedAgentIds.map((a) => sc(src, a)),
-              coordinationId: c.coordinationId ? sc(src, c.coordinationId) : null,
-            })),
-            entries: tree.entries.map((e) => ({ ...e, sourceId: sc(src, e.sourceId) })),
-          };
-        },
-        async specChange(changeIdInput, signal) {
-          const res = resolve(changeIdInput);
-          const c = await requireKnowledge(res.entry).specChange(res.value, signal);
-          const src = res.source;
-          return {
-            ...c,
-            id: sc(src, c.id),
-            sourceId: sc(src, c.sourceId),
-            linkedWorkspaceId: c.linkedWorkspaceId ? sc(src, c.linkedWorkspaceId) : null,
-            linkedAgentIds: c.linkedAgentIds.map((a) => sc(src, a)),
-            coordinationId: c.coordinationId ? sc(src, c.coordinationId) : null,
-          };
-        },
-        async specDoc(sourceIdInput, relPath, opts) {
-          const res = resolve(sourceIdInput);
+        async files(specIdInput, opts) {
+          const res = resolve(specIdInput);
           const src = res.source;
           const wc = opts?.workingCopyWorkspaceId ? resolve(opts.workingCopyWorkspaceId).value : null;
-          const doc = await requireKnowledge(res.entry).specDoc(res.value, relPath, {
-            ...(opts?.section !== undefined ? { section: opts.section } : {}),
+          const out = await requireSpecs(res.entry).files(res.value, {
             ...(opts?.signal !== undefined ? { signal: opts.signal } : {}),
             workingCopyWorkspaceId: wc,
           });
           return {
-            ...doc,
-            sourceId: sc(src, doc.sourceId),
-            changeId: doc.changeId ? sc(src, doc.changeId) : null,
-            workingCopyWorkspaceId: doc.workingCopyWorkspaceId ? sc(src, doc.workingCopyWorkspaceId) : null,
-            availableWorkingCopies: doc.availableWorkingCopies.map((w) => ({
+            ...out,
+            spec: scopeSpec(src, out.spec),
+            fileWorkspaceId: sc(src, out.fileWorkspaceId),
+            workingCopies: out.workingCopies.map((w) => ({
               ...w,
               workspaceId: sc(src, w.workspaceId),
             })),
-            codeAnchors: doc.codeAnchors.map((a) => ({
-              ...a,
-              targetWorkspaceId: a.targetWorkspaceId ? sc(src, a.targetWorkspaceId) : null,
-            })),
-            comments: doc.comments.map((t) => ({
-              ...t,
-              id: sc(src, t.id),
-              sourceId: sc(src, t.sourceId),
-              changeId: t.changeId ? sc(src, t.changeId) : null,
-            })),
-            taskLinks: doc.taskLinks.map((l) => ({
-              ...l,
-              id: sc(src, l.id),
-              sourceId: sc(src, l.sourceId),
-              changeId: sc(src, l.changeId),
-              agentId: l.agentId ? sc(src, l.agentId) : null,
-              workspaceId: l.workspaceId ? sc(src, l.workspaceId) : null,
-              coordinationId: l.coordinationId ? sc(src, l.coordinationId) : null,
-            })),
           };
         },
-        async specValidate(changeIdInput, signal) {
-          const res = resolve(changeIdInput);
-          const rep = await requireKnowledge(res.entry).specValidate(res.value, signal);
-          return { ...rep, changeId: sc(res.source, rep.changeId) };
+        async validate(specIdInput, signal) {
+          const res = resolve(specIdInput);
+          const rep = await requireSpecs(res.entry).validate(res.value, signal);
+          return { ...rep, specId: sc(res.source, rep.specId) };
         },
-        async specArchivePreview(changeIdInput, signal) {
-          const res = resolve(changeIdInput);
-          const pre = await requireKnowledge(res.entry).specArchivePreview(res.value, signal);
-          const src = res.source;
-          return {
-            ...pre,
-            changeId: sc(src, pre.changeId),
-            linkedAgentIds: pre.linkedAgentIds.map((a) => sc(src, a)),
-          };
-        },
-        async specComments(opts) {
-          const fallbackEntry = activePrimaryEntry();
-          const target = opts?.sourceId
-            ? resolve(opts.sourceId)
-            : opts?.changeId
-              ? resolve(opts.changeId)
-              : fallbackEntry
-                ? {
-                    entry: fallbackEntry,
-                    source: sourceId(fallbackEntry.store.getState(), fallbackEntry.binding),
-                    value: "",
-                  }
-                : null;
-          const k = target?.entry.store.client.knowledge;
-          if (!target || !k) return [];
-          const rows = await k.specComments({
-            ...(opts?.sourceId ? { sourceId: resolve(opts.sourceId).value } : {}),
-            ...(opts?.changeId ? { changeId: resolve(opts.changeId).value } : {}),
-            ...(opts?.relPath ? { relPath: opts.relPath } : {}),
-            ...(opts?.onlyOpen ? { onlyOpen: opts.onlyOpen } : {}),
-            ...(opts?.signal ? { signal: opts.signal } : {}),
-          });
-          const src = target.source;
-          return rows.map((t) => ({
-            ...t,
-            id: sc(src, t.id),
-            sourceId: sc(src, t.sourceId),
-            changeId: t.changeId ? sc(src, t.changeId) : null,
-          }));
+        async search(query, opts) {
+          const active = [...entries.values()].filter((e) => e.enabled && e.store.client.specs);
+          const batches = await Promise.all(
+            active.map(async (e) => {
+              const s = e.store.client.specs;
+              if (!s) return [];
+              try {
+                const src = sourceId(e.store.getState(), e.binding);
+                return (await s.search(query, opts)).map((h) => ({ ...h, specId: sc(src, h.specId) }));
+              } catch {
+                return [];
+              }
+            }),
+          );
+          return batches.flat().slice(0, opts?.limit ?? 30);
         },
       };
     })(),
@@ -5829,6 +5772,42 @@ export function createHostDirectoryStore(
       }
       return target.store.client.updateAutoResumeSettings(settings, signal);
     },
+    async getWorktreeDiscoverySettings(signal, options): Promise<HostWorktreeDiscoverySettings> {
+      const target = options?.hostKey
+        ? (entries.get(options.hostKey) ?? null)
+        : options?.hostId
+          ? findHostEntryById(options.hostId)
+          : activePrimaryEntry();
+      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      if (!target.store.client.getWorktreeDiscoverySettings) {
+        throw new HostRequestError(
+          404,
+          "worktree_discovery_unavailable",
+          "Host worktree discovery settings unavailable",
+        );
+      }
+      return target.store.client.getWorktreeDiscoverySettings(signal);
+    },
+    async updateWorktreeDiscoverySettings(
+      settings: HostWorktreeDiscoverySettingsUpdate,
+      signal,
+      options,
+    ): Promise<HostWorktreeDiscoverySettings> {
+      const target = options?.hostKey
+        ? (entries.get(options.hostKey) ?? null)
+        : options?.hostId
+          ? findHostEntryById(options.hostId)
+          : activePrimaryEntry();
+      if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
+      if (!target.store.client.updateWorktreeDiscoverySettings) {
+        throw new HostRequestError(
+          404,
+          "worktree_discovery_unavailable",
+          "Host worktree discovery settings unavailable",
+        );
+      }
+      return target.store.client.updateWorktreeDiscoverySettings(settings, signal);
+    },
     async getRemoteAccess(signal, options): Promise<RemoteAccessStatus> {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
@@ -6508,13 +6487,13 @@ export function createHostDirectoryStore(
       }
       return target.store.client.librarySkillsMarketPreview(input, signal);
     },
-    async librarySkillsProbe(source, signal) {
+    async librarySkillsProbe(source, options) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
       if (!target.store.client.librarySkillsProbe) {
         throw new HostRequestError(404, "skills_probe_unavailable", "Skill source probing is unavailable on this Host");
       }
-      return target.store.client.librarySkillsProbe(source, signal);
+      return target.store.client.librarySkillsProbe(source, options);
     },
     async librarySkillsInstall(input, signal) {
       const target = activePrimaryEntry();
@@ -6638,13 +6617,13 @@ export function createHostDirectoryStore(
       if (!target?.store.client.libraryPluginsMarket) return [];
       return target.store.client.libraryPluginsMarket(signal);
     },
-    async libraryPluginsProbe(source, signal) {
+    async libraryPluginsProbe(source, options) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
       if (!target.store.client.libraryPluginsProbe) {
         throw new HostRequestError(404, "plugins_unavailable", "Plugin bundles are unavailable on this Host");
       }
-      return target.store.client.libraryPluginsProbe(source, signal);
+      return target.store.client.libraryPluginsProbe(source, options);
     },
     async libraryPluginsInstall(input, signal) {
       const target = activePrimaryEntry();
@@ -6654,13 +6633,13 @@ export function createHostDirectoryStore(
       }
       return target.store.client.libraryPluginsInstall(input, signal);
     },
-    async libraryPluginUpdate(name, signal) {
+    async libraryPluginUpdate(name, options) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
       if (!target.store.client.libraryPluginUpdate) {
         throw new HostRequestError(404, "plugins_unavailable", "Plugin bundles are unavailable on this Host");
       }
-      return target.store.client.libraryPluginUpdate(name, signal);
+      return target.store.client.libraryPluginUpdate(name, options);
     },
     async libraryPluginToggle(name, disabled, signal) {
       const target = activePrimaryEntry();
@@ -6806,6 +6785,16 @@ export function createHostDirectoryStore(
       }
       return target.store.client.githubRepos(opts);
     },
+    async gitCloneStatus(signal) {
+      const target = activePrimaryEntry();
+      if (!target?.store.client.gitCloneStatus) return { operations: [] };
+      return target.store.client.gitCloneStatus(signal);
+    },
+    async cancelGitClone(input, signal) {
+      const target = input.hostKey ? entries.get(input.hostKey) : activePrimaryEntry();
+      if (!target?.store.client.cancelGitClone) return { cancelled: false };
+      return target.store.client.cancelGitClone(input, signal);
+    },
     async workspaceLocate(path, options) {
       const signal = options instanceof AbortSignal ? options : options?.signal;
       const wsId = options instanceof AbortSignal ? undefined : options?.workspaceId;
@@ -6870,6 +6859,108 @@ export function createHostDirectoryStore(
           : {}),
         activeAgents: wt.activeAgents.map((a) => ({ ...a, id: scoped(source, a.id) })),
       }));
+    },
+    async worktreeDiscovery(opts): Promise<WorktreeDiscoverySnapshot> {
+      const scopeProjectDiscovery = (
+        source: string | null,
+        item: ProjectWorktreeDiscovery,
+      ): ProjectWorktreeDiscovery => {
+        if (!source) return item;
+        return {
+          ...item,
+          projectId: scoped(source, item.projectId),
+          candidates: item.candidates.map((c) => ({ ...c, sourceWorkspaceId: scoped(source, c.sourceWorkspaceId) })),
+          ignored: item.ignored.map((i) => ({ ...i, sourceWorkspaceId: scoped(source, i.sourceWorkspaceId) })),
+        };
+      };
+      if (opts?.projectId) {
+        const { entry, source, value } = route(opts.projectId);
+        if (!entry.store.client.worktreeDiscovery) {
+          throw new HostRequestError(
+            404,
+            "worktree_discovery_unavailable",
+            "Worktree auto-discovery is unavailable on this Host",
+          );
+        }
+        const snap = await entry.store.client.worktreeDiscovery({
+          projectId: value,
+          ...(opts.refresh ? { refresh: true } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+        return {
+          ...snap,
+          projects: snap.projects.map((p) => scopeProjectDiscovery(source, p)),
+        };
+      }
+      if (opts?.hostKey) {
+        const target = entries.get(opts.hostKey);
+        if (!target || !target.enabled || !target.store.client.worktreeDiscovery) {
+          return {
+            settings: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+            projects: [],
+            scannedAt: Date.now(),
+            scanDurationMs: 0,
+          };
+        }
+        const src = sourceId(target.store.getState(), target.binding);
+        const snap = await target.store.client.worktreeDiscovery({
+          ...(opts.refresh ? { refresh: true } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+        return {
+          ...snap,
+          projects: snap.projects.map((p) => scopeProjectDiscovery(src, p)),
+        };
+      }
+      const liveEntries = [...entries.values()].filter(
+        (e) => e.enabled && e.store.getState().connection === "live" && Boolean(e.store.client.worktreeDiscovery),
+      );
+      if (liveEntries.length === 0) {
+        return {
+          settings: DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+          projects: [],
+          scannedAt: Date.now(),
+          scanDurationMs: 0,
+        };
+      }
+      const settled = await Promise.allSettled(
+        liveEntries.map(async (entry) => {
+          const discoverFn = entry.store.client.worktreeDiscovery;
+          if (!discoverFn) return null;
+          const src = sourceId(entry.store.getState(), entry.binding);
+          const snap = await discoverFn({
+            ...(opts?.refresh ? { refresh: true } : {}),
+            ...(opts?.signal ? { signal: opts.signal } : {}),
+          });
+          return {
+            entry,
+            snap: {
+              ...snap,
+              projects: snap.projects.map((p) => scopeProjectDiscovery(src, p)),
+            },
+          };
+        }),
+      );
+      const mergedProjects: ProjectWorktreeDiscovery[] = [];
+      let settings = DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS;
+      let scannedAt = 0;
+      let scanDurationMs = 0;
+      const primary = activePrimaryEntry();
+      for (const res of settled) {
+        if (res.status !== "fulfilled" || !res.value) continue;
+        if (res.value.entry === primary || mergedProjects.length === 0) {
+          settings = res.value.snap.settings;
+        }
+        mergedProjects.push(...res.value.snap.projects);
+        scannedAt = Math.max(scannedAt, res.value.snap.scannedAt);
+        scanDurationMs = Math.max(scanDurationMs, res.value.snap.scanDurationMs);
+      }
+      return {
+        settings,
+        projects: mergedProjects,
+        scannedAt: scannedAt || Date.now(),
+        scanDurationMs,
+      };
     },
     async worktreeBootstrap(id, signal) {
       const { entry, value } = route(id);
@@ -7884,6 +7975,34 @@ export function createHostDirectoryStore(
       const { entry, value } = route(id);
       return entry.store.client.terminalResize(value, size);
     },
+    async createTerminalStreamTicket(id, signal) {
+      const { entry, value } = route(id);
+      if (!entry.store.client.createTerminalStreamTicket) {
+        throw new HostRequestError(404, "terminal_stream_ticket_unavailable", "Terminal WebSocket stream unavailable");
+      }
+      return entry.store.client.createTerminalStreamTicket(value, signal);
+    },
+    connectTerminal(id, callbacks, opts) {
+      const { entry, value } = route(id);
+      const target = entry.store.client;
+      if (target.connectTerminal) {
+        return target.connectTerminal(value, callbacks, opts);
+      }
+      return connectTerminalSession(
+        value,
+        callbacks,
+        {
+          getBaseUrl: () => "",
+          getRouteKind: () => "relay",
+          issueTicket: () =>
+            Promise.reject(new HostRequestError(404, "terminal_connect_unavailable", "Terminal WebSocket unavailable")),
+          sseStream: (termId, signal, streamOpts) => target.streamTerminal(termId, signal, streamOpts),
+          httpInput: (termId, data) => target.terminalInput(termId, data),
+          httpResize: (termId, size) => target.terminalResize(termId, size),
+        },
+        opts,
+      );
+    },
     async *streamTerminal(id, signal, opts) {
       const { entry, value } = route(id);
       yield* entry.store.client.streamTerminal(value, signal, opts);
@@ -8405,7 +8524,7 @@ export function createHostDirectoryStore(
       const source = directory.sourceForWorkspace(id);
       if (!source) return false;
       if (source.local || !source.capabilities) return true;
-      if (isCompanionFsWorkspaceId(id)) return source.capabilities.includes("operate");
+      if (isCompanionFsWorkspaceId(id) || isSpecFsWorkspaceId(id)) return source.capabilities.includes("operate");
       if (isHostFsWorkspaceId(id)) {
         const caps = source.capabilities;
         return caps.includes("admin") && caps.includes("operate");

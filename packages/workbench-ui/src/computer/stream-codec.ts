@@ -51,3 +51,39 @@ export function streamCodecString(codec: ComputerFrameCodec, bytes: Uint8Array):
   }
   return undefined;
 }
+
+let cachedHevcHighChromaSupport: Promise<boolean> | null = null;
+
+/**
+ * Probe whether the local browser's hardware WebCodecs VideoDecoder can decode
+ * HEVC Range Extensions (profile_idc = 4: Main 4:4:4 / Main 4:2:2 10-bit).
+ * Cached once per runtime so callers can opt into Apple Silicon high-chroma HEVC
+ * without risking undecodable streams on 4:2:0-only browsers.
+ */
+export function probeHevcHighChromaDecodeSupport(): Promise<boolean> {
+  if (cachedHevcHighChromaSupport) return cachedHevcHighChromaSupport;
+  cachedHevcHighChromaSupport = (async () => {
+    if (typeof VideoDecoder === "undefined" || typeof VideoDecoder.isConfigSupported !== "function") {
+      return false;
+    }
+    const candidates = ["hvc1.4.10.L120.90", "hev1.4.10.L120.90"];
+    for (const codec of candidates) {
+      try {
+        const res = await VideoDecoder.isConfigSupported({
+          codec,
+          hardwareAcceleration: "prefer-hardware",
+        });
+        if (res.supported) return true;
+      } catch {
+        // Unsupported profile syntax on this UA; try next candidate.
+      }
+    }
+    return false;
+  })();
+  return cachedHevcHighChromaSupport;
+}
+
+/** Reset cached HEVC Range Extensions probe (for deterministic unit tests). */
+export function resetHevcHighChromaProbeForTest(): void {
+  cachedHevcHighChromaSupport = null;
+}

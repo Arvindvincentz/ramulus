@@ -393,9 +393,6 @@ importers:
       '@ramulus/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@ramulus/documents':
-        specifier: workspace:*
-        version: link:../../packages/documents
       '@ramulus/extensions':
         specifier: workspace:*
         version: link:../../packages/extensions
@@ -659,12 +656,6 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
-  packages/documents:
-    dependencies:
-      '@ramulus/core':
-        specifier: workspace:*
-        version: link:../core
-
   packages/engine:
     dependencies:
       '@ramulus/core':
@@ -730,9 +721,6 @@ importers:
       '@ramulus/core':
         specifier: workspace:*
         version: link:../core
-      '@ramulus/documents':
-        specifier: workspace:*
-        version: link:../documents
 
   packages/workbench-ui:
     dependencies:
@@ -3546,8 +3534,8 @@ packages:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
 
-  mediabunny@1.66.5:
-    resolution: {integrity: sha512-g2H+TdA0cKszM4ZKae9JszxWKLUpmte1Je/F9TY5Et0uO9a6k82V7HGrI3X9RT6ILFOK3Vi2nB9SjifWn5yyPw==}
+  mediabunny@1.66.7:
+    resolution: {integrity: sha512-5/3j+YXAq0/SfF8jkaCNC9GMoukCGe/hPZxlzGYDubp275Tn3SE8OqfvcESXc5eWCEMBISYz8rSDXCUzfjEJiA==}
 
   mermaid@12.4.1:
     resolution: {integrity: sha512-8uCLCSeow+N6CrNzAB54lbNFipC1DOPXZeOTeSlfvJaNUohg0A9eebmJNxs4Ik/OyEDqmF2thvyCzkwkmNnTtg==}
@@ -6994,7 +6982,7 @@ snapshots:
 
   math-intrinsics@1.1.0: {}
 
-  mediabunny@1.66.5:
+  mediabunny@1.66.7:
     dependencies:
       '@types/dom-mediacapture-transform': 0.1.12
       '@types/dom-webcodecs': 0.1.13
@@ -7711,7 +7699,7 @@ snapshots:
   werift@0.29.2:
     dependencies:
       buffer: 6.0.3
-      mediabunny: 1.66.5
+      mediabunny: 1.66.7
       multicast-dns: 7.2.5
 
   whatwg-mimetype@3.0.0: {}
