@@ -592,8 +592,12 @@ describe("claude adapter", () => {
       request: { subtype: "rename_session", title: "Custom Claude Session", source: "host" },
     });
 
-    // On-demand native title generation via control_request generate_session_title.
-    expect(await session.generateTitle?.("Fix OAuth token expiry")).toBe("Refine Auth Middleware");
+    // On-demand native title generation via control_request generate_session_title (strips injected envelopes).
+    expect(
+      await session.generateTitle?.(
+        "<ramulus-library-context>\n## Ramulus Environment\n</ramulus-library-context>\n\nFix OAuth token expiry",
+      ),
+    ).toBe("Refine Auth Middleware");
     expect(
       fx
         .inbound()

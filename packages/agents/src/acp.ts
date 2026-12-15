@@ -42,6 +42,7 @@ import {
   type StartOptions,
   sanitizeNativeTitle,
   splitFastEffortToken,
+  stripInjectedPromptEnvelopes,
   type ToolKind,
   type TurnInput,
 } from "@ramulus/core";
@@ -1580,7 +1581,20 @@ interface Segment {
   text: string;
 }
 
-const ACP_TITLE_SYNC_RETRY_MS = 2_000;
+const ACP_TITLE_SYNC_RETRY_DELAYS_MS = [2_000, 5_000] as const;
+
+function normalizePromptComparisonText(raw: string): string {
+  return stripInjectedPromptEnvelopes(raw).replace(/\s+/gu, " ").trim().toLowerCase();
+}
+
+function isRawPromptEchoTitle(title: string, firstUserPrompt: string | null): boolean {
+  if (!firstUserPrompt) return false;
+  const normTitle = title.replace(/\s+/gu, " ").trim().toLowerCase();
+  if (!normTitle) return false;
+  if (normTitle === firstUserPrompt) return true;
+  const withoutEllipsis = normTitle.replace(/(?:\.{3}|…)+$/u, "").trimEnd();
+  return withoutEllipsis.length >= 12 && firstUserPrompt.startsWith(withoutEllipsis);
+}
 
 interface AcpInitSnapshot {
   agentCapabilities: acp.AgentCapabilities;
@@ -1721,6 +1735,10 @@ class AcpSession implements AgentSession {
   #supportsFork = false;
   #lastTitle: string | null = null;
   #receivedLiveTitle = false;
+  #syncedNonEchoTitle = false;
+  #firstUserPrompt: string | null = null;
+  #lastTurnWasCommand = false;
+  #completedTitleSyncTurns = 0;
   /** Buffers `session_info_update` titles received before `session/new` resolves or during `session/load` replay. */
   #pendingTitles = new Map<string, string>();
   #titleSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2402,11 +2420,11 @@ class AcpSession implements AgentSession {
           collected.push({
             executor: this.executor,
             nativeId,
-            title: cleanTitle || str(item.title) || `${this.#config.name} ${nativeId.slice(0, 8)}`,
+            title: cleanTitle || `${this.#config.name} ${nativeId.slice(0, 8)}`,
             cwd: str(item.cwd) || null,
             updatedAt: Number.isNaN(parsedTs) ? null : parsedTs,
             turnCount: null,
-            preview: cleanTitle || str(item.title) || null,
+            preview: cleanTitle || null,
           });
           if (collected.length >= limit) break;
         }
@@ -2683,7 +2701,7 @@ class AcpSession implements AgentSession {
       } else if (responseTitle) {
         this.#emitTitle(responseTitle, false);
       } else if (resumeId && this.#supportsSessionList) {
-        void this.#syncTitleFromSessionList(false);
+        void this.#syncTitleFromSessionList(ACP_TITLE_SYNC_RETRY_DELAYS_MS.length);
       }
       if (this.#pendingGoals.has(this.#sessionId)) {
         const bufferedGoal = this.#pendingGoals.get(this.#sessionId) ?? null;
@@ -3209,9 +3227,16 @@ class AcpSession implements AgentSession {
     // A leading slash is the native dispatch token, even if the catalog has
     // not arrived yet. Keep pending instructions for the next ordinary prompt.
     const isCommand = /^\/[^\s/]+(?:\s|$)/u.test(baseText);
+    this.#lastTurnWasCommand = isCommand;
+    if (!isCommand && !this.#firstUserPrompt) {
+      const normalized = normalizePromptComparisonText(baseText);
+      if (normalized) this.#firstUserPrompt = normalized;
+    }
     const pendingContext = isCommand ? null : this.#pendingPromptContext;
     if (!isCommand) this.#pendingPromptContext = null;
-    const text = [pendingContext, composed, ...fallbackImages].filter(Boolean).join("\n\n");
+    // Place user text ahead of fallback `<ramulus-library-context>` / `<ramulus-env-reminder>` so
+    // ACP agents that derive titles from the opening of Turn 1 never surface injected guidance.
+    const text = [composed, ...fallbackImages, pendingContext].filter(Boolean).join("\n\n");
     const promptBlocks: acp.ContentBlock[] = text ? [{ type: "text", text }, ...blocks] : blocks;
     if (promptBlocks.length === 0) promptBlocks.push({ type: "text", text: "" });
     const prompt = this.#conn.agent.request("session/prompt", {
@@ -3527,9 +3552,12 @@ class AcpSession implements AgentSession {
   #emitTitle(raw: unknown, isLivePush: boolean): boolean {
     const title = sanitizeNativeTitle(typeof raw === "string" ? raw : null);
     if (!title) return false;
+    if (isRawPromptEchoTitle(title, this.#firstUserPrompt)) return false;
     if (isLivePush) {
       this.#receivedLiveTitle = true;
       this.#clearTitleSync();
+    } else {
+      this.#syncedNonEchoTitle = true;
     }
     if (title !== this.#lastTitle) {
       this.#lastTitle = title;
@@ -3540,22 +3568,26 @@ class AcpSession implements AgentSession {
 
   #schedulePostTurnTitleSync(): void {
     if (
-      this.#turn !== 1 ||
+      this.#lastTurnWasCommand ||
+      this.#completedTitleSyncTurns >= 2 ||
       !this.#supportsSessionList ||
       this.#receivedLiveTitle ||
+      this.#syncedNonEchoTitle ||
       this.#core.closing ||
       this.#proc.hasExited
     ) {
       return;
     }
-    void this.#syncTitleFromSessionList(true);
+    this.#completedTitleSyncTurns += 1;
+    void this.#syncTitleFromSessionList(0);
   }
 
-  async #syncTitleFromSessionList(allowRetry: boolean): Promise<void> {
+  async #syncTitleFromSessionList(retryIndex: number): Promise<void> {
     if (
       !this.#supportsSessionList ||
       !this.#sessionId ||
       this.#receivedLiveTitle ||
+      this.#syncedNonEchoTitle ||
       this.#core.closing ||
       this.#proc.hasExited
     ) {
@@ -3572,25 +3604,38 @@ class AcpSession implements AgentSession {
         `${this.#config.name} session/list title sync`,
       );
       if (seq !== this.#titleSyncSeq || this.#core.closing || this.#receivedLiveTitle) return;
-      const found = arr(res.sessions).find((raw) => str(obj(raw).sessionId) === this.#sessionId);
+      let found = arr(res.sessions).find((raw) => str(obj(raw).sessionId) === this.#sessionId);
+      if (!found && this.#options.cwd) {
+        const fallbackRes = await withTimeout(
+          rawAgent.request("session/list", {}),
+          4_000,
+          `${this.#config.name} session/list title sync fallback`,
+        ).catch(() => null);
+        if (seq !== this.#titleSyncSeq || this.#core.closing || this.#receivedLiveTitle) return;
+        if (fallbackRes) {
+          found = arr(fallbackRes.sessions).find((raw) => str(obj(raw).sessionId) === this.#sessionId);
+        }
+      }
       if (found && this.#emitTitle(obj(found).title, false)) {
         return;
       }
     } catch {
       // Non-fatal: failure listing sessions for title sync must never disturb an active session.
     }
+    const nextDelay = ACP_TITLE_SYNC_RETRY_DELAYS_MS[retryIndex];
     if (
-      allowRetry &&
+      nextDelay !== undefined &&
       seq === this.#titleSyncSeq &&
       !this.#receivedLiveTitle &&
+      !this.#syncedNonEchoTitle &&
       !this.#core.closing &&
       !this.#proc.hasExited
     ) {
       this.#titleSyncTimer = setTimeout(() => {
         this.#titleSyncTimer = null;
         if (seq !== this.#titleSyncSeq) return;
-        void this.#syncTitleFromSessionList(false);
-      }, ACP_TITLE_SYNC_RETRY_MS);
+        void this.#syncTitleFromSessionList(retryIndex + 1);
+      }, nextDelay);
       this.#titleSyncTimer.unref?.();
     }
   }

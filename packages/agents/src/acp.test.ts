@@ -1352,6 +1352,8 @@ describe("ACP adapter", () => {
       expect(firstText).toContain("Always verify builds.");
       expect(firstText).toContain("check-ui");
       expect(firstText).toContain("first turn");
+      // User text must come BEFORE `<ramulus-library-context>` so naive title extractors never grab injected guidance.
+      expect(firstText.indexOf("first turn")).toBeLessThan(firstText.indexOf("<ramulus-library-context>"));
       // Second turn must NOT repeat the fallback context block.
       expect(secondText).toBe("second turn");
     } finally {
@@ -1775,6 +1777,44 @@ describe("ACP adapter", () => {
       title: "Devin Renamed Session",
       source: "native",
     });
+
+    // 3. Raw prompt echo in session/list is NOT mistaken for a finished AI title; retry picks up generated title,
+    //    and cwd-unfiltered fallback recovers when the server's cwd differs (e.g. symlink).
+    const retryOpen = await open(opencodeConfig, "auto", {
+      FAKE_ACP_LIST: "1",
+      FAKE_ACP_LIST_FIRST_TITLE: "Investigate login timeout across relay hosts",
+      FAKE_ACP_LIST_DELAYED_TITLE: "Debug Relay Login Timeout",
+    });
+    await retryOpen.session.send(text("Investigate login timeout across relay hosts"));
+    await retryOpen.events.waitFor("turn.done");
+    expect(await retryOpen.events.waitFor("session.title", 4_000)).toEqual({
+      type: "session.title",
+      title: "Debug Relay Login Timeout",
+      source: "native",
+    });
+
+    const cwdFallback = await open(opencodeConfig, "auto", {
+      FAKE_ACP_LIST: "1",
+      FAKE_ACP_LIST_REQUIRE_NO_CWD: "1",
+      FAKE_ACP_LIST_TITLE: "Symlink Workspace Title",
+    });
+    await cwdFallback.session.send(text("list-title-turn"));
+    await cwdFallback.events.waitFor("turn.done");
+    expect(await cwdFallback.events.waitFor("session.title")).toEqual({
+      type: "session.title",
+      title: "Symlink Workspace Title",
+      source: "native",
+    });
+
+    // 4. listNativeSessions() never leaks unsanitized injected-prompt titles.
+    const dirtyFx = fixtureEnv("opencode", "fake-acp.mjs", {
+      FAKE_ACP_LIST: "1",
+      FAKE_ACP_SESSION_TITLE: "<ramulus-library-context>\n## Ramulus Environment\n- Env: Host This Mac",
+    });
+    const dirtyListed = await createAcpAdapter(opencodeConfig, { env: dirtyFx.env }).listNativeSessions?.(dirtyFx.dir);
+    expect(dirtyListed).toHaveLength(1);
+    expect(dirtyListed?.[0]?.title).toMatch(/^OpenCode /);
+    expect(dirtyListed?.[0]?.preview).toBeNull();
   });
 
   it("reads Antigravity (agy) native transcripts directly from disk without spawning a CLI process", async () => {

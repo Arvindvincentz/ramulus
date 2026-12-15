@@ -290,6 +290,10 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     expect(mdJoined).toContain("Visible intro.");
     expect(mdJoined).toContain("<system-reminder>Literal code example</system-reminder>");
     expect(isExternalBootstrapEnvelope("<environment_context><cwd>/repo</cwd></environment_context>")).toBe(true);
+    expect(isExternalBootstrapEnvelope("<ramulus-library-context>env only</ramulus-library-context>")).toBe(true);
+    expect(
+      isExternalBootstrapEnvelope("<ramulus-library-context>env</ramulus-library-context>\n\nReal user prompt"),
+    ).toBe(false);
     expect(isExternalBootstrapEnvelope("Normal user message")).toBe(false);
   });
 
