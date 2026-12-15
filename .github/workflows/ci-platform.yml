@@ -61,10 +61,17 @@ jobs:
           node apps/desktop/scripts/prepare-bundle.ts --skip-computer --resources-dir "$RUNNER_TEMP/desktop-resources"
           node scripts/ci/smoke-platform.mjs --resources "$RUNNER_TEMP/desktop-resources"
 
-  macos:
-    name: macOS runtime & migrations
+  macos-runner:
     if: inputs.macos
-    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-macos-runner.yml
+
+  macos:
+    needs: macos-runner
+    name: macOS runtime & migrations
+    runs-on: ${{ needs.macos-runner.outputs.intel == 'true' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 25
     defaults:
       run:

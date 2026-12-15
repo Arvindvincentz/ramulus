@@ -55,6 +55,10 @@ Ramulus 严格区分**本地快速聚焦验证**与**线上正式全量 CI**。�
 
 平台专属改动分别触发 [iOS 模拟器启动](../../../.github/workflows/ci-ios.yml)或 [Android 调试 APK 检查](../../../.github/workflows/ci-android.yml)。共享移动端工具或 Capacitor 配置变化时，两端使用同一份移动端资源包并行验证。iOS 模拟器冷启动最多等待六分钟，安装、启动和关闭都使用启动时返回的同一设备标识。PR 检查不接入签名密钥、个人运行器或真实模型凭据。界面渲染、平台交互手感、外部 Agent、升级与持久化恢复仍按[验收分级](#验收分级)在本地另行验证。
 
+Rust、运行时和 iOS 模拟器的 macOS 检查默认使用 Apple 芯片（`macos-15`）。[运行器选择任务](../../../.github/workflows/ci-macos-runner.yml)会查看本仓库过去一小时内最近的几次 CI 或 Nightly 失败记录。如果发现 macOS 任务被取消、没有分配运行器且没执行任何步骤，下次检查会改用另一个托管资源池（Intel 为 `macos-15-intel`）。查询失败时仍使用默认池。Intel 执行相同检查，只能验证 x86_64。测试失败仍会阻止合并，发布流程不受影响。
+
+如果本次检查也未分配到机器，重跑对应的 **Select macOS runner** 任务及其下游任务。选择任务会读取上一次尝试的记录。单独重跑失败的 macOS 任务会沿用之前的选择。
+
 ### 合并规则与故障恢复
 
 [主干规则集](../../../.github/rulesets/main-ci.json)与[热修分支规则集](../../../.github/rulesets/release-branches.json)要求通过 PR 合并，分支须同步最新目标分支、解决审查对话并通过唯一必需的 GitHub Actions 检查 `CI gate`；[发布标签规则集](../../../.github/rulesets/release-tags.json)防止删除或篡改已公开的 `v*` 标签。该检查逐项对照计划与结果，缺少证据、取消、失败或意外跳过都会阻止合并。默认无需人工批准。授权、存储迁移、工作流和发布相关变更请熟悉该领域的维护者复核。首次贡献者的 fork PR 可能需要维护者先核对工作流和构建脚本，才能运行只读 CI。签名和发布另走[发版指南](releases.md)。

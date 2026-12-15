@@ -1,0 +1,33 @@
+name: Choose a hosted macOS runner
+
+on:
+  workflow_call:
+    outputs:
+      intel:
+        description: "Use the macOS 15 Intel pool after an unassigned ARM64 job"
+        value: ${{ jobs.select.outputs.intel }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  select:
+    name: Select macOS runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      intel: ${{ steps.choose.outputs.intel }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/macos-runner.mjs

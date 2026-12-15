@@ -663,7 +663,7 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   // Reusable platform workflow covers Windows and macOS native addons, migrations, and optional staging.
   const platform = read("ci-platform");
   assert.match(platform, /runs-on: windows-latest/);
-  assert.match(platform, /runs-on: macos-15/);
+  assert.match(platform, /macos-runner:\s+if: inputs\.macos/);
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);
   assert.match(platform, /src\/storage\/migrations\.test\.ts/);

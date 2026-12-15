@@ -100,10 +100,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  rust-macos:
-    name: macOS compile, clippy, and crate tests
+  macos-runner:
     if: ${{ github.event_name == 'workflow_dispatch' || inputs.macos }}
-    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-macos-runner.yml
+
+  rust-macos:
+    needs: macos-runner
+    name: macOS compile, clippy, and crate tests
+    runs-on: ${{ needs.macos-runner.outputs.intel == 'true' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 25
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -142,7 +149,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/computer
-          key: macos
+          key: macos-${{ runner.arch }}
 
       - name: Run Clippy (macOS)
         run: cargo clippy --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer --all-targets -- -D warnings

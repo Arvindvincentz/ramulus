@@ -7,9 +7,16 @@ permissions:
   contents: read
 
 jobs:
+  macos-runner:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-macos-runner.yml
+
   ios:
+    needs: macos-runner
     name: iOS Simulator launch
-    runs-on: macos-15
+    runs-on: ${{ needs.macos-runner.outputs.intel == 'true' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7

@@ -11,6 +11,7 @@ const rustLinuxOnly =
   /^(native\/computer\/crates\/ramulus-computer-linux\/|scripts\/(linux-driver-source\.sh|licenses\/linux-driver-rebuild\.txt)$)/;
 const rustMacosOnly = /^native\/computer\/crates\/ramulus-computer-macos\//;
 const rustWindowsOnly = /^native\/computer\/crates\/(ramulus-computer-windows|ramulus-computer-uia)\//;
+const macosRunnerInputs = new Set([".github/workflows/ci-macos-runner.yml", "scripts/ci/macos-runner.mjs"]);
 const platformWorkflowInputs = /^(\.github\/workflows\/ci-platform\.yml|scripts\/ci\/smoke-platform\.mjs)$/;
 const windowsRuntimeInputs =
   /^(packages\/host-service\/|apps\/cli\/|apps\/desktop\/(src\/main\/|scripts\/)|apps\/host\/src\/(storage\/|terminal|config\.ts$|main\.ts$|maintenance\.ts$|agent-software\.ts$)|scripts\/npm\/|pnpm-lock\.yaml$)/;
@@ -108,8 +109,9 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
   const crossPlatformOptIn = event === "pull_request" && labels.some((label) => crossPlatformLabels.has(label));
   const files = diff?.files ?? [];
   const unknown = !files.length;
-  const code = files.filter((file) => !docs.test(file) && !supporting.test(file));
-  const rust = manual || unknown || files.some((file) => rustInputs.test(file));
+  const macosRunner = files.some((file) => macosRunnerInputs.has(file));
+  const code = files.filter((file) => !docs.test(file) && !supporting.test(file) && !macosRunnerInputs.has(file));
+  const rust = manual || unknown || macosRunner || files.some((file) => rustInputs.test(file));
   const rustShared =
     manual ||
     unknown ||
@@ -117,11 +119,13 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
       (file) =>
         rustInputs.test(file) && !rustLinuxOnly.test(file) && !rustMacosOnly.test(file) && !rustWindowsOnly.test(file),
     );
-  const rustMacos = rust && (rustShared || files.some((file) => rustMacosOnly.test(file)));
+  const rustMacos = rust && (macosRunner || rustShared || files.some((file) => rustMacosOnly.test(file)));
   const rustWindows = rust && (rustShared || files.some((file) => rustWindowsOnly.test(file)));
   const both = manual || unknown || files.some((file) => sharedMobile.test(file));
   const ios =
-    both || files.some((file) => file.startsWith("apps/mobile/ios/") || file === ".github/workflows/ci-ios.yml");
+    both ||
+    macosRunner ||
+    files.some((file) => file.startsWith("apps/mobile/ios/") || file === ".github/workflows/ci-ios.yml");
   const android =
     both ||
     files.some(
@@ -136,7 +140,7 @@ export function plan(event, diff, affected = (_commit, codeFiles) => workspaceAf
     crossPlatformOptIn ||
     platformWorkflow ||
     (event === "pull_request" && (unknown || files.some((file) => windowsRuntimeInputs.test(file))));
-  const platformMacos = manual || crossPlatformOptIn || platformWorkflow;
+  const platformMacos = manual || crossPlatformOptIn || platformWorkflow || macosRunner;
   let full =
     manual ||
     event === "main" ||
