@@ -428,7 +428,9 @@ fn jittered_delay_ms(base_ms: u64, attempt: u64) -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .subsec_nanos() as u64;
-    let mixed = nanos.wrapping_mul(6364136223846793005).wrapping_add(attempt * 1442695040888963407);
+    let mixed = nanos
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(attempt.wrapping_mul(1442695040888963407));
     let pct = 80 + (mixed % 41); // 80..=120%
     base_ms.saturating_mul(pct) / 100
 }
@@ -739,14 +741,12 @@ async fn run_single_relay_connection_inner(
                         );
                         let _ = ctrl_tx.send(Message::Text(sync_msg));
                     }
-                    Some(RuntimeCommand::ProbeNow) => {
-                        if ping_sent_at.is_none() {
-                            ping_sent_at = Some(Instant::now());
-                            pong_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(3));
-                            let _ = ctrl_tx.send(Message::Text(RELAY_PING.to_owned()));
-                        }
+                    Some(RuntimeCommand::ProbeNow) if ping_sent_at.is_none() => {
+                        ping_sent_at = Some(Instant::now());
+                        pong_deadline = Some(tokio::time::Instant::now() + Duration::from_secs(3));
+                        let _ = ctrl_tx.send(Message::Text(RELAY_PING.to_owned()));
                     }
-                    None => {}
+                    Some(RuntimeCommand::ProbeNow) | None => {}
                 }
             }
             _ = pong_sleep => {
@@ -1363,13 +1363,18 @@ fn spawn_loopback_http_handler(
                         );
                         sched_notify.notify_one();
                     }
-                    streams_cleanup.lock().unwrap_or_else(|p| p.into_inner()).remove(&stream_id);
+                    streams_cleanup
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .remove(&stream_id);
                     return;
                 }
 
                 // Inline single-frame fast-path ONLY when known non-streaming small body (never block SSE!).
                 let can_try_inline = !is_sse
-                    && (content_length.is_some_and(|len| len <= INLINE_MAX_BODY_BYTES) || status == 204 || status == 304);
+                    && (content_length.is_some_and(|len| len <= INLINE_MAX_BODY_BYTES)
+                        || status == 204
+                        || status == 304);
                 if can_try_inline {
                     let mut small_body = Vec::with_capacity(content_length.unwrap_or(0));
                     let mut read_ok = true;
@@ -1388,7 +1393,10 @@ fn spawn_loopback_http_handler(
                                     .unwrap_or_else(|p| p.into_inner())
                                     .enqueue_wire(stream_id, tier, wire);
                                 sched_notify.notify_one();
-                                streams_cleanup.lock().unwrap_or_else(|p| p.into_inner()).remove(&stream_id);
+                                streams_cleanup
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner())
+                                    .remove(&stream_id);
                                 return;
                             }
                         }
@@ -1464,7 +1472,10 @@ fn spawn_loopback_http_handler(
                 }
             }
         }
-        streams_cleanup.lock().unwrap_or_else(|p| p.into_inner()).remove(&stream_id);
+        streams_cleanup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&stream_id);
     });
 
     active_streams.lock().unwrap_or_else(|p| p.into_inner()).insert(
@@ -1655,6 +1666,13 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[test]
+    fn reconnect_jitter_stays_bounded_after_repeated_attempts() {
+        for attempt in [1, 13, u64::MAX] {
+            assert!((800..=1200).contains(&jittered_delay_ms(1000, attempt)));
+        }
+    }
+
+    #[test]
     fn relay_endpoint_url_uses_host_query_param() {
         assert_eq!(
             build_relay_endpoint_url("https://relay.ramulus.dev/", "h-123"),
@@ -1701,7 +1719,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(status, 200);
-        assert!(headers.iter().any(|(k, v)| k == "content-type" && v.contains("text/event-stream")));
+        assert!(headers
+            .iter()
+            .any(|(k, v)| k == "content-type" && v.contains("text/event-stream")));
 
         let chunk = tokio::time::timeout(Duration::from_secs(2), reader.next_chunk(4096))
             .await
@@ -1777,9 +1797,7 @@ mod tests {
         raw64[32..64].copy_from_slice(signing.verifying_key().as_bytes());
         let priv_b64 = crate::noise::encode_base64url(&raw64);
 
-        let sub_fn: RelayMediaSubscribeFn = Arc::new(|_, _, _, _| {
-            Box::pin(async { Err(anyhow!("unused in test")) })
-        });
+        let sub_fn: RelayMediaSubscribeFn = Arc::new(|_, _, _, _| Box::pin(async { Err(anyhow!("unused in test")) }));
         let (runtime, mut events_rx) = RelayHostRuntime::new(sub_fn);
 
         let mut cfg = RelayHostConfig {

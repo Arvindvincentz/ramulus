@@ -1159,7 +1159,7 @@
 }
 .host-netcheck-cell > b {
   font-size: var(--text-caption);
-  font-weight: 560;
+  font-weight: var(--weight-semibold);
   color: var(--text);
   line-height: 1.35;
 }

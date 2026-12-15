@@ -3519,7 +3519,7 @@
   }
 
   .ob-top-count {
-    font-size: 11px;
+    font-size: var(--text-micro);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.02em;
@@ -3617,7 +3617,7 @@
   /* Crisp mobile typography & vertical cadence */
   .ob-scroll h1,
   .ob-welcome-copy h1 {
-    font-size: 25px;
+    font-size: var(--text-display);
     line-height: 1.2;
     letter-spacing: -0.025em;
   }
@@ -3709,7 +3709,7 @@
   }
 
   .ob-theme-card .theme-card-foot b {
-    font-size: 11.5px;
+    font-size: var(--text-caption);
   }
 
   .ob-theme-card .theme-check {

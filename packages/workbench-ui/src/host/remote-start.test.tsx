@@ -207,7 +207,7 @@ describe("RemoteStartSurface & CloudSandboxCard", () => {
       vi.spyOn(platformIO, "copyClientText").mockResolvedValueOnce(false);
       fireEvent.click(screen.getByRole("button", { name: i18n.t("remoteStart.cliCopy") }));
       expect(await screen.findByText(i18n.t("remoteStart.copyManually"))).toBeTruthy();
-      expect(stop).toHaveBeenCalledOnce();
+      await waitFor(() => expect(stop).toHaveBeenCalledOnce());
       fireEvent.copy(screen.getByText(command));
       await waitFor(() => expect(watchLocalPairing).toHaveBeenCalledTimes(3));
 

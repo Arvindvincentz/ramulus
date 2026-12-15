@@ -1,4 +1,4 @@
-import { encodeTerminalDataPacket, HostAccessRoutes, Routes } from "@ramulus/core";
+import { decodeTerminalClientPacket, encodeTerminalDataPacket, HostAccessRoutes, Routes } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyNatCandidates } from "./direct-path.ts";
 import { createHostClient } from "./host-client.ts";
@@ -224,10 +224,24 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
       },
     );
 
+    await session.resize(72, 24, { claim: false });
     await vi.waitFor(() => expect(modes).toEqual(["duplex"]));
     await vi.waitFor(() => expect(receivedData).toEqual(["hello-duplex"]));
+    expect(decodeTerminalClientPacket(duplexWrites[0]!, 1024)).toEqual({
+      type: "resize",
+      cols: 72,
+      rows: 24,
+      claim: false,
+    });
+    await session.resize(110, 35);
+    expect(decodeTerminalClientPacket(duplexWrites[1]!, 1024)).toEqual({
+      type: "resize",
+      cols: 110,
+      rows: 35,
+      claim: true,
+    });
     await session.sendInput("ls\n");
-    expect(duplexWrites.length).toBe(1);
+    expect(duplexWrites.length).toBe(3);
 
     // Switch route -> rebinds seamlessly from cursor=42 onto SSE fallback without calling onClose!
     routeKind = "lan";

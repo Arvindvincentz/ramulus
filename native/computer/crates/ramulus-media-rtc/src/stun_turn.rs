@@ -884,7 +884,11 @@ impl TurnClient {
 }
 
 fn encode_channel_data(channel: u16, payload: &[u8], pad_to_4: bool) -> Vec<u8> {
-    let padded_len = if pad_to_4 { (payload.len() + 3) & !3 } else { payload.len() };
+    let padded_len = if pad_to_4 {
+        (payload.len() + 3) & !3
+    } else {
+        payload.len()
+    };
     let mut out = Vec::with_capacity(4 + padded_len);
     out.extend_from_slice(&channel.to_be_bytes());
     out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
@@ -1368,7 +1372,10 @@ mod tests {
         assert_eq!(&rx[..n], b"hello-turn");
 
         // 2nd send uses 4-byte ChannelData framing once ChannelBind confirmation is received!
-        bound.send_to(b"fast-channel-data", peer).await.expect("send via channeldata");
+        bound
+            .send_to(b"fast-channel-data", peer)
+            .await
+            .expect("send via channeldata");
         let (n2, from2) = bound.recv_from(&mut rx).await.expect("recv via channeldata");
         assert_eq!(from2, peer);
         assert_eq!(&rx[..n2], b"fast-channel-data");

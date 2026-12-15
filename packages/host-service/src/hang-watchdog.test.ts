@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { type HangWatchdogReportEvent, type HangWatchdogStallEvent, installHangWatchdog } from "./hang-watchdog.ts";
 
@@ -62,7 +61,7 @@ describe("hang-watchdog", () => {
 
   it("keeps the worker unref'd so a process exiting naturally never hangs, and restores nested blocking labels", async () => {
     const reportDir = join(tmpdir(), `ramulus-hang-exit-${process.pid}-${Date.now()}`);
-    const modulePath = fileURLToPath(new URL("./hang-watchdog.ts", import.meta.url));
+    const moduleUrl = new URL("./hang-watchdog.ts", import.meta.url).href;
     try {
       // Child installs watchdog WITHOUT calling stop(): must exit naturally on event-loop drain well under 3s!
       const out = execFileSync(
@@ -70,7 +69,7 @@ describe("hang-watchdog", () => {
         [
           "--input-type=module",
           "-e",
-          `import { installHangWatchdog } from ${JSON.stringify(modulePath)};
+          `import { installHangWatchdog } from ${JSON.stringify(moduleUrl)};
            const w = installHangWatchdog({ role: "exit-test", reportDir: ${JSON.stringify(reportDir)}, force: true, allowUnderInspector: true });
            w?.withBlockingCall("outer", () => w.withBlockingCall("inner", () => {}));
            console.log("ARMED_AND_DRAINING");`,
