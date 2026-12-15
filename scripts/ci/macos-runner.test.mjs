@@ -26,13 +26,13 @@ const cancelled = {
   steps: [],
 };
 
-function select(jobs, runs = [run]) {
+function select(jobs, runs = [run], branch) {
   const api = (path) => {
     if (path === "runs?status=failure&per_page=10") return { workflow_runs: runs };
     assert.equal(path, "runs/7/jobs?per_page=100");
     return { jobs };
   };
-  return chooseMacosRunner(api, { repository, runId: "9", attempt: 1, now }).runner;
+  return chooseMacosRunner(api, { repository, branch, runId: "9", attempt: 1, now }).runner;
 }
 
 test("an unassigned macOS job selects the other standard pool for the next run", () => {
@@ -40,6 +40,24 @@ test("an unassigned macOS job selects the other standard pool for the next run",
   assert.equal(select([cancelled], [{ ...run, path: ".github/workflows/nightly.yml" }]), "macos-15-intel");
   const intel = { ...cancelled, labels: ["macos-15-intel"], completed_at: new Date(now).toISOString() };
   assert.equal(select([cancelled, intel]), "macos-15");
+});
+
+test("unrelated test failures do not hide an unassigned job on the same page", () => {
+  const runs = [1, 2, 3, 4].map((id) => ({ ...run, id, updated_at: new Date(now - id * 1000).toISOString() }));
+  const api = (path) => {
+    if (path === "runs?status=failure&per_page=10") return { workflow_runs: [...runs, run] };
+    return { jobs: path === "runs/7/jobs?per_page=100" ? [cancelled] : [{ ...cancelled, conclusion: "failure" }] };
+  };
+  assert.equal(chooseMacosRunner(api, { repository, runId: "9", attempt: 1, now }).runner, "macos-15-intel");
+});
+
+test("a follow-up push keeps two hours of history only for the same branch", () => {
+  const runs = [{ ...run, head_branch: "topic", updated_at: old }];
+  const missed = { ...cancelled, completed_at: old };
+  assert.equal(select([missed], runs, "topic"), "macos-15-intel");
+  assert.equal(select([missed], runs, "other"), "macos-15");
+  const expired = new Date(now - 121 * 60_000).toISOString();
+  assert.equal(select([{ ...missed, completed_at: expired }], runs, "topic"), "macos-15");
 });
 
 test("ignore completed tests, assigned jobs, unrelated pools, superseded runs and stale history", () => {
