@@ -295,7 +295,12 @@
     .comp-l1-seg button,
     .comp-fdock-btn,
     .comp-fdock-icon,
-    .comp-portrait-act
+    .comp-portrait-act,
+    .sel-handoff-main,
+    .sel-handoff-caret,
+    .sel-handoff-act,
+    .sel-ask-target-btn,
+    .rm-session-badge-copy
   ):not(:disabled):not([aria-disabled="true"]):hover {
     /* Plus turns cleanly 90° */
     & > .i .ic-plus,
@@ -582,7 +587,9 @@
 }
 
 /* Dropdown chevron smooth flip when expanded (skips chips with their own rotation) */
-:where(.btn, .pill, .mob-scope-pill)[aria-expanded="true"] > .i[data-ic="down"] .ic-down {
+:where(.btn, .pill, .mob-scope-pill, .sel-handoff-caret, .sel-ask-target-btn)[aria-expanded="true"]
+  > .i[data-ic="down"]
+  .ic-down {
   transform: rotate(180deg);
   transition-timing-function: var(--ic-ease-spring);
 }
@@ -594,12 +601,48 @@
     .cmd-line .ibtn.copied .i[data-ic="check"],
     .copy-btn[data-copied="true"] .copy-ic.is-check,
     .fv-name-btn[data-copied="true"] .copy-ic.is-check,
-    .reload-btn[data-reloaded="true"] .reload-ic.is-check
+    .reload-btn[data-reloaded="true"] .reload-ic.is-check,
+    [data-copied="true"] .copy-morph > .copy-ic.is-check,
+    .copy-morph[data-copied="true"] > .copy-ic.is-check,
+    .is-copied .copy-morph > .copy-ic.is-check
   )
   .ic-check {
   stroke-dasharray: 28;
   stroke-dashoffset: 0;
   animation: ic-check-draw 260ms var(--ic-ease-out) both;
+}
+
+/* Shared dual-layer Copy -> Check spring morph (zero layout shift across selection bars & ID chips) */
+.copy-morph {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.copy-morph > .copy-ic {
+  grid-area: 1 / 1;
+  display: inline-grid;
+  place-items: center;
+  transition:
+    opacity 150ms var(--ease-expo),
+    transform 220ms var(--ic-ease-spring);
+}
+.copy-morph > .copy-ic.is-check {
+  opacity: 0;
+  transform: scale(0.45) rotate(-20deg);
+  color: var(--status-accepted);
+}
+[data-copied="true"] .copy-morph > .copy-ic.is-copy,
+.copy-morph[data-copied="true"] > .copy-ic.is-copy,
+.is-copied .copy-morph > .copy-ic.is-copy {
+  opacity: 0;
+  transform: scale(0.5) rotate(14deg);
+}
+[data-copied="true"] .copy-morph > .copy-ic.is-check,
+.copy-morph[data-copied="true"] > .copy-ic.is-check,
+.is-copied .copy-morph > .copy-ic.is-check {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
 }
 
 /* Reload / refresh icon button: continuous spin while loading + spring checkmark on completion */
@@ -1223,6 +1266,7 @@ button.pill:active:not(:disabled) {
   .fv-path .fv-name-btn,
   .fv-path .fv-name-ic,
   .fv-path .fv-name-ic .copy-ic,
+  .copy-morph > .copy-ic,
   .ritem,
   .ritem::before,
   .mob-btab,

@@ -13,7 +13,7 @@ import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
-import { copyClientText, saveClientFile } from "../../platform-io.ts";
+import { saveClientFile } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import { rawExecutorKey } from "../../state/permissions.ts";
 import { useUi } from "../../state/ui-store.ts";
@@ -259,15 +259,8 @@ function SuiteCard({
       items.push({ label: t("common.edit"), icon: "edit", disabled: mutationLocked, run: onEdit });
     }
     items.push(
-      { label: t("library.suite.detail.forkEdit"), icon: "branch", disabled: mutationLocked, run: onFork },
+      { label: t("library.suite.detail.forkEdit"), icon: "fork", disabled: mutationLocked, run: onFork },
       { label: t("library.suite.detail.exportDir"), icon: "download", run: onExport },
-      {
-        label: t("common.copy"),
-        icon: "copy",
-        run: () => {
-          void copyClientText(suite.name, api.platform);
-        },
-      },
     );
     if (entry && onDelete) {
       items.push(

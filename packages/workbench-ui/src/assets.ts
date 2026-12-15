@@ -169,7 +169,7 @@ function normalizeExecutorId(executor: string): string {
 
 export function agentLogoAsset(executor: string): { name: string; mono?: boolean; ramulus?: boolean } | null {
   const id = normalizeExecutorId(executor);
-  if (id === "ramulus") return { name: id, ramulus: true };
+  if (id === "ramulus" || id === "builtin") return { name: "ramulus", ramulus: true };
   const asset = AGENT_ALIASES[id] ?? id;
   if (!AGENT_ASSETS.has(asset)) return null;
   return AGENT_MONO.has(asset) ? { name: asset, mono: true } : { name: asset };

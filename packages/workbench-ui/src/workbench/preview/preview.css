@@ -3229,10 +3229,19 @@
   padding: 0;
 }
 .sel-handoff-dock.is-asking {
-  width: min(420px, calc(100% - 20px));
+  width: min(420px, calc(100% - 16px));
 }
 .sel-handoff-float.is-asking {
-  width: min(408px, calc(100% - 20px));
+  width: min(408px, calc(100% - 16px));
+}
+@container pane (max-width: 300px) {
+  .sel-ask-row {
+    flex-wrap: wrap;
+  }
+  .sel-ask-submit {
+    width: 100%;
+    justify-content: center;
+  }
 }
 
 .sel-handoff-pill {
@@ -3242,7 +3251,7 @@
   max-width: 100%;
   padding: 3px;
   border-radius: var(--radius-pill);
-  background: var(--glass-sheen-pop), var(--glass-pop);
+  background: var(--glass-sheen-pop), color-mix(in oklab, var(--raised) 92%, transparent);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
@@ -3270,6 +3279,14 @@
   font-weight: var(--weight-semibold);
   cursor: pointer;
   white-space: nowrap;
+}
+.sel-handoff-main.is-standalone {
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+}
+.sel-handoff-dock .sel-handoff-main.is-standalone {
+  padding: 0 13px;
 }
 .sel-handoff-ic {
   display: inline-flex;
@@ -3363,7 +3380,17 @@
   }
 }
 
-/* Inline Quick Ask Card */
+/* Inline Quick Ask / Annotate / Fork Card */
+@keyframes sel-card-morph {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 .sel-ask-card {
   display: flex;
   flex-direction: column;
@@ -3371,11 +3398,12 @@
   width: 100%;
   padding: 9px 10px 10px;
   border-radius: var(--radius-menu);
-  background: var(--glass-sheen-pop), var(--glass-pop);
+  background: var(--glass-sheen-pop), color-mix(in oklab, var(--raised) 94%, transparent);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--glass-border);
   box-shadow: var(--elevation-overlay), var(--glass-highlight);
+  animation: sel-card-morph var(--motion-feedback) var(--ease-expo) both;
 }
 .sel-ask-head {
   display: flex;
@@ -3398,6 +3426,28 @@
   height: 14px;
   display: grid;
   place-items: center;
+  flex: none;
+}
+.sel-ask-mode-ic {
+  color: var(--brand-accent);
+  flex: none;
+}
+.sel-quote-excerpt {
+  font-weight: var(--weight-medium);
+  color: var(--secondary);
+  min-width: 0;
+}
+.sel-fork-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 6%, transparent);
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
   flex: none;
 }
 .sel-ask-file-ic img {
@@ -3598,7 +3648,8 @@
     transition: none;
   }
   .sel-handoff-float,
-  .sel-handoff-dock {
+  .sel-handoff-dock,
+  .sel-ask-card {
     animation: none;
   }
   .preview-skel {

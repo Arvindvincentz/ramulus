@@ -7,7 +7,7 @@
 // - Syntax-aware @, /, # trigger detection (suppressed in code fences, backticks, and ## headings),
 //   HTML->Markdown smart paste, URL-over-selection link wrapping, intelligent long-paste classification,
 //   list/quote newline continuation, Tab indentation, and lossless token hydration across drafts.
-import type { Mention } from "@ramulus/core";
+import { type Mention, unscopeIdentifier } from "@ramulus/core";
 import { Editor, Extension, mergeAttributes, Node as TiptapNode } from "@tiptap/core";
 import { history, redo, undo } from "@tiptap/pm/history";
 import { keymap } from "@tiptap/pm/keymap";
@@ -194,35 +194,72 @@ const InlineTokenNode = TiptapNode.create({
   selectable: true,
   addAttributes() {
     return {
-      kind: { default: "file" },
-      ref: { default: "" },
-      label: { default: "" },
-      token: { default: "" },
-      invokeText: { default: "" },
-      gitStatus: { default: "" },
-      argumentHint: { default: "" },
-      commandId: { default: "" },
+      kind: {
+        default: "file",
+        parseHTML: (el) => el.getAttribute("data-token-kind") || el.getAttribute("kind") || "file",
+      },
+      ref: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-token-ref") || el.getAttribute("ref") || "",
+      },
+      label: {
+        default: "",
+        parseHTML: (el) =>
+          el.getAttribute("data-token-label") ||
+          el.getAttribute("label") ||
+          el.querySelector(".im-lbl")?.textContent ||
+          el.textContent ||
+          "",
+      },
+      token: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-token-raw") || el.getAttribute("token") || "",
+      },
+      invokeText: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-token-invoke") || el.getAttribute("invokeText") || "",
+      },
+      gitStatus: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-git-status") || el.getAttribute("gitStatus") || "",
+      },
+      argumentHint: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-token-arg-hint") || el.getAttribute("argumentHint") || "",
+      },
+      commandId: {
+        default: "",
+        parseHTML: (el) => el.getAttribute("data-token-command-id") || el.getAttribute("commandId") || "",
+      },
     };
   },
   parseHTML() {
     return [{ tag: "span[data-token-kind]" }];
   },
-  renderHTML({ HTMLAttributes }) {
-    const kind = String(HTMLAttributes.kind || "file");
-    const label = String(HTMLAttributes.label || HTMLAttributes.ref || "");
-    const gitStatus = String(HTMLAttributes.gitStatus || "");
+  renderHTML({ node }) {
+    const kind = String(node.attrs.kind || "file");
+    const rawRef = String(node.attrs.ref || "");
+    const cleanRef = kind === "agent" || kind === "worktree" ? unscopeIdentifier(rawRef) : rawRef;
+    const label = String(node.attrs.label || cleanRef);
+    const token = String(node.attrs.token || "");
+    const invokeText = String(node.attrs.invokeText || "");
+    const gitStatus = String(node.attrs.gitStatus || "");
+    const argumentHint = String(node.attrs.argumentHint || "");
+    const commandId = String(node.attrs.commandId || "");
     return [
       "span",
-      mergeAttributes(
-        {
-          class: `inline-material is-${kind} has-ico`,
-          "data-token-kind": kind,
-          "data-token-ref": String(HTMLAttributes.ref || ""),
-          ...(gitStatus ? { "data-git-status": gitStatus } : {}),
-          contenteditable: "false",
-        },
-        HTMLAttributes,
-      ),
+      mergeAttributes({
+        class: `inline-material is-${kind} has-ico`,
+        "data-token-kind": kind,
+        "data-token-ref": cleanRef,
+        "data-token-label": label,
+        ...(token ? { "data-token-raw": token } : {}),
+        ...(invokeText ? { "data-token-invoke": invokeText } : {}),
+        ...(gitStatus ? { "data-git-status": gitStatus } : {}),
+        ...(argumentHint ? { "data-token-arg-hint": argumentHint } : {}),
+        ...(commandId ? { "data-token-command-id": commandId } : {}),
+        contenteditable: "false",
+      }),
       label,
     ];
   },
@@ -985,7 +1022,14 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
           }
 
           const plain = dt.getData("text/plain");
-          const html = smartPasteRef.current ? dt.getData("text/html") : "";
+          const rawHtml = dt.getData("text/html");
+
+          // Preserve live atomic `@agent` / `@file` / `/command` pills when copy-pasting within Composer.
+          if (rawHtml && rawHtml.includes("data-token-kind=")) {
+            return false;
+          }
+
+          const html = smartPasteRef.current ? rawHtml : "";
 
           // Pasting a URL over selected text turns it cleanly into a Markdown link `[selection](url)`.
           if (smartPasteRef.current && plain && !view.state.selection.empty && looksLikeSingleUrl(plain)) {

@@ -19,7 +19,23 @@ const VIEWPORT_WIDTH: Record<HtmlViewport, number | null> = {
   phone: 390,
 };
 
-export default function HtmlPreview({ html, ws, path }: { html: string; ws: string; path: string }) {
+export default function HtmlPreview({
+  html,
+  ws,
+  path,
+  paneId,
+  fullPath,
+  sourceBranch,
+  canSendSelection,
+}: {
+  html: string;
+  ws: string;
+  path: string;
+  paneId?: string | undefined;
+  fullPath?: string | undefined;
+  sourceBranch?: string | null | undefined;
+  canSendSelection?: boolean | undefined;
+}) {
   const t = useT();
   const shell = useContext(ShellContext);
   const [mode, setMode] = useState<HtmlRenderMode>("sandbox");
@@ -132,7 +148,18 @@ export default function HtmlPreview({ html, ws, path }: { html: string; ws: stri
           />
         </div>
       </div>
-      {mode === "reader" ? <DocumentPreview html={html} ws={ws} path={path} compactToolbar /> : null}
+      {mode === "reader" ? (
+        <DocumentPreview
+          html={html}
+          ws={ws}
+          path={path}
+          paneId={paneId}
+          fullPath={fullPath}
+          sourceBranch={sourceBranch}
+          canSendSelection={canSendSelection}
+          compactToolbar
+        />
+      ) : null}
     </div>
   );
 }

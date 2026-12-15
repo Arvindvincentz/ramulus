@@ -442,6 +442,7 @@ export function DiffView({
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        if (rootRef.current?.querySelector(".sel-ask-card")) return;
         const container = scrollRef.current;
         const sel = window.getSelection();
         if (!container || !sel || sel.isCollapsed) {
@@ -937,6 +938,10 @@ export function DiffView({
           paneId={paneId}
           quickAskSeq={quickAskSeq}
           onDelivered={() => {
+            setDiffSelection(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+          onDismiss={() => {
             setDiffSelection(null);
             window.getSelection()?.removeAllRanges();
           }}

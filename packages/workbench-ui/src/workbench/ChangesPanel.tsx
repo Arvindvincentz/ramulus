@@ -35,7 +35,7 @@ import { useTouchDragLongPress } from "../shell/touch-drag.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
-import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import type { MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
@@ -840,26 +840,15 @@ export const ChangesPanel = memo(function ChangesPanel({
           icon: "compare",
           run: () => openDiff(key),
         },
-        ...foldSubmenu(t("shell.menu.splitOpen"), "splitR", [
-          ...(splitCap.allowRow
-            ? [
-                {
-                  label: t("shell.openRight"),
-                  icon: "splitR" as const,
-                  run: () => openDiff(key, "right"),
-                },
-              ]
-            : []),
-          ...(splitCap.allowCol
-            ? [
-                {
-                  label: t("shell.openBelow"),
-                  icon: "splitD" as const,
-                  run: () => openDiff(key, "down"),
-                },
-              ]
-            : []),
-        ]),
+        ...(splitCap.mode !== "single"
+          ? [
+              {
+                label: splitCap.allowRow ? t("agent.openBeside") : t("shell.openBelow"),
+                icon: (splitCap.allowRow ? "splitR" : "splitD") as "splitR" | "splitD",
+                run: () => openDiff(key, splitCap.allowRow ? "right" : "down"),
+              },
+            ]
+          : []),
         {
           label: t("changes.openFile"),
           icon: "file",
@@ -904,39 +893,37 @@ export const ChangesPanel = memo(function ChangesPanel({
       }
       items.push(
         { sep: true },
-        ...foldSubmenu(t("file.menu.copyPath"), "copy", [
-          {
-            label: t("file.copyPath"),
-            icon: "copy",
-            run: () =>
-              void writeClipboardText(file.path).then((ok) => {
-                if (ok) {
-                  triggerHaptic(api.platform, api.ui, "light");
-                  api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-                } else {
-                  api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-                }
-              }),
-          },
-          {
-            label: t("file.copyFullPath"),
-            icon: "copy",
-            run: () =>
-              void writeClipboardText(fullPath).then((ok) => {
-                if (ok) {
-                  triggerHaptic(api.platform, api.ui, "light");
-                  api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-                } else {
-                  api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-                }
-              }),
-          },
-        ]),
+        {
+          label: t("file.copyPath"),
+          icon: "copyPath",
+          run: () =>
+            void writeClipboardText(file.path).then((ok) => {
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
+              } else {
+                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
+              }
+            }),
+        },
+        {
+          label: t("file.copyFullPath"),
+          icon: "copyFullPath",
+          run: () =>
+            void writeClipboardText(fullPath).then((ok) => {
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
+              } else {
+                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
+              }
+            }),
+        },
       );
       if (reveal) {
         items.push({
           label: t("ws.reveal"),
-          icon: "folder",
+          icon: "revealFolder",
           disabled: file.status === "D",
           run: () => reveal(fullPath),
         });
@@ -953,8 +940,8 @@ export const ChangesPanel = memo(function ChangesPanel({
       openCurrentFile,
       openDiff,
       reveal,
-      splitCap.allowCol,
       splitCap.allowRow,
+      splitCap.mode,
       stagePaths,
       t,
       unstagePaths,

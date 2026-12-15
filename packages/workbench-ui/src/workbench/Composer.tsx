@@ -2499,6 +2499,10 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                   );
                 }
                 const isFileSnippet = mat.kind === "snippet" && Boolean(mat.sourcePath);
+                const isQuoteSnippet =
+                  mat.kind === "snippet" && !isFileSnippet && Boolean(mat.sourceKind && mat.sourceKind !== "file");
+                const snippetNote = mat.kind === "snippet" ? (mat.note?.trim() ?? "") : "";
+                const hasSnippetNote = Boolean(snippetNote);
                 const snippetBaseName = isFileSnippet ? (mat.sourcePath?.split(/[\\/]/).at(-1) ?? mat.name) : mat.name;
                 const snippetLoc =
                   mat.kind === "snippet"
@@ -2506,14 +2510,20 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       ? mat.lineEnd != null && mat.lineEnd !== mat.lineStart
                         ? `L${mat.lineStart}–${mat.lineEnd}`
                         : `L${mat.lineStart}`
-                      : (mat.locationLabel ?? "")
+                      : mat.sourceTurnIndex != null && mat.sourceTurnIndex > 0
+                        ? `#T${mat.sourceTurnIndex}`
+                        : (mat.locationLabel ?? "")
                     : "";
                 const pulsed = isDraftMaterialPulsed(p.target, mat.id);
                 const iconName: IconName =
                   mat.kind === "snippet"
-                    ? mat.pasteMode === "text" && mat.collapsiblePaste
-                      ? "file"
-                      : "code"
+                    ? hasSnippetNote
+                      ? "annotate"
+                      : isQuoteSnippet
+                        ? "quote"
+                        : mat.pasteMode === "text" && mat.collapsiblePaste
+                          ? "file"
+                          : "code"
                     : mat.kind === "capture"
                       ? "globe"
                       : "clip";
@@ -2522,7 +2532,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 return (
                   <div
                     key={mat.id}
-                    className={`draft-material${isFileSnippet ? " is-file-snippet" : ""}`}
+                    className={`draft-material${isFileSnippet ? " is-file-snippet" : ""}${isQuoteSnippet ? " is-quote-snippet" : ""}${hasSnippetNote ? " is-annotated" : ""}`}
                     data-status={status}
                     data-pulsed={pulsed ? "true" : undefined}
                   >
@@ -2533,8 +2543,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       title={
                         mat.kind === "snippet"
                           ? isFileSnippet
-                            ? `${mat.sourcePath}${snippetLoc ? ` · ${snippetLoc}` : ""}${mat.sourceBranch ? ` (${mat.sourceBranch})` : ""} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
-                            : `${mat.name} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
+                            ? `${mat.sourcePath}${snippetLoc ? ` · ${snippetLoc}` : ""}${mat.sourceBranch ? ` (${mat.sourceBranch})` : ""}${snippetNote ? ` — ${snippetNote}` : ""} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
+                            : `${mat.name}${snippetNote ? ` — ${snippetNote}` : ""} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
                           : (mat.kind === "file" || mat.kind === "capture") && mat.error
                             ? mat.error
                             : mat.name
@@ -2542,6 +2552,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       onClick={(ev) => {
                         if (mat.kind === "snippet") {
                           const targetSnippet = mat;
+                          const hostConvEl = ev.currentTarget.closest(".conv");
                           api.overlays.popover(
                             ev.currentTarget,
                             (close) => (
@@ -2567,7 +2578,26 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                                           paneId: p.paneId,
                                         });
                                       }
-                                    : undefined
+                                    : targetSnippet.sourceKind === "conversation" && targetSnippet.sourceTurnId
+                                      ? (current) => {
+                                          if (!current.sourceTurnId) return;
+                                          if (current.sourceAgentId && current.sourceAgentId !== p.agentId) {
+                                            api.openTab(agentKey(current.sourceAgentId), {
+                                              dest: "workbench",
+                                              beside: p.paneId ? { paneId: p.paneId } : true,
+                                            });
+                                            return;
+                                          }
+                                          const esc =
+                                            typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                                              ? CSS.escape(current.sourceTurnId)
+                                              : current.sourceTurnId.replace(/"/g, '\\"');
+                                          const turnEl = hostConvEl?.querySelector<HTMLElement>(
+                                            `[data-msg-turn-id="${esc}"]`,
+                                          );
+                                          turnEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                        }
+                                      : undefined
                                 }
                                 close={close}
                               />
@@ -2611,6 +2641,12 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                         <span className="material-loc num">
                           {snippetLoc}
                           {mat.kind === "snippet" && mat.referenceOnly ? ` · ${t("sel.snippet.refShort")}` : ""}
+                        </span>
+                      ) : null}
+                      {hasSnippetNote ? (
+                        <span className="material-note" title={snippetNote}>
+                          {isFileSnippet ? <Icon name="annotate" cls="xs" /> : null}
+                          <span className="ell">{snippetNote}</span>
                         </span>
                       ) : null}
                       {mat.kind === "snippet" && mat.sourceBranch ? (

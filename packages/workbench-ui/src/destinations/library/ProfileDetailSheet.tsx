@@ -174,16 +174,7 @@ export function ProfileDetailSheet({
         });
       }
     }
-    items.push(
-      { label: t("library.profile.exportPkg"), icon: "download", run: () => void handleExport() },
-      {
-        label: t("common.copy"),
-        icon: "copy",
-        run: () => {
-          void copyClientText(profile.name, api.platform);
-        },
-      },
-    );
+    items.push({ label: t("library.profile.exportPkg"), icon: "download", run: () => void handleExport() });
     if (entry && onRemove) {
       items.push(
         { sep: true },

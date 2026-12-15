@@ -50,6 +50,16 @@ export type DraftMaterial =
       collapsiblePaste?: boolean;
       pasteMode?: "text" | "code";
       lang?: string | null;
+      /** Optional user review annotation attached to this excerpt or quote. */
+      note?: string;
+      /** Originating surface when quoted from a conversation, history preview, or companion stream. */
+      sourceKind?: "file" | "conversation" | "history" | "companion";
+      sourceAgentId?: string;
+      sourceAgentTitle?: string;
+      sourceTurnId?: string;
+      sourceTurnIndex?: number;
+      sourceRole?: "user" | "assistant" | "companion";
+      sourceMessageId?: string;
     }
   | {
       id: string;

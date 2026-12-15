@@ -148,6 +148,10 @@ export default function OfficePreview({
   kind,
   ws,
   path,
+  paneId,
+  fullPath,
+  sourceBranch,
+  canSendSelection,
   retry,
   keyboardActive,
 }: {
@@ -155,6 +159,10 @@ export default function OfficePreview({
   kind: OfficeKind;
   ws: string;
   path: string;
+  paneId?: string | undefined;
+  fullPath?: string | undefined;
+  sourceBranch?: string | null | undefined;
+  canSendSelection?: boolean | undefined;
   retry?: (() => void) | undefined;
   keyboardActive?: boolean | undefined;
 }) {
@@ -179,7 +187,15 @@ export default function OfficePreview({
     return <PreviewStatus error={t(result.tooLarge ? "preview.officeLimited" : "preview.officeError")} retry={retry} />;
   if (result.kind === "docx") {
     return result.html ? (
-      <DocumentPreview html={result.html} ws={ws} path={path} />
+      <DocumentPreview
+        html={result.html}
+        ws={ws}
+        path={path}
+        paneId={paneId}
+        fullPath={fullPath}
+        sourceBranch={sourceBranch}
+        canSendSelection={canSendSelection}
+      />
     ) : (
       <EmptyState surface="stage" scene="files" title={t("preview.documentEmpty")} />
     );
@@ -660,7 +676,7 @@ function Slides({
           { sep: true as const },
           {
             label: t("preview.download"),
-            icon: "importData" as const,
+            icon: "download" as const,
             run: () => triggerBlobDownload(file, name),
           },
         ]

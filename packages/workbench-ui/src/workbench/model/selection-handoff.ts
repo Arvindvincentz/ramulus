@@ -421,6 +421,7 @@ export function formatSelectionCopyRef(
 export function buildSnippetMaterialFromSelection(
   sel: FileSelectionPayload,
   targetWorkspaceId?: string | null,
+  note?: string | null,
 ): Extract<DraftMaterial, { kind: "snippet" }> {
   const rangePart =
     sel.fromLine != null
@@ -441,12 +442,14 @@ export function buildSnippetMaterialFromSelection(
       sel.sourceBranch,
   );
   const ext = sel.lang ?? (sel.path.includes(".") ? (sel.path.split(".").pop()?.toLowerCase() ?? null) : null);
+  const trimmedNote = note?.trim() || undefined;
 
   return {
     id: newId("snip"),
     kind: "snippet",
     name: rangePart,
     content: sel.text,
+    sourceKind: "file",
     sourcePath: sel.fullPath && parseHostFsWorkspaceId(sel.sourceWorkspaceId) ? sel.fullPath : sel.path,
     sourceWorkspaceId: sel.sourceWorkspaceId,
     ...(isCrossWorktree ? { sourceBranch: sel.sourceBranch ?? null } : {}),
@@ -454,6 +457,7 @@ export function buildSnippetMaterialFromSelection(
     ...(sel.toLine != null ? { lineEnd: sel.toLine } : {}),
     ...(sel.locationLabel ? { locationLabel: sel.locationLabel } : {}),
     ...(sel.referenceOnly ? { referenceOnly: true } : {}),
+    ...(trimmedNote ? { note: trimmedNote } : {}),
     lineCount: sel.text ? sel.text.split("\n").length : 0,
     pasteMode: sel.origin === "markdown" ? "text" : "code",
     ...(ext ? { lang: ext } : {}),
@@ -738,11 +742,13 @@ function findDuplicateSnippet(
 
 export interface DeliverSelectionOptions {
   paneId?: string | undefined;
-  /** Keep user in the current file without focusing or switching tabs (e.g. Alt-click multi-collect). */
+  /** Keep user in the current file without focusing or switching tabs (e.g. Alt-click multi-collect or Annotate). */
   stayInFile?: boolean | undefined;
   /** Remember this target as the session default for this context. */
   remember?: boolean | undefined;
   adjacentTabKey?: string | null | undefined;
+  /** Optional user annotation attached to the excerpt chip (without sending immediately). */
+  note?: string | undefined;
 }
 
 export interface DeliverSelectionResult {
@@ -763,13 +769,14 @@ export function deliverSelectionToTarget(
 ): DeliverSelectionResult {
   const t = api.t;
   const stayInFile = Boolean(opts?.stayInFile);
+  const trimmedNote = opts?.note?.trim() || undefined;
 
   if (opts?.remember !== false && target.kind !== "new_agent") {
     rememberHandoffTarget(selection.sourceWorkspaceId, opts?.adjacentTabKey ?? null, target);
   }
 
   const targetWsId = target.kind === "companion" ? null : target.workspaceId;
-  const material = buildSnippetMaterialFromSelection(selection, targetWsId);
+  const material = buildSnippetMaterialFromSelection(selection, targetWsId, trimmedNote);
   const locLabel = formatSelectionRangeLabel(selection) || selection.name;
   const targetDisplay = shortTargetLabel(target, t);
 
@@ -778,11 +785,21 @@ export function deliverSelectionToTarget(
     const existing = api.ui.getState().draftMaterials[companionTargetKey] ?? [];
     const dup = findDuplicateSnippet(existing, material);
     const finalMatId = dup ? dup.id : material.id;
+    const updatedDupNote = Boolean(dup && trimmedNote);
     if (!dup) {
       api.ui.getState().set((s) => ({
         draftMaterials: {
           ...s.draftMaterials,
           [companionTargetKey]: [...(s.draftMaterials[companionTargetKey] ?? []), material],
+        },
+      }));
+    } else if (trimmedNote) {
+      api.ui.getState().set((s) => ({
+        draftMaterials: {
+          ...s.draftMaterials,
+          [companionTargetKey]: (s.draftMaterials[companionTargetKey] ?? []).map((item) =>
+            item.id === dup.id && item.kind === "snippet" ? { ...item, note: trimmedNote } : item,
+          ),
         },
       }));
     }
@@ -796,11 +813,15 @@ export function deliverSelectionToTarget(
       focusComposerForTarget(api, companionTargetKey);
     } else {
       api.overlays.toast(
-        dup
-          ? t("sel.duplicateToast", { loc: locLabel, target: targetDisplay })
-          : t("sel.addedToast", { loc: locLabel, target: targetDisplay }),
+        updatedDupNote
+          ? t("sel.annotateUpdatedToast", { loc: locLabel })
+          : dup
+            ? t("sel.duplicateToast", { loc: locLabel, target: targetDisplay })
+            : trimmedNote
+              ? t("sel.annotateAddedToast", { loc: locLabel, target: targetDisplay })
+              : t("sel.addedToast", { loc: locLabel, target: targetDisplay }),
         {
-          kind: dup ? "info" : "ok",
+          kind: dup && !updatedDupNote ? "info" : "ok",
           action: {
             label: t("sel.viewTarget"),
             run: () => {
@@ -854,16 +875,21 @@ export function deliverSelectionToTarget(
     if (selection.referenceOnly) {
       api.overlays.toast(t("sel.largeRefNotice", { chars: selection.charCount }), { kind: "info", ms: 4200 });
     } else if (stayInFile) {
-      api.overlays.toast(t("sel.addedToast", { loc: locLabel, target: targetDisplay }), {
-        kind: "ok",
-        action: {
-          label: t("sel.viewTarget"),
-          run: () => {
-            api.openTab(createdKey, { dest: "workbench", beside: opts?.paneId ? { paneId: opts.paneId } : true });
-            focusComposerForTarget(api, createdKey);
+      api.overlays.toast(
+        trimmedNote
+          ? t("sel.annotateAddedToast", { loc: locLabel, target: targetDisplay })
+          : t("sel.addedToast", { loc: locLabel, target: targetDisplay }),
+        {
+          kind: "ok",
+          action: {
+            label: t("sel.viewTarget"),
+            run: () => {
+              api.openTab(createdKey, { dest: "workbench", beside: opts?.paneId ? { paneId: opts.paneId } : true });
+              focusComposerForTarget(api, createdKey);
+            },
           },
         },
-      });
+      );
     }
     return { targetKey: createdKey, materialId: material.id, duplicate: false };
   }
@@ -871,12 +897,22 @@ export function deliverSelectionToTarget(
   const existingMaterials = api.ui.getState().draftMaterials[targetKey] ?? [];
   const dup = findDuplicateSnippet(existingMaterials, material);
   const finalMatId = dup ? dup.id : material.id;
+  const updatedDupNote = Boolean(dup && trimmedNote);
 
   if (!dup) {
     api.ui.getState().set((s) => ({
       draftMaterials: {
         ...s.draftMaterials,
         [targetKey]: [...(s.draftMaterials[targetKey] ?? []), material],
+      },
+    }));
+  } else if (trimmedNote) {
+    api.ui.getState().set((s) => ({
+      draftMaterials: {
+        ...s.draftMaterials,
+        [targetKey]: (s.draftMaterials[targetKey] ?? []).map((item) =>
+          item.id === dup.id && item.kind === "snippet" ? { ...item, note: trimmedNote } : item,
+        ),
       },
     }));
   }
@@ -893,7 +929,13 @@ export function deliverSelectionToTarget(
     openAndFocus();
   }
 
-  if (dup) {
+  if (updatedDupNote) {
+    api.overlays.toast(t("sel.annotateUpdatedToast", { loc: locLabel }), {
+      kind: "ok",
+      ms: 2800,
+      ...(stayInFile ? { action: { label: t("sel.viewTarget"), run: openAndFocus } } : {}),
+    });
+  } else if (dup) {
     api.overlays.toast(t("sel.duplicateToast", { loc: locLabel, target: targetDisplay }), { kind: "info", ms: 2600 });
   } else if (selection.referenceOnly) {
     api.overlays.toast(t("sel.largeRefNotice", { chars: selection.charCount }), {
@@ -902,11 +944,16 @@ export function deliverSelectionToTarget(
       ...(stayInFile ? { action: { label: t("sel.viewTarget"), run: openAndFocus } } : {}),
     });
   } else if (stayInFile) {
-    api.overlays.toast(t("sel.addedToast", { loc: locLabel, target: targetDisplay }), {
-      kind: "ok",
-      ms: 3400,
-      action: { label: t("sel.viewTarget"), run: openAndFocus },
-    });
+    api.overlays.toast(
+      trimmedNote
+        ? t("sel.annotateAddedToast", { loc: locLabel, target: targetDisplay })
+        : t("sel.addedToast", { loc: locLabel, target: targetDisplay }),
+      {
+        kind: "ok",
+        ms: 3400,
+        action: { label: t("sel.viewTarget"), run: openAndFocus },
+      },
+    );
   } else if (target.kind === "agent" && target.inAdjacentPane) {
     // Companion pane is already visible right beside the file: gentle confirmation without jarring chrome.
     api.overlays.toast(t("sel.addedToast", { loc: locLabel, target: targetDisplay }), { kind: "ok", ms: 2000 });

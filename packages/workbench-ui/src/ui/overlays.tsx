@@ -738,6 +738,7 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
   const t = useT();
   const bodyRef = useRef<HTMLDivElement>(null);
   const [trail, setTrail] = useState<MenuTrailLevel[]>([]);
+  const [navDir, setNavDir] = useState<"init" | "forward" | "back">("init");
   const prevDepthRef = useRef(0);
   const pendingReturnIdxRef = useRef<number | null>(null);
 
@@ -749,12 +750,14 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
       if (!item.submenu || item.disabled) return;
       const childItems = typeof item.submenu === "function" ? item.submenu() : item.submenu;
       triggerHaptic(shell?.platform, shell?.ui, "selection");
+      setNavDir("forward");
       setTrail((prev) => [...prev, { label: item.label ?? "", items: childItems, returnIndex: index }]);
     },
     [shell],
   );
 
   const goBack = useCallback(() => {
+    setNavDir("back");
     setTrail((prev) => {
       if (!prev.length) return prev;
       const last = prev[prev.length - 1];
@@ -790,7 +793,11 @@ export function MenuBody({ items, close }: { items: MenuItem[]; close: () => voi
   }, [trail.length]);
 
   return (
-    <div ref={bodyRef} key={trail.length} className={trail.length > 0 ? "m-body is-sub" : "m-body"}>
+    <div
+      ref={bodyRef}
+      key={`${trail.length}-${navDir}`}
+      className={`m-body${navDir === "forward" && trail.length > 0 ? " is-sub" : navDir === "back" ? " is-back" : ""}`}
+    >
       {activeLevel ? (
         <div className="m-subhead">
           <button
@@ -1872,6 +1879,14 @@ export function OverlayProvider({ children }: { children: ReactNode }) {
       if (e.key === "Escape" && top && !e.defaultPrevented) {
         e.preventDefault();
         e.stopPropagation();
+        if (top.kind === "pop") {
+          const popEl = document.querySelector(`[data-pop-id="${top.id}"]`);
+          const backBtn = popEl?.querySelector<HTMLButtonElement>(".m-subhead-back");
+          if (backBtn) {
+            backBtn.click();
+            return;
+          }
+        }
         closeEntry(top.id);
         return;
       }

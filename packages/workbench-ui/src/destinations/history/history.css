@@ -926,6 +926,7 @@
 
 /* ── Read-Only Preview Panel (Split / Sheet / Mobile) ─────────────────────── */
 .hist-preview {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;

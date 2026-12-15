@@ -1127,7 +1127,7 @@ function TerminalSession({
         },
         {
           label: t("term.paste"),
-          icon: "clip",
+          icon: "paste",
           disabled: status.kind !== "running",
           run: () => void pasteClipboard(),
         },

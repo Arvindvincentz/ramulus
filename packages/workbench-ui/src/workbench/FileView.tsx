@@ -1223,7 +1223,7 @@ export function FileView({
       extraViewItems.push(
         {
           label: t("editor.formatJson"),
-          icon: "code",
+          icon: "formatCode",
           disabled: !currentJson?.valid,
           run: () => {
             if (!currentJson) return;
@@ -1233,7 +1233,7 @@ export function FileView({
         },
         {
           label: t("editor.minifyJson"),
-          icon: "code",
+          icon: "minifyCode",
           disabled: !currentJson?.valid,
           run: () => {
             if (!currentJson) return;
@@ -1266,42 +1266,36 @@ export function FileView({
     );
 
     items.push(
-      ...foldSubmenu(t("common.copy"), "copy", [
-        ...(hostFs
-          ? []
-          : [
-              {
-                label: t("file.copyPath"),
-                icon: "copy" as const,
-                run: () => copyText(path, t("ws.pathCopied")),
-              },
-            ]),
-        {
-          label: t("file.copyFullPath"),
-          icon: "copy",
-          run: () => copyText(fullPath, t("ws.pathCopied")),
-        },
-        {
-          label: t("file.copyName"),
-          icon: "copy",
-          run: () => copyText(name, t("file.nameCopied"), nameCopy.markCopied),
-        },
-        ...(session
-          ? [
-              { sep: true as const },
-              {
-                label: t("file.copyContent"),
-                icon: "clip" as const,
-                run: () => copyText(session.draftText, t("preview.copied")),
-              },
-            ]
-          : []),
-      ]),
+      { sep: true },
+      ...(hostFs
+        ? []
+        : [
+            {
+              label: t("file.copyPath"),
+              icon: "copyPath" as const,
+              run: () => copyText(path, t("ws.pathCopied")),
+            },
+          ]),
+      {
+        label: t("file.copyFullPath"),
+        icon: "copyFullPath",
+        run: () => copyText(fullPath, t("ws.pathCopied")),
+      },
+      ...(session
+        ? [
+            {
+              label: t("file.copyContent"),
+              icon: "copy" as const,
+              run: () => copyText(session.draftText, t("preview.copied")),
+            },
+          ]
+        : []),
     );
 
     const canSplit = splitCap.mode === "full" || api.group().root.kind === "pane";
     if (canSplit) {
       items.push(
+        { sep: true },
         ...foldSubmenu(t("shell.menu.split"), "splitR", [
           ...(splitCap.allowRow
             ? [
@@ -1328,14 +1322,14 @@ export function FileView({
     if (reveal) {
       items.push({
         label: t("ws.reveal"),
-        icon: "folder",
+        icon: "revealFolder",
         run: () => reveal(fullPath),
       });
     }
     if (session || read?.kind === "binary" || read?.kind === "stream" || read?.kind === "range") {
       items.push({
         label: t("preview.download"),
-        icon: "importData",
+        icon: "download",
         run: downloadFile,
       });
     }
@@ -1862,6 +1856,10 @@ export function FileView({
                 kind={format.kind}
                 ws={ws}
                 path={path}
+                paneId={paneId}
+                fullPath={fullPath}
+                sourceBranch={workspace?.branch ?? null}
+                canSendSelection={canGiveToAgent}
                 retry={availableRetry}
                 keyboardActive={previewKeyboardActive}
               />
@@ -2102,7 +2100,15 @@ function TextSurface({
         onAnchorConsumed={onLineConsumed}
       />
     ) : markup ? (
-      <HtmlPreview html={liveHtml} ws={ws} path={path} />
+      <HtmlPreview
+        html={liveHtml}
+        ws={ws}
+        path={path}
+        paneId={paneId}
+        fullPath={fullPath}
+        sourceBranch={sourceBranch}
+        canSendSelection={canSendSelection}
+      />
     ) : svg && liveSvgBlob ? (
       <MediaPreview
         key={`${ws}:${path}:${svgRetrySeq}`}

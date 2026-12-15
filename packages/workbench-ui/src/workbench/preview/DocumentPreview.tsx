@@ -396,6 +396,7 @@ export default function DocumentPreview({
     rect: SelectionAnchorRect | null;
   } | null>(null);
   const [quickAskSeq, setQuickAskSeq] = useState(0);
+  const [annotateSeq, setAnnotateSeq] = useState(0);
   const fileName = useMemo(() => path.split("/").at(-1) ?? path, [path]);
 
   const syncDocumentSelection = useCallback(() => {
@@ -449,6 +450,7 @@ export default function DocumentPreview({
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        if (rootRef.current?.querySelector(".sel-ask-card")) return;
         const container = docRef.current;
         const sel = window.getSelection();
         if (!container || !sel || sel.isCollapsed) {
@@ -1472,6 +1474,7 @@ export default function DocumentPreview({
                       adjacentTabKey: resolved.adjacentTabKey,
                     });
                   },
+                  onOpenAnnotate: () => setAnnotateSeq((n) => n + 1),
                   onOpenQuickAsk: () => setQuickAskSeq((n) => n + 1),
                   onCopyRef: () => {
                     void writeClipboardText(copyRef).then((ok) => {
@@ -1491,6 +1494,16 @@ export default function DocumentPreview({
                       });
                     },
                   },
+                  {
+                    label: t("sel.copyRef"),
+                    sub: copyRef,
+                    icon: "copyPath",
+                    run: () => {
+                      void writeClipboardText(copyRef).then((ok) => {
+                        if (ok) api.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
+                      });
+                    },
+                  },
                   { sep: true },
                   {
                     label: t("sel.addTo", { target: shortTargetLabel(defTarget, t) }),
@@ -1502,6 +1515,11 @@ export default function DocumentPreview({
                         adjacentTabKey: resolved.adjacentTabKey,
                       });
                     },
+                  },
+                  {
+                    label: t("sel.annotate"),
+                    icon: "annotate",
+                    run: () => setAnnotateSeq((n) => n + 1),
                   },
                   ...foldSubmenu(t("sel.pickTarget"), "target", targetItems),
                 ];
@@ -1564,7 +1582,12 @@ export default function DocumentPreview({
           containerRef={rootRef}
           paneId={paneId}
           quickAskSeq={quickAskSeq}
+          annotateSeq={annotateSeq}
           onDelivered={() => {
+            setDocSelection(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+          onDismiss={() => {
             setDocSelection(null);
             window.getSelection()?.removeAllRanges();
           }}

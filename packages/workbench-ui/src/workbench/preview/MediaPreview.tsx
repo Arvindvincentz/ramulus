@@ -861,7 +861,7 @@ export default function MediaPreview({
       if (canCopyImage) {
         items.push({ label: t("common.copy"), icon: "copy", run: () => void copyImage() });
       }
-      items.push({ label: t("preview.download"), icon: "importData", run: downloadMedia });
+      items.push({ label: t("preview.download"), icon: "download", run: downloadMedia });
       if (hasSiblings) {
         items.push(
           { sep: true },
@@ -919,7 +919,7 @@ export default function MediaPreview({
     const items: MenuItem[] = [
       ...foldSubmenu(
         t("preview.zoom"),
-        "search",
+        "zoom",
         zoomChoices.map((value) => ({
           label: value === "fit" ? t("preview.fit") : `${value}%`,
           checked: value === zoom,
@@ -934,7 +934,7 @@ export default function MediaPreview({
       },
       {
         label: t("preview.rotateLeft"),
-        icon: "rotate",
+        icon: "rotateCcw",
         kbd: "⇧R",
         run: () => setRotation((r) => (r + 270) % 360),
       },
@@ -971,7 +971,7 @@ export default function MediaPreview({
         items.push({ label: t("common.copy"), icon: "copy", run: () => void copyImage() });
       }
       if (!hasHost) {
-        items.push({ label: t("preview.download"), icon: "importData", run: downloadMedia });
+        items.push({ label: t("preview.download"), icon: "download", run: downloadMedia });
       }
     }
     return items;
