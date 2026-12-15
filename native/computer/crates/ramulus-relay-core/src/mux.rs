@@ -13,6 +13,7 @@ pub const MAX_MUX_PAYLOAD_BYTES: usize = 58 * 1024;
 pub const INLINE_MAX_BODY_BYTES: usize = 54 * 1024;
 pub const BODY_WINDOW_BYTES: usize = 512 * 1024;
 pub const CREDIT_THRESHOLD_BYTES: usize = 128 * 1024;
+pub const MAX_REQUEST_BYTES: usize = 72 * 1024 * 1024;
 pub const RELAY_FRAME_BYTES: usize = 65_542;
 pub const RELAY_HOST_FRAME_BYTES: usize = RELAY_FRAME_BYTES + 4;
 
@@ -25,6 +26,8 @@ pub enum MuxFrameType {
     Credit = 4,
     Reset = 5,
     Inline = 6,
+    Ping = 7,
+    Pong = 8,
 }
 
 impl MuxFrameType {
@@ -36,6 +39,8 @@ impl MuxFrameType {
             4 => Ok(Self::Credit),
             5 => Ok(Self::Reset),
             6 => Ok(Self::Inline),
+            7 => Ok(Self::Ping),
+            8 => Ok(Self::Pong),
             other => bail!("unknown RelayMux frame type: {other}"),
         }
     }

@@ -59,9 +59,13 @@ import {
   canMaintainHost,
   DataPortabilityRoutes,
   type DeviceGrant,
+  DirectIceBatch,
   DirectOffer,
+  decodeTerminalClientPacket,
   ExecutorBindingUpsertInput,
   ExecutorId,
+  encodeTerminalDataPacket,
+  encodeTerminalExitPacket,
   FileCreateInput,
   FileRenameInput,
   FileWriteInput,
@@ -134,6 +138,8 @@ import {
   SystemDoctorRoutes,
   TailscaleServeEnableInput,
   TERMINAL_INPUT_MAX_LENGTH,
+  TERMINAL_WS_PING_PACKET,
+  TERMINAL_WS_PONG_PACKET,
   UpdateDeviceGrant,
   UsageRoutes,
   UserPreferencesDocument,
@@ -178,7 +184,7 @@ import { browserHttpRoutes } from "./browser/http.ts";
 import { ComputerError } from "./computer/coordinator.ts";
 import { computerHttpRoutes } from "./computer/http.ts";
 import { CloudAccountError } from "./connections/cloud-account.ts";
-import type { RelayPeer } from "./connections/direct.ts";
+import { isDirectPeerRequest, type RelayPeer } from "./connections/direct.ts";
 import { isInternalRelayWebhookRequest, markInternalRelayWebhookRequest } from "./connections/relay-runtime.ts";
 import { RemoteAccessError } from "./connections/remote-access.ts";
 import {
@@ -697,14 +703,15 @@ interface QueuedFrame {
  * Under backpressure, sheds stale droppable `item.delta` frames before disconnecting slow clients,
  * and deduplicates live frames against replayed durable sequences.
  */
-function createEventStream(pingMs = PING_MS) {
+function createEventStream(defaultPingMs = PING_MS) {
   let active = 0;
   return (
     c: Context,
     subscribe: Subscribe,
     replay?: () => Iterable<ReplayFrame>,
-    options?: { onBackpressure?: (paused: boolean) => void },
+    options?: { onBackpressure?: (paused: boolean) => void; pingMs?: number | undefined },
   ) => {
+    const pingMs = options?.pingMs ?? defaultPingMs;
     const signal = c.req.raw.signal;
     // Hono dispatches HEAD through GET and discards its body without cancelling it.
     if (c.req.method === "HEAD" || signal.aborted) return c.body(null, 200, { "content-type": "text/event-stream" });
@@ -1293,6 +1300,21 @@ export function createApp(
     return fail(c, 500, "internal", "Host internal error");
   });
 
+  // Emit `Server-Timing: app;dur=<ms>` on non-streaming `/api/*` responses so remote clients
+  // subtract Host compute latency from network RTT estimates (avoiding false weak-net downgrades).
+  app.use("/api/*", async (c, next) => {
+    const started = performance.now();
+    await next();
+    const res = c.res;
+    if (!res) return;
+    const ct = res.headers.get("content-type")?.toLowerCase() ?? "";
+    if (ct.includes("text/event-stream") || res.headers.has("x-ramulus-stream")) return;
+    const dur = Math.max(0, Math.round((performance.now() - started) * 10) / 10);
+    if (!res.headers.has("server-timing")) {
+      res.headers.set("server-timing", `app;dur=${dur}`);
+    }
+  });
+
   // Lightweight async Brotli (quality 4, text mode) / gzip compression for compressible responses >= 1 KiB (never compresses SSE).
   // Skip on direct local loopback `/api/*` sockets where memory copy beats compression CPU + libuv threadpool latency.
   app.use("*", async (c, next) => {
@@ -1432,7 +1454,7 @@ export function createApp(
     if (c.req.method === "OPTIONS") {
       const headers: Record<string, string> = {
         "access-control-allow-headers":
-          "authorization, content-type, if-none-match, last-event-id, range, x-ramulus-connection-id, x-ramulus-host, x-ramulus-epoch",
+          "authorization, content-type, if-none-match, last-event-id, range, x-ramulus-connection-id, x-ramulus-host, x-ramulus-epoch, x-ramulus-initial-read",
         "access-control-allow-methods": "GET, HEAD, POST, PUT, PATCH, DELETE",
         "access-control-max-age": "7200",
       };
@@ -1455,7 +1477,7 @@ export function createApp(
       if (allowOrigin !== undefined) c.header("access-control-allow-origin", allowOrigin);
       c.header(
         "access-control-expose-headers",
-        "x-ramulus-instance-id, x-ramulus-attachment-id, x-ramulus-host-id, x-ramulus-data-epoch, x-ramulus-seq, x-ramulus-tts-provider, x-ramulus-tts-voice, x-ramulus-mime, x-ramulus-variant, x-ramulus-relay-lite, accept-ranges, content-range, content-length, etag",
+        "x-ramulus-instance-id, x-ramulus-attachment-id, x-ramulus-host-id, x-ramulus-data-epoch, x-ramulus-seq, x-ramulus-tts-provider, x-ramulus-tts-voice, x-ramulus-mime, x-ramulus-variant, x-ramulus-relay-lite, x-ramulus-relay-metered, x-ramulus-initial-proof, server-timing, accept-ranges, content-range, content-length, etag",
       );
     }
     c.header("x-ramulus-host-id", host.hostId);
@@ -1677,7 +1699,10 @@ export function createApp(
         return fail(c, 409, "host_identity_changed", "Host identity has changed");
       }
       c.set("access", { authorityId: grant.id, actorKind: "device", grant });
-      if (relay) c.header("x-ramulus-relay-metered", host.remoteAccess.isFreeRelayTier() ? "1" : "0");
+      if (relay) {
+        const metered = !isDirectPeerRequest(c.req.raw) && host.remoteAccess.isFreeRelayTier();
+        c.header("x-ramulus-relay-metered", metered ? "1" : "0");
+      }
       c.header("cache-control", "no-store");
       if (
         c.req.path === Routes.pairCodes ||
@@ -1750,27 +1775,43 @@ export function createApp(
       const sessionOk = Boolean(
         authorization.startsWith("Ramulus-Device ") && identityHeaderOk && host.devices.check(authorization, relay),
       );
+      const natAllowed = Boolean(
+        relay && sessionOk && c.env?.relayPeer && !host.remoteAccess.natTraversalSignal.aborted,
+      );
       payload = {
         ...proof,
         sessionOk,
         ...(relay && sessionOk && c.env?.relayPeer
-          ? { natTraversal: !host.remoteAccess.natTraversalSignal.aborted }
+          ? {
+              natTraversal: !host.remoteAccess.natTraversalSignal.aborted,
+              ...(natAllowed ? { directCapabilities: { dtlsBound: true, trickleIce: true, dtls13: true } } : {}),
+            }
+          : {}),
+        ...(sessionOk
+          ? {
+              relayCapabilities: {
+                muxPing: true,
+                eventsSnapshot: true,
+                terminalDuplex: true,
+                ...(c.env?.relayPeer?.noiseIk ?? {}),
+              },
+            }
           : {}),
       };
-      const first = c.req.header(RELAY_INITIAL_READ);
+      const first = c.req.header(RELAY_INITIAL_READ) ?? (!relay ? c.req.query("initialRead") : undefined);
       if (
-        relay &&
-        c.env?.relayPeer &&
+        (!relay || Boolean(c.env?.relayPeer)) &&
         sessionOk &&
         headerHost === host.hostId &&
         headerEpoch === host.identity.identity.dataEpoch &&
         (first === Routes.snapshot || first === Routes.events)
       ) {
-        // Only a paired Noise peer can combine these reads. Run the ordinary
-        // handler with its own grant checks, scoping, ETag and cursor rules.
+        // Combine identity proof with the initial snapshot or event stream on both Relay (bound peer) and Direct routes.
+        // Run the ordinary handler with its own grant checks, scoping, ETag and cursor rules.
         const target = new URL(c.req.url);
         target.pathname = first;
         target.searchParams.delete("nonce");
+        target.searchParams.delete("initialRead");
         const headers = new Headers(c.req.raw.headers);
         headers.delete(RELAY_INITIAL_READ);
         const read = new Request(target, { headers, signal: c.req.raw.signal });
@@ -1960,7 +2001,22 @@ export function createApp(
     if (offer.data.grantId !== grant.id || offer.data.instanceId !== host.identity.identity.instanceId) {
       return fail(c, 409, "session_changed", "Host session changed");
     }
-    return peer.answer(live, peer.key, offer.data.sdp, c.req.raw.signal);
+    return peer.answer(live, peer.key, offer.data, c.req.raw.signal);
+  });
+  app.post(HostAccessRoutes.directIce, limitBody(24 * 1024), async (c) => {
+    const peer = relay && c.env?.relayPeer;
+    const grant = grantOf(c);
+    if (!peer || !grant || host.remoteAccess.natTraversalSignal.aborted) {
+      return fail(c, 403, "forbidden", "Direct connection unavailable");
+    }
+    const batch = DirectIceBatch.safeParse(await c.req.json().catch(() => null));
+    if (!batch.success) return fail(c, 400, "bad_request", "Invalid direct ICE batch");
+    const live = host.devices.check(c.req.header("authorization") ?? "", true);
+    if (live?.id !== grant.id) return fail(c, 401, "device_unauthorized", "Device authorization changed");
+    if (batch.data.grantId !== grant.id || batch.data.instanceId !== host.identity.identity.instanceId) {
+      return fail(c, 409, "session_changed", "Host session changed");
+    }
+    return peer.addIceCandidates(live, peer.key, batch.data);
   });
   app.post(HostAccessRoutes.rotate, limitBody(CONTROL_BODY_BYTES), async (c) => {
     const grant = grantOf(c);
@@ -2576,6 +2632,11 @@ export function createApp(
       return c.body(null, 304, { etag: entry.etag, "x-ramulus-seq": String(seq), vary: "Accept-Encoding" });
     }
     if (contentFresh && entry && entry.seq !== seq && entry.bodyRest) {
+      // If compressed buffers already exist and seq is well within the replay window, preserve compressed
+      // cache and deliver the authoritative cursor via `x-ramulus-seq` (avoiding repeated full-snapshot zlib).
+      if ((entry.gzipped || entry.brotli) && seq - entry.seq <= 200) {
+        return serveSnapshot(c, { ...entry, seq });
+      }
       // Only seq changed (e.g. streaming item/turn events); splice the new seq while keeping the structural ETag stable so clients get 304 + X-Ramulus-Seq.
       const patchedBody = Buffer.concat([Buffer.from(`{"seq":${seq}`, "utf8"), entry.bodyRest]);
       entry = {
@@ -4612,18 +4673,39 @@ export function createApp(
     }
     const mode = c.req.query("mode") === "two-dot" ? "two-dot" : "three-dot";
     const statOnly = c.req.query("statOnly") === "1" || c.req.query("stat") === "1";
+    const includeFirstPatch = statOnly && c.req.query("includeFirstPatch") === "1";
     const filePath = c.req.query("path") || undefined;
-    return c.json(
-      await withGitAbortSignal(c.req.raw.signal, () =>
-        host.worktrees.diffWorktrees({
-          baseWorkspaceId: base,
-          targetWorkspaceId: target,
-          mode,
-          statOnly,
-          ...(filePath ? { path: filePath } : {}),
-        }),
-      ),
+    const diffResult = await withGitAbortSignal(c.req.raw.signal, () =>
+      host.worktrees.diffWorktrees({
+        baseWorkspaceId: base,
+        targetWorkspaceId: target,
+        mode,
+        statOnly,
+        ...(filePath ? { path: filePath } : {}),
+      }),
     );
+    if (includeFirstPatch && !filePath && diffResult.files.length > 0) {
+      const firstPath = diffResult.files[0]?.path;
+      if (firstPath) {
+        const firstPatchResult = await withGitAbortSignal(c.req.raw.signal, () =>
+          host.worktrees.diffWorktrees({
+            baseWorkspaceId: base,
+            targetWorkspaceId: target,
+            mode,
+            statOnly: false,
+            path: firstPath,
+          }),
+        ).catch(() => null);
+        if (firstPatchResult) {
+          return c.json({
+            ...diffResult,
+            firstPatchPath: firstPath,
+            patch: firstPatchResult.patch,
+          });
+        }
+      }
+    }
+    return c.json(diffResult);
   });
 
   app.post(Routes.worktreeCheckConflicts, limitBody(CONTROL_BODY_BYTES), async (c) => {
@@ -6209,7 +6291,7 @@ export function createApp(
     const ifNoneMatch = c.req.header("if-none-match") ?? null;
     const rangeHeader = c.req.header("range") ?? null;
     const headOnly = c.req.method === "HEAD";
-    const freeRelay = relay && host.remoteAccess.isFreeRelayTier();
+    const freeRelay = relay && !isDirectPeerRequest(c.req.raw) && host.remoteAccess.isFreeRelayTier();
 
     if (c.req.query("variant") === "thumb") {
       const rawEdge = Number(c.req.query("maxEdge"));
@@ -7255,8 +7337,60 @@ export function createApp(
     return c.json({ ok: true });
   });
 
-  app.get(Routes.events, (c) => {
-    const since = Number(c.req.query("since") ?? "0");
+  app.get(Routes.events, async (c) => {
+    const includeSnapshot = c.req.query("includeSnapshot") === "1";
+    let initialSnapshotFrame: { event: "snapshot" | "snapshot.unchanged"; payload: string; seq: number } | null = null;
+    let since = Number(c.req.query("since") ?? "0");
+    if (includeSnapshot) {
+      // Single-stream combined cold-boot: fetch/reuse authorized snapshot via the existing snapshot route
+      // (preserving ETag 304, compact, deferHeavy, archivedLimit, and scope rules) and emit it as frame 0.
+      const snapUrl = new URL(c.req.url);
+      snapUrl.pathname = Routes.snapshot;
+      snapUrl.searchParams.delete("includeSnapshot");
+      snapUrl.searchParams.delete("since");
+      snapUrl.searchParams.delete("streamId");
+      snapUrl.searchParams.delete("focus");
+      snapUrl.searchParams.delete("workspaceId");
+      snapUrl.searchParams.delete("profile");
+      snapUrl.searchParams.delete("deltaMs");
+      const snapHeaders = new Headers(c.req.raw.headers);
+      snapHeaders.delete("accept");
+      snapHeaders.delete("accept-encoding");
+      snapHeaders.delete("last-event-id");
+      const snapRes = await app.fetch(new Request(snapUrl, { headers: snapHeaders, signal: c.req.raw.signal }), c.env);
+      if (snapRes.status === 304) {
+        const hdrSeq = Number(snapRes.headers.get("x-ramulus-seq") ?? repo.lastSeq());
+        const resolvedSeq = Number.isSafeInteger(hdrSeq) ? hdrSeq : repo.lastSeq();
+        const etag = snapRes.headers.get("etag") ?? null;
+        initialSnapshotFrame = {
+          event: "snapshot.unchanged",
+          payload: JSON.stringify({ seq: resolvedSeq, etag }),
+          seq: resolvedSeq,
+        };
+        since = resolvedSeq;
+      } else if (snapRes.ok) {
+        const text = await snapRes.text();
+        const hdrSeq = Number(snapRes.headers.get("x-ramulus-seq") ?? "");
+        const etag = snapRes.headers.get("etag") ?? null;
+        let parsedSeq = Number.isSafeInteger(hdrSeq) ? hdrSeq : repo.lastSeq();
+        try {
+          const parsed = JSON.parse(text) as { seq?: unknown };
+          if (typeof parsed.seq === "number" && Number.isSafeInteger(parsed.seq)) {
+            parsedSeq = Math.max(parsedSeq, parsed.seq);
+          }
+        } catch {
+          // Keep header/repo seq
+        }
+        initialSnapshotFrame = {
+          event: "snapshot",
+          payload: `{"etag":${JSON.stringify(etag)},"seq":${parsedSeq},"snapshot":${text}}`,
+          seq: parsedSeq,
+        };
+        since = parsedSeq;
+      } else {
+        return snapRes;
+      }
+    }
     const lastSeqNow = repo.lastSeq();
     if (!Number.isSafeInteger(since) || since < repo.oldestResumableSeq() || since > lastSeqNow) {
       return fail(c, 410, "resync", "Full resync required");
@@ -7499,6 +7633,12 @@ export function createApp(
         };
       },
       function* () {
+        if (initialSnapshotFrame) {
+          yield {
+            value: `event: ${initialSnapshotFrame.event}\ndata: ${initialSnapshotFrame.payload}\n\n`,
+            seq: initialSnapshotFrame.seq,
+          };
+        }
         // Subscribe before freezing the replay boundary. The live queue covers later commits.
         const replayThrough = repo.lastSeq();
         let cursor = since;
@@ -7634,6 +7774,7 @@ export function createApp(
           yield { value: hostFrame({ type: "host.cursor", seq: hiddenCursorSeq }), seq: hiddenCursorSeq };
         }
       },
+      { pingMs: isDirectPeerRequest(c.req.raw) ? PING_MS : undefined },
     );
   });
 
@@ -7944,8 +8085,156 @@ export function createApp(
       undefined,
       {
         onBackpressure: (paused) => terminals.setBackpressure(id, bpToken, paused),
+        pingMs: isDirectPeerRequest(c.req.raw) ? PING_MS : undefined,
       },
     );
+  });
+
+  // Full-duplex binary terminal stream over HTTP/RelayMux (`ramulus-terminal-v1` framed with 4B u32_be length prefix).
+  // Eliminates per-keystroke serial HTTP POSTs over Relay and WebRTC Direct DataChannel.
+  app.post("/api/terminals/:id/stream-duplex", (c) => {
+    const id = c.req.param("id");
+    const terminal = terminals.get(id);
+    if (!terminal || !terminalReadAccess(c, terminal.info.workspaceId)) {
+      return fail(c, 404, "not_found", "Terminal is closed");
+    }
+    const writable = terminalWriteAccess(c, terminal.info.workspaceId);
+    const sinceRaw = c.req.query("since");
+    const since = sinceRaw !== undefined ? Number.parseInt(sinceRaw, 10) : undefined;
+    const grant = grantOf(c);
+    const signal = c.req.raw.signal;
+    const bpToken = Symbol(`term-duplex:${id}`);
+    const pingIntervalMs = isDirectPeerRequest(c.req.raw) || !relay ? PING_MS : 55_000;
+
+    const framePacket = (pkt: Uint8Array): Uint8Array<ArrayBuffer> => {
+      const out = new Uint8Array(4 + pkt.byteLength);
+      new DataView(out.buffer).setUint32(0, pkt.byteLength >>> 0, false);
+      out.set(pkt, 4);
+      return out;
+    };
+
+    let cleanup = () => {};
+    const output = new ReadableStream<Uint8Array>({
+      start(controller) {
+        let closed = false;
+        let pingTimer: ReturnType<typeof setInterval> | null = null;
+        const closeAll = () => {
+          if (closed) return;
+          closed = true;
+          if (pingTimer !== null) {
+            clearInterval(pingTimer);
+            pingTimer = null;
+          }
+          cleanup();
+          try {
+            controller.close();
+          } catch {
+            // Already closed
+          }
+        };
+        const enqueuePkt = (pkt: Uint8Array) => {
+          if (closed) return;
+          try {
+            controller.enqueue(framePacket(pkt));
+            const desired = controller.desiredSize;
+            terminals.setBackpressure(id, bpToken, desired !== null && desired <= 0);
+          } catch {
+            closeAll();
+          }
+        };
+
+        const unwatch = grant ? host.devices.watch(grant, closeAll) : undefined;
+        const detach = terminals.attach(
+          id,
+          (m) => {
+            if (m.type === "data") enqueuePkt(encodeTerminalDataPacket(m.cursor, m.data));
+            else {
+              enqueuePkt(encodeTerminalExitPacket(m.exitCode, m.cursor ?? 0));
+              closeAll();
+            }
+          },
+          since !== undefined && Number.isFinite(since) ? { since } : undefined,
+        );
+        const onAbort = () => closeAll();
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        cleanup = () => {
+          signal.removeEventListener("abort", onAbort);
+          terminals.setBackpressure(id, bpToken, false);
+          detach();
+          unwatch?.();
+        };
+
+        pingTimer = setInterval(() => {
+          enqueuePkt(TERMINAL_WS_PING_PACKET);
+        }, pingIntervalMs);
+        pingTimer.unref?.();
+
+        // Pump length-prefixed client packets (input, resize, ping, ack) from request.body concurrently!
+        const reqBody = c.req.raw.body;
+        if (reqBody) {
+          const reader = reqBody.getReader();
+          void (async () => {
+            let rx = new Uint8Array(0);
+            try {
+              while (!closed && !signal.aborted) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value || value.byteLength === 0) continue;
+                if (rx.byteLength === 0) {
+                  rx = value.slice();
+                } else {
+                  const merged = new Uint8Array(rx.byteLength + value.byteLength);
+                  merged.set(rx, 0);
+                  merged.set(value, rx.byteLength);
+                  rx = merged;
+                }
+                let offset = 0;
+                while (rx.byteLength - offset >= 4) {
+                  const pktLen = new DataView(rx.buffer, rx.byteOffset + offset, 4).getUint32(0, false);
+                  if (pktLen === 0 || pktLen > 256 * 1024) {
+                    closeAll();
+                    return;
+                  }
+                  if (rx.byteLength - offset < 4 + pktLen) break;
+                  const pkt = rx.subarray(offset + 4, offset + 4 + pktLen);
+                  offset += 4 + pktLen;
+                  const decoded = decodeTerminalClientPacket(pkt, TERMINAL_INPUT_MAX_LENGTH * 4);
+                  if (!decoded) continue;
+                  if (decoded.type === "ping") {
+                    enqueuePkt(TERMINAL_WS_PONG_PACKET);
+                  } else if (decoded.type === "input" && writable) {
+                    terminals.write(id, decoded.data);
+                  } else if (decoded.type === "resize" && writable) {
+                    terminals.resize(id, decoded.cols, decoded.rows);
+                  }
+                }
+                if (offset > 0) {
+                  rx = offset >= rx.byteLength ? new Uint8Array(0) : rx.slice(offset);
+                }
+              }
+            } catch {
+              // Request body closed or aborted
+            } finally {
+              reader.releaseLock();
+            }
+          })();
+        }
+      },
+      pull() {
+        terminals.setBackpressure(id, bpToken, false);
+      },
+      cancel() {
+        cleanup();
+      },
+    });
+
+    return c.body(output, 200, {
+      "content-type": "application/octet-stream",
+      "x-ramulus-stream": "1",
+      "x-ramulus-instance-id": host.identity.identity.instanceId,
+      "cache-control": "no-store",
+    });
   });
 
   registerSpecRoutes(app, host, {

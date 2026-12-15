@@ -83,16 +83,27 @@ describe("relay-runtime RAMULUS_RUST_RELAY_MUX canary", () => {
     expect(isRustRelayMuxEnabled(host, env)).toBe(true);
     expect(isRustRelayMuxEnabled(host, { ...env, RAMULUS_RUST_RELAY_MUX: "0" })).toBe(false);
 
-    const handle = await startConfiguredRelay(host, env, () => new Response("ok"));
+    const dispatched: Array<{ url: string; peerKey: string | null }> = [];
+    const handle = await startConfiguredRelay(host, env, (request, peer) => {
+      dispatched.push({ url: new URL(request.url).pathname, peerKey: peer?.key ?? null });
+      return new Response("ok-bridge");
+    });
     expect(handle).not.toBeNull();
     expect(configureCalls).toHaveLength(1);
     expect(configureCalls[0]).toMatchObject({
       enabled: true,
       relayUrl: "wss://relay.example.com",
       hostId: "host-rust-relay-1",
-      localHttpOrigin: "http://127.0.0.1:4812",
       entitlementsJwt: "jwt-test",
     });
+    const bridgeOrigin = String(configureCalls[0]?.localHttpOrigin ?? "");
+    expect(bridgeOrigin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    const bridgeRes = await fetch(`${bridgeOrigin}/api/host/identity?nonce=test`, {
+      headers: { "x-ramulus-relay-peer-key": "peer-key-1" },
+    });
+    expect(bridgeRes.status).toBe(200);
+    expect(await bridgeRes.text()).toBe("ok-bridge");
+    expect(dispatched).toEqual([{ url: "/api/host/identity", peerKey: "peer-key-1" }]);
 
     // Simulate Rust daemon reporting connected + edge metadata
     ipcEmitter.emit("media.relay.status", {
