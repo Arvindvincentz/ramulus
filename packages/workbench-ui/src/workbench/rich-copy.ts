@@ -1,6 +1,6 @@
 // Lightweight rich-text clipboard & spoken-text conversion helpers kept separate from the
 // full HTML/PDF/GenUI export module (`export-chat.ts`) so `main.js` never eagerly bundles `genui-kit.ts`.
-import { degradeRamulusMarkup } from "@ramulus/core";
+import { degradeRamulusMarkup, extractProtocolEnvelopes } from "@ramulus/core";
 import { parseMarkdown, sanitizeMarkdownHtml } from "../markdown.tsx";
 import { copyClientText } from "../platform-io.ts";
 
@@ -76,13 +76,37 @@ export function stripMarkdownForSpeech(markdown: string): string {
   return joined.replace(/\s+/g, " ").trim();
 }
 
+const CODEX_PUA_RE = /\uE200[^\uE201]*\uE201/g;
+
+function sanitizeMarkdownForPlainCopy(markdown: string): string {
+  if (!markdown) return "";
+  let out = markdown;
+  if (out.includes("<") || out.includes("ramulus:human:")) {
+    const segs = extractProtocolEnvelopes(out);
+    if (segs.some((s) => s.kind === "envelope" && s.envelope.policy === "hide")) {
+      out = segs
+        .filter((s) => !(s.kind === "envelope" && s.envelope.policy === "hide"))
+        .map((s) => (s.kind === "markdown" ? s.text : s.envelope.raw))
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+  }
+  if (out.includes("\uE200")) {
+    out = out.replace(CODEX_PUA_RE, (full) => degradeRamulusMarkup(full, "rich-markdown"));
+  }
+  return out;
+}
+
 /**
  * Copies Markdown to the system clipboard as both `text/html` (for rich editors like Word/Notion/Feishu)
  * and `text/plain` containing clean raw Markdown (for code editors, terminals, and Markdown tools),
  * falling back safely to plain-text Markdown copy when rich clipboard APIs are unavailable.
  */
 export async function copyRichMarkdown(markdown: string): Promise<"rich" | "text" | false> {
-  const html = markdownToRichHtml(markdown);
+  const cleanMarkdown = sanitizeMarkdownForPlainCopy(markdown);
+  const html = markdownToRichHtml(cleanMarkdown);
+  const taggedHtml = `<div data-rm-rich-copy="1">${html}</div>`;
 
   if (
     typeof navigator !== "undefined" &&
@@ -91,8 +115,8 @@ export async function copyRichMarkdown(markdown: string): Promise<"rich" | "text
   ) {
     try {
       const item = new ClipboardItem({
-        "text/html": new Blob([html], { type: "text/html" }),
-        "text/plain": new Blob([markdown], { type: "text/plain" }),
+        "text/html": new Blob([taggedHtml], { type: "text/html" }),
+        "text/plain": new Blob([cleanMarkdown], { type: "text/plain" }),
       });
       await navigator.clipboard.write([item]);
       return "rich";
@@ -101,6 +125,6 @@ export async function copyRichMarkdown(markdown: string): Promise<"rich" | "text
     }
   }
 
-  const ok = await copyClientText(markdown);
+  const ok = await copyClientText(cleanMarkdown);
   return ok ? "text" : false;
 }

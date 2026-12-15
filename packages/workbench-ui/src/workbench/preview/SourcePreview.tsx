@@ -392,6 +392,7 @@ export default function SourcePreview({
   const [selection, setSelection] = useState<SourceSelection | null>(null);
   const [selectionRect, setSelectionRect] = useState<SelectionAnchorRect | null>(null);
   const [quickAskSeq, setQuickAskSeq] = useState(0);
+  const [annotateSeq, setAnnotateSeq] = useState(0);
   const [historyState, setHistoryState] = useState({ canUndo: false, canRedo: false });
 
   const measureSelectionRect = useCallback((view: EditorView): SelectionAnchorRect | null => {
@@ -973,7 +974,7 @@ export default function SourcePreview({
         },
         {
           label: t("editor.redo"),
-          icon: "undo",
+          icon: "redo",
           ...(isVirtualKb ? {} : { kbd: "⇧⌘Z" }),
           disabled: !historyState.canRedo,
           run: () => {
@@ -1066,6 +1067,7 @@ export default function SourcePreview({
             adjacentTabKey: resolved.adjacentTabKey,
           });
         },
+        onOpenAnnotate: () => setAnnotateSeq((n) => n + 1),
         onOpenQuickAsk: () => setQuickAskSeq((n) => n + 1),
         onCopyRef: () => {
           void writeClipboardText(copyRef).then((ok) => {
@@ -1086,6 +1088,16 @@ export default function SourcePreview({
             });
           },
         },
+        {
+          label: t("sel.copyRef"),
+          sub: copyRef,
+          icon: "copyPath",
+          run: () => {
+            void writeClipboardText(copyRef).then((ok) => {
+              if (ok) shell.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
+            });
+          },
+        },
         { sep: true },
         {
           label: t("sel.addTo", { target: shortTargetLabel(defTarget, t) }),
@@ -1097,6 +1109,11 @@ export default function SourcePreview({
               adjacentTabKey: resolved.adjacentTabKey,
             });
           },
+        },
+        {
+          label: t("sel.annotate"),
+          icon: "annotate",
+          run: () => setAnnotateSeq((n) => n + 1),
         },
         ...foldSubmenu(t("sel.pickTarget"), "target", targetItems),
       ];
@@ -1220,6 +1237,7 @@ export default function SourcePreview({
           containerRef={sourceRootRef}
           paneId={paneId}
           quickAskSeq={quickAskSeq}
+          annotateSeq={annotateSeq}
           onDismiss={() => viewRef.current?.focus()}
         />
       ) : null}

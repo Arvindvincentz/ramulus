@@ -8,7 +8,7 @@ import {
   unscopeIdentifier,
 } from "@ramulus/core";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useHostTree } from "../../host.tsx";
+import { runCommand, useHostTree } from "../../host.tsx";
 import type { T } from "../../i18n.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { ExecLogo, Glyph, Icon } from "../../icons.tsx";
@@ -16,21 +16,31 @@ import { type FileOpenTargetOptions, Markdown } from "../../markdown.tsx";
 import { useShell } from "../../shell/context.ts";
 import { Collapsible } from "../../ui/Collapsible.tsx";
 import { foldSubmenu, type MenuItem, useOverlays } from "../../ui/overlays.tsx";
+import { focusComposerForTarget, openAgentDraftWithContext } from "../../workbench/actions.tsx";
 import { SessionIdBadge } from "../../workbench/EntityIdChip.tsx";
 import { extractGoalCommand } from "../../workbench/GoalDock.tsx";
+import { agentKey } from "../../workbench/keys.ts";
 import { formatWorkCounts } from "../../workbench/labels.ts";
 import {
   isCodemodeToolCall,
   parseCodemodeOutput,
   summarizeNestedCallsForHeader,
 } from "../../workbench/model/codemode.ts";
+import { formatSnippetForPrompt } from "../../workbench/model/composer-snippet.ts";
 import { isHiddenSystemNote, summarizeToolCalls, type WorkStats } from "../../workbench/model/entries.ts";
 import {
   openWorkspaceFile,
   openWorkspaceFileLink,
   toWorkspaceCandidates,
 } from "../../workbench/model/file-navigation.ts";
+import { fileMentions } from "../../workbench/model/mentions.ts";
 import type { WorkspacePathCandidate } from "../../workbench/rich/workspace-href.ts";
+import {
+  attachQuoteToTarget,
+  buildQuoteSnippetMaterial,
+  ThreadSelectionBar,
+  type ThreadSelectionQuote,
+} from "../../workbench/ThreadSelectionBar.tsx";
 import { UserMessageContent } from "../../workbench/UserMessageContent.tsx";
 import { HighlightText, type HistorySessionActions } from "./HistoryList.tsx";
 import {
@@ -873,7 +883,7 @@ export function HistoryPreview({
     }
   }, [focusedItemId, focusedTurn, loading, session.key]);
 
-  const runAction = async (fn: () => Promise<void>) => {
+  const runAction = async (fn: () => Promise<unknown>) => {
     if (actionBusy) return;
     setActionBusy(true);
     try {
@@ -882,6 +892,103 @@ export function HistoryPreview({
       setActionBusy(false);
     }
   };
+
+  const previewRef = useRef<HTMLElement>(null);
+
+  const handleHistorySelectionAddToChat = useCallback(
+    (quote: ThreadSelectionQuote, note?: string) => {
+      const mat = buildQuoteSnippetMaterial({
+        surface: "history",
+        quote,
+        note,
+        agentId: session.agentId,
+        agentTitle: session.title,
+        fallbackName:
+          quote.turnIndex != null && quote.turnIndex > 0
+            ? t("sel.snippet.quoteSource", { turn: quote.turnIndex })
+            : t("sel.snippet.historyQuote"),
+      });
+      const hostState = api.host.getState();
+      const linkedAgent = session.agentId
+        ? hostState.agents.find((a) => a.id === session.agentId && !a.archived)
+        : undefined;
+      let targetKey: string | null = null;
+      let targetTitle = session.title;
+      if (linkedAgent) {
+        targetKey = agentKey(linkedAgent.id);
+        targetTitle = linkedAgent.title || session.title;
+        attachQuoteToTarget(api, targetKey, mat);
+      } else {
+        const wsId = effectiveWsId ?? api.ui.getState().ws ?? hostState.workspaces.find((w) => !w.archived)?.id ?? null;
+        if (!wsId) return;
+        targetKey = openAgentDraftWithContext(api, wsId, "", mat, { stayInPlace: true, focus: false });
+        targetTitle = t("sel.target.draft");
+      }
+      const openTarget = () => {
+        if (!targetKey) return;
+        api.openTab(targetKey, { dest: "workbench" });
+        focusComposerForTarget(api, targetKey);
+      };
+      const loc =
+        quote.turnIndex != null && quote.turnIndex > 0
+          ? t("sel.snippet.quoteSource", { turn: quote.turnIndex })
+          : t("sel.snippet.historyQuote");
+      api.overlays.toast(
+        note?.trim()
+          ? t("sel.annotateAddedToast", { loc, target: targetTitle })
+          : t("sel.addedToast", { loc, target: targetTitle }),
+        {
+          kind: "ok",
+          ms: 3400,
+          action: { label: t("sel.viewTarget"), run: openTarget },
+        },
+      );
+    },
+    [api, effectiveWsId, session.agentId, session.title, t],
+  );
+
+  const handleHistorySelectionAskInFork = useCallback(
+    async (quote: ThreadSelectionQuote, question: string) => {
+      if (!session.agentId) return;
+      const newAgentId = await actions.forkSession(session, quote.turnId);
+      if (!newAgentId) return;
+      const newTargetKey = agentKey(newAgentId);
+      const quoteMat = buildQuoteSnippetMaterial({
+        surface: "history",
+        quote,
+        agentId: session.agentId,
+        agentTitle: session.title,
+        fallbackName:
+          quote.turnIndex != null && quote.turnIndex > 0
+            ? t("sel.snippet.quoteSource", { turn: quote.turnIndex })
+            : t("sel.snippet.historyQuote"),
+      });
+      const trimmedQ = question.trim();
+      if (trimmedQ) {
+        const composedText = [trimmedQ, formatSnippetForPrompt(quoteMat)].filter(Boolean).join("\n\n");
+        const hostState = api.host.getState();
+        const mentions = fileMentions(composedText, null, hostState.agents, hostState.workspaces);
+        const sendRes = await runCommand(api.host, "agent.send", {
+          agentId: newAgentId,
+          text: composedText,
+          mentions,
+          mode: "queue",
+        });
+        if (!sendRes.error) {
+          api.overlays.toast(t("sel.askInForkSentToast"), { kind: "ok", ms: 2600 });
+          return;
+        }
+        api.overlays.toast(sendRes.error, { kind: "err" });
+        api.ui.getState().set((s) => ({
+          drafts: { ...s.drafts, [newTargetKey]: trimmedQ },
+        }));
+      }
+      attachQuoteToTarget(api, newTargetKey, quoteMat);
+      focusComposerForTarget(api, newTargetKey);
+      api.overlays.toast(t("sel.askInForkOpenedToast"), { kind: "ok", ms: 2400 });
+    },
+    [actions, api, session, t],
+  );
 
   const runCopy = async (fn: () => Promise<void>) => {
     if (copyBusy) return;
@@ -906,13 +1013,13 @@ export function HistoryPreview({
         : []),
       {
         label: t("history.preview.fork"),
-        icon: "branch" as const,
+        icon: "fork" as const,
         disabled: actionBusy,
         run: () => void runAction(() => actions.forkSession(session)),
       },
       {
         label: t("history.preview.copyContext"),
-        icon: "copy",
+        icon: "copyContext",
         disabled: copyBusy,
         run: () => void runCopy(() => actions.copyContext(session)),
       },
@@ -979,6 +1086,7 @@ export function HistoryPreview({
 
   const content = (
     <aside
+      ref={previewRef}
       className={`hist-preview is-${mode}`}
       aria-label={session.title}
       data-readonly="true"
@@ -1125,6 +1233,7 @@ export function HistoryPreview({
                   key={turn.id}
                   className="hist-turn"
                   data-hist-turn={turn.index}
+                  data-hist-turn-id={turn.id}
                   data-hist-focused={focusedTurn === turn.index && !focusedItemId ? "true" : undefined}
                 >
                   <div className="hist-turn-h">
@@ -1173,6 +1282,14 @@ export function HistoryPreview({
           </>
         )}
       </div>
+      <ThreadSelectionBar
+        containerRef={previewRef}
+        scrollRef={scrollRef}
+        surface="history"
+        disabled={loading || Boolean(error)}
+        onAddToChat={handleHistorySelectionAddToChat}
+        onAskInFork={session.agentId ? handleHistorySelectionAskInFork : undefined}
+      />
     </aside>
   );
 

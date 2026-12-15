@@ -1227,14 +1227,15 @@ export const FilesPanel = memo(function FilesPanel({
       } else {
         items.push(
           { label: t("files.open"), icon: "file", run: () => openFileTab(entry.path) },
-          ...foldSubmenu(t("shell.menu.splitOpen"), "splitR", [
-            ...(splitCap.allowRow
-              ? [{ label: t("shell.openRight"), icon: "splitR" as const, run: () => openFileTab(entry.path, "right") }]
-              : []),
-            ...(splitCap.allowCol
-              ? [{ label: t("shell.openBelow"), icon: "splitD" as const, run: () => openFileTab(entry.path, "down") }]
-              : []),
-          ]),
+          ...(splitCap.mode !== "single"
+            ? [
+                {
+                  label: splitCap.allowRow ? t("agent.openBeside") : t("shell.openBelow"),
+                  icon: (splitCap.allowRow ? "splitR" : "splitD") as "splitR" | "splitD",
+                  run: () => openFileTab(entry.path, splitCap.allowRow ? "right" : "down"),
+                },
+              ]
+            : []),
           ...(onSendToChat
             ? [
                 {
@@ -1256,42 +1257,40 @@ export const FilesPanel = memo(function FilesPanel({
         );
       }
       items.push(
-        ...foldSubmenu(t("file.menu.copyPath"), "copy", [
-          {
-            label: t("file.copyPath"),
-            icon: "copy",
-            run: () =>
-              void writeClipboardText(entry.path).then((ok) => {
-                if (ok) {
-                  triggerHaptic(api.platform, api.ui, "light");
-                  api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-                } else {
-                  api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-                }
-              }),
-          },
-          {
-            label: t("file.copyFullPath"),
-            icon: "copy",
-            run: () =>
-              void writeClipboardText(fullPath).then((ok) => {
-                if (ok) {
-                  triggerHaptic(api.platform, api.ui, "light");
-                  api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-                } else {
-                  api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-                }
-              }),
-          },
-        ]),
+        {
+          label: t("file.copyPath"),
+          icon: "copyPath",
+          run: () =>
+            void writeClipboardText(entry.path).then((ok) => {
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
+              } else {
+                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
+              }
+            }),
+        },
+        {
+          label: t("file.copyFullPath"),
+          icon: "copyFullPath",
+          run: () =>
+            void writeClipboardText(fullPath).then((ok) => {
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
+              } else {
+                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
+              }
+            }),
+        },
       );
       if (reveal) {
-        items.push({ label: t("ws.reveal"), icon: "folder", run: () => reveal(fullPath) });
+        items.push({ label: t("ws.reveal"), icon: "revealFolder", run: () => reveal(fullPath) });
       }
       if (canWrite) {
         items.push({ sep: true });
         if (!isDir) {
-          items.push({ label: t("files.duplicate"), icon: "copy", run: () => void duplicateFile(entry) });
+          items.push({ label: t("files.duplicate"), icon: "duplicate", run: () => void duplicateFile(entry) });
         }
         items.push(
           { label: t("common.rename"), icon: "edit", run: () => promptRename(entry) },
@@ -1311,8 +1310,8 @@ export const FilesPanel = memo(function FilesPanel({
       promptCreate,
       promptRename,
       reveal,
-      splitCap.allowCol,
       splitCap.allowRow,
+      splitCap.mode,
       t,
       wsId,
       wsPath,

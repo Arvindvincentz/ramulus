@@ -319,13 +319,15 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
               },
               {
                 label: t("file.copyFullPath"),
-                icon: "copy",
+                icon: "copyFullPath",
                 run: () =>
                   void writeClipboardText(hostFsPath).then((ok) => {
                     api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
                   }),
               },
-              ...(reveal ? [{ label: t("ws.reveal"), icon: "folder" as const, run: () => reveal(hostFsPath) }] : []),
+              ...(reveal
+                ? [{ label: t("ws.reveal"), icon: "revealFolder" as const, run: () => reveal(hostFsPath) }]
+                : []),
             ];
           },
         };
@@ -383,11 +385,20 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
                   })),
                 )
               : []),
+            { sep: true },
             {
               label: t("file.copyPath"),
-              icon: "copy",
+              icon: "copyPath",
               run: () =>
                 void writeClipboardText(rest).then((ok) => {
+                  api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
+                }),
+            },
+            {
+              label: t("file.copyFullPath"),
+              icon: "copyFullPath",
+              run: () =>
+                void writeClipboardText(fullPath).then((ok) => {
                   api.overlays.toast(ok ? t("ws.pathCopied") : t("common.copyFailed"), { kind: ok ? "ok" : "err" });
                 }),
             },
@@ -395,7 +406,7 @@ export function useWorkbenchTabInfo(key: string): TabInfo {
               ? [
                   {
                     label: t("ws.reveal"),
-                    icon: "folder" as const,
+                    icon: "revealFolder" as const,
                     run: () => reveal(fullPath),
                   },
                 ]

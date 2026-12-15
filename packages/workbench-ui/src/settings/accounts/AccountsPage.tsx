@@ -1845,34 +1845,31 @@ export function AccountsPage({
                 items.push({
                   label: t("accounts.profileScopeAssign"),
                   icon: "plus",
-                  run: () => {
-                    const scopeItems: MenuItem[] = [
-                      ...projects.map((p) => ({
-                        label: p.name,
-                        sub: t("accounts.scopeProject"),
-                        icon: "folder" as const,
-                        run: () =>
-                          void addScopedProfileBinding(prof, {
-                            kind: "project",
-                            projectId: p.id,
-                            label: p.name,
-                          }),
-                      })),
-                      ...(projects.length && workspaces.length ? [{ sep: true as const }] : []),
-                      ...workspaces.slice(0, 12).map((w) => ({
-                        label: w.name,
-                        sub: t("accounts.scopeWorkspace"),
-                        icon: "branch" as const,
-                        run: () =>
-                          void addScopedProfileBinding(prof, {
-                            kind: "workspace",
-                            workspaceId: w.id,
-                            label: w.name,
-                          }),
-                      })),
-                    ];
-                    api.overlays.menu(anchor, scopeItems, { align: "end" });
-                  },
+                  submenu: () => [
+                    ...projects.map((p) => ({
+                      label: p.name,
+                      sub: t("accounts.scopeProject"),
+                      icon: "folder" as const,
+                      run: () =>
+                        void addScopedProfileBinding(prof, {
+                          kind: "project",
+                          projectId: p.id,
+                          label: p.name,
+                        }),
+                    })),
+                    ...(projects.length && workspaces.length ? [{ sep: true as const }] : []),
+                    ...workspaces.slice(0, 12).map((w) => ({
+                      label: w.name,
+                      sub: t("accounts.scopeWorkspace"),
+                      icon: "branch" as const,
+                      run: () =>
+                        void addScopedProfileBinding(prof, {
+                          kind: "workspace",
+                          workspaceId: w.id,
+                          label: w.name,
+                        }),
+                    })),
+                  ],
                 });
               }
               if (targetClient.profiles) {

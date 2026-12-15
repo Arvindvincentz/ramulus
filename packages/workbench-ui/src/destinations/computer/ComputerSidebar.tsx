@@ -120,7 +120,7 @@ export function ComputerSidebarBody() {
       { sep: true },
       {
         label: t("computer.dest.closeSession"),
-        icon: "x",
+        icon: "stop",
         danger: true,
         run: () => {
           const owner = getHostSourceForSession(api.host, sess, sessionId);

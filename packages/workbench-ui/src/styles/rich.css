@@ -3123,6 +3123,45 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   color: var(--secondary);
   flex: none;
 }
+.snippet-note-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--inset) 72%, var(--surface));
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+.snippet-note-field:focus-within {
+  border-color: var(--focus);
+  box-shadow: var(--focus-glow);
+}
+.snippet-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  color: var(--brand-accent);
+  white-space: nowrap;
+  flex: none;
+}
+.snippet-note-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-caption);
+  outline: none;
+}
+.snippet-note-input::placeholder {
+  color: var(--tertiary);
+}
 .snippet-panel-bar {
   display: flex;
   align-items: center;
@@ -3484,6 +3523,17 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   .img-lb-zoom-pill {
     min-width: 44px;
     padding: 0 7px;
+  }
+}
+
+@media (pointer: coarse) {
+  .snippet-note-field {
+    min-height: 44px;
+    padding: 4px 12px;
+  }
+  .snippet-note-input {
+    height: 36px;
+    font-size: max(var(--text-control), var(--ios-input-min, 0px));
   }
 }
 

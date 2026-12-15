@@ -6,6 +6,7 @@
 //   zero-CLS InlineImage (all 4 sources) and workspace clickable file:line links.
 import {
   extractProtocolEnvelopes,
+  formatRamulusUri,
   type GenuiDirective,
   type GenuiSurfaceDocument,
   hostFsLocation,
@@ -18,10 +19,12 @@ import {
   parseGenuiDirectiveLine,
   parseGenuiFenceHeader,
   parseRamulusUri,
+  unscopeIdentifier,
 } from "@ramulus/core";
 import DOMPurify from "dompurify";
 import type { Token, TokenizerExtension, Tokens, TokensList } from "marked";
 import {
+  type ClipboardEvent,
   lazy,
   type MouseEvent,
   memo,
@@ -1222,11 +1225,15 @@ export function openEntityChipContextMenu(
   if (!shellApi) return false;
   const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>("a[data-ramulus-href]");
   if (!anchor) return false;
-  const ramulusHref = anchor.getAttribute("data-ramulus-href");
-  if (!ramulusHref) return false;
+  const rawHref = anchor.getAttribute("data-ramulus-href");
+  if (!rawHref) return false;
+  const parsedHref = parseRamulusUri(rawHref);
+  const ramulusHref = parsedHref ? formatRamulusUri(parsedHref) : rawHref;
   e.preventDefault();
   e.stopPropagation();
-  const rawId = anchor.getAttribute("data-ramulus-id") || "";
+  const rawAttr = anchor.getAttribute("data-ramulus-id") || "";
+  const kind = anchor.getAttribute("data-ramulus-kind") || "";
+  const rawId = rawAttr && kind !== "file" && kind !== "diff" ? unscopeIdentifier(rawAttr) : rawAttr;
   const shortId = rawId.length > 18 ? `${rawId.slice(0, 10)}…${rawId.slice(-4)}` : rawId;
   shellApi.overlays.menu(anchor, [
     {
@@ -1248,7 +1255,7 @@ export function openEntityChipContextMenu(
       ? [
           {
             label: t ? t("entityChip.copyId", { id: shortId }) : `Copy ID (${shortId})`,
-            icon: "copy" as const,
+            icon: "copyId" as const,
             run: () => {
               void copyClientText(rawId).then(() => shellApi.overlays.toast(rawId, { kind: "ok" }));
             },
@@ -1266,14 +1273,211 @@ export function openEntityChipContextMenu(
   return true;
 }
 
-function isProseBoundaryBefore(ch: string | undefined): boolean {
+const BLOCK_COPY_TAGS = new Set([
+  "p",
+  "div",
+  "li",
+  "pre",
+  "blockquote",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "tr",
+  "hr",
+]);
+
+function serializeFragmentToPlainText(root: Node): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === 3) {
+      parts.push(node.textContent ?? "");
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "br") {
+      parts.push("\n");
+      return;
+    }
+    if (tag === "style" || tag === "script" || tag === "svg") return;
+    const isBlock = BLOCK_COPY_TAGS.has(tag);
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1]?.endsWith("\n")) {
+      parts.push("\n");
+    }
+    for (let child = el.firstChild; child; child = child.nextSibling) {
+      walk(child);
+    }
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1]?.endsWith("\n")) {
+      parts.push("\n");
+    }
+  };
+  walk(root);
+  return parts
+    .join("")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\n+|\n+$/g, "");
+}
+
+function normalizeChipForCopy(chip: Element): { plain: string; htmlReplacement: Node } {
+  const doc = chip.ownerDocument;
+  const mentionToken = chip.getAttribute("data-mention-token")?.trim();
+  if (mentionToken) {
+    return { plain: mentionToken, htmlReplacement: doc.createTextNode(mentionToken) };
+  }
+  const rawHref = chip.getAttribute("data-ramulus-href")?.trim() || "";
+  const kind = chip.getAttribute("data-ramulus-kind")?.trim() || "";
+  const rawIdAttr = chip.getAttribute("data-ramulus-id")?.trim() || "";
+  const lbl = chip.querySelector(".im-lbl")?.textContent?.trim() || "";
+  if (rawHref) {
+    const parsed = parseRamulusUri(rawHref);
+    const cleanHref = parsed ? formatRamulusUri(parsed) : rawHref;
+    const label = lbl || (kind !== "file" && kind !== "diff" ? unscopeIdentifier(rawIdAttr) : rawIdAttr) || cleanHref;
+    const a = doc.createElement("a");
+    a.setAttribute("href", cleanHref);
+    a.setAttribute("data-ramulus-href", cleanHref);
+    a.textContent = label;
+    const plain = kind === "file" ? label : label === cleanHref ? cleanHref : `[${label}](${cleanHref})`;
+    return { plain, htmlReplacement: a };
+  }
+  const fileHref = chip.getAttribute("data-file-href")?.trim() || "";
+  const filePath = chip.getAttribute("data-file-path")?.trim() || "";
+  if (fileHref || filePath) {
+    const label = lbl || chip.textContent?.trim() || fileHref || filePath;
+    const code = doc.createElement("code");
+    code.textContent = label;
+    return { plain: label, htmlReplacement: code };
+  }
+  const fallback = lbl || chip.textContent?.trim() || "";
+  return { plain: fallback, htmlReplacement: doc.createTextNode(fallback) };
+}
+
+const RENDERED_CHIP_SELECTOR =
+  "a[data-ramulus-href], [data-mention-token], a[data-file-path], a[data-file-href], .inline-material";
+
+/**
+ * Extracts clean plain text from a DOM Range, normalizing rendered Ramulus entity/mention/file chips
+ * and stripping decorative chip chrome (`.im-ico`, `.im-badge`, status dots) so selections across
+ * inline chips never yield mashed badge text or broken links.
+ */
+export function extractCleanTextFromRange(range: Range): string {
+  if (typeof document === "undefined") return range.toString();
+  const box = document.createElement("div");
+  box.appendChild(range.cloneContents());
+  const chips = Array.from(box.querySelectorAll(RENDERED_CHIP_SELECTOR));
+
+  if (chips.length === 0) {
+    const ancEl =
+      range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as Element)
+        : range.commonAncestorContainer.parentElement;
+    const singleChip = ancEl?.closest(RENDERED_CHIP_SELECTOR);
+    if (singleChip) {
+      const selectedText = range.toString().trim();
+      const chipLabel = singleChip.querySelector(".im-lbl")?.textContent?.trim() || "";
+      const chipFull = singleChip.textContent?.trim() || "";
+      if (selectedText && (selectedText === chipLabel || selectedText === chipFull)) {
+        return normalizeChipForCopy(singleChip).plain;
+      }
+    }
+    for (const noise of Array.from(box.querySelectorAll(".im-ico, .im-badge, .im-status-dot, .im-git-dot"))) {
+      noise.remove();
+    }
+    return serializeFragmentToPlainText(box) || range.toString();
+  }
+
+  for (const chip of chips) {
+    if (!chip.parentNode) continue;
+    const { plain } = normalizeChipForCopy(chip);
+    chip.parentNode.replaceChild(document.createTextNode(plain), chip);
+  }
+  for (const noise of Array.from(box.querySelectorAll(".im-ico, .im-badge, .im-status-dot, .im-git-dot"))) {
+    noise.remove();
+  }
+  return serializeFragmentToPlainText(box) || range.toString();
+}
+
+/**
+ * Delegated `onCopy` handler for rendered `.md` / `.prose-u` containers.
+ * Only intervenes when the active selection contains rendered Ramulus entity/mention/file chips,
+ * replacing `href="#"`, local `file://` SVGs, and glued `.im-badge` labels with clean cross-device
+ * plain text and semantic HTML.
+ */
+export function handleRenderedMarkdownCopy(e: ClipboardEvent<HTMLElement>): void {
+  if (typeof window === "undefined" || !e.clipboardData) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  const hostEl = e.currentTarget;
+  if (!hostEl.contains(range.commonAncestorContainer)) return;
+
+  const CHIP_SEL = RENDERED_CHIP_SELECTOR;
+  const htmlBox = document.createElement("div");
+  htmlBox.appendChild(range.cloneContents());
+  const chipsInSelection = htmlBox.querySelectorAll(CHIP_SEL);
+
+  if (chipsInSelection.length === 0) {
+    // Check whether the entire selection falls cleanly inside a single chip (e.g. double-clicking a pill).
+    const ancEl =
+      range.commonAncestorContainer.nodeType === 1
+        ? (range.commonAncestorContainer as Element)
+        : range.commonAncestorContainer.parentElement;
+    const singleChip = ancEl?.closest(CHIP_SEL);
+    if (!singleChip) return;
+    const selectedText = sel.toString().trim();
+    const chipLabel = singleChip.querySelector(".im-lbl")?.textContent?.trim() || "";
+    const chipFull = singleChip.textContent?.trim() || "";
+    if (!selectedText || (selectedText !== chipLabel && selectedText !== chipFull)) return;
+    const { plain, htmlReplacement } = normalizeChipForCopy(singleChip);
+    const wrap = document.createElement("div");
+    wrap.appendChild(htmlReplacement);
+    e.clipboardData.setData("text/plain", plain);
+    e.clipboardData.setData("text/html", wrap.innerHTML);
+    e.preventDefault();
+    return;
+  }
+
+  const plainBox = htmlBox.cloneNode(true) as HTMLDivElement;
+
+  const replaceChips = (root: Element, mode: "plain" | "html") => {
+    const matches = Array.from(root.querySelectorAll(CHIP_SEL));
+    for (const chip of matches) {
+      if (!chip.parentNode) continue;
+      const { plain, htmlReplacement } = normalizeChipForCopy(chip);
+      chip.parentNode.replaceChild(mode === "plain" ? root.ownerDocument.createTextNode(plain) : htmlReplacement, chip);
+    }
+    // Strip any leftover decorative chip icons/badges if a partial chip boundary was cloned.
+    for (const noise of Array.from(root.querySelectorAll(".im-ico, .im-badge, .im-status-dot, .im-git-dot"))) {
+      noise.remove();
+    }
+  };
+
+  replaceChips(plainBox, "plain");
+  replaceChips(htmlBox, "html");
+
+  const plain = serializeFragmentToPlainText(plainBox);
+  if (!plain) return;
+  e.clipboardData.setData("text/plain", plain);
+  e.clipboardData.setData("text/html", htmlBox.innerHTML);
+  e.preventDefault();
+}
+
+function isProseBoundaryBefore(full: string, offset: number): boolean {
+  if (offset <= 0) return true;
+  const ch = full[offset - 1];
   if (!ch) return true;
-  return !/[A-Za-z0-9_./:-]/.test(ch);
+  if (ch === ":") {
+    return full[offset] !== "/";
+  }
+  return !/[A-Za-z0-9_./%-]/.test(ch);
 }
 
 function isProseBoundaryAfter(ch: string | undefined): boolean {
   if (!ch) return true;
-  return !/[A-Za-z0-9_/-]/.test(ch);
+  return !/[A-Za-z0-9_/@-]/.test(ch);
 }
 
 function enhanceProseTextSegment(text: string, entityIndex: RamulusEntityIndex): string {
@@ -1283,12 +1487,14 @@ function enhanceProseTextSegment(text: string, entityIndex: RamulusEntityIndex):
   }
   PROSE_RAMULUS_TOKEN_RE.lastIndex = 0;
   return text.replace(PROSE_RAMULUS_TOKEN_RE, (rawMatch, offset: number, full: string) => {
-    const prevCh = offset > 0 ? full[offset - 1] : undefined;
-    if (!isProseBoundaryBefore(prevCh)) return rawMatch;
+    if (!isProseBoundaryBefore(full, offset)) return rawMatch;
     // Strip trailing sentence punctuation cleanly so `See a-123.` links `a-123` and preserves `.`.
     let candidate = rawMatch;
     let suffix = "";
-    while (candidate.length > 0 && /[.,;:!?)\]'"。，；：）]/.test(candidate[candidate.length - 1] ?? "")) {
+    while (
+      candidate.length > 0 &&
+      /[.,;:!?)\]'"。，；：！？）】》」』、]/.test(candidate[candidate.length - 1] ?? "")
+    ) {
       suffix = candidate[candidate.length - 1] + suffix;
       candidate = candidate.slice(0, -1);
     }
@@ -1353,7 +1559,7 @@ export function enhanceRenderedHtml(
     const effectiveWsId = fileCtx?.workspaceId ?? "__inline__";
     // Skip <code> inside existing <a>...</a> or <pre>...</pre> so we never emit invalid nested <a> tags.
     out = out.replace(
-      /(<a\b[^>]*>[\s\S]*?<\/a>|<pre\b[^>]*>[\s\S]*?<\/pre>)|<code>([^<]{2,260})<\/code>/gi,
+      /(<a\b[^>]*>[\s\S]*?<\/a>|<pre\b[^>]*>[\s\S]*?<\/pre>)|<code>([^<]{2,360})<\/code>/gi,
       (full, skipped: string | undefined, inner: string | undefined) => {
         if (skipped || !inner) return full;
         const decoded = decodeBasicHtmlEntities(inner).trim();
@@ -2875,6 +3081,7 @@ const MarkdownBody = memo(function MarkdownBody({
         className={`md ${cls}`}
         data-streaming={effectiveStreaming ? "true" : undefined}
         onClick={onClick}
+        onCopy={handleRenderedMarkdownCopy}
         onContextMenu={(e) => {
           openEntityChipContextMenu(e, shellApi, workspaceId, t);
         }}
@@ -2905,8 +3112,9 @@ const MarkdownBody = memo(function MarkdownBody({
       className={`md ${cls}`}
       data-streaming={effectiveStreaming ? "true" : undefined}
       onClick={onClick}
+      onCopy={handleRenderedMarkdownCopy}
       onContextMenu={(e) => {
-        openEntityChipContextMenu(e, shellApi, workspaceId);
+        openEntityChipContextMenu(e, shellApi, workspaceId, t);
       }}
     >
       {children}

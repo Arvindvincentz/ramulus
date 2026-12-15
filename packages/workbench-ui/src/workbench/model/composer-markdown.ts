@@ -628,6 +628,16 @@ function convertDomNode(node: Node, listDepth: number): string {
   const tag = el.tagName.toLowerCase();
 
   if (tag === "script" || tag === "style" || tag === "noscript" || tag === "template") return "";
+  if (
+    el.classList.contains("im-ico") ||
+    el.classList.contains("im-badge") ||
+    el.classList.contains("im-status-dot") ||
+    el.classList.contains("im-git-dot")
+  ) {
+    return "";
+  }
+  const mentionToken = (el.getAttribute("data-mention-token") ?? "").trim();
+  if (mentionToken) return mentionToken;
   if (tag === "br") return "\n";
   if (tag === "hr") return "\n---\n\n";
 
@@ -682,8 +692,20 @@ function convertDomNode(node: Node, listDepth: number): string {
   }
 
   if (tag === "a") {
-    const href = (el.getAttribute("href") ?? "").trim();
-    const label = convertInlineChildren(el, listDepth).trim();
+    const ramulusHref = (el.getAttribute("data-ramulus-href") ?? "").trim();
+    const fileHref = (el.getAttribute("data-file-href") ?? "").trim();
+    const filePath = (el.getAttribute("data-file-path") ?? "").trim();
+    const href = ramulusHref || (el.getAttribute("href") ?? "").trim();
+    const lblEl = el.querySelector(".im-lbl");
+    const label = (lblEl ? (lblEl.textContent ?? "") : convertInlineChildren(el, listDepth)).trim();
+    if (ramulusHref || /^(?:ramulus:\/\/|artifact:)/i.test(href)) {
+      const targetHref = ramulusHref || href;
+      if (!label || label === targetHref) return targetHref;
+      return `[${label}](${targetHref})`;
+    }
+    if (fileHref || filePath) {
+      return label || fileHref || filePath;
+    }
     if (!href || !/^https?:\/\//i.test(href)) return label;
     if (!label || label === href) return href;
     return `[${label}](${href})`;
@@ -739,12 +761,14 @@ function convertDomNode(node: Node, listDepth: number): string {
  */
 export function htmlToCleanMarkdown(html: string): string | null {
   if (!html || typeof DOMParser === "undefined") return null;
+  if (html.includes("data-rm-rich-copy")) return null;
   if (!/<(?:pre|code|ul|ol|li|h[1-6]|strong|b|em|i|del|s|blockquote|a|table)\b/i.test(html)) {
     return null;
   }
   try {
     const doc = new DOMParser().parseFromString(html, "text/html");
-    if (!doc.body || !doc.body.querySelector(SEMANTIC_HTML_SELECTOR)) return null;
+    if (!doc.body || doc.body.querySelector("[data-rm-rich-copy]")) return null;
+    if (!doc.body.querySelector(SEMANTIC_HTML_SELECTOR)) return null;
     // VS Code / JetBrains wrap copied code in `<div style="...font-family..."><div...><span>...</span></div></div>`.
     // Ignore styled spans without semantic elements.
     const raw = convertInlineChildren(doc.body, 0)

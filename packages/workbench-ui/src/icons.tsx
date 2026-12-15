@@ -430,11 +430,11 @@ export function ProviderLogo({
 /** Theme-aware file-type icon matching the `.ftree .fi img.dk` / `.lt` convention. */
 export function FileIcon({ name }: { name: string }) {
   const { dark, light } = fileIconSources(name);
-  if (!light) return <img src={dark} alt="" draggable={false} />;
+  if (!light) return <img className="rm-ficon" src={dark} alt="" draggable={false} />;
   return (
     <>
-      <img className="dk" src={dark} alt="" draggable={false} />
-      <img className="lt" src={light} alt="" draggable={false} />
+      <img className="rm-ficon dk" src={dark} alt="" draggable={false} />
+      <img className="rm-ficon lt" src={light} alt="" draggable={false} />
     </>
   );
 }

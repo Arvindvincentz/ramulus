@@ -673,6 +673,267 @@ export function renderIconAnatomy(name: IconName): JSX.Element | null {
           <path d="M21 15.5l-4.6-4.6a1.5 1.5 0 0 0-2.12 0L6.5 18.7" />
         </>
       );
+
+    /* ── Distinct Context-Menu, Selection & Action Vocabulary ── */
+    case "copyPath":
+      return (
+        <>
+          <path className="ic-back" d="M15 4.5H6.5A2.5 2.5 0 0 0 4 7v8.5" />
+          <g className="ic-front">
+            <rect className="ic-wash" x="7" y="7.5" width="13.5" height="13.5" rx="2.5" />
+            <rect x="7" y="7.5" width="13.5" height="13.5" rx="2.5" />
+            <path d="M15.2 11.2l-2.8 6.1" />
+          </g>
+        </>
+      );
+    case "copyFullPath":
+      return (
+        <>
+          <rect className="ic-wash" x="3.5" y="4" width="17" height="16" rx="2.5" />
+          <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
+          <path d="M9.2 9l-2.4 6" />
+          <path className="ic-nudge-right" d="M12.2 10.5h5.3M12.2 14.5h3.5" />
+        </>
+      );
+    case "copyContext":
+      return (
+        <>
+          <path className="ic-back" d="M15 3.5H6.5A2.5 2.5 0 0 0 4 6v9" />
+          <g className="ic-front">
+            <rect className="ic-wash" x="7" y="7" width="13.5" height="14" rx="2.5" />
+            <rect x="7" y="7" width="13.5" height="14" rx="2.5" />
+            <path d="M10.5 11.2h6.5M10.5 14.5h4.8M10.5 17.5h2.6" />
+          </g>
+        </>
+      );
+    case "copyId":
+      return (
+        <>
+          <rect className="ic-wash" x="4" y="5" width="16" height="14" rx="2.5" />
+          <rect x="4" y="5" width="16" height="14" rx="2.5" />
+          <g className="ic-tilt">
+            <path d="M10.2 8.5l-1.1 7M14.9 8.5l-1.1 7M7.8 10.6h8.6M7.4 13.6h8.6" />
+          </g>
+        </>
+      );
+    case "duplicate":
+      return (
+        <>
+          <path className="ic-back" d="M15.5 6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5" />
+          <g className="ic-front">
+            <rect className="ic-wash" x="8" y="8.5" width="13" height="12.5" rx="2.5" />
+            <rect x="8" y="8.5" width="13" height="12.5" rx="2.5" />
+            <path className="ic-plus" d="M14.5 12v5.5M11.75 14.75h5.5" />
+          </g>
+        </>
+      );
+    case "paste":
+      return (
+        <>
+          <rect className="ic-wash" x="3.5" y="4.5" width="17" height="17" rx="2.5" />
+          <path className="ic-lid-lift" d="M9.5 3h5a1.5 1.5 0 0 1 1.5 1.5V6H8V4.5A1.5 1.5 0 0 1 9.5 3z" />
+          <path d="M16 4.5h2A2.5 2.5 0 0 1 20.5 7v12a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 19V7A2.5 2.5 0 0 1 6 4.5h2" />
+          <path d="M8.5 12h7M8.5 16h4.5" />
+        </>
+      );
+    case "quote":
+      return (
+        <>
+          <rect className="ic-wash" x="4" y="8" width="6" height="7" rx="1.8" />
+          <rect className="ic-wash" x="14" y="8" width="6" height="7" rx="1.8" />
+          <path
+            className="ic-tile-a"
+            d="M10 8H5.8A1.8 1.8 0 0 0 4 9.8v3.4A1.8 1.8 0 0 0 5.8 15H8v1.2A2.8 2.8 0 0 1 5.2 19H4.5"
+          />
+          <path
+            className="ic-tile-b"
+            d="M20 8h-4.2A1.8 1.8 0 0 0 14 9.8v3.4a1.8 1.8 0 0 0 1.8 1.8H18v1.2a2.8 2.8 0 0 1-2.8 2.8h-.7"
+          />
+        </>
+      );
+    case "annotate":
+      return (
+        <>
+          <path
+            className="ic-wash"
+            d="M12 4H6a2.5 2.5 0 0 0-2.5 2.5v9A2.5 2.5 0 0 0 6 18h2.5l3 3 3-3H18a2.5 2.5 0 0 0 2.5-2.5V12H12z"
+          />
+          <path d="M12 4H6a2.5 2.5 0 0 0-2.5 2.5v9A2.5 2.5 0 0 0 6 18h2.5l3 3 3-3H18a2.5 2.5 0 0 0 2.5-2.5V12" />
+          <path d="M8 10h4M8 13.5h5.5" />
+          <g className="ic-nib">
+            <path d="M18.5 3.5a1.8 1.8 0 0 1 2.5 2.5l-5.2 5.2-3 .6.6-3z" />
+          </g>
+        </>
+      );
+    case "fork":
+      return (
+        <>
+          <circle className="ic-wash" cx="7" cy="6.25" r="2.25" />
+          <circle className="ic-wash" cx="17" cy="6.25" r="2.25" />
+          <path d="M12 16.5V14M12 14c0-2.5-5-2.8-5-5.5M12 14c0-2.5 5-2.8 5-5.5" />
+          <circle cx="12" cy="18.75" r="2.25" />
+          <circle className="ic-node" cx="7" cy="6.25" r="2.25" />
+          <circle className="ic-node" cx="17" cy="6.25" r="2.25" />
+        </>
+      );
+    case "newChat":
+      return (
+        <>
+          <path
+            className="ic-wash"
+            d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5c-1.3 0-2.5-.3-3.6-.9L4 19.5l1.3-4.3A7.5 7.5 0 1 1 20 11.5z"
+          />
+          <path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5c-1.3 0-2.5-.3-3.6-.9L4 19.5l1.3-4.3A7.5 7.5 0 1 1 20 11.5z" />
+          <path className="ic-plus" d="M12 8.2v6.6M8.7 11.5h6.6" />
+        </>
+      );
+    case "revealFolder":
+      return (
+        <>
+          <path
+            className="ic-wash"
+            d="M5 4h4.2a2 2 0 0 1 1.6.8l.9 1.2a2 2 0 0 0 1.6.8H18a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"
+          />
+          <path d="M20 12.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.6.8l.9 1.2a2 2 0 0 0 1.6.8H14" />
+          <g className="ic-nudge-diag">
+            <path d="M15.5 4.5h4.5V9" />
+            <path d="M20 4.5l-6.5 6.5" />
+          </g>
+        </>
+      );
+    case "redo":
+      return (
+        <g className="ic-sweep-cw">
+          <path d="M21 7v6h-6" />
+          <path d="M3 17a9 9 0 0 1 15-6.7L21 13" />
+        </g>
+      );
+    case "rotateCcw":
+      return (
+        <g className="ic-sweep-ccw">
+          <path d="M3 12a9 9 0 1 0 9-9c-2.52 0-4.93 1-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+        </g>
+      );
+    case "closeOthers":
+      return (
+        <>
+          <path className="ic-back" d="M15 4.5H6.5A2.5 2.5 0 0 0 4 7v8.5" />
+          <g className="ic-front">
+            <rect className="ic-wash" x="7" y="8" width="13.5" height="12.5" rx="2.5" />
+            <rect x="7" y="8" width="13.5" height="12.5" rx="2.5" />
+            <path className="ic-close" d="M11.75 12.25l4 4M15.75 12.25l-4 4" />
+          </g>
+        </>
+      );
+    case "formatCode":
+      return (
+        <>
+          <path d="M4 6h8M8 10.5h10M8 15h8M4 19.5h10" />
+          <path className="ic-star" d="M18 4l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+        </>
+      );
+    case "minifyCode":
+      return (
+        <>
+          <path d="M12 5.5v13" />
+          <g className="ic-nudge-right">
+            <path d="M3.5 12h5M6 9.5 8.5 12 6 14.5" />
+          </g>
+          <g className="ic-nudge-left">
+            <path d="M20.5 12h-5M18 9.5 15.5 12 18 14.5" />
+          </g>
+        </>
+      );
+    case "zoom":
+      return (
+        <g className="ic-lens">
+          <circle className="ic-wash" cx="11" cy="11" r="7.5" />
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+          <path className="ic-plus" d="M11 8v6M8 11h6" />
+        </g>
+      );
+    case "download":
+      return (
+        <>
+          <path d="M5 21h14" />
+          <g className="ic-nudge-down">
+            <path d="M12 3v12" />
+            <path d="M7 10l5 5 5-5" />
+          </g>
+        </>
+      );
+    case "link":
+      return (
+        <g className="ic-tilt">
+          <path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" />
+          <path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
+        </g>
+      );
+    case "globe":
+      return (
+        <>
+          <circle className="ic-wash" cx="12" cy="12" r="9.5" />
+          <circle cx="12" cy="12" r="10" />
+          <path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" />
+        </>
+      );
+    case "monitor":
+      return (
+        <>
+          <rect className="ic-wash" x="2" y="4" width="20" height="14" rx="2" />
+          <rect x="2" y="4" width="20" height="14" rx="2" />
+          <path d="M9 21h6M12 18v3" />
+        </>
+      );
+    case "code":
+      return (
+        <>
+          <path className="ic-nudge-left" d="M8 6l-6 6 6 6" />
+          <path className="ic-nudge-right" d="M16 18l6-6-6-6" />
+        </>
+      );
+    case "reply":
+      return (
+        <g className="ic-nudge-left">
+          <path d="M9 17l-5-5 5-5" />
+          <path d="M4 12h11a5 5 0 0 1 5 5v1" />
+        </g>
+      );
+    case "compare":
+      return (
+        <>
+          <path className="ic-wash" d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3z" />
+          <path className="ic-split-r" d="M12 3v18" />
+          <path d="M4 6a2 2 0 0 1 2-2h3v16H6a2 2 0 0 1-2-2zM15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3z" />
+        </>
+      );
+    case "key":
+      return (
+        <g className="ic-tilt">
+          <circle className="ic-wash" cx="7.5" cy="15.5" r="5" />
+          <circle cx="7.5" cy="15.5" r="5.5" />
+          <path d="M15.5 7.5l2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6" />
+        </g>
+      );
+    case "server":
+      return (
+        <>
+          <rect className="ic-wash" x="2" y="2" width="20" height="8" rx="2" />
+          <rect className="ic-wash" x="2" y="14" width="20" height="8" rx="2" />
+          <rect x="2" y="2" width="20" height="8" rx="2" />
+          <rect x="2" y="14" width="20" height="8" rx="2" />
+          <path d="M6 6h.01M6 18h.01" />
+        </>
+      );
+    case "bell":
+      return (
+        <g className="ic-tilt">
+          <path className="ic-wash" d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+          <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+        </g>
+      );
     default:
       return null;
   }

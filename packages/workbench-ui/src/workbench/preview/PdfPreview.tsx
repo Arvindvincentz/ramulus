@@ -1038,7 +1038,7 @@ function PdfReader({
           { sep: true as const },
           {
             label: t("preview.download"),
-            icon: "importData" as const,
+            icon: "download" as const,
             run: handleDownloadPdf,
           },
         ]

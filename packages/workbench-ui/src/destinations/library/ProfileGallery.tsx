@@ -15,7 +15,7 @@ import { useHostStore, useHostTree } from "../../host.tsx";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
-import { copyClientText, saveClientFile } from "../../platform-io.ts";
+import { saveClientFile } from "../../platform-io.ts";
 import { draftKey } from "../../shell/api.ts";
 import { useShell } from "../../shell/context.ts";
 import { composerOf, useUi } from "../../state/ui-store.ts";
@@ -182,21 +182,12 @@ function ProfileCard({
     } else {
       items.push({
         label: t("library.profile.duplicate"),
-        icon: "copy",
+        icon: "duplicate",
         disabled: mutationLocked,
         run: onDuplicate,
       });
     }
-    items.push(
-      { label: t("library.profile.exportPkg"), icon: "download", run: onExport },
-      {
-        label: t("common.copy"),
-        icon: "copy",
-        run: () => {
-          void copyClientText(profile.name, api.platform);
-        },
-      },
-    );
+    items.push({ label: t("library.profile.exportPkg"), icon: "download", run: onExport });
     if (entry && onRemove) {
       items.push(
         { sep: true },

@@ -1,7 +1,7 @@
 // Tier-4 frosted glass popover for inspecting, editing, switching mode (Text/Code for pastes,
 // With-code/Reference-only for file selections), copying, jumping back to source lines,
 // or expanding a snippet chip inline.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n.tsx";
 import { FileIcon, Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
@@ -19,6 +19,9 @@ function formatSnippetLoc(snip: SnippetDraftMaterial): string {
     return snip.lineEnd != null && snip.lineEnd !== snip.lineStart
       ? `L${snip.lineStart}–${snip.lineEnd}`
       : `L${snip.lineStart}`;
+  }
+  if (snip.sourceTurnIndex != null && snip.sourceTurnIndex > 0) {
+    return `#T${snip.sourceTurnIndex}`;
   }
   return snip.locationLabel ?? "";
 }
@@ -50,7 +53,11 @@ export function SnippetPopover({
   const t = useT();
   const [cur, setCur] = useState(initial);
   const [editing, setEditing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isFileSource = Boolean(cur.sourcePath);
+  const isQuoteSource = !isFileSource && Boolean(cur.sourceKind && cur.sourceKind !== "file");
+  const hasNote = Boolean(cur.note?.trim());
   const pasteMode: "text" | "code" = cur.pasteMode ?? (isFileSource ? "code" : "text");
   const referenceOnly = Boolean(cur.referenceOnly);
   const baseName = cur.sourcePath ? (cur.sourcePath.split(/[\\/]/).at(-1) ?? cur.name) : cur.name;
@@ -59,28 +66,49 @@ export function SnippetPopover({
   const locBadge = formatSnippetLoc(cur);
   const fullRef = formatFullLocation(cur);
 
-  const commit = (patch: Partial<SnippetDraftMaterial>) => {
-    const nextContent = patch.content ?? cur.content;
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    },
+    [],
+  );
+
+  const commit = (patch: Partial<SnippetDraftMaterial> & { clearNote?: boolean }) => {
+    const { clearNote, ...restPatch } = patch;
+    const nextContent = restPatch.content ?? cur.content;
     const nextLines = nextContent ? nextContent.split("\n").length : 0;
-    const nextMode = patch.pasteMode ?? pasteMode;
+    const nextMode = restPatch.pasteMode ?? pasteMode;
     const nextName =
-      patch.name ??
-      (isFileSource
+      restPatch.name ??
+      (isFileSource || isQuoteSource
         ? cur.name
         : t(nextMode === "code" ? "composer.pasteChipCode" : "composer.pasteChip", {
             lines: nextLines,
           }));
     const updated: SnippetDraftMaterial = {
       ...cur,
-      ...patch,
+      ...restPatch,
       content: nextContent,
       lineCount: nextLines,
       pasteMode: nextMode,
       name: nextName,
     };
+    if (clearNote) {
+      delete updated.note;
+    }
     setCur(updated);
     onUpdate(updated);
   };
+
+  const quoteSourceTag = isQuoteSource
+    ? cur.sourceTurnIndex != null && cur.sourceTurnIndex > 0
+      ? t("sel.snippet.quoteSource", { turn: cur.sourceTurnIndex })
+      : cur.sourceKind === "companion"
+        ? t("sel.snippet.companionQuote")
+        : cur.sourceKind === "history"
+          ? t("sel.snippet.historyQuote")
+          : null
+    : null;
 
   return (
     <div className="snippet-panel">
@@ -91,9 +119,13 @@ export function SnippetPopover({
               <FileIcon name={baseName} />
             </span>
           ) : (
-            <Icon name={pasteMode === "code" ? "code" : "file"} cls="xs" />
+            <Icon
+              name={hasNote ? "annotate" : isQuoteSource ? "quote" : pasteMode === "code" ? "code" : "file"}
+              cls="xs"
+            />
           )}
           <b className="ell">{cur.name || t("composer.pastePreviewTitle")}</b>
+          {quoteSourceTag ? <span className="snippet-branch-tag num">{quoteSourceTag}</span> : null}
           {cur.sourceBranch ? (
             <span className="snippet-branch-tag">
               <Icon name="branch" cls="xs" />
@@ -105,6 +137,22 @@ export function SnippetPopover({
           {t("composer.pasteLinesChars", { lines: cur.lineCount, chars: cur.content.length })}
         </span>
       </div>
+      <label className="snippet-note-field">
+        <span className="snippet-note-label">
+          <Icon name="annotate" cls="xs" />
+          <span>{t("sel.snippet.noteLabel")}</span>
+        </span>
+        <input
+          type="text"
+          className="snippet-note-input"
+          value={cur.note ?? ""}
+          placeholder={t("sel.snippet.notePlaceholder")}
+          onChange={(e) => {
+            const val = e.target.value;
+            commit(val ? { note: val } : { clearNote: true });
+          }}
+        />
+      </label>
       <div className="snippet-panel-bar">
         {isFileSource ? (
           <fieldset className="rich-seg" aria-label={t("composer.pastePreviewTitle")}>
@@ -205,14 +253,28 @@ export function SnippetPopover({
         <button
           type="button"
           className="btn xs ghost"
+          data-copied={copied ? "true" : undefined}
           onClick={() => {
             const payload = referenceOnly ? fullRef : cur.content;
             void writeClipboardText(payload).then((ok) => {
-              if (ok) api.overlays.toast(t("msg.copied"), { kind: "ok" });
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                setCopied(true);
+                if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+                copyTimerRef.current = setTimeout(() => setCopied(false), 1600);
+                api.overlays.toast(t("msg.copied"), { kind: "ok" });
+              }
             });
           }}
         >
-          <Icon name="copy" cls="xs" />
+          <span className="copy-morph" data-copied={copied ? "true" : undefined} aria-hidden="true">
+            <span className="copy-ic is-copy">
+              <Icon name="copy" cls="xs" />
+            </span>
+            <span className="copy-ic is-check">
+              <Icon name="check" cls="xs" />
+            </span>
+          </span>
           <span>{t("common.copy")}</span>
         </button>
         <div className="snippet-panel-foot-r">
@@ -228,6 +290,18 @@ export function SnippetPopover({
               <Icon name="externalLink" cls="xs" />
               <span>{t("sel.snippet.jumpToSource", { loc: locBadge || baseName })}</span>
             </button>
+          ) : isQuoteSource && cur.sourceTurnIndex != null && onJumpToSource ? (
+            <button
+              type="button"
+              className="btn xs ghost"
+              onClick={() => {
+                close();
+                onJumpToSource(cur);
+              }}
+            >
+              <Icon name="externalLink" cls="xs" />
+              <span>{t("sel.snippet.jumpToTurn", { turn: cur.sourceTurnIndex })}</span>
+            </button>
           ) : null}
           <button
             type="button"
@@ -235,7 +309,7 @@ export function SnippetPopover({
             onClick={() =>
               onExpandInline({
                 ...cur,
-                content: isFileSource ? formatSnippetForPrompt(cur) : cur.content,
+                content: isFileSource || isQuoteSource || hasNote ? formatSnippetForPrompt(cur) : cur.content,
               })
             }
           >

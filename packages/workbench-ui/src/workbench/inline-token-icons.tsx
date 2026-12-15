@@ -40,19 +40,31 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
       attrs: {
         cx: "8",
         cy: "8",
-        r: "6.3",
+        r: "6",
         fill: "currentColor",
-        "fill-opacity": "0.09",
+        "fill-opacity": "0.11",
         stroke: "currentColor",
-        "stroke-width": "1.35",
+        "stroke-width": "1.3",
       },
     },
     {
       id: "ring",
       tag: "circle",
-      attrs: { cx: "8", cy: "8", r: "3.55", fill: "none", stroke: "currentColor", "stroke-width": "1.3" },
+      attrs: { cx: "8", cy: "8", r: "3.3", fill: "none", stroke: "currentColor", "stroke-width": "1.25" },
     },
-    { id: "center", tag: "circle", attrs: { cx: "8", cy: "8", r: "1.45", fill: "currentColor" } },
+    { id: "center", tag: "circle", attrs: { cx: "8", cy: "8", r: "1.25", fill: "currentColor" } },
+    {
+      id: "dart",
+      tag: "path",
+      attrs: {
+        d: "M9.6 6.4 13.8 2.2M11.6 2.2h2.2v2.2",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.3",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      },
+    },
   ],
 
   // Sculpted folded page with soft duotone body & crisp dog-ear fold (zero cramped inner text lines).
@@ -207,33 +219,31 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
     },
   ],
 
-  // Sculpted terminal/session pill with active prompt chevron & line (Native / Ramulus sessions).
+  // Sculpted session-history arc with resumable caret (distinct from `terminal` `>_` box).
   session: [
     {
-      id: "frame",
-      tag: "rect",
+      id: "dial",
+      tag: "circle",
+      attrs: { cx: "8.2", cy: "8", r: "5.4", fill: "currentColor", "fill-opacity": "0.13" },
+    },
+    {
+      id: "arc",
+      tag: "path",
       attrs: {
-        x: "2",
-        y: "2.75",
-        width: "12",
-        height: "10.5",
-        rx: "2.75",
-        fill: "currentColor",
-        "fill-opacity": "0.14",
+        d: "M2.75 8a5.45 5.45 0 1 0 1.85-4.1L2.9 5.5M2.85 2.7v2.8h2.8",
+        fill: "none",
         stroke: "currentColor",
-        "stroke-width": "1.3",
+        "stroke-width": "1.32",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
       },
     },
     {
-      id: "prompt",
+      id: "resume",
       tag: "path",
       attrs: {
-        d: "M5.2 6.3 7.1 8l-1.9 1.7M8.5 9.7h2.3",
-        fill: "none",
-        stroke: "currentColor",
-        "stroke-width": "1.4",
-        "stroke-linecap": "round",
-        "stroke-linejoin": "round",
+        d: "M7.2 6.1 10.6 8 7.2 9.9V6.1Z",
+        fill: "currentColor",
       },
     },
   ],
@@ -293,16 +303,16 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
     },
   ],
 
-  // Structured findings card (Agent Report).
+  // Structured findings clipboard with ascending summary bars (Agent Report — distinct from Spec).
   report: [
     {
       id: "sheet",
       tag: "rect",
       attrs: {
-        x: "3",
-        y: "2",
-        width: "10",
-        height: "12",
+        x: "2.75",
+        y: "2.75",
+        width: "10.5",
+        height: "11.25",
         rx: "2.3",
         fill: "currentColor",
         "fill-opacity": "0.14",
@@ -311,13 +321,18 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
       },
     },
     {
-      id: "lines",
+      id: "clip",
+      tag: "rect",
+      attrs: { x: "5.7", y: "1.6", width: "4.6", height: "2.1", rx: "1", fill: "currentColor" },
+    },
+    {
+      id: "bars",
       tag: "path",
       attrs: {
-        d: "M5.5 5.6h5M5.5 8.2h5M5.5 10.8h3.1",
+        d: "M5.5 11.4V9.3M8 11.4V7.4M10.5 11.4V5.8",
         fill: "none",
         stroke: "currentColor",
-        "stroke-width": "1.35",
+        "stroke-width": "1.45",
         "stroke-linecap": "round",
       },
     },
@@ -387,77 +402,99 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
     { id: "toe4", tag: "circle", attrs: { cx: "11.5", cy: "6.4", r: "1.15", fill: "currentColor" } },
   ],
 
-  // Goal / Companion Matter compass mark.
+  // Companion Matter sculpted 4-point compass diamond inside soft badge (distinct from Goal bullseye).
   matter: [
     {
       id: "outer",
-      tag: "circle",
-      attrs: {
-        cx: "8",
-        cy: "8",
-        r: "5.75",
-        fill: "currentColor",
-        "fill-opacity": "0.14",
-        stroke: "currentColor",
-        "stroke-width": "1.3",
-      },
-    },
-    { id: "mid", tag: "circle", attrs: { cx: "8", cy: "8", r: "2.8", fill: "currentColor", "fill-opacity": "0.26" } },
-    { id: "dot", tag: "circle", attrs: { cx: "8", cy: "8", r: "1.2", fill: "currentColor" } },
-  ],
-
-  // Design canvas artboard with spark.
-  design: [
-    {
-      id: "board",
       tag: "rect",
       attrs: {
         x: "2.25",
-        y: "2.75",
+        y: "2.25",
         width: "11.5",
-        height: "10.5",
-        rx: "2.6",
+        height: "11.5",
+        rx: "3.4",
         fill: "currentColor",
         "fill-opacity": "0.14",
         stroke: "currentColor",
-        "stroke-width": "1.3",
+        "stroke-width": "1.25",
       },
     },
     {
-      id: "curve",
+      id: "compass",
       tag: "path",
       attrs: {
-        d: "M4.8 10.3c1.2-2.6 2.7-3.8 4.4-2.1 1 .95 1.8.35 2.4-1.2",
-        fill: "none",
-        stroke: "currentColor",
-        "stroke-width": "1.4",
-        "stroke-linecap": "round",
+        d: "M8 4.2 9.4 6.6 11.8 8 9.4 9.4 8 11.8 6.6 9.4 4.2 8 6.6 6.6 8 4.2Z",
+        fill: "currentColor",
+        "fill-opacity": "0.85",
       },
     },
   ],
 
-  // Spec blueprint document with bookmark notch.
+  // Design nib + bezier anchor mark (echoes 24px design pen nib).
+  design: [
+    {
+      id: "nib-body",
+      tag: "path",
+      attrs: {
+        d: "M12.6 8.8 11.4 3.5 2.4 2.4l1.1 9 5.3 1.2 3.8-3.8Z",
+        fill: "currentColor",
+        "fill-opacity": "0.17",
+        stroke: "currentColor",
+        "stroke-width": "1.25",
+        "stroke-linejoin": "round",
+      },
+    },
+    {
+      id: "nib-slit",
+      tag: "path",
+      attrs: {
+        d: "M2.7 2.7 7.1 7.1M8.8 12.6l3.8-3.8 1.5 1.5-3.8 3.8-1.5-1.5Z",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.25",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      },
+    },
+    { id: "nib-hole", tag: "circle", attrs: { cx: "7.8", cy: "7.8", r: "1.15", fill: "currentColor" } },
+  ],
+
+  // Spec validated blueprint page with dog-ear fold & crisp checkmark (echoes 24px spec icon).
   spec: [
     {
       id: "doc",
       tag: "path",
       attrs: {
-        d: "M4.5 2.25h7A1.75 1.75 0 0 1 13.25 4v8.25A1.75 1.75 0 0 1 11.5 14h-7a1.75 1.75 0 0 1-1.75-1.75V4A1.75 1.75 0 0 1 4.5 2.25Z",
+        d: "M9 2H4.75A1.75 1.75 0 0 0 3 3.75v8.5C3 13.22 3.78 14 4.75 14h6.5A1.75 1.75 0 0 0 13 12.25V6L9 2Z",
         fill: "currentColor",
         "fill-opacity": "0.14",
         stroke: "currentColor",
         "stroke-width": "1.3",
+        "stroke-linejoin": "round",
       },
     },
     {
-      id: "spec-mark",
+      id: "fold",
       tag: "path",
       attrs: {
-        d: "M5.5 6h5M5.5 8.6h3.5M5.5 11h2.2",
+        d: "M9 2.2v2.3c0 .8.7 1.5 1.5 1.5h2.3",
         fill: "none",
         stroke: "currentColor",
-        "stroke-width": "1.35",
+        "stroke-width": "1.2",
         "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      },
+    },
+    {
+      id: "spec-check",
+      tag: "path",
+      attrs: {
+        d: "M5.7 9.6 7.3 11.2 10.4 7.9",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.4",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
       },
     },
   ],
@@ -548,31 +585,39 @@ const TOKEN_ICON_SPEC: Record<InlineTokenIconKind, readonly SvgPrimitive[]> = {
     },
   ],
 
-  // Diff compare +/- glyph.
+  // Split dual-pane Diff compare (`+|−` across divider).
   diff: [
+    {
+      id: "right-wash",
+      tag: "path",
+      attrs: {
+        d: "M8 2.4h3.5A2.1 2.1 0 0 1 13.6 4.5v7a2.1 2.1 0 0 1-2.1 2.1H8V2.4Z",
+        fill: "currentColor",
+        "fill-opacity": "0.18",
+      },
+    },
     {
       id: "frame",
       tag: "rect",
       attrs: {
         x: "2.25",
-        y: "2.25",
+        y: "2.4",
         width: "11.5",
-        height: "11.5",
-        rx: "2.8",
-        fill: "currentColor",
-        "fill-opacity": "0.14",
+        height: "11.2",
+        rx: "2.4",
+        fill: "none",
         stroke: "currentColor",
         "stroke-width": "1.3",
       },
     },
     {
-      id: "plusminus",
+      id: "divider",
       tag: "path",
       attrs: {
-        d: "M8 4.8v3.4M6.3 6.5h3.4M6.3 10.6h3.4",
+        d: "M8 2.4v11.2M4.4 8h2.2M9.6 8h2.2M10.7 6.9v2.2",
         fill: "none",
         stroke: "currentColor",
-        "stroke-width": "1.4",
+        "stroke-width": "1.3",
         "stroke-linecap": "round",
       },
     },
@@ -738,7 +783,18 @@ export function InlineTokenIcon({
       {prims.map((prim) => {
         const a = prim.attrs;
         if (prim.tag === "circle") {
-          return <circle key={prim.id} cx={a.cx} cy={a.cy} r={a.r} fill={a.fill} fillOpacity={a["fill-opacity"]} />;
+          return (
+            <circle
+              key={prim.id}
+              cx={a.cx}
+              cy={a.cy}
+              r={a.r}
+              fill={a.fill}
+              fillOpacity={a["fill-opacity"]}
+              stroke={a.stroke}
+              strokeWidth={a["stroke-width"]}
+            />
+          );
         }
         if (prim.tag === "rect") {
           return (

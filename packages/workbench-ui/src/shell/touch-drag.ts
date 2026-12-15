@@ -2,7 +2,7 @@
 // Stage can start dragging from a list immediately. A short hold permits dragging in any
 // direction, and a stationary long press opens the row's menu.
 import type { HostState } from "@ramulus/client";
-import { formatRamulusUri } from "@ramulus/core";
+import { formatRamulusUri, unscopeIdentifier } from "@ramulus/core";
 import {
   type PointerEvent as RPointerEvent,
   useCallback,
@@ -101,10 +101,11 @@ export function parseTabKeyMention(
     const id = keyArg(tabKey);
     if (!id) return null;
     const agent = hostState?.agents?.find((a) => a.id === id);
+    const rawId = unscopeIdentifier(id);
     return {
       kind: "agent",
-      ref: id,
-      label: agent?.title || id,
+      ref: rawId,
+      label: agent?.title || rawId,
       token: agentMentionToken(id),
     };
   }
@@ -112,11 +113,11 @@ export function parseTabKeyMention(
     const id = keyArg(tabKey);
     if (!id) return null;
     const term = hostState?.terminals?.find((t) => t.id === id);
-    const uri = formatRamulusUri({ kind: "terminal", terminalId: id });
+    const uri = formatRamulusUri({ kind: "terminal", terminalId: unscopeIdentifier(id) });
     return {
       kind: "terminal",
       ref: uri,
-      label: term?.customTitle || term?.name || term?.oscTitle || term?.title || id,
+      label: term?.customTitle || term?.name || term?.oscTitle || term?.title || unscopeIdentifier(id),
       token: uri,
     };
   }
@@ -124,11 +125,11 @@ export function parseTabKeyMention(
     const id = keyArg(tabKey);
     if (!id || id.includes(":")) return null;
     const sess = hostState?.browserSessions?.find((b) => b.id === id);
-    const uri = formatRamulusUri({ kind: "browser", sessionId: id });
+    const uri = formatRamulusUri({ kind: "browser", sessionId: unscopeIdentifier(id) });
     return {
       kind: "browser",
       ref: uri,
-      label: sess?.customTitle || sess?.name || sess?.title || sess?.url || id,
+      label: sess?.customTitle || sess?.name || sess?.title || sess?.url || unscopeIdentifier(id),
       token: uri,
     };
   }
@@ -136,11 +137,11 @@ export function parseTabKeyMention(
     const id = keyArg(tabKey);
     if (!id) return null;
     const sess = hostState?.computerSessions?.find((c) => c.id === id);
-    const uri = formatRamulusUri({ kind: "computer", sessionId: id });
+    const uri = formatRamulusUri({ kind: "computer", sessionId: unscopeIdentifier(id) });
     return {
       kind: "computer",
       ref: uri,
-      label: sess?.customTitle || sess?.name || sess?.target.label || id,
+      label: sess?.customTitle || sess?.name || sess?.target.label || unscopeIdentifier(id),
       token: uri,
     };
   }

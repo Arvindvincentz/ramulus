@@ -30,6 +30,12 @@ import {
   resolveHandoffTargets,
 } from "../model/selection-handoff.ts";
 import { SnippetPopover } from "../SnippetPopover.tsx";
+import {
+  attachQuoteToTarget,
+  buildQuoteSnippetMaterial,
+  ThreadSelectionBar,
+  type ThreadSelectionQuote,
+} from "../ThreadSelectionBar.tsx";
 import { parseUnifiedDiff } from "./diff.ts";
 import JsonPreview from "./JsonPreview.tsx";
 import { SelectionHandoffBar } from "./SelectionHandoffBar.tsx";
@@ -653,6 +659,355 @@ describe("SelectionHandoffBar, SnippetPopover, Diff & JSON preview UI integratio
         expect(resolved.defaultTarget.agentId).toBe(linkedId);
       }
       expect(resolved.targets[0]?.kind).toBe("agent");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("formats annotated file snippets and conversation/history/companion quotes cleanly for prompts", () => {
+    const annotatedFile = buildSnippetMaterialFromSelection(
+      {
+        sourceWorkspaceId: "ws-1",
+        path: "src/retry.ts",
+        name: "retry.ts",
+        fromLine: 8,
+        toLine: 11,
+        text: "if (attempt > 3) throw err;",
+        charCount: 27,
+        origin: "source",
+      },
+      "ws-1",
+      "Check backoff jitter here",
+    );
+    expect(annotatedFile.note).toBe("Check backoff jitter here");
+    expect(formatSnippetForPrompt(annotatedFile)).toBe(
+      "`src/retry.ts:8-11`\n```ts\nif (attempt > 3) throw err;\n```\n\nNote: Check backoff jitter here",
+    );
+
+    const convQuote = buildQuoteSnippetMaterial({
+      surface: "conversation",
+      quote: {
+        text: "Line one\nLine two",
+        turnId: "t-3",
+        turnIndex: 3,
+        role: "assistant",
+      },
+      note: "Verify edge case on reconnect",
+    });
+    expect(formatSnippetForPrompt(convQuote)).toBe(
+      "[Quote · Conversation #T3 (assistant)]\n> Line one\n> Line two\n\nNote: Verify edge case on reconnect",
+    );
+
+    const compQuote = buildQuoteSnippetMaterial({
+      surface: "companion",
+      quote: { text: "Ship the release checklist", role: "companion" },
+    });
+    expect(formatSnippetForPrompt(compQuote)).toBe("[Quote · Companion (companion)]\n> Ship the release checklist");
+  });
+
+  it("supports Annotate in SelectionHandoffBar (stays in file and updates duplicate range note in place)", async () => {
+    const { host, ui, api, i18n, client } = createTestHarness();
+    try {
+      await connectHost(host);
+      const ws = host.getState().workspaces.find((w) => !w.archived);
+      const wsId = ws?.id ?? "";
+      const ag = host.getState().agents.find((a) => a.workspaceId === wsId && !a.archived);
+      if (!ag) throw new Error("expected agent");
+
+      ui.getState().set(() => ({ dest: "workbench", ws: wsId }));
+      api.openTab(agentKey(ag.id), { dest: "workbench" });
+
+      const containerEl = document.createElement("div");
+      containerEl.getBoundingClientRect = () =>
+        ({
+          left: 0,
+          top: 0,
+          right: 640,
+          bottom: 480,
+          width: 640,
+          height: 480,
+          x: 0,
+          y: 0,
+          toJSON: () => {},
+        }) as DOMRect;
+
+      const sel: FileSelectionPayload = {
+        sourceWorkspaceId: wsId,
+        path: "src/index.ts",
+        name: "index.ts",
+        fromLine: 12,
+        toLine: 18,
+        text: "export const ready = true;",
+        charCount: 26,
+        origin: "source",
+      };
+
+      const { rerender } = render(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={host}>
+            <UiContext.Provider value={ui}>
+              <ShellContext.Provider value={api}>
+                <SelectionHandoffBar
+                  selection={sel}
+                  anchorRect={{ left: 100, right: 260, top: 180, bottom: 204 }}
+                  containerRef={{ current: containerEl }}
+                />
+              </ShellContext.Provider>
+            </UiContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Annotate" }));
+      const noteInput = await screen.findByPlaceholderText(/Add a note, or press Enter to quote/i);
+      fireEvent.change(noteInput, { target: { value: "Rename ready flag" } });
+      fireEvent.submit(noteInput.closest("form")!);
+
+      const targetKey = agentKey(ag.id);
+      const matsAfterFirst = ui.getState().draftMaterials[targetKey] ?? [];
+      expect(matsAfterFirst).toHaveLength(1);
+      expect(matsAfterFirst[0]?.kind === "snippet" && matsAfterFirst[0].note).toBe("Rename ready flag");
+
+      // Re-annotating the same range updates the existing chip's note in place without duplicating it.
+      rerender(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={host}>
+            <UiContext.Provider value={ui}>
+              <ShellContext.Provider value={api}>
+                <SelectionHandoffBar
+                  selection={sel}
+                  anchorRect={{ left: 100, right: 260, top: 180, bottom: 204 }}
+                  containerRef={{ current: containerEl }}
+                />
+              </ShellContext.Provider>
+            </UiContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Annotate" }));
+      const noteInput2 = await screen.findByPlaceholderText(/Add a note, or press Enter to quote/i);
+      fireEvent.change(noteInput2, { target: { value: "Updated note text" } });
+      fireEvent.submit(noteInput2.closest("form")!);
+
+      const matsAfterSecond = ui.getState().draftMaterials[targetKey] ?? [];
+      expect(matsAfterSecond).toHaveLength(1);
+      expect(matsAfterSecond[0]?.kind === "snippet" && matsAfterSecond[0].note).toBe("Updated note text");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("edits annotation note and preserves quote+note when expanding inline in SnippetPopover", () => {
+    const { host, api, i18n, client } = createTestHarness();
+    const onUpdate = vi.fn();
+    const onExpand = vi.fn();
+    const onJump = vi.fn();
+    const onClose = vi.fn();
+    try {
+      render(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={host}>
+            <ShellContext.Provider value={api}>
+              <SnippetPopover
+                initial={{
+                  id: "snip-q1",
+                  kind: "snippet",
+                  name: "“Use atomic WAL backup”",
+                  content: "Use atomic WAL backup",
+                  sourceKind: "conversation",
+                  sourceTurnId: "t-2",
+                  sourceTurnIndex: 2,
+                  sourceRole: "assistant",
+                  lineCount: 1,
+                  pasteMode: "text",
+                }}
+                onUpdate={onUpdate}
+                onExpandInline={onExpand}
+                onJumpToSource={onJump}
+                close={onClose}
+              />
+            </ShellContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+
+      const noteInput = screen.getByPlaceholderText(/Add an optional note/i);
+      fireEvent.change(noteInput, { target: { value: "Confirm rollback behavior" } });
+      expect(onUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          name: "“Use atomic WAL backup”",
+          note: "Confirm rollback behavior",
+        }),
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Jump to turn #2" }));
+      expect(onJump).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Move into editor" }));
+      expect(onExpand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          content: "[Quote · Conversation #T2 (assistant)]\n> Use atomic WAL backup\n\nNote: Confirm rollback behavior",
+        }),
+      );
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("tracks DOM text selection in ThreadSelectionBar for Add to chat, Annotate, and Ask in fork", async () => {
+    const { host, ui, api, i18n, client } = createTestHarness();
+    const onAddToChat = vi.fn();
+    const onAskInFork = vi.fn(async (_q: ThreadSelectionQuote, _question: string) => {});
+
+    function ThreadHarness() {
+      const containerRef = { current: null as HTMLDivElement | null };
+      const scrollRef = { current: null as HTMLDivElement | null };
+      return (
+        <div
+          ref={(el) => {
+            containerRef.current = el;
+            if (el) {
+              el.getBoundingClientRect = () =>
+                ({
+                  left: 0,
+                  top: 0,
+                  right: 720,
+                  bottom: 520,
+                  width: 720,
+                  height: 520,
+                  x: 0,
+                  y: 0,
+                  toJSON: () => {},
+                }) as DOMRect;
+            }
+          }}
+          style={{ position: "relative" }}
+        >
+          <div
+            ref={(el) => {
+              scrollRef.current = el;
+            }}
+          >
+            <div data-msg-turn-id="turn-7" data-msg-role="agent" data-msg-entry-id="entry-7">
+              <p data-testid="msg-p">Keep dependencies strictly one-way across layers.</p>
+            </div>
+          </div>
+          <ThreadSelectionBar
+            containerRef={containerRef}
+            scrollRef={scrollRef}
+            surface="conversation"
+            onAddToChat={onAddToChat}
+            onAskInFork={onAskInFork}
+            resolveTurnIndex={(id) => (id === "turn-7" ? 7 : null)}
+            resolveForkStrategyBadge={() => "Native fork"}
+          />
+        </div>
+      );
+    }
+
+    const selectMsgText = () => {
+      const textNode = screen.getByTestId("msg-p").firstChild!;
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 34);
+      range.getBoundingClientRect = () =>
+        ({
+          left: 120,
+          top: 160,
+          right: 340,
+          bottom: 184,
+          width: 220,
+          height: 24,
+          x: 120,
+          y: 160,
+          toJSON: () => {},
+        }) as DOMRect;
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      fireEvent.mouseUp(screen.getByTestId("msg-p"));
+    };
+
+    try {
+      render(
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={host}>
+            <UiContext.Provider value={ui}>
+              <ShellContext.Provider value={api}>
+                <ThreadHarness />
+              </ShellContext.Provider>
+            </UiContext.Provider>
+          </HostProvider>
+        </I18nProvider>,
+      );
+
+      // 1. Single Add to chat entry point (no duplicate Annotate pill); empty submit attaches bare quote
+      selectMsgText();
+      const addPrimary = await screen.findByRole("button", { name: "Add to chat" });
+      expect(screen.queryByRole("button", { name: "Annotate" })).toBeNull();
+      fireEvent.click(addPrimary);
+      const quickSubmit = await screen.findByRole("button", { name: "Add to chat" });
+      fireEvent.click(quickSubmit);
+      expect(onAddToChat).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: "Keep dependencies strictly one-way",
+          turnId: "turn-7",
+          turnIndex: 7,
+          role: "assistant",
+          messageId: "entry-7",
+        }),
+        undefined,
+      );
+
+      // 2. Opening Add to chat keeps the quote frozen on focus and attaches an optional note
+      selectMsgText();
+      const addAgainBtn = await screen.findByRole("button", { name: "Add to chat" });
+      fireEvent.click(addAgainBtn);
+      window.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      const noteInput = await screen.findByPlaceholderText(/Add a note, or press Enter to quote/i);
+      fireEvent.change(noteInput, { target: { value: "Verify circular deps" } });
+      expect(screen.getByRole("button", { name: "Add note" })).toBeTruthy();
+      fireEvent.submit(noteInput.closest("form")!);
+      expect(onAddToChat).toHaveBeenLastCalledWith(
+        expect.objectContaining({ turnId: "turn-7", turnIndex: 7 }),
+        "Verify circular deps",
+      );
+
+      // 3. Ask in fork shows strategy badge and submits question + quote
+      selectMsgText();
+      const forkBtn = await screen.findByRole("button", { name: "Ask in fork" });
+      fireEvent.click(forkBtn);
+      expect(await screen.findByText("Native fork")).toBeTruthy();
+      expect(screen.getByText("#T7")).toBeTruthy();
+      const forkInput = screen.getByPlaceholderText(/Ask in a new fork about this quote/i);
+      fireEvent.change(forkInput, { target: { value: "Can we split this module?" } });
+      fireEvent.submit(forkInput.closest("form")!);
+      await waitFor(() =>
+        expect(onAskInFork).toHaveBeenCalledWith(
+          expect.objectContaining({ turnId: "turn-7", turnIndex: 7 }),
+          "Can we split this module?",
+        ),
+      );
+
+      // 4. attachQuoteToTarget dedupes & updates note cleanly
+      const qMat1 = buildQuoteSnippetMaterial({
+        surface: "conversation",
+        quote: { text: "Dedupe me", turnId: "t-9", turnIndex: 9 },
+      });
+      const r1 = attachQuoteToTarget(api, "agent:a-1", qMat1);
+      expect(r1.duplicate).toBe(false);
+      const qMat2 = buildQuoteSnippetMaterial({
+        surface: "conversation",
+        quote: { text: "Dedupe me", turnId: "t-9", turnIndex: 9 },
+        note: "Added annotation",
+      });
+      const r2 = attachQuoteToTarget(api, "agent:a-1", qMat2);
+      expect(r2.duplicate).toBe(true);
+      expect(r2.updatedNote).toBe(true);
+      const stored = ui.getState().draftMaterials["agent:a-1"] ?? [];
+      expect(stored).toHaveLength(1);
+      expect(stored[0]?.kind === "snippet" && stored[0].note).toBe("Added annotation");
     } finally {
       client.dispose();
     }

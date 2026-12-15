@@ -52,6 +52,12 @@ import { writeClipboardText } from "../workbench/actions.tsx";
 import { useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import { copyImageBlobToClipboard } from "../workbench/rich/image-clipboard.ts";
 import { stripMarkdownForSpeech } from "../workbench/rich-copy.ts";
+import {
+  attachQuoteToTarget,
+  buildQuoteSnippetMaterial,
+  ThreadSelectionBar,
+  type ThreadSelectionQuote,
+} from "../workbench/ThreadSelectionBar.tsx";
 import { hasRichUserMarkdown, UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useMessageTap } from "../workbench/use-message-tap.ts";
 import { useNow } from "../workbench/use-now.ts";
@@ -1890,6 +1896,28 @@ export const CompanionStream = memo(function CompanionStream({
     }
   }, [isEmpty, syncScrollEdges]);
 
+  const handleCompanionSelectionAddToChat = useCallback(
+    (quote: ThreadSelectionQuote, note?: string) => {
+      const targetKey = `companion-main:${companion.companionId}`;
+      const mat = buildQuoteSnippetMaterial({
+        surface: "companion",
+        quote,
+        note,
+        fallbackName: t("sel.snippet.companionQuote"),
+      });
+      const res = attachQuoteToTarget(api, targetKey, mat);
+      api.overlays.toast(
+        res.updatedNote
+          ? t("sel.annotateUpdatedToast", { loc: t("sel.snippet.companionQuote") })
+          : note?.trim()
+            ? t("sel.annotateAddedChatToast")
+            : t("sel.quoteAddedToast"),
+        { kind: "ok", ms: 2200 },
+      );
+    },
+    [api, companion.companionId, t],
+  );
+
   return (
     <div
       ref={wrapRef}
@@ -2330,6 +2358,14 @@ export const CompanionStream = memo(function CompanionStream({
         </button>
       ) : null}
 
+      <ThreadSelectionBar
+        containerRef={wrapRef}
+        scrollRef={scrollRef}
+        surface="companion"
+        disabled={isEmpty}
+        onAddToChat={handleCompanionSelectionAddToChat}
+      />
+
       <CompanionArtifactPreviewModal
         companionId={companion.companionId}
         artifact={previewArtifact}
@@ -2581,6 +2617,8 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
       {msg.role === "user" ? (
         <article
           className="companion-msg is-user"
+          data-companion-msg-id={msg.messageId}
+          data-companion-role="user"
           data-revealed={isRevealed ? "true" : undefined}
           onPointerDown={tap.onPointerDown}
           onPointerUp={onPointerUp}
@@ -2794,6 +2832,8 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
       ) : (
         <article
           className="companion-msg is-companion"
+          data-companion-msg-id={msg.messageId}
+          data-companion-role="companion"
           data-revealed={isRevealed ? "true" : undefined}
           onPointerDown={tap.onPointerDown}
           onPointerUp={onPointerUp}

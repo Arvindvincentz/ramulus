@@ -895,7 +895,7 @@ export function LibraryTopChrome({
         ? [
             {
               label: t("library.wysiwyg.folder"),
-              icon: "folder" as const,
+              icon: "copyFullPath" as const,
               run: () => {
                 if (!nativeStatus.libraryDir) return;
                 void copyClientText(nativeStatus.libraryDir, api.platform).then((ok) => {

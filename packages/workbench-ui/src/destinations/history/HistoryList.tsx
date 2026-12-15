@@ -32,7 +32,7 @@ import {
 export interface HistorySessionActions {
   openInWorkbench: (session: HistorySessionSummary, jump?: HistoryPreviewJump) => void;
   restoreAndOpen: (session: HistorySessionSummary, jump?: HistoryPreviewJump) => Promise<void>;
-  forkSession: (session: HistorySessionSummary, fromTurnId?: string | null) => Promise<void>;
+  forkSession: (session: HistorySessionSummary, fromTurnId?: string | null) => Promise<string | null | undefined>;
   copyContext: (session: HistorySessionSummary, upToTurnId?: string | null) => Promise<void>;
   handOff: (session: HistorySessionSummary, upToTurnId?: string | null) => Promise<void>;
   exportSession: (session: HistorySessionSummary, format: "markdown" | "json") => Promise<void>;

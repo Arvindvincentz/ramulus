@@ -755,28 +755,36 @@
 .inline-material.is-agent {
   --im-accent: var(--token-agent);
 }
-.inline-material.is-worktree {
+.inline-material.is-worktree,
+.inline-material.is-diff,
+.inline-material.is-question {
   --im-accent: var(--status-attention);
 }
 .inline-material.is-session,
+.inline-material.is-terminal,
 .inline-material.is-computer {
   --im-accent: var(--token-command);
 }
+.inline-material.is-goal,
 .inline-material.is-coordination,
-.inline-material.is-assignment,
-.inline-material.is-report,
-.inline-material.is-question {
+.inline-material.is-assignment {
   --im-accent: var(--brand-accent);
 }
-.inline-material.is-companion,
-.inline-material.is-matter {
-  --im-accent: var(--token-skill);
+.inline-material.is-browser,
+.inline-material.is-plan {
+  --im-accent: var(--status-running);
 }
 .inline-material.is-spec,
-.inline-material.is-plan,
+.inline-material.is-report {
+  --im-accent: var(--status-accepted);
+}
+.inline-material.is-companion,
+.inline-material.is-matter,
+.inline-material.is-design {
+  --im-accent: var(--token-skill);
+}
 .inline-material.is-project,
 .inline-material.is-artifact,
-.inline-material.is-diff,
 .inline-material.is-host {
   --im-accent: var(--token-mention);
 }
@@ -1318,21 +1326,64 @@ button.inline-material:active {
     box-shadow var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);
 }
+@keyframes draft-chip-pulse {
+  0% {
+    transform: scale(0.95);
+  }
+  55% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
 .draft-material[data-pulsed="true"] {
   border-color: var(--brand-accent);
   box-shadow: var(--focus-glow);
   background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+  animation: draft-chip-pulse 320ms var(--ease-spring) both;
+}
+.draft-material.is-annotated {
+  border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+}
+.draft-material.is-quote-snippet .material-symbol,
+.draft-material.is-annotated .material-symbol {
+  color: var(--brand-accent);
 }
 .draft-material-open {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  max-width: 240px;
+  max-width: 288px;
   height: 26px;
   padding: 0 2px 0 8px;
   border-radius: var(--radius-pill);
   color: var(--text);
+}
+.material-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-accent) 11%, transparent);
+  color: var(--brand-accent);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  max-width: 112px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.material-note > .i {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .draft-material[data-pulsed="true"] {
+    animation: none;
+  }
 }
 .material-symbol.is-file-icon {
   display: grid;

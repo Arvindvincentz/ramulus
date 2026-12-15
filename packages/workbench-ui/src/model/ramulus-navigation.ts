@@ -25,19 +25,23 @@ import { nativeSessionsForNavigation } from "./ramulus-entities.ts";
 
 export function findDeepLinkAgent(store: HostStore, agentId: string, hostId?: string) {
   const agents = store.getState().agents;
+  const rawAgentId = unscopeIdentifier(agentId);
   const exact = agents.find((a) => a.id === agentId);
   if (exact) return exact;
   if (hostId) {
-    const directScoped = agents.find((a) => a.id === `${hostId}~${agentId}`);
+    const directScoped = agents.find((a) => a.id === `${hostId}~${rawAgentId}`);
     if (directScoped) return directScoped;
   }
-  const suffix = `~${encodeURIComponent(agentId)}`;
-  const matches = agents.filter((a) => a.id.endsWith(suffix));
+  const suffix = `~${encodeURIComponent(rawAgentId)}`;
+  const matches = agents.filter(
+    (a) => a.id === rawAgentId || a.id.endsWith(suffix) || unscopeIdentifier(a.id) === rawAgentId,
+  );
   if (matches.length === 0) return undefined;
   if (hostId) {
     const byHost = matches.find((a) => {
       const src = store.directory?.sourceForWorkspace(a.workspaceId);
-      return src?.key === hostId || src?.host?.id === hostId;
+      const ws = store.getState().workspaces.find((w) => w.id === a.workspaceId);
+      return src?.key === hostId || src?.host?.id === hostId || ws?.hostId === hostId;
     });
     if (byHost) return byHost;
   }
@@ -211,7 +215,17 @@ export function openRamulusUri(
     }
 
     case "coordination": {
-      api.openTab(graphKey(target.coordinationId), { dest: stageDest, beside: besideOpt });
+      const rawCoordId = unscopeIdentifier(target.coordinationId);
+      const matchedCoord =
+        state.assignments?.find(
+          (a) => a.coordinationId === target.coordinationId || unscopeIdentifier(a.coordinationId) === rawCoordId,
+        )?.coordinationId ??
+        state.agents.find(
+          (a) =>
+            a.coordinationId &&
+            (a.coordinationId === target.coordinationId || unscopeIdentifier(a.coordinationId) === rawCoordId),
+        )?.coordinationId;
+      api.openTab(graphKey(matchedCoord ?? target.coordinationId), { dest: stageDest, beside: besideOpt });
       return true;
     }
 
@@ -311,7 +325,8 @@ export function openRamulusUri(
 
     case "plan": {
       if (target.scheduleId) {
-        api.openTab(`schedule:${target.scheduleId}`, { dest: "plans", beside: besideOpt });
+        const matched = findDeepLinkSchedule(store, unscopeIdentifier(target.scheduleId), target.hostId);
+        api.openTab(`schedule:${matched?.id ?? target.scheduleId}`, { dest: "plans", beside: besideOpt });
       } else {
         api.go("plans");
       }
@@ -319,12 +334,19 @@ export function openRamulusUri(
     }
 
     case "run": {
-      api.openTab(`run:${target.runId}`, { dest: "plans", beside: besideOpt });
+      const rawRunId = unscopeIdentifier(target.runId);
+      const matchedRun = state.runs?.find((r) => r.id === target.runId || unscopeIdentifier(r.id) === rawRunId);
+      api.openTab(`run:${matchedRun?.id ?? target.runId}`, { dest: "plans", beside: besideOpt });
       return true;
     }
 
     case "computer": {
-      api.openTab(computerKey(target.sessionId), { dest: stageDest, beside: besideOpt });
+      const rawSessionId = unscopeIdentifier(target.sessionId);
+      const matchedCs = state.computerSessions?.find(
+        (c) => c.id === target.sessionId || unscopeIdentifier(c.id) === rawSessionId,
+      );
+      if (matchedCs?.workspaceId && !stayInCompanion) api.setWs(matchedCs.workspaceId);
+      api.openTab(computerKey(matchedCs?.id ?? target.sessionId), { dest: stageDest, beside: besideOpt });
       return true;
     }
 

@@ -177,30 +177,38 @@ describe("Menu normalization and scenario-based condensation", () => {
     const api = makeFakeApi({ agents: [idle, running, subagent] });
 
     const sidebarIdle = agentMenuItems(api, idle, { surface: "sidebar" });
-    expect(actionableCount(sidebarIdle)).toBeLessThanOrEqual(11);
+    expect(actionableCount(sidebarIdle)).toBeLessThanOrEqual(10);
     expect(sidebarIdle.some((it) => it.label === api.t("agent.stop"))).toBe(false);
     expect(sidebarIdle.some((it) => it.label === api.t("context.inspectAction"))).toBe(true);
     expect(sidebarIdle.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
-    expect(sidebarIdle.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(true);
+    // Developer IDs & links converge out of everyday sidebar menus into topbar/inspector
+    expect(sidebarIdle.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(false);
     expect(sidebarIdle.some((it) => it.label === api.t("agent.copyNativeSessionId"))).toBe(false);
+    expect(sidebarIdle.some((it) => it.label === api.t("agent.menu.copyIdLink"))).toBe(false);
+    expect(sidebarIdle.some((it) => it.label === api.t("autoResume.menu"))).toBe(false);
 
     const topbarIdle = agentMenuItems(api, idle, { surface: "topbar" });
-    expect(actionableCount(topbarIdle)).toBeLessThanOrEqual(10);
+    expect(actionableCount(topbarIdle)).toBeLessThanOrEqual(11);
     expect(topbarIdle.some((it) => it.label === api.t("agent.openBeside"))).toBe(false);
     expect(topbarIdle.some((it) => it.label === api.t("context.inspectAction"))).toBe(true);
     expect(topbarIdle.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
-    expect(topbarIdle.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(true);
+    const idSubItem = topbarIdle.find((it) => it.label === api.t("agent.menu.copyIdLink"));
+    expect(idSubItem?.submenu).toBeTruthy();
+    const idSub = typeof idSubItem?.submenu === "function" ? idSubItem.submenu() : idSubItem?.submenu;
+    expect(idSub?.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(true);
+    expect(idSub?.some((it) => it.label === api.t("agent.copyNativeSessionId"))).toBe(true);
+    expect(idSub?.some((it) => it.label === api.t("entityChip.copyLink"))).toBe(true);
 
+    // Tab menu stays flat (max 1 submenu depth — no nested "More -> Export" 3-level chain)
     const tabIdle = agentMenuItems(api, idle, { surface: "tab" });
-    expect(actionableCount(tabIdle)).toBeLessThanOrEqual(5);
-    const more = tabIdle.find((it) => it.label === api.t("agent.menu.more"));
-    expect(more?.submenu).toBeTruthy();
-    const moreSub = typeof more?.submenu === "function" ? more.submenu() : more?.submenu;
-    expect(moreSub?.some((it) => it.label === api.t("context.inspectAction"))).toBe(true);
-    expect(moreSub?.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
-    expect(moreSub?.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(true);
+    expect(actionableCount(tabIdle)).toBeLessThanOrEqual(7);
+    expect(tabIdle.some((it) => it.label === api.t("agent.menu.more"))).toBe(false);
+    expect(tabIdle.some((it) => it.label === api.t("agent.copyContext"))).toBe(true);
+    expect(tabIdle.some((it) => it.label === api.t("agent.copyAgentId"))).toBe(false);
+    const tabExport = tabIdle.find((it) => it.label === api.t("chat.export"));
+    expect(tabExport?.submenu).toBeTruthy();
 
-    // Without a native session ID, the export submenu drops "& copy" and holds only the 4 export formats.
+    // Export chat submenu stays strictly pure (4 export formats only, whether or not nativeRef exists).
     const noNativeItems = agentMenuItems(api, sampleAgent({ nativeRef: null }), { surface: "topbar" });
     const exportOnly = noNativeItems.find((it) => it.label === api.t("chat.export"));
     expect(exportOnly?.submenu).toBeTruthy();
@@ -222,9 +230,12 @@ describe("Menu normalization and scenario-based condensation", () => {
     const wt = sampleWorkspace();
     const apiLocal = makeFakeApi();
     const localItems = workspaceMenuItems(apiLocal, wt);
-    expect(actionableCount(localItems)).toBeLessThanOrEqual(9);
+    expect(actionableCount(localItems)).toBeLessThanOrEqual(10);
     expect(localItems.some((it) => it.label === apiLocal.t("wb.newBrowser"))).toBe(true);
     expect(localItems.some((it) => it.label === apiLocal.t("wb.newComputer"))).toBe(true);
+    // High-frequency Rename & Copy path sit directly on the top level
+    expect(localItems.some((it) => it.label === apiLocal.t("common.rename"))).toBe(true);
+    expect(localItems.some((it) => it.label === apiLocal.t("ws.copyPath"))).toBe(true);
 
     const gitEntry = localItems.find((it) => it.label === apiLocal.t("ws.menu.gitWorktree"));
     expect(gitEntry?.submenu).toBeTruthy();
@@ -236,7 +247,6 @@ describe("Menu normalization and scenario-based condensation", () => {
 
     const manageEntry = localItems.find((it) => it.label === apiLocal.t("ws.menu.manage"));
     const manageSub = Array.isArray(manageEntry?.submenu) ? manageEntry.submenu : [];
-    expect(manageSub.some((it) => it.label === apiLocal.t("common.rename"))).toBe(true);
     expect(manageSub.some((it) => it.label === apiLocal.t("avatar.customize"))).toBe(true);
     expect(manageSub.some((it) => it.label === apiLocal.t("ws.move"))).toBe(true);
     expect(manageSub.some((it) => it.label === apiLocal.t("ws.archive"))).toBe(true);
@@ -245,13 +255,13 @@ describe("Menu normalization and scenario-based condensation", () => {
     const apiWeb = makeFakeApi({ revealPath: undefined });
     const webItems = workspaceMenuItems(apiWeb, wt);
     expect(webItems.some((it) => it.label === apiWeb.t("ws.reveal"))).toBe(false);
-    expect(actionableCount(webItems)).toBeLessThanOrEqual(8);
+    expect(actionableCount(webItems)).toBeLessThanOrEqual(9);
 
     // System workspace omits unarchivable Archive and Move rows.
     const sysWs = sampleWorkspace({ id: "w-home", role: "home", branch: null, git: null, worktree: false });
     const sysItems = workspaceMenuItems(apiLocal, sysWs);
     expect(sysItems.some((it) => it.label === apiLocal.t("ws.archive"))).toBe(false);
-    expect(actionableCount(sysItems)).toBeLessThanOrEqual(7);
+    expect(actionableCount(sysItems)).toBeLessThanOrEqual(8);
 
     // Unavailable derived worktree still exposes one-click Delete worktree at top level.
     const unavWt = sampleWorkspace({ id: "w-unav", unavailable: "Directory missing", git: null, branch: null });
@@ -275,11 +285,12 @@ describe("Menu normalization and scenario-based condensation", () => {
   it("keeps terminalMenuItems concise for tab vs topbar vs canvas surfaces", () => {
     const api = makeFakeApi();
     const tabItems = terminalMenuItems(api, "t1", { surface: "tab" });
-    expect(actionableCount(tabItems)).toBe(5);
-    expect(tabItems.some((it) => it.label === api.t("sessions.copyUri"))).toBe(true);
+    expect(actionableCount(tabItems)).toBe(4);
+    expect(tabItems.some((it) => it.label === api.t("sessions.copyUri"))).toBe(false);
 
     const topbarItems = terminalMenuItems(api, "t1", { surface: "topbar", hideGive: true, hideSearch: true });
     expect(topbarItems.some((it) => it.label === api.t("term.search"))).toBe(false);
+    expect(topbarItems.some((it) => it.label === api.t("sessions.copyUri"))).toBe(true);
     expect(actionableCount(topbarItems)).toBeLessThanOrEqual(6);
   });
 

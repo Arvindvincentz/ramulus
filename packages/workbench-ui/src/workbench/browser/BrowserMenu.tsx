@@ -367,7 +367,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
 
         <div className="wbb-zoom-row">
           <span className="wbb-zoom-ic" aria-hidden="true">
-            <Icon name="search" cls="sm" />
+            <Icon name="zoom" cls="sm" />
           </span>
           <span className="grow">{t("browser.zoom")}</span>
           <div className="wbb-zoom-ctl">
@@ -522,7 +522,7 @@ export function BrowserMenu(p: BrowserMenuProps) {
 
       <div className="wbb-zoom-row">
         <span className="wbb-zoom-ic" aria-hidden="true">
-          <Icon name="search" cls="sm" />
+          <Icon name="zoom" cls="sm" />
         </span>
         <span className="grow">{t("browser.zoom")}</span>
         <div className="wbb-zoom-ctl">

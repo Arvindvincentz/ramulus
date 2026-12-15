@@ -23,12 +23,19 @@ import { findWorktreeFamily, openWorkspaceFile } from "./model/file-navigation.t
 import {
   buildDiffHunkSelection,
   deliverSelectionToTarget,
+  type FileSelectionPayload,
   formatSelectionCopyRef,
+  LARGE_SELECTION_INLINE_CHARS,
+  MAX_STORED_SNIPPET_CHARS,
   resolveHandoffTargets,
 } from "./model/selection-handoff.ts";
 import { useWorktreePrStatus } from "./model/worktree-telemetry.ts";
 import { FileNameCopyButton } from "./preview/Controls.tsx";
-import { buildSelectionTargetMenuItems } from "./preview/SelectionHandoffBar.tsx";
+import {
+  buildSelectionTargetMenuItems,
+  type SelectionAnchorRect,
+  SelectionHandoffBar,
+} from "./preview/SelectionHandoffBar.tsx";
 import "./changes.css";
 import { type DiffHunk, parseUnifiedDiff } from "./preview/diff.ts";
 import { type DiffLayout, VirtualizedDiff, type VirtualizedDiffHandle } from "./preview/VirtualizedDiff.tsx";
@@ -223,6 +230,106 @@ export function WorktreeDiffView({
   const targetLabel = activeData?.targetBranch ?? targetWorkspace?.branch ?? targetWorkspace?.name ?? targetWs;
   const effectiveLayout: DiffLayout = narrowSplit ? "unified" : layout;
   const targetDirtyCount = activeData?.targetDirtyFiles.length ?? 0;
+
+  const canSendToAgent = Boolean(effectivePath && targetWorkspace && !targetWorkspace.archived);
+  const [diffSelection, setDiffSelection] = useState<{
+    payload: FileSelectionPayload;
+    rect: SelectionAnchorRect | null;
+  } | null>(null);
+
+  const syncDiffSelection = useCallback(() => {
+    if (!canSendToAgent || !effectivePath) {
+      setDiffSelection((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const container = scrollRef.current;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (!container || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setDiffSelection((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (!container.contains(sel.anchorNode) || !container.contains(sel.focusNode)) {
+      setDiffSelection((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const text = sel.toString().replace(/\r\n?/g, "\n").trim();
+    if (text.length < 2) {
+      setDiffSelection((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    const lineOfNode = (node: Node | null): number | null => {
+      const el = node instanceof Element ? node : node?.parentElement;
+      const rowEl = el?.closest<HTMLElement>("[data-new-line], [data-old-line]");
+      if (!rowEl) return null;
+      const raw = rowEl.getAttribute("data-new-line") ?? rowEl.getAttribute("data-old-line");
+      const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const l1 = lineOfNode(range.startContainer);
+    const l2 = lineOfNode(range.endContainer);
+    const fromLine = l1 != null && l2 != null ? Math.min(l1, l2) : (l1 ?? l2 ?? undefined);
+    const toLine = l1 != null && l2 != null ? Math.max(l1, l2) : (l1 ?? l2 ?? undefined);
+    const fileName = effectivePath.split("/").at(-1) ?? effectivePath;
+    const charCount = text.length;
+    setDiffSelection({
+      payload: {
+        sourceWorkspaceId: targetWs,
+        path: effectivePath,
+        name: fileName,
+        ...(fromLine != null ? { fromLine } : {}),
+        ...(toLine != null ? { toLine } : {}),
+        text: text.slice(0, MAX_STORED_SNIPPET_CHARS),
+        charCount,
+        lang: "diff",
+        referenceOnly: charCount > LARGE_SELECTION_INLINE_CHARS,
+        sourceBranch: targetWorkspace?.branch ?? null,
+        origin: "diff",
+      },
+      rect:
+        rect.width > 0 || rect.height > 0
+          ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+          : null,
+    });
+  }, [canSendToAgent, effectivePath, targetWorkspace?.branch, targetWs]);
+
+  useEffect(() => {
+    if (!canSendToAgent || typeof document === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onSelectionChange = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        if (rootRef.current?.querySelector(".sel-ask-card")) return;
+        const container = scrollRef.current;
+        const sel = window.getSelection();
+        if (!container || !sel || sel.isCollapsed) {
+          setDiffSelection((prev) => (prev === null ? prev : null));
+          return;
+        }
+        if (container.contains(sel.anchorNode) && container.contains(sel.focusNode)) {
+          syncDiffSelection();
+        }
+      }, 90);
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      document.removeEventListener("selectionchange", onSelectionChange);
+      if (timer) clearTimeout(timer);
+    };
+  }, [canSendToAgent, syncDiffSelection]);
+
+  useEffect(() => {
+    if (!diffSelection) return;
+    const onDown = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest(".sel-handoff-float, .sel-handoff-dock, .pop, .menu")) return;
+      if (!scrollRef.current?.contains(target)) setDiffSelection(null);
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [diffSelection]);
 
   const openBaseAtLine = useCallback(
     (line?: number) => {
@@ -715,7 +822,8 @@ export function WorktreeDiffView({
         </div>
       ) : null}
 
-      <div ref={scrollRef} className="change-diff" data-wrap={wrap ? "true" : undefined}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: captures diff line selection for Agent handoff */}
+      <div ref={scrollRef} className="change-diff" data-wrap={wrap ? "true" : undefined} onMouseUp={syncDiffSelection}>
         {activeError ? (
           <EmptyState
             surface="stage"
@@ -795,6 +903,23 @@ export function WorktreeDiffView({
           </div>
         ) : null}
       </div>
+
+      {canSendToAgent ? (
+        <SelectionHandoffBar
+          selection={diffSelection?.payload ?? null}
+          anchorRect={diffSelection?.rect ?? null}
+          containerRef={rootRef}
+          paneId={paneId}
+          onDelivered={() => {
+            setDiffSelection(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+          onDismiss={() => {
+            setDiffSelection(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -22,7 +22,7 @@ import { useEnsureDeferredSnapshot, useHostStore, useHostTree } from "../host.ts
 import { useT } from "../i18n.tsx";
 import { ExecLogo, Icon, type IconName } from "../icons.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
-import { copyClientText, saveClientFile } from "../platform-io.ts";
+import { saveClientFile } from "../platform-io.ts";
 import { draftKey } from "../shell/api.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -441,13 +441,6 @@ function LibraryEntryRow({
     }
     items.push(
       { label: t("library.revisions.btn"), icon: "history", run: onHistory },
-      {
-        label: t("common.copy"),
-        icon: "copy",
-        run: () => {
-          void copyClientText(entry.resource.name, api.platform);
-        },
-      },
       { sep: true },
       {
         label: t("library.remove"),

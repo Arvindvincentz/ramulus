@@ -1357,14 +1357,16 @@ function ScheduleDetail({ schedule }: { schedule: Schedule }) {
             disabled={!editable}
             onClick={(event) =>
               api.overlays.menu(event.currentTarget, [
-                { label: t("plans.duplicate"), run: () => editor({ template: schedule }) },
+                { label: t("plans.duplicate"), icon: "duplicate", run: () => editor({ template: schedule }) },
                 {
                   label: t(schedule.executionAuthorized ? "plans.revoke" : "plans.grant"),
+                  icon: "shield",
                   run: () => void grant(!schedule.executionAuthorized),
                 },
                 { sep: true },
                 {
                   label: t("plans.remove"),
+                  icon: "trash",
                   danger: true,
                   run: () =>
                     void confirmation(

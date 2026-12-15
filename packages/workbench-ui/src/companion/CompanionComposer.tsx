@@ -1574,17 +1574,22 @@ export const CompanionComposer = memo(function CompanionComposer({
               {snippets.map((snip) => {
                 const isFileSnippet = Boolean(snip.sourcePath);
                 const baseName = isFileSnippet ? (snip.sourcePath?.split(/[\\/]/).at(-1) ?? snip.name) : snip.name;
+                const isQuoteSnippet = !isFileSnippet && Boolean(snip.sourceKind && snip.sourceKind !== "file");
+                const snippetNote = snip.note?.trim() ?? "";
+                const hasSnippetNote = Boolean(snippetNote);
                 const snippetLoc =
                   snip.lineStart != null
                     ? snip.lineEnd != null && snip.lineEnd !== snip.lineStart
                       ? `L${snip.lineStart}–${snip.lineEnd}`
                       : `L${snip.lineStart}`
-                    : (snip.locationLabel ?? "");
+                    : snip.sourceTurnIndex != null && snip.sourceTurnIndex > 0
+                      ? `#T${snip.sourceTurnIndex}`
+                      : (snip.locationLabel ?? "");
                 const pulsed = isDraftMaterialPulsed(companionTargetKey, snip.id);
                 return (
                   <div
                     key={snip.id}
-                    className={`draft-material${isFileSnippet ? " is-file-snippet" : ""}`}
+                    className={`draft-material${isFileSnippet ? " is-file-snippet" : ""}${isQuoteSnippet ? " is-quote-snippet" : ""}${hasSnippetNote ? " is-annotated" : ""}`}
                     data-status="ready"
                     data-pulsed={pulsed ? "true" : undefined}
                   >
@@ -1592,7 +1597,7 @@ export const CompanionComposer = memo(function CompanionComposer({
                       type="button"
                       className="draft-material-open"
                       aria-haspopup="dialog"
-                      title={`${snip.sourcePath ?? snip.name} · ${t("composer.pasteLinesChars", { lines: snip.lineCount, chars: snip.content.length })}`}
+                      title={`${snip.sourcePath ?? snip.name}${snippetNote ? ` — ${snippetNote}` : ""} · ${t("composer.pasteLinesChars", { lines: snip.lineCount, chars: snip.content.length })}`}
                       onClick={(ev) => {
                         api.overlays.popover(
                           ev.currentTarget,
@@ -1631,7 +1636,17 @@ export const CompanionComposer = memo(function CompanionComposer({
                         {isFileSnippet ? (
                           <FileIcon name={baseName} />
                         ) : (
-                          <Icon name={snip.pasteMode === "code" ? "code" : "file"} />
+                          <Icon
+                            name={
+                              hasSnippetNote
+                                ? "annotate"
+                                : isQuoteSnippet
+                                  ? "quote"
+                                  : snip.pasteMode === "code"
+                                    ? "code"
+                                    : "file"
+                            }
+                          />
                         )}
                       </span>
                       <span className="material-name">{isFileSnippet ? baseName : snip.name}</span>
@@ -1639,6 +1654,12 @@ export const CompanionComposer = memo(function CompanionComposer({
                         <span className="material-loc num">
                           {snippetLoc}
                           {snip.referenceOnly ? ` · ${t("sel.snippet.refShort")}` : ""}
+                        </span>
+                      ) : null}
+                      {hasSnippetNote ? (
+                        <span className="material-note" title={snippetNote}>
+                          {isFileSnippet ? <Icon name="annotate" cls="xs" /> : null}
+                          <span className="ell">{snippetNote}</span>
                         </span>
                       ) : null}
                     </button>

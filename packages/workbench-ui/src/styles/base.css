@@ -907,6 +907,16 @@
 [hidden] {
   display: none !important;
 }
+/* Universal theme switch for dual-asset FileIcon (`*.toml`, `pnpm*`) across all surfaces */
+img.rm-ficon.lt {
+  display: none;
+}
+:root[data-appearance="light"] img.rm-ficon.lt {
+  display: block;
+}
+:root[data-appearance="light"] img.rm-ficon.dk {
+  display: none;
+}
 html,
 body {
   height: 100%;
@@ -4379,10 +4389,39 @@ fieldset {
   box-shadow: var(--elevation-overlay), var(--glass-highlight);
   padding: 6px;
   contain: layout style;
-  animation: pop-in var(--motion-feedback) var(--ease-standard);
+  --pop-enter-x: 0px;
+  --pop-enter-y: -4px;
+  transform-origin: top left;
+  animation: pop-in var(--motion-feedback) var(--ease-expo);
   max-height: min(calc(var(--vp-h) * 0.7), 520px);
   overflow: auto;
   scrollbar-width: thin;
+}
+.pop[data-side="bottom"][data-align="end"] {
+  transform-origin: top right;
+}
+.pop[data-side="bottom"][data-align="center"] {
+  transform-origin: top center;
+}
+.pop[data-side="top"] {
+  --pop-enter-y: 4px;
+  transform-origin: bottom left;
+}
+.pop[data-side="top"][data-align="end"] {
+  transform-origin: bottom right;
+}
+.pop[data-side="top"][data-align="center"] {
+  transform-origin: bottom center;
+}
+.pop[data-side="right"] {
+  --pop-enter-x: -4px;
+  --pop-enter-y: 0px;
+  transform-origin: left center;
+}
+.pop[data-side="left"] {
+  --pop-enter-x: 4px;
+  --pop-enter-y: 0px;
+  transform-origin: right center;
 }
 :root[data-page-hidden="true"] .pop {
   animation: none;
@@ -4390,7 +4429,7 @@ fieldset {
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.985);
+    transform: translate3d(var(--pop-enter-x, 0px), var(--pop-enter-y, -4px), 0) scale(0.975);
   }
   to {
     opacity: 1;
@@ -4489,6 +4528,16 @@ fieldset {
 .mi .i {
   color: var(--secondary);
 }
+@media (hover: hover) and (pointer: fine) {
+  .mi:hover:not([aria-disabled="true"]) .i {
+    color: var(--text);
+    --ic-wash: 0.12;
+  }
+  .mi.danger:hover:not([aria-disabled="true"]) .i {
+    color: var(--status-error);
+    --ic-wash: 0.15;
+  }
+}
 .mi .kbd {
   margin-left: auto;
 }
@@ -4547,12 +4596,25 @@ fieldset {
   flex-direction: column;
 }
 .m-body.is-sub {
-  animation: m-sub-in var(--motion-feedback) var(--ease-standard);
+  animation: m-sub-in var(--motion-feedback) var(--ease-expo);
+}
+.m-body.is-back {
+  animation: m-sub-back var(--motion-feedback) var(--ease-expo);
 }
 @keyframes m-sub-in {
   from {
     opacity: 0;
-    transform: translateX(6px);
+    transform: translateX(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes m-sub-back {
+  from {
+    opacity: 0;
+    transform: translateX(-7px);
   }
   to {
     opacity: 1;

@@ -359,7 +359,8 @@ describe("integrated FileView, Table, JSON, HTML & FilesPanel experience", () =>
 
       const openCopyPath = async () => {
         openFileMenu();
-        fireEvent.click(await screen.findByRole("menuitem", { name: "复制" }));
+        expect(await screen.findByRole("menuitem", { name: "复制完整路径" })).toBeTruthy();
+        expect(screen.queryByRole("menuitem", { name: "复制文件名" })).toBeNull();
         fireEvent.click(await screen.findByRole("menuitem", { name: "复制路径" }));
       };
 
