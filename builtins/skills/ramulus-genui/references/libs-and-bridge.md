@@ -57,4 +57,4 @@ All calls are nonce-authenticated and validated by the Workbench host:
 - `window.ramulus.openUrl(httpsUrl)`: opens external `http(s)` URL after explicit Workbench confirmation dialog.
 - `window.ramulus.fillComposer(text, { append?: boolean })`: insert text into active composer without auto-sending.
 - `window.ramulus.submit({ text?, title?, summary?, choices?, note?, data?, send?, append? })`: structured decision handoff (sends when `send: true`, fills composer when `send: false`).
-- `window.ramulus.copy(text, label?)`, `window.ramulus.toast(message, kind?)`, `window.ramulus.haptic(style?)`, `window.ramulus.openLightbox(srcOrElOrItems, nameOrOpts?)`.
+- `window.ramulus.copy(text, label?)`, `window.ramulus.toast(message, kind?)`, `window.ramulus.haptic(style?)`, `window.ramulus.openLightbox(srcOrElOrItems, nameOrOpts?)`, `window.ramulus.openMedia(pathOrOpts)`.

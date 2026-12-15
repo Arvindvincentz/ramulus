@@ -1831,12 +1831,17 @@ function createWindow(): BrowserWindow {
   };
   const isClipboardWritePermission = (permission: string): boolean => permission === "clipboard-sanitized-write";
   const isLocalFontsPermission = (permission: string): boolean => permission === "local-fonts";
+  const isFullscreenPermission = (permission: string): boolean => permission === "fullscreen";
   win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
     if (!isTrustedMainRendererFrame(wc, details)) {
       cb(false);
       return;
     }
-    if (isClipboardWritePermission(permission) || isLocalFontsPermission(permission)) {
+    if (
+      isClipboardWritePermission(permission) ||
+      isLocalFontsPermission(permission) ||
+      isFullscreenPermission(permission)
+    ) {
       cb(true);
       return;
     }
@@ -1880,7 +1885,10 @@ function createWindow(): BrowserWindow {
   win.webContents.session.setPermissionCheckHandler(
     (wc, permission, _requestingOrigin, details) =>
       isTrustedMainRendererFrame(wc, details) &&
-      (isMediaPermission(permission) || isClipboardWritePermission(permission) || isLocalFontsPermission(permission)),
+      (isMediaPermission(permission) ||
+        isClipboardWritePermission(permission) ||
+        isLocalFontsPermission(permission) ||
+        isFullscreenPermission(permission)),
   );
   lifecycle.load();
   return win;

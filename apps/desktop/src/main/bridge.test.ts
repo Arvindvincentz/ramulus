@@ -1147,9 +1147,13 @@ describe("Desktop renderer bridge", () => {
     redirHandler?.({ url: reg.url, isMainFrame: false, preventDefault: redirPrevent });
     expect(redirPrevent).toHaveBeenCalledTimes(1);
 
-    // Permissions remain denied for ramulus-sandbox subframes
+    // Permissions remain denied for ramulus-sandbox subframes (including fullscreen),
+    // while trusted main renderer fullscreen requests (e.g. MediaPreview) are granted.
     const reqHandler = native.win.webContents.session.setPermissionRequestHandler.mock.calls[0]?.[0] as
       | ((wc: unknown, permission: string, cb: (allowed: boolean) => void, details?: unknown) => void)
+      | undefined;
+    const checkHandler = native.win.webContents.session.setPermissionCheckHandler.mock.calls[0]?.[0] as
+      | ((wc: unknown, permission: string, origin: string, details?: unknown) => boolean)
       | undefined;
     let granted: boolean | undefined;
     reqHandler?.(
@@ -1161,6 +1165,37 @@ describe("Desktop renderer bridge", () => {
       { isMainFrame: false, requestingUrl: reg.url },
     );
     expect(granted).toBe(false);
+
+    let subframeFullscreen: boolean | undefined;
+    reqHandler?.(
+      native.win.webContents,
+      "fullscreen",
+      (allowed) => {
+        subframeFullscreen = allowed;
+      },
+      { isMainFrame: false, requestingUrl: reg.url },
+    );
+    expect(subframeFullscreen).toBe(false);
+    expect(
+      checkHandler?.(native.win.webContents, "fullscreen", reg.url, { isMainFrame: false, requestingUrl: reg.url }),
+    ).toBe(false);
+
+    let mainFullscreen: boolean | undefined;
+    reqHandler?.(
+      native.win.webContents,
+      "fullscreen",
+      (allowed) => {
+        mainFullscreen = allowed;
+      },
+      { isMainFrame: true, requestingUrl: native.win.webContents.mainFrame.url },
+    );
+    expect(mainFullscreen).toBe(true);
+    expect(
+      checkHandler?.(native.win.webContents, "fullscreen", native.win.webContents.mainFrame.url, {
+        isMainFrame: true,
+        requestingUrl: native.win.webContents.mainFrame.url,
+      }),
+    ).toBe(true);
 
     // Subframe / foreign senders cannot call sandboxFrame IPC handlers
     native.event.senderFrame = { url: reg.url };

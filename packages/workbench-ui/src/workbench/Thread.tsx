@@ -121,6 +121,7 @@ import { formatQuestionAnswerValue } from "./model/question-format.ts";
 import { hasAnsiCodes, parseAnsiSegments, stripAnsiCodes } from "./rich/ansi.ts";
 import { ImageGallery, type InlineImageSource } from "./rich/InlineImage.tsx";
 import { formatImageBytes } from "./rich/image-format.ts";
+import { buildAttachmentMediaPreviewRequest, useMediaPreview } from "./rich/MediaPreviewOverlay.tsx";
 import type { WorkspacePathCandidate } from "./rich/workspace-href.ts";
 import { ThreadIcon, type ThreadIconKind } from "./ThreadIcons.tsx";
 import { useNow } from "./use-now.ts";
@@ -676,6 +677,7 @@ function UserBubble({
 }) {
   const api = useShell();
   const t = useT();
+  const mediaPreview = useMediaPreview();
   const sendKeyPref = useUi((s) => s.prefs.sendKey);
   const threadEntries = useContext(ThreadEntriesContext);
   const rowRef = useRef<HTMLDivElement>(null);
@@ -924,8 +926,18 @@ function UserBubble({
                         }
                         onClick={() => {
                           if (att.selector && actions.focusPin) actions.focusPin(att);
-                          else if (mediaKind) setPreviewAttachment(att);
-                          else if (att.sourcePath) actions.openFile(att.sourcePath, att.lineStart ?? undefined);
+                          else if (mediaKind) {
+                            const req = mediaPreview
+                              ? buildAttachmentMediaPreviewRequest(att, api.host.client, {
+                                  platform: api.platform,
+                                  onOpenFile: actions.openFile,
+                                  onDownloadError: (err) =>
+                                    api.overlays.toast(formatUserError(err, t), { kind: "err" }),
+                                })
+                              : null;
+                            if (mediaPreview && req) mediaPreview.open(req);
+                            else setPreviewAttachment(att);
+                          } else if (att.sourcePath) actions.openFile(att.sourcePath, att.lineStart ?? undefined);
                         }}
                       >
                         <Icon name={iconName} />

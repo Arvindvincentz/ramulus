@@ -38,6 +38,7 @@ import { patchGenuiSurfaceState, readGenuiSurfaceState, resetGenuiSurfaceStateSt
 import { ImageLightboxProvider } from "./ImageLightbox.tsx";
 import { bytesToBase64, InlineGenui } from "./InlineGenui.tsx";
 import * as InlineMermaidMod from "./InlineMermaid.tsx";
+import { MediaPreviewProvider, preloadMediaPreviewModal } from "./MediaPreviewOverlay.tsx";
 
 afterEach(() => {
   cleanup();
@@ -63,8 +64,10 @@ function renderInWorkbench(ui: React.ReactNode, client = createFixtureClient({ s
     return (
       <ShellContext.Provider value={api}>
         <ImageLightboxProvider>
-          {ui}
-          <OverlayLayer />
+          <MediaPreviewProvider>
+            {ui}
+            <OverlayLayer />
+          </MediaPreviewProvider>
         </ImageLightboxProvider>
       </ShellContext.Provider>
     );
@@ -2236,6 +2239,151 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
       expect(previewSpy).toHaveBeenCalledWith("w-main", "videos/big.mp4", expect.anything(), undefined, {
         allowLarge: true,
       });
+    } finally {
+      view.dispose();
+    }
+  });
+
+  it("renders custom Ramulus video/audio HUD without native controls and bridges openMedia into global MediaPreviewProvider", async () => {
+    await preloadMediaPreviewModal();
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const streamSpy = vi.fn(async (wsId: string, path: string) => ({
+      url: `http://127.0.0.1:4312/media-stream/${encodeURIComponent(wsId)}/${encodeURIComponent(path)}`,
+      size: 1_572_864,
+      mime: "video/mp4",
+      etag: "etag-1",
+    }));
+    const assetKey = `${"c".repeat(64)}.mp4`;
+    const getAssetSpy = vi.fn(
+      async () =>
+        new Blob([new Uint8Array([0, 0, 0, 12, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d])], {
+          type: "video/mp4",
+        }),
+    );
+    Object.defineProperty(client, "createFileStreamTicket", { value: streamSpy, configurable: true });
+    Object.defineProperty(client, "getGenuiAsset", { value: getAssetSpy, configurable: true });
+    const onOpenFile = vi.fn();
+
+    const docOverride: GenuiSurfaceDocument = {
+      id: "gen_media_hud",
+      ownerKind: "agent",
+      ownerId: "a-1",
+      workspaceId: "w-main",
+      turnId: null,
+      title: "Flow Demo",
+      summary: null,
+      kind: "report",
+      libs: [],
+      heightHint: 360,
+      sha256: "mh1",
+      sizeBytes: 180,
+      createdAt: Date.now(),
+      ref: '::genui{id="gen_media_hud" title="Flow Demo"}',
+      html: '<div class="rm-card"><div data-rm-video="demos/flow.mp4" data-title="Permissions flow" data-caption="1440×900 · 30fps"></div><div data-rm-audio="demos/note.mp3" data-title="Voice note"></div></div>',
+    };
+
+    const view = renderInWorkbench(
+      <InlineGenui
+        directive={{ id: "gen_media_hud", title: "Flow Demo" }}
+        agentId="a-1"
+        workspaceId="w-main"
+        workspacePath="/Users/dev/ramulus"
+        onOpenFile={onOpenFile}
+        documentOverride={docOverride}
+      />,
+      client,
+    );
+
+    try {
+      const iframe = view.container.querySelector<HTMLIFrameElement>("iframe.genui-frame");
+      expect(iframe).toBeTruthy();
+      const srcDoc = iframe?.getAttribute("srcdoc") ?? "";
+
+      // Custom Ramulus HUD & silent MP4 detector replace browser-default `<video controls>`
+      expect(srcDoc).toContain("mountRamulusVideoPlayer");
+      expect(srcDoc).toContain("mountRamulusAudioPlayer");
+      expect(srcDoc).toContain("detectMp4HasAudio");
+      expect(srcDoc).toContain("rm-media-hud");
+      expect(srcDoc).toContain("openMedia:");
+      expect(srcDoc).not.toContain("media.controls = true;");
+
+      // All injected scripts remain valid syntax
+      const scripts = [...srcDoc.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+      expect(scripts.length).toBeGreaterThan(0);
+      for (const m of scripts) {
+        expect(() => new Function(m[1] ?? "")).not.toThrow();
+      }
+
+      const nonce = /"nonce":"([^"]+)"/.exec(srcDoc)?.[1] ?? "";
+
+      // 1. Unsafe external URLs in openMedia are ignored
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: iframe!.contentWindow,
+          data: {
+            __ramulusGenuiAction: true,
+            nonce,
+            action: "openMedia",
+            payload: { path: "https://evil.example/video.mp4", kind: "video" },
+          },
+        }),
+      );
+      expect(document.querySelector('[data-media-preview-modal="true"]')).toBeNull();
+
+      // 2. Workspace video opens global MediaPreviewOverlayModal using HTTP Range stream ticket & carries playback state
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: iframe!.contentWindow,
+          data: {
+            __ramulusGenuiAction: true,
+            nonce,
+            action: "openMedia",
+            payload: {
+              path: "demos/flow.mp4",
+              kind: "video",
+              title: "Permissions flow",
+              caption: "1440×900 · 30fps",
+              currentTime: 9,
+              playbackRate: 1.5,
+              loop: true,
+              hasAudio: false,
+            },
+          },
+        }),
+      );
+      await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeTruthy());
+      await waitFor(() => expect(document.querySelector("video.preview-video-el")).toBeTruthy());
+      expect(streamSpy).toHaveBeenCalledWith("w-main", "demos/flow.mp4", expect.anything());
+      expect(document.querySelector(".att-preview-title")?.textContent).toBe("Permissions flow");
+      expect(document.querySelector(".att-preview-sub")?.textContent).toContain("1440×900 · 30fps");
+      expect(document.querySelector('button[aria-label="静音"]')).toBeNull();
+      expect(document.querySelector(".preview-hud-pill")?.textContent).toBe("1.5×");
+
+      // Open button navigates to workspace file and closes modal
+      fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
+      expect(onOpenFile).toHaveBeenCalledWith("demos/flow.mp4", undefined, undefined);
+      await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeNull());
+
+      // 3. Archived genui-asset video opens in global modal without Open button
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: iframe!.contentWindow,
+          data: {
+            __ramulusGenuiAction: true,
+            nonce,
+            action: "openMedia",
+            payload: {
+              path: `genui-asset:${assetKey}`,
+              kind: "video",
+              title: "Archived Replay",
+              hasAudio: false,
+            },
+          },
+        }),
+      );
+      await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeTruthy());
+      await waitFor(() => expect(getAssetSpy).toHaveBeenCalledWith("gen_media_hud", assetKey, expect.anything()));
+      expect(screen.queryByRole("button", { name: "打开文件" })).toBeNull();
     } finally {
       view.dispose();
     }
