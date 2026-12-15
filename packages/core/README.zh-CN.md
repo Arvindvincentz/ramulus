@@ -38,6 +38,8 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 
 `permission-settings.ts` 定义 Host 的 Agent 默认权限、工作区记忆、「完全访问」确认状态与版本化更新。客户端通过快照与事件解码读取这些设置。
 
+`HostWorktreeDiscoverySettings` 默认开启实时监听并自动纳管 Git 工作树，包括 HEAD 处于游离状态的工作树。Host 对缺失的字段使用默认值，并保留已保存的选择和忽略路径。
+
 定时调度契约描述绑定到 Workspace 的自动化任务、运行记录及其变更操作。日历模块针对给定周期、参考时刻与 IANA 时区确定性地计算触发时间。
 
 `McpHealthReport` 的账号摘要限于该服务器的 MCP OAuth 账号和已配置的请求头账号。

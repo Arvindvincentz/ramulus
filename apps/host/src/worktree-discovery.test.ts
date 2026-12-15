@@ -2,7 +2,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DeviceGrant, WorktreeDiscoverySnapshot } from "@ramulus/core";
+import {
+  DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+  type DeviceGrant,
+  type WorktreeDiscoverySnapshot,
+} from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
 import type { HostConfig } from "./config.ts";
@@ -124,11 +128,46 @@ describe("readGitWorktreesFast (zero-subprocess metadata reader)", () => {
 });
 
 describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persistence & access boundaries", () => {
+  it("automatically adds external branch and detached worktrees with no saved settings", async () => {
+    const { root, repoDir } = createTempGitRepo();
+    const { host } = await openTestHost(makeHostConfig());
+    const added = await executeCommand(host, {
+      type: "workspace.add",
+      commandId: "ws-add-defaults",
+      projectId: null,
+      path: repoDir,
+      name: "repo",
+    });
+    expect(added.status).toBe("accepted");
+    const branch = join(root, "wt-feature");
+    const detached = join(root, "wt-detached");
+    git(repoDir, ["worktree", "add", "-b", "feat/defaults", branch]);
+    git(repoDir, ["worktree", "add", "--detach", detached]);
+    const headCommit = git(detached, ["rev-parse", "HEAD"]);
+
+    await vi.waitFor(
+      () => {
+        const workspaces = host.repo.workspaces().filter((w) => w.originWorkspaceId === added.result?.workspaceId);
+        expect(workspaces).toHaveLength(2);
+        expect(workspaces.find((w) => w.path === branch)?.branch).toBe("feat/defaults");
+        expect(workspaces.find((w) => w.path === detached)).toMatchObject({
+          name: "wt-detached",
+          git: { detached: true, headCommit },
+        });
+      },
+      { timeout: 4_000 },
+    );
+  });
+
   it("detects external git worktree add via fs.watch, returns ETag 304, supports rules/ignore/adoptBatch, and persists across Host restart", async () => {
     const { root, repoDir } = createTempGitRepo();
     const cfg = makeHostConfig();
     const first = await openTestHost(cfg);
-    first.host.worktreeDiscovery.start();
+    first.host.worktreeDiscovery.updateSettings({
+      ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
+      mode: "suggest",
+      includeDetached: false,
+    });
 
     const added = await executeCommand(first.host, {
       type: "workspace.add",
@@ -258,7 +297,7 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
       body: JSON.stringify({
         mode: "suggest",
         watchLive: false,
-        includeDetached: true,
+        includeDetached: false,
         ignoredPaths: [wtDetached],
       }),
     });
@@ -269,7 +308,8 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
     const second = await openTestHost(cfg);
     const reloadedSnap = second.host.snapshot();
     expect(reloadedSnap.worktreeDiscoverySettings?.watchLive).toBe(false);
-    expect(reloadedSnap.worktreeDiscoverySettings?.includeDetached).toBe(true);
+    expect(reloadedSnap.worktreeDiscoverySettings?.mode).toBe("suggest");
+    expect(reloadedSnap.worktreeDiscoverySettings?.includeDetached).toBe(false);
     expect(reloadedSnap.worktreeDiscoverySettings?.ignoredPaths).toEqual([wtDetached]);
   });
 
@@ -277,7 +317,7 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
     const { root, repoDir } = createTempGitRepo();
     const cfg = makeHostConfig();
     const { host, app } = await openTestHost(cfg);
-    host.worktreeDiscovery.start();
+    host.worktreeDiscovery.updateSettings({ ...DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS, mode: "suggest" });
 
     const added = await executeCommand(host, {
       type: "workspace.add",
@@ -401,7 +441,7 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
 
     // Snapshot preserves unified Host settings; ephemeral discovery events respect workspace grant scope
     const scopedSnap = scopeSnapshot(host, readOnlyGrant, host.snapshot());
-    expect(scopedSnap.worktreeDiscoverySettings?.mode).toBe("suggest");
+    expect(scopedSnap.worktreeDiscoverySettings).toEqual(DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS);
     expect(
       visibleEvent(host, readOnlyGrant, {
         type: "worktree.discovery.updated",

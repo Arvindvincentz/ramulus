@@ -38,6 +38,8 @@ Pure domain rules, contract schemas (zod), identity and ownership model.
 
 `permission-settings.ts` defines Host Agent permission defaults, workspace memory, Full access confirmation state, and revisioned updates. The snapshot and event decoders carry those settings to consumers.
 
+`HostWorktreeDiscoverySettings` defaults to live discovery and automatic registration of Git worktrees, including those with a detached HEAD. The Host uses these defaults for missing fields and preserves saved choices and ignored paths.
+
 Scheduling contracts describe Workspace-bound automations, run records and their mutations. The calendar module computes deterministic occurrences for a cadence, reference instant and IANA time zone.
 
 Account summaries in `McpHealthReport` cover the server’s MCP OAuth accounts and configured header accounts.
