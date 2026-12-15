@@ -99,6 +99,7 @@ interface RelayFetchControl {
 }
 
 const relayFetchRegistry = new WeakMap<typeof fetch, RelayFetchControl>();
+const directMuxRegistry = new WeakMap<typeof fetch, RelayMux>();
 const relayResponseTimes = new WeakMap<Response, number>();
 
 /** From submitting to the authenticated mux to receiving Host headers.
@@ -130,6 +131,17 @@ export async function pingRelayHost(fetchImpl: typeof fetch, timeoutMs = 3_000):
   const control = relayFetchRegistry.get(fetchImpl);
   if (!control) throw new Error("No Relay transport");
   return control.pingHost(timeoutMs);
+}
+
+/**
+ * Sends a Tailscale `disco`-style lightweight binary PING/PONG frame (`MUX_FRAME.ping`) over an
+ * established Direct P2P `RelayMux` DataChannel (zero HTTP/Ed25519 overhead). Returns `null` if
+ * `fetchImpl` is not a registered Direct mux fetch (e.g., mocked test transports).
+ */
+export async function pingDirectMuxFetch(fetchImpl: typeof fetch, timeoutMs = 2_500): Promise<number | null> {
+  const mux = directMuxRegistry.get(fetchImpl);
+  if (!mux || !mux.isOpen) return null;
+  return mux.ping(timeoutMs);
 }
 
 /** Registers a Host's Ed25519-signed static X25519 key for 0-RTT Noise IK on subsequent Relay dials. */
@@ -624,7 +636,9 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         hostPublicKey,
       );
       const mux = new RelayMux(stream, { ioTimeoutMs: inactivityTimeoutMs, onClose });
-      return (input, init) => mux.request(new Request(input, init));
+      const directFetch: typeof fetch = (input, init) => mux.request(new Request(input, init));
+      directMuxRegistry.set(directFetch, mux);
+      return directFetch;
     },
     async directBound(channel, lifetime, onClose, binding) {
       lifetime.throwIfAborted();
@@ -636,7 +650,9 @@ export function createRelayFetch(options: RelayFetchOptions): typeof fetch {
         signal: AbortSignal.any([lifetime, AbortSignal.timeout(connectTimeoutMs)]),
       });
       const mux = new RelayMux(stream, { ioTimeoutMs: inactivityTimeoutMs, onClose });
-      return (input, init) => mux.request(new Request(input, init));
+      const directFetch: typeof fetch = (input, init) => mux.request(new Request(input, init));
+      directMuxRegistry.set(directFetch, mux);
+      return directFetch;
     },
     telemetry() {
       const s = activeSession;

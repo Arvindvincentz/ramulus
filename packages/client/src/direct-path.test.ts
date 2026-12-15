@@ -304,4 +304,61 @@ describe("automatic direct path", () => {
     expect(peerCreated).toHaveBeenCalledTimes(3);
     expect(path.state).toBe("active");
   });
+
+  it("Tailscale netcheck parks confirmed symmetric NAT retries for 10 min and wakes immediately on roamReset", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const peerCreated = vi.fn();
+    const symSdp = [
+      "v=0",
+      "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+      "a=candidate:1 1 udp 1686052607 203.0.113.5 41000 typ srflx raddr 192.168.1.10 rport 51234",
+      "a=candidate:2 1 udp 1686052606 203.0.113.5 41999 typ srflx raddr 192.168.1.10 rport 51234",
+      "",
+    ].join("\r\n");
+    const dc = Object.assign(new EventTarget(), { readyState: "connecting" });
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class extends EventTarget {
+        constructor() {
+          super();
+          peerCreated();
+        }
+        iceGatheringState = "complete";
+        localDescription = { type: "offer", sdp: symSdp };
+        createOffer = () => this.localDescription;
+        setLocalDescription = vi.fn();
+        setRemoteDescription = vi.fn();
+        createDataChannel = () => dc;
+        close = vi.fn();
+      },
+    );
+    const path = createDirectPath({
+      relay: vi.fn(async () => Response.json({ type: "answer", sdp })),
+      verify: vi.fn(async () => 20),
+      changed: vi.fn(),
+      relayLatency: () => 100,
+      confirmFallback: vi.fn(async () => 100),
+      grantId: "grant",
+      instanceId: "instance",
+      origin: "https://host.invalid",
+      headers: {},
+    });
+    cleanup.push(path.close);
+    path.foreground(true);
+    // Let OPEN_MS (15s) timeout fire under confirmed symmetric NAT
+    await vi.advanceTimersByTimeAsync(15_200);
+    expect(peerCreated).toHaveBeenCalledTimes(1);
+    expect(path.diagnostics().natProfile).toBe("hard_symmetric");
+    expect(path.diagnostics().reason).toBe("symmetric_nat");
+
+    // Still parked after 5 minutes (no wasteful hole-punch battery drain!)
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(peerCreated).toHaveBeenCalledTimes(1);
+
+    // Network roam immediately clears symmetric NAT park and retries in 150ms!
+    path.roamReset();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(peerCreated).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1,7 +1,15 @@
 import { encodeTerminalDataPacket, HostAccessRoutes, Routes } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { classifyNatCandidates } from "./direct-path.ts";
 import { createHostClient } from "./host-client.ts";
+import {
+  computeAdaptiveReadLimit,
+  computeAdaptiveTimeoutMs,
+  computeDirectHedgeDelayMs,
+  createLinkQualityTracker,
+} from "./link-quality.ts";
 import { createSharedSseSession, SharedSseCatchupError, type SharedSseEnvironment } from "./shared-sse.ts";
+import { createTerminalInputQueue } from "./terminal-input.ts";
 import { connectTerminalSession } from "./terminal-socket.ts";
 
 afterEach(() => {
@@ -274,5 +282,154 @@ describe("Wave 3 Relay connection stability & scheduling guarantees", () => {
       await Promise.resolve();
     }
     await Promise.allSettled([...reads, cmd]);
+  });
+
+  it("Tailscale netcheck classifyNatCandidates distinguishes easy NAT, symmetric NAT, UDP blocked and unknown", () => {
+    // Consistent reflexive port across two STUN servers -> easy (Endpoint-Independent Mapping)
+    expect(
+      classifyNatCandidates(
+        [
+          "candidate:1 1 udp 2122260223 192.168.1.10 51234 typ host",
+          "candidate:2 1 udp 1686052607 203.0.113.5 41000 typ srflx raddr 192.168.1.10 rport 51234",
+          "candidate:3 1 udp 1686052606 203.0.113.5 41000 typ srflx raddr 192.168.1.10 rport 51234",
+        ],
+        true,
+      ),
+    ).toBe("easy");
+
+    // Different reflexive ports from the same local base -> hard_symmetric (MappingVariesByDestIP)
+    expect(
+      classifyNatCandidates(
+        [
+          "a=candidate:2 1 udp 1686052607 203.0.113.5 41000 typ srflx raddr 192.168.1.10 rport 51234",
+          "a=candidate:3 1 udp 1686052606 203.0.113.5 41888 typ srflx raddr 192.168.1.10 rport 51234",
+        ],
+        true,
+      ),
+    ).toBe("hard_symmetric");
+
+    // Only host candidates after gather finished -> udp_blocked
+    expect(classifyNatCandidates(["candidate:1 1 udp 2122260223 192.168.1.10 51234 typ host"], true)).toBe(
+      "udp_blocked",
+    );
+
+    // Empty candidate list -> unknown (never false-flags mocked or aborted tests)
+    expect(classifyNatCandidates([], true)).toBe("unknown");
+  });
+
+  it("RFC 6298 link quality tracker computes SRTT, jitter, loss rate, hysteresis and adaptive concurrency/timeouts", () => {
+    const tracker = createLinkQualityTracker();
+    tracker.recordRtt(40);
+    tracker.recordRtt(44);
+    const healthy = tracker.snapshot({ relayMetered: false, lowBandwidthMode: "auto" });
+    expect(healthy.grade).toBe("excellent");
+    expect(healthy.constrained).toBe(false);
+    expect(computeAdaptiveReadLimit("relay", healthy, "auto")).toBe(8);
+    expect(computeAdaptiveTimeoutMs(8_000, healthy)).toBe(8_000);
+
+    // Simulate jittery weak-network burst (high RTT + variance + transport failures)
+    tracker.recordRtt(620);
+    tracker.recordRtt(850);
+    tracker.recordOutcome(false);
+    tracker.recordOutcome(false);
+    tracker.recordOutcome(false);
+    const poor = tracker.snapshot({ relayMetered: true, lowBandwidthMode: "auto" });
+    expect(poor.grade).toBe("poor");
+    expect(poor.constrained).toBe(true);
+    expect(poor.lossRate).toBeGreaterThanOrEqual(0.2);
+    expect(computeAdaptiveReadLimit("relay", poor, "auto")).toBe(2);
+    expect(computeAdaptiveTimeoutMs(8_000, poor)).toBeGreaterThan(8_000);
+
+    // Manual data-saver forces constrained + 2 read slots even on healthy LAN
+    const manual = tracker.snapshot({ relayMetered: false, lowBandwidthMode: "on" });
+    expect(manual.constrained).toBe(true);
+    expect(manual.reason).toBe("manual");
+    expect(computeAdaptiveReadLimit("lan", healthy, "on")).toBe(2);
+
+    // Direct hedge delay stays bounded inside [900, 2500] ms
+    expect(computeDirectHedgeDelayMs(20, 5, 80)).toBe(900);
+    expect(computeDirectHedgeDelayMs(400, 150, 200)).toBe(1_800);
+    expect(computeDirectHedgeDelayMs(900, 300, 600)).toBe(2_500);
+
+    // Real verified low-RTT/0-loss link overrides stale browser effectiveType="3g" hints
+    const origConn = (navigator as { connection?: unknown }).connection;
+    Object.defineProperty(navigator, "connection", { value: { effectiveType: "3g" }, configurable: true });
+    try {
+      const fastTracker = createLinkQualityTracker();
+      fastTracker.recordRtt(4);
+      fastTracker.recordRtt(5);
+      const fastSnap = fastTracker.snapshot({ relayMetered: false, lowBandwidthMode: "auto" });
+      expect(fastSnap.grade).toBe("excellent");
+      expect(fastSnap.constrained).toBe(false);
+    } finally {
+      Object.defineProperty(navigator, "connection", { value: origConn, configurable: true });
+    }
+  });
+
+  it("HostClient drops concurrency to 2 on poor links and sheds P3 prefetches in low-bandwidth mode", async () => {
+    const startedPaths: string[] = [];
+    const resolvers: Array<() => void> = [];
+    const mockFetch: typeof fetch = (input) => {
+      const url = new URL(String(input));
+      startedPaths.push(url.pathname);
+      return new Promise<Response>((resolve) => {
+        resolvers.push(() => resolve(Response.json({ entries: [] })));
+      });
+    };
+
+    const poorQuality = {
+      grade: "poor" as const,
+      srttMs: 680,
+      jitterMs: 190,
+      lossRate: 0.25,
+      constrained: true,
+      reason: "high_rtt" as const,
+      lastSyncedAt: Date.now(),
+    };
+    const client = createHostClient({
+      baseUrl: "https://host.invalid",
+      fetch: mockFetch,
+      retryDelaysMs: [],
+      getRouteKind: () => "relay",
+      getLinkQuality: () => poorQuality,
+      getLowBandwidthMode: () => "on",
+    });
+
+    // Queue 4 background reads on Relay under poor/saver mode: only 2 slots launch at once!
+    const r1 = client.snapshotDeferred?.();
+    const r2 = client.snapshotDeferred?.();
+    const r3 = client.snapshotDeferred?.();
+    expect(startedPaths.length).toBe(2);
+
+    while (resolvers.length > 0) {
+      resolvers.shift()?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    await Promise.allSettled([r1, r2, r3]);
+  });
+
+  it("createTerminalInputQueue flushes interactive control keys at 0ms while coalescing ordinary typing", async () => {
+    vi.useFakeTimers();
+    const sent: string[] = [];
+    const queue = createTerminalInputQueue(
+      async (_id, data) => {
+        sent.push(data);
+      },
+      { coalesceMs: 32 },
+    );
+
+    const p1 = queue("t1", "a");
+    const p2 = queue("t1", "b");
+    await Promise.resolve();
+    // Ordinary characters wait on 32ms coalescing timer
+    expect(sent).toEqual([]);
+
+    // Pressing Enter immediately cancels coalescing timer and flushes "ab\r" at 0ms!
+    const p3 = queue("t1", "\r");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent).toEqual(["ab\r"]);
+    await Promise.all([p1, p2, p3]);
   });
 });

@@ -97,6 +97,7 @@ import {
   SILENT_RECONNECT_GRACE_MS,
 } from "./host-client.ts";
 import type { HostDirectory, HostSourceSummary } from "./host-directory.ts";
+import type { LowBandwidthMode } from "./link-quality.ts";
 import {
   type CachedCompanionHotMemoryRecord,
   type CachedCompanionMessagesRecord,
@@ -396,6 +397,8 @@ export interface HostStore {
   }): Promise<void>;
   /** Timestamp (epoch ms) of the last received SSE event or `: ping` heartbeat. */
   lastActivityAt?(): number;
+  /** Sets weak-network data-saver mode (`"auto" | "on" | "off"`), updating SSE coalescing, cache stale windows & media budgets. */
+  setLowBandwidthMode?(mode: LowBandwidthMode): void;
   /** Stops observation, cleans listeners/timers/resources, and closes owned cache storage. */
   dispose?(): void;
   invalidate?(reason: string): void;
@@ -2471,12 +2474,27 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     set({ ...state, silentReconnectGrace: false, disconnectNoticeVisible: true }, { treeChanged: true });
   });
 
+  let lowBandwidthMode: LowBandwidthMode = "auto";
   const resolveProfile = (): StreamProfile => {
     const rtt = client.observedRttMs?.() ?? null;
-    const next = options.getProfile
-      ? options.getProfile()
-      : detectStreamProfile(directRouteKind, rtt, currentProfile, { loopback: localLoopback });
-    mediaScheduler.setConstrained(next === "constrained" || client.isRelayMetered?.() === true);
+    const linkQuality = client.getLinkQuality?.();
+    let next: StreamProfile;
+    if (options.getProfile) {
+      next = options.getProfile();
+    } else if (lowBandwidthMode === "on" && !localLoopback) {
+      next = "constrained";
+    } else if (lowBandwidthMode === "off") {
+      next = directRouteKind === null && localLoopback ? "local" : "lan";
+    } else if (linkQuality?.constrained && !localLoopback) {
+      next = "constrained";
+    } else {
+      next = detectStreamProfile(directRouteKind, rtt, currentProfile, { loopback: localLoopback });
+    }
+    mediaScheduler.setConstrained(
+      lowBandwidthMode === "on" ||
+        next === "constrained" ||
+        (lowBandwidthMode === "auto" && client.isRelayMetered?.() === true),
+    );
     if (next !== currentProfile) {
       currentProfile = next;
       resources.setStaleMultiplier(next === "constrained" ? CONSTRAINED_STALE_MULTIPLIER : 1);
@@ -2969,6 +2987,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   };
 
   const resolveDeltaWindowMs = (profile: StreamProfile): number | null => {
+    if (profile === "constrained") {
+      const q = client.getLinkQuality?.();
+      return q?.grade === "poor" || lowBandwidthMode === "on" ? 160 : 120;
+    }
     if (profile !== "lan") return null;
     const rtt = client.observedRttMs?.();
     if (rtt === null || rtt === undefined || !Number.isFinite(rtt) || rtt < 50) return 16;
@@ -7373,6 +7395,12 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const settled = waitForAttempt ? waitForNextAttemptSettlement(abort.signal) : null;
       wakeStalledStream();
       if (settled) await settled;
+    },
+    setLowBandwidthMode(mode: LowBandwidthMode) {
+      if (lowBandwidthMode === mode) return;
+      lowBandwidthMode = mode;
+      resolveProfile();
+      syncFocus();
     },
     dispose() {
       if (disposed) return;

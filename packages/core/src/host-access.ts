@@ -154,6 +154,8 @@ export type HostIdentity = z.infer<typeof HostIdentity>;
 
 export const DirectFailureReason = z.enum([
   "nat_blocked",
+  "symmetric_nat",
+  "udp_blocked",
   "slower_than_relay",
   "host_unsupported",
   "timeout",
@@ -161,6 +163,13 @@ export const DirectFailureReason = z.enum([
   "signaling_error",
 ]);
 export type DirectFailureReason = z.infer<typeof DirectFailureReason>;
+
+/**
+ * Tailscale `netcheck`-style NAT mapping classification derived locally from gathered
+ * STUN reflexive (`srflx`) ICE candidates across multiple STUN servers at zero extra packet cost.
+ */
+export const NatMappingProfile = z.enum(["easy", "hard_symmetric", "udp_blocked", "unknown"]);
+export type NatMappingProfile = z.infer<typeof NatMappingProfile>;
 
 export const HostProofDirectCapabilities = z.object({
   dtlsBound: z.boolean().optional(),

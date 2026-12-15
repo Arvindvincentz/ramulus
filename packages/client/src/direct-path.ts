@@ -7,10 +7,14 @@ import {
   type DirectOffer,
   HostAccessRoutes,
   type HostProofDirectCapabilities,
+  type NatMappingProfile,
 } from "@ramulus/core";
 
 const RETRY_MS = [15_000, 60_000, 300_000] as const;
+const EASY_NAT_RETRY_MS = [8_000, 25_000, 90_000] as const;
+const HARD_NAT_PARK_MS = 600_000;
 const CHECK_MS = 15_000;
+const DIRECT_AUTH_REVALIDATE_MS = 5 * 60_000;
 const OPEN_MS = 15_000;
 const GATHER_TRICKLE_CAP_MS = 450;
 const GATHER_LEGACY_CAP_MS = 1_100;
@@ -22,16 +26,74 @@ const EVENT_GAP_MS = 2_000;
 const RECENT_EVENTS_MS = 8_000;
 const RECOVERY_RETRY_MS = 2_500;
 const RECOVERY_COOLDOWN_MS = 60_000;
+const DISCO_WINDOW_SIZE = 8;
 const slowerThanRelay = (ms: number, relay: number) => ms > relay * 1.25 + 20;
 
 export interface DirectPathDiagnostics {
   state: "active" | "checking" | "retrying" | "unavailable";
   reason?: DirectFailureReason | undefined;
+  /** Tailscale `netcheck`-style NAT mapping classification derived from multi-STUN reflexive candidates. */
+  natProfile?: NatMappingProfile | undefined;
   transportMode?: "noise" | "dtls-bound" | undefined;
   directRttMs?: number | undefined;
+  /** RFC 6298 EWMA RTT variance (jitter) observed on Direct probes, in milliseconds. */
+  jitterMs?: number | undefined;
+  /** Rolling disco/probe failure rate (0..1) over recent health checks. */
+  discoLossRate?: number | undefined;
+  /** Number of stalled Direct reads seamlessly rescued by standby Relay hedging. */
+  hedgedFallbackCount?: number | undefined;
   relayRttMs?: number | undefined;
   retryAt?: number | undefined;
   attemptCount: number;
+}
+
+/**
+ * Tailscale `netcheck`-style NAT mapping classifier over gathered ICE candidates.
+ * Compares reflexive (`typ srflx`) external IP:port mappings per local `(raddr, rport)` base
+ * across multiple STUN servers at zero extra network packet cost:
+ * - Same local base mapped to >= 2 distinct external ports => `hard_symmetric` (MappingVariesByDestIP)
+ * - Consistent reflexive mapping across STUN servers => `easy` (Endpoint-Independent Mapping)
+ * - Gathered `host` candidates with zero `srflx` after gather finished => `udp_blocked`
+ * - No candidates observed (or gather aborted early) => `unknown`
+ */
+export function classifyNatCandidates(candidates: readonly string[], gatherFinished: boolean): NatMappingProfile {
+  let hostCount = 0;
+  let srflxCount = 0;
+  const portsByBase = new Map<string, Set<string>>();
+  for (const raw of candidates) {
+    const line = raw.trim().replace(/^a=/, "");
+    if (!line.startsWith("candidate:")) continue;
+    const parts = line.split(/\s+/);
+    // RFC 5245: candidate:<foundation> <component> <protocol> <priority> <ip> <port> typ <type> [raddr <ip> rport <port>]
+    const proto = parts[2]?.toLowerCase();
+    const extIp = parts[4];
+    const extPort = parts[5];
+    const typIdx = parts.indexOf("typ");
+    const candType = typIdx >= 0 ? parts[typIdx + 1]?.toLowerCase() : undefined;
+    if (candType === "host") {
+      hostCount++;
+      continue;
+    }
+    if (candType !== "srflx" || (proto && proto !== "udp") || !extIp || !extPort) continue;
+    srflxCount++;
+    const raddrIdx = parts.indexOf("raddr");
+    const rportIdx = parts.indexOf("rport");
+    const baseIp = raddrIdx >= 0 ? (parts[raddrIdx + 1] ?? "") : "";
+    const basePort = rportIdx >= 0 ? (parts[rportIdx + 1] ?? "") : "";
+    const baseKey = baseIp && basePort ? `${baseIp}:${basePort}` : "__default__";
+    let mapped = portsByBase.get(baseKey);
+    if (!mapped) {
+      mapped = new Set<string>();
+      portsByBase.set(baseKey, mapped);
+    }
+    mapped.add(`${extIp}:${extPort}`);
+  }
+  for (const mapped of portsByBase.values()) {
+    if (mapped.size >= 2) return "hard_symmetric";
+  }
+  if (srflxCount > 0) return "easy";
+  if (gatherFinished && hostCount > 0) return "udp_blocked";
+  return "unknown";
 }
 
 interface Options {
@@ -95,15 +157,16 @@ function gatherInitialCandidates(
   signal: AbortSignal,
   trickle: boolean,
   onLateCandidate: (candidate: string | null) => void,
-): Promise<void> {
+  onObservedCandidate?: (candidate: string) => void,
+): Promise<{ gatherCompleted: boolean }> {
   signal.throwIfAborted();
-  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  if (pc.iceGatheringState === "complete") return Promise.resolve({ gatherCompleted: true });
   return new Promise((resolve, reject) => {
     let settled = false;
     let srflxTimer: ReturnType<typeof setTimeout> | undefined;
-    const capTimer = setTimeout(() => finish(), trickle ? GATHER_TRICKLE_CAP_MS : GATHER_LEGACY_CAP_MS);
+    const capTimer = setTimeout(() => finish(true), trickle ? GATHER_TRICKLE_CAP_MS : GATHER_LEGACY_CAP_MS);
 
-    function finish() {
+    function finish(gatherCompleted: boolean) {
       if (settled) return;
       settled = true;
       clearTimeout(capTimer);
@@ -111,31 +174,32 @@ function gatherInitialCandidates(
       pc.removeEventListener("icegatheringstatechange", onState);
       signal.removeEventListener("abort", onAbort);
       if (signal.aborted) reject(signal.reason);
-      else resolve();
+      else resolve({ gatherCompleted });
     }
 
     function onAbort() {
-      finish();
+      finish(false);
     }
 
     function onState() {
-      if (pc.iceGatheringState === "complete") finish();
+      if (pc.iceGatheringState === "complete") finish(true);
     }
 
     pc.addEventListener("icecandidate", (ev) => {
       const cand = (ev as RTCPeerConnectionIceEvent).candidate;
+      if (cand?.candidate) onObservedCandidate?.(cand.candidate);
       if (settled) {
         if (trickle) onLateCandidate(cand?.candidate || null);
         return;
       }
       if (!cand) {
-        finish();
+        finish(true);
         return;
       }
       // Early-offer optimization: once the first srflx candidate arrives on trickle-capable Hosts,
       // wait only 100ms for sibling interfaces instead of stalling for full 1200ms gather completion!
       if (trickle && srflxTimer === undefined && /\btyp srflx\b/.test(cand.candidate)) {
-        srflxTimer = setTimeout(() => finish(), SRFLX_GRACE_MS);
+        srflxTimer = setTimeout(() => finish(false), SRFLX_GRACE_MS);
       }
     });
 
@@ -151,7 +215,12 @@ async function openChannel(
   signal: AbortSignal,
   close: (reason?: DirectFailureReason) => void,
   onTransientDegraded: (degraded: boolean) => void,
-): Promise<{ send: typeof fetch; transportMode: "noise" | "dtls-bound" }> {
+  onNatProfile: (profile: NatMappingProfile) => void,
+): Promise<{
+  send: typeof fetch;
+  transportMode: "noise" | "dtls-bound";
+  discoPing?: (timeoutMs: number) => Promise<number | null>;
+}> {
   const pc = new RTCPeerConnection({ iceServers: DIRECT_STUN_URLS.map((urls) => ({ urls })) });
   let disconnectGraceTimer: ReturnType<typeof setTimeout> | undefined;
   let trickleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -252,8 +321,20 @@ async function openChannel(
     }
   };
 
+  const observedCandidates: string[] = [];
+  let gatherFinished = false;
+  const updateNatProfile = () => {
+    const profile = classifyNatCandidates(observedCandidates, gatherFinished);
+    if (profile !== "unknown") onNatProfile(profile);
+  };
   const enqueueLateCandidate = (candidate: string | null) => {
-    if (candidate) pendingTrickle.push(candidate);
+    if (candidate) {
+      pendingTrickle.push(candidate);
+      observedCandidates.push(candidate);
+    } else {
+      gatherFinished = true;
+    }
+    updateNatProfile();
     if (activeSessionId && trickleTimer === undefined && !signal.aborted) {
       trickleTimer = setTimeout(() => void flushTrickle(), TRICKLE_BATCH_MS);
     }
@@ -262,11 +343,19 @@ async function openChannel(
   const offer = await pc.createOffer();
   signal.throwIfAborted();
   await pc.setLocalDescription(offer);
-  await gatherInitialCandidates(pc, signal, trickle, enqueueLateCandidate);
+  const { gatherCompleted } = await gatherInitialCandidates(pc, signal, trickle, enqueueLateCandidate, (cand) => {
+    observedCandidates.push(cand);
+    updateNatProfile();
+  });
   signal.throwIfAborted();
 
   const sdp = pc.localDescription?.sdp;
   if (!sdp) throw new DirectFailureError("signaling_error", "Missing direct offer");
+  for (const line of sdp.split(/\r?\n/)) {
+    if (line.startsWith("a=candidate:")) observedCandidates.push(line);
+  }
+  if (gatherCompleted || pc.iceGatheringState === "complete") gatherFinished = true;
+  updateNatProfile();
 
   const offerPayload: DirectOffer = {
     type: "offer",
@@ -306,23 +395,32 @@ async function openChannel(
   }
 
   const relayTransport = await import("@ramulus/relay-transport");
+  const pingFn = Object.hasOwn(relayTransport, "pingDirectMuxFetch") ? relayTransport.pingDirectMuxFetch : undefined;
+  const makeDiscoPing = (sendFn: typeof fetch) =>
+    typeof pingFn === "function" ? (timeoutMs: number) => pingFn(sendFn, timeoutMs) : undefined;
   if (answer.mode === "dtls-bound" && answer.channelBinding && clientBinding) {
     const send = await relayTransport.createDirectMuxFetch(options.relay, dc, signal, () => close("nat_blocked"), {
       localBinding: clientBinding,
       expectedRemoteBinding: answer.channelBinding,
       ...(pc.sctp?.maxMessageSize ? { maxMessageSize: pc.sctp.maxMessageSize } : {}),
     });
-    return { send, transportMode: "dtls-bound" };
+    const discoPing = makeDiscoPing(send);
+    return { send, transportMode: "dtls-bound", ...(discoPing ? { discoPing } : {}) };
   }
   const send = await relayTransport.createDirectFetch(options.relay, dc, signal, () => close("nat_blocked"));
-  return { send, transportMode: "noise" };
+  const discoPing = makeDiscoPing(send);
+  return { send, transportMode: "noise", ...(discoPing ? { discoPing } : {}) };
 }
 
 interface DirectLink {
   send: typeof fetch;
   rttMs: number;
+  srttMs: number;
+  jitterMs: number;
   checkedAt: number;
+  lastAuthAt: number;
   transportMode: "noise" | "dtls-bound";
+  discoPing?: ((timeoutMs: number) => Promise<number | null>) | undefined;
   degraded: boolean;
   lastEventAt?: number;
 }
@@ -338,6 +436,9 @@ export function createDirectPath(options: Options) {
   let retryAt = 0;
   let lastFailureAt: number | undefined;
   let lastFailureReason: DirectFailureReason | undefined;
+  let natProfile: NatMappingProfile = "unknown";
+  let hedgedFallbackCount = 0;
+  const probeOutcomes: boolean[] = [];
   let nextRecovery = 0;
   let paused = true;
   let closed = false;
@@ -345,6 +446,36 @@ export function createDirectPath(options: Options) {
   let checking: DirectLink | null = null;
   let nextBusyCheck = 0;
   let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function recordProbeOutcome(ok: boolean) {
+    probeOutcomes.push(ok);
+    if (probeOutcomes.length > DISCO_WINDOW_SIZE) probeOutcomes.shift();
+  }
+
+  function currentDiscoLossRate(): number | undefined {
+    if (probeOutcomes.length === 0) return undefined;
+    const lost = probeOutcomes.filter((ok) => !ok).length;
+    return Math.round((lost / probeOutcomes.length) * 100) / 100;
+  }
+
+  function refineFailureReason(detail?: DirectFailureReason): DirectFailureReason {
+    if (detail && detail !== "nat_blocked" && detail !== "timeout") return detail;
+    if (natProfile === "udp_blocked") return "udp_blocked";
+    if (natProfile === "hard_symmetric") return "symmetric_nat";
+    return detail ?? "nat_blocked";
+  }
+
+  function nextBackoffMs(recover: boolean): number {
+    if (recover) return RECOVERY_RETRY_MS;
+    // Tailscale netcheck optimization: park direct retries on confirmed symmetric NAT or UDP-blocked
+    // networks until a network roam (`roamReset()`) or manual user retry avoids battery & relay waste.
+    if (natProfile === "hard_symmetric" || natProfile === "udp_blocked") {
+      failures++;
+      return HARD_NAT_PARK_MS;
+    }
+    const table = natProfile === "easy" ? EASY_NAT_RETRY_MS : RETRY_MS;
+    return table[Math.min(failures++, table.length - 1)] ?? 300_000;
+  }
 
   function stopWatchingEvents() {
     clearTimeout(silenceTimer);
@@ -393,12 +524,12 @@ export function createDirectPath(options: Options) {
     old?.abort(new Error("Relay channel disconnected"));
     if (retry) {
       lastFailureAt = Date.now();
-      lastFailureReason = detail ?? (reason === "slower" ? "slower_than_relay" : "nat_blocked");
+      lastFailureReason = reason === "slower" ? "slower_than_relay" : refineFailureReason(detail);
       // An established channel may have lost a transient mapping. Try once
       // soon, then respect the normal backoff even if the link keeps flapping.
       const recover = handoff && reason === "failure" && !paused && lastFailureAt >= nextRecovery;
       if (recover) nextRecovery = lastFailureAt + RECOVERY_COOLDOWN_MS;
-      const delay = recover ? RECOVERY_RETRY_MS : (RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)] ?? 300_000);
+      const delay = nextBackoffMs(recover);
       const wait = Math.round(delay * (1 + Math.random() * 0.2));
       retryAt = lastFailureAt + wait;
       schedule(wait);
@@ -423,12 +554,23 @@ export function createDirectPath(options: Options) {
       await options.beforeConnect?.(lastFailureAt);
       signal.throwIfAborted();
       let promotedLink: DirectLink | null = null;
-      const { send, transportMode } = await openChannel(options, signal, fail, (degraded) => {
-        if (promotedLink && active === promotedLink && promotedLink.degraded !== degraded) {
-          promotedLink.degraded = degraded;
-          options.changed(false);
-        }
-      });
+      const { send, transportMode, discoPing } = await openChannel(
+        options,
+        signal,
+        fail,
+        (degraded) => {
+          if (promotedLink && active === promotedLink && promotedLink.degraded !== degraded) {
+            promotedLink.degraded = degraded;
+            options.changed(false);
+          }
+        },
+        (profile) => {
+          if (natProfile !== profile) {
+            natProfile = profile;
+            options.changed(false);
+          }
+        },
+      );
       signal.throwIfAborted();
       const first = await options.verify(send, signal);
       signal.throwIfAborted();
@@ -444,14 +586,21 @@ export function createDirectPath(options: Options) {
       }
       await options.beforePromotion?.(signal);
       signal.throwIfAborted();
+      const avgRtt = Math.round((first + second) / 2);
+      const now = Date.now();
       promotedLink = {
         send,
-        rttMs: Math.round((first + second) / 2),
-        checkedAt: Date.now(),
+        rttMs: avgRtt,
+        srttMs: avgRtt,
+        jitterMs: Math.round(Math.abs(second - first) / 2),
+        checkedAt: now,
+        lastAuthAt: now,
         transportMode,
+        discoPing,
         degraded: false,
       };
       active = promotedLink;
+      recordProbeOutcome(true);
       failures = 0;
       retryAt = 0;
       lastFailureAt = undefined;
@@ -488,15 +637,32 @@ export function createDirectPath(options: Options) {
             standby !== null &&
             slowerThanRelay(stalledMs, standby)
           ) {
+            recordProbeOutcome(false);
             disconnect("failure", "nat_blocked");
           }
         }, stalledMs)
       : undefined;
     try {
-      const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(4_000)]);
-      const sample = await options.verify(link.send, signal);
+      const now = Date.now();
+      const authFresh = now - link.lastAuthAt < DIRECT_AUTH_REVALIDATE_MS;
+      // Tailscale `disco`-style lightweight binary PING/PONG on established DTLS-bound channels
+      // avoids full HTTP + Ed25519 proof overhead on every 15s check while still re-validating auth every 5 min.
+      let sample: number | null = null;
+      if (authFresh && link.discoPing) {
+        sample = await link.discoPing(3_500);
+      }
+      if (sample === null) {
+        const signal = AbortSignal.any([attempt.signal, AbortSignal.timeout(4_000)]);
+        sample = await options.verify(link.send, signal);
+        link.lastAuthAt = Date.now();
+      }
       pending = false;
       if (active !== link) return;
+      recordProbeOutcome(true);
+      // RFC 6298 SRTT & RTTVAR update
+      const delta = Math.abs(link.srttMs - sample);
+      link.jitterMs = Math.round(link.jitterMs * 0.75 + delta * 0.25);
+      link.srttMs = Math.round(link.srttMs * 0.875 + sample * 0.125);
       const reference = options.relayLatency();
       const degraded = reference !== null && slowerThanRelay(sample, reference);
       if (degraded && slower) {
@@ -515,6 +681,7 @@ export function createDirectPath(options: Options) {
       schedule(slower ? (busy ? 500 : 2_000) : CHECK_MS);
       options.changed(false);
     } catch {
+      recordProbeOutcome(false);
       if (active === link) disconnect("failure", "nat_blocked");
     } finally {
       pending = false;
@@ -538,14 +705,39 @@ export function createDirectPath(options: Options) {
       const state: DirectPathDiagnostics["state"] =
         active && !active.degraded ? "active" : !attempt && lastFailureAt !== undefined ? "retrying" : "checking";
       const relayMs = options.relayLatency();
+      const loss = currentDiscoLossRate();
       return {
         state,
         ...(lastFailureReason ? { reason: lastFailureReason } : {}),
-        ...(active ? { transportMode: active.transportMode, directRttMs: active.rttMs } : {}),
+        ...(natProfile !== "unknown" ? { natProfile } : {}),
+        ...(active
+          ? { transportMode: active.transportMode, directRttMs: active.rttMs, jitterMs: active.jitterMs }
+          : {}),
+        ...(loss !== undefined ? { discoLossRate: loss } : {}),
+        ...(hedgedFallbackCount > 0 ? { hedgedFallbackCount } : {}),
         ...(relayMs !== null ? { relayRttMs: Math.round(relayMs) } : {}),
         ...(retryAt > Date.now() ? { retryAt } : {}),
         attemptCount,
       };
+    },
+    noteHedgedFallback(link: DirectLink) {
+      hedgedFallbackCount++;
+      if (active === link && !paused && !checking) {
+        void check(link, true);
+      } else {
+        options.changed(false);
+      }
+    },
+    roamReset() {
+      if (closed) return;
+      // Network interface changed (Wi-Fi <-> 5G / VPN / wake): clear stale NAT classification & park timer.
+      natProfile = "unknown";
+      failures = 0;
+      retryAt = 0;
+      lastFailureReason = undefined;
+      if (!paused && !active && !attempt) {
+        schedule(150);
+      }
     },
     noteEvent(link: DirectLink) {
       if (active !== link || paused) return;

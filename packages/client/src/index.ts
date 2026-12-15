@@ -2,10 +2,12 @@
 export * from "./browser-client.ts";
 export * from "./cloud-client.ts";
 export * from "./computer-client.ts";
+export { classifyNatCandidates } from "./direct-path.ts";
 export * from "./e2ee-sync.ts";
 export * from "./errors.ts";
 export * from "./host-client.ts";
 export * from "./host-directory.ts";
+export * from "./link-quality.ts";
 export * from "./local-cache.ts";
 export * from "./remote-host.ts";
 export * from "./resource-cache.ts";

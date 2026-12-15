@@ -313,6 +313,12 @@ import {
   HostProtocolDecodeError,
   HostRequestError,
 } from "./errors.ts";
+import {
+  computeAdaptiveReadLimit,
+  computeAdaptiveTimeoutMs,
+  type LinkQualitySummary,
+  type LowBandwidthMode,
+} from "./link-quality.ts";
 import type { CacheScope, MediaFetchScheduler, MediaPriority } from "./local-cache.ts";
 import { readSse } from "./sse.ts";
 import { createTerminalInputQueue } from "./terminal-input.ts";
@@ -342,6 +348,10 @@ export interface HostClientOptions {
   supportsTerminalDuplex?: () => boolean;
   /** Optional direct origin resolver when the active route is LAN or Tailscale. */
   getDirectBaseUrl?: () => string | null;
+  /** Optional live RFC 6298 link-quality telemetry provider (for adaptive concurrency, timeouts & coalescing). */
+  getLinkQuality?: () => LinkQualitySummary;
+  /** Optional weak-network data-saver preference resolver (`"auto" | "on" | "off"`). */
+  getLowBandwidthMode?: () => LowBandwidthMode;
   /** Rebind live viewers only after a verified switch on the same Host instance. */
   onRouteChange?: (restart: () => void, lifetime: AbortSignal) => void;
   /** Optional external RTT provider (e.g. active route probe RTT from remote-host transport). */
@@ -961,6 +971,8 @@ export interface HostClient {
   isRelayMetered?(): boolean;
   /** Smoothed time to ordinary HTTP response headers, in milliseconds. */
   observedRttMs?(): number | null;
+  /** Live RFC 6298 link quality snapshot (SRTT, jitter, loss rate, weak-net grade) when available. */
+  getLinkQuality?(): LinkQualitySummary;
   /** Last ordinary response body consumed by the SDK, measured from the start of its HTTP attempt. */
   observedResponseTiming?(): { headersMs: number; totalMs: number; completed: boolean } | null;
   /** Time to response headers on the configured Host's identity endpoint, independent of application requests. */
@@ -2056,10 +2068,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
   }
 
   // 4-lane priority concurrency limiter for non-streaming HTTP reads (P0 mutations/proof/snapshot never wait;
-  // P1 interactive > P2 deferred slices > P3 prefetch; caps at 4 on HTTP/1.1 direct or 8 on multiplexed Relay).
+  // P1 interactive > P2 deferred slices > P3 prefetch; adapts cleanly from 8 down to 2 under weak/poor links).
   let activeReadSlots = 0;
   const readWaiters: Array<{ priority: 1 | 2 | 3; grant: () => void; cancel: () => void }> = [];
-  const readConcurrencyLimit = () => (options.getRouteKind?.() === "relay" ? 8 : 4);
+  const readConcurrencyLimit = () =>
+    computeAdaptiveReadLimit(
+      options.getRouteKind?.(),
+      options.getLinkQuality?.(),
+      options.getLowBandwidthMode?.() ?? "auto",
+    );
 
   function classifyRequestPriority(method: string, path: string, headers: Headers): 0 | 1 | 2 | 3 {
     if (
@@ -2193,6 +2210,14 @@ export function createHostClient(options: HostClientOptions): HostClient {
     const isRead = method === "GET" || method === "HEAD";
     const canRetry = isRead && retry !== false && !isStreamingRead;
     const priority = isStreamingRead ? 0 : classifyRequestPriority(method, path, headers);
+    const linkQuality = options.getLinkQuality?.();
+    const lowBwMode = options.getLowBandwidthMode?.() ?? "auto";
+    // Weak-network load shedding: drop speculative P3 prefetches immediately on poor links or manual data-saver.
+    if (priority === 3 && (lowBwMode === "on" || linkQuality?.grade === "poor")) {
+      throw new DOMException("Prefetch deferred in low-bandwidth mode", "AbortError");
+    }
+    const effectiveTimeoutMs =
+      init.timeoutMs === undefined && timeoutMs > 0 ? computeAdaptiveTimeoutMs(timeoutMs, linkQuality) : timeoutMs;
 
     const instanceAtStart = observedInstanceId;
     let res!: Response;
@@ -2203,16 +2228,16 @@ export function createHostClient(options: HostClientOptions): HostClient {
         syncSlot === "wait" ? await waitForReadSlot(priority as 1 | 2 | 3, requestInit.signal) : syncSlot;
       let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
       let fetchSignal: AbortSignal | null = requestInit.signal ?? null;
-      if (timeoutMs > 0 && !isStreamingRead) {
+      if (effectiveTimeoutMs > 0 && !isStreamingRead) {
         // Fetch resolves at response headers. Keep the deadline on its signal while
         // JSON, text and Blob readers consume the body, including through Relay.
-        const deadline = AbortSignal.timeout(timeoutMs);
+        const deadline = AbortSignal.timeout(effectiveTimeoutMs);
         fetchSignal = requestInit.signal ? AbortSignal.any([requestInit.signal, deadline]) : deadline;
-      } else if (timeoutMs > 0) {
+      } else if (effectiveTimeoutMs > 0) {
         const timeoutController = new AbortController();
         timeoutTimer = setTimeout(
           () => timeoutController.abort(new DOMException("Host request timed out", "TimeoutError")),
-          timeoutMs,
+          effectiveTimeoutMs,
         );
         fetchSignal = requestInit.signal
           ? AbortSignal.any([requestInit.signal, timeoutController.signal])
@@ -2650,7 +2675,19 @@ export function createHostClient(options: HostClientOptions): HostClient {
       });
       void res.body?.cancel().catch(() => {});
     },
-    { coalesceMs: options.terminalInputCoalesceMs ?? (remoteClient ? 16 : 0) },
+    {
+      coalesceMs:
+        options.terminalInputCoalesceMs !== undefined
+          ? options.terminalInputCoalesceMs
+          : () => {
+              if (!remoteClient) return 0;
+              const q = options.getLinkQuality?.();
+              if (q?.grade === "poor" || q?.grade === "degraded" || options.getLowBandwidthMode?.() === "on") {
+                return 32;
+              }
+              return 16;
+            },
+    },
   );
   const operatorAvailable = !options.agentToken && (options.token || options.getToken) && isLoopbackOrigin(base);
   const browserStepUpCapable = !options.agentToken && !options.device && !options.token && !options.getToken;
@@ -2682,6 +2719,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
     getRouteKind: () => options.getRouteKind?.() ?? null,
     ...(options.isRelayMetered ? { isRelayMetered: options.isRelayMetered } : {}),
     observedRttMs,
+    ...(options.getLinkQuality ? { getLinkQuality: options.getLinkQuality } : {}),
     observedResponseTiming: () => responseTiming,
     async probeRttMs(signal) {
       const origin = base;

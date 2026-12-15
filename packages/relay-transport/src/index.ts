@@ -57,6 +57,7 @@ export {
   createRelayFetch,
   getRelayFetchTelemetry,
   getRelayResponseTime,
+  pingDirectMuxFetch,
   pingRelayHost,
   prepareRelayFetch,
   probeRelayFetch,

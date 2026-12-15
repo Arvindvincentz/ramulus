@@ -133,6 +133,7 @@ import {
   HostRequestError,
   newCommandId,
 } from "./host-client.ts";
+import type { LinkQualitySummary, LowBandwidthMode } from "./link-quality.ts";
 import {
   type CachedCompanionHotMemoryRecord,
   type CompanionLocalDraft,
@@ -224,6 +225,10 @@ export interface HostSourceSummary {
   error: string | null;
   syncWarnings?: readonly HostSyncWarning[];
   rttMs?: number | null;
+  /** RFC 6298 link quality snapshot (SRTT, jitter, loss rate, weak-net grade, hedged rescue count). */
+  linkQuality?: LinkQualitySummary | undefined;
+  /** Epoch timestamp of the most recent live Host response or SSE event for this Host. */
+  lastSyncedAt?: number | null | undefined;
 }
 
 export interface HostDirectory {
@@ -249,6 +254,8 @@ export interface HostDirectory {
   resume?(): boolean | void;
   /** Notifies remote transports of native connection type (e.g. cellular skips doomed LAN upgrade probes). */
   setNetworkType?(type: "wifi" | "cellular" | "none" | "unknown"): void;
+  /** Applies weak-network data-saver preference across all connected remote Hosts and stores. */
+  setLowBandwidthMode?(mode: LowBandwidthMode): void;
   lastActivityAt?(key: string): number | null;
   commandOn<T extends CommandType>(
     key: string,
@@ -902,6 +909,7 @@ export function createHostDirectoryStore(
   let suspended = false;
   let disposed = false;
   let currentNetworkType: "wifi" | "cellular" | "none" | "unknown" = "unknown";
+  let currentLowBandwidthMode: LowBandwidthMode = "auto";
   let priorityHostKey: string | null = null;
   let activeHostKeys: ReadonlySet<string> | null = null;
   const idleBgTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1734,6 +1742,11 @@ export function createHostDirectoryStore(
       : connection === "live" && localLatency?.origin === localClient.baseUrl
         ? localLatency.ms
         : null;
+    const linkQuality = entry.transport?.linkQuality?.();
+    const storeLastActivity = entry.store.lastActivityAt?.() ?? 0;
+    const transportLastActivity = entry.transport?.lastActivityAt?.() ?? 0;
+    const syncedCandidate = Math.max(storeLastActivity, transportLastActivity, linkQuality?.lastSyncedAt ?? 0);
+    const lastSyncedAt = syncedCandidate > 0 ? syncedCandidate : observedAt;
     return memo(
       [
         entry.key,
@@ -1745,9 +1758,20 @@ export function createHostDirectoryStore(
         directState,
         directDiagnostics?.state,
         directDiagnostics?.reason,
+        directDiagnostics?.natProfile,
         directDiagnostics?.transportMode,
         directDiagnostics?.directRttMs,
+        directDiagnostics?.jitterMs,
+        directDiagnostics?.discoLossRate,
+        directDiagnostics?.hedgedFallbackCount,
         directDiagnostics?.retryAt,
+        linkQuality?.grade,
+        linkQuality?.srttMs,
+        linkQuality?.jitterMs,
+        linkQuality?.lossRate,
+        linkQuality?.constrained,
+        linkQuality?.reason,
+        linkQuality?.hedgedFallbacks,
         observations,
         observedAt,
         connection,
@@ -1773,6 +1797,8 @@ export function createHostDirectoryStore(
         path,
         ...(directState ? { directState } : {}),
         ...(directDiagnostics ? { directDiagnostics } : {}),
+        ...(linkQuality ? { linkQuality } : {}),
+        ...(lastSyncedAt !== null ? { lastSyncedAt } : {}),
         ...(entry.binding?.routes.some((r) => r.kind === "relay") && {
           allowNatTraversal: entry.binding.allowNatTraversal !== false,
         }),
@@ -2942,6 +2968,7 @@ export function createHostDirectoryStore(
         }
       : transport.client;
     if (currentNetworkType !== "unknown") transport.setNetworkType?.(currentNetworkType);
+    if (currentLowBandwidthMode !== "auto") transport.setLowBandwidthMode?.(currentLowBandwidthMode);
     const prior = validCache(binding, cached);
     const defaultColdKind = (): RouteKind =>
       binding.routes.length > 0 && binding.routes.every((r) => r.kind === "relay") ? "relay" : "lan";
@@ -2967,6 +2994,19 @@ export function createHostDirectoryStore(
         grantId: binding.grant.id,
         initialScope: { hostId: binding.hostId, dataEpoch: binding.dataEpoch, grantId: binding.grant.id },
         getProfile: () => {
+          if (currentLowBandwidthMode === "on") {
+            remoteProfile = "constrained";
+            return remoteProfile;
+          }
+          if (currentLowBandwidthMode === "off") {
+            remoteProfile = "lan";
+            return remoteProfile;
+          }
+          const q = transport.linkQuality?.();
+          if (q?.constrained) {
+            remoteProfile = "constrained";
+            return remoteProfile;
+          }
           remoteProfile = detectStreamProfile(
             transport.path() ?? defaultColdKind(),
             transport.client.observedRttMs(),
@@ -3604,6 +3644,15 @@ export function createHostDirectoryStore(
     setActiveHostKeys(keys) {
       activeHostKeys = new Set(keys);
       syncBackgroundIdleTimers();
+    },
+    setLowBandwidthMode(mode) {
+      if (currentLowBandwidthMode === mode) return;
+      currentLowBandwidthMode = mode;
+      for (const entry of entries.values()) {
+        entry.transport?.setLowBandwidthMode?.(mode);
+        entry.store.setLowBandwidthMode?.(mode);
+      }
+      publish();
     },
     setPriorityHostKey(key) {
       priorityHostKey = key;
