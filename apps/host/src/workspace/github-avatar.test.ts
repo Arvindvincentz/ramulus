@@ -6,6 +6,7 @@ import { createHost } from "../host.ts";
 import { createApp } from "../server.ts";
 import { createWorkspaceMetadataCache, readWorkspaceDetails } from "./directory.ts";
 import { detectSafeImageMime, GitHubAvatarService } from "./github-avatar.ts";
+import { parseMacScutilProxyOutput, resolveOutboundProxyForHost, shouldBypassProxy } from "./proxy-fetch.ts";
 
 // Valid minimal 1x1 PNG bytes
 const SAMPLE_PNG = new Uint8Array([
@@ -315,5 +316,137 @@ describe("GitHubAvatarService & workspace GitHub detection", () => {
 
     const avMiss = await app.request("/api/avatars/github/does-not-exist-xyz", { headers: authHeader });
     expect(avMiss.status).toBe(404);
+  });
+
+  it("retries transient upstream errors, falls back to api.github.com, decouples single-flight caller aborts, and uses short 15s backoff", async () => {
+    const dataDir = makeTempDir("ramulus-gh-resilience-");
+    let clock = 1_700_000_000_000;
+    let flakyAttempts = 0;
+    let edgeDownAttempts = 0;
+    let transientCalls = 0;
+    let releaseShared!: () => void;
+    const sharedGate = new Promise<void>((resolve) => {
+      releaseShared = resolve;
+    });
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "https://github.com/flaky.png?size=160") {
+        flakyAttempts += 1;
+        if (flakyAttempts === 1) throw new Error("ECONNRESET");
+        return new Response(SAMPLE_PNG, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      if (url === "https://github.com/edge-down.png?size=160") {
+        edgeDownAttempts += 1;
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      if (url === "https://api.github.com/users/edge-down") {
+        return Response.json({ avatar_url: "https://avatars.githubusercontent.com/u/999?v=4" });
+      }
+      if (url === "https://avatars.githubusercontent.com/u/999?v=4&s=160") {
+        return new Response(SAMPLE_PNG_V2, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      if (url === "https://github.com/gravatar-user.png?size=160") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://secure.gravatar.com/avatar/abc123?s=160" },
+        });
+      }
+      if (url === "https://secure.gravatar.com/avatar/abc123?s=160") {
+        return new Response(SAMPLE_PNG, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      if (url === "https://github.com/shared-owner.png?size=160") {
+        await sharedGate;
+        return new Response(SAMPLE_PNG, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      if (url === "https://github.com/transient-down.png?size=160") {
+        transientCalls += 1;
+        if (transientCalls <= 2) return new Response("Unavailable", { status: 503 });
+        return new Response(SAMPLE_PNG, { status: 200, headers: { "content-type": "image/png" } });
+      }
+      if (url === "https://api.github.com/users/transient-down") {
+        return new Response("Unavailable", { status: 503 });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+
+    const svc = new GitHubAvatarService({ dataDir, fetch: mockFetch, now: () => clock, retryDelayMs: 0 });
+
+    // 1. Transient ECONNRESET recovers automatically on retry.
+    const flaky = await svc.resolve("flaky");
+    expect(flaky.kind).toBe("ok");
+    expect(flakyAttempts).toBe(2);
+
+    // 2. When github.com web edge fails transiently, falls back to api.github.com/users/<owner>.
+    const viaApi = await svc.resolve("edge-down");
+    expect(viaApi.kind).toBe("ok");
+    if (viaApi.kind === "ok") expect(viaApi.avatar.bytes).toEqual(SAMPLE_PNG_V2);
+    expect(edgeDownAttempts).toBe(2);
+
+    // 3. Legitimate Gravatar redirect hop from github.com succeeds.
+    const grav = await svc.resolve("gravatar-user");
+    expect(grav.kind).toBe("ok");
+
+    // 4. Caller A aborting does NOT cancel the shared single-flight fetch for Caller B!
+    const acA = new AbortController();
+    const pA = svc.resolve("shared-owner", { signal: acA.signal });
+    const pB = svc.resolve("shared-owner");
+    acA.abort();
+    const resA = await pA;
+    expect(resA.kind).toBe("transient_error");
+    releaseShared();
+    const resB = await pB;
+    expect(resB.kind).toBe("ok");
+
+    // 5. Cold transient failure classifies as transient_error (503) with only 15s backoff, recovering after 16s.
+    const down = await svc.resolve("transient-down");
+    expect(down.kind).toBe("transient_error");
+    clock += 5_000;
+    const stillBackedOff = await svc.resolve("transient-down");
+    expect(stillBackedOff.kind).toBe("transient_error");
+    expect(transientCalls).toBe(2);
+    clock += 12_000;
+    const recovered = await svc.resolve("transient-down");
+    expect(recovered.kind).toBe("ok");
+    expect(transientCalls).toBe(3);
+  });
+
+  it("parses macOS scutil --proxy output, env proxy, and NO_PROXY bypass rules accurately", async () => {
+    const scutilSample = `
+<dictionary> {
+  ExceptionsList : <array> {
+    0 : 127.0.0.1
+    1 : *.local
+    2 : localhost
+  }
+  HTTPEnable : 1
+  HTTPPort : 7897
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7897
+  HTTPSProxy : 127.0.0.1
+}
+`;
+    expect(parseMacScutilProxyOutput(scutilSample)).toEqual({
+      proxyUrl: "http://127.0.0.1:7897",
+      noProxy: ["127.0.0.1", "*.local", "localhost"],
+    });
+
+    expect(shouldBypassProxy("foo.local", ["*.local", "localhost"])).toBe(true);
+    expect(shouldBypassProxy("github.com", ["*.local", "localhost"])).toBe(false);
+    expect(shouldBypassProxy("avatars.githubusercontent.com", [".githubusercontent.com"])).toBe(true);
+
+    expect(
+      await resolveOutboundProxyForHost("github.com", {
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "localhost,127.0.0.1",
+      }),
+    ).toBe("http://127.0.0.1:7890/");
+    expect(
+      await resolveOutboundProxyForHost("github.com", {
+        HTTPS_PROXY: "http://127.0.0.1:7890",
+        NO_PROXY: "github.com",
+      }),
+    ).toBeNull();
   });
 });

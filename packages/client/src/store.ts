@@ -41,6 +41,7 @@ import {
   DEFAULT_LIBRARY_SETTINGS,
   type ExecutorBinding,
   type ExecutorInfo,
+  type GitCloneProgressEvent,
   type Host,
   type HostCapacitySnapshot,
   type HostCompanionDefaults,
@@ -263,6 +264,7 @@ export interface HostState {
   agentSoftwareLogs?: Readonly<Record<string, readonly string[]>>;
   mcpOAuthEvent?: McpOAuthStreamEvent | null;
   mcpOAuthSeq?: number;
+  gitCloneProgress?: Readonly<Record<string, GitCloneProgressEvent>>;
   knowledgeSources?: KnowledgeSource[];
   specChanges?: SpecChange[];
   notifications?: NotificationRecord[];
@@ -544,6 +546,7 @@ const initial: HostState = {
   agentSoftwareLogs: {},
   mcpOAuthEvent: null,
   mcpOAuthSeq: 0,
+  gitCloneProgress: {},
   knowledgeSources: [],
   specChanges: [],
   notifications: [],
@@ -551,6 +554,50 @@ const initial: HostState = {
   conversations: {},
   changesByWorkspace: {},
 };
+
+const MAX_GIT_CLONE_PROGRESS_ENTRIES = 32;
+const GIT_CLONE_PROGRESS_TERMINAL_TTL_MS = 5 * 60_000;
+
+function isTerminalClonePhase(phase: GitCloneProgressEvent["phase"]): boolean {
+  return phase === "completed" || phase === "failed" || phase === "cancelled";
+}
+
+function applyGitCloneProgress(
+  prev: Readonly<Record<string, GitCloneProgressEvent>> | undefined,
+  event: GitCloneProgressEvent,
+): Readonly<Record<string, GitCloneProgressEvent>> {
+  const next: Record<string, GitCloneProgressEvent> = { ...(prev ?? {}), [event.operationId]: event };
+  const cutoff = event.updatedAt - GIT_CLONE_PROGRESS_TERMINAL_TTL_MS;
+  for (const [key, item] of Object.entries(next)) {
+    if (key !== event.operationId && isTerminalClonePhase(item.phase) && item.updatedAt < cutoff) {
+      delete next[key];
+    }
+  }
+  const keys = Object.keys(next);
+  if (keys.length > MAX_GIT_CLONE_PROGRESS_ENTRIES) {
+    const ordered = keys
+      .filter((k) => k !== event.operationId)
+      .sort((a, b) => (next[a]?.updatedAt ?? 0) - (next[b]?.updatedAt ?? 0));
+    for (const staleKey of ordered.slice(0, keys.length - MAX_GIT_CLONE_PROGRESS_ENTRIES)) {
+      delete next[staleKey];
+    }
+  }
+  return next;
+}
+
+/** Finds a live or recent Git clone progress entry by `operationId` or `commandId`. */
+export function findGitCloneProgress(
+  map: Readonly<Record<string, GitCloneProgressEvent>> | undefined,
+  id: string | null | undefined,
+): GitCloneProgressEvent | null {
+  if (!map || !id) return null;
+  const direct = map[id];
+  if (direct) return direct;
+  for (const ev of Object.values(map)) {
+    if (ev.commandId === id) return ev;
+  }
+  return null;
+}
 
 function upsert<T>(list: readonly T[], value: T, same: (a: T) => boolean): T[] {
   const i = list.findIndex(same);
@@ -5349,6 +5396,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 mcpOAuthEvent: e,
                 mcpOAuthSeq: (state.mcpOAuthSeq ?? 0) + 1,
               });
+            } else if (e.type === "git.clone.progress") {
+              setBatched(
+                { ...state, gitCloneProgress: applyGitCloneProgress(state.gitCloneProgress, e) },
+                { convIds: [], treeChanged: true },
+              );
             } else if (e.type === "item.deltas") {
               enqueueDeltas(e.deltas);
             } else {

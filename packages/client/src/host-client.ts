@@ -121,6 +121,7 @@ import {
   GenuiSurfaceDocument,
   GenuiSurfaceMeta,
   GitBranchListResult,
+  GitCloneProgressEvent,
   GitHubRepoListResult,
   GitPrStatusResult,
   GlobalAgentFileContent,
@@ -929,7 +930,8 @@ export interface AcpRegistryClient {
 export type GitHubAvatarFetchResult =
   | { status: "ok"; blob: Blob; etag?: string | undefined }
   | { status: "not_modified"; etag?: string | undefined }
-  | { status: "not_found" };
+  | { status: "not_found" }
+  | { status: "error"; retryAfterMs?: number | undefined };
 
 export interface HostClient {
   readonly baseUrl: string;
@@ -1140,7 +1142,10 @@ export interface HostClient {
     input: { repo: string; name: string; ref?: string | undefined; subpath?: string | undefined },
     signal?: AbortSignal,
   ): Promise<MarketSkillPreview>;
-  librarySkillsProbe?(source: string, signal?: AbortSignal): Promise<SkillSourceProbeResult>;
+  librarySkillsProbe?(
+    source: string,
+    options?: AbortSignal | { signal?: AbortSignal; operationId?: string },
+  ): Promise<SkillSourceProbeResult>;
   librarySkillsInstall?(
     input: {
       source: string;
@@ -1150,13 +1155,14 @@ export interface HostClient {
       replaceExisting?: boolean;
       linkLocal?: boolean;
       coexistOnConflict?: boolean;
+      operationId?: string;
     },
     signal?: AbortSignal,
   ): Promise<{ installed: Array<{ entryId: string; name: string }>; skipped: string[] }>;
   librarySkillsUpdates?(signal?: AbortSignal): Promise<SkillUpdateReport>;
   librarySkillsUpdate?(
     entryId: string,
-    options?: { replaceEdits?: boolean; signal?: AbortSignal },
+    options?: { replaceEdits?: boolean; operationId?: string; signal?: AbortSignal },
   ): Promise<{ updated: boolean; reason?: string | undefined }>;
   librarySkillsRemoveGone?(signal?: AbortSignal): Promise<{ removed: Array<{ entryId: string; name: string }> }>;
   librarySkillFiles?(entryId: string, signal?: AbortSignal): Promise<SkillFileList>;
@@ -1182,12 +1188,24 @@ export interface HostClient {
   ): Promise<ProjectImportResult>;
   libraryPlugins?(signal?: AbortSignal): Promise<LibraryPluginEntry[]>;
   libraryPluginsMarket?(signal?: AbortSignal): Promise<MarketPluginItem[]>;
-  libraryPluginsProbe?(source: string, signal?: AbortSignal): Promise<LibraryPluginProbeResult>;
+  libraryPluginsProbe?(
+    source: string,
+    options?: AbortSignal | { signal?: AbortSignal; operationId?: string },
+  ): Promise<LibraryPluginProbeResult>;
   libraryPluginsInstall?(
-    input: { source: string; names?: string[]; executors?: ExecutorId[]; replaceExisting?: boolean },
+    input: {
+      source: string;
+      names?: string[];
+      executors?: ExecutorId[];
+      replaceExisting?: boolean;
+      operationId?: string;
+    },
     signal?: AbortSignal,
   ): Promise<{ installed: LibraryPluginEntry[]; skipped: string[] }>;
-  libraryPluginUpdate?(name: string, signal?: AbortSignal): Promise<LibraryPluginEntry>;
+  libraryPluginUpdate?(
+    name: string,
+    options?: AbortSignal | { signal?: AbortSignal; operationId?: string },
+  ): Promise<LibraryPluginEntry>;
   libraryPluginToggle?(name: string, disabled: boolean, signal?: AbortSignal): Promise<LibraryPluginEntry>;
   libraryPluginRemove?(name: string, signal?: AbortSignal): Promise<{ removedEntries: number }>;
   libraryPackageExport?(
@@ -1205,7 +1223,7 @@ export interface HostClient {
   ): Promise<{ entryId: string; kind: "skill" | "profile" | "suite"; name: string }>;
   libraryPackagesProbe?(
     source: string,
-    options?: AbortSignal | { kinds?: PackageKind[]; signal?: AbortSignal },
+    options?: AbortSignal | { kinds?: PackageKind[]; operationId?: string; signal?: AbortSignal },
   ): Promise<PackageSourceProbeResult>;
   libraryPackagesInstall?(
     input: {
@@ -1214,6 +1232,7 @@ export interface HostClient {
       subpaths?: string[];
       replaceExisting?: boolean;
       skipCache?: boolean;
+      operationId?: string;
     },
     signal?: AbortSignal,
   ): Promise<PackageSourceInstallResult>;
@@ -1241,6 +1260,11 @@ export interface HostClient {
     hostKey?: string;
     signal?: AbortSignal;
   }): Promise<GitHubRepoListResult>;
+  gitCloneStatus?(signal?: AbortSignal): Promise<{ operations: GitCloneProgressEvent[] }>;
+  cancelGitClone?(
+    input: { operationId?: string; commandId?: string; hostKey?: string },
+    signal?: AbortSignal,
+  ): Promise<{ cancelled: boolean }>;
   workspaceWorktrees?(workspaceId: string, signal?: AbortSignal): Promise<WorktreeEntry[]>;
   worktreeBootstrap?(workspaceId: string, signal?: AbortSignal): Promise<WorktreeBootstrapDiscovery>;
   gitBranches?(workspaceId: string, signal?: AbortSignal): Promise<GitBranchListResult>;
@@ -1673,6 +1697,7 @@ export interface HostClient {
     | WorkspaceChangesStreamEvent
     | HistoryIndexStreamEvent
     | McpOAuthStreamEvent
+    | GitCloneProgressEvent
   >;
 }
 
@@ -1735,6 +1760,31 @@ type AccessInit = RequestInit & {
 };
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const GIT_COMMAND_TIMEOUT_MS = 180_000;
+const WORKSPACE_CLONE_COMMAND_TIMEOUT_MS = 15 * 60_000;
+const LIBRARY_CLONE_TIMEOUT_MS = 5 * 60_000;
+const LONG_OP_HEADERS = { "x-ramulus-long-op": "1" } as const;
+
+function commandRequestBudget(type: CommandType, input: unknown): { timeoutMs: number; longOp: boolean } {
+  if (type === "workspace.create") {
+    const mode = (input as { mode?: { kind?: string } } | null | undefined)?.mode;
+    if (mode?.kind === "clone") {
+      return { timeoutMs: WORKSPACE_CLONE_COMMAND_TIMEOUT_MS, longOp: true };
+    }
+    return { timeoutMs: GIT_COMMAND_TIMEOUT_MS, longOp: true };
+  }
+  if (
+    type === "worktree.create" ||
+    type === "worktree.transfer" ||
+    type === "git.fetch" ||
+    type === "git.push" ||
+    type === "git.pr.create"
+  ) {
+    return { timeoutMs: GIT_COMMAND_TIMEOUT_MS, longOp: true };
+  }
+  return { timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS, longOp: false };
+}
 // Local loopback binary transfers fail fast (30s) instead of silently hanging 3 minutes if a local Host stalls;
 // remote/Relay transfers retain a generous 180s budget while caller AbortSignal and Relay watchdogs still cancel stalls.
 const LOCAL_BINARY_TRANSFER_TIMEOUT_MS = 30_000;
@@ -3415,12 +3465,18 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: signal ?? null,
       });
     },
-    librarySkillsProbe: (source, signal) =>
-      json(SkillSourceProbeResult, Routes.librarySkillsProbe, {
+    librarySkillsProbe: (source, options) => {
+      const isSignal = options instanceof AbortSignal;
+      const signal = isSignal ? options : (options?.signal ?? null);
+      const operationId = !isSignal ? options?.operationId : undefined;
+      return json(SkillSourceProbeResult, Routes.librarySkillsProbe, {
         method: "POST",
-        body: JSON.stringify({ source }),
-        signal: signal ?? null,
-      }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({ source, ...(operationId ? { operationId } : {}) }),
+        signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+      });
+    },
     librarySkillsInstall: (input, signal) =>
       json(
         z.object({
@@ -3428,14 +3484,26 @@ export function createHostClient(options: HostClientOptions): HostClient {
           skipped: z.array(z.string()),
         }),
         Routes.librarySkillsInstall,
-        { method: "POST", body: JSON.stringify(input), signal: signal ?? null },
+        {
+          method: "POST",
+          headers: LONG_OP_HEADERS,
+          body: JSON.stringify(input),
+          signal: signal ?? null,
+          timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+        },
       ),
     librarySkillsUpdates: (signal) => json(SkillUpdateReport, Routes.librarySkillsUpdates, { signal: signal ?? null }),
     librarySkillsUpdate: (entryId, opts) =>
       json(z.object({ updated: z.boolean(), reason: z.string().optional() }), Routes.librarySkillsUpdate, {
         method: "POST",
-        body: JSON.stringify({ entryId, ...(opts?.replaceEdits ? { replaceEdits: true } : {}) }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({
+          entryId,
+          ...(opts?.replaceEdits ? { replaceEdits: true } : {}),
+          ...(opts?.operationId ? { operationId: opts.operationId } : {}),
+        }),
         signal: opts?.signal ?? null,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
       }),
     librarySkillsRemoveGone: (signal) =>
       json(
@@ -3484,24 +3552,42 @@ export function createHostClient(options: HostClientOptions): HostClient {
     libraryPlugins: (signal) => json(z.array(LibraryPluginEntry), Routes.libraryPlugins, { signal: signal ?? null }),
     libraryPluginsMarket: (signal) =>
       json(z.array(MarketPluginItem), Routes.libraryPluginsMarket, { signal: signal ?? null }),
-    libraryPluginsProbe: (source, signal) =>
-      json(LibraryPluginProbeResult, Routes.libraryPluginsProbe, {
+    libraryPluginsProbe: (source, options) => {
+      const isSignal = options instanceof AbortSignal;
+      const signal = isSignal ? options : (options?.signal ?? null);
+      const operationId = !isSignal ? options?.operationId : undefined;
+      return json(LibraryPluginProbeResult, Routes.libraryPluginsProbe, {
         method: "POST",
-        body: JSON.stringify({ source }),
-        signal: signal ?? null,
-      }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({ source, ...(operationId ? { operationId } : {}) }),
+        signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+      });
+    },
     libraryPluginsInstall: (input, signal) =>
       json(
         z.object({ installed: z.array(LibraryPluginEntry), skipped: z.array(z.string()) }),
         Routes.libraryPluginsInstall,
-        { method: "POST", body: JSON.stringify(input), signal: signal ?? null },
+        {
+          method: "POST",
+          headers: LONG_OP_HEADERS,
+          body: JSON.stringify(input),
+          signal: signal ?? null,
+          timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+        },
       ),
-    libraryPluginUpdate: (name, signal) =>
-      json(LibraryPluginEntry, Routes.libraryPluginUpdate(name), {
+    libraryPluginUpdate: (name, options) => {
+      const isSignal = options instanceof AbortSignal;
+      const signal = isSignal ? options : (options?.signal ?? null);
+      const operationId = !isSignal ? options?.operationId : undefined;
+      return json(LibraryPluginEntry, Routes.libraryPluginUpdate(name), {
         method: "POST",
-        body: "{}",
-        signal: signal ?? null,
-      }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify(operationId ? { operationId } : {}),
+        signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
+      });
+    },
     libraryPluginToggle: (name, disabled, signal) =>
       json(LibraryPluginEntry, Routes.libraryPluginToggle(name), {
         method: "POST",
@@ -3546,17 +3632,26 @@ export function createHostClient(options: HostClientOptions): HostClient {
       const isSignal = options instanceof AbortSignal;
       const signal = isSignal ? options : (options?.signal ?? null);
       const kinds = !isSignal ? options?.kinds : undefined;
+      const operationId = !isSignal ? options?.operationId : undefined;
       return json(PackageSourceProbeResult, Routes.libraryPackagesProbe, {
         method: "POST",
-        body: JSON.stringify({ source, ...(kinds?.length ? { kinds } : {}) }),
+        headers: LONG_OP_HEADERS,
+        body: JSON.stringify({
+          source,
+          ...(kinds?.length ? { kinds } : {}),
+          ...(operationId ? { operationId } : {}),
+        }),
         signal,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
       });
     },
     libraryPackagesInstall: (input, signal) =>
       json(PackageSourceInstallResult, Routes.libraryPackagesInstall, {
         method: "POST",
+        headers: LONG_OP_HEADERS,
         body: JSON.stringify(input),
         signal: signal ?? null,
+        timeoutMs: LIBRARY_CLONE_TIMEOUT_MS,
       }),
     libraryHookTest: (entryId, workspaceId, signal) =>
       json(HookTestResult, Routes.libraryHookTest(entryId), {
@@ -3605,6 +3700,19 @@ export function createHostClient(options: HostClientOptions): HostClient {
         signal: opts?.signal ?? null,
       });
     },
+    gitCloneStatus: (signal) =>
+      json(z.object({ operations: z.array(GitCloneProgressEvent) }), Routes.gitCloneStatus, {
+        signal: signal ?? null,
+      }),
+    cancelGitClone: (input, signal) =>
+      json(z.object({ cancelled: z.boolean() }), Routes.gitCloneCancel, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(input.operationId ? { operationId: input.operationId } : {}),
+          ...(input.commandId ? { commandId: input.commandId } : {}),
+        }),
+        signal: signal ?? null,
+      }),
     workspaceWorktrees: (ws, signal) =>
       json(z.array(WorktreeEntry), Routes.workspaceWorktrees(ws), { signal: signal ?? null }),
     worktreeBootstrap: (ws, signal) =>
@@ -4406,11 +4514,13 @@ export function createHostClient(options: HostClientOptions): HostClient {
     },
     async command(type, input, commandId = newCommandId()) {
       const body = JSON.stringify({ ...input, type, commandId });
+      const { timeoutMs, longOp } = commandRequestBudget(type, input);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error("Host command timed out")), 30_000);
+      const timer = setTimeout(() => controller.abort(new Error("Host command timed out")), timeoutMs);
       try {
         const receipt = await json(Receipt, Routes.commands, {
           method: "POST",
+          ...(longOp ? { headers: LONG_OP_HEADERS } : {}),
           body,
           signal: controller.signal,
           timeoutMs: 0,
@@ -5297,6 +5407,15 @@ export function createHostClient(options: HostClientOptions): HostClient {
             continue;
           }
           const ev = McpOAuthStreamEvent.safeParse(data);
+          if (ev.success) yield ev.data;
+        } else if (m.event === "git_clone") {
+          let data: unknown;
+          try {
+            data = JSON.parse(m.data);
+          } catch {
+            continue;
+          }
+          const ev = GitCloneProgressEvent.safeParse(data);
           if (ev.success) yield ev.data;
         }
       }

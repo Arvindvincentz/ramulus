@@ -42,6 +42,7 @@ import {
   defaultPermissionPrefs,
   EntityAvatar,
   type ExecutorBinding,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   type HostCompanionDefaults,
   type HostCredential,
@@ -147,6 +148,7 @@ export type EphemeralEvent =
   | WorkspaceChangesStreamEvent
   | HistoryIndexStreamEvent
   | McpOAuthStreamEvent
+  | GitCloneProgressEvent
   | CompanionStreamPhase
   | CompanionTraceStreamEvent;
 export type Listener = (e: HostEvent | EphemeralEvent) => void;

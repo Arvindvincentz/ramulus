@@ -4,6 +4,7 @@ import {
   type CompanionTraceStreamEvent,
   type DeviceCapability,
   type DeviceGrant,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   type HostEvent,
   type HostPermissionSettings,
@@ -674,11 +675,21 @@ export function visibleEvent(
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
     | HistoryIndexStreamEvent
-    | McpOAuthStreamEvent,
+    | McpOAuthStreamEvent
+    | GitCloneProgressEvent,
 ): boolean {
   switch (event.type) {
     case "executors.updated":
       return true;
+    case "git.clone.progress":
+      if (event.scope === "workspace") {
+        return grant.scope === "full" && grant.capabilities.includes("admin");
+      }
+      return (
+        grant.capabilities.includes("read") ||
+        grant.capabilities.includes("operate") ||
+        grant.capabilities.includes("admin")
+      );
     case "history.index.updated":
     case "mcp.oauth.updated":
       return grant.capabilities.includes("read");

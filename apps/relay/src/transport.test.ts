@@ -336,4 +336,57 @@ describe("RelayHttpChannel & SocketStream unit behavior", () => {
       vi.useRealTimers();
     }
   });
+
+  it("RelayMux strips x-ramulus-long-op and suspends client header-wait ioTimeoutMs while honoring req.signal", async () => {
+    vi.useFakeTimers();
+    const ac = new AbortController();
+    const { clientStream, hostStream } = createConnectedPair(ac.signal);
+    const clientMux = new RelayMux(clientStream, { ioTimeoutMs: 50 });
+    const hostMux = new RelayMux(hostStream, { ioTimeoutMs: 50 });
+    let seenLongOpHeader: string | null = "unset";
+    let releaseHandler!: () => void;
+
+    hostMux.serve(async (req) => {
+      seenLongOpHeader = req.headers.get("x-ramulus-long-op");
+      await new Promise<void>((resolve) => {
+        releaseHandler = resolve;
+      });
+      return Response.json({ ok: true });
+    });
+
+    try {
+      // 1. Long-running request survives well past ioTimeoutMs (50ms) and strips internal header.
+      const pending = clientMux.request(
+        new Request("https://ramulus.invalid/api/commands", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-ramulus-long-op": "1" },
+          body: JSON.stringify({ type: "workspace.create" }),
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(250);
+      expect(seenLongOpHeader).toBeNull();
+      releaseHandler();
+      const res = await pending;
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+
+      // 2. Caller AbortSignal still aborts a waiting long-running request immediately.
+      const reqAbort = new AbortController();
+      const abortedReq = clientMux.request(
+        new Request("https://ramulus.invalid/api/commands", {
+          method: "POST",
+          headers: { "x-ramulus-long-op": "1" },
+          body: "{}",
+          signal: reqAbort.signal,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      reqAbort.abort(new DOMException("Cancelled", "AbortError"));
+      await expect(abortedReq).rejects.toThrow();
+    } finally {
+      await clientMux.close();
+      await hostMux.close();
+      vi.useRealTimers();
+    }
+  });
 });

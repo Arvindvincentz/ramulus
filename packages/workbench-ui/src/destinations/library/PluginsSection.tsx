@@ -1,3 +1,4 @@
+import { findGitCloneProgress, newCommandId } from "@ramulus/client";
 import type {
   LibraryEntry,
   LibraryPluginEntry,
@@ -6,12 +7,13 @@ import type {
   NativeInventorySnapshot,
   NativePluginInventoryItem,
 } from "@ramulus/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useHostStore, useHostTree } from "../../host.tsx";
 import { useLocale, useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { useShell } from "../../shell/context.ts";
+import { CloneProgressCard } from "../../ui/CloneProgressCard.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { WizardOptionCard, WizardOptionGroup } from "../../ui/Wizard.tsx";
@@ -24,6 +26,7 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
   const locale = useLocale();
   const api = useShell();
   const host = useHostStore();
+  const gitCloneProgress = useHostTree((s) => s.gitCloneProgress);
   const [tab, setTab] = useState<"source" | "market">("source");
   const [sourceInput, setSourceInput] = useState("");
   const [probing, setProbing] = useState(false);
@@ -32,6 +35,25 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
   const [installing, setInstalling] = useState<string | null>(null);
   const [market, setMarket] = useState<MarketPluginItem[]>([]);
   const [loadingMarket, setLoadingMarket] = useState(false);
+  const [activeOp, setActiveOp] = useState<{ id: string; label: string; startedAt: number } | null>(null);
+  const [cancellingOp, setCancellingOp] = useState(false);
+  const activeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeAbortRef.current?.abort(), []);
+
+  const cancelActiveOp = () => {
+    if (!activeOp || cancellingOp) return;
+    setCancellingOp(true);
+    activeAbortRef.current?.abort();
+    void host.client.cancelGitClone?.({ operationId: activeOp.id }).catch(() => {});
+  };
+
+  const isLocalSourcePath = (src: string) =>
+    src.startsWith("/") ||
+    src.startsWith("./") ||
+    src.startsWith("../") ||
+    src.startsWith("~") ||
+    /^[A-Za-z]:\\/.test(src);
 
   const loadMarket = useCallback(async () => {
     if (!host.client.libraryPluginsMarket) return;
@@ -52,28 +74,50 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
   const runProbe = async (overrideSource?: string) => {
     const src = (overrideSource ?? sourceInput).trim();
     if (!host.client.libraryPluginsProbe || !src) return;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeAbortRef.current = ac;
     setProbing(true);
+    setCancellingOp(false);
     setProbe(null);
+    if (!isLocalSourcePath(src)) setActiveOp({ id: opId, label: src, startedAt: Date.now() });
     try {
-      const res = await host.client.libraryPluginsProbe(src);
+      const res = await host.client.libraryPluginsProbe(src, { operationId: opId, signal: ac.signal });
       setProbe(res);
       setSelectedNames(new Set(res.candidates.filter((c) => !c.alreadyInstalled).map((c) => c.name)));
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeAbortRef.current === ac) activeAbortRef.current = null;
       setProbing(false);
+      setActiveOp(null);
+      setCancellingOp(false);
     }
   };
 
   const installProbed = async () => {
     if (!host.client.libraryPluginsInstall || !probe || selectedNames.size === 0) return;
+    const src = sourceInput.trim();
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeAbortRef.current = ac;
     setInstalling("probe");
+    setCancellingOp(false);
+    if (!isLocalSourcePath(src)) setActiveOp({ id: opId, label: probe.label || src, startedAt: Date.now() });
     try {
-      const res = await host.client.libraryPluginsInstall({
-        source: sourceInput.trim(),
-        names: [...selectedNames],
-        replaceExisting: true,
-      });
+      const res = await host.client.libraryPluginsInstall(
+        {
+          source: src,
+          names: [...selectedNames],
+          replaceExisting: true,
+          operationId: opId,
+        },
+        ac.signal,
+      );
       api.overlays.toast(
         t("library.plugins.installed", { name: res.installed.map((p) => p.name).join(", ") || probe.label }),
         { kind: "ok" },
@@ -81,26 +125,47 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
       onDone();
       close();
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeAbortRef.current === ac) activeAbortRef.current = null;
       setInstalling(null);
+      setActiveOp(null);
+      setCancellingOp(false);
     }
   };
 
   const installMarketItem = async (item: MarketPluginItem) => {
     if (!host.client.libraryPluginsInstall) return;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeAbortRef.current = ac;
     setInstalling(item.id);
+    setCancellingOp(false);
+    setActiveOp({ id: opId, label: item.source, startedAt: Date.now() });
     try {
-      const res = await host.client.libraryPluginsInstall({ source: item.source });
+      const res = await host.client.libraryPluginsInstall({ source: item.source, operationId: opId }, ac.signal);
       api.overlays.toast(t("library.plugins.installed", { name: res.installed[0]?.name ?? item.name }), { kind: "ok" });
       onDone();
       void loadMarket();
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeAbortRef.current === ac) activeAbortRef.current = null;
       setInstalling(null);
+      setActiveOp(null);
+      setCancellingOp(false);
     }
   };
+
+  const activeCloneProgress = findGitCloneProgress(gitCloneProgress, activeOp?.id);
 
   const canInstallProbed = tab === "source" && Boolean(probe);
 
@@ -134,6 +199,18 @@ function PluginImportModal({ onDone, close }: { onDone: () => void; close: () =>
           <Icon name="shield" cls="xs" />
           <span>{t("library.plugins.hookNote")}</span>
         </div>
+
+        {activeOp ? (
+          <CloneProgressCard
+            compact
+            progress={activeCloneProgress}
+            fallbackLabel={activeOp.label}
+            fallbackTitle={t("clone.libraryWorking")}
+            startedAt={activeOp.startedAt}
+            cancelling={cancellingOp}
+            onCancel={cancelActiveOp}
+          />
+        ) : null}
 
         {tab === "source" ? (
           <div className="lib-sync-stack">

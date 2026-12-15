@@ -64,6 +64,7 @@ import {
   FileRenameInput,
   FileWriteInput,
   GenuiPublishInput,
+  type GitCloneProgressEvent,
   type HistoryIndexStreamEvent,
   HOST_MAINTENANCE_PATH,
   HostAccessRoutes,
@@ -623,7 +624,8 @@ const hostFrame = (
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
     | HistoryIndexStreamEvent
-    | McpOAuthStreamEvent,
+    | McpOAuthStreamEvent
+    | GitCloneProgressEvent,
 ) =>
   "seq" in e
     ? frame("host", e, e.seq)
@@ -639,7 +641,9 @@ const hostFrame = (
               ? frame("history", e)
               : e.type === "mcp.oauth.updated"
                 ? frame("mcp_oauth", e)
-                : frame("delta", e);
+                : e.type === "git.clone.progress"
+                  ? frame("git_clone", e)
+                  : frame("delta", e);
 
 /** Builds an SSE `event: host` frame from a raw SQLite JSON payload without JSON.parse/stringify. */
 function rawHostFrame(seq: number, rawData: string): string {
@@ -1092,7 +1096,8 @@ export function createApp(
     | SlashCommandsStreamEvent
     | WorkspaceChangesStreamEvent
     | HistoryIndexStreamEvent
-    | McpOAuthStreamEvent;
+    | McpOAuthStreamEvent
+    | GitCloneProgressEvent;
   type BroadcastListener = (
     raw: BroadcastEvent,
     getSerialized: () => { value: string; bytes: number },
@@ -3693,10 +3698,17 @@ export function createApp(
   app.post(Routes.librarySkillsProbe, async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
-    const body = z.object({ source: z.string().trim().min(1) }).safeParse(await c.req.json().catch(() => null));
+    const body = z
+      .object({ source: z.string().trim().min(1), operationId: z.string().trim().min(1).max(128).optional() })
+      .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide a repository URL or local directory path");
     try {
-      return c.json(await host.skillsSource.probeSource(body.data.source));
+      return c.json(
+        await host.skillsSource.probeSource(body.data.source, {
+          operationId: body.data.operationId,
+          signal: c.req.raw.signal,
+        }),
+      );
     } catch (err) {
       return fail(c, 400, "probe_failed", err instanceof Error ? err.message : String(err));
     }
@@ -3714,6 +3726,7 @@ export function createApp(
         replaceExisting: z.boolean().optional(),
         linkLocal: z.boolean().optional(),
         coexistOnConflict: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid Skill installation parameters");
@@ -3726,6 +3739,8 @@ export function createApp(
         ...(body.data.replaceExisting !== undefined ? { replaceExisting: body.data.replaceExisting } : {}),
         ...(body.data.linkLocal !== undefined ? { linkLocal: body.data.linkLocal } : {}),
         ...(body.data.coexistOnConflict !== undefined ? { coexistOnConflict: body.data.coexistOnConflict } : {}),
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       host.onLibraryChanged();
       return c.json(res);
@@ -3744,12 +3759,18 @@ export function createApp(
     const denied = requireOperator(c);
     if (denied) return denied;
     const body = z
-      .object({ entryId: z.string().min(1), replaceEdits: z.boolean().optional() })
+      .object({
+        entryId: z.string().min(1),
+        replaceEdits: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
+      })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide entryId");
     try {
       const res = await host.skillsSource.applyUpdate(body.data.entryId, {
         ...(body.data.replaceEdits ? { replaceEdits: true } : {}),
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       host.onLibraryChanged();
       return c.json(res);
@@ -3936,11 +3957,18 @@ export function createApp(
   app.post(Routes.libraryPluginsProbe, async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
-    const body = z.object({ source: z.string().trim().min(1) }).safeParse(await c.req.json().catch(() => null));
+    const body = z
+      .object({ source: z.string().trim().min(1), operationId: z.string().trim().min(1).max(128).optional() })
+      .safeParse(await c.req.json().catch(() => null));
     if (!body.success)
       return fail(c, 400, "invalid", "Provide plugin source (GitHub repo, git URL, or local directory)");
     try {
-      return c.json(await host.libraryPlugins.probe(body.data.source));
+      return c.json(
+        await host.libraryPlugins.probe(body.data.source, {
+          operationId: body.data.operationId,
+          signal: c.req.raw.signal,
+        }),
+      );
     } catch (err) {
       return fail(c, 400, "probe_failed", err instanceof Error ? err.message : String(err));
     }
@@ -3955,6 +3983,7 @@ export function createApp(
         names: z.array(z.string().min(1)).optional(),
         executors: z.array(ExecutorId).optional(),
         replaceExisting: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Invalid plugin install parameters");
@@ -3964,6 +3993,8 @@ export function createApp(
         ...(body.data.names ? { names: body.data.names } : {}),
         ...(body.data.executors ? { executors: body.data.executors } : {}),
         ...(body.data.replaceExisting ? { replaceExisting: true } : {}),
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       host.onLibraryChanged();
       return c.json(res);
@@ -3975,8 +4006,13 @@ export function createApp(
   app.post("/api/library/plugins/:name/update", async (c) => {
     const denied = requireOperator(c);
     if (denied) return denied;
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = z.object({ operationId: z.string().trim().min(1).max(128).optional() }).safeParse(rawBody ?? {});
     try {
-      const updated = await host.libraryPlugins.update(c.req.param("name"));
+      const updated = await host.libraryPlugins.update(c.req.param("name"), {
+        operationId: parsed.success ? parsed.data.operationId : undefined,
+        signal: c.req.raw.signal,
+      });
       host.onLibraryChanged();
       return c.json(updated);
     } catch (err) {
@@ -4077,6 +4113,7 @@ export function createApp(
       .object({
         source: z.string().trim().min(1),
         kinds: z.array(z.enum(["skill", "profile", "suite"])).optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success)
@@ -4086,6 +4123,8 @@ export function createApp(
       const res = await host.skillsSource.probePackageSource(body.data.source, {
         ...(body.data.kinds?.length ? { kinds: body.data.kinds } : {}),
         knownProfileNames,
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       return c.json(res);
     } catch (err) {
@@ -4103,6 +4142,7 @@ export function createApp(
         subpaths: z.array(z.string()).optional(),
         replaceExisting: z.boolean().optional(),
         skipCache: z.boolean().optional(),
+        operationId: z.string().trim().min(1).max(128).optional(),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return fail(c, 400, "invalid", "Provide package source to install");
@@ -4117,6 +4157,8 @@ export function createApp(
         ...(body.data.skipCache !== undefined ? { skipCache: body.data.skipCache } : {}),
         knownProfileNames,
         knownSkillNames,
+        operationId: body.data.operationId,
+        signal: c.req.raw.signal,
       });
       if (res.installed.length > 0) host.onLibraryChanged();
       return c.json(res);
@@ -4333,6 +4375,54 @@ export function createApp(
         host.worktrees.listGitHubRepos({ ...(query ? { query } : {}), limit }),
       ),
     );
+  });
+
+  app.get(Routes.gitCloneStatus, (c) => {
+    c.header("cache-control", "no-store");
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
+      return fail(c, 403, "agent_scope_forbidden", "Git clone status is restricted to Host operators");
+    }
+    const grant = grantOf(c);
+    const operations = host.gitClones.list().filter((op) => {
+      if (!grant) return true;
+      return visibleEvent(host, grant, op);
+    });
+    return c.json({ operations });
+  });
+
+  app.post(Routes.gitCloneCancel, async (c) => {
+    const accessInfo = c.get("access");
+    if (accessInfo?.actorKind === "agent" || accessInfo?.actorKind === "companion_turn") {
+      return fail(c, 403, "agent_scope_forbidden", "Cancelling Git clones is restricted to Host operators");
+    }
+    const body = z
+      .object({
+        operationId: z.string().trim().min(1).max(128).optional(),
+        commandId: z.string().trim().min(1).max(128).optional(),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success || (!body.data.operationId && !body.data.commandId)) {
+      return fail(c, 400, "invalid", "Provide operationId or commandId");
+    }
+    const lookupId = body.data.operationId ?? body.data.commandId ?? "";
+    const targetOp = host.gitClones.get(lookupId);
+    const grant = grantOf(c);
+    if (grant) {
+      if (targetOp) {
+        if (targetOp.scope === "workspace") {
+          if (grant.scope !== "full" || !grant.capabilities.includes("admin")) {
+            return fail(c, 403, "forbidden", "Device grant cannot cancel workspace clone operations");
+          }
+        } else if (!grant.capabilities.includes("operate") && !grant.capabilities.includes("admin")) {
+          return fail(c, 403, "forbidden", "Device grant requires operate permission");
+        }
+      } else if (!grant.capabilities.includes("operate") && !grant.capabilities.includes("admin")) {
+        return fail(c, 403, "forbidden", "Device grant requires operate permission");
+      }
+    }
+    const cancelled = host.gitClones.cancel(lookupId);
+    return c.json({ cancelled });
   });
 
   app.get(Routes.workspaceLocate, (c) => {
@@ -5869,13 +5959,18 @@ export function createApp(
   app.get("/api/avatars/github/:owner", async (c) => {
     const owner = c.req.param("owner");
     const refresh = c.req.query("refresh") === "1" || c.req.query("refresh") === "true";
-    const result = await host.githubAvatars.get(owner, {
+    const resolved = await host.githubAvatars.resolve(owner, {
       refresh,
       signal: c.req.raw.signal,
     });
-    if (!result) {
+    if (resolved.kind === "not_found") {
       return fail(c, 404, "avatar_not_found", "Unable to fetch avatar from GitHub");
     }
+    if (resolved.kind === "transient_error") {
+      c.header("retry-after", String(resolved.retryAfterSec));
+      return fail(c, 503, "avatar_upstream_unavailable", "GitHub avatar upstream temporarily unavailable");
+    }
+    const result = resolved.avatar;
     if (!refresh && etagMatches(c.req.header("if-none-match"), result.etag)) {
       return c.body(null, 304, {
         etag: result.etag,
@@ -6965,7 +7060,8 @@ export function createApp(
         | SlashCommandsStreamEvent
         | WorkspaceChangesStreamEvent
         | HistoryIndexStreamEvent
-        | McpOAuthStreamEvent,
+        | McpOAuthStreamEvent
+        | GitCloneProgressEvent,
     ): boolean => {
       if (grant && !visibleEvent(host, grant, event)) return false;
       if (ap) {

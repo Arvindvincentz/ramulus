@@ -2,24 +2,27 @@
 // Supports local multi-folder pick, bounded root-folder scanning (3 strategies),
 // GitHub / Git URL cloning, new folder/Git init, target-Host selection, and cross-Host linking.
 import "./creation-dialogs.css";
-import { type HostSourceSummary, newCommandId } from "@ramulus/client";
+import { findGitCloneProgress, type HostSourceSummary, newCommandId } from "@ramulus/client";
 import {
   type CommandOf,
   type EntityAvatar as EntityAvatarModel,
+  type GitCloneProgressEvent,
   type GitHubRepoListResult,
   type HostFsScanEntry,
   type HostFsScanResult,
+  normalizeGitCloneInput,
   resolveProjectGitHub,
   type Workspace,
   workspaceNameFromPath,
 } from "@ramulus/core";
-import { type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { sourceDisplayName } from "../host/use-connection-state.ts";
 import { runCommand, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { useUi } from "../state/ui-store.ts";
+import { CloneProgressCard } from "../ui/CloneProgressCard.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { EntityAvatar, ProjectAvatar } from "../ui/EntityAvatar.tsx";
 import { RemoteDirBrowser } from "../ui/RemoteDirBrowser.tsx";
@@ -48,30 +51,77 @@ interface StagedFolder {
   githubSlug?: string | null;
 }
 
-function normalizeCloneUrl(raw: string): { url: string; slug: string | null; repoName: string } {
-  const trimmed = raw.trim();
-  const shortMatch = /^([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/.exec(trimmed);
-  if (shortMatch?.[1] && shortMatch[2]) {
-    const owner = shortMatch[1];
-    const repo = shortMatch[2];
-    return {
-      url: `https://github.com/${owner}/${repo}.git`,
-      slug: `${owner}/${repo}`.toLowerCase(),
-      repoName: repo,
-    };
-  }
-  const ghMatch = /github\.com[:/]([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?\/?$/i.exec(trimmed);
-  if (ghMatch?.[1] && ghMatch[2]) {
-    const owner = ghMatch[1];
-    const repo = ghMatch[2];
-    return { url: trimmed, slug: `${owner}/${repo}`.toLowerCase(), repoName: repo };
-  }
-  const lastSeg = trimmed
-    .replace(/\/+$/, "")
-    .split(/[/:]/)
-    .pop()
-    ?.replace(/\.git$/i, "");
-  return { url: trimmed, slug: null, repoName: lastSeg || "repo" };
+function isClonePhaseActive(phase: GitCloneProgressEvent["phase"]): boolean {
+  return phase !== "completed" && phase !== "failed" && phase !== "cancelled";
+}
+
+function parentDirectoryOf(rawPath: string): string | null {
+  const trimmed = rawPath.trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return null;
+  const sep = trimmed.includes("\\") && !trimmed.includes("/") ? "\\" : "/";
+  const idx = trimmed.lastIndexOf(sep);
+  if (idx <= 0) return null;
+  const parent = trimmed.slice(0, idx);
+  if (/^[A-Za-z]:$/.test(parent)) return `${parent}${sep}`;
+  return parent;
+}
+
+const activeBackgroundWatchers = new Set<string>();
+
+function watchBackgroundWorkspaceClone(api: ShellApi, meta: { commandId: string; name: string }): void {
+  if (activeBackgroundWatchers.has(meta.commandId)) return;
+  activeBackgroundWatchers.add(meta.commandId);
+  let settled = false;
+
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    activeBackgroundWatchers.delete(meta.commandId);
+    unsub();
+    clearTimeout(timeoutId);
+  };
+
+  const check = () => {
+    const state = api.host.getState();
+    const prog = findGitCloneProgress(state.gitCloneProgress, meta.commandId);
+    const op = state.worktreeOps?.find((candidate) => candidate.commandId === meta.commandId);
+
+    if (prog?.phase === "completed" || op?.status === "completed") {
+      const wsId = prog?.workspaceId ?? op?.workspaceId ?? null;
+      finish();
+      api.overlays.toast(api.t("clone.backgroundDone", { name: meta.name }), {
+        kind: "ok",
+        ...(wsId
+          ? {
+              action: {
+                label: api.t("host.openWorkspace"),
+                run: () => {
+                  api.setWs(wsId);
+                  api.go("workbench");
+                },
+              },
+            }
+          : {}),
+      });
+      return;
+    }
+
+    if (prog?.phase === "cancelled") {
+      finish();
+      api.overlays.toast(api.t("clone.cancelledNotice"), { kind: "info" });
+      return;
+    }
+
+    if (prog?.phase === "failed" || op?.status === "failed") {
+      const errMsg = prog?.error || op?.error || api.t("clone.phase.failed");
+      finish();
+      api.overlays.toast(api.t("clone.backgroundFailed", { name: meta.name, error: errMsg }), { kind: "err" });
+    }
+  };
+
+  const unsub = (api.host.subscribeTree ?? api.host.subscribe)(check);
+  const timeoutId = setTimeout(finish, 25 * 60_000);
+  check();
 }
 
 function joinHostPath(parent: string, child: string): string {
@@ -316,7 +366,12 @@ function CreateProjectDialog({ api, close }: { api: ShellApi; close: () => void 
 export function openAddWorkspaceDialog(
   api: ShellApi,
   projectId?: string | null,
-  opts?: { initialPath?: string | null; initialMode?: ImportMode },
+  opts?: {
+    initialPath?: string | null;
+    initialMode?: ImportMode;
+    initialCloneUrl?: string | null;
+    initialCloneBranch?: string | null;
+  },
 ) {
   const t = api.t;
   api.overlays.dialog(
@@ -326,6 +381,8 @@ export function openAddWorkspaceDialog(
         projectId={projectId ?? null}
         initialPath={opts?.initialPath ?? null}
         initialMode={opts?.initialMode ?? "local"}
+        initialCloneUrl={opts?.initialCloneUrl ?? null}
+        initialCloneBranch={opts?.initialCloneBranch ?? null}
         close={close}
       />
     ),
@@ -336,17 +393,33 @@ export function openAddWorkspaceDialog(
   );
 }
 
+interface ActiveWorkspaceCloneState {
+  commandId: string;
+  targetPath: string;
+  hostKey: string;
+  hostName: string;
+  name: string;
+  label: string;
+  targetProjectId: string | null;
+  startedAt: number;
+  reconnecting: boolean;
+}
+
 function AddWorkspaceDialog({
   api,
   projectId,
   initialPath,
   initialMode,
+  initialCloneUrl,
+  initialCloneBranch,
   close,
 }: {
   api: ShellApi;
   projectId: string | null;
   initialPath: string | null;
   initialMode: ImportMode;
+  initialCloneUrl: string | null;
+  initialCloneBranch: string | null;
   close: () => void;
 }) {
   const t = useT();
@@ -405,15 +478,28 @@ function AddWorkspaceDialog({
   const [scanStrategy, setScanStrategy] = useState<ScanStrategy>("subs");
 
   // Mode 3: Clone GitHub / Git URL
-  const [cloneUrl, setCloneUrl] = useState("");
+  const [cloneUrl, setCloneUrl] = useState(initialCloneUrl ?? "");
   const [cloneParent, setCloneParent] = useState("");
-  const [cloneBranch, setCloneBranch] = useState("");
+  const [cloneBranch, setCloneBranch] = useState(initialCloneBranch ?? "");
   const [cloneDepth, setCloneDepth] = useState("");
+  const [cloneProtocol, setCloneProtocol] = useState<"https" | "ssh">("https");
   const [ghQuery, setGhQuery] = useState("");
   const [ghState, setGhState] = useState<{ loading: boolean; data: GitHubRepoListResult | null }>({
     loading: false,
     data: null,
   });
+  const [activeClone, setActiveClone] = useState<ActiveWorkspaceCloneState | null>(null);
+  const [cancellingClone, setCancellingClone] = useState(false);
+  const [fencedOpId, setFencedOpId] = useState<string | null>(null);
+  const [reconcilingFence, setReconcilingFence] = useState(false);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Mode 4: New empty folder / git init
   const [emptyParent, setEmptyParent] = useState("");
@@ -570,23 +656,60 @@ function AddWorkspaceDialog({
     setError(null);
   };
 
-  // Fetch GitHub repos lazily when switching to clone mode
+  // Fetch GitHub repos lazily (debounced) when switching to clone mode
   useEffect(() => {
     if (mode !== "clone" || !targetClient.githubRepos) return;
+    const ac = new AbortController();
     let cancelled = false;
-    setGhState((prev) => ({ loading: true, data: prev.data }));
-    void targetClient
-      .githubRepos({ ...(ghQuery.trim() ? { query: ghQuery.trim() } : {}), limit: 30 })
-      .then((res) => {
-        if (!cancelled) setGhState({ loading: false, data: res });
-      })
-      .catch(() => {
-        if (!cancelled) setGhState({ loading: false, data: { available: false, reason: "error", repos: [] } });
-      });
+    const trimmedQuery = ghQuery.trim();
+    const delayMs = trimmedQuery ? 220 : 0;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      setGhState((prev) => ({ loading: prev.data === null, data: prev.data }));
+      void targetClient
+        .githubRepos?.({ ...(trimmedQuery ? { query: trimmedQuery } : {}), limit: 40, signal: ac.signal })
+        .then((res) => {
+          if (!cancelled) setGhState({ loading: false, data: res });
+        })
+        .catch(() => {
+          if (!cancelled && !ac.signal.aborted) {
+            setGhState((prev) => ({
+              loading: false,
+              data: prev.data ?? { available: false, reason: "error", repos: [] },
+            }));
+          }
+        });
+    }, delayMs);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      ac.abort();
     };
   }, [mode, targetClient, ghQuery]);
+
+  // Recent parent directories on the selected Host for 1-click destination selection
+  const recentParentDirs = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const w of hostState.workspaces) {
+      if (w.archived || w.worktree) continue;
+      if (directory && directory.sourceForWorkspace(w.id)?.key !== resolvedHostKey) continue;
+      const parent = parentDirectoryOf(w.path);
+      if (!parent || seen.has(parent)) continue;
+      seen.add(parent);
+      out.push(parent);
+      if (out.length >= 4) break;
+    }
+    return out;
+  }, [directory, hostState.workspaces, resolvedHostKey]);
+
+  const activeBackgroundWorkspaceClones = useMemo(
+    () =>
+      Object.values(hostState.gitCloneProgress ?? {}).filter(
+        (ev) => ev.scope === "workspace" && isClonePhaseActive(ev.phase) && ev.commandId !== activeClone?.commandId,
+      ),
+    [activeClone?.commandId, hostState.gitCloneProgress],
+  );
 
   // Compute resolved items for batch/single registration or create
   const plannedLocalItems = useMemo<StagedFolder[]>(() => {
@@ -634,7 +757,14 @@ function AddWorkspaceDialog({
     return out;
   }, [scanResult, scanSelected, scanStrategy]);
 
-  const cloneParsed = useMemo(() => normalizeCloneUrl(cloneUrl), [cloneUrl]);
+  const cloneParsed = useMemo(() => normalizeGitCloneInput(cloneUrl), [cloneUrl]);
+  const selectedGhRepo = useMemo(
+    () =>
+      cloneParsed.slug
+        ? (ghState.data?.repos.find((r) => r.nameWithOwner.toLowerCase() === cloneParsed.slug) ?? null)
+        : null,
+    [cloneParsed.slug, ghState.data?.repos],
+  );
   const cloneTargetPath = useMemo(
     () => (cloneParent.trim() && cloneParsed.repoName ? joinHostPath(cloneParent, cloneParsed.repoName) : ""),
     [cloneParent, cloneParsed.repoName],
@@ -691,7 +821,7 @@ function AddWorkspaceDialog({
     if (mode === "scan") {
       return `${scanResult?.rootPath ?? scanRootPath} (${plannedScanItems.length})`;
     }
-    if (mode === "clone") return `${cloneParsed.url} → ${cloneTargetPath}`;
+    if (mode === "clone") return `${cloneParsed.displayUrl} → ${cloneTargetPath}`;
     return emptyTargetPath;
   }, [
     mode,
@@ -700,7 +830,7 @@ function AddWorkspaceDialog({
     scanResult,
     scanRootPath,
     plannedScanItems.length,
-    cloneParsed.url,
+    cloneParsed.displayUrl,
     cloneTargetPath,
     emptyTargetPath,
     t,
@@ -767,13 +897,20 @@ function AddWorkspaceDialog({
         return false;
       }
     } else if (mode === "clone") {
-      if (!cloneUrl.trim()) {
+      if (!cloneUrl.trim() || !cloneParsed.url) {
         setError(t("create.clone.urlRequired"));
         return false;
       }
       if (!cloneParent.trim()) {
         setError(t("create.ws.pathRequired"));
         return false;
+      }
+      if (cloneDepth.trim()) {
+        const parsedDepth = Number(cloneDepth.trim());
+        if (!Number.isInteger(parsedDepth) || parsedDepth < 1 || parsedDepth > 1000) {
+          setError(t("clone.depthInvalid"));
+          return false;
+        }
       }
     } else if (mode === "empty") {
       if (!emptyParent.trim() || !emptyFolderName.trim()) {
@@ -826,6 +963,191 @@ function AddWorkspaceDialog({
       projectId: createdProjId,
       groupKey: sharedKey,
     }).catch(() => {});
+  };
+
+  const maybeLinkRemoteProjectRef = useRef(maybeLinkRemoteProject);
+  maybeLinkRemoteProjectRef.current = maybeLinkRemoteProject;
+
+  const activeCloneProgress = useMemo(
+    () => findGitCloneProgress(hostState.gitCloneProgress, activeClone?.commandId),
+    [activeClone?.commandId, hostState.gitCloneProgress],
+  );
+  const activeCloneOp = useMemo(
+    () => (activeClone ? (hostState.worktreeOps?.find((op) => op.commandId === activeClone.commandId) ?? null) : null),
+    [activeClone, hostState.worktreeOps],
+  );
+
+  // Seamless SSE + status-poll recovery when the HTTP POST for `workspace.create` drops mid-clone (`transportUnknown`).
+  useEffect(() => {
+    if (!activeClone?.reconnecting) return;
+
+    const finalizeFromRecovery = (wsId: string | null, projId: string | null, finalPath: string) => {
+      void maybeLinkRemoteProjectRef.current(projId ?? activeClone.targetProjectId);
+      setActiveClone(null);
+      setCancellingClone(false);
+      setBusy(false);
+      setDone({
+        workspaceId: wsId,
+        name: activeClone.name,
+        path: finalPath,
+        hostName: activeClone.hostName,
+      });
+    };
+
+    if (activeCloneProgress?.phase === "completed" || activeCloneOp?.status === "completed") {
+      finalizeFromRecovery(
+        activeCloneProgress?.workspaceId ?? activeCloneOp?.workspaceId ?? null,
+        activeCloneProgress?.projectId ?? activeCloneOp?.projectId ?? null,
+        activeCloneProgress?.targetPath ?? activeCloneOp?.targetPath ?? activeClone.targetPath,
+      );
+      return;
+    }
+
+    if (activeCloneProgress?.phase === "cancelled") {
+      setActiveClone(null);
+      setCancellingClone(false);
+      setBusy(false);
+      setInfoNotice(t("clone.cancelledNotice"));
+      return;
+    }
+
+    if (activeCloneProgress?.phase === "failed" || activeCloneOp?.status === "failed") {
+      setActiveClone(null);
+      setCancellingClone(false);
+      setBusy(false);
+      setError(activeCloneProgress?.error || activeCloneOp?.error || t("clone.phase.failed"));
+      return;
+    }
+
+    if (activeCloneOp?.status === "unknown") {
+      setActiveClone(null);
+      setCancellingClone(false);
+      setBusy(false);
+      setFencedOpId(activeCloneOp.id);
+      setError(activeCloneOp.error || t("host.registrationUnknown"));
+      return;
+    }
+
+    let cancelled = false;
+    const pollClient = directory?.clientForHost?.(activeClone.hostKey) ?? api.host.client;
+    const poll = async () => {
+      if (cancelled || !mountedRef.current) return;
+      try {
+        const receipt = (await pollClient.getReceipt?.(activeClone.commandId).catch(() => null)) ?? null;
+        if (cancelled || !mountedRef.current) return;
+        if (receipt?.status === "accepted") {
+          finalizeFromRecovery(
+            receipt.result?.workspaceId ?? null,
+            receipt.result?.projectId ?? null,
+            activeClone.targetPath,
+          );
+          return;
+        }
+        if (receipt?.status === "rejected" && receipt.error?.code !== "outcome_unknown") {
+          setActiveClone(null);
+          setCancellingClone(false);
+          setBusy(false);
+          if (receipt.error?.code === "git_clone_cancelled") {
+            setInfoNotice(t("clone.cancelledNotice"));
+          } else {
+            if (receipt.error?.code === "worktree_destination_fenced" && receipt.result?.operationId) {
+              setFencedOpId(receipt.result.operationId);
+            }
+            setError(receipt.error?.message ?? t("clone.phase.failed"));
+          }
+          return;
+        }
+        const statusRes = await pollClient.gitCloneStatus?.().catch(() => null);
+        if (cancelled || !mountedRef.current || !statusRes) return;
+        const found = statusRes.operations.find((op) => op.commandId === activeClone.commandId);
+        if (found?.phase === "completed") {
+          finalizeFromRecovery(
+            found.workspaceId ?? null,
+            found.projectId ?? null,
+            found.targetPath ?? activeClone.targetPath,
+          );
+        } else if (found?.phase === "cancelled") {
+          setActiveClone(null);
+          setCancellingClone(false);
+          setBusy(false);
+          setInfoNotice(t("clone.cancelledNotice"));
+        } else if (found?.phase === "failed") {
+          setActiveClone(null);
+          setCancellingClone(false);
+          setBusy(false);
+          setError(found.error || t("clone.phase.failed"));
+        }
+      } catch {
+        // Keep waiting until Host reconnects or user cancels.
+      }
+    };
+
+    const timer = setInterval(() => void poll(), 2_500);
+    void poll();
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeClone, activeCloneOp, activeCloneProgress, api.host.client, directory, t]);
+
+  const handleCancelActiveClone = async () => {
+    if (!activeClone || cancellingClone) return;
+    setCancellingClone(true);
+    const cancelClient = directory?.clientForHost?.(activeClone.hostKey) ?? api.host.client;
+    try {
+      await cancelClient.cancelGitClone?.({
+        ...(activeCloneProgress?.operationId ? { operationId: activeCloneProgress.operationId } : {}),
+        commandId: activeClone.commandId,
+        hostKey: activeClone.hostKey,
+      });
+    } catch {
+      // If cancel RPC failed because Host is already gone, exit reconnecting state cleanly.
+      if (mountedRef.current && activeClone.reconnecting) {
+        setActiveClone(null);
+        setBusy(false);
+        setCancellingClone(false);
+      }
+    }
+  };
+
+  const handleRunCloneInBackground = () => {
+    if (!activeClone) return;
+    watchBackgroundWorkspaceClone(api, { commandId: activeClone.commandId, name: activeClone.name });
+    api.overlays.toast(t("clone.backgroundToast", { name: activeClone.name }), { kind: "info" });
+    close();
+  };
+
+  const handleReconcileFence = async () => {
+    if (!fencedOpId || reconcilingFence) return;
+    setReconcilingFence(true);
+    setError(null);
+    try {
+      const current = api.host.getState();
+      const selected = current.hostSources?.find((row) => row.key === resolvedHostKey);
+      const ref = selected?.reference ?? undefined;
+      const runner: Pick<typeof api.host, "command"> = directory
+        ? { command: (cmdType, cmdInput, id) => directory.commandOn(resolvedHostKey, cmdType, cmdInput, id, ref) }
+        : api.host;
+      const res = await runCommand(runner, "workspace.reconcile", { operationId: fencedOpId });
+      if (res.error) {
+        setError(res.error);
+        return;
+      }
+      setFencedOpId(null);
+      const wsId = res.receipt?.result?.workspaceId ?? null;
+      if (wsId) {
+        setDone({
+          workspaceId: wsId,
+          name: name.trim() || derivedName || workspaceNameFromPath(cloneTargetPath),
+          path: cloneTargetPath,
+          hostName,
+        });
+      } else {
+        api.overlays.toast(t("orch.reconciled"), { kind: "ok" });
+      }
+    } finally {
+      if (mountedRef.current) setReconcilingFence(false);
+    }
   };
 
   const submitRegistration = async () => {
@@ -903,30 +1225,90 @@ function AddWorkspaceDialog({
         setError(t("create.ws.pathRequired"));
         return;
       }
+      const trimmedDepth = cloneDepth.trim();
+      const explicitDepth = trimmedDepth ? Number(trimmedDepth) : undefined;
+      if (
+        mode === "clone" &&
+        trimmedDepth &&
+        (!Number.isInteger(explicitDepth) || (explicitDepth ?? 0) < 1 || (explicitDepth ?? 0) > 1000)
+      ) {
+        setError(t("clone.depthInvalid"));
+        return;
+      }
+      const effectiveBranch = cloneBranch.trim() || cloneParsed.branch || undefined;
+      const effectiveDepth = explicitDepth ?? cloneParsed.depth ?? undefined;
+      const resolvedName = name.trim() || derivedName || workspaceNameFromPath(targetPath);
+      const cmdId = newCommandId();
+
       setBusy(true);
       setError(null);
-      try {
-        const depthNum = Number.parseInt(cloneDepth.trim(), 10);
-        const res = await runCommand(targetRunner, "workspace.create", {
-          projectId: targetProjectId,
-          path: targetPath,
-          name: name.trim() || (mode === "clone" ? cloneParsed.repoName : emptyFolderName.trim()) || null,
-          mode:
-            mode === "clone"
-              ? {
-                  kind: "clone",
-                  url: cloneParsed.url,
-                  ...(cloneBranch.trim() ? { branch: cloneBranch.trim() } : {}),
-                  ...(Number.isFinite(depthNum) && depthNum > 0 ? { depth: depthNum } : {}),
-                }
-              : {
-                  kind: "empty",
-                  initGit: emptyInitGit,
-                  ...(emptyInitGit && emptyBranch.trim() ? { defaultBranch: emptyBranch.trim() } : {}),
-                },
+      setInfoNotice(null);
+      setFencedOpId(null);
+      setCancellingClone(false);
+      if (mode === "clone") {
+        setActiveClone({
+          commandId: cmdId,
+          targetPath,
+          hostKey: targetHost,
+          hostName: resolvedHostName,
+          name: resolvedName,
+          label: cloneParsed.slug ?? cloneParsed.displayUrl,
+          targetProjectId,
+          startedAt: Date.now(),
+          reconnecting: false,
         });
+      }
+
+      let handoffToRecovery = false;
+      try {
+        const res = await runCommand(
+          targetRunner,
+          "workspace.create",
+          {
+            projectId: targetProjectId,
+            path: targetPath,
+            name: name.trim() || (mode === "clone" ? cloneParsed.repoName : emptyFolderName.trim()) || null,
+            mode:
+              mode === "clone"
+                ? {
+                    kind: "clone",
+                    url: cloneParsed.url,
+                    ...(effectiveBranch ? { branch: effectiveBranch } : {}),
+                    ...(effectiveDepth ? { depth: effectiveDepth } : {}),
+                  }
+                : {
+                    kind: "empty",
+                    initGit: emptyInitGit,
+                    ...(emptyInitGit && emptyBranch.trim() ? { defaultBranch: emptyBranch.trim() } : {}),
+                  },
+          },
+          cmdId,
+        );
+        if (!mountedRef.current) return;
         if (res.transportUnknown) {
+          if (mode === "clone") {
+            handoffToRecovery = true;
+            setActiveClone((prev) => (prev && prev.commandId === cmdId ? { ...prev, reconnecting: true } : prev));
+            return;
+          }
           setError(t("host.registrationUnknown"));
+          return;
+        }
+        if (res.receipt?.error?.code === "git_clone_cancelled") {
+          setInfoNotice(t("clone.cancelledNotice"));
+          return;
+        }
+        if (res.receipt?.error?.code === "worktree_destination_fenced") {
+          const opIdFromErr =
+            res.receipt.result?.operationId ??
+            api.host
+              .getState()
+              .worktreeOps?.find(
+                (op) => op.kind === "workspace_create" && (op.status === "pending" || op.status === "unknown"),
+              )?.id ??
+            null;
+          setFencedOpId(opIdFromErr);
+          setError(res.error ?? t("clone.fencedHint"));
           return;
         }
         if (res.error || !res.receipt) {
@@ -936,14 +1318,19 @@ function AddWorkspaceDialog({
         const wsId = res.receipt.result?.workspaceId ?? null;
         const projId = res.receipt.result?.projectId ?? targetProjectId;
         await maybeLinkRemoteProject(projId);
+        if (!mountedRef.current) return;
         setDone({
           workspaceId: wsId,
-          name: name.trim() || derivedName || workspaceNameFromPath(targetPath),
+          name: resolvedName,
           path: targetPath,
           hostName: resolvedHostName,
         });
       } finally {
-        setBusy(false);
+        if (mountedRef.current && !handoffToRecovery) {
+          setActiveClone(null);
+          setCancellingClone(false);
+          setBusy(false);
+        }
       }
       return;
     }
@@ -1106,6 +1493,32 @@ function AddWorkspaceDialog({
     );
   }
 
+  if (activeClone) {
+    return (
+      <div className="wiz-form">
+        <WizardHead title={t("clone.progressTitle")} sub={t("clone.progressSub", { host: activeClone.hostName })} />
+        <div className="wiz-body">
+          <CloneProgressCard
+            progress={activeCloneProgress}
+            fallbackLabel={activeClone.label}
+            targetPath={activeClone.targetPath}
+            startedAt={activeClone.startedAt}
+            statusHint={activeClone.reconnecting ? t("clone.reconnecting", { host: activeClone.hostName }) : null}
+            cancelling={cancellingClone}
+            onCancel={() => void handleCancelActiveClone()}
+            onBackground={handleRunCloneInBackground}
+          />
+          <WizardFacts
+            items={[
+              { label: t("create.clone.destPreview"), value: activeClone.targetPath, mono: true },
+              { label: t("create.ws.hostLabel"), value: activeClone.hostName },
+            ]}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (pending) {
     return (
       <form
@@ -1206,9 +1619,11 @@ function AddWorkspaceDialog({
         : t("create.scan.stratSubsDesc");
   const trimmedLocalPath = path.trim();
   const resolvedLocalName = trimmedLocalPath ? workspaceNameFromPath(trimmedLocalPath) : "";
+  const effectiveCloneBranchPreview = cloneBranch.trim() || cloneParsed.branch;
+  const effectiveCloneDepthPreview = cloneDepth.trim() || (cloneParsed.depth ? String(cloneParsed.depth) : "");
   const cloneOptionsSummary = [
-    cloneBranch.trim() ? cloneBranch.trim() : null,
-    cloneDepth.trim() ? `depth ${cloneDepth.trim()}` : null,
+    effectiveCloneBranchPreview ? effectiveCloneBranchPreview : null,
+    effectiveCloneDepthPreview ? `depth ${effectiveCloneDepthPreview}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1273,6 +1688,25 @@ function AddWorkspaceDialog({
       {step === 0 ? (
         <WizardStep stepKey="folder">
           <WizardHead title={step1Heading.title} sub={step1Heading.sub} />
+
+          {activeBackgroundWorkspaceClones.length > 0 ? (
+            <div className="ws-bg-clones">
+              {activeBackgroundWorkspaceClones.map((bg) => (
+                <CloneProgressCard
+                  key={bg.operationId}
+                  compact
+                  progress={bg}
+                  fallbackTitle={t("clone.activeInBackground", { host: hostName })}
+                  onCancel={() =>
+                    void targetClient.cancelGitClone?.({
+                      operationId: bg.operationId,
+                      ...(bg.commandId ? { commandId: bg.commandId } : {}),
+                    })
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
 
           {multiHost ? (
             <div className="field">
@@ -1713,16 +2147,40 @@ function AddWorkspaceDialog({
                     <div className="gh-repo-picker">
                       <div className="ws-gh-head">
                         <span className="ws-sub-lbl">{t("create.clone.ghHeading")}</span>
-                        <input
-                          type="text"
-                          className="input sm ws-gh-search"
-                          value={ghQuery}
-                          placeholder={t("create.clone.searchGh")}
-                          onChange={(e) => setGhQuery(e.currentTarget.value)}
-                        />
+                        <div className="ws-gh-head-right">
+                          <fieldset className="seg ws-gh-proto" aria-label={t("clone.protocolLabel")}>
+                            <button
+                              type="button"
+                              aria-pressed={cloneProtocol === "https"}
+                              onClick={() => {
+                                setCloneProtocol("https");
+                                if (selectedGhRepo) setCloneUrl(selectedGhRepo.url);
+                              }}
+                            >
+                              HTTPS
+                            </button>
+                            <button
+                              type="button"
+                              aria-pressed={cloneProtocol === "ssh"}
+                              onClick={() => {
+                                setCloneProtocol("ssh");
+                                if (selectedGhRepo?.sshUrl) setCloneUrl(selectedGhRepo.sshUrl);
+                              }}
+                            >
+                              SSH
+                            </button>
+                          </fieldset>
+                          <input
+                            type="text"
+                            className="input sm ws-gh-search"
+                            value={ghQuery}
+                            placeholder={t("create.clone.searchGh")}
+                            onChange={(e) => setGhQuery(e.currentTarget.value)}
+                          />
+                        </div>
                       </div>
                       <div className="wiz-scroll">
-                        <WizardOptionGroup mode="radio" label={t("create.clone.url")}>
+                        <WizardOptionGroup mode="radio" label={t("create.clone.ghHeading")}>
                           {ghState.data.repos.slice(0, 12).map((repo) => (
                             <WizardOptionCard
                               key={repo.nameWithOwner}
@@ -1731,10 +2189,12 @@ function AddWorkspaceDialog({
                               title={repo.nameWithOwner}
                               description={repo.description ?? undefined}
                               badge={repo.isPrivate ? t("git.repoPrivate") : undefined}
+                              meta={repo.defaultBranch ?? undefined}
                               selected={cloneParsed.slug === repo.nameWithOwner.toLowerCase()}
                               onSelect={() => {
-                                setCloneUrl(repo.url);
-                                if (repo.defaultBranch && !cloneBranch) setCloneBranch(repo.defaultBranch);
+                                const nextUrl = cloneProtocol === "ssh" && repo.sshUrl ? repo.sshUrl : repo.url;
+                                setCloneUrl(nextUrl);
+                                setCloneBranch("");
                                 if (error) setError(null);
                               }}
                             />
@@ -1805,6 +2265,27 @@ function AddWorkspaceDialog({
                       placeholder={t("create.ws.pathPlaceholder")}
                     />
                   ) : null}
+                  {recentParentDirs.length > 0 ? (
+                    <div className="ws-recent-parents">
+                      <span className="ws-recent-lbl">{t("clone.recentParents")}</span>
+                      {recentParentDirs.map((dir) => (
+                        <button
+                          key={dir}
+                          type="button"
+                          className={`ws-recent-chip mono${cloneParent.trim() === dir ? " is-active" : ""}`}
+                          title={dir}
+                          onClick={() => {
+                            setCloneParent(dir);
+                            setRemoteBrowserSlot(null);
+                            if (error) setError(null);
+                          }}
+                        >
+                          <Icon name="folder" cls="xs" />
+                          <span className="ell">{compactDisplayPath(dir, 30)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
 
                 {cloneTargetPath ? (
@@ -1828,7 +2309,7 @@ function AddWorkspaceDialog({
                       <input
                         className="input mono"
                         value={cloneBranch}
-                        placeholder="main"
+                        placeholder={selectedGhRepo?.defaultBranch || cloneParsed.branch || "main"}
                         onChange={(e) => setCloneBranch(e.currentTarget.value)}
                       />
                     </label>
@@ -1836,9 +2317,13 @@ function AddWorkspaceDialog({
                       <span className="wiz-field-lbl">{t("create.clone.depth")}</span>
                       <input
                         className="input mono"
+                        inputMode="numeric"
                         value={cloneDepth}
-                        placeholder="1"
-                        onChange={(e) => setCloneDepth(e.currentTarget.value)}
+                        placeholder={cloneParsed.depth ? String(cloneParsed.depth) : "1"}
+                        onChange={(e) => {
+                          setCloneDepth(e.currentTarget.value);
+                          if (error) setError(null);
+                        }}
                       />
                     </label>
                   </div>
@@ -1905,6 +2390,27 @@ function AddWorkspaceDialog({
                       }}
                       placeholder={t("create.ws.pathPlaceholder")}
                     />
+                  ) : null}
+                  {recentParentDirs.length > 0 ? (
+                    <div className="ws-recent-parents">
+                      <span className="ws-recent-lbl">{t("clone.recentParents")}</span>
+                      {recentParentDirs.map((dir) => (
+                        <button
+                          key={dir}
+                          type="button"
+                          className={`ws-recent-chip mono${emptyParent.trim() === dir ? " is-active" : ""}`}
+                          title={dir}
+                          onClick={() => {
+                            setEmptyParent(dir);
+                            setRemoteBrowserSlot(null);
+                            if (error) setError(null);
+                          }}
+                        >
+                          <Icon name="folder" cls="xs" />
+                          <span className="ell">{compactDisplayPath(dir, 30)}</span>
+                        </button>
+                      ))}
+                    </div>
                   ) : null}
                 </div>
 
@@ -1973,7 +2479,7 @@ function AddWorkspaceDialog({
             <div className="ws-summary-copy">
               <b className="mono ell" title={summaryPathLabel}>
                 {mode === "clone"
-                  ? `${cloneParsed.url} → ${compactDisplayPath(cloneTargetPath, 34)}`
+                  ? `${cloneParsed.displayUrl} → ${compactDisplayPath(cloneTargetPath, 34)}`
                   : compactDisplayPath(summaryPathLabel, 48)}
               </b>
               <span className="ws-summary-host">
@@ -2072,6 +2578,30 @@ function AddWorkspaceDialog({
             <Icon name="shield" cls="sm" />
             <span>{step2Notice}</span>
           </div>
+
+          {infoNotice ? (
+            <div className="notice" role="status">
+              <Icon name="info" cls="sm" />
+              <span>{infoNotice}</span>
+            </div>
+          ) : null}
+
+          {fencedOpId ? (
+            <div className="ws-clone-fence-bar" role="alert">
+              <span>{t("clone.fencedHint")}</span>
+              <div className="acts">
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={reconcilingFence}
+                  onClick={() => void handleReconcileFence()}
+                >
+                  {reconcilingFence ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
+                  <span>{reconcilingFence ? t("clone.reconciling") : t("clone.reconcile")}</span>
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {error ? (
             <div className="notice err" role="alert">

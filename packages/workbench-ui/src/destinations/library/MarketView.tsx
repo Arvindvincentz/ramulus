@@ -1,4 +1,4 @@
-import { newCommandId } from "@ramulus/client";
+import { findGitCloneProgress, newCommandId } from "@ramulus/client";
 import {
   type ComposioStatus,
   type ExecutorId,
@@ -22,6 +22,7 @@ import { useHostResource } from "../../model/use-host-resource.ts";
 import { copyClientText, openExternalUrl } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
 import { useUi } from "../../state/ui-store.ts";
+import { CloneProgressCard } from "../../ui/CloneProgressCard.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { ServiceBrandIcon } from "../../ui/ServiceBrandIcon.tsx";
@@ -1835,6 +1836,31 @@ export function MarketView({
   const [selectedPluginNames, setSelectedPluginNames] = useState<Set<string>>(() => new Set());
 
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const gitCloneProgress = useHostTree((s) => s.gitCloneProgress);
+  const [activeCloneOp, setActiveCloneOp] = useState<{
+    id: string;
+    label: string;
+    kind: "skills" | "plugins";
+    startedAt: number;
+  } | null>(null);
+  const [cancellingCloneOp, setCancellingCloneOp] = useState(false);
+  const activeCloneAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeCloneAbortRef.current?.abort(), []);
+
+  const isLocalSourcePath = (src: string) =>
+    src.startsWith("/") ||
+    src.startsWith("./") ||
+    src.startsWith("../") ||
+    src.startsWith("~") ||
+    /^[A-Za-z]:\\/.test(src);
+
+  const cancelActiveCloneOp = () => {
+    if (!activeCloneOp || cancellingCloneOp) return;
+    setCancellingCloneOp(true);
+    activeCloneAbortRef.current?.abort();
+    void host.client.cancelGitClone?.({ operationId: activeCloneOp.id }).catch(() => {});
+  };
 
   // Custom Git / GitHub / Local folder probe panel for Skills
   const [showSourceBar, setShowSourceBar] = useState(false);
@@ -2003,19 +2029,28 @@ export function MarketView({
     resolvedSubpath?: string | null,
   ): Promise<boolean> => {
     if (!host.client.librarySkillsInstall) return false;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeCloneAbortRef.current = ac;
     setInstallingId(item.id);
+    setCancellingCloneOp(false);
+    setActiveCloneOp({ id: opId, label: item.repo, kind: "skills", startedAt: Date.now() });
     try {
       const sub = resolvedSubpath ?? item.subpath;
       const source = sub
         ? `https://github.com/${item.repo}/tree/${item.ref || "main"}/${sub}`
         : `${item.repo}@${item.ref || "main"}`;
       const targets = toTargetPayload(execs);
-      const res = await host.client.librarySkillsInstall({
-        source,
-        ...(sub ? { subpaths: [sub] } : {}),
-        skillName: item.skillId ?? item.name,
-        ...(targets ? { targets } : {}),
-      });
+      const res = await host.client.librarySkillsInstall(
+        {
+          source,
+          ...(sub ? { subpaths: [sub] } : {}),
+          skillName: item.skillId ?? item.name,
+          ...(targets ? { targets } : {}),
+          operationId: opId,
+        },
+        ac.signal,
+      );
       if (res.installed.length > 0) {
         void bindInstalledToCompanions(res.installed.map((i) => i.entryId));
         api.overlays.toast(t("library.market.installedToast", { name: res.installed.map((i) => i.name).join(", ") }), {
@@ -2027,10 +2062,17 @@ export function MarketView({
       api.overlays.toast(t("library.market.alreadyInstalled", { name: item.name }), { kind: "info" });
       return false;
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
       return false;
     } finally {
+      if (activeCloneAbortRef.current === ac) activeCloneAbortRef.current = null;
       setInstallingId(null);
+      setActiveCloneOp(null);
+      setCancellingCloneOp(false);
     }
   };
 
@@ -2097,32 +2139,56 @@ export function MarketView({
   const runSkillProbe = async (raw: string) => {
     const src = raw.trim();
     if (!src || !host.client.librarySkillsProbe) return;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeCloneAbortRef.current = ac;
     setProbing(true);
+    setCancellingCloneOp(false);
     setProbeResult(null);
+    if (!isLocalSourcePath(src)) setActiveCloneOp({ id: opId, label: src, kind: "skills", startedAt: Date.now() });
     try {
-      const res = await host.client.librarySkillsProbe(src);
+      const res = await host.client.librarySkillsProbe(src, { operationId: opId, signal: ac.signal });
       setProbeResult(res);
       setSelectedSubpaths(new Set(res.candidates.filter((c) => !c.alreadyInstalledEntryId).map((c) => c.subpath)));
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeCloneAbortRef.current === ac) activeCloneAbortRef.current = null;
       setProbing(false);
+      setActiveCloneOp(null);
+      setCancellingCloneOp(false);
     }
   };
 
   const installProbedSkills = async () => {
     if (!host.client.librarySkillsInstall || !probeResult || selectedSubpaths.size === 0) return;
+    const src = (sourceInput || query).trim();
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeCloneAbortRef.current = ac;
     setInstallingId("probe");
+    setCancellingCloneOp(false);
+    if (!isLocalSourcePath(src)) {
+      setActiveCloneOp({ id: opId, label: probeResult.label || src, kind: "skills", startedAt: Date.now() });
+    }
     try {
       const targets = toTargetPayload([...selectedTargets]);
-      const res = await host.client.librarySkillsInstall({
-        source: (sourceInput || query).trim(),
-        subpaths: [...selectedSubpaths],
-        replaceExisting: true,
-        coexistOnConflict: true,
-        ...(probeResult.sourceKind === "local_dir" && linkLocalDir ? { linkLocal: true } : {}),
-        ...(targets ? { targets } : {}),
-      });
+      const res = await host.client.librarySkillsInstall(
+        {
+          source: src,
+          subpaths: [...selectedSubpaths],
+          replaceExisting: true,
+          coexistOnConflict: true,
+          ...(probeResult.sourceKind === "local_dir" && linkLocalDir ? { linkLocal: true } : {}),
+          ...(targets ? { targets } : {}),
+          operationId: opId,
+        },
+        ac.signal,
+      );
       if (res.installed.length > 0) {
         void bindInstalledToCompanions(res.installed.map((i) => i.entryId));
       }
@@ -2132,60 +2198,107 @@ export function MarketView({
       setShowSourceBar(false);
       onAfterInstall();
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeCloneAbortRef.current === ac) activeCloneAbortRef.current = null;
       setInstallingId(null);
+      setActiveCloneOp(null);
+      setCancellingCloneOp(false);
     }
   };
 
   const runPluginProbe = async (raw: string) => {
     const src = raw.trim();
     if (!src || !host.client.libraryPluginsProbe) return;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeCloneAbortRef.current = ac;
     setProbingPlugin(true);
+    setCancellingCloneOp(false);
     setPluginProbe(null);
+    if (!isLocalSourcePath(src)) setActiveCloneOp({ id: opId, label: src, kind: "plugins", startedAt: Date.now() });
     try {
-      const res = await host.client.libraryPluginsProbe(src);
+      const res = await host.client.libraryPluginsProbe(src, { operationId: opId, signal: ac.signal });
       setPluginProbe(res);
       setSelectedPluginNames(new Set(res.candidates.filter((c) => !c.alreadyInstalled).map((c) => c.name)));
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeCloneAbortRef.current === ac) activeCloneAbortRef.current = null;
       setProbingPlugin(false);
+      setActiveCloneOp(null);
+      setCancellingCloneOp(false);
     }
   };
 
   const installPluginItem = async (item: MarketPluginItem, execs?: ExecutorId[]): Promise<boolean> => {
     if (!host.client.libraryPluginsInstall) return false;
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeCloneAbortRef.current = ac;
     setInstallingId(item.id);
+    setCancellingCloneOp(false);
+    setActiveCloneOp({ id: opId, label: item.source, kind: "plugins", startedAt: Date.now() });
     try {
       const executors = execs ?? [...selectedTargets];
-      const res = await host.client.libraryPluginsInstall({
-        source: item.source,
-        ...(executors.length > 0 ? { executors } : {}),
-      });
+      const res = await host.client.libraryPluginsInstall(
+        {
+          source: item.source,
+          ...(executors.length > 0 ? { executors } : {}),
+          operationId: opId,
+        },
+        ac.signal,
+      );
       api.overlays.toast(t("library.plugins.installed", { name: res.installed[0]?.name ?? item.name }), { kind: "ok" });
       onAfterInstall();
       void loadPluginsMarket();
       return true;
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
       return false;
     } finally {
+      if (activeCloneAbortRef.current === ac) activeCloneAbortRef.current = null;
       setInstallingId(null);
+      setActiveCloneOp(null);
+      setCancellingCloneOp(false);
     }
   };
 
   const installProbedPlugins = async () => {
     if (!host.client.libraryPluginsInstall || !pluginProbe || selectedPluginNames.size === 0) return;
+    const src = (pluginSourceInput || query).trim();
+    const opId = `gitcl-${newCommandId()}`;
+    const ac = new AbortController();
+    activeCloneAbortRef.current = ac;
     setInstallingId("plugin-probe");
+    setCancellingCloneOp(false);
+    if (!isLocalSourcePath(src)) {
+      setActiveCloneOp({ id: opId, label: pluginProbe.label || src, kind: "plugins", startedAt: Date.now() });
+    }
     try {
       const executors = [...selectedTargets];
-      const res = await host.client.libraryPluginsInstall({
-        source: (pluginSourceInput || query).trim(),
-        names: [...selectedPluginNames],
-        ...(executors.length > 0 ? { executors } : {}),
-        replaceExisting: true,
-      });
+      const res = await host.client.libraryPluginsInstall(
+        {
+          source: src,
+          names: [...selectedPluginNames],
+          ...(executors.length > 0 ? { executors } : {}),
+          replaceExisting: true,
+          operationId: opId,
+        },
+        ac.signal,
+      );
       api.overlays.toast(
         t("library.plugins.installed", { name: res.installed.map((p) => p.name).join(", ") || pluginProbe.label }),
         { kind: "ok" },
@@ -2196,11 +2309,20 @@ export function MarketView({
       onAfterInstall();
       void loadPluginsMarket();
     } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      if (ac.signal.aborted) {
+        api.overlays.toast(t("clone.cancelledNotice"), { kind: "info" });
+      } else {
+        api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
+      }
     } finally {
+      if (activeCloneAbortRef.current === ac) activeCloneAbortRef.current = null;
       setInstallingId(null);
+      setActiveCloneOp(null);
+      setCancellingCloneOp(false);
     }
   };
+
+  const activeMarketCloneProgress = findGitCloneProgress(gitCloneProgress, activeCloneOp?.id);
 
   const jumpToSection = (sec: "skills" | "mcp" | "plugins" | "connectors") => {
     api.ui.getState().set((s) => ({ filter: { ...s.filter, "library:sec": sec } }));
@@ -2611,6 +2733,19 @@ export function MarketView({
             })}
           </div>
         </section>
+      ) : null}
+
+      {/* Live Git clone progress banner for Skills / Plugins probe & install */}
+      {activeCloneOp && activeCloneOp.kind === kind ? (
+        <CloneProgressCard
+          compact
+          progress={activeMarketCloneProgress}
+          fallbackLabel={activeCloneOp.label}
+          fallbackTitle={t("clone.libraryWorking")}
+          startedAt={activeCloneOp.startedAt}
+          cancelling={cancellingCloneOp}
+          onCancel={cancelActiveCloneOp}
+        />
       ) : null}
 
       {/* Optional inline Git / GitHub / Local Folder probe bar for Skills */}

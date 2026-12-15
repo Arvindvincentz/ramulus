@@ -44,6 +44,7 @@ import {
   type DeviceGrant,
   type ExecutorId,
   type ExecutorInfo,
+  type GitCloneProgressEvent,
   type GraphDag,
   type GraphImpact,
   type GraphLineage,
@@ -823,6 +824,7 @@ export function createHostDirectoryStore(
   const memoReports = createMemo<AgentReport[]>();
   const memoCrossQuestions = createMemo<CrossAgentQuestion[]>();
   const memoWorktreeOps = createMemo<NonNullable<HostState["worktreeOps"]>>();
+  const memoGitCloneProgress = createMemo<Readonly<Record<string, GitCloneProgressEvent>>>();
   const memoCompanions = createMemo<readonly CompanionSummary[]>();
   const memoCompanionsByHost = createMemo<Readonly<Record<string, readonly CompanionSummary[]>>>();
   const memoCapacityByHost = createMemo<Readonly<Record<string, HostCapacitySnapshot | null>>>();
@@ -1848,6 +1850,30 @@ export function createHostDirectoryStore(
       many.map((s) => s.worktreeOps),
       () => (only ? (only.worktreeOps ?? []) : many.flatMap((s) => s.worktreeOps ?? [])),
     );
+    const gitCloneProgress = memoGitCloneProgress(
+      many.map((s) => s.gitCloneProgress),
+      () => {
+        if (only) return only.gitCloneProgress ?? {};
+        const merged: Record<string, GitCloneProgressEvent> = {};
+        for (let i = 0; i < many.length; i++) {
+          const entry = values[i];
+          const s = many[i];
+          if (!s?.gitCloneProgress) continue;
+          const src = entry ? sourceId(entry.store.getState(), entry.binding) : null;
+          for (const [opId, ev] of Object.entries(s.gitCloneProgress)) {
+            merged[opId] =
+              src && ev.scope === "workspace"
+                ? {
+                    ...ev,
+                    ...(ev.workspaceId ? { workspaceId: scoped(src, ev.workspaceId) } : {}),
+                    ...(ev.projectId ? { projectId: scoped(src, ev.projectId) } : {}),
+                  }
+                : ev;
+          }
+        }
+        return merged;
+      },
+    );
     const companions = memoCompanions(
       many.map((s) => s.companions),
       () => (only ? only.companions : many.flatMap((s) => s.companions)),
@@ -2127,6 +2153,7 @@ export function createHostDirectoryStore(
       reports,
       crossQuestions,
       worktreeOps,
+      gitCloneProgress,
       peerHosts,
       companionDefaults: base.companionDefaults ?? null,
       companions,
@@ -6508,13 +6535,13 @@ export function createHostDirectoryStore(
       }
       return target.store.client.librarySkillsMarketPreview(input, signal);
     },
-    async librarySkillsProbe(source, signal) {
+    async librarySkillsProbe(source, options) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
       if (!target.store.client.librarySkillsProbe) {
         throw new HostRequestError(404, "skills_probe_unavailable", "Skill source probing is unavailable on this Host");
       }
-      return target.store.client.librarySkillsProbe(source, signal);
+      return target.store.client.librarySkillsProbe(source, options);
     },
     async librarySkillsInstall(input, signal) {
       const target = activePrimaryEntry();
@@ -6638,13 +6665,13 @@ export function createHostDirectoryStore(
       if (!target?.store.client.libraryPluginsMarket) return [];
       return target.store.client.libraryPluginsMarket(signal);
     },
-    async libraryPluginsProbe(source, signal) {
+    async libraryPluginsProbe(source, options) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
       if (!target.store.client.libraryPluginsProbe) {
         throw new HostRequestError(404, "plugins_unavailable", "Plugin bundles are unavailable on this Host");
       }
-      return target.store.client.libraryPluginsProbe(source, signal);
+      return target.store.client.libraryPluginsProbe(source, options);
     },
     async libraryPluginsInstall(input, signal) {
       const target = activePrimaryEntry();
@@ -6654,13 +6681,13 @@ export function createHostDirectoryStore(
       }
       return target.store.client.libraryPluginsInstall(input, signal);
     },
-    async libraryPluginUpdate(name, signal) {
+    async libraryPluginUpdate(name, options) {
       const target = activePrimaryEntry();
       if (!target) throw new HostRequestError(503, "host_disconnected", "No connected Host is currently available");
       if (!target.store.client.libraryPluginUpdate) {
         throw new HostRequestError(404, "plugins_unavailable", "Plugin bundles are unavailable on this Host");
       }
-      return target.store.client.libraryPluginUpdate(name, signal);
+      return target.store.client.libraryPluginUpdate(name, options);
     },
     async libraryPluginToggle(name, disabled, signal) {
       const target = activePrimaryEntry();
@@ -6805,6 +6832,16 @@ export function createHostDirectoryStore(
         return { available: false, reason: "unsupported", repos: [] };
       }
       return target.store.client.githubRepos(opts);
+    },
+    async gitCloneStatus(signal) {
+      const target = activePrimaryEntry();
+      if (!target?.store.client.gitCloneStatus) return { operations: [] };
+      return target.store.client.gitCloneStatus(signal);
+    },
+    async cancelGitClone(input, signal) {
+      const target = input.hostKey ? entries.get(input.hostKey) : activePrimaryEntry();
+      if (!target?.store.client.cancelGitClone) return { cancelled: false };
+      return target.store.client.cancelGitClone(input, signal);
     },
     async workspaceLocate(path, options) {
       const signal = options instanceof AbortSignal ? options : options?.signal;

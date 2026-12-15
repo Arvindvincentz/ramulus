@@ -1,6 +1,6 @@
 // Host composition: storage, vault, profiles, auth sessions, executors, built-in engine, runtime, terminals and access.
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
   findAgentBinary,
@@ -67,7 +67,7 @@ import { LibraryPluginService } from "./application/library/plugins.ts";
 import { SkillStoreService } from "./application/library/skill-store.ts";
 import { SkillsSourceService } from "./application/library/skills-source.ts";
 import { NotificationService, type RecordNotificationInput } from "./application/notifications.ts";
-import type { WorkspaceDirectory } from "./application/ports.ts";
+import type { GitCloneRunner, WorkspaceDirectory } from "./application/ports.ts";
 import { Scheduler, type SchedulerOptions } from "./application/scheduling/scheduler.ts";
 import { UsageAnalyticsService } from "./application/usage.ts";
 import { WorktreeService } from "./application/worktree.ts";
@@ -123,10 +123,12 @@ import type { EdgeSynthesizeFn } from "./voice/tts-service.ts";
 import { invalidateChangesCache } from "./workspace/changes-cache.ts";
 import { CheckpointService } from "./workspace/checkpoints.ts";
 import { createWorkspaceMetadataCache, resolveWorkspaceDirectory } from "./workspace/directory.ts";
+import { GitCloneTracker, runGitClone } from "./workspace/git-clone.ts";
 import { GitHubAvatarService } from "./workspace/github-avatar.ts";
 import { type ResolveHostFn, SiteIconService } from "./workspace/site-icon.ts";
 import { Terminals } from "./workspace/terminals.ts";
 import { WorkspaceChangesWatcher } from "./workspace/watcher.ts";
+import { probeGhCli } from "./workspace/worktree.ts";
 
 export const HOST_VERSION = process.env.RAMULUS_RELEASE_VERSION ?? "0.0.1";
 const EVENTS_KEPT = 20_000;
@@ -203,6 +205,7 @@ export interface HostInstance {
   onLibrarySkillSaved: (entryId: string) => void;
   onLibrarySkillRemoved: (entry: import("@ramulus/core").LibraryEntry, putBack: boolean) => void;
   worktrees: WorktreeService;
+  gitClones: GitCloneTracker;
   peers: PeerHostManager;
   orchestration: OrchestrationService;
   setBoundPort(port: number): void;
@@ -718,6 +721,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const checkpoints = new CheckpointService(db, config.dataDir, options.runtime?.now);
   const githubAvatars = new GitHubAvatarService({
     dataDir: config.dataDir,
+    getEnv: getRuntimeEnv,
     ...(options.githubAvatarFetch ? { fetch: options.githubAvatarFetch } : {}),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
@@ -987,6 +991,17 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     skillStore,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
+  const gitClones = new GitCloneTracker({
+    emit: (ev) => repo.delta(ev),
+    ...(options.runtime?.now ? { now: options.runtime.now } : {}),
+  });
+  const cloneRepo: GitCloneRunner = (cloneOptions) =>
+    runGitClone({
+      ...cloneOptions,
+      isGhAuthenticated: async () =>
+        (await probeGhCli(tmpdir(), cloneOptions.signal ? { signal: cloneOptions.signal } : undefined)).status ===
+        "ready",
+    });
   const libraryPlugins = new LibraryPluginService({
     repo,
     skillStore,
@@ -994,6 +1009,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     home: nativeSyncHome,
     env: nativeSyncEnv,
     checkPath: nativeSyncCheckPath,
+    gitClones,
+    cloneRepo,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const nativeSync = new NativeSyncService({
@@ -1053,7 +1070,14 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   const mcpMarket = new McpMarketService(repo);
-  const skillsSource = new SkillsSourceService(repo, options.runtime?.now, getRuntimeEnv, skillStore);
+  const skillsSource = new SkillsSourceService(
+    repo,
+    options.runtime?.now,
+    getRuntimeEnv,
+    skillStore,
+    gitClones,
+    cloneRepo,
+  );
   if (!process.env.VITEST) {
     skillsSource.startUpdateScheduler(onLibraryChanged);
   }
@@ -1445,6 +1469,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     revokeAgentSession: (agentId) => agentAccess.revokeSession(agentId),
     reserveTurnOrder: (agentId, turnId, order) => runtime.reserveTurnOrder(agentId, turnId, order),
     getEnv: getRuntimeEnv,
+    gitClones,
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
   });
   worktreesRef = worktrees;
@@ -2385,6 +2410,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     onLibrarySkillSaved,
     onLibrarySkillRemoved,
     worktrees,
+    gitClones,
     peers,
     orchestration,
     setBoundPort: (port) => {
@@ -2781,6 +2807,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       clearInterval(memoryPressureTimer);
       if (linkedFileWatcher) clearInterval(linkedFileWatcher);
       skillsSource.stop();
+      libraryPlugins.stop();
+      gitClones.cancelAll();
       await dataPortability.stopScheduler();
       unsubscribeNotificationFeed();
       unsubscribeCacheSync();

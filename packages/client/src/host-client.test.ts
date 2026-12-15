@@ -1826,4 +1826,126 @@ describe("media streaming tickets, range previews, and image thumbnails", () => 
       /Incomplete thumbnail received/,
     );
   });
+
+  it("extends timeout budgets and sets x-ramulus-long-op for clone commands and library Git routes, and decodes git_clone SSE", async () => {
+    const abortTimeouts: number[] = [];
+    const cmdTimeouts: number[] = [];
+    const seenHeaders: Array<{ url: string; longOp: string | null; body?: string }> = [];
+    const abortTimeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      abortTimeouts.push(ms);
+      return new AbortController().signal;
+    });
+    const origSetTimeout = globalThis.setTimeout;
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: TimerHandler, ms?: number) => {
+      if (typeof ms === "number" && ms >= 10_000) cmdTimeouts.push(ms);
+      return origSetTimeout(fn, ms);
+    }) as typeof setTimeout);
+    try {
+      const client = createHostClient({
+        baseUrl: "http://host",
+        requestTimeoutMs: 30_000,
+        fetch: async (input, init) => {
+          const url = String(input);
+          const headers = new Headers(init?.headers);
+          seenHeaders.push({
+            url,
+            longOp: headers.get("x-ramulus-long-op"),
+            ...(typeof init?.body === "string" ? { body: init.body } : {}),
+          });
+          if (url.endsWith("/api/commands")) {
+            const parsed = JSON.parse(String(init?.body ?? "{}")) as { commandId?: string };
+            return Response.json({ ...receipt, commandId: parsed.commandId ?? receipt.commandId });
+          }
+          if (url.includes("/api/library/skills/probe")) {
+            return Response.json({
+              sourceKind: "github",
+              label: "acme/skills",
+              repo: "acme/skills",
+              ref: "main",
+              commit: null,
+              candidates: [],
+            });
+          }
+          if (url.includes("/api/git/clone/status")) {
+            return Response.json({ operations: [] });
+          }
+          if (url.includes("/api/git/clone/cancel")) {
+            return Response.json({ cancelled: true });
+          }
+          if (url.includes("/api/events")) {
+            const payload = JSON.stringify({
+              type: "git.clone.progress",
+              operationId: "op-clone-1",
+              commandId: "cmd-clone-1",
+              scope: "workspace",
+              label: "acme/web",
+              targetPath: "/tmp/web",
+              phase: "receiving",
+              percent: 58,
+              stagePercent: 50,
+              current: 500,
+              total: 1000,
+              transferred: "12.40 MiB",
+              speed: "4.20 MiB/s",
+              detail: "Receiving objects",
+              startedAt: 1000,
+              updatedAt: 2000,
+            });
+            return new Response(`event: git_clone\ndata: ${payload}\n\n`, {
+              headers: { "content-type": "text/event-stream" },
+            });
+          }
+          return new Response(null, { status: 404 });
+        },
+      });
+
+      // Normal command uses default 30s timeout and no x-ramulus-long-op header.
+      await client.command("workspace.add", { projectId: null, path: "/tmp/a", name: "a" });
+      expect(cmdTimeouts.at(-1)).toBe(30_000);
+      expect(seenHeaders.at(-1)?.longOp).toBeNull();
+
+      // workspace.create in clone mode uses 15-minute budget + x-ramulus-long-op: 1.
+      await client.command("workspace.create", {
+        projectId: null,
+        path: "/tmp/web",
+        name: "web",
+        mode: { kind: "clone", url: "https://github.com/acme/web.git" },
+      });
+      expect(cmdTimeouts.at(-1)).toBe(15 * 60_000);
+      expect(seenHeaders.at(-1)?.longOp).toBe("1");
+
+      // Library Git probe uses 5-minute budget + x-ramulus-long-op: 1 + operationId in body.
+      await client.librarySkillsProbe?.("acme/skills", { operationId: "op-skill-1" });
+      expect(abortTimeouts.at(-1)).toBe(5 * 60_000);
+      expect(seenHeaders.at(-1)?.longOp).toBe("1");
+      expect(JSON.parse(seenHeaders.at(-1)?.body ?? "{}")).toMatchObject({
+        source: "acme/skills",
+        operationId: "op-skill-1",
+      });
+
+      // Status and cancel endpoints round-trip cleanly.
+      expect(await client.gitCloneStatus?.()).toEqual({ operations: [] });
+      expect(await client.cancelGitClone?.({ operationId: "op-clone-1" })).toEqual({ cancelled: true });
+
+      // SSE event: git_clone decodes into GitCloneProgressEvent.
+      const events = [];
+      for await (const ev of client.observe(0, new AbortController().signal)) {
+        events.push(ev);
+      }
+      expect(events).toEqual([
+        expect.objectContaining({
+          type: "git.clone.progress",
+          operationId: "op-clone-1",
+          commandId: "cmd-clone-1",
+          phase: "receiving",
+          percent: 58,
+          transferred: "12.40 MiB",
+          speed: "4.20 MiB/s",
+        }),
+      ]);
+    } finally {
+      abortTimeoutSpy.mockRestore();
+      setTimeoutSpy.mockRestore();
+    }
+  });
 });

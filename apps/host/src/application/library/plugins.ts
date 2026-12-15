@@ -33,13 +33,27 @@ import {
   type LibraryTarget,
   libraryHookEventFromNative,
   type MarketPluginItem,
+  normalizeGitCloneInput,
 } from "@ramulus/core";
 import { parseFrontmatter } from "@ramulus/profile";
 import { newId } from "../../util/ids.ts";
-import type { CommandStore } from "../ports.ts";
+import { expandHomePath } from "../../util/paths.ts";
+import type { GitCloneTracker } from "../../workspace/git-clone.ts";
+import type { CommandStore, GitCloneRunner } from "../ports.ts";
 import { copySkillDirFiltered, extractSkillMetadataFromDir, type SkillStoreService } from "./skill-store.ts";
 
 const execFileAsync = promisify(execFile);
+const PLUGIN_PROBE_CACHE_TTL_MS = 15 * 60_000;
+const MAX_PLUGIN_PROBE_CACHE_ENTRIES = 12;
+
+interface PluginProbeCacheEntry {
+  dir: string;
+  repo: string | null;
+  ref: string | null;
+  commit: string | null;
+  subpath: string;
+  expiresAt: number;
+}
 
 const CURATED_MARKET_PLUGINS: readonly Omit<MarketPluginItem, "installed">[] = [
   {
@@ -390,6 +404,9 @@ export class LibraryPluginService {
   readonly #env: NodeJS.ProcessEnv;
   readonly #checkPath: boolean;
   readonly #now: () => number;
+  readonly #gitClones: GitCloneTracker | null;
+  readonly #cloneRepo: GitCloneRunner | null;
+  readonly #probeCache = new Map<string, PluginProbeCacheEntry>();
 
   constructor(options: {
     repo: CommandStore;
@@ -399,6 +416,8 @@ export class LibraryPluginService {
     env?: NodeJS.ProcessEnv;
     checkPath?: boolean;
     now?: () => number;
+    gitClones?: GitCloneTracker | null;
+    cloneRepo?: GitCloneRunner | null;
   }) {
     this.#repo = options.repo;
     this.#skillStore = options.skillStore;
@@ -409,6 +428,32 @@ export class LibraryPluginService {
     this.#env = options.env ?? process.env;
     this.#checkPath = options.checkPath ?? options.home === undefined;
     this.#now = options.now ?? (() => Date.now());
+    this.#gitClones = options.gitClones ?? null;
+    this.#cloneRepo = options.cloneRepo ?? null;
+  }
+
+  #pruneProbeCache(): void {
+    const now = this.#now();
+    for (const [key, entry] of this.#probeCache) {
+      if (entry.expiresAt <= now || !existsSync(entry.dir)) {
+        rmSync(entry.dir, { recursive: true, force: true });
+        this.#probeCache.delete(key);
+      }
+    }
+    while (this.#probeCache.size > MAX_PLUGIN_PROBE_CACHE_ENTRIES) {
+      const oldestKey = this.#probeCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.#probeCache.get(oldestKey);
+      if (oldest) rmSync(oldest.dir, { recursive: true, force: true });
+      this.#probeCache.delete(oldestKey);
+    }
+  }
+
+  stop(): void {
+    for (const entry of this.#probeCache.values()) {
+      rmSync(entry.dir, { recursive: true, force: true });
+    }
+    this.#probeCache.clear();
   }
 
   #readRegistry(): LibraryPluginEntry[] {
@@ -471,7 +516,7 @@ export class LibraryPluginService {
   } {
     const input = raw.trim();
     if (input.startsWith("/") || input.startsWith("./") || input.startsWith("../") || input.startsWith("~")) {
-      return { kind: "local", localPath: resolve(input), url: null, repo: null, ref: "", subpath: "" };
+      return { kind: "local", localPath: expandHomePath(input), url: null, repo: null, ref: "", subpath: "" };
     }
     const ghUrl =
       /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:\/(?:tree|blob)\/([^/]+)(?:\/(.+))?)?\/?$/i.exec(
@@ -504,7 +549,10 @@ export class LibraryPluginService {
     return { kind: "local", localPath: resolve(input), url: null, repo: null, ref: "", subpath: "" };
   }
 
-  async #fetchSourceDir(rawSource: string): Promise<{
+  async #fetchSourceDir(
+    rawSource: string,
+    options: { skipCache?: boolean; operationId?: string | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<{
     rootDir: string;
     cleanup: () => void;
     repo: string | null;
@@ -526,6 +574,31 @@ export class LibraryPluginService {
         subpath: "",
       };
     }
+
+    this.#pruneProbeCache();
+    const cacheKey = `${parsed.kind}:${parsed.repo ?? parsed.url}@${parsed.ref}:${parsed.subpath}`;
+    if (!options.skipCache) {
+      const hit = this.#probeCache.get(cacheKey);
+      if (hit && hit.expiresAt > this.#now() && existsSync(hit.dir)) {
+        if (options.operationId && this.#gitClones) {
+          const cachedHandle = this.#gitClones.begin({
+            operationId: options.operationId,
+            scope: "library_plugin",
+            label: parsed.repo ?? parsed.url ?? rawSource,
+          });
+          cachedHandle.complete();
+        }
+        return {
+          rootDir: hit.dir,
+          cleanup: () => {},
+          repo: hit.repo,
+          ref: hit.ref,
+          commit: hit.commit,
+          subpath: hit.subpath,
+        };
+      }
+    }
+
     const dir = mkdtempSync(join(tmpdir(), "ramulus-plugin-clone-"));
     const cleanEnv: NodeJS.ProcessEnv = { ...this.#env, GIT_TERMINAL_PROMPT: "0" };
     for (const k of Object.keys(cleanEnv)) {
@@ -534,33 +607,66 @@ export class LibraryPluginService {
     const cloneUrl = parsed.url;
     if (!cloneUrl) throw new Error("Plugin source URL is missing");
     const flags = ["-c", "core.hooksPath=/dev/null", "-c", "core.symlinks=false"];
+    const handle =
+      options.operationId && this.#gitClones
+        ? this.#gitClones.begin({
+            operationId: options.operationId,
+            scope: "library_plugin",
+            label: parsed.repo ?? cloneUrl,
+            targetPath: null,
+            externalSignal: options.signal,
+          })
+        : null;
     try {
-      await execFileAsync(
-        "git",
-        [...flags, "clone", "--depth", "1", ...(parsed.ref ? ["--branch", parsed.ref] : []), cloneUrl, dir],
-        { env: cleanEnv, timeout: 60_000 },
-      ).catch(async () => {
-        rmSync(dir, { recursive: true, force: true });
-        mkdirSync(dir, { recursive: true });
-        await execFileAsync("git", [...flags, "clone", "--depth", "1", cloneUrl, dir], {
-          env: cleanEnv,
-          timeout: 60_000,
-        });
+      if (!this.#cloneRepo) {
+        throw new Error("Git clone runner is not configured for LibraryPluginService");
+      }
+      await this.#cloneRepo({
+        url: cloneUrl,
+        targetPath: dir,
+        branch: parsed.ref || undefined,
+        depth: 1,
+        gitPrefixArgs: flags,
+        env: this.#env,
+        signal: handle?.signal ?? options.signal,
+        stallTimeoutMs: 120_000,
+        maxTotalTimeoutMs: 5 * 60_000,
+        cleanTargetOnFailure: true,
+        fallbackToDefaultBranchOnMissingRef: Boolean(parsed.ref),
+        onProgress: handle ? (p) => handle.fromParsed(p) : undefined,
       });
+      handle?.update({ phase: "registering", percent: 98, detail: null });
       const rev = await execFileAsync("git", ["-C", dir, "rev-parse", "HEAD"], {
         env: cleanEnv,
         timeout: 10_000,
       }).catch(() => ({ stdout: "" }));
-      return {
-        rootDir: dir,
-        cleanup: () => rmSync(dir, { recursive: true, force: true }),
+      const commit = rev.stdout.trim() || null;
+      const prev = this.#probeCache.get(cacheKey);
+      if (prev && prev.dir !== dir) rmSync(prev.dir, { recursive: true, force: true });
+      this.#probeCache.set(cacheKey, {
+        dir,
         repo: parsed.repo,
         ref: parsed.ref || null,
-        commit: rev.stdout.trim() || null,
+        commit,
+        subpath: parsed.subpath,
+        expiresAt: this.#now() + PLUGIN_PROBE_CACHE_TTL_MS,
+      });
+      this.#pruneProbeCache();
+      handle?.complete();
+      return {
+        rootDir: dir,
+        cleanup: () => {},
+        repo: parsed.repo,
+        ref: parsed.ref || null,
+        commit,
         subpath: parsed.subpath,
       };
     } catch (err) {
       rmSync(dir, { recursive: true, force: true });
+      const cancelled =
+        (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "git_clone_cancelled") ||
+        Boolean(handle?.signal.aborted || options.signal?.aborted);
+      handle?.fail(err instanceof Error ? err.message : String(err), cancelled);
       throw err;
     }
   }
@@ -621,8 +727,11 @@ export class LibraryPluginService {
     return { isMarketplace: plugins.length > 1, plugins };
   }
 
-  async probe(rawSource: string): Promise<LibraryPluginProbeResult> {
-    const fetched = await this.#fetchSourceDir(rawSource);
+  async probe(
+    rawSource: string,
+    options: { operationId?: string | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<LibraryPluginProbeResult> {
+    const fetched = await this.#fetchSourceDir(rawSource, options);
     try {
       const scanRoot = fetched.subpath ? join(fetched.rootDir, fetched.subpath) : fetched.rootDir;
       const { isMarketplace, plugins } = this.#discoverPluginsInDir(scanRoot, fetched.rootDir);
@@ -638,9 +747,10 @@ export class LibraryPluginService {
         alreadyInstalled: installed.has(p.name),
         nativeDoubleLoadWarning: this.detectClaudeNativeDoubleLoad(p.name),
       }));
+      const parsedLabel = normalizeGitCloneInput(rawSource).repoName;
       return {
         source: rawSource,
-        label: fetched.repo ?? basename(fetched.rootDir),
+        label: fetched.repo ?? (parsedLabel || basename(fetched.rootDir)),
         repo: fetched.repo,
         ref: fetched.ref,
         commit: fetched.commit,
@@ -657,8 +767,15 @@ export class LibraryPluginService {
     names?: readonly string[];
     executors?: readonly ExecutorId[];
     replaceExisting?: boolean;
+    skipCache?: boolean;
+    operationId?: string | undefined;
+    signal?: AbortSignal | undefined;
   }): Promise<{ installed: LibraryPluginEntry[]; skipped: string[] }> {
-    const fetched = await this.#fetchSourceDir(options.source);
+    const fetched = await this.#fetchSourceDir(options.source, {
+      ...(options.skipCache !== undefined ? { skipCache: options.skipCache } : {}),
+      operationId: options.operationId,
+      signal: options.signal,
+    });
     try {
       const scanRoot = fetched.subpath ? join(fetched.rootDir, fetched.subpath) : fetched.rootDir;
       const { plugins } = this.#discoverPluginsInDir(scanRoot, fetched.rootDir);
@@ -836,13 +953,19 @@ export class LibraryPluginService {
     return updated;
   }
 
-  async update(name: string): Promise<LibraryPluginEntry> {
+  async update(
+    name: string,
+    options: { operationId?: string | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<LibraryPluginEntry> {
     const existing = this.#readRegistry().find((p) => p.name === name);
     if (!existing) throw new Error(`Plugin not found: ${name}`);
     const res = await this.install({
       source: existing.source,
       names: [existing.name],
       replaceExisting: true,
+      skipCache: true,
+      operationId: options.operationId,
+      signal: options.signal,
     });
     const updated = res.installed[0];
     if (!updated) throw new Error(`Failed to update plugin: ${name}`);
