@@ -1793,7 +1793,7 @@ function LookAndCompanionStep({
             </fieldset>
           </div>
 
-          <div className="ob-field">
+          <div className="ob-field ob-look-lang-field">
             <span className="ob-label">{t("ob.atmo.lang")}</span>
             <LanguagePickerTrigger
               pref={prefs.locale}
@@ -1874,6 +1874,18 @@ function LookAndCompanionStep({
           </div>
         </div>
 
+        {compact ? (
+          <div className="ob-mobile-inline-pv">
+            <AtmospherePreview
+              profile={profile}
+              zoom={TEXT_SCALE_FACTOR[prefs.textScale]}
+              glass={previewGlass}
+              trafficLights={hasTrafficLights}
+              rail={prefs.rail}
+            />
+          </div>
+        ) : null}
+
         {/* Compact Companion Selector Card */}
         <section className="ob-companion-panel" aria-label={t("ob.look.companionSec")}>
           <div className="ob-sec-h">
@@ -1906,6 +1918,19 @@ function LookAndCompanionStep({
                 </button>
               ) : null}
             </div>
+          ) : null}
+
+          {compact ? (
+            <CompanionSanctuaryArt
+              appearance={appearance}
+              enabled={companionEnabled}
+              patted={patted}
+              bubble={bubble}
+              onPat={onPat}
+              compact
+              companionName={resolvedCompanionName}
+              speciesName={currentSpecies.name[locale]}
+            />
           ) : null}
 
           <fieldset className="ob-species-grid" aria-label={t("ob.companion.species")}>
@@ -1983,25 +2008,27 @@ function LookAndCompanionStep({
         </section>
       </div>
 
-      <aside className="ob-pv ob-look-pv" aria-label={t("ob.step.look")}>
-        <AtmospherePreview
-          profile={profile}
-          zoom={isTouchProfile ? TEXT_SCALE_FACTOR[prefs.textScale] : prefs.zoom}
-          glass={previewGlass}
-          trafficLights={hasTrafficLights}
-          rail={prefs.rail}
-        />
-        <CompanionSanctuaryArt
-          appearance={appearance}
-          enabled={companionEnabled}
-          patted={patted}
-          bubble={bubble}
-          onPat={onPat}
-          compact={compact}
-          companionName={resolvedCompanionName}
-          speciesName={currentSpecies.name[locale]}
-        />
-      </aside>
+      {!compact ? (
+        <aside className="ob-pv ob-look-pv" aria-label={t("ob.step.look")}>
+          <AtmospherePreview
+            profile={profile}
+            zoom={isTouchProfile ? TEXT_SCALE_FACTOR[prefs.textScale] : prefs.zoom}
+            glass={previewGlass}
+            trafficLights={hasTrafficLights}
+            rail={prefs.rail}
+          />
+          <CompanionSanctuaryArt
+            appearance={appearance}
+            enabled={companionEnabled}
+            patted={patted}
+            bubble={bubble}
+            onPat={onPat}
+            compact={false}
+            companionName={resolvedCompanionName}
+            speciesName={currentSpecies.name[locale]}
+          />
+        </aside>
+      ) : null}
     </div>
   );
 }
@@ -2044,6 +2071,8 @@ function TypographyStep({
     setPrefs({ typography: { ...typography, ...patch } });
   };
 
+  const isPhone = profile === "phone";
+
   return (
     <div className="ob-split ob-typo-split">
       <div className="ob-main">
@@ -2051,6 +2080,17 @@ function TypographyStep({
           <h1 tabIndex={-1}>{t("ob.typo.title")}</h1>
         </div>
         <p className="ob-lead">{t("ob.typo.lead")}</p>
+
+        {isPhone ? (
+          <aside className="ob-mobile-typo-pv" aria-label={t("ob.typo.previewHeading")}>
+            <TypographyPreviewArt
+              typography={typography}
+              textScale={prefs.textScale}
+              presetLabel={presetLabel}
+              compact
+            />
+          </aside>
+        ) : null}
 
         {/* Aligned hole-free vertical specimen list */}
         <div className="ob-field">
@@ -2098,7 +2138,7 @@ function TypographyStep({
         </div>
 
         <div className="ob-typo-controls-row">
-          <div className="ob-field">
+          <div className="ob-field ob-typo-size-field">
             <span className="ob-label">{t("ob.typo.proseSize")}</span>
             <div className="ob-typo-stepper">
               <span className="nstep pstep">
@@ -2176,20 +2216,28 @@ function TypographyStep({
             </div>
           ) : null}
         </div>
+        {isPhone ? (
+          <div className="ob-plat-note">
+            <Icon name="type" cls="sm" />
+            <span>{t("ob.typo.moreHint")}</span>
+          </div>
+        ) : null}
       </div>
 
-      <aside className="ob-pv ob-typo-pv" aria-label={t("ob.typo.previewHeading")}>
-        <TypographyPreviewArt
-          typography={typography}
-          textScale={prefs.textScale}
-          presetLabel={presetLabel}
-          compact={profile === "phone"}
-        />
-        <div className="ob-plat-note">
-          <Icon name="type" cls="sm" />
-          <span>{t("ob.typo.moreHint")}</span>
-        </div>
-      </aside>
+      {!isPhone ? (
+        <aside className="ob-pv ob-typo-pv" aria-label={t("ob.typo.previewHeading")}>
+          <TypographyPreviewArt
+            typography={typography}
+            textScale={prefs.textScale}
+            presetLabel={presetLabel}
+            compact={false}
+          />
+          <div className="ob-plat-note">
+            <Icon name="type" cls="sm" />
+            <span>{t("ob.typo.moreHint")}</span>
+          </div>
+        </aside>
+      ) : null}
     </div>
   );
 }

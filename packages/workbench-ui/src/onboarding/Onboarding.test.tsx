@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   createHostStore,
   encodeHostInvitation,
@@ -458,7 +460,7 @@ describe("streamlined full-window onboarding", () => {
       await waitFor(() => expect(bridge?.getAttribute("data-signal")).toBe("connected"));
       expect(notifyHaptic).toHaveBeenCalledWith("success");
 
-      // Step 3: Look & Companion shows Phone preview and live in-app translucency
+      // Step 3: Look & Companion shows Phone preview inline, live in-app translucency, and Companion preview paired directly inside its panel
       fireEvent.click(screen.getByRole("button", { name: /继续/ }));
       expect(mobileDialog.dataset.step).toBe("look");
       expect(screen.getByRole("heading", { level: 1, name: "调好氛围，认识你的伙伴" })).toBeTruthy();
@@ -469,7 +471,20 @@ describe("streamlined full-window onboarding", () => {
       expect(document.documentElement.style.getPropertyValue("--tl")).toBe("0");
       fireEvent.change(glass, { target: { value: "0" } });
       expect(document.documentElement.dataset.glass).toBe("off");
-      expect(mobileDialog.querySelector('[data-preview="phone"]')).toBeTruthy();
+      expect(mobileDialog.querySelector('.ob-mobile-inline-pv [data-preview="phone"]')).toBeTruthy();
+      expect(mobileDialog.querySelector(".ob-look-pv")).toBeNull();
+      const companionPanel = mobileDialog.querySelector<HTMLElement>(".ob-companion-panel");
+      const companionCard = companionPanel?.querySelector<HTMLElement>(".ob-companion-studio-card.is-mobile");
+      const speciesGrid = companionPanel?.querySelector<HTMLElement>(".ob-species-grid");
+      expect(companionCard).toBeTruthy();
+      expect(speciesGrid).toBeTruthy();
+      expect(
+        Boolean(
+          companionCard &&
+            speciesGrid &&
+            companionCard.compareDocumentPosition(speciesGrid) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
 
       // Cancelled touch swipe MUST NOT advance or retreat steps
       const stage = mobileDialog.querySelector(".ob-stage") as HTMLElement;
@@ -491,6 +506,19 @@ describe("streamlined full-window onboarding", () => {
       expect(mobileDialog.dataset.step).toBe("typography");
       expect(screen.getByText("全局文字大小")).toBeTruthy();
       expect(screen.queryByText("界面缩放")).toBeNull();
+      const mobileTypoPv = mobileDialog.querySelector<HTMLElement>(".ob-mobile-typo-pv");
+      const typoPresets = mobileDialog.querySelector<HTMLElement>(".ob-typo-presets");
+      expect(mobileTypoPv).toBeTruthy();
+      expect(typoPresets).toBeTruthy();
+      expect(mobileDialog.querySelector(".ob-typo-pv")).toBeNull();
+      expect(
+        Boolean(
+          mobileTypoPv &&
+            typoPresets &&
+            mobileTypoPv.compareDocumentPosition(typoPresets) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      ).toBe(true);
+      expect(mobileDialog.querySelector(".ob-typo-size-field")).toBeTruthy();
 
       // Step 4: Ready shows Phone Touch & Gesture Cards instead of desktop shortcuts + optional Pair another device jumps to inline Connect
       fireEvent.click(screen.getByRole("tab", { name: "准备就绪" }));
@@ -792,9 +820,15 @@ describe("streamlined full-window onboarding", () => {
       fireEvent.click(await screen.findByRole("button", { name: "开始引导" }));
 
       const dialog = await screen.findByRole("dialog", { name: "Ramulus 新手引导" });
-      // Welcome: mobile companion explanation, no dead local API key buttons
+      // Welcome: mobile companion explanation, tightly framed phone diorama, no dead local API key buttons
       expect(within(dialog).getByText("移动端如何工作")).toBeTruthy();
       expect(within(dialog).queryByRole("button", { name: "配置 API Key" })).toBeNull();
+      expect(dialog.querySelector(".ob-hero-svg")?.getAttribute("viewBox")).toBe("102 14 256 260");
+
+      // CSS contract: coarse-pointer min-height never stretches phone horizontal stepper dots into tall bars
+      const onboardingCss = readFileSync(resolve(import.meta.dirname, "onboarding.css"), "utf8");
+      expect(onboardingCss).toContain('.ob:not([data-profile="phone"]) .ob-step-pill');
+      expect(onboardingCss).not.toMatch(/@media \(pointer: coarse\)[\s\S]*?\n {2}\.ob-step-pill \{/);
 
       // Connect: QR hero + Tailscale guide default tab + Tailscale download button
       fireEvent.click(within(dialog).getByRole("button", { name: /开启引导之旅/ }));

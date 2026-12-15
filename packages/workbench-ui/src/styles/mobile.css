@@ -5456,11 +5456,13 @@
 }
 
 :root[data-tier="mobile"] .ob-routing-card {
+  margin-top: 0;
   padding: 12px 14px;
 }
 
 :root[data-tier="mobile"] .ob-routing-grid {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
 }
 
 @media (pointer: coarse) {

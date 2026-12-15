@@ -819,9 +819,9 @@
 }
 
 .ob-hero-canvas.is-compact .ob-hero-brand-seal {
-  width: 48px;
-  height: 48px;
-  left: 16px;
+  width: 40px;
+  height: 40px;
+  left: 14px;
   bottom: 14px;
 }
 
@@ -3452,9 +3452,17 @@
 }
 
 @media (max-width: 720px) {
+  .ob,
+  :root:not([data-native-translucency]) .ob,
+  :root[data-native-translucency][data-theme-transition="radial"] .ob {
+    background:
+      radial-gradient(78% 40% at 50% 0%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 72%),
+      var(--surface);
+  }
+
   .ob-top {
     min-height: calc(52px + var(--sat));
-    padding: calc(8px + var(--sat)) calc(12px + var(--sar)) 6px calc(12px + var(--sal));
+    padding: calc(10px + var(--sat)) calc(14px + var(--sar)) 8px calc(14px + var(--sal));
     gap: 8px;
   }
 
@@ -3462,27 +3470,39 @@
     display: none;
   }
 
-  /* Compact pill-dot stepper on Phone while preserving every tab role & click target */
+  /* Compact horizontal pill-dot stepper on Phone with unclipped invisible touch targets */
   .ob-stepper {
-    gap: 5px;
-    padding: 5px 10px;
+    gap: 6px;
+    padding: 7px 11px;
+    overflow: visible;
   }
 
   .ob-step-pill {
-    width: 8px;
-    height: 8px;
+    position: relative;
+    width: 6px;
+    height: 6px;
+    min-height: 0;
     padding: 0;
-    background: color-mix(in oklab, var(--text) 18%, transparent);
+    background: color-mix(in oklab, var(--text) 16%, transparent);
     border-radius: var(--radius-pill);
-    overflow: hidden;
+    overflow: visible;
+    transition:
+      width 220ms var(--ease-expo),
+      background 180ms var(--ease-standard);
+  }
+
+  .ob-step-pill::after {
+    content: "";
+    position: absolute;
+    inset: -15px -4px;
   }
 
   .ob-step-pill[data-st="done"] {
-    background: color-mix(in oklab, var(--brand-accent) 48%, transparent);
+    background: color-mix(in oklab, var(--brand-accent) 44%, transparent);
   }
 
   .ob-step-pill[data-st="cur"] {
-    width: 22px;
+    width: 20px;
     background: var(--brand-accent);
     box-shadow: none;
   }
@@ -3495,73 +3515,362 @@
 
   .ob-top-mobile-meta {
     display: inline-flex;
-    margin-left: 4px;
+    margin-left: 5px;
+  }
+
+  .ob-top-count {
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+  }
+
+  .ob-top-actions {
+    gap: 4px;
   }
 
   .ob-lang-pill,
   .ob-later {
-    padding-inline: 8px;
+    position: relative;
+    height: 32px;
+    padding-inline: 10px;
+    font-size: var(--text-caption);
   }
 
+  .ob-lang-pill::after,
+  .ob-later::after {
+    content: "";
+    position: absolute;
+    inset: -6px -2px;
+  }
+
+  .ob-lang-pill {
+    border: 1px solid var(--hairline);
+    background: color-mix(in oklab, var(--raised) 82%, var(--inset));
+  }
+
+  /* Full-bleed native mobile canvas without outer boxed sheet borders */
   .ob-stage {
-    gap: 10px;
-    padding: 4px calc(10px + var(--sar)) calc(12px + var(--sab-eff)) calc(10px + var(--sal));
+    position: relative;
+    gap: 0;
+    padding: 0;
+    align-items: stretch;
+    justify-content: flex-start;
   }
 
   .ob-sheet {
-    border-radius: var(--radius-card);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
   }
 
   .ob-scroll {
-    padding: 18px 16px calc(20px + var(--kb-inset, 0px));
+    padding: 12px calc(18px + var(--sar)) calc(96px + var(--sab-eff) + var(--kb-inset, 0px)) calc(18px + var(--sal));
+  }
+
+  /* Floating bottom frosted capsule over soft surface fade */
+  .ob-foot {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-width: none;
+    padding: 24px calc(18px + var(--sar)) calc(14px + var(--sab-eff)) calc(18px + var(--sal));
+    background: linear-gradient(
+      to top,
+      var(--surface) 44%,
+      color-mix(in oklab, var(--surface) 84%, transparent) 72%,
+      transparent 100%
+    );
+    z-index: 4;
+  }
+
+  .ob-foot-dock {
+    width: 100%;
+    max-width: 344px;
+    padding: 4px;
+    gap: 6px;
+  }
+
+  .ob-foot-dock[data-has-back="false"] {
+    max-width: 320px;
   }
 
   .ob-foot-back {
-    height: 38px;
-    padding: 0 14px 0 11px;
+    flex: 0 0 auto;
+    height: 44px;
+    padding: 0 15px 0 12px;
+    font-size: var(--text-meta);
   }
 
   .ob-foot-pri {
-    height: 38px;
-    padding: 0 18px 0 20px;
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 44px;
+    padding: 0 20px;
+    font-size: var(--text-control);
   }
 
+  /* Crisp mobile typography & vertical cadence */
+  .ob-scroll h1,
+  .ob-welcome-copy h1 {
+    font-size: 25px;
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+  }
+
+  .ob-eyebrow {
+    margin-bottom: 6px;
+  }
+
+  .ob-lead {
+    margin-top: 6px;
+    font-size: var(--text-meta);
+    line-height: 1.54;
+  }
+
+  .ob-main {
+    gap: 14px;
+  }
+
+  /* Step 1: Single-layer grouped inset list + properly proportioned phone diorama */
+  .ob-mobile-welcome-card,
+  .ob-ai-card {
+    margin-top: 16px;
+    padding: 13px 14px;
+    background: color-mix(in oklab, var(--inset) 62%, var(--raised));
+  }
+
+  .ob-mobile-pillars {
+    gap: 0;
+  }
+
+  .ob-mobile-pillar {
+    padding: 11px 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .ob-mobile-pillar + .ob-mobile-pillar {
+    border-top: 1px solid var(--hairline);
+  }
+
+  .ob-mobile-pillar:first-child {
+    padding-top: 4px;
+  }
+
+  .ob-mobile-pillar:last-child {
+    padding-bottom: 2px;
+  }
+
+  .ob-hero-canvas.is-compact .ob-hero-stage-card {
+    padding: 10px;
+    border-radius: var(--radius-card);
+  }
+
+  .ob-hero-canvas.is-compact .ob-hero-svg {
+    max-height: 214px;
+    width: auto;
+    max-width: 100%;
+    margin-inline: auto;
+  }
+
+  /* Step 3: Look & Companion — compact 3×2 palettes, inline previews, no duplicate language picker */
   .ob-look-row-pair,
   .ob-typo-controls-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .ob-look-lang-field {
+    display: none;
+  }
+
   .ob-themes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .ob-theme-card {
+    padding: 6px;
+    gap: 5px;
+  }
+
+  .ob-theme-card .theme-prev {
+    height: 32px;
+  }
+
+  .ob-theme-card .theme-card-foot {
+    gap: 4px;
+    padding: 0 1px;
+  }
+
+  .ob-theme-card .theme-card-foot b {
+    font-size: 11.5px;
+  }
+
+  .ob-theme-card .theme-check {
+    width: 15px;
+    height: 15px;
+  }
+
+  .ob-mobile-inline-pv .ob-pv-backdrop.is-phone {
+    padding: 12px;
+    border-radius: var(--radius-card);
+  }
+
+  .ob-mobile-inline-pv .ob-pv-phone {
+    width: 196px;
+    min-height: 184px;
+    padding: 9px;
+    gap: 6px;
+  }
+
+  .ob-mobile-inline-pv .ob-pv-cap {
+    margin-top: 6px;
+  }
+
+  .ob-companion-panel {
+    padding: 13px 14px;
+    gap: 11px;
+    background: color-mix(in oklab, var(--inset) 62%, var(--raised));
+  }
+
+  .ob-companion-studio-card.is-mobile {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-control);
+    background: var(--surface);
+  }
+
+  .ob-companion-studio-card.is-mobile .ob-companion-stage-actor {
+    width: 64px;
+    height: 64px;
+  }
+
+  .ob-companion-studio-card.is-mobile .ob-companion-cap {
+    display: none;
   }
 
   .ob-species-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
   }
 
   .ob-look-companion-meta {
     grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  /* Step 4: Typography — top live specimen with wrapped code + compact presets + inline size row */
+  .ob-tpv-canvas.is-compact {
+    padding: 10px;
+    border-radius: var(--radius-card);
+  }
+
+  .ob-tpv-canvas.is-compact .ob-tpv-head {
+    padding: 9px 12px;
+  }
+
+  .ob-tpv-canvas.is-compact .ob-tpv-body {
+    padding: 12px 13px;
+    gap: 9px;
+  }
+
+  .ob-tpv-canvas.is-compact .ob-tpv-code {
+    padding: 9px 11px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    overflow-x: hidden;
+    line-height: 1.5;
+  }
+
+  .ob-tpv-canvas.is-compact .ob-tpv-rows {
+    display: none;
+  }
+
+  .ob-typo-card {
+    grid-template-columns: 40px minmax(0, 1fr) 18px;
+    gap: 10px;
+    padding: 8px 11px 8px 9px;
+  }
+
+  .ob-typo-glyph {
+    width: 40px;
+    height: 34px;
+    font-size: var(--text-control);
+  }
+
+  .ob-typo-size-field {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--hairline);
+    background: color-mix(in oklab, var(--inset) 62%, var(--raised));
+  }
+
+  .ob-typo-size-field .ob-label {
+    color: var(--text);
+    font-size: var(--text-meta);
   }
 
   .ob-rail-presets {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Step 5: Ready — centered celebratory hero, 2×2 gestures, 2-col routing, balanced cloud row */
+  .ob-ready {
+    gap: 14px;
+  }
+
   .ob-ready-head {
     flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
+    align-items: center;
+    text-align: center;
+    gap: 10px;
+    padding-bottom: 14px;
   }
 
-  .ob-gestures-grid,
-  .ob-routing-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .ob-companion-studio-card {
+  .ob-ready-head-copy {
+    display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 12px;
+    align-items: center;
+  }
+
+  .ob-ready-head-copy .ob-lead {
+    text-align: center;
+  }
+
+  .ob-row.ob-sum-r {
+    min-height: 46px;
+    padding: 11px 14px;
+  }
+
+  .ob-gestures-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .ob-gesture-card {
+    padding: 10px;
+    gap: 5px;
+  }
+
+  .ob-gesture-card-head {
+    gap: 6px;
+  }
+
+  .ob-gesture-ic {
+    width: 24px;
+    height: 24px;
   }
 
   .ob-connect-input-row {
@@ -3592,13 +3901,18 @@
     padding-bottom: 4px;
   }
 
-  .ob-stage {
+  .ob:not([data-profile="phone"]) .ob-stage {
     gap: 8px;
     padding-bottom: calc(8px + var(--sab-eff));
   }
 
-  .ob-scroll {
+  .ob:not([data-profile="phone"]) .ob-scroll {
     padding: 16px 20px calc(18px + var(--kb-inset, 0px));
+  }
+
+  .ob[data-profile="phone"] .ob-scroll {
+    padding-top: 8px;
+    padding-bottom: calc(84px + var(--sab-eff) + var(--kb-inset, 0px));
   }
 
   .ob-step {
@@ -3610,12 +3924,16 @@
   padding-top: calc(6px + var(--sat-eff));
   padding-bottom: 4px;
 }
-:root[data-vh-band="tight"] .ob-stage {
+:root[data-vh-band="tight"] .ob:not([data-profile="phone"]) .ob-stage {
   gap: 8px;
   padding-bottom: calc(8px + var(--sab-eff));
 }
-:root[data-vh-band="tight"] .ob-scroll {
+:root[data-vh-band="tight"] .ob:not([data-profile="phone"]) .ob-scroll {
   padding: 16px 20px calc(18px + var(--kb-inset, 0px));
+}
+:root[data-vh-band="tight"] .ob[data-profile="phone"] .ob-scroll {
+  padding-top: 8px;
+  padding-bottom: calc(84px + var(--sab-eff) + var(--kb-inset, 0px));
 }
 :root[data-vh-band="tight"] .ob-step {
   justify-content: flex-start;
@@ -3654,12 +3972,12 @@
     height: 44px;
   }
 
-  .ob-step-pill {
+  .ob:not([data-profile="phone"]) .ob-step-pill {
     position: relative;
     min-height: 36px;
   }
 
-  .ob-step-pill::after {
+  .ob:not([data-profile="phone"]) .ob-step-pill::after {
     content: "";
     position: absolute;
     inset: -4px -2px;
@@ -3697,12 +4015,12 @@
     height: 44px;
   }
 
-  .ob-step-pill {
+  .ob:not([data-profile="phone"]) .ob-step-pill {
     position: relative;
     min-height: 36px;
   }
 
-  .ob-step-pill::after {
+  .ob:not([data-profile="phone"]) .ob-step-pill::after {
     content: "";
     position: absolute;
     inset: -4px -2px;
@@ -4082,5 +4400,36 @@
 @media (pointer: coarse) {
   .ob-ready-cloud-acts > .btn {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 720px) {
+  .ob-routing-card,
+  .ob-ready-cloud-card {
+    margin-top: 0;
+  }
+
+  .ob-routing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .ob-routing-slot:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .ob-ready-cloud-acts {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .ob-ready-cloud-acts:has(> :only-child) {
+    display: flex;
+  }
+
+  .ob-ready-cloud-acts > .btn {
+    width: 100%;
+    justify-content: center;
   }
 }
