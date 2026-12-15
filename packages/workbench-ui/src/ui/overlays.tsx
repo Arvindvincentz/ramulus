@@ -16,7 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
-import { Icon, type IconName, Kbd } from "../icons.tsx";
+import { FileIcon, Icon, type IconName, Kbd } from "../icons.tsx";
 import { getActiveCssZoom, ShellContext, useFormTier } from "../shell/context.ts";
 import { getInputModality, readSafeAreaInsets, triggerHaptic } from "../shell/environment.ts";
 import { getKeyboardState, isEditableElement } from "../shell/keyboard.ts";
@@ -1374,8 +1374,43 @@ const Dialog = memo(function Dialog({
   );
 });
 
+function FileTip({ path, location, detail }: { path: string; location: string; detail: string }) {
+  const split = path.lastIndexOf("/") + 1;
+  const name = path.slice(split);
+  return (
+    <>
+      <span className="tip-file-icon" aria-hidden="true">
+        <FileIcon name={name} />
+      </span>
+      <span className="tip-file-info">
+        <span className="tip-file-name">
+          <bdi>{name}</bdi>
+          {location && <span className="tip-file-location num">{location}</span>}
+        </span>
+        {split > 0 && (
+          <bdi className="tip-file-dir">
+            {Array.from(path.slice(0, split).matchAll(/[^/]*\//g), (part) => (
+              <span key={part.index}>
+                {part[0]}
+                <wbr />
+              </span>
+            ))}
+          </bdi>
+        )}
+        {detail && <span className="ell">{detail}</span>}
+      </span>
+    </>
+  );
+}
+
 function Tooltips() {
-  const [tip, setTip] = useState<{ text: string; kbd?: string; rect: DOMRect; rail: boolean } | null>(null);
+  const [tip, setTip] = useState<{
+    text: string;
+    kbd?: string;
+    file?: { path: string; location: string };
+    rect: DOMRect;
+    rail: boolean;
+  } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let timer = 0;
@@ -1411,7 +1446,7 @@ function Tooltips() {
         clear();
         return;
       }
-      const el = (target as Element | null)?.closest?.<HTMLElement>("[data-tip]") ?? null;
+      const el = (target as Element | null)?.closest?.<HTMLElement>("[data-tip], [data-tip-file]") ?? null;
       if (!el) {
         clear();
         return;
@@ -1419,19 +1454,24 @@ function Tooltips() {
       if (el === activeEl) return;
       clear();
       activeEl = el;
-      timer = window.setTimeout(() => {
-        timer = 0;
-        if (!el.isConnected || lastPointerType === "touch" || activeEl !== el) return;
-        const text = el.dataset.tip ?? "";
-        if (!text) return;
-        tipVisible = true;
-        setTip({
-          text,
-          ...(el.dataset.kbd ? { kbd: el.dataset.kbd } : {}),
-          rect: el.getBoundingClientRect(),
-          rail: !!el.closest(".rail"),
-        });
-      }, 450);
+      timer = window.setTimeout(
+        () => {
+          timer = 0;
+          if (!el.isConnected || lastPointerType === "touch" || activeEl !== el) return;
+          const text = el.dataset.tip ?? "";
+          const path = el.dataset.tipFile;
+          if (!text && !path) return;
+          tipVisible = true;
+          setTip({
+            text,
+            ...(path ? { file: { path, location: el.dataset.tipLocation ?? "" } } : {}),
+            ...(el.dataset.kbd ? { kbd: el.dataset.kbd } : {}),
+            rect: el.getBoundingClientRect(),
+            rail: !!el.closest(".rail"),
+          });
+        },
+        el.dataset.tipFile ? 300 : 450,
+      );
     };
     const onPointerOver = (e: PointerEvent) => {
       if (e.pointerType === "touch") {
@@ -1467,6 +1507,16 @@ function Tooltips() {
       }
       clear();
     };
+    const onFocus = (e: FocusEvent) => {
+      if (e.target instanceof HTMLElement && e.target.matches("[data-tip-file]:focus-visible")) schedule(e.target);
+    };
+    const onBlur = (e: FocusEvent) => {
+      if (activeEl?.dataset.tipFile && activeEl === e.target) clear();
+    };
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
+    window.addEventListener("resize", clear);
+    window.addEventListener("blur", clear);
     document.addEventListener("pointerover", onPointerOver, { passive: true });
     document.addEventListener("mouseover", onMouseOver, { passive: true });
     document.addEventListener("pointerdown", onPointerDown, { passive: true });
@@ -1477,6 +1527,10 @@ function Tooltips() {
     document.addEventListener("keydown", clear);
     return () => {
       clearTimeout(timer);
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onBlur);
+      window.removeEventListener("resize", clear);
+      window.removeEventListener("blur", clear);
       document.removeEventListener("pointerover", onPointerOver);
       document.removeEventListener("mouseover", onMouseOver);
       document.removeEventListener("pointerdown", onPointerDown);
@@ -1507,9 +1561,22 @@ function Tooltips() {
     const { top: boundsTop, bottom: boundsBottom } = viewportBounds(safe, z);
     const maxBottom = boundsBottom + 8;
     const minX = 6 + safe.l;
+    if (tip.file) {
+      // Wrap long directories before shifting a card away from the link's left edge.
+      const available = Math.floor(vpW - safe.r - lr.left - 8);
+      el.style.setProperty("--tip-space", `${Math.max(240, available)}px`);
+    }
     const maxX = Math.max(minX, vpW - safe.r - el.offsetWidth - 6);
     const minY = boundsTop - 2;
     const maxY = Math.max(minY, maxBottom - el.offsetHeight - 6);
+    if (tip.file) {
+      const gap = 8;
+      const above = lr.top - el.offsetHeight - gap;
+      const y = above >= minY ? above : lr.bottom + gap;
+      el.style.left = `${Math.min(Math.max(minX, lr.left), maxX)}px`;
+      el.style.top = `${Math.min(Math.max(minY, y), maxY)}px`;
+      return;
+    }
     if (tip.rail) {
       const x = Math.min(Math.max(minX, lr.right + 8), maxX);
       const y = Math.min(Math.max(minY, lr.top + lr.height / 2 - el.offsetHeight / 2), maxY);
@@ -1525,8 +1592,8 @@ function Tooltips() {
   }, [tip]);
   if (!tip) return null;
   return (
-    <div ref={ref} className="tip" role="tooltip">
-      <span>{tip.text}</span>
+    <div ref={ref} className={tip.file ? "tip tip-file" : "tip"} role="tooltip">
+      {tip.file ? <FileTip {...tip.file} detail={tip.text} /> : <span>{tip.text}</span>}
       {tip.kbd ? <Kbd k={tip.kbd} size="sm" /> : null}
     </div>
   );

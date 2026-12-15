@@ -78,6 +78,7 @@ import {
   isNonFileUriScheme,
   isSafeLocalFileHref,
   resolveFileTarget,
+  resolveWorkspaceHref,
   type WorkspacePathCandidate,
 } from "./workbench/rich/workspace-href.ts";
 import { prefersReducedMotion, useSmoothStream } from "./workbench/use-smooth-stream.ts";
@@ -243,6 +244,11 @@ const preservedMarkdownRamulusHrefs = new WeakMap<Element, string>();
 let markdownSanitizeDepth = 0;
 let markdownPurifyHooksInstalled = false;
 
+function fileTipLocation({ line, col, endLine, anchor }: FileLocationRange): string {
+  if (!line) return anchor ? `#${anchor}` : "";
+  return `L${line}${col ? `:${col}` : ""}${endLine && endLine !== line ? `–${endLine}` : ""}`;
+}
+
 function ensureMarkdownPurifyHooks(): void {
   if (markdownPurifyHooksInstalled) return;
   markdownPurifyHooksInstalled = true;
@@ -286,6 +292,20 @@ function ensureMarkdownPurifyHooks(): void {
         node.setAttribute("data-file-href", preserved);
         // Keep the anchor keyboard-focusable without triggering browser `file://` navigation.
         node.setAttribute("href", "#");
+      }
+      // Use only the surviving destination. Hover must never fetch a file or follow a URL.
+      const href = preserved ?? node.getAttribute("href");
+      if (!href || href.endsWith("/")) return;
+      const target = resolveWorkspaceHref(href);
+      if (target.kind === "none") return;
+      const path = href.startsWith("/") && target.kind === "relative" ? `/${target.path}` : target.path;
+      node.setAttribute("data-tip-file", path);
+      const location = fileTipLocation(target);
+      if (location) node.setAttribute("data-tip-location", location);
+      const title = node.getAttribute("title");
+      if (title) {
+        node.setAttribute("data-tip", title);
+        node.removeAttribute("title");
       }
     }
   });
@@ -1358,13 +1378,14 @@ export function enhanceRenderedHtml(
           const hasExt = /\/[^/\s]+\.[A-Za-z0-9]{1,10}$/.test(abs);
           if (!explicitScheme && !hasExt && target.line === undefined) return full;
           const hostFs = hostFsLocation(abs, pickHostScopeId(fileCtx?.hostScopeId, fileCtx?.workspaceId));
-          const locSuffix = target.line ? `:${target.line}${target.col ? `:${target.col}` : ""}` : "";
           const attrs: string[] = [
             `href="#file"`,
             `class="md-file-ref is-cross-ws"`,
             `data-file-href="${escapeHtmlAttr(decoded)}"`,
-            `title="${escapeHtmlAttr(`${abs}${locSuffix}`)}"`,
+            `data-tip-file="${escapeHtmlAttr(abs)}"`,
           ];
+          const location = fileTipLocation(target);
+          if (location) attrs.push(`data-tip-location="${escapeHtmlAttr(location)}"`);
           if (hostFs) {
             attrs.push(`data-file-path="${escapeHtmlAttr(hostFs.path)}"`);
             attrs.push(`data-file-ws="${escapeHtmlAttr(hostFs.workspaceId)}"`);
@@ -1392,15 +1413,15 @@ export function enhanceRenderedHtml(
           `href="#file"`,
           `class="md-file-ref${target.crossWorkspace ? " is-cross-ws" : ""}"`,
           `data-file-path="${escapeHtmlAttr(target.path)}"`,
+          `data-tip-file="${escapeHtmlAttr(target.path)}"`,
         ];
+        const location = fileTipLocation(target);
+        if (location) attrs.push(`data-tip-location="${escapeHtmlAttr(location)}"`);
         if (target.crossWorkspace) {
           attrs.push(`data-file-ws="${escapeHtmlAttr(target.workspaceId)}"`);
           const targetWs = fileCtx?.workspaces?.find((w) => w.id === target.workspaceId);
           const wsLabel = targetWs?.branch || targetWs?.name;
-          if (wsLabel) {
-            const locSuffix = target.line ? `:${target.line}${target.col ? `:${target.col}` : ""}` : "";
-            attrs.push(`title="${escapeHtmlAttr(`${wsLabel} · ${target.path}${locSuffix}`)}"`);
-          }
+          if (wsLabel) attrs.push(`data-tip="${escapeHtmlAttr(wsLabel)}"`);
         }
         if (target.line !== undefined) attrs.push(`data-file-line="${target.line}"`);
         if (target.col !== undefined) attrs.push(`data-file-col="${target.col}"`);
