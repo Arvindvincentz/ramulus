@@ -112,11 +112,22 @@ export function buildLocalFallbackCommands(
       requiresConversation: false,
       availableWhileRunning: true,
     });
+    out.push({
+      id: "ui:agent",
+      name: "agent",
+      aliases: ["switch", "executor"],
+      description: t("slash.agent.desc"),
+      argumentHint: t("slash.agent.hint"),
+      source: "ui_control",
+      execution: "ui_control",
+      scope: "control",
+      behavior: "arm_command",
+      availableWhileRunning: true,
+    });
     if (caps.modelCatalog && exec.readiness.models.length > 0) {
       out.push({
         id: "ui:model",
         name: "model",
-        aliases: ["switch"],
         description: t("slash.model.desc"),
         argumentHint: t("slash.model.hint"),
         source: "ui_control",
@@ -254,9 +265,23 @@ export function useSlashCommands(
   const commands = useMemo<SlashCommand[]>(() => {
     if (!effectiveData?.commands?.length) return fallback;
     const liveLibrarySkills = fallback.filter((c) => c.source === "library_skill");
-    const nonLibrary = effectiveData.commands.filter((c) => c.source !== "library_skill");
+    const nonLibrary = effectiveData.commands
+      .filter((c) => c.source !== "library_skill")
+      .map((c) => {
+        if (c.uiControl === "model" && c.aliases?.includes("switch")) {
+          const nextAliases = c.aliases.filter((a) => a !== "switch");
+          return nextAliases.length > 0 ? { ...c, aliases: nextAliases } : { ...c, aliases: undefined };
+        }
+        return c;
+      });
     const goal = fallback.find((c) => c.hostAction === "goal");
     if (goal && !nonLibrary.some((c) => c.name === "goal")) nonLibrary.unshift(goal);
+    const agentCmd = fallback.find((c) => c.id === "ui:agent");
+    if (agentCmd && !nonLibrary.some((c) => c.id === "ui:agent" || c.name === "agent")) {
+      const modelIdx = nonLibrary.findIndex((c) => c.uiControl === "model");
+      if (modelIdx >= 0) nonLibrary.splice(modelIdx, 0, agentCmd);
+      else nonLibrary.push(agentCmd);
+    }
     const trigger = (c: SlashCommand) => c.invokeText ?? `/${c.name}`;
     const seen = new Set(nonLibrary.map(trigger));
     return [...nonLibrary, ...liveLibrarySkills.filter((c) => !seen.has(trigger(c)))];

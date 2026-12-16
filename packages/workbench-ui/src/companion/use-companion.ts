@@ -1255,7 +1255,15 @@ export function useCompanionDelegations(companionId: string | null | undefined) 
     if (!hostStore.client.companion) return [];
     setLoadingTargets(true);
     try {
-      const list = await hostStore.client.companion.delegationTargets();
+      const state = hostStore.getState();
+      const originHostId = companionId
+        ? (state.allCompanions ?? state.companions ?? []).find(
+            (c) => c.companionId === companionId || rawCompanionId(c.companionId) === rawCompanionId(companionId),
+          )?.hostId
+        : undefined;
+      const list = originHostId
+        ? await hostStore.client.companion.delegationTargets(originHostId)
+        : await hostStore.client.companion.delegationTargets();
       setTargets(list);
       return list;
     } catch {
@@ -1263,7 +1271,7 @@ export function useCompanionDelegations(companionId: string | null | undefined) 
     } finally {
       setLoadingTargets(false);
     }
-  }, [hostStore]);
+  }, [companionId, hostStore]);
 
   useEffect(() => {
     if (!companionId || tabHidden) return;

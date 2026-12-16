@@ -152,7 +152,7 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
   const { matters, createMatter, updateMatter, resolveMatter, archiveMatter, refresh } =
     useCompanionMatters(companionId);
   const { workers, startWorker, sendWorker, stopWorker, archiveWorker } = useCompanionWorkers(companionId);
-  const { delegations, replyDelegation, cancelDelegation } = useCompanionDelegations(companionId);
+  const { delegations, targets, replyDelegation, cancelDelegation } = useCompanionDelegations(companionId);
   const { openMatter, setView, openFile } = useCompanionActions();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -612,9 +612,12 @@ export function CompanionMattersView({ companionRef }: CompanionMattersViewProps
                           key={del.delegationId}
                           delegation={del}
                           currentCompanionId={companion.companionId}
+                          currentHostId={companion.hostId}
+                          targets={targets}
                           variant="stream"
                           onReply={replyDelegation}
                           onCancel={cancelDelegation}
+                          onOpenArtifact={(relPath) => openFile(relPath, { companionId: companion.companionId })}
                         />
                       ))}
                     </div>

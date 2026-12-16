@@ -613,30 +613,29 @@ const inputResourceKeys = new Set([...resourceKeys, "fromTurnId", "upToTurnId", 
 
 function mapResourceFields(
   value: Record<string, unknown>,
-  map: (id: string, field: string, container: Record<string, unknown>) => string,
+  map: (id: string, field: string, container: Record<string, unknown>, inheritedTargetHostId?: string | null) => string,
+  inheritedTargetHostId: string | null = null,
 ): Record<string, unknown> {
+  const effectiveTargetHostId = typeof value.targetHostId === "string" ? value.targetHostId : inheritedTargetHostId;
   return Object.fromEntries(
     Object.entries(value).map(([key, field]) => {
-      if (inputResourceKeys.has(key) && typeof field === "string") return [key, map(field, key, value)];
-      if (key === "dependsOn" && Array.isArray(field)) {
-        return [key, field.map((item) => (typeof item === "string" ? map(item, "assignmentId", value) : item))];
+      if (inputResourceKeys.has(key) && typeof field === "string") {
+        return [key, map(field, key, value, effectiveTargetHostId)];
       }
-      if (key === "nodes" && Array.isArray(field)) {
+      if (key === "dependsOn" && Array.isArray(field)) {
         return [
           key,
-          field.map((node) =>
-            node !== null && typeof node === "object" && !Array.isArray(node)
-              ? mapResourceFields(node as Record<string, unknown>, map)
-              : node,
+          field.map((item) =>
+            typeof item === "string" ? map(item, "assignmentId", value, effectiveTargetHostId) : item,
           ),
         ];
       }
-      if (key === "items" && Array.isArray(field)) {
+      if ((key === "nodes" || key === "items" || key === "refs") && Array.isArray(field)) {
         return [
           key,
           field.map((item) =>
             item !== null && typeof item === "object" && !Array.isArray(item)
-              ? mapResourceFields(item as Record<string, unknown>, map)
+              ? mapResourceFields(item as Record<string, unknown>, map, effectiveTargetHostId)
               : item,
           ),
         ];
@@ -648,12 +647,14 @@ function mapResourceFields(
           key === "behavior" ||
           key === "nativeRef" ||
           key === "carriedContext" ||
-          key === "createWorktree") &&
+          key === "createWorktree" ||
+          key === "context" ||
+          key === "agentRef") &&
         field !== null &&
         typeof field === "object" &&
         !Array.isArray(field)
       ) {
-        return [key, mapResourceFields(field as Record<string, unknown>, map)];
+        return [key, mapResourceFields(field as Record<string, unknown>, map, effectiveTargetHostId)];
       }
       return [key, field];
     }),
@@ -1170,6 +1171,7 @@ export function createHostDirectoryStore(
       workspaceId: id(a.workspaceId),
       executor: id(a.executor),
       parentId: a.parentId && id(a.parentId),
+      ...(a.spawnedByAgentId !== undefined ? { spawnedByAgentId: a.spawnedByAgentId && id(a.spawnedByAgentId) } : {}),
       nativeRef: a.nativeRef && scopeNativeRef(a.nativeRef, source),
       ...(a.nativeSessions ? { nativeSessions: a.nativeSessions.map((s) => scopeNativeRef(s, source)) } : {}),
       ...(a.pendingNativeFork ? { pendingNativeFork: scopeNativeFork(a.pendingNativeFork, source) } : {}),
@@ -3194,12 +3196,14 @@ export function createHostDirectoryStore(
       (type === "agent.delegate" || type === "assignment.apply") &&
       topTargetHostId !== null &&
       topTargetHostId !== entryHostId;
-    const mapped = mapResourceFields(input, (ref, field, container) => {
+    const mapped = mapResourceFields(input, (ref, field, container, inheritedTargetHostId) => {
       if ((type === "library.target" || type === "library.targetBatch") && field === "executor") return ref;
       if ((field === "mainExecutor" || field === "matterExecutor") && !ref.includes("~")) return ref;
       if (!ref.includes("~")) return ref;
       const containerTargetHost =
-        typeof container.targetHostId === "string" ? (container.targetHostId as string) : topTargetHostId;
+        typeof container.targetHostId === "string"
+          ? (container.targetHostId as string)
+          : (inheritedTargetHostId ?? topTargetHostId);
       const nodeCrossHost =
         (type === "agent.delegate" || type === "assignment.apply") &&
         containerTargetHost !== null &&
@@ -3208,8 +3212,20 @@ export function createHostDirectoryStore(
         (isCrossHostDelegation || nodeCrossHost) &&
         (field === "targetWorkspaceId" ||
           field === "sourceWorkspaceId" ||
+          field === "baseWorkspaceId" ||
+          field === "workspaceId" ||
           field === "projectId" ||
-          field === "executor")
+          field === "executor" ||
+          field === "agentId")
+      ) {
+        return resolve(ref).value;
+      }
+      // AgentRef objects inside context.refs carry their own hostId + dataEpoch and may point to a peer Host.
+      if (
+        (type === "agent.delegate" || type === "assignment.apply") &&
+        typeof container.hostId === "string" &&
+        typeof container.dataEpoch === "string" &&
+        (field === "agentId" || field === "workspaceId")
       ) {
         return resolve(ref).value;
       }
@@ -5760,18 +5776,34 @@ export function createHostDirectoryStore(
           const { entry, value } = resolveCompanionTarget(companionId);
           return requireCompanionClient(entry).delegations(value, signal);
         },
-        async delegationTargets(signal) {
+        async delegationTargets(originHostIdOrSignal, maybeSignal) {
+          const originHostId =
+            typeof originHostIdOrSignal === "string"
+              ? originHostIdOrSignal
+              : originHostIdOrSignal &&
+                  typeof originHostIdOrSignal === "object" &&
+                  !(originHostIdOrSignal instanceof AbortSignal)
+                ? (originHostIdOrSignal.originHostId ?? undefined)
+                : undefined;
+          const signal =
+            originHostIdOrSignal instanceof AbortSignal
+              ? originHostIdOrSignal
+              : originHostIdOrSignal && typeof originHostIdOrSignal === "object" && "signal" in originHostIdOrSignal
+                ? originHostIdOrSignal.signal
+                : maybeSignal;
           const liveEntries = [...entries.values()].filter(
             (e) => e.enabled && entryHasCompanionCap(e) && e.store.getState().connection === "live",
           );
           const byKey = new Map<string, CompanionDelegationTarget>();
-          const primary = activePrimaryEntry();
-          const primaryHostId = primary ? entryRealHostId(primary) : null;
-          const primaryAllowsRelay = Boolean(primary && isEntryRelayAuthorized(primary));
+          const origin = originHostId
+            ? (findLiveEntryByHostId(originHostId) ?? findHostEntryById(originHostId) ?? null)
+            : activePrimaryEntry();
+          const originRealHostId = origin ? entryRealHostId(origin) : (originHostId ?? null);
+          const originAllowsRelay = Boolean(origin && isEntryRelayAuthorized(origin));
 
-          if (primary?.store.client.companion) {
+          if (origin?.store.client.companion) {
             try {
-              const directTargets = await primary.store.client.companion.delegationTargets(signal);
+              const directTargets = await origin.store.client.companion.delegationTargets(signal);
               for (const t of directTargets) {
                 const key = `${t.hostId}:${t.companionId}`;
                 byKey.set(key, t);
@@ -5787,21 +5819,21 @@ export function createHostDirectoryStore(
             if (!hostId) continue;
             const hostName = entry.binding?.alias ?? st.host?.name ?? entry.binding?.name ?? entry.key;
             const dataEpoch = entryRealDataEpoch(entry) ?? "";
-            const isLocalToPrimary = hostId === primaryHostId;
-            const relayEligible = isEntryRelayAuthorized(entry) && primaryAllowsRelay;
+            const isLocalToOrigin = hostId === originRealHostId;
+            const relayEligible = isEntryRelayAuthorized(entry) && originAllowsRelay;
             for (const p of st.companions) {
               const key = `${hostId}:${p.companionId}`;
               const existing = byKey.get(key);
               if (existing) {
-                if (!isLocalToPrimary && relayEligible) {
+                if (!isLocalToOrigin && relayEligible) {
                   const modes = new Set(existing.transportModes ?? [existing.transportMode]);
                   modes.add("client_relay");
                   byKey.set(key, { ...existing, transportModes: [...modes] });
                 }
                 continue;
               }
-              const mode: CompanionDelegationTarget["transportMode"] = isLocalToPrimary ? "local" : "client_relay";
-              const eligible = isLocalToPrimary ? p.status === "active" : relayEligible && p.status === "active";
+              const mode: CompanionDelegationTarget["transportMode"] = isLocalToOrigin ? "local" : "client_relay";
+              const eligible = isLocalToOrigin ? p.status === "active" : relayEligible && p.status === "active";
               const ineligibleReason = eligible
                 ? null
                 : p.status !== "active"
@@ -5816,7 +5848,7 @@ export function createHostDirectoryStore(
                 name: p.name,
                 isPrimary: p.isPrimary,
                 status: p.status,
-                local: isLocalToPrimary,
+                local: isLocalToOrigin,
                 transportMode: mode,
                 transportModes: [mode],
                 eligible,

@@ -82,6 +82,8 @@ export class CompanionDefaultsService {
         ? { allowCrossHostDelegation: patch.allowCrossHostDelegation }
         : {}),
       ...(patch.allowRelayWebhooks !== undefined ? { allowRelayWebhooks: patch.allowRelayWebhooks } : {}),
+      ...(patch.autoMemoryExtract !== undefined ? { autoMemoryExtract: patch.autoMemoryExtract } : {}),
+      ...(patch.autoMemoryEveryNTurns !== undefined ? { autoMemoryEveryNTurns: patch.autoMemoryEveryNTurns } : {}),
       voice: patch.voice
         ? {
             sttEnabled: patch.voice.sttEnabled ?? current.voice.sttEnabled,
@@ -144,12 +146,13 @@ export function resolveCompanionExecution(input: {
   const effectiveExecutor =
     resolved.executor && (resolved.executor !== "ramulus" || executors.info("ramulus")) ? resolved.executor : null;
   const finalExecutor = effectiveExecutor ?? defaultCompanionExecutor(executors.list())?.id ?? "codex";
+  const fellBack = finalExecutor !== resolved.executor;
 
   return {
     executor: finalExecutor,
-    model: resolved.model,
-    effort: resolved.effort,
-    fast: resolved.fast,
+    model: fellBack ? null : resolved.model,
+    effort: fellBack ? null : resolved.effort,
+    fast: fellBack ? false : resolved.fast,
     permissionMode: companion.permissionMode ?? defaults.permissionMode,
   };
 }

@@ -391,10 +391,22 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   if (cmd.type === "agent.archiveBatch") {
     return has("operate") && cmd.agentIds.every((id) => visibleAgent(host, grant, id));
   }
+  if (cmd.type === "assignment.launchGraph") {
+    const nodes = host.repo.assignmentsByCoordination(cmd.coordinationId);
+    if (nodes.length === 0) return false;
+    return (
+      has("operate") &&
+      nodes.every((asgn) => {
+        const scopeWsId = asgn.targetHostId === host.hostId ? asgn.targetWorkspaceId : asgn.fromAgent.workspaceId;
+        return usableWorkspace(host, grant, scopeWsId);
+      })
+    );
+  }
   if (
     cmd.type === "assignment.approve" ||
     cmd.type === "assignment.cancel" ||
     cmd.type === "assignment.reconcile" ||
+    cmd.type === "assignment.update" ||
     cmd.type === "assignment.retry"
   ) {
     const asgn = host.repo.assignment(cmd.assignmentId);

@@ -5,9 +5,11 @@ import {
   buildAgentOwnershipIndex,
   clustersIntersect,
   formatWorktreeOwnershipTooltip,
+  resolveAgentById,
   sidebarAgentWorktrees,
   summarizeOwnedSessions,
 } from "./agent-ownership.ts";
+import { collectAgentRuntimeSessions } from "./runtime-sessions.ts";
 
 const mockT = ((key: string, params?: Record<string, unknown>) =>
   params ? `${key}:${JSON.stringify(params)}` : key) as unknown as T;
@@ -293,5 +295,50 @@ describe("agent-ownership index", () => {
     // Related worktrees per agent (excluding self workspace)
     expect(index.relatedWorktreesByAgent.get("a-1")?.map((w) => w.id)).toEqual(["w-empty"]);
     expect(index.relatedWorktreesByAgent.get("a-2")?.map((w) => w.id)).toEqual(["w-busy"]);
+  });
+
+  it("enforces cross-host ID prefix isolation and skips unavailable worktrees in sidebarAgentWorktrees", () => {
+    const remoteB = makeAgent({ id: "hostB~a-1", workspaceId: "hostB~w-1", title: "Remote B" });
+    const byId = new Map<string, Agent>([[remoteB.id, remoteB]]);
+    const byRawId = new Map<string, Agent[]>([["a-1", [remoteB]]]);
+
+    // Scoped ID for hostA must never cross-match hostB even when hostB is the sole raw-ID candidate.
+    expect(resolveAgentById("hostA~a-1", byId, byRawId)).toBeNull();
+    expect(resolveAgentById("hostB~a-1", byId, byRawId)).toBe(remoteB);
+
+    const sessions = collectAgentRuntimeSessions(
+      {
+        terminals: [
+          {
+            id: "hostB~term-1",
+            workspaceId: "hostB~w-1",
+            agentId: "hostB~a-1",
+            title: "Build",
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            running: true,
+            exitCode: null,
+            ownerKind: "agent",
+            createdAt: 100,
+          },
+        ],
+      },
+      "hostA~a-1",
+      mockT,
+    );
+    expect(sessions).toHaveLength(0);
+
+    const homeWs = makeWs({ id: "w-home", name: "home", primary: true, worktree: false });
+    const unavailableWt = makeWs({
+      id: "w-broken",
+      name: "broken",
+      primary: false,
+      worktree: true,
+      unavailable: "Missing worktree directory",
+      createdByAgentId: "a-local",
+    });
+    const localAgent = makeAgent({ id: "a-local", workspaceId: "w-home", title: "Local" });
+    expect(sidebarAgentWorktrees([localAgent], [homeWs, unavailableWt]).size).toBe(0);
   });
 });

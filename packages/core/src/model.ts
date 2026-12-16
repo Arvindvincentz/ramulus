@@ -181,6 +181,10 @@ export const PERMISSION_MODE_RANK: Record<PermissionMode, number> = {
 export const AgentAccessMode = z.enum(["workspace", "read-only"]);
 export type AgentAccessMode = z.infer<typeof AgentAccessMode>;
 
+/** Orchestration launch mode: `"direct"` executes delegated DAGs immediately; `"confirm"` stages the graph for user review & editing first. */
+export const GraphLaunchMode = z.enum(["direct", "confirm"]);
+export type GraphLaunchMode = z.infer<typeof GraphLaunchMode>;
+
 /** Internal scope fence attached to Spec planning-boundary / review / implementation Agents. */
 export const SpecFence = z.object({
   kind: z.literal("spec"),
@@ -320,52 +324,6 @@ export const ExecutorSwitchMeta = z.object({
 });
 export type ExecutorSwitchMeta = z.infer<typeof ExecutorSwitchMeta>;
 
-/** Staged mid-conversation executor switch waiting for the next user turn (supports zero-cost undo & lazy materialization). */
-export const PendingExecutorSwitch = z.object({
-  fromExecutor: ExecutorId,
-  fromModel: z.string().nullable(),
-  fromEffort: z.string().nullable(),
-  fromFast: z.boolean().optional(),
-  fromPermissionMode: PermissionMode,
-  fromAuthBindingOverride: AgentAuthOverride.nullable().optional(),
-  fromNativeRef: NativeRef.nullable(),
-  fromPendingNativeFork: PendingNativeFork.nullable().optional(),
-  fromLastContextUsage: ContextUsageSummary.nullable().optional(),
-  fromUsage: ContextUsage.nullable().optional(),
-  /** Staged `carried_context` item ID tracking this switch in the thread. */
-  itemId: Id,
-  /** Target native session to resume on switch-back, or null when starting a fresh session. */
-  resumeTargetRef: NativeRef.nullable().optional(),
-  /** Inclusive 1-based starting turn index for delta context carry (null/omitted = full conversation). */
-  deltaFromTurnIndex: z.number().int().positive().nullable().optional(),
-  /** When true, the next turn starts cleanly without injecting carried context. */
-  skipContext: z.boolean().optional(),
-  createdAt: z.number(),
-});
-export type PendingExecutorSwitch = z.infer<typeof PendingExecutorSwitch>;
-
-/** Provenance for a child Agent projected from a parent runtime's native subagent. */
-export const NativeSubagentMeta = z.object({
-  /** Runtime-native identifier (e.g. Claude parent_tool_use_id, Codex child threadId, ACP child sessionId). */
-  nativeId: z.string().min(1),
-  /** Owning root Ramulus Agent ID whose CLI/Engine session manages this subagent. */
-  ownerAgentId: Id,
-  /** Parent tool call ID that spawned this subagent, when known. */
-  parentToolCallId: z.string().nullable().optional(),
-  /** Native role / subagent type (e.g. "explore", "reviewer"). */
-  role: z.string().nullable().optional(),
-  /** True when the runtime runs this subagent asynchronously in the background beyond a single parent turn. */
-  background: z.boolean().optional(),
-});
-export type NativeSubagentMeta = z.infer<typeof NativeSubagentMeta>;
-
-export function isNativeSubagent(agent: Pick<Agent, "nativeSubagent"> | null | undefined): boolean {
-  return agent?.nativeSubagent != null;
-}
-
-export const AgentTitleSource = z.enum(["default", "native", "user"]);
-export type AgentTitleSource = z.infer<typeof AgentTitleSource>;
-
 /** Native goal mutation controls verified for a session's goal implementation. */
 export const NativeGoalControls = z.object({
   edit: z.boolean().optional(),
@@ -403,6 +361,54 @@ export const NativeGoal = z.object({
   controls: NativeGoalControls.optional(),
 });
 export type NativeGoal = z.infer<typeof NativeGoal>;
+
+/** Staged mid-conversation executor switch waiting for the next user turn (supports zero-cost undo & lazy materialization). */
+export const PendingExecutorSwitch = z.object({
+  fromExecutor: ExecutorId,
+  fromModel: z.string().nullable(),
+  fromEffort: z.string().nullable(),
+  fromFast: z.boolean().optional(),
+  fromPermissionMode: PermissionMode,
+  fromAuthBindingOverride: AgentAuthOverride.nullable().optional(),
+  fromPoolLease: AgentPoolLease.nullable().optional(),
+  fromNativeGoal: NativeGoal.nullable().optional(),
+  fromNativeRef: NativeRef.nullable(),
+  fromPendingNativeFork: PendingNativeFork.nullable().optional(),
+  fromLastContextUsage: ContextUsageSummary.nullable().optional(),
+  fromUsage: ContextUsage.nullable().optional(),
+  /** Staged `carried_context` item ID tracking this switch in the thread. */
+  itemId: Id,
+  /** Target native session to resume on switch-back, or null when starting a fresh session. */
+  resumeTargetRef: NativeRef.nullable().optional(),
+  /** Inclusive 1-based starting turn index for delta context carry (null/omitted = full conversation). */
+  deltaFromTurnIndex: z.number().int().positive().nullable().optional(),
+  /** When true, the next turn starts cleanly without injecting carried context. */
+  skipContext: z.boolean().optional(),
+  createdAt: z.number(),
+});
+export type PendingExecutorSwitch = z.infer<typeof PendingExecutorSwitch>;
+
+/** Provenance for a child Agent projected from a parent runtime's native subagent. */
+export const NativeSubagentMeta = z.object({
+  /** Runtime-native identifier (e.g. Claude parent_tool_use_id, Codex child threadId, ACP child sessionId). */
+  nativeId: z.string().min(1),
+  /** Owning root Ramulus Agent ID whose CLI/Engine session manages this subagent. */
+  ownerAgentId: Id,
+  /** Parent tool call ID that spawned this subagent, when known. */
+  parentToolCallId: z.string().nullable().optional(),
+  /** Native role / subagent type (e.g. "explore", "reviewer"). */
+  role: z.string().nullable().optional(),
+  /** True when the runtime runs this subagent asynchronously in the background beyond a single parent turn. */
+  background: z.boolean().optional(),
+});
+export type NativeSubagentMeta = z.infer<typeof NativeSubagentMeta>;
+
+export function isNativeSubagent(agent: Pick<Agent, "nativeSubagent"> | null | undefined): boolean {
+  return agent?.nativeSubagent != null;
+}
+
+export const AgentTitleSource = z.enum(["default", "native", "user"]);
+export type AgentTitleSource = z.infer<typeof AgentTitleSource>;
 
 export const NativeGoalAction = z.discriminatedUnion("kind", [
   z.object({
@@ -478,6 +484,8 @@ export const Agent = z.object({
   profile: z.string().nullable().optional(),
   /** Optional adopted self-contained Suite orchestration mode name. */
   suite: z.string().nullable().optional(),
+  /** Orchestration launch mode (`"direct"` runs DAGs immediately; `"confirm"` stages the graph for review & editing before launching). */
+  graphLaunchMode: GraphLaunchMode.optional(),
   /** Effective built-in Ramulus capability skills policy adopted by this Agent (`null`/`undefined` = all enabled). */
   builtinSkills: BuiltinSkillsPolicy.nullable().optional(),
   /** Optional orchestration coordination group ID. */

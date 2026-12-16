@@ -11,6 +11,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import {
   type CompanionDelegationTarget,
+  rawCompanionId,
   toCompanionRef,
   useCompanionActions,
   useCompanionsDirectory,
@@ -19,6 +20,7 @@ import {
 export interface CompanionDelegationCardProps {
   delegation: CompanionDelegation;
   currentCompanionId: string;
+  currentHostId?: string | null | undefined;
   targets?: readonly CompanionDelegationTarget[] | undefined;
   variant?: "stream" | "panel";
   onReply?: ((delegationId: string, text: string) => Promise<{ error?: string | null } | unknown>) | undefined;
@@ -47,6 +49,7 @@ function delegationTone(status: CompanionDelegation["status"]): "attention" | "w
 export function CompanionDelegationCard({
   delegation,
   currentCompanionId,
+  currentHostId,
   targets,
   variant = "stream",
   onReply,
@@ -63,18 +66,29 @@ export function CompanionDelegationCard({
   const [replyBusy, setReplyBusy] = useState(false);
   const [replyErr, setReplyErr] = useState<string | null>(null);
 
-  const isOutbound = delegation.fromCompanion.companionId === currentCompanionId;
+  const rawCurrent = rawCompanionId(currentCompanionId);
+  const currentSummary = allCompanions.find(
+    (c) =>
+      c.companionId === currentCompanionId ||
+      (currentHostId ? c.hostId === currentHostId && rawCompanionId(c.companionId) === rawCurrent : false),
+  );
+  const effectiveHostId = currentHostId ?? currentSummary?.hostId ?? null;
+  const rawFromId = rawCompanionId(delegation.fromCompanion.companionId);
+  const rawToId = rawCompanionId(delegation.toCompanion.companionId);
+
+  const isOutbound =
+    rawFromId === rawCurrent && (!effectiveHostId || delegation.fromCompanion.hostId === effectiveHostId);
   const fromCompanion: CompanionSummary | undefined = allCompanions.find(
-    (c) => c.companionId === delegation.fromCompanion.companionId,
+    (c) => c.hostId === delegation.fromCompanion.hostId && rawCompanionId(c.companionId) === rawFromId,
   );
   const toCompanion: CompanionSummary | undefined = allCompanions.find(
-    (c) => c.companionId === delegation.toCompanion.companionId,
+    (c) => c.hostId === delegation.toCompanion.hostId && rawCompanionId(c.companionId) === rawToId,
   );
   const fromTarget = targets?.find(
-    (tgt) => tgt.companionId === delegation.fromCompanion.companionId && tgt.hostId === delegation.fromCompanion.hostId,
+    (tgt) => rawCompanionId(tgt.companionId) === rawFromId && tgt.hostId === delegation.fromCompanion.hostId,
   );
   const toTarget = targets?.find(
-    (tgt) => tgt.companionId === delegation.toCompanion.companionId && tgt.hostId === delegation.toCompanion.hostId,
+    (tgt) => rawCompanionId(tgt.companionId) === rawToId && tgt.hostId === delegation.toCompanion.hostId,
   );
   const peerCompanion = isOutbound ? toCompanion : fromCompanion;
   const peerTarget = isOutbound ? toTarget : fromTarget;
@@ -146,7 +160,7 @@ export function CompanionDelegationCard({
             <CompanionAvatar
               companionId={fromCompanion?.companionId}
               appearance={fromCompanion?.appearance ?? DEFAULT_COMPANION_APPEARANCE}
-              state={active && isOutbound ? "idle" : "idle"}
+              state={active && isOutbound ? "thinking" : "idle"}
               size={variant === "panel" ? 24 : 28}
             />
           </button>

@@ -11631,6 +11631,51 @@ button.fork-marker-pill:active {
 .ctx-card.is-switch[data-skip="true"]::before {
   background: color-mix(in oklab, var(--secondary) 40%, transparent);
 }
+.ctx-card.is-switch.is-staging {
+  padding: 12px 14px;
+  gap: 8px;
+}
+.ctx-card.is-switch.is-staging::before {
+  display: none;
+}
+.ctx-customize-btn .chv {
+  transition: transform var(--motion-fast) var(--ease-expo);
+}
+.ctx-customize-btn .chv.open {
+  transform: rotate(90deg);
+}
+.ctx-switch-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.ctx-switch-banner-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.ctx-switch-summary {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.ctx-staging-drawer {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.chip.prof[data-switching="true"] {
+  opacity: 0.84;
+  border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+}
 
 /* Quiet expandable chapter divider for committed mid-conversation executor switches */
 .switch-divider-wrap {
@@ -12731,6 +12776,7 @@ button.switch-divider-pill:active {
   .ctx-source-pill,
   .ctx-file-pill,
   .ctx-expand-btn,
+  .ctx-customize-btn,
   .ctx-preset-seg button,
   .ctx-bundle-panel-seg button,
   .ctx-foot-acts .btn,
@@ -12740,7 +12786,9 @@ button.switch-divider-pill:active {
   .ctx-editor-acts .btn,
   .conv-findbar .ibtn,
   .conv-findbar-status .btn,
-  .conv-findbar-scope,
+  .conv-findbar-scope {
+    min-height: 44px;
+  }
   .thread-older-bar,
   .thread-origin-cap {
     --thread-top-rail-h: 62px;
@@ -13164,4 +13212,61 @@ button.switch-divider-pill:active {
   font-size: var(--text-meta);
   font-weight: 500;
   color: var(--text);
+}
+
+/* Compact composer-docked staged executor switch strip: always reachable even when scrolled up or on mobile/tablet */
+.conv-staged-switch {
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--pad-stage, 16px) 6px;
+  flex: none;
+}
+.conv-staged-switch-pill {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  max-width: var(--col-max, 820px);
+  padding: 6px 10px 6px 12px;
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 22%, var(--border));
+  box-shadow: var(--shadow-xs, 0 1px 2px rgba(0, 0, 0, 0.04));
+  font-size: var(--text-caption);
+}
+.conv-staged-switch-route {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+}
+.conv-staged-switch-route > strong {
+  font-weight: 600;
+  font-size: var(--text-caption);
+}
+.conv-staged-switch-tag {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+  white-space: nowrap;
+}
+.conv-staged-switch-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+@media (max-width: 640px) {
+  .conv-staged-switch {
+    padding: 0 10px 6px;
+  }
+  .conv-staged-switch-pill {
+    padding: 6px 8px 6px 10px;
+    gap: 6px;
+  }
 }

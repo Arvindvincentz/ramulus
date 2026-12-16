@@ -2,6 +2,7 @@ import {
   type DelegationScope,
   type ExecutorId,
   type ExecutorInfo,
+  inferRoleArchetype,
   type LibrarySuite,
   type RoleArchetype,
   type SuiteCategory,
@@ -12,6 +13,7 @@ import type { MessageKey } from "@ramulus/i18n";
 import { type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n.tsx";
 import { ExecLogo, Icon, type IconName } from "../../icons.tsx";
+import { type ComposerMemoryPrefs, resolveInitialExecutor } from "../../state/composer-memory.ts";
 import { rawExecutorKey } from "../../state/permissions.ts";
 import { ALL_LIBRARY_EXECUTORS, EXECUTOR_NAMES } from "./shared.tsx";
 
@@ -247,42 +249,27 @@ export function useDialogFocusTrap(
   );
 }
 
-export function inferArchetype(roleName: string, explicit?: RoleArchetype | null): RoleArchetype {
-  if (explicit) return explicit;
-  const n = roleName.toLowerCase();
-  if (n.includes("wiki") || n.includes("spec") || n.includes("doc") || n.includes("chronicler") || n.includes("writer"))
-    return "chronicler";
-  if (
-    n.includes("review") ||
-    n.includes("critic") ||
-    n.includes("audit") ||
-    n.includes("judge") ||
-    n.includes("verif") ||
-    n.includes("fact") ||
-    n.includes("guard")
-  )
-    return "critic";
-  if (
-    n.includes("scout") ||
-    n.includes("research") ||
-    n.includes("explor") ||
-    n.includes("cartograph") ||
-    n.includes("mapper") ||
-    n.includes("analyst")
-  )
-    return "scout";
-  if (
-    n.includes("coord") ||
-    n.includes("lead") ||
-    n.includes("architect") ||
-    n.includes("chair") ||
-    n.includes("director") ||
-    n.includes("editor") ||
-    n.includes("orchestrat") ||
-    n.includes("planner")
-  )
-    return "planner";
-  return "builder";
+export const inferArchetype = inferRoleArchetype;
+
+/** Derives the preview parent executor from workspace/composer defaults rather than an arbitrary agent list entry. */
+export function resolvePreviewParentExecutor(opts: {
+  executors: readonly ExecutorInfo[];
+  composerMemory?: ComposerMemoryPrefs | null | undefined;
+  workspaceId?: string | null | undefined;
+}): ExecutorId | null {
+  const external = opts.executors.filter((e) => !isDisconnectedBuiltInExecutor(e));
+  if (opts.composerMemory && external.length > 0) {
+    const resolved = resolveInitialExecutor({
+      prefs: opts.composerMemory,
+      executors: external,
+      workspaceId: opts.workspaceId ?? null,
+    });
+    if (resolved.executor) {
+      return (rawExecutorKey(resolved.executor.id) ?? resolved.executor.id) as ExecutorId;
+    }
+  }
+  const externalReady = getOrderedExternalExecutors(opts.executors).find((e) => e.ready);
+  return externalReady?.id ?? null;
 }
 
 export interface TopoRolePreview {

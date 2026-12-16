@@ -12,6 +12,8 @@ import {
   buildProjectSummaries,
   buildWorkspaceTargetSections,
   DraftTargetBar,
+  DraftTrayActions,
+  type DraftWorktreeState,
   orderProjectWorkspaces,
   pickDefaultWorkspaceForProject,
 } from "./DraftTargetPickers.tsx";
@@ -507,5 +509,52 @@ describe("DraftTargetBar & Tier-4 Target Pickers", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建 Worktree" }));
     expect(screen.getByRole("button", { name: "新建 Worktree" }).getAttribute("aria-pressed")).toBe("false");
     expect(screen.queryByTestId("wt-panel")).toBeNull();
+  });
+
+  it("opens the DraftTrayActions Worktree popover without prematurely mutating worktree.mode to new", () => {
+    const onChangeWorktree = vi.fn();
+
+    function TrayInner() {
+      const overlays = useOverlays();
+      const [wt, setWt] = useState<DraftWorktreeState>({ mode: "current", branch: "", carry: "none" });
+      const [ui] = useState(() => createUiStore(null));
+      return (
+        <ShellContext.Provider value={{ overlays, ui, host: { client: {} } } as never}>
+          <DraftTrayActions
+            workspace={SAMPLE_WORKSPACES[2]!}
+            worktreeEnabled
+            worktreeState={wt}
+            onChangeWorktree={(next) => {
+              onChangeWorktree(next);
+              setWt(next);
+            }}
+          />
+          <OverlayLayer />
+        </ShellContext.Provider>
+      );
+    }
+
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <OverlayProvider>
+          <TrayInner />
+        </OverlayProvider>
+      </I18nProvider>,
+    );
+
+    const wtBtn = screen.getByRole("button", { name: "New Worktree" });
+    expect(wtBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Clicking the trigger opens the popover without flipping mode to "new"
+    fireEvent.click(wtBtn);
+    expect(onChangeWorktree).not.toHaveBeenCalled();
+    const pop = document.querySelector<HTMLElement>(".pop.wt-draft-pop");
+    expect(pop).not.toBeNull();
+    expect(wtBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Explicitly selecting "New Worktree" inside the popover activates it
+    fireEvent.click(within(pop!).getByRole("button", { name: "New Worktree" }));
+    expect(onChangeWorktree).toHaveBeenCalledWith({ mode: "new", branch: "", carry: "none" });
+    expect(wtBtn.getAttribute("aria-pressed")).toBe("true");
   });
 });

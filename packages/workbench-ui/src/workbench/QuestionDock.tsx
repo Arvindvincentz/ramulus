@@ -2,8 +2,10 @@
 import "./question-dock.css";
 import type { ItemOf, QuestionSpec } from "@ramulus/core";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
 import { useUi } from "../state/ui-store.ts";
@@ -19,6 +21,8 @@ export interface QuestionDockProps {
   canAnswer?: boolean | undefined;
   /** "dock" sits concentrically above the Composer; "inline" sits inside Design Chat. */
   variant?: "dock" | "inline" | undefined;
+  /** Optional shell link handler for URL-type question links (falls back to openExternalUrl). */
+  onLink?: ((url: string) => void) | undefined;
   onAnswer: (item: ItemOf<"question">, answers: Record<string, string[]>) => Promise<string | null>;
 }
 
@@ -52,12 +56,14 @@ export function QuestionDock({
   queueCount = 1,
   canAnswer = true,
   variant = "dock",
+  onLink,
   onAnswer,
 }: QuestionDockProps) {
   const t = useT();
   const api = useShell();
   const collapsible = Boolean(target) && variant === "dock";
-  const collapsed = useUi((s) => (collapsible && target ? !!s.open[`qdock:${target}`] : false));
+  const collapseKey = collapsible && target ? `qdock:${target}:${item.requestId}` : null;
+  const collapsed = useUi((s) => (collapseKey ? !!s.open[collapseKey] : false));
 
   const questions = item.questions;
   const first = questions[0] as QuestionSpec | undefined;
@@ -77,6 +83,7 @@ export function QuestionDock({
 
   const autoAdvanceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const otherInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
   const cancelAutoAdvance = useCallback(() => {
     if (autoAdvanceRef.current !== null) {
@@ -107,8 +114,8 @@ export function QuestionDock({
   useEffect(() => cancelAutoAdvance, [cancelAutoAdvance]);
 
   const toggleCollapse = () => {
-    if (!collapsible || !target) return;
-    api.ui.getState().set((s) => ({ open: { ...s.open, [`qdock:${target}`]: !collapsed } }));
+    if (!collapseKey) return;
+    api.ui.getState().set((s) => ({ open: { ...s.open, [collapseKey]: !collapsed } }));
   };
 
   // Hoist identical repeated headers (e.g. legacy "Antigravity" or shared MCP server name) once into the top eyebrow.
@@ -205,12 +212,17 @@ export function QuestionDock({
       setBusy(true);
       setPendingChoice(choiceKey);
       setErr(null);
-      const e = await onAnswer(item, answers);
-      setBusy(false);
-      setPendingChoice(null);
-      if (e) setErr(e);
+      try {
+        const e = await onAnswer(item, answers);
+        if (e) setErr(e);
+      } catch (caught) {
+        setErr(formatUserError(caught, t));
+      } finally {
+        setBusy(false);
+        setPendingChoice(null);
+      }
     },
-    [busy, canAnswer, cancelAutoAdvance, item, onAnswer],
+    [busy, canAnswer, cancelAutoAdvance, item, onAnswer, t],
   );
 
   const collect = useCallback((): Record<string, string[]> => {
@@ -438,7 +450,13 @@ export function QuestionDock({
     };
 
     return (
-      <section className="qdock-section" key={q.id}>
+      <section
+        className="qdock-section"
+        key={q.id}
+        ref={(el) => {
+          sectionRefs.current[q.id] = el;
+        }}
+      >
         <div className="qdock-qhead">
           <div className="qdock-qtitle-row">
             {showNumberBadge ? (
@@ -461,7 +479,18 @@ export function QuestionDock({
         </div>
 
         {q.fieldKind === "url" && q.url ? (
-          <a className="qdock-url" href={q.url} target="_blank" rel="noopener noreferrer">
+          <a
+            className="qdock-url"
+            href={q.url}
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              const href = q.url;
+              if (!href) return;
+              if (onLink) onLink(href);
+              else openExternalUrl(href, api?.platform);
+            }}
+          >
             <Icon name="globe" cls="xs" />
             <span className="qdock-url-text mono ell">{q.url}</span>
             <span className="qdock-url-open">
@@ -818,11 +847,20 @@ export function QuestionDock({
                   className="qdock-status is-pending"
                   disabled={busy}
                   onClick={() => {
-                    if (viewMode === "step") jumpToStep(missingRequiredIndex);
+                    if (viewMode === "step") {
+                      jumpToStep(missingRequiredIndex);
+                    } else {
+                      const missingQ = questions[missingRequiredIndex];
+                      const el = missingQ ? sectionRefs.current[missingQ.id] : null;
+                      el?.scrollIntoView?.({
+                        behavior: prefersReducedMotion() ? "auto" : "smooth",
+                        block: "nearest",
+                      });
+                    }
                   }}
                 >
                   <span>{t("question.remaining", { n: missingRequiredCount })}</span>
-                  {viewMode === "step" ? <Icon name="chev" cls="xs" /> : null}
+                  <Icon name="chev" cls="xs" />
                 </button>
               ) : (
                 <span className="qdock-status">

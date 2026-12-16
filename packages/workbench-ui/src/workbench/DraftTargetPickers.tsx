@@ -1259,17 +1259,12 @@ export function DraftTrayActions({
     if (disabled || !onChangeWorktree) return;
     triggerHaptic(api.platform, api.ui, "selection");
     const cur = latestWtRef.current.worktreeState ?? { mode: "current", branch: "", carry: "none" };
-    // Auto-arm new worktree mode on first open so 1 click + Enter/Done activates smoothly
-    const initial: DraftWorktreeState = cur.mode === "current" ? { ...cur, mode: "new" } : cur;
-    if (cur.mode === "current") {
-      onChangeWorktree(initial);
-    }
     api.overlays.popover(
       anchor,
       (close) => (
         <DraftWorktreePopover
           workspace={ws}
-          initial={initial}
+          initial={cur}
           dirtyCount={latestWtRef.current.dirtyCount}
           disabled={latestWtRef.current.disabled}
           onChange={(next) => latestWtRef.current.onChangeWorktree?.(next)}

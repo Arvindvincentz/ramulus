@@ -10,7 +10,12 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { WizardFooter, WizardHead, WizardOptionCard, WizardOptionGroup, WizardSection } from "../ui/Wizard.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
-import { type CompanionDelegationTarget, useCompanionDelegations, useCompanionsDirectory } from "./use-companion.ts";
+import {
+  type CompanionDelegationTarget,
+  rawCompanionId,
+  useCompanionDelegations,
+  useCompanionsDirectory,
+} from "./use-companion.ts";
 
 interface CompanionDelegationWizardProps {
   companionId: string;
@@ -18,6 +23,16 @@ interface CompanionDelegationWizardProps {
   initialTitle?: string | undefined;
   onCancel: () => void;
   onStarted?: ((delegationId: string) => void) | undefined;
+}
+
+type DelegationOption = CompanionDelegationTarget | CompanionSummary;
+
+function targetSelectionKey(tgt: Pick<DelegationOption, "hostId" | "companionId">): string {
+  return `${tgt.hostId}:${rawCompanionId(tgt.companionId)}`;
+}
+
+function isTargetEligible(tgt: DelegationOption): boolean {
+  return "eligible" in tgt ? tgt.eligible !== false : true;
 }
 
 function CompanionDelegationWizard({
@@ -40,31 +55,45 @@ function CompanionDelegationWizard({
     void refreshTargets();
   }, [refreshTargets]);
 
-  const options = useMemo<Array<CompanionDelegationTarget | CompanionSummary>>(() => {
-    const filteredTargets = targets.filter((tgt) => tgt.companionId !== companionId);
+  const rawSelfId = rawCompanionId(companionId);
+  const currentSummary = useMemo(
+    () =>
+      allCompanions.find((c) => c.companionId === companionId || rawCompanionId(c.companionId) === rawSelfId) ?? null,
+    [allCompanions, companionId, rawSelfId],
+  );
+  const currentHostId = currentSummary?.hostId ?? null;
+
+  const options = useMemo<DelegationOption[]>(() => {
+    const isSelf = (tgt: Pick<DelegationOption, "hostId" | "companionId">) =>
+      rawCompanionId(tgt.companionId) === rawSelfId && (!currentHostId || tgt.hostId === currentHostId);
+    const filteredTargets = targets.filter((tgt) => !isSelf(tgt));
     if (filteredTargets.length > 0) return filteredTargets;
-    return allCompanions.filter((c) => c.companionId !== companionId && c.status !== "archived");
-  }, [allCompanions, companionId, targets]);
+    return allCompanions.filter((c) => !isSelf(c) && c.status !== "archived");
+  }, [allCompanions, currentHostId, rawSelfId, targets]);
 
-  const [selectedTargetId, setSelectedTargetId] = useState<string>("");
-  const activeTargetId =
-    selectedTargetId && options.some((o) => o.companionId === selectedTargetId)
-      ? selectedTargetId
-      : (options[0]?.companionId ?? "");
-  const selectedTarget = options.find((o) => o.companionId === activeTargetId) ?? null;
+  const [selectedTargetKey, setSelectedTargetKey] = useState<string>("");
+  const firstEligible = useMemo(() => options.find(isTargetEligible) ?? null, [options]);
+  const activeTarget = useMemo(() => {
+    if (selectedTargetKey) {
+      const hit = options.find((o) => targetSelectionKey(o) === selectedTargetKey && isTargetEligible(o));
+      if (hit) return hit;
+    }
+    return firstEligible;
+  }, [firstEligible, options, selectedTargetKey]);
+  const activeTargetKey = activeTarget ? targetSelectionKey(activeTarget) : "";
 
-  const canSubmit = Boolean(selectedTarget && title.trim() && brief.trim() && !busy);
+  const canSubmit = Boolean(activeTarget && isTargetEligible(activeTarget) && title.trim() && brief.trim() && !busy);
 
   const handleSubmit = async () => {
-    if (!selectedTarget || !title.trim() || !brief.trim() || busy) return;
+    if (!activeTarget || !isTargetEligible(activeTarget) || !title.trim() || !brief.trim() || busy) return;
     setBusy(true);
     setError(null);
     try {
       const res = await startDelegation({
         toCompanion: {
-          hostId: selectedTarget.hostId,
-          dataEpoch: selectedTarget.dataEpoch,
-          companionId: selectedTarget.companionId,
+          hostId: activeTarget.hostId,
+          dataEpoch: activeTarget.dataEpoch,
+          companionId: rawCompanionId(activeTarget.companionId),
         },
         title: title.trim(),
         brief: brief.trim(),
@@ -102,18 +131,31 @@ function CompanionDelegationWizard({
           ) : (
             <WizardOptionGroup mode="radio" label={t("companion.delegate.title")}>
               {options.map((tgt) => {
-                const full = allCompanions.find((c) => c.companionId === tgt.companionId);
-                const hostName = hostGroups.find((g) => g.hostId === tgt.hostId)?.hostName ?? tgt.hostId;
+                const key = targetSelectionKey(tgt);
+                const rawTgtId = rawCompanionId(tgt.companionId);
+                const full = allCompanions.find(
+                  (c) => c.hostId === tgt.hostId && rawCompanionId(c.companionId) === rawTgtId,
+                );
+                const hostName =
+                  ("hostName" in tgt && tgt.hostName) ||
+                  hostGroups.find((g) => g.hostId === tgt.hostId)?.hostName ||
+                  tgt.hostId;
                 const transport = "transportMode" in tgt ? tgt.transportMode : "local";
+                const eligible = isTargetEligible(tgt);
+                const ineligibleReason = "ineligibleReason" in tgt ? tgt.ineligibleReason : null;
                 const badge =
                   transport === "local"
                     ? t("companion.delegate.localBadge")
                     : `${hostName} · ${t(`companion.delegate.mode.${transport}`)}`;
+                const description = !eligible && ineligibleReason ? `${badge} · ${ineligibleReason}` : badge;
                 return (
                   <WizardOptionCard
-                    key={`${tgt.hostId}:${tgt.companionId}`}
-                    selected={activeTargetId === tgt.companionId}
-                    onSelect={() => setSelectedTargetId(tgt.companionId)}
+                    key={key}
+                    selected={activeTargetKey === key}
+                    disabled={!eligible}
+                    onSelect={() => {
+                      if (eligible) setSelectedTargetKey(key);
+                    }}
                     leading={
                       <CompanionAvatar
                         companionId={full?.companionId}
@@ -122,7 +164,7 @@ function CompanionDelegationWizard({
                       />
                     }
                     title={tgt.name}
-                    description={badge}
+                    description={description}
                     compact
                   />
                 );
@@ -131,16 +173,16 @@ function CompanionDelegationWizard({
           )}
         </WizardSection>
 
-        <WizardSection title={t("common.name")}>
+        <WizardSection title={t("companion.delegate.titleLabel")}>
           <input
             className="input"
             value={title}
-            placeholder={t("companion.matters.newPlaceholder")}
+            placeholder={t("companion.delegate.titlePlaceholder")}
             onChange={(e) => setTitle(e.target.value)}
           />
         </WizardSection>
 
-        <WizardSection title={t("companion.matters.newPrompt")}>
+        <WizardSection title={t("companion.delegate.briefLabel")}>
           <textarea
             className="input"
             rows={4}

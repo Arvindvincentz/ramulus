@@ -38,11 +38,14 @@ export interface SelectionAnchorRect {
 const EMPTY_GROUPS: UiState["groups"] = {};
 const EMPTY_DRAFTS: UiState["drafts"] = {};
 const EMPTY_DRAFT_MATERIALS: UiState["draftMaterials"] = {};
+const EMPTY_COMP: UiState["comp"] = {};
+const EMPTY_SUBMISSIONS: UiState["submissions"] = {};
 
 /** Reactive hook resolving live HandoffTargets for a file pane. */
 export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, paneId?: string): ResolvedHandoffTargets {
   const agents = useHostTree((s) => s.agents);
   const workspaces = useHostTree((s) => s.workspaces);
+  const specs = useHostTree((s) => s.specs);
   const allCompanions = useHostTree((s) => s.allCompanions ?? s.companions);
   const primaryCompanionId = useHostTree((s) => s.primaryCompanionId);
   const groups = useOptionalUi((s) => s.groups, EMPTY_GROUPS);
@@ -50,12 +53,15 @@ export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, pa
   const dest = useOptionalUi((s) => s.dest, "workbench");
   const drafts = useOptionalUi((s) => s.drafts, EMPTY_DRAFTS);
   const draftMaterials = useOptionalUi((s) => s.draftMaterials, EMPTY_DRAFT_MATERIALS);
+  const comp = useOptionalUi((s) => s.comp, EMPTY_COMP);
+  const submissions = useOptionalUi((s) => s.submissions, EMPTY_SUBMISSIONS);
   const memVersion = useHandoffMemoryVersion();
 
   return useMemo(() => {
     // Depend explicitly on reactive store slices so target routing updates live across pane/agent/draft changes.
     void agents;
     void workspaces;
+    void specs;
     void allCompanions;
     void primaryCompanionId;
     void groups;
@@ -63,12 +69,15 @@ export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, pa
     void dest;
     void drafts;
     void draftMaterials;
+    void comp;
+    void submissions;
     void memVersion;
     return resolveHandoffTargets(api, sourceWorkspaceId, paneId);
   }, [
     agents,
     allCompanions,
     api,
+    comp,
     dest,
     draftMaterials,
     drafts,
@@ -77,16 +86,19 @@ export function useSelectionTargets(api: ShellApi, sourceWorkspaceId: string, pa
     paneId,
     primaryCompanionId,
     sourceWorkspaceId,
+    specs,
+    submissions,
     workspaces,
     ws,
   ]);
 }
 
-function targetStatusTone(target: HandoffTarget): "running" | "attention" | "idle" | "draft" | "companion" {
+function targetStatusTone(target: HandoffTarget): "running" | "attention" | "error" | "idle" | "draft" | "companion" {
   if (target.kind === "companion") return "companion";
   if (target.kind === "draft" || target.kind === "new_agent") return "draft";
-  if (target.state === "running") return "running";
-  if (target.state === "waiting") return "attention";
+  if (target.state === "running" || target.state === "pending") return "running";
+  if (target.state === "failed") return "error";
+  if (target.state === "waiting" || target.state === "unknown" || target.state === "interrupted") return "attention";
   return "idle";
 }
 
@@ -99,12 +111,11 @@ function targetSubLabel(target: HandoffTarget, t: ReturnType<typeof useT>): stri
   const parts: string[] = [];
   if (target.inAdjacentPane) parts.push(t("sel.target.adjacentSub"));
   if (target.crossWorktree && target.branch) parts.push(t("sel.snippet.branchBadge", { branch: target.branch }));
-  if (target.state === "running") parts.push(t("sel.target.runningSub"));
-  else if (target.state === "waiting") {
-    parts.push(t("sel.target.waitingSub"));
-  } else if (parts.length === 0) {
-    parts.push(t("sel.target.idleSub"));
-  }
+  if (target.state === "running" || target.state === "pending") parts.push(t("sel.target.runningSub"));
+  else if (target.state === "failed") parts.push(t("state.failed"));
+  else if (target.state === "unknown") parts.push(t("state.unknown"));
+  else if (target.state === "waiting") parts.push(t("sel.target.waitingSub"));
+  else if (parts.length === 0) parts.push(t("sel.target.idleSub"));
   return parts.join(" · ");
 }
 

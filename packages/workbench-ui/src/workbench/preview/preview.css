@@ -3695,6 +3695,9 @@
 .sel-status-dot.is-attention {
   background: var(--status-attention);
 }
+.sel-status-dot.is-error {
+  background: var(--status-error);
+}
 .sel-status-dot.is-idle {
   background: var(--status-accepted);
 }

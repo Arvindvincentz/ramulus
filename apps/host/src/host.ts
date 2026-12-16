@@ -3166,6 +3166,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       workspaceTreeCache.clear();
       nativeSessionsCache.clear();
       autoResume.close();
+      orchestration.close();
       scheduler.close();
       mcpOAuth.closeAll();
       await mcpRouter.closeAll();

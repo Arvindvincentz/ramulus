@@ -215,12 +215,14 @@ export interface ThreadActions {
   compareWorktree?: (baseWorkspaceId: string, targetWorkspaceId: string) => void;
   openWorktreeDelivery?: (workspaceId: string) => void;
   answerChildPermission?: (agentId: string, requestId: string, optionId: string) => Promise<void> | void;
+  answerChildQuestion?: (agentId: string, requestId: string, answers: Record<string, string[]>) => Promise<void> | void;
   trustBootstrap?: (workspaceId: string, setupCommand: string, checksum: string) => Promise<void> | void;
   approveGate?: (assignmentId: string) => void | Promise<void>;
-  cancelAssignment?: (assignmentId: string) => void | Promise<void>;
-  retryAssignment?: (assignmentId: string) => void | Promise<void>;
+  launchGraph?: (coordinationId: string) => void | Promise<void>;
+  cancelAssignment?: (assignmentId: string, opts?: { cascade?: boolean }) => void | Promise<void>;
+  retryAssignment?: (assignmentId: string, opts?: { executor?: string }) => void | Promise<void>;
   reconcileAssignment?: (assignmentId: string) => void | Promise<void>;
-  replyCrossQuestion?: (questionId: string, reply: string) => Promise<void>;
+  replyCrossQuestion?: (questionId: string, reply: string) => Promise<boolean | void>;
   reconcileWorktreeOp?: (operationId: string) => Promise<void>;
   quoteAttachment?: (att: AttachmentRef) => void;
   readToolOutput?: (itemId: string, offset: number, limit: number, signal?: AbortSignal) => Promise<ToolOutputChunk>;

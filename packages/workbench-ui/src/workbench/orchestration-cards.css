@@ -158,6 +158,40 @@
   gap: 5px;
   min-width: 0;
 }
+.orch-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.4;
+}
+.orch-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orch-meta-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.orch-meta-sep {
+  opacity: 0.45;
+  flex: none;
+  user-select: none;
+}
+.orch-meta-line .orch-degraded-pill {
+  padding: 1px 7px;
+  font-size: var(--text-micro);
+}
 .orch-elapsed {
   font-size: var(--text-caption);
   color: var(--secondary);
@@ -572,6 +606,28 @@
   font-weight: 600;
 }
 
+.orch-q-route {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+.orch-q-route > * {
+  max-width: 100%;
+  min-width: 0;
+}
+.orch-q-route .inline-material {
+  max-width: 100%;
+  overflow: hidden;
+}
+.orch-q-route .im-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 .orch-q-reply {
   display: grid;
   gap: 8px;
@@ -677,6 +733,45 @@
   .orch-q-form {
     flex-wrap: wrap;
   }
+}
+
+.orch-deliv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  background: color-mix(in oklab, var(--text) 5%, transparent);
+  color: var(--secondary);
+  white-space: nowrap;
+}
+.orch-deliv-pill .is-add {
+  color: var(--status-ok, var(--ok));
+  font-weight: 600;
+}
+.orch-deliv-pill .is-del {
+  color: var(--status-error);
+  font-weight: 600;
+}
+.orch-deliv-files {
+  color: var(--secondary);
+}
+
+.orch-inline-q-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.orch-inline-q-input {
+  height: 24px;
+  min-width: 110px;
+  max-width: 210px;
+  padding: 2px 8px;
+  font-size: var(--text-caption);
+  border-radius: var(--radius-pill);
 }
 
 @media (prefers-reduced-motion: reduce) {

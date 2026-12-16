@@ -684,4 +684,154 @@ describe("Mid-conversation in-place executor switching", () => {
     expect(h2.gemini.sends[0]!.text).toContain("Turn 2 on Codex");
     expect(h2.host.repo.agent(agentId)?.pendingExecutorSwitch).toBeNull();
   });
+
+  it("clears & restores poolLease/nativeGoal on switch+revert, rejects read-only escalation, and avoids stale lastSyncedTurnIndex on fresh sessions", async () => {
+    const { host, cmd, wsId, claude, codex, gemini } = await createSwitchHarness();
+
+    const created = await cmd({
+      type: "agent.create",
+      workspaceId: wsId,
+      executor: "claude",
+      model: "claude-default",
+      effort: "medium",
+      permissionMode: "auto",
+      parentId: null,
+      text: "Turn 1 on Claude",
+      mentions: [],
+    });
+    const agentId = created.result!.agentId!;
+    await waitUntil(() => host.repo.agent(agentId)?.state === "idle");
+
+    // Seed poolLease and nativeGoal (bound to Claude's nativeRef) before switching.
+    const claudeNativeId = host.repo.agent(agentId)!.nativeRef!.nativeId;
+    host.repo.write(() => {
+      const cur = host.repo.agent(agentId)!;
+      host.repo.saveAgent({
+        ...cur,
+        poolLease: {
+          poolId: "pool-claude",
+          memberId: "m1",
+          targetKey: "cred:1",
+          label: "Claude #1",
+          pinnedAt: Date.now(),
+          switchCount: 1,
+        },
+        nativeGoal: {
+          nativeId: claudeNativeId,
+          objective: "Ship feature",
+          status: "active",
+          tokensUsed: 100,
+          tokenBudget: 1000,
+          timeUsedSeconds: 10,
+        },
+      });
+    });
+
+    // Switch Claude -> Codex: poolLease & nativeGoal must be cleared on active agent and preserved in pendingExecutorSwitch!
+    const sw = await cmd({ type: "agent.switchExecutor", agentId, executor: "codex" });
+    expect(sw.status).toBe("accepted");
+    const afterSw = host.repo.agent(agentId)!;
+    expect(afterSw.poolLease).toBeNull();
+    expect(afterSw.nativeGoal).toBeNull();
+    expect(afterSw.pendingExecutorSwitch?.fromPoolLease?.poolId).toBe("pool-claude");
+    expect(afterSw.pendingExecutorSwitch?.fromNativeGoal?.nativeId).toBe(claudeNativeId);
+
+    // Revert back to Claude: poolLease & nativeGoal restored cleanly!
+    const rev = await cmd({ type: "agent.switchExecutor", agentId, revert: true });
+    expect(rev.status).toBe("accepted");
+    const restored = host.repo.agent(agentId)!;
+    expect(restored.poolLease?.poolId).toBe("pool-claude");
+    expect(restored.nativeGoal?.nativeId).toBe(claudeNativeId);
+
+    // Read-only agent must NEVER silently escalate when target executor lacks read-only support!
+    host.repo.write(() => {
+      const cur = host.repo.agent(agentId)!;
+      host.repo.saveAgent({ ...cur, permissionMode: "read-only" });
+    });
+    const badSwitch = await cmd({ type: "agent.switchExecutor", agentId, executor: "gemini" });
+    expect(badSwitch.status).toBe("rejected");
+    expect(badSwitch.error?.code).toBe("unsupported");
+
+    // Restore auto mode, switch Claude -> Codex, verify same-executor switch with explicit preset updates cleanly.
+    host.repo.write(() => {
+      const cur = host.repo.agent(agentId)!;
+      host.repo.saveAgent({ ...cur, permissionMode: "auto" });
+    });
+    const sw2 = await cmd({ type: "agent.switchExecutor", agentId, executor: "codex" });
+    expect(sw2.status).toBe("accepted");
+    const sameExecUpdate = await cmd({
+      type: "agent.switchExecutor",
+      agentId,
+      executor: "codex",
+      contextPreset: "compact",
+      skipContext: true,
+    });
+    expect(sameExecUpdate.status).toBe("accepted");
+    expect(sameExecUpdate.result?.mode).toBe("updated");
+    expect(host.repo.agent(agentId)?.pendingExecutorSwitch?.skipContext).toBe(true);
+    expect(claude.opens).toHaveLength(1);
+    expect(codex.opens).toHaveLength(0);
+    expect(gemini.opens).toHaveLength(0);
+
+    // Background prewarm() must NOT block agent.switchExecutor with a spurious "busy" rejection.
+    await cmd({ type: "agent.switchExecutor", agentId, revert: true });
+    let releasePrewarm!: () => void;
+    const prewarmGate = new Promise<void>((resolve) => {
+      releasePrewarm = resolve;
+    });
+    const origResume = claude.adapter.resume.bind(claude.adapter);
+    claude.adapter.resume = async (ref, startOpts) => {
+      await prewarmGate;
+      return origResume(ref, startOpts);
+    };
+    host.runtime.closeIdle(agentId);
+    const prewarmPromise = host.runtime.prewarm(agentId);
+    await new Promise((r) => setTimeout(r, 15));
+    const swDuringPrewarm = await cmd({ type: "agent.switchExecutor", agentId, executor: "codex" });
+    expect(swDuringPrewarm.status).toBe("accepted");
+    releasePrewarm();
+    await prewarmPromise;
+  });
+
+  it("withdraws stale queued compact follow-ups when switching to a fresh executor session", async () => {
+    const { host, cmd, wsId } = await createSwitchHarness();
+    const created = await cmd({
+      type: "agent.create",
+      workspaceId: wsId,
+      executor: "claude",
+      model: "claude-default",
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "hello",
+      mentions: [],
+    });
+    const agentId = created.result!.agentId!;
+    await waitUntil(() => host.repo.agent(agentId)?.state === "idle");
+    // Insert a pending compact follow-up item before switching executor
+    host.repo.write(() => {
+      const turn = host.repo.latestTurn(agentId)!;
+      host.repo.saveItem({
+        id: "fu-compact-stale",
+        agentId,
+        turnId: turn.id,
+        order: 99,
+        createdAt: Date.now(),
+        kind: "follow_up",
+        action: "compact",
+        text: "",
+        mentions: [],
+        position: 0,
+        revision: 0,
+        status: "pending",
+        afterTurnId: null,
+        admittedTurnId: null,
+      });
+    });
+
+    const sw = await cmd({ type: "agent.switchExecutor", agentId, executor: "codex" });
+    expect(sw.status).toBe("accepted");
+    const fu = host.repo.item("fu-compact-stale");
+    expect(fu?.kind === "follow_up" ? fu.status : null).toBe("withdrawn");
+  });
 });

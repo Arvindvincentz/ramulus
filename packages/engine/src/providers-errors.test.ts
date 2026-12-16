@@ -1,6 +1,11 @@
 import { AgentFailure } from "@ramulus/core";
 import { describe, expect, it } from "vitest";
-import { isContextLengthFailure, streamProviderTurn } from "./providers.ts";
+import {
+  inferModelEfforts,
+  isContextLengthFailure,
+  normalizeOpenAiReasoningEffort,
+  streamProviderTurn,
+} from "./providers.ts";
 import type { EngineProviderConfig, StreamTurnRequest } from "./types.ts";
 
 function sseResponse(events: string[], status = 200, headers: Record<string, string> = {}): Response {
@@ -211,5 +216,79 @@ describe("engine provider error classification, SSE error parsing, and retry not
       code: "network_error",
       retryable: true,
     });
+  });
+
+  it("canonicalizes OpenAI reasoning_effort, caches HTTP 400 fallback per (baseUrl, model), and exposes xhigh for gpt-6 family", async () => {
+    // 1. Canonical effort normalization & gpt-6 effort inference
+    expect(normalizeOpenAiReasoningEffort(null)).toBeNull();
+    expect(normalizeOpenAiReasoningEffort("")).toBeNull();
+    expect(normalizeOpenAiReasoningEffort("auto")).toBeNull();
+    expect(normalizeOpenAiReasoningEffort("DEFAULT")).toBeNull();
+    expect(normalizeOpenAiReasoningEffort("off")).toBe("none");
+    expect(normalizeOpenAiReasoningEffort("OFF")).toBe("none");
+    expect(normalizeOpenAiReasoningEffort("LOW")).toBe("low");
+    expect(normalizeOpenAiReasoningEffort("XHigh")).toBe("xhigh");
+    expect(normalizeOpenAiReasoningEffort("max")).toBe("xhigh");
+    expect(inferModelEfforts("openai-compatible", "gpt-6.1-terra")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(inferModelEfforts("openai-compatible", "codex/gpt-6.1-terra")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(inferModelEfforts("openai-compatible", "o3-mini")).toEqual(["low", "medium", "high"]);
+
+    // 2. "auto" omits reasoning_effort entirely; "LOW" sends canonical "low"
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const okFetch: typeof fetch = async (_url, init) => {
+      seenBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":null}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    };
+    await streamProviderTurn(makeReq(openai, okFetch, { model: "codex/gpt-6.1-terra", effort: "auto" }));
+    await streamProviderTurn(makeReq(openai, okFetch, { model: "codex/gpt-6.1-terra", effort: "LOW" }));
+    expect(seenBodies[0]).not.toHaveProperty("reasoning_effort");
+    expect(seenBodies[1]?.reasoning_effort).toBe("low");
+
+    // 3. HTTP 400 rejecting reasoning_effort retries once without it and caches (baseUrl, model)
+    const fallbackProvider: EngineProviderConfig = {
+      ...openai,
+      baseUrl: "https://fallback-effort.example.test/v1",
+    };
+    const fallbackBodies: Array<Record<string, unknown>> = [];
+    const fallbackFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      fallbackBodies.push(body);
+      if ("reasoning_effort" in body) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              type: "invalid_request_error",
+              message: "Unsupported parameter: 'reasoning_effort' is not supported with this model",
+            },
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
+      }
+      return sseResponse([
+        'data: {"choices":[{"delta":{"content":"Fallback OK"},"finish_reason":null}]}\n\n',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+        "data: [DONE]\n\n",
+      ]);
+    };
+
+    const first = await streamProviderTurn(
+      makeReq(fallbackProvider, fallbackFetch, { model: "legacy-chat", effort: "low" }),
+    );
+    expect(first.text).toBe("Fallback OK");
+    expect(fallbackBodies).toHaveLength(2);
+    expect(fallbackBodies[0]?.reasoning_effort).toBe("low");
+    expect(fallbackBodies[1]).not.toHaveProperty("reasoning_effort");
+
+    // Second turn on same (baseUrl, model) uses cached capability and omits reasoning_effort on the 1st request
+    const second = await streamProviderTurn(
+      makeReq(fallbackProvider, fallbackFetch, { model: "legacy-chat", effort: "low" }),
+    );
+    expect(second.text).toBe("Fallback OK");
+    expect(fallbackBodies).toHaveLength(3);
+    expect(fallbackBodies[2]).not.toHaveProperty("reasoning_effort");
   });
 });

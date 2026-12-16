@@ -77,6 +77,7 @@ export const CarriedContextCard = memo(function CarriedContextCard({
   const isPending = item.deliveryStatus === "pending";
   const isSkipped = item.deliveryStatus === "skipped" || (isPending && Boolean(item.skipContext));
   const [expanded, setExpanded] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draftMarkdown, setDraftMarkdown] = useState(bundle.markdown);
   const [busyPreset, setBusyPreset] = useState<ContextCarryPreset | null>(null);
@@ -347,6 +348,295 @@ export const CarriedContextCard = memo(function CarriedContextCard({
   const showContextControls = canMutate && !isExactResume && (!isSwitch || (hasPayload && !isSkipped));
   const showSkipToggle = isSwitch && canMutate && !isExactResume && hasPayload;
   const showSummary = !isExactResume && (!isSwitch || (!isSkipped && hasPayload));
+  const isPendingSwitch = isSwitch && isPending && Boolean(switchMeta);
+  const canCustomizePendingSwitch = isPendingSwitch && (showContextControls || showSummary);
+  const stagingOpen = customizing || editing;
+
+  // Calm 1-line staging banner for pending mid-conversation switches; heavy preset/preview/edit folds under Customize.
+  if (isPendingSwitch && switchMeta) {
+    const presetLabel = t(`ctx.preset.${bundle.preset}` as "ctx.preset.standard");
+    const summaryMeta = showSummary
+      ? t("ctx.switch.summaryMeta", {
+          preset: presetLabel,
+          tokens: `~${formatContextTokens(bundle.estimatedTokens)} tokens`,
+        })
+      : null;
+
+    return (
+      <section
+        className="ctx-card is-switch is-staging"
+        data-status={item.deliveryStatus}
+        data-skip={isSkipped ? "true" : undefined}
+        data-expanded={stagingOpen ? "true" : undefined}
+        data-fresh={fresh ? "true" : undefined}
+        data-find-entry={item.id}
+        data-find-hit={findState}
+        aria-label={t("ctx.switch.title", { to: switchToName })}
+      >
+        <div className="ctx-switch-banner">
+          <div className="ctx-switch-banner-main">
+            <span className="ctx-switch-route">
+              <span className="ctx-switch-exec">
+                <ExecMark executor={switchMeta.fromExecutor} />
+                <span>{switchFromName}</span>
+              </span>
+              <span className="ctx-switch-arrow" aria-hidden="true">
+                →
+              </span>
+              <strong className="ctx-switch-exec is-target">
+                <ExecMark executor={switchMeta.toExecutor} />
+                <span>{switchToName}</span>
+              </strong>
+            </span>
+            <span className={`ctx-status ${statusTone}`}>
+              <span className="ctx-dot" aria-hidden="true" />
+              <span>{switchStatusText}</span>
+            </span>
+            {summaryMeta ? <span className="ctx-switch-summary num">{summaryMeta}</span> : null}
+          </div>
+
+          <div className="ctx-pending-acts">
+            {showSkipToggle ? (
+              <button
+                type="button"
+                className={`btn xs ${isSkipped ? "primary" : "ghost"} ctx-skip-btn`}
+                disabled={isBusy}
+                aria-pressed={isSkipped}
+                aria-busy={busyAction === "skip" || undefined}
+                onClick={() => void handleToggleSkip()}
+              >
+                {busyAction === "skip" ? <span className="spin" /> : null}
+                <span>{t(isSkipped ? "ctx.switch.includeContext" : "ctx.switch.skipContext")}</span>
+              </button>
+            ) : null}
+            {canCustomizePendingSwitch ? (
+              <button
+                type="button"
+                className="btn xs ghost ctx-customize-btn"
+                aria-expanded={stagingOpen}
+                onClick={() => {
+                  if (stagingOpen) {
+                    setEditing(false);
+                    setCustomizing(false);
+                    setDraftMarkdown(bundle.markdown);
+                    setErr(null);
+                  } else {
+                    setCustomizing(true);
+                  }
+                }}
+              >
+                <span>{t("ctx.switch.customize")}</span>
+                <Icon name="chev" cls={`chv xs${stagingOpen ? " open" : ""}`} />
+              </button>
+            ) : null}
+            {actions.revertExecutorSwitch ? (
+              <button
+                type="button"
+                className="btn xs ghost ctx-revert-btn"
+                disabled={isBusy}
+                aria-busy={busyAction === "revert" || undefined}
+                onClick={() => void handleRevert()}
+              >
+                {busyAction === "revert" ? <span className="spin" /> : <Icon name="undo" cls="xs" />}
+                <span>{t("ctx.switch.revert")}</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {err ? (
+          <div className="inline-err ctx-err" role="alert">
+            <Icon name="info" cls="xs" />
+            <span>{err}</span>
+          </div>
+        ) : null}
+
+        {canCustomizePendingSwitch ? (
+          <Collapsible open={stagingOpen} className="ctx-collapse">
+            <div className="ctx-staging-drawer">
+              {showContextControls ? (
+                <div className="ctx-pending-bar">
+                  <div className="ctx-pending-controls">
+                    <div className="seg ctx-preset-seg">
+                      {CONTEXT_PRESETS.map((preset) => {
+                        const active = bundle.preset === preset;
+                        const busy = busyPreset === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={active}
+                            aria-busy={busy || undefined}
+                            disabled={isBusy || editing}
+                            onClick={() => void handlePreset(preset)}
+                          >
+                            {busy ? <span className="spin" /> : null}
+                            <span>{t(`ctx.preset.${preset}` as "ctx.preset.standard")}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="ctx-pending-acts">
+                      <button
+                        type="button"
+                        className={`btn xs ${editing ? "primary" : "ghost"} ctx-edit-btn`}
+                        disabled={isBusy}
+                        onClick={() => {
+                          if (editing) {
+                            setEditing(false);
+                            setDraftMarkdown(bundle.markdown);
+                            setErr(null);
+                          } else {
+                            setDraftMarkdown(bundle.markdown);
+                            setEditing(true);
+                            setExpanded(true);
+                            setErr(null);
+                          }
+                        }}
+                      >
+                        <Icon name="edit" cls="xs" />
+                        <span>{t(editing ? "ctx.cancel" : "ctx.edit")}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="ctx-pre-hint">{switchHintText}</p>
+                </div>
+              ) : (
+                <p className="ctx-pre-hint">{switchHintText}</p>
+              )}
+
+              {showSummary ? (
+                <>
+                  <div className="ctx-summary">
+                    <div className="ctx-stats-row">
+                      <span className="ctx-stat num">
+                        {t("ctx.stats", {
+                          turns: bundle.turnCount,
+                          tokens: formatContextTokens(bundle.estimatedTokens),
+                        })}
+                      </span>
+                      {bundle.truncated ? <span className="ctx-tag is-warn">{t("ctx.truncated")}</span> : null}
+                      {bundle.anchoredFromCompaction ? (
+                        <span className="ctx-tag is-accent">{t("ctx.compactionAnchored")}</span>
+                      ) : null}
+                    </div>
+
+                    {visibleFiles.length > 0 ? (
+                      <div className="ctx-files">
+                        {visibleFiles.map((f) => (
+                          <button
+                            key={f.path}
+                            type="button"
+                            className={`ctx-file-pill${f.modified ? " is-mod" : ""}`}
+                            title={`${f.modified ? t("ctx.modifiedFiles") : t("ctx.referencedFiles")}: ${f.path}`}
+                            onClick={() => actions.openFile(f.path)}
+                          >
+                            <span className="ctx-file-dot" aria-hidden="true" />
+                            <span className="mono ell">{fileBaseName(f.path)}</span>
+                          </button>
+                        ))}
+                        {overflowFiles > 0 ? <span className="ctx-file-more num">+{overflowFiles}</span> : null}
+                      </div>
+                    ) : null}
+
+                    {!expanded && !editing && previewLines.length > 0 ? (
+                      <div className="ctx-preview">
+                        {previewLines.map((line) => (
+                          <p key={line.key} className="ctx-preview-line">
+                            {line.text}
+                          </p>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <Collapsible open={expanded || editing} className="ctx-collapse">
+                    <div className="ctx-body">
+                      {editing ? (
+                        <div className="ctx-editor-wrap">
+                          <textarea
+                            className="ctx-editor mono"
+                            value={draftMarkdown}
+                            rows={10}
+                            disabled={saving}
+                            aria-label={t("ctx.title")}
+                            onChange={(e) => setDraftMarkdown(e.currentTarget.value)}
+                          />
+                          <div className="ctx-editor-acts">
+                            <button
+                              type="button"
+                              className="btn xs ghost"
+                              disabled={saving}
+                              onClick={() => {
+                                setEditing(false);
+                                setDraftMarkdown(bundle.markdown);
+                                setErr(null);
+                              }}
+                            >
+                              {t("ctx.cancel")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn xs primary"
+                              disabled={saving || draftMarkdown === bundle.markdown}
+                              aria-busy={saving || undefined}
+                              onClick={() => void handleSave()}
+                            >
+                              {saving ? <span className="spin" /> : null}
+                              <span>{t("ctx.save")}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="ctx-doc">
+                          <Markdown
+                            text={bundle.markdown}
+                            cls="prose-a ctx-md"
+                            workspaceId={actions.agent.workspaceId}
+                            workspacePath={actions.agent.workspacePath}
+                            workspaces={actions.workspaces}
+                            knownFiles={actions.knownFiles}
+                            onLink={actions.onLink}
+                            onOpenFile={actions.openFile}
+                            onCopy={actions.copy}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </Collapsible>
+
+                  <div className="ctx-foot">
+                    <button
+                      type="button"
+                      className="ctx-expand-btn"
+                      aria-expanded={expanded || editing}
+                      onClick={() => {
+                        if (editing) {
+                          setEditing(false);
+                          setExpanded(false);
+                        } else {
+                          setExpanded((v) => !v);
+                        }
+                      }}
+                    >
+                      <Icon name="chev" cls="chv xs" />
+                      <span>{t(expanded || editing ? "ctx.collapse" : "ctx.expand")}</span>
+                    </button>
+                    <div className="ctx-foot-acts">
+                      <button type="button" className="btn xs ghost" onClick={() => actions.copy(bundle.markdown)}>
+                        <Icon name="copy" cls="xs" />
+                        <span>{t("ctx.copyRaw")}</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </Collapsible>
+        ) : null}
+      </section>
+    );
+  }
 
   return (
     <section

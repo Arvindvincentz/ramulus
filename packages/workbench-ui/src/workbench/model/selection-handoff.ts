@@ -988,7 +988,7 @@ export async function quickAskWithSelection(
     const hostState = api.host.getState();
     const agent = hostState.agents.find((a) => a.id === target.agentId && !a.archived);
     const conn = api.host.connectionForWorkspace?.(target.workspaceId) ?? hostState.connection;
-    const canDirectSend = Boolean(agent && conn === "live" && trimmedQ.length > 0);
+    const canDirectSend = Boolean(agent && agent.state !== "unknown" && conn === "live" && trimmedQ.length > 0);
     const agentTabKey = agentKey(target.agentId);
 
     if (canDirectSend && agent) {
@@ -1056,10 +1056,11 @@ export async function quickAskWithSelection(
     });
     if (trimmedQ) {
       const nextDraftText = api.ui.getState().drafts[companionTargetKey] ?? trimmedQ;
+      const existingDraft = api.host.getState().companionDrafts?.[target.companionId];
       void api.host.saveCompanionDraft?.(target.companionId, {
         text: nextDraftText,
-        matterId: null,
-        mode: "queue",
+        matterId: existingDraft?.matterId ?? null,
+        mode: existingDraft?.mode ?? "queue",
       });
     }
     api.openTab(`companion-talk:${target.companionId}`, { dest: "companion" });

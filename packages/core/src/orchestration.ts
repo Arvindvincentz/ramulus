@@ -71,6 +71,11 @@ export const ContextRef = z.discriminatedUnion("kind", [
     kind: z.literal("report"),
     assignmentId: Id,
     reportId: Id,
+    status: z.enum(["done", "partial", "blocked", "failed"]).optional(),
+    summary: z.string().max(600).optional(),
+    workspacePath: z.string().max(1_000).optional(),
+    branch: z.string().max(200).optional(),
+    deliverableNote: z.string().max(240).optional(),
   }),
   z.object({
     kind: z.literal("agent"),
@@ -129,6 +134,8 @@ export const ContextBundle = z.object({
 export type ContextBundle = z.infer<typeof ContextBundle>;
 
 export const MAX_BLOCKER_SUMMARY_CHARS = 1_000;
+export const DEFAULT_MAX_DELEGATION_DEPTH = 32;
+export const DEFAULT_MAX_COORDINATION_NODES = 128;
 export const MAX_BLOCKER_TOOL_CHARS = 160;
 export const MAX_BLOCKER_COMMAND_CHARS = 1_000;
 export const MAX_BLOCKER_OPTIONS = 8;
@@ -209,6 +216,25 @@ export function normalizeAssignmentBlockerDetail(
   };
 }
 
+export const WorktreeDeliverable = z.object({
+  branch: z.string().nullable().default(null),
+  headCommit: z.string().nullable().default(null),
+  baseRef: z.string().nullable().default(null),
+  commitsAhead: z.number().int().nonnegative().default(0),
+  filesChanged: z.number().int().nonnegative().default(0),
+  insertions: z.number().int().nonnegative().default(0),
+  deletions: z.number().int().nonnegative().default(0),
+  dirtyFilesCount: z.number().int().nonnegative().default(0),
+  capturedAt: z.number().int(),
+});
+export type WorktreeDeliverable = z.infer<typeof WorktreeDeliverable>;
+
+export const AssignmentRetryPolicy = z.object({
+  maxRetries: z.number().int().min(0).max(10).default(0),
+  fallbackExecutor: ExecutorId.nullable().optional(),
+});
+export type AssignmentRetryPolicy = z.infer<typeof AssignmentRetryPolicy>;
+
 export const Assignment = z.object({
   id: Id,
   coordinationId: Id,
@@ -220,6 +246,7 @@ export const Assignment = z.object({
   toAgent: AgentRef.nullable(),
   targetHostId: Id,
   targetWorkspaceId: Id,
+  originWorkspaceId: Id.nullable().optional(),
   scope: DelegationScope,
   depth: z.number().int().min(1),
   title: z.string().trim().min(1).max(160),
@@ -234,8 +261,15 @@ export const Assignment = z.object({
   degradedReason: z.string().nullable().optional(),
   fast: z.boolean().optional(),
   permissionMode: PermissionMode.optional(),
-  dependsOn: z.array(Id).max(16).default([]),
+  dependsOn: z.array(Id).max(32).default([]),
   gate: z.enum(["auto", "human", "coordinator"]).default("auto"),
+  /** True when held specifically for graph-level confirmation in confirm-graph mode (batch-released by `assignment.launchGraph`). */
+  graphConfirmGate: z.boolean().optional(),
+  timeoutSec: z.number().int().min(10).max(86_400).nullable().optional(),
+  maxConcurrency: z.number().int().min(1).max(64).nullable().optional(),
+  retryPolicy: AssignmentRetryPolicy.nullable().optional(),
+  retryCount: z.number().int().nonnegative().optional(),
+  deliverable: WorktreeDeliverable.nullable().optional(),
   context: ContextBundle,
   status: AssignmentStatus,
   runId: Id.nullable(),
@@ -245,6 +279,8 @@ export const Assignment = z.object({
   dispatchStarted: z.boolean().optional(),
   dispatchAuthority: z.object({ agentId: Id }).optional(),
   dispatchMentions: z.array(Mention).optional(),
+  /** Deferred local worktree spec materialized lazily when the assignment actually launches (zero side effects while staged/pending). */
+  pendingCreateWorktree: WorktreeInlineCreateSpec.nullable().optional(),
   remoteCreateWorktree: WorktreeInlineCreateSpec.nullable().optional(),
   remoteCancelPending: z.boolean().optional(),
   reason: z.string().nullable().default(null),
@@ -281,6 +317,7 @@ export const AgentReport = z.object({
   findings: z.array(ReportFinding).max(50).default([]),
   artifacts: z.array(ReportArtifact).max(32).default([]),
   nextAction: z.string().max(1_000).nullable().default(null),
+  deliverable: WorktreeDeliverable.nullable().optional(),
   createdAt: z.number().int(),
 });
 export type AgentReport = z.infer<typeof AgentReport>;
@@ -354,8 +391,11 @@ export const GraphNodeSummary = z.object({
   attention: z.string().nullable(),
   blockerDetail: AssignmentBlockerDetail.nullable().optional(),
   gate: z.enum(["auto", "human", "coordinator"]).nullable(),
+  /** True when this assignment is held for graph confirmation prior to launch. */
+  graphConfirmGate: z.boolean().optional(),
   latestReportStatus: z.enum(["done", "partial", "blocked", "failed"]).nullable(),
   latestReportSummary: z.string().nullable(),
+  deliverable: WorktreeDeliverable.nullable().optional(),
   elapsedMs: z.number().int().nonnegative().nullable(),
   offline: z.boolean().default(false),
 });
@@ -762,6 +802,7 @@ export function formatAssignmentPrompt(options: {
   depth: number;
   profile: string | null;
   suiteName: string | null;
+  permissionMode?: PermissionMode | null | undefined;
   context: ContextBundle;
 }): string {
   const lines: string[] = [
@@ -789,22 +830,32 @@ export function formatAssignmentPrompt(options: {
           return `- commit: ${r.rev} (repo=${r.repoKey})${r.note ? ` — ${r.note}` : ""}`;
         case "diff":
           return `- diff: ${r.baseWorkspaceId}..${r.targetWorkspaceId}${r.paths?.length ? ` [${r.paths.join(", ")}]` : ""}`;
-        case "report":
-          return `- upstream report: assignment=${r.assignmentId} report=${r.reportId} (inspect via \`ramulus agent reports --report ${r.reportId} --json\`)`;
+        case "report": {
+          const wtParts = [
+            r.branch ? r.branch : "",
+            r.workspacePath ? `@ ${r.workspacePath}` : "",
+            r.deliverableNote ? `· ${r.deliverableNote}` : "",
+          ].filter(Boolean);
+          const wtNote = wtParts.length > 0 ? ` [worktree ${wtParts.join(" ")}]` : "";
+          if (r.summary?.trim()) {
+            return `- upstream report${r.status ? ` (${r.status})` : ""}: ${r.summary.trim()}${wtNote} (full details: \`"$RAMULUS_CLI_BIN" agent reports --report ${r.reportId} --json\`)`;
+          }
+          return `- upstream report: assignment=${r.assignmentId} report=${r.reportId}${wtNote} (inspect via \`"$RAMULUS_CLI_BIN" agent reports --report ${r.reportId} --json\`)`;
+        }
         case "agent":
           return `- agent: ${r.agentRef.agentId} (host=${r.agentRef.hostId}) — ${r.summary}`;
         case "artifact":
           return `- artifact: ${r.label} (${r.uriOrPath})`;
         case "spec": {
           const id = r.specId ?? r.changeId ?? r.sourceId ?? "";
-          return `- spec: ${r.relPath}${r.section ? `#${r.section}` : ""}${id ? ` (spec=${id})` : ""} — read via \`ramulus spec read ${id || "<specId>"} ${r.relPath} --json\`${r.note ? ` — ${r.note}` : ""}`;
+          return `- spec: ${r.relPath}${r.section ? `#${r.section}` : ""}${id ? ` (spec=${id})` : ""} — read via \`"$RAMULUS_CLI_BIN" spec read ${id || "<specId>"} ${r.relPath} --json\`${r.note ? ` — ${r.note}` : ""}`;
         }
         case "terminal":
-          return `- terminal: ${r.name ?? r.terminalId} (id=${r.terminalId}${r.workspaceId ? `, ws=${r.workspaceId}` : ""}) — inspect via \`ramulus terminal read ${r.terminalId} --tail 120 --strip-ansi --json\`${r.note ? ` — ${r.note}` : ""}`;
+          return `- terminal: ${r.name ?? r.terminalId} (id=${r.terminalId}${r.workspaceId ? `, ws=${r.workspaceId}` : ""}) — inspect via \`"$RAMULUS_CLI_BIN" terminal read ${r.terminalId} --tail 120 --strip-ansi --json\`${r.note ? ` — ${r.note}` : ""}`;
         case "browser":
-          return `- browser: ${r.name ?? r.url ?? r.sessionId} (id=${r.sessionId}${r.url ? `, url=${r.url}` : ""}) — inspect via \`ramulus browser snapshot ${r.sessionId} --json\`${r.note ? ` — ${r.note}` : ""}`;
+          return `- browser: ${r.name ?? r.url ?? r.sessionId} (id=${r.sessionId}${r.url ? `, url=${r.url}` : ""}) — inspect via \`"$RAMULUS_CLI_BIN" browser snapshot ${r.sessionId} --json\`${r.note ? ` — ${r.note}` : ""}`;
         case "computer":
-          return `- computer: ${r.targetLabel ?? r.sessionId} (id=${r.sessionId}) — inspect via \`ramulus computer inspect ${r.sessionId} --screenshot none --json\`${r.note ? ` — ${r.note}` : ""}`;
+          return `- computer: ${r.targetLabel ?? r.sessionId} (id=${r.sessionId}) — inspect via \`"$RAMULUS_CLI_BIN" computer inspect ${r.sessionId} --screenshot none --json\`${r.note ? ` — ${r.note}` : ""}`;
         default: {
           const exhaustive: never = r;
           return exhaustive;
@@ -817,7 +868,98 @@ export function formatAssignmentPrompt(options: {
     lines.push(`Expected Report Format: ${options.context.expectedReportFormat}`);
   }
   lines.push(
-    `When finished or blocked, report back via: \`ramulus agent report --status <done|partial|blocked|failed> --summary "<concise result>"\``,
+    options.permissionMode === "read-only"
+      ? `Execute directly with read-only tools (skip SKILL.md/--help; do not write plan files or call ExitPlanMode). End your reply with \`\`\`ramulus-report\n{"status":"done","summary":"..."}\n\`\`\` (fastest, zero extra shell turn) or run \`"$RAMULUS_CLI_BIN" agent report --status <done|partial|blocked|failed> --summary "<result>" --json\`.`
+      : `Execute directly with native tools (skip SKILL.md/--help). End your final reply with \`\`\`ramulus-report\n{"status":"done","summary":"..."}\n\`\`\` (fastest, zero extra shell turn) or run \`"$RAMULUS_CLI_BIN" agent report --status <done|partial|blocked|failed> --summary "<result>" --json\`.`,
   );
   return lines.join("\n\n");
+}
+
+const InlineReportStatus = z.enum(["done", "partial", "blocked", "failed"]);
+
+function normalizeInlineReportStatus(raw: unknown): AgentReport["status"] | null {
+  if (raw === undefined || raw === null) return "done";
+  const direct = InlineReportStatus.safeParse(raw);
+  if (direct.success) return direct.data;
+  if (typeof raw !== "string") return null;
+  const lower = raw.trim().toLowerCase();
+  if (lower === "completed" || lower === "complete" || lower === "ok" || lower === "success" || lower === "passed") {
+    return "done";
+  }
+  if (lower === "error" || lower === "fail" || lower === "failure") {
+    return "failed";
+  }
+  return null;
+}
+
+export interface InlineRamulusReport {
+  status: AgentReport["status"];
+  summary: string;
+  findings: ReportFinding[];
+  artifacts: ReportArtifact[];
+  nextAction: string | null;
+}
+
+const INLINE_RAMULUS_REPORT_RE = /```ramulus-report[ \t]*\r?\n([\s\S]*?)```/gi;
+
+/**
+ * Extracts the last valid fenced ```ramulus-report JSON block from a worker's reply text.
+ * Enables any delegated worker (read-only or full-capability) to emit a structured
+ * AgentReport in its final turn with zero extra shell calls or LLM round-trips.
+ */
+export function extractInlineRamulusReport(text: string): InlineRamulusReport | null {
+  if (!text) return null;
+  let lastValid: InlineRamulusReport | null = null;
+  INLINE_RAMULUS_REPORT_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = INLINE_RAMULUS_REPORT_RE.exec(text);
+  while (match !== null) {
+    const rawJson = match[1]?.trim();
+    if (rawJson) {
+      try {
+        const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const status = normalizeInlineReportStatus(parsed.status);
+          const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
+          if (status && summary) {
+            const findings: ReportFinding[] = [];
+            if (Array.isArray(parsed.findings)) {
+              for (const f of parsed.findings) {
+                if (typeof f === "string" && f.trim()) {
+                  findings.push({ severity: "info", title: f.trim().slice(0, 200), detail: "" });
+                  continue;
+                }
+                const res = ReportFinding.safeParse(f);
+                if (res.success) findings.push(res.data);
+              }
+            }
+            const artifacts: ReportArtifact[] = [];
+            if (Array.isArray(parsed.artifacts)) {
+              for (const a of parsed.artifacts) {
+                if (typeof a === "string" && a.trim()) {
+                  const ref = a.trim().slice(0, 512);
+                  artifacts.push({ kind: "file", label: ref.slice(0, 160), ref });
+                  continue;
+                }
+                const res = ReportArtifact.safeParse(a);
+                if (res.success) artifacts.push(res.data);
+              }
+            }
+            const nextAction =
+              typeof parsed.nextAction === "string" && parsed.nextAction.trim() ? parsed.nextAction.trim() : null;
+            lastValid = {
+              status,
+              summary: summary.slice(0, 4000),
+              findings,
+              artifacts,
+              nextAction,
+            };
+          }
+        }
+      } catch {
+        // Ignore malformed inline JSON blocks; keep searching later blocks.
+      }
+    }
+    match = INLINE_RAMULUS_REPORT_RE.exec(text);
+  }
+  return lastValid;
 }

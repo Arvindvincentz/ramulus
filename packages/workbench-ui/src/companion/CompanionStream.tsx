@@ -2297,12 +2297,14 @@ export const CompanionStream = memo(function CompanionStream({
                     bloomedMsgIds={bloomedMsgIdsRef.current}
                     linkedDelegations={linkedDelegations}
                     delegationTargets={delegationTargets}
+                    companionHostId={companion.hostId}
                     linkedTrigger={linkedTrigger}
                     resolvedSourceLabel={
                       msg.sourceLabel ? (triggersById.get(msg.sourceLabel)?.title ?? msg.sourceLabel) : null
                     }
                     onReplyDelegation={replyDelegation}
                     onCancelDelegation={cancelDelegation}
+                    onOpenDelegationArtifact={(relPath) => openFile(relPath, { companionId: companion.companionId })}
                     onToggleTrigger={enableTrigger}
                     onEditTrigger={(tr) =>
                       openCompanionTriggerWizard(api, {
@@ -2547,10 +2549,12 @@ interface CompanionMessageRowProps {
   bloomedMsgIds?: Set<string> | undefined;
   linkedDelegations?: readonly import("@ramulus/core").CompanionDelegation[] | undefined;
   delegationTargets?: readonly import("./use-companion.ts").CompanionDelegationTarget[] | undefined;
+  companionHostId?: string | null | undefined;
   linkedTrigger?: import("@ramulus/core").CompanionTriggerRule | null | undefined;
   resolvedSourceLabel?: string | null | undefined;
   onReplyDelegation?: ((delegationId: string, text: string) => Promise<unknown>) | undefined;
   onCancelDelegation?: ((delegationId: string) => Promise<unknown>) | undefined;
+  onOpenDelegationArtifact?: ((relPath: string, name: string) => void) | undefined;
   onToggleTrigger?: ((triggerId: string, enabled: boolean) => Promise<unknown>) | undefined;
   onEditTrigger?: ((trigger: import("@ramulus/core").CompanionTriggerRule) => void) | undefined;
   isRefsOpen: boolean;
@@ -2616,10 +2620,12 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
   bloomedMsgIds,
   linkedDelegations = [],
   delegationTargets,
+  companionHostId,
   linkedTrigger = null,
   resolvedSourceLabel = null,
   onReplyDelegation,
   onCancelDelegation,
+  onOpenDelegationArtifact,
   onToggleTrigger,
   onEditTrigger,
   isRefsOpen,
@@ -3116,10 +3122,12 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
                     key={del.delegationId}
                     delegation={del}
                     currentCompanionId={companionId}
+                    currentHostId={companionHostId}
                     targets={delegationTargets}
                     variant="stream"
                     onReply={onReplyDelegation}
                     onCancel={onCancelDelegation}
+                    onOpenArtifact={onOpenDelegationArtifact}
                   />
                 ))}
               </div>

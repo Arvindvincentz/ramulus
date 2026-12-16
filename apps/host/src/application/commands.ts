@@ -37,7 +37,7 @@ import type { AuthResolver } from "./agents/auth-resolver.ts";
 import type { AutoResumeCoordinator } from "./agents/auto-resume.ts";
 import { dispatchWork } from "./agents/dispatch.ts";
 import { collectWorkspaceEnvContext } from "./agents/env-context.ts";
-import { readComposerMemory, resolveSuitePreview } from "./agents/execution-defaults.ts";
+import { canonicalizeModelForExecutor, readComposerMemory, resolveSuitePreview } from "./agents/execution-defaults.ts";
 import { executeAgentSwitchAccount, executeAgentSwitchExecutor } from "./agents/executor-switch.ts";
 import type { Executors } from "./agents/executors.ts";
 import { executeAgentFork } from "./agents/fork.ts";
@@ -488,7 +488,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
               includeUntracked: cmd.createWorktree.includeUntracked ?? true,
               runBootstrap: cmd.createWorktree.runBootstrap ?? true,
             },
-            null,
+            callerPrincipal?.agentId ?? srcAgent.id,
           )
         : null;
       return async () => {
@@ -727,13 +727,27 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
         cmd.assignmentId,
         ctx.authority?.agentPrincipal ?? null,
       );
+    case "assignment.launchGraph":
+      return need(ctx.orchestration, "Orchestration service").launchGraph(
+        cmd.coordinationId,
+        ctx.authority?.agentPrincipal ?? null,
+      );
     case "assignment.cancel":
-      return need(ctx.orchestration, "Orchestration service").cancelAssignment(cmd.assignmentId, cmd.cascade);
+      return need(ctx.orchestration, "Orchestration service").cancelAssignment(
+        cmd.assignmentId,
+        cmd.cascade,
+        cmd.cleanupWorktree ?? false,
+      );
     case "assignment.reconcile":
       return need(ctx.orchestration, "Orchestration service").prepareReconcileAssignment(cmd.assignmentId);
+    case "assignment.update":
+      return need(ctx.orchestration, "Orchestration service").updateAssignment(
+        cmd,
+        ctx.authority?.agentPrincipal ?? null,
+      );
     case "assignment.retry":
       return need(ctx.orchestration, "Orchestration service").retryAssignment(
-        cmd.assignmentId,
+        cmd,
         ctx.authority?.agentPrincipal ?? null,
       );
     case "agent.report":
@@ -860,16 +874,17 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
           .filter(
             (a) =>
               (a.fromAgent.agentId === target.id || a.coordinationId === (target.coordinationId ?? target.id)) &&
-              (a.toAgent ? a.toAgent.hostId === ctx.hostId : a.targetHostId === ctx.hostId) &&
               !["completed", "failed", "cancelled"].includes(a.status),
           );
         const ids = new Set<string>([
           ...descendants.map((a) => a.id),
-          ...coordAsgns.flatMap((a) => (a.toAgent ? [a.toAgent.agentId] : [])),
+          ...coordAsgns.flatMap((a) => (a.toAgent && a.toAgent.hostId === ctx.hostId ? [a.toAgent.agentId] : [])),
         ]);
+        const remoteStoppers: Array<() => Promise<Record<string, string>>> = [];
         if (ctx.orchestration) {
           for (const asgn of coordAsgns) {
-            ctx.orchestration.cancelAssignment(asgn.id, false);
+            const res = ctx.orchestration.cancelAssignment(asgn.id, false);
+            if (typeof res === "function") remoteStoppers.push(res);
           }
         }
         scheduler?.cancelQueuedForAgents(ids, "Stopped by operator");
@@ -878,6 +893,9 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
             ctx.agentAccess?.revokeSession(id);
             if (runtime.isActive(id)) await runtime.stop(id, undefined, { forceOnCancelError: true }).catch(() => {});
             else runtime.reconcileStaleRunning(id, "Stopped");
+          }
+          if (remoteStoppers.length > 0) {
+            await Promise.allSettled(remoteStoppers.map((fn) => fn()));
           }
           return { stoppedCount: String(ids.size) };
         };
@@ -945,8 +963,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
         if (
           a.nativeRef ||
           a.pendingNativeFork ||
-          runtime.isActive(a.id) ||
-          runtime.isStarting(a.id) ||
+          runtime.isBusyForConfig(a.id) ||
           repo.items(a.id).some((it) => it.kind === "user_message")
         ) {
           throw new CommandError("invalid_state", "Cannot switch executor after a native session has been established");
@@ -966,6 +983,10 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       const nextProfileName = rawNextProfile ?? resolvedSuite?.orchestration.entryProfile ?? null;
       const switchingOrch =
         orchRequested && (nextSuiteName !== (a.suite ?? null) || nextProfileName !== (a.profile ?? null));
+      const graphLaunchModeRequested = cmd.graphLaunchMode !== undefined;
+      const nextGraphLaunchMode = graphLaunchModeRequested ? cmd.graphLaunchMode : a.graphLaunchMode;
+      const switchingGraphLaunchMode =
+        graphLaunchModeRequested && (nextGraphLaunchMode ?? "direct") !== (a.graphLaunchMode ?? "direct");
       const builtinSkillsRequested = cmd.builtinSkills !== undefined;
       const resolvedGlobalBuiltinSkills = builtinSkillsRequested ? repo.librarySettings().builtinSkills : null;
       const nextBuiltinSkills = builtinSkillsRequested
@@ -976,13 +997,14 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       const switchingReadOnly = (cmd.permissionMode === "read-only") !== (a.permissionMode === "read-only");
       const nextPatch: Partial<Agent> = {
         ...(switchingExecutor ? { executor: targetExecutor } : {}),
-        model: cmd.model,
+        model: canonicalizeModelForExecutor(ctx.executors, targetExecutor, cmd.model),
         effort: cmd.effort,
         permissionMode: cmd.permissionMode,
         ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
         ...(cmd.authBindingOverride !== undefined ? { authBindingOverride: cmd.authBindingOverride } : {}),
         ...(switchingExecutor || switchingAuth ? { poolLease: null } : {}),
         ...(orchRequested ? { suite: nextSuiteName, profile: nextProfileName } : {}),
+        ...(graphLaunchModeRequested ? { graphLaunchMode: nextGraphLaunchMode } : {}),
         ...(builtinSkillsRequested
           ? { builtinSkills: isAllBuiltinSkillsEnabled(nextBuiltinSkills) ? null : nextBuiltinSkills }
           : {}),
@@ -999,6 +1021,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
           if (
             switchingExecutor ||
             switchingOrch ||
+            switchingGraphLaunchMode ||
             switchingBuiltinSkills ||
             (switchingReadOnly && prevAdoption !== null)
           ) {
@@ -1051,6 +1074,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
                 : {}),
               suiteName: next.suite ?? null,
               profileName: next.profile ?? null,
+              ...(next.graphLaunchMode ? { graphLaunchMode: next.graphLaunchMode } : {}),
               ...(resolvedRosterSummary ? { resolvedRosterSummary } : {}),
               activeInstructionSetId: settings.activeInstructionSetId,
               resolveRevision: (entryId, rev) => repo.libraryEntryRevision(entryId, rev),
@@ -1811,7 +1835,8 @@ function cancelWorkspaceWorkInTx(
   workspaceIds: ReadonlySet<string>,
   agentIds: ReadonlySet<string>,
   reason: string,
-): void {
+): Array<() => Promise<Record<string, string>>> {
+  const remoteStoppers: Array<() => Promise<Record<string, string>>> = [];
   if (ctx.orchestration) {
     const activeAssignments = ctx.repo
       .assignments()
@@ -1823,7 +1848,8 @@ function cancelWorkspaceWorkInTx(
             (a.toAgent !== null && agentIds.has(a.toAgent.agentId))),
       );
     for (const asgn of activeAssignments) {
-      ctx.orchestration.cancelAssignment(asgn.id, false);
+      const res = ctx.orchestration.cancelAssignment(asgn.id, false);
+      if (typeof res === "function") remoteStoppers.push(res);
     }
   }
   ctx.scheduler?.cancelQueuedForWorkspaces(workspaceIds, reason);
@@ -1832,6 +1858,7 @@ function cancelWorkspaceWorkInTx(
     ctx.autoResume?.onManualActivity(agentId);
     ctx.agentAccess?.revokeSession(agentId);
   }
+  return remoteStoppers;
 }
 
 /**
@@ -1858,9 +1885,10 @@ export async function stopWorkspacesForRemoval(
   const agents = ctx.repo.agents().filter((a) => wsSet.has(a.workspaceId));
   const agentIds = new Set(agents.map((a) => a.id));
 
-  ctx.repo.write(() => {
-    cancelWorkspaceWorkInTx(ctx, wsSet, agentIds, reason);
-  });
+  const remoteStoppers = ctx.repo.write(() => cancelWorkspaceWorkInTx(ctx, wsSet, agentIds, reason));
+  if (remoteStoppers.length > 0) {
+    await Promise.allSettled(remoteStoppers.map((fn) => fn()));
+  }
 
   // Stop children before parents so descendant sessions settle cleanly first.
   const depthOf = (agent: Agent): number => {

@@ -1709,8 +1709,9 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     inlineEffortSweep: { maxBudgetMs: 3_500 },
     catalogTimeoutMs: 14_000,
     isolateDiscovery: isolateGooseDiscovery,
-    // Goose ACP: `approve` asks before every tool (`ask`), `smart_approve` asks only for sensitive calls (`auto`), and `auto` auto-approves all calls (`full`).
+    // Goose ACP: `chat` is read-only chat mode (falling back to `approve` on older builds), `approve` asks before every tool (`ask`), `smart_approve` asks only for sensitive calls (`auto`), and `auto` auto-approves all calls (`full`).
     modes: {
+      "read-only": ["chat", "approve"],
       ask: "approve",
       auto: "smart_approve",
       full: "auto",

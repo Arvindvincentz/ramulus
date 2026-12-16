@@ -59,6 +59,8 @@ export interface RightDef {
 }
 
 export interface PaletteItem {
+  /** Optional stable command identifier (e.g. `switch-agent`, `delegate-task`). */
+  id?: string;
   group: MessageKey;
   label: string;
   sub?: string;

@@ -12,6 +12,7 @@ import {
   type AgentEvent,
   type AgentSession,
   type AuthMethodDescriptor,
+  canonicalizeEffort,
   type ExecutorAuthInfo,
   extractRetryAfterSec,
   type FileDiff,
@@ -32,6 +33,7 @@ import {
   type SlashCommand,
   type StartOptions,
   sanitizeNativeTitle,
+  splitFastEffortToken,
   stripInjectedPromptEnvelopes,
   type ToolKind,
   type TurnInput,
@@ -50,6 +52,7 @@ import { AgentError, buildAgentError, errorMessage, transportLost } from "./inte
 import { arr, contentText, type JsonObject, num, obj, str } from "./internal/json.ts";
 import { stageClaudeLibrary } from "./internal/library.ts";
 import { formatPromptText } from "./internal/mentions.ts";
+import { clampCanonicalEffort, matchModelOption } from "./internal/model-match.ts";
 import { readClaudeSettingsEnv } from "./internal/native-gateways.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
@@ -295,6 +298,64 @@ export const claudeAuthMethods: AuthMethodDescriptor[] = [
   },
 ];
 
+const CLAUDE_VALID_EFFORTS = new Set(["low", "medium", "high", "max", "xhigh"]);
+
+/**
+ * Canonicalizes and clamps a Ramulus effort value to a valid Claude CLI `--effort` / `effortLevel` token.
+ * Returns `null` when `--effort` should be omitted (`auto`, `off`, `none`, empty, or unrecognized).
+ */
+export function claudeWireEffort(
+  effort: string | null | undefined,
+  supportedEfforts?: readonly string[] | null,
+): string | null {
+  if (!effort) return null;
+  const trimmed = splitFastEffortToken(effort).effort.trim();
+  if (!trimmed) return null;
+  const canonical = canonicalizeEffort(trimmed);
+  if (!canonical || canonical === "auto" || canonical === "off") return null;
+
+  const catalogEfforts = supportedEfforts?.filter((e) => CLAUDE_VALID_EFFORTS.has(e)) ?? [];
+  if (catalogEfforts.length > 0) {
+    if (catalogEfforts.includes(canonical)) return canonical;
+    const target = canonical === "xhigh" ? "max" : canonical;
+    const clamped = clampCanonicalEffort(target, catalogEfforts, { preferHigherOnTie: true });
+    return clamped && CLAUDE_VALID_EFFORTS.has(clamped) ? clamped : null;
+  }
+
+  switch (canonical) {
+    case "minimal":
+    case "low":
+      return "low";
+    case "medium":
+    case "on":
+      return "medium";
+    case "high":
+      return "high";
+    case "xhigh":
+    case "max":
+    case "ultra":
+      return "max";
+    default:
+      return CLAUDE_VALID_EFFORTS.has(canonical) ? canonical : null;
+  }
+}
+
+function isUnsupportedClaudeControlError(message: string): boolean {
+  const lower = message.toLowerCase();
+  if (/\b(model not found|unknown model|invalid model|model .* unavailable|does not exist)\b/.test(lower)) {
+    return false;
+  }
+  return (
+    /\b(unsupported|not supported|not implemented|unimplemented|method not found|unknown subtype|unknown control|unknown request|unknown method|unknown command|unrecognized subtype|unrecognized control|unrecognized request|invalid subtype|not available in this version)\b/.test(
+      lower,
+    ) ||
+    lower.includes("-32601") ||
+    /\b(apply_flag_settings|set_model)\b.*\b(unsupported|unknown|unrecognized|not found|not implemented|disabled|unavailable)\b/.test(
+      lower,
+    )
+  );
+}
+
 /** `--permission-mode` value (CLI spelling) and the control-protocol spelling. */
 function claudePermissionMode(mode: PermissionMode): { flag: string; control: string } {
   switch (mode) {
@@ -337,7 +398,8 @@ export function claudeArgs(
     args.push("--allow-dangerously-skip-permissions");
   }
   if (options.model) args.push("--model", options.model);
-  if (options.effort) args.push("--effort", options.effort);
+  const wireEffort = claudeWireEffort(options.effort);
+  if (wireEffort) args.push("--effort", wireEffort);
   const seenRoots = new Set<string>(options.cwd ? [resolve(options.cwd)] : []);
   for (const rawRoot of options.writableRoots ?? []) {
     const trimmed = rawRoot.trim();
@@ -994,6 +1056,7 @@ class ClaudeSession implements AgentSession {
   #lastRateLimitResetSec: number | null = null;
   #lastRateLimitNoticeKey: string | null = null;
   #lastAuthError: string | null = null;
+  #catalogModels: ModelOption[] = [];
 
   constructor(
     binary: string,
@@ -1039,10 +1102,11 @@ class ClaudeSession implements AgentSession {
       }
       // Startup barrier: a resume of an unknown session fails here instead of on first send.
       const initResponse = await this.#control.request({ subtype: "initialize" }, 30_000);
-      if (this.#initialFast !== undefined) {
+      this.#catalogModels = toClaudeModels(initResponse.models);
+      if (this.#initialFast === true) {
         await this.#control.request({
           subtype: "apply_flag_settings",
-          settings: { fastMode: Boolean(this.#initialFast) },
+          settings: { fastMode: true },
         });
       }
       if (!this.#sourceSessionId) {
@@ -1279,12 +1343,34 @@ class ClaudeSession implements AgentSession {
     }
   }
 
+  #findCatalogModel(model: string | null): ModelOption | null {
+    if (this.#catalogModels.length === 0) return null;
+    if (!model) return this.#catalogModels.find((m) => m.id === "default" || m.isDefault) ?? null;
+    const byId = matchModelOption(model, this.#catalogModels);
+    if (byId) return byId;
+    const lower = model.trim().toLowerCase();
+    return this.#catalogModels.find((m) => m.resolvedModel && m.resolvedModel.toLowerCase() === lower) ?? null;
+  }
+
   async configureModel(selection: ModelSelection, previous: ModelSelection): Promise<boolean> {
     const resetToDefault = selection.model !== previous.model && selection.model === null;
+    const matchedModel = this.#findCatalogModel(selection.model);
+    const prevMatchedModel = this.#findCatalogModel(previous.model);
+    const nextEffort =
+      matchedModel?.effortsKnown && matchedModel.efforts.length === 0
+        ? null
+        : claudeWireEffort(selection.effort, matchedModel?.efforts);
+    const prevEffort =
+      prevMatchedModel?.effortsKnown && prevMatchedModel.efforts.length === 0
+        ? null
+        : claudeWireEffort(previous.effort, prevMatchedModel?.efforts);
+    const effortChanged = nextEffort !== prevEffort;
+    const fastChanged = Boolean(selection.fast) !== Boolean(previous.fast);
+    const wireModel = selection.model !== null ? (matchedModel?.id ?? selection.model) : null;
     const settings: JsonObject = {
-      ...(selection.model !== previous.model && selection.model !== null ? { model: selection.model } : {}),
-      ...(selection.effort !== previous.effort ? { effortLevel: selection.effort } : {}),
-      ...(selection.fast !== previous.fast ? { fastMode: Boolean(selection.fast) } : {}),
+      ...(selection.model !== previous.model && wireModel !== null ? { model: wireModel } : {}),
+      ...(effortChanged ? { effortLevel: nextEffort } : {}),
+      ...(fastChanged ? { fastMode: Boolean(selection.fast) } : {}),
     };
     if (!resetToDefault && Object.keys(settings).length === 0) return true;
     try {
@@ -1299,7 +1385,14 @@ class ClaudeSession implements AgentSession {
       }
       return true;
     } catch (error) {
-      throw new AgentError("model_unavailable", `Claude Code failed to apply model settings: ${errorMessage(error)}`);
+      if (this.#proc.hasExited) {
+        throw transportLost(NAME, this.#proc.stderrTail(300) || errorMessage(error));
+      }
+      const msg = errorMessage(error);
+      if (isUnsupportedClaudeControlError(msg)) {
+        return false;
+      }
+      throw new AgentError("model_unavailable", `Claude Code failed to apply model settings: ${msg}`);
     }
   }
 

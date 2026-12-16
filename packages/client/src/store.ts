@@ -1757,6 +1757,87 @@ function sameNativeSubagent(a: Agent["nativeSubagent"], b: Agent["nativeSubagent
   );
 }
 
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  for (let i = 0; i < la; i++) {
+    if (a?.[i] !== b?.[i]) return false;
+  }
+  return true;
+}
+
+function sameScopeFence(a: Agent["scopeFence"], b: Agent["scopeFence"]): boolean {
+  if (a === b) return true;
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.kind === b.kind &&
+    (a.specId ?? null) === (b.specId ?? null) &&
+    Boolean(a.allowCodeWrite) === Boolean(b.allowCodeWrite)
+  );
+}
+
+function samePoolLease(a: Agent["poolLease"], b: Agent["poolLease"]): boolean {
+  if (a === b) return true;
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.poolId === b.poolId &&
+    a.memberId === b.memberId &&
+    a.targetKey === b.targetKey &&
+    (a.label ?? null) === (b.label ?? null) &&
+    a.pinnedAt === b.pinnedAt &&
+    (a.switchCount ?? 0) === (b.switchCount ?? 0)
+  );
+}
+
+function sameNativeSessions(a: Agent["nativeSessions"], b: Agent["nativeSessions"]): boolean {
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  for (let i = 0; i < la; i++) {
+    const sa = a?.[i];
+    const sb = b?.[i];
+    if (!sa || !sb) return false;
+    if (
+      sa.executor !== sb.executor ||
+      sa.nativeId !== sb.nativeId ||
+      (sa.authTargetKey ?? null) !== (sb.authTargetKey ?? null) ||
+      sa.lastSyncedTurnIndex !== sb.lastSyncedTurnIndex ||
+      (sa.lastSyncedTurnId ?? null) !== (sb.lastSyncedTurnId ?? null) ||
+      (sa.resumable ?? true) !== (sb.resumable ?? true) ||
+      sa.updatedAt !== sb.updatedAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function samePendingExecutorSwitch(a: Agent["pendingExecutorSwitch"], b: Agent["pendingExecutorSwitch"]): boolean {
+  if (a === b) return true;
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.itemId === b.itemId &&
+    a.fromExecutor === b.fromExecutor &&
+    a.fromModel === b.fromModel &&
+    a.fromEffort === b.fromEffort &&
+    Boolean(a.fromFast) === Boolean(b.fromFast) &&
+    a.fromPermissionMode === b.fromPermissionMode &&
+    (a.deltaFromTurnIndex ?? null) === (b.deltaFromTurnIndex ?? null) &&
+    Boolean(a.skipContext) === Boolean(b.skipContext) &&
+    a.createdAt === b.createdAt &&
+    sameAgentRef(a.fromNativeRef, b.fromNativeRef) &&
+    sameAgentRef(a.resumeTargetRef ?? null, b.resumeTargetRef ?? null) &&
+    samePendingNativeFork(a.fromPendingNativeFork, b.fromPendingNativeFork) &&
+    samePoolLease(a.fromPoolLease, b.fromPoolLease) &&
+    (a.fromNativeGoal?.nativeId ?? null) === (b.fromNativeGoal?.nativeId ?? null) &&
+    (a.fromNativeGoal?.status ?? null) === (b.fromNativeGoal?.status ?? null)
+  );
+}
+
 function isAgentMetadataOnlyChange(prev: Agent, next: Agent): boolean {
   return (
     prev.workspaceId === next.workspaceId &&
@@ -1767,11 +1848,18 @@ function isAgentMetadataOnlyChange(prev: Agent, next: Agent): boolean {
     prev.fast === next.fast &&
     prev.permissionMode === next.permissionMode &&
     prev.parentId === next.parentId &&
+    (prev.spawnedByAgentId ?? null) === (next.spawnedByAgentId ?? null) &&
     sameNativeSubagent(prev.nativeSubagent, next.nativeSubagent) &&
     prev.forkOf === next.forkOf &&
     (prev.forkMode ?? null) === (next.forkMode ?? null) &&
     (prev.forkSourceTurnId ?? null) === (next.forkSourceTurnId ?? null) &&
     samePendingNativeFork(prev.pendingNativeFork, next.pendingNativeFork) &&
+    samePendingExecutorSwitch(prev.pendingExecutorSwitch, next.pendingExecutorSwitch) &&
+    sameNativeSessions(prev.nativeSessions, next.nativeSessions) &&
+    sameScopeFence(prev.scopeFence, next.scopeFence) &&
+    sameStringArray(prev.allowedPeerHostIds, next.allowedPeerHostIds) &&
+    Boolean(prev.compacting) === Boolean(next.compacting) &&
+    samePoolLease(prev.poolLease, next.poolLease) &&
     prev.profile === next.profile &&
     prev.suite === next.suite &&
     builtinSkillsPoliciesEqual(prev.builtinSkills, next.builtinSkills) &&
@@ -1896,6 +1984,217 @@ function buildOptimisticOverlay(type: CommandType, input: unknown, commandId: st
               ? { builtinSkills: isAllBuiltinSkillsEnabled(nextBuiltins) ? null : nextBuiltins }
               : {}),
           }));
+          return agents === s.agents ? s : { ...s, agents };
+        },
+      };
+    }
+    case "agent.carriedContext.update": {
+      const payload = input as CommandInput<"agent.carriedContext.update">;
+      if (payload.skipContext === undefined && payload.markdown === undefined) return null;
+      return {
+        commandId,
+        treeChanged: payload.skipContext !== undefined,
+        convIds: [payload.agentId],
+        apply(s) {
+          let nextState = s;
+          if (payload.skipContext !== undefined) {
+            const agents = updateAgentById(s.agents, payload.agentId, (a) =>
+              a.pendingExecutorSwitch && a.pendingExecutorSwitch.itemId === payload.itemId
+                ? { ...a, pendingExecutorSwitch: { ...a.pendingExecutorSwitch, skipContext: payload.skipContext } }
+                : a,
+            );
+            if (agents !== s.agents) nextState = { ...nextState, agents };
+          }
+          const conv = nextState.conversations[payload.agentId];
+          if (conv?.status === "ready") {
+            const idx = conv.items.findIndex((it) => it.id === payload.itemId && it.kind === "carried_context");
+            if (idx >= 0) {
+              const cur = conv.items[idx];
+              if (cur?.kind === "carried_context") {
+                const items = conv.items.slice();
+                items[idx] = {
+                  ...cur,
+                  ...(payload.skipContext !== undefined ? { skipContext: payload.skipContext } : {}),
+                  ...(payload.markdown !== undefined ? { bundle: { ...cur.bundle, markdown: payload.markdown } } : {}),
+                };
+                nextState = {
+                  ...nextState,
+                  conversations: { ...nextState.conversations, [payload.agentId]: { ...conv, items } },
+                };
+              }
+            }
+          }
+          return nextState;
+        },
+      };
+    }
+    case "assignment.approve": {
+      const payload = input as CommandInput<"assignment.approve">;
+      return {
+        commandId,
+        treeChanged: true,
+        apply(s) {
+          const list = s.assignments;
+          if (!list?.length) return s;
+          const idx = list.findIndex((a) => a.id === payload.assignmentId);
+          if (idx < 0) return s;
+          const cur = list[idx];
+          if (!cur || cur.status !== "pending_gate") return s;
+          const next = list.slice();
+          const updated = { ...cur, status: "queued" as const, reason: null, blockerDetail: null };
+          delete updated.graphConfirmGate;
+          next[idx] = updated;
+          return { ...s, assignments: next };
+        },
+      };
+    }
+    case "assignment.launchGraph": {
+      const payload = input as CommandInput<"assignment.launchGraph">;
+      return {
+        commandId,
+        treeChanged: true,
+        apply(s) {
+          const list = s.assignments;
+          if (!list?.length) return s;
+          let changed = false;
+          const next = list.map((a) => {
+            if (a.coordinationId !== payload.coordinationId) return a;
+            if (a.status === "pending_gate") {
+              changed = true;
+              const updated = { ...a, status: "queued" as const, reason: null, blockerDetail: null };
+              delete updated.graphConfirmGate;
+              return updated;
+            }
+            if (a.graphConfirmGate) {
+              changed = true;
+              const updated = { ...a };
+              delete updated.graphConfirmGate;
+              return updated;
+            }
+            return a;
+          });
+          return changed ? { ...s, assignments: next } : s;
+        },
+      };
+    }
+    case "assignment.update": {
+      const payload = input as CommandInput<"assignment.update">;
+      return {
+        commandId,
+        treeChanged: true,
+        apply(s) {
+          const list = s.assignments;
+          if (!list?.length) return s;
+          const idx = list.findIndex((a) => a.id === payload.assignmentId);
+          if (idx < 0) return s;
+          const cur = list[idx];
+          if (!cur) return s;
+          const next = list.slice();
+          next[idx] = {
+            ...cur,
+            ...(payload.title !== undefined ? { title: payload.title } : {}),
+            ...(payload.objective !== undefined ? { context: { ...cur.context, objective: payload.objective } } : {}),
+            ...(payload.executor !== undefined ? { executor: payload.executor } : {}),
+            ...(payload.model !== undefined ? { model: payload.model } : {}),
+            ...(payload.effort !== undefined ? { effort: payload.effort } : {}),
+            ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
+            ...(payload.dependsOn !== undefined ? { dependsOn: payload.dependsOn } : {}),
+            ...(payload.gate !== undefined ? { gate: payload.gate } : {}),
+          };
+          return { ...s, assignments: next };
+        },
+      };
+    }
+    case "assignment.cancel": {
+      const payload = input as CommandInput<"assignment.cancel">;
+      return {
+        commandId,
+        treeChanged: true,
+        apply(s) {
+          const list = s.assignments;
+          if (!list?.length) return s;
+          const root = list.find((a) => a.id === payload.assignmentId);
+          if (!root) return s;
+          const toCancel = new Set<string>([root.id]);
+          if (payload.cascade) {
+            let added = true;
+            while (added) {
+              added = false;
+              for (const a of list) {
+                if (a.coordinationId !== root.coordinationId || toCancel.has(a.id)) continue;
+                if (
+                  (a.parentAssignmentId && toCancel.has(a.parentAssignmentId)) ||
+                  a.dependsOn.some((dep) => toCancel.has(dep))
+                ) {
+                  toCancel.add(a.id);
+                  added = true;
+                }
+              }
+            }
+          }
+          let changed = false;
+          const next = list.map((a) => {
+            if (!toCancel.has(a.id) || a.status === "completed" || a.status === "failed" || a.status === "cancelled") {
+              return a;
+            }
+            changed = true;
+            return { ...a, status: "cancelled" as const, blockerDetail: null };
+          });
+          return changed ? { ...s, assignments: next } : s;
+        },
+      };
+    }
+    case "agent.reply": {
+      const payload = input as CommandInput<"agent.reply">;
+      return {
+        commandId,
+        treeChanged: true,
+        apply(s) {
+          const list = s.crossQuestions;
+          if (!list?.length) return s;
+          const idx = list.findIndex((q) => q.id === payload.questionId);
+          if (idx < 0) return s;
+          const cur = list[idx];
+          if (!cur || cur.status !== "open") return s;
+          const next = list.slice();
+          next[idx] = { ...cur, status: "answered", reply: payload.reply };
+          return { ...s, crossQuestions: next };
+        },
+      };
+    }
+    case "agent.switchExecutor": {
+      const payload = input as CommandInput<"agent.switchExecutor">;
+      return {
+        commandId,
+        treeChanged: true,
+        apply(s) {
+          const agents = updateAgentById(s.agents, payload.agentId, (a) => {
+            if (payload.revert) {
+              const pending = a.pendingExecutorSwitch;
+              if (!pending) return a;
+              return {
+                ...a,
+                executor: pending.fromExecutor,
+                model: pending.fromModel,
+                effort: pending.fromEffort,
+                ...(pending.fromFast !== undefined ? { fast: pending.fromFast } : {}),
+                permissionMode: pending.fromPermissionMode,
+                ...(pending.fromPoolLease !== undefined ? { poolLease: pending.fromPoolLease } : {}),
+                ...(pending.fromNativeGoal !== undefined ? { nativeGoal: pending.fromNativeGoal } : {}),
+                pendingExecutorSwitch: null,
+              };
+            }
+            if (!payload.executor) return a;
+            const executorChanged = payload.executor !== a.executor;
+            return {
+              ...a,
+              executor: payload.executor,
+              model: payload.model !== undefined ? payload.model : executorChanged ? null : a.model,
+              effort: payload.effort !== undefined ? payload.effort : executorChanged ? null : a.effort,
+              ...(payload.fast !== undefined ? { fast: payload.fast } : {}),
+              ...(payload.permissionMode !== undefined ? { permissionMode: payload.permissionMode } : {}),
+            };
+          });
           return agents === s.agents ? s : { ...s, agents };
         },
       };
@@ -2328,6 +2627,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const selectedConversations = new Map<string, number>();
   const dirtyConversations = new Set<string>();
   const deltaDesyncedConversations = new Set<string>();
+  const pendingReportFetches = new Set<string>();
   const desyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   let deltaBuffer: StreamDelta[] = [];
@@ -3995,6 +4295,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     optimisticOverlays.clear();
     dirtyConversations.clear();
     deltaDesyncedConversations.clear();
+    pendingReportFetches.clear();
     dirtyCompanionConversations.clear();
     clearAllDesyncTimers();
     clearChangesReloadTimers();
@@ -4242,6 +4543,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           for (const id of watchedChangesRefs.keys()) scheduleObservedChangesReload(id);
         }
         break;
+      case "item.removed":
+        invalidateResource(`agentContextDetail:${e.agentId}`, { exact: true });
+        break;
       case "turn.upserted":
         invalidateResource("history:");
         invalidateResource(`agentContextDetail:${e.turn.agentId}`, { exact: true });
@@ -4280,8 +4584,15 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
         invalidateResource("graph:");
         invalidateResource("graph", { exact: true });
         const affectedCoordinations = new Set<string>();
+        if (e.agent.coordinationId) affectedCoordinations.add(e.agent.coordinationId);
+        if (prevAgent?.coordinationId) affectedCoordinations.add(prevAgent.coordinationId);
+        const hostMatches = (hostId: string) => !next.host?.id || hostId === next.host.id;
         for (const assignment of next.assignments ?? []) {
-          if (assignment.toAgent?.agentId === e.agent.id && assignment.toAgent.hostId === next.host?.id) {
+          if (
+            (assignment.toAgent?.agentId === e.agent.id && hostMatches(assignment.toAgent.hostId)) ||
+            (assignment.fromAgent.agentId === e.agent.id && hostMatches(assignment.fromAgent.hostId)) ||
+            (assignment.rootAgent.agentId === e.agent.id && hostMatches(assignment.rootAgent.hostId))
+          ) {
             affectedCoordinations.add(assignment.coordinationId);
           }
         }
@@ -4308,8 +4619,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
           e.type === "assignment.upserted"
             ? e.assignment.coordinationId
             : e.type === "report.created"
-              ? e.report.coordinationId
-              : e.question.coordinationId;
+              ? (e.report.coordinationId ??
+                (e.report.assignmentId
+                  ? (next.assignments?.find((a) => a.id === e.report.assignmentId)?.coordinationId ?? null)
+                  : null))
+              : (e.question.coordinationId ??
+                (e.question.assignmentId
+                  ? (next.assignments?.find((a) => a.id === e.question.assignmentId)?.coordinationId ?? null)
+                  : null));
         if (coordinationId) invalidateGraphDag(coordinationId);
         const affectedAgentIds = new Set<string>();
         if (e.type === "assignment.upserted") {
@@ -5268,18 +5585,16 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 next.specs !== state.specs
               )
                 deferredMutationSeq = e.seq;
+              let missingAssignmentReportIds: string[] = [];
               if (e.type === "assignment.upserted") {
                 const ids = assignmentReportIds(e.assignment);
                 const previous = state.assignments?.find((a) => a.id === e.assignment.id);
                 const priorIds = previous ? assignmentReportIds(previous) : [];
                 // A new handoff may pin a historical report outside this client's current projection.
-                if (ids.some((id) => !priorIds.includes(id) && !next.reports?.some((r) => r.id === id))) {
-                  resyncImmediately = true;
-                  needSnapshot = true;
-                  isResyncSnapshot = true;
-                  streamAttempt.abort();
-                  break;
-                }
+                // Fetch only the missing report(s) in the background instead of tearing down SSE.
+                missingAssignmentReportIds = [
+                  ...new Set(ids.filter((id) => !priorIds.includes(id) && !next.reports?.some((r) => r.id === id))),
+                ];
               }
               const isConvOnly = e.type === "item.upserted" || e.type === "item.removed" || e.type === "turn.upserted";
               const isTurnUsage = e.type === "turn.usage.updated";
@@ -5369,6 +5684,37 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                           }
                         : undefined,
               );
+              if (missingAssignmentReportIds.length > 0 && client.listReports) {
+                const fetchEpoch = state.host?.dataEpoch ?? null;
+                for (const reportId of missingAssignmentReportIds) {
+                  if (pendingReportFetches.has(reportId)) continue;
+                  pendingReportFetches.add(reportId);
+                  void client
+                    .listReports({ reportId, signal })
+                    .then((fetched) => {
+                      if (signal.aborted || disposed) return;
+                      if (fetchEpoch && state.host?.dataEpoch && state.host.dataEpoch !== fetchEpoch) return;
+                      if (!fetched.length) return;
+                      let merged = state.reports ?? [];
+                      let changed = false;
+                      for (const report of fetched) {
+                        if (!merged.some((r) => r.id === report.id)) {
+                          merged = upsert(merged, report, (r) => r.id === report.id);
+                          changed = true;
+                        }
+                      }
+                      if (!changed) return;
+                      const nextReports = projectAgentReports(merged, state.assignments ?? []);
+                      set({ ...state, reports: nextReports }, { convIds: [], companionIds: [], treeChanged: true });
+                    })
+                    .catch(() => {
+                      /* best-effort background backfill; next refresh reconciles */
+                    })
+                    .finally(() => {
+                      pendingReportFetches.delete(reportId);
+                    });
+                }
+              }
               if (e.type === "agent.upserted") {
                 const prevAgent = prevState.agents.find((a) => a.id === e.agent.id);
                 const wasActive =
@@ -6210,15 +6556,17 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     return done;
   }
 
-  const lastWarmAt = new Map<string, number>();
+  const lastWarmByAgent = new Map<string, { key: string; at: number }>();
   const WARM_THROTTLE_MS = 30_000;
   function warmAgent(agentId: string): void {
     if (disposed || state.connection !== "live" || currentProfile === "constrained") return;
+    const ag = state.agents.find((a) => a.id === agentId);
+    const key = `${ag?.executor ?? ""}\0${ag?.nativeRef?.nativeId ?? ""}`;
     const now = Date.now();
-    const prev = lastWarmAt.get(agentId) ?? 0;
-    if (now - prev < WARM_THROTTLE_MS) return;
-    if (lastWarmAt.size > 64) lastWarmAt.clear();
-    lastWarmAt.set(agentId, now);
+    const prev = lastWarmByAgent.get(agentId);
+    if (prev && prev.key === key && now - prev.at < WARM_THROTTLE_MS) return;
+    if (lastWarmByAgent.size > 64) lastWarmByAgent.clear();
+    lastWarmByAgent.set(agentId, { key, at: now });
     void client.warmAgent?.(agentId);
   }
 
@@ -7538,7 +7886,7 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       deltaDesyncedConversations.clear();
       dirtyCompanionConversations.clear();
       companionScrollAnchors.clear();
-      lastWarmAt.clear();
+      lastWarmByAgent.clear();
       cancelDeferredIdleHydration();
       client.clearConditionalCaches?.();
       if (ownsCache) cache.close();

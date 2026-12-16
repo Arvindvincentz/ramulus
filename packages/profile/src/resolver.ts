@@ -11,6 +11,7 @@ import {
   type CompanionWorkspaceGrant,
   type ContentDigest,
   estimateTokens,
+  type GraphLaunchMode,
   type GuidanceScenario,
   isBuiltinSkillEnabled,
   type LibraryAdoption,
@@ -101,6 +102,8 @@ export interface ResolveAdoptionInput {
   requiresSpecSkill?: boolean;
   /** Compact resolved team roster summary injected into L0 when a Suite is active. */
   resolvedRosterSummary?: readonly L0RosterEntry[] | undefined;
+  /** Orchestration launch mode (`"confirm"` stages DAGs for review before running). */
+  graphLaunchMode?: GraphLaunchMode | undefined;
   now?: number;
   catalog?: ProfileCatalog;
 }
@@ -308,6 +311,7 @@ export interface L0BootstrapOptions {
   suiteName?: string | null | undefined;
   profileName?: string | null | undefined;
   companionRole?: CompanionTurnRole | null | undefined;
+  graphLaunchMode?: GraphLaunchMode | undefined;
   usesSpecSkill?: boolean | undefined;
   resolvedRosterSummary?: readonly L0RosterEntry[] | undefined;
 }
@@ -512,24 +516,50 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
           .join(", ")}`
       : null;
   const fullDelegationLine = options.suiteName
-    ? '- When delegating via "$RAMULUS_CLI_BIN" assignment apply or agent delegate, pass --profile <role> and omit --executor/--model/--effort so Host applies Capability Routing and user defaults.'
+    ? '- When delegating, pass `--profile <role>` on `"$RAMULUS_CLI_BIN" agent delegate` (or `"profile": "<role>"` per node in `assignment apply` JSON) and omit `--executor`/`--model`/`--effort` so Host applies Capability Routing and user defaults.'
     : null;
   const conciseDelegationLine = options.suiteName
-    ? "- Delegate with `--profile <role>` (omit `--executor`/`--model`/`--effort` to respect Capability Routing)."
+    ? '- Delegate with `--profile <role>` (`"profile"` per node in `assignment apply` JSON) and omit `--executor`/`--model`/`--effort` for Capability Routing.'
     : null;
   const hasGenui = hasBuiltin("ramulus-genui");
+  const isOrchestrationCoordinator =
+    options.scenario === "orchestration" && (options.profileName === "coordinator" || !options.profileName);
+  const isOrchestrationWorker = options.scenario === "orchestration" && !isOrchestrationCoordinator;
+  const isConfirmGraph = options.graphLaunchMode === "confirm";
+  const orchFastPathLine =
+    isConfirmGraph && hasBuiltin("ramulus-orchestration") && !isOrchestrationWorker
+      ? '- **Confirm-graph mode:** Stage the full task DAG via `"$RAMULUS_CLI_BIN" assignment apply --input \'{"nodes":[{"key":"k","title":"...","objective":"...","dependsOn":[],"createWorktree":{"branch":"feat/..."}}]}\' --json` (omit `--wait`), summarize the proposed graph briefly, and end your turn — execution begins after the user reviews and confirms.'
+      : isOrchestrationCoordinator && hasBuiltin("ramulus-orchestration")
+        ? '- **Fast-path** (`$RAMULUS_WORKSPACE_ID`/`$RAMULUS_AGENT_ID` set; skip `SKILL.md`/`context`/`--help`): dispatch & await in 1 call via `"$RAMULUS_CLI_BIN" assignment apply --input \'{"nodes":[{"key":"k","title":"...","objective":"...","dependsOn":[],"createWorktree":{"branch":"feat/..."}}]}\' --wait --json` (blocks via SSE and returns inline `latestReport`).'
+        : isOrchestrationWorker && hasBuiltin("ramulus-orchestration")
+          ? '- **Fast-path:** skip `SKILL.md`/`--help`; end your final reply with ```` ```ramulus-report\\n{"status":"done","summary":"..."}\\n``` ```` (zero extra shell turn) or run `"$RAMULUS_CLI_BIN" agent report --status done|partial|blocked|failed --summary "..." --json`.'
+          : null;
+  const conciseOrchFastPathLine =
+    isConfirmGraph && hasBuiltin("ramulus-orchestration") && !isOrchestrationWorker
+      ? "- **Confirm-graph mode:** Stage the task DAG via `assignment apply --input '{\"nodes\":[...]}' --json` (omit `--wait`), summarize briefly, and end your turn so the user can edit & confirm before running."
+      : isOrchestrationCoordinator && hasBuiltin("ramulus-orchestration")
+        ? '- **Fast-path:** skip `SKILL.md`/`context`/`--help`; dispatch & await in 1 call via `assignment apply --input \'{"nodes":[{"key":"k","title":"...","objective":"...","dependsOn":[],"createWorktree":{"branch":"feat/..."}}]}\' --wait --json` (inline `latestReport`).'
+        : isOrchestrationWorker && hasBuiltin("ramulus-orchestration")
+          ? '- **Fast-path:** skip `SKILL.md`/`--help`; end reply with ```` ```ramulus-report ```` JSON or run `agent report --status done --summary "..." --json`.'
+          : null;
   const genuiDelivery =
     options.scenario === "companion" && (options.companionRole === "main" || options.companionRole == null)
       ? "in `ramulus companion publish --text` (or `genui publish`)"
       : "(or `create_genui`/`genui publish`)";
-  const fullGenuiLine = !hasGenui
-    ? null
-    : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
-      genuiDelivery +
-      ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, or choices (`ramulus.submit`). Add a short replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and visuals when they aid clarity (`ramulus-genui`). Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
-  const conciseGenuiLine = !hasGenui
-    ? null
-    : "- **Visual replies (GenUI)** Prefer `genui` for charts, flows, >=3 options, choices, replays (`data-rm-video`) for UI motion/complex flows, and shots (`data-rm-showcase`) for style changes or clarity. Use `.rm-card` & abs paths (`ramulus-genui`).";
+  const fullGenuiLine =
+    !hasGenui || isOrchestrationWorker
+      ? null
+      : isOrchestrationCoordinator
+        ? "- **Visual replies (GenUI):** Use fenced `genui` blocks (`ramulus-genui`) for user-facing charts, comparisons, or media showcases."
+        : '- **Visual replies (GenUI, live)** Fenced `genui title="..." kind=<k> [libs=...]` ' +
+          genuiDelivery +
+          ". Prefer `genui` over ASCII art/tables for charts, flows, >=3 options, or choices (`ramulus.submit`). Add a short replay for UI motion/complex flows, shots (`data-rm-showcase`) for style changes, and visuals when they aid clarity (`ramulus-genui`). Use `.rm-card`, `data-rm-ic` and abs paths in `data-rm-img`/`data-src`/`data-rm-video` (no raw `src`/`./`). Skip brief prose.";
+  const conciseGenuiLine =
+    !hasGenui || isOrchestrationWorker
+      ? null
+      : isOrchestrationCoordinator
+        ? "- **Visual replies (GenUI):** Use `genui` (`ramulus-genui`) for user-facing visual summaries."
+        : "- **Visual replies (GenUI)** Prefer `genui` for charts, flows, >=3 options, choices, replays (`data-rm-video`) for UI motion/complex flows, and shots (`data-rm-showcase`) for style changes or clarity. Use `.rm-card` & abs paths (`ramulus-genui`).";
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&
@@ -599,6 +629,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const full = assemble(
     envLine,
     scenarioLine,
+    orchFastPathLine,
     fullAutomationLine,
     fullGenuiLine,
     refsLine,
@@ -614,6 +645,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const withoutCustom = assemble(
     envLine,
     scenarioLine,
+    orchFastPathLine,
     fullAutomationLine,
     fullGenuiLine,
     refsLine,
@@ -628,6 +660,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const withoutRefs = assemble(
     envLine,
     scenarioLine,
+    orchFastPathLine,
     fullAutomationLine,
     fullGenuiLine,
     readOnlyLine,
@@ -638,9 +671,24 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   );
   if (estimateTokens(withoutRefs) <= 350) return withoutRefs;
 
+  const withConciseFastPath = assemble(
+    envLine,
+    scenarioLine,
+    conciseOrchFastPathLine,
+    conciseAutomationLine,
+    conciseGenuiLine,
+    readOnlyLine,
+    profileLine,
+    rosterLine,
+    fullDelegationLine,
+    cliLine,
+  );
+  if (estimateTokens(withConciseFastPath) <= 350) return withConciseFastPath;
+
   const withConcise = assemble(
     envLine,
     scenarioLine,
+    conciseOrchFastPathLine,
     conciseAutomationLine,
     conciseGenuiLine,
     refsLine,
@@ -655,6 +703,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const withoutRoster = assemble(
     envLine,
     scenarioLine,
+    conciseOrchFastPathLine,
     conciseAutomationLine,
     conciseGenuiLine,
     readOnlyLine,
@@ -666,6 +715,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
 
   const withoutEnv = assemble(
     scenarioLine,
+    conciseOrchFastPathLine,
     conciseAutomationLine,
     conciseGenuiLine,
     readOnlyLine,
@@ -837,6 +887,7 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
     companionRole: activeCompanionRole,
     usesSpecSkill,
     resolvedRosterSummary: input.resolvedRosterSummary,
+    ...(input.graphLaunchMode ? { graphLaunchMode: input.graphLaunchMode } : {}),
   });
   const instructionBlocks: string[] = [];
   if (l0Bootstrap.trim()) instructionBlocks.push(l0Bootstrap);

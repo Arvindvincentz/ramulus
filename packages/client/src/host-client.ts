@@ -835,7 +835,10 @@ export interface CompanionClient {
   ): Promise<CompanionWorkerSession[]>;
   matters(companionId: string, signal?: AbortSignal): Promise<CompanionMatter[]>;
   delegations(companionId: string, signal?: AbortSignal): Promise<CompanionDelegation[]>;
-  delegationTargets(signal?: AbortSignal): Promise<CompanionDelegationTarget[]>;
+  delegationTargets(
+    originHostIdOrSignal?: string | AbortSignal | { originHostId?: string | null; signal?: AbortSignal },
+    signal?: AbortSignal,
+  ): Promise<CompanionDelegationTarget[]>;
   delegationAttachment(companionId: string, delegationId: string, name: string, signal?: AbortSignal): Promise<Blob>;
   relayDelegationArtifact(delegationId: string, name: string, signal?: AbortSignal): Promise<Blob>;
   memory(
@@ -1832,6 +1835,7 @@ type AccessInit = RequestInit & {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const AGENT_FORK_COMMAND_TIMEOUT_MS = 60_000;
 const GIT_COMMAND_TIMEOUT_MS = 180_000;
 const WORKSPACE_CLONE_COMMAND_TIMEOUT_MS = 15 * 60_000;
 const LIBRARY_CLONE_TIMEOUT_MS = 5 * 60_000;
@@ -1848,11 +1852,20 @@ function commandRequestBudget(type: CommandType, input: unknown): { timeoutMs: n
   if (
     type === "worktree.create" ||
     type === "worktree.transfer" ||
+    type === "agent.delegate" ||
+    type === "assignment.apply" ||
     type === "git.fetch" ||
     type === "git.push" ||
     type === "git.pr.create"
   ) {
     return { timeoutMs: GIT_COMMAND_TIMEOUT_MS, longOp: true };
+  }
+  if (type === "agent.fork") {
+    const targetWorkspaceId = (input as { targetWorkspaceId?: string | null } | null | undefined)?.targetWorkspaceId;
+    return {
+      timeoutMs: targetWorkspaceId ? GIT_COMMAND_TIMEOUT_MS : AGENT_FORK_COMMAND_TIMEOUT_MS,
+      longOp: true,
+    };
   }
   return { timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS, longOp: false };
 }
@@ -3287,10 +3300,17 @@ export function createHostClient(options: HostClientOptions): HostClient {
         jsonConditional(z.array(CompanionDelegation), CompanionRoutes.companionDelegations(companionId), {
           signal: signal ?? null,
         }),
-      delegationTargets: (signal) =>
-        json(z.array(CompanionDelegationTarget), CompanionRoutes.companionDelegationTargets, {
+      delegationTargets: (originHostIdOrSignal, maybeSignal) => {
+        const signal =
+          originHostIdOrSignal instanceof AbortSignal
+            ? originHostIdOrSignal
+            : originHostIdOrSignal && typeof originHostIdOrSignal === "object" && "signal" in originHostIdOrSignal
+              ? originHostIdOrSignal.signal
+              : maybeSignal;
+        return json(z.array(CompanionDelegationTarget), CompanionRoutes.companionDelegationTargets, {
           signal: signal ?? null,
-        }),
+        });
+      },
       async delegationAttachment(companionId, delegationId, name, signal) {
         const res = await request(CompanionRoutes.companionDelegationAttachment(companionId, delegationId, name), {
           signal: signal ?? null,

@@ -30,7 +30,7 @@ acceptanceGates:
     requiredReportStatus: done
     humanApprovalRequired: true
   - id: spec-verified
-    description: "Independent reviewer verifies every Spec acceptance criterion with observed evidence, checks off verified tasks via ramulus spec task check, and records verdict via ramulus spec verify-record."
+    description: "Read-only reviewer verifies Spec criteria and reports via agent report; coordinator checks off verified tasks and records verify-record."
     requiredProfile: reviewer
     requiredReportStatus: done
     humanApprovalRequired: false

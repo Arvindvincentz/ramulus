@@ -186,6 +186,8 @@ interface ActiveTurn {
   nativeDelivered?: boolean;
   /** True when the adapter explicitly signalled `turn.done` with `undelivered: true`. */
   undeliveredFromAdapter?: boolean;
+  /** Snapshot of pendingExecutorSwitch before send so an undelivered turn can restore undo state. */
+  committedPendingSwitch?: Agent["pendingExecutorSwitch"] | null;
   stopping?: boolean;
   stopTimer: ReturnType<typeof setTimeout> | null;
   /** Non-null during graceful Host shutdown so protocol-confirmed cancellation records the true reason. */
@@ -660,6 +662,11 @@ export class AgentRuntime {
     return Boolean(r?.prewarming && !r.turn && !r.compacting);
   }
 
+  /** True when an Agent has an active or non-prewarm starting turn (blocks mutating config/switch commands). */
+  isBusyForConfig(agentId: string): boolean {
+    return this.isActive(agentId) || (this.isStarting(agentId) && !this.isPrewarming(agentId));
+  }
+
   /**
    * Attempts a zero-spawn fast-path protocol fork on an already-warm (or currently prewarming) idle
    * native session. Returns `null` when no warm session is available or warm fork is unsupported.
@@ -667,7 +674,7 @@ export class AgentRuntime {
   async tryWarmFork(
     agentId: string,
     ref: NativeRef,
-    opts: { cwd: string; fromNativeTurnId?: string; fromNativeEntryId?: string },
+    opts: { cwd: string; fromNativeTurnId?: string; fromNativeEntryId?: string; fromTurnIndex?: number },
   ): Promise<NativeRef | null> {
     if (this.closing || this.draining) return null;
     const r = this.runs.get(agentId);
@@ -742,7 +749,19 @@ export class AgentRuntime {
   /** Closes an idle native session immediately (e.g. after archiving an Agent or Workspace). */
   closeIdle(agentId: string): void {
     const r = this.runs.get(agentId);
-    if (!r || r.turn || r.starting || r.compacting || this.hasActiveSubagents(r)) return;
+    if (!r || r.turn || r.compacting || this.hasActiveSubagents(r)) return;
+    if (r.starting) {
+      if (r.prewarming) {
+        void r.starting
+          .catch(() => null)
+          .finally(() => {
+            if (!r.turn && !r.compacting && !r.starting && !this.hasActiveSubagents(r)) {
+              this.closeIdle(agentId);
+            }
+          });
+      }
+      return;
+    }
     if (r.idleTimer) clearTimeout(r.idleTimer);
     r.idleTimer = null;
     const session = r.session;
@@ -873,6 +892,7 @@ export class AgentRuntime {
     agentId: string,
     latest: Agent,
     activeTurn: ActiveTurn,
+    fromTurnIndex?: number | null,
   ): CarriedContextBundle | null {
     const priorRealTurns = this.repo
       .turns(agentId)
@@ -886,6 +906,7 @@ export class AgentRuntime {
       workspace: ws,
       turns: priorRealTurns,
       items: this.items(agentId),
+      ...(fromTurnIndex != null && fromTurnIndex > 1 ? { fromTurnIndex } : {}),
       upToTurnId: lastPriorTurn.id,
       preset: "standard",
       now: this.now(),
@@ -1070,8 +1091,17 @@ export class AgentRuntime {
           ? { executor: cur.executor, nativeId: savedTarget.nativeId }
           : null;
 
-        if (lastPriorTurn && !nextNativeRef && !active.deferredCarriedBundle) {
-          active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(agentId, cur, active);
+        if (lastPriorTurn && !active.deferredCarriedBundle) {
+          if (!nextNativeRef) {
+            active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(agentId, cur, active);
+          } else if (savedTarget && lastPriorTurn.index > savedTarget.lastSyncedTurnIndex) {
+            active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(
+              agentId,
+              cur,
+              active,
+              savedTarget.lastSyncedTurnIndex + 1,
+            );
+          }
         }
 
         this.updateAgent(
@@ -1182,6 +1212,7 @@ export class AgentRuntime {
       const lastPriorTurn = priorRealTurns.at(-1) ?? null;
 
       let targetResumableRef: NativeRef | null = null;
+      let targetSavedSyncedIndex: number | null = null;
       this.repo.write(() => {
         const cur = this.repo.agent(agentId);
         if (!cur) return;
@@ -1203,6 +1234,7 @@ export class AgentRuntime {
           ? findResumableNativeSessionByTarget(nativeSessions, cur.executor, selection.targetKey)
           : null;
         targetResumableRef = savedTarget ? { executor: cur.executor, nativeId: savedTarget.nativeId } : null;
+        targetSavedSyncedIndex = savedTarget?.lastSyncedTurnIndex ?? null;
 
         this.updateAgent(
           agentId,
@@ -1230,8 +1262,17 @@ export class AgentRuntime {
         );
       });
 
-      if (lastPriorTurn && !targetResumableRef) {
-        active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(agentId, latest, active);
+      if (lastPriorTurn) {
+        if (!targetResumableRef) {
+          active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(agentId, latest, active);
+        } else if (targetSavedSyncedIndex !== null && lastPriorTurn.index > targetSavedSyncedIndex) {
+          active.deferredCarriedBundle = this.buildSpeculativeCarriedContext(
+            agentId,
+            latest,
+            active,
+            targetSavedSyncedIndex + 1,
+          );
+        }
       }
       active.poolId = pool.id;
       active.poolMemberId = selection.member.id;
@@ -1538,6 +1579,11 @@ export class AgentRuntime {
           message: null,
         });
       }
+      for (const existing of this.repo.items(agentId)) {
+        if (existing.kind === "carried_context" && existing.deliveryStatus === "pending") {
+          this.repo.deleteItem(agentId, existing.id);
+        }
+      }
       const nextOrder = existingTurn0
         ? this.repo.itemsForTurns(agentId, [turn0Id], false).reduce((max, i) => Math.max(max, i.order), -1) + 1
         : 0;
@@ -1702,15 +1748,6 @@ export class AgentRuntime {
 
   toolOutputStore(): ToolOutputStore | undefined {
     return this.toolOutputs;
-  }
-
-  private latestSyncedTurn(agentId: string, run: Run): Turn | null {
-    return (
-      this.repo
-        .turns(agentId)
-        .filter((t) => t.index > 0 && !(run.turn && !run.turn.dispatched && t.id === run.turn.turn.id))
-        .at(-1) ?? null
-    );
   }
 
   private promotePendingNativeFork(agentId: string, ref: NativeRef): void {
@@ -2066,9 +2103,15 @@ export class AgentRuntime {
   ): Promise<AgentSession> {
     if (this.closing || this.draining) throw new RuntimeError("host_closing", "Host is shutting down");
     const r = this.run(agentId);
-    if (r.starting) return r.starting;
-    const agent = this.agent(agentId);
     const forceFresh = Boolean(sessionOpts?.forceFreshSession);
+    if (r.starting) {
+      if (!r.prewarming || (!forceFresh && !sessionOpts?.forGoal)) {
+        return r.starting;
+      }
+      await r.starting.catch(() => null);
+      if (this.closing || this.draining) throw new RuntimeError("host_closing", "Host is shutting down");
+    }
+    const agent = this.agent(agentId);
     if (
       !forceFresh &&
       r.session &&
@@ -2376,12 +2419,15 @@ export class AgentRuntime {
             }
             this.repo.write(() => this.promotePendingNativeFork(agentId, ref));
           } else if (ref.nativeId !== current.nativeRef?.nativeId || ref.executor !== current.nativeRef?.executor) {
-            const syncedTurn = this.latestSyncedTurn(agentId, r);
+            const existingSession = current.nativeSessions?.find(
+              (s) => s.executor === ref.executor && s.nativeId === ref.nativeId,
+            );
             const nativeSessions = upsertAgentNativeSession(current.nativeSessions, {
               executor: ref.executor,
               nativeId: ref.nativeId,
-              lastSyncedTurnIndex: syncedTurn ? syncedTurn.index : 0,
-              lastSyncedTurnId: syncedTurn ? syncedTurn.id : null,
+              ...(current.poolLease?.targetKey ? { authTargetKey: current.poolLease.targetKey } : {}),
+              lastSyncedTurnIndex: existingSession?.lastSyncedTurnIndex ?? 0,
+              lastSyncedTurnId: existingSession?.lastSyncedTurnId ?? null,
               resumable: true,
               updatedAt: this.now(),
             });
@@ -2819,15 +2865,19 @@ export class AgentRuntime {
         executor: latestAgentBeforeSend.executor,
         carriedBoundaryTurnId,
       });
-      const resolvedCarried: ResolvedAttachment[] = [];
-      for (const ref of priorCarryPlan.attachmentsToCarry) {
-        try {
-          const [resolved] = (await this.resolveAttachmentsFor(agentId, [ref])) ?? [];
-          if (resolved) resolvedCarried.push(resolved);
-        } catch {
-          // Skip unresolvable historical attachments rather than failing the current turn.
-        }
-      }
+      const resolvedCarried: ResolvedAttachment[] = (
+        await Promise.all(
+          priorCarryPlan.attachmentsToCarry.map(async (ref) => {
+            try {
+              const [resolved] = (await this.resolveAttachmentsFor(agentId, [ref])) ?? [];
+              return resolved ?? null;
+            } catch {
+              // Skip unresolvable historical attachments rather than failing the current turn.
+              return null;
+            }
+          }),
+        )
+      ).filter((item): item is ResolvedAttachment => item !== null);
       if (priorCarryPlan.attachmentsToCarry.length > 0 && !active.allowArchived && this.repo.agent(agentId)?.archived) {
         this.closeIdle(agentId);
         return;
@@ -2869,9 +2919,22 @@ export class AgentRuntime {
           this.repo.write(() => this.scheduling?.dispatching(active.turn.id));
         }
       }
+      active.committedPendingSwitch = latestAgentBeforeSend.pendingExecutorSwitch ?? null;
       active.dispatched = true;
       await session.send(turnInput);
-      if (r.turn === active && !active.undeliveredFromAdapter) {
+      if (this.closing) return;
+      if (r.turn !== active) {
+        const persisted = this.repo.turns(agentId).find((t) => t.id === active.turn.id);
+        if (
+          active.undeliveredFromAdapter ||
+          !persisted ||
+          persisted.nativeDispatched === false ||
+          persisted.status === "failed"
+        ) {
+          return;
+        }
+      }
+      if (!active.undeliveredFromAdapter) {
         active.nativeDelivered = true;
       }
       if (inlineAdoptionContext && r.session === session) {
@@ -2903,27 +2966,10 @@ export class AgentRuntime {
           }
           const curAgent = this.repo.agent(agentId);
           if (curAgent?.pendingExecutorSwitch) {
-            const nativeSessions = curAgent.nativeRef
-              ? upsertAgentNativeSession(curAgent.nativeSessions, {
-                  executor: curAgent.nativeRef.executor,
-                  nativeId: curAgent.nativeRef.nativeId,
-                  ...(curAgent.poolLease?.targetKey ? { authTargetKey: curAgent.poolLease.targetKey } : {}),
-                  lastSyncedTurnIndex: active.turn.index,
-                  lastSyncedTurnId: active.turn.id,
-                  resumable: true,
-                  updatedAt: this.now(),
-                })
-              : curAgent.nativeSessions;
-            this.updateAgent(
-              agentId,
-              {
-                pendingExecutorSwitch: null,
-                ...(nativeSessions ? { nativeSessions } : {}),
-              },
-              { touchUpdatedAt: false },
-            );
+            let convertedDeferredFork = false;
             for (const item of this.repo.items(agentId)) {
               if (item.kind === "fork_marker" && item.deferred) {
+                convertedDeferredFork = true;
                 this.repo.saveItem({
                   ...item,
                   deferred: false,
@@ -2932,6 +2978,32 @@ export class AgentRuntime {
                 });
               }
             }
+            const nativeSessions = curAgent.nativeRef
+              ? upsertAgentNativeSession(curAgent.nativeSessions, {
+                  executor: curAgent.nativeRef.executor,
+                  nativeId: curAgent.nativeRef.nativeId,
+                  ...(curAgent.poolLease?.targetKey ? { authTargetKey: curAgent.poolLease.targetKey } : {}),
+                  lastSyncedTurnIndex:
+                    curAgent.nativeSessions?.find(
+                      (s) => s.executor === curAgent.nativeRef?.executor && s.nativeId === curAgent.nativeRef?.nativeId,
+                    )?.lastSyncedTurnIndex ?? 0,
+                  lastSyncedTurnId:
+                    curAgent.nativeSessions?.find(
+                      (s) => s.executor === curAgent.nativeRef?.executor && s.nativeId === curAgent.nativeRef?.nativeId,
+                    )?.lastSyncedTurnId ?? null,
+                  resumable: true,
+                  updatedAt: this.now(),
+                })
+              : curAgent.nativeSessions;
+            this.updateAgent(
+              agentId,
+              {
+                pendingExecutorSwitch: null,
+                ...(convertedDeferredFork ? { forkMode: "context_carry" } : {}),
+                ...(nativeSessions ? { nativeSessions } : {}),
+              },
+              { touchUpdatedAt: false },
+            );
           }
           if (markStarted) this.scheduling?.started(active.turn.id);
         });
@@ -3534,6 +3606,12 @@ export class AgentRuntime {
     active.stopTimer = setTimeout(() => {
       if (r.turn !== active) return;
       r.session = null;
+      r.sessionExecutor = null;
+      r.sessionAuthFingerprint = null;
+      r.sessionAdoptionFingerprint = null;
+      r.sessionPermissionMode = null;
+      r.pendingPermissionMode = null;
+      r.permissionModeDirty = false;
       void this.closeSessionRef(agentId, session);
       this.repo.write(() =>
         this.endTurn(agentId, "unknown", "Agent did not confirm stop; outcome of this turn is unknown", "user_stop"),
@@ -3549,6 +3627,12 @@ export class AgentRuntime {
       const errCode = err instanceof RuntimeError || err instanceof AgentFailure ? err.code : null;
       if (r.turn === active && (options?.forceOnCancelError || errCode === "transport_lost")) {
         r.session = null;
+        r.sessionExecutor = null;
+        r.sessionAuthFingerprint = null;
+        r.sessionAdoptionFingerprint = null;
+        r.sessionPermissionMode = null;
+        r.pendingPermissionMode = null;
+        r.permissionModeDirty = false;
         void this.closeSessionRef(agentId, session);
         this.repo.write(() =>
           this.endTurn(
@@ -4181,7 +4265,7 @@ export class AgentRuntime {
     opts?: { reason?: string },
   ): Promise<Record<string, string>> {
     const a = this.agent(agentId);
-    if (this.isActive(agentId) || this.isStarting(agentId)) throw new RuntimeError("busy", "Agent is running");
+    if (this.isBusyForConfig(agentId)) throw new RuntimeError("busy", "Agent is running");
     const turns = this.repo.turns(agentId);
     const lastUnsettled = [...turns].reverse().find((t) => t.status === "unknown" || t.status === "running");
 
@@ -4356,7 +4440,7 @@ export class AgentRuntime {
   ): ItemOf<"carried_context"> {
     const agent = this.agent(agentId);
     if (agent.archived) throw new RuntimeError("archived", "Agent is archived");
-    if (this.isActive(agentId) || this.isStarting(agentId)) {
+    if (this.isBusyForConfig(agentId)) {
       throw new RuntimeError("busy", "Agent is running; cannot edit carried context");
     }
     const item = this.item(agentId, itemId);
@@ -5897,12 +5981,15 @@ export class AgentRuntime {
           this.repo.write(() => this.promotePendingNativeFork(agentId, ev.ref));
           return;
         }
-        const latestTurn = this.latestSyncedTurn(agentId, r);
+        const existingSession = current?.nativeSessions?.find(
+          (s) => s.executor === ev.ref.executor && s.nativeId === ev.ref.nativeId,
+        );
         const nativeSessions = upsertAgentNativeSession(current?.nativeSessions, {
           executor: ev.ref.executor,
           nativeId: ev.ref.nativeId,
-          lastSyncedTurnIndex: latestTurn ? latestTurn.index : 0,
-          lastSyncedTurnId: latestTurn ? latestTurn.id : null,
+          ...(current?.poolLease?.targetKey ? { authTargetKey: current.poolLease.targetKey } : {}),
+          lastSyncedTurnIndex: existingSession?.lastSyncedTurnIndex ?? 0,
+          lastSyncedTurnId: existingSession?.lastSyncedTurnId ?? null,
           resumable: true,
           updatedAt: this.now(),
         });
@@ -7004,8 +7091,14 @@ export class AgentRuntime {
     t.pendingContextUsage = null;
     const effectiveLastContextUsage =
       pendingContextUsage?.lastContextUsage ?? currentBeforeEnd?.lastContextUsage ?? null;
+    const shouldSyncNativeTurn =
+      Boolean(currentBeforeEnd?.nativeRef) &&
+      finished.index > 0 &&
+      nativeDispatched &&
+      status !== "failed" &&
+      (status === "completed" || status === "interrupted");
     const syncedSessions =
-      currentBeforeEnd?.nativeRef && finished.index > 0
+      shouldSyncNativeTurn && currentBeforeEnd?.nativeRef
         ? upsertAgentNativeSession(currentBeforeEnd.nativeSessions, {
             executor: currentBeforeEnd.nativeRef.executor,
             nativeId: currentBeforeEnd.nativeRef.nativeId,
@@ -7016,6 +7109,10 @@ export class AgentRuntime {
             resumable: true,
             updatedAt: this.now(),
           })
+        : undefined;
+    const restoredPendingSwitch =
+      !nativeDispatched && t.committedPendingSwitch && !currentBeforeEnd?.pendingExecutorSwitch
+        ? t.committedPendingSwitch
         : undefined;
     if (status === "completed" && t.poolId && t.poolMemberId && this.agentHooks?.accountPools) {
       const completedPoolId = t.poolId;
@@ -7047,6 +7144,7 @@ export class AgentRuntime {
         ? { usage: pendingContextUsage.usage, lastContextUsage: pendingContextUsage.lastContextUsage }
         : {}),
       ...(syncedSessions ? { nativeSessions: syncedSessions } : {}),
+      ...(restoredPendingSwitch ? { pendingExecutorSwitch: restoredPendingSwitch } : {}),
     });
     const agentExecutor = currentAgent.executor;
     const sessionForTitle =

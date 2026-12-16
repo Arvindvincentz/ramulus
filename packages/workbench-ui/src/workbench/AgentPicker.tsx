@@ -1,17 +1,25 @@
 // Composer & Design executor/Agent picker: concentric frosted-glass popover matching ModelPicker,
 // with readiness grouping (Ready / Needs setup / More Agents), instant search & keyboard navigation,
 // clean locked-executor summary card, one-click Sign-in / Get routing, and smooth bounded scrolling.
-import { type ExecutorInfo, executorCatalogNeedsRefresh } from "@ramulus/core";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
+import {
+  type Agent,
+  type ExecutorInfo,
+  executorCatalogNeedsRefresh,
+  isActiveAgentState,
+  unscopeIdentifier,
+  type Workspace,
+} from "@ramulus/core";
+import { type Ref, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { runCommand, useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { ExecLogo, ExecMark, Icon } from "../icons.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext, useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
+import { recordExecutorChoice, resolvePreferredModelConfig } from "../state/composer-memory.ts";
 import { rawExecutorKey } from "../state/permissions.ts";
 import type { Overlays, PopOptions } from "../ui/overlays.tsx";
-import { executorChoices, type Gate } from "./model/composer.ts";
+import { effectivePermission, executorChoices, type Gate } from "./model/composer.ts";
 import { useExecutorInventory } from "./use-executor-catalog.ts";
 import { useListScrollFade } from "./use-list-scroll-fade.ts";
 
@@ -29,6 +37,8 @@ export interface AgentPickerOptions {
   fixedReason?: string | undefined;
   /** Executors that already hold a resumable native session in this conversation (shows a "Prior session" badge). */
   resumableExecutors?: ReadonlySet<string> | undefined;
+  /** Optional turn delta per resumable executor (`0` = synced, `>0` = turns behind latest conversation turn). */
+  resumableSessionDeltas?: ReadonlyMap<string, number> | undefined;
   /** Origin executor ID of a pending uncommitted switch (picking it reverts cleanly at zero cost). */
   revertExecutor?: string | null | undefined;
   /** Whether needs-login / not-installed rows trigger AuthWizard / Settings › Agents. Defaults to true. */
@@ -46,6 +56,9 @@ export interface ExecChipProps extends AgentPickerOptions {
   side?: "top" | "bottom" | undefined;
   align?: "start" | "center" | "end" | undefined;
   disabled?: boolean | undefined;
+  busy?: boolean | undefined;
+  busyLabel?: string | undefined;
+  buttonRef?: Ref<HTMLButtonElement> | undefined;
   ariaLabel?: string | undefined;
 }
 
@@ -116,23 +129,155 @@ export function openAgentPicker(
   });
 }
 
+export function canSwitchAgentExecutor(api: ShellApi, agent: Agent | null | undefined, ws?: Workspace | null): boolean {
+  if (!agent || agent.nativeSubagent || agent.archived) return false;
+  const hostState = api.host.getState();
+  const workspace = ws ?? hostState.workspaces.find((w) => w.id === agent.workspaceId);
+  if (workspace?.archived) return false;
+  const caps = workspace ? api.host.directory?.sourceForWorkspace(workspace.id)?.capabilities : null;
+  if (caps && !caps.includes("operate")) return false;
+  const running = isActiveAgentState(agent.state);
+  if (running) return false;
+  const conv = hostState.conversations?.[agent.id];
+  const hasUnknownRun = hostState.runs?.some((r) => r.agentId === agent.id && r.status === "unknown") ?? false;
+  const hasUnknownTurn = Boolean(
+    hasUnknownRun || agent.state === "unknown" || conv?.turns.at(-1)?.status === "unknown",
+  );
+  return !hasUnknownTurn;
+}
+
+export function triggerSwitchAgentForConversation(api: ShellApi, agent: Agent): void {
+  // Prefer clicking the live mounted Composer ExecChip when visible so switch busy state,
+  // scroll-to-latest, and anchored popover positioning stay 100% unified.
+  if (typeof document !== "undefined") {
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(`agent:${agent.id}`)
+        : `agent:${agent.id}`;
+    const btn = document.querySelector<HTMLButtonElement>(`.dock[data-target="${escaped}"] .chip.prof`);
+    if (btn && !btn.disabled && btn.offsetParent !== null && !btn.closest("[inert]")) {
+      btn.click();
+      return;
+    }
+  }
+  const hostState = api.host.getState();
+  const executors = api.host.executorsForWorkspace?.(agent.workspaceId) ?? hostState.executors;
+  const exec = executors.find((e) => e.id === agent.executor) ?? null;
+  const resumable = new Set<string>();
+  const resumableDeltas = new Map<string, number>();
+  const convTurns = hostState.conversations?.[agent.id]?.turns ?? [];
+  const latestTurnIdx = convTurns.reduce((max, t) => (t.index > max ? t.index : max), 0);
+  for (const s of agent.nativeSessions ?? []) {
+    if (s.resumable !== false) {
+      resumable.add(s.executor);
+      if (latestTurnIdx > 0) {
+        resumableDeltas.set(s.executor, Math.max(0, latestTurnIdx - (s.lastSyncedTurnIndex ?? 0)));
+      }
+    }
+  }
+  const revertExecutor = agent.pendingExecutorSwitch?.fromExecutor ?? null;
+  const canSwitch = canSwitchAgentExecutor(api, agent);
+  const running = isActiveAgentState(agent.state);
+  const fixedReason = running ? api.t("composer.exec.busyReason") : api.t("composer.exec.unknownReason");
+
+  api.overlays.dialog(
+    (close) => (
+      <AgentPickerPopover
+        workspaceId={agent.workspaceId}
+        executors={executors}
+        exec={exec}
+        execId={agent.executor}
+        fixed={!canSwitch}
+        fixedReason={!canSwitch ? fixedReason : undefined}
+        resumableExecutors={resumable.size > 0 ? resumable : undefined}
+        resumableSessionDeltas={resumableDeltas.size > 0 ? resumableDeltas : undefined}
+        revertExecutor={revertExecutor}
+        close={close}
+        onPick={(picked) => {
+          const prefs = api.ui.getState().prefs.composer;
+          const preferred = resolvePreferredModelConfig({
+            prefs,
+            exec: picked,
+            workspaceId: agent.workspaceId,
+          });
+          const catalogHydrated = picked.readiness.models.length > 0;
+          const switchModel = catalogHydrated ? preferred.model : (preferred.model ?? undefined);
+          const switchEffort = catalogHydrated ? preferred.effort : (preferred.effort ?? undefined);
+          const nextPerm = effectivePermission(picked, agent.permissionMode);
+          const hadAuthOverride = Boolean(
+            agent.authBindingOverride && unscopeIdentifier(agent.executor) !== unscopeIdentifier(picked.id),
+          );
+          const isReverting = Boolean(revertExecutor && revertExecutor === picked.id);
+          void runCommand(
+            api.host,
+            "agent.switchExecutor",
+            isReverting
+              ? { agentId: agent.id, revert: true }
+              : {
+                  agentId: agent.id,
+                  executor: picked.id,
+                  ...(switchModel !== undefined ? { model: switchModel } : {}),
+                  ...(switchEffort !== undefined ? { effort: switchEffort } : {}),
+                  permissionMode: nextPerm,
+                  ...(preferred.fast !== undefined ? { fast: preferred.fast } : {}),
+                },
+          ).then((res) => {
+            if (res.error) {
+              api.overlays.toast(res.error, { kind: "err" });
+              return;
+            }
+            api.ui.getState().set((s) => ({
+              prefs: {
+                ...s.prefs,
+                composer: recordExecutorChoice(s.prefs.composer, {
+                  executorId: picked.id,
+                  workspaceId: agent.workspaceId,
+                }),
+              },
+            }));
+            const toastMsg = isReverting
+              ? api.t("composer.exec.revertedToast", { name: picked.name })
+              : hadAuthOverride
+                ? api.t("composer.exec.switchedClearedAuthToast", { name: picked.name })
+                : api.t("composer.exec.switchedToast", { name: picked.name });
+            api.overlays.toast(toastMsg, { kind: "ok", ms: 3200 });
+          });
+        }}
+      />
+    ),
+    { title: api.t("composer.exec.selectTitle"), cls: "agent-picker-dlg" },
+  );
+}
+
 export function ExecChip(p: ExecChipProps) {
   const api = useShell();
   const t = useT();
   const name = p.exec?.name ?? p.execId ?? t("composer.exec.none");
   const fixed = Boolean(p.fixed);
+  const busy = Boolean(p.busy);
+  const labelText = busy && p.busyLabel ? p.busyLabel : name;
 
   return (
     <button
+      ref={p.buttonRef}
       id={p.id}
       type="button"
       className={p.className ?? "chip prof"}
-      disabled={p.disabled}
+      disabled={p.disabled || busy}
       aria-haspopup="menu"
+      aria-busy={busy || undefined}
       data-locked={fixed ? "true" : undefined}
-      data-tip={fixed ? (p.fixedReason ?? t("composer.exec.fixed", { name })) : t("composer.exec.pick")}
+      data-switching={busy ? "true" : undefined}
+      data-tip={
+        busy
+          ? (p.busyLabel ?? t("composer.exec.switching", { name }))
+          : fixed
+            ? (p.fixedReason ?? t("composer.exec.fixed", { name }))
+            : t("composer.exec.pick")
+      }
       aria-label={p.ariaLabel ?? t("composer.exec.aria", { name })}
-      onClick={(e) =>
+      onClick={(e) => {
+        if (busy) return;
         openAgentPicker(
           api.overlays,
           e.currentTarget,
@@ -144,6 +289,7 @@ export function ExecChip(p: ExecChipProps) {
             fixed,
             ...(p.fixedReason ? { fixedReason: p.fixedReason } : {}),
             ...(p.resumableExecutors ? { resumableExecutors: p.resumableExecutors } : {}),
+            ...(p.resumableSessionDeltas ? { resumableSessionDeltas: p.resumableSessionDeltas } : {}),
             ...(p.revertExecutor !== undefined ? { revertExecutor: p.revertExecutor } : {}),
             ...(p.allowReselect ? { allowReselect: true } : {}),
             ...(p.allowActions !== undefined ? { allowActions: p.allowActions } : {}),
@@ -155,11 +301,15 @@ export function ExecChip(p: ExecChipProps) {
             ...(p.side ? { side: p.side } : {}),
             ...(p.align ? { align: p.align } : {}),
           },
-        )
-      }
+        );
+      }}
     >
-      <ExecMark executor={p.execId ?? ""} icon={p.exec?.manifest?.icon ?? p.exec?.manifest?.registryId ?? null} />
-      <span className="lbl-opt">{name}</span>
+      {busy ? (
+        <span className="spin" aria-hidden="true" />
+      ) : (
+        <ExecMark executor={p.execId ?? ""} icon={p.exec?.manifest?.icon ?? p.exec?.manifest?.registryId ?? null} />
+      )}
+      <span className="lbl-opt">{labelText}</span>
       <Icon name="down" cls="xs" />
     </button>
   );
@@ -552,8 +702,17 @@ function AgentPickerPopover(p: AgentPickerOptions & { close: () => void }) {
                         <b>{row.exec.name}</b>
                         {p.revertExecutor && row.exec.id === p.revertExecutor && !row.checked ? (
                           <span className="ap-tag is-revert">{t("composer.exec.revertTag")}</span>
-                        ) : p.resumableExecutors?.has(row.exec.id) && !row.checked ? (
-                          <span className="ap-tag is-session">{t("composer.exec.priorSessionTag")}</span>
+                        ) : row.exec.capabilities.resume && p.resumableExecutors?.has(row.exec.id) && !row.checked ? (
+                          <span className="ap-tag is-session">
+                            {(() => {
+                              const delta = p.resumableSessionDeltas?.get(row.exec.id);
+                              if (delta === 0) return t("composer.exec.priorSessionSynced");
+                              if (typeof delta === "number" && delta > 0) {
+                                return t("composer.exec.priorSessionDelta", { n: delta });
+                              }
+                              return t("composer.exec.priorSessionTag");
+                            })()}
+                          </span>
                         ) : null}
                         {pinnedRaw && rawExecutorKey(row.exec.id) === pinnedRaw ? (
                           <span className="ap-tag is-def">{t("composer.exec.defaultTag")}</span>

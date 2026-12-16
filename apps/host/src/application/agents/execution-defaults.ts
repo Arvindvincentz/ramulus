@@ -12,6 +12,7 @@ import {
   type ExecutorInfo,
   executorDisplayRank,
   type HostCapacitySnapshot,
+  inferRoleArchetype,
   type ProfilePackage,
   RoleArchetype,
   type RoutingSource,
@@ -190,6 +191,46 @@ function listUsableExecutorIds(
 }
 
 /**
+ * Matches a requested model ID against an executor's advertised model catalog:
+ * exact ID first, then case-insensitive, then unique suffix/prefix-stripped match
+ * (e.g. `codex/gpt-6.1-terra` <-> `gpt-6.1-terra`, `magpie/codex/gpt-6.1-terra` <-> `codex/gpt-6.1-terra`).
+ */
+export function findCatalogModel<T extends { id: string }>(models: readonly T[], requested: string): T | null {
+  const trimmed = requested.trim();
+  if (!trimmed || models.length === 0) return null;
+  const exact = models.find((m) => m.id === trimmed);
+  if (exact) return exact;
+  const lower = trimmed.toLowerCase();
+  const ci = models.find((m) => m.id.toLowerCase() === lower);
+  if (ci) return ci;
+  const suffixMatches = models.filter((m) => {
+    const mid = m.id.toLowerCase();
+    return (
+      mid.endsWith(`/${lower}`) || mid.endsWith(`:${lower}`) || lower.endsWith(`/${mid}`) || lower.endsWith(`:${mid}`)
+    );
+  });
+  return suffixMatches.length === 1 ? (suffixMatches[0] ?? null) : null;
+}
+
+/**
+ * Canonicalizes a requested model alias against a local executor's advertised model catalog
+ * (e.g. `codex/gpt-6.1-terra` -> `magpie/codex/gpt-6.1-terra` for Pi or `gpt-6.1-terra` for Codex)
+ * so adapters receive their exact native catalog ID on first attempt without fallback catalog RPCs.
+ */
+export function canonicalizeModelForExecutor(
+  executors: Executors,
+  executor: ExecutorId,
+  model: string | null | undefined,
+  isRemote = false,
+): string | null {
+  const cleaned = cleanOptionalText(model);
+  if (!cleaned || isRemote) return cleaned;
+  const models = executors.info(executor)?.readiness.models ?? [];
+  if (models.length === 0) return cleaned;
+  return findCatalogModel(models, cleaned)?.id ?? cleaned;
+}
+
+/**
  * Checks whether `effort` is safe to carry onto `targetModel` for `executor`.
  * When the target model matches the parent's model, effort always carries through.
  * When the target model differs, effort only carries if the executor catalog
@@ -206,7 +247,7 @@ function resolveInheritedEffort(
   if (targetModel === parentModel) return parentEffort;
   if (!targetModel) return null;
   const info = executors.info(executor);
-  const catalogModel = info?.readiness.models.find((m) => m.id === targetModel);
+  const catalogModel = findCatalogModel(info?.readiness.models ?? [], targetModel);
   if (!catalogModel) return null;
   if (catalogModel.efforts.includes(parentEffort)) return parentEffort;
   const canonical = splitFastEffortToken(parentEffort).effort;
@@ -217,7 +258,7 @@ function resolveInheritedEffort(
 function isModelSupportedByExecutor(executors: Executors, executor: ExecutorId, model: string): boolean {
   const models = executors.info(executor)?.readiness.models ?? [];
   if (models.length === 0) return true;
-  return models.some((m) => m.id === model);
+  return findCatalogModel(models, model) !== null;
 }
 
 function isEffortSupportedByModel(
@@ -230,7 +271,7 @@ function isEffortSupportedByModel(
   const models = info?.readiness.models ?? [];
   if (models.length === 0) return true;
   if (!targetModel) return false;
-  const catalogModel = models.find((m) => m.id === targetModel);
+  const catalogModel = findCatalogModel(models, targetModel);
   if (!catalogModel) return false;
   const canonical = splitFastEffortToken(effort).effort;
   return (
@@ -275,7 +316,7 @@ function resolveComposerMemoryForExecutor(
     if (!model && !effort && fast === undefined) continue;
 
     if (models.length > 0 && model) {
-      const matched = models.find((m) => m.id === model);
+      const matched = findCatalogModel(models, model);
       if (!matched) continue;
       const validEffort =
         effort &&
@@ -304,7 +345,7 @@ function resolveRememberedEffort(
     return !targetModel || !remembered.model || targetModel === remembered.model ? remembered.effort : null;
   }
   if (!targetModel) return null;
-  const catalogModel = models.find((m) => m.id === targetModel);
+  const catalogModel = findCatalogModel(models, targetModel);
   if (!catalogModel) return null;
   if (
     catalogModel.efforts.length === 0 ||
@@ -330,7 +371,7 @@ function resolveRememberedFast(
     return !targetModel || !remembered.model || targetModel === remembered.model ? remembered.fast : undefined;
   }
   if (!targetModel) return !remembered.model ? remembered.fast : undefined;
-  const catalogModel = models.find((m) => m.id === targetModel);
+  const catalogModel = findCatalogModel(models, targetModel);
   if (!catalogModel || catalogModel.supportsFast === false) return undefined;
   return remembered.fast;
 }
@@ -434,9 +475,13 @@ export function resolveExecutionWithRouting(
     }
   }
 
+  const effectiveArchetype: RoleArchetype | null = profile
+    ? inferRoleArchetype(profile.name ?? "", profile.archetype)
+    : null;
+
   // Level 4: capability-slot
-  if (!executor && routingEnabled && profile?.archetype) {
-    const slot = capabilityRouting?.slots?.[profile.archetype];
+  if (!executor && routingEnabled && effectiveArchetype) {
+    const slot = capabilityRouting?.slots?.[effectiveArchetype];
     if (slot?.executor != null) {
       const check = checkExecutorUsable(slot.executor, executors, isRemote, peerCapacity);
       if (check.usable) {
@@ -444,7 +489,7 @@ export function resolveExecutionWithRouting(
         slotModel = cleanOptionalText(slot.model);
         slotEffort = cleanOptionalText(slot.effort);
         routingSource = "capability-slot";
-        routingReason = `Capability slot (${profile.archetype})`;
+        routingReason = `Capability slot (${effectiveArchetype})`;
       } else {
         if (!degradedReason) degradedReason = check.reason;
         if (slot.fallback === "any-ready") {
@@ -465,12 +510,12 @@ export function resolveExecutionWithRouting(
   if (!executor && routingEnabled && capabilityRouting?.preferHeterogeneousReview !== false) {
     const explicitTargets = profile?.preferHeterogeneousFrom?.filter(Boolean) ?? [];
     const avoidTargets: string[] = [...new Set(explicitTargets)];
-    if (avoidTargets.length === 0 && profile?.archetype === "critic") {
+    if (avoidTargets.length === 0 && effectiveArchetype === "critic") {
       const isBuilderSlug = (slug: string): boolean => {
         if (upstreamArchetypesByProfile?.has(slug)) {
           return upstreamArchetypesByProfile.get(slug) === "builder";
         }
-        return slug === "builder" || slug === "worker";
+        return inferRoleArchetype(slug) === "builder";
       };
       if (upstreamExecutorsByProfile) {
         for (const slug of upstreamExecutorsByProfile.keys()) {
@@ -567,12 +612,18 @@ export function resolveExecutionWithRouting(
     : null;
 
   const explicitModel = cleanOptionalText(requestedModel);
-  const model =
+  const rawModel =
     explicitModel ??
     overrideModel ??
     slotModel ??
     profileModel ??
     (sameExecutor ? parentModel : (remembered?.model ?? null));
+  const model = canonicalizeModelForExecutor(executors, executor, rawModel, isRemote);
+  const canonicalParentModel =
+    sameExecutor && parentModel
+      ? canonicalizeModelForExecutor(executors, executor, parentModel, isRemote)
+      : parentModel;
+  const matchesParentModel = model === canonicalParentModel || rawModel === parentModel;
 
   if (
     override?.executor == null &&
@@ -598,13 +649,13 @@ export function resolveExecutionWithRouting(
     slotEffort ??
     profileEffort ??
     (sameExecutor
-      ? resolveInheritedEffort(executors, executor, model, parentModel, parentEffort)
+      ? resolveInheritedEffort(executors, executor, model, matchesParentModel ? model : parentModel, parentEffort)
       : resolveRememberedEffort(executors, executor, model, remembered));
 
   const fast =
     requestedFast !== undefined
       ? requestedFast
-      : sameExecutor && parent?.fast !== undefined && model === parentModel
+      : sameExecutor && parent?.fast !== undefined && matchesParentModel
         ? parent.fast
         : !sameExecutor
           ? resolveRememberedFast(executors, executor, model, remembered)
@@ -715,11 +766,11 @@ export function resolveSuitePreview(input: ResolveSuitePreviewInput): SuitePrevi
   const nonEntry = orderedNames
     .filter((slug) => slug !== entrySlug)
     .map((slug, index) => {
-      const arch = collected.get(slug)?.archetype;
+      const arch = inferRoleArchetype(slug, collected.get(slug)?.archetype);
       return {
         slug,
         index,
-        rank: arch ? ARCHETYPE_PHASE_RANK[arch] : 6,
+        rank: ARCHETYPE_PHASE_RANK[arch],
       };
     })
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
@@ -797,7 +848,7 @@ export function resolveSuitePreview(input: ResolveSuitePreviewInput): SuitePrevi
         upstreamExecutorsByProfile.set(profile.name, set);
       }
       set.add(resolved.executor);
-      upstreamArchetypesByProfile.set(profile.name, profile.archetype ?? null);
+      upstreamArchetypesByProfile.set(profile.name, inferRoleArchetype(profile.name, profile.archetype));
     }
 
     const usability = resolved.executor

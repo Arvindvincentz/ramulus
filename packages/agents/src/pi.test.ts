@@ -7,7 +7,13 @@ import { isPiGoalCommand, PiGoalBranch } from "./internal/pi-goal.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
 import { discoveredSkillsFromCommands, parsePiCommands } from "./internal/slash-commands.ts";
 import { getNativeSyncSpec } from "./native-sync-spec.ts";
-import { createPiAdapter, derivePiThinkingLevels, PI_THINKING_LEVELS } from "./pi.ts";
+import {
+  createPiAdapter,
+  derivePiThinkingLevels,
+  PI_THINKING_LEVELS,
+  piWireThinkingLevel,
+  resolvePiModelChoice,
+} from "./pi.ts";
 import { EventLog, fixtureEnv, startOptions } from "./testing/harness.ts";
 
 const sessions: AgentSession[] = [];
@@ -1978,5 +1984,189 @@ rl.on("line", (line) => {
         costUsd: 0.002,
       },
     ]);
+  });
+
+  it("resolves Magpie/bare/prefixed Pi models via cached get_available_models and clamps thinking levels cleanly", async () => {
+    // 1. Unit checks for resolvePiModelChoice & piWireThinkingLevel
+    const catalog = [
+      {
+        provider: "magpie",
+        id: "codex/gpt-6.1-terra",
+        reasoning: true,
+        thinkingLevelMap: { low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+      },
+      { provider: "openai", id: "gpt-5-mini", reasoning: true },
+      { provider: "anthropic", id: "claude-opus-4-6", reasoning: true },
+    ];
+    expect(resolvePiModelChoice("magpie/codex/gpt-6.1-terra", catalog)).toMatchObject({
+      provider: "magpie",
+      modelId: "codex/gpt-6.1-terra",
+    });
+    expect(resolvePiModelChoice("codex/gpt-6.1-terra", catalog)).toMatchObject({
+      provider: "magpie",
+      modelId: "codex/gpt-6.1-terra",
+    });
+    expect(resolvePiModelChoice("gpt-6.1-terra", catalog)).toMatchObject({
+      provider: "magpie",
+      modelId: "codex/gpt-6.1-terra",
+    });
+    expect(resolvePiModelChoice("gpt-5-mini", catalog)).toMatchObject({
+      provider: "openai",
+      modelId: "gpt-5-mini",
+    });
+    // Ambiguous bare model across two providers returns null
+    expect(
+      resolvePiModelChoice("shared-model", [
+        { provider: "a", id: "shared-model" },
+        { provider: "b", id: "shared-model" },
+      ]),
+    ).toBeNull();
+
+    expect(piWireThinkingLevel("auto")).toBeNull();
+    expect(piWireThinkingLevel("default")).toBeNull();
+    expect(piWireThinkingLevel("")).toBeNull();
+    expect(piWireThinkingLevel("on")).toBe("medium");
+    expect(piWireThinkingLevel("high-fast")).toBe("high");
+    expect(piWireThinkingLevel("ultra")).toBe("max");
+    expect(piWireThinkingLevel("max", ["off", "minimal", "low", "medium", "high", "xhigh"])).toBe("xhigh");
+    expect(piWireThinkingLevel("minimal", ["low", "medium", "high"])).toBe("low");
+
+    // 2. End-to-end Pi RPC session resolving bare & codex/-prefixed gpt-6.1-terra against provider="magpie"
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-pi-magpie-"));
+    tempDirs.push(dir);
+    const logFile = join(dir, "rpc.jsonl");
+    const fakePi = join(dir, "fake-pi-magpie.mjs");
+    writeFileSync(
+      fakePi,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+const models = [
+  {
+    provider: "magpie",
+    id: "codex/gpt-6.1-terra",
+    name: "GPT-6.1 Terra",
+    reasoning: true,
+    contextWindow: 200000,
+    thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
+  },
+  {
+    provider: "openai",
+    id: "gpt-5-mini",
+    name: "GPT-5 Mini",
+    reasoning: true,
+    contextWindow: 128000,
+  },
+];
+let currentModel = models[1];
+let currentThinking = "medium";
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(f) + "\\n");
+  const ok = (data) => send({ id: f.id, type: "response", command: f.type, success: true, ...(data === undefined ? {} : { data }) });
+  const fail = (error) => send({ id: f.id, type: "response", command: f.type, success: false, error });
+  if (f.type === "get_available_models") return ok({ models });
+  if (f.type === "set_model") {
+    const found = models.find((m) => m.provider === f.provider && m.id === f.modelId);
+    if (!found) return fail("Model not found: " + f.provider + "/" + f.modelId);
+    currentModel = found;
+    return ok(found);
+  }
+  if (f.type === "set_thinking_level") {
+    currentThinking = f.level;
+    return ok();
+  }
+  if (f.type === "get_state") {
+    return ok({
+      model: currentModel,
+      thinkingLevel: currentThinking,
+      sessionId: "pi-magpie-1",
+      messageCount: 0,
+    });
+  }
+  if (f.type === "get_commands") return ok({ commands: [] });
+  return fail("Unknown command: " + f.type);
+});
+`,
+    );
+    chmodSync(fakePi, 0o755);
+
+    const adapter = createPiAdapter({ env: { ...process.env, [binaryOverrideVar("pi")]: fakePi } });
+    const readRpc = () =>
+      readFileSync(logFile, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+    // 2a. Start with bare "gpt-6.1-terra" and effort "auto" -> resolves via get_available_models, omits set_thinking_level
+    const s1 = await adapter.start(
+      startOptions(dir, { permissionMode: "auto", model: "gpt-6.1-terra", effort: "auto" }),
+    );
+    sessions.push(s1);
+    const cmds1 = readRpc();
+    expect(cmds1.filter((c) => c.type === "get_available_models")).toHaveLength(1);
+    expect(cmds1.find((c) => c.type === "set_model")).toMatchObject({
+      provider: "magpie",
+      modelId: "codex/gpt-6.1-terra",
+    });
+    expect(cmds1.some((c) => c.type === "set_thinking_level")).toBe(false);
+
+    // 2b. Switch to "gpt-5-mini" with effort "ultra" -> reuses cached get_available_models (no second call) and clamps "ultra" -> "high"
+    expect(
+      await s1.configureModel?.({ model: "gpt-5-mini", effort: "ultra" }, { model: "gpt-6.1-terra", effort: "auto" }),
+    ).toBe(true);
+    // 2c. Switch back via "codex/gpt-6.1-terra" with "minimal" -> clamps to "low" (since minimal is null in thinkingLevelMap!)
+    expect(
+      await s1.configureModel?.(
+        { model: "codex/gpt-6.1-terra", effort: "minimal" },
+        { model: "gpt-5-mini", effort: "ultra" },
+      ),
+    ).toBe(true);
+    const allCmds1 = readRpc();
+    expect(allCmds1.filter((c) => c.type === "get_available_models")).toHaveLength(1);
+    expect(allCmds1.filter((c) => c.type === "set_model")).toMatchObject([
+      { provider: "magpie", modelId: "codex/gpt-6.1-terra" },
+      { provider: "openai", modelId: "gpt-5-mini" },
+      { provider: "magpie", modelId: "codex/gpt-6.1-terra" },
+    ]);
+    expect(allCmds1.filter((c) => c.type === "set_thinking_level")).toMatchObject([
+      { level: "high" },
+      { level: "low" },
+    ]);
+    await s1.close();
+
+    // 2d. Starting on the SAME warmed adapter reuses the adapter-scoped catalog cache (0 get_available_models RPCs, 1 direct set_model)
+    writeFileSync(logFile, "");
+    const s2 = await adapter.start(
+      startOptions(dir, { permissionMode: "auto", model: "codex/gpt-6.1-terra", effort: "low" }),
+    );
+    sessions.push(s2);
+    const cmds2 = readRpc();
+    expect(cmds2.filter((c) => c.type === "get_available_models")).toHaveLength(0);
+    expect(cmds2.filter((c) => c.type === "set_model")).toMatchObject([
+      { provider: "magpie", modelId: "codex/gpt-6.1-terra" },
+    ]);
+    expect(cmds2.find((c) => c.type === "set_thinking_level")).toMatchObject({ level: "low" });
+    await s2.close();
+
+    // 2e. Starting on a cold adapter falls back to get_available_models and resolves provider="magpie"
+    writeFileSync(logFile, "");
+    const coldAdapter = createPiAdapter({ env: { ...process.env, [binaryOverrideVar("pi")]: fakePi } });
+    const s3 = await coldAdapter.start(
+      startOptions(dir, { permissionMode: "auto", model: "codex/gpt-6.1-terra", effort: "low" }),
+    );
+    sessions.push(s3);
+    const cmds3 = readRpc();
+    expect(cmds3.filter((c) => c.type === "get_available_models")).toHaveLength(1);
+    expect(cmds3.filter((c) => c.type === "set_model")).toMatchObject([
+      { provider: "codex", modelId: "gpt-6.1-terra" },
+      { provider: "magpie", modelId: "codex/gpt-6.1-terra" },
+    ]);
+    expect(cmds3.find((c) => c.type === "set_thinking_level")).toMatchObject({ level: "low" });
   });
 });

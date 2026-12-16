@@ -24,7 +24,6 @@ import {
   suiteEmblemIcon,
   suiteShortTitle,
 } from "./DraftOrchPickers.tsx";
-import { FormationStrip } from "./FormationStrip.tsx";
 import { NewAgentDraft } from "./NewAgent.tsx";
 
 afterEach(() => cleanup());
@@ -519,28 +518,38 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
     expect(profileVanilla.querySelector(".op-row-desc")?.textContent).toBe("不叠加角色人设，使用通用默认配置。");
     fireEvent.click(within(studio).getByRole("tab", { name: /协作 Suite/ }));
 
-    // Pick "parallel-fanout" suite -> applies live, unfolds smooth Collapsible inline drawer inside popover
-    const fanoutRow = studio.querySelector<HTMLButtonElement>('button[data-suite="parallel-fanout"]');
-    if (!fanoutRow) throw new Error("expected parallel-fanout row");
-    fireEvent.click(fanoutRow);
+    // Explicit expand chevron peeks live inline drawer without closing the popover
+    const fanoutWrap = studio.querySelector<HTMLElement>('.suite-row-wrap[data-suite="parallel-fanout"]');
+    if (!fanoutWrap) throw new Error("expected parallel-fanout row wrap");
+    fireEvent.click(within(fanoutWrap).getByRole("button", { name: "实时组队名单" }));
     expect(studio.textContent).toContain("Worktree 并行扇出");
     expect(studio.textContent).toContain("入口 coordinator");
     expect(studio.querySelector(".suite-drawer-collapse.collapsible")).toBeTruthy();
 
+    // Pick "parallel-fanout" suite -> applies live and auto-closes cleanly in single-click flow
+    const fanoutRow = studio.querySelector<HTMLButtonElement>('button[data-suite="parallel-fanout"]');
+    if (!fanoutRow) throw new Error("expected parallel-fanout row");
+    fireEvent.click(fanoutRow);
+
     expect(onChangeSpy).toHaveBeenLastCalledWith({ suite: "parallel-fanout", profile: null });
-    expect(screen.getByRole("button", { name: /协作 Suite: parallel-fanout/ }).textContent).toContain("并行分治");
+    expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
+    const activeSuiteBtn = screen.getByRole("button", { name: /协作 Suite: parallel-fanout/ });
+    expect(activeSuiteBtn.textContent).toContain("并行分治");
 
-    // Switch seamlessly to Profile tab inside the SAME popover: gliding thumb moves to index 1, pane slides from right
-    fireEvent.click(within(studio).getByRole("tab", { name: /角色 Profile/ }));
-    expect(studio.querySelector(".orch-studio-tabs")?.getAttribute("data-active-index")).toBe("1");
-    expect(studio.querySelector(".orch-studio-pane")?.getAttribute("data-slide")).toBe("from-right");
-    expect(studio.textContent).toContain("parallel-fanout 套件角色");
-    expect(studio.textContent).toContain("自定义 Profiles");
-    expect(studio.textContent).toContain("内置 Profiles");
-    expect(studio.querySelector(".op-row.is-vanilla")).toBeNull();
+    // Re-open studio and switch seamlessly to Profile tab: gliding thumb moves to index 1, pane slides from right
+    fireEvent.click(activeSuiteBtn);
+    const studio2 = document.querySelector<HTMLElement>('.pop.orch-studio-pop[role="dialog"]');
+    if (!studio2) throw new Error("expected unified studio popover on reopen");
+    fireEvent.click(within(studio2).getByRole("tab", { name: /角色 Profile/ }));
+    expect(studio2.querySelector(".orch-studio-tabs")?.getAttribute("data-active-index")).toBe("1");
+    expect(studio2.querySelector(".orch-studio-pane")?.getAttribute("data-slide")).toBe("from-right");
+    expect(studio2.textContent).toContain("parallel-fanout 套件角色");
+    expect(studio2.textContent).toContain("自定义 Profiles");
+    expect(studio2.textContent).toContain("内置 Profiles");
+    expect(studio2.querySelector(".op-row.is-vanilla")).toBeNull();
 
-    // Pick reviewer -> shows subtle 只读 tag and updates selection
-    const reviewerRow = within(studio).getByText("reviewer").closest("button");
+    // Pick reviewer -> shows subtle 只读 tag, updates selection, and auto-closes cleanly
+    const reviewerRow = within(studio2).getByText("reviewer").closest("button");
     if (!reviewerRow) throw new Error("expected reviewer row");
     expect(reviewerRow.textContent).toContain("只读");
     fireEvent.click(reviewerRow);
@@ -548,12 +557,10 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
       suite: "parallel-fanout",
       profile: "reviewer",
     });
+    expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
     expect(screen.getByRole("button", { name: /协作 Suite: parallel-fanout · reviewer/ })).toBeTruthy();
 
-    // Close studio via Done button, then reset all in one click back to compact default
-    fireEvent.click(within(studio).getByRole("button", { name: "完成" }));
-    expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
-
+    // Reset all in one click back to compact default
     const resetAllBtn = screen.getByRole("button", { name: "重置协作与角色配置" });
     fireEvent.click(resetAllBtn);
     expect(onChangeSpy).toHaveBeenLastCalledWith({ suite: null, profile: null });
@@ -579,13 +586,18 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
     expect(within(studio).getByText("release-checker")).toBeTruthy();
     expect(within(studio).queryByText("writer")).toBeNull();
 
-    // Pressing Enter selects the highlighted search result
+    // Pressing Enter selects the highlighted search result and auto-closes cleanly
     fireEvent.keyDown(searchInput, { key: "Enter" });
-    expect(screen.getByRole("button", { name: /Suite: parallel-fanout · release-checker/ })).toBeTruthy();
+    const updatedBtn = screen.getByRole("button", { name: /Suite: parallel-fanout · release-checker/ });
+    expect(updatedBtn).toBeTruthy();
+    expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
 
-    // Switch to Suites tab inside the same studio and click "Manage Suites"
-    fireEvent.click(within(studio).getByRole("tab", { name: /Suites/ }));
-    fireEvent.click(within(studio).getByRole("button", { name: "Manage Suites" }));
+    // Re-open studio on Suites tab and click "Manage Suites"
+    fireEvent.click(updatedBtn);
+    const studio2 = document.querySelector<HTMLElement>('.pop.orch-studio-pop[role="dialog"]');
+    if (!studio2) throw new Error("expected reopened unified studio popover");
+    fireEvent.click(within(studio2).getByRole("tab", { name: /Suites/ }));
+    fireEvent.click(within(studio2).getByRole("button", { name: "Manage Suites" }));
     expect(goSpy).toHaveBeenCalledWith("library");
   });
 
@@ -732,15 +744,17 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
       ),
     ).toBeTruthy();
 
-    // Clicking starter selects parallel-fanout suite, invokes onSelectStarterSpy, and closes studio
+    // Clicking starter awaits parallel-fanout suite apply, invokes onSelectStarterSpy, and closes studio
     const starterBtn = within(studio).getByRole("button", { name: /Deliver multi-track feature/ });
     fireEvent.click(starterBtn);
-    expect(onChangeSpy).toHaveBeenLastCalledWith({ suite: "parallel-fanout", profile: null });
-    expect(onSelectStarterSpy).toHaveBeenCalledWith(
-      "parallel-fanout",
-      "Map the scope with researcher, split independent implementation tracks into isolated sibling worktrees for builder, run independent review, check merge conflicts, and summarize.",
-    );
-    expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
+    await waitFor(() => {
+      expect(onChangeSpy).toHaveBeenLastCalledWith({ suite: "parallel-fanout", profile: null });
+      expect(onSelectStarterSpy).toHaveBeenCalledWith(
+        "parallel-fanout",
+        "Map the scope with researcher, split independent implementation tracks into isolated sibling worktrees for builder, run independent review, check merge conflicts, and summarize.",
+      );
+      expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
+    });
 
     // Re-open (already selected -> inline preview auto-expanded) and click "Adjust routing" -> navigates to Library > routing
     rerender(
@@ -757,69 +771,6 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
     fireEvent.click(within(studio2).getByRole("button", { name: "Adjust routing" }));
     expect(goSpy).toHaveBeenCalledWith("library");
   });
-
-  it("renders FormationStrip with live roster nodes, Pin action, and Adjust roster suite overrides", async () => {
-    const client = createFixtureClient({ latencyMs: 0, script: false });
-    const store = createHostStore(client);
-    const onPin = vi.fn();
-    store.start();
-    await waitFor(() => expect(store.getState().connection).toBe("live"));
-    const suites = resolveSuiteChoices(SAMPLE_SUITES, SAMPLE_LIBRARY);
-    const fanoutSuite = suites.find((s) => s.name === "parallel-fanout")!;
-
-    function StripHarness() {
-      const [uiStore] = useState(() => createUiStore(null));
-      function StripInner() {
-        const overlays = useOverlays();
-        return (
-          <ShellContext.Provider value={{ overlays, host: store, ui: uiStore, go: vi.fn() } as never}>
-            <FormationStrip
-              activeSuite={fanoutSuite}
-              workspaceId="w-ramulus"
-              parentExecutor="codex"
-              onPinWorkspaceDefault={onPin}
-            />
-            <OverlayLayer />
-          </ShellContext.Provider>
-        );
-      }
-      return (
-        <HostProvider store={store}>
-          <I18nProvider i18n={createI18n("en")}>
-            <OverlayProvider>
-              <StripInner />
-            </OverlayProvider>
-          </I18nProvider>
-        </HostProvider>
-      );
-    }
-
-    try {
-      render(<StripHarness />);
-      await waitFor(() => {
-        expect(screen.getByRole("region", { name: "Active Suite formation roster" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /coordinator/ })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /reviewer/ })).toBeTruthy();
-      });
-
-      fireEvent.click(screen.getByRole("button", { name: "Pin for workspace" }));
-      expect(onPin).toHaveBeenCalledTimes(1);
-
-      fireEvent.click(screen.getByRole("button", { name: "Adjust roster" }));
-      const rosterPop = document.querySelector<HTMLElement>(".pop.formation-roster-pop");
-      if (!rosterPop) throw new Error("expected Adjust roster popover");
-      const reviewerGroup = within(rosterPop).getByRole("group", { name: "reviewer" });
-      fireEvent.click(within(reviewerGroup).getByRole("button", { name: /Claude/ }));
-      await waitFor(() => {
-        expect(
-          store.getState().librarySettings?.capabilityRouting.suiteOverrides["parallel-fanout"]?.reviewer?.executor,
-        ).toBe("claude");
-      });
-    } finally {
-      store.stop();
-      client.dispose();
-    }
-  }, 20_000);
 
   it("unlocks dispatchPeers for non-read-only drafts without needing any grant preset", async () => {
     const client = createFixtureClient({ latencyMs: 0, script: false });
@@ -975,68 +926,9 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
     }
   }, 20_000);
 
-  it("renders a minimal compact dock in default mode and unfolds causal chain with live executor avatars when active", () => {
+  it("renders a minimal compact dock in default mode and shows role count badge when active", () => {
     const onChangeSpy = vi.fn();
     const openPopoverSpy = vi.fn();
-    const preview: SuitePreview = {
-      suite: "parallel-fanout",
-      category: "delivery",
-      mode: "worktree-fanout",
-      entryProfile: "coordinator",
-      workspaceId: "w1",
-      parentExecutor: "codex",
-      readyExecutorCount: 3,
-      roles: [
-        {
-          role: "coordinator",
-          description: "Leads",
-          access: "workspace",
-          archetype: "planner",
-          isEntry: true,
-          resolvedExecutor: "claude",
-          resolvedModel: null,
-          resolvedEffort: null,
-          routingSource: "capability-slot",
-          routingReason: "Capability slot",
-          heterogeneousWith: null,
-          degradedReason: null,
-          ready: true,
-          requiredHostTags: [],
-        },
-        {
-          role: "worker",
-          description: "Builds",
-          access: "workspace",
-          archetype: "builder",
-          isEntry: false,
-          resolvedExecutor: "codex",
-          resolvedModel: null,
-          resolvedEffort: null,
-          routingSource: "capability-slot",
-          routingReason: "Capability slot",
-          heterogeneousWith: null,
-          degradedReason: null,
-          ready: true,
-          requiredHostTags: [],
-        },
-        {
-          role: "reviewer",
-          description: "Reviews",
-          access: "read-only",
-          archetype: "critic",
-          isEntry: false,
-          resolvedExecutor: "gemini",
-          resolvedModel: null,
-          resolvedEffort: null,
-          routingSource: "heterogeneous-review",
-          routingReason: "Heterogeneous",
-          heterogeneousWith: "worker",
-          degradedReason: null,
-          ready: true,
-          requiredHostTags: [],
-        },
-      ],
-    };
 
     const { container } = render(
       <I18nProvider i18n={createI18n("zh-CN")}>
@@ -1074,7 +966,6 @@ describe("<DraftOrchBar> & Unified 2-Tab Session Setup Studio", () => {
               suitesCatalog={SAMPLE_SUITES}
               profilesCatalog={SAMPLE_PROFILES}
               library={SAMPLE_LIBRARY}
-              activeSuitePreview={preview}
               onChange={onChangeSpy}
             />
           </ShellContext.Provider>
@@ -1283,15 +1174,19 @@ describe("<ComposerOrchChip> & active-conversation Suite/Profile switching", () 
           profile: null,
         },
       });
-      // Entry profile collapses cleanly on the composer chip
+      // Entry profile collapses cleanly on the composer chip; studio auto-closed on pick
       const suiteChip = screen.getByRole("button", { name: /Suite: parallel-fanout/ });
       expect(suiteChip.classList.contains("is-active")).toBe(true);
       expect(suiteChip.textContent).toContain("Parallel Fan-Out");
       expect(suiteChip.querySelector('[data-ic="down"]')).toBeTruthy();
+      expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
 
-      // Switch to Profiles tab inside the same popover and select read-only "reviewer"
-      fireEvent.click(within(studio).getByRole("tab", { name: /Profiles/ }));
-      const reviewerRow = within(studio).getByText("reviewer").closest("button");
+      // Re-open studio, switch to Profiles tab and select read-only "reviewer"
+      fireEvent.click(suiteChip);
+      const studio2 = document.querySelector<HTMLElement>('.pop.orch-studio-pop[role="dialog"]');
+      if (!studio2) throw new Error("expected reopened studio popover in conversation");
+      fireEvent.click(within(studio2).getByRole("tab", { name: /Profiles/ }));
+      const reviewerRow = within(studio2).getByText("reviewer").closest("button");
       if (!reviewerRow) throw new Error("expected reviewer row");
       fireEvent.click(reviewerRow);
 
@@ -1302,8 +1197,11 @@ describe("<ComposerOrchChip> & active-conversation Suite/Profile switching", () 
         expect(a?.permissionMode).toBe("read-only");
       });
 
-      // Reset back to Default from studio footer -> clears suite/profile and restores prior permission mode
-      fireEvent.click(within(studio).getByRole("button", { name: "Reset" }));
+      // Re-open studio and reset back to Default from studio footer -> clears suite/profile and restores prior permission mode
+      fireEvent.click(screen.getByRole("button", { name: /Suite: parallel-fanout · reviewer/ }));
+      const studio3 = document.querySelector<HTMLElement>('.pop.orch-studio-pop[role="dialog"]');
+      if (!studio3) throw new Error("expected studio popover for reset");
+      fireEvent.click(within(studio3).getByRole("button", { name: "Reset" }));
       await waitFor(() => {
         const a = host.getState().agents.find((x) => x.id === targetAgent.id);
         expect(a?.suite).toBeNull();

@@ -980,7 +980,25 @@ describe("portable package security & export/import round-trip", () => {
     });
     expect(res.summary.l0Tokens).toBeLessThanOrEqual(350);
     expect(res.adoption.l0Bootstrap).toContain("Team (parallel-fanout): coordinator[planner]=claude");
-    expect(res.adoption.l0Bootstrap).toContain("pass --profile <role> and omit --executor/--model/--effort");
+    expect(res.adoption.l0Bootstrap).toContain('pass `--profile <role>` on `"$RAMULUS_CLI_BIN" agent delegate`');
+    expect(res.adoption.l0Bootstrap).toContain('"profile": "<role>"');
+    expect(res.adoption.l0Bootstrap).toContain("omit `--executor`/`--model`/`--effort`");
+    // Coordinator in orchestration gets compact 1-line GenUI hint rather than verbose fullGenuiLine
+    expect(res.adoption.l0Bootstrap).not.toContain("data-rm-showcase");
+
+    // Background orchestration workers omit verbose GenUI instructions to stay compact and focused
+    const workerRes = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "0.1.0",
+      libraryEntries: [],
+      suiteName: "parallel-fanout",
+      profileName: "builder",
+      catalog,
+    });
+    expect(workerRes.summary.l0Tokens).toBeLessThanOrEqual(350);
+    expect(workerRes.adoption.l0Bootstrap).not.toContain("Visual replies (GenUI");
+    expect(workerRes.adoption.l0Bootstrap).not.toContain("data-rm-showcase");
 
     const specRes = resolveAgentAdoption({
       workspaceId: "ws-1",
@@ -1496,5 +1514,19 @@ describe("portable package security & export/import round-trip", () => {
       envContext: { workspaceName: "demo", browserReady: true, computerReady: true, computerLiveReady: true },
     });
     expect(companionLive).not.toContain("ramulus-computer-live");
+  });
+
+  it("injects concise confirm-graph guidance (without --wait) within <= 350 tokens when graphLaunchMode is confirm", () => {
+    const res = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      suiteName: "parallel-fanout",
+      graphLaunchMode: "confirm",
+    });
+    expect(res.adoption.l0Bootstrap).toContain("Confirm-graph mode");
+    expect(res.adoption.l0Bootstrap).toContain("omit `--wait`");
+    expect(res.summary.l0Tokens).toBeLessThanOrEqual(350);
   });
 });

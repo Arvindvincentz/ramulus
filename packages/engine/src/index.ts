@@ -43,6 +43,7 @@ import {
 } from "./computer-tool.ts";
 import { EngineHookRunner } from "./hooks.ts";
 import { estimateContextWindow, isContextLengthFailure, probeProviderModels, streamProviderTurn } from "./providers.ts";
+import { ramulusToolsForSession } from "./ramulus-tools.ts";
 import { deriveMaxTurnIndex, EngineSessionStore, truncateMessagesToTurn } from "./session-store.ts";
 import {
   BUILTIN_TOOL_DEFINITIONS,
@@ -1797,6 +1798,10 @@ class EngineSession implements AgentSession {
     const tools: EngineToolDefinition[] = [...BUILTIN_TOOL_DEFINITIONS];
     if (hasDirectComputerContext(this.#env, this.#directComputerTransport)) {
       tools.push(COMPUTER_ACTION_TOOL_DEFINITION);
+    }
+    const ramulusTools = ramulusToolsForSession(this.#env, this.#mode);
+    if (ramulusTools.length > 0) {
+      tools.push(...ramulusTools);
     }
     if ((this.#options.library?.skills?.length ?? 0) > 0) {
       tools.push(LOAD_SKILL_TOOL_DEFINITION);

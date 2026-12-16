@@ -550,11 +550,15 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     const reviewAsgn = host.repo.assignment(reviewAsgnId!)!;
     expect(reviewAsgn.status).toBe("running");
     expect(reviewAsgn.toAgent?.agentId).toBeTruthy();
-    expect(reviewAsgn.context.refs).toContainEqual({
-      kind: "report",
-      assignmentId: exploreAsgnId!,
-      reportId,
-    });
+    expect(reviewAsgn.context.refs).toContainEqual(
+      expect.objectContaining({
+        kind: "report",
+        assignmentId: exploreAsgnId!,
+        reportId,
+        status: "done",
+        summary: "Mapped app.ts cleanly.",
+      }),
+    );
 
     // Cross-Agent Q&A & Graph queries
     const askRes = await client.command("agent.ask", {
@@ -668,6 +672,81 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     await expect(
       agentClient.command("schedule.setExecution", { scheduleId: "s-1", revision: 1, allowed: true }),
     ).rejects.toMatchObject({ status: 403, code: "human_only" });
+
+    // 4b. Agent MUST NOT forge agent.report on behalf of another agent or approve a human-gated assignment.
+    const other = await client.command("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "read-only",
+      parentId: null,
+      text: "Peer read-only worker",
+      mentions: [],
+    });
+    const otherId = other.result!.agentId!;
+    const otherSession = await adapter.waitForSend(2);
+    const otherEnv = host.agentAccess.envForAgent(otherId);
+    const otherClient = createHostClient({
+      baseUrl: "http://127.0.0.1:4317",
+      agentToken: otherEnv!.RAMULUS_AGENT_TOKEN!,
+      fetch: (input, init) => {
+        const req = input instanceof Request ? input : new Request(input, init);
+        return Promise.resolve(app.fetch(req, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }));
+      },
+    });
+    await expect(
+      agentClient.command("agent.report", {
+        agentId: otherId,
+        status: "done",
+        summary: "Forged report",
+        findings: [],
+        artifacts: [],
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const gated = await client.command("assignment.apply", {
+      fromAgentId: agentId,
+      suite: "parallel-fanout",
+      nodes: [
+        {
+          key: "gated-human",
+          title: "Needs human approval",
+          targetWorkspaceId: workspaceId,
+          profile: "reviewer",
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "human",
+          context: {
+            objective: "Gate check",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    const gatedId = gated.result!.assignmentIds!;
+    expect(await agentClient.command("assignment.approve", { assignmentId: gatedId })).toMatchObject({
+      status: "rejected",
+      error: { code: "forbidden" },
+    });
+
+    // 4c. Read-only Agent MUST NOT escalate its permission mode via agent.configure or agent.switchExecutor.
+    otherSession.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.repo.agent(otherId)?.state).toBe("idle");
+    await expect(
+      otherClient.command("agent.configure", { agentId: otherId, model: null, effort: null, permissionMode: "full" }),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      otherClient.command("agent.switchExecutor", { agentId: otherId, executor: "fake", permissionMode: "auto" }),
+    ).rejects.toMatchObject({ status: 403 });
 
     // 5. Closing the native session immediately revokes the Agent session token via onSessionClosed!
     session.emit({ type: "turn.done", status: "completed", message: null });
@@ -2298,5 +2377,804 @@ describe("M0/M1/M2 Worktree, Recursive Orchestration, Graph & AgentAccess securi
     expect(created.status, created.error?.message).toBe("accepted");
     const afterCreate = await client.workspaceWorktrees!(workspaceId);
     expect(afterCreate.some((e) => e.workspaceId === created.result?.workspaceId)).toBe(true);
+  });
+
+  it("clears gate blockerDetail on approve, resets downstream blocked nodes on retry, and preserves explicit partial reports and open question blocks after turn finish", async () => {
+    const { host, adapter, client, workspaceId } = await setupHostWithGitRepo();
+
+    // 1. Human-gated 2-node DAG: approve clears blockerDetail immediately; cancel blocks downstream; retry resets downstream -> pending_deps
+    const dag = await client.command("assignment.apply", {
+      nodes: [
+        {
+          key: "a",
+          title: "Gated step",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "human",
+          context: {
+            objective: "Do A",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+        {
+          key: "b",
+          title: "Downstream step",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: ["a"],
+          gate: "auto",
+          context: {
+            objective: "Do B",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    expect(dag.status).toBe("accepted");
+    const [aId, bId] = dag.result!.assignmentIds!.split(",");
+    expect(host.repo.assignment(aId!)?.status).toBe("pending_gate");
+    expect(host.repo.assignment(aId!)?.blockerDetail?.kind).toBe("gate");
+
+    // Cancel A -> B becomes blocked
+    expect((await client.command("assignment.cancel", { assignmentId: aId!, cascade: false })).status).toBe("accepted");
+    expect(host.repo.assignment(bId!)?.status).toBe("blocked");
+
+    // Retry A -> A launches cleanly with blockerDetail=null AND B resets from blocked -> pending_deps
+    expect((await client.command("assignment.retry", { assignmentId: aId! })).status).toBe("accepted");
+    expect(host.repo.assignment(aId!)?.status).toBe("running");
+    expect(host.repo.assignment(aId!)?.blockerDetail ?? null).toBeNull();
+    expect(host.repo.assignment(bId!)?.status).toBe("pending_deps");
+    expect(host.repo.assignment(bId!)?.blockerDetail ?? null).toBeNull();
+
+    // Explicit `partial` report MUST survive subsequent clean turn completion (never overwritten to completed)
+    const aAgentId = host.repo.assignment(aId!)!.toAgent!.agentId;
+    const aSession = await adapter.waitForSend(1);
+    expect(
+      (
+        await client.command("agent.report", {
+          agentId: aAgentId,
+          assignmentId: aId!,
+          status: "partial",
+          summary: "Partial work only",
+          findings: [],
+          artifacts: [],
+          nextAction: null,
+        })
+      ).status,
+    ).toBe("accepted");
+    aSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(aAgentId)?.state).toBe("idle"));
+    expect(host.repo.assignment(aId!)?.status).toBe("partial");
+    expect(host.repo.assignment(bId!)?.status).toBe("pending_deps");
+
+    // 2. Approve on a fresh human-gated assignment clears blockerDetail immediately, and open blocking question survives turn finish
+    const parentRes = await client.command("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Parent",
+      mentions: [],
+      suite: null,
+      profile: null,
+    });
+    const parentId = parentRes.result!.agentId!;
+    const parentSession = await adapter.waitForSend(2);
+    parentSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(parentId)?.state).toBe("idle"));
+
+    const gatedDel = await client.command("agent.delegate", {
+      fromAgentId: parentId,
+      targetWorkspaceId: workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      dependsOn: [],
+      gate: "human",
+      title: "Q&A worker",
+      context: {
+        objective: "Ask first",
+        background: "",
+        decisions: [],
+        constraints: [],
+        acceptanceCriteria: [],
+        refs: [],
+      },
+      mentions: [],
+    });
+    const qAsgnId = gatedDel.result!.assignmentId!;
+    expect(host.repo.assignment(qAsgnId)?.blockerDetail?.kind).toBe("gate");
+    expect((await client.command("assignment.approve", { assignmentId: qAsgnId })).status).toBe("accepted");
+    expect(host.repo.assignment(qAsgnId)?.status).toBe("running");
+    expect(host.repo.assignment(qAsgnId)?.blockerDetail ?? null).toBeNull();
+
+    const qChildId = host.repo.assignment(qAsgnId)!.toAgent!.agentId;
+    const qSession = await adapter.waitForSend(3);
+    const asked = await client.command("agent.ask", {
+      fromAgentId: qChildId,
+      toAgentId: parentId,
+      assignmentId: qAsgnId,
+      question: "Which name?",
+      options: ["fooBar", "foo_bar"],
+      blocking: true,
+    });
+    expect(asked.status).toBe("accepted");
+    expect(host.repo.assignment(qAsgnId)?.status).toBe("blocked");
+    // Child ends Turn 1 cleanly to wait for reply -> assignment MUST remain blocked!
+    qSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(qChildId)?.state).toBe("idle"));
+    expect(host.repo.assignment(qAsgnId)?.status).toBe("blocked");
+    expect(host.repo.assignment(qAsgnId)?.blockerDetail?.kind).toBe("question");
+  });
+
+  it("hydrates upstream report summaries and derived worktree paths into downstream DAG nodes and unlocks via zero-shell inline ramulus-report", async () => {
+    const { host, adapter, client, workspaceId } = await setupHostWithGitRepo();
+
+    const coordRes = await client.command("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Coordinate 2-stage worktree pipeline",
+      mentions: [],
+      suite: null,
+      profile: "coordinator",
+    });
+    const coordId = coordRes.result!.agentId!;
+    const coordSession = await adapter.waitForSend(1);
+    coordSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(coordId)?.state).toBe("idle"));
+
+    const dagRes = await client.command("assignment.apply", {
+      fromAgentId: coordId,
+      nodes: [
+        {
+          key: "build",
+          title: "Build in worktree",
+          targetWorkspaceId: workspaceId,
+          createWorktree: {
+            sourceWorkspaceId: workspaceId,
+            branch: "feat/inline-hydrate",
+            createBranch: true,
+            baseRef: "main",
+            carryChanges: "none",
+            includeUntracked: false,
+            runBootstrap: false,
+          },
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "auto",
+          context: {
+            objective: "Implement helper",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+        {
+          key: "review",
+          title: "Review build worktree",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "read-only",
+          dependsOnKeys: ["build"],
+          gate: "auto",
+          context: {
+            objective: "Verify helper in build worktree",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    expect(dagRes.status).toBe("accepted");
+    const [buildId, reviewId] = dagRes.result!.assignmentIds!.split(",") as [string, string];
+    const buildWsId = host.repo.assignment(buildId)!.targetWorkspaceId;
+    const buildWs = host.repo.workspace(buildWsId)!;
+    expect(buildWs.branch).toBe("feat/inline-hydrate");
+
+    // Non-read-only build worker finishes via zero-shell inline ```ramulus-report``` block (no CLI call!)
+    const buildSession = await adapter.waitForSend(2);
+    buildSession.emit({
+      type: "text.delta",
+      key: "answer",
+      delta:
+        'Implemented helper and ran tests.\n```ramulus-report\n{"status":"done","summary":"Added helper() in src/index.ts; 5/5 tests green","artifacts":["src/index.ts"]}\n```',
+    });
+    buildSession.emit({ type: "turn.done", status: "completed", message: null });
+
+    // Downstream review node launches automatically with hydrated inline report summary + build worktree path & branch
+    const reviewSession = await adapter.waitForSend(3);
+    const reviewAsgn = host.repo.assignment(reviewId)!;
+    expect(reviewAsgn.status).toBe("running");
+    const hydratedRef = reviewAsgn.context.refs.find((r) => r.kind === "report" && r.assignmentId === buildId);
+    expect(hydratedRef).toMatchObject({
+      kind: "report",
+      assignmentId: buildId,
+      status: "done",
+      summary: "Added helper() in src/index.ts; 5/5 tests green",
+      branch: "feat/inline-hydrate",
+      workspacePath: buildWs.path,
+    });
+    const reviewPrompt = reviewSession.sent[0]?.text ?? "";
+    expect(reviewPrompt).toContain("Added helper() in src/index.ts; 5/5 tests green");
+    expect(reviewPrompt).toContain(`[worktree feat/inline-hydrate @ ${buildWs.path}]`);
+
+    reviewSession.emit({ type: "turn.done", status: "completed", message: null });
+  });
+
+  it("supports assignment.retry overrides, assignment.apply batch append onto existing assignments, and mid-turn agent.reply auto-enqueue", async () => {
+    const { host, adapter, client, workspaceId } = await setupHostWithGitRepo();
+
+    const coordRes = await client.command("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Coordinate retry, append, and Q&A",
+      mentions: [],
+      suite: null,
+      profile: "coordinator",
+    });
+    const coordId = coordRes.result!.agentId!;
+    const coordSession = await adapter.waitForSend(1);
+    coordSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(coordId)?.state).toBe("idle"));
+
+    // 1. Initial 2-node DAG (a -> b); a fails, then retry with revised objective + effort unlocks b cleanly
+    const dag1 = await client.command("assignment.apply", {
+      fromAgentId: coordId,
+      nodes: [
+        {
+          key: "a",
+          title: "Stage A",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: "high",
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "auto",
+          context: {
+            objective: "Initial objective",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+        {
+          key: "b",
+          title: "Stage B",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "read-only",
+          dependsOnKeys: ["a"],
+          gate: "auto",
+          context: {
+            objective: "Follow-up check",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    const [aId, bId] = dag1.result!.assignmentIds!.split(",") as [string, string];
+    const cordId = dag1.result!.coordinationId!;
+    const aSession1 = await adapter.waitForSend(2);
+    aSession1.emit({ type: "turn.done", status: "failed", message: "transient error" });
+    await vi.waitFor(() => expect(host.repo.assignment(aId)?.status).toBe("failed"));
+
+    const retried = await client.command("assignment.retry", {
+      assignmentId: aId,
+      effort: "low",
+      objective: "Revised faster objective",
+    });
+    expect(retried.status).toBe("accepted");
+    expect(host.repo.assignment(aId)?.effort).toBe("low");
+    expect(host.repo.assignment(aId)?.context.objective).toBe("Revised faster objective");
+
+    // 2. Stage A's retry worker asks a blocking question, settles to idle/done, and agent.reply wakes it cleanly!
+    const aSession2 = await adapter.waitForSend(3);
+    const aChild2 = host.repo.assignment(aId)!.toAgent!.agentId;
+    const askRes = await client.command("agent.ask", {
+      fromAgentId: aChild2,
+      toAgentId: coordId,
+      assignmentId: aId,
+      question: "Use ESM?",
+      options: ["Yes", "No"],
+      blocking: true,
+    });
+    const qId = askRes.result!.questionId!;
+    // Worker finishes Turn 1 while question is open -> assignment stays blocked; simulate settled "done" state
+    aSession2.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(aChild2)?.state).toBe("idle"));
+    expect(host.repo.assignment(aId)?.status).toBe("blocked");
+    const doneChild = host.repo.agent(aChild2)!;
+    host.repo.write(() => host.repo.saveAgent({ ...doneChild, state: "done" }));
+
+    // Coordinator replies -> wakes the "done" worker immediately on its warm session with the reply text!
+    const replyRes = await client.command("agent.reply", { questionId: qId, reply: "Yes, ESM" });
+    expect(replyRes.status).toBe("accepted");
+    await vi.waitFor(() => expect(aSession2.sent.length).toBe(2));
+    expect(aSession2.sent[1]?.text).toContain("Yes, ESM");
+    aSession2.emit({
+      type: "text.delta",
+      key: "answer",
+      delta: '```ramulus-report\n{"status":"done","summary":"Stage A completed with ESM"}\n```',
+    });
+    aSession2.emit({ type: "turn.done", status: "completed", message: null });
+
+    const bSession = await adapter.waitForSend(4);
+    expect(host.repo.assignment(bId)?.status).toBe("running");
+    bSession.emit({
+      type: "text.delta",
+      key: "answer",
+      delta: '```ramulus-report\n{"status":"done","summary":"Stage B verified"}\n```',
+    });
+    bSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.assignment(bId)?.status).toBe("completed"));
+
+    // 3. Batch-append a new node depending on already-completed existing assignment ID bId in the same coordination!
+    const appended = await client.command("assignment.apply", {
+      fromAgentId: coordId,
+      coordinationId: cordId,
+      nodes: [
+        {
+          key: "c",
+          title: "Appended Stage C",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "read-only",
+          dependsOnKeys: [bId],
+          gate: "auto",
+          context: {
+            objective: "Post-review signoff",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    expect(appended.status).toBe("accepted");
+    const cId = appended.result!.assignmentIds!;
+    const cSession = await adapter.waitForSend(5);
+    expect(host.repo.assignment(cId)?.status).toBe("running");
+    expect(cSession.sent[0]?.text).toContain("Stage B verified");
+    cSession.emit({ type: "turn.done", status: "completed", message: null });
+  });
+
+  it("supports maxConcurrency draining, assignment.update, declarative retryPolicy auto-retry, worktree deliverable capture, cancel --cleanup-worktree, and handoff --createWorktree", async () => {
+    const { host, adapter, client, workspaceId } = await setupHostWithGitRepo();
+
+    const rootRes = await client.command("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Coordinate guardrails and deliverables",
+      mentions: [],
+    });
+    const rootId = rootRes.result!.agentId!;
+    const rootSession = await adapter.waitForSend(1);
+    rootSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.agent(rootId)?.state).toBe("idle"));
+
+    // 1. Apply 3-node DAG with maxConcurrency=1, node A on derived worktree + retryPolicy, node B queued by concurrency, node C gated
+    const dagRes = await client.command("assignment.apply", {
+      fromAgentId: rootId,
+      maxConcurrency: 1,
+      nodes: [
+        {
+          key: "a",
+          title: "Build in worktree",
+          targetWorkspaceId: workspaceId,
+          createWorktree: { sourceWorkspaceId: workspaceId, branch: "feat/deliverable-a", createBranch: true },
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "auto",
+          retryPolicy: { maxRetries: 1 },
+          context: {
+            objective: "Add feature A",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+        {
+          key: "b",
+          title: "Second parallel branch",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "read-only",
+          dependsOnKeys: [],
+          gate: "auto",
+          context: {
+            objective: "Audit B",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+        {
+          key: "c",
+          title: "Gated final step",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "read-only",
+          dependsOnKeys: ["b"],
+          gate: "human",
+          context: {
+            objective: "Original C",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    expect(dagRes.status).toBe("accepted");
+    const [aId, bId, cId] = dagRes.result!.assignmentIds!.split(",") as [string, string, string];
+
+    // maxConcurrency=1: A is running, B is queued waiting for concurrency slot, C is pending_deps
+    const aSession1 = await adapter.waitForSend(2);
+    expect(host.repo.assignment(aId)?.status).toBe("running");
+    expect(host.repo.assignment(bId)?.status).toBe("queued");
+    expect(host.repo.assignment(bId)?.toAgent).toBeNull();
+    expect(host.repo.assignment(cId)?.status).toBe("pending_deps");
+
+    // 2. assignment.update edits unlaunched node C (title, objective, gate) and rejects self-cycle
+    const badCycle = await client.command("assignment.update", { assignmentId: cId, dependsOn: [cId] });
+    expect(badCycle.status).toBe("rejected");
+    const goodUpdate = await client.command("assignment.update", {
+      assignmentId: cId,
+      title: "Revised final step",
+      objective: "Revised objective C",
+      gate: "auto",
+    });
+    expect(goodUpdate.status).toBe("accepted");
+    expect(host.repo.assignment(cId)?.title).toBe("Revised final step");
+    expect(host.repo.assignment(cId)?.gate).toBe("auto");
+
+    // 3. Node A fails once -> declarative retryPolicy automatically launches attempt 2 (retryCount === 1)!
+    aSession1.emit({ type: "turn.done", status: "failed", message: "transient model flake" });
+    const aSession2 = await adapter.waitForSend(3);
+    expect(host.repo.assignment(aId)?.retryCount).toBe(1);
+    expect(host.repo.assignment(aId)?.status).toBe("running");
+
+    // 4. Commit a file inside A's derived worktree, finish A -> deliverable auto-captured AND B automatically drains!
+    const wtWsId = host.repo.assignment(aId)!.targetWorkspaceId;
+    const wtPath = host.repo.workspace(wtWsId)!.path;
+    writeFileSync(join(wtPath, "feature-a.txt"), "hello deliverable\nline 2\n");
+    git(wtPath, ["add", "feature-a.txt"]);
+    git(wtPath, ["commit", "-m", "Add feature A"]);
+
+    aSession2.emit({
+      type: "text.delta",
+      key: "answer",
+      delta: '```ramulus-report\n{"status":"done","summary":"Implemented feature A cleanly"}\n```',
+    });
+    aSession2.emit({ type: "turn.done", status: "completed", message: null });
+
+    await vi.waitFor(() => {
+      const asgnA = host.repo.assignment(aId);
+      expect(asgnA?.status).toBe("completed");
+      expect(asgnA?.deliverable?.filesChanged).toBeGreaterThanOrEqual(1);
+      expect(asgnA?.deliverable?.commitsAhead).toBeGreaterThanOrEqual(1);
+      expect(asgnA?.deliverable?.insertions).toBeGreaterThanOrEqual(2);
+    });
+    // Node B automatically drained from concurrency queue once A completed!
+    const bSession = await adapter.waitForSend(4);
+    expect(host.repo.assignment(bId)?.status).toBe("running");
+    bSession.emit({ type: "text.delta", key: "answer", delta: "Audit B completed with clean results." });
+    bSession.emit({ type: "turn.done", status: "completed", message: null });
+
+    // Node C automatically unlocked (since gate was updated to "auto")!
+    const cSession = await adapter.waitForSend(5);
+    expect(host.repo.assignment(cId)?.status).toBe("running");
+    expect(cSession.sent[0]?.text).toContain("Revised objective C");
+    cSession.emit({ type: "turn.done", status: "completed", message: null });
+    await vi.waitFor(() => expect(host.repo.assignment(cId)?.status).toBe("completed"));
+
+    // 5. Cancel a delegated task with cleanupWorktree=true -> derived worktree removed cleanly
+    const delClean = await client.command("agent.delegate", {
+      fromAgentId: rootId,
+      targetWorkspaceId: workspaceId,
+      createWorktree: { sourceWorkspaceId: workspaceId, branch: "feat/cancel-clean", createBranch: true },
+      title: "Disposable branch",
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      dependsOn: [],
+      gate: "auto",
+      context: {
+        objective: "Will be cancelled",
+        background: "",
+        decisions: [],
+        constraints: [],
+        acceptanceCriteria: [],
+        refs: [],
+      },
+      mentions: [],
+    });
+    const cleanAsgnId = delClean.result!.assignmentId!;
+    const cleanWsId = delClean.result!.workspaceId!;
+    await adapter.waitForSend(6);
+    const cancelRes = await client.command("assignment.cancel", {
+      assignmentId: cleanAsgnId,
+      cascade: false,
+      cleanupWorktree: true,
+    });
+    expect(cancelRes.status).toBe("accepted");
+    expect(cancelRes.result?.cleanedWorktrees).toBe("1");
+    expect(host.repo.workspace(cleanWsId)).toBeNull();
+
+    // 6. agent.handoff with createWorktree spawns handoff agent in a fresh derived worktree
+    const handoffWt = await client.command("agent.handoff", {
+      fromAgentId: rootId,
+      targetWorkspaceId: workspaceId,
+      createWorktree: { sourceWorkspaceId: workspaceId, branch: "feat/handoff-wt", createBranch: true },
+      executor: "fake",
+      summary: "Continue on isolated branch",
+      files: [],
+    });
+    expect(handoffWt.status).toBe("accepted");
+    expect(handoffWt.result?.branch).toBe("feat/handoff-wt");
+    const handoffWs = host.repo.workspace(handoffWt.result!.workspaceId!);
+    expect(handoffWs?.worktree).toBe(true);
+    const handoffSession = await adapter.waitForSend(7);
+    handoffSession.emit({ type: "turn.done", status: "completed", message: null });
+  });
+
+  it("supports confirm-graph mode with zero-side-effect lazy worktrees, mid-draft node add/rewire, human-only launch guard, and assignment.launchGraph", async () => {
+    const { host, app, adapter, client, workspaceId } = await setupHostWithGitRepo();
+
+    // 1. Create coordinator in confirm-graph mode
+    const rootRes = await client.command("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Coordinate in confirm-graph mode",
+      mentions: [],
+      graphLaunchMode: "confirm",
+    });
+    const rootId = rootRes.result!.agentId!;
+    expect(host.repo.agent(rootId)?.graphLaunchMode).toBe("confirm");
+    const rootSession = await adapter.waitForSend(1);
+    rootSession.emit({ type: "turn.done", status: "completed", message: null });
+
+    // 2. Coordinator submits 2-node DAG with inline worktrees via its AgentPrincipal
+    const rootToken = host.agentAccess.issueSessionToken(rootId)!;
+    const agentClient = createHostClient({
+      baseUrl: "http://127.0.0.1:4317",
+      agentToken: rootToken,
+      fetch: (input, init) => {
+        const req = input instanceof Request ? input : new Request(input, init);
+        return Promise.resolve(app.fetch(req, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }));
+      },
+    });
+    const applyRes = await agentClient.command("assignment.apply", {
+      fromAgentId: rootId,
+      nodes: [
+        {
+          key: "a",
+          title: "Implement feature A",
+          targetWorkspaceId: workspaceId,
+          createWorktree: { sourceWorkspaceId: workspaceId, branch: "feat/lazy-a", createBranch: true },
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "auto",
+          context: {
+            objective: "Write A",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+        {
+          key: "b",
+          title: "Verify feature A",
+          targetWorkspaceId: workspaceId,
+          createWorktree: { sourceWorkspaceId: workspaceId, branch: "feat/lazy-b", createBranch: true },
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: ["a"],
+          gate: "auto",
+          context: {
+            objective: "Verify A",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    expect(applyRes.status).toBe("accepted");
+    expect(applyRes.result?.awaitingGraphConfirmation).toBe("true");
+    const cordId = applyRes.result!.coordinationId!;
+    const [aId, bId] = applyRes.result!.assignmentIds!.split(",");
+    expect(aId && bId).toBeTruthy();
+
+    // Zero worktrees created on disk and zero child agents spawned while staged!
+    expect(host.repo.workspaces().filter((w) => w.worktree)).toHaveLength(0);
+    expect(host.repo.assignment(aId!)).toMatchObject({
+      status: "pending_gate",
+      gate: "human",
+      graphConfirmGate: true,
+      toAgent: null,
+    });
+    expect(host.repo.assignment(aId!)?.pendingCreateWorktree?.branch).toBe("feat/lazy-a");
+    expect(host.repo.assignment(bId!)).toMatchObject({
+      status: "pending_deps",
+      toAgent: null,
+    });
+    expect(host.repo.assignment(bId!)?.pendingCreateWorktree?.branch).toBe("feat/lazy-b");
+
+    // Graph DAG preview surfaces planned branch & confirm gate before any worktree exists
+    const dagPreview = host.orchestration.graphDag(cordId);
+    const previewNodeA = dagPreview.nodes.find((n) => n.assignmentId === aId);
+    expect(previewNodeA).toMatchObject({
+      branch: "feat/lazy-a",
+      scope: "sibling-worktree",
+      graphConfirmGate: true,
+      state: "pending_gate",
+    });
+
+    // 3. Human adds a new root node C and connects C -> B while still in staged draft: C must stay held!
+    const addNodeRes = await client.command("assignment.apply", {
+      fromAgentId: rootId,
+      coordinationId: cordId,
+      nodes: [
+        {
+          key: "c",
+          title: "Prepare schema C",
+          targetWorkspaceId: workspaceId,
+          executor: "fake",
+          model: null,
+          effort: null,
+          permissionMode: "auto",
+          dependsOnKeys: [],
+          gate: "auto",
+          context: {
+            objective: "Prep C",
+            background: "",
+            decisions: [],
+            constraints: [],
+            acceptanceCriteria: [],
+            refs: [],
+          },
+          mentions: [],
+        },
+      ],
+    });
+    expect(addNodeRes.status).toBe("accepted");
+    const cId = addNodeRes.result!.assignmentIds!;
+    expect(host.repo.assignment(cId)).toMatchObject({
+      status: "pending_gate",
+      graphConfirmGate: true,
+      toAgent: null,
+    });
+
+    // Wire C -> B via assignment.update and edit A's title; verify cycle attempt B -> A is rejected
+    const wireRes = await client.command("assignment.update", {
+      assignmentId: bId!,
+      dependsOn: [aId!, cId],
+    });
+    expect(wireRes.status).toBe("accepted");
+    expect(host.repo.assignment(bId!)?.dependsOn).toEqual([aId!, cId]);
+
+    const cycleRes = await client.command("assignment.update", {
+      assignmentId: aId!,
+      dependsOn: [bId!],
+    });
+    expect(cycleRes.status).toBe("rejected");
+    expect(cycleRes.error?.code).toBe("dag_cycle_detected");
+
+    // 4. AgentPrincipal cannot bypass human confirmation via assignment.launchGraph (HTTP 403 human_only)
+    await expect(agentClient.command("assignment.launchGraph", { coordinationId: cordId })).rejects.toMatchObject({
+      status: 403,
+      code: "human_only",
+    });
+
+    // 5. Human confirms & launches entire graph in 1 command -> A & C launch and feat/lazy-a materializes lazily!
+    const launchRes = await client.command("assignment.launchGraph", { coordinationId: cordId });
+    expect(launchRes.status).toBe("accepted");
+    expect(launchRes.result?.launchedCount).toBe("2");
+    expect(host.repo.workspaces().some((w) => w.worktree && w.branch === "feat/lazy-a")).toBe(true);
+    expect(host.repo.workspaces().some((w) => w.worktree && w.branch === "feat/lazy-b")).toBe(false);
+
+    const s2 = await adapter.waitForSend(2);
+    const s3 = await adapter.waitForSend(3);
+    s2.emit({ type: "turn.done", status: "completed", message: null });
+    s3.emit({ type: "turn.done", status: "completed", message: null });
+
+    // Once A & C both finish, B lazily materializes feat/lazy-b and runs!
+    const s4 = await adapter.waitForSend(4);
+    expect(host.repo.workspaces().some((w) => w.worktree && w.branch === "feat/lazy-b")).toBe(true);
+    s4.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.repo.assignment(bId!)?.status).toBe("completed");
   });
 });

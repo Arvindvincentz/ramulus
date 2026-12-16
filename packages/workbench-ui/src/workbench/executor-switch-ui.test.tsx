@@ -191,8 +191,16 @@ describe("Mid-conversation switch card & committed divider", () => {
     );
     await waitFor(() => expect(convEl.querySelector('.ctx-card.is-switch[data-status="pending"]')).not.toBeNull());
 
+    // Pending switch card renders calm 1-line staging banner with Customize disclosure + direct Revert
+    const pendingCard = convEl.querySelector<HTMLElement>('.ctx-card.is-switch.is-staging[data-status="pending"]')!;
+    expect(pendingCard).not.toBeNull();
+    const customizeBtn = within(pendingCard).getByRole("button", { name: "自定义" });
+    expect(customizeBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(customizeBtn);
+    expect(customizeBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(within(pendingCard).getByRole("button", { name: "精简" })).toBeTruthy();
+
     // Revert switch removes the staged card cleanly
-    const pendingCard = convEl.querySelector<HTMLElement>('.ctx-card.is-switch[data-status="pending"]')!;
     fireEvent.click(within(pendingCard).getByRole("button", { name: "撤回切换" }));
     await waitFor(() => expect(convEl.querySelector('.ctx-card.is-switch[data-status="pending"]')).toBeNull());
 
@@ -207,6 +215,125 @@ describe("Mid-conversation switch card & committed divider", () => {
     fireEvent.click(within(convEl).getByRole("button", { name: "发送" }));
 
     await waitFor(() => expect(convEl.querySelector(".switch-divider-pill")).not.toBeNull());
+
+    store.stop();
+    client.dispose();
+  });
+
+  it("omits model (never passes model: null) when switching to an executor whose model catalog is not yet hydrated", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const origSnap = client.snapshot.bind(client);
+    client.snapshot = async (signal) => {
+      const snap = await origSnap(signal);
+      return {
+        ...snap,
+        executors: snap.executors.map((ex) =>
+          ex.id === "claude"
+            ? {
+                ...ex,
+                readiness: {
+                  ...ex.readiness,
+                  status: "ready" as const,
+                  models: [],
+                },
+              }
+            : ex,
+        ),
+      };
+    };
+    const commandSpy = vi.spyOn(client, "command");
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+
+    const codexAgent = store
+      .getState()
+      .agents.find((a) => !a.archived && a.state === "idle" && a.executor !== "claude" && !a.nativeSubagent)!;
+    expect(codexAgent).toBeDefined();
+
+    fireEvent.click(await screen.findByText(codexAgent.title));
+    await waitFor(() => {
+      const conv = container
+        .querySelector<HTMLElement>(`.conv .dock[data-target="agent:${codexAgent.id}"]`)
+        ?.closest<HTMLElement>(".conv");
+      expect(conv?.querySelector(".chip.prof")).not.toBeNull();
+    });
+    const convEl = container
+      .querySelector<HTMLElement>(`.conv .dock[data-target="agent:${codexAgent.id}"]`)!
+      .closest<HTMLElement>(".conv")!;
+    fireEvent.click(convEl.querySelector<HTMLButtonElement>(".chip.prof")!);
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+    const claudeName = store.getState().executors.find((e) => e.id === "claude")!.name;
+    fireEvent.click(within(document.querySelector<HTMLElement>('[role="menu"]')!).getByText(claudeName));
+
+    await waitFor(() => {
+      const switchCall = commandSpy.mock.calls.find(([cmd]) => cmd === "agent.switchExecutor");
+      expect(switchCall).toBeDefined();
+      const payload = switchCall?.[1] as Record<string, unknown>;
+      expect(payload.executor).toBe("claude");
+      expect("model" in payload ? payload.model : undefined).toBeUndefined();
+    });
+
+    store.stop();
+    client.dispose();
+  });
+
+  it("sends revert: true without clobbering model/effort/permissionMode when picking the Revert row in AgentPicker", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const commandSpy = vi.spyOn(client, "command");
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const { container } = render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+
+    const targetAgent = store.getState().agents.find((a) => !a.archived && a.state === "idle" && !a.nativeSubagent)!;
+    const origExec = store.getState().executors.find((e) => e.id === targetAgent.executor)!;
+    const otherExec = store
+      .getState()
+      .executors.find((e) => e.id !== targetAgent.executor && e.readiness.status === "ready")!;
+
+    fireEvent.click(await screen.findByText(targetAgent.title));
+    await waitFor(() => {
+      const conv = container
+        .querySelector<HTMLElement>(`.conv .dock[data-target="agent:${targetAgent.id}"]`)
+        ?.closest<HTMLElement>(".conv");
+      expect(conv?.querySelector(".chip.prof")).not.toBeNull();
+    });
+    const convEl = container
+      .querySelector<HTMLElement>(`.conv .dock[data-target="agent:${targetAgent.id}"]`)!
+      .closest<HTMLElement>(".conv")!;
+
+    // 1. Switch to otherExec -> pendingExecutorSwitch staged + compact composer-docked staged switch pill visible!
+    fireEvent.click(convEl.querySelector<HTMLButtonElement>(".chip.prof")!);
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+    fireEvent.click(within(document.querySelector<HTMLElement>('[role="menu"]')!).getByText(otherExec.name));
+    await waitFor(() => {
+      expect(convEl.querySelector('.ctx-card.is-switch[data-status="pending"]')).not.toBeNull();
+      expect(convEl.querySelector(".conv-staged-switch-pill")).not.toBeNull();
+    });
+    commandSpy.mockClear();
+
+    // 2. Clicking Skip history in the docked staged-switch pill sends agent.carriedContext.update
+    const pill = convEl.querySelector<HTMLElement>(".conv-staged-switch-pill")!;
+    const skipBtn = within(pill).queryByRole("button", { name: /跳过历史|Skip history|携带历史|Carry history/i });
+    if (skipBtn) {
+      fireEvent.click(skipBtn);
+      await waitFor(() => {
+        expect(commandSpy.mock.calls.some(([cmd]) => cmd === "agent.carriedContext.update")).toBe(true);
+      });
+      commandSpy.mockClear();
+    }
+
+    // 3. Open AgentPicker again and click the original executor (tagged Revert) -> MUST send { agentId, revert: true } with NO model/effort/permissionMode override!
+    fireEvent.click(convEl.querySelector<HTMLButtonElement>(".chip.prof")!);
+    await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
+    fireEvent.click(within(document.querySelector<HTMLElement>('[role="menu"]')!).getByText(origExec.name));
+
+    await waitFor(() => {
+      const revertCall = commandSpy.mock.calls.find(([cmd]) => cmd === "agent.switchExecutor");
+      expect(revertCall).toBeDefined();
+      expect(revertCall?.[1]).toEqual({ agentId: targetAgent.id, revert: true });
+      expect(convEl.querySelector(".conv-staged-switch-pill")).toBeNull();
+    });
 
     store.stop();
     client.dispose();

@@ -22,7 +22,7 @@ import { copyClientText, saveClientFile } from "../../platform-io.ts";
 import { draftKey } from "../../shell/api.ts";
 import { useFormTier, useShell } from "../../shell/context.ts";
 import { rawExecutorKey } from "../../state/permissions.ts";
-import { composerOf } from "../../state/ui-store.ts";
+import { composerOf, useUi } from "../../state/ui-store.ts";
 import { BottomSheet } from "../../ui/BottomSheet.tsx";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
@@ -38,6 +38,7 @@ import {
   inferArchetype,
   isDisconnectedBuiltInExecutor,
   profileDisplayTitle,
+  resolvePreviewParentExecutor,
   SuiteMiniTopology,
   useDialogFocusTrap,
 } from "./SuiteMiniTopology.tsx";
@@ -139,30 +140,33 @@ export function computeLocalSuitePreview(
 
   const roles: SuitePreviewRole[] = [];
   const resolvedByRole = new Map<string, ExecutorId | null>();
+  const entrySlug = suite.orchestration.entryProfile;
+  const routingEnabled = capabilityRouting.enabled !== false;
+  const heteroEnabled = routingEnabled && capabilityRouting.preferHeterogeneousReview !== false;
 
-  const pass1 = resolvedSuiteProfiles.filter(
-    (p) =>
-      !(p.preferHeterogeneousFrom?.length || (capabilityRouting.preferHeterogeneousReview && p.archetype === "critic")),
-  );
-  const pass2 = resolvedSuiteProfiles.filter(
-    (p) =>
-      !!(
-        p.preferHeterogeneousFrom?.length ||
-        (capabilityRouting.preferHeterogeneousReview && p.archetype === "critic")
-      ),
-  );
+  const isDeferredCritic = (p: ProfilePackage): boolean =>
+    Boolean(p.preferHeterogeneousFrom?.length || (heteroEnabled && inferArchetype(p.name, p.archetype) === "critic"));
+
+  const entryProfiles = resolvedSuiteProfiles.filter((p) => p.name === entrySlug);
+  const nonEntryProfiles = resolvedSuiteProfiles.filter((p) => p.name !== entrySlug);
+  const pass1 = nonEntryProfiles.filter((p) => !isDeferredCritic(p));
+  const pass2 = nonEntryProfiles.filter((p) => isDeferredCritic(p));
 
   const byRole = new Map<string, SuitePreviewRole>();
-  const routingEnabled = capabilityRouting.enabled !== false;
 
-  for (const p of [...pass1, ...pass2]) {
+  for (const p of [...entryProfiles, ...pass1, ...pass2]) {
+    const isEntry = p.name === entrySlug;
     const archetype = inferArchetype(p.name, p.archetype);
     const override = routingEnabled ? capabilityRouting.suiteOverrides?.[suite.name]?.[p.name] : undefined;
     const slot = routingEnabled ? capabilityRouting.slots?.[archetype] : undefined;
+    const entryPreview = isEntry ? undefined : byRole.get(entrySlug);
+    const inheritedParentExec: ExecutorId | null = isEntry
+      ? normalizedParent
+      : (entryPreview?.resolvedExecutor ?? normalizedParent);
 
     let resolvedExecutor: ExecutorId | null = null;
-    let resolvedModel: string | null = override?.model ?? slot?.model ?? p.model ?? null;
-    let resolvedEffort: string | null = override?.effort ?? slot?.effort ?? p.effort ?? null;
+    let resolvedModel: string | null = null;
+    let resolvedEffort: string | null = null;
     let routingSource: RoutingSource = "inherited";
     let routingReason = "";
     let heterogeneousWith: string | null = null;
@@ -171,6 +175,8 @@ export function computeLocalSuitePreview(
     if (override?.executor) {
       if (isUsable(override.executor)) {
         resolvedExecutor = override.executor;
+        resolvedModel = override.model ?? null;
+        resolvedEffort = override.effort ?? null;
         routingSource = "suite-override";
         routingReason = `${suite.name}/${p.name}`;
       } else {
@@ -178,8 +184,6 @@ export function computeLocalSuitePreview(
         if (override.fallback === "any-ready" && firstReady) {
           resolvedExecutor = firstReady;
           routingSource = "degraded-fallback";
-          resolvedModel = null;
-          resolvedEffort = null;
         }
       }
     }
@@ -187,6 +191,9 @@ export function computeLocalSuitePreview(
     if (!resolvedExecutor && p.executor) {
       if (isUsable(p.executor)) {
         resolvedExecutor = p.executor;
+        const overrideMatches = !override?.executor || override.executor === p.executor;
+        resolvedModel = (overrideMatches ? override?.model : null) ?? p.model ?? null;
+        resolvedEffort = (overrideMatches ? override?.effort : null) ?? p.effort ?? null;
         routingSource = "profile";
         routingReason = p.name;
       } else if (!degradedReason) {
@@ -197,6 +204,9 @@ export function computeLocalSuitePreview(
     if (!resolvedExecutor && slot?.executor) {
       if (isUsable(slot.executor)) {
         resolvedExecutor = slot.executor;
+        const overrideMatches = !override?.executor || override.executor === slot.executor;
+        resolvedModel = (overrideMatches ? override?.model : null) ?? slot.model ?? null;
+        resolvedEffort = (overrideMatches ? override?.effort : null) ?? slot.effort ?? null;
         routingSource = "capability-slot";
         routingReason = archetype;
       } else {
@@ -204,13 +214,11 @@ export function computeLocalSuitePreview(
         if (slot.fallback === "any-ready" && firstReady) {
           resolvedExecutor = firstReady;
           routingSource = "degraded-fallback";
-          resolvedModel = null;
-          resolvedEffort = null;
         }
       }
     }
 
-    if (!resolvedExecutor && routingEnabled && capabilityRouting.preferHeterogeneousReview !== false) {
+    if (!resolvedExecutor && !isEntry && heteroEnabled) {
       const avoidTargets =
         p.preferHeterogeneousFrom && p.preferHeterogeneousFrom.length > 0
           ? p.preferHeterogeneousFrom
@@ -228,7 +236,7 @@ export function computeLocalSuitePreview(
           if (!matchedTarget) matchedTarget = target;
         }
       }
-      const fallbackExec = normalizedParent ?? firstReady;
+      const fallbackExec = inheritedParentExec ?? firstReady;
       if (fallbackExec && avoidExecutors.has(fallbackExec)) {
         const alt = orderedReady.find((id) => !avoidExecutors.has(id));
         if (alt) {
@@ -241,10 +249,27 @@ export function computeLocalSuitePreview(
     }
 
     if (!resolvedExecutor) {
-      resolvedExecutor = normalizedParent && isUsable(normalizedParent) ? normalizedParent : firstReady;
+      resolvedExecutor = inheritedParentExec && isUsable(inheritedParentExec) ? inheritedParentExec : firstReady;
+      const canUseOverrideModel = Boolean(override && !override.executor);
+      const canUseSlotModel = Boolean(slot && !slot.executor);
+      const canUseProfileModel = Boolean(!p.executor);
+      if (!degradedReason) {
+        resolvedModel =
+          (canUseOverrideModel ? override?.model : null) ??
+          (canUseSlotModel ? slot?.model : null) ??
+          (canUseProfileModel ? p.model : null) ??
+          (!isEntry && entryPreview?.resolvedExecutor === resolvedExecutor ? entryPreview.resolvedModel : null) ??
+          null;
+        resolvedEffort =
+          (canUseOverrideModel ? override?.effort : null) ??
+          (canUseSlotModel ? slot?.effort : null) ??
+          (canUseProfileModel ? p.effort : null) ??
+          (!isEntry && entryPreview?.resolvedExecutor === resolvedExecutor ? entryPreview.resolvedEffort : null) ??
+          null;
+      }
       routingSource = degradedReason
         ? "degraded-fallback"
-        : override?.model || override?.effort
+        : canUseOverrideModel && (override?.model || override?.effort)
           ? "suite-override"
           : "inherited";
       routingReason = resolvedExecutor ?? "";
@@ -422,7 +447,7 @@ export function SuiteDetailSheet({
   const isMobile = useFormTier() === "mobile";
   const settings = useLibrarySettings();
   const executors = useHostTree((s) => s.executors);
-  const agents = useHostTree((s) => s.agents);
+  const composerMemory = useUi((s) => s.prefs.composer);
   const mutation = useLibraryMutation(null);
   const [selectedRole, setSelectedRole] = useState<string | null>(suite.orchestration.entryProfile);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -439,28 +464,31 @@ export function SuiteDetailSheet({
 
   const routingHash = useMemo(() => JSON.stringify(settings.capabilityRouting), [settings.capabilityRouting]);
   const activeWs = currentWs(api);
+  const parentExecutor = useMemo<ExecutorId | null>(
+    () => resolvePreviewParentExecutor({ executors, composerMemory, workspaceId: activeWs }),
+    [activeWs, composerMemory, executors],
+  );
   const previewSuiteFn = host.client.previewSuite;
-  const previewKey = previewSuiteFn ? `suite:preview:${suite.name}:${activeWs ?? "global"}:${routingHash}` : null;
+  const previewKey = previewSuiteFn
+    ? `suite:preview:${suite.name}:${activeWs ?? "global"}:${parentExecutor ?? "auto"}:${entry?.revision ?? "builtin"}:${routingHash}`
+    : null;
 
   const previewRes = useHostResource<SuitePreview>(
     host,
     previewKey,
     (signal) =>
       previewSuiteFn
-        ? previewSuiteFn(suite.name, activeWs ? { workspaceId: activeWs } : undefined, signal)
+        ? previewSuiteFn(
+            suite.name,
+            {
+              ...(activeWs ? { workspaceId: activeWs } : {}),
+              ...(parentExecutor ? { parentExecutor } : {}),
+            },
+            signal,
+          )
         : Promise.reject(new Error("Suite preview unavailable")),
-    { staleTimeMs: 15_000, tags: ["library:suites"], enabled: Boolean(previewSuiteFn && !entry) },
+    { staleTimeMs: 15_000, tags: ["library:suites"], enabled: Boolean(previewSuiteFn) },
   );
-
-  const parentExecutor = useMemo<ExecutorId | null>(() => {
-    const externalReady = getOrderedExternalExecutors(executors).find((e) => e.ready);
-    const activeAgentExec = agents[0]?.executor;
-    const rawAgentExec =
-      activeAgentExec && rawExecutorKey(activeAgentExec) !== "ramulus"
-        ? ((rawExecutorKey(activeAgentExec) ?? activeAgentExec) as ExecutorId)
-        : null;
-    return rawAgentExec ?? externalReady?.id ?? null;
-  }, [agents, executors]);
 
   const listProfilesFn = host.client.listProfiles;
   const profilesRes = useHostResource<ProfilePackage[]>(
@@ -483,18 +511,9 @@ export function SuiteDetailSheet({
 
   const effectivePreview = useMemo(() => {
     if (previewProp) return previewProp;
-    if (!entry && previewRes.data) return previewRes.data;
+    if (previewRes.data) return previewRes.data;
     return computeLocalSuitePreview(suite, settings.capabilityRouting, executors, parentExecutor, profilesRes.data);
-  }, [
-    entry,
-    executors,
-    parentExecutor,
-    previewProp,
-    previewRes.data,
-    profilesRes.data,
-    settings.capabilityRouting,
-    suite,
-  ]);
+  }, [executors, parentExecutor, previewProp, previewRes.data, profilesRes.data, settings.capabilityRouting, suite]);
 
   useEffect(() => {
     setSelectedRole(suite.orchestration.entryProfile);

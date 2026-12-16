@@ -233,7 +233,8 @@ describe("ACP adapter", () => {
   it.each([
     ["model", "high", "model_unavailable", ["model"]],
     ["m2-effort", "high", "unsupported", ["model", "m2-effort"]],
-    ["none", "low", "unsupported", ["model"]],
+    // Unmappable non-canonical effort is rejected against m2's refreshed configOptions without sending m2-effort.
+    ["none", "invalid-tier", "unsupported", ["model"]],
   ])("rejects unconfirmed or stale configuration (%s, %s)", async (ignored, effort, code, configIds) => {
     const fx = fixtureEnv("opencode", "fake-acp.mjs", { FAKE_ACP_IGNORE_CONFIG: ignored });
     const adapter = createAcpAdapter(opencodeConfig, { env: fx.env });
@@ -2195,7 +2196,7 @@ describe("ACP adapter", () => {
     const ocAskEnv = ocAsk.fx.log().find((e) => e.env)?.env as { OPENCODE_CONFIG_CONTENT?: string };
     expect(JSON.parse(ocAskEnv.OPENCODE_CONFIG_CONTENT ?? "{}")).toEqual({
       instructions: ["/tmp/a.md"],
-      permission: "ask",
+      permission: { "*": "ask", read: "allow", glob: "allow", grep: "allow", list: "allow" },
     });
     expect(await ocAsk.session.setPermissionMode?.("auto")).toBe(false);
 
@@ -5849,7 +5850,9 @@ rl.on("line", (line) => {
         .trim()
         .split("\n")
         .map((l) => JSON.parse(l) as { env?: string | null; method?: string; params?: Record<string, unknown> });
-      expect(JSON.parse(ocEntries.find((e) => "env" in e)?.env ?? "{}")).toEqual({ permission: "ask" });
+      expect(JSON.parse(ocEntries.find((e) => "env" in e)?.env ?? "{}")).toEqual({
+        permission: { "*": "ask", read: "allow", glob: "allow", grep: "allow", list: "allow" },
+      });
       expect(ocEntries.filter((e) => e.method === "session/set_mode")).toHaveLength(0);
       expect(ocEntries.filter((e) => e.method === "session/set_config_option").map((e) => e.params)).toEqual([
         { sessionId: "oc-s1", configId: "mode", value: "plan" },
@@ -6258,5 +6261,292 @@ rl.on("line", (line) => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("resolves prefixed/suffix ACP models (gpt-6.1-terra -> magpie/codex/gpt-6.1-terra), clamps canonical efforts, and degrades gracefully when no thought_level option exists", async () => {
+    // 1. nativeEffortValue clamping across graded, binary, and *-fast thinking options
+    const m2Thought = {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level" as const,
+      type: "select" as const,
+      currentValue: "medium",
+      options: [
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    };
+    expect(nativeEffortValue(m2Thought, "low")).toBe("medium");
+    expect(nativeEffortValue(m2Thought, "minimal")).toBe("medium");
+    expect(nativeEffortValue(m2Thought, "xhigh")).toBe("high");
+    expect(nativeEffortValue(m2Thought, "auto")).toBe("medium");
+    expect(nativeEffortValue(m2Thought, "bogus-tier")).toBe("bogus-tier");
+
+    const binaryThought = {
+      id: "thinking",
+      name: "Thinking",
+      category: "thought_level" as const,
+      type: "select" as const,
+      currentValue: "disabled",
+      options: [
+        { value: "disabled", name: "Off" },
+        { value: "thinking", name: "On" },
+      ],
+    };
+    expect(nativeEffortValue(binaryThought, "low")).toBe("thinking");
+    expect(nativeEffortValue(binaryThought, "high")).toBe("thinking");
+    expect(nativeEffortValue(binaryThought, "off")).toBe("disabled");
+
+    // 2. Clamping "low" on fake-acp m2 (["medium", "high"]) succeeds cleanly without error
+    const fxClamp = fixtureEnv("opencode", "fake-acp.mjs");
+    const clampAdapter = createAcpAdapter(opencodeConfig, { env: fxClamp.env });
+    const clampedSession = await clampAdapter.start(
+      startOptions(fxClamp.dir, { permissionMode: "auto", model: "m2", effort: "low" }),
+    );
+    sessions.push(clampedSession);
+    expect(
+      fxClamp
+        .inbound()
+        .filter((f) => f.method === "session/set_config_option")
+        .map((f) => f.params),
+    ).toEqual([{ sessionId: "sess-1", configId: "model", value: "m2" }]);
+
+    // 3. OpenCode-style Magpie suffix matching + graceful degradation when target model has NO thought_level option
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-magpie-match-"));
+    try {
+      const logPath = join(dir, "rpc.jsonl");
+      const serverPath = join(dir, "magpie-acp.mjs");
+      writeFileSync(
+        serverPath,
+        `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let currentModel = "magpie/anthropic/claude-sonnet-4-6";
+let currentEffort = "medium";
+const options = () => {
+  const opts = [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: currentModel,
+      options: [
+        { value: "magpie/anthropic/claude-sonnet-4-6", name: "Sonnet 4.6" },
+        { value: "magpie/codex/gpt-6.1-terra", name: "GPT-6.1 Terra" },
+        { value: "magpie/plain/no-thinking-model", name: "No Thinking" },
+      ],
+    },
+  ];
+  if (currentModel !== "magpie/plain/no-thinking-model") {
+    opts.push({
+      id: "thought_level",
+      name: "Effort",
+      category: "thought_level",
+      type: "select",
+      currentValue: currentEffort,
+      options: [
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    });
+  }
+  return opts;
+};
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(msg) + "\\n");
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "oc-m1", configOptions: options() } });
+  } else if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId === "model") currentModel = String(msg.params.value);
+    if (msg.params?.configId === "thought_level") currentEffort = String(msg.params.value);
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: options() } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const adapter = createAcpAdapter(opencodeConfig, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("opencode")]: serverPath },
+      });
+      // Bare "gpt-6.1-terra" + "low" resolves to "magpie/codex/gpt-6.1-terra" and clamps "low" -> "medium"
+      const session = await adapter.start(
+        startOptions(dir, { permissionMode: "auto", model: "gpt-6.1-terra", effort: "low" }),
+      );
+      sessions.push(session);
+
+      // Switch via "codex/gpt-6.1-terra" with "xhigh" -> resolves & clamps to "high"
+      expect(
+        await session.configureModel?.(
+          { model: "codex/gpt-6.1-terra", effort: "xhigh" },
+          { model: "gpt-6.1-terra", effort: "low" },
+        ),
+      ).toBe(true);
+
+      // Switch to non-thinking model while still carrying inherited effort: "low" -> MUST NOT throw unsupported!
+      expect(
+        await session.configureModel?.(
+          { model: "no-thinking-model", effort: "low" },
+          { model: "codex/gpt-6.1-terra", effort: "xhigh" },
+        ),
+      ).toBe(true);
+
+      const writes = readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as { method: string; params?: Record<string, unknown> })
+        .filter((r) => r.method === "session/set_config_option")
+        .map((r) => r.params);
+      expect(writes).toEqual([
+        { sessionId: "oc-m1", configId: "model", value: "magpie/codex/gpt-6.1-terra" },
+        { sessionId: "oc-m1", configId: "thought_level", value: "high" },
+        { sessionId: "oc-m1", configId: "model", value: "magpie/plain/no-thinking-model" },
+      ]);
+      await session.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("suppresses premature intermediate config_option_update effort resets pushed during open() and configureModel()", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-acp-startup-effort-"));
+    try {
+      const serverPath = join(dir, "grok-intermediate-effort-acp.mjs");
+      writeFileSync(
+        serverPath,
+        `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+let currentModel = "magpie/default/m0";
+let currentEffort = "medium";
+const options = () => [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: currentModel,
+    options: [
+      { value: "magpie/default/m0", name: "Default M0" },
+      { value: "magpie/codex/gpt-6.1-terra", name: "GPT 6.1 Terra" },
+      { value: "magpie/codex/gpt-6.1-pro", name: "GPT 6.1 Pro" },
+    ],
+  },
+  {
+    id: "thought_level",
+    name: "Reasoning Effort",
+    category: "thought_level",
+    type: "select",
+    currentValue: currentEffort,
+    options: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+    ],
+  },
+];
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "grok-s1", configOptions: options() } });
+  } else if (msg.method === "session/set_config_option") {
+    if (msg.params?.configId === "model") {
+      currentModel = String(msg.params.value);
+      // Mimic Grok ACP: changing model resets effort to "high" and pushes an immediate config_option_update
+      currentEffort = "high";
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId: "grok-s1", update: { sessionUpdate: "config_option_update", configOptions: options() } },
+      });
+    } else if (msg.params?.configId === "thought_level") {
+      currentEffort = String(msg.params.value);
+    }
+    send({ jsonrpc: "2.0", id: msg.id, result: { configOptions: options() } });
+  } else if (msg.method === "session/prompt") {
+    // Post-startup live model change during a turn MUST still emit session.model
+    currentEffort = "medium";
+    send({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: { sessionId: "grok-s1", update: { sessionUpdate: "config_option_update", configOptions: options() } },
+    });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  }
+});
+`,
+        { mode: 0o755 },
+      );
+
+      const grokConfig = requireAcpAgent("grok");
+      const adapter = createAcpAdapter(grokConfig, {
+        env: { PATH: process.env.PATH, [binaryOverrideVar("grok")]: serverPath },
+      });
+      const session = await adapter.start(
+        startOptions(dir, { permissionMode: "auto", model: "magpie/codex/gpt-6.1-terra", effort: "low" }),
+      );
+      sessions.push(session);
+      const events = new EventLog(session);
+
+      // Live configureModel with another model + effort=low must also suppress the intermediate effort=high reset
+      expect(
+        await session.configureModel?.(
+          { model: "magpie/codex/gpt-6.1-pro", effort: "low" },
+          { model: "magpie/codex/gpt-6.1-terra", effort: "low" },
+        ),
+      ).toBe(true);
+      expect(events.of("session.model")).toEqual([]);
+
+      // During a real prompt turn, an asynchronous server-pushed config_option_update still emits normally
+      await session.send(text("check live update"));
+      await events.waitFor("turn.done");
+      expect(events.of("session.model")).toEqual([
+        { type: "session.model", model: "magpie/codex/gpt-6.1-pro", effort: "medium" },
+      ]);
+      await session.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("maps Goose read-only to chat mode when advertised and auto-denies edit/delete permissions in read-only ACP sessions", async () => {
+    const goose = requireAcpAgent("goose");
+    const gooseModesWithChat = JSON.stringify({
+      currentModeId: "approve",
+      availableModes: [
+        { id: "chat", name: "Chat" },
+        { id: "approve", name: "Approve" },
+        { id: "smart_approve", name: "Smart Approve" },
+        { id: "auto", name: "Auto" },
+      ],
+    });
+    const fx = fixtureEnv("goose", "fake-acp.mjs", {
+      FAKE_ACP_MODES_JSON: gooseModesWithChat,
+      FAKE_ACP_PERMISSION_KIND: "edit",
+    });
+    const session = await createAcpAdapter(goose, { env: fx.env }).start(
+      startOptions(fx.dir, { permissionMode: "read-only" }),
+    );
+    sessions.push(session);
+    expect(
+      fx.inbound().some((m) => m.method === "session/set_mode" && (m.params as { modeId?: string })?.modeId === "chat"),
+    ).toBe(true);
+
+    // Send a turn that requests an edit permission -> AcpSession auto-rejects cleanly without surfacing a permission_request popup!
+    const events = new EventLog(session);
+    await session.send(text("try editing in read-only"));
+    await events.waitFor("turn.done");
+    expect(events.of("permission.requested")).toEqual([]);
   });
 });

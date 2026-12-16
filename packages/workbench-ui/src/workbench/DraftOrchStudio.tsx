@@ -477,6 +477,14 @@ function SuiteTabPane({
     }
   }, [routingKey]);
 
+  const previewCacheRef = useRef<Record<string, SuitePreview>>({});
+  const prevCacheScopeRef = useRef<string>("");
+  const cacheScopeKey = `${routingKey}\0${workspaceId ?? ""}\0${parentExecutor ?? ""}`;
+  if (prevCacheScopeRef.current !== cacheScopeKey) {
+    prevCacheScopeRef.current = cacheScopeKey;
+    previewCacheRef.current = {};
+  }
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: refetch Host suite preview when capabilityRouting changes
   useEffect(() => {
     if (!expandedSuite || !hostClient?.previewSuite) {
@@ -484,6 +492,10 @@ function SuiteTabPane({
       return;
     }
     const targetSuite = expandedSuite;
+    if (previewCacheRef.current[targetSuite]) {
+      setPreviewLoadingSuite(null);
+      return;
+    }
     const controller = new AbortController();
     setPreviewLoadingSuite(targetSuite);
     void hostClient
@@ -497,6 +509,7 @@ function SuiteTabPane({
       )
       .then((res) => {
         if (!controller.signal.aborted) {
+          previewCacheRef.current = { ...previewCacheRef.current, [targetSuite]: res };
           setPreviewBySuite((prev) => ({ ...prev, [targetSuite]: res }));
           setPreviewLoadingSuite((cur) => (cur === targetSuite ? null : cur));
         }
@@ -1122,10 +1135,27 @@ export function SessionOrchStudio(p: SessionOrchStudioProps) {
   const [heightPulse, setHeightPulse] = useState(0);
   const [sel, setSel] = useState<DraftOrchSelection>(p.initialSelection);
   const [pinnedState, setPinnedState] = useState(p.workspaceDefault);
+  const commitSeqRef = useRef(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const prevBodyHeightRef = useRef<number | null>(null);
   const heightAnimRef = useRef<Animation | null>(null);
+
+  const initialSuite = p.initialSelection.suite;
+  const initialProfile = p.initialSelection.profile;
+  const initialLaunchMode = p.initialSelection.graphLaunchMode;
+  useEffect(() => {
+    setSel({
+      suite: initialSuite,
+      profile: initialProfile,
+      ...(initialLaunchMode ? { graphLaunchMode: initialLaunchMode } : {}),
+    });
+  }, [initialSuite, initialProfile, initialLaunchMode]);
+
+  const workspaceDefault = p.workspaceDefault;
+  useEffect(() => {
+    setPinnedState(workspaceDefault);
+  }, [workspaceDefault]);
 
   const captureBodyHeight = useCallback(() => {
     const body = bodyRef.current;
@@ -1202,53 +1232,90 @@ export function SessionOrchStudio(p: SessionOrchStudioProps) {
     setTab(next);
   };
 
-  const commitSelection = (next: DraftOrchSelection, haptic: "selection" | "light" = "selection") => {
+  const commitSelection = async (
+    next: DraftOrchSelection,
+    haptic: "selection" | "light" = "selection",
+  ): Promise<boolean> => {
     const prev = sel;
+    const seq = ++commitSeqRef.current;
     triggerHaptic(api?.platform, api?.ui, haptic);
     setSel(next);
-    const res = p.onChange(next);
-    if (res && typeof (res as Promise<unknown>).then === "function") {
-      void (res as Promise<string | null | void>).then(
-        (err) => {
-          if (typeof err === "string" && err) setSel(prev);
-        },
-        () => {
-          setSel(prev);
-        },
-      );
+    try {
+      const res = await p.onChange(next);
+      if (typeof res === "string" && res) {
+        if (commitSeqRef.current === seq) setSel(prev);
+        return false;
+      }
+      return true;
+    } catch {
+      if (commitSeqRef.current === seq) setSel(prev);
+      return false;
     }
   };
 
   const handleSelectSuite = (nextSuiteName: string | null) => {
-    if (nextSuiteName === sel.suite) return;
-    commitSelection(
-      applySuiteCascade({
-        current: sel,
-        nextSuiteName,
-        suites: p.suites,
-        profilesCatalog: p.profilesCatalog,
-        library: p.library,
-      }),
-    );
+    if (nextSuiteName === sel.suite) {
+      p.close();
+      return;
+    }
+    const cascaded = applySuiteCascade({
+      current: sel,
+      nextSuiteName,
+      suites: p.suites,
+      profilesCatalog: p.profilesCatalog,
+      library: p.library,
+    });
+    void commitSelection({
+      ...cascaded,
+      ...(sel.graphLaunchMode ? { graphLaunchMode: sel.graphLaunchMode } : {}),
+    });
+    p.close();
   };
 
   const handleSelectProfile = (nextProfileName: string | null) => {
-    commitSelection({
+    void commitSelection({
       suite: sel.suite,
       profile: nextProfileName,
+      ...(sel.graphLaunchMode ? { graphLaunchMode: sel.graphLaunchMode } : {}),
+    });
+    p.close();
+  };
+
+  const handleSelectLaunchMode = (nextMode: "direct" | "confirm") => {
+    if ((sel.graphLaunchMode ?? "direct") === nextMode) return;
+    void commitSelection({
+      suite: sel.suite,
+      profile: sel.profile,
+      graphLaunchMode: nextMode,
     });
   };
 
-  const handleSelectStarter = (suiteName: string, prompt: string) => {
+  const handleSelectStarter = async (suiteName: string, prompt: string) => {
     if (suiteName !== sel.suite) {
-      handleSelectSuite(suiteName);
+      const ok = await commitSelection(
+        applySuiteCascade({
+          current: sel,
+          nextSuiteName: suiteName,
+          suites: p.suites,
+          profilesCatalog: p.profilesCatalog,
+          library: p.library,
+        }),
+      );
+      if (!ok) return;
     }
     p.close();
     p.onSelectStarter?.(suiteName, prompt);
   };
 
   const handleReset = () => {
-    commitSelection({ suite: null, profile: null }, "light");
+    void commitSelection(
+      {
+        suite: null,
+        profile: null,
+        ...(sel.graphLaunchMode === "confirm" ? { graphLaunchMode: "direct" as const } : {}),
+      },
+      "light",
+    );
   };
 
   const matchesPinned = Boolean(
@@ -1341,6 +1408,34 @@ export function SessionOrchStudio(p: SessionOrchStudioProps) {
             onSelect={handleSelectProfile}
           />
         )}
+      </div>
+
+      <div className="orch-launch-mode-row">
+        <fieldset
+          className="orch-launch-seg"
+          aria-label={t("draft.orch.launchMode")}
+          data-active-index={sel.graphLaunchMode === "confirm" ? "1" : "0"}
+        >
+          <span className="orch-launch-seg-thumb" aria-hidden="true" />
+          <button
+            type="button"
+            aria-pressed={(sel.graphLaunchMode ?? "direct") === "direct"}
+            className={`orch-launch-seg-btn${(sel.graphLaunchMode ?? "direct") === "direct" ? " is-active" : ""}`}
+            onClick={() => handleSelectLaunchMode("direct")}
+          >
+            <Icon name="bolt" cls="xs" />
+            <span>{t("draft.orch.launchMode.direct")}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={sel.graphLaunchMode === "confirm"}
+            className={`orch-launch-seg-btn${sel.graphLaunchMode === "confirm" ? " is-active" : ""}`}
+            onClick={() => handleSelectLaunchMode("confirm")}
+          >
+            <Icon name="diagram" cls="xs" />
+            <span>{t("draft.orch.launchMode.confirm")}</span>
+          </button>
+        </fieldset>
       </div>
 
       <div className="orch-studio-foot">

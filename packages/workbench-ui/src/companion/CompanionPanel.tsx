@@ -59,6 +59,7 @@ import { useCompanionComposerListening, useCompanionGaze, useTurnCelebrate } fro
 import { formatShortDuration, turnStatusKey } from "./display-status.ts";
 import { openCompanionViewTab } from "./keys.ts";
 import {
+  rawCompanionId,
   toCompanionRef,
   useCompanionActions,
   useCompanionArtifacts,
@@ -751,9 +752,12 @@ function ActivityOverview({
                   key={del.delegationId}
                   delegation={del}
                   currentCompanionId={companion.companionId}
+                  currentHostId={companion.hostId}
+                  targets={targets}
                   variant="panel"
                   onReply={replyDelegation}
                   onCancel={cancelDelegation}
+                  onOpenArtifact={(relPath) => openFile(relPath, { companionId: companion.companionId })}
                 />
               ))}
               {pendingMemConflicts.map(({ runId, conflict }) => (
@@ -886,6 +890,7 @@ function ActivityOverview({
                   key={d.delegationId}
                   delegation={d}
                   currentCompanionId={companion.companionId}
+                  currentHostId={companion.hostId}
                   targets={targets}
                   variant="panel"
                   onReply={replyDelegation}
@@ -1211,8 +1216,13 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
 
   const openMatters = activeMatters.filter((m) => m.status === "active" || m.status === "blocked");
   const liveWorkers = workers.filter((w) => w.status === "running" || w.status === "queued" || w.status === "idle");
-  const outbound = delegations.filter((d) => d.fromCompanion.companionId === companion.companionId);
-  const inbound = delegations.filter((d) => d.toCompanion.companionId === companion.companionId);
+  const rawSelfId = rawCompanionId(companion.companionId);
+  const outbound = delegations.filter(
+    (d) => rawCompanionId(d.fromCompanion.companionId) === rawSelfId && d.fromCompanion.hostId === companion.hostId,
+  );
+  const inbound = delegations.filter(
+    (d) => rawCompanionId(d.toCompanion.companionId) === rawSelfId && d.toCompanion.hostId === companion.hostId,
+  );
 
   return (
     <div className="companion-activity">
@@ -1372,6 +1382,7 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
                   key={d.delegationId}
                   delegation={d}
                   currentCompanionId={companion.companionId}
+                  currentHostId={companion.hostId}
                   targets={targets}
                   variant="panel"
                   onReply={replyDelegation}
@@ -1397,6 +1408,7 @@ function CompanionWorkDelegationsPane({ companion }: { companion: CompanionSumma
                   key={d.delegationId}
                   delegation={d}
                   currentCompanionId={companion.companionId}
+                  currentHostId={companion.hostId}
                   targets={targets}
                   variant="panel"
                   onReply={replyDelegation}

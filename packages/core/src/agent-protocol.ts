@@ -809,6 +809,7 @@ export interface AgentSession {
       cwd: string;
       fromNativeTurnId?: string;
       fromNativeEntryId?: string;
+      fromTurnIndex?: number;
     },
   ): Promise<NativeRef>;
   close(): Promise<void>;

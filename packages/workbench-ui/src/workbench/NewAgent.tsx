@@ -8,7 +8,6 @@ import {
   builtinSkillsPoliciesEqual,
   type ExecutorBinding,
   type ExecutorBindingTarget,
-  type ExecutorId,
   type HostCredential,
   isAllBuiltinSkillsEnabled,
   isExecutorCompatibleWithProvider,
@@ -17,7 +16,6 @@ import {
   type ProfilePackage,
   rawExecutorKey,
   type SuitePackage,
-  type SuitePreview,
   unscopeIdentifier,
 } from "@ramulus/core";
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -220,7 +218,9 @@ export function NewAgentDraft({
   const suite = prefs.orchTouched ? (prefs.suite ?? null) : wsOrchDefault.suite;
   const profile = prefs.orchTouched ? (prefs.profile ?? null) : wsOrchDefault.profile;
   const autoSyncedReadOnlyRef = useRef(false);
-  if (prefs.perm !== "read-only") autoSyncedReadOnlyRef.current = false;
+  useEffect(() => {
+    if (prefs.perm !== "read-only") autoSyncedReadOnlyRef.current = false;
+  }, [prefs.perm]);
   const wrapRef = useRef<HTMLDivElement>(null);
   const openCreatedConversation = useCallback(
     (agentId: string) => {
@@ -285,56 +285,6 @@ export function NewAgentDraft({
     () => resolveSuiteChoices(suitesCatalog.data, library, profilesCatalog.data),
     [library, profilesCatalog.data, suitesCatalog.data],
   );
-  const activeSuiteForProfiles = useMemo(
-    () => (suite ? (suiteChoices.find((s) => s.name === suite) ?? null) : null),
-    [suite, suiteChoices],
-  );
-  const profileChoices = useMemo(
-    () =>
-      resolveProfileChoices({
-        activeSuite: activeSuiteForProfiles,
-        catalog: profilesCatalog.data,
-        library,
-      }),
-    [activeSuiteForProfiles, profilesCatalog.data, library],
-  );
-  const resolvedOrch = useMemo(
-    () =>
-      resolveDraftOrchState({
-        selection: { suite, profile },
-        suites: suiteChoices,
-        profiles: profileChoices,
-      }),
-    [suite, profile, suiteChoices, profileChoices],
-  );
-  const [activeSuitePreview, setActiveSuitePreview] = useState<SuitePreview | null>(null);
-  const activeSuiteName = resolvedOrch.activeSuite?.name ?? null;
-  const routingPreviewKey = JSON.stringify(librarySettings?.capabilityRouting ?? null);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch Host suite preview when capabilityRouting changes
-  useEffect(() => {
-    if (!activeSuiteName || hidden || !hostStore.client.previewSuite) {
-      setActiveSuitePreview(null);
-      return;
-    }
-    const controller = new AbortController();
-    void hostStore.client
-      .previewSuite(
-        activeSuiteName,
-        {
-          ...(ws?.id ? { workspaceId: ws.id } : {}),
-          ...(prefs.executor ? { parentExecutor: prefs.executor as ExecutorId } : {}),
-        },
-        controller.signal,
-      )
-      .then((res) => {
-        if (!controller.signal.aborted) setActiveSuitePreview(res);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setActiveSuitePreview(null);
-      });
-    return () => controller.abort();
-  }, [activeSuiteName, hidden, hostStore.client, ws?.id, prefs.executor, routingPreviewKey]);
 
   const permissionPrefs = useHostPermissionPrefs(ws?.id ?? wsId);
   const draftPermission = resolvePermission({
@@ -1169,6 +1119,7 @@ export function NewAgentDraft({
           <DraftOrchBar
             suite={suite}
             profile={profile}
+            graphLaunchMode={prefs.graphLaunchMode}
             suitesCatalog={suitesCatalog.data}
             suitesLoading={suitesCatalog.loading}
             profilesCatalog={profilesCatalog.data}
@@ -1176,16 +1127,20 @@ export function NewAgentDraft({
             library={library}
             workspaceId={ws.id}
             parentExecutor={prefs.executor}
-            activeSuitePreview={activeSuitePreview}
             extra={extraAux}
             disabled={!!pending || !!waitingRunId}
             workspaceDefault={wsOrchDefault}
             onPinWorkspaceDefault={pinOrch}
             onClearWorkspaceDefault={clearOrchPin}
             onSelectStarter={(_suiteName, prompt) => {
-              api.ui.getState().set((s) => ({
-                drafts: { ...s.drafts, [tabKey]: prompt },
-              }));
+              api.ui.getState().set((s) => {
+                const draftTokens = { ...s.draftTokens };
+                delete draftTokens[tabKey];
+                return {
+                  drafts: { ...s.drafts, [tabKey]: prompt },
+                  draftTokens,
+                };
+              });
               focusNewComposer();
             }}
             onChange={(next) => {
@@ -1220,6 +1175,7 @@ export function NewAgentDraft({
                       ...cur,
                       suite: next.suite,
                       profile: next.profile,
+                      ...(next.graphLaunchMode ? { graphLaunchMode: next.graphLaunchMode } : {}),
                       perm: nextPerm,
                       orchTouched: true,
                     },
@@ -1327,6 +1283,7 @@ export function NewAgentDraft({
         ...(r.carriedContext ? { carriedContext: r.carriedContext } : {}),
         ...(suite ? { suite } : {}),
         ...(profile ? { profile } : {}),
+        ...(prefs.graphLaunchMode === "confirm" ? { graphLaunchMode: "confirm" as const } : {}),
         ...(!isAllBuiltinSkillsEnabled(effectiveBuiltinSkills) || prefs.builtinSkills
           ? { builtinSkills: effectiveBuiltinSkills }
           : {}),

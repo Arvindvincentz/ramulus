@@ -3488,4 +3488,433 @@ describe("store", () => {
     await waitForState(store, (s) => s.gitCloneProgress?.["op-1"]?.phase === "completed");
     expect(findGitCloneProgress(store.getState().gitCloneProgress, "cmd-1")?.workspaceId).toBe("w-new");
   });
+
+  it("backfills missing assignment reports in background without aborting SSE, invalidates orchestration caches accurately, and applies optimistic agent.switchExecutor overlay", async () => {
+    const stream = eventStream();
+    let sseOpens = 0;
+    const reportFetches: string[] = [];
+    let releaseSwitch!: () => void;
+    let rejectSwitch = false;
+
+    const fetchedReport = {
+      id: "rep-99",
+      coordinationId: null,
+      assignmentId: "asgn-bg",
+      agentId: "a1",
+      turnId: null,
+      status: "done" as const,
+      summary: "Backfilled report summary",
+      findings: [],
+      artifacts: [],
+      nextAction: null,
+      createdAt: 500,
+    };
+
+    const store = makeStore(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json(snapshot);
+      if (url.pathname === "/api/events") {
+        sseOpens++;
+        return stream.response();
+      }
+      if (url.pathname === "/api/orchestration/reports") {
+        const rid = url.searchParams.get("reportId") ?? "";
+        reportFetches.push(rid);
+        return Response.json(rid === "rep-99" ? [fetchedReport] : []);
+      }
+      if (url.pathname === "/api/commands") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { commandId: string; type: string };
+        await new Promise<void>((r) => {
+          releaseSwitch = r;
+        });
+        if (rejectSwitch) {
+          return Response.json({
+            commandId: body.commandId,
+            status: "rejected",
+            result: null,
+            error: { code: "busy", message: "agent busy" },
+            at: 20,
+          });
+        }
+        return Response.json({
+          commandId: body.commandId,
+          status: "accepted",
+          result: { agentId: "a1" },
+          error: null,
+          at: 20,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+    expect(sseOpens).toBe(1);
+
+    // 1. assignment.upserted with unknown latestReportId applies immediately and fetches report in background without aborting SSE
+    stream.send({
+      seq: 4,
+      type: "assignment.upserted",
+      assignment: {
+        id: "asgn-bg",
+        coordinationId: "coord-bg",
+        suiteName: null,
+        suiteDigest: null,
+        rootAgent: { hostId: snapshot.host.id, dataEpoch: "e1", agentId: "a1", workspaceId: "w1" },
+        parentAssignmentId: null,
+        fromAgent: { hostId: snapshot.host.id, dataEpoch: "e1", agentId: "a1", workspaceId: "w1" },
+        toAgent: { hostId: snapshot.host.id, dataEpoch: "e1", agentId: "a-child", workspaceId: "w1" },
+        targetHostId: snapshot.host.id,
+        targetWorkspaceId: "w1",
+        scope: "same-workspace",
+        depth: 1,
+        title: "Background worker",
+        profile: null,
+        executor: "codex",
+        model: null,
+        effort: null,
+        dependsOn: [],
+        gate: "auto",
+        context: {
+          objective: "Work",
+          background: "",
+          decisions: [],
+          constraints: [],
+          acceptanceCriteria: [],
+          refs: [],
+        },
+        status: "completed",
+        runId: null,
+        latestReportId: "rep-99",
+        hasExplicitReport: true,
+        dispatchCommandId: null,
+        reason: null,
+        createdAt: 1,
+        updatedAt: 2,
+        completedAt: 2,
+      },
+    });
+    await waitForState(store, (s) => s.reports?.some((r) => r.id === "rep-99") ?? false);
+    expect(sseOpens).toBe(1);
+    expect(reportFetches).toEqual(["rep-99"]);
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-bg")?.latestReportId).toBe("rep-99");
+
+    // 2. item.removed invalidates agentContextDetail:<agentId>
+    store.resources.prime("agentContextDetail:a1", { ok: true }, { staleTimeMs: 60_000 });
+    stream.send({ seq: 5, type: "item.removed", agentId: "a1", itemId: "item-1" });
+    await waitForState(store, (s) => s.seq === 5);
+    expect(store.resources.peek("agentContextDetail:a1")?.stale).toBe(true);
+
+    // 3. report.created & crossQuestion.upserted with coordinationId: null resolve coordinationId via assignmentId
+    store.resources.prime("graphDag:coord-bg", { v: 1 }, { staleTimeMs: 60_000 });
+    stream.send({ seq: 6, type: "report.created", report: fetchedReport });
+    await waitForState(store, (s) => s.seq === 6);
+    expect(store.resources.peek("graphDag:coord-bg")?.stale).toBe(true);
+
+    store.resources.prime("graphDag:coord-bg", { v: 2 }, { staleTimeMs: 60_000 });
+    stream.send({
+      seq: 7,
+      type: "crossQuestion.upserted",
+      question: {
+        id: "q-bg",
+        coordinationId: null,
+        assignmentId: "asgn-bg",
+        fromAgent: { hostId: snapshot.host.id, dataEpoch: "e1", agentId: "a-child", workspaceId: "w1" },
+        toAgent: { hostId: snapshot.host.id, dataEpoch: "e1", agentId: "a1", workspaceId: "w1" },
+        question: "Need decision?",
+        options: [],
+        blocking: true,
+        status: "open",
+        reply: null,
+        repliedBy: null,
+        createdAt: 600,
+        answeredAt: null,
+      },
+    });
+    await waitForState(store, (s) => s.seq === 7);
+    expect(store.resources.peek("graphDag:coord-bg")?.stale).toBe(true);
+
+    // 4. agent.upserted invalidates graphDag for fromAgent/rootAgent/coordinationId and non-metadata fields (compacting, poolLease, etc.)
+    store.resources.prime("graphDag:coord-bg", { v: 3 }, { staleTimeMs: 60_000 });
+    store.resources.prime("agentContext:a1", { v: 1 }, { staleTimeMs: 60_000 });
+    stream.send({ seq: 8, type: "agent.upserted", agent: { ...agent, compacting: true } });
+    await waitForState(store, (s) => s.seq === 8);
+    expect(store.resources.peek("agentContext:a1")?.stale).toBe(true);
+    expect(store.resources.peek("graphDag:coord-bg")?.stale).toBe(true);
+
+    // 5. Optimistic overlay for agent.switchExecutor updates executor/model/effort immediately and rolls back on rejection
+    rejectSwitch = true;
+    const switchPromise = store.command("agent.switchExecutor", {
+      agentId: "a1",
+      executor: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+    });
+    expect(store.getState().agents.find((a) => a.id === "a1")).toMatchObject({
+      executor: "claude",
+      model: "claude-sonnet-4-6",
+      effort: "high",
+    });
+    releaseSwitch();
+    await switchPromise;
+    expect(store.getState().agents.find((a) => a.id === "a1")?.executor).toBe(agent.executor);
+
+    // 6. Optimistic revert restores fromExecutor/fromModel/fromEffort and clears pendingExecutorSwitch immediately
+    stream.send({
+      seq: 9,
+      type: "agent.upserted",
+      agent: {
+        ...agent,
+        executor: "claude",
+        model: "claude-sonnet-4-6",
+        effort: "high",
+        pendingExecutorSwitch: {
+          fromExecutor: "codex",
+          fromModel: "gpt-5.4",
+          fromEffort: "medium",
+          fromPermissionMode: "auto",
+          fromNativeRef: null,
+          itemId: "item-sw-1",
+          createdAt: 900,
+        },
+      },
+    });
+    await waitForState(store, (s) => s.seq === 9);
+    rejectSwitch = false;
+    const revertPromise = store.command("agent.switchExecutor", { agentId: "a1", revert: true });
+    expect(store.getState().agents.find((a) => a.id === "a1")).toMatchObject({
+      executor: "codex",
+      model: "gpt-5.4",
+      effort: "medium",
+      pendingExecutorSwitch: null,
+    });
+    releaseSwitch();
+    await revertPromise;
+  });
+
+  it("re-fires warmAgent immediately when executor or nativeRef changes instead of throttling for 30s", async () => {
+    const stream = eventStream();
+    const baseAgent = {
+      ...agent,
+      executor: "claude",
+      nativeRef: { executor: "claude", nativeId: "claude-sess-1" },
+    };
+    const initialSnap = { ...snapshot, seq: 1, agents: [baseAgent] };
+    const warmCalls: string[] = [];
+    const store = makeStore(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json(initialSnap);
+      if (url.pathname === "/api/events") return stream.response();
+      const prewarmMatch = /^\/api\/agents\/([^/]+)\/warm$/.exec(url.pathname);
+      if (prewarmMatch) {
+        warmCalls.push(prewarmMatch[1]!);
+        return Response.json({ status: "warming" }, { status: 202 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+
+    // 1. Duplicate warm for same (agentId, executor, nativeId) is throttled within 30s
+    store.warmAgent?.("a1");
+    store.warmAgent?.("a1");
+    await vi.waitFor(() => expect(warmCalls).toEqual(["a1"]));
+
+    // 2. Switching to another resumable executor (codex) bypasses throttle immediately
+    stream.send({
+      seq: 2,
+      type: "agent.upserted",
+      agent: { ...baseAgent, executor: "codex", nativeRef: { executor: "codex", nativeId: "codex-sess-1" } },
+    });
+    await waitForState(store, (s) => s.seq === 2);
+    store.warmAgent?.("a1");
+    await vi.waitFor(() => expect(warmCalls).toEqual(["a1", "a1"]));
+
+    // 3. Reverting back to claude (same nativeId as step 1, within 30s!) also bypasses throttle because Host closed claude on switch
+    stream.send({
+      seq: 3,
+      type: "agent.upserted",
+      agent: baseAgent,
+    });
+    await waitForState(store, (s) => s.seq === 3);
+    store.warmAgent?.("a1");
+    store.warmAgent?.("a1");
+    await vi.waitFor(() => expect(warmCalls).toEqual(["a1", "a1", "a1"]));
+  });
+
+  it("applies optimistic overlay for agent.carriedContext.update skipContext and rolls back on rejection", async () => {
+    const stream = eventStream();
+    let releaseCmd!: () => void;
+    const pendingAgent = {
+      ...agent,
+      pendingExecutorSwitch: {
+        fromExecutor: "codex",
+        fromModel: "gpt-5.4",
+        fromEffort: "medium",
+        fromPermissionMode: "auto" as const,
+        fromNativeRef: null,
+        itemId: "item-ctx-1",
+        createdAt: 100,
+        skipContext: false,
+      },
+    };
+    const initialSnap = { ...snapshot, seq: 1, agents: [pendingAgent] };
+    const store = makeStore(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json(initialSnap);
+      if (url.pathname === "/api/events") return stream.response();
+      if (url.pathname === "/api/commands") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { commandId: string };
+        await new Promise<void>((r) => {
+          releaseCmd = r;
+        });
+        return Response.json({
+          commandId: body.commandId,
+          status: "rejected",
+          result: null,
+          error: { code: "conflict", message: "stale" },
+          at: 200,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+
+    const p = store.command("agent.carriedContext.update", {
+      agentId: "a1",
+      itemId: "item-ctx-1",
+      skipContext: true,
+    });
+    expect(store.getState().agents.find((a) => a.id === "a1")?.pendingExecutorSwitch?.skipContext).toBe(true);
+    releaseCmd();
+    await p;
+    expect(store.getState().agents.find((a) => a.id === "a1")?.pendingExecutorSwitch?.skipContext).toBe(false);
+  });
+
+  it("applies reversible optimistic overlays for assignment.approve, assignment.cancel (cascade), and agent.reply", async () => {
+    const stream = eventStream();
+    const releases: Array<() => void> = [];
+    const asgnA = {
+      id: "asgn-a",
+      coordinationId: "cord-1",
+      suiteName: null,
+      suiteDigest: null,
+      rootAgent: { hostId: "h1", dataEpoch: "ep1", agentId: "a1", workspaceId: "w1" },
+      parentAssignmentId: null,
+      fromAgent: { hostId: "h1", dataEpoch: "ep1", agentId: "a1", workspaceId: "w1" },
+      toAgent: null,
+      targetHostId: "h1",
+      targetWorkspaceId: "w1",
+      scope: "same-workspace" as const,
+      depth: 1,
+      title: "Gated A",
+      profile: null,
+      executor: "codex",
+      model: null,
+      effort: null,
+      dependsOn: [],
+      gate: "human" as const,
+      context: { objective: "A", background: "", decisions: [], constraints: [], acceptanceCriteria: [], refs: [] },
+      status: "pending_gate" as const,
+      runId: null,
+      latestReportId: null,
+      hasExplicitReport: false,
+      dispatchCommandId: null,
+      reason: null,
+      createdAt: 1,
+      updatedAt: 1,
+      completedAt: null,
+    };
+    const asgnB = {
+      ...asgnA,
+      id: "asgn-b",
+      title: "Downstream B",
+      dependsOn: ["asgn-a"],
+      gate: "auto" as const,
+      status: "pending_deps" as const,
+    };
+    const xq = {
+      id: "xq-1",
+      coordinationId: "cord-1",
+      assignmentId: "asgn-a",
+      fromAgent: { hostId: "h1", dataEpoch: "ep1", agentId: "a2", workspaceId: "w1" },
+      toAgent: { hostId: "h1", dataEpoch: "ep1", agentId: "a1", workspaceId: "w1" },
+      question: "Proceed?",
+      options: ["Yes", "No"],
+      blocking: true,
+      status: "open" as const,
+      reply: null,
+      repliedBy: null,
+      createdAt: 1,
+      answeredAt: null,
+    };
+    const initialSnap = { ...snapshot, seq: 1, assignments: [asgnA, asgnB], crossQuestions: [xq] };
+    const store = makeStore(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/snapshot") return Response.json(initialSnap);
+      if (url.pathname === "/api/events") return stream.response();
+      if (url.pathname === "/api/commands") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { commandId: string };
+        await new Promise<void>((r) => releases.push(r));
+        return Response.json({
+          commandId: body.commandId,
+          status: "rejected",
+          result: null,
+          error: { code: "conflict", message: "rejected" },
+          at: 200,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    await waitForState(store, (s) => s.connection === "live");
+
+    // 1. assignment.approve flips pending_gate -> queued immediately, rolls back on rejection
+    const p1 = store.command("assignment.approve", { assignmentId: "asgn-a" });
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-a")?.status).toBe("queued");
+    releases.shift()?.();
+    await p1;
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-a")?.status).toBe("pending_gate");
+
+    // 2. assignment.cancel cascade marks both root and downstream cancelled immediately, rolls back on rejection
+    const p2 = store.command("assignment.cancel", { assignmentId: "asgn-a", cascade: true });
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-a")?.status).toBe("cancelled");
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-b")?.status).toBe("cancelled");
+    releases.shift()?.();
+    await p2;
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-b")?.status).toBe("pending_deps");
+
+    // 3. agent.reply marks crossQuestion answered immediately, rolls back on rejection
+    const p3 = store.command("agent.reply", { questionId: "xq-1", reply: "Yes" });
+    expect(store.getState().crossQuestions?.find((q) => q.id === "xq-1")).toMatchObject({
+      status: "answered",
+      reply: "Yes",
+    });
+    releases.shift()?.();
+    await p3;
+    expect(store.getState().crossQuestions?.find((q) => q.id === "xq-1")).toMatchObject({
+      status: "open",
+      reply: null,
+    });
+
+    // 4. assignment.launchGraph flips pending_gate nodes in coordination -> queued immediately, rolls back on rejection
+    const p4 = store.command("assignment.launchGraph", { coordinationId: "cord-1" });
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-a")?.status).toBe("queued");
+    releases.shift()?.();
+    await p4;
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-a")?.status).toBe("pending_gate");
+
+    // 5. assignment.update patches title/dependsOn optimistically and rolls back cleanly on rejection
+    const p5 = store.command("assignment.update", {
+      assignmentId: "asgn-b",
+      title: "Renamed downstream",
+      dependsOn: [],
+    });
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-b")).toMatchObject({
+      title: "Renamed downstream",
+      dependsOn: [],
+    });
+    releases.shift()?.();
+    await p5;
+    expect(store.getState().assignments?.find((a) => a.id === "asgn-b")).toMatchObject({
+      title: "Downstream B",
+      dependsOn: ["asgn-a"],
+    });
+  });
 });

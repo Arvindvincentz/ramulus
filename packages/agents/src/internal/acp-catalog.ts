@@ -5,6 +5,7 @@ import type { SessionConfigOption } from "@agentclientprotocol/sdk";
 import { type ModelOption, normalizeCanonicalEfforts, splitFastEffortToken } from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
 import { arr, type JsonObject, obj, str } from "./json.ts";
+import { clampCanonicalEffort } from "./model-match.ts";
 
 export type SelectConfigOption = Extract<SessionConfigOption, { type: "select" }>;
 export type BooleanConfigOption = Extract<SessionConfigOption, { type: "boolean" }>;
@@ -165,9 +166,10 @@ export function nativeEffortValue(option: SelectConfigOption, effort: string, fa
     effort: hasGraded && c.effort === "on" ? "auto" : c.effort,
   }));
   const hasFastVariants = choices.some((c) => c.fast);
+  const hasAuto = choices.some((c) => c.effort === "auto");
   const req = parseWireChoice(effort);
   const wantFast = fast !== undefined ? fast : req.fast;
-  const wantEffort = hasGraded && req.effort === "on" ? "auto" : req.effort;
+  const wantEffort = hasGraded && hasAuto && req.effort === "on" ? "auto" : req.effort;
 
   if (wantFast && hasFastVariants) {
     const exactFast = choices.find((c) => c.effort === wantEffort && c.fast);
@@ -182,6 +184,16 @@ export function nativeEffortValue(option: SelectConfigOption, effort: string, fa
         fastChoices.find((c) => c.effort === "high") ??
         fastChoices[0];
       if (preferred) return preferred.raw;
+    } else {
+      const fastChoices = choices.filter((c) => c.fast);
+      const clampedFastEffort = clampCanonicalEffort(
+        wantEffort,
+        fastChoices.map((c) => c.effort),
+      );
+      if (clampedFastEffort) {
+        const hit = fastChoices.find((c) => c.effort === clampedFastEffort);
+        if (hit) return hit.raw;
+      }
     }
   }
 
@@ -190,6 +202,24 @@ export function nativeEffortValue(option: SelectConfigOption, effort: string, fa
 
   const exactRaw = choices.find((c) => c.raw === effort);
   if (exactRaw) return exactRaw.raw;
+
+  // Clamping: when an exact canonical effort isn't offered by this model's thinking selector,
+  // clamp to the nearest supported canonical effort rank (or keep current default for `"auto"`).
+  if (wantEffort === "auto") {
+    if (choices.some((c) => c.raw === option.currentValue)) return option.currentValue;
+    return (choices.find((c) => !c.fast) ?? choices[0])?.raw ?? effort;
+  }
+
+  const baseChoices = choices.filter((c) => !c.fast);
+  const pool = baseChoices.length > 0 ? baseChoices : choices;
+  const clampedEffort = clampCanonicalEffort(
+    wantEffort,
+    pool.map((c) => c.effort),
+  );
+  if (clampedEffort) {
+    const hit = pool.find((c) => c.effort === clampedEffort);
+    if (hit) return hit.raw;
+  }
 
   return effort;
 }

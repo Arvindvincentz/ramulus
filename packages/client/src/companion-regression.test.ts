@@ -1010,6 +1010,18 @@ describe("Gate 2 Regression: HostDirectory client_relay edge cases", () => {
     };
   }
 
+  it("classifies local vs client_relay accurately from a secondary originHostId in delegationTargets(originHostId)", async () => {
+    const ctx = await setupThreeHosts({ allowCrossA: true, allowCrossB: true });
+    const fromB = await ctx.dir.client.companion!.delegationTargets("host-b");
+    const targetB = fromB.find((t) => t.hostId === "host-b");
+    const targetA = fromB.find((t) => t.hostId === "host-a");
+    const targetC = fromB.find((t) => t.hostId === "host-c");
+    expect(targetB).toMatchObject({ local: true, transportMode: "local", eligible: true });
+    expect(targetA).toMatchObject({ local: false, transportMode: "client_relay", eligible: true });
+    expect(targetC).toMatchObject({ local: false, transportMode: "client_relay", eligible: true });
+    ctx.dir.dispose!();
+  });
+
   it("blocks client_relay and excludes target when target Host lacks 'companion' grant capability", async () => {
     const ctx = await setupThreeHosts({ bCapabilities: ["read"] });
     const targets = await ctx.dir.client.companion!.delegationTargets();

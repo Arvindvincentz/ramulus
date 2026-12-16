@@ -3,16 +3,26 @@
 // structured AgentReport findings/artifacts with workspace-aware jumps, and live actions.
 import "./orchestration-cards.css";
 import { type CrossAgentQuestion, contextRefToRamulusUri, shortenIdentifier, unscopeIdentifier } from "@ramulus/core";
-import { useMemo, useState } from "react";
-import { useConversation, useHostStore, useHostTree } from "../host.tsx";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
-import { ExecLogo, Icon } from "../icons.tsx";
+import { ExecLogo, ExecMark, Icon } from "../icons.tsx";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
+import { copyClientText } from "../platform-io.ts";
 import { openPairRemoteHostDialog } from "../settings/host/HostConnections.tsx";
 import { useShell } from "../shell/context.ts";
 import { archetypeIcon, archetypeLabel, routingSourceLabel } from "./draft-orch-model.ts";
 import { EntityIdChip, SessionIdBadge } from "./EntityIdChip.tsx";
+import {
+  canBeDependencySource,
+  computeValidConnectTargets,
+  computeValidUpstreamCandidates,
+  GraphNodeInlineEditor,
+  isEditableUnlaunchedNode,
+  type UpdateGraphNodeInput,
+} from "./GraphEditorControls.tsx";
 import { formatCompactDuration } from "./labels.ts";
+import { localizePermissionOption } from "./model/approval-guidance.ts";
 import type { DisplayGraphStatus, EnrichedGraph, EnrichedGraphNode } from "./model/delegation-graph.ts";
 import { parsePathWithLocation } from "./rich/workspace-href.ts";
 import { useNow } from "./use-now.ts";
@@ -28,14 +38,18 @@ function withUniqueKeys<T>(items: readonly T[], baseKey: (item: T) => string): A
   });
 }
 
-export function graphStatusLabel(t: ReturnType<typeof useT>, status: DisplayGraphStatus): string {
+export function graphStatusLabel(
+  t: ReturnType<typeof useT>,
+  status: DisplayGraphStatus,
+  graphConfirmGate?: boolean,
+): string {
   switch (status) {
     case "pending_deps":
       return t("orch.status.pending_deps");
     case "queued":
       return t("orch.status.queued");
     case "pending_gate":
-      return t("orch.status.pending_gate");
+      return graphConfirmGate ? t("orch.status.awaitingConfirm") : t("orch.status.pending_gate");
     case "running":
       return t("orch.status.running");
     case "awaiting_approval":
@@ -97,34 +111,62 @@ export interface GraphInspectorActions {
   onOpenFile: (wsId: string, path: string, line?: number) => void;
   onOpenDiff: (wsId: string, path: string) => void;
   onCompareWorktree?: ((baseWsId: string, targetWsId: string) => void) | undefined;
+  onDeliverWorktree?: ((targetWsId: string) => void) | undefined;
   onOpenWorkspace?: ((wsId: string) => void) | undefined;
   onOpenLink?: ((url: string) => void) | undefined;
   onApproveGate: (assignmentId: string) => void;
   onReconcile: (assignmentId: string) => void;
-  onRetry: (assignmentId: string) => void;
-  onCancel: (assignmentId: string) => void;
-  onReplyQuestion: (questionId: string, reply: string) => Promise<void>;
+  onRetry: (assignmentId: string, opts?: { executor?: string }) => void;
+  onCancel: (assignmentId: string, opts?: { cascade?: boolean }) => void;
+  onUpdateNode?: ((input: UpdateGraphNodeInput) => Promise<boolean>) | undefined;
+  onConnectDependency?: ((sourceAsgnId: string, targetAsgnId: string) => Promise<void>) | undefined;
+  onDisconnectDependency?: ((sourceAsgnId: string, targetAsgnId: string) => Promise<void>) | undefined;
+  onOpenAddDownstream?: ((anchor: HTMLElement, sourceAsgnId: string) => void) | undefined;
+  onStartConnect?: ((sourceNodeId: string) => void) | undefined;
+  onReplyQuestion: (questionId: string, reply: string) => Promise<boolean | void>;
   onAnswerPermission?: ((agentId: string, requestId: string, optionId: string) => Promise<void>) | undefined;
+  onAnswerQuestion?:
+    | ((agentId: string, requestId: string, answers: Record<string, string[]>) => Promise<void>)
+    | undefined;
   onReconnectPeer?: ((hostId: string) => Promise<void>) | undefined;
 }
 
 /** Action button cluster shared across Inspector modes and List cards. */
 export function GraphNodeActions({
   item,
+  graph,
   rootWorkspaceId,
   actions,
   size = "xs",
+  compact = false,
 }: {
   item: EnrichedGraphNode;
+  graph?: EnrichedGraph | undefined;
   rootWorkspaceId: string | null;
   actions: GraphInspectorActions;
   size?: "xs" | "sm";
+  compact?: boolean;
 }) {
+  const api = useShell();
   const t = useT();
+  const executors = useVisibleHostTree((s) => s.executors);
+  const readyExecutors = useMemo(
+    () => executors.filter((e) => e.readiness.status === "ready" || e.readiness.status === "partial"),
+    [executors],
+  );
   const { node, displayStatus, assignment } = item;
   const asgnId = node.assignmentId;
   const busy = actions.busyAction !== null;
 
+  const isConfirmGate = Boolean(assignment?.graphConfirmGate || node.graphConfirmGate);
+  const isUnlaunchedDraft = isEditableUnlaunchedNode(item);
+  const canConnect = Boolean(
+    graph &&
+      actions.onStartConnect &&
+      canBeDependencySource(item) &&
+      asgnId &&
+      computeValidConnectTargets(graph, item.id).size > 0,
+  );
   const canApprove = displayStatus === "pending_gate" && Boolean(asgnId);
   const canReconcile = (displayStatus === "unknown" || displayStatus === "partial") && Boolean(asgnId);
   const canRetry =
@@ -132,7 +174,8 @@ export function GraphNodeActions({
     (displayStatus === "failed" ||
       displayStatus === "cancelled" ||
       displayStatus === "unknown" ||
-      displayStatus === "partial");
+      displayStatus === "partial" ||
+      displayStatus === "blocked");
   const canCancel =
     Boolean(asgnId) &&
     (displayStatus === "running" ||
@@ -148,6 +191,11 @@ export function GraphNodeActions({
     Boolean(rootWorkspaceId) &&
     Boolean(node.workspaceId) &&
     rootWorkspaceId !== node.workspaceId;
+  const canDeliverWt =
+    node.scope === "sibling-worktree" &&
+    Boolean(actions.onDeliverWorktree) &&
+    Boolean(node.workspaceId) &&
+    (displayStatus === "completed" || displayStatus === "partial");
 
   const openIsPrimary =
     !canApprove && !canReconcile && (displayStatus === "awaiting_approval" || displayStatus === "awaiting_question");
@@ -161,8 +209,12 @@ export function GraphNodeActions({
           disabled={busy || !actions.live}
           onClick={() => actions.onApproveGate(asgnId)}
         >
-          {actions.busyAction === `approve:${asgnId}` ? <span className="spin" /> : <Icon name="check" cls="xs" />}
-          <span>{t("orch.approveGate")}</span>
+          {actions.busyAction === `approve:${asgnId}` ? (
+            <span className="spin" />
+          ) : (
+            <Icon name={isConfirmGate ? "play" : "check"} cls="xs" />
+          )}
+          <span>{isConfirmGate ? t("orch.runNode") : t("orch.approveGate")}</span>
         </button>
       ) : null}
 
@@ -179,15 +231,39 @@ export function GraphNodeActions({
       ) : null}
 
       {canRetry && asgnId ? (
-        <button
-          type="button"
-          className={`btn ${size}${displayStatus === "failed" || displayStatus === "cancelled" ? " primary" : ""}`}
-          disabled={busy || !actions.live}
-          onClick={() => actions.onRetry(asgnId)}
-        >
-          {actions.busyAction === `retry:${asgnId}` ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
-          <span>{t("orch.retry")}</span>
-        </button>
+        <>
+          <button
+            type="button"
+            className={`btn ${size}${displayStatus === "failed" || displayStatus === "cancelled" ? " primary" : ""}`}
+            disabled={busy || !actions.live}
+            onClick={() => actions.onRetry(asgnId)}
+          >
+            {actions.busyAction === `retry:${asgnId}` ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
+            <span>{t("orch.retry")}</span>
+          </button>
+          {readyExecutors.length >= 2 ? (
+            <button
+              type="button"
+              className={`btn ${size} ghost`}
+              disabled={busy || !actions.live}
+              aria-haspopup="menu"
+              onClick={(e) => {
+                api.overlays.menu(
+                  e.currentTarget,
+                  readyExecutors.map((ex) => ({
+                    label: ex.name,
+                    mark: <ExecMark executor={ex.id} />,
+                    checked: ex.id === (assignment?.executor ?? node.executor),
+                    run: () => actions.onRetry(asgnId, { executor: ex.id }),
+                  })),
+                );
+              }}
+            >
+              <span>{t("orch.retryWith")}</span>
+              <Icon name="down" cls="xs" />
+            </button>
+          ) : null}
+        </>
       ) : null}
 
       {canCompareWt && rootWorkspaceId ? (
@@ -201,22 +277,91 @@ export function GraphNodeActions({
         </button>
       ) : null}
 
-      {canCancel && asgnId ? (
+      {canDeliverWt ? (
         <button
           type="button"
-          className={`btn ${size} ghost orch-cancel-btn`}
-          disabled={busy || !actions.live}
-          onClick={() => actions.onCancel(asgnId)}
+          className={`btn ${size} ghost`}
+          onClick={() => actions.onDeliverWorktree?.(node.workspaceId)}
         >
-          {actions.busyAction === `cancel:${asgnId}` ? <span className="spin" /> : <Icon name="stop" cls="xs" />}
-          <span>{t("orch.cancelTask")}</span>
+          <Icon name="commit" cls="xs" />
+          <span>{t("orch.inline.deliver")}</span>
         </button>
+      ) : null}
+
+      {canConnect ? (
+        <button
+          type="button"
+          className={`btn ${size} ghost`}
+          disabled={busy || !actions.live}
+          onClick={() => actions.onStartConnect?.(item.id)}
+        >
+          <Icon name="link" cls="xs" />
+          <span>{t("graph.connectNode")}</span>
+        </button>
+      ) : null}
+
+      {canBeDependencySource(item) && asgnId && actions.onOpenAddDownstream ? (
+        <button
+          type="button"
+          className={`btn ${size} ghost`}
+          disabled={busy || !actions.live}
+          onClick={(e) => actions.onOpenAddDownstream?.(e.currentTarget, asgnId)}
+        >
+          <Icon name="plus" cls="xs" />
+          <span>{compact ? t("graph.addDownstreamShort") : t("graph.addDownstream")}</span>
+        </button>
+      ) : null}
+
+      {canCancel && asgnId ? (
+        <>
+          {compact && isUnlaunchedDraft ? (
+            <button
+              type="button"
+              className="ibtn sm orch-cancel-btn graph-act-trail"
+              aria-label={t("orch.removeTask")}
+              data-tip={t("orch.removeTask")}
+              disabled={busy || !actions.live}
+              onClick={() => actions.onCancel(asgnId)}
+            >
+              {actions.busyAction === `cancel:${asgnId}` ? <span className="spin" /> : <Icon name="trash" cls="xs" />}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`btn ${size} ghost orch-cancel-btn`}
+              disabled={busy || !actions.live}
+              onClick={() => actions.onCancel(asgnId)}
+            >
+              {actions.busyAction === `cancel:${asgnId}` ? (
+                <span className="spin" />
+              ) : (
+                <Icon name={isUnlaunchedDraft ? "x" : "stop"} cls="xs" />
+              )}
+              <span>{isUnlaunchedDraft ? t("orch.removeTask") : t("orch.cancelTask")}</span>
+            </button>
+          )}
+          {!isUnlaunchedDraft && item.dependentIds.length > 0 ? (
+            <button
+              type="button"
+              className={`btn ${size} ghost orch-cancel-btn`}
+              disabled={busy || !actions.live}
+              onClick={() => actions.onCancel(asgnId, { cascade: true })}
+            >
+              <span>{t("orch.cancelCascade")}</span>
+            </button>
+          ) : null}
+        </>
       ) : null}
 
       {node.agentId ? (
         <button
           type="button"
           className={`btn ${size}${openIsPrimary ? " primary" : ""}`}
+          onPointerDown={() => {
+            if (!node.agentId) return;
+            void api.host.loadConversation(node.agentId, { silent: true, prefetch: true });
+            api.host.warmAgent?.(node.agentId);
+          }}
           onClick={() => {
             if (node.agentId) actions.onOpenAgent(node.agentId);
           }}
@@ -236,7 +381,7 @@ function InlineQuestionBox({
 }: {
   question: CrossAgentQuestion;
   live: boolean;
-  onReply: (questionId: string, reply: string) => Promise<void>;
+  onReply: (questionId: string, reply: string) => Promise<boolean | void>;
 }) {
   const t = useT();
   const [draft, setDraft] = useState("");
@@ -247,8 +392,8 @@ function InlineQuestionBox({
     if (!clean || sending || !live) return;
     setSending(true);
     try {
-      await onReply(question.id, clean);
-      setDraft("");
+      const ok = await onReply(question.id, clean);
+      if (ok !== false) setDraft("");
     } finally {
       setSending(false);
     }
@@ -316,13 +461,23 @@ function GraphInlineApproval({
   const api = useShell();
   const host = useHostStore();
   const t = useT();
-  const hasLocalAgent = useHostTree((s) => s.agents.some((a) => a.id === agentId));
+  const hasLocalAgent = useVisibleHostTree((s) => s.agents.some((a) => a.id === agentId));
   const unpairedRemote = isCrossHost && !hasLocalAgent;
+  const pendingPreview = useVisibleHostTree((s) => (unpairedRemote ? undefined : s.pendingPreviews?.[agentId]));
+  const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
   const conv = useConversation(unpairedRemote ? null : agentId);
   useObserveAgent(host, !unpairedRemote && conv ? agentId : null);
   const [busyOpt, setBusyOpt] = useState<string | null>(null);
+  const requestedRef = useRef(false);
+
+  useEffect(() => {
+    if (unpairedRemote || pendingPreview || conv || hasSnapshotPreviewSupport || !live || requestedRef.current) return;
+    requestedRef.current = true;
+    void api.host.loadConversation(agentId, { silent: true });
+  }, [agentId, api.host, conv, hasSnapshotPreviewSupport, live, pendingPreview, unpairedRemote]);
 
   const pendingPerm = useMemo(() => {
+    if (pendingPreview?.kind === "permission_request") return pendingPreview;
     const items = conv?.items;
     if (!items?.length) return null;
     for (let i = items.length - 1; i >= 0; i--) {
@@ -330,7 +485,7 @@ function GraphInlineApproval({
       if (it?.kind === "permission_request" && it.status === "pending") return it;
     }
     return null;
-  }, [conv?.items]);
+  }, [conv?.items, pendingPreview]);
 
   if (unpairedRemote) {
     return (
@@ -362,25 +517,141 @@ function GraphInlineApproval({
         <span>{titleText}</span>
       </span>
       <span className="orch-inline-approval-btns">
-        {opts.map((opt, idx) => (
-          <button
-            key={opt.id}
-            type="button"
-            className={`btn xs${opt.kind === "allow_once" || opt.kind === "allow_always" || idx === 0 ? " primary" : " ghost"}`}
-            disabled={busyOpt !== null || !live}
-            onClick={async () => {
-              setBusyOpt(opt.id);
-              try {
-                await onAnswerPermission(agentId, pendingPerm.requestId, opt.id);
-              } finally {
-                setBusyOpt(null);
-              }
+        {opts.map((opt, idx) => {
+          const presented = localizePermissionOption(opt, t);
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              className={`btn xs${opt.kind === "allow_once" || opt.kind === "allow_always" || idx === 0 ? " primary" : " ghost"}`}
+              disabled={busyOpt !== null || !live}
+              data-tip={presented.hint}
+              onClick={async () => {
+                setBusyOpt(opt.id);
+                try {
+                  await onAnswerPermission(agentId, pendingPerm.requestId, opt.id);
+                } finally {
+                  setBusyOpt(null);
+                }
+              }}
+            >
+              {busyOpt === opt.id ? <span className="spin" /> : null}
+              <span>{presented.label}</span>
+            </button>
+          );
+        })}
+      </span>
+    </div>
+  );
+}
+
+function GraphInlineQuestion({
+  agentId,
+  blockerSummary,
+  isCrossHost,
+  live,
+  onAnswerQuestion,
+}: {
+  agentId: string;
+  blockerSummary: string | null;
+  isCrossHost: boolean;
+  live: boolean;
+  onAnswerQuestion?:
+    | ((agentId: string, requestId: string, answers: Record<string, string[]>) => Promise<void>)
+    | undefined;
+}) {
+  const api = useShell();
+  const host = useHostStore();
+  const t = useT();
+  const hasLocalAgent = useVisibleHostTree((s) => s.agents.some((a) => a.id === agentId));
+  const unpairedRemote = isCrossHost && !hasLocalAgent;
+  const pendingPreview = useVisibleHostTree((s) => (unpairedRemote ? undefined : s.pendingPreviews?.[agentId]));
+  const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
+  const conv = useConversation(unpairedRemote ? null : agentId);
+  useObserveAgent(host, !unpairedRemote && conv ? agentId : null);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState("");
+  const requestedRef = useRef(false);
+
+  useEffect(() => {
+    if (unpairedRemote || pendingPreview || conv || hasSnapshotPreviewSupport || !live || requestedRef.current) return;
+    requestedRef.current = true;
+    void api.host.loadConversation(agentId, { silent: true });
+  }, [agentId, api.host, conv, hasSnapshotPreviewSupport, live, pendingPreview, unpairedRemote]);
+
+  const pendingQ = useMemo(() => {
+    if (pendingPreview?.kind === "question") return pendingPreview;
+    const items = conv?.items;
+    if (!items?.length) return null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it?.kind === "question" && it.status === "pending") return it;
+    }
+    return null;
+  }, [conv?.items, pendingPreview]);
+
+  if (unpairedRemote || !pendingQ || !onAnswerQuestion || pendingQ.questions.length !== 1) return null;
+  const spec = pendingQ.questions[0];
+  if (!spec || spec.multiSelect) return null;
+
+  const submitAnswer = async (value: string) => {
+    const clean = value.trim();
+    if (!clean || busy || !live) return;
+    setBusy(true);
+    try {
+      await onAnswerQuestion(agentId, pendingQ.requestId, { [spec.id]: [clean] });
+      setDraft("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const promptText = spec.prompt || blockerSummary || t("attn.question");
+  const showOptions = spec.options.length > 0 && spec.options.length <= 4;
+  const showText = spec.options.length === 0 || spec.allowOther !== false;
+
+  return (
+    <div className="orch-inline-approval is-question">
+      <span className="orch-inline-approval-copy ell" title={promptText}>
+        <Icon name="comment" cls="xs" />
+        <span>{promptText}</span>
+      </span>
+      <span className="orch-inline-approval-btns">
+        {showOptions
+          ? spec.options.map((opt, idx) => (
+              <button
+                key={opt.label}
+                type="button"
+                className={`btn xs${idx === 0 ? " primary" : ""}`}
+                disabled={busy || !live}
+                onClick={() => void submitAnswer(opt.label)}
+              >
+                {opt.label}
+              </button>
+            ))
+          : null}
+        {showText ? (
+          <form
+            className="orch-inline-q-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitAnswer(draft);
             }}
           >
-            {busyOpt === opt.id ? <span className="spin" /> : null}
-            <span>{opt.label}</span>
-          </button>
-        ))}
+            <input
+              type="text"
+              className="input orch-inline-q-input"
+              placeholder={t("orch.replyPlaceholder")}
+              value={draft}
+              disabled={busy || !live}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <button type="submit" className="btn xs primary" disabled={busy || !live || !draft.trim()}>
+              {busy ? <span className="spin" /> : <Icon name="reply" cls="xs" />}
+              <span>{t("orch.replySend")}</span>
+            </button>
+          </form>
+        ) : null}
       </span>
     </div>
   );
@@ -391,15 +662,28 @@ export function GraphInspectorBody({
   item,
   graph,
   actions,
+  editingNodeId,
+  onEditingNodeIdChange,
 }: {
   item: EnrichedGraphNode;
   graph: EnrichedGraph;
   actions: GraphInspectorActions;
+  editingNodeId?: string | null | undefined;
+  onEditingNodeIdChange?: ((id: string | null) => void) | undefined;
 }) {
   const t = useT();
   const api = useShell();
+  const workspaces = useVisibleHostTree((s) => s.workspaces);
+  const executors = useVisibleHostTree((s) => s.executors);
   const { node, assignment, latestReport, openQuestions, reason, tone } = item;
+  const [localEditingItemId, setLocalEditingItemId] = useState<string | null>(null);
+  const activeEditingId = editingNodeId !== undefined ? editingNodeId : localEditingItemId;
+  const setEditingItemId = onEditingNodeIdChange ?? setLocalEditingItemId;
 
+  const canEditNode = Boolean(isEditableUnlaunchedNode(item) && actions.onUpdateNode && actions.live);
+  const editing = canEditNode && activeEditingId === item.id;
+
+  const rootWorkspaceId = graph.rootId ? (graph.nodesById.get(graph.rootId)?.node.workspaceId ?? null) : null;
   const parentNode = item.parentId ? graph.nodesById.get(item.parentId) : undefined;
   const depNodes = item.dependencyIds
     .map((id) => graph.nodesById.get(id))
@@ -410,8 +694,14 @@ export function GraphInspectorBody({
   const dependentNodes = item.dependentIds
     .map((id) => graph.nodesById.get(id))
     .filter((n): n is EnrichedGraphNode => Boolean(n));
+  const upstreamCandidates = useMemo(
+    () => (canEditNode && actions.onConnectDependency ? computeValidUpstreamCandidates(graph, item.id) : []),
+    [actions.onConnectDependency, canEditNode, graph, item.id],
+  );
 
-  const hasRelations = Boolean(parentNode || depNodes.length || childNodes.length || dependentNodes.length);
+  const hasRelations = Boolean(
+    parentNode || depNodes.length || childNodes.length || dependentNodes.length || upstreamCandidates.length > 0,
+  );
 
   const gateText =
     node.gate === "human"
@@ -460,6 +750,46 @@ export function GraphInspectorBody({
         />
       ) : null}
 
+      {/* Inline native worker question directly inside the Graph Inspector */}
+      {node.agentId && item.displayStatus === "awaiting_question" ? (
+        <GraphInlineQuestion
+          agentId={node.agentId}
+          blockerSummary={assignment?.blockerDetail?.summary ?? node.blockerDetail?.summary ?? reason ?? null}
+          isCrossHost={node.scope === "cross-host"}
+          live={actions.live}
+          onAnswerQuestion={actions.onAnswerQuestion}
+        />
+      ) : null}
+
+      {/* Worktree deliverable stats when captured on a derived worktree */}
+      {(() => {
+        const deliv = assignment?.deliverable ?? node.deliverable ?? latestReport?.deliverable ?? null;
+        if (!deliv || (deliv.filesChanged === 0 && deliv.commitsAhead === 0 && deliv.dirtyFilesCount === 0)) {
+          return null;
+        }
+        return (
+          <div className="graph-ins-callout is-ok">
+            <Icon name="branch" cls="xs" />
+            <span className="orch-deliv-pill num">
+              {deliv.filesChanged > 0 ? (
+                <>
+                  <span className="is-add">+{deliv.insertions}</span>
+                  <span className="is-del">-{deliv.deletions}</span>
+                  <span className="orch-deliv-files">· {t("orch.deliverableFiles", { n: deliv.filesChanged })}</span>
+                </>
+              ) : null}
+              {deliv.commitsAhead > 0 ? (
+                <span>
+                  {deliv.filesChanged > 0 ? " · " : ""}
+                  {t("orch.deliverableCommits", { n: deliv.commitsAhead })}
+                </span>
+              ) : null}
+            </span>
+            {deliv.headCommit ? <span className="mono">{deliv.headCommit}</span> : null}
+          </div>
+        );
+      })()}
+
       {/* Open Cross-Agent Questions — answerable right from the Graph! */}
       {openQuestions.map((q) => (
         <InlineQuestionBox key={q.id} question={q} live={actions.live} onReply={actions.onReplyQuestion} />
@@ -484,21 +814,68 @@ export function GraphInspectorBody({
               </div>
             ) : null}
 
-            {depNodes.length > 0 ? (
+            {depNodes.length > 0 || upstreamCandidates.length > 0 ? (
               <div className="graph-ins-rel-row">
                 <span className="graph-ins-rel-k">{t("graph.dependsOn")}</span>
                 <div className="graph-ins-rel-list">
-                  {depNodes.map((d) => (
+                  {depNodes.map((d) => {
+                    const srcAsgnId = d.node.assignmentId;
+                    const tgtAsgnId = node.assignmentId;
+                    const canUnlink = Boolean(canEditNode && srcAsgnId && tgtAsgnId && actions.onDisconnectDependency);
+                    return (
+                      <span key={d.id} className={`graph-rel-chip-wrap${canUnlink ? " is-removable" : ""}`}>
+                        <button
+                          type="button"
+                          className="graph-rel-chip is-dep"
+                          onClick={() => actions.onSelectNode(d.id, true)}
+                        >
+                          <span className={`graph-rel-dot is-${d.tone}`} aria-hidden="true" />
+                          <span className="ell">{d.node.title}</span>
+                        </button>
+                        {canUnlink && srcAsgnId && tgtAsgnId ? (
+                          <button
+                            type="button"
+                            className="graph-rel-unlink"
+                            aria-label={t("graph.unlinkEdge")}
+                            data-tip={t("graph.unlinkEdge")}
+                            disabled={actions.busyAction !== null}
+                            onClick={() => void actions.onDisconnectDependency?.(srcAsgnId, tgtAsgnId)}
+                          >
+                            <Icon name="x" cls="xs" />
+                          </button>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                  {canEditNode && upstreamCandidates.length > 0 && node.assignmentId && actions.onConnectDependency ? (
                     <button
-                      key={d.id}
                       type="button"
-                      className="graph-rel-chip is-dep"
-                      onClick={() => actions.onSelectNode(d.id, true)}
+                      className="graph-rel-chip is-add-dep"
+                      disabled={actions.busyAction !== null}
+                      aria-haspopup="menu"
+                      onClick={(e) => {
+                        const tgtAsgnId = node.assignmentId;
+                        if (!tgtAsgnId) return;
+                        api.overlays.menu(
+                          e.currentTarget,
+                          upstreamCandidates.flatMap((cand) => {
+                            const srcAsgnId = cand.node.assignmentId;
+                            if (!srcAsgnId) return [];
+                            return [
+                              {
+                                label: cand.node.title,
+                                mark: <ExecMark executor={cand.node.executor} />,
+                                run: () => void actions.onConnectDependency?.(srcAsgnId, tgtAsgnId),
+                              },
+                            ];
+                          }),
+                        );
+                      }}
                     >
-                      <span className={`graph-rel-dot is-${d.tone}`} aria-hidden="true" />
-                      <span className="ell">{d.node.title}</span>
+                      <Icon name="plus" cls="xs" />
+                      <span>{t("graph.addDependency")}</span>
                     </button>
-                  ))}
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -600,7 +977,18 @@ export function GraphInspectorBody({
                       } else if (art.kind === "diff") {
                         actions.onOpenDiff(node.workspaceId, art.ref);
                       } else if (art.kind === "branch") {
-                        actions.onOpenWorkspace?.(art.ref);
+                        const matchedWs = workspaces.find((w) => w.id === art.ref || w.branch === art.ref);
+                        if (matchedWs) {
+                          actions.onOpenWorkspace?.(matchedWs.id);
+                        } else {
+                          void copyClientText(art.ref, api.platform).then((copied) => {
+                            if (copied) api.overlays.toast(t("msg.copied"), { kind: "ok", ms: 1800 });
+                          });
+                        }
+                      } else if (art.kind === "command") {
+                        void copyClientText(art.ref, api.platform).then((copied) => {
+                          if (copied) api.overlays.toast(t("msg.copied"), { kind: "ok", ms: 1800 });
+                        });
                       } else if (art.kind === "link") {
                         actions.onOpenLink?.(art.ref);
                       }
@@ -638,11 +1026,34 @@ export function GraphInspectorBody({
         </section>
       ) : null}
 
-      {/* Task Objective, Acceptance Criteria & Context Refs */}
+      {/* Task Objective, Acceptance Criteria & Context Refs (with clean inline editor for unlaunched nodes) */}
       {assignment ? (
         <section className="graph-ins-sec">
-          <h4 className="graph-ins-label">{t("graph.inspector.objective")}</h4>
-          <p className="graph-ins-prose">{assignment.context.objective}</p>
+          <div className="graph-ins-sec-head">
+            <h4 className="graph-ins-label">{t("graph.inspector.objective")}</h4>
+            {canEditNode && !editing ? (
+              <button
+                type="button"
+                className="btn xs ghost"
+                disabled={actions.busyAction !== null}
+                onClick={() => setEditingItemId(item.id)}
+              >
+                <Icon name="edit" cls="xs" />
+                <span>{t("graph.editNode")}</span>
+              </button>
+            ) : null}
+          </div>
+          {editing && actions.onUpdateNode ? (
+            <GraphNodeInlineEditor
+              item={item}
+              rootWorkspaceId={rootWorkspaceId}
+              executors={executors}
+              onSave={actions.onUpdateNode}
+              onCancel={() => setEditingItemId(null)}
+            />
+          ) : (
+            <p className="graph-ins-prose">{assignment.context.objective}</p>
+          )}
           {assignment.context.acceptanceCriteria.length > 0 ? (
             <div className="graph-ins-sub">
               <span className="graph-ins-sub-k">{t("graph.inspector.criteria")}</span>
@@ -890,6 +1301,27 @@ export function GraphInspectorPanel({
   const t = useT();
   const rootWorkspaceId = graph.rootId ? (graph.nodesById.get(graph.rootId)?.node.workspaceId ?? null) : null;
   const { node, tone, isRunning, displayStatus } = item;
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
+  const swipeHandledRef = useRef(false);
+
+  const canEditNode = Boolean(isEditableUnlaunchedNode(item) && actions.onUpdateNode && actions.live);
+  const isEditingCurrent = canEditNode && editingNodeId === item.id;
+  const isConfirmGate =
+    displayStatus === "pending_gate" && Boolean(item.assignment?.graphConfirmGate || node.graphConfirmGate);
+  const showElapsed = !isEditableUnlaunchedNode(item) && !(item.isRoot && displayStatus === "idle");
+
+  const toggleQuickEdit = () => {
+    if (!canEditNode) return;
+    if (isEditingCurrent) {
+      setEditingNodeId(null);
+      return;
+    }
+    setEditingNodeId(item.id);
+    if (mode === "sheet" && !expanded) {
+      onToggleExpanded();
+    }
+  };
 
   if (mode === "floating") {
     return (
@@ -904,48 +1336,111 @@ export function GraphInspectorPanel({
               <strong>{node.title}</strong>
             </div>
             <div className="graph-ins-sub-row">
-              <span className={`orch-pill is-${tone}`}>
+              <span className={`orch-pill is-${isConfirmGate ? "muted" : tone}`}>
                 {isRunning ? <span className="orch-dot-pulse" aria-hidden="true" /> : null}
-                {graphStatusLabel(t, displayStatus)}
+                {graphStatusLabel(t, displayStatus, isConfirmGate)}
               </span>
               {item.isRoot ? <span className="graph-root-tag">{t("graph.rootBadge")}</span> : null}
-              <GraphElapsed
-                startedAt={item.startedAt}
-                endedAt={item.endedAt}
-                fallbackMs={node.elapsedMs}
-                running={isRunning}
-              />
+              {showElapsed ? (
+                <GraphElapsed
+                  startedAt={item.startedAt}
+                  endedAt={item.endedAt}
+                  fallbackMs={node.elapsedMs}
+                  running={isRunning}
+                />
+              ) : null}
             </div>
           </div>
-          <button
-            type="button"
-            className="ibtn sm graph-ins-close"
-            aria-label={t("common.close")}
-            data-tip={t("common.close")}
-            onClick={onClose}
-          >
-            <Icon name="x" cls="sm" />
-          </button>
+          <div className="graph-sheet-head-btns">
+            {canEditNode ? (
+              <button
+                type="button"
+                className={`ibtn sm${isEditingCurrent ? " is-active" : ""}`}
+                aria-label={t("graph.editNode")}
+                aria-pressed={isEditingCurrent}
+                data-tip={t("graph.editNode")}
+                onClick={toggleQuickEdit}
+              >
+                <Icon name="edit" cls="sm" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ibtn sm graph-ins-close"
+              aria-label={t("common.close")}
+              data-tip={t("common.close")}
+              onClick={onClose}
+            >
+              <Icon name="x" cls="sm" />
+            </button>
+          </div>
         </header>
 
         <div className="graph-ins-cta">
-          <GraphNodeActions item={item} rootWorkspaceId={rootWorkspaceId} actions={actions} size="sm" />
+          <GraphNodeActions item={item} graph={graph} rootWorkspaceId={rootWorkspaceId} actions={actions} size="sm" />
         </div>
 
         <div className="graph-ins-scroll">
-          <GraphInspectorBody item={item} graph={graph} actions={actions} />
+          <GraphInspectorBody
+            item={item}
+            graph={graph}
+            actions={actions}
+            editingNodeId={editingNodeId}
+            onEditingNodeIdChange={setEditingNodeId}
+          />
         </div>
       </aside>
     );
   }
 
-  // Contextual bottom frosted glass overlay sheet (only shown when a node is explicitly selected)
+  // Contextual bottom frosted glass overlay sheet (touch-first grabber + clean 2-line header)
   return (
     <aside
       className={`graph-inspector is-sheet${expanded ? " is-expanded" : ""}`}
       data-tone={tone}
       aria-label={t("graph.selected")}
     >
+      <button
+        type="button"
+        className="graph-sheet-grabber"
+        aria-label={t("graph.sheetHandle")}
+        aria-expanded={expanded}
+        onPointerDown={(e) => {
+          swipeStartYRef.current = e.clientY;
+          swipeHandledRef.current = false;
+        }}
+        onPointerMove={(e) => {
+          const startY = swipeStartYRef.current;
+          if (startY === null || swipeHandledRef.current) return;
+          const dy = e.clientY - startY;
+          if (dy <= -22 && !expanded) {
+            swipeHandledRef.current = true;
+            onToggleExpanded();
+          } else if (dy >= 26 && expanded) {
+            swipeHandledRef.current = true;
+            onToggleExpanded();
+          } else if (dy >= 52 && !expanded) {
+            swipeHandledRef.current = true;
+            onClose();
+          }
+        }}
+        onPointerUp={() => {
+          swipeStartYRef.current = null;
+        }}
+        onPointerCancel={() => {
+          swipeStartYRef.current = null;
+        }}
+        onClick={() => {
+          if (swipeHandledRef.current) {
+            swipeHandledRef.current = false;
+            return;
+          }
+          onToggleExpanded();
+        }}
+      >
+        <span className="graph-sheet-grabber-bar" aria-hidden="true" />
+      </button>
+
       <header className="graph-sheet-head">
         <div className="graph-sheet-info">
           <span className={`graph-node-exec is-${tone}`} aria-hidden="true">
@@ -955,34 +1450,39 @@ export function GraphInspectorPanel({
           <div className="graph-sheet-copy">
             <div className="graph-sheet-title-row">
               <strong className="ell">{node.title}</strong>
-              <span className={`orch-pill is-${tone}`}>
-                {isRunning ? <span className="orch-dot-pulse" aria-hidden="true" /> : null}
-                {graphStatusLabel(t, displayStatus)}
-              </span>
-              <GraphElapsed
-                startedAt={item.startedAt}
-                endedAt={item.endedAt}
-                fallbackMs={node.elapsedMs}
-                running={isRunning}
-              />
             </div>
-            {!expanded && (item.insightText || node.offline) ? (
-              <p className={`graph-detail-whisper${tone === "att" ? " is-att" : tone === "err" ? " is-err" : ""}`}>
-                {node.offline ? t("graph.offlineHost") : item.insightText}
-              </p>
-            ) : null}
+            <div className="graph-sheet-sub-row">
+              <span className={`orch-pill is-${isConfirmGate ? "muted" : tone}`}>
+                {isRunning ? <span className="orch-dot-pulse" aria-hidden="true" /> : null}
+                {graphStatusLabel(t, displayStatus, isConfirmGate)}
+              </span>
+              {node.scope === "sibling-worktree" && node.branch ? (
+                <span className="orch-chip mono is-worktree">{node.branch}</span>
+              ) : null}
+              {showElapsed ? (
+                <GraphElapsed
+                  startedAt={item.startedAt}
+                  endedAt={item.endedAt}
+                  fallbackMs={node.elapsedMs}
+                  running={isRunning}
+                />
+              ) : null}
+            </div>
           </div>
         </div>
         <div className="graph-sheet-head-btns">
-          <button
-            type="button"
-            className="btn xs ghost graph-detail-expand-btn"
-            aria-expanded={expanded}
-            onClick={onToggleExpanded}
-          >
-            <span>{expanded ? t("graph.inspector.close") : t("graph.inspector.open")}</span>
-            <Icon name="chev" cls={`chv xs${expanded ? " is-up" : " is-down"}`} />
-          </button>
+          {canEditNode ? (
+            <button
+              type="button"
+              className={`ibtn sm${isEditingCurrent ? " is-active" : ""}`}
+              aria-label={t("graph.editNode")}
+              aria-pressed={isEditingCurrent}
+              data-tip={t("graph.editNode")}
+              onClick={toggleQuickEdit}
+            >
+              <Icon name="edit" cls="sm" />
+            </button>
+          ) : null}
           <button
             type="button"
             className="ibtn sm graph-ins-close"
@@ -996,12 +1496,25 @@ export function GraphInspectorPanel({
       </header>
 
       <div className="graph-sheet-cta">
-        <GraphNodeActions item={item} rootWorkspaceId={rootWorkspaceId} actions={actions} size="xs" />
+        <GraphNodeActions
+          item={item}
+          graph={graph}
+          rootWorkspaceId={rootWorkspaceId}
+          actions={actions}
+          size="xs"
+          compact
+        />
       </div>
 
       {expanded ? (
         <div className="graph-ins-scroll">
-          <GraphInspectorBody item={item} graph={graph} actions={actions} />
+          <GraphInspectorBody
+            item={item}
+            graph={graph}
+            actions={actions}
+            editingNodeId={editingNodeId}
+            onEditingNodeIdChange={setEditingNodeId}
+          />
         </div>
       ) : null}
     </aside>

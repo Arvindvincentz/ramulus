@@ -81,7 +81,7 @@ interface ForkRuntimeAdapter {
   tryWarmFork?(
     agentId: string,
     ref: NativeRef,
-    opts: { cwd: string; fromNativeTurnId?: string; fromNativeEntryId?: string },
+    opts: { cwd: string; fromNativeTurnId?: string; fromNativeEntryId?: string; fromTurnIndex?: number },
   ): Promise<NativeRef | null>;
   closeDetachedSession?(session: AgentSession): void;
   items(agentId: string): Item[];
@@ -460,10 +460,10 @@ function resolvePermissionModeForTarget(
   if (permissionModeAvailable(targetInfo.capabilities, src.permissionMode)) {
     return src.permissionMode;
   }
-  const order =
-    src.permissionMode === "read-only"
-      ? (["ask", "auto", "full"] as const)
-      : (["auto", "ask", "full", "read-only"] as const);
+  if (src.permissionMode === "read-only") {
+    throw new CommandError("unsupported", `${targetInfo.name} does not support read-only permission mode`);
+  }
+  const order = ["auto", "ask", "full", "read-only"] as const;
   for (const fallback of order) {
     if (permissionModeAvailable(targetInfo.capabilities, fallback)) return fallback;
   }
@@ -550,6 +550,9 @@ export async function executeAgentFork(
             : {}),
           ...(plan.strategy === "native_turn" && plan.fromNativeEntryId
             ? { fromNativeEntryId: plan.fromNativeEntryId }
+            : {}),
+          ...(plan.strategy === "native_turn" && plan.fromTurnIndex !== undefined
+            ? { fromTurnIndex: plan.fromTurnIndex }
             : {}),
         });
       }
@@ -695,8 +698,11 @@ export async function executeAgentFork(
       archivedAt: null,
       pinned: false,
       nativeRef: finalPlan.strategy === "native_head" || finalPlan.strategy === "native_turn" ? forkedRef : null,
+      nativeGoal: null,
       nativeSessions: [],
       pendingExecutorSwitch: null,
+      autoResumeState: null,
+      compacting: false,
       usage: null,
       lastContextUsage: null,
       createdAt: nowTs,
@@ -929,6 +935,7 @@ export async function executeAgentFork(
           }),
           suiteName: forked.suite ?? null,
           profileName: forked.profile ?? null,
+          ...(forked.graphLaunchMode ? { graphLaunchMode: forked.graphLaunchMode } : {}),
           ...(resolvedRosterSummary ? { resolvedRosterSummary } : {}),
           activeInstructionSetId: settings.activeInstructionSetId,
           resolveRevision: (entryId, rev) => repo.libraryEntryRevision?.(entryId, rev) ?? null,

@@ -34,6 +34,51 @@ export function resolveParentAgentId(agent: Agent | undefined, assignments?: rea
   return fallback;
 }
 
+/**
+ * Picks the latest/active Assignment involving an Agent.
+ * Prefers non-terminal assignments over historical ones, then non-cancelled over cancelled,
+ * breaking ties by most recent timestamp (`updatedAt` / `createdAt`) and snapshot order.
+ */
+export function resolveLatestCoordinationAssignment(
+  agent: Agent | undefined,
+  assignments?: readonly Assignment[],
+): Assignment | null {
+  if (!agent || !assignments?.length) return null;
+  let best: Assignment | null = null;
+  let bestTier = -1;
+  let bestTs = -1;
+  for (let i = 0; i < assignments.length; i++) {
+    const asgn = assignments[i];
+    if (!asgn) continue;
+    if (
+      asgn.id !== agent.assignmentId &&
+      asgn.fromAgent.agentId !== agent.id &&
+      asgn.toAgent?.agentId !== agent.id &&
+      asgn.rootAgent.agentId !== agent.id
+    ) {
+      continue;
+    }
+    const tier = !TERMINAL_ASSIGNMENT_STATUSES.has(asgn.status) ? 2 : asgn.status !== "cancelled" ? 1 : 0;
+    const ts = asgn.updatedAt ?? asgn.createdAt ?? 0;
+    if (tier > bestTier || (tier === bestTier && ts >= bestTs)) {
+      best = asgn;
+      bestTier = tier;
+      bestTs = ts;
+    }
+  }
+  return best;
+}
+
+/** Resolves the latest/active coordination ID associated with an Agent. */
+export function resolveLatestCoordinationId(
+  agent: Agent | undefined,
+  assignments?: readonly Assignment[],
+): string | null {
+  if (!agent) return null;
+  const best = resolveLatestCoordinationAssignment(agent, assignments);
+  return best?.coordinationId ?? agent.coordinationId ?? null;
+}
+
 function attentionRank(a: Agent): number {
   if (a.attention) return 0;
   if (a.state === "waiting" || a.state === "failed" || a.state === "unknown") return 1;

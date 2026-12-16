@@ -30,6 +30,7 @@ import {
   type SlashCommand,
   type StartOptions,
   sanitizeNativeTitle,
+  splitFastEffortToken,
   type ToolKind,
   type TurnInput,
 } from "@ramulus/core";
@@ -45,6 +46,7 @@ import { AgentError, buildAgentError, errorMessage, transportLost } from "./inte
 import { arr, contentText, type JsonObject, num, obj, str } from "./internal/json.ts";
 import { stagePiLibrary } from "./internal/library.ts";
 import { formatPromptText } from "./internal/mentions.ts";
+import { clampCanonicalEffort } from "./internal/model-match.ts";
 import { isLoopbackUrl, isMeaningfulGatewaySecret } from "./internal/native-gateways.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { formatPiGoalCommand, isPiGoalCommand, PiGoalBranch } from "./internal/pi-goal.ts";
@@ -204,6 +206,84 @@ export function derivePiThinkingLevels(model: JsonObject): string[] {
     if (level === "xhigh" || level === "max") return mapped !== undefined;
     return true;
   });
+}
+
+/**
+ * Resolves a requested model ID against Pi's `get_available_models` catalog:
+ * 1. Exact / case-insensitive `provider/id`
+ * 2. Exact / case-insensitive `m.id` (handles Magpie entries `{ provider: "magpie", id: "codex/gpt-6.1-terra" }`
+ *    as well as bare IDs like `"gpt-6.1-terra"`)
+ * 3. Unique slash-delimited suffix / prefix-stripped match on `${provider}/${id}` or `m.id`.
+ */
+export function resolvePiModelChoice(
+  requested: string,
+  availableModels: readonly JsonObject[],
+): { provider: string; modelId: string; model: JsonObject } | null {
+  const trimmed = requested.trim();
+  if (!trimmed || availableModels.length === 0) return null;
+  const entries = availableModels
+    .map((model) => ({
+      provider: str(model.provider).trim(),
+      modelId: str(model.id).trim(),
+      model,
+    }))
+    .filter((e) => Boolean(e.provider && e.modelId));
+  if (entries.length === 0) return null;
+
+  const reqLower = trimmed.toLowerCase();
+
+  const exactFull = entries.find((e) => `${e.provider}/${e.modelId}` === trimmed);
+  if (exactFull) return exactFull;
+
+  const ciFull = entries.filter((e) => `${e.provider}/${e.modelId}`.toLowerCase() === reqLower);
+  if (ciFull.length === 1) return ciFull[0] ?? null;
+
+  const exactId = entries.filter((e) => e.modelId === trimmed);
+  if (exactId.length === 1) return exactId[0] ?? null;
+
+  const ciId = entries.filter((e) => e.modelId.toLowerCase() === reqLower);
+  if (ciId.length === 1) return ciId[0] ?? null;
+
+  const suffixFull = entries.filter((e) => {
+    const fullLower = `${e.provider}/${e.modelId}`.toLowerCase();
+    return fullLower.endsWith(`/${reqLower}`) || reqLower.endsWith(`/${fullLower}`);
+  });
+  if (suffixFull.length === 1) return suffixFull[0] ?? null;
+
+  if (reqLower.includes("/")) {
+    const suffixId = entries.filter((e) => reqLower.endsWith(`/${e.modelId.toLowerCase()}`));
+    if (suffixId.length === 1) return suffixId[0] ?? null;
+  }
+
+  return null;
+}
+
+/**
+ * Translates and clamps a Ramulus effort value to a Pi `set_thinking_level` token.
+ * Returns `null` for `"auto"` / empty so Pi's default thinking level is preserved.
+ */
+export function piWireThinkingLevel(
+  effort: string | null | undefined,
+  supportedLevels?: readonly string[] | null,
+): string | null {
+  if (!effort) return null;
+  const trimmed = splitFastEffortToken(effort).effort.trim();
+  if (!trimmed) return null;
+  const canonical = canonicalizeEffort(trimmed);
+  if (!canonical || canonical === "auto") return null;
+
+  const piLevels =
+    supportedLevels && supportedLevels.length > 0
+      ? supportedLevels.filter((level) => (PI_THINKING_LEVELS as readonly string[]).includes(level))
+      : [];
+  if (piLevels.length > 0) {
+    const clamped = clampCanonicalEffort(canonical, piLevels);
+    if (clamped) return clamped;
+  }
+
+  if (canonical === "on") return "medium";
+  if (canonical === "ultra") return "max";
+  return canonical || trimmed;
 }
 
 /** Commands with `id` correlated to `{type:"response", id}` frames. */
@@ -912,6 +992,9 @@ class PiSession implements AgentSession {
   #lastRetryError: string | null = null;
   #contextWindow: number | null = null;
   #defaultThinkingLevel: string | null = null;
+  #availableModels: JsonObject[] | null = null;
+  #catalogCache: { get(): JsonObject[] | null; set(models: JsonObject[]): void } | null = null;
+  #activeModel: JsonObject | null = null;
   #lastForkEntryId: string | null = null;
   #lastSeenForkTailId: string | null = null;
   #turnOpeningEntryId: string | null = null;
@@ -945,9 +1028,11 @@ class PiSession implements AgentSession {
     resumeId: string | null,
     libraryArgs: string[],
     forkOnly = false,
+    catalogCache: { get(): JsonObject[] | null; set(models: JsonObject[]): void } | null = null,
   ) {
     this.#options = options;
     this.#launchedPermissionMode = options.permissionMode;
+    this.#catalogCache = catalogCache;
     const args = ["--mode", "rpc"];
     if (resumeId) args.push("--session", resumeId);
     const extraArgs = options.extraArgs ?? [];
@@ -1008,7 +1093,9 @@ class PiSession implements AgentSession {
         this.#channel.command({ type: "get_state" }),
         this.#channel.command({ type: "get_commands" }, 10_000).catch(() => null),
       ]);
-      this.#contextWindow = num(obj(state.model).contextWindow);
+      const stateModel = obj(state.model);
+      if (Object.keys(stateModel).length > 0) this.#activeModel = stateModel;
+      this.#contextWindow = num(stateModel.contextWindow);
       this.#defaultThinkingLevel = str(state.thinkingLevel).trim() || null;
       const sessionId = str(state.sessionId);
       if (!sessionId) throw new AgentError("protocol_error", "Pi did not return a session ID");
@@ -1069,26 +1156,123 @@ class PiSession implements AgentSession {
     this.#core.setNativeId(pending.id);
   }
 
+  async #loadAvailableModels(forceRefresh = false): Promise<JsonObject[]> {
+    if (!forceRefresh && this.#availableModels !== null) return this.#availableModels;
+    try {
+      const res = await this.#channel.command({ type: "get_available_models" }, 15_000);
+      const models = arr(res.models).map(obj);
+      this.#availableModels = models;
+      if (models.length > 0) this.#catalogCache?.set(models);
+      return models;
+    } catch {
+      if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
+      return [];
+    }
+  }
+
   async #applyModel(model: string | null, effort: string | null): Promise<void> {
     if (model) {
-      const [provider, ...rest] = model.split("/");
-      const modelId = rest.join("/");
-      if (!provider || !modelId)
-        throw new AgentError("model_unavailable", `Pi model must use provider/id format: ${model}`);
-      try {
-        await this.#channel.command({ type: "set_model", provider, modelId });
-      } catch (error) {
-        if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
-        throw new AgentError("model_unavailable", `Pi cannot use model ${model}: ${errorMessage(error)}`);
+      const trimmed = model.trim();
+      const slashIdx = trimmed.indexOf("/");
+      const directProvider = slashIdx > 0 ? trimmed.slice(0, slashIdx) : "";
+      const directModelId = slashIdx > 0 ? trimmed.slice(slashIdx + 1) : "";
+
+      let target: { provider: string; modelId: string; model?: JsonObject } | null = null;
+      const seeded = this.#availableModels ?? this.#catalogCache?.get() ?? null;
+      if (seeded !== null) {
+        const matched = resolvePiModelChoice(trimmed, seeded);
+        if (matched) target = matched;
+      }
+
+      if (target) {
+        try {
+          const res = await this.#channel.command({
+            type: "set_model",
+            provider: target.provider,
+            modelId: target.modelId,
+          });
+          this.#activeModel = Object.keys(res).length > 0 ? res : (target.model ?? null);
+        } catch (error) {
+          if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
+          const errMsg = errorMessage(error);
+          if (/timed out/i.test(errMsg)) {
+            throw new AgentError("transport_lost", `Pi timed out setting model ${model}: ${errMsg}`, true);
+          }
+          // If the hit came from adapter cache, refresh once from the live Pi process before giving up.
+          if (this.#availableModels === null) {
+            const fresh = await this.#loadAvailableModels(true);
+            const retried = resolvePiModelChoice(trimmed, fresh);
+            if (retried && (retried.provider !== target.provider || retried.modelId !== target.modelId)) {
+              const res = await this.#channel.command({
+                type: "set_model",
+                provider: retried.provider,
+                modelId: retried.modelId,
+              });
+              this.#activeModel = Object.keys(res).length > 0 ? res : retried.model;
+            } else {
+              throw new AgentError("model_unavailable", `Pi cannot use model ${model}: ${errorMessage(error)}`);
+            }
+          } else {
+            throw new AgentError("model_unavailable", `Pi cannot use model ${model}: ${errorMessage(error)}`);
+          }
+        }
+      } else if (directProvider && directModelId) {
+        try {
+          const res = await this.#channel.command({
+            type: "set_model",
+            provider: directProvider,
+            modelId: directModelId,
+          });
+          this.#activeModel = Object.keys(res).length > 0 ? res : null;
+        } catch (directError) {
+          if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
+          const available = await this.#loadAvailableModels();
+          const matched = resolvePiModelChoice(trimmed, available);
+          if (!matched || (matched.provider === directProvider && matched.modelId === directModelId)) {
+            throw new AgentError("model_unavailable", `Pi cannot use model ${model}: ${errorMessage(directError)}`);
+          }
+          try {
+            const res = await this.#channel.command({
+              type: "set_model",
+              provider: matched.provider,
+              modelId: matched.modelId,
+            });
+            this.#activeModel = Object.keys(res).length > 0 ? res : matched.model;
+          } catch (retryError) {
+            if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
+            throw new AgentError("model_unavailable", `Pi cannot use model ${model}: ${errorMessage(retryError)}`);
+          }
+        }
+      } else {
+        const available = await this.#loadAvailableModels();
+        const matched = resolvePiModelChoice(trimmed, available);
+        if (!matched) {
+          throw new AgentError("model_unavailable", `Pi cannot find model ${model}`);
+        }
+        try {
+          const res = await this.#channel.command({
+            type: "set_model",
+            provider: matched.provider,
+            modelId: matched.modelId,
+          });
+          this.#activeModel = Object.keys(res).length > 0 ? res : matched.model;
+        } catch (error) {
+          if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
+          throw new AgentError("model_unavailable", `Pi cannot use model ${model}: ${errorMessage(error)}`);
+        }
       }
     }
     if (effort) {
-      const level = canonicalizeEffort(effort) || effort;
-      try {
-        await this.#channel.command({ type: "set_thinking_level", level });
-      } catch (error) {
-        if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
-        throw new AgentError("unsupported", `Pi cannot set thinking level ${effort}: ${errorMessage(error)}`);
+      const supportedLevels =
+        this.#activeModel && this.#activeModel.reasoning === true ? derivePiThinkingLevels(this.#activeModel) : null;
+      const level = piWireThinkingLevel(effort, supportedLevels);
+      if (level) {
+        try {
+          await this.#channel.command({ type: "set_thinking_level", level });
+        } catch (error) {
+          if (this.#proc.hasExited) throw transportLost(NAME, this.#proc.stderrTail(400));
+          throw new AgentError("unsupported", `Pi cannot set thinking level ${effort}: ${errorMessage(error)}`);
+        }
       }
     }
   }
@@ -1104,13 +1288,16 @@ class PiSession implements AgentSession {
       // model default applies instead of forcing `"off"`.
       targetEffort = selection.effort ?? null;
     } else if (effortChanged) {
-      targetEffort = selection.effort ?? this.#defaultThinkingLevel;
+      const wantAuto = selection.effort !== null && canonicalizeEffort(selection.effort) === "auto";
+      targetEffort = selection.effort === null || wantAuto ? this.#defaultThinkingLevel : selection.effort;
     }
     await this.#applyModel(modelChanged ? selection.model : null, targetEffort);
     if (modelChanged) {
       const state = await this.#channel.command({ type: "get_state" });
-      this.#contextWindow = num(obj(state.model).contextWindow);
-      if (!selection.effort) {
+      const stateModel = obj(state.model);
+      if (Object.keys(stateModel).length > 0) this.#activeModel = stateModel;
+      this.#contextWindow = num(stateModel.contextWindow);
+      if (!selection.effort || canonicalizeEffort(selection.effort) === "auto") {
         this.#defaultThinkingLevel = str(state.thinkingLevel).trim() || null;
       }
     }
@@ -2484,6 +2671,24 @@ class PiSession implements AgentSession {
 }
 
 export function createPiAdapter(options: AdapterOptions): AgentAdapter {
+  const CATALOG_CACHE_TTL_MS = 5 * 60_000;
+  const catalogCache = new Map<string, { models: JsonObject[]; expiresAt: number }>();
+  const cacheKeyFor = (binary: string, env: NodeJS.ProcessEnv): string =>
+    `${binary}\0${env.PI_CODING_AGENT_DIR ?? ""}\0${env.HOME ?? ""}`;
+  const getCachedCatalog = (binary: string, env: NodeJS.ProcessEnv): JsonObject[] | null => {
+    const hit = catalogCache.get(cacheKeyFor(binary, env));
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      catalogCache.delete(cacheKeyFor(binary, env));
+      return null;
+    }
+    return hit.models;
+  };
+  const setCachedCatalog = (binary: string, env: NodeJS.ProcessEnv, models: JsonObject[]): void => {
+    if (models.length === 0) return;
+    catalogCache.set(cacheKeyFor(binary, env), { models, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
+  };
+
   const open = async (opts: StartOptions, resumeId: string | null, fork?: { entryId?: string; forkOnly?: boolean }) => {
     if (!piCapabilities.permissionModes.includes(opts.permissionMode)) {
       throw new AgentError("unsupported", `Pi cannot express permission mode ${opts.permissionMode}`);
@@ -2501,7 +2706,10 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
     if (!fork?.forkOnly && opts.library?.skills.length) {
       env = { ...env, RAMULUS_SKILLS_DIR: join(opts.library.directory, "skills") };
     }
-    const session = new PiSession(launch.binary, opts, env, resumeId, libraryArgs, Boolean(fork?.forkOnly));
+    const session = new PiSession(launch.binary, opts, env, resumeId, libraryArgs, Boolean(fork?.forkOnly), {
+      get: () => getCachedCatalog(launch.binary, env),
+      set: (models) => setCachedCatalog(launch.binary, env, models),
+    });
     await session.open(resumeId, fork);
     return session;
   };
@@ -2528,6 +2736,7 @@ export function createPiAdapter(options: AdapterOptions): AgentAdapter {
         login: async (binary, env, sig): Promise<ProbeLoginReport> => {
           const deadline = AbortSignal.timeout(32_000);
           const catalog = await readCatalog(binary, env, sig, probeOptions?.extraArgs);
+          if (catalog.models.length > 0) setCachedCatalog(binary, env, catalog.models);
           return probePiLogin(binary, env, catalog, sig ? AbortSignal.any([sig, deadline]) : deadline);
         },
       });

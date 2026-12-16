@@ -230,17 +230,30 @@ export function collectUnboundRuntimeSessions(state: RuntimeSessionsSource, t: T
 }
 
 export function collectAgentRuntimeSessions(state: RuntimeSessionsSource, agentId: string, t: T): RuntimeSessionView[] {
+  const agentTilde = agentId.indexOf("~");
+  const agentPrefix = agentTilde > 0 ? agentId.slice(0, agentTilde + 1) : null;
   const rawId = unscopeIdentifier(agentId);
-  const matches = (id: string | null | undefined) => Boolean(id && (id === agentId || unscopeIdentifier(id) === rawId));
+  const matches = (id: string | null | undefined, resourceId?: string | null) => {
+    if (!id) return false;
+    if (id === agentId) return true;
+    if (unscopeIdentifier(id) !== rawId) return false;
+    const idTilde = id.indexOf("~");
+    const resTilde = resourceId ? resourceId.indexOf("~") : -1;
+    const ownerPrefix =
+      idTilde > 0 ? id.slice(0, idTilde + 1) : resTilde > 0 && resourceId ? resourceId.slice(0, resTilde + 1) : null;
+    // When both carry host prefixes, they must belong to the same host.
+    if (agentPrefix && ownerPrefix) return agentPrefix === ownerPrefix;
+    return true;
+  };
   const out: RuntimeSessionView[] = [];
   for (const term of state.terminals ?? []) {
-    if (matches(term.agentId)) out.push(toTerminalSessionView(term, t));
+    if (matches(term.agentId, term.id)) out.push(toTerminalSessionView(term, t));
   }
   for (const b of state.browserSessions ?? []) {
-    if (matches(b.agentId)) out.push(toBrowserSessionView(b, t));
+    if (matches(b.agentId, b.id)) out.push(toBrowserSessionView(b, t));
   }
   for (const c of state.computerSessions ?? []) {
-    if (c.state !== "closed" && matches(c.agentId)) out.push(toComputerSessionView(c, t));
+    if (c.state !== "closed" && matches(c.agentId, c.id)) out.push(toComputerSessionView(c, t));
   }
   return sortRuntimeSessions(out);
 }

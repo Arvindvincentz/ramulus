@@ -27,7 +27,7 @@ import { resolveLocalePreference } from "@ramulus/i18n/runtime";
 import { formatUserError } from "../errors.ts";
 import { runCommand } from "../host.tsx";
 import type { T } from "../i18n.tsx";
-import { findWorktreeParent, resolveParentAgentId } from "../model/tree.ts";
+import { findWorktreeParent, resolveLatestCoordinationId, resolveParentAgentId } from "../model/tree.ts";
 import { copyClientText } from "../platform-io.ts";
 import {
   DRAFT_PREFIX,
@@ -44,6 +44,7 @@ import { primaryChord } from "../state/shortcuts.ts";
 import { composerOf, newId } from "../state/ui-store.ts";
 import { formDialog } from "../ui/form-dialog.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import { canSwitchAgentExecutor, triggerSwitchAgentForConversation } from "./AgentPicker.tsx";
 import { formatContextTokens } from "./CarriedContextCard.tsx";
 import type { ChatExportFormat } from "./export-chat.ts";
 import { agentKey, browserKey, computerKey, contextKey, graphKey, termKey, wsAndRest, wtDiffKey } from "./keys.ts";
@@ -1164,10 +1165,15 @@ export function agentMenuItems(
   const isSubagent = Boolean(a.nativeSubagent);
   const parentId = resolveParentAgentId(a, hostState.assignments);
   const ws = hostState.workspaces.find((w) => w.id === a.workspaceId);
-  const asgn = hostState.assignments?.find(
-    (x) => x.fromAgent.agentId === a.id || x.toAgent?.agentId === a.id || x.rootAgent.agentId === a.id,
-  );
+  const coordId = resolveLatestCoordinationId(a, hostState.assignments);
   const besideOpt = from?.paneId ? { paneId: from.paneId } : true;
+  const switchAgentItem: MenuItem | null = canSwitchAgentExecutor(api, a, ws)
+    ? {
+        label: t("palette.switchAgent"),
+        icon: "agent",
+        run: () => triggerSwitchAgentForConversation(api, a),
+      }
+    : null;
 
   const openBesideItem: MenuItem | null =
     surface !== "topbar" && surface !== "tab" && splitCap.mode !== "single"
@@ -1250,6 +1256,7 @@ export function agentMenuItems(
   };
 
   const collaborateEntry = foldSubmenu(t("agent.menu.collaborate"), "child", [
+    ...(surface !== "tab" && switchAgentItem ? [switchAgentItem] : []),
     {
       label: t("agent.handOffToAgent"),
       icon: "agent",
@@ -1281,13 +1288,13 @@ export function agentMenuItems(
             : []),
         ]
       : []),
-    ...(asgn
+    ...(coordId
       ? [
           { sep: true as const },
           {
             label: t("orch.openGraph"),
             icon: "diagram" as const,
-            run: () => api.openTab(graphKey(asgn.coordinationId), { dest: "workbench", beside: besideOpt }),
+            run: () => api.openTab(graphKey(coordId), { dest: "workbench", beside: besideOpt }),
           },
         ]
       : []),
@@ -1365,6 +1372,7 @@ export function agentMenuItems(
     return [
       ...(parentItem ? [parentItem] : []),
       renameItem,
+      ...(switchAgentItem ? [switchAgentItem] : []),
       forkItem,
       pinItem,
       { sep: true },

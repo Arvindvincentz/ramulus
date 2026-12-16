@@ -1,6 +1,7 @@
 // Direct Provider HTTP + SSE adapters for Anthropic Messages, OpenAI-compatible (incl. Magpie/Ollama/LM Studio), and Google Gemini.
 import {
   AgentFailure,
+  canonicalizeEffort,
   classifyAgentFailure,
   classifyHttpStatus,
   classifyNativeErrorCode,
@@ -107,7 +108,34 @@ function classifyHttpFailure(
 /** Endpoints/models known to reject OpenAI `stream_options: { include_usage: true }` with HTTP 400. */
 const STREAM_OPTIONS_UNSUPPORTED_MAX = 256;
 const streamOptionsUnsupported = new Set<string>();
+/** Endpoints/models known to reject OpenAI `reasoning_effort` with HTTP 400. */
+const REASONING_EFFORT_UNSUPPORTED_MAX = 256;
+const reasoningEffortUnsupported = new Set<string>();
 const geminiSchemaCache = new WeakMap<Record<string, unknown>, Record<string, unknown>>();
+
+function rememberUnsupported(cache: Set<string>, key: string, max: number): void {
+  if (cache.size >= max) {
+    const oldest = cache.values().next();
+    if (!oldest.done) cache.delete(oldest.value);
+  }
+  cache.add(key);
+}
+
+/**
+ * Canonicalizes a Ramulus effort value for OpenAI-compatible `reasoning_effort`.
+ * Returns `null` for `"auto"` / empty so the field is omitted; maps `"off"` to `"none"`.
+ */
+export function normalizeOpenAiReasoningEffort(effort: string | null | undefined): string | null {
+  if (!effort) return null;
+  const trimmed = effort.trim();
+  if (!trimmed) return null;
+  const canonical = canonicalizeEffort(trimmed);
+  if (!canonical || canonical === "auto") return null;
+  if (canonical === "off") return "none";
+  if (canonical === "on") return "medium";
+  if (canonical === "max" || canonical === "ultra") return "xhigh";
+  return canonical.toLowerCase();
+}
 
 function cachedGeminiSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const hit = geminiSchemaCache.get(schema);
@@ -241,11 +269,12 @@ export function inferModelEfforts(kind: EngineProviderConfig["kind"], modelId: s
     return [];
   }
   // OpenAI-compatible gateways (OpenAI, Magpie, OpenRouter, DeepSeek, etc.)
+  if (lower.includes("gpt-6") || /(?:^|[-_/])luna(?:$|[-_/])/.test(lower)) {
+    return ["low", "medium", "high", "xhigh"];
+  }
   if (
-    /\b(o1|o3|o4|gpt-5|gpt-6)\b/.test(lower) ||
+    /\b(o1|o3|o4|gpt-5)\b/.test(lower) ||
     lower.includes("gpt-5") ||
-    lower.includes("gpt-6") ||
-    lower.includes("luna") ||
     lower.includes("swe-2") ||
     lower.includes("claude-4") ||
     lower.includes("claude-5") ||
@@ -515,7 +544,8 @@ async function streamOpenAiCompatible(req: StreamTurnRequest): Promise<StreamTur
   const preserveReasoningContent =
     !/^https?:\/\/api\.openai\.com(\/|$)/i.test(base) || /deepseek|reasoner/i.test(req.model);
 
-  const buildPayload = (includeStreamOptions: boolean): Record<string, unknown> => ({
+  const normalizedEffort = normalizeOpenAiReasoningEffort(req.effort);
+  const buildPayload = (includeStreamOptions: boolean, includeReasoningEffort: boolean): Record<string, unknown> => ({
     model: req.model,
     messages: toOpenAiMessages(req.systemPrompt, req.messages, { preserveReasoningContent }),
     stream: true,
@@ -528,11 +558,11 @@ async function streamOpenAiCompatible(req: StreamTurnRequest): Promise<StreamTur
           })),
         }
       : {}),
-    ...(req.effort ? { reasoning_effort: req.effort } : {}),
+    ...(includeReasoningEffort && normalizedEffort ? { reasoning_effort: normalizedEffort } : {}),
   });
 
   const fetchImpl = req.fetch ?? globalThis.fetch;
-  const sendRequest = (includeStreamOptions: boolean) =>
+  const sendRequest = (includeStreamOptions: boolean, includeReasoningEffort: boolean) =>
     fetchImpl(url, {
       method: "POST",
       headers: {
@@ -540,25 +570,39 @@ async function streamOpenAiCompatible(req: StreamTurnRequest): Promise<StreamTur
         ...(req.provider.apiKey ? { Authorization: `Bearer ${req.provider.apiKey}` } : {}),
         ...(req.provider.headers ?? {}),
       },
-      body: JSON.stringify(buildPayload(includeStreamOptions)),
+      body: JSON.stringify(buildPayload(includeStreamOptions, includeReasoningEffort)),
       signal: req.signal,
     });
 
-  const streamOptsKey = `${url}\0${req.model}`;
-  const wantStreamOptions = !streamOptionsUnsupported.has(streamOptsKey);
-  let response = await sendRequest(wantStreamOptions);
-  if (wantStreamOptions && response.status === 400) {
+  const endpointModelKey = `${url}\0${req.model}`;
+  let includeStreamOptions = !streamOptionsUnsupported.has(endpointModelKey);
+  let includeReasoningEffort = Boolean(normalizedEffort) && !reasoningEffortUnsupported.has(endpointModelKey);
+  let response = await sendRequest(includeStreamOptions, includeReasoningEffort);
+  for (
+    let attempt = 0;
+    attempt < 2 && response.status === 400 && (includeStreamOptions || includeReasoningEffort);
+    attempt++
+  ) {
     const errText = await response.text().catch(() => "");
-    if (/stream_options/i.test(errText)) {
-      if (streamOptionsUnsupported.size >= STREAM_OPTIONS_UNSUPPORTED_MAX) {
-        const oldest = streamOptionsUnsupported.values().next();
-        if (!oldest.done) streamOptionsUnsupported.delete(oldest.value);
-      }
-      streamOptionsUnsupported.add(streamOptsKey);
-      response = await sendRequest(false);
-    } else {
+    const rejectedStreamOptions = includeStreamOptions && /stream_options/i.test(errText);
+    const rejectedReasoningEffort =
+      includeReasoningEffort &&
+      (/\breasoning[_\s-]?effort\b/i.test(errText) ||
+        /(?:unsupported|unknown|unrecognized|invalid|unexpected|not supported)[^.\n]{0,40}\breasoning\b|\breasoning\b[^.\n]{0,40}(?:not supported|unsupported|invalid|unknown)/i.test(
+          errText,
+        ));
+    if (!rejectedStreamOptions && !rejectedReasoningEffort) {
       throw classifyHttpFailure(response.status, errText, req.provider.label, response.headers.get("retry-after"));
     }
+    if (rejectedStreamOptions) {
+      rememberUnsupported(streamOptionsUnsupported, endpointModelKey, STREAM_OPTIONS_UNSUPPORTED_MAX);
+      includeStreamOptions = false;
+    }
+    if (rejectedReasoningEffort) {
+      rememberUnsupported(reasoningEffortUnsupported, endpointModelKey, REASONING_EFFORT_UNSUPPORTED_MAX);
+      includeReasoningEffort = false;
+    }
+    response = await sendRequest(includeStreamOptions, includeReasoningEffort);
   }
 
   if (!response.ok || !response.body) {
@@ -697,15 +741,19 @@ async function streamOpenAiCompatible(req: StreamTurnRequest): Promise<StreamTur
 // ── Anthropic Messages API Streaming ──
 
 function anthropicThinkingBudget(effort: string | null): { budgetTokens: number; maxTokens: number } | null {
-  switch (effort) {
+  const canonical = effort ? canonicalizeEffort(effort) : "";
+  switch (canonical) {
+    case "minimal":
     case "low":
       return { budgetTokens: 2048, maxTokens: 16_384 };
     case "medium":
+    case "on":
       return { budgetTokens: 8192, maxTokens: 16_384 };
     case "high":
       return { budgetTokens: 16_384, maxTokens: 24_576 };
     case "xhigh":
     case "max":
+    case "ultra":
       return { budgetTokens: 24_576, maxTokens: 32_768 };
     default:
       return null;
@@ -1083,15 +1131,19 @@ export function sanitizeGeminiSchema(schema: unknown): Record<string, unknown> {
 }
 
 function geminiThinkingBudget(effort: string | null): number | null {
-  switch (effort) {
+  const canonical = effort ? canonicalizeEffort(effort) : "";
+  switch (canonical) {
+    case "minimal":
     case "low":
       return 2048;
     case "medium":
+    case "on":
       return 8192;
     case "high":
       return 16_384;
     case "xhigh":
     case "max":
+    case "ultra":
       return 24_576;
     default:
       return null;

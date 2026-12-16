@@ -357,8 +357,6 @@ export function ProfileGallery({
     { staleTimeMs: 60_000, tags: ["library:suites"], enabled: Boolean(listSuitesFn) },
   );
 
-  const builtins = useMemo(() => (res.data ?? []).filter((p) => p.source === "builtin"), [res.data]);
-
   const customPairs = useMemo(
     () =>
       customEntries
@@ -368,6 +366,12 @@ export function ProfileGallery({
         })
         .filter((x): x is { entry: LibraryEntry; profile: ProfilePackage } => x !== null),
     [customEntries],
+  );
+
+  const customNameSet = useMemo(() => new Set(customPairs.map((p) => p.profile.name)), [customPairs]);
+  const builtins = useMemo(
+    () => (res.data ?? []).filter((p) => p.source === "builtin" && !customNameSet.has(p.name)),
+    [customNameSet, res.data],
   );
 
   useEffect(() => {

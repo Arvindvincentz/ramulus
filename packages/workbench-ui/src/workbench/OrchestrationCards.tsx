@@ -12,16 +12,17 @@ import {
   type RoutingSource,
   shortenIdentifier,
   unscopeIdentifier,
+  type WorktreeDeliverable,
 } from "@ramulus/core";
-import { useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
-import { ExecLogo, Icon } from "../icons.tsx";
+import { ExecLogo, ExecMark, Icon } from "../icons.tsx";
 import { stripMarkdownLine } from "../markdown-extensions.ts";
 import { formatWorkspacePath } from "../model/tree.ts";
-import { useShell } from "../shell/context.ts";
+import { ShellContext, useShell } from "../shell/context.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
-import { archetypeIcon, archetypeLabel, routingSourceLabel } from "./DraftOrchPickers.tsx";
+import { archetypeLabel, routingSourceLabel } from "./DraftOrchPickers.tsx";
 import { EntityIdChip, SessionIdBadge } from "./EntityIdChip.tsx";
 import { formatCompactDuration, verbKey } from "./labels.ts";
 import { localizePermissionOption } from "./model/approval-guidance.ts";
@@ -53,11 +54,14 @@ function resolveDelegationStatus(
 ): { status: DisplayAssignmentStatus; needsAttention: boolean; isRunning: boolean } {
   const base: AssignmentStatus = live?.status ?? item.status;
   const isLocal = item.scope !== "cross-host";
+  const blockerKind = live?.blockerDetail?.kind ?? null;
+  const attention =
+    targetAgent?.attention ?? (blockerKind === "approval" || blockerKind === "question" ? blockerKind : null);
 
-  if (targetAgent?.attention === "approval" && (base === "running" || base === "blocked" || base === "queued")) {
+  if (attention === "approval" && (base === "running" || base === "blocked" || base === "queued")) {
     return { status: "awaiting_approval", needsAttention: true, isRunning: false };
   }
-  if (targetAgent?.attention === "question" && (base === "running" || base === "blocked" || base === "queued")) {
+  if (attention === "question" && (base === "running" || base === "blocked" || base === "queued")) {
     return { status: "awaiting_question", needsAttention: true, isRunning: false };
   }
 
@@ -207,6 +211,145 @@ interface ResolvedDelegation {
   endedAt: number | null;
 }
 
+function DeliverableBadge({ deliverable }: { deliverable: WorktreeDeliverable | null | undefined }) {
+  const t = useT();
+  if (!deliverable) return null;
+  if (deliverable.filesChanged === 0 && deliverable.commitsAhead === 0 && deliverable.dirtyFilesCount === 0) {
+    return null;
+  }
+  const tipParts: string[] = [];
+  if (deliverable.branch) tipParts.push(deliverable.branch);
+  if (deliverable.headCommit) tipParts.push(deliverable.headCommit);
+  if (deliverable.commitsAhead > 0) tipParts.push(t("orch.deliverableCommits", { n: deliverable.commitsAhead }));
+  if (deliverable.filesChanged > 0) {
+    tipParts.push(`+${deliverable.insertions} -${deliverable.deletions}`);
+    tipParts.push(t("orch.deliverableFiles", { n: deliverable.filesChanged }));
+  }
+  return (
+    <span className="orch-deliv-pill num" title={tipParts.join(" · ") || undefined}>
+      {deliverable.filesChanged > 0 ? (
+        <>
+          <span className="is-add">+{deliverable.insertions}</span>
+          <span className="is-del">-{deliverable.deletions}</span>
+          <span className="orch-deliv-files">· {t("orch.deliverableFiles", { n: deliverable.filesChanged })}</span>
+        </>
+      ) : deliverable.commitsAhead > 0 ? (
+        <span>{t("orch.deliverableCommits", { n: deliverable.commitsAhead })}</span>
+      ) : (
+        <span>{t("orch.deliverableFiles", { n: deliverable.dirtyFilesCount })}</span>
+      )}
+    </span>
+  );
+}
+
+/** Leaf inline native-question bar for a delegated worker: subscribes only to the blocked child's question preview. */
+function DelegationInlineQuestion({
+  childId,
+  assignmentId,
+  blockerSummary,
+  actions,
+}: {
+  childId: string;
+  assignmentId: string;
+  blockerSummary: string | null;
+  actions: ThreadActions;
+}) {
+  const api = useShell();
+  const t = useT();
+  const host = useHostStore();
+  const pendingPreview = useVisibleHostTree((s) => s.pendingPreviews?.[childId]);
+  const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
+  const wsConn = useVisibleHostTree((s) => s.connection);
+  const conv = useConversation(childId);
+  useObserveAgent(host, conv ? childId : null);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState("");
+  const requestedRef = useRef(false);
+
+  useEffect(() => {
+    if (pendingPreview || conv || hasSnapshotPreviewSupport || wsConn !== "live" || requestedRef.current) return;
+    requestedRef.current = true;
+    void api.host.loadConversation(childId, { silent: true });
+  }, [api.host, childId, conv, hasSnapshotPreviewSupport, pendingPreview, wsConn]);
+
+  const pendingQ = useMemo(() => {
+    if (pendingPreview?.kind === "question") return pendingPreview;
+    const items = conv?.items;
+    if (!items?.length) return null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it?.kind === "question" && it.status === "pending") return it;
+    }
+    return null;
+  }, [conv?.items, pendingPreview]);
+
+  if (!pendingQ || !actions.answerChildQuestion || pendingQ.questions.length !== 1) return null;
+  const spec = pendingQ.questions[0];
+  if (!spec || spec.multiSelect) return null;
+
+  const submitAnswer = async (value: string) => {
+    const clean = value.trim();
+    if (!clean || busy) return;
+    setBusy(true);
+    try {
+      await actions.answerChildQuestion?.(childId, pendingQ.requestId, { [spec.id]: [clean] });
+      setDraft("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const promptText = spec.prompt || blockerSummary || t("attn.question");
+  const showOptions = spec.options.length > 0 && spec.options.length <= 4;
+  const showText = spec.options.length === 0 || spec.allowOther !== false;
+
+  return (
+    <div className="orch-inline-approval is-question" data-assignment-id={assignmentId}>
+      <span className="orch-inline-approval-copy ell" title={promptText}>
+        <Icon name="comment" cls="xs" />
+        <span>{promptText}</span>
+      </span>
+      <span className="orch-inline-approval-btns">
+        {showOptions
+          ? spec.options.map((opt, idx) => (
+              <button
+                key={opt.label}
+                type="button"
+                className={`btn xs${idx === 0 ? " primary" : ""}`}
+                disabled={busy}
+                onClick={() => void submitAnswer(opt.label)}
+              >
+                {opt.label}
+              </button>
+            ))
+          : null}
+        {showText ? (
+          <form
+            className="orch-inline-q-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitAnswer(draft);
+            }}
+          >
+            <input
+              type="text"
+              className="input orch-inline-q-input"
+              placeholder={t("orch.replyPlaceholder")}
+              value={draft}
+              disabled={busy}
+              onChange={(e) => setDraft(e.target.value)}
+            />
+            <button type="submit" className="btn xs primary" disabled={busy || !draft.trim()}>
+              {busy ? <span className="spin" /> : <Icon name="reply" cls="xs" />}
+              <span>{t("orch.replySend")}</span>
+            </button>
+          </form>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
 /** Leaf inline approval bar for a delegated worker: subscribes only to the blocked child's conversation. */
 function DelegationInlineApproval({
   childId,
@@ -223,11 +366,32 @@ function DelegationInlineApproval({
 }) {
   const api = useShell();
   const t = useT();
+  const host = useHostStore();
+  const pendingPreview = useVisibleHostTree((s) => (isUnpairedRemote ? undefined : s.pendingPreviews?.[childId]));
+  const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
+  const wsConn = useVisibleHostTree((s) => s.connection);
   const conv = useConversation(isUnpairedRemote ? null : childId);
-  useObserveAgent(useHostStore(), !isUnpairedRemote && conv ? childId : null);
+  useObserveAgent(host, !isUnpairedRemote && conv ? childId : null);
   const [busyOpt, setBusyOpt] = useState<string | null>(null);
+  const requestedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      isUnpairedRemote ||
+      pendingPreview ||
+      conv ||
+      hasSnapshotPreviewSupport ||
+      wsConn !== "live" ||
+      requestedRef.current
+    ) {
+      return;
+    }
+    requestedRef.current = true;
+    void api.host.loadConversation(childId, { silent: true });
+  }, [api.host, childId, conv, hasSnapshotPreviewSupport, isUnpairedRemote, pendingPreview, wsConn]);
 
   const pendingPerm = useMemo(() => {
+    if (pendingPreview?.kind === "permission_request") return pendingPreview;
     const items = conv?.items;
     if (!items?.length) return null;
     for (let i = items.length - 1; i >= 0; i--) {
@@ -235,7 +399,7 @@ function DelegationInlineApproval({
       if (it?.kind === "permission_request" && it.status === "pending") return it;
     }
     return null;
-  }, [conv?.items]);
+  }, [conv?.items, pendingPreview]);
 
   if (isUnpairedRemote) {
     return (
@@ -312,13 +476,21 @@ export function DelegationCard({
   fresh: boolean;
 }) {
   const t = useT();
+  const api = useContext(ShellContext);
+  const host = useHostStore();
   const liveAssignments = useVisibleHostTree((s) => s.assignments);
   const reports = useVisibleHostTree((s) => s.reports);
   const workspaces = useVisibleHostTree((s) => s.workspaces);
   const agents = useVisibleHostTree((s) => s.agents);
+  const executors = useVisibleHostTree((s) => s.executors);
   const [busyByKey, setBusyByKey] = useState<Record<string, string>>({});
   const [cancellingAll, setCancellingAll] = useState(false);
+  const [launchingGraph, setLaunchingGraph] = useState(false);
   const [expandedAll, setExpandedAll] = useState(false);
+  const readyExecutors = useMemo(
+    () => executors.filter((e) => e.readiness.status === "ready" || e.readiness.status === "partial"),
+    [executors],
+  );
 
   // Deduplicate by assignmentId (keeping latest item) so historical retries or re-saves never duplicate rows.
   const deduped: ItemOf<"delegation">[] = [];
@@ -348,7 +520,8 @@ export function DelegationCard({
         .find((r) => r.assignmentId === item.assignmentId || (targetAgentId && r.agentId === targetAgentId));
     const { status, needsAttention, isRunning } = resolveDelegationStatus(item, live, targetAgent);
     const tone = assignmentTone(status);
-    const branch = ws?.branch ?? item.branch ?? null;
+    const branch =
+      live?.pendingCreateWorktree?.branch ?? live?.remoteCreateWorktree?.branch ?? item.branch ?? ws?.branch ?? null;
     const hostName = item.hostName ?? null;
     const scopeText =
       item.scope === "cross-host"
@@ -432,24 +605,34 @@ export function DelegationCard({
     });
   };
 
-  const renderActions = (row: ResolvedDelegation) => {
+  const renderActions = (row: ResolvedDelegation, batchHasConfirmPrimary = false) => {
     const { item, status, targetAgentId, canCancel } = row;
     const busy = busyByKey[item.assignmentId] ?? null;
+    const isConfirmGate = Boolean(row.live?.graphConfirmGate);
+    const isUnlaunchedDraft =
+      !targetAgentId &&
+      !row.live?.toAgent &&
+      (status === "pending_gate" || status === "pending_deps" || status === "queued");
     const canReconcile = status === "unknown" || status === "partial";
-    const canRetry = status === "failed" || status === "cancelled" || status === "unknown" || status === "partial";
+    const canRetry =
+      status === "failed" ||
+      status === "cancelled" ||
+      status === "unknown" ||
+      status === "partial" ||
+      status === "blocked";
 
     return (
       <div className="orch-row-acts">
         {status === "pending_gate" && actions.approveGate ? (
           <button
             type="button"
-            className="btn xs primary"
+            className={`btn xs${batchHasConfirmPrimary && isConfirmGate ? "" : " primary"}`}
             disabled={busy !== null}
             aria-busy={busy === "approve" || undefined}
             onClick={() => runRowAction(item.assignmentId, "approve", () => actions.approveGate?.(item.assignmentId))}
           >
-            {busy === "approve" ? <span className="spin" /> : <Icon name="check" cls="xs" />}
-            <span>{t("orch.approveGate")}</span>
+            {busy === "approve" ? <span className="spin" /> : <Icon name={isConfirmGate ? "play" : "check"} cls="xs" />}
+            <span>{isConfirmGate ? t("orch.runNode") : t("orch.approveGate")}</span>
           </button>
         ) : null}
 
@@ -469,31 +652,90 @@ export function DelegationCard({
         ) : null}
 
         {canRetry && actions.retryAssignment ? (
-          <button
-            type="button"
-            className={`btn xs${status === "failed" || status === "cancelled" ? " primary" : ""}`}
-            disabled={busy !== null}
-            aria-busy={busy === "retry" || undefined}
-            onClick={() => runRowAction(item.assignmentId, "retry", () => actions.retryAssignment?.(item.assignmentId))}
-          >
-            {busy === "retry" ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
-            <span>{t("orch.retry")}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className={`btn xs${status === "failed" || status === "cancelled" ? " primary" : ""}`}
+              disabled={busy !== null}
+              aria-busy={busy === "retry" || undefined}
+              onClick={() =>
+                runRowAction(item.assignmentId, "retry", () => actions.retryAssignment?.(item.assignmentId))
+              }
+            >
+              {busy === "retry" ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
+              <span>{t("orch.retry")}</span>
+            </button>
+            {readyExecutors.length >= 2 && api ? (
+              <button
+                type="button"
+                className="btn xs ghost"
+                disabled={busy !== null}
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  const anchor = e.currentTarget;
+                  api.overlays.menu(
+                    anchor,
+                    readyExecutors.map((ex) => ({
+                      label: ex.name,
+                      mark: <ExecMark executor={ex.id} />,
+                      checked: ex.id === (row.live?.executor ?? item.executor),
+                      run: () =>
+                        runRowAction(item.assignmentId, "retry", () =>
+                          actions.retryAssignment?.(item.assignmentId, { executor: ex.id }),
+                        ),
+                    })),
+                  );
+                }}
+              >
+                <span>{t("orch.retryWith")}</span>
+                <Icon name="down" cls="xs" />
+              </button>
+            ) : null}
+          </>
         ) : null}
 
         {canCancel && actions.cancelAssignment ? (
-          <button
-            type="button"
-            className="btn xs ghost orch-cancel-btn"
-            disabled={busy !== null}
-            aria-busy={busy === "cancel" || undefined}
-            onClick={() =>
-              runRowAction(item.assignmentId, "cancel", () => actions.cancelAssignment?.(item.assignmentId))
-            }
-          >
-            {busy === "cancel" ? <span className="spin" /> : <Icon name="stop" cls="xs" />}
-            <span>{t("orch.cancelTask")}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn xs ghost orch-cancel-btn"
+              disabled={busy !== null}
+              aria-busy={busy === "cancel" || undefined}
+              onClick={() =>
+                runRowAction(item.assignmentId, "cancel", () => actions.cancelAssignment?.(item.assignmentId))
+              }
+            >
+              {busy === "cancel" ? (
+                <span className="spin" />
+              ) : (
+                <Icon name={isUnlaunchedDraft ? "x" : "stop"} cls="xs" />
+              )}
+              <span>{isUnlaunchedDraft ? t("orch.removeTask") : t("orch.cancelTask")}</span>
+            </button>
+            {!isUnlaunchedDraft &&
+            liveAssignments?.some(
+              (other) =>
+                other.id !== item.assignmentId &&
+                other.coordinationId === item.coordinationId &&
+                other.dependsOn.includes(item.assignmentId) &&
+                other.status !== "completed" &&
+                other.status !== "failed" &&
+                other.status !== "cancelled",
+            ) ? (
+              <button
+                type="button"
+                className="btn xs ghost orch-cancel-btn"
+                disabled={busy !== null}
+                onClick={() =>
+                  runRowAction(item.assignmentId, "cancel", () =>
+                    actions.cancelAssignment?.(item.assignmentId, { cascade: true }),
+                  )
+                }
+              >
+                <span>{t("orch.cancelCascade")}</span>
+              </button>
+            ) : null}
+          </>
         ) : null}
 
         {item.scope === "sibling-worktree" &&
@@ -509,7 +751,9 @@ export function DelegationCard({
           </button>
         ) : null}
 
-        {item.scope === "sibling-worktree" && status === "completed" && actions.openWorktreeDelivery ? (
+        {item.scope === "sibling-worktree" &&
+        (status === "completed" || status === "partial") &&
+        actions.openWorktreeDelivery ? (
           <button
             type="button"
             className="btn xs ghost"
@@ -524,6 +768,10 @@ export function DelegationCard({
           <button
             type="button"
             className={`btn xs${status === "awaiting_approval" || status === "awaiting_question" ? " primary" : ""}`}
+            onPointerDown={() => {
+              void host.loadConversation(targetAgentId, { silent: true, prefetch: true });
+              host.warmAgent?.(targetAgentId);
+            }}
             onClick={() => actions.openAgent?.(targetAgentId)}
           >
             <span>{t("orch.openAgent")}</span>
@@ -534,26 +782,9 @@ export function DelegationCard({
     );
   };
 
-  // Single delegated task: unified concentric 1-surface layout (no nested double box).
-  if (!isBatch && resolved[0]) {
-    const row = resolved[0];
-    const {
-      item,
-      targetAgentId,
-      status,
-      tone,
-      isRunning,
-      scopeText,
-      modelLabel,
-      archetype,
-      routingSource,
-      routingReason,
-      heterogeneousWith,
-      degradedReason,
-      whisper,
-      startedAt,
-      endedAt,
-    } = row;
+  const renderMetaSubtitle = (row: ResolvedDelegation) => {
+    const { item, scopeText, modelLabel, archetype, routingSource, routingReason, heterogeneousWith, degradedReason } =
+      row;
     const scopeIcon =
       item.scope === "cross-host"
         ? "server"
@@ -566,6 +797,50 @@ export function DelegationCard({
       routingSource && routingReason
         ? t("orch.card.routingTip", { source: routingSourceLabel(t, routingSource), reason: routingReason })
         : undefined;
+    const detailParts = [
+      archetype ? archetypeLabel(t, archetype) : null,
+      heterogeneousWith ? t("orch.card.heterogeneous", { role: heterogeneousWith }) : null,
+      routingTip ?? null,
+    ].filter((part): part is string => Boolean(part));
+    const metaTitle = detailParts.length > 0 ? detailParts.join(" · ") : undefined;
+
+    return (
+      <div className="orch-meta-line" title={metaTitle}>
+        {item.profile ? (
+          <>
+            <span className="orch-meta-item mono">{item.profile}</span>
+            <span className="orch-meta-sep" aria-hidden="true">
+              ·
+            </span>
+          </>
+        ) : null}
+        <span className="orch-meta-item orch-meta-scope">
+          <Icon name={scopeIcon} cls="xs" />
+          <span>{scopeText}</span>
+        </span>
+        {modelLabel ? (
+          <>
+            <span className="orch-meta-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="orch-meta-item mono">{modelLabel}</span>
+          </>
+        ) : null}
+        {degradedReason ? (
+          <span className="orch-pill is-warn orch-degraded-pill" title={degradedReason}>
+            <Icon name="info" cls="xs" />
+            <span>{t("orch.card.degradedShort")}</span>
+          </span>
+        ) : null}
+      </div>
+    );
+  };
+
+  // Single delegated task: unified concentric 1-surface layout (no nested double box).
+  if (!isBatch && resolved[0]) {
+    const row = resolved[0];
+    const { item, targetAgentId, status, tone, isRunning, whisper, startedAt, endedAt } = row;
+    const isUnpairedRemote = row.item.scope === "cross-host" && !row.targetAgent;
 
     return (
       <section
@@ -590,43 +865,16 @@ export function DelegationCard({
               )}
               <span className={`orch-pill is-${tone}`}>
                 {isRunning ? <span className="orch-dot-pulse" aria-hidden="true" /> : null}
-                {assignmentStatusLabel(t, status)}
+                {status === "pending_gate" && row.live?.graphConfirmGate
+                  ? t("orch.status.awaitingConfirm")
+                  : assignmentStatusLabel(t, status)}
               </span>
+              <DeliverableBadge
+                deliverable={row.live?.deliverable ?? item.deliverable ?? row.latestReport?.deliverable}
+              />
               <DelegationElapsed startedAt={startedAt} endedAt={endedAt} running={isRunning} />
             </div>
-            <div className="orch-meta-row">
-              {archetype ? (
-                <span
-                  className="orch-arch-badge"
-                  data-archetype={archetype}
-                  title={routingTip ?? archetypeLabel(t, archetype)}
-                >
-                  <Icon name={archetypeIcon(archetype)} cls="xs" />
-                  <span>{t(`graph.filter.arch.${archetype}` as "graph.filter.arch.planner")}</span>
-                </span>
-              ) : null}
-              {item.profile ? <span className="orch-chip mono">{item.profile}</span> : null}
-              <span className="orch-chip">
-                <Icon name={scopeIcon} cls="xs" />
-                <span>{scopeText}</span>
-              </span>
-              {modelLabel ? <span className="orch-chip mono">{modelLabel}</span> : null}
-              {heterogeneousWith ? (
-                <span
-                  className="orch-pill is-ok orch-hetero-pill"
-                  title={routingTip ?? t("orch.card.heterogeneous", { role: heterogeneousWith })}
-                >
-                  <Icon name="shield" cls="xs" />
-                  <span>{t("orch.card.heterogeneous", { role: heterogeneousWith })}</span>
-                </span>
-              ) : null}
-              {degradedReason ? (
-                <span className="orch-pill is-warn orch-degraded-pill" title={degradedReason}>
-                  <Icon name="info" cls="xs" />
-                  <span>{t("orch.card.degraded")}</span>
-                </span>
-              ) : null}
-            </div>
+            {renderMetaSubtitle(row)}
           </div>
           {coordinationId && actions.openGraph ? (
             <button
@@ -658,12 +906,21 @@ export function DelegationCard({
           />
         )}
 
-        {targetAgentId && status === "awaiting_approval" ? (
+        {(targetAgentId || isUnpairedRemote) && status === "awaiting_approval" ? (
           <DelegationInlineApproval
+            childId={targetAgentId ?? ""}
+            assignmentId={item.assignmentId}
+            blockerSummary={row.live?.blockerDetail?.summary ?? row.live?.reason ?? null}
+            isUnpairedRemote={isUnpairedRemote}
+            actions={actions}
+          />
+        ) : null}
+
+        {targetAgentId && !isUnpairedRemote && status === "awaiting_question" ? (
+          <DelegationInlineQuestion
             childId={targetAgentId}
             assignmentId={item.assignmentId}
             blockerSummary={row.live?.blockerDetail?.summary ?? row.live?.reason ?? null}
-            isUnpairedRemote={row.item.scope === "cross-host" && !row.targetAgent}
             actions={actions}
           />
         ) : null}
@@ -678,7 +935,7 @@ export function DelegationCard({
   const doneCount = resolved.filter((r) => r.status === "completed").length;
   const runningCount = resolved.filter((r) => r.isRunning).length;
   const failedCount = resolved.filter((r) => r.status === "failed").length;
-  const attnCount = resolved.filter((r) => r.needsAttention).length;
+  const attnCount = resolved.filter((r) => r.needsAttention && !r.live?.graphConfirmGate).length;
   const allDone = total > 0 && doneCount === total;
   const batchTone: CardTone = allDone
     ? "ok"
@@ -703,6 +960,16 @@ export function DelegationCard({
     expandedAll || resolved.length <= MAX_VISIBLE_BATCH_ROWS ? resolved : resolved.slice(0, MAX_VISIBLE_BATCH_ROWS);
   const hiddenCount = resolved.length - visibleRows.length;
   const cancellableRows = resolved.filter((r) => r.canCancel);
+  const confirmGateRows = resolved.filter((r) => r.status === "pending_gate" && r.live?.graphConfirmGate);
+  const pendingGateRows = resolved.filter((r) => r.status === "pending_gate");
+  const hasBatchLaunchGraph =
+    Boolean(coordinationId && actions.launchGraph) && (confirmGateRows.length > 0 || pendingGateRows.length >= 2);
+
+  const handleLaunchGraph = () => {
+    if (!coordinationId || !actions.launchGraph || launchingGraph) return;
+    setLaunchingGraph(true);
+    void Promise.resolve(actions.launchGraph(coordinationId)).finally(() => setLaunchingGraph(false));
+  };
 
   const handleCancelAll = () => {
     if (!actions.cancelAssignment || cancellingAll || cancellableRows.length === 0) return;
@@ -759,8 +1026,26 @@ export function DelegationCard({
             </div>
           ) : null}
         </div>
-        {(cancellableRows.length >= 2 && actions.cancelAssignment) || (coordinationId && actions.openGraph) ? (
+        {hasBatchLaunchGraph ||
+        (cancellableRows.length >= 2 && actions.cancelAssignment) ||
+        (coordinationId && actions.openGraph) ? (
           <div className="orch-head-acts">
+            {hasBatchLaunchGraph ? (
+              <button
+                type="button"
+                className="btn xs primary"
+                disabled={launchingGraph}
+                aria-busy={launchingGraph || undefined}
+                onClick={handleLaunchGraph}
+              >
+                {launchingGraph ? <span className="spin" /> : <Icon name="play" cls="xs" />}
+                <span>
+                  {confirmGateRows.length > 0
+                    ? t("orch.confirmAndRun")
+                    : t("orch.confirmAndRunCount", { n: pendingGateRows.length })}
+                </span>
+              </button>
+            ) : null}
             {cancellableRows.length >= 2 && actions.cancelAssignment ? (
               <button
                 type="button"
@@ -780,7 +1065,7 @@ export function DelegationCard({
                 onClick={() => actions.openGraph?.(coordinationId)}
               >
                 <Icon name="diagram" cls="xs" />
-                <span>{t("orch.openGraph")}</span>
+                <span>{confirmGateRows.length > 0 ? t("orch.reviewGraph") : t("orch.openGraph")}</span>
               </button>
             ) : null}
           </div>
@@ -789,40 +1074,15 @@ export function DelegationCard({
 
       <div className="orch-deleg-list">
         {visibleRows.map((row) => {
-          const {
-            item,
-            targetAgentId,
-            status,
-            tone,
-            isRunning,
-            scopeText,
-            modelLabel,
-            archetype,
-            routingSource,
-            routingReason,
-            heterogeneousWith,
-            degradedReason,
-            whisper,
-            startedAt,
-            endedAt,
-          } = row;
-          const scopeIcon =
-            item.scope === "cross-host"
-              ? "server"
-              : item.scope === "sibling-worktree"
-                ? "branch"
-                : item.scope === "project-workspace"
-                  ? "folder"
-                  : "work";
-          const routingTip =
-            routingSource && routingReason
-              ? t("orch.card.routingTip", { source: routingSourceLabel(t, routingSource), reason: routingReason })
-              : undefined;
+          const { item, targetAgentId, status, tone, isRunning, whisper, startedAt, endedAt } = row;
+          const isConfirmGateRow = status === "pending_gate" && Boolean(row.live?.graphConfirmGate);
+          const rowTone = isConfirmGateRow ? "muted" : tone;
+          const isUnpairedRemote = row.item.scope === "cross-host" && !row.targetAgent;
           return (
-            <div key={item.assignmentId} className="orch-deleg-row" data-tone={tone}>
+            <div key={item.assignmentId} className="orch-deleg-row" data-tone={rowTone}>
               <span className="orch-exec-dot" aria-hidden="true">
                 <ExecLogo executor={item.executor} />
-                <span className={`orch-corner-dot is-${tone}${isRunning ? " is-pulse" : ""}`} />
+                <span className={`orch-corner-dot is-${rowTone}${isRunning ? " is-pulse" : ""}`} />
               </span>
               <div className="orch-deleg-main">
                 <div className="orch-deleg-top">
@@ -837,43 +1097,16 @@ export function DelegationCard({
                   ) : (
                     <span className="orch-deleg-title">{item.title}</span>
                   )}
-                  <span className={`orch-pill is-${tone}`}>
+                  <span className={`orch-pill is-${rowTone}`}>
                     {isRunning ? <span className="orch-dot-pulse" aria-hidden="true" /> : null}
-                    {assignmentStatusLabel(t, status)}
+                    {isConfirmGateRow ? t("orch.status.awaitingConfirm") : assignmentStatusLabel(t, status)}
                   </span>
-                  {archetype ? (
-                    <span
-                      className="orch-arch-badge"
-                      data-archetype={archetype}
-                      title={routingTip ?? archetypeLabel(t, archetype)}
-                    >
-                      <Icon name={archetypeIcon(archetype)} cls="xs" />
-                      <span>{t(`graph.filter.arch.${archetype}` as "graph.filter.arch.planner")}</span>
-                    </span>
-                  ) : null}
-                  {item.profile ? <span className="orch-chip mono">{item.profile}</span> : null}
-                  <span className="orch-chip">
-                    <Icon name={scopeIcon} cls="xs" />
-                    <span>{scopeText}</span>
-                  </span>
-                  {modelLabel ? <span className="orch-chip mono">{modelLabel}</span> : null}
-                  {heterogeneousWith ? (
-                    <span
-                      className="orch-pill is-ok orch-hetero-pill"
-                      title={routingTip ?? t("orch.card.heterogeneous", { role: heterogeneousWith })}
-                    >
-                      <Icon name="shield" cls="xs" />
-                      <span>{t("orch.card.heterogeneousShort")}</span>
-                    </span>
-                  ) : null}
-                  {degradedReason ? (
-                    <span className="orch-pill is-warn orch-degraded-pill" title={degradedReason}>
-                      <Icon name="info" cls="xs" />
-                      <span>{t("orch.card.degradedShort")}</span>
-                    </span>
-                  ) : null}
+                  <DeliverableBadge
+                    deliverable={row.live?.deliverable ?? item.deliverable ?? row.latestReport?.deliverable}
+                  />
                   <DelegationElapsed startedAt={startedAt} endedAt={endedAt} running={isRunning} />
                 </div>
+                {renderMetaSubtitle(row)}
                 {whisper ? (
                   <p className={`orch-row-whisper is-${tone}`} title={whisper}>
                     {whisper}
@@ -887,16 +1120,25 @@ export function DelegationCard({
                     variant="batch"
                   />
                 )}
-                {targetAgentId && status === "awaiting_approval" ? (
+                {(targetAgentId || isUnpairedRemote) && status === "awaiting_approval" ? (
                   <DelegationInlineApproval
+                    childId={targetAgentId ?? ""}
+                    assignmentId={item.assignmentId}
+                    blockerSummary={row.live?.blockerDetail?.summary ?? row.live?.reason ?? null}
+                    isUnpairedRemote={isUnpairedRemote}
+                    actions={actions}
+                  />
+                ) : null}
+                {targetAgentId && !isUnpairedRemote && status === "awaiting_question" ? (
+                  <DelegationInlineQuestion
                     childId={targetAgentId}
                     assignmentId={item.assignmentId}
-                    blockerSummary={row.live?.blockerDetail?.summary ?? null}
+                    blockerSummary={row.live?.blockerDetail?.summary ?? row.live?.reason ?? null}
                     actions={actions}
                   />
                 ) : null}
               </div>
-              {renderActions(row)}
+              {renderActions(row, hasBatchLaunchGraph)}
             </div>
           );
         })}
@@ -933,8 +1175,10 @@ export function AgentReportCard({
   const [findingsOpen, setFindingsOpen] = useState(
     item.findings.some((f) => f.severity === "blocker" || f.severity === "error"),
   );
+  const [busyAct, setBusyAct] = useState<string | null>(null);
 
   const assignment = item.assignmentId ? liveAssignments?.find((a) => a.id === item.assignmentId) : undefined;
+  const deliverable = item.deliverable ?? assignment?.deliverable ?? null;
   const sourceAgentId = assignment?.toAgent?.agentId ?? null;
   const sourceAgent = sourceAgentId ? agents.find((a) => a.id === sourceAgentId) : undefined;
   const sourceWs = sourceAgent ? workspaces.find((w) => w.id === sourceAgent.workspaceId) : undefined;
@@ -959,6 +1203,7 @@ export function AgentReportCard({
           <div className="orch-title-row">
             <strong>{t("orch.report")}</strong>
             <span className={`orch-pill is-${tone}`}>{t(`orch.report.${item.status}` as "orch.report.done")}</span>
+            <DeliverableBadge deliverable={deliverable} />
             {sourceTitle ? (
               sourceAgentId && actions.openAgent ? (
                 <button type="button" className="orch-chip is-btn" onClick={() => actions.openAgent?.(sourceAgentId)}>
@@ -1107,6 +1352,62 @@ export function AgentReportCard({
           </span>
         </div>
       ) : null}
+
+      {item.assignmentId &&
+      ((item.status === "partial" && actions.reconcileAssignment) ||
+        (item.status !== "done" && actions.retryAssignment) ||
+        (assignment?.scope === "sibling-worktree" &&
+          (item.status === "done" || item.status === "partial") &&
+          actions.openWorktreeDelivery)) ? (
+        <footer className="orch-single-foot">
+          <div className="orch-row-acts">
+            {item.status === "partial" && actions.reconcileAssignment ? (
+              <button
+                type="button"
+                className="btn xs primary"
+                disabled={busyAct !== null}
+                onClick={() => {
+                  const id = item.assignmentId;
+                  if (!id) return;
+                  setBusyAct("reconcile");
+                  void Promise.resolve(actions.reconcileAssignment?.(id)).finally(() => setBusyAct(null));
+                }}
+              >
+                {busyAct === "reconcile" ? <span className="spin" /> : <Icon name="reload" cls="xs" />}
+                <span>{t("orch.reconcileConfirm")}</span>
+              </button>
+            ) : null}
+            {item.status !== "done" && actions.retryAssignment ? (
+              <button
+                type="button"
+                className={`btn xs${item.status === "failed" ? " primary" : ""}`}
+                disabled={busyAct !== null}
+                onClick={() => {
+                  const id = item.assignmentId;
+                  if (!id) return;
+                  setBusyAct("retry");
+                  void Promise.resolve(actions.retryAssignment?.(id)).finally(() => setBusyAct(null));
+                }}
+              >
+                {busyAct === "retry" ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
+                <span>{t("orch.retry")}</span>
+              </button>
+            ) : null}
+            {assignment?.scope === "sibling-worktree" &&
+            (item.status === "done" || item.status === "partial") &&
+            actions.openWorktreeDelivery ? (
+              <button
+                type="button"
+                className="btn xs ghost"
+                onClick={() => actions.openWorktreeDelivery?.(assignment.targetWorkspaceId)}
+              >
+                <Icon name="commit" cls="xs" />
+                <span>{t("orch.inline.deliver")}</span>
+              </button>
+            ) : null}
+          </div>
+        </footer>
+      ) : null}
     </section>
   );
 }
@@ -1135,8 +1436,8 @@ export function CrossQuestionCard({
     if (!clean || busy || !actions.replyCrossQuestion) return;
     setBusy(true);
     try {
-      await actions.replyCrossQuestion(item.questionId, clean);
-      setDraft("");
+      const ok = await actions.replyCrossQuestion(item.questionId, clean);
+      if (ok !== false) setDraft("");
     } finally {
       setBusy(false);
     }

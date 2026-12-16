@@ -46,7 +46,7 @@ const MAX_EARLIER_USER_CHARS = 600;
 const MAX_PREVIEW_LINES = 2;
 const MAX_PREVIEW_LINE_CHARS = 140;
 
-const COMPACTION_SUMMARY_RE = /^(?:Context compacted|上下文已压缩)[：:]\s*([\s\S]+)$/;
+const COMPACTION_SUMMARY_RE = /^(?:Context compacted|上下文已压缩)(?:\s*\([^)]*\))?(?:[：:]\s*([\s\S]+))?$/;
 const PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gu;
 const EXTRA_SECRET_TOKENS_RE = /\b(gh[sur]_[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{16,})\b/gu;
 const HOST_DATA_PATH_RE =
@@ -426,6 +426,26 @@ function renderTurnSection(
         parts.push(formatAgentReportItem(item, workspacePath, !isRecent));
         break;
       }
+      case "delegation": {
+        const title = sanitizeContextText(item.title, workspacePath).replace(/\s+/g, " ").trim();
+        const details = [item.executor, item.profile, item.branch, item.status].filter(Boolean).join(", ");
+        parts.push(`- Delegated "${title}" (${details})${item.targetAgentId ? ` [agent=${item.targetAgentId}]` : ""}`);
+        break;
+      }
+      case "subagent": {
+        const title = sanitizeContextText(item.title, workspacePath).replace(/\s+/g, " ").trim();
+        const summary = item.summary
+          ? `: ${sanitizeContextText(item.summary, workspacePath).trim().slice(0, 240)}`
+          : "";
+        parts.push(`- Subagent "${title}" (${item.status})${summary}`);
+        break;
+      }
+      case "computer_activity": {
+        const target = sanitizeContextText(item.appName || item.targetLabel, workspacePath).trim();
+        const action = sanitizeContextText(item.lastAction, workspacePath).replace(/\s+/g, " ").trim().slice(0, 180);
+        parts.push(`- Computer (${target}, ${item.status}): ${action || `${item.actionCount} action(s)`}`);
+        break;
+      }
       case "cross_question": {
         if (item.status === "answered" && item.reply) {
           const q = sanitizeContextText(item.question, workspacePath).replace(/\s+/g, " ").trim();
@@ -602,12 +622,15 @@ export function buildCarriedContextBundle(params: BuildCarriedContextParams): Ca
     for (const item of turnItems) {
       if (item.kind !== "note") continue;
       const match = COMPACTION_SUMMARY_RE.exec(item.text.trim());
-      if (match?.[1]?.trim()) {
+      if (match) {
+        const summaryBody = match[1]?.trim()
+          ? sanitizeContextText(match[1].trim(), workspacePath)
+          : sanitizeContextText(item.text.trim(), workspacePath);
         compactionAnchor = {
           turnIndex: turn.index,
           turnId: turn.id,
           itemOrder: item.order,
-          summary: sanitizeContextText(match[1].trim(), workspacePath),
+          summary: summaryBody,
         };
       }
     }
@@ -681,7 +704,8 @@ export function buildCarriedContextBundle(params: BuildCarriedContextParams): Ca
       (i): i is ItemOf<"carried_context"> =>
         i.kind === "carried_context" &&
         !i.switchMeta &&
-        i.deliveryStatus === "injected" &&
+        (i.deliveryStatus === "injected" || i.deliveryStatus === "pending") &&
+        !i.skipContext &&
         turn0Ids.has(i.turnId) &&
         i.bundle.markdown.trim().length > 0,
     );

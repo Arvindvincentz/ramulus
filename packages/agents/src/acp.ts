@@ -119,6 +119,7 @@ import {
   writeAgyHooksJson,
 } from "./internal/library.ts";
 import { formatPromptText } from "./internal/mentions.ts";
+import { matchWireModelId } from "./internal/model-match.ts";
 import {
   isMeaningfulGatewaySecret,
   readCodebuddySharedAuthSessionSync,
@@ -365,7 +366,17 @@ const MULTI_PROVIDER_API_OPTIONS = [
   { value: "deepseek", label: "DeepSeek" },
 ];
 
-const mergeOpenCodeAskPermission = (env: NodeJS.ProcessEnv) => mergeOpenCodePermissionConfig(env, "ask");
+// Allow pure workspace read tools in `read-only` (`plan`) and `ask` (`build`) modes while keeping
+// bash, edits, writes, and all other tools gated behind `"*": "ask"` (verified on OpenCode v2.3.2+).
+const OPENCODE_ASK_PERMISSION = {
+  "*": "ask",
+  read: "allow",
+  glob: "allow",
+  grep: "allow",
+  list: "allow",
+} as const;
+const mergeOpenCodeAskPermission = (env: NodeJS.ProcessEnv) =>
+  mergeOpenCodePermissionConfig(env, OPENCODE_ASK_PERMISSION);
 const mergeOpenCodeAllowPermission = (env: NodeJS.ProcessEnv) => mergeOpenCodePermissionConfig(env, "allow");
 
 export const opencodeConfig: AcpAgentConfig = {
@@ -1772,6 +1783,10 @@ class AcpSession implements AgentSession {
   #pendingPromptContext: string | null = null;
   /** True when the session uses native systemPrompt injection (ACP `systemPrompt`, agy `_meta`, grok `_meta.rules`, or CLI `--append-system-prompt`). */
   #usesNativeSystemPrompt = false;
+  /** Suppresses premature intermediate `session.mode` / `session.model` notifications pushed while Ramulus is applying a multi-step config sequence (e.g. model + effort). */
+  #applyingConfigCount = 0;
+  /** Tracks the effective active permission mode for `#onPermission` safety enforcement. */
+  #activePermissionMode: PermissionMode;
   readonly #nativeCliSystemPrompt: boolean;
 
   constructor(
@@ -1784,6 +1799,7 @@ class AcpSession implements AgentSession {
     extraSessionOpts?: { forceLaunchMode?: boolean; grokPluginDir?: string | null; nativeCliSystemPrompt?: boolean },
   ) {
     this.executor = config.id;
+    this.#activePermissionMode = options.permissionMode;
     this.#config = config;
     this.#capabilities = acpCapabilities(config);
     this.#options = options;
@@ -2735,8 +2751,16 @@ class AcpSession implements AgentSession {
       // Serialize `session/set_mode` and `session/set_config_option` / `session/set_model`:
       // ACP agents that mirror mode in `configOptions` or enforce optimistic session revision
       // locks (e.g. Hermes 0.23.x) reject concurrent session mutations with `revision_conflict`.
-      await this.#applyMode(this.#options.permissionMode, this.#currentModeId);
-      await this.#applyModel(this.#options, false);
+      // Suppress premature intermediate `config_option_update` / `current_mode_update` emissions
+      // while applying the startup pair (e.g. Grok pushes default `thought_level=high` right
+      // after `model` changes, before our `thought_level=low` request completes).
+      this.#applyingConfigCount += 1;
+      try {
+        await this.#applyMode(this.#options.permissionMode, this.#currentModeId);
+        await this.#applyModel(this.#options, false);
+      } finally {
+        this.#applyingConfigCount = Math.max(0, this.#applyingConfigCount - 1);
+      }
     } catch (error) {
       if (error instanceof NeedsLaunchModeFallback) {
         if (this.#sessionId && initCaps) {
@@ -3027,27 +3051,30 @@ class AcpSession implements AgentSession {
           name: str(obj(m).name),
         }));
     const previousModel = option?.currentValue ?? str(this.#legacyModels.currentModelId);
+    const matchCandidates = [...wireModelChoices.map((c) => c.value), ...(previousModel ? [previousModel] : [])];
+    const resolvedModel = model ? (matchWireModelId(model, matchCandidates) ?? model) : null;
 
     // Map canonical `(model, effort, fast)` onto sibling wire model IDs when the Agent separates
     // thinking (`<base>-thinking`) or Fast tier (`<base>-fast` / `<base>-highspeed`) as sibling models.
-    let targetWireModel = model;
+    let targetWireModel = resolvedModel;
     let thinkingSiblingHandled = false;
     let fastSiblingHandled = false;
-    if (model) {
-      const thinkingSibling = findThinkingSiblingModelId(wireModelChoices, model);
+    if (resolvedModel) {
+      const thinkingSibling = findThinkingSiblingModelId(wireModelChoices, resolvedModel);
       if (thinkingSibling && effort !== null) {
-        const canonical = canonicalizeEffort(effort);
-        if (canonical === "on" || canonical === "off") {
-          targetWireModel = canonical === "on" ? thinkingSibling : model;
-          thinkingSiblingHandled = true;
+        const canonical = canonicalizeEffort(splitFastEffortToken(effort).effort);
+        if (canonical && canonical !== "auto") {
+          targetWireModel = canonical === "off" ? resolvedModel : thinkingSibling;
+          thinkingSiblingHandled = canonical !== "off";
         }
       }
       if (!thinkingSiblingHandled) {
-        const fastSibling = findFastSiblingModelId(wireModelChoices, model);
+        const fastSibling = findFastSiblingModelId(wireModelChoices, resolvedModel);
         if (fastSibling) {
-          const sameModelHasDedicatedFast = model === previousModel && Boolean(findFastConfig(this.#configOptions));
+          const sameModelHasDedicatedFast =
+            resolvedModel === previousModel && Boolean(findFastConfig(this.#configOptions));
           if (!sameModelHasDedicatedFast) {
-            targetWireModel = fast === true ? fastSibling : model;
+            targetWireModel = fast === true ? fastSibling : resolvedModel;
             fastSiblingHandled = true;
           }
         }
@@ -3094,11 +3121,13 @@ class AcpSession implements AgentSession {
 
     if (targetEffort !== null) {
       if (!thinking) {
-        if (!thinkingSiblingHandled) {
-          throw new AgentError("unsupported", `${this.#config.name} does not support reasoning effort over ACP`);
-        }
+        // Target model/adapter exposes no `thought_level` config option (e.g. inherited effort on
+        // cross-executor switch or non-thinking model); degrade gracefully without failing open.
       } else if (thinking.type === "boolean") {
-        await this.#setBooleanConfig(thinking, canonicalizeEffort(targetEffort) !== "off", "unsupported");
+        const canonical = canonicalizeEffort(targetEffort);
+        if (canonical && canonical !== "auto") {
+          await this.#setBooleanConfig(thinking, canonical !== "off", "unsupported");
+        }
       } else {
         await this.#setConfig(
           thinking,
@@ -3700,6 +3729,7 @@ class AcpSession implements AgentSession {
     }
     try {
       await this.#applyMode(mode, this.#currentModeId);
+      this.#activePermissionMode = mode;
       return true;
     } catch (error) {
       if (this.#proc.hasExited || this.#conn.signal.aborted) {
@@ -3716,6 +3746,7 @@ class AcpSession implements AgentSession {
 
   async configureModel(selection: ModelSelection, previous: ModelSelection): Promise<boolean> {
     if (!selection.model && previous.model && !this.#defaultModel) return false;
+    this.#applyingConfigCount += 1;
     try {
       await this.#applyModel({ ...selection, model: selection.model ?? this.#defaultModel }, true);
       return true;
@@ -3729,6 +3760,8 @@ class AcpSession implements AgentSession {
         activeSessionId: this.#sessionId,
         fallback: "protocol_error",
       });
+    } finally {
+      this.#applyingConfigCount = Math.max(0, this.#applyingConfigCount - 1);
     }
   }
 
@@ -3951,6 +3984,15 @@ class AcpSession implements AgentSession {
         : `Warning: ${agyWarning}`
       : baseDetail;
     const toolKind = normalizeApprovalToolKind(tool.kind ?? cached?.kind, tool.name ?? cached?.name);
+    // Defense-in-depth for ACP agents lacking a strict native read-only mode: reject explicit file edits/deletes automatically,
+    // while staying generous toward reads, searches, and read-only inspection commands.
+    if (this.#activePermissionMode === "read-only" && (toolKind === "edit" || toolKind === "delete")) {
+      const rejectOpt =
+        params.options.find((o) => o.kind === "reject_once") ?? params.options.find((o) => o.kind === "reject_always");
+      return Promise.resolve(
+        rejectOpt ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } } : cancelledPermission,
+      );
+    }
     const command = extractApprovalCommand(raw);
     const cwd = extractApprovalCwd(raw) ?? this.#options.cwd ?? null;
     const paths = extractApprovalPaths(tool.locations, tool.content, raw, cached?.locations);
@@ -4604,22 +4646,24 @@ class AcpSession implements AgentSession {
               this.#currentModeId = nextModeOption.currentValue || null;
             }
           }
-          const nextPerm = this.#permissionModeFromConfigOptions(nextOptions, this.#currentModeId);
-          if (nextPerm && nextPerm !== prevPerm) {
-            this.#core.emit({ type: "session.mode", mode: nextPerm });
-          }
-          const nextModel = extractConfigModelSnapshot(nextOptions);
-          if (
-            nextModel.model !== prevModel.model ||
-            nextModel.effort !== prevModel.effort ||
-            nextModel.fast !== prevModel.fast
-          ) {
-            this.#core.emit({
-              type: "session.model",
-              model: nextModel.model,
-              effort: nextModel.effort,
-              ...(nextModel.fast !== undefined ? { fast: nextModel.fast } : {}),
-            });
+          if (this.#applyingConfigCount === 0) {
+            const nextPerm = this.#permissionModeFromConfigOptions(nextOptions, this.#currentModeId);
+            if (nextPerm && nextPerm !== prevPerm) {
+              this.#core.emit({ type: "session.mode", mode: nextPerm });
+            }
+            const nextModel = extractConfigModelSnapshot(nextOptions);
+            if (
+              nextModel.model !== prevModel.model ||
+              nextModel.effort !== prevModel.effort ||
+              nextModel.fast !== prevModel.fast
+            ) {
+              this.#core.emit({
+                type: "session.model",
+                model: nextModel.model,
+                effort: nextModel.effort,
+                ...(nextModel.fast !== undefined ? { fast: nextModel.fast } : {}),
+              });
+            }
           }
         }
         return;
@@ -4630,7 +4674,7 @@ class AcpSession implements AgentSession {
           const nextModeId = str(rawUpdate.currentModeId);
           if (nextModeId) {
             this.#currentModeId = nextModeId;
-            if (nextModeId !== prevModeId) {
+            if (this.#applyingConfigCount === 0 && nextModeId !== prevModeId) {
               const mapped = this.#permissionModeFromWireMode(nextModeId);
               if (mapped) {
                 this.#core.emit({ type: "session.mode", mode: mapped });

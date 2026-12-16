@@ -33,6 +33,7 @@ const VALUE_FLAGS = new Set([
   "branch",
   "base",
   "base-ref",
+  "base-workspace",
   "watch",
   "detached",
   "ignore",
@@ -66,15 +67,22 @@ const VALUE_FLAGS = new Set([
   "message",
   "note",
   "summary",
+  "summary-file",
   "status",
   "objective",
   "background",
   "decision",
   "constraint",
   "criterion",
+  "done-when",
   "ref",
   "depends-on",
   "gate",
+  "timeout-sec",
+  "max-retries",
+  "fallback-executor",
+  "max-concurrency",
+  "wait-mode",
   "to",
   "option",
   "reply",
@@ -329,6 +337,20 @@ export interface ParseArgvOptions {
   booleanFlags?: ReadonlySet<string>;
 }
 
+const GLOBAL_FLAGS_SET = new Set([
+  "json",
+  "quiet",
+  "q",
+  "host",
+  "hosts",
+  "all-hosts",
+  "command-id",
+  "timeout",
+  "help",
+  "h",
+  "version",
+]);
+
 export function parseArgv(argv: readonly string[], options?: ParseArgvOptions): ParsedArgs {
   const positionals: string[] = [];
   const flags = new Map<string, (string | boolean)[]>();
@@ -340,6 +362,18 @@ export function parseArgv(argv: readonly string[], options?: ParseArgvOptions): 
   const takesValue = (key: string): boolean => {
     if (options?.booleanFlags?.has(key)) return false;
     return Boolean(options?.valueFlags?.has(key) || VALUE_FLAGS.has(key));
+  };
+  const isKnownFlagToken = (tok: string): boolean => {
+    if (tok === "--") return true;
+    if (!tok.startsWith("--")) return false;
+    const eq = tok.indexOf("=");
+    const name = eq > 2 ? tok.slice(2, eq) : tok.slice(2);
+    return Boolean(
+      GLOBAL_FLAGS_SET.has(name) ||
+        VALUE_FLAGS.has(name) ||
+        options?.valueFlags?.has(name) ||
+        options?.booleanFlags?.has(name),
+    );
   };
 
   let stopFlags = false;
@@ -374,10 +408,7 @@ export function parseArgv(argv: readonly string[], options?: ParseArgvOptions): 
       } else {
         const key = token.slice(2);
         const next = argv[i + 1];
-        if (takesValue(key) && next !== undefined && !next.startsWith("--")) {
-          add(key, next);
-          i++;
-        } else if (takesValue(key) && next !== undefined && next === "-") {
+        if (takesValue(key) && next !== undefined && (!next.startsWith("--") || !isKnownFlagToken(next))) {
           add(key, next);
           i++;
         } else {
@@ -391,12 +422,15 @@ export function parseArgv(argv: readonly string[], options?: ParseArgvOptions): 
   return { positionals, flags };
 }
 
-export function flagBool(parsed: ParsedArgs, name: string): boolean {
-  const vals = parsed.flags.get(name);
-  if (!vals?.length) return false;
-  const last = vals.at(-1);
-  if (typeof last === "boolean") return last;
-  return last !== "false" && last !== "0";
+export function flagBool(parsed: ParsedArgs, ...names: string[]): boolean {
+  for (const name of names) {
+    const vals = parsed.flags.get(name);
+    if (!vals?.length) continue;
+    const last = vals.at(-1);
+    if (typeof last === "boolean") return last;
+    return last !== "false" && last !== "0";
+  }
+  return false;
 }
 
 export function flagStr(parsed: ParsedArgs, ...names: string[]): string | undefined {
@@ -452,20 +486,63 @@ export function parseDurationMs(raw: string | undefined, defaultMs: number): num
 
 export function readPayloadText(pathOrDash: string): string {
   if (pathOrDash === "-") return readFileSync(0, "utf8");
-  return readFileSync(pathOrDash, "utf8");
+  try {
+    return readFileSync(pathOrDash, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "file_not_found",
+        message: `File not found: ${pathOrDash}`,
+        hint: "Provide an existing file path or `-` to read from stdin.",
+      });
+    }
+    throw err;
+  }
 }
 
-export function readJsonInput(parsed: ParsedArgs): unknown | null {
-  const inputPath = flagStr(parsed, "input");
-  if (!inputPath) return null;
-  const raw = readPayloadText(inputPath);
+export function readJsonInput(parsed: ParsedArgs, flagNames: readonly string[] = ["input"]): unknown | null {
+  const inputVal = flagStr(parsed, ...flagNames);
+  if (!inputVal) return null;
+  const trimmed = inputVal.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch (err) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_json_input",
+        message: `Invalid inline JSON in --input: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }
+  let raw: string;
+  try {
+    raw = inputVal === "-" ? readFileSync(0, "utf8") : readFileSync(inputVal, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "file_not_found",
+        message: `Input file not found: ${inputVal}`,
+        hint: "Pass an existing file path, `--input -` for stdin, or inline JSON starting with `{` or `[`.",
+      });
+    }
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "input_read_error",
+      message: `Cannot read --input ${inputVal}: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
   try {
     return JSON.parse(raw);
   } catch (err) {
     throw new CliError({
       exitCode: EXIT_USAGE,
       code: "invalid_json_input",
-      message: `Invalid JSON in --input ${inputPath}: ${err instanceof Error ? err.message : String(err)}`,
+      message: `Invalid JSON in --input ${inputVal}: ${err instanceof Error ? err.message : String(err)}`,
     });
   }
 }

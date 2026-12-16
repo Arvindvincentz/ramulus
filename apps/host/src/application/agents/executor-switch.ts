@@ -26,7 +26,12 @@ import type { CommandStore } from "../ports.ts";
 import type { AuthResolver } from "./auth-resolver.ts";
 import { buildCarriedContextBundle, estimateTokens } from "./context-bundle.ts";
 import { collectWorkspaceEnvContext } from "./env-context.ts";
-import { readComposerMemory, resolveExecutionWithRouting, resolveSuitePreview } from "./execution-defaults.ts";
+import {
+  canonicalizeModelForExecutor,
+  readComposerMemory,
+  resolveExecutionWithRouting,
+  resolveSuitePreview,
+} from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
 
 export interface SwitchExecutorRequest {
@@ -44,9 +49,51 @@ export interface SwitchExecutorRequest {
 interface SwitchExecutorRuntime {
   isActive(agentId: string): boolean;
   isStarting(agentId: string): boolean;
+  isPrewarming?(agentId: string): boolean;
+  isBusyForConfig?(agentId: string): boolean;
   items(agentId: string): Item[];
   flushLiveState(): void;
   closeIdle(agentId: string): void;
+  applyPermissionMode?(agentId: string, mode?: PermissionMode): Promise<unknown>;
+}
+
+function runtimeBusyForSwitch(runtime: SwitchExecutorRuntime, agentId: string): boolean {
+  if (runtime.isBusyForConfig) return runtime.isBusyForConfig(agentId);
+  return runtime.isActive(agentId) || (runtime.isStarting(agentId) && !runtime.isPrewarming?.(agentId));
+}
+
+function supersedePendingCarriedItems(repo: CommandStore, agentId: string, keepItemId?: string): void {
+  for (const item of repo.items(agentId)) {
+    if (item.kind === "carried_context" && item.deliveryStatus === "pending" && item.id !== keepItemId) {
+      repo.deleteItem(agentId, item.id);
+    }
+  }
+}
+
+function syncDelegatedAssignmentOnSwitch(repo: CommandStore, next: Agent, nowTs: number): void {
+  if (!next.assignmentId) return;
+  const asgn = repo.assignment(next.assignmentId);
+  if (!asgn) return;
+  if (asgn.executor === next.executor && asgn.model === next.model && asgn.effort === next.effort) return;
+  repo.saveAssignment({
+    ...asgn,
+    executor: next.executor,
+    model: next.model,
+    effort: next.effort,
+    updatedAt: nowTs,
+  });
+  const parentId = asgn.fromAgent.agentId;
+  if (parentId && parentId !== "operator") {
+    const existing = repo.delegationItem(parentId, asgn.id);
+    if (existing) {
+      repo.saveItem({
+        ...existing,
+        executor: next.executor,
+        model: next.model,
+        effort: next.effort,
+      });
+    }
+  }
 }
 
 export interface SwitchExecutorDeps {
@@ -163,8 +210,10 @@ export function markNativeSessionUnresumable(
 
 function adaptPermissionModeForExecutor(caps: AgentCapabilities, preferred: PermissionMode): PermissionMode {
   if (permissionModeAvailable(caps, preferred)) return preferred;
-  const order =
-    preferred === "read-only" ? (["ask", "auto", "full"] as const) : (["auto", "ask", "full", "read-only"] as const);
+  if (preferred === "read-only") {
+    throw new CommandError("unsupported", "Target executor does not support read-only permission mode");
+  }
+  const order = ["auto", "ask", "full", "read-only"] as const;
   for (const fallback of order) {
     if (permissionModeAvailable(caps, fallback)) return fallback;
   }
@@ -244,6 +293,7 @@ function resolveAndSaveAdoption(deps: SwitchExecutorDeps, next: Agent, nowTs: nu
       : {}),
     suiteName: next.suite ?? null,
     profileName: next.profile ?? null,
+    ...(next.graphLaunchMode ? { graphLaunchMode: next.graphLaunchMode } : {}),
     ...(resolvedRosterSummary ? { resolvedRosterSummary } : {}),
     activeInstructionSetId: settings.activeInstructionSetId,
     resolveRevision: (entryId, rev) => repo.libraryEntryRevision(entryId, rev),
@@ -267,7 +317,7 @@ export function executeAgentSwitchExecutor(
     throw new CommandError("unsupported", "Switching executor is not supported for native subagents");
   }
   if (a.archived) throw new CommandError("archived", "Agent is archived");
-  if (runtime.isActive(a.id) || runtime.isStarting(a.id)) {
+  if (runtimeBusyForSwitch(runtime, a.id)) {
     throw new CommandError("busy", "Wait for the active turn to finish before switching Agent");
   }
   const latestTurn = repo.latestTurn(a.id);
@@ -277,28 +327,51 @@ export function executeAgentSwitchExecutor(
 
   const nowTs = deps.now();
 
-  // Branch 1: Explicit revert OR switching back to the pre-switch origin executor before next turn dispatch.
-  const isReverting =
-    req.revert === true ||
-    (a.pendingExecutorSwitch != null &&
-      req.executor !== undefined &&
-      req.executor === a.pendingExecutorSwitch.fromExecutor);
+  // Branch 1: Explicit revert OR switching back to the pre-switch origin executor before next turn dispatch
+  // (when no explicit override flags are supplied; if explicit overrides are passed, revert first and apply them).
+  const hasExplicitOverrides =
+    req.model !== undefined ||
+    req.effort !== undefined ||
+    req.fast !== undefined ||
+    req.permissionMode !== undefined ||
+    req.contextPreset !== undefined ||
+    req.skipContext !== undefined;
+  const isReturningToOrigin =
+    a.pendingExecutorSwitch != null &&
+    req.executor !== undefined &&
+    req.executor === a.pendingExecutorSwitch.fromExecutor;
+  const isReverting = req.revert === true || (isReturningToOrigin && !hasExplicitOverrides);
 
-  if (isReverting) {
+  if (isReverting || (isReturningToOrigin && hasExplicitOverrides)) {
     const staged = a.pendingExecutorSwitch;
     if (!staged) {
       throw new CommandError("invalid_state", "No pending executor switch to revert");
     }
+    const originInfo = executors.info(staged.fromExecutor);
+    const nextPerm =
+      req.permissionMode !== undefined
+        ? (() => {
+            if (originInfo && !permissionModeAvailable(originInfo.capabilities, req.permissionMode)) {
+              throw new CommandError("unsupported", `${originInfo.name} does not support this permission mode`);
+            }
+            return req.permissionMode;
+          })()
+        : staged.fromPermissionMode;
     repo.write(() => {
       const latest = repo.agent(a.id);
       if (!latest) throw new CommandError("not_found", "Agent not found");
       const restored: Agent = {
         ...latest,
         executor: staged.fromExecutor,
-        model: staged.fromModel,
-        effort: staged.fromEffort,
-        permissionMode: staged.fromPermissionMode,
+        model:
+          req.model !== undefined
+            ? canonicalizeModelForExecutor(executors, staged.fromExecutor, req.model)
+            : staged.fromModel,
+        effort: req.effort !== undefined ? req.effort : staged.fromEffort,
+        permissionMode: nextPerm,
         authBindingOverride: staged.fromAuthBindingOverride ?? null,
+        poolLease: staged.fromPoolLease ?? null,
+        nativeGoal: staged.fromNativeGoal ?? null,
         nativeRef: staged.fromNativeRef,
         pendingNativeFork: staged.fromPendingNativeFork ?? null,
         lastContextUsage: staged.fromLastContextUsage ?? null,
@@ -306,10 +379,12 @@ export function executeAgentSwitchExecutor(
         pendingExecutorSwitch: null,
         updatedAt: nowTs,
       };
-      if (staged.fromFast !== undefined) restored.fast = staged.fromFast;
+      const resolvedFast = req.fast !== undefined ? req.fast : staged.fromFast;
+      if (resolvedFast !== undefined) restored.fast = resolvedFast;
       else delete restored.fast;
       repo.deleteItem(a.id, staged.itemId);
       repo.saveAgent(restored);
+      syncDelegatedAssignmentOnSwitch(repo, restored, nowTs);
       resolveAndSaveAdoption(deps, restored, nowTs);
       repo.afterCommit(() => runtime.closeIdle(a.id));
     });
@@ -324,12 +399,92 @@ export function executeAgentSwitchExecutor(
   if (!targetExecutor) {
     throw new CommandError("invalid", "Provide a target executor or set revert: true");
   }
-  if (targetExecutor === a.executor) {
-    return { agentId: a.id, executor: a.executor, mode: "noop" };
-  }
-
   const info = executors.info(targetExecutor);
   if (!info) throw new CommandError("not_found", "Executor not found");
+
+  if (targetExecutor === a.executor) {
+    if (!hasExplicitOverrides) {
+      return { agentId: a.id, executor: a.executor, mode: "noop" };
+    }
+    const nextPerm =
+      req.permissionMode !== undefined
+        ? (() => {
+            if (!permissionModeAvailable(info.capabilities, req.permissionMode)) {
+              throw new CommandError("unsupported", `${info.name} does not support this permission mode`);
+            }
+            return req.permissionMode;
+          })()
+        : a.permissionMode;
+    repo.write(() => {
+      const latest = repo.agent(a.id);
+      if (!latest) throw new CommandError("not_found", "Agent not found");
+      const updatedPending =
+        latest.pendingExecutorSwitch && req.skipContext !== undefined
+          ? { ...latest.pendingExecutorSwitch, skipContext: req.skipContext }
+          : latest.pendingExecutorSwitch;
+      if (latest.pendingExecutorSwitch && (req.contextPreset !== undefined || req.skipContext !== undefined)) {
+        const stagedItem = repo.item(latest.pendingExecutorSwitch.itemId);
+        if (stagedItem?.kind === "carried_context" && stagedItem.deliveryStatus === "pending") {
+          let nextBundle = stagedItem.bundle;
+          if (req.contextPreset !== undefined && req.contextPreset !== stagedItem.bundle.preset) {
+            const ws = repo.workspace(latest.workspaceId);
+            const allTurns = repo.turns(a.id);
+            const realTurns = allTurns.filter((t) => t.index > 0).sort((x, y) => x.index - y.index);
+            const lastReal = realTurns.at(-1) ?? null;
+            nextBundle = buildCarriedContextBundle({
+              agent: latest,
+              workspace: ws,
+              turns: allTurns,
+              items: runtime.items(a.id),
+              ...(latest.pendingExecutorSwitch.deltaFromTurnIndex != null
+                ? { fromTurnIndex: latest.pendingExecutorSwitch.deltaFromTurnIndex }
+                : {}),
+              upToTurnId: lastReal?.id ?? null,
+              preset: req.contextPreset,
+              sourceAgentOverride: {
+                id: latest.id,
+                title: latest.title,
+                executor: latest.pendingExecutorSwitch.fromExecutor,
+                model: latest.pendingExecutorSwitch.fromModel,
+              },
+              now: nowTs,
+            });
+          }
+          repo.saveItem({
+            ...stagedItem,
+            bundle: nextBundle,
+            ...(req.skipContext !== undefined ? { skipContext: req.skipContext } : {}),
+          });
+        }
+      }
+      const permChanged = nextPerm !== latest.permissionMode;
+      const readOnlyToggled = (latest.permissionMode === "read-only") !== (nextPerm === "read-only");
+      const next: Agent = {
+        ...latest,
+        model: req.model !== undefined ? canonicalizeModelForExecutor(executors, a.executor, req.model) : latest.model,
+        effort: req.effort !== undefined ? req.effort : latest.effort,
+        permissionMode: nextPerm,
+        ...(updatedPending !== undefined ? { pendingExecutorSwitch: updatedPending } : {}),
+        updatedAt: nowTs,
+      };
+      if (req.fast !== undefined) next.fast = req.fast;
+      repo.saveAgent(next);
+      syncDelegatedAssignmentOnSwitch(repo, next, nowTs);
+      if (readOnlyToggled) {
+        resolveAndSaveAdoption(deps, next, nowTs);
+      }
+      if (permChanged) {
+        repo.afterCommit(() => {
+          void runtime.applyPermissionMode?.(a.id, nextPerm).catch(() => {});
+        });
+      }
+    });
+    return { agentId: a.id, executor: a.executor, mode: "updated" };
+  }
+
+  if (info.readiness.status !== "ready" && info.readiness.status !== "partial") {
+    throw new CommandError("executor_unavailable", `${info.name} is not ready (${info.readiness.status})`);
+  }
 
   const nextPerm =
     req.permissionMode !== undefined
@@ -341,22 +496,31 @@ export function executeAgentSwitchExecutor(
         })()
       : adaptPermissionModeForExecutor(info.capabilities, a.permissionMode);
 
-  // Resolve target model/effort/fast when caller omits them (e.g. CLI `ramulus agent switch --executor codex`).
+  // Resolve target model/effort/fast when caller omits any of them (e.g. CLI or unhydrated UI picker).
   let nextModel = req.model;
   let nextEffort = req.effort;
   let nextFast = req.fast;
-  if (nextModel === undefined) {
+  if (nextModel === undefined || nextEffort === undefined || nextFast === undefined) {
+    const lookupCatalog = deps.libraryCatalog ?? deps.profileCatalog;
+    const activeProfile = a.profile ? (lookupCatalog?.getProfile(a.profile, a.suite ?? null) ?? null) : null;
     const resolved = resolveExecutionWithRouting({
       requestedExecutor: targetExecutor,
-      requestedEffort: nextEffort,
-      requestedFast: nextFast,
+      ...(nextModel !== undefined ? { requestedModel: nextModel } : {}),
+      ...(nextEffort !== undefined ? { requestedEffort: nextEffort } : {}),
+      ...(nextFast !== undefined ? { requestedFast: nextFast } : {}),
+      suiteName: a.suite ?? null,
+      profile: activeProfile,
+      capabilityRouting: repo.librarySettings().capabilityRouting,
       executors,
       composerMemory: readComposerMemory(repo),
       workspaceId: a.workspaceId,
     });
-    nextModel = resolved.model;
+    if (nextModel === undefined) nextModel = resolved.model;
     if (nextEffort === undefined) nextEffort = resolved.effort;
     if (nextFast === undefined && resolved.fast !== undefined) nextFast = resolved.fast;
+  }
+  if (nextModel !== undefined) {
+    nextModel = canonicalizeModelForExecutor(executors, targetExecutor, nextModel);
   }
 
   const allTurns = repo.turns(a.id);
@@ -375,11 +539,14 @@ export function executeAgentSwitchExecutor(
         effort: nextEffort ?? null,
         permissionMode: nextPerm,
         authBindingOverride: null,
+        poolLease: null,
+        nativeGoal: null,
         updatedAt: nowTs,
       };
       if (nextFast !== undefined) next.fast = nextFast;
       else delete next.fast;
       repo.saveAgent(next);
+      syncDelegatedAssignmentOnSwitch(repo, next, nowTs);
       resolveAndSaveAdoption(deps, next, nowTs);
       repo.afterCommit(() => runtime.closeIdle(a.id));
     });
@@ -401,6 +568,8 @@ export function executeAgentSwitchExecutor(
         ...(existingPending.fromFast !== undefined ? { fromFast: existingPending.fromFast } : {}),
         fromPermissionMode: existingPending.fromPermissionMode,
         fromAuthBindingOverride: existingPending.fromAuthBindingOverride ?? null,
+        fromPoolLease: existingPending.fromPoolLease ?? null,
+        fromNativeGoal: existingPending.fromNativeGoal ?? null,
         fromNativeRef: existingPending.fromNativeRef,
         fromPendingNativeFork: existingPending.fromPendingNativeFork ?? null,
         fromLastContextUsage: existingPending.fromLastContextUsage ?? null,
@@ -413,6 +582,8 @@ export function executeAgentSwitchExecutor(
         ...(a.fast !== undefined ? { fromFast: a.fast } : {}),
         fromPermissionMode: a.permissionMode,
         fromAuthBindingOverride: a.authBindingOverride ?? null,
+        fromPoolLease: a.poolLease ?? null,
+        fromNativeGoal: a.nativeGoal ?? null,
         fromNativeRef: a.nativeRef,
         fromPendingNativeFork: a.pendingNativeFork ?? null,
         fromLastContextUsage: a.lastContextUsage ?? null,
@@ -420,13 +591,22 @@ export function executeAgentSwitchExecutor(
       };
 
   // Preserve the current committed native session before switching away.
+  // Only advance lastSyncedTurnIndex up to the latest completed/delivered turn actually executed by this executor.
   let nextNativeSessions = a.nativeSessions ? a.nativeSessions.slice() : [];
   if (!existingPending && a.nativeRef) {
+    const syncedTurn = [...realTurns]
+      .reverse()
+      .find(
+        (t) =>
+          (t.executor === a.nativeRef?.executor || !t.executor) &&
+          (t.status === "completed" || (t.nativeDispatched === true && t.status !== "failed")),
+      );
     nextNativeSessions = upsertAgentNativeSession(nextNativeSessions, {
       executor: a.nativeRef.executor,
       nativeId: a.nativeRef.nativeId,
-      lastSyncedTurnIndex: lastRealTurn?.index ?? 0,
-      lastSyncedTurnId: lastRealTurn?.id ?? null,
+      ...(a.poolLease?.targetKey ? { authTargetKey: a.poolLease.targetKey } : {}),
+      lastSyncedTurnIndex: syncedTurn?.index ?? 0,
+      lastSyncedTurnId: syncedTurn?.id ?? null,
       lastContextUsage: a.lastContextUsage ?? null,
       resumable: true,
       updatedAt: nowTs,
@@ -453,6 +633,7 @@ export function executeAgentSwitchExecutor(
   const preset: ContextCarryPreset = req.contextPreset ?? "standard";
   const ws = repo.workspace(a.workspaceId);
   const runtimeItems = runtime.items(a.id);
+  const targetContextWindow = savedTarget?.lastContextUsage?.contextWindow ?? null;
 
   let bundle: CarriedContextBundle;
   if (switchMode === "resume_exact" || realTurns.length === 0) {
@@ -476,7 +657,7 @@ export function executeAgentSwitchExecutor(
       ...(deltaFromTurnIndex !== null ? { fromTurnIndex: deltaFromTurnIndex } : {}),
       upToTurnId: lastRealTurn?.id ?? null,
       preset,
-      targetContextWindow: savedTarget?.lastContextUsage?.contextWindow ?? null,
+      targetContextWindow,
       sourceAgentOverride: {
         id: a.id,
         title: a.title,
@@ -532,6 +713,18 @@ export function executeAgentSwitchExecutor(
       }
     }
 
+    // Clear any stale pending carried_context items so later turns can never double-inject them.
+    supersedePendingCarriedItems(repo, a.id, stagedItemId);
+
+    // Withdraw stale queued `compact` follow-ups when switching to a fresh session or an executor without compact support.
+    if (switchMode === "fresh" || !info.capabilities.compact) {
+      for (const fu of repo.pendingFollowUps(a.id)) {
+        if (fu.action === "compact") {
+          repo.saveItem({ ...fu, status: "withdrawn", revision: fu.revision + 1 });
+        }
+      }
+    }
+
     repo.saveItem({
       id: stagedItemId,
       agentId: a.id,
@@ -568,6 +761,8 @@ export function executeAgentSwitchExecutor(
       effort: nextEffort ?? null,
       permissionMode: nextPerm,
       authBindingOverride: null,
+      poolLease: null,
+      nativeGoal: null,
       nativeRef: resumeTargetRef,
       pendingNativeFork: null,
       nativeSessions: nextNativeSessions,
@@ -580,6 +775,7 @@ export function executeAgentSwitchExecutor(
     else delete next.fast;
 
     repo.saveAgent(next);
+    syncDelegatedAssignmentOnSwitch(repo, next, nowTs);
     resolveAndSaveAdoption(deps, next, nowTs);
     repo.afterCommit(() => runtime.closeIdle(a.id));
   });
@@ -623,7 +819,7 @@ export function executeAgentSwitchAccount(deps: SwitchAccountDeps, req: SwitchAc
     throw new CommandError("unsupported", "Switching account is not supported for native subagents");
   }
   if (a.archived) throw new CommandError("archived", "Agent is archived");
-  if (runtime.isActive(a.id) || runtime.isStarting(a.id)) {
+  if (runtimeBusyForSwitch(runtime, a.id)) {
     throw new CommandError("busy", "Wait for the active turn to finish before switching account");
   }
   const latestTurn = repo.latestTurn(a.id);
@@ -715,6 +911,7 @@ export function executeAgentSwitchAccount(deps: SwitchAccountDeps, req: SwitchAc
         now: nowTs,
       });
       if (bundle.markdown.trim().length > 0) {
+        supersedePendingCarriedItems(repo, a.id);
         const nextOrder = repo.maxItemOrder(a.id, lastRealTurn.id) + 1;
         repo.saveItem({
           id: newId("i"),
@@ -729,6 +926,8 @@ export function executeAgentSwitchAccount(deps: SwitchAccountDeps, req: SwitchAc
           injectedTurnId: null,
         });
       }
+    }
+    if (lastRealTurn) {
       const noteOrder = repo.maxItemOrder(a.id, lastRealTurn.id) + 1;
       repo.saveItem({
         id: newId("i"),

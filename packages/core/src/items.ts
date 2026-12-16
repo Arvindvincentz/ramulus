@@ -25,7 +25,7 @@ import {
   Id,
   TurnUsage,
 } from "./model.ts";
-import { AssignmentStatus, ReportArtifact, ReportFinding } from "./orchestration.ts";
+import { AssignmentStatus, ReportArtifact, ReportFinding, WorktreeDeliverable } from "./orchestration.ts";
 import { DelegationScope, PackageSlug } from "./skills.ts";
 import { RoleArchetype } from "./skills-meta.ts";
 import { WorktreeOperationKind, WorktreeOperationStatus } from "./worktree.ts";
@@ -238,6 +238,7 @@ export const Item = z.discriminatedUnion("kind", [
     status: AssignmentStatus,
     branch: z.string().nullable().optional(),
     hostName: z.string().nullable().optional(),
+    deliverable: WorktreeDeliverable.nullable().optional(),
   }),
   z.object({
     ...base,
@@ -249,6 +250,7 @@ export const Item = z.discriminatedUnion("kind", [
     findings: z.array(ReportFinding),
     artifacts: z.array(ReportArtifact),
     nextAction: z.string().nullable(),
+    deliverable: WorktreeDeliverable.nullable().optional(),
   }),
   z.object({
     ...base,

@@ -130,6 +130,7 @@ export interface TriggerSection {
 }
 
 export interface LinkedControlState {
+  execLabel?: string | null;
   modelLabel?: string | null;
   effortLabel?: string | null;
   fast?: boolean;
@@ -169,6 +170,7 @@ function slashIcon(cmd: SlashCommand): IconName {
   if (cmd.hostAction === "fork") return "branch";
   if (cmd.hostAction === "reset_session") return "reset";
   if (cmd.hostAction === "rename") return "edit";
+  if (cmd.id === "ui:agent" || (cmd.execution === "ui_control" && cmd.name === "agent")) return "agent";
   if (cmd.uiControl === "model") return "sliders";
   if (cmd.uiControl === "effort") return "bolt";
   if (cmd.uiControl === "fast") return "bolt";
@@ -197,6 +199,9 @@ function localizedSlashMeta(cmd: SlashCommand, t: T): { description: string; arg
   if (cmd.hostAction === "rename") {
     return { description: t("composer.slash.rename.desc"), argumentHint: t("composer.slash.rename.hint") };
   }
+  if (cmd.id === "ui:agent" || (cmd.execution === "ui_control" && cmd.name === "agent")) {
+    return { description: t("composer.slash.agent.desc"), argumentHint: t("composer.slash.agent.hint") };
+  }
   if (cmd.uiControl === "model") {
     return { description: t("composer.slash.model.desc"), argumentHint: t("composer.slash.model.hint") };
   }
@@ -223,6 +228,9 @@ function slashBadge(
   t: T,
   linked: LinkedControlState,
 ): { badge?: string; badgeTone?: TriggerCandidate["badgeTone"] } {
+  if ((cmd.id === "ui:agent" || (cmd.execution === "ui_control" && cmd.name === "agent")) && linked.execLabel) {
+    return { badge: linked.execLabel, badgeTone: "live" };
+  }
   if (cmd.uiControl === "model" && linked.modelLabel) {
     return { badge: linked.modelLabel, badgeTone: "live" };
   }

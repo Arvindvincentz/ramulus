@@ -1332,6 +1332,10 @@
     border-color var(--motion-feedback) var(--ease-standard);
 }
 
+.rb-wb .struct-adoption-card .struct-router-toggle.is-static {
+  cursor: default;
+}
+
 .rb-wb .struct-adoption-card .struct-router-ic {
   flex: none;
   color: var(--brand-accent);
@@ -1352,7 +1356,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .rb-wb .struct-adoption-card .struct-router-toggle:hover {
+  .rb-wb .struct-adoption-card .struct-router-toggle:not(.is-static):hover {
     background: var(--chrome-well-hover);
     border-color: var(--chrome-border);
   }

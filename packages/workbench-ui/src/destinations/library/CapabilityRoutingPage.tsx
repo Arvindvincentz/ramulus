@@ -18,9 +18,11 @@ import { ExecLogo, Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { useShell } from "../../shell/context.ts";
 import { rawExecutorKey } from "../../state/permissions.ts";
+import { useUi } from "../../state/ui-store.ts";
 import { Disclosure } from "../../ui/Disclosure.tsx";
 import { useOverlays } from "../../ui/overlays.tsx";
 import { WizardToggleList, WizardToggleRow } from "../../ui/Wizard.tsx";
+import { currentWs } from "../../workbench/actions.tsx";
 import { suiteShortTitle } from "../../workbench/DraftOrchPickers.tsx";
 import { collectResolvedSuiteProfiles, computeLocalSuitePreview } from "./SuiteDetailSheet.tsx";
 import {
@@ -30,6 +32,7 @@ import {
   type OrderedExecutorOption,
   profileDisplayTitle,
   ROLE_ARCHETYPES,
+  resolvePreviewParentExecutor,
   useHorizontalFade,
 } from "./SuiteMiniTopology.tsx";
 import { EXECUTOR_NAMES, LibraryError, useLibraryMutation, useLibrarySettings } from "./shared.tsx";
@@ -636,7 +639,6 @@ export function CapabilityRoutingPage({
   const routing = settings.capabilityRouting;
   const executorsRaw = useHostTree((s) => s.executors);
   useEnsureExecutorModels(true);
-  const agents = useHostTree((s) => s.agents);
   const executors = useMemo(() => getOrderedExternalExecutors(executorsRaw), [executorsRaw]);
   const library = useHostTree((s) => s.library);
   const mutation = useLibraryMutation(null);
@@ -681,15 +683,12 @@ export function CapabilityRoutingPage({
     return allSuites.find((s) => s.name === "parallel-fanout") ?? allSuites[0] ?? null;
   }, [allSuites, previewSuiteName]);
 
-  const parentExecutor = useMemo<ExecutorId | null>(() => {
-    const ready = executors.find((e) => e.ready);
-    const activeExec = agents[0]?.executor;
-    const rawActive =
-      activeExec && rawExecutorKey(activeExec) !== "ramulus"
-        ? ((rawExecutorKey(activeExec) ?? activeExec) as ExecutorId)
-        : null;
-    return rawActive ?? ready?.id ?? null;
-  }, [agents, executors]);
+  const composerMemory = useUi((s) => s.prefs.composer);
+  const activeWs = currentWs(api);
+  const parentExecutor = useMemo<ExecutorId | null>(
+    () => resolvePreviewParentExecutor({ executors: executorsRaw, composerMemory, workspaceId: activeWs }),
+    [activeWs, composerMemory, executorsRaw],
+  );
 
   const liveSuitePreview = useMemo(() => {
     if (!selectedPreviewSuite) return null;
@@ -840,7 +839,11 @@ export function CapabilityRoutingPage({
     roleName: string,
     current: CapabilitySlotBinding,
   ) => {
-    const arch = inferArchetype(roleName);
+    const targetSuite = allSuites.find((s) => s.name === suiteName);
+    const resolvedRole = targetSuite
+      ? collectResolvedSuiteProfiles(targetSuite, profilesRes.data).find((p) => p.name === roleName)
+      : profilesRes.data?.find((p) => p.name === roleName);
+    const arch = inferArchetype(roleName, resolvedRole?.archetype);
     overlays.popover(
       anchor,
       (close) => (

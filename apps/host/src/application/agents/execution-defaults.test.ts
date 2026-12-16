@@ -236,6 +236,62 @@ describe("resolveInheritedExecution", () => {
   it("throws invalid when neither requestedExecutor nor parent nor fallbackExecutor is provided", () => {
     expect(() => resolveInheritedExecution({ parent: null, executors })).toThrow(/Provide executor/);
   });
+
+  it("canonicalizes requested model aliases against local executor catalogs (skipping remote peers)", () => {
+    const aliasExecutors = fakeExecutors({
+      pi: [
+        {
+          id: "magpie/codex/gpt-6.1-terra",
+          label: "Terra",
+          efforts: ["low", "high"],
+          defaultEffort: "low",
+          isDefault: true,
+        },
+      ],
+      codex: [{ id: "gpt-6.1-terra", label: "Terra", efforts: ["low", "high"], defaultEffort: "low", isDefault: true }],
+      codebuddy: [
+        {
+          id: "custom-local:codex/gpt-6.1-terra",
+          label: "Terra",
+          efforts: ["low"],
+          defaultEffort: "low",
+          isDefault: true,
+        },
+      ],
+    });
+    expect(
+      resolveExecutionWithRouting({
+        requestedExecutor: "pi",
+        requestedModel: "codex/gpt-6.1-terra",
+        requestedEffort: "low",
+        executors: aliasExecutors,
+      }).model,
+    ).toBe("magpie/codex/gpt-6.1-terra");
+    expect(
+      resolveExecutionWithRouting({
+        requestedExecutor: "codex",
+        requestedModel: "codex/gpt-6.1-terra",
+        requestedEffort: "low",
+        executors: aliasExecutors,
+      }).model,
+    ).toBe("gpt-6.1-terra");
+    expect(
+      resolveExecutionWithRouting({
+        requestedExecutor: "codebuddy",
+        requestedModel: "codex/gpt-6.1-terra",
+        requestedEffort: "low",
+        executors: aliasExecutors,
+      }).model,
+    ).toBe("custom-local:codex/gpt-6.1-terra");
+    expect(
+      resolveExecutionWithRouting({
+        requestedExecutor: "pi",
+        requestedModel: "codex/gpt-6.1-terra",
+        isRemote: true,
+        executors: aliasExecutors,
+      }).model,
+    ).toBe("codex/gpt-6.1-terra");
+  });
 });
 
 describe("resolveExecutionWithRouting (6-level capability routing)", () => {

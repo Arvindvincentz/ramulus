@@ -4,6 +4,7 @@
 import type {
   AgentAccessMode,
   ExecutorId,
+  GraphLaunchMode,
   LibraryEntry,
   OrchestrationMode,
   ProfilePackage,
@@ -59,6 +60,7 @@ export interface SuiteChoice {
 export interface DraftOrchSelection {
   suite: string | null;
   profile: string | null;
+  graphLaunchMode?: GraphLaunchMode | undefined;
 }
 
 export interface GroupedProfileChoices {
@@ -639,7 +641,8 @@ export function resolveDraftOrchState(opts: {
   const effectiveProfile = effectiveProfileName
     ? (allProfiles.find((p) => p.name === effectiveProfileName) ?? null)
     : null;
-  const isCustomized = selection.suite !== null || selection.profile !== null;
+  const isCustomized =
+    selection.suite !== null || selection.profile !== null || selection.graphLaunchMode === "confirm";
 
   return {
     activeSuite,
@@ -658,21 +661,26 @@ export function normalizeAgentOrchSelection(
   suite: string | null | undefined,
   profile: string | null | undefined,
   suites: readonly SuiteChoice[],
+  graphLaunchMode?: GraphLaunchMode | undefined,
 ): DraftOrchSelection {
   const nextSuite = suite ?? null;
   const rawProfile = profile ?? null;
-  if (!nextSuite) return { suite: null, profile: rawProfile };
+  const modePatch = graphLaunchMode === "confirm" ? { graphLaunchMode: "confirm" as const } : {};
+  if (!nextSuite) return { suite: null, profile: rawProfile, ...modePatch };
   const activeSuite = suites.find((s) => s.name === nextSuite) ?? null;
   const normalizedProfile = rawProfile && activeSuite && rawProfile === activeSuite.entryProfile ? null : rawProfile;
-  return { suite: nextSuite, profile: normalizedProfile };
+  return { suite: nextSuite, profile: normalizedProfile, ...modePatch };
 }
 
 export function formatOrchSelectionLabel(t: T, selection: DraftOrchSelection): string {
+  const confirmSuffix = selection.graphLaunchMode === "confirm" ? ` · ${t("draft.orch.launchMode.confirmShort")}` : "";
   if (selection.suite) {
     const title = suiteShortTitle(t, selection.suite);
-    return selection.profile ? `${title} · ${selection.profile}` : title;
+    return selection.profile ? `${title} · ${selection.profile}${confirmSuffix}` : `${title}${confirmSuffix}`;
   }
-  return selection.profile ?? t("draft.orch.singleMode");
+  if (selection.profile) return `${selection.profile}${confirmSuffix}`;
+  if (selection.graphLaunchMode === "confirm") return t("draft.orch.launchMode.confirm");
+  return t("draft.orch.singleMode");
 }
 
 export function suiteModeIcon(mode: OrchestrationMode): IconName {

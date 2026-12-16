@@ -23,6 +23,7 @@ import {
   type DeviceGrant,
   type HostEvent,
   isCompanionPrincipalReadOnly,
+  PERMISSION_MODE_RANK,
   type PermissionMode,
   parseSpecFsWorkspaceId,
   Routes,
@@ -896,19 +897,72 @@ export class AgentAccessService {
         }
         return null;
 
+      case "assignment.launchGraph": {
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Launching task graphs is blocked in read-only or fenced mode");
+        }
+        const nodes = this.repo.assignmentsByCoordination(cmd.coordinationId);
+        if (nodes.some((n) => n.status === "pending_gate" && (n.gate === "human" || n.graphConfirmGate))) {
+          return deny("human_only", "Confirming and launching a human-gated task graph requires a human operator");
+        }
+        return null;
+      }
+
       case "assignment.approve":
       case "assignment.cancel":
       case "assignment.reconcile":
-      case "assignment.retry":
+      case "assignment.update":
+      case "assignment.retry": {
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Controlling assignments is blocked in read-only or fenced mode");
         }
+        const asgn = this.repo.assignment(cmd.assignmentId);
+        if (asgn) {
+          const isVisible =
+            this.agentVisible(p, asgn.fromAgent.agentId) ||
+            (asgn.toAgent ? this.agentVisible(p, asgn.toAgent.agentId) : false) ||
+            this.workspaceVisible(p, asgn.targetWorkspaceId);
+          if (!isVisible) {
+            return deny("agent_scope_forbidden", "Target assignment is outside this Agent's scope");
+          }
+        }
         return null;
+      }
 
-      case "agent.report":
-      case "agent.ask":
-      case "agent.reply":
+      case "agent.report": {
+        if (cmd.agentId !== p.agentId) {
+          return deny("agent_scope_forbidden", "Agents can only submit reports on their own behalf");
+        }
+        if (cmd.assignmentId) {
+          const asgn = this.repo.assignment(cmd.assignmentId);
+          if (asgn?.toAgent?.agentId && asgn.toAgent.agentId !== p.agentId) {
+            return deny("agent_scope_forbidden", "Cannot submit a report for an assignment owned by another Agent");
+          }
+        }
         return null;
+      }
+
+      case "agent.ask": {
+        if (cmd.fromAgentId !== p.agentId) {
+          return deny("agent_scope_forbidden", "Agents can only ask cross-agent questions as themselves");
+        }
+        if (!this.agentVisible(p, cmd.toAgentId)) {
+          return deny("agent_scope_forbidden", "Question target Agent is outside current scope");
+        }
+        return null;
+      }
+
+      case "agent.reply": {
+        const q = this.repo.crossQuestion(cmd.questionId);
+        if (q) {
+          const isTarget = q.toAgent.agentId === p.agentId;
+          const canSupervisorReply = fullWorkspace && this.agentVisible(p, q.toAgent.agentId);
+          if (!isTarget && !canSupervisorReply) {
+            return deny("agent_scope_forbidden", "Cross-agent question is outside this Agent's scope");
+          }
+        }
+        return null;
+      }
 
       case "agent.handoff":
         if (cmd.targetAgentId) {
@@ -925,6 +979,9 @@ export class AgentAccessService {
         }
         if (!this.workspaceVisible(p, cmd.targetWorkspaceId)) {
           return deny("agent_scope_forbidden", "Handoff target workspace is outside this Agent's scope");
+        }
+        if (cmd.createWorktree?.sourceWorkspaceId && !this.workspaceVisible(p, cmd.createWorktree.sourceWorkspaceId)) {
+          return deny("agent_scope_forbidden", "Handoff worktree source workspace is outside this Agent's scope");
         }
         return null;
 
@@ -968,9 +1025,29 @@ export class AgentAccessService {
             "Changing Suite, Profile, or built-in skills is blocked in read-only or fenced mode",
           );
         }
-        // Prevent an Agent from self-escalating its own permissionMode above its current level.
+        // Prevent an Agent from changing its own permissionMode or escalating any Agent above its own level.
         if (cmd.agentId === p.agentId && cmd.permissionMode !== p.permissionMode) {
           return deny("human_only", "Changing an Agent's permission mode requires a human operator");
+        }
+        if (PERMISSION_MODE_RANK[cmd.permissionMode] > PERMISSION_MODE_RANK[p.permissionMode]) {
+          return deny("human_only", "Escalating an Agent's permission mode requires a human operator");
+        }
+        return null;
+
+      case "agent.switchExecutor":
+        if (!this.agentVisible(p, cmd.agentId)) {
+          return deny("agent_scope_forbidden", "Target Agent is outside current scope");
+        }
+        if (cmd.agentId !== p.agentId && !fullWorkspace) {
+          return deny("agent_scope_forbidden", "Controlling other Agents is blocked in read-only or fenced mode");
+        }
+        if (cmd.permissionMode !== undefined) {
+          if (cmd.agentId === p.agentId && cmd.permissionMode !== p.permissionMode) {
+            return deny("human_only", "Changing an Agent's permission mode requires a human operator");
+          }
+          if (PERMISSION_MODE_RANK[cmd.permissionMode] > PERMISSION_MODE_RANK[p.permissionMode]) {
+            return deny("human_only", "Escalating an Agent's permission mode requires a human operator");
+          }
         }
         return null;
 
@@ -982,7 +1059,6 @@ export class AgentAccessService {
       case "agent.rename":
       case "agent.archive":
       case "agent.pin":
-      case "agent.switchExecutor":
       case "agent.carriedContext.update":
       case "agent.markRead":
       case "agent.followUp.edit":
@@ -1840,13 +1916,16 @@ export class AgentAccessService {
             `Companion lacks workspace write access on agent ${cmd.fromAgentId}`,
           );
         }
+        const isRemoteTarget = Boolean(cmd.targetHostId && cmd.targetHostId !== this.hostId);
         if (
+          !isRemoteTarget &&
           cmd.targetWorkspaceId &&
           this.companionWorkspaceAccessFor(principal, cmd.targetWorkspaceId) !== "workspace"
         ) {
           return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.targetWorkspaceId}`);
         }
         if (
+          !isRemoteTarget &&
           cmd.createWorktree?.sourceWorkspaceId &&
           this.companionWorkspaceAccessFor(principal, cmd.createWorktree.sourceWorkspaceId) !== "workspace"
         ) {
@@ -1872,7 +1951,9 @@ export class AgentAccessService {
           if (node.targetHostId && node.targetHostId !== this.hostId && !principal.allowCrossHostDelegation) {
             return deny("companion_scope_forbidden", "Cross-Host delegation is disabled for this Companion");
           }
+          const nodeIsRemote = Boolean(node.targetHostId && node.targetHostId !== this.hostId);
           if (
+            !nodeIsRemote &&
             node.targetWorkspaceId &&
             this.companionWorkspaceAccessFor(principal, node.targetWorkspaceId) !== "workspace"
           ) {
@@ -1882,6 +1963,7 @@ export class AgentAccessService {
             );
           }
           if (
+            !nodeIsRemote &&
             node.createWorktree?.sourceWorkspaceId &&
             this.companionWorkspaceAccessFor(principal, node.createWorktree.sourceWorkspaceId) !== "workspace"
           ) {
@@ -1894,8 +1976,20 @@ export class AgentAccessService {
         return null;
       }
 
+      case "assignment.launchGraph": {
+        if (!isMainWritable) {
+          return deny("agent_scope_forbidden", "Launching task graphs requires a writable Companion Main turn");
+        }
+        const nodes = this.repo.assignmentsByCoordination(cmd.coordinationId);
+        if (nodes.some((n) => n.status === "pending_gate" && (n.gate === "human" || n.graphConfirmGate))) {
+          return deny("human_only", "Confirming and launching a human-gated task graph requires a human operator");
+        }
+        return null;
+      }
+
       case "assignment.approve":
       case "assignment.cancel":
+      case "assignment.update":
       case "assignment.retry":
       case "assignment.reconcile": {
         if (!isMainWritable) {
@@ -1911,6 +2005,9 @@ export class AgentAccessService {
             "companion_workspace_forbidden",
             "Assignment is outside this Companion's writable workspace scope",
           );
+        }
+        if (cmd.type === "assignment.approve" && assignment.gate === "human") {
+          return deny("human_only", "Approving a human-gated assignment requires a human operator");
         }
         return null;
       }

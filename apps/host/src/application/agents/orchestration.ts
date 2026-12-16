@@ -1,6 +1,8 @@
 // Multi-level recursive delegation, DAG coordination, Suite orchestration.yaml enforcement,
 // reference-first ContextBundle handoff, structured AgentReport / CrossAgentQuestion,
 // and Graph & Info Query engine (tree, dag, lineage, impact, agentContext, search).
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   type Agent,
   type AgentAdoptionSummary,
@@ -15,9 +17,12 @@ import {
   type ContextBundle,
   type CrossAgentQuestion,
   computeCriticalPath,
+  DEFAULT_MAX_COORDINATION_NODES,
+  DEFAULT_MAX_DELEGATION_DEPTH,
   detectDagCycles,
   type ExecutorId,
   estimateTokens,
+  extractInlineRamulusReport,
   formatAssignmentPrompt,
   type GraphDag,
   type GraphEdge,
@@ -25,13 +30,16 @@ import {
   type GraphLineage,
   type GraphNodeSummary,
   type GraphTreeNode,
+  inferRoleArchetype,
   isAllBuiltinSkillsEnabled,
+  isNativeSubagent,
   type McpHealthReport,
   normalizeAssignmentBlockerDetail,
   normalizeBuiltinSkillsPolicy,
   PERMISSION_MODE_RANK,
   type PeerHostSummary,
   type Project,
+  permissionModeAvailable,
   type Receipt,
   type RoleArchetype,
   type RoutingSource,
@@ -39,6 +47,7 @@ import {
   type SuitePackage,
   type Turn,
   type Workspace,
+  type WorktreeDeliverable,
 } from "@ramulus/core";
 import { type ProfileCatalog, resolveAgentAdoption } from "@ramulus/profile";
 import type { PeerHostManager } from "../../connections/peers.ts";
@@ -52,11 +61,106 @@ import type { AgentAccessService, AgentPrincipal } from "./access.ts";
 import { buildCarriedContextBundle, extractPreviewLines } from "./context-bundle.ts";
 import { buildAgentContextDetail } from "./context-detail.ts";
 import { collectWorkspaceEnvContext } from "./env-context.ts";
-import { readComposerMemory, resolveExecutionWithRouting, resolveSuitePreview } from "./execution-defaults.ts";
+import {
+  canonicalizeModelForExecutor,
+  readComposerMemory,
+  resolveExecutionWithRouting,
+  resolveSuitePreview,
+} from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
 import type { AgentRuntime } from "./runtime.ts";
 
+const execFileAsync = promisify(execFile);
 const WAITING_FOR_WORKSPACE = "Waiting for the current workspace writer to finish";
+const WAITING_FOR_CONCURRENCY = "Waiting for an open concurrency slot";
+
+function formatDeliverableNote(d: WorktreeDeliverable | null | undefined): string | null {
+  if (!d) return null;
+  const parts: string[] = [];
+  if (d.commitsAhead > 0) parts.push(`${d.commitsAhead} commit${d.commitsAhead === 1 ? "" : "s"}`);
+  if (d.filesChanged > 0) {
+    parts.push(`+${d.insertions} -${d.deletions} · ${d.filesChanged} file${d.filesChanged === 1 ? "" : "s"}`);
+  } else if (d.dirtyFilesCount > 0) {
+    parts.push(`${d.dirtyFilesCount} dirty`);
+  }
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+async function gitCapture(cwd: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync("git", args, {
+      cwd,
+      timeout: 2_500,
+      maxBuffer: 512 * 1024,
+      windowsHide: true,
+    });
+    return stdout.trim();
+  } catch {
+    return null;
+  }
+}
+
+async function captureWorktreeDeliverable(
+  workspacePath: string,
+  baseRef: string | null,
+  capturedAt: number,
+): Promise<WorktreeDeliverable | null> {
+  const [rawBranch, headCommit, porcelain] = await Promise.all([
+    gitCapture(workspacePath, ["rev-parse", "--abbrev-ref", "HEAD"]),
+    gitCapture(workspacePath, ["rev-parse", "--short", "HEAD"]),
+    gitCapture(workspacePath, ["status", "--porcelain"]),
+  ]);
+  if (rawBranch === null && headCommit === null) return null;
+  const branch = rawBranch && rawBranch !== "HEAD" ? rawBranch : null;
+  const dirtyFilesCount = porcelain ? porcelain.split(/\r?\n/).filter((l) => l.trim().length > 0).length : 0;
+
+  let resolvedBase: string | null = null;
+  if (baseRef) {
+    const verified = await gitCapture(workspacePath, ["rev-parse", "--verify", "--quiet", baseRef]);
+    if (verified) resolvedBase = baseRef;
+  }
+
+  let commitsAhead = 0;
+  let numstat: string | null = null;
+  if (resolvedBase) {
+    const [countOut, diffOut] = await Promise.all([
+      gitCapture(workspacePath, ["rev-list", "--count", `${resolvedBase}..HEAD`]),
+      gitCapture(workspacePath, ["diff", "--numstat", resolvedBase]),
+    ]);
+    commitsAhead = countOut ? Math.max(0, Number.parseInt(countOut, 10) || 0) : 0;
+    numstat = diffOut;
+  } else {
+    numstat = await gitCapture(workspacePath, ["diff", "--numstat", "HEAD"]);
+  }
+
+  let filesChanged = 0;
+  let insertions = 0;
+  let deletions = 0;
+  if (numstat) {
+    for (const line of numstat.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const parts = line.split("\t");
+      if (parts.length < 3) continue;
+      filesChanged++;
+      const ins = Number.parseInt(parts[0] ?? "", 10);
+      const del = Number.parseInt(parts[1] ?? "", 10);
+      if (Number.isFinite(ins)) insertions += ins;
+      if (Number.isFinite(del)) deletions += del;
+    }
+  }
+
+  return {
+    branch,
+    headCommit,
+    baseRef: resolvedBase ?? baseRef,
+    commitsAhead,
+    filesChanged,
+    insertions,
+    deletions,
+    dirtyFilesCount,
+    capturedAt,
+  };
+}
 
 interface GraphLookupCache {
   agentsById?: Map<string, Agent>;
@@ -66,6 +170,7 @@ interface GraphLookupCache {
   latestReportByAgent?: Map<string, AgentReport>;
   reportsById?: Map<string, AgentReport>;
   peersById?: Map<string, PeerHostSummary>;
+  openCrossQuestionsByFromAgent?: Map<string, CrossAgentQuestion>;
   now: number;
 }
 
@@ -160,6 +265,9 @@ export class OrchestrationService {
     | undefined;
   private readonly now: () => number;
   private history: HistoryService | null = null;
+  private readonly timeoutTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly launchingLocalIds = new Set<string>();
+  private closed = false;
 
   constructor(options: OrchestrationServiceOptions) {
     this.repo = options.repo;
@@ -182,6 +290,372 @@ export class OrchestrationService {
 
   attachHistory(history: HistoryService): void {
     this.history = history;
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const timer of this.timeoutTimers.values()) clearTimeout(timer);
+    this.timeoutTimers.clear();
+  }
+
+  private clearTimeoutTimer(assignmentId: string): void {
+    const timer = this.timeoutTimers.get(assignmentId);
+    if (timer) {
+      clearTimeout(timer);
+      this.timeoutTimers.delete(assignmentId);
+    }
+  }
+
+  private armTimeoutTimer(assignment: Assignment): void {
+    this.clearTimeoutTimer(assignment.id);
+    if (this.closed || !assignment.timeoutSec || assignment.timeoutSec <= 0) return;
+    const timeoutSec = assignment.timeoutSec;
+    const timer = setTimeout(() => {
+      this.timeoutTimers.delete(assignment.id);
+      this.handleAssignmentTimeout(assignment.id, timeoutSec);
+    }, timeoutSec * 1000);
+    timer.unref();
+    this.timeoutTimers.set(assignment.id, timer);
+  }
+
+  private effectiveMaxConcurrency(coordinationId: string): number | null {
+    let minLimit: number | null = null;
+    for (const a of this.repo.assignmentsByCoordination(coordinationId)) {
+      if (typeof a.maxConcurrency === "number" && a.maxConcurrency >= 1) {
+        minLimit = minLimit === null ? a.maxConcurrency : Math.min(minLimit, a.maxConcurrency);
+      }
+    }
+    return minLimit;
+  }
+
+  private canLaunchInCoordination(coordinationId: string, excludingAssignmentId?: string): boolean {
+    const limit = this.effectiveMaxConcurrency(coordinationId);
+    if (limit === null) return true;
+    let active = 0;
+    for (const a of this.repo.assignmentsByCoordination(coordinationId)) {
+      if (a.id === excludingAssignmentId) continue;
+      if (a.status === "running" || (a.status === "blocked" && a.toAgent !== null)) active++;
+    }
+    return active < limit;
+  }
+
+  private isCoordinationAwaitingConfirmation(coordinationId: string): boolean {
+    return this.repo
+      .assignmentsByCoordination(coordinationId)
+      .some((a) => a.status === "pending_gate" && a.graphConfirmGate === true);
+  }
+
+  private scheduleLocalLaunch(assignmentId: string): void {
+    this.repo.afterCommit(() => {
+      void this.materializeWorktreeAndLaunchLocal(assignmentId).catch((error: unknown) => {
+        if (!(error instanceof CommandError)) {
+          console.error("[orchestration] Deferred local launch failed:", error);
+        }
+      });
+    });
+  }
+
+  private async materializeWorktreeAndLaunchLocal(assignmentId: string): Promise<Record<string, string>> {
+    if (this.launchingLocalIds.has(assignmentId)) {
+      const cur = this.repo.assignment(assignmentId);
+      return { assignmentId, status: cur?.status ?? "queued" };
+    }
+    this.launchingLocalIds.add(assignmentId);
+    try {
+      const initial = this.repo.assignment(assignmentId);
+      if (!initial) throw new CommandError("not_found", "Assignment not found");
+      if (initial.toAgent !== null || initial.status !== "queued") {
+        return {
+          assignmentId,
+          ...(initial.toAgent ? { agentId: initial.toAgent.agentId } : {}),
+          status: initial.status,
+        };
+      }
+      const wtSpec = initial.pendingCreateWorktree ?? null;
+      if (!wtSpec) {
+        return this.repo.write(() => {
+          const latest = this.repo.assignment(assignmentId);
+          if (!latest || latest.toAgent !== null || latest.status !== "queued") {
+            return {
+              assignmentId,
+              ...(latest?.toAgent ? { agentId: latest.toAgent.agentId } : {}),
+              status: latest?.status ?? "cancelled",
+            };
+          }
+          const parentPrincipal =
+            latest.fromAgent.agentId !== "operator"
+              ? this.agentAccess.principalForAgent(latest.fromAgent.agentId)
+              : null;
+          const child = this.launchLocalAssignment(latest, parentPrincipal, latest.dispatchMentions);
+          return { assignmentId: latest.id, agentId: child.id, status: "running" };
+        });
+      }
+      const worktrees = this.worktrees;
+      if (!worktrees) {
+        throw new CommandError("unsupported", "Worktree service is not available");
+      }
+      const fromAgentId = initial.fromAgent.agentId !== "operator" ? initial.fromAgent.agentId : null;
+      const runCreate = this.repo.write(() =>
+        worktrees.prepareWorktreeCreate(
+          {
+            type: "worktree.create",
+            commandId: `wt-lazy:${initial.id}:${this.now()}`,
+            sourceWorkspaceId: wtSpec.sourceWorkspaceId ?? initial.targetWorkspaceId,
+            branch: wtSpec.branch,
+            createBranch: wtSpec.createBranch ?? true,
+            baseRef: wtSpec.baseRef ?? null,
+            path: wtSpec.path ?? null,
+            name: wtSpec.name ?? null,
+            projectId: null,
+            grantToCaller: true,
+            carryChanges: wtSpec.carryChanges ?? "none",
+            includeUntracked: wtSpec.includeUntracked ?? true,
+            runBootstrap: wtSpec.runBootstrap ?? true,
+          },
+          fromAgentId,
+        ),
+      );
+      let wtRes: Record<string, string>;
+      try {
+        wtRes = await runCreate();
+      } catch (err) {
+        this.repo.write(() => {
+          const latest = this.repo.assignment(assignmentId);
+          if (!latest || latest.status !== "queued") return;
+          const now = this.now();
+          const failed: Assignment = {
+            ...latest,
+            status: "failed",
+            reason: `Failed to create worktree: ${err instanceof Error ? err.message : String(err)}`,
+            updatedAt: now,
+            completedAt: now,
+          };
+          this.repo.saveAssignment(failed);
+          this.upsertDelegationItem(failed);
+          this.propagateUpstreamBlock(failed.coordinationId, failed);
+          this.drainQueuedCoordinationNodes(failed.coordinationId);
+        });
+        throw err;
+      }
+
+      const createdWsId = wtRes.workspaceId ?? initial.targetWorkspaceId;
+      let shouldRollback = false;
+      const result = this.repo.write<Record<string, string>>(() => {
+        const latest = this.repo.assignment(assignmentId);
+        if (!latest || latest.status !== "queued" || latest.toAgent !== null) {
+          shouldRollback = Boolean(wtRes.workspaceId);
+          return { assignmentId, status: latest?.status ?? "cancelled" };
+        }
+        const fromAgent = latest.fromAgent.agentId !== "operator" ? this.repo.agent(latest.fromAgent.agentId) : null;
+        const createdWs = this.repo.workspace(createdWsId);
+        const originWsId = createdWs?.worktree ? (createdWs.originWorkspaceId ?? null) : null;
+        const materialized: Assignment = {
+          ...latest,
+          targetWorkspaceId: createdWsId,
+          ...(originWsId ? { originWorkspaceId: originWsId } : {}),
+          scope: this.resolveLocalDelegationScope(fromAgent, createdWsId),
+          pendingCreateWorktree: null,
+          updatedAt: this.now(),
+        };
+        this.repo.saveAssignment(materialized);
+        const parentPrincipal =
+          materialized.fromAgent.agentId !== "operator"
+            ? this.agentAccess.principalForAgent(materialized.fromAgent.agentId)
+            : null;
+        const child = this.launchLocalAssignment(materialized, parentPrincipal, materialized.dispatchMentions);
+        return {
+          assignmentId: materialized.id,
+          agentId: child.id,
+          workspaceId: createdWsId,
+          ...(wtRes.branch ? { branch: wtRes.branch } : {}),
+          status: "running",
+        };
+      });
+      const rollbackWsId = wtRes.workspaceId;
+      if (shouldRollback && rollbackWsId) {
+        try {
+          const removeRun = this.repo.write(() =>
+            worktrees.prepareWorktreeRemove({
+              type: "worktree.remove",
+              commandId: `wt-lazy-rollback:${assignmentId}:${this.now()}`,
+              workspaceId: rollbackWsId,
+              deleteBranch: wtSpec.createBranch ?? true,
+              forceDirty: true,
+              forceUnmerged: true,
+              childWorktreePolicy: "cascade",
+            }),
+          );
+          if (typeof removeRun === "function") await removeRun();
+        } catch {
+          // Best-effort rollback if assignment was cancelled mid-creation.
+        }
+      }
+      return result;
+    } finally {
+      this.launchingLocalIds.delete(assignmentId);
+    }
+  }
+
+  private drainQueuedCoordinationNodes(coordinationId: string): void {
+    const limit = this.effectiveMaxConcurrency(coordinationId);
+    if (limit === null) return;
+    const queued = this.repo
+      .assignmentsByCoordination(coordinationId)
+      .filter((a) => a.status === "queued" && a.toAgent === null && a.reason === WAITING_FOR_CONCURRENCY)
+      .sort((a, b) => a.createdAt - b.createdAt);
+    for (const candidate of queued) {
+      if (!this.canLaunchInCoordination(coordinationId, candidate.id)) break;
+      const cleared: Assignment = { ...candidate, reason: null, updatedAt: this.now() };
+      this.repo.saveAssignment(cleared);
+      this.upsertDelegationItem(cleared);
+      if (cleared.targetHostId === this.hostId) this.launchReadyDependent(cleared);
+      else this.scheduleRemoteDispatch(cleared.id);
+    }
+  }
+
+  private scheduleDeliverableCapture(assignmentId: string, reportId: string | null): void {
+    if (this.closed) return;
+    const asgn = this.repo.assignment(assignmentId);
+    if (!asgn || asgn.targetHostId !== this.hostId) return;
+    const ws = this.repo.workspace(asgn.targetWorkspaceId);
+    if (!ws?.worktree) return;
+    const originWsId = asgn.originWorkspaceId ?? ws.originWorkspaceId ?? null;
+    const originWs = originWsId ? this.repo.workspace(originWsId) : null;
+    const baseRef = ws.baseRef ?? originWs?.branch ?? null;
+    const wsPath = ws.path;
+    this.repo.afterCommit(() => {
+      if (this.closed) return;
+      void captureWorktreeDeliverable(wsPath, baseRef, this.now())
+        .then((deliverable) => {
+          if (!deliverable || this.closed) return;
+          this.repo.write(() => {
+            const latest = this.repo.assignment(assignmentId);
+            if (!latest) return;
+            const nextAsgn: Assignment = { ...latest, deliverable, updatedAt: this.now() };
+            this.repo.saveAssignment(nextAsgn);
+            this.upsertDelegationItem(nextAsgn);
+            const targetReportId = reportId ?? latest.latestReportId;
+            if (targetReportId) {
+              const rep = this.repo.report(targetReportId);
+              if (rep) {
+                this.repo.saveReport({ ...rep, deliverable });
+              }
+              const agentIds = new Set<string>();
+              if (latest.toAgent?.hostId === this.hostId) agentIds.add(latest.toAgent.agentId);
+              if (latest.fromAgent.hostId === this.hostId && latest.fromAgent.agentId !== "operator") {
+                agentIds.add(latest.fromAgent.agentId);
+              }
+              for (const aid of agentIds) {
+                for (const item of this.repo.items(aid)) {
+                  if (item.kind === "agent_report" && item.reportId === targetReportId) {
+                    this.repo.saveItem({ ...item, deliverable });
+                  }
+                }
+              }
+            }
+          });
+        })
+        .catch(() => {});
+    });
+  }
+
+  private tryAutoRetry(asgn: Assignment, failureReason: string): boolean {
+    const policy = asgn.retryPolicy;
+    const currentRetries = asgn.retryCount ?? 0;
+    if (!policy || policy.maxRetries <= currentRetries) return false;
+    const nextRetryCount = currentRetries + 1;
+    let nextExecutor = asgn.executor;
+    let switchedExecutor = false;
+    if (policy.fallbackExecutor && policy.fallbackExecutor !== asgn.executor) {
+      if (asgn.targetHostId !== this.hostId) {
+        nextExecutor = policy.fallbackExecutor;
+        switchedExecutor = true;
+      } else {
+        const execInfo = this.executors.info(policy.fallbackExecutor);
+        if (execInfo && (execInfo.readiness.status === "ready" || execInfo.readiness.status === "partial")) {
+          nextExecutor = policy.fallbackExecutor;
+          switchedExecutor = true;
+        }
+      }
+    }
+    const now = this.now();
+    if (asgn.toAgent?.hostId === this.hostId) {
+      const prevAgent = this.repo.agent(asgn.toAgent.agentId);
+      if (prevAgent && prevAgent.assignmentId === asgn.id) {
+        this.repo.saveAgent({ ...prevAgent, assignmentId: null, updatedAt: now });
+      }
+    }
+    const retryReason = switchedExecutor
+      ? `Auto-retry ${nextRetryCount}/${policy.maxRetries} with fallback ${nextExecutor} (${failureReason.slice(0, 120)})`
+      : `Auto-retry ${nextRetryCount}/${policy.maxRetries} (${failureReason.slice(0, 120)})`;
+    const retried: Assignment = {
+      ...asgn,
+      toAgent: null,
+      executor: nextExecutor,
+      model: switchedExecutor ? null : asgn.model,
+      effort: switchedExecutor ? null : asgn.effort,
+      ...(switchedExecutor
+        ? { routingSource: "degraded-fallback" as const, routingReason: retryReason, degradedReason: null }
+        : {}),
+      status: "queued",
+      retryCount: nextRetryCount,
+      dispatchCommandId: asgn.targetHostId !== this.hostId ? newId("c") : asgn.dispatchCommandId,
+      dispatchStarted: false,
+      latestReportId: null,
+      hasExplicitReport: false,
+      reason: null,
+      blockerDetail: null,
+      completedAt: null,
+      updatedAt: now,
+    };
+    if (switchedExecutor) delete retried.fast;
+    if (!this.canLaunchInCoordination(retried.coordinationId, retried.id)) {
+      const queued = { ...retried, reason: WAITING_FOR_CONCURRENCY };
+      this.repo.saveAssignment(queued);
+      this.upsertDelegationItem(queued);
+      return true;
+    }
+    this.repo.saveAssignment(retried);
+    this.upsertDelegationItem(retried);
+    if (retried.targetHostId === this.hostId) {
+      this.launchReadyDependent(retried);
+    } else {
+      this.scheduleRemoteDispatch(retried.id);
+    }
+    return true;
+  }
+
+  private handleAssignmentTimeout(assignmentId: string, timeoutSec: number): void {
+    if (this.closed) return;
+    const current = this.repo.assignment(assignmentId);
+    if (!current || current.status !== "running") return;
+    const reason = `Assignment timed out after ${timeoutSec}s`;
+    if (current.toAgent?.hostId === this.hostId) {
+      this.agentAccess.revokeSession(current.toAgent.agentId);
+      if (this.runtime.isActive(current.toAgent.agentId)) {
+        void this.runtime.stop(current.toAgent.agentId, undefined, { forceOnCancelError: true }).catch(() => {});
+      }
+    } else if (current.targetHostId !== this.hostId && current.toAgent) {
+      void this.peers.stopRemoteAgent(current.targetHostId, current.toAgent.agentId).catch(() => {});
+    }
+    this.repo.write(() => {
+      const latest = this.repo.assignment(assignmentId);
+      if (!latest || latest.status !== "running") return;
+      if (this.tryAutoRetry(latest, reason)) return;
+      const now = this.now();
+      const failed: Assignment = {
+        ...latest,
+        status: "failed",
+        reason,
+        blockerDetail: normalizeAssignmentBlockerDetail({ kind: "failure", summary: reason }),
+        updatedAt: now,
+        completedAt: now,
+      };
+      this.repo.saveAssignment(failed);
+      this.upsertDelegationItem(failed);
+      this.propagateUpstreamBlock(failed.coordinationId, failed);
+      this.drainQueuedCoordinationNodes(failed.coordinationId);
+    });
   }
 
   private agentRef(agent: Agent): AgentRef {
@@ -218,7 +692,7 @@ export class OrchestrationService {
       set.add(executor);
       if (!upstreamArchetypesByProfile.has(profileSlug)) {
         const prof = this.libraryCatalog.getProfile(profileSlug, suiteName);
-        upstreamArchetypesByProfile.set(profileSlug, prof?.archetype ?? null);
+        upstreamArchetypesByProfile.set(profileSlug, inferRoleArchetype(profileSlug, prof?.archetype));
       }
     };
     if (fromAgent?.profile) {
@@ -256,6 +730,7 @@ export class OrchestrationService {
           status: Assignment["status"];
           branch?: string | null;
           hostName?: string | null;
+          deliverable?: WorktreeDeliverable | null;
         }
       | {
           kind: "agent_report";
@@ -266,6 +741,7 @@ export class OrchestrationService {
           findings: AgentReport["findings"];
           artifacts: AgentReport["artifacts"];
           nextAction: string | null;
+          deliverable?: WorktreeDeliverable | null;
         }
       | {
           kind: "cross_question";
@@ -313,9 +789,11 @@ export class OrchestrationService {
     const parentId = assignment.fromAgent.agentId;
     if (!this.repo.agent(parentId)) return;
     const branch =
-      assignment.targetHostId === this.hostId
+      assignment.pendingCreateWorktree?.branch ??
+      assignment.remoteCreateWorktree?.branch ??
+      (assignment.targetHostId === this.hostId
         ? (this.repo.workspace(assignment.targetWorkspaceId)?.branch ?? null)
-        : null;
+        : null);
     const peer = assignment.targetHostId !== this.hostId ? this.repo.peerHost(assignment.targetHostId) : null;
     const hostName =
       assignment.targetHostId === this.hostId ? this.hostName : (peer?.alias ?? peer?.name ?? assignment.targetHostId);
@@ -336,7 +814,8 @@ export class OrchestrationService {
         (existing.routingSource ?? null) === (assignment.routingSource ?? null) &&
         (existing.routingReason ?? null) === (assignment.routingReason ?? null) &&
         (existing.heterogeneousWith ?? null) === (assignment.heterogeneousWith ?? null) &&
-        (existing.degradedReason ?? null) === (assignment.degradedReason ?? null)
+        (existing.degradedReason ?? null) === (assignment.degradedReason ?? null) &&
+        (existing.deliverable?.capturedAt ?? null) === (assignment.deliverable?.capturedAt ?? null)
       ) {
         return;
       }
@@ -359,6 +838,7 @@ export class OrchestrationService {
         status: assignment.status,
         branch,
         hostName,
+        ...(assignment.deliverable !== undefined ? { deliverable: assignment.deliverable } : {}),
       });
       return;
     }
@@ -383,6 +863,7 @@ export class OrchestrationService {
       status: assignment.status,
       branch,
       hostName,
+      ...(assignment.deliverable !== undefined ? { deliverable: assignment.deliverable } : {}),
     });
   }
 
@@ -412,24 +893,72 @@ export class OrchestrationService {
     });
   }
 
-  /** Marks waiting downstream `pending_deps` nodes as `blocked` when an upstream dependency fails, cancels, or goes unknown. */
+  /** Resets downstream upstream-blocked `blocked` nodes back to `pending_deps` when a failed/cancelled upstream is retried. */
+  private resetDownstreamBlockedOnRetry(coordinationId: string, retriedId: string): void {
+    const now = this.now();
+    const all = this.repo.assignmentsByCoordination(coordinationId);
+    const byId = new Map(all.map((a) => [a.id, a]));
+    const brokenStatuses = new Set<Assignment["status"]>(["failed", "cancelled", "unknown", "partial", "blocked"]);
+    const visited = new Set<string>([retriedId]);
+    const queue: string[] = [retriedId];
+
+    while (queue.length > 0) {
+      const currentId = queue.shift();
+      if (!currentId) continue;
+      for (const candidate of all) {
+        if (visited.has(candidate.id) || candidate.toAgent !== null) continue;
+        if (candidate.status !== "blocked") continue;
+        if (!candidate.dependsOn.includes(currentId)) continue;
+        const hasOtherBrokenDep = candidate.dependsOn.some((depId) => {
+          if (depId === retriedId || visited.has(depId)) return false;
+          const dep = byId.get(depId);
+          return dep !== undefined && brokenStatuses.has(dep.status);
+        });
+        if (hasOtherBrokenDep) continue;
+        const reset: Assignment = {
+          ...candidate,
+          status: "pending_deps",
+          reason: null,
+          blockerDetail: null,
+          updatedAt: now,
+        };
+        this.repo.saveAssignment(reset);
+        this.upsertDelegationItem(reset);
+        byId.set(reset.id, reset);
+        visited.add(reset.id);
+        queue.push(reset.id);
+      }
+    }
+  }
+
+  /** Transitively marks waiting downstream `pending_deps` nodes as `blocked` when an upstream dependency fails, cancels, or goes unknown. */
   private propagateUpstreamBlock(coordinationId: string, upstream: Assignment): void {
     const label =
       upstream.status === "failed" ? "failed" : upstream.status === "cancelled" ? "was cancelled" : "status is unknown";
-    const reason = `Upstream task "${upstream.title}" ${label}`;
+    const rootReason = `Upstream task "${upstream.title}" ${label}`;
     const now = this.now();
-    for (const candidate of this.repo.assignmentsByCoordination(coordinationId)) {
-      if (candidate.id === upstream.id || candidate.toAgent !== null) continue;
-      if (candidate.status !== "pending_deps") continue;
-      if (!candidate.dependsOn.includes(upstream.id)) continue;
-      const blocked: Assignment = {
-        ...candidate,
-        status: "blocked",
-        reason,
-        updatedAt: now,
-      };
-      this.repo.saveAssignment(blocked);
-      this.upsertDelegationItem(blocked);
+    const all = this.repo.assignmentsByCoordination(coordinationId);
+    const blockedIds = new Set<string>([upstream.id]);
+    const queue: Array<{ id: string; reason: string }> = [{ id: upstream.id, reason: rootReason }];
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (!current) continue;
+      for (const candidate of all) {
+        if (blockedIds.has(candidate.id) || candidate.toAgent !== null) continue;
+        if (candidate.status !== "pending_deps") continue;
+        if (!candidate.dependsOn.includes(current.id)) continue;
+        const blocked: Assignment = {
+          ...candidate,
+          status: "blocked",
+          reason: current.reason,
+          updatedAt: now,
+        };
+        this.repo.saveAssignment(blocked);
+        this.upsertDelegationItem(blocked);
+        blockedIds.add(blocked.id);
+        queue.push({ id: blocked.id, reason: current.reason });
+      }
     }
   }
 
@@ -548,6 +1077,7 @@ export class OrchestrationService {
       permissionMode: childPermissionMode,
       ...(inheritedPeers ? { allowedPeerHostIds: inheritedPeers } : {}),
       parentId: sameWsParent,
+      ...(sameWsParent === null && fromAgent ? { spawnedByAgentId: fromAgent.id } : {}),
       forkOf: null,
       profile: assignment.profile,
       suite: assignment.suiteName,
@@ -608,20 +1138,24 @@ export class OrchestrationService {
       depth: assignment.depth,
       profile: assignment.profile,
       suiteName: assignment.suiteName,
+      permissionMode: childAgent.permissionMode,
       context: assignment.context,
     });
-    this.runtime.startTurn(childAgent.id, { text: promptText, mentions });
+    const effectiveMentions = mentions.length > 0 ? mentions : (assignment.dispatchMentions ?? []);
+    this.runtime.startTurn(childAgent.id, { text: promptText, mentions: effectiveMentions });
 
     const updated: Assignment = {
       ...assignment,
       toAgent: this.agentRef(childAgent),
       status: "running",
       reason: null,
+      blockerDetail: null,
       completedAt: null,
       updatedAt: now,
     };
     this.repo.saveAssignment(updated);
     this.upsertDelegationItem(updated);
+    this.armTimeoutTimer(updated);
     return childAgent;
   }
 
@@ -642,12 +1176,30 @@ export class OrchestrationService {
       const updated: Assignment = {
         ...current,
         ...(attachAgent ? { toAgent } : {}),
-        ...(canAdvance ? { status, reason, completedAt: status === "failed" ? now : null } : {}),
+        ...(canAdvance
+          ? {
+              status,
+              reason,
+              ...(status === "running" ? { blockerDetail: null } : {}),
+              completedAt: status === "failed" ? now : null,
+            }
+          : {}),
         updatedAt: now,
       };
       this.repo.saveAssignment(updated);
       this.upsertDelegationItem(updated);
-      if (canAdvance && status !== "running") this.propagateUpstreamBlock(updated.coordinationId, updated);
+      if (canAdvance && status === "running") {
+        this.armTimeoutTimer(updated);
+      } else if (canAdvance && status !== "running") {
+        this.clearTimeoutTimer(updated.id);
+        this.propagateUpstreamBlock(updated.coordinationId, updated);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
+      }
+      if (!canAdvance && attachAgent && toAgent && current.status === "cancelled") {
+        this.repo.afterCommit(() => {
+          void this.peers.stopRemoteAgent(toAgent.hostId, toAgent.agentId).catch(() => {});
+        });
+      }
       return updated;
     });
   }
@@ -721,18 +1273,37 @@ export class OrchestrationService {
     return "project-workspace";
   }
 
-  /** Inspects concrete pending permission/question/gate blocker details for an Agent or Assignment. */
-  inspectBlockerDetail(agent: Agent | null, asgn?: Assignment | null): AssignmentBlockerDetail | null {
+  /** Builds a single-pass open cross-question lookup by asking agent ID for graph queries. */
+  private buildOpenQuestionMap(): Map<string, CrossAgentQuestion> {
+    const map = new Map<string, CrossAgentQuestion>();
+    for (const q of this.repo.crossQuestions()) {
+      if (q.status === "open" && !map.has(q.fromAgent.agentId)) {
+        map.set(q.fromAgent.agentId, q);
+      }
+    }
+    return map;
+  }
+
+  /** Inspects concrete pending permission/question/gate blocker details for an Agent or Assignment (O(1) indexed). */
+  inspectBlockerDetail(
+    agent: Agent | null,
+    asgn?: Assignment | null,
+    cache?: GraphLookupCache,
+  ): AssignmentBlockerDetail | null {
     if (asgn?.status === "pending_gate") {
       return normalizeAssignmentBlockerDetail({
         kind: "gate",
-        summary: asgn.gate === "human" ? "Awaiting human gate approval" : "Awaiting coordinator gate approval",
+        summary: asgn.graphConfirmGate
+          ? "Awaiting graph confirmation"
+          : asgn.gate === "human"
+            ? "Awaiting human gate approval"
+            : "Awaiting coordinator gate approval",
       });
     }
     if (agent) {
-      const items = this.runtime.items(agent.id);
-      for (let i = items.length - 1; i >= 0; i--) {
-        const item = items[i];
+      const openReqs = this.repo.openRequests(agent.id);
+      for (let i = openReqs.length - 1; i >= 0; i--) {
+        const item = openReqs[i];
         if (!item) continue;
         if (item.kind === "permission_request" && item.status === "pending") {
           const detail = item.detail?.trim() || null;
@@ -758,7 +1329,9 @@ export class OrchestrationService {
           });
         }
       }
-      const openQ = this.repo.crossQuestions().find((q) => q.status === "open" && q.fromAgent.agentId === agent.id);
+      const openQ = cache?.openCrossQuestionsByFromAgent
+        ? cache.openCrossQuestionsByFromAgent.get(agent.id)
+        : this.repo.crossQuestions().find((q) => q.status === "open" && q.fromAgent.agentId === agent.id);
       if (openQ) {
         return normalizeAssignmentBlockerDetail({
           kind: "question",
@@ -789,7 +1362,29 @@ export class OrchestrationService {
   ): Record<string, string> | (() => Promise<Record<string, string>>) {
     const targetHostId = cmd.targetHostId ?? this.hostId;
     const isRemote = targetHostId !== this.hostId;
-    if (cmd.createWorktree && !isRemote) {
+    const fromAgentIdPre = cmd.fromAgentId ?? callerPrincipal?.agentId ?? null;
+    const fromAgentPre = fromAgentIdPre ? this.repo.agent(fromAgentIdPre) : null;
+    this.assertParentCanSpawn(fromAgentPre, callerPrincipal);
+    const parentPrincipalPre = fromAgentPre ? this.agentAccess.principalForAgent(fromAgentPre.id) : callerPrincipal;
+    const depthPre = (parentPrincipalPre?.depth ?? 0) + 1;
+    if (depthPre > DEFAULT_MAX_DELEGATION_DEPTH) {
+      throw new CommandError(
+        "max_depth_exceeded",
+        `Maximum recursive delegation depth (${DEFAULT_MAX_DELEGATION_DEPTH}) exceeded`,
+      );
+    }
+    const coordinationIdPre = cmd.coordinationId ?? fromAgentPre?.coordinationId ?? fromAgentPre?.id ?? newId("cord");
+    const confirmGraphPre =
+      cmd.confirmGraph !== undefined
+        ? cmd.confirmGraph
+        : callerPrincipal !== null
+          ? fromAgentPre?.graphLaunchMode === "confirm" || this.isCoordinationAwaitingConfirmation(coordinationIdPre)
+          : this.isCoordinationAwaitingConfirmation(coordinationIdPre);
+    const hasPendingDepsPre = cmd.dependsOn.some((depId) => this.repo.assignment(depId)?.status !== "completed");
+    const deferLocalWorktree = Boolean(
+      cmd.createWorktree && !isRemote && (confirmGraphPre || cmd.gate !== "auto" || hasPendingDepsPre),
+    );
+    if (cmd.createWorktree && !isRemote && !deferLocalWorktree) {
       if (!this.worktrees) throw new CommandError("unsupported", "Worktree service is not available");
       const baseWsId = cmd.createWorktree.sourceWorkspaceId ?? cmd.targetWorkspaceId;
       const runCreate = this.worktrees.prepareWorktreeCreate(
@@ -813,30 +1408,54 @@ export class OrchestrationService {
       return async () => {
         const wtRes = await runCreate();
         const createdWsId = wtRes.workspaceId ?? cmd.targetWorkspaceId;
-        const inner = this.repo.write(() =>
-          this.prepareDelegate({ ...cmd, targetWorkspaceId: createdWsId, createWorktree: null }, callerPrincipal),
-        );
-        const delegateRes = typeof inner === "function" ? await inner() : inner;
-        return {
-          ...delegateRes,
-          workspaceId: createdWsId,
-          ...(wtRes.branch ? { branch: wtRes.branch } : {}),
-        };
+        try {
+          const inner = this.repo.write(() =>
+            this.prepareDelegate({ ...cmd, targetWorkspaceId: createdWsId, createWorktree: null }, callerPrincipal),
+          );
+          const delegateRes = typeof inner === "function" ? await inner() : inner;
+          return {
+            ...delegateRes,
+            workspaceId: createdWsId,
+            ...(wtRes.branch ? { branch: wtRes.branch } : {}),
+          };
+        } catch (err) {
+          if (wtRes.workspaceId && this.worktrees) {
+            const wt = this.worktrees;
+            const rollbackWsId = wtRes.workspaceId;
+            try {
+              const removeRun = this.repo.write(() =>
+                wt.prepareWorktreeRemove({
+                  type: "worktree.remove",
+                  commandId: `${cmd.commandId}:wt-rollback`,
+                  workspaceId: rollbackWsId,
+                  deleteBranch: cmd.createWorktree?.createBranch ?? true,
+                  forceDirty: true,
+                  forceUnmerged: true,
+                  childWorktreePolicy: "cascade",
+                }),
+              );
+              if (typeof removeRun === "function") await removeRun();
+            } catch {
+              // Best-effort cleanup of newly created worktree on delegation validation failure.
+            }
+          }
+          throw err;
+        }
       };
     }
 
     const now = this.now();
-    const fromAgentId = cmd.fromAgentId ?? callerPrincipal?.agentId ?? null;
-    const fromAgent = fromAgentId ? this.repo.agent(fromAgentId) : null;
-    this.assertParentCanSpawn(fromAgent, callerPrincipal);
-    const parentPrincipal = fromAgent ? this.agentAccess.principalForAgent(fromAgent.id) : callerPrincipal;
+    const fromAgent = fromAgentPre;
+    const parentPrincipal = parentPrincipalPre;
 
     const scope: Assignment["scope"] = isRemote
       ? "cross-host"
-      : this.resolveLocalDelegationScope(fromAgent, cmd.targetWorkspaceId);
+      : deferLocalWorktree
+        ? "sibling-worktree"
+        : this.resolveLocalDelegationScope(fromAgent, cmd.targetWorkspaceId);
 
-    const depth = (parentPrincipal?.depth ?? 0) + 1;
-    const coordinationId = cmd.coordinationId ?? fromAgent?.coordinationId ?? fromAgent?.id ?? newId("cord");
+    const depth = depthPre;
+    const coordinationId = coordinationIdPre;
     const suiteName = cmd.suite ?? fromAgent?.suite ?? null;
     const suite = this.resolveSuite(suiteName);
     const targetProfile = cmd.profile ? this.libraryCatalog.getProfile(cmd.profile, suite?.name ?? null) : null;
@@ -879,12 +1498,43 @@ export class OrchestrationService {
     const rootAgent = fromAgent && parentPrincipal?.rootAgentId ? this.repo.agent(parentPrincipal.rootAgentId) : null;
     const rootAgentRef: AgentRef = rootAgent ? this.agentRef(rootAgent) : fromRef;
 
-    const unresolvedDeps = cmd.dependsOn.filter((depId) => {
+    const unresolvedDeps: string[] = [];
+    const autoReportRefs: ContextBundle["refs"] = [];
+    for (const depId of cmd.dependsOn) {
       const dep = this.repo.assignment(depId);
-      return !dep || dep.status !== "completed";
-    });
+      if (!dep) {
+        throw new CommandError("invalid_dependency", `Dependent assignment not found: ${depId}`);
+      }
+      if (dep.coordinationId !== coordinationId) {
+        throw new CommandError(
+          "invalid_dependency",
+          `Dependency ${depId} belongs to coordination ${dep.coordinationId}, not ${coordinationId}`,
+        );
+      }
+      if (dep.status === "failed" || dep.status === "cancelled" || dep.status === "unknown") {
+        throw new CommandError(
+          "invalid_dependency",
+          `Cannot depend on upstream assignment ${depId} because its status is ${dep.status}`,
+        );
+      }
+      if (dep.status === "completed") {
+        if (
+          dep.latestReportId &&
+          !cmd.context.refs.some((r) => r.kind === "report" && r.reportId === dep.latestReportId) &&
+          !autoReportRefs.some((r) => r.kind === "report" && r.reportId === dep.latestReportId)
+        ) {
+          autoReportRefs.push({ kind: "report", assignmentId: dep.id, reportId: dep.latestReportId });
+        }
+      } else {
+        unresolvedDeps.push(depId);
+      }
+    }
+    const mergedContext: ContextBundle =
+      autoReportRefs.length > 0 ? { ...cmd.context, refs: [...cmd.context.refs, ...autoReportRefs] } : cmd.context;
+    const holdForGraphConfirm = confirmGraphPre && unresolvedDeps.length === 0;
+    const effectiveGate: Assignment["gate"] = holdForGraphConfirm ? "human" : cmd.gate;
     const initialStatus: Assignment["status"] =
-      unresolvedDeps.length > 0 ? "pending_deps" : cmd.gate !== "auto" ? "pending_gate" : "queued";
+      unresolvedDeps.length > 0 ? "pending_deps" : effectiveGate !== "auto" ? "pending_gate" : "queued";
 
     const assignmentId = newId("asgn");
     const dispatchCommandId = isRemote ? newId("c") : null;
@@ -892,6 +1542,10 @@ export class OrchestrationService {
       targetProfile?.access === "read-only"
         ? "read-only"
         : capPermissionMode(cmd.permissionMode, fromAgent?.permissionMode, callerPrincipal !== null);
+    const targetWs = isRemote ? null : this.repo.workspace(cmd.targetWorkspaceId);
+    const originWorkspaceId = targetWs?.worktree ? (targetWs.originWorkspaceId ?? null) : null;
+    const concurrencyBlocked =
+      initialStatus === "queued" && !this.canLaunchInCoordination(coordinationId, assignmentId);
     const assignment: Assignment = {
       id: assignmentId,
       coordinationId,
@@ -903,11 +1557,12 @@ export class OrchestrationService {
       toAgent: null,
       targetHostId,
       targetWorkspaceId: cmd.targetWorkspaceId,
+      ...(originWorkspaceId ? { originWorkspaceId } : {}),
       scope,
       depth,
       title: cmd.title,
       profile: cmd.profile ?? null,
-      archetype: targetProfile?.archetype ?? null,
+      archetype: targetProfile ? inferRoleArchetype(targetProfile.name, targetProfile.archetype) : null,
       executor: execution.executor,
       model: execution.model,
       effort: execution.effort,
@@ -918,22 +1573,30 @@ export class OrchestrationService {
       ...(execution.fast !== undefined ? { fast: execution.fast } : {}),
       permissionMode: effectiveMode,
       dependsOn: cmd.dependsOn,
-      gate: cmd.gate,
-      context: cmd.context,
+      gate: effectiveGate,
+      ...(holdForGraphConfirm ? { graphConfirmGate: true } : {}),
+      ...(cmd.timeoutSec !== undefined ? { timeoutSec: cmd.timeoutSec } : {}),
+      ...(cmd.retryPolicy !== undefined ? { retryPolicy: cmd.retryPolicy } : {}),
+      context: mergedContext,
       status: initialStatus,
       runId: null,
       latestReportId: null,
       hasExplicitReport: false,
       dispatchCommandId,
-      ...(isRemote && cmd.mentions.length ? { dispatchMentions: cmd.mentions } : {}),
+      ...(cmd.mentions.length ? { dispatchMentions: cmd.mentions } : {}),
       ...(isRemote && callerPrincipal ? { dispatchAuthority: { agentId: callerPrincipal.agentId } } : {}),
+      ...(deferLocalWorktree && cmd.createWorktree ? { pendingCreateWorktree: cmd.createWorktree } : {}),
       ...(isRemote && cmd.createWorktree ? { remoteCreateWorktree: cmd.createWorktree } : {}),
-      reason: null,
+      reason: concurrencyBlocked ? WAITING_FOR_CONCURRENCY : null,
       blockerDetail:
         initialStatus === "pending_gate"
           ? {
               kind: "gate",
-              summary: cmd.gate === "human" ? "Awaiting human gate approval" : "Awaiting coordinator gate approval",
+              summary: holdForGraphConfirm
+                ? "Awaiting graph confirmation"
+                : effectiveGate === "human"
+                  ? "Awaiting human gate approval"
+                  : "Awaiting coordinator gate approval",
             }
           : null,
       createdAt: now,
@@ -942,9 +1605,14 @@ export class OrchestrationService {
     };
     this.repo.saveAssignment(assignment);
 
-    if (initialStatus !== "queued") {
+    if (initialStatus !== "queued" || concurrencyBlocked) {
       this.upsertDelegationItem(assignment);
-      return { assignmentId, coordinationId, status: initialStatus };
+      return {
+        assignmentId,
+        coordinationId,
+        status: initialStatus,
+        ...(confirmGraphPre ? { awaitingGraphConfirmation: "true" } : {}),
+      };
     }
 
     if (!isRemote) {
@@ -1019,6 +1687,7 @@ export class OrchestrationService {
         depth: assignment.depth,
         profile: assignment.profile,
         suiteName: assignment.suiteName,
+        permissionMode: assignment.permissionMode ?? "auto",
         context: assignment.context,
       });
       remote = await this.peers.dispatchRemoteAgent(
@@ -1094,51 +1763,17 @@ export class OrchestrationService {
     cmd: CommandOf<"assignment.apply">,
     callerPrincipal: AgentPrincipal | null,
   ): Record<string, string> | (() => Promise<Record<string, string>>) {
-    const localCreateNodes = cmd.nodes.flatMap((n) =>
-      n.createWorktree && (n.targetHostId ?? this.hostId) === this.hostId
-        ? [{ node: n, createWorktree: n.createWorktree }]
-        : [],
-    );
-    if (localCreateNodes.length > 0) {
-      const worktrees = this.worktrees;
-      if (!worktrees) throw new CommandError("unsupported", "Worktree service is not available");
-      const fromAgentId = cmd.fromAgentId ?? callerPrincipal?.agentId ?? null;
-      const runners = localCreateNodes.map(({ node: n, createWorktree: wt }) => ({
-        key: n.key,
-        run: worktrees.prepareWorktreeCreate(
-          {
-            type: "worktree.create",
-            commandId: `${cmd.commandId}:wt:${n.key}`,
-            sourceWorkspaceId: wt.sourceWorkspaceId ?? n.targetWorkspaceId,
-            branch: wt.branch,
-            createBranch: wt.createBranch ?? true,
-            baseRef: wt.baseRef ?? null,
-            path: wt.path ?? null,
-            name: wt.name ?? null,
-            projectId: null,
-            grantToCaller: true,
-            carryChanges: wt.carryChanges ?? "none",
-            includeUntracked: wt.includeUntracked ?? true,
-            runBootstrap: wt.runBootstrap ?? true,
-          },
-          fromAgentId,
-        ),
-      }));
-      return async () => {
-        const resolvedWsByKey = new Map<string, string>();
-        for (const r of runners) {
-          const wtRes = await r.run();
-          if (wtRes.workspaceId) resolvedWsByKey.set(r.key, wtRes.workspaceId);
-        }
-        const rewrittenNodes = cmd.nodes.map((n) => {
-          const wsId = resolvedWsByKey.get(n.key);
-          return wsId ? { ...n, targetWorkspaceId: wsId, createWorktree: null } : n;
-        });
-        const inner = this.repo.write(() => this.applyDag({ ...cmd, nodes: rewrittenNodes }, callerPrincipal));
-        return typeof inner === "function" ? await inner() : inner;
-      };
+    // 1. Validate pure DAG invariants, parent eligibility, depth & suite rules BEFORE creating any worktrees!
+    const fromAgentId = cmd.fromAgentId ?? callerPrincipal?.agentId ?? null;
+    const fromAgent = fromAgentId ? this.repo.agent(fromAgentId) : null;
+    this.assertParentCanSpawn(fromAgent, callerPrincipal);
+    const parentPrincipal = fromAgent ? this.agentAccess.principalForAgent(fromAgent.id) : callerPrincipal;
+    const coordinationId = cmd.coordinationId ?? fromAgent?.coordinationId ?? fromAgent?.id ?? newId("cord");
+    const existingInCoordination = this.repo.assignmentsByCoordination(coordinationId);
+    const existingById = new Map(existingInCoordination.map((a) => [a.id, a]));
+    if (existingInCoordination.length + cmd.nodes.length > DEFAULT_MAX_COORDINATION_NODES) {
+      throw new CommandError("too_many_nodes", `DAG exceeds maximum node limit (${DEFAULT_MAX_COORDINATION_NODES})`);
     }
-
     const keys = new Set<string>();
     for (const n of cmd.nodes) {
       if (keys.has(n.key)) throw new CommandError("duplicate_key", `Duplicate DAG node key: ${n.key}`);
@@ -1146,26 +1781,29 @@ export class OrchestrationService {
     }
     for (const n of cmd.nodes) {
       for (const dep of n.dependsOnKeys) {
-        if (!keys.has(dep))
+        if (!keys.has(dep) && !existingById.has(dep))
           throw new CommandError("invalid_dependency", `Node ${n.key} depends on missing key: ${dep}`);
       }
     }
-    const cycle = detectDagCycles(cmd.nodes.map((n) => ({ id: n.key, dependsOn: n.dependsOnKeys })));
+    const cycle = detectDagCycles(
+      cmd.nodes.map((n) => ({ id: n.key, dependsOn: n.dependsOnKeys.filter((dep) => keys.has(dep)) })),
+    );
     if (cycle) {
       throw new CommandError("dag_cycle_detected", `DAG cycle detected: ${cycle.join(" -> ")}`);
     }
 
-    const fromAgentId = cmd.fromAgentId ?? callerPrincipal?.agentId ?? null;
-    const fromAgent = fromAgentId ? this.repo.agent(fromAgentId) : null;
-    this.assertParentCanSpawn(fromAgent, callerPrincipal);
-    const parentPrincipal = fromAgent ? this.agentAccess.principalForAgent(fromAgent.id) : callerPrincipal;
-    const coordinationId = cmd.coordinationId ?? fromAgent?.coordinationId ?? fromAgent?.id ?? newId("cord");
     const suiteName = cmd.suite ?? fromAgent?.suite ?? null;
     const suite = this.resolveSuite(suiteName);
     const depth = (parentPrincipal?.depth ?? 0) + 1;
+    if (depth > DEFAULT_MAX_DELEGATION_DEPTH) {
+      throw new CommandError(
+        "max_depth_exceeded",
+        `Maximum recursive delegation depth (${DEFAULT_MAX_DELEGATION_DEPTH}) exceeded`,
+      );
+    }
 
     if (suite?.orchestration.worktreePolicy === "parallel-writes-require-worktree") {
-      // Writers sharing a target must be ordered by a dependency path in either direction.
+      // Writers sharing a target must be ordered by a dependency path or declare separate inline worktrees.
       const dependencies = new Map(cmd.nodes.map((n) => [n.key, n.dependsOnKeys]));
       const ancestors = new Map<string, Set<string>>();
       const upstream = (key: string): Set<string> => {
@@ -1185,6 +1823,8 @@ export class OrchestrationService {
           if (
             (node.targetHostId ?? this.hostId) !== (other.targetHostId ?? this.hostId) ||
             node.targetWorkspaceId !== other.targetWorkspaceId ||
+            node.createWorktree != null ||
+            other.createWorktree != null ||
             upstream(node.key).has(other.key) ||
             upstream(other.key).has(node.key)
           )
@@ -1195,6 +1835,114 @@ export class OrchestrationService {
           );
         }
       }
+    }
+
+    const confirmGraph =
+      cmd.confirmGraph !== undefined
+        ? cmd.confirmGraph
+        : callerPrincipal !== null
+          ? fromAgent?.graphLaunchMode === "confirm" || this.isCoordinationAwaitingConfirmation(coordinationId)
+          : this.isCoordinationAwaitingConfirmation(coordinationId);
+
+    const localCreateNodes = cmd.nodes.flatMap((n) => {
+      if (!n.createWorktree || (n.targetHostId ?? this.hostId) !== this.hostId) return [];
+      const hasUnfinishedDepsPre = n.dependsOnKeys.some((k) => existingById.get(k)?.status !== "completed");
+      // Defer local worktree creation for confirm-graph, gated, or dependent nodes (zero side effects while staged/waiting).
+      if (confirmGraph || n.gate !== "auto" || hasUnfinishedDepsPre) return [];
+      return [{ node: n, createWorktree: n.createWorktree }];
+    });
+    if (localCreateNodes.length > 0) {
+      const worktrees = this.worktrees;
+      if (!worktrees) throw new CommandError("unsupported", "Worktree service is not available");
+      const runners = localCreateNodes.map(({ node: n, createWorktree: wt }) => ({
+        key: n.key,
+        deleteBranchOnRollback: wt.createBranch ?? true,
+        run: worktrees.prepareWorktreeCreate(
+          {
+            type: "worktree.create",
+            commandId: `${cmd.commandId}:wt:${n.key}`,
+            sourceWorkspaceId: wt.sourceWorkspaceId ?? n.targetWorkspaceId,
+            branch: wt.branch,
+            createBranch: wt.createBranch ?? true,
+            baseRef: wt.baseRef ?? null,
+            path: wt.path ?? null,
+            name: wt.name ?? null,
+            projectId: null,
+            grantToCaller: true,
+            carryChanges: wt.carryChanges ?? "none",
+            includeUntracked: wt.includeUntracked ?? true,
+            runBootstrap: wt.runBootstrap ?? true,
+          },
+          fromAgentId,
+        ),
+      }));
+      const canParallelize =
+        runners.length > 1 &&
+        localCreateNodes.every(({ createWorktree }) => (createWorktree.carryChanges ?? "none") !== "move");
+      return async () => {
+        const resolvedWsByKey = new Map<string, string>();
+        const createdForRollback: Array<{ workspaceId: string; deleteBranch: boolean; key: string }> = [];
+        try {
+          if (canParallelize) {
+            const settled = await Promise.allSettled(runners.map(async (r) => ({ runner: r, wtRes: await r.run() })));
+            let firstError: unknown = null;
+            for (const outcome of settled) {
+              if (outcome.status === "fulfilled") {
+                const { runner: r, wtRes } = outcome.value;
+                if (wtRes.workspaceId) {
+                  resolvedWsByKey.set(r.key, wtRes.workspaceId);
+                  createdForRollback.push({
+                    workspaceId: wtRes.workspaceId,
+                    deleteBranch: r.deleteBranchOnRollback,
+                    key: r.key,
+                  });
+                }
+              } else if (firstError === null) {
+                firstError = outcome.reason;
+              }
+            }
+            if (firstError !== null) throw firstError;
+          } else {
+            for (const r of runners) {
+              const wtRes = await r.run();
+              if (wtRes.workspaceId) {
+                resolvedWsByKey.set(r.key, wtRes.workspaceId);
+                createdForRollback.push({
+                  workspaceId: wtRes.workspaceId,
+                  deleteBranch: r.deleteBranchOnRollback,
+                  key: r.key,
+                });
+              }
+            }
+          }
+          const rewrittenNodes = cmd.nodes.map((n) => {
+            const wsId = resolvedWsByKey.get(n.key);
+            return wsId ? { ...n, targetWorkspaceId: wsId, createWorktree: null } : n;
+          });
+          const inner = this.repo.write(() => this.applyDag({ ...cmd, nodes: rewrittenNodes }, callerPrincipal));
+          return typeof inner === "function" ? await inner() : inner;
+        } catch (err) {
+          for (const item of createdForRollback) {
+            try {
+              const removeRun = this.repo.write(() =>
+                worktrees.prepareWorktreeRemove({
+                  type: "worktree.remove",
+                  commandId: `${cmd.commandId}:wt-rollback:${item.key}`,
+                  workspaceId: item.workspaceId,
+                  deleteBranch: item.deleteBranch,
+                  forceDirty: true,
+                  forceUnmerged: true,
+                  childWorktreePolicy: "cascade",
+                }),
+              );
+              if (typeof removeRun === "function") await removeRun();
+            } catch {
+              // Best-effort cleanup of newly created worktrees when DAG commit fails.
+            }
+          }
+          throw err;
+        }
+      };
     }
 
     const keyToId = new Map<string, string>();
@@ -1229,9 +1977,12 @@ export class OrchestrationService {
     for (const n of sortedNodes) {
       const targetHostId = n.targetHostId ?? this.hostId;
       const isRemote = targetHostId !== this.hostId;
+      const deferLocalWorktree = Boolean(!isRemote && n.createWorktree);
       const scope: Assignment["scope"] = isRemote
         ? "cross-host"
-        : this.resolveLocalDelegationScope(fromAgent, n.targetWorkspaceId);
+        : deferLocalWorktree
+          ? "sibling-worktree"
+          : this.resolveLocalDelegationScope(fromAgent, n.targetWorkspaceId);
       this.validateSuiteDelegation({
         parentAgent: fromAgent,
         suite,
@@ -1244,11 +1995,43 @@ export class OrchestrationService {
         throw new CommandError("invalid", `Unknown DAG node key: ${n.key}`);
       }
       const dependsOn = n.dependsOnKeys.flatMap((k) => {
-        const depId = keyToId.get(k);
+        const depId = keyToId.get(k) ?? (existingById.has(k) ? k : undefined);
         return depId ? [depId] : [];
       });
-      const status: Assignment["status"] =
-        dependsOn.length > 0 ? "pending_deps" : n.gate !== "auto" ? "pending_gate" : "queued";
+      const hasUnfinishedDeps = dependsOn.some((depId) => existingById.get(depId)?.status !== "completed");
+      const holdForGraphConfirm = confirmGraph && !hasUnfinishedDeps;
+      const effectiveGate: Assignment["gate"] = holdForGraphConfirm ? "human" : n.gate;
+      const status: Assignment["status"] = hasUnfinishedDeps
+        ? "pending_deps"
+        : effectiveGate !== "auto"
+          ? "pending_gate"
+          : "queued";
+      // When appending nodes whose existing upstream assignment(s) already completed, hydrate their report & worktree refs immediately.
+      const appendedUpstreamRefs: ContextBundle["refs"] = [];
+      if (!hasUnfinishedDeps && dependsOn.length > 0) {
+        for (const depId of dependsOn) {
+          const dep = existingById.get(depId);
+          const repId = dep?.latestReportId ?? null;
+          if (repId && !n.context.refs.some((r) => r.kind === "report" && r.reportId === repId)) {
+            const rep = this.repo.report(repId);
+            const summaryRaw = rep?.summary?.replace(/\s+/g, " ").trim() ?? "";
+            const summary = summaryRaw.length > 450 ? `${summaryRaw.slice(0, 449)}…` : summaryRaw;
+            const depWs =
+              dep && dep.targetWorkspaceId !== n.targetWorkspaceId ? this.repo.workspace(dep.targetWorkspaceId) : null;
+            const deliverableNote = formatDeliverableNote(dep?.deliverable ?? rep?.deliverable);
+            appendedUpstreamRefs.push({
+              kind: "report",
+              assignmentId: depId,
+              reportId: repId,
+              ...(rep ? { status: rep.status } : {}),
+              ...(summary ? { summary } : {}),
+              ...(depWs?.path ? { workspacePath: depWs.path } : {}),
+              ...(depWs?.branch ? { branch: depWs.branch } : {}),
+              ...(deliverableNote ? { deliverableNote } : {}),
+            });
+          }
+        }
+      }
       const nodeProfile = n.profile ? this.libraryCatalog.getProfile(n.profile, suite?.name ?? null) : null;
       const peerCapacity = isRemote ? (this.repo.peerHost(targetHostId)?.capacity ?? null) : null;
       const execution = resolveExecutionWithRouting({
@@ -1277,7 +2060,7 @@ export class OrchestrationService {
         }
         set.add(execution.executor);
         if (!upstreamArchetypesByProfile.has(n.profile)) {
-          upstreamArchetypesByProfile.set(n.profile, nodeProfile?.archetype ?? null);
+          upstreamArchetypesByProfile.set(n.profile, inferRoleArchetype(n.profile, nodeProfile?.archetype));
         }
       }
 
@@ -1285,6 +2068,8 @@ export class OrchestrationService {
         nodeProfile?.access === "read-only"
           ? "read-only"
           : capPermissionMode(n.permissionMode, fromAgent?.permissionMode, callerPrincipal !== null);
+      const nodeWs = isRemote ? null : this.repo.workspace(n.targetWorkspaceId);
+      const nodeOriginWsId = nodeWs?.worktree ? (nodeWs.originWorkspaceId ?? null) : null;
       plannedByKey.set(n.key, {
         id: nodeId,
         coordinationId,
@@ -1296,11 +2081,12 @@ export class OrchestrationService {
         toAgent: null,
         targetHostId,
         targetWorkspaceId: n.targetWorkspaceId,
+        ...(nodeOriginWsId ? { originWorkspaceId: nodeOriginWsId } : {}),
         scope,
         depth,
         title: n.title,
         profile: n.profile ?? null,
-        archetype: nodeProfile?.archetype ?? null,
+        archetype: nodeProfile ? inferRoleArchetype(nodeProfile.name, nodeProfile.archetype) : null,
         executor: execution.executor,
         model: execution.model,
         effort: execution.effort,
@@ -1311,17 +2097,35 @@ export class OrchestrationService {
         ...(execution.fast !== undefined ? { fast: execution.fast } : {}),
         permissionMode: effectiveNodeMode,
         dependsOn,
-        gate: n.gate,
-        context: n.context,
+        gate: effectiveGate,
+        ...(holdForGraphConfirm ? { graphConfirmGate: true } : {}),
+        ...(n.timeoutSec !== undefined ? { timeoutSec: n.timeoutSec } : {}),
+        ...(cmd.maxConcurrency !== undefined ? { maxConcurrency: cmd.maxConcurrency } : {}),
+        ...(n.retryPolicy !== undefined ? { retryPolicy: n.retryPolicy } : {}),
+        context: appendedUpstreamRefs.length
+          ? { ...n.context, refs: [...n.context.refs, ...appendedUpstreamRefs] }
+          : n.context,
         status,
         runId: null,
         latestReportId: null,
         hasExplicitReport: false,
         dispatchCommandId: isRemote ? newId("c") : null,
-        ...(isRemote && n.mentions.length ? { dispatchMentions: n.mentions } : {}),
+        ...(n.mentions.length ? { dispatchMentions: n.mentions } : {}),
         ...(isRemote && callerPrincipal ? { dispatchAuthority: { agentId: callerPrincipal.agentId } } : {}),
+        ...(deferLocalWorktree && n.createWorktree ? { pendingCreateWorktree: n.createWorktree } : {}),
         ...(isRemote && n.createWorktree ? { remoteCreateWorktree: n.createWorktree } : {}),
         reason: null,
+        blockerDetail:
+          status === "pending_gate"
+            ? {
+                kind: "gate",
+                summary: holdForGraphConfirm
+                  ? "Awaiting graph confirmation"
+                  : effectiveGate === "human"
+                    ? "Awaiting human gate approval"
+                    : "Awaiting coordinator gate approval",
+              }
+            : null,
         createdAt: now,
         updatedAt: now,
         completedAt: null,
@@ -1340,6 +2144,12 @@ export class OrchestrationService {
 
     for (const asgn of planned) {
       if (asgn.status !== "queued") continue;
+      if (!this.canLaunchInCoordination(coordinationId, asgn.id)) {
+        const waiting: Assignment = { ...asgn, reason: WAITING_FOR_CONCURRENCY, updatedAt: this.now() };
+        this.repo.saveAssignment(waiting);
+        this.upsertDelegationItem(waiting);
+        continue;
+      }
       if (asgn.targetHostId === this.hostId) this.launchLocalAssignment(asgn, parentPrincipal);
       else this.scheduleRemoteDispatch(asgn.id);
     }
@@ -1348,6 +2158,7 @@ export class OrchestrationService {
       coordinationId,
       count: String(planned.length),
       assignmentIds: planned.map((a) => a.id).join(","),
+      ...(confirmGraph ? { awaitingGraphConfirmation: "true" } : {}),
     };
   }
 
@@ -1361,26 +2172,292 @@ export class OrchestrationService {
     if (asgn.status !== "pending_gate") {
       throw new CommandError("invalid_state", `Assignment status is ${asgn.status} and cannot be approved`);
     }
-    if (callerPrincipal && (asgn.gate === "human" || asgn.fromAgent.agentId !== callerPrincipal.agentId)) {
+    if (
+      callerPrincipal &&
+      (asgn.gate === "human" || asgn.graphConfirmGate || asgn.fromAgent.agentId !== callerPrincipal.agentId)
+    ) {
       throw new CommandError("forbidden", "This assignment requires approval by its authorized coordinator or a human");
     }
     const parentPrincipal =
       asgn.fromAgent.agentId !== "operator" ? this.agentAccess.principalForAgent(asgn.fromAgent.agentId) : null;
+    const baseCleared: Assignment = {
+      ...asgn,
+      ...(asgn.graphConfirmGate ? { gate: "auto" as const } : {}),
+      status: "queued",
+      reason: null,
+      blockerDetail: null,
+      updatedAt: this.now(),
+    };
+    delete baseCleared.graphConfirmGate;
+    if (!this.canLaunchInCoordination(asgn.coordinationId, asgn.id)) {
+      const queued: Assignment = { ...baseCleared, reason: WAITING_FOR_CONCURRENCY };
+      this.repo.saveAssignment(queued);
+      this.upsertDelegationItem(queued);
+      return { assignmentId: asgn.id, status: "queued" };
+    }
     if (asgn.targetHostId === this.hostId) {
-      const child = this.launchLocalAssignment({ ...asgn, status: "queued" }, parentPrincipal);
+      if (baseCleared.pendingCreateWorktree) {
+        this.repo.saveAssignment(baseCleared);
+        this.upsertDelegationItem(baseCleared);
+        return () => this.materializeWorktreeAndLaunchLocal(asgn.id);
+      }
+      const child = this.launchLocalAssignment(baseCleared, parentPrincipal, baseCleared.dispatchMentions);
       return { assignmentId: asgn.id, agentId: child.id, status: "running" };
     }
-    const queued: Assignment = { ...asgn, status: "queued", reason: null, updatedAt: this.now() };
-    this.repo.saveAssignment(queued);
-    this.upsertDelegationItem(queued);
+    this.repo.saveAssignment(baseCleared);
+    this.upsertDelegationItem(baseCleared);
     return () => this.dispatchQueuedRemote(asgn.id);
   }
 
-  /** Retries a failed, cancelled, unknown, partial, or blocked Assignment by launching a clean child Agent in place. */
-  retryAssignment(
-    assignmentId: string,
+  /** Confirms and batch-launches all ready `pending_gate` nodes in a coordination graph (materializing any deferred worktrees). */
+  launchGraph(
+    coordinationId: string,
     callerPrincipal: AgentPrincipal | null,
   ): Record<string, string> | (() => Promise<Record<string, string>>) {
+    const all = this.repo.assignmentsByCoordination(coordinationId);
+    if (all.length === 0) {
+      throw new CommandError("not_found", `No assignments found for coordination ${coordinationId}`);
+    }
+    const byId = new Map(all.map((a) => [a.id, a]));
+    const pendingGates = all.filter((a) => a.status === "pending_gate").sort((a, b) => a.createdAt - b.createdAt);
+    if (pendingGates.length === 0) {
+      throw new CommandError("invalid_state", "No pending gate assignments to launch in this graph");
+    }
+    if (
+      callerPrincipal &&
+      pendingGates.some(
+        (a) => a.gate === "human" || a.graphConfirmGate || a.fromAgent.agentId !== callerPrincipal.agentId,
+      )
+    ) {
+      throw new CommandError("forbidden", "Confirming and launching this graph requires a human operator");
+    }
+
+    const now = this.now();
+    // Clear graphConfirmGate across the entire coordination so downstream auto-gated nodes flow seamlessly.
+    for (const a of all) {
+      if (a.graphConfirmGate && a.status !== "pending_gate") {
+        const cleaned: Assignment = { ...a, updatedAt: now };
+        delete cleaned.graphConfirmGate;
+        this.repo.saveAssignment(cleaned);
+      }
+    }
+
+    const launchedIds: string[] = [];
+    let queuedCount = 0;
+    const asyncLocalIds: string[] = [];
+    const asyncRemoteIds: string[] = [];
+
+    for (const asgn of pendingGates) {
+      const depsDone = asgn.dependsOn.every((depId) => byId.get(depId)?.status === "completed");
+      if (!depsDone) continue;
+      const cleared: Assignment = {
+        ...asgn,
+        ...(asgn.graphConfirmGate ? { gate: "auto" as const } : {}),
+        status: "queued",
+        reason: null,
+        blockerDetail: null,
+        updatedAt: now,
+      };
+      delete cleared.graphConfirmGate;
+      if (!this.canLaunchInCoordination(coordinationId, asgn.id)) {
+        const waiting: Assignment = { ...cleared, reason: WAITING_FOR_CONCURRENCY };
+        this.repo.saveAssignment(waiting);
+        this.upsertDelegationItem(waiting);
+        queuedCount++;
+        continue;
+      }
+      if (asgn.targetHostId === this.hostId) {
+        if (cleared.pendingCreateWorktree) {
+          this.repo.saveAssignment(cleared);
+          this.upsertDelegationItem(cleared);
+          asyncLocalIds.push(asgn.id);
+          launchedIds.push(asgn.id);
+        } else {
+          const parentPrincipal =
+            asgn.fromAgent.agentId !== "operator" ? this.agentAccess.principalForAgent(asgn.fromAgent.agentId) : null;
+          this.launchLocalAssignment(cleared, parentPrincipal, cleared.dispatchMentions);
+          launchedIds.push(asgn.id);
+        }
+      } else {
+        this.repo.saveAssignment(cleared);
+        this.upsertDelegationItem(cleared);
+        asyncRemoteIds.push(asgn.id);
+        launchedIds.push(asgn.id);
+      }
+    }
+
+    const summary = (): Record<string, string> => ({
+      coordinationId,
+      launchedCount: String(launchedIds.length),
+      queuedCount: String(queuedCount),
+      assignmentIds: launchedIds.join(","),
+    });
+
+    if (asyncLocalIds.length === 0 && asyncRemoteIds.length === 0) {
+      return summary();
+    }
+
+    return async () => {
+      await Promise.allSettled([
+        ...asyncLocalIds.map((id) => this.materializeWorktreeAndLaunchLocal(id)),
+        ...asyncRemoteIds.map((id) => this.dispatchQueuedRemote(id)),
+      ]);
+      return summary();
+    };
+  }
+
+  /** Edits an unlaunched (`pending_deps` / `pending_gate` / `queued`) Assignment in place, with DAG cycle validation and permission checks. */
+  updateAssignment(
+    cmd: CommandOf<"assignment.update">,
+    callerPrincipal: AgentPrincipal | null,
+  ): Record<string, string> | (() => Promise<Record<string, string>>) {
+    const asgn = this.repo.assignment(cmd.assignmentId);
+    if (!asgn) throw new CommandError("not_found", "Assignment not found");
+    if (asgn.toAgent !== null || !["pending_deps", "pending_gate", "queued"].includes(asgn.status)) {
+      throw new CommandError(
+        "invalid_state",
+        `Assignment status is ${asgn.status} and has already launched or settled; use assignment.retry instead`,
+      );
+    }
+    const allInCoord = this.repo.assignmentsByCoordination(asgn.coordinationId);
+    const byId = new Map(allInCoord.map((a) => [a.id, a]));
+    const nextDependsOn = cmd.dependsOn ?? asgn.dependsOn;
+    if (cmd.dependsOn !== undefined) {
+      for (const depId of nextDependsOn) {
+        if (depId === asgn.id) {
+          throw new CommandError("dag_cycle_detected", `Assignment ${asgn.id} cannot depend on itself`);
+        }
+        const dep = byId.get(depId);
+        if (!dep) {
+          throw new CommandError("invalid_dependency", `Dependent assignment not found in coordination: ${depId}`);
+        }
+        if (dep.status === "failed" || dep.status === "cancelled" || dep.status === "unknown") {
+          throw new CommandError(
+            "invalid_dependency",
+            `Cannot depend on upstream assignment ${depId} because its status is ${dep.status}`,
+          );
+        }
+      }
+      const cycle = detectDagCycles(
+        allInCoord.map((a) => ({ id: a.id, dependsOn: a.id === asgn.id ? nextDependsOn : a.dependsOn })),
+      );
+      if (cycle) {
+        throw new CommandError("dag_cycle_detected", `DAG cycle detected: ${cycle.join(" -> ")}`);
+      }
+    }
+
+    const hasExecutorChange = cmd.executor !== undefined && cmd.executor !== asgn.executor;
+    const nextExecutor = cmd.executor ?? asgn.executor;
+    if (hasExecutorChange && asgn.targetHostId === this.hostId) {
+      const execInfo = this.executors.info(nextExecutor);
+      if (!execInfo) throw new CommandError("not_found", `Executor ${nextExecutor} not found`);
+      if (execInfo.readiness.status !== "ready" && execInfo.readiness.status !== "partial") {
+        throw new CommandError("executor_unavailable", `${execInfo.name} is not ready (${execInfo.readiness.status})`);
+      }
+    }
+    const nextModel =
+      cmd.model !== undefined
+        ? asgn.targetHostId === this.hostId
+          ? canonicalizeModelForExecutor(this.executors, nextExecutor, cmd.model)
+          : cmd.model
+        : hasExecutorChange
+          ? null
+          : asgn.model;
+    const nextEffort = cmd.effort !== undefined ? cmd.effort : hasExecutorChange ? null : asgn.effort;
+    const suite = this.resolveSuite(asgn.suiteName);
+    const profile = asgn.profile ? this.libraryCatalog.getProfile(asgn.profile, suite?.name ?? null) : null;
+    const fromAgent = asgn.fromAgent.agentId !== "operator" ? this.repo.agent(asgn.fromAgent.agentId) : null;
+    const parentPerm = fromAgent?.permissionMode ?? callerPrincipal?.permissionMode;
+    const nextPerm =
+      cmd.permissionMode !== undefined
+        ? profile?.access === "read-only"
+          ? "read-only"
+          : capPermissionMode(cmd.permissionMode, parentPerm, callerPrincipal !== null)
+        : asgn.permissionMode;
+    const isConfirmDraft = this.isCoordinationAwaitingConfirmation(asgn.coordinationId);
+    const hasUnfinishedDeps = nextDependsOn.some((depId) => byId.get(depId)?.status !== "completed");
+    const keepGraphConfirmHold =
+      isConfirmDraft && !hasUnfinishedDeps && (cmd.gate === undefined || Boolean(asgn.graphConfirmGate));
+    const nextGate: Assignment["gate"] = keepGraphConfirmHold ? "human" : (cmd.gate ?? asgn.gate);
+    const nextStatus: Assignment["status"] = hasUnfinishedDeps
+      ? "pending_deps"
+      : nextGate !== "auto"
+        ? "pending_gate"
+        : "queued";
+    const now = this.now();
+    const concurrencyBlocked = nextStatus === "queued" && !this.canLaunchInCoordination(asgn.coordinationId, asgn.id);
+    const isLocalTarget = asgn.targetHostId === this.hostId;
+    const nextPendingWt =
+      cmd.createWorktree !== undefined && isLocalTarget ? cmd.createWorktree : asgn.pendingCreateWorktree;
+    const nextRemoteWt =
+      cmd.createWorktree !== undefined && !isLocalTarget ? cmd.createWorktree : asgn.remoteCreateWorktree;
+    const nextScope: Assignment["scope"] = !isLocalTarget
+      ? "cross-host"
+      : nextPendingWt
+        ? "sibling-worktree"
+        : this.resolveLocalDelegationScope(fromAgent, asgn.targetWorkspaceId);
+    const updated: Assignment = {
+      ...asgn,
+      ...(cmd.title !== undefined ? { title: cmd.title } : {}),
+      ...(cmd.objective !== undefined ? { context: { ...asgn.context, objective: cmd.objective } } : {}),
+      executor: nextExecutor,
+      model: nextModel,
+      effort: nextEffort,
+      ...(hasExecutorChange
+        ? { routingSource: "explicit" as const, routingReason: `Updated executor (${nextExecutor})` }
+        : {}),
+      ...(nextPerm !== undefined ? { permissionMode: nextPerm } : {}),
+      scope: nextScope,
+      ...(cmd.createWorktree !== undefined && isLocalTarget ? { pendingCreateWorktree: nextPendingWt } : {}),
+      ...(cmd.createWorktree !== undefined && !isLocalTarget ? { remoteCreateWorktree: nextRemoteWt } : {}),
+      dependsOn: nextDependsOn,
+      gate: nextGate,
+      ...(keepGraphConfirmHold ? { graphConfirmGate: true } : {}),
+      ...(cmd.timeoutSec !== undefined ? { timeoutSec: cmd.timeoutSec } : {}),
+      ...(cmd.retryPolicy !== undefined ? { retryPolicy: cmd.retryPolicy } : {}),
+      status: nextStatus,
+      reason: concurrencyBlocked ? WAITING_FOR_CONCURRENCY : null,
+      blockerDetail:
+        nextStatus === "pending_gate"
+          ? {
+              kind: "gate",
+              summary: keepGraphConfirmHold
+                ? "Awaiting graph confirmation"
+                : nextGate === "human"
+                  ? "Awaiting human gate approval"
+                  : "Awaiting coordinator gate approval",
+            }
+          : null,
+      updatedAt: now,
+    };
+    if (!keepGraphConfirmHold) delete updated.graphConfirmGate;
+    if (cmd.fast !== undefined) updated.fast = cmd.fast;
+    else if (hasExecutorChange) delete updated.fast;
+
+    this.repo.saveAssignment(updated);
+    this.upsertDelegationItem(updated);
+
+    if (nextStatus === "queued" && !concurrencyBlocked) {
+      const parentPrincipal =
+        asgn.fromAgent.agentId !== "operator" ? this.agentAccess.principalForAgent(asgn.fromAgent.agentId) : null;
+      if (updated.targetHostId === this.hostId) {
+        if (updated.pendingCreateWorktree) {
+          return () => this.materializeWorktreeAndLaunchLocal(updated.id);
+        }
+        const child = this.launchLocalAssignment(updated, parentPrincipal, updated.dispatchMentions);
+        return { assignmentId: updated.id, agentId: child.id, status: "running" };
+      }
+      return () => this.dispatchQueuedRemote(updated.id);
+    }
+    return { assignmentId: updated.id, status: updated.status };
+  }
+
+  /** Retries a failed, cancelled, unknown, partial, or blocked Assignment by launching a clean child Agent in place (with optional executor/model/effort/permission/objective overrides). */
+  retryAssignment(
+    cmd: CommandOf<"assignment.retry">,
+    callerPrincipal: AgentPrincipal | null,
+  ): Record<string, string> | (() => Promise<Record<string, string>>) {
+    const assignmentId = cmd.assignmentId;
     const asgn = this.repo.assignment(assignmentId);
     if (!asgn) throw new CommandError("not_found", "Assignment not found");
     if (asgn.status === "running" || asgn.status === "completed") {
@@ -1392,11 +2469,62 @@ export class OrchestrationService {
         throw new CommandError("dependencies_unfinished", "Upstream dependencies are not complete yet; cannot retry");
       }
     }
+
+    const applyRetryOverrides = (base: Assignment, parentPrincipal: AgentPrincipal | null): Assignment => {
+      const hasExecutorOverride = cmd.executor !== undefined && cmd.executor !== base.executor;
+      const nextExecutor = cmd.executor ?? base.executor;
+      if (hasExecutorOverride && base.targetHostId === this.hostId) {
+        const execInfo = this.executors.info(nextExecutor);
+        if (!execInfo) throw new CommandError("not_found", `Executor ${nextExecutor} not found`);
+        if (execInfo.readiness.status !== "ready" && execInfo.readiness.status !== "partial") {
+          throw new CommandError(
+            "executor_unavailable",
+            `${execInfo.name} is not ready (${execInfo.readiness.status})`,
+          );
+        }
+      }
+      const nextModel =
+        cmd.model !== undefined
+          ? base.targetHostId === this.hostId
+            ? canonicalizeModelForExecutor(this.executors, nextExecutor, cmd.model)
+            : cmd.model
+          : hasExecutorOverride
+            ? null
+            : base.model;
+      const nextEffort = cmd.effort !== undefined ? cmd.effort : hasExecutorOverride ? null : base.effort;
+      const fromAgent = base.fromAgent.agentId !== "operator" ? this.repo.agent(base.fromAgent.agentId) : null;
+      const parentPerm = fromAgent?.permissionMode ?? parentPrincipal?.permissionMode;
+      const nextPerm =
+        cmd.permissionMode !== undefined
+          ? capPermissionMode(cmd.permissionMode, parentPerm, callerPrincipal !== null)
+          : base.permissionMode;
+      const nextContext =
+        cmd.objective !== undefined && cmd.objective.trim()
+          ? { ...base.context, objective: cmd.objective.trim() }
+          : base.context;
+      const updated: Assignment = {
+        ...base,
+        executor: nextExecutor,
+        model: nextModel,
+        effort: nextEffort,
+        ...(hasExecutorOverride
+          ? { routingSource: "explicit", routingReason: `Retry override (${nextExecutor})`, degradedReason: null }
+          : {}),
+        ...(nextPerm !== undefined ? { permissionMode: nextPerm } : {}),
+        context: nextContext,
+      };
+      if (cmd.fast !== undefined) updated.fast = cmd.fast;
+      else if (hasExecutorOverride) delete updated.fast;
+      return updated;
+    };
+
     const now = this.now();
+    this.clearTimeoutTimer(asgn.id);
     if (asgn.targetHostId !== this.hostId) {
       const prevRemoteId = asgn.toAgent?.agentId ?? null;
+      const overridden = applyRetryOverrides(asgn, callerPrincipal);
       const reset: Assignment = {
-        ...asgn,
+        ...overridden,
         toAgent: null,
         status: "queued",
         dispatchCommandId: newId("c"),
@@ -1404,6 +2532,7 @@ export class OrchestrationService {
         remoteCancelPending: false,
         latestReportId: null,
         hasExplicitReport: false,
+        deliverable: null,
         reason: null,
         blockerDetail: null,
         completedAt: null,
@@ -1411,6 +2540,7 @@ export class OrchestrationService {
       };
       this.repo.saveAssignment(reset);
       this.upsertDelegationItem(reset);
+      this.resetDownstreamBlockedOnRetry(reset.coordinationId, reset.id);
       return async () => {
         if (prevRemoteId) {
           await this.peers.stopRemoteAgent(asgn.targetHostId, prevRemoteId).catch(() => {});
@@ -1419,42 +2549,84 @@ export class OrchestrationService {
       };
     }
 
-    // Detach previous local child agent from this assignment (preserving its history) and stop if somehow still active.
-    if (asgn.toAgent && asgn.toAgent.hostId === this.hostId) {
-      const prevAgent = this.repo.agent(asgn.toAgent.agentId);
-      if (prevAgent) {
-        this.checkWorkspaceWriter(asgn, this.resolveSuite(asgn.suiteName));
-        if (this.runtime.isActive(prevAgent.id)) {
-          void this.runtime.stop(prevAgent.id, undefined, { forceOnCancelError: true }).catch(() => {});
-        }
-        if (prevAgent.assignmentId === asgn.id) {
-          this.repo.saveAgent({ ...prevAgent, assignmentId: null, updatedAt: now });
-        }
-      }
-    }
-
-    const parentPrincipal =
+    // Validate overrides eagerly before stopping an active child agent.
+    const eagerParentPrincipal =
       asgn.fromAgent.agentId !== "operator"
         ? (this.agentAccess.principalForAgent(asgn.fromAgent.agentId) ?? callerPrincipal)
         : callerPrincipal;
+    const overriddenLocal = applyRetryOverrides(asgn, eagerParentPrincipal);
+
+    // Detach previous local child agent from this assignment (preserving its history).
+    // If previous local agent is still active, await stopping it BEFORE checking workspace writers & spawning!
+    const prevLocalAgentId = asgn.toAgent && asgn.toAgent.hostId === this.hostId ? asgn.toAgent.agentId : null;
+    if (prevLocalAgentId && this.runtime.isActive(prevLocalAgentId)) {
+      return async () => {
+        await this.runtime.stop(prevLocalAgentId, undefined, { forceOnCancelError: true }).catch(() => {});
+        return this.repo.write(() => {
+          const latestAsgn = this.repo.assignment(assignmentId);
+          if (!latestAsgn) throw new CommandError("not_found", "Assignment not found");
+          const retryNow = this.now();
+          const prevAgent = this.repo.agent(prevLocalAgentId);
+          if (prevAgent && prevAgent.assignmentId === latestAsgn.id) {
+            this.repo.saveAgent({ ...prevAgent, assignmentId: null, updatedAt: retryNow });
+          }
+          const parentPrincipal =
+            latestAsgn.fromAgent.agentId !== "operator"
+              ? (this.agentAccess.principalForAgent(latestAsgn.fromAgent.agentId) ?? callerPrincipal)
+              : callerPrincipal;
+          const overridden = applyRetryOverrides(latestAsgn, parentPrincipal);
+          this.checkWorkspaceWriter(overridden, this.resolveSuite(overridden.suiteName));
+          const reset: Assignment = {
+            ...overridden,
+            toAgent: null,
+            status: "queued",
+            latestReportId: null,
+            hasExplicitReport: false,
+            deliverable: null,
+            reason: null,
+            blockerDetail: null,
+            completedAt: null,
+            updatedAt: retryNow,
+          };
+          const child = this.launchLocalAssignment(reset, parentPrincipal);
+          this.resetDownstreamBlockedOnRetry(latestAsgn.coordinationId, latestAsgn.id);
+          return { assignmentId: latestAsgn.id, agentId: child.id, status: "running", executor: overridden.executor };
+        });
+      };
+    }
+
+    if (prevLocalAgentId) {
+      const prevAgent = this.repo.agent(prevLocalAgentId);
+      if (prevAgent) {
+        if (prevAgent.assignmentId === asgn.id) {
+          this.repo.saveAgent({ ...prevAgent, assignmentId: null, updatedAt: now });
+        }
+        this.checkWorkspaceWriter(overriddenLocal, this.resolveSuite(overriddenLocal.suiteName));
+      }
+    }
+
     const reset: Assignment = {
-      ...asgn,
+      ...overriddenLocal,
       toAgent: null,
       status: "queued",
       latestReportId: null,
       hasExplicitReport: false,
+      deliverable: null,
       reason: null,
+      blockerDetail: null,
       completedAt: null,
       updatedAt: now,
     };
-    const child = this.launchLocalAssignment(reset, parentPrincipal);
-    return { assignmentId: asgn.id, agentId: child.id, status: "running" };
+    const child = this.launchLocalAssignment(reset, eagerParentPrincipal);
+    this.resetDownstreamBlockedOnRetry(asgn.coordinationId, asgn.id);
+    return { assignmentId: asgn.id, agentId: child.id, status: "running", executor: overriddenLocal.executor };
   }
 
-  /** Cancels an Assignment (and optionally cascades to descendants and stops active local or remote agents). */
+  /** Cancels an Assignment (and optionally cascades to descendants, stops active agents, and removes derived worktrees). */
   cancelAssignment(
     assignmentId: string,
     cascade: boolean,
+    cleanupWorktree = false,
   ): Record<string, string> | (() => Promise<Record<string, string>>) {
     const root = this.repo.assignment(assignmentId);
     if (!root) throw new CommandError("not_found", "Assignment not found");
@@ -1480,9 +2652,14 @@ export class OrchestrationService {
     const now = this.now();
     let cancelledCount = 0;
     const remoteStops: Array<{ assignmentId: string; hostId: string; agentId: string }> = [];
+    const cancelledLocalAgentIds = new Set<string>();
+    const activeLocalAgentsToStop: string[] = [];
+    const freedLocalWorkspaces = new Set<string>();
+    const candidateCleanupWorkspaces = new Set<string>();
     for (const id of toCancel) {
       const a = byId.get(id);
       if (!a || ["completed", "failed", "cancelled"].includes(a.status)) continue;
+      this.clearTimeoutTimer(a.id);
       const isRemoteStop = a.targetHostId !== this.hostId && Boolean(a.toAgent?.agentId);
       const cancelled: Assignment = {
         ...a,
@@ -1493,6 +2670,7 @@ export class OrchestrationService {
             : isRemoteStop
               ? "Cancelled by coordinator/operator; stopping remote Agent"
               : "Cancelled locally before remote dispatch",
+        blockerDetail: null,
         updatedAt: now,
         completedAt: now,
       };
@@ -1502,40 +2680,127 @@ export class OrchestrationService {
       if (!cascade) {
         this.propagateUpstreamBlock(cancelled.coordinationId, cancelled);
       }
+      if (a.targetHostId === this.hostId && cleanupWorktree) {
+        candidateCleanupWorkspaces.add(a.targetWorkspaceId);
+      }
       if (a.toAgent && a.toAgent.hostId === this.hostId) {
+        cancelledLocalAgentIds.add(a.toAgent.agentId);
+        freedLocalWorkspaces.add(a.targetWorkspaceId);
         this.agentAccess.revokeSession(a.toAgent.agentId);
         if (this.runtime.isActive(a.toAgent.agentId)) {
-          void this.runtime.stop(a.toAgent.agentId, undefined, { forceOnCancelError: true }).catch(() => {});
+          if (cleanupWorktree) {
+            activeLocalAgentsToStop.push(a.toAgent.agentId);
+          } else {
+            void this.runtime.stop(a.toAgent.agentId, undefined, { forceOnCancelError: true }).catch(() => {});
+          }
         }
       } else if (isRemoteStop && a.toAgent) {
         remoteStops.push({ assignmentId: a.id, hostId: a.targetHostId, agentId: a.toAgent.agentId });
       }
     }
-    if (remoteStops.length === 0) {
+    if (cancelledLocalAgentIds.size > 0) {
+      for (const q of this.repo.crossQuestions()) {
+        if (
+          q.status === "open" &&
+          (cancelledLocalAgentIds.has(q.fromAgent.agentId) || cancelledLocalAgentIds.has(q.toAgent.agentId))
+        ) {
+          const cancelledQ: CrossAgentQuestion = { ...q, status: "cancelled", answeredAt: now };
+          this.repo.saveCrossQuestion(cancelledQ);
+          this.upsertCrossQuestionItem(cancelledQ.fromAgent.agentId, cancelledQ);
+          if (cancelledQ.toAgent.agentId !== cancelledQ.fromAgent.agentId) {
+            this.upsertCrossQuestionItem(cancelledQ.toAgent.agentId, cancelledQ);
+          }
+        }
+      }
+    }
+    for (const wsId of freedLocalWorkspaces) {
+      this.resumeWorkspaceWriters(wsId);
+    }
+    this.drainQueuedCoordinationNodes(root.coordinationId);
+
+    // Filter derived worktrees safe to remove (never remove primary/origin workspaces or worktrees still used by other active assignments).
+    const worktreesToRemove: string[] = [];
+    if (cleanupWorktree && this.worktrees && candidateCleanupWorkspaces.size > 0) {
+      const remainingAssignments = this.repo.assignments();
+      for (const wsId of candidateCleanupWorkspaces) {
+        const ws = this.repo.workspace(wsId);
+        if (!ws || !ws.worktree || ws.primary || ws.archived || !ws.originWorkspaceId) continue;
+        const stillInUse = remainingAssignments.some(
+          (other) =>
+            other.targetHostId === this.hostId &&
+            other.targetWorkspaceId === wsId &&
+            !["completed", "failed", "cancelled"].includes(other.status),
+        );
+        if (!stillInUse) worktreesToRemove.push(wsId);
+      }
+    }
+
+    if (remoteStops.length === 0 && worktreesToRemove.length === 0 && activeLocalAgentsToStop.length === 0) {
       return { cancelledCount: String(cancelledCount) };
     }
     return async () => {
+      if (activeLocalAgentsToStop.length > 0) {
+        await Promise.allSettled(
+          activeLocalAgentsToStop.map((aid) => this.runtime.stop(aid, undefined, { forceOnCancelError: true })),
+        );
+      }
       let pendingRemote = 0;
-      for (const item of remoteStops) {
-        const stopped = await this.peers.stopRemoteAgent(item.hostId, item.agentId);
+      if (remoteStops.length > 0) {
+        const results = await Promise.allSettled(
+          remoteStops.map(async (item) => {
+            const stopped = await this.peers.stopRemoteAgent(item.hostId, item.agentId);
+            return { item, stopped };
+          }),
+        );
         this.repo.write(() => {
-          const cur = this.repo.assignment(item.assignmentId);
-          if (!cur) return;
-          const next: Assignment = {
-            ...cur,
-            remoteCancelPending: !stopped,
-            reason: stopped
-              ? "Cancelled by coordinator/operator"
-              : "Cancelled locally; peer Host unreachable to confirm stop",
-            updatedAt: this.now(),
-          };
-          this.repo.saveAssignment(next);
-          this.upsertDelegationItem(next);
+          for (const res of results) {
+            if (res.status !== "fulfilled") {
+              pendingRemote++;
+              continue;
+            }
+            const { item, stopped } = res.value;
+            const cur = this.repo.assignment(item.assignmentId);
+            if (!cur) continue;
+            const next: Assignment = {
+              ...cur,
+              remoteCancelPending: !stopped,
+              reason: stopped
+                ? "Cancelled by coordinator/operator"
+                : "Cancelled locally; peer Host unreachable to confirm stop",
+              updatedAt: this.now(),
+            };
+            this.repo.saveAssignment(next);
+            this.upsertDelegationItem(next);
+            if (!stopped) pendingRemote++;
+          }
         });
-        if (!stopped) pendingRemote++;
+      }
+      let cleanedWorktrees = 0;
+      if (worktreesToRemove.length > 0 && this.worktrees) {
+        const wt = this.worktrees;
+        for (const wsId of worktreesToRemove) {
+          try {
+            const runRemove = this.repo.write(() =>
+              wt.prepareWorktreeRemove({
+                type: "worktree.remove",
+                commandId: newId("cmd"),
+                workspaceId: wsId,
+                deleteBranch: true,
+                forceDirty: true,
+                forceUnmerged: true,
+                childWorktreePolicy: "cascade",
+              }),
+            );
+            if (typeof runRemove === "function") await runRemove();
+            cleanedWorktrees++;
+          } catch {
+            // Best-effort cleanup; keep cancellation receipt succeeding even if worktree removal hits an external lock.
+          }
+        }
       }
       return {
         cancelledCount: String(cancelledCount),
+        ...(cleanedWorktrees > 0 ? { cleanedWorktrees: String(cleanedWorktrees) } : {}),
         ...(pendingRemote > 0 ? { remoteCancelPending: String(pendingRemote) } : {}),
       };
     };
@@ -1625,6 +2890,26 @@ export class OrchestrationService {
           }
 
           resolvedStatus = nextStatus;
+          if (nextStatus === "completed" && freshAgent && !latestAsgn.latestReportId) {
+            const assistantText = this.extractTurnAssistantText(freshAgent.id, latestTurn?.id ?? null);
+            if (assistantText) {
+              const inline = extractInlineRamulusReport(assistantText);
+              this.submitReport({
+                type: "agent.report",
+                commandId: newId("cmd"),
+                agentId: freshAgent.id,
+                assignmentId: latestAsgn.id,
+                status: inline?.status ?? "done",
+                summary: inline?.summary ?? assistantText.slice(0, 2000),
+                findings: inline?.findings ?? [],
+                artifacts: inline?.artifacts ?? [],
+                nextAction: inline?.nextAction ?? null,
+              });
+              const afterReport = this.repo.assignment(latestAsgn.id);
+              resolvedStatus = afterReport?.status ?? nextStatus;
+              return;
+            }
+          }
           const updated: Assignment = {
             ...latestAsgn,
             status: nextStatus,
@@ -1637,10 +2922,21 @@ export class OrchestrationService {
           };
           this.repo.saveAssignment(updated);
           this.upsertDelegationItem(updated);
+          if (
+            nextStatus === "completed" ||
+            nextStatus === "failed" ||
+            nextStatus === "cancelled" ||
+            nextStatus === "unknown"
+          ) {
+            this.clearTimeoutTimer(updated.id);
+          }
           if (nextStatus === "completed") {
+            this.scheduleDeliverableCapture(updated.id, updated.latestReportId);
             this.advanceDependentAssignments(updated.coordinationId, updated.id, updated.latestReportId);
+            this.drainQueuedCoordinationNodes(updated.coordinationId);
           } else if (nextStatus === "failed" || nextStatus === "cancelled" || nextStatus === "unknown") {
             this.propagateUpstreamBlock(updated.coordinationId, updated);
+            this.drainQueuedCoordinationNodes(updated.coordinationId);
           }
         });
         return { assignmentId: asgn.id, status: resolvedStatus };
@@ -1682,6 +2978,9 @@ export class OrchestrationService {
     if (!agent) throw new CommandError("not_found", "Agent not found");
     const assignmentId = cmd.assignmentId ?? agent.assignmentId ?? null;
     const assignment = assignmentId ? this.repo.assignment(assignmentId) : null;
+    if (assignment?.toAgent?.agentId && assignment.toAgent.agentId !== agent.id) {
+      throw new CommandError("forbidden", "Cannot submit a report for an assignment owned by another Agent");
+    }
     const now = this.now();
     const report: AgentReport = {
       id: newId("rep"),
@@ -1713,7 +3012,7 @@ export class OrchestrationService {
       this.appendConversationItem(assignment.fromAgent.agentId, card);
     }
 
-    if (assignment) {
+    if (assignment && assignment.status !== "cancelled") {
       const nextStatus: Assignment["status"] =
         cmd.status === "done"
           ? "completed"
@@ -1728,15 +3027,27 @@ export class OrchestrationService {
         latestReportId: report.id,
         hasExplicitReport: true,
         reason: nextStatus === "completed" ? null : report.summary.slice(0, 200),
+        blockerDetail: nextStatus === "completed" ? null : assignment.blockerDetail,
         updatedAt: now,
         completedAt: nextStatus === "completed" || nextStatus === "failed" ? now : assignment.completedAt,
       };
       this.repo.saveAssignment(updated);
       this.upsertDelegationItem(updated);
+      if (nextStatus === "completed" || nextStatus === "failed" || nextStatus === "partial") {
+        this.clearTimeoutTimer(updated.id);
+      }
       if (nextStatus === "completed") {
+        this.scheduleDeliverableCapture(updated.id, report.id);
         this.advanceDependentAssignments(updated.coordinationId, updated.id, report.id);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
+      } else if (nextStatus === "partial") {
+        this.scheduleDeliverableCapture(updated.id, report.id);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       } else if (nextStatus === "failed") {
-        this.propagateUpstreamBlock(updated.coordinationId, updated);
+        if (!this.tryAutoRetry(updated, report.summary)) {
+          this.propagateUpstreamBlock(updated.coordinationId, updated);
+          this.drainQueuedCoordinationNodes(updated.coordinationId);
+        }
       }
     }
 
@@ -1756,37 +3067,70 @@ export class OrchestrationService {
       const allDone = candidate.dependsOn.every((depId) => byId.get(depId)?.status === "completed");
       if (!allDone) continue;
 
-      // Inject reference-first upstream report pointers automatically!
+      // Inject reference-first upstream report pointers with compact inline summaries & derived worktree
+      // locations so downstream stages (build/review) act on Turn 1 without burning extra CLI round-trips.
       const extraRefs: ContextBundle["refs"] = [];
       for (const depId of candidate.dependsOn) {
         const dep = byId.get(depId);
         const repId = dep?.latestReportId ?? (depId === completedId ? reportId : null);
         if (repId && !candidate.context.refs.some((r) => r.kind === "report" && r.reportId === repId)) {
-          extraRefs.push({ kind: "report", assignmentId: depId, reportId: repId });
+          const rep = this.repo.report(repId);
+          const summaryRaw = rep?.summary?.replace(/\s+/g, " ").trim() ?? "";
+          const summary = summaryRaw.length > 450 ? `${summaryRaw.slice(0, 449)}…` : summaryRaw;
+          const depWs =
+            dep && dep.targetWorkspaceId !== candidate.targetWorkspaceId
+              ? this.repo.workspace(dep.targetWorkspaceId)
+              : null;
+          const deliverableNote = formatDeliverableNote(dep?.deliverable ?? rep?.deliverable);
+          extraRefs.push({
+            kind: "report",
+            assignmentId: depId,
+            reportId: repId,
+            ...(rep ? { status: rep.status } : {}),
+            ...(summary ? { summary } : {}),
+            ...(depWs?.path ? { workspacePath: depWs.path } : {}),
+            ...(depWs?.branch ? { branch: depWs.branch } : {}),
+            ...(deliverableNote ? { deliverableNote } : {}),
+          });
         }
       }
+      const nextStatus: Assignment["status"] = candidate.gate !== "auto" ? "pending_gate" : "queued";
+      const concurrencyBlocked =
+        nextStatus === "queued" && !this.canLaunchInCoordination(candidate.coordinationId, candidate.id);
       const enriched: Assignment = {
         ...candidate,
         context: { ...candidate.context, refs: [...candidate.context.refs, ...extraRefs] },
-        status: candidate.gate !== "auto" ? "pending_gate" : "queued",
-        reason: null,
+        status: nextStatus,
+        reason: concurrencyBlocked ? WAITING_FOR_CONCURRENCY : null,
+        blockerDetail:
+          nextStatus === "pending_gate"
+            ? {
+                kind: "gate",
+                summary:
+                  candidate.gate === "human" ? "Awaiting human gate approval" : "Awaiting coordinator gate approval",
+              }
+            : null,
         updatedAt: this.now(),
       };
       this.repo.saveAssignment(enriched);
       this.upsertDelegationItem(enriched);
-      if (enriched.status !== "queued") continue;
+      if (enriched.status !== "queued" || concurrencyBlocked) continue;
       if (enriched.targetHostId === this.hostId) this.launchReadyDependent(enriched);
       else this.scheduleRemoteDispatch(enriched.id);
     }
   }
 
   private launchReadyDependent(assignment: Assignment): void {
+    if (assignment.pendingCreateWorktree) {
+      this.scheduleLocalLaunch(assignment.id);
+      return;
+    }
     try {
       const parentPrincipal =
         assignment.fromAgent.agentId !== "operator"
           ? this.agentAccess.principalForAgent(assignment.fromAgent.agentId)
           : null;
-      this.launchLocalAssignment(assignment, parentPrincipal);
+      this.launchLocalAssignment(assignment, parentPrincipal, assignment.dispatchMentions);
     } catch (err) {
       if (err instanceof CommandError && err.code === "worktree_required_for_parallel_writes") {
         if (assignment.reason !== WAITING_FOR_WORKSPACE) {
@@ -1840,10 +3184,29 @@ export class OrchestrationService {
     this.repo.saveCrossQuestion(q);
     this.upsertCrossQuestionItem(from.id, q);
     if (to.id !== from.id) this.upsertCrossQuestionItem(to.id, q);
+    if (q.blocking && q.assignmentId) {
+      const asgn = this.repo.assignment(q.assignmentId);
+      if (asgn && asgn.status === "running") {
+        const blocked: Assignment = {
+          ...asgn,
+          status: "blocked",
+          reason: q.question.slice(0, 200),
+          blockerDetail: normalizeAssignmentBlockerDetail({
+            kind: "question",
+            questionId: q.id,
+            summary: q.question.slice(0, 260),
+            options: q.options.slice(0, 8),
+          }),
+          updatedAt: now,
+        };
+        this.repo.saveAssignment(blocked);
+        this.upsertDelegationItem(blocked);
+      }
+    }
     return { questionId: q.id };
   }
 
-  /** Handles `agent.reply` to resolve an open CrossAgentQuestion and update cards in place. */
+  /** Handles `agent.reply` to resolve an open CrossAgentQuestion, unblock assignment, and deliver answer to asking Agent. */
   replyQuestion(cmd: CommandOf<"agent.reply">, authorityId: string): Record<string, string> {
     const q = this.repo.crossQuestion(cmd.questionId);
     if (!q) throw new CommandError("not_found", "Cross-Agent question not found");
@@ -1861,11 +3224,131 @@ export class OrchestrationService {
     if (updated.toAgent.agentId !== updated.fromAgent.agentId) {
       this.upsertCrossQuestionItem(updated.toAgent.agentId, updated);
     }
+    if (updated.assignmentId) {
+      const asgn = this.repo.assignment(updated.assignmentId);
+      if (asgn && asgn.status === "blocked" && asgn.blockerDetail?.questionId === updated.id) {
+        const unblocked: Assignment = {
+          ...asgn,
+          status: "running",
+          reason: null,
+          blockerDetail: null,
+          updatedAt: now,
+        };
+        this.repo.saveAssignment(unblocked);
+        this.upsertDelegationItem(unblocked);
+      }
+    }
+    // Deliver the answer back to the asking local Agent when it has settled (idle/waiting/done/interrupted/paused)
+    // so it seamlessly resumes with the reply. If waking fails, keep the assignment visibly blocked instead of stuck running.
+    if (updated.fromAgent.hostId === this.hostId) {
+      const askingAgent = this.repo.agent(updated.fromAgent.agentId);
+      if (
+        askingAgent &&
+        !askingAgent.archived &&
+        !isNativeSubagent(askingAgent) &&
+        !this.runtime.isActive(askingAgent.id) &&
+        (askingAgent.state === "idle" ||
+          askingAgent.state === "waiting" ||
+          askingAgent.state === "done" ||
+          askingAgent.state === "interrupted" ||
+          askingAgent.state === "paused")
+      ) {
+        const replyPrompt = `[Cross-Agent Reply · question=${updated.id} · from=${authorityId}]\nQuestion: ${updated.question}\nReply: ${updated.reply}`;
+        try {
+          this.runtime.startTurn(askingAgent.id, { text: replyPrompt, mentions: [] });
+        } catch (err) {
+          if (updated.assignmentId) {
+            const stuck = this.repo.assignment(updated.assignmentId);
+            if (stuck && stuck.status === "running") {
+              const msg = err instanceof Error ? err.message : String(err);
+              const reblocked: Assignment = {
+                ...stuck,
+                status: "blocked",
+                reason: `Failed to resume worker after reply: ${msg}`.slice(0, 200),
+                blockerDetail: normalizeAssignmentBlockerDetail({
+                  kind: "failure",
+                  summary: `Reply saved, but resuming worker failed: ${msg}`,
+                }),
+                updatedAt: this.now(),
+              };
+              this.repo.saveAssignment(reblocked);
+              this.upsertDelegationItem(reblocked);
+            }
+          }
+        }
+      }
+    }
     return { questionId: updated.id, status: "answered" };
   }
 
-  /** Handles `agent.handoff`: creates or updates a target Agent with full adoption and optional CarriedContextBundle. */
-  handoff(cmd: CommandOf<"agent.handoff">, callerPrincipal: AgentPrincipal | null): Record<string, string> {
+  /** Handles `agent.handoff`: creates or updates a target Agent with full adoption, optional inline worktree, and optional CarriedContextBundle. */
+  handoff(
+    cmd: CommandOf<"agent.handoff">,
+    callerPrincipal: AgentPrincipal | null,
+  ): Record<string, string> | (() => Promise<Record<string, string>>) {
+    if (cmd.createWorktree && !cmd.targetAgentId) {
+      const fromAgentIdPre = cmd.fromAgentId ?? callerPrincipal?.agentId ?? null;
+      const fromAgentPre = fromAgentIdPre ? this.repo.agent(fromAgentIdPre) : null;
+      this.assertParentCanSpawn(fromAgentPre, callerPrincipal);
+      const worktrees = this.worktrees;
+      if (!worktrees) throw new CommandError("unsupported", "Worktree service is not available");
+      const baseWsId = cmd.createWorktree.sourceWorkspaceId ?? cmd.targetWorkspaceId;
+      const runCreate = worktrees.prepareWorktreeCreate(
+        {
+          type: "worktree.create",
+          commandId: `${cmd.commandId}:wt`,
+          sourceWorkspaceId: baseWsId,
+          branch: cmd.createWorktree.branch,
+          createBranch: cmd.createWorktree.createBranch ?? true,
+          baseRef: cmd.createWorktree.baseRef ?? null,
+          path: cmd.createWorktree.path ?? null,
+          name: cmd.createWorktree.name ?? null,
+          projectId: null,
+          grantToCaller: true,
+          carryChanges: cmd.createWorktree.carryChanges ?? "none",
+          includeUntracked: cmd.createWorktree.includeUntracked ?? true,
+          runBootstrap: cmd.createWorktree.runBootstrap ?? true,
+        },
+        fromAgentIdPre,
+      );
+      return async () => {
+        const wtRes = await runCreate();
+        const createdWsId = wtRes.workspaceId ?? cmd.targetWorkspaceId;
+        try {
+          const inner = this.repo.write(() =>
+            this.handoff({ ...cmd, targetWorkspaceId: createdWsId, createWorktree: null }, callerPrincipal),
+          );
+          const res = typeof inner === "function" ? await inner() : inner;
+          return {
+            ...res,
+            workspaceId: createdWsId,
+            ...(wtRes.branch ? { branch: wtRes.branch } : {}),
+          };
+        } catch (err) {
+          if (wtRes.workspaceId) {
+            const rollbackWsId = wtRes.workspaceId;
+            try {
+              const removeRun = this.repo.write(() =>
+                worktrees.prepareWorktreeRemove({
+                  type: "worktree.remove",
+                  commandId: `${cmd.commandId}:wt-rollback`,
+                  workspaceId: rollbackWsId,
+                  deleteBranch: cmd.createWorktree?.createBranch ?? true,
+                  forceDirty: true,
+                  forceUnmerged: true,
+                  childWorktreePolicy: "cascade",
+                }),
+              );
+              if (typeof removeRun === "function") await removeRun();
+            } catch {
+              // Best-effort rollback of newly created handoff worktree.
+            }
+          }
+          throw err;
+        }
+      };
+    }
+    this.runtime.flushLiveState();
     const ws = this.repo.workspace(cmd.targetWorkspaceId);
     if (!ws) throw new CommandError("not_found", "Handoff target workspace not found");
     if (ws.archived) throw new CommandError("archived", "Handoff target workspace is archived");
@@ -1878,11 +3361,19 @@ export class OrchestrationService {
       const target = this.repo.agent(cmd.targetAgentId);
       if (!target) throw new CommandError("not_found", "Handoff target Agent not found");
       if (target.archived) throw new CommandError("archived", "Handoff target Agent is archived");
+      if (isNativeSubagent(target)) {
+        throw new CommandError("unsupported", "Cannot hand off directly into a native subagent");
+      }
+      if (this.runtime.isActive(target.id)) {
+        const followUpId = this.runtime.enqueue(target.id, { text, mentions: [] });
+        return { agentId: target.id, followUpId, queued: "true" };
+      }
       const turn = this.runtime.startTurn(target.id, { text, mentions: [] });
       return { agentId: target.id, turnId: turn.id };
     }
     this.assertParentCanSpawn(fromAgent, callerPrincipal);
-    const fallbackExecutor = this.executors.list().find((e) => e.readiness.status === "ready")?.id ?? null;
+    const fallbackExecutor =
+      this.executors.list().find((e) => e.readiness.status === "ready" || e.readiness.status === "partial")?.id ?? null;
     if (!cmd.executor && !fromAgent?.executor && !fallbackExecutor) {
       throw new CommandError("executor_not_ready", "No available executor");
     }
@@ -1902,8 +3393,15 @@ export class OrchestrationService {
       isRemote: false,
       executors: this.executors,
     });
+    const execInfo = this.executors.info(execution.executor);
+    if (!execInfo || (execInfo.readiness.status !== "ready" && execInfo.readiness.status !== "partial")) {
+      throw new CommandError(
+        "executor_unavailable",
+        `${execInfo?.name ?? execution.executor} is not ready (${execInfo?.readiness.status ?? "missing"})`,
+      );
+    }
     const now = this.now();
-    const handoffPermissionMode: Agent["permissionMode"] =
+    const rawHandoffPerm: Agent["permissionMode"] =
       targetProfile?.access === "read-only"
         ? "read-only"
         : capPermissionMode(
@@ -1911,6 +3409,18 @@ export class OrchestrationService {
             fromAgent?.permissionMode,
             callerPrincipal !== null,
           );
+    const handoffPermissionMode: Agent["permissionMode"] = permissionModeAvailable(
+      execInfo.capabilities,
+      rawHandoffPerm,
+    )
+      ? rawHandoffPerm
+      : rawHandoffPerm === "read-only"
+        ? (() => {
+            throw new CommandError("unsupported", `${execInfo.name} does not support read-only permission mode`);
+          })()
+        : ((["auto", "ask", "full", "read-only"] as const).find((m) =>
+            permissionModeAvailable(execInfo.capabilities, m),
+          ) ?? rawHandoffPerm);
     const inheritedPeers =
       handoffPermissionMode !== "read-only" && callerPrincipal && callerPrincipal.allowedPeerHostIds.length > 0
         ? [...callerPrincipal.allowedPeerHostIds]
@@ -2028,10 +3538,13 @@ export class OrchestrationService {
     this.repo.write(() => {
       const now = this.now();
       const waitingWorkspaces = new Set<string>();
+      const waitingCoordinations = new Set<string>();
       for (const asgn of this.repo.assignments()) {
         if (asgn.targetHostId !== this.hostId) {
           if (asgn.status === "queued" && !asgn.toAgent) {
-            if (asgn.dispatchStarted) {
+            if (asgn.reason === WAITING_FOR_CONCURRENCY) {
+              waitingCoordinations.add(asgn.coordinationId);
+            } else if (asgn.dispatchStarted) {
               this.recordRemoteDispatch(
                 asgn.id,
                 "unknown",
@@ -2045,6 +3558,10 @@ export class OrchestrationService {
         }
         if (asgn.status === "queued" && asgn.reason === WAITING_FOR_WORKSPACE) {
           waitingWorkspaces.add(asgn.targetWorkspaceId);
+          continue;
+        }
+        if (asgn.status === "queued" && asgn.reason === WAITING_FOR_CONCURRENCY) {
+          waitingCoordinations.add(asgn.coordinationId);
           continue;
         }
         if (asgn.status !== "running" && asgn.status !== "queued" && asgn.status !== "blocked") continue;
@@ -2064,7 +3581,11 @@ export class OrchestrationService {
         } else if (agent.archived) {
           nextStatus = "cancelled";
           reason = "Child Agent is archived";
-        } else if (latestTurn?.status === "completed" || agent.state === "idle" || agent.state === "done") {
+        } else if (
+          (latestTurn && latestTurn.index > 0 && latestTurn.status === "completed") ||
+          agent.state === "idle" ||
+          agent.state === "done"
+        ) {
           const suite = this.resolveSuite(asgn.suiteName);
           const needsExplicit =
             suite?.orchestration.delegationRules.some(
@@ -2116,6 +3637,7 @@ export class OrchestrationService {
         }
       }
       for (const workspaceId of waitingWorkspaces) this.resumeWorkspaceWriters(workspaceId);
+      for (const coordinationId of waitingCoordinations) this.drainQueuedCoordinationNodes(coordinationId);
     });
   }
 
@@ -2137,6 +3659,7 @@ export class OrchestrationService {
       };
       this.repo.saveAssignment(updated);
       this.upsertDelegationItem(updated);
+      this.armTimeoutTimer(updated);
     });
   }
 
@@ -2157,6 +3680,7 @@ export class OrchestrationService {
       ) {
         return;
       }
+      this.clearTimeoutTimer(asgn.id);
       this.repo.write(() => {
         const updated: Assignment = { ...asgn, status: "blocked", reason, blockerDetail, updatedAt: now };
         this.repo.saveAssignment(updated);
@@ -2167,6 +3691,7 @@ export class OrchestrationService {
         const updated: Assignment = { ...asgn, status: "running", reason: null, blockerDetail: null, updatedAt: now };
         this.repo.saveAssignment(updated);
         this.upsertDelegationItem(updated);
+        this.armTimeoutTimer(updated);
       });
     }
   }
@@ -2178,6 +3703,7 @@ export class OrchestrationService {
     const asgn = this.repo.assignment(agent.assignmentId);
     if (!asgn || (asgn.toAgent && asgn.toAgent.agentId !== agentId)) return;
     if (["completed", "failed", "cancelled"].includes(asgn.status)) return;
+    this.clearTimeoutTimer(asgn.id);
     const now = this.now();
     const updated: Assignment = {
       ...asgn,
@@ -2189,6 +3715,7 @@ export class OrchestrationService {
     this.repo.saveAssignment(updated);
     this.upsertDelegationItem(updated);
     this.propagateUpstreamBlock(updated.coordinationId, updated);
+    this.drainQueuedCoordinationNodes(updated.coordinationId);
   }
 
   /** Syncs Assignment status when a child Agent's unknown turn is reconciled via `agent.reconcileUnknown`. */
@@ -2208,24 +3735,32 @@ export class OrchestrationService {
     const asgn = this.repo.assignment(assignmentId);
     if (!asgn) return;
     if (asgn.toAgent && asgn.toAgent.agentId !== agentId) return;
-    if (asgn.hasExplicitReport && ["completed", "failed", "cancelled"].includes(asgn.status)) return;
+    if (asgn.hasExplicitReport && ["completed", "partial", "blocked", "failed", "cancelled"].includes(asgn.status)) {
+      return;
+    }
     if (["completed", "cancelled"].includes(asgn.status)) return;
+    if (asgn.status === "blocked" && asgn.blockerDetail?.kind === "question") return;
     const now = this.now();
 
     if (turn.status === "failed") {
+      this.clearTimeoutTimer(asgn.id);
       this.repo.write(() => {
+        const reason = turn.message ?? "Child Agent execution failed";
+        if (this.tryAutoRetry(asgn, reason)) return;
         const updated: Assignment = {
           ...asgn,
           status: "failed",
-          reason: turn.message ?? "Child Agent execution failed",
+          reason,
           updatedAt: now,
           completedAt: now,
         };
         this.repo.saveAssignment(updated);
         this.upsertDelegationItem(updated);
         this.propagateUpstreamBlock(updated.coordinationId, updated);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       });
     } else if (turn.status === "unknown") {
+      this.clearTimeoutTimer(asgn.id);
       this.repo.write(() => {
         const updated: Assignment = {
           ...asgn,
@@ -2237,8 +3772,10 @@ export class OrchestrationService {
         this.repo.saveAssignment(updated);
         this.upsertDelegationItem(updated);
         this.propagateUpstreamBlock(updated.coordinationId, updated);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       });
     } else if (turn.status === "interrupted") {
+      this.clearTimeoutTimer(asgn.id);
       this.repo.write(() => {
         const updated: Assignment = {
           ...asgn,
@@ -2250,10 +3787,10 @@ export class OrchestrationService {
         this.repo.saveAssignment(updated);
         this.upsertDelegationItem(updated);
         this.propagateUpstreamBlock(updated.coordinationId, updated);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       });
     } else if (turn.status === "completed") {
-      // Honor Suite's `requireExplicitReport` rule only when downstream DAG nodes are waiting for structured report refs;
-      // never leave an ended turn stuck in `running`.
+      this.clearTimeoutTimer(asgn.id);
       const suite = this.resolveSuite(asgn.suiteName);
       const needsExplicit =
         suite?.orchestration.delegationRules.some(
@@ -2268,6 +3805,52 @@ export class OrchestrationService {
             other.toAgent === null &&
             (other.status === "pending_deps" || other.status === "blocked"),
         );
+
+      // 1. Honor inline ```ramulus-report JSON blocks (and auto-synthesize clean text outputs when not
+      //    blocked by a Suite's requireExplicitReport gate on downstream nodes) so DAGs stay zero-shell and smooth.
+      if (!asgn.hasExplicitReport) {
+        const assistantText = this.extractTurnAssistantText(agentId, turn.id);
+        const inline = assistantText ? extractInlineRamulusReport(assistantText) : null;
+        if (inline) {
+          this.repo.write(() => {
+            this.submitReport({
+              type: "agent.report",
+              commandId: newId("cmd"),
+              agentId,
+              assignmentId: asgn.id,
+              status: inline.status,
+              summary: inline.summary,
+              findings: inline.findings,
+              artifacts: inline.artifacts,
+              nextAction: inline.nextAction,
+            });
+          });
+          return;
+        }
+        const childAgent = this.repo.agent(agentId);
+        if (
+          assistantText.length >= 10 &&
+          (childAgent?.permissionMode === "read-only" || !(needsExplicit && hasDownstreamDeps))
+        ) {
+          this.repo.write(() => {
+            this.submitReport({
+              type: "agent.report",
+              commandId: newId("cmd"),
+              agentId,
+              assignmentId: asgn.id,
+              status: "done",
+              summary: assistantText.slice(0, 2000),
+              findings: [],
+              artifacts: [],
+              nextAction: null,
+            });
+          });
+          return;
+        }
+      }
+
+      // 2. Honor Suite's `requireExplicitReport` rule only when downstream DAG nodes are waiting for structured report refs;
+      //    never leave an ended turn stuck in `running`.
       if (needsExplicit && !asgn.hasExplicitReport && hasDownstreamDeps) {
         this.repo.write(() => {
           const updated: Assignment = {
@@ -2278,6 +3861,8 @@ export class OrchestrationService {
           };
           this.repo.saveAssignment(updated);
           this.upsertDelegationItem(updated);
+          this.scheduleDeliverableCapture(updated.id, updated.latestReportId);
+          this.drainQueuedCoordinationNodes(updated.coordinationId);
         });
         return;
       }
@@ -2291,9 +3876,26 @@ export class OrchestrationService {
         };
         this.repo.saveAssignment(updated);
         this.upsertDelegationItem(updated);
+        this.scheduleDeliverableCapture(updated.id, updated.latestReportId);
         this.advanceDependentAssignments(updated.coordinationId, updated.id, updated.latestReportId);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       });
     }
+  }
+
+  private extractTurnAssistantText(agentId: string, turnId: string | null): string {
+    const allItems = this.runtime.items(agentId);
+    const turnTexts: string[] = [];
+    let lastAnyText = "";
+    for (const item of allItems) {
+      if (item.kind !== "agent_message") continue;
+      const trimmed = item.text.trim();
+      if (!trimmed) continue;
+      lastAnyText = trimmed;
+      if (!turnId || item.turnId === turnId) turnTexts.push(trimmed);
+    }
+    if (turnTexts.length > 0) return turnTexts.join("\n\n").trim();
+    return lastAnyText;
   }
 
   /** Syncs remote Assignment status from PeerHostManager SSE observer. */
@@ -2353,10 +3955,17 @@ export class OrchestrationService {
       };
       this.repo.saveAssignment(updated);
       this.upsertDelegationItem(updated);
+      if (nextStatus === "completed" || nextStatus === "failed" || nextStatus === "partial") {
+        this.clearTimeoutTimer(updated.id);
+      }
       if (nextStatus === "completed") {
         this.advanceDependentAssignments(updated.coordinationId, updated.id, mirrored.id);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
+      } else if (nextStatus === "partial") {
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       } else if (nextStatus === "failed") {
         this.propagateUpstreamBlock(updated.coordinationId, updated);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       }
     });
   }
@@ -2408,6 +4017,61 @@ export class OrchestrationService {
     ) {
       return;
     }
+    if (nextStatus === "completed") {
+      // Fetch remote structured reports BEFORE marking completed & unlocking downstream DAG nodes
+      // so upstream report refs are attached and `requireExplicitReport` is honored!
+      const finalizeRemoteCompletion = () => {
+        this.repo.write(() => {
+          const latest = this.repo.assignmentForTarget(peerHostId, remoteAgentId);
+          if (!latest || ["completed", "failed", "cancelled"].includes(latest.status)) return;
+          const suite = this.resolveSuite(latest.suiteName);
+          const needsExplicit =
+            suite?.orchestration.delegationRules.some(
+              (r) => (!latest.profile || r.toProfiles.includes(latest.profile)) && r.requireExplicitReport,
+            ) ?? false;
+          const hasDownstreamDeps = this.repo
+            .assignmentsByCoordination(latest.coordinationId)
+            .some(
+              (other) =>
+                other.id !== latest.id &&
+                other.dependsOn.includes(latest.id) &&
+                other.toAgent === null &&
+                (other.status === "pending_deps" || other.status === "blocked"),
+            );
+          const finalStatus: Assignment["status"] =
+            needsExplicit && !latest.hasExplicitReport && hasDownstreamDeps ? "partial" : "completed";
+          const finalReason =
+            finalStatus === "partial"
+              ? "Remote turn completed; waiting for structured report before advancing downstream tasks"
+              : null;
+          const ts = this.now();
+          const updated: Assignment = {
+            ...latest,
+            status: finalStatus,
+            reason: finalReason,
+            blockerDetail: null,
+            updatedAt: ts,
+            completedAt: finalStatus === "completed" ? ts : latest.completedAt,
+          };
+          this.repo.saveAssignment(updated);
+          this.upsertDelegationItem(updated);
+          this.clearTimeoutTimer(updated.id);
+          if (finalStatus === "completed") {
+            this.advanceDependentAssignments(updated.coordinationId, updated.id, updated.latestReportId);
+          }
+          this.drainQueuedCoordinationNodes(updated.coordinationId);
+        });
+      };
+      void this.peers
+        .fetchRemoteAgentReports(peerHostId, remoteAgentId)
+        .then((reports) => {
+          for (const rep of reports) this.onRemoteReport(peerHostId, rep);
+        })
+        .catch(() => {})
+        .finally(finalizeRemoteCompletion);
+      return;
+    }
+
     this.repo.write(() => {
       const updated: Assignment = {
         ...matching,
@@ -2415,17 +4079,21 @@ export class OrchestrationService {
         reason,
         blockerDetail,
         updatedAt: now,
-        completedAt: nextStatus === "completed" || nextStatus === "failed" || nextStatus === "cancelled" ? now : null,
+        completedAt: nextStatus === "failed" || nextStatus === "cancelled" ? now : null,
       };
       this.repo.saveAssignment(updated);
       this.upsertDelegationItem(updated);
-      if (nextStatus === "completed") {
-        this.advanceDependentAssignments(updated.coordinationId, updated.id, updated.latestReportId);
+      if (nextStatus === "running") {
+        this.armTimeoutTimer(updated);
+      } else if (nextStatus === "blocked") {
+        this.clearTimeoutTimer(updated.id);
       } else if (nextStatus === "failed" || nextStatus === "cancelled" || nextStatus === "unknown") {
+        this.clearTimeoutTimer(updated.id);
         this.propagateUpstreamBlock(updated.coordinationId, updated);
+        this.drainQueuedCoordinationNodes(updated.coordinationId);
       }
     });
-    if (nextStatus === "completed" || nextStatus === "failed") {
+    if (nextStatus === "failed") {
       void this.peers
         .fetchRemoteAgentReports(peerHostId, remoteAgentId)
         .then((reports) => {
@@ -2493,10 +4161,11 @@ export class OrchestrationService {
       scope: asgn?.scope ?? null,
       state: agent.state,
       attention: agent.attention,
-      blockerDetail: this.inspectBlockerDetail(agent, asgn),
+      blockerDetail: this.inspectBlockerDetail(agent, asgn, cache),
       gate: asgn?.gate ?? null,
       latestReportStatus: report?.status ?? null,
       latestReportSummary: report?.summary ?? null,
+      deliverable: asgn?.deliverable ?? report?.deliverable ?? null,
       elapsedMs: Math.max(0, now - agent.createdAt),
       offline: false,
     };
@@ -2548,7 +4217,7 @@ export class OrchestrationService {
       hostName: asgn.targetHostId === this.hostId ? this.hostName : (peer?.alias ?? peer?.name ?? asgn.targetHostId),
       workspaceId: asgn.targetWorkspaceId,
       workspaceName: ws?.name ?? null,
-      branch: ws?.branch ?? null,
+      branch: asgn.pendingCreateWorktree?.branch ?? asgn.remoteCreateWorktree?.branch ?? ws?.branch ?? null,
       title: asgn.title,
       profile: asgn.profile,
       archetype,
@@ -2558,13 +4227,15 @@ export class OrchestrationService {
       heterogeneousWith: asgn.heterogeneousWith ?? null,
       degradedReason: asgn.degradedReason ?? null,
       depth: asgn.depth,
-      scope: asgn.scope,
+      scope: asgn.pendingCreateWorktree ? "sibling-worktree" : asgn.scope,
       state: authoritativeAssignmentState ? asgn.status : (localAgent?.state ?? asgn.status),
       attention: localAgent?.attention ?? (asgn.status === "pending_gate" ? "approval" : null),
-      blockerDetail: this.inspectBlockerDetail(localAgent, asgn),
+      blockerDetail: this.inspectBlockerDetail(localAgent, asgn, cache),
       gate: asgn.gate,
+      ...(asgn.graphConfirmGate ? { graphConfirmGate: true } : {}),
       latestReportStatus: report?.status ?? null,
       latestReportSummary: report?.summary ?? null,
+      deliverable: asgn.deliverable ?? report?.deliverable ?? null,
       elapsedMs: Math.max(0, (asgn.completedAt ?? now) - asgn.createdAt),
       offline: !!peer && peer.connection !== "live",
     };
@@ -2608,6 +4279,7 @@ export class OrchestrationService {
       latestReportByAgent: this.buildLatestReportMap(reports),
       reportsById: new Map(reports.map((r) => [r.id, r])),
       peersById: hasRemotePeer ? new Map(this.repo.peerHosts().map((p) => [p.hostId, p])) : new Map(),
+      openCrossQuestionsByFromAgent: this.buildOpenQuestionMap(),
       now: this.now(),
     };
 
@@ -2701,6 +4373,7 @@ export class OrchestrationService {
       workspacesById: this.buildWorkspacesMap(wsIds),
       reportsById,
       peersById,
+      openCrossQuestionsByFromAgent: this.buildOpenQuestionMap(),
       now,
     };
 
@@ -2990,6 +4663,7 @@ export class OrchestrationService {
       workspacesById: this.buildWorkspacesMap(wsIds),
       assignmentsById,
       latestReportByAgent: this.buildLatestReportMap(reports),
+      openCrossQuestionsByFromAgent: this.buildOpenQuestionMap(),
       now: this.now(),
     };
 
@@ -3008,13 +4682,41 @@ export class OrchestrationService {
     };
   }
 
-  /** Pre-archive / pre-remove impact analysis for an Agent or Workspace. */
+  /** Pre-archive / pre-remove impact analysis for an Agent or Workspace (including transitive descendants & schedules). */
   graphImpact(targetKind: "agent" | "workspace", targetId: string): GraphImpact {
-    const scopedAgents =
-      targetKind === "workspace"
-        ? this.repo.agentsByWorkspace(targetId)
-        : this.repo.activeAgents().filter((a) => a.id === targetId || a.parentId === targetId);
+    const allActiveAgents = this.repo.activeAgents();
     const allAssignments = this.repo.assignments();
+    let scopedAgents: Agent[];
+    if (targetKind === "workspace") {
+      scopedAgents = this.repo.agentsByWorkspace(targetId);
+    } else {
+      const byId = new Map(allActiveAgents.map((a) => [a.id, a]));
+      const includedIds = new Set<string>();
+      const queue: string[] = [targetId];
+      while (queue.length > 0) {
+        const curId = queue.shift();
+        if (!curId || includedIds.has(curId)) continue;
+        includedIds.add(curId);
+        for (const a of allActiveAgents) {
+          if (!includedIds.has(a.id) && (a.parentId === curId || a.spawnedByAgentId === curId)) {
+            queue.push(a.id);
+          }
+        }
+        for (const asgn of allAssignments) {
+          if (
+            asgn.fromAgent.agentId === curId &&
+            asgn.toAgent?.hostId === this.hostId &&
+            !includedIds.has(asgn.toAgent.agentId)
+          ) {
+            queue.push(asgn.toAgent.agentId);
+          }
+        }
+      }
+      scopedAgents = [...includedIds].flatMap((id) => {
+        const a = byId.get(id);
+        return a ? [a] : [];
+      });
+    }
     const activeScopedAgents = scopedAgents.filter(
       (a) => a.state === "running" || a.state === "waiting" || a.state === "pending",
     );
@@ -3023,6 +4725,7 @@ export class OrchestrationService {
       workspacesById: this.buildWorkspacesMap(activeScopedAgents.map((a) => a.workspaceId)),
       assignmentsById: new Map(allAssignments.map((a) => [a.id, a])),
       latestReportByAgent: activeScopedAgents.length ? this.buildLatestReportMap(this.repo.reports()) : new Map(),
+      openCrossQuestionsByFromAgent: this.buildOpenQuestionMap(),
       now: this.now(),
     };
 
@@ -3040,6 +4743,17 @@ export class OrchestrationService {
       (a) => a.status === "pending_deps" && a.dependsOn.some((dep) => activeAsgnIds.has(dep)),
     );
     const openAttentionCount = scopedAgents.filter((a) => !!a.attention).length;
+    const enabledScheduleIds = (this.schedules?.() ?? [])
+      .filter(
+        (s) =>
+          s.enabled &&
+          s.deletedAt === null &&
+          (targetKind === "workspace"
+            ? s.workspaceId === targetId
+            : Boolean(s.target.kind === "agent" && scopedIds.has(s.target.agentId))),
+      )
+      .map((s) => s.id);
+    const blockingRunIds = activeAssignments.flatMap((a) => (a.runId ? [a.runId] : []));
 
     return {
       targetKind,
@@ -3048,9 +4762,13 @@ export class OrchestrationService {
       activeAssignments,
       waitingDownstream,
       openAttentionCount,
-      blockingRunIds: [],
-      enabledScheduleIds: [],
-      safeToArchive: activeAgents.length === 0 && activeAssignments.length === 0 && openAttentionCount === 0,
+      blockingRunIds,
+      enabledScheduleIds,
+      safeToArchive:
+        activeAgents.length === 0 &&
+        activeAssignments.length === 0 &&
+        openAttentionCount === 0 &&
+        blockingRunIds.length === 0,
     };
   }
 

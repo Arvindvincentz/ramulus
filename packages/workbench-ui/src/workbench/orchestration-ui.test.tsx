@@ -2,7 +2,7 @@
 // standalone interactive GraphView, Worktree Family switcher, and full Library activation.
 
 import { createHostDirectoryStore, createHostStore } from "@ramulus/client";
-import type { Item, Turn } from "@ramulus/core";
+import type { Assignment, Item, Turn } from "@ramulus/core";
 import { createI18n } from "@ramulus/i18n";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1109,6 +1109,751 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
       expect(openAgent).toHaveBeenCalledWith("a-target-1");
       fireEvent.click(screen.getByRole("button", { name: "打开 PR #42" }));
       expect(onLink).toHaveBeenCalledWith("https://github.com/org/repo/pull/42");
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("surfaces blockerDetail.kind approval & Pair-to-approve for unpaired remote delegations in both single and batch DelegationCard with calm 2-signal metadata", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const origSnap = client.snapshot.bind(client);
+    client.snapshot = async (signal) => {
+      const snap = await origSnap(signal);
+      const baseAsgn = snap.assignments![0]!;
+      return {
+        ...snap,
+        assignments: [
+          ...(snap.assignments ?? []),
+          {
+            ...baseAsgn,
+            id: "asgn-remote-1",
+            coordinationId: "coord-remote",
+            fromAgent: { hostId: "local", dataEpoch: "e-local", workspaceId: "w-ramulus", agentId: "a-wiki" },
+            rootAgent: { hostId: "local", dataEpoch: "e-local", workspaceId: "w-ramulus", agentId: "a-wiki" },
+            toAgent: { hostId: "peer-arm", dataEpoch: "e-arm", workspaceId: "w-arm", agentId: "peer-arm~a-unpaired-1" },
+            targetHostId: "peer-arm",
+            targetWorkspaceId: "w-arm",
+            scope: "cross-host",
+            title: "ARM64 Smoke Test",
+            profile: "reviewer",
+            executor: "codex",
+            model: "gpt-6.2-sol",
+            effort: "high",
+            permissionMode: "ask",
+            archetype: "critic",
+            heterogeneousWith: "builder",
+            status: "blocked",
+            blockerDetail: {
+              kind: "approval",
+              summary: "Remote host awaits shell permission",
+            },
+            gate: "auto",
+            dependsOn: [],
+            createdAt: 1000,
+            updatedAt: 2000,
+            completedAt: null,
+            reason: null,
+            latestReportId: null,
+          },
+          {
+            ...baseAsgn,
+            id: "asgn-remote-2",
+            coordinationId: "coord-remote",
+            fromAgent: { hostId: "local", dataEpoch: "e-local", workspaceId: "w-ramulus", agentId: "a-wiki" },
+            rootAgent: { hostId: "local", dataEpoch: "e-local", workspaceId: "w-ramulus", agentId: "a-wiki" },
+            toAgent: { hostId: "peer-arm", dataEpoch: "e-arm", workspaceId: "w-arm", agentId: "peer-arm~a-unpaired-2" },
+            targetHostId: "peer-arm",
+            targetWorkspaceId: "w-arm",
+            scope: "cross-host",
+            title: "ARM64 Lint Check",
+            profile: "builder",
+            executor: "claude",
+            model: null,
+            effort: null,
+            permissionMode: "auto",
+            status: "running",
+            blockerDetail: null,
+            gate: "auto",
+            dependsOn: [],
+            createdAt: 1100,
+            updatedAt: 2100,
+            completedAt: null,
+            reason: null,
+            latestReportId: null,
+          },
+        ],
+      };
+    };
+    const store = createHostStore(client);
+    store.start();
+    await waitFor(() => {
+      expect(store.getState().assignments?.some((a) => a.id === "asgn-remote-1")).toBe(true);
+    });
+    const actions: ThreadActions = {
+      agent: store.getState().agents[0]!,
+      openFile: vi.fn(),
+      openDiff: vi.fn(),
+      answerPermission: vi.fn(),
+      focusQuestion: vi.fn(),
+      stop: vi.fn(),
+      canStop: true,
+      inspectTurn: vi.fn(),
+      checkTurn: vi.fn(),
+      restoreInput: vi.fn(),
+      copy: vi.fn(),
+      onLink: vi.fn(),
+    };
+    const remoteItem1: Extract<Item, { kind: "delegation" }> = {
+      id: "d-rem-1",
+      agentId: "a-wiki",
+      turnId: "t1",
+      order: 1,
+      createdAt: 1000,
+      kind: "delegation",
+      assignmentId: "asgn-remote-1",
+      coordinationId: "coord-remote",
+      targetAgentId: "peer-arm~a-unpaired-1",
+      targetWorkspaceId: "w-arm",
+      targetHostId: "peer-arm",
+      hostName: "Tablet ARM64",
+      scope: "cross-host",
+      title: "ARM64 Smoke Test",
+      profile: "reviewer",
+      executor: "codex",
+      model: "gpt-6.2-sol",
+      effort: "high",
+      archetype: "critic",
+      heterogeneousWith: "builder",
+      status: "blocked",
+    };
+    const remoteItem2: Extract<Item, { kind: "delegation" }> = {
+      id: "d-rem-2",
+      agentId: "a-wiki",
+      turnId: "t1",
+      order: 2,
+      createdAt: 1100,
+      kind: "delegation",
+      assignmentId: "asgn-remote-2",
+      coordinationId: "coord-remote",
+      targetAgentId: "peer-arm~a-unpaired-2",
+      targetWorkspaceId: "w-arm",
+      targetHostId: "peer-arm",
+      hostName: "Tablet ARM64",
+      scope: "cross-host",
+      title: "ARM64 Lint Check",
+      profile: "builder",
+      executor: "claude",
+      status: "running",
+    };
+
+    const { ShellContext } = await import("../shell/context.ts");
+    const mockApi = { platform: { kind: "web", remoteHosts: {} }, overlays: { toast: vi.fn() } } as never;
+
+    try {
+      // Single card: resolves awaiting_approval from blockerDetail.kind even without targetAgent, shows Pair to approve, and uses calm .orch-meta-line
+      const single = render(
+        <HostProvider store={store}>
+          <I18nProvider i18n={createI18n("en")}>
+            <ShellContext.Provider value={mockApi}>
+              <DelegationCard items={[remoteItem1]} actions={actions} fresh={false} />
+            </ShellContext.Provider>
+          </I18nProvider>
+        </HostProvider>,
+      );
+      expect(screen.getByText("Needs approval")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Pair this Host to approve locally" })).toBeTruthy();
+      expect(single.container.querySelector(".orch-meta-line")).not.toBeNull();
+      expect(single.container.querySelector(".orch-arch-badge")).toBeNull();
+      expect(single.container.querySelector(".orch-hetero-pill")).toBeNull();
+      single.unmount();
+
+      // Batch card: identical Pair-to-approve wiring for unpaired cross-host rows!
+      render(
+        <HostProvider store={store}>
+          <I18nProvider i18n={createI18n("en")}>
+            <ShellContext.Provider value={mockApi}>
+              <DelegationCard items={[remoteItem1, remoteItem2]} actions={actions} fresh={false} />
+            </ShellContext.Provider>
+          </I18nProvider>
+        </HostProvider>,
+      );
+      expect(screen.getByText("Needs approval")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Pair this Host to approve locally" })).toBeTruthy();
+      expect(document.querySelectorAll(".orch-meta-line")).toHaveLength(2);
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("renders and answers inline child permission approval via pendingPreviews even when the child conversation was never opened", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const origSnap = client.snapshot.bind(client);
+    client.snapshot = async () => {
+      const snap = await origSnap();
+      return {
+        ...snap,
+        agents: [
+          ...snap.agents,
+          {
+            ...snap.agents[0]!,
+            id: "a-unopened-child",
+            title: "Unopened Worker",
+            state: "waiting" as const,
+            attention: "approval" as const,
+            archived: false,
+          },
+        ],
+        pendingPreviews: {
+          ...(snap.pendingPreviews ?? {}),
+          "a-unopened-child": {
+            kind: "permission_request" as const,
+            id: "perm-item-1",
+            agentId: "a-unopened-child",
+            turnId: "t-1",
+            order: 1,
+            createdAt: Date.now(),
+            requestId: "req-unopened-1",
+            toolCallId: null,
+            title: "Run npm test",
+            detail: "npm test",
+            options: [
+              { id: "allow_once", label: "Allow once", kind: "allow_once" as const },
+              { id: "reject_once", label: "Deny", kind: "reject_once" as const },
+            ],
+            status: "pending" as const,
+            answer: null,
+          },
+        },
+      };
+    };
+    const store = createHostStore(client);
+    store.start();
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    const answerChildPermission = vi.fn(async () => {});
+    const item = {
+      id: "i-del-unopened",
+      agentId: "a-coord",
+      turnId: "t-coord",
+      order: 1,
+      createdAt: Date.now(),
+      kind: "delegation" as const,
+      assignmentId: "asgn-unopened",
+      coordinationId: "cord-unopened",
+      targetAgentId: "a-unopened-child",
+      targetWorkspaceId: "w-1",
+      targetHostId: store.getState().host?.id ?? "local",
+      scope: "same-workspace" as const,
+      title: "Run tests in unopened child",
+      profile: "worker",
+      executor: "codex",
+      model: "gpt-6.1-terra",
+      effort: "low",
+      status: "blocked" as const,
+      blockerDetail: { kind: "approval" as const, summary: "Run npm test" },
+      branch: "main",
+    };
+    const actions = {
+      agent: { id: "a-coord", workspaceId: "w-1", executor: "codex", title: "Coord" },
+      canRun: true,
+      canAnswer: true,
+      canStop: false,
+      answerChildPermission,
+    } as never;
+    const { ShellContext } = await import("../shell/context.ts");
+    const mockApi = {
+      platform: { kind: "web" },
+      overlays: { toast: vi.fn() },
+      host: { loadConversation: vi.fn(), warmAgent: vi.fn() },
+    } as never;
+    try {
+      render(
+        <HostProvider store={store}>
+          <I18nProvider i18n={createI18n("en")}>
+            <ShellContext.Provider value={mockApi}>
+              <DelegationCard items={[item]} actions={actions} fresh={false} />
+            </ShellContext.Provider>
+          </I18nProvider>
+        </HostProvider>,
+      );
+      const allowBtn = await screen.findByRole("button", { name: "Allow once" });
+      fireEvent.click(allowBtn);
+      await waitFor(() => {
+        expect(answerChildPermission).toHaveBeenCalledWith("a-unopened-child", "req-unopened-1", "allow_once");
+      });
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("renders inline child native question widget, deliverable stats badge, and AgentReportCard follow-up actions", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const origSnap = client.snapshot.bind(client);
+    client.snapshot = async (signal) => {
+      const snap = await origSnap(signal);
+      return {
+        ...snap,
+        agents: [
+          ...snap.agents,
+          {
+            ...snap.agents[0]!,
+            id: "a-q-child",
+            title: "Question child",
+            state: "waiting" as const,
+            attention: "question" as const,
+            archived: false,
+          },
+        ],
+        pendingPreviews: {
+          ...(snap.pendingPreviews ?? {}),
+          "a-q-child": {
+            kind: "question" as const,
+            id: "q-item-1",
+            agentId: "a-q-child",
+            turnId: "t-1",
+            order: 1,
+            createdAt: Date.now(),
+            requestId: "req-q-1",
+            questions: [
+              {
+                id: "q1",
+                header: "Choice",
+                prompt: "Pick test runner",
+                options: [
+                  { label: "Vitest", description: null },
+                  { label: "Node test", description: null },
+                ],
+                multiSelect: false,
+                allowOther: false,
+              },
+            ],
+            status: "pending" as const,
+            answers: null,
+          },
+        },
+      };
+    };
+    const store = createHostStore(client);
+    store.start();
+    await waitFor(() => expect(store.getState().connection).toBe("live"));
+    const answerChildQuestion = vi.fn(async () => {});
+    const retryAssignment = vi.fn(async () => {});
+    const reconcileAssignment = vi.fn(async () => {});
+    const deliverable = {
+      branch: "feat/demo",
+      headCommit: "abc1234",
+      baseRef: "main",
+      commitsAhead: 2,
+      filesChanged: 3,
+      insertions: 42,
+      deletions: 8,
+      dirtyFilesCount: 0,
+      capturedAt: Date.now(),
+    };
+    const delItem = {
+      id: "i-del-q",
+      agentId: "a-coord",
+      turnId: "t-coord",
+      order: 1,
+      createdAt: Date.now(),
+      kind: "delegation" as const,
+      assignmentId: "asgn-q",
+      coordinationId: "cord-q",
+      targetAgentId: "a-q-child",
+      targetWorkspaceId: "w-1",
+      targetHostId: store.getState().host?.id ?? "local",
+      scope: "sibling-worktree" as const,
+      title: "Implement runner",
+      profile: "builder",
+      executor: "codex",
+      status: "blocked" as const,
+      branch: "feat/demo",
+      deliverable,
+    };
+    const repItem = {
+      id: "i-rep-partial",
+      agentId: "a-coord",
+      turnId: "t-coord",
+      order: 2,
+      createdAt: Date.now(),
+      kind: "agent_report" as const,
+      reportId: "rep-partial",
+      assignmentId: "asgn-q",
+      status: "partial" as const,
+      summary: "Needs confirmation before advancing",
+      findings: [],
+      artifacts: [],
+      nextAction: null,
+      deliverable,
+    };
+    const actions = {
+      agent: { id: "a-coord", workspaceId: "w-1", executor: "codex", title: "Coord" },
+      canRun: true,
+      canAnswer: true,
+      canStop: false,
+      answerChildQuestion,
+      retryAssignment,
+      reconcileAssignment,
+    } as never;
+    const { ShellContext } = await import("../shell/context.ts");
+    const mockApi = {
+      platform: { kind: "web" },
+      overlays: { toast: vi.fn(), menu: vi.fn() },
+      host: { loadConversation: vi.fn(), warmAgent: vi.fn() },
+    } as never;
+    try {
+      render(
+        <HostProvider store={store}>
+          <I18nProvider i18n={createI18n("en")}>
+            <ShellContext.Provider value={mockApi}>
+              <DelegationCard items={[delItem]} actions={actions} fresh={false} />
+              <AgentReportCard item={repItem} actions={actions} fresh={false} />
+            </ShellContext.Provider>
+          </I18nProvider>
+        </HostProvider>,
+      );
+      expect(screen.getAllByText("+42").length).toBeGreaterThanOrEqual(1);
+      fireEvent.click(await screen.findByRole("button", { name: "Vitest" }));
+      await waitFor(() => {
+        expect(answerChildQuestion).toHaveBeenCalledWith("a-q-child", "req-q-1", { q1: ["Vitest"] });
+      });
+      const confirmBtn = screen.getByRole("button", { name: /Mark done/i });
+      fireEvent.click(confirmBtn);
+      await waitFor(() => expect(reconcileAssignment).toHaveBeenCalledWith("asgn-q"));
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("supports confirm-graph Confirm & run, cycle-safe drag-to-connect, 1-click edge unlink, inline node edit, and + Add node in GraphView", async () => {
+    const { computeValidConnectTargets } = await import("./GraphEditorControls.tsx");
+    const { buildEnrichedGraph } = await import("./model/delegation-graph.ts");
+    const { GraphView } = await import("./GraphView.tsx");
+    const { ShellContext } = await import("../shell/context.ts");
+
+    const asgnA: Assignment = {
+      id: "asgn-a",
+      coordinationId: "cord-confirm",
+      suiteName: "parallel-fanout",
+      suiteDigest: null,
+      rootAgent: { hostId: "h-1", dataEpoch: "ep-1", agentId: "a-root", workspaceId: "w-1" },
+      parentAssignmentId: null,
+      fromAgent: { hostId: "h-1", dataEpoch: "ep-1", agentId: "a-root", workspaceId: "w-1" },
+      toAgent: null,
+      targetHostId: "h-1",
+      targetWorkspaceId: "w-1",
+      scope: "sibling-worktree",
+      depth: 1,
+      title: "Build API",
+      profile: "builder",
+      executor: "codex",
+      model: "gpt-6.1-terra",
+      effort: "low",
+      permissionMode: "auto",
+      dependsOn: [],
+      gate: "human",
+      graphConfirmGate: true,
+      pendingCreateWorktree: {
+        sourceWorkspaceId: "w-1",
+        branch: "feat/api",
+        createBranch: true,
+        carryChanges: "none",
+        includeUntracked: true,
+        runBootstrap: true,
+      },
+      context: {
+        objective: "Implement API endpoint",
+        background: "",
+        decisions: [],
+        constraints: [],
+        acceptanceCriteria: [],
+        refs: [],
+      },
+      status: "pending_gate",
+      runId: null,
+      latestReportId: null,
+      hasExplicitReport: false,
+      dispatchCommandId: null,
+      reason: null,
+      blockerDetail: { kind: "gate", summary: "Awaiting graph confirmation" },
+      createdAt: 1000,
+      updatedAt: 1000,
+      completedAt: null,
+    };
+    const asgnB: Assignment = {
+      ...asgnA,
+      id: "asgn-b",
+      title: "Write Tests",
+      dependsOn: ["asgn-a"],
+      gate: "auto",
+      graphConfirmGate: undefined,
+      pendingCreateWorktree: null,
+      scope: "same-workspace",
+      status: "pending_deps",
+      blockerDetail: null,
+      context: {
+        objective: "Add unit tests",
+        background: "",
+        decisions: [],
+        constraints: [],
+        acceptanceCriteria: [],
+        refs: [],
+      },
+      createdAt: 1100,
+      updatedAt: 1100,
+    };
+    const asgnC: Assignment = {
+      ...asgnA,
+      id: "asgn-c",
+      title: "Docs & Changelog",
+      dependsOn: [],
+      pendingCreateWorktree: null,
+      scope: "same-workspace",
+      context: {
+        objective: "Update docs",
+        background: "",
+        decisions: [],
+        constraints: [],
+        acceptanceCriteria: [],
+        refs: [],
+      },
+      createdAt: 1200,
+      updatedAt: 1200,
+    };
+
+    const dag = {
+      coordinationId: "cord-confirm",
+      suiteName: "parallel-fanout",
+      orchestration: null,
+      nodes: [
+        {
+          id: "a-root",
+          kind: "agent" as const,
+          assignmentId: null,
+          agentId: "a-root",
+          hostId: "h-1",
+          hostName: "Mac",
+          workspaceId: "w-1",
+          workspaceName: "main",
+          branch: "main",
+          title: "Coordinator",
+          profile: "coordinator",
+          executor: "claude",
+          depth: 0,
+          scope: null,
+          state: "idle",
+          attention: null,
+          gate: null,
+          latestReportStatus: null,
+          latestReportSummary: null,
+          elapsedMs: 1000,
+          offline: false,
+        },
+        {
+          id: "asgn-a",
+          kind: "assignment" as const,
+          assignmentId: "asgn-a",
+          agentId: null,
+          hostId: "h-1",
+          hostName: "Mac",
+          workspaceId: "w-1",
+          workspaceName: "main",
+          branch: "feat/api",
+          title: "Build API",
+          profile: "builder",
+          executor: "codex",
+          depth: 1,
+          scope: "sibling-worktree" as const,
+          state: "pending_gate",
+          attention: "approval",
+          gate: "human" as const,
+          graphConfirmGate: true,
+          latestReportStatus: null,
+          latestReportSummary: null,
+          elapsedMs: 1000,
+          offline: false,
+        },
+        {
+          id: "asgn-b",
+          kind: "assignment" as const,
+          assignmentId: "asgn-b",
+          agentId: null,
+          hostId: "h-1",
+          hostName: "Mac",
+          workspaceId: "w-1",
+          workspaceName: "main",
+          branch: "main",
+          title: "Write Tests",
+          profile: "reviewer",
+          executor: "claude",
+          depth: 1,
+          scope: "same-workspace" as const,
+          state: "pending_deps",
+          attention: null,
+          gate: "auto" as const,
+          latestReportStatus: null,
+          latestReportSummary: null,
+          elapsedMs: 1000,
+          offline: false,
+        },
+        {
+          id: "asgn-c",
+          kind: "assignment" as const,
+          assignmentId: "asgn-c",
+          agentId: null,
+          hostId: "h-1",
+          hostName: "Mac",
+          workspaceId: "w-1",
+          workspaceName: "main",
+          branch: "main",
+          title: "Docs & Changelog",
+          profile: "builder",
+          executor: "claude",
+          depth: 1,
+          scope: "same-workspace" as const,
+          state: "pending_gate",
+          attention: "approval",
+          gate: "human" as const,
+          graphConfirmGate: true,
+          latestReportStatus: null,
+          latestReportSummary: null,
+          elapsedMs: 1000,
+          offline: false,
+        },
+      ],
+      edges: [
+        { from: "a-root", to: "asgn-a", kind: "delegates" as const },
+        { from: "a-root", to: "asgn-b", kind: "delegates" as const },
+        { from: "a-root", to: "asgn-c", kind: "delegates" as const },
+        { from: "asgn-a", to: "asgn-b", kind: "depends_on" as const },
+      ],
+      criticalPathIds: ["asgn-a", "asgn-b"],
+      blockingNodeIds: ["asgn-a", "asgn-c"],
+      acceptanceGates: [],
+      summary: { total: 3, pending: 3, running: 0, blocked: 2, completed: 0, failed: 0, cancelled: 0, unknown: 0 },
+    };
+
+    // Pure cycle guard check: dragging from B cannot target A (cycle) or B (self), only C!
+    const enriched = buildEnrichedGraph(dag, {
+      agents: [],
+      assignments: [asgnA, asgnB, asgnC],
+      workspaces: [],
+    });
+    expect([...computeValidConnectTargets(enriched, "asgn-b")]).toEqual(["asgn-c"]);
+    expect([...computeValidConnectTargets(enriched, "asgn-a")]).toEqual(["asgn-c"]);
+
+    const client = createFixtureClient();
+    const origSnap = client.snapshot.bind(client);
+    const commandsSent: Array<{ type: string; payload: Record<string, unknown> }> = [];
+    client.snapshot = async () => {
+      const s = await origSnap();
+      return {
+        ...s,
+        workspaces: [
+          ...s.workspaces,
+          {
+            id: "w-1",
+            projectId: s.projects[0]!.id,
+            hostId: "h-1",
+            name: "main",
+            path: "/repo",
+            branch: "main",
+            primary: true,
+            worktree: false,
+            role: null,
+            unavailable: null,
+            archived: false,
+            createdAt: 1,
+          },
+        ],
+        assignments: [asgnA, asgnB, asgnC],
+      };
+    };
+    client.graphDag = async () => dag;
+    client.command = (async (type: string, payload: Record<string, unknown>) => {
+      commandsSent.push({ type, payload });
+      return {
+        commandId: "c-test",
+        status: "accepted",
+        result: { coordinationId: "cord-confirm", launchedCount: "2" },
+        error: null,
+        at: 1,
+      };
+    }) as never;
+
+    const store = createHostStore(client);
+    store.start();
+    await waitFor(() => expect(store.getState().assignments?.some((a) => a.id === "asgn-a")).toBe(true));
+
+    const overlaysPopover = vi.fn();
+    const overlaysDialog = vi.fn();
+    const mockApi = {
+      platform: { kind: "web" },
+      host: store,
+      ui: { getState: () => ({ dest: "workbench", set: vi.fn() }) },
+      openTab: vi.fn(),
+      setRight: vi.fn(),
+      overlays: { toast: vi.fn(), menu: vi.fn(), popover: overlaysPopover, dialog: overlaysDialog },
+    } as never;
+
+    try {
+      render(
+        <HostProvider store={store}>
+          <I18nProvider i18n={createI18n("en")}>
+            <ShellContext.Provider value={mockApi}>
+              <GraphView coordinationId="cord-confirm" />
+            </ShellContext.Provider>
+          </I18nProvider>
+        </HostProvider>,
+      );
+
+      // 1. Confirm & run + Add node buttons appear cleanly in staged confirm-graph mode
+      const confirmRunBtn = await screen.findByRole("button", { name: /Confirm & run/i });
+      const addNodeBtn = screen.getByRole("button", { name: /Add node/i });
+      expect(screen.getAllByText("Ready to confirm").length).toBeGreaterThanOrEqual(1);
+
+      // Hover tracing normally dims unrelated branches. They must remain visible as connection targets.
+      const source = screen.getByRole("button", { name: /Write Tests/ });
+      const target = screen.getByRole("button", { name: /Docs & Changelog/ });
+      fireEvent.mouseEnter(source);
+      fireEvent.click(source);
+      fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+      expect(target.classList.contains("is-connect-valid")).toBe(true);
+      expect(target.classList.contains("is-dim")).toBe(false);
+      expect(target.classList.contains("is-recede")).toBe(false);
+      fireEvent.click(target);
+      await waitFor(() => {
+        expect(commandsSent).toContainEqual({
+          type: "assignment.update",
+          payload: { assignmentId: "asgn-c", dependsOn: ["asgn-b"] },
+        });
+      });
+
+      // 2. 1-click unlink on canvas Depends pill removes asgn-a from asgn-b's dependsOn
+      const unlinkBtn = screen.getByRole("button", { name: /Remove dependency/i });
+      fireEvent.click(unlinkBtn);
+      await waitFor(() => {
+        expect(commandsSent).toContainEqual({
+          type: "assignment.update",
+          payload: { assignmentId: "asgn-b", dependsOn: [] },
+        });
+      });
+
+      // 3. Click + Add node opens the Add Node overlay
+      fireEvent.click(addNodeBtn);
+      expect(overlaysPopover.mock.calls.length + overlaysDialog.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+      // 4. Click Confirm & run triggers assignment.launchGraph
+      fireEvent.click(confirmRunBtn);
+      await waitFor(() => {
+        expect(commandsSent).toContainEqual({
+          type: "assignment.launchGraph",
+          payload: { coordinationId: "cord-confirm" },
+        });
+      });
     } finally {
       store.stop();
       client.dispose();

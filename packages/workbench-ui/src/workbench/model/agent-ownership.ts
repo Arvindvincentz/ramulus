@@ -72,21 +72,26 @@ export function resolveAgentById(
   const raw = unscopeIdentifier(agentId);
   const candidates = byRawId.get(raw);
   if (!candidates || candidates.length === 0) return null;
-  if (candidates.length === 1) return candidates[0] ?? null;
   const tildeIdx = agentId.indexOf("~");
   if (tildeIdx > 0) {
     const prefix = agentId.slice(0, tildeIdx + 1);
     const sameHost = candidates.find((a) => a.id.startsWith(prefix));
     if (sameHost) return sameHost;
+    // Never match an Agent explicitly scoped to a different host prefix;
+    // only allow unambiguous unscoped fallback when the sole candidate has no host prefix.
+    const unscoped = candidates.filter((a) => !a.id.includes("~"));
+    return unscoped.length === 1 ? (unscoped[0] ?? null) : null;
   }
-  return candidates[0] ?? null;
+  const unscoped = candidates.find((a) => !a.id.includes("~"));
+  if (unscoped) return unscoped;
+  return candidates.length === 1 ? (candidates[0] ?? null) : null;
 }
 
 /** Place each conversation tree once, without changing the workspace used to open its tabs. */
 export function sidebarAgentWorktrees(agents: readonly Agent[], workspaces: readonly Workspace[]): Map<string, string> {
   const latest = new Map<string, Workspace>();
   for (const ws of workspaces) {
-    if (!ws.worktree || ws.primary || ws.archived || !ws.createdByAgentId) continue;
+    if (!ws.worktree || ws.primary || ws.archived || ws.unavailable || !ws.createdByAgentId) continue;
     const previous = latest.get(ws.createdByAgentId);
     if (
       !previous ||

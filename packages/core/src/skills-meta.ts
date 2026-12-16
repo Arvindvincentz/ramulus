@@ -4,6 +4,48 @@ import { z } from "zod";
 export const RoleArchetype = z.enum(["planner", "scout", "builder", "critic", "chronicler"]);
 export type RoleArchetype = z.infer<typeof RoleArchetype>;
 
+/**
+ * Canonical role archetype inference shared across Host routing and Library UI previews.
+ * Honors an explicit archetype first, then falls back to well-known role slug patterns.
+ */
+export function inferRoleArchetype(roleName: string, explicit?: RoleArchetype | null): RoleArchetype {
+  if (explicit) return explicit;
+  const n = roleName.toLowerCase();
+  if (n.includes("wiki") || n.includes("spec") || n.includes("doc") || n.includes("chronicler") || n.includes("writer"))
+    return "chronicler";
+  if (
+    n.includes("review") ||
+    n.includes("critic") ||
+    n.includes("audit") ||
+    n.includes("judge") ||
+    n.includes("verif") ||
+    n.includes("fact") ||
+    n.includes("guard")
+  )
+    return "critic";
+  if (
+    n.includes("scout") ||
+    n.includes("research") ||
+    n.includes("explor") ||
+    n.includes("cartograph") ||
+    n.includes("mapper") ||
+    n.includes("analyst")
+  )
+    return "scout";
+  if (
+    n.includes("coord") ||
+    n.includes("lead") ||
+    n.includes("architect") ||
+    n.includes("chair") ||
+    n.includes("director") ||
+    n.includes("editor") ||
+    n.includes("orchestrat") ||
+    n.includes("planner")
+  )
+    return "planner";
+  return "builder";
+}
+
 export const SuiteCategory = z.enum(["delivery", "quality", "knowledge", "multi-host"]);
 export type SuiteCategory = z.infer<typeof SuiteCategory>;
 

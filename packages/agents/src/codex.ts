@@ -34,6 +34,7 @@ import {
   type SlashCommand,
   type StartOptions,
   sanitizeNativeTitle,
+  splitFastEffortToken,
   type ToolKind,
   type TurnInput,
 } from "@ramulus/core";
@@ -52,6 +53,7 @@ import { JsonRpcConnection, RpcError, type RpcId } from "./internal/jsonrpc.ts";
 import { mcpConfig, requiredVariable, stageCodexSubagents, stageLibrary, vaultEnvVarName } from "./internal/library.ts";
 import { codexHookArgs, codexHookStates } from "./internal/library-hooks.ts";
 import { formatPromptText } from "./internal/mentions.ts";
+import { clampCanonicalEffort, matchModelOption } from "./internal/model-match.ts";
 import { readCodexConfigGateway } from "./internal/native-gateways.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
@@ -253,19 +255,50 @@ function isUnsupportedExperimentalApiError(error: unknown): boolean {
   );
 }
 
-async function initializeWithExperimentalFallback(rpc: JsonRpcConnection, timeoutMs = 15_000): Promise<JsonObject> {
+async function initializeWithExperimentalFallback(
+  rpc: JsonRpcConnection,
+  timeoutMs = 15_000,
+): Promise<{ result: JsonObject; experimentalApi: boolean }> {
   try {
-    return await initialize(rpc, true, timeoutMs);
+    return { result: await initialize(rpc, true, timeoutMs), experimentalApi: true };
   } catch (error) {
     if (!isUnsupportedExperimentalApiError(error)) throw error;
-    return await initialize(rpc, false, timeoutMs);
+    return { result: await initialize(rpc, false, timeoutMs), experimentalApi: false };
   }
 }
 
-function codexWireEffort(effort: string): string {
-  const canonical = canonicalizeEffort(effort);
+export function codexWireEffort(effort: string | null | undefined): string | null {
+  if (!effort) return null;
+  const trimmed = splitFastEffortToken(effort).effort.trim();
+  if (!trimmed) return null;
+  const canonical = canonicalizeEffort(trimmed);
+  if (!canonical || canonical === "auto") return null;
   if (canonical === "off") return "none";
-  return canonical || effort;
+  if (canonical === "on") return "medium";
+  if (canonical === "max" || canonical === "ultra") return "xhigh";
+  return canonical;
+}
+
+export function resolveCodexSelection(
+  selection: { model: string | null; effort: string | null },
+  catalog: readonly ModelOption[],
+): { model: string | null; effort: string | null } {
+  const matched = selection.model && catalog.length > 0 ? matchModelOption(selection.model, catalog) : null;
+  const wireModel = matched ? matched.id : selection.model;
+  const rawWireEffort = codexWireEffort(selection.effort);
+  if (!rawWireEffort || !selection.effort) {
+    return { model: wireModel, effort: null };
+  }
+  if (matched) {
+    if (matched.efforts.length > 0) {
+      const clamped = clampCanonicalEffort(selection.effort, matched.efforts);
+      return { model: wireModel, effort: clamped ? codexWireEffort(clamped) : rawWireEffort };
+    }
+    if (matched.effortsKnown === true) {
+      return { model: wireModel, effort: null };
+    }
+  }
+  return { model: wireModel, effort: rawWireEffort };
 }
 
 function isFastServiceTier(raw: unknown): boolean {
@@ -408,11 +441,11 @@ function parseRateLimits(raw: JsonObject | null): RateLimitSummary | null {
   };
 }
 
-async function listModelsWithRpc(rpc: JsonRpcConnection): Promise<ModelOption[]> {
+async function listModelsWithRpc(rpc: JsonRpcConnection, timeoutMs = 10_000): Promise<ModelOption[]> {
   const models: ModelOption[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 10; page++) {
-    const result = await rpc.request("model/list", cursor ? { cursor } : {}, 10_000);
+    const result = await rpc.request("model/list", cursor ? { cursor } : {}, timeoutMs);
     for (const entry of arr(result.data)) {
       const model = toModelOption(obj(entry));
       if (model && !models.some((m) => m.id === model.id)) models.push(model);
@@ -1368,9 +1401,19 @@ class CodexSession implements AgentSession {
   #startingGoal = false;
   #cancelGoalStart = false;
   #lastTurnError: JsonObject | null = null;
+  #catalogModels: ModelOption[] | null = null;
+  #catalogCache: { get(): ModelOption[] | null; set(models: ModelOption[]): void } | null = null;
+  #serviceTierFastActive = false;
 
-  constructor(binary: string, options: StartOptions, env: NodeJS.ProcessEnv, forkOnly = false) {
+  constructor(
+    binary: string,
+    options: StartOptions,
+    env: NodeJS.ProcessEnv,
+    forkOnly = false,
+    catalogCache: { get(): ModelOption[] | null; set(models: ModelOption[]): void } | null = null,
+  ) {
     this.#options = options;
+    this.#catalogCache = catalogCache;
     this.#currentMode = options.permissionMode;
     this.#modelSelection = { model: options.model, effort: options.effort, fast: options.fast };
     this.#env = env;
@@ -1417,7 +1460,7 @@ class CodexSession implements AgentSession {
       this.#usingAgentSocketProfile = useSocketProfile;
       const skillsDir = library ? join(library.directory, "skills") : null;
       // Overlap local disk staging (skills + subagents) with `initialize` handshake over stdio.
-      const [, , stagedSubagents] = await Promise.all([
+      const [initState, , stagedSubagents] = await Promise.all([
         initializeWithExperimentalFallback(this.#rpc),
         skillsDir && library
           ? stageLibrary({ ...library, instructions: "" }, join(library.directory, "instructions.md"), skillsDir, {
@@ -1427,16 +1470,31 @@ class CodexSession implements AgentSession {
         library?.subagents?.length ? stageCodexSubagents(library) : Promise.resolve([]),
       ]);
       const config: JsonObject = {};
-      const [hookStates] = await Promise.all([
+      const cachedCatalog = this.#options.model ? (this.#catalogCache?.get() ?? null) : null;
+      const [hookStates, , probedCatalog] = await Promise.all([
         library?.hooks.length ? codexHookStates(this.#rpc, this.#options.cwd, library.hooks) : Promise.resolve(null),
-        skillsDir && library?.skills.length
-          ? this.#rpc.request("skills/extraRoots/set", { extraRoots: [skillsDir] })
+        initState.experimentalApi && skillsDir && library?.skills.length
+          ? this.#rpc.request("skills/extraRoots/set", { extraRoots: [skillsDir] }).catch((error: unknown) => {
+              if (this.#proc.hasExited) throw error;
+              return null;
+            })
           : Promise.resolve(null),
+        this.#options.model && cachedCatalog === null
+          ? listModelsWithRpc(this.#rpc, 4_000).catch(() => [])
+          : Promise.resolve(cachedCatalog),
       ]);
+      if (probedCatalog !== null) {
+        this.#catalogModels = probedCatalog;
+        if (cachedCatalog === null && probedCatalog.length > 0) this.#catalogCache?.set(probedCatalog);
+      }
       if (hookStates !== null) {
         config["hooks.state"] = hookStates;
       }
-      if (this.#options.effort) config.model_reasoning_effort = codexWireEffort(this.#options.effort);
+      const resolvedInitial = resolveCodexSelection(
+        { model: this.#options.model, effort: this.#options.effort },
+        this.#catalogModels ?? [],
+      );
+      if (resolvedInitial.effort) config.model_reasoning_effort = resolvedInitial.effort;
       for (const sub of stagedSubagents) {
         config[`agents.${sub.name}`] = {
           description: sub.description,
@@ -1507,11 +1565,12 @@ class CodexSession implements AgentSession {
         cwd: this.#options.cwd,
         approvalPolicy: mode.approvalPolicy,
         ...(!useSocketProfile ? { sandbox: mode.sandbox } : {}),
-        ...(this.#options.model ? { model: this.#options.model } : {}),
-        ...(this.#options.fast ? { serviceTier: "fast" } : {}),
+        ...(resolvedInitial.model ? { model: resolvedInitial.model } : {}),
+        ...(this.#options.fast === true ? { serviceTier: "fast" } : {}),
         ...(Object.keys(config).length ? { config } : {}),
         ...(library?.instructions ? { developerInstructions: library.instructions } : {}),
       };
+      this.#serviceTierFastActive = this.#options.fast === true;
       // Pipeline `skills/list` in parallel with `thread/start|resume|fork` (it only takes `cwds`, not `threadId`),
       // then emit `commands.updated` right after `setNativeId()` to preserve exact event ordering at zero extra RTT.
       const threadRequest = forkOpts
@@ -1776,14 +1835,15 @@ class CodexSession implements AgentSession {
       if (this.#skillsReady && input.mentions.some((m) => m.kind === "skill")) {
         await this.#skillsReady;
       }
+      const resolvedSelection = resolveCodexSelection(this.#modelSelection, this.#catalogModels ?? []);
+      const wantFast = this.#modelSelection.fast === true;
+      const serviceTier = wantFast ? "fast" : this.#serviceTierFastActive ? "default" : undefined;
       const result = await this.#call("turn/start", {
         threadId: this.#threadId,
         input: this.#userInput(input),
-        ...(this.#modelSelection.model ? { model: this.#modelSelection.model } : {}),
-        ...(this.#modelSelection.effort ? { effort: codexWireEffort(this.#modelSelection.effort) } : {}),
-        ...(this.#modelSelection.fast !== undefined
-          ? { serviceTier: this.#modelSelection.fast ? "fast" : "default" }
-          : {}),
+        ...(resolvedSelection.model ? { model: resolvedSelection.model } : {}),
+        ...(resolvedSelection.effort ? { effort: resolvedSelection.effort } : {}),
+        ...(serviceTier ? { serviceTier } : {}),
         ...(profileOverride
           ? profileOverride
           : override
@@ -1792,6 +1852,7 @@ class CodexSession implements AgentSession {
               ? { sandboxPolicy: worktreeSandboxPolicy }
               : {}),
       });
+      this.#serviceTierFastActive = wantFast;
       if (this.#modeOverride === effectiveMode) this.#modeOverride = null;
       this.#pendingModel = false;
       this.#setTurnId(str(obj(result.turn).id));
@@ -1953,7 +2014,12 @@ class CodexSession implements AgentSession {
   }
 
   async configureModel(selection: ModelSelection, previous: ModelSelection): Promise<boolean> {
-    if ((!selection.model && previous.model) || (!selection.effort && previous.effort)) return false;
+    const nextWireEffort = codexWireEffort(selection.effort);
+    const prevWireEffort = codexWireEffort(previous.effort);
+    if ((!selection.model && previous.model) || (!nextWireEffort && prevWireEffort)) return false;
+    if (selection.model && this.#catalogModels === null) {
+      this.#catalogModels = await listModelsWithRpc(this.#rpc, 4_000).catch(() => []);
+    }
     this.#modelSelection = selection;
     this.#pendingModel = true;
     return true;
@@ -3740,6 +3806,24 @@ class CodexSession implements AgentSession {
 }
 
 export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
+  const CATALOG_CACHE_TTL_MS = 5 * 60_000;
+  const catalogCache = new Map<string, { models: ModelOption[]; expiresAt: number }>();
+  const cacheKeyFor = (binary: string, env: NodeJS.ProcessEnv): string =>
+    `${binary}\0${env.CODEX_HOME ?? ""}\0${env.HOME ?? ""}`;
+  const getCachedCatalog = (binary: string, env: NodeJS.ProcessEnv): ModelOption[] | null => {
+    const hit = catalogCache.get(cacheKeyFor(binary, env));
+    if (!hit) return null;
+    if (hit.expiresAt <= Date.now()) {
+      catalogCache.delete(cacheKeyFor(binary, env));
+      return null;
+    }
+    return hit.models;
+  };
+  const setCachedCatalog = (binary: string, env: NodeJS.ProcessEnv, models: ModelOption[]): void => {
+    if (models.length === 0) return;
+    catalogCache.set(cacheKeyFor(binary, env), { models, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
+  };
+
   const open = async (opts: StartOptions, resumeId: string | null, forkOpts?: CodexForkOptions | null) => {
     const launch = await resolveAgentLaunch(ID, "codex", options, opts.binaryOverride);
     if (!launch) throw new AgentError("unsupported", "Codex (codex) was not found");
@@ -3749,7 +3833,10 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
         ? { RAMULUS_SKILLS_DIR: join(opts.library.directory, "skills") }
         : {}),
     };
-    const session = new CodexSession(launch.binary, opts, env, Boolean(forkOpts?.forkOnly));
+    const session = new CodexSession(launch.binary, opts, env, Boolean(forkOpts?.forkOnly), {
+      get: () => getCachedCatalog(launch.binary, env),
+      set: (models) => setCachedCatalog(launch.binary, env, models),
+    });
     await session.open(resumeId, forkOpts);
     return session;
   };
@@ -3774,14 +3861,21 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
         loginTimeoutMs: 18_000,
         ...(signal ? { signal } : {}),
         ...(probeOptions?.binaryOverride !== undefined ? { explicitBinary: probeOptions.binaryOverride } : {}),
-        login: (binary, env, sig) =>
-          probeCodexAppServer(
+        login: async (binary, env, sig) => {
+          const report = await probeCodexAppServer(
             binary,
             env,
             sig,
             probeOptions?.extraArgs ? { extraArgs: probeOptions.extraArgs } : undefined,
-          ),
-        models: (binary, env, sig) => listCodexModels(binary, env, sig, probeOptions?.extraArgs),
+          );
+          if (report.models?.length) setCachedCatalog(binary, env, report.models);
+          return report;
+        },
+        models: async (binary, env, sig) => {
+          const models = await listCodexModels(binary, env, sig, probeOptions?.extraArgs);
+          if (models.length) setCachedCatalog(binary, env, models);
+          return models;
+        },
       }),
     auth: {
       async startProtocolLogin({ methodId, inputs, env, extraArgs }): Promise<AgentProtocolLoginHandle> {
@@ -3975,8 +4069,10 @@ export function createCodexAdapter(options: AdapterOptions): AgentAdapter {
       try {
         if (opts?.signal?.aborted) return [];
         const hasLibrarySkills = Boolean(opts?.library?.skills.length);
-        await initialize(rpc, hasLibrarySkills);
-        if (opts?.library?.skills.length) {
+        const initState = hasLibrarySkills
+          ? await initializeWithExperimentalFallback(rpc)
+          : { result: await initialize(rpc, false), experimentalApi: false };
+        if (initState.experimentalApi && opts?.library?.skills.length) {
           const skills = join(opts.library.directory, "skills");
           await stageLibrary(
             { ...opts.library, instructions: "" },

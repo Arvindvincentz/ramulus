@@ -25,6 +25,7 @@ import {
   useOptionalRamulusEntityIndex,
 } from "../model/ramulus-entities.ts";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
+import { resolveLatestCoordinationId, resolveParentAgentId } from "../model/tree.ts";
 import { activeCloudUser, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { runWorkbenchCloudE2eeSync } from "../model/use-cloud-e2ee-sync.ts";
 import { useResolvedTheme } from "../model/use-resolved-theme.ts";
@@ -43,7 +44,8 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { resolveThemeSelection, transitionThemePrefs } from "../theme-transition.ts";
-import { agentKey } from "../workbench/keys.ts";
+import { canSwitchAgentExecutor, triggerSwitchAgentForConversation } from "../workbench/AgentPicker.tsx";
+import { agentKey, graphKey } from "../workbench/keys.ts";
 import { requestConversationJump, requestHistoryFocus } from "../workbench/model/conversation-jump.ts";
 import {
   HOVER_PREFETCH_DELAY_MS,
@@ -81,24 +83,33 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
   const destCommands = dest.useCommands?.() ?? [];
   const agents = useHostTree((s) => s.agents);
   const workspaces = useHostTree((s) => s.workspaces);
+  const assignments = useHostTree((s) => s.assignments);
   const entityIndex = useOptionalRamulusEntityIndex();
   const shortcuts = useUi((s) => s.prefs.shortcuts);
   const railVisible = useUi((s) => s.prefs.rail.visible);
   const palettePaneId = useUi((s) => s.palettePaneId);
   const cloudAcct = useCloudAccountState();
+  const focusKey = useUi((ui) => {
+    if (ui.dest !== "workbench") return null;
+    if (palettePaneId) {
+      const p = findPane(api.group(ui, "workbench"), palettePaneId);
+      return p ? (p.tabs[p.act] ?? null) : api.activeKey();
+    }
+    return api.activeKey();
+  });
   const ws = useHostTree((s) => {
     const ui = api.ui.getState();
-    const focus =
-      ui.dest === "workbench"
-        ? palettePaneId
-          ? (() => {
-              const p = findPane(api.group(ui, "workbench"), palettePaneId);
-              return p ? (p.tabs[p.act] ?? null) : api.activeKey();
-            })()
-          : api.activeKey()
-        : null;
-    return (focus && dest.tabs?.wsOf?.(focus, s, ui)) || ui.ws;
+    return (focusKey && dest.tabs?.wsOf?.(focusKey, s, ui)) || ui.ws;
   });
+  const activeAgent = useMemo(() => {
+    if (!focusKey || !focusKey.startsWith("agent:")) return null;
+    const id = focusKey.slice(6);
+    return agents.find((a) => a.id === id) ?? null;
+  }, [agents, focusKey]);
+  const activeAgentWs = useMemo(
+    () => (activeAgent ? (workspaces.find((w) => w.id === activeAgent.workspaceId) ?? null) : null),
+    [activeAgent, workspaces],
+  );
   const trimmedQ = q.trim();
   const needle = trimmedQ.toLowerCase();
   const { files, error, live, retry } = useWorkspaceFiles(ws, mode !== "command" || !!needle);
@@ -278,7 +289,61 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
       kbd: primaryChord("go-companion", shortcuts),
       run: () => api.go("companion"),
     });
+    const activeConversationCommands: PaletteItem[] = [];
+    if (activeAgent) {
+      if (canSwitchAgentExecutor(api, activeAgent, activeAgentWs)) {
+        activeConversationCommands.push({
+          id: "switch-agent",
+          group: "palette.groupCommands",
+          label: t("palette.switchAgent"),
+          sub: activeAgent.title,
+          icon: "agent",
+          searchText: "switch agent executor model change",
+          run: () => triggerSwitchAgentForConversation(api, activeAgent),
+        });
+      }
+      if (!activeAgent.nativeSubagent && !activeAgent.archived) {
+        activeConversationCommands.push({
+          id: "delegate-task",
+          group: "palette.groupCommands",
+          label: t("palette.delegateTask"),
+          sub: activeAgent.title,
+          icon: "child",
+          searchText: "delegate task worker subagent assign orchestration",
+          run: () =>
+            void import("../workbench/WorktreeTransferWizard.tsx").then((m) =>
+              m.openDelegateWizard(api, activeAgent, { fromPaneId: palettePaneId ?? undefined }),
+            ),
+        });
+      }
+      const coordId = resolveLatestCoordinationId(activeAgent, assignments);
+      if (coordId) {
+        activeConversationCommands.push({
+          id: "open-graph",
+          group: "palette.groupCommands",
+          label: t("palette.wt.graph"),
+          sub: activeAgent.title,
+          icon: "diagram",
+          searchText: "delegation graph orchestration topology coordination",
+          run: () => api.openTab(graphKey(coordId), { dest: "workbench", beside: true }),
+        });
+      }
+      const parentId = resolveParentAgentId(activeAgent, assignments);
+      if (parentId) {
+        const parentAgent = agents.find((a) => a.id === parentId);
+        activeConversationCommands.push({
+          id: "open-parent",
+          group: "palette.groupCommands",
+          label: t("orch.subagent.openParent"),
+          ...(parentAgent?.title ? { sub: parentAgent.title } : {}),
+          icon: "tree",
+          searchText: "parent agent coordinator supervisor go back",
+          run: () => api.openTab(agentKey(parentId), { dest: "workbench" }),
+        });
+      }
+    }
     const common: PaletteItem[] = [
+      ...activeConversationCommands,
       {
         group: "palette.groupCommands",
         label: t("wb.newAgent"),
@@ -676,6 +741,9 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
     hasQuery,
     palettePaneId,
     cloudAcct,
+    activeAgent,
+    activeAgentWs,
+    assignments,
   ]);
 
   const historyItems = useMemo<PaletteEntry[]>(() => {
@@ -872,6 +940,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
                   <button
                     type="button"
                     id={`${listId}-${i}`}
+                    data-cmd-id={x.id}
                     ref={i === cur ? chosen : undefined}
                     className="mi"
                     role="option"

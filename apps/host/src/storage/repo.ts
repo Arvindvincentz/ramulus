@@ -1255,6 +1255,27 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     this.db.stmt<[string]>("DELETE FROM recent_tabs WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM genui_surfaces WHERE workspace_id = ?").run(id);
     this.db.stmt<[string]>("DELETE FROM executor_bindings WHERE scope_kind = 'workspace' AND scope_id = ?").run(id);
+    // Before deleting this workspace's assignments, mark surviving downstream pending_deps assignments in sibling workspaces as blocked.
+    const doomedAsgnRows = this.parseRows<Assignment>(
+      this.db
+        .stmt<[string], DataRow>("SELECT data FROM assignments WHERE json_extract(data, '$.targetWorkspaceId') = ?")
+        .all(id),
+      "assignments",
+    );
+    if (doomedAsgnRows.length > 0) {
+      const doomedIds = new Set(doomedAsgnRows.map((a) => a.id));
+      const nowTs = Date.now();
+      for (const candidate of this.assignments()) {
+        if (doomedIds.has(candidate.id) || candidate.status !== "pending_deps") continue;
+        if (!candidate.dependsOn.some((dep) => doomedIds.has(dep))) continue;
+        this.saveAssignment({
+          ...candidate,
+          status: "blocked",
+          reason: "Upstream workspace was deleted",
+          updatedAt: nowTs,
+        });
+      }
+    }
     this.db.stmt<[string]>("DELETE FROM assignments WHERE json_extract(data, '$.targetWorkspaceId') = ?").run(id);
     this.db.stmt<[string]>("UPDATE workspaces SET origin_workspace_id = NULL WHERE origin_workspace_id = ?").run(id);
 

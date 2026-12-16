@@ -316,8 +316,19 @@ describe("New Agent memory, draft persistence, and recovery", () => {
       return el!;
     });
     fireEvent.click(suitePop.querySelector<HTMLButtonElement>('button[data-suite="parallel-fanout"]')!);
-    fireEvent.click(within(suitePop).getByRole("button", { name: "固定为工作区默认" }));
-    fireEvent.click(within(suitePop).getByRole("button", { name: "完成" }));
+    await waitFor(() => {
+      expect(document.querySelector(".pop.orch-studio-pop")).toBeNull();
+      expect(within(activeNewWrap()!).getByRole("button", { name: /协作 Suite: parallel-fanout/ })).toBeTruthy();
+    });
+    // Re-open studio to pin the selected suite as workspace default
+    fireEvent.click(within(activeNewWrap()!).getByRole("button", { name: /协作 Suite: parallel-fanout/ }));
+    const suitePop2 = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>(".pop.orch-studio-pop");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    fireEvent.click(within(suitePop2).getByRole("button", { name: "固定为工作区默认" }));
+    fireEvent.click(within(suitePop2).getByRole("button", { name: "完成" }));
 
     // Type text so next "新建 Agent" opens a parallel fresh draft -> fresh draft inherits pinned Suite!
     const editor = activeNewWrap()!.querySelector<HTMLElement>(".ProseMirror")!;

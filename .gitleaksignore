@@ -59,3 +59,12 @@
 # root-blob f5bc451641a19d63b4a4ed24f61b137740f818dc:apps/desktop/src/main/diagnostics.test.ts:github-pat:75
 # root-blob f8191cc5793c80b7e85831fb5da4a4c7647c5365:packages/workbench-ui/src/settings/accounts/AccountsPage.test.tsx:generic-api-key:543
 # root-blob fa92ecdf090e2f88387696c47908ae90c3c53ad1:packages/workbench-ui/src/pet/pet.test.tsx:generic-api-key:296
+
+# Original orchestration CLI fixture only. Six mock repository IDs and the mock loopback Host token.
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:117
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:146
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:186
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:206
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:485
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:802
+dfcde9ea480dd4d38ee8a42294349bd183e23a65:apps/cli/src/commands/agents-orchestration.test.ts:generic-api-key:1134

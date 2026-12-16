@@ -22,6 +22,7 @@ import type { McpClientPool, McpContentBlock } from "@ramulus/mcp-client";
 import { COMPUTER_ACTION_TOOL_NAME, executeComputerAction, isComputerActionReadOnlyArgs } from "./computer-tool.ts";
 import { type GeneratedImageSize, generateProviderImage } from "./providers.ts";
 import { runPythonScript } from "./python-tool.ts";
+import { executeRamulusTool, RAMULUS_ORCHESTRATION_TOOL_NAMES, RAMULUS_READ_ONLY_TOOL_NAMES } from "./ramulus-tools.ts";
 import {
   canonicalizePathSync,
   isCanonicalPathInsideRootSync,
@@ -554,6 +555,8 @@ export function engineToolKind(name: string): ToolKind {
     case "read_image":
     case "read_attachment_section":
     case "load_skill":
+    case "ramulus_context":
+    case "ramulus_wait":
       return "read";
     case "write_file":
     case "delete_file":
@@ -574,6 +577,8 @@ export function engineToolKind(name: string): ToolKind {
     case COMPUTER_ACTION_TOOL_NAME:
       return "execute";
     case "spawn_subagent":
+    case "ramulus_delegate":
+    case "ramulus_apply_dag":
       return "agent";
     default:
       return "other";
@@ -589,44 +594,50 @@ export function engineToolTitle(name: string, args: Record<string, unknown>): st
     return action ? `${name}: ${action}${coords}` : name;
   }
   const detail =
-    name === "create_genui" && typeof args.title === "string" && args.title.trim()
+    name === "ramulus_delegate" && typeof args.title === "string" && args.title.trim()
       ? args.title.trim().slice(0, 80)
-      : name === "spawn_subagent" && typeof args.title === "string" && args.title.trim()
-        ? args.title.trim().slice(0, 80)
-        : name === "spawn_subagent" && typeof args.role === "string" && args.role.trim()
-          ? args.role.trim().slice(0, 80)
-          : name === "move_file" && typeof args.source === "string" && typeof args.destination === "string"
-            ? `${args.source} -> ${args.destination}`
-            : name === "glob_files" && typeof args.pattern === "string"
-              ? args.pattern
-              : name === "load_skill" && typeof args.name === "string"
-                ? args.reference
-                  ? `${args.name}/${String(args.reference)}`
-                  : args.name
-                : name === "read_attachment_section" &&
-                    (typeof args.name === "string" || typeof args.attachment_id === "string")
-                  ? String(args.name ?? args.attachment_id)
-                  : typeof args.command === "string"
-                    ? args.command
-                    : typeof args.path === "string"
-                      ? args.path
-                      : typeof args.output_path === "string"
-                        ? args.output_path
-                        : typeof args.url === "string"
-                          ? args.url
-                          : typeof args.uri === "string"
-                            ? args.uri
-                            : typeof args.query === "string"
-                              ? args.query
-                              : typeof args.prompt === "string"
-                                ? args.prompt.slice(0, 80)
-                                : name === "run_python" && typeof args.code === "string"
-                                  ? (args.code
-                                      .split(/\r?\n/)
-                                      .map((l) => l.trim())
-                                      .find(Boolean)
-                                      ?.slice(0, 60) ?? "")
-                                  : "";
+      : name === "ramulus_report" && typeof args.status === "string" && args.status.trim()
+        ? args.status.trim()
+        : name === "ramulus_context" && typeof args.view === "string" && args.view.trim()
+          ? args.view.trim()
+          : name === "create_genui" && typeof args.title === "string" && args.title.trim()
+            ? args.title.trim().slice(0, 80)
+            : name === "spawn_subagent" && typeof args.title === "string" && args.title.trim()
+              ? args.title.trim().slice(0, 80)
+              : name === "spawn_subagent" && typeof args.role === "string" && args.role.trim()
+                ? args.role.trim().slice(0, 80)
+                : name === "move_file" && typeof args.source === "string" && typeof args.destination === "string"
+                  ? `${args.source} -> ${args.destination}`
+                  : name === "glob_files" && typeof args.pattern === "string"
+                    ? args.pattern
+                    : name === "load_skill" && typeof args.name === "string"
+                      ? args.reference
+                        ? `${args.name}/${String(args.reference)}`
+                        : args.name
+                      : name === "read_attachment_section" &&
+                          (typeof args.name === "string" || typeof args.attachment_id === "string")
+                        ? String(args.name ?? args.attachment_id)
+                        : typeof args.command === "string"
+                          ? args.command
+                          : typeof args.path === "string"
+                            ? args.path
+                            : typeof args.output_path === "string"
+                              ? args.output_path
+                              : typeof args.url === "string"
+                                ? args.url
+                                : typeof args.uri === "string"
+                                  ? args.uri
+                                  : typeof args.query === "string"
+                                    ? args.query
+                                    : typeof args.prompt === "string"
+                                      ? args.prompt.slice(0, 80)
+                                      : name === "run_python" && typeof args.code === "string"
+                                        ? (args.code
+                                            .split(/\r?\n/)
+                                            .map((l) => l.trim())
+                                            .find(Boolean)
+                                            ?.slice(0, 60) ?? "")
+                                        : "";
   return detail ? `${name}: ${detail}` : name;
 }
 
@@ -660,6 +671,7 @@ const READ_ONLY_ALLOWED_TOOLS = new Set([
   "load_skill",
   "read_attachment_section",
   "create_genui",
+  ...RAMULUS_READ_ONLY_TOOL_NAMES,
 ]);
 
 /** Returns true when a built-in/MCP tool mutates files or executes code and must be blocked in `read-only` mode. */
@@ -687,7 +699,8 @@ export function toolRequiresPermission(
     name === "spawn_subagent" ||
     name === "ask_user" ||
     name === "load_skill" ||
-    name === "read_attachment_section"
+    name === "read_attachment_section" ||
+    RAMULUS_ORCHESTRATION_TOOL_NAMES.has(name)
   ) {
     return false;
   }
@@ -1423,6 +1436,16 @@ export async function executeEngineTool(
   args: Record<string, unknown>,
   options: ExecuteEngineToolOptions,
 ): Promise<BuiltinToolResult> {
+  if (RAMULUS_ORCHESTRATION_TOOL_NAMES.has(name)) {
+    const res = await executeRamulusTool(name, args, options.env, options.signal, options.fetch);
+    return {
+      output: truncateToolText(res.output),
+      isError: res.isError,
+      exitCode: res.isError ? 1 : 0,
+      diffs: null,
+      locations: [],
+    };
+  }
   if (name === "mcp_list_resources") {
     const serverFilter = typeof args.server === "string" && args.server.trim() ? args.server.trim() : undefined;
     const resources = await options.mcpPool.listResources(serverFilter, options.signal);

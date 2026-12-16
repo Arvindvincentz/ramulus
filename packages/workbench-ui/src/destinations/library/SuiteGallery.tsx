@@ -15,19 +15,19 @@ import { ExecLogo, Icon } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { saveClientFile } from "../../platform-io.ts";
 import { useShell } from "../../shell/context.ts";
-import { rawExecutorKey } from "../../state/permissions.ts";
 import { useUi } from "../../state/ui-store.ts";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
+import { currentWs } from "../../workbench/actions.tsx";
 import { suiteShortTitle } from "../../workbench/DraftOrchPickers.tsx";
 import { localizeBuiltinSuiteMeta } from "./builtin-l10n.ts";
 import { CapabilityRoutingStrip } from "./CapabilityRoutingPage.tsx";
 import { collectResolvedSuiteProfiles, computeLocalSuitePreview, SuiteDetailSheet } from "./SuiteDetailSheet.tsx";
 import {
   CATEGORY_ICON,
-  getOrderedExternalExecutors,
   inferArchetype,
   profileDisplayTitle,
+  resolvePreviewParentExecutor,
   useHorizontalFade,
 } from "./SuiteMiniTopology.tsx";
 import { EXECUTOR_NAMES, promptPathDialog, useLibraryMutation, useLibrarySettings } from "./shared.tsx";
@@ -203,17 +203,13 @@ function SuiteCard({
   const api = useShell();
   const settings = useLibrarySettings();
   const executors = useHostTree((s) => s.executors);
-  const agents = useHostTree((s) => s.agents);
+  const composerMemory = useUi((s) => s.prefs.composer);
+  const activeWs = currentWs(api);
 
-  const parentExecutor = useMemo<ExecutorId | null>(() => {
-    const ready = getOrderedExternalExecutors(executors).find((e) => e.ready);
-    const activeExec = agents[0]?.executor;
-    const rawActive =
-      activeExec && rawExecutorKey(activeExec) !== "ramulus"
-        ? ((rawExecutorKey(activeExec) ?? activeExec) as ExecutorId)
-        : null;
-    return rawActive ?? ready?.id ?? null;
-  }, [agents, executors]);
+  const parentExecutor = useMemo<ExecutorId | null>(
+    () => resolvePreviewParentExecutor({ executors, composerMemory, workspaceId: activeWs }),
+    [activeWs, composerMemory, executors],
+  );
 
   const resolvedProfiles = useMemo(() => collectResolvedSuiteProfiles(suite, profileCatalog), [profileCatalog, suite]);
 
@@ -421,8 +417,6 @@ export function SuiteGallery({
     { staleTimeMs: 60_000, tags: ["library:profiles"], enabled: Boolean(listProfilesFn) },
   );
 
-  const builtins = useMemo(() => (res.data ?? []).filter((s) => s.source === "builtin"), [res.data]);
-
   const customPairs = useMemo(
     () =>
       customEntries
@@ -432,6 +426,12 @@ export function SuiteGallery({
         })
         .filter((x): x is { entry: LibraryEntry; suite: SuitePackage } => x !== null),
     [customEntries],
+  );
+
+  const customNameSet = useMemo(() => new Set(customPairs.map((p) => p.suite.name)), [customPairs]);
+  const builtins = useMemo(
+    () => (res.data ?? []).filter((s) => s.source === "builtin" && !customNameSet.has(s.name)),
+    [customNameSet, res.data],
   );
 
   // Reset customOnly if no custom suites remain

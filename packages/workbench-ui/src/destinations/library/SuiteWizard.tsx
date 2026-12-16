@@ -23,8 +23,7 @@ import { ExecLogo, Icon, type IconName } from "../../icons.tsx";
 import { useHostResource } from "../../model/use-host-resource.ts";
 import { draftKey } from "../../shell/api.ts";
 import { useShell } from "../../shell/context.ts";
-import { rawExecutorKey } from "../../state/permissions.ts";
-import { composerOf } from "../../state/ui-store.ts";
+import { composerOf, useUi } from "../../state/ui-store.ts";
 import { useOverlays } from "../../ui/overlays.tsx";
 import {
   WizardDone,
@@ -48,6 +47,7 @@ import {
   inferArchetype,
   profileDisplayTitle,
   ROLE_ARCHETYPES,
+  resolvePreviewParentExecutor,
   SuiteMiniTopology,
   worktreePolicyLabel,
 } from "./SuiteMiniTopology.tsx";
@@ -184,7 +184,7 @@ export function SuiteWizard({
   const settings = useLibrarySettings();
   const executorsRaw = useHostTree((s) => s.executors);
   useEnsureExecutorModels(true);
-  const agents = useHostTree((s) => s.agents);
+  const composerMemory = useUi((s) => s.prefs.composer);
   const library = useHostTree((s) => s.library);
   const mutation = useLibraryMutation(null);
   const existing = entry?.resource.kind === "suite" ? entry.resource : null;
@@ -551,15 +551,11 @@ export function SuiteWizard({
     whenToUse,
   ]);
 
-  const parentExecutor = useMemo<ExecutorId | null>(() => {
-    const ready = orderedExecutors.find((e) => e.ready);
-    const activeExec = agents[0]?.executor;
-    const rawActive =
-      activeExec && rawExecutorKey(activeExec) !== "ramulus"
-        ? ((rawExecutorKey(activeExec) ?? activeExec) as ExecutorId)
-        : null;
-    return rawActive ?? ready?.id ?? null;
-  }, [agents, orderedExecutors]);
+  const activeWs = currentWs(api);
+  const parentExecutor = useMemo<ExecutorId | null>(
+    () => resolvePreviewParentExecutor({ executors: executorsRaw, composerMemory, workspaceId: activeWs }),
+    [activeWs, composerMemory, executorsRaw],
+  );
 
   const livePreview = useMemo(
     () =>

@@ -110,11 +110,36 @@ function collectFamilyValueFlags(commands: readonly CommandDef[]): ReadonlySet<s
   return valueFlags;
 }
 
+function suggestFlag(flag: string, candidates: readonly string[]): string | null {
+  const lower = flag.toLowerCase();
+  const maxDist = lower.length >= 6 ? 3 : 2;
+  let best: { word: string; dist: number } | null = null;
+  for (const word of candidates) {
+    const dist = levenshtein(lower, word.toLowerCase());
+    if (dist <= maxDist && (!best || dist < best.dist)) best = { word, dist };
+  }
+  if (best) return best.word;
+  if (lower.length >= 3) {
+    let subBest: string | null = null;
+    for (const word of candidates) {
+      const wl = word.toLowerCase();
+      if (wl.startsWith(lower) || wl.includes(lower) || (wl.length >= 3 && lower.includes(wl))) {
+        if (!subBest || word.length < subBest.length) subBest = word;
+      }
+    }
+    if (subBest) return subBest;
+  }
+  return null;
+}
+
 function validateCommandFlags(cmd: CommandDef, parsed: ParsedArgs): void {
   if (!cmd.flags?.length) return;
   const allowed = new Set<string>(GLOBAL_FLAGS);
+  const cmdFlagNames: string[] = [];
   for (const f of cmd.flags) {
-    allowed.add(f.name.replace(/^--+/, ""));
+    const primary = f.name.replace(/^--+/, "");
+    allowed.add(primary);
+    if (primary) cmdFlagNames.push(primary);
     for (const alias of f.aliases ?? []) allowed.add(alias.replace(/^--+/, ""));
   }
   if (cmd.usage) {
@@ -122,14 +147,18 @@ function validateCommandFlags(cmd: CommandDef, parsed: ParsedArgs): void {
       if (match[1]) allowed.add(match[1]);
     }
   }
+  const cmdAllowed = [...allowed].filter((n) => !GLOBAL_FLAGS.has(n));
+  const allAllowed = [...cmdAllowed, ...GLOBAL_FLAGS];
   for (const flag of parsed.flags.keys()) {
     if (!allowed.has(flag)) {
       const full = cmd.subcommand ? `ramulus ${cmd.family} ${cmd.subcommand}` : `ramulus ${cmd.family}`;
+      const suggestion = suggestFlag(flag, cmdAllowed) ?? suggestFlag(flag, allAllowed);
+      const validList = cmdFlagNames.map((n) => `--${n}`).join(", ");
       throw new CliError({
         exitCode: EXIT_USAGE,
         code: "unknown_flag",
-        message: `Unknown flag "--${flag}" for \`${full}\`.`,
-        hint: `Run \`${full} --help\` to inspect supported flags.`,
+        message: `Unknown flag "--${flag}" for \`${full}\`.${suggestion ? ` Did you mean "--${suggestion}"?` : ""}`,
+        hint: `Valid flags: ${validList}. Run \`${full} --help\` to inspect supported flags.`,
       });
     }
   }

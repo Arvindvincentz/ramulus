@@ -396,11 +396,16 @@ function parseOpenCodeOverrides(content: string | undefined) {
   }
 }
 
+export type OpenCodePermissionPolicy = "ask" | "allow" | Record<string, "ask" | "allow" | "deny">;
+
 /**
- * Merges a top-level OpenCode `permission` policy ("ask" | "allow") into `OPENCODE_CONFIG_CONTENT`
+ * Merges a top-level OpenCode `permission` policy into `OPENCODE_CONFIG_CONTENT`
  * while preserving any staged Library instructions, skills, subagents or user JSON overrides.
  */
-export function mergeOpenCodePermissionConfig(env: NodeJS.ProcessEnv, permission: "ask" | "allow"): NodeJS.ProcessEnv {
+export function mergeOpenCodePermissionConfig(
+  env: NodeJS.ProcessEnv,
+  permission: OpenCodePermissionPolicy,
+): NodeJS.ProcessEnv {
   const overrides = parseOpenCodeOverrides(env.OPENCODE_CONFIG_CONTENT);
   overrides.permission = permission;
   return {

@@ -45,6 +45,7 @@ function sameAgentPosition(a: Agent, b: Agent) {
 function sameAssignmentPosition(a: Assignment, b: Assignment) {
   // resolveParentAgentId prefers the latest non-cancelled incoming assignment.
   return (
+    a.coordinationId === b.coordinationId &&
     a.fromAgent.agentId === b.fromAgent.agentId &&
     a.toAgent?.agentId === b.toAgent?.agentId &&
     (a.status === "cancelled") === (b.status === "cancelled")
@@ -59,13 +60,34 @@ function locateRows(agents: readonly Agent[], agentId: string, assignments: read
   const siblingParent = agent?.parentId;
   const outgoing: number[] = [];
   let assigned: Set<string> | undefined;
+  let incoming: Assignment | undefined;
   for (let i = 0; i < assignments.length; i++) {
     const row = assignments[i];
-    if (row?.fromAgent.agentId !== agentId) continue;
+    if (!row) continue;
+    if (row.toAgent?.agentId === agentId && row.status !== "cancelled") {
+      incoming = row;
+    }
+    if (row.fromAgent.agentId !== agentId) continue;
     outgoing.push(i);
     if (row.toAgent?.agentId) {
       assigned ??= new Set();
       assigned.add(row.toAgent.agentId);
+    }
+  }
+  let delegatedSiblings: Set<string> | undefined;
+  if (incoming?.coordinationId) {
+    for (let i = 0; i < assignments.length; i++) {
+      const row = assignments[i];
+      if (
+        row &&
+        row.status !== "cancelled" &&
+        row.coordinationId === incoming.coordinationId &&
+        row.fromAgent.agentId === incoming.fromAgent.agentId &&
+        row.toAgent?.agentId
+      ) {
+        delegatedSiblings ??= new Set();
+        delegatedSiblings.add(row.toAgent.agentId);
+      }
     }
   }
   let parent = -1;
@@ -83,12 +105,13 @@ function locateRows(agents: readonly Agent[], agentId: string, assignments: read
       row.parentId === agentId ||
       (forkOf && (i === forkSrc || row.forkOf === forkOf)) ||
       (siblingParent && row.parentId === siblingParent) ||
+      delegatedSiblings?.has(row.id) ||
       assigned?.has(row.id)
     ) {
       related.push(i);
     }
   }
-  return { current, parent, forkSrc, related, outgoing };
+  return { current, parent, forkSrc, related, outgoing, delegatedSiblingIds: delegatedSiblings ?? null };
 }
 
 function sameRelatedAgent(p: Agent, n: Agent | undefined): boolean {
@@ -139,6 +162,7 @@ interface Relations {
   forkSrc: Agent | undefined;
   allAgents: readonly Agent[];
   assignments: readonly Assignment[];
+  delegatedSiblingIds: ReadonlySet<string> | null;
 }
 
 export function createConversationRelationsSelector(agentId: string) {
@@ -173,9 +197,17 @@ export function createConversationRelationsSelector(agentId: string) {
       parent !== previous.parent ||
       forkSrc !== previous.forkSrc ||
       allAgents !== previous.allAgents ||
-      selected !== previous.assignments
+      selected !== previous.assignments ||
+      rows.delegatedSiblingIds !== previous.delegatedSiblingIds
     ) {
-      previous = { agent, parent, forkSrc, allAgents, assignments: selected };
+      previous = {
+        agent,
+        parent,
+        forkSrc,
+        allAgents,
+        assignments: selected,
+        delegatedSiblingIds: rows.delegatedSiblingIds,
+      };
     }
     return previous;
   };

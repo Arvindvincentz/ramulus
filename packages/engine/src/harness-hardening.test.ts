@@ -824,7 +824,7 @@ describe("@ramulus/engine deep harness hardening", () => {
       new AbortController().signal,
       async () => new Response("err", { status: 500 }),
     );
-    expect(models[0]?.efforts).toEqual(["low", "medium", "high"]);
+    expect(models[0]?.efforts).toEqual(["low", "medium", "high", "xhigh"]);
     expect(models[1]?.efforts).toEqual([]);
     expect(estimateTurnCostUsd("claude-sonnet-4-5", { inputTokens: 1000, outputTokens: 500 })).toBeGreaterThan(0);
   });
@@ -1754,7 +1754,9 @@ describe("@ramulus/engine deep harness hardening", () => {
     expect(inferModelEfforts("anthropic", "claude-3-haiku")).toEqual([]);
     expect(inferModelEfforts("gemini", "gemini-2.5-pro")).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(inferModelEfforts("gemini", "gemini-2.0-flash")).toEqual([]);
-    expect(inferModelEfforts("openai-compatible", "codex/gpt-6-luna")).toEqual(["low", "medium", "high"]);
+    expect(inferModelEfforts("openai-compatible", "codex/gpt-6-luna")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(inferModelEfforts("openai-compatible", "codex/gpt-6.1-terra")).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(inferModelEfforts("openai-compatible", "gpt-5")).toEqual(["low", "medium", "high"]);
 
     const antModels = await listProviderModels(
       {

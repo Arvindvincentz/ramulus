@@ -148,8 +148,8 @@ export class AutoResumeCoordinator {
   onTurnFinished(agentId: string, turn: Turn): void {
     if (this.closed) return;
 
-    // 1. If a recovered child finished or started cleanly, release any deferred parent coordinator.
-    if (turn.status === "completed" || turn.status === "failed") {
+    // 1. If a recovered child settled (in any terminal/non-running state), release any deferred parent coordinator.
+    if (turn.status !== "running") {
       this.releaseDeferredParentsForChild(agentId);
     }
 
@@ -236,7 +236,8 @@ export class AutoResumeCoordinator {
           !isNativeSubagent(agent) &&
           agent.autoResumeState?.status === "skipped" &&
           agent.autoResumeState.reason === "executor_unavailable" &&
-          this.executors.info(agent.executor)?.readiness.status === "ready",
+          (this.executors.info(agent.executor)?.readiness.status === "ready" ||
+            this.executors.info(agent.executor)?.readiness.status === "partial"),
       );
     if (hasReadySkipped) {
       this.scanCandidates("host_restart");
@@ -255,6 +256,7 @@ export class AutoResumeCoordinator {
     }
     this.removeFromReadyQueue(agentId);
     this.deferredParents.delete(agentId);
+    this.releaseDeferredParentsForChild(agentId);
     const ag = this.repo.agent(agentId);
     if (ag?.autoResumeState && (ag.autoResumeState.status === "scheduled" || ag.autoResumeState.status === "skipped")) {
       this.runtime.setAutoResumeState(agentId, null);
@@ -324,6 +326,7 @@ export class AutoResumeCoordinator {
           cancelled += 1;
         }
       }
+      this.releaseDeferredParentsForChild(id);
     }
     return { cancelled };
   }
@@ -377,15 +380,21 @@ export class AutoResumeCoordinator {
     // Build parent → child map from Orchestration assignments so children always recover before parents.
     const assignments = this.repo.assignments();
     const childrenByParent = new Map<string, Set<string>>();
+    const parentByChild = new Map<string, string>();
     const depthByAgent = new Map<string, number>();
 
     for (const asgn of assignments) {
+      // Skip completed historical assignments and remote-host children (never trigger local onTurnFinished).
+      if (asgn.status === "completed") continue;
       const childId = asgn.toAgent?.agentId;
-      if (!childId) continue;
+      if (!childId || asgn.toAgent?.hostId !== asgn.fromAgent.hostId) continue;
+      if (!this.repo.agent(childId)) continue;
       const parentId = asgn.fromAgent.agentId;
+      if (parentId === "operator") continue;
       const set = childrenByParent.get(parentId) ?? new Set<string>();
       set.add(childId);
       childrenByParent.set(parentId, set);
+      parentByChild.set(childId, parentId);
     }
 
     const computeDepth = (agentId: string, seen = new Set<string>()): number => {
@@ -394,7 +403,8 @@ export class AutoResumeCoordinator {
       if (seen.has(agentId)) return 0;
       seen.add(agentId);
       const ag = this.repo.agent(agentId);
-      const depth = ag?.parentId ? 1 + computeDepth(ag.parentId, seen) : 0;
+      const parentId = ag?.parentId ?? ag?.spawnedByAgentId ?? parentByChild.get(agentId) ?? null;
+      const depth = parentId ? 1 + computeDepth(parentId, seen) : 0;
       depthByAgent.set(agentId, depth);
       return depth;
     };
@@ -416,13 +426,13 @@ export class AutoResumeCoordinator {
         : [];
 
       if (recoveringChildren.length > 0 && this.hasRecoverableWork(agent)) {
-        // Defer parent coordinator until its recovering child workers are back online/settled.
-        this.deferredParents.set(agent.id, {
-          trigger: defaultTrigger,
-          childAgentIds: new Set(recoveringChildren),
-        });
+        // Defer parent coordinator only when it is actually eligible to resume.
         const plan = this.inspectAgentEligibility(agent, defaultTrigger);
         if (plan.kind === "eligible") {
+          this.deferredParents.set(agent.id, {
+            trigger: defaultTrigger,
+            childAgentIds: new Set(recoveringChildren),
+          });
           const now = this.now();
           this.persistState(agent.id, {
             rootTurnId: plan.rootTurnId,
@@ -558,7 +568,7 @@ export class AutoResumeCoordinator {
         };
       }
       const execInfo = this.executors.info(agent.executor);
-      if (!execInfo || execInfo.readiness.status !== "ready") {
+      if (!execInfo || (execInfo.readiness.status !== "ready" && execInfo.readiness.status !== "partial")) {
         return {
           kind: "skip",
           rootTurnId: heldRun.run.id,
@@ -686,7 +696,7 @@ export class AutoResumeCoordinator {
       };
     }
     const execInfo = this.executors.info(agent.executor);
-    if (!execInfo || execInfo.readiness.status !== "ready") {
+    if (!execInfo || (execInfo.readiness.status !== "ready" && execInfo.readiness.status !== "partial")) {
       return {
         kind: "skip",
         rootTurnId,
@@ -908,10 +918,12 @@ export class AutoResumeCoordinator {
     const effectiveMode = effectiveAgentAutoResumeMode(cfg, agent.autoResume);
     if (effectiveMode === "off" || agent.archived || isNativeSubagent(agent)) {
       this.runtime.setAutoResumeState(agent.id, null);
+      this.releaseDeferredParentsForChild(agent.id);
       return;
     }
-    if (this.runtime.isActive(agent.id) || this.runtime.isStarting(agent.id)) {
+    if (this.runtime.isBusyForConfig(agent.id)) {
       this.runtime.setAutoResumeState(agent.id, null);
+      this.releaseDeferredParentsForChild(agent.id);
       return;
     }
 
@@ -1016,7 +1028,7 @@ export class AutoResumeCoordinator {
             this.scheduler.resumeHeldRun(waitingHeld.run.id);
           } else {
             const pending = pendingFollowUps(this.repo.items(agent.id));
-            if (pending[0] && pending[0].action !== "compact") {
+            if (pending[0]) {
               const followCmdId = autoResumeCommandId(freshCheck.rootTurnId, freshCheck.priorAttempts + 1);
               try {
                 this.scheduler.admitAutoResume(

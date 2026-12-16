@@ -1632,6 +1632,14 @@ function HostDefaultsSections({
 
           <WizardToggleList>
             <WizardToggleRow
+              checked={defaults?.allowCrossHostDelegation ?? true}
+              disabled={saving}
+              onChange={(next) => onSave({ allowCrossHostDelegation: next })}
+              icon="server"
+              title={t("set.companion.allowCrossHost")}
+              description={t("companion.cfg.crossHostSub")}
+            />
+            <WizardToggleRow
               checked={defaults?.autoMemoryExtract ?? true}
               disabled={saving}
               onChange={(next) => onSave({ autoMemoryExtract: next })}

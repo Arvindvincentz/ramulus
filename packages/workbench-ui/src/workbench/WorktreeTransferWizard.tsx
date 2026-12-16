@@ -1,10 +1,18 @@
 // Guided `.dlg.wiz` wizards for Worktree Transfer (`worktree.transfer`) and manual Agent Delegation (`agent.delegate`).
 import "./creation-dialogs.css";
-import type { Agent, Workspace } from "@ramulus/core";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { runCommand, useHostTree } from "../host.tsx";
+import {
+  type Agent,
+  type ExecutorId,
+  type PermissionMode,
+  type ProfilePackage,
+  unscopeIdentifier,
+  type Workspace,
+} from "@ramulus/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { runCommand, useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
-import { Icon } from "../icons.tsx";
+import { ExecMark, Icon } from "../icons.tsx";
+import { useHostResource } from "../model/use-host-resource.ts";
 import type { ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
@@ -19,6 +27,14 @@ import {
 } from "../ui/Wizard.tsx";
 import { agentKey } from "./keys.ts";
 import { findWorktreeFamily } from "./model/file-navigation.ts";
+
+const PERMISSION_MODES: readonly PermissionMode[] = ["read-only", "ask", "auto", "full"];
+const PERMISSION_RANK: Record<PermissionMode, number> = {
+  "read-only": 0,
+  ask: 1,
+  auto: 2,
+  full: 3,
+};
 
 function slugifySuggestion(raw: string): string {
   const clean = raw
@@ -55,34 +71,55 @@ function WorktreeTransferModal({
     [family, sourceAgent.workspaceId],
   );
 
-  const dirtyCount = changesByWs[sourceAgent.workspaceId]?.data?.files.length ?? 0;
+  const changesEntry = changesByWs[sourceAgent.workspaceId];
+  const dirtyCount = changesEntry?.data?.files.length ?? 0;
 
   const [targetKind, setTargetKind] = useState<"new" | "existing">("new");
   const [targetWsId, setTargetWsId] = useState<string>(existingSiblings[0]?.id ?? "");
   const [branch, setBranch] = useState<string>(() => slugifySuggestion(sourceAgent.title));
   const [baseRef, setBaseRef] = useState<string>(sourceWs?.branch ?? "");
   const carryTouchedRef = useRef(Boolean(initialCarry));
+  const [dirtyCheckDone, setDirtyCheckDone] = useState<boolean>(() =>
+    Boolean(initialCarry || !api.host.loadWorkspaceChanges || changesEntry?.data !== undefined),
+  );
   const [carryChanges, setCarryChanges] = useState<"none" | "copy" | "move">(
     initialCarry ?? (dirtyCount > 0 ? "move" : "none"),
   );
-
-  // Ensure working-tree dirty state is loaded even when the right-hand Changes tab has not been opened.
-  useEffect(() => {
-    api.host.loadWorkspaceChanges?.(sourceAgent.workspaceId, { force: true, silent: true });
-  }, [api.host, sourceAgent.workspaceId]);
-
-  useEffect(() => {
-    if (!carryTouchedRef.current && dirtyCount > 0) {
-      setCarryChanges("move");
-    }
-  }, [dirtyCount]);
   const [forkMode, setForkMode] = useState<"auto" | "context_carry">("auto");
   const [initialPrompt, setInitialPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Ensure working-tree dirty state resolves before auto-selecting "move" or submitting,
+  // preventing an async flip from "none" to "move" right as the user clicks submit.
+  useEffect(() => {
+    let alive = true;
+    const loader = api.host.loadWorkspaceChanges;
+    if (!loader) {
+      setDirtyCheckDone(true);
+      return;
+    }
+    void Promise.resolve(loader(sourceAgent.workspaceId, { force: true, silent: true }))
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setDirtyCheckDone(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api.host, sourceAgent.workspaceId]);
+
+  useEffect(() => {
+    if (dirtyCheckDone && !busy && !carryTouchedRef.current && dirtyCount > 0) {
+      setCarryChanges("move");
+    }
+  }, [busy, dirtyCheckDone, dirtyCount]);
+
+  const waitingForDirtyCheck = targetKind === "new" && !dirtyCheckDone;
   const canSubmit =
-    !busy && (targetKind === "new" ? Boolean(sourceWs?.git && branch.trim().length > 0) : Boolean(targetWsId));
+    !busy &&
+    !waitingForDirtyCheck &&
+    (targetKind === "new" ? Boolean(sourceWs?.git && branch.trim().length > 0) : Boolean(targetWsId));
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -183,7 +220,11 @@ function WorktreeTransferModal({
               </label>
             </div>
 
-            {dirtyCount > 0 ? (
+            {waitingForDirtyCheck ? (
+              <div className="help" role="status">
+                {t("wt.transfer.checkingDirty")}
+              </div>
+            ) : dirtyCount > 0 ? (
               <WizardOptionGroup label={t("wt.transfer.carry", { n: dirtyCount })} layout="grid">
                 <WizardOptionCard
                   icon="check"
@@ -289,80 +330,144 @@ function DelegateAgentModal({
   close: () => void;
 }) {
   const api = useShell();
+  const hostStore = useHostStore();
   const t = useT();
   const workspaces = useHostTree((s) => s.workspaces);
   const library = useHostTree((s) => s.library);
   const host = useHostTree((s) => s.host);
+  const hostExecutors = useHostTree((s) => s.executors);
   const basePeers = useHostTree((s) => s.peerHosts);
-  const sourceHostKey = api.host.directory?.sourceForWorkspace(sourceAgent.workspaceId)?.key;
+  const sourceHost = api.host.directory?.sourceForWorkspace(sourceAgent.workspaceId);
+  const sourceHostKey = sourceHost?.key;
   const peers = (sourceHostKey ? api.host.directory?.hostState?.(sourceHostKey)?.peerHosts : undefined) ?? basePeers;
+
+  const listProfilesFn = hostStore.client.listProfiles;
+  const profilesRes = useHostResource<ProfilePackage[]>(
+    hostStore,
+    listProfilesFn ? "library:profiles" : null,
+    (signal) => (listProfilesFn ? listProfilesFn.call(hostStore.client, signal) : Promise.resolve([])),
+    { staleTimeMs: 60_000, tags: ["library:profiles"], enabled: Boolean(listProfilesFn) },
+  );
 
   const sourceWs = workspaces.find((w) => w.id === sourceAgent.workspaceId) ?? null;
   const enabledPeers = useMemo(
     () => (peers ?? []).filter((p) => p.enabled && (!p.paired || p.delegationWorkspaceIds?.length)),
     [peers],
   );
-  const localHostId = host?.id ?? sourceWs?.hostId ?? "";
+  const localHostId = sourceWs?.hostId ?? host?.id ?? "";
+  const localHostLabel = sourceHost?.name || host?.name || t("host.localService");
   const [targetHostId, setTargetHostId] = useState<string>(localHostId);
   const [recommending, setRecommending] = useState(false);
   const [recommendationNote, setRecommendationNote] = useState<string | null>(null);
   const isRemoteHostTarget = Boolean(targetHostId && localHostId && targetHostId !== localHostId);
 
-  const candidates = useMemo(() => {
-    if (!sourceWs) return [] as Workspace[];
-    if (isRemoteHostTarget) {
-      const peer = enabledPeers.find((p) => p.hostId === targetHostId);
-      const allowedSet = peer?.delegationWorkspaceIds?.length ? new Set(peer.delegationWorkspaceIds) : null;
+  const workspacesForHost = useCallback(
+    (nextHostId: string): Workspace[] => {
+      if (!sourceWs) return [];
+      const remote = Boolean(nextHostId && localHostId && nextHostId !== localHostId);
+      if (remote) {
+        const peer = enabledPeers.find((p) => p.hostId === nextHostId);
+        const allowedSet = peer?.delegationWorkspaceIds?.length ? new Set(peer.delegationWorkspaceIds) : null;
+        return workspaces.filter(
+          (w) =>
+            !w.archived &&
+            !w.unavailable &&
+            w.hostId === nextHostId &&
+            (!allowedSet || allowedSet.has(unscopeIdentifier(w.id))),
+        );
+      }
       return workspaces.filter(
         (w) =>
           !w.archived &&
           !w.unavailable &&
-          w.hostId === targetHostId &&
-          (!allowedSet || allowedSet.has(w.id.includes("~") ? w.id.slice(w.id.indexOf("~") + 1) : w.id)),
+          w.hostId === sourceWs.hostId &&
+          (w.projectId === sourceWs.projectId || (sourceWs.git?.repoKey && w.git?.repoKey === sourceWs.git.repoKey)),
       );
-    }
-    return workspaces.filter(
-      (w) =>
-        !w.archived &&
-        !w.unavailable &&
-        w.hostId === sourceWs.hostId &&
-        (w.projectId === sourceWs.projectId || (sourceWs.git?.repoKey && w.git?.repoKey === sourceWs.git.repoKey)),
-    );
-  }, [enabledPeers, isRemoteHostTarget, sourceWs, targetHostId, workspaces]);
+    },
+    [enabledPeers, localHostId, sourceWs, workspaces],
+  );
+
+  const candidates = useMemo(() => workspacesForHost(targetHostId), [targetHostId, workspacesForHost]);
 
   const profiles = useMemo(() => {
-    const out: Array<{ name: string; desc?: string }> = [];
+    const byName = new Map<string, { name: string; desc?: string }>();
+    for (const builtin of profilesRes.data ?? []) {
+      byName.set(builtin.name, {
+        name: builtin.name,
+        ...(builtin.description ? { desc: builtin.description } : {}),
+      });
+    }
     for (const e of library) {
       if (!e.disabled && e.resource.kind === "profile") {
-        out.push({
+        byName.set(e.resource.name, {
           name: e.resource.name,
-          ...("description" in e.resource && typeof e.resource.description === "string"
+          ...("description" in e.resource && typeof e.resource.description === "string" && e.resource.description
             ? { desc: e.resource.description }
             : {}),
         });
       }
     }
-    return out;
-  }, [library]);
+    return [...byName.values()];
+  }, [library, profilesRes.data]);
 
   const [targetWsId, setTargetWsId] = useState(sourceAgent.workspaceId);
+  const [wsFilter, setWsFilter] = useState("");
+  const [profileFilter, setProfileFilter] = useState("");
   const [createWt, setCreateWt] = useState(false);
   const [branch, setBranch] = useState(() => slugifySuggestion("task"));
   const [profile, setProfile] = useState<string>("");
+  const [executorId, setExecutorId] = useState<string>("");
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(sourceAgent.permissionMode);
   const [title, setTitle] = useState("");
   const [objective, setObjective] = useState("");
   const [gate, setGate] = useState<"auto" | "human">("auto");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const selectedWs = candidates.find((w) => w.id === targetWsId) ?? candidates[0] ?? sourceWs;
-  const effectiveTargetWsId = selectedWs?.id ?? targetWsId;
+  const selectedWs =
+    candidates.find((w) => w.id === targetWsId) ?? candidates[0] ?? (isRemoteHostTarget ? null : sourceWs);
+  const effectiveTargetWsId = selectedWs?.id ?? "";
   const rawTargetWsId =
-    isRemoteHostTarget && effectiveTargetWsId.includes("~")
-      ? effectiveTargetWsId.slice(effectiveTargetWsId.indexOf("~") + 1)
-      : effectiveTargetWsId;
+    isRemoteHostTarget && effectiveTargetWsId ? unscopeIdentifier(effectiveTargetWsId) : effectiveTargetWsId;
   const canCreateWt = Boolean(selectedWs?.git);
-  const canSubmit = !busy && objective.trim().length > 0 && (!createWt || branch.trim().length > 0);
+  const noRemoteWorkspaces = isRemoteHostTarget && candidates.length === 0;
+
+  const readyExecutors = useMemo(() => {
+    const raw =
+      (effectiveTargetWsId ? api.host.executorsForWorkspace?.(effectiveTargetWsId) : undefined) ??
+      api.host.executorsForWorkspace?.(sourceAgent.workspaceId) ??
+      hostExecutors;
+    return raw.filter(
+      (e) =>
+        e.id !== "builtin" &&
+        e.id !== "builtin-agent" &&
+        (e.readiness.status === "ready" || e.readiness.status === "partial"),
+    );
+  }, [api.host, effectiveTargetWsId, hostExecutors, sourceAgent.workspaceId]);
+
+  const allowedPermissionModes = useMemo(() => {
+    const parentRank = PERMISSION_RANK[sourceAgent.permissionMode] ?? PERMISSION_RANK.auto;
+    return PERMISSION_MODES.filter((mode) => PERMISSION_RANK[mode] <= parentRank);
+  }, [sourceAgent.permissionMode]);
+
+  const filteredCandidates = useMemo(() => {
+    const q = wsFilter.trim().toLowerCase();
+    if (!q) return candidates;
+    return candidates.filter((w) => `${w.name} ${w.branch ?? ""} ${w.path}`.toLowerCase().includes(q));
+  }, [candidates, wsFilter]);
+
+  const filteredProfiles = useMemo(() => {
+    const q = profileFilter.trim().toLowerCase();
+    if (!q) return profiles;
+    return profiles.filter((p) => `${p.name} ${p.desc ?? ""}`.toLowerCase().includes(q));
+  }, [profileFilter, profiles]);
+
+  const canSubmit =
+    !busy &&
+    !noRemoteWorkspaces &&
+    Boolean(rawTargetWsId) &&
+    objective.trim().length > 0 &&
+    (!createWt || !canCreateWt || branch.trim().length > 0);
 
   const autoPickBestHost = async () => {
     if (recommending || !api.host.client.schedulingRecommend) return;
@@ -370,13 +475,13 @@ function DelegateAgentModal({
     setRecommendationNote(null);
     try {
       const rec = await api.host.client.schedulingRecommend({
-        executor: sourceAgent.executor,
+        executor: (executorId || sourceAgent.executor) as ExecutorId,
         workspaceId: sourceAgent.workspaceId,
         allowedPeerHostIds: enabledPeers.map((p) => p.hostId),
       });
       setTargetHostId(rec.hostId);
-      const nextWs = workspaces.find((w) => !w.archived && !w.unavailable && w.hostId === rec.hostId);
-      if (nextWs) setTargetWsId(nextWs.id);
+      const nextCandidates = workspacesForHost(rec.hostId);
+      setTargetWsId(nextCandidates[0]?.id ?? "");
       setRecommendationNote(
         t("orch.crossHost.recommendedHost", {
           host: rec.hostName,
@@ -414,10 +519,10 @@ function DelegateAgentModal({
         : {}),
       title: effectiveTitle,
       profile: profile || null,
-      executor: sourceAgent.executor,
-      model: sourceAgent.model,
-      effort: sourceAgent.effort,
-      permissionMode: sourceAgent.permissionMode,
+      ...(executorId ? { executor: executorId as ExecutorId } : {}),
+      model: null,
+      effort: null,
+      permissionMode,
       dependsOn: [],
       gate,
       context: {
@@ -476,12 +581,13 @@ function DelegateAgentModal({
               <WizardOptionCard
                 compact
                 icon="monitor"
-                title={host?.name || t("host.localService")}
+                title={localHostLabel}
                 description={t("create.ws.hostLocal")}
                 selected={!isRemoteHostTarget}
                 onSelect={() => {
                   setTargetHostId(localHostId);
                   setTargetWsId(sourceAgent.workspaceId);
+                  setWsFilter("");
                 }}
               />
               {enabledPeers.map((peer) => {
@@ -503,10 +609,9 @@ function DelegateAgentModal({
                     selected={targetHostId === peer.hostId}
                     onSelect={() => {
                       setTargetHostId(peer.hostId);
-                      const firstPeerWs = workspaces.find(
-                        (w) => !w.archived && !w.unavailable && w.hostId === peer.hostId,
-                      );
-                      if (firstPeerWs) setTargetWsId(firstPeerWs.id);
+                      const peerCandidates = workspacesForHost(peer.hostId);
+                      setTargetWsId(peerCandidates[0]?.id ?? "");
+                      setWsFilter("");
                     }}
                   />
                 );
@@ -516,21 +621,38 @@ function DelegateAgentModal({
           </div>
         ) : null}
 
-        {candidates.length > 1 ? (
-          <div className="wiz-scroll wiz-ws-grid-scroll">
-            <WizardOptionGroup label={t("orch.delegateWiz.target")} layout="grid">
-              {candidates.slice(0, 8).map((w) => (
-                <WizardOptionCard
-                  key={w.id}
-                  compact
-                  leading={<WorkspaceAvatar workspace={w} size="sm" />}
-                  title={w.branch || w.name}
-                  description={w.id === sourceAgent.workspaceId ? t("draft.wt.current") : w.name}
-                  selected={effectiveTargetWsId === w.id}
-                  onSelect={() => setTargetWsId(w.id)}
-                />
-              ))}
-            </WizardOptionGroup>
+        {noRemoteWorkspaces ? (
+          <div className="wiz-err" role="status">
+            <Icon name="info" cls="sm" />
+            <span>{t("orch.delegateWiz.noRemoteWorkspaces")}</span>
+          </div>
+        ) : candidates.length > 1 ? (
+          <div className="field">
+            {candidates.length > 8 ? (
+              <input
+                type="search"
+                className="input"
+                value={wsFilter}
+                placeholder={t("orch.delegateWiz.filterWorkspaces")}
+                aria-label={t("orch.delegateWiz.filterWorkspaces")}
+                onChange={(e) => setWsFilter(e.currentTarget.value)}
+              />
+            ) : null}
+            <div className="wiz-scroll wiz-ws-grid-scroll">
+              <WizardOptionGroup label={t("orch.delegateWiz.target")} layout="grid">
+                {filteredCandidates.map((w) => (
+                  <WizardOptionCard
+                    key={w.id}
+                    compact
+                    leading={<WorkspaceAvatar workspace={w} size="sm" />}
+                    title={w.branch || w.name}
+                    description={w.id === sourceAgent.workspaceId ? t("draft.wt.current") : w.name}
+                    selected={effectiveTargetWsId === w.id}
+                    onSelect={() => setTargetWsId(w.id)}
+                  />
+                ))}
+              </WizardOptionGroup>
+            </div>
           </div>
         ) : null}
 
@@ -582,21 +704,75 @@ function DelegateAgentModal({
         </label>
 
         {profiles.length > 0 ? (
-          <WizardOptionGroup label={t("orch.delegateWiz.profile")} layout="grid">
+          <div className="field">
+            {profiles.length > 8 ? (
+              <input
+                type="search"
+                className="input"
+                value={profileFilter}
+                placeholder={t("orch.delegateWiz.filterProfiles")}
+                aria-label={t("orch.delegateWiz.filterProfiles")}
+                onChange={(e) => setProfileFilter(e.currentTarget.value)}
+              />
+            ) : null}
+            <div className="wiz-scroll wiz-ws-grid-scroll">
+              <WizardOptionGroup label={t("orch.delegateWiz.profile")} layout="grid">
+                {!profileFilter.trim() ? (
+                  <WizardOptionCard
+                    icon="agent"
+                    title={t("orch.delegateWiz.profileDefault")}
+                    selected={profile === ""}
+                    onSelect={() => setProfile("")}
+                  />
+                ) : null}
+                {filteredProfiles.map((p) => (
+                  <WizardOptionCard
+                    key={p.name}
+                    icon="sparkles"
+                    title={p.name}
+                    description={p.desc}
+                    selected={profile === p.name}
+                    onSelect={() => setProfile(p.name)}
+                  />
+                ))}
+              </WizardOptionGroup>
+            </div>
+          </div>
+        ) : null}
+
+        {readyExecutors.length > 0 ? (
+          <WizardOptionGroup label={t("orch.delegateWiz.executor")} layout="grid">
             <WizardOptionCard
-              icon="agent"
-              title={t("orch.delegateWiz.profileDefault")}
-              selected={profile === ""}
-              onSelect={() => setProfile("")}
+              compact
+              icon="sparkles"
+              title={t("orch.delegateWiz.executorAuto")}
+              description={t("orch.delegateWiz.executorAutoDesc")}
+              selected={executorId === ""}
+              onSelect={() => setExecutorId("")}
             />
-            {profiles.slice(0, 5).map((p) => (
+            {readyExecutors.map((ex) => (
               <WizardOptionCard
-                key={p.name}
-                icon="sparkles"
-                title={p.name}
-                description={p.desc}
-                selected={profile === p.name}
-                onSelect={() => setProfile(p.name)}
+                key={ex.id}
+                compact
+                leading={<ExecMark executor={ex.id} />}
+                title={ex.name}
+                selected={executorId === ex.id}
+                onSelect={() => setExecutorId(ex.id)}
+              />
+            ))}
+          </WizardOptionGroup>
+        ) : null}
+
+        {allowedPermissionModes.length > 1 ? (
+          <WizardOptionGroup label={t("orch.delegateWiz.permission")} layout="grid">
+            {allowedPermissionModes.map((mode) => (
+              <WizardOptionCard
+                key={mode}
+                compact
+                icon={mode === "read-only" ? "lock" : mode === "full" ? "bolt" : "shield"}
+                title={t(`perm.${mode}` as "perm.auto")}
+                selected={permissionMode === mode}
+                onSelect={() => setPermissionMode(mode)}
               />
             ))}
           </WizardOptionGroup>

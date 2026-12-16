@@ -2433,6 +2433,7 @@ it("routes cross-Host agent.delegate by fromAgentId, handles per-node targetHost
         nativeRef: null,
         coordinationId: "coord-1",
         assignmentId: "asgn-0",
+        spawnedByAgentId: "a-root-origin",
         createdAt: 1,
         updatedAt: 1,
       },
@@ -2555,9 +2556,12 @@ it("routes cross-Host agent.delegate by fromAgentId, handles per-node targetHost
   expect(localWt.originWorkspaceId).toBe(localMain.id);
   expect(coord.coordinationId).toContain("~coord-1");
   expect(coord.assignmentId).toContain("~asgn-0");
+  expect(coord.spawnedByAgentId).toBe(`${localMain.id.split("~")[0]}~a-root-origin`);
 
   // 2. Cross-Host agent.delegate routes to local Host (owner of fromAgentId), unscopes remote targetWorkspaceId,
-  // and scopes returned receipt.result.agentId under targetHostId's source prefix!
+  // unscopes context.refs (file/diff/report/agentRef), and scopes returned receipt.result.agentId under targetHostId's source prefix!
+  const localSrcPrefix = localMain.id.split("~")[0]!;
+  const remoteSrcPrefix = remoteWs.id.split("~")[0]!;
   const delReceipt = await store.command("agent.delegate", {
     fromAgentId: coord.id,
     targetWorkspaceId: remoteWs.id,
@@ -2570,7 +2574,28 @@ it("routes cross-Host agent.delegate by fromAgentId, handles per-node targetHost
     permissionMode: "auto",
     dependsOn: [],
     gate: "auto",
-    context: { objective: "Build", background: "", decisions: [], constraints: [], acceptanceCriteria: [], refs: [] },
+    context: {
+      objective: "Build",
+      background: "",
+      decisions: [],
+      constraints: [],
+      acceptanceCriteria: [],
+      refs: [
+        { kind: "file", workspaceId: remoteWs.id, path: "src/app.ts" },
+        { kind: "diff", baseWorkspaceId: localMain.id, targetWorkspaceId: localWt.id },
+        { kind: "report", assignmentId: `${localSrcPrefix}~asgn-prev`, reportId: `${localSrcPrefix}~rep-prev` },
+        {
+          kind: "agent",
+          agentRef: {
+            hostId: "host-remote-x",
+            dataEpoch: "e-rem",
+            agentId: `${remoteSrcPrefix}~a-peer-prev`,
+            workspaceId: remoteWs.id,
+          },
+          summary: "Prior peer run",
+        },
+      ],
+    },
     mentions: [],
   });
   expect(delReceipt.status).toBe("accepted");
@@ -2581,8 +2606,19 @@ it("routes cross-Host agent.delegate by fromAgentId, handles per-node targetHost
     fromAgentId: "a-coord",
     targetWorkspaceId: "w-remote",
     targetHostId: "host-remote-x",
+    context: {
+      refs: [
+        { kind: "file", workspaceId: "w-remote", path: "src/app.ts" },
+        { kind: "diff", baseWorkspaceId: "w-main", targetWorkspaceId: "w-wt" },
+        { kind: "report", assignmentId: "asgn-prev", reportId: "rep-prev" },
+        {
+          kind: "agent",
+          agentRef: { hostId: "host-remote-x", dataEpoch: "e-rem", agentId: "a-peer-prev", workspaceId: "w-remote" },
+          summary: "Prior peer run",
+        },
+      ],
+    },
   });
-  const remoteSrcPrefix = remoteWs.id.split("~")[0]!;
   expect(delReceipt.result?.agentId).toBe(`${remoteSrcPrefix}~a-remote-worker`);
   expect(delReceipt.result?.assignmentId).toContain("~asgn-1");
 
@@ -2629,7 +2665,10 @@ it("routes cross-Host agent.delegate by fromAgentId, handles per-node targetHost
           decisions: [],
           constraints: [],
           acceptanceCriteria: [],
-          refs: [],
+          refs: [
+            { kind: "file", workspaceId: remoteWs.id, path: "README.md" },
+            { kind: "report", assignmentId: `${localSrcPrefix}~asgn-0`, reportId: `${localSrcPrefix}~rep-0` },
+          ],
         },
         mentions: [],
       },
@@ -2640,6 +2679,12 @@ it("routes cross-Host agent.delegate by fromAgentId, handles per-node targetHost
   expect((localCommands[1]?.nodes as Array<Record<string, unknown>> | undefined)?.[1]).toMatchObject({
     targetWorkspaceId: "w-remote",
     targetHostId: "host-remote-x",
+    context: {
+      refs: [
+        { kind: "file", workspaceId: "w-remote", path: "README.md" },
+        { kind: "report", assignmentId: "asgn-0", reportId: "rep-0" },
+      ],
+    },
   });
 
   // 4. Unpaired peerHost targetHostId does NOT get fabricated with local Host prefix!

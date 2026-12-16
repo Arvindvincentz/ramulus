@@ -484,7 +484,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     const outgoing = new Map<string, Assignment[]>();
     const incoming = new Map<string, Assignment>();
     for (const assignment of assignments ?? []) {
-      if (assignment.scope === "same-workspace") continue;
+      if (assignment.scope === "same-workspace" || assignment.status === "cancelled") continue;
       const from = assignment.fromAgent.agentId;
       const list = outgoing.get(from);
       if (list) list.push(assignment);

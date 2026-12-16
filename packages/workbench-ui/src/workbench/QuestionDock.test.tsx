@@ -330,4 +330,97 @@ describe("QuestionDock", () => {
     expect(screen.getAllByText("清理策略")).toHaveLength(1);
     expect(screen.getAllByText("验证范围")).toHaveLength(1);
   });
+
+  it("recovers busy state on rejected submit, scopes collapse per requestId, routes URL links through onLink, and scrolls pending question in overview mode", async () => {
+    const onAnswer = vi.fn().mockRejectedValueOnce(new Error("Host timeout")).mockResolvedValueOnce(null);
+    const onLink = vi.fn();
+    const item1 = makeQuestionItem(
+      [
+        {
+          id: "q-url",
+          header: null,
+          prompt: "Open OAuth link?",
+          options: [
+            { label: "Done", description: null },
+            { label: "Cancel", description: null },
+          ],
+          multiSelect: false,
+          allowOther: false,
+          fieldKind: "url",
+          url: "https://example.com/auth",
+          required: true,
+        },
+        {
+          id: "q-two",
+          header: null,
+          prompt: "Target region?",
+          options: [{ label: "US", description: null }],
+          multiSelect: false,
+          allowOther: false,
+          required: true,
+        },
+      ],
+      "req-a",
+    );
+
+    const ui = createUiStore(null);
+    const api = { ui } as unknown as ShellApi;
+    const renderWithReq = (item: ItemOf<"question">) => (
+      <I18nProvider i18n={createI18n("en")}>
+        <UiContext.Provider value={ui}>
+          <ShellContext.Provider value={api}>
+            <QuestionDock target="a-test" item={item} onAnswer={onAnswer} onLink={onLink} />
+          </ShellContext.Provider>
+        </UiContext.Provider>
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderWithReq(item1));
+
+    // URL link avoids raw target="_blank" and delegates click through shell onLink.
+    const link = screen.getByRole("link", { name: /https:\/\/example\.com\/auth/ }) as HTMLAnchorElement;
+    expect(link.getAttribute("target")).toBeNull();
+    fireEvent.click(link);
+    expect(onLink).toHaveBeenCalledWith("https://example.com/auth");
+
+    // In overview ("all") mode, clicking pending status scrolls the first unanswered required section into view.
+    fireEvent.click(screen.getByRole("button", { name: /Show all/ }));
+    const scrollSpy = vi.fn();
+    const firstSection = document.querySelector<HTMLElement>(".qdock-section")!;
+    firstSection.scrollIntoView = scrollSpy;
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".qdock-status.is-pending")!);
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+    // Rejected onAnswer must unlock busy state via try/finally and surface the error.
+    fireEvent.click(screen.getByRole("radio", { name: "Done" }));
+    fireEvent.click(screen.getByRole("radio", { name: "US" }));
+    const submitBtn = screen.getByRole("button", { name: /Submit/ }) as HTMLButtonElement;
+    await act(async () => {
+      fireEvent.click(submitBtn);
+    });
+    expect(submitBtn.disabled).toBe(false);
+    expect(screen.getByRole("alert").textContent).toMatch(/timed out/i);
+
+    // Collapsing req-a must NOT keep a new req-b collapsed.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse question" }));
+    expect(document.querySelector('.qdock[data-collapsed="true"]')).not.toBeNull();
+
+    const item2 = makeQuestionItem(
+      [
+        {
+          id: "q-next",
+          header: null,
+          prompt: "Brand new question?",
+          options: [{ label: "Yes", description: null }],
+          multiSelect: false,
+          allowOther: false,
+          required: true,
+        },
+      ],
+      "req-b",
+    );
+    rerender(renderWithReq(item2));
+    expect(document.querySelector('.qdock[data-collapsed="true"]')).toBeNull();
+    expect(screen.getByText("Brand new question?")).toBeTruthy();
+  });
 });

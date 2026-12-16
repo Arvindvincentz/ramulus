@@ -35,7 +35,7 @@ import { formatUserError } from "../errors.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { runCommand, useConversation, useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
-import { Icon, ProviderLogo } from "../icons.tsx";
+import { ExecMark, Icon, ProviderLogo } from "../icons.tsx";
 import { permissionHostKey, rememberHostPermission } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useWorkspaceFiles, WorkspaceFileLookupContext, workspaceReferencePaths } from "../model/workspace-files.ts";
@@ -663,7 +663,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const hasSnapshot = useVisibleHostTree((s) => s.host !== null);
   const host = useVisibleHostTree((s) => s.host);
   const selectRelations = useMemo(() => createConversationRelationsSelector(agentId), [agentId]);
-  const { agent, parent, forkSrc, assignments, allAgents } = useVisibleHostTree(selectRelations);
+  const { agent, parent, forkSrc, assignments, allAgents, delegatedSiblingIds } = useVisibleHostTree(selectRelations);
+  const [workerCursor, setWorkerCursor] = useState(0);
+  const [approvingGateId, setApprovingGateId] = useState<string | null>(null);
   const agentExists = agent !== undefined;
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
@@ -738,19 +740,25 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       summary: string;
       agentId: string | null;
       assignmentId: string | null;
+      coordinationId: string | null;
       isGate: boolean;
+      isGraphConfirm: boolean;
     }> = [];
     const seen = new Set<string>();
     const relatedById = assignments.length ? new Map(allAgents.map((a) => [a.id, a])) : null;
     for (const asgn of assignments) {
       if (asgn.status === "pending_gate") {
+        // Staged confirm-graph drafts already surface a dedicated Confirm & run CTA in their thread card & Graph bar.
+        if (asgn.graphConfirmGate) continue;
         out.push({
           key: `gate:${asgn.id}`,
           title: asgn.title,
           summary: asgn.blockerDetail?.summary || t("orch.status.pending_gate"),
           agentId: asgn.toAgent?.agentId ?? null,
           assignmentId: asgn.id,
+          coordinationId: asgn.coordinationId,
           isGate: true,
+          isGraphConfirm: false,
         });
         continue;
       }
@@ -764,7 +772,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             asgn.blockerDetail?.summary || (child.attention === "approval" ? t("attn.approval") : t("attn.question")),
           agentId: child.id,
           assignmentId: asgn.id,
+          coordinationId: asgn.coordinationId,
           isGate: false,
+          isGraphConfirm: false,
         });
       }
     }
@@ -777,7 +787,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           summary: child.attention === "approval" ? t("attn.approval") : t("attn.question"),
           agentId: child.id,
           assignmentId: child.assignmentId ?? null,
+          coordinationId: child.coordinationId ?? null,
           isGate: false,
+          isGraphConfirm: false,
         });
       }
     }
@@ -1650,13 +1662,15 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     [agentId, hidden, mobile],
   );
   const eagerPrewarm = canPrewarm && isLocalConvHost && !mobile;
+  const warmExecutor = agent?.executor ?? "";
+  const warmNativeId = agent?.nativeRef?.nativeId ?? "";
   useEffect(() => {
-    if (!eagerPrewarm) return;
+    if (!eagerPrewarm || !warmExecutor || !warmNativeId) return;
     const timer = setTimeout(() => {
       api.host.warmAgent?.(agentId);
     }, 180);
     return () => clearTimeout(timer);
-  }, [agentId, api.host, eagerPrewarm]);
+  }, [agentId, api.host, eagerPrewarm, warmExecutor, warmNativeId]);
   const unresolvedRun = useVisibleHostTree((s) =>
     s.runs.find((run) => run.agentId === agentId && run.status === "unknown" && run.releasedAt === null),
   );
@@ -3369,6 +3383,14 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               });
               if (r.error) api.overlays.toast(r.error, { kind: "err" });
             },
+            answerChildQuestion: async (childAgentId, requestId, answers) => {
+              const r = await runCommand(api.host, "agent.answer", {
+                agentId: childAgentId,
+                requestId,
+                answer: { kind: "question", answers },
+              });
+              if (r.error) api.overlays.toast(r.error, { kind: "err" });
+            },
             trustBootstrap: async (targetWsId, setupCommand, checksum) => {
               const r = await runCommand(api.host, "worktree.bootstrap.trust", {
                 workspaceId: targetWsId,
@@ -3385,13 +3407,24 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               if (r.error) api.overlays.toast(r.error, { kind: "err" });
               else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
             },
-            cancelAssignment: async (assignmentId) => {
-              const r = await runCommand(api.host, "assignment.cancel", { assignmentId, cascade: false });
+            launchGraph: async (coordinationId) => {
+              const r = await runCommand(api.host, "assignment.launchGraph", { coordinationId });
+              if (r.error) api.overlays.toast(r.error, { kind: "err" });
+              else api.overlays.toast(t("orch.graphLaunched"), { kind: "ok" });
+            },
+            cancelAssignment: async (assignmentId, opts) => {
+              const r = await runCommand(api.host, "assignment.cancel", {
+                assignmentId,
+                cascade: Boolean(opts?.cascade),
+              });
               if (r.error) api.overlays.toast(r.error, { kind: "err" });
               else api.overlays.toast(t("orch.cancelledTask"), { kind: "ok" });
             },
-            retryAssignment: async (assignmentId) => {
-              const r = await runCommand(api.host, "assignment.retry", { assignmentId });
+            retryAssignment: async (assignmentId, opts) => {
+              const r = await runCommand(api.host, "assignment.retry", {
+                assignmentId,
+                ...(opts?.executor ? { executor: opts.executor } : {}),
+              });
               if (r.error) api.overlays.toast(r.error, { kind: "err" });
               else api.overlays.toast(t("orch.retried"), { kind: "ok" });
             },
@@ -3402,8 +3435,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             },
             replyCrossQuestion: async (questionId, reply) => {
               const r = await runCommand(api.host, "agent.reply", { questionId, reply });
-              if (r.error) api.overlays.toast(r.error, { kind: "err" });
-              else api.overlays.toast(t("orch.replied"), { kind: "ok" });
+              if (r.error) {
+                api.overlays.toast(r.error, { kind: "err" });
+                return false;
+              }
+              api.overlays.toast(t("orch.replied"), { kind: "ok" });
+              return true;
             },
             reconcileWorktreeOp: async (operationId) => {
               const r = await runCommand(api.host, "worktree.reconcile", { operationId });
@@ -3557,16 +3594,29 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     : hasUnknownTurn
       ? t("composer.exec.unknownReason")
       : undefined;
-  const resumableExecutors = useMemo(() => {
+  const { resumableExecutors, resumableSessionDeltas } = useMemo(() => {
     const list = agent?.nativeSessions;
-    if (!list || list.length === 0) return undefined;
-    const set = new Set<string>();
-    for (const s of list) {
-      if (s.resumable !== false) set.add(s.executor);
+    if (!list || list.length === 0) {
+      return { resumableExecutors: undefined, resumableSessionDeltas: undefined };
     }
-    return set.size > 0 ? set : undefined;
-  }, [agent?.nativeSessions]);
+    const set = new Set<string>();
+    const deltas = new Map<string, number>();
+    const latestTurnIdx = (conv?.turns ?? []).reduce((max, turn) => (turn.index > max ? turn.index : max), 0);
+    for (const s of list) {
+      if (s.resumable !== false) {
+        set.add(s.executor);
+        if (latestTurnIdx > 0) {
+          deltas.set(s.executor, Math.max(0, latestTurnIdx - (s.lastSyncedTurnIndex ?? 0)));
+        }
+      }
+    }
+    return {
+      resumableExecutors: set.size > 0 ? set : undefined,
+      resumableSessionDeltas: deltas.size > 0 ? deltas : undefined,
+    };
+  }, [agent?.nativeSessions, conv?.turns]);
   const revertExecutor = agent?.pendingExecutorSwitch?.fromExecutor ?? null;
+  const [stagedSwitchBusy, setStagedSwitchBusy] = useState<"skip" | "revert" | null>(null);
   const hostStore = useHostStore();
   const library = useVisibleHostTree((s) => s.library);
   const librarySettings = useVisibleHostTree((s) => s.librarySettings);
@@ -3574,11 +3624,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const [orchBusy, setOrchBusy] = useState(false);
   const [builtinsBusy, setBuiltinsBusy] = useState(false);
   const priorPermBeforeReadOnlyProfileRef = useRef<PermissionMode | null>(null);
-  const prevOrchAgentIdRef = useRef(agentId);
-  if (prevOrchAgentIdRef.current !== agentId) {
-    prevOrchAgentIdRef.current = agentId;
+  useEffect(() => {
+    void agentId;
     priorPermBeforeReadOnlyProfileRef.current = null;
-  }
+    setWorkerCursor(0);
+    setApprovingGateId(null);
+  }, [agentId]);
   const hasActiveOrch = Boolean(agent?.suite || agent?.profile);
   const loadOrchCatalogs = Boolean(!hidden && agent?.nativeSubagent == null && (orchCatalogRequested || hasActiveOrch));
   const listSuites = hostStore.client.listSuites;
@@ -3668,18 +3719,41 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   );
 
   const isNativeSubagent = Boolean(agent?.nativeSubagent);
-  const nativeSiblings = useMemo(() => {
-    if (!isNativeSubagent || !agent?.parentId) return [];
+  const navSiblings = useMemo(() => {
+    if (!agent) return [];
+    if (isNativeSubagent) {
+      if (!agent.parentId) return [];
+      return allAgents
+        .filter((a) => !a.archived && a.parentId === agent.parentId && Boolean(a.nativeSubagent))
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    }
+    const hasParentGroup = Boolean(agent.parentId);
+    const hasDelegatedGroup = Boolean(delegatedSiblingIds && delegatedSiblingIds.size >= 2);
+    if (!hasParentGroup && !hasDelegatedGroup) return [];
     return allAgents
-      .filter((a) => !a.archived && a.parentId === agent.parentId && Boolean(a.nativeSubagent))
+      .filter(
+        (a) =>
+          !a.archived &&
+          !a.nativeSubagent &&
+          ((hasParentGroup && a.parentId === agent.parentId) || Boolean(delegatedSiblingIds?.has(a.id))),
+      )
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  }, [allAgents, agent?.parentId, isNativeSubagent]);
-  const nativeSiblingIdx = nativeSiblings.length >= 2 ? nativeSiblings.findIndex((a) => a.id === agent?.id) : -1;
-  const prevNativeSibling = nativeSiblingIdx > 0 ? (nativeSiblings[nativeSiblingIdx - 1] ?? null) : null;
-  const nextNativeSibling =
-    nativeSiblingIdx >= 0 && nativeSiblingIdx < nativeSiblings.length - 1
-      ? (nativeSiblings[nativeSiblingIdx + 1] ?? null)
-      : null;
+  }, [agent, allAgents, delegatedSiblingIds, isNativeSubagent]);
+  const navSiblingIdx = navSiblings.length >= 2 ? navSiblings.findIndex((a) => a.id === agent?.id) : -1;
+  const prevNavSibling = navSiblingIdx > 0 ? (navSiblings[navSiblingIdx - 1] ?? null) : null;
+  const nextNavSibling =
+    navSiblingIdx >= 0 && navSiblingIdx < navSiblings.length - 1 ? (navSiblings[navSiblingIdx + 1] ?? null) : null;
+  const navigateToSibling = useCallback(
+    (sibling: Agent | null, newTab: boolean) => {
+      if (!sibling) return;
+      if (newTab) {
+        api.openTab(agentKey(sibling.id), { dest: "workbench" });
+      } else {
+        api.replaceKey(agentKey(agentId), agentKey(sibling.id));
+      }
+    },
+    [agentId, api],
+  );
   const submitManualContinue = useCallback(() => {
     if (continuingRef.current) return;
     continuingRef.current = true;
@@ -4334,6 +4408,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           ...(cur.fast !== undefined ? { fast: cur.fast } : {}),
           suite: next.suite,
           profile: next.profile,
+          ...(next.graphLaunchMode ? { graphLaunchMode: next.graphLaunchMode } : {}),
         });
         const outcome = configureOutcomeFromCommand(res);
         if (outcome.error) {
@@ -4342,7 +4417,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           return outcome.error;
         }
         const deferred = outcome.orchestrationEffect === "deferred_to_next_turn";
-        if (next.suite === null && next.profile === null) {
+        if (next.suite === null && next.profile === null && (next.graphLaunchMode ?? "direct") === "direct") {
           api.overlays.toast(t(deferred ? "conv.orch.resetDefaultNextTurn" : "conv.orch.resetDefault"), {
             kind: deferred ? "info" : "ok",
           });
@@ -4416,10 +4491,12 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     }),
     [agentBuiltinSkills, builtinsBusy, canOperateConv, globalBuiltinSkills, onBuiltinSkillsChange],
   );
+  const agentGraphLaunchMode = agent?.graphLaunchMode;
   const composerOrch = useMemo(
     () => ({
       suite: agentSuite,
       profile: agentProfile,
+      graphLaunchMode: agentGraphLaunchMode,
       suitesCatalog: suitesCatalog.data,
       suitesLoading: suitesCatalog.loading,
       profilesCatalog: profilesCatalog.data,
@@ -4431,6 +4508,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       onChange: onOrchChange,
     }),
     [
+      agentGraphLaunchMode,
       agentProfile,
       agentSuite,
       canOperateConv,
@@ -4447,23 +4525,50 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const onSwitchExecutor = useCallback(
     async (c: {
       executor: string;
-      model: string | null;
-      effort: string | null;
+      model?: string | null | undefined;
+      effort?: string | null | undefined;
       perm: PermissionMode;
       fast?: boolean;
     }) => {
-      const r = await runCommand(api.host, "agent.switchExecutor", {
-        agentId,
-        executor: c.executor,
-        model: c.model,
-        effort: c.effort,
-        permissionMode: c.perm,
-        ...(c.fast !== undefined ? { fast: c.fast } : {}),
-      });
-      if (!r.error) pinToLatest();
+      const curAgent = agentRef.current;
+      const hadAuthOverride = Boolean(
+        curAgent?.authBindingOverride && unscopeIdentifier(curAgent.executor) !== unscopeIdentifier(c.executor),
+      );
+      const isReverting = Boolean(
+        curAgent?.pendingExecutorSwitch && curAgent.pendingExecutorSwitch.fromExecutor === c.executor,
+      );
+      const r = await runCommand(
+        api.host,
+        "agent.switchExecutor",
+        isReverting
+          ? { agentId, revert: true }
+          : {
+              agentId,
+              executor: c.executor,
+              ...(c.model !== undefined ? { model: c.model } : {}),
+              ...(c.effort !== undefined ? { effort: c.effort } : {}),
+              permissionMode: c.perm,
+              ...(c.fast !== undefined ? { fast: c.fast } : {}),
+            },
+      );
+      if (!r.error) {
+        if (convRef.current?.hasNewer) {
+          void handleReturnToLatest();
+        } else {
+          pinToLatest();
+        }
+        const targetExecName =
+          api.host.getState().executors.find((e) => e.id === c.executor)?.name ?? unscopeIdentifier(c.executor);
+        const toastMsg = isReverting
+          ? t("composer.exec.revertedToast", { name: targetExecName })
+          : hadAuthOverride
+            ? t("composer.exec.switchedClearedAuthToast", { name: targetExecName })
+            : t("composer.exec.switchedToast", { name: targetExecName });
+        api.overlays.toast(toastMsg, { kind: "ok", ms: 3200 });
+      }
       return configureOutcomeFromCommand(r);
     },
-    [agentId, api.host, pinToLatest],
+    [agentId, api.host, api.overlays, handleReturnToLatest, pinToLatest, t],
   );
 
   const onAnswer = useCallback(
@@ -4875,48 +4980,92 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                 </div>
               </div>
             ) : null}
-            {!mobile && attentionWorkers[0]
+            {attentionWorkers.length > 0
               ? (() => {
-                  const firstWorker = attentionWorkers[0];
-                  const firstAssignmentId = firstWorker.assignmentId;
-                  const firstAgentId = firstWorker.agentId;
+                  const safeIdx =
+                    ((workerCursor % attentionWorkers.length) + attentionWorkers.length) % attentionWorkers.length;
+                  const activeWorker = attentionWorkers[safeIdx];
+                  if (!activeWorker) return null;
+                  const activeAssignmentId = activeWorker.assignmentId;
+                  const activeWorkerAgentId = activeWorker.agentId;
+                  const gateBusy = Boolean(activeAssignmentId && approvingGateId === activeAssignmentId);
                   return (
-                    <div className="conv-worker-strip" role="status" aria-live="polite">
+                    <div className={`conv-worker-strip${mobile ? " is-mobile" : ""}`} role="status" aria-live="polite">
                       <span className="conv-worker-strip-dot" aria-hidden="true" />
                       <span className="conv-worker-strip-copy ell">
                         <strong>{t("orch.inline.workerNeedsAttention", { count: attentionWorkers.length })}</strong>
                         <span>
                           {" "}
-                          · {firstWorker.title}: {firstWorker.summary}
+                          · {activeWorker.title}: {activeWorker.summary}
                         </span>
                       </span>
-                      {firstWorker.isGate && firstAssignmentId ? (
-                        <button
-                          type="button"
-                          className="btn xs primary"
-                          onClick={() => {
-                            void runCommand(api.host, "assignment.approve", {
-                              assignmentId: firstAssignmentId,
-                            }).then((r) => {
-                              if (r.error) api.overlays.toast(r.error, { kind: "err" });
-                              else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
-                            });
-                          }}
-                        >
-                          <Icon name="check" cls="xs" />
-                          <span>{t("orch.approveGate")}</span>
-                        </button>
-                      ) : null}
-                      {firstAgentId ? (
-                        <button
-                          type="button"
-                          className="btn xs"
-                          onClick={() => api.openTab(agentKey(firstAgentId), { dest: "workbench", beside: { paneId } })}
-                        >
-                          <span>{t("orch.inline.openBeside")}</span>
-                          <Icon name="arrowR" cls="xs" />
-                        </button>
-                      ) : null}
+                      <div className="conv-worker-strip-acts">
+                        {attentionWorkers.length > 1 ? (
+                          <span className="conv-worker-strip-cycle">
+                            <button
+                              type="button"
+                              className="conv-stepper-btn"
+                              aria-label={t("orch.inline.prevWorker")}
+                              onClick={() =>
+                                setWorkerCursor((c) => (c - 1 + attentionWorkers.length) % attentionWorkers.length)
+                              }
+                            >
+                              <Icon name="back" cls="xs" />
+                            </button>
+                            <span className="conv-stepper-pos num">
+                              {safeIdx + 1}/{attentionWorkers.length}
+                            </span>
+                            <button
+                              type="button"
+                              className="conv-stepper-btn"
+                              aria-label={t("orch.inline.nextWorker")}
+                              onClick={() => setWorkerCursor((c) => (c + 1) % attentionWorkers.length)}
+                            >
+                              <Icon name="fwd" cls="xs" />
+                            </button>
+                          </span>
+                        ) : null}
+                        {activeWorker.isGate && activeAssignmentId ? (
+                          <button
+                            type="button"
+                            className="btn xs primary"
+                            disabled={gateBusy || !live}
+                            aria-busy={gateBusy || undefined}
+                            onClick={() => {
+                              if (gateBusy) return;
+                              setApprovingGateId(activeAssignmentId);
+                              void runCommand(api.host, "assignment.approve", {
+                                assignmentId: activeAssignmentId,
+                              })
+                                .then((r) => {
+                                  if (r.error) api.overlays.toast(r.error, { kind: "err" });
+                                  else api.overlays.toast(t("orch.gateApproved"), { kind: "ok" });
+                                })
+                                .finally(() => {
+                                  setApprovingGateId((cur) => (cur === activeAssignmentId ? null : cur));
+                                });
+                            }}
+                          >
+                            {gateBusy ? <span className="spin" /> : <Icon name="check" cls="xs" />}
+                            <span>{t("orch.approveGate")}</span>
+                          </button>
+                        ) : null}
+                        {activeWorkerAgentId ? (
+                          <button
+                            type="button"
+                            className="btn xs"
+                            onClick={() =>
+                              api.openTab(agentKey(activeWorkerAgentId), {
+                                dest: "workbench",
+                                ...(mobile ? {} : { beside: { paneId } }),
+                              })
+                            }
+                          >
+                            <span>{t(mobile ? "orch.openAgent" : "orch.inline.openBeside")}</span>
+                            <Icon name="arrowR" cls="xs" />
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                   );
                 })()
@@ -4924,6 +5073,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             {showThreadHost ||
             parent ||
             isNativeSubagent ||
+            navSiblingIdx >= 0 ||
             forkSrc ||
             transfers.length > 0 ||
             isolatedProfileName ||
@@ -4954,48 +5104,55 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
                     <span>{t("orch.subagent.background")}</span>
                   </span>
                 ) : null}
-                {nativeSiblingIdx >= 0 ? (
-                  <nav className="conv-lineage-stepper" aria-label={t("orch.subagent.badge")}>
+                {navSiblingIdx >= 0 ? (
+                  <nav
+                    className="conv-lineage-stepper"
+                    aria-label={t(isNativeSubagent ? "orch.subagent.badge" : "orch.sibling.badge")}
+                  >
                     <button
                       type="button"
                       className="conv-stepper-btn"
-                      disabled={!prevNativeSibling}
+                      disabled={!prevNavSibling}
                       aria-label={
-                        prevNativeSibling
-                          ? t("orch.subagent.prevSibling", { title: prevNativeSibling.title })
-                          : t("orch.subagent.badge")
+                        prevNavSibling
+                          ? t(isNativeSubagent ? "orch.subagent.prevSibling" : "orch.sibling.prev", {
+                              title: prevNavSibling.title,
+                            })
+                          : t(isNativeSubagent ? "orch.subagent.badge" : "orch.sibling.badge")
                       }
                       data-tip={
-                        prevNativeSibling
-                          ? t("orch.subagent.prevSibling", { title: prevNativeSibling.title })
+                        prevNavSibling
+                          ? t(isNativeSubagent ? "orch.subagent.prevSibling" : "orch.sibling.prev", {
+                              title: prevNavSibling.title,
+                            })
                           : undefined
                       }
-                      onClick={() => {
-                        if (prevNativeSibling) api.openTab(agentKey(prevNativeSibling.id), { dest: "workbench" });
-                      }}
+                      onClick={(e) => navigateToSibling(prevNavSibling, e.metaKey || e.ctrlKey)}
                     >
                       <Icon name="back" cls="xs" />
                     </button>
                     <span className="conv-stepper-pos num">
-                      {nativeSiblingIdx + 1}/{nativeSiblings.length}
+                      {navSiblingIdx + 1}/{navSiblings.length}
                     </span>
                     <button
                       type="button"
                       className="conv-stepper-btn"
-                      disabled={!nextNativeSibling}
+                      disabled={!nextNavSibling}
                       aria-label={
-                        nextNativeSibling
-                          ? t("orch.subagent.nextSibling", { title: nextNativeSibling.title })
-                          : t("orch.subagent.badge")
+                        nextNavSibling
+                          ? t(isNativeSubagent ? "orch.subagent.nextSibling" : "orch.sibling.next", {
+                              title: nextNavSibling.title,
+                            })
+                          : t(isNativeSubagent ? "orch.subagent.badge" : "orch.sibling.badge")
                       }
                       data-tip={
-                        nextNativeSibling
-                          ? t("orch.subagent.nextSibling", { title: nextNativeSibling.title })
+                        nextNavSibling
+                          ? t(isNativeSubagent ? "orch.subagent.nextSibling" : "orch.sibling.next", {
+                              title: nextNavSibling.title,
+                            })
                           : undefined
                       }
-                      onClick={() => {
-                        if (nextNativeSibling) api.openTab(agentKey(nextNativeSibling.id), { dest: "workbench" });
-                      }}
+                      onClick={(e) => navigateToSibling(nextNavSibling, e.metaKey || e.ctrlKey)}
                     >
                       <Icon name="fwd" cls="xs" />
                     </button>
@@ -5273,47 +5430,135 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           </div>
         </section>
       ) : (
-        <Composer
-          target={target}
-          paneId={paneId}
-          agentId={agent.id}
-          workspaceId={agent.workspaceId}
-          fixedExecutor={canSwitchExecutor ? null : agent.executor}
-          fixedExecutorReason={canSwitchExecutor ? undefined : fixedExecutorReason}
-          resumableExecutors={resumableExecutors}
-          revertExecutor={revertExecutor}
-          current={composerCurrent}
-          orch={composerOrch}
-          builtinSkills={composerBuiltinSkills}
-          contextUsage={agent.lastContextUsage ?? null}
-          isolatedProfileName={isolatedProfileName}
-          onCompact={onCompact}
-          nativeGoal={agent.nativeGoal ?? null}
-          nativeId={agent.nativeRef?.nativeId ?? null}
-          onReview={onReview}
-          onFork={onFork}
-          onWorktreeTransfer={onWorktreeTransfer}
-          onResetSession={onResetSession}
-          onRename={onRename}
-          running={running}
-          usage={agent.usage ?? null}
-          historyPrompts={historyPrompts}
-          questions={composerQuestions}
-          pendingApprovals={pendingApprovalCount}
-          followUps={followUpsNode}
-          plan={activePlan}
-          onRetryOutbox={onRetryOutbox}
-          autoResumeBar={autoResumeBar}
-          blocked={blocked}
-          prepareSend={prepareSend}
-          onSent={onSent}
-          {...(canStop && { onStop: stop })}
-          onConfigure={onConfigure}
-          onSwitchExecutor={isPreSendSwitch ? undefined : onSwitchExecutor}
-          onAnswer={onAnswer}
-          onEditorFocus={onComposerFocus}
-          onCompactExpand={onCompactExpand}
-        />
+        <>
+          {agent.pendingExecutorSwitch ? (
+            <div className="conv-staged-switch" role="status" aria-live="polite">
+              <div className="conv-staged-switch-pill">
+                <span className="conv-staged-switch-route">
+                  <ExecMark executor={agent.pendingExecutorSwitch.fromExecutor} />
+                  <Icon name="arrowR" cls="xs" />
+                  <ExecMark executor={agent.executor} />
+                  <strong className="ell">
+                    {t("ctx.switch.title", {
+                      to:
+                        api.host.getState().executors.find((e) => e.id === agent.executor)?.name ??
+                        unscopeIdentifier(agent.executor),
+                    })}
+                  </strong>
+                </span>
+                <span className="conv-staged-switch-tag">
+                  {agent.pendingExecutorSwitch.skipContext
+                    ? t("ctx.switch.pendingSkip")
+                    : agent.pendingExecutorSwitch.resumeTargetRef &&
+                        agent.pendingExecutorSwitch.deltaFromTurnIndex == null
+                      ? t("ctx.switch.pendingResumeExact")
+                      : t("ctx.switch.pending")}
+                </span>
+                <span className="conv-staged-switch-acts">
+                  {!(
+                    agent.pendingExecutorSwitch.resumeTargetRef &&
+                    agent.pendingExecutorSwitch.deltaFromTurnIndex == null
+                  ) ? (
+                    <button
+                      type="button"
+                      className="btn xs ghost"
+                      disabled={stagedSwitchBusy !== null || !live}
+                      onClick={() => {
+                        const staged = agent.pendingExecutorSwitch;
+                        if (!staged || stagedSwitchBusy !== null) return;
+                        setStagedSwitchBusy("skip");
+                        void runCommand(api.host, "agent.carriedContext.update", {
+                          agentId: agent.id,
+                          itemId: staged.itemId,
+                          skipContext: !staged.skipContext,
+                        })
+                          .then((res) => {
+                            if (res.error) api.overlays.toast(res.error, { kind: "err" });
+                          })
+                          .finally(() => setStagedSwitchBusy(null));
+                      }}
+                    >
+                      {stagedSwitchBusy === "skip" ? <span className="spin" /> : null}
+                      <span>
+                        {agent.pendingExecutorSwitch.skipContext
+                          ? t("ctx.switch.includeContext")
+                          : t("ctx.switch.skipContext")}
+                      </span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn xs ghost"
+                    disabled={stagedSwitchBusy !== null || !live}
+                    onClick={() => {
+                      const staged = agent.pendingExecutorSwitch;
+                      if (!staged || stagedSwitchBusy !== null) return;
+                      setStagedSwitchBusy("revert");
+                      const originName =
+                        api.host.getState().executors.find((e) => e.id === staged.fromExecutor)?.name ??
+                        unscopeIdentifier(staged.fromExecutor);
+                      void runCommand(api.host, "agent.switchExecutor", {
+                        agentId: agent.id,
+                        revert: true,
+                      })
+                        .then((res) => {
+                          if (res.error) api.overlays.toast(res.error, { kind: "err" });
+                          else
+                            api.overlays.toast(t("composer.exec.revertedToast", { name: originName }), { kind: "ok" });
+                        })
+                        .finally(() => setStagedSwitchBusy(null));
+                    }}
+                  >
+                    {stagedSwitchBusy === "revert" ? <span className="spin" /> : <Icon name="reset" cls="xs" />}
+                    <span>{t("ctx.switch.revert")}</span>
+                  </button>
+                </span>
+              </div>
+            </div>
+          ) : null}
+          <Composer
+            target={target}
+            paneId={paneId}
+            agentId={agent.id}
+            workspaceId={agent.workspaceId}
+            fixedExecutor={canSwitchExecutor ? null : agent.executor}
+            fixedExecutorReason={canSwitchExecutor ? undefined : fixedExecutorReason}
+            resumableExecutors={resumableExecutors}
+            resumableSessionDeltas={resumableSessionDeltas}
+            revertExecutor={revertExecutor}
+            current={composerCurrent}
+            orch={composerOrch}
+            builtinSkills={composerBuiltinSkills}
+            contextUsage={agent.lastContextUsage ?? null}
+            isolatedProfileName={isolatedProfileName}
+            onCompact={onCompact}
+            nativeGoal={agent.nativeGoal ?? null}
+            nativeId={agent.nativeRef?.nativeId ?? null}
+            onReview={onReview}
+            onFork={onFork}
+            onWorktreeTransfer={onWorktreeTransfer}
+            onResetSession={onResetSession}
+            onRename={onRename}
+            running={running}
+            usage={agent.usage ?? null}
+            historyPrompts={historyPrompts}
+            questions={composerQuestions}
+            pendingApprovals={pendingApprovalCount}
+            followUps={followUpsNode}
+            plan={activePlan}
+            onRetryOutbox={onRetryOutbox}
+            autoResumeBar={autoResumeBar}
+            blocked={blocked}
+            prepareSend={prepareSend}
+            onSent={onSent}
+            {...(canStop && { onStop: stop })}
+            onConfigure={onConfigure}
+            onSwitchExecutor={isPreSendSwitch ? undefined : onSwitchExecutor}
+            onAnswer={onAnswer}
+            onEditorFocus={onComposerFocus}
+            onCompactExpand={onCompactExpand}
+          />
+        </>
       )}
     </div>
   );

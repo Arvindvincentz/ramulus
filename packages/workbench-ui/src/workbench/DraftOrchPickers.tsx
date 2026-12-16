@@ -3,7 +3,7 @@
 // while rich team roster and role selection open in the unified 2-tab Studio Popover / mobile BottomSheet).
 import "./new-agent-orchestration.css";
 import type { HostStore } from "@ramulus/client";
-import type { LibraryEntry, ProfilePackage, SuitePackage, SuitePreview } from "@ramulus/core";
+import type { LibraryEntry, ProfilePackage, SuitePackage } from "@ramulus/core";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useOptionalHostStore } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -58,6 +58,7 @@ export type { OrchStudioTab };
 export interface DraftOrchBarProps {
   suite: string | null;
   profile: string | null;
+  graphLaunchMode?: "direct" | "confirm" | undefined;
   suitesCatalog: readonly SuitePackage[] | null | undefined;
   suitesLoading?: boolean;
   profilesCatalog: readonly ProfilePackage[] | null | undefined;
@@ -65,7 +66,6 @@ export interface DraftOrchBarProps {
   library: readonly LibraryEntry[];
   workspaceId?: string | null | undefined;
   parentExecutor?: string | null | undefined;
-  activeSuitePreview?: SuitePreview | null | undefined;
   disabled?: boolean;
   extra?: ReactNode;
   workspaceDefault?: {
@@ -107,15 +107,30 @@ export function DraftOrchBar(p: DraftOrchBarProps) {
   const resolved = useMemo(
     () =>
       resolveDraftOrchState({
-        selection: { suite: p.suite, profile: p.profile },
+        selection: {
+          suite: p.suite,
+          profile: p.profile,
+          ...(p.graphLaunchMode ? { graphLaunchMode: p.graphLaunchMode } : {}),
+        },
         suites,
         profiles,
       }),
-    [p.suite, p.profile, suites, profiles],
+    [p.suite, p.profile, p.graphLaunchMode, suites, profiles],
   );
 
-  const suiteValueText = formatOrchSelectionLabel(t, { suite: p.suite, profile: p.profile });
-  const suiteShortText = p.suite ? suiteShortTitle(t, p.suite) : p.profile ? p.profile : t("draft.orch.singleShort");
+  const isConfirmGraph = p.graphLaunchMode === "confirm";
+  const suiteValueText = formatOrchSelectionLabel(t, {
+    suite: p.suite,
+    profile: p.profile,
+    ...(p.graphLaunchMode ? { graphLaunchMode: p.graphLaunchMode } : {}),
+  });
+  const suiteShortText = p.suite
+    ? suiteShortTitle(t, p.suite)
+    : p.profile
+      ? p.profile
+      : isConfirmGraph
+        ? t("draft.orch.launchMode.confirmShort")
+        : t("draft.orch.singleShort");
   const suiteAriaValue = p.suite ?? t("draft.vanilla");
   const profileAriaValue = resolved.effectiveProfileName ?? t("draft.vanilla");
 
@@ -133,7 +148,11 @@ export function DraftOrchBar(p: DraftOrchBarProps) {
       (close) => (
         <LazySessionOrchStudio
           initialTab={initialTab}
-          initialSelection={{ suite: cur.suite, profile: cur.profile }}
+          initialSelection={{
+            suite: cur.suite,
+            profile: cur.profile,
+            ...(cur.graphLaunchMode ? { graphLaunchMode: cur.graphLaunchMode } : {}),
+          }}
           suites={suites}
           suitesLoading={Boolean(cur.suitesLoading)}
           profilesCatalog={cur.profilesCatalog}
@@ -168,12 +187,14 @@ export function DraftOrchBar(p: DraftOrchBarProps) {
     );
   };
 
-  const hasSuiteOrProfile = p.suite !== null || p.profile !== null;
+  const hasSuiteOrProfile = p.suite !== null || p.profile !== null || isConfirmGraph;
   const primaryIcon: IconName = resolved.activeSuite
     ? suiteEmblemIcon(resolved.activeSuite)
     : resolved.effectiveProfile
       ? profileIcon(resolved.effectiveProfile)
-      : "sparkles";
+      : isConfirmGraph
+        ? "diagram"
+        : "sparkles";
   const primaryTab: OrchStudioTab = !p.suite && p.profile ? "profile" : "suite";
   const primaryAriaLabel =
     !p.suite && p.profile
@@ -220,7 +241,11 @@ export function DraftOrchBar(p: DraftOrchBarProps) {
               data-tip={t("draft.orch.resetTip")}
               onClick={() => {
                 triggerHaptic(api.platform, api.ui, "light");
-                p.onChange({ suite: null, profile: null });
+                p.onChange({
+                  suite: null,
+                  profile: null,
+                  ...(isConfirmGraph ? { graphLaunchMode: "direct" as const } : {}),
+                });
               }}
             >
               <Icon name="reset" cls="xs" />
@@ -239,6 +264,7 @@ export function DraftOrchBar(p: DraftOrchBarProps) {
 export interface ComposerOrchChipProps {
   suite: string | null;
   profile: string | null;
+  graphLaunchMode?: "direct" | "confirm" | undefined;
   suitesCatalog?: readonly SuitePackage[] | null | undefined;
   suitesLoading?: boolean;
   profilesCatalog?: readonly ProfilePackage[] | null | undefined;
@@ -334,8 +360,8 @@ export function ComposerOrchChip(p: ComposerOrchChipProps) {
     [p.library, p.profilesCatalog, p.suitesCatalog],
   );
   const normalized = useMemo(
-    () => normalizeAgentOrchSelection(p.suite, p.profile, suites),
-    [p.suite, p.profile, suites],
+    () => normalizeAgentOrchSelection(p.suite, p.profile, suites, p.graphLaunchMode),
+    [p.suite, p.profile, p.graphLaunchMode, suites],
   );
   const activeSuiteForProfiles = useMemo(
     () => (normalized.suite ? (suites.find((s) => s.name === normalized.suite) ?? null) : null),
@@ -370,12 +396,15 @@ export function ComposerOrchChip(p: ComposerOrchChipProps) {
         ? t("draft.orch.profile.tip", { value: profileAriaValue })
         : t("draft.orch.suite.tip", { value: suiteAriaValue });
 
-  const hasSuiteOrProfile = normalized.suite !== null || normalized.profile !== null;
+  const isConfirmGraph = normalized.graphLaunchMode === "confirm";
+  const hasSuiteOrProfile = normalized.suite !== null || normalized.profile !== null || isConfirmGraph;
   const primaryIcon: IconName = resolved.activeSuite
     ? suiteEmblemIcon(resolved.activeSuite)
     : resolved.effectiveProfile
       ? profileIcon(resolved.effectiveProfile)
-      : "sparkles";
+      : isConfirmGraph
+        ? "diagram"
+        : "sparkles";
   const primaryTab: OrchStudioTab = !normalized.suite && normalized.profile ? "profile" : "suite";
   const primaryAriaLabel =
     !normalized.suite && normalized.profile
@@ -459,7 +488,11 @@ export function ComposerOrchChip(p: ComposerOrchChipProps) {
           <span className="orch-chip-lbl ell">
             <span className="tray-lbl-full">{formatOrchSelectionLabel(t, normalized)}</span>
             <span className="tray-lbl-short">
-              {normalized.suite ? suiteShortTitle(t, normalized.suite) : normalized.profile}
+              {normalized.suite
+                ? suiteShortTitle(t, normalized.suite)
+                : normalized.profile
+                  ? normalized.profile
+                  : t("draft.orch.launchMode.confirmShort")}
             </span>
           </span>
           <span className="cfg-dot orch-dot" aria-hidden="true" />

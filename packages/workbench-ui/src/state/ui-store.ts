@@ -605,6 +605,8 @@ export interface ComposerPrefs {
   suite?: string | null;
   /** Persisted per-draft role Profile name (null = Suite entry role or default vanilla). */
   profile?: string | null;
+  /** Orchestration launch mode (`"direct"` runs DAGs immediately; `"confirm"` stages the graph for editing first). */
+  graphLaunchMode?: "direct" | "confirm";
   /** True once the user explicitly picked an executor in this draft (switching workspace maps across Hosts instead of overriding). */
   executorTouched?: boolean;
   /** True once the user explicitly changed Suite/Profile in this draft (prevents workspace defaults from clobbering manual resets). */
@@ -1726,6 +1728,7 @@ function defaultComposer(): ComposerPrefs {
     workspaceId: null,
     suite: null,
     profile: null,
+    graphLaunchMode: "direct",
     executorTouched: false,
     orchTouched: false,
     builtinSkills: null,
@@ -1925,6 +1928,7 @@ function mergePersistedUiState(persisted: Partial<UiState> | null, current: UiSt
       workspaceId: typeof row.workspaceId === "string" ? row.workspaceId : null,
       suite: typeof row.suite === "string" && row.suite.trim() ? row.suite.trim() : null,
       profile: typeof row.profile === "string" && row.profile.trim() ? row.profile.trim() : null,
+      graphLaunchMode: row.graphLaunchMode === "confirm" ? "confirm" : "direct",
       executorTouched: Boolean(row.executorTouched),
       orchTouched: Boolean(row.orchTouched),
       builtinSkills: (() => {

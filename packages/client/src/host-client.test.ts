@@ -1914,6 +1914,62 @@ describe("media streaming tickets, range previews, and image thumbnails", () => 
       expect(cmdTimeouts.at(-1)).toBe(15 * 60_000);
       expect(seenHeaders.at(-1)?.longOp).toBe("1");
 
+      // agent.delegate and assignment.apply use 180s budget + x-ramulus-long-op: 1; agent.fork uses 60s (or 180s when worktree-backed).
+      await client.command("agent.delegate", {
+        targetWorkspaceId: "w1",
+        title: "Subtask",
+        model: null,
+        effort: null,
+        permissionMode: "auto",
+        dependsOn: [],
+        gate: "auto",
+        context: {
+          objective: "Do work",
+          background: "",
+          decisions: [],
+          constraints: [],
+          acceptanceCriteria: [],
+          refs: [],
+        },
+        mentions: [],
+      });
+      expect(cmdTimeouts.at(-1)).toBe(180_000);
+      expect(seenHeaders.at(-1)?.longOp).toBe("1");
+
+      await client.command("assignment.apply", {
+        nodes: [
+          {
+            key: "n1",
+            title: "Node 1",
+            targetWorkspaceId: "w1",
+            model: null,
+            effort: null,
+            permissionMode: "auto",
+            dependsOnKeys: [],
+            gate: "auto",
+            context: {
+              objective: "Do node",
+              background: "",
+              decisions: [],
+              constraints: [],
+              acceptanceCriteria: [],
+              refs: [],
+            },
+            mentions: [],
+          },
+        ],
+      });
+      expect(cmdTimeouts.at(-1)).toBe(180_000);
+      expect(seenHeaders.at(-1)?.longOp).toBe("1");
+
+      await client.command("agent.fork", { agentId: "a1" });
+      expect(cmdTimeouts.at(-1)).toBe(60_000);
+      expect(seenHeaders.at(-1)?.longOp).toBe("1");
+
+      await client.command("agent.fork", { agentId: "a1", targetWorkspaceId: "w2" });
+      expect(cmdTimeouts.at(-1)).toBe(180_000);
+      expect(seenHeaders.at(-1)?.longOp).toBe("1");
+
       // Library Git probe uses 5-minute budget + x-ramulus-long-op: 1 + operationId in body.
       await client.librarySkillsProbe?.("acme/skills", { operationId: "op-skill-1" });
       expect(abortTimeouts.at(-1)).toBe(5 * 60_000);

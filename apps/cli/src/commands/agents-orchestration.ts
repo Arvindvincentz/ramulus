@@ -1,15 +1,20 @@
 // Agent lifecycle, multi-level recursive delegation, DAG assignments, structured reports,
 // cross-Agent Q&A, SSE blocking wait, compact conversation reads, search, and Graph queries.
 import {
+  type AgentReport,
+  type Assignment,
+  AssignmentDagNodeInput,
   type ContextBundle,
   ContextCarryPreset,
   ContextRef,
+  type CrossAgentQuestion,
   contextRefFromRamulusUri,
   GuidanceScenario,
   normalizeAgentIdInput,
   PermissionMode,
   type ReportArtifact,
   type ReportFinding,
+  type Snapshot,
 } from "@ramulus/core";
 import { z } from "zod";
 import {
@@ -19,6 +24,7 @@ import {
   flagStr,
   parseDurationMs,
   readJsonInput,
+  readPayloadText,
   readTextOption,
 } from "../framework/args.ts";
 import {
@@ -39,14 +45,175 @@ import {
 import type { CommandRegistry } from "../framework/registry.ts";
 import { formatSearchQualifier } from "./history.ts";
 
+interface RefParseContext {
+  workspaceId?: string | undefined;
+  hostId?: string | undefined;
+  dataEpoch?: string | undefined;
+  repoKey?: string | undefined;
+}
+
+const KNOWN_REF_SCHEMES = new Set(["file", "report", "artifact", "commit", "diff", "agent"]);
+
+function parseContextRefShorthand(raw: string, ctx: RefParseContext): ContextRef | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("{")) {
+    let jsonVal: unknown;
+    try {
+      jsonVal = JSON.parse(trimmed);
+    } catch {
+      throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_ref", message: `Invalid JSON in --ref: ${trimmed}` });
+    }
+    const parsedRef = ContextRef.safeParse(jsonVal);
+    if (!parsedRef.success) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: `Invalid ContextRef in --ref: ${parsedRef.error.issues[0]?.message ?? "schema mismatch"}`,
+      });
+    }
+    return parsedRef.data;
+  }
+  if (/^ramulus:\/\//i.test(trimmed)) {
+    const fromUri = contextRefFromRamulusUri(trimmed, {
+      hostId: ctx.hostId ?? "local",
+      dataEpoch: ctx.dataEpoch ?? "local",
+      workspaceId: ctx.workspaceId,
+    });
+    if (!fromUri) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: `Cannot convert --ref URI "${trimmed}" into a ContextRef (check required workspace/assignment/host parameters).`,
+      });
+    }
+    return fromUri;
+  }
+  if (trimmed.startsWith("report:")) {
+    const [assignmentId, reportId] = trimmed.slice("report:".length).split(":");
+    if (!assignmentId || !reportId) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: "Use --ref report:<assignmentId>:<reportId>",
+      });
+    }
+    return { kind: "report", assignmentId, reportId };
+  }
+  if (trimmed.startsWith("artifact:")) {
+    const rest = trimmed.slice("artifact:".length).trim();
+    const eq = rest.indexOf("=");
+    const label = eq > 0 ? rest.slice(0, eq).trim() : rest;
+    const uriOrPath = eq > 0 ? rest.slice(eq + 1).trim() : rest;
+    if (!uriOrPath) return null;
+    return { kind: "artifact", label: label || uriOrPath, uriOrPath };
+  }
+  if (trimmed.startsWith("commit:")) {
+    const rest = trimmed.slice("commit:".length).trim();
+    if (!rest) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: "Use --ref commit:<rev> or commit:<repoKey>:<rev>",
+      });
+    }
+    const colon = rest.indexOf(":");
+    const repoKey = colon > 0 ? rest.slice(0, colon).trim() : (ctx.repoKey ?? ctx.workspaceId ?? "default");
+    const rev = colon > 0 ? rest.slice(colon + 1).trim() : rest;
+    if (!repoKey || !rev) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: "Use --ref commit:<rev> or commit:<repoKey>:<rev>",
+      });
+    }
+    return { kind: "commit", repoKey: repoKey.slice(0, 64), rev: rev.slice(0, 128) };
+  }
+  if (trimmed.startsWith("diff:")) {
+    const rest = trimmed.slice("diff:".length).trim();
+    const dots = rest.indexOf("..");
+    const baseWorkspaceId = dots > 0 ? rest.slice(0, dots).trim() : "";
+    const targetWorkspaceId = dots > 0 ? rest.slice(dots + 2).trim() : "";
+    if (!baseWorkspaceId || !targetWorkspaceId) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: "Use --ref diff:<baseWorkspaceId>..<targetWorkspaceId>",
+      });
+    }
+    return { kind: "diff", baseWorkspaceId, targetWorkspaceId };
+  }
+  if (trimmed.startsWith("agent:")) {
+    const rest = trimmed.slice("agent:".length).trim();
+    const isUri = /^ramulus:\/\//i.test(rest);
+    const colon = isUri ? -1 : rest.indexOf(":");
+    const rawAgentId = colon > 0 ? rest.slice(0, colon).trim() : rest;
+    const summary =
+      colon > 0
+        ? rest
+            .slice(colon + 1)
+            .trim()
+            .slice(0, 400)
+        : "";
+    const agentId = normalizeAgentIdInput(rawAgentId);
+    if (!agentId) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_ref",
+        message: "Use --ref agent:<agentId>[:<summary>]",
+      });
+    }
+    return {
+      kind: "agent",
+      agentRef: {
+        hostId: ctx.hostId ?? "local",
+        dataEpoch: ctx.dataEpoch ?? "local",
+        agentId,
+        workspaceId: ctx.workspaceId ?? "local",
+      },
+      summary,
+    };
+  }
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]+):/.exec(trimmed);
+  if (schemeMatch?.[1] && !KNOWN_REF_SCHEMES.has(schemeMatch[1].toLowerCase())) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_ref",
+      message: `Unknown --ref prefix "${schemeMatch[1]}:". Supported prefixes: file:, commit:, diff:, report:, agent:, artifact:, ramulus://, or JSON.`,
+    });
+  }
+  const filePath = trimmed.startsWith("file:") ? trimmed.slice("file:".length).trim() : trimmed;
+  if (!filePath) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_ref",
+      message: "Use --ref file:<path>",
+    });
+  }
+  if (!ctx.workspaceId) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_ref",
+      message: "Provide --workspace when using shorthand file --ref",
+    });
+  }
+  return { kind: "file", workspaceId: ctx.workspaceId, path: filePath };
+}
+
 function buildContextBundle(
   parsed: Parameters<typeof flagStr>[0],
   fallbackObjective?: string,
-  defaultWorkspaceId?: string,
+  refCtx: RefParseContext = {},
 ): ContextBundle {
   const fromJson = readJsonInput(parsed);
   if (fromJson && typeof fromJson === "object" && "objective" in (fromJson as Record<string, unknown>)) {
     const obj = fromJson as Record<string, unknown>;
+    const expectedReportFormat =
+      typeof obj.expectedReportFormat === "string"
+        ? obj.expectedReportFormat
+        : typeof obj.expectedOutput === "string"
+          ? obj.expectedOutput
+          : undefined;
     return {
       objective: String(obj.objective ?? ""),
       background: typeof obj.background === "string" ? obj.background : "",
@@ -54,91 +221,633 @@ function buildContextBundle(
       constraints: Array.isArray(obj.constraints) ? obj.constraints.map(String) : [],
       acceptanceCriteria: Array.isArray(obj.acceptanceCriteria) ? obj.acceptanceCriteria.map(String) : [],
       refs: Array.isArray(obj.refs) ? (obj.refs as ContextBundle["refs"]) : [],
-      ...(typeof obj.expectedReportFormat === "string" ? { expectedReportFormat: obj.expectedReportFormat } : {}),
+      ...(expectedReportFormat ? { expectedReportFormat } : {}),
     };
   }
-  const objective = flagStr(parsed, "objective") ?? readTextOption(parsed, fallbackObjective);
+  const objective = flagStr(parsed, "objective", "brief") ?? readTextOption(parsed, fallbackObjective);
   if (!objective) {
     throw new CliError({
       exitCode: EXIT_USAGE,
       code: "missing_objective",
-      message: "Provide --objective <text>, --text-file <file>, or --input <bundle.json>",
+      message: "Provide --objective <text> (or --brief), --text-file <file>, or --input <bundle.json>",
     });
   }
   const rawRefs = flagList(parsed, "ref");
   const refs: ContextBundle["refs"] = [];
   for (const raw of rawRefs) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    if (trimmed.startsWith("{")) {
-      let jsonVal: unknown;
-      try {
-        jsonVal = JSON.parse(trimmed);
-      } catch {
-        throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_ref", message: `Invalid JSON in --ref: ${trimmed}` });
-      }
-      const parsedRef = ContextRef.safeParse(jsonVal);
-      if (!parsedRef.success) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "invalid_ref",
-          message: `Invalid ContextRef in --ref: ${parsedRef.error.issues[0]?.message ?? "schema mismatch"}`,
-        });
-      }
-      refs.push(parsedRef.data);
-      continue;
-    }
-    if (/^ramulus:\/\//i.test(trimmed)) {
-      const fromUri = contextRefFromRamulusUri(trimmed, { workspaceId: defaultWorkspaceId });
-      if (!fromUri) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "invalid_ref",
-          message: `Cannot convert --ref URI "${trimmed}" into a ContextRef (check required workspace/assignment/host parameters).`,
-        });
-      }
-      refs.push(fromUri);
-      continue;
-    }
-    if (trimmed.startsWith("report:")) {
-      const [assignmentId, reportId] = trimmed.slice("report:".length).split(":");
-      if (!assignmentId || !reportId) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "invalid_ref",
-          message: "Use --ref report:<assignmentId>:<reportId>",
-        });
-      }
-      refs.push({ kind: "report", assignmentId, reportId });
-      continue;
-    }
-    if (trimmed.startsWith("artifact:")) {
-      const rest = trimmed.slice("artifact:".length).trim();
-      const eq = rest.indexOf("=");
-      const label = eq > 0 ? rest.slice(0, eq).trim() : rest;
-      const uriOrPath = eq > 0 ? rest.slice(eq + 1).trim() : rest;
-      if (!uriOrPath) continue;
-      refs.push({ kind: "artifact", label: label || uriOrPath, uriOrPath });
-      continue;
-    }
-    const filePath = trimmed.startsWith("file:") ? trimmed.slice("file:".length).trim() : trimmed;
-    if (!defaultWorkspaceId) {
-      throw new CliError({
-        exitCode: EXIT_USAGE,
-        code: "invalid_ref",
-        message: "Provide --workspace when using shorthand file --ref",
-      });
-    }
-    refs.push({ kind: "file", workspaceId: defaultWorkspaceId, path: filePath });
+    const parsedRef = parseContextRefShorthand(raw, refCtx);
+    if (parsedRef) refs.push(parsedRef);
   }
+  const expectedReportFormat = flagStr(parsed, "expected-output");
   return {
     objective,
     background: flagStr(parsed, "background") ?? "",
     decisions: flagList(parsed, "decision"),
     constraints: flagList(parsed, "constraint"),
-    acceptanceCriteria: flagList(parsed, "criterion"),
+    acceptanceCriteria: flagList(parsed, "criterion", "done-when"),
     refs,
+    ...(expectedReportFormat ? { expectedReportFormat } : {}),
   };
+}
+
+function normalizeReportStatus(raw: string): "done" | "partial" | "blocked" | "failed" {
+  const lower = raw.trim().toLowerCase();
+  if (lower === "done" || lower === "completed" || lower === "complete" || lower === "ok" || lower === "success") {
+    return "done";
+  }
+  if (lower === "partial") return "partial";
+  if (lower === "blocked") return "blocked";
+  if (lower === "failed" || lower === "error" || lower === "fail") return "failed";
+  throw new CliError({
+    exitCode: EXIT_USAGE,
+    code: "invalid_status",
+    message: `Invalid --status "${raw}". Expected done | partial | blocked | failed.`,
+  });
+}
+
+function parseFindingShorthand(raw: string): ReportFinding {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_finding",
+      message: "Empty --finding value. Use [severity:]title[:detail].",
+    });
+  }
+  if (trimmed.startsWith("{")) {
+    let parsedVal: unknown;
+    try {
+      parsedVal = JSON.parse(trimmed);
+    } catch {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_finding",
+        message: `Invalid JSON in --finding: ${trimmed}`,
+      });
+    }
+    if (
+      !parsedVal ||
+      typeof parsedVal !== "object" ||
+      typeof (parsedVal as Record<string, unknown>).title !== "string"
+    ) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_finding",
+        message: "JSON --finding must be an object with at least a `title` string.",
+      });
+    }
+    const rec = parsedVal as Record<string, unknown>;
+    const rawSev = typeof rec.severity === "string" ? rec.severity.toLowerCase() : "info";
+    const severity: ReportFinding["severity"] =
+      rawSev === "warn" || rawSev === "warning"
+        ? "warn"
+        : rawSev === "error" || rawSev === "blocker" || rawSev === "info"
+          ? rawSev
+          : "info";
+    return {
+      severity,
+      title: String(rec.title).trim().slice(0, 200),
+      detail: typeof rec.detail === "string" ? rec.detail.slice(0, 2_000) : "",
+      ...(typeof rec.location === "string" && rec.location.trim()
+        ? { location: rec.location.trim().slice(0, 300) }
+        : {}),
+    };
+  }
+  const firstColon = trimmed.indexOf(":");
+  if (firstColon === -1) {
+    return { severity: "info", title: trimmed.slice(0, 200), detail: "" };
+  }
+  const head = trimmed.slice(0, firstColon).trim();
+  const rest = trimmed.slice(firstColon + 1).trim();
+  const headLower = head.toLowerCase();
+  if (
+    headLower === "info" ||
+    headLower === "warn" ||
+    headLower === "warning" ||
+    headLower === "error" ||
+    headLower === "blocker"
+  ) {
+    const severity: ReportFinding["severity"] = headLower === "warning" ? "warn" : headLower;
+    const secondColon = rest.indexOf(":");
+    const title = (secondColon === -1 ? rest : rest.slice(0, secondColon)).trim();
+    const detail = secondColon === -1 ? "" : rest.slice(secondColon + 1).trim();
+    if (!title) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_finding",
+        message: `Missing finding title in --finding "${raw}". Use severity:title[:detail].`,
+      });
+    }
+    return { severity, title: title.slice(0, 200), detail: detail.slice(0, 2_000) };
+  }
+  if (!head) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_finding",
+      message: `Missing finding title in --finding "${raw}". Use [severity:]title[:detail].`,
+    });
+  }
+  return { severity: "info", title: head.slice(0, 200), detail: rest.slice(0, 2_000) };
+}
+
+function asStringList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((v) => String(v));
+  if (typeof value === "string" && value.trim()) return [value.trim()];
+  return [];
+}
+
+function normalizeDagNodesInput(
+  rawNodes: readonly unknown[],
+  defaultWorkspaceId?: string,
+  env?: NodeJS.ProcessEnv,
+): AssignmentDagNodeInput[] {
+  return rawNodes.map((raw, idx) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_dag_node",
+        message: `DAG node at index ${idx} must be a JSON object.`,
+      });
+    }
+    const node = raw as Record<string, unknown>;
+    const rawKey = node.key ?? node.id ?? `n${idx + 1}`;
+    const key = String(rawKey).trim();
+    const rawTargetWs = node.targetWorkspaceId ?? node.workspaceId ?? defaultWorkspaceId;
+    const targetWorkspaceId = typeof rawTargetWs === "string" ? rawTargetWs.trim() : "";
+    if (!targetWorkspaceId) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "missing_workspace",
+        message: `DAG node "${key}" is missing targetWorkspaceId (or workspaceId) and RAMULUS_WORKSPACE_ID is unset.`,
+      });
+    }
+    const rawTargetHost = node.targetHostId !== undefined ? node.targetHostId : node.hostId;
+    const rawPerm = node.permissionMode !== undefined ? node.permissionMode : node.permission;
+    let permissionMode: PermissionMode = "auto";
+    if (rawPerm !== undefined && rawPerm !== null) {
+      const parsedPerm = PermissionMode.safeParse(rawPerm);
+      if (!parsedPerm.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_permission_mode",
+          message: `DAG node "${key}" has invalid permissionMode "${String(rawPerm)}". Expected ${PermissionMode.options.join(" | ")}.`,
+        });
+      }
+      permissionMode = parsedPerm.data;
+    }
+    const rawDeps = node.dependsOnKeys !== undefined ? node.dependsOnKeys : node.dependsOn;
+    const dependsOnKeys = asStringList(rawDeps)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const rawCtx =
+      node.context && typeof node.context === "object" && !Array.isArray(node.context)
+        ? (node.context as Record<string, unknown>)
+        : {};
+    const objectiveRaw = rawCtx.objective ?? node.objective ?? node.brief ?? "";
+    const objective = typeof objectiveRaw === "string" ? objectiveRaw.trim() : String(objectiveRaw).trim();
+    if (!objective) {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "missing_objective",
+        message: `DAG node "${key}" is missing context.objective (or top-level objective).`,
+      });
+    }
+    const backgroundRaw = rawCtx.background ?? node.background ?? "";
+    const decisions = asStringList(rawCtx.decisions ?? node.decisions);
+    const constraints = asStringList(rawCtx.constraints ?? node.constraints);
+    const acceptanceCriteria = asStringList(rawCtx.acceptanceCriteria ?? node.acceptanceCriteria ?? node.criteria);
+    const rawRefsList = Array.isArray(rawCtx.refs) ? rawCtx.refs : Array.isArray(node.refs) ? node.refs : [];
+    const refs: ContextBundle["refs"] = [];
+    for (const r of rawRefsList) {
+      if (typeof r === "string") {
+        const parsedRef = parseContextRefShorthand(r, {
+          workspaceId: targetWorkspaceId,
+          hostId: env?.RAMULUS_HOST_ID ?? "local",
+          dataEpoch: env?.RAMULUS_DATA_EPOCH ?? "local",
+        });
+        if (parsedRef) refs.push(parsedRef);
+      } else if (r && typeof r === "object") {
+        refs.push(r as ContextBundle["refs"][number]);
+      }
+    }
+    const expectedReportFormatRaw =
+      rawCtx.expectedReportFormat ?? node.expectedReportFormat ?? rawCtx.expectedOutput ?? node.expectedOutput;
+    const expectedReportFormat =
+      typeof expectedReportFormatRaw === "string" && expectedReportFormatRaw.trim()
+        ? expectedReportFormatRaw.trim()
+        : undefined;
+
+    const context: ContextBundle = {
+      objective,
+      background: typeof backgroundRaw === "string" ? backgroundRaw : String(backgroundRaw),
+      decisions,
+      constraints,
+      acceptanceCriteria,
+      refs,
+      ...(expectedReportFormat ? { expectedReportFormat } : {}),
+    };
+
+    const rawTitle = typeof node.title === "string" ? node.title.trim() : "";
+    const title = (rawTitle || objective).slice(0, 160);
+
+    const rawGate = node.gate ?? "auto";
+    if (rawGate !== "auto" && rawGate !== "human" && rawGate !== "coordinator") {
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_gate",
+        message: `DAG node "${key}" has invalid gate "${String(rawGate)}". Expected auto | human | coordinator.`,
+      });
+    }
+
+    let createWorktree = node.createWorktree as AssignmentDagNodeInput["createWorktree"];
+    if (createWorktree && typeof createWorktree === "object" && !Array.isArray(createWorktree)) {
+      const wt = createWorktree as Record<string, unknown>;
+      if (!wt.sourceWorkspaceId) {
+        createWorktree = { ...wt, sourceWorkspaceId: targetWorkspaceId } as AssignmentDagNodeInput["createWorktree"];
+      }
+    }
+
+    const normalized: Record<string, unknown> = {
+      key,
+      title,
+      targetWorkspaceId,
+      model: node.model !== undefined ? node.model : null,
+      effort: node.effort !== undefined ? node.effort : null,
+      permissionMode,
+      dependsOnKeys,
+      gate: rawGate,
+      context,
+      mentions: Array.isArray(node.mentions) ? node.mentions : [],
+    };
+    if (rawTargetHost !== undefined) normalized.targetHostId = rawTargetHost;
+    if (createWorktree !== undefined) normalized.createWorktree = createWorktree;
+    if (node.profile !== undefined) normalized.profile = node.profile;
+    if (node.executor !== undefined) normalized.executor = node.executor;
+    if (node.fast !== undefined) normalized.fast = node.fast;
+    if (node.timeoutSec !== undefined) normalized.timeoutSec = node.timeoutSec;
+    if (node.retryPolicy !== undefined) normalized.retryPolicy = node.retryPolicy;
+
+    const checked = AssignmentDagNodeInput.safeParse(normalized);
+    if (!checked.success) {
+      const issue = checked.error.issues[0];
+      const path = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+      throw new CliError({
+        exitCode: EXIT_USAGE,
+        code: "invalid_dag_node",
+        message: `Invalid DAG node "${key}": ${path}${issue?.message ?? "schema validation failed"}`,
+      });
+    }
+    return checked.data;
+  });
+}
+
+function splitNormalizedAgentIds(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    for (const part of raw.split(",")) {
+      const id = normalizeAgentIdInput(part);
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
+function splitIds(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    for (const part of raw.split(",")) {
+      const id = part.trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  }
+  return out;
+}
+
+const ACTIVE_WORK_RUN_STATUSES = new Set(["queued", "held", "starting", "running", "stopping"]);
+const SETTLED_AGENT_STATES = new Set(["idle", "done", "failed", "interrupted", "unknown"]);
+const TERMINAL_AGENT_STATES = new Set(["done", "failed", "interrupted"]);
+const TERMINAL_ASSIGNMENT_STATUSES = new Set(["completed", "partial", "failed", "cancelled", "unknown"]);
+const AGENT_WAIT_UNTIL_MODES = new Set(["settled", "attention", "idle", "terminal", "any-change"]);
+const ASSIGNMENT_WAIT_UNTIL_MODES = new Set(["settled", "attention"]);
+
+interface InlineReportSummary {
+  id: string;
+  status: AgentReport["status"];
+  summary: string;
+  findings?: ReportFinding[];
+  artifacts?: ReportArtifact[];
+  nextAction?: string;
+}
+
+function formatInlineReport(report: AgentReport | undefined): InlineReportSummary | null {
+  if (!report) return null;
+  return {
+    id: report.id,
+    status: report.status,
+    summary: report.summary,
+    ...(report.findings.length > 0 ? { findings: report.findings } : {}),
+    ...(report.artifacts.length > 0 ? { artifacts: report.artifacts } : {}),
+    ...(report.nextAction ? { nextAction: report.nextAction } : {}),
+  };
+}
+
+function formatQuestionSummary(q: CrossAgentQuestion) {
+  return {
+    id: q.id,
+    fromAgentId: q.fromAgent.agentId,
+    toAgentId: q.toAgent.agentId,
+    assignmentId: q.assignmentId,
+    coordinationId: q.coordinationId,
+    question: q.question,
+    options: q.options,
+    blocking: q.blocking,
+  };
+}
+
+type OrchestrationHostClient = Awaited<ReturnType<typeof resolveSingleTarget>>["client"];
+
+interface WaitForAssignmentsOptions {
+  explicitIds: string[];
+  coordinationId: string | null;
+  questionCoordinationId?: string | null;
+  mode: "all" | "any";
+  untilKind: "settled" | "attention";
+  ignoreAttention: boolean;
+  timeoutMs: number;
+  callerAgentId: string | null;
+}
+
+async function waitForAssignments(client: OrchestrationHostClient, options: WaitForAssignmentsOptions) {
+  const { explicitIds, coordinationId, mode, untilKind, ignoreAttention, timeoutMs, callerAgentId } = options;
+  const questionCoordinationId = options.questionCoordinationId ?? coordinationId;
+  const explicitSet = new Set(explicitIds);
+
+  const snap = await client.snapshot();
+  const watched = new Map<string, Assignment>();
+  const agentStates = new Map<string, { state: string; attention: string | null }>();
+  const openQuestions = new Map<string, CrossAgentQuestion>();
+  const reportsById = new Map<string, AgentReport>();
+
+  const isWatchedAssignment = (a: Assignment): boolean =>
+    explicitSet.has(a.id) || (coordinationId !== null && a.coordinationId === coordinationId);
+
+  const watchedAgentIds = (): Set<string> => {
+    const out = new Set<string>();
+    for (const a of watched.values()) {
+      if (a.toAgent?.agentId) out.add(a.toAgent.agentId);
+    }
+    return out;
+  };
+
+  const isRelevantQuestion = (q: CrossAgentQuestion): boolean => {
+    if (q.status !== "open") return false;
+    if (q.assignmentId && watched.has(q.assignmentId)) return true;
+    if (questionCoordinationId && q.coordinationId === questionCoordinationId) return true;
+    if (callerAgentId !== null && q.toAgent.agentId === callerAgentId) return true;
+    return watchedAgentIds().has(q.toAgent.agentId);
+  };
+
+  const syncFromSnapshot = (source: Snapshot) => {
+    for (const a of source.assignments ?? []) {
+      if (isWatchedAssignment(a)) watched.set(a.id, a);
+    }
+    agentStates.clear();
+    for (const ag of source.agents) {
+      agentStates.set(ag.id, { state: ag.state, attention: ag.attention });
+    }
+    openQuestions.clear();
+    for (const q of source.crossQuestions ?? []) {
+      if (isRelevantQuestion(q)) openQuestions.set(q.id, q);
+    }
+    for (const r of source.reports ?? []) {
+      reportsById.set(r.id, r);
+    }
+  };
+
+  syncFromSnapshot(snap);
+  for (const id of explicitIds) {
+    if (!watched.has(id)) {
+      throw new CliError({
+        exitCode: EXIT_NOT_FOUND,
+        code: "not_found",
+        message: `Assignment ${id} not found`,
+      });
+    }
+  }
+  if (watched.size === 0) {
+    throw new CliError({
+      exitCode: EXIT_NOT_FOUND,
+      code: "not_found",
+      message: `No assignments found for coordination ${coordinationId}`,
+    });
+  }
+
+  const buildSummary = () => {
+    const assignmentsObj: Record<
+      string,
+      {
+        status: Assignment["status"];
+        title: string;
+        toAgentId: string | null;
+        targetHostId: string;
+        latestReportId: string | null;
+        latestReport: InlineReportSummary | null;
+        deliverable: Assignment["deliverable"];
+        attention: string | null;
+        blockerDetail: Assignment["blockerDetail"];
+      }
+    > = {};
+    const settled: string[] = [];
+    const pending: string[] = [];
+    const active: string[] = [];
+    const stalled: Array<{
+      assignmentId: string;
+      status: Assignment["status"];
+      reason: string | null;
+      blockedBy: string[];
+    }> = [];
+    const attention: Array<{
+      assignmentId: string;
+      status: Assignment["status"];
+      agentId: string | null;
+      agentAttention: string | null;
+      gate: Assignment["gate"];
+      blockerDetail: Assignment["blockerDetail"];
+    }> = [];
+    for (const [id, asgn] of watched) {
+      const linkedAgentId = asgn.toAgent?.agentId ?? null;
+      const linkedAgent = linkedAgentId ? agentStates.get(linkedAgentId) : undefined;
+      const agentAtt = linkedAgent?.attention ?? null;
+      assignmentsObj[id] = {
+        status: asgn.status,
+        title: asgn.title,
+        toAgentId: linkedAgentId,
+        targetHostId: asgn.targetHostId,
+        latestReportId: asgn.latestReportId,
+        latestReport: formatInlineReport(asgn.latestReportId ? reportsById.get(asgn.latestReportId) : undefined),
+        deliverable: asgn.deliverable ?? null,
+        attention: agentAtt,
+        blockerDetail: asgn.blockerDetail ?? null,
+      };
+      if (TERMINAL_ASSIGNMENT_STATUSES.has(asgn.status)) settled.push(id);
+      else pending.push(id);
+      if (asgn.status === "running" || asgn.status === "queued") active.push(id);
+      const hasAgentAttention =
+        agentAtt === "approval" || agentAtt === "question" || (untilKind === "attention" && Boolean(agentAtt));
+      const needsAssignmentAttention =
+        asgn.status === "blocked" ||
+        asgn.status === "pending_gate" ||
+        (!TERMINAL_ASSIGNMENT_STATUSES.has(asgn.status) && Boolean(asgn.blockerDetail)) ||
+        hasAgentAttention;
+      if (needsAssignmentAttention) {
+        attention.push({
+          assignmentId: id,
+          status: asgn.status,
+          agentId: linkedAgentId,
+          agentAttention: agentAtt,
+          gate: asgn.gate,
+          blockerDetail: asgn.blockerDetail ?? null,
+        });
+      }
+    }
+    // Detect deadlocked pending_deps nodes whose upstream dependency settled in a non-completed terminal state
+    // (partial/failed/cancelled/unknown) or blocked. Never treat another pending_deps node as a blocker,
+    // because during multi-stage transitions (A->B->C) A's completion event arrives right before B's queued event.
+    if (active.length === 0 && pending.length > 0) {
+      for (const [id, asgn] of watched) {
+        if (asgn.status === "pending_deps") {
+          const blockedBy = asgn.dependsOn.filter((depId) => {
+            const dep = watched.get(depId);
+            return (
+              dep !== undefined &&
+              (dep.status === "partial" ||
+                dep.status === "failed" ||
+                dep.status === "cancelled" ||
+                dep.status === "unknown" ||
+                dep.status === "blocked")
+            );
+          });
+          if (blockedBy.length > 0) {
+            stalled.push({
+              assignmentId: id,
+              status: asgn.status,
+              reason: asgn.reason,
+              blockedBy,
+            });
+          }
+        }
+      }
+    }
+    const questions = [...openQuestions.values()].map(formatQuestionSummary);
+    return { assignments: assignmentsObj, settled, pending, active, stalled, attention, questions };
+  };
+
+  const wakeOnAttention = untilKind === "attention" || !ignoreAttention;
+  const reportedCoordinationId = coordinationId ?? questionCoordinationId ?? null;
+
+  const evaluate = () => {
+    const summary = buildSummary();
+    if (wakeOnAttention) {
+      if (summary.questions.length > 0) {
+        return { wakeReason: "question" as const, coordinationId: reportedCoordinationId, ...summary };
+      }
+      if (summary.attention.length > 0) {
+        return { wakeReason: "attention" as const, coordinationId: reportedCoordinationId, ...summary };
+      }
+      if (summary.stalled.length > 0) {
+        const blockerIds = [...new Set(summary.stalled.flatMap((s) => s.blockedBy))];
+        const hint = `Downstream pending_deps assignments are stalled on non-completed upstream assignment(s) (${blockerIds.join(", ")}). Inspect with "assignment show" / "agent read" and call "assignment reconcile <id>" or "assignment retry <id>".`;
+        return { wakeReason: "stalled" as const, coordinationId: reportedCoordinationId, hint, ...summary };
+      }
+    }
+    const total = watched.size;
+    const matched = mode === "any" ? summary.settled.length > 0 : summary.settled.length === total;
+    if (matched) {
+      return { wakeReason: "settled" as const, coordinationId: reportedCoordinationId, ...summary };
+    }
+    return null;
+  };
+
+  const hydrateMissingReports = async () => {
+    if (typeof client.listReports !== "function") return false;
+    const missingIds: string[] = [];
+    for (const asgn of watched.values()) {
+      if (asgn.latestReportId && !reportsById.has(asgn.latestReportId)) {
+        missingIds.push(asgn.latestReportId);
+      }
+    }
+    if (missingIds.length === 0) return false;
+    const beforeSize = reportsById.size;
+    await Promise.allSettled(
+      missingIds.map(async (reportId) => {
+        const list = await client.listReports?.({ reportId });
+        for (const r of list ?? []) reportsById.set(r.id, r);
+      }),
+    );
+    return reportsById.size > beforeSize;
+  };
+
+  const immediate = evaluate();
+  if (immediate) {
+    return (await hydrateMissingReports()) ? { ...immediate, ...buildSummary() } : immediate;
+  }
+
+  const waited = await waitUntilHostEvent(client, {
+    since: snap.seq,
+    timeoutMs,
+    check: (ev) => {
+      if (ev.type === "report.created") {
+        reportsById.set(ev.report.id, ev.report);
+      } else if (ev.type === "assignment.upserted") {
+        if (isWatchedAssignment(ev.assignment)) {
+          watched.set(ev.assignment.id, ev.assignment);
+          return evaluate();
+        }
+      } else if (ev.type === "agent.upserted") {
+        agentStates.set(ev.agent.id, { state: ev.agent.state, attention: ev.agent.attention });
+        if (watchedAgentIds().has(ev.agent.id)) {
+          return evaluate();
+        }
+      } else if (ev.type === "crossQuestion.upserted") {
+        if (isRelevantQuestion(ev.question)) {
+          openQuestions.set(ev.question.id, ev.question);
+        } else {
+          openQuestions.delete(ev.question.id);
+        }
+        return evaluate();
+      }
+      return null;
+    },
+    checkSnapshot: (freshSnap) => {
+      syncFromSnapshot(freshSnap);
+      return evaluate();
+    },
+  });
+  if (waited.timedOut) {
+    const partial = buildSummary();
+    const label = reportedCoordinationId ? `coordination ${reportedCoordinationId}` : [...watched.keys()].join(", ");
+    throw new CliError({
+      exitCode: EXIT_CONFLICT,
+      code: "wait_timeout",
+      message: `Timed out waiting for assignments (${label})`,
+      detail: {
+        assignments: partial.assignments,
+        settled: partial.settled,
+        pending: partial.pending,
+        attention: partial.attention,
+      },
+    });
+  }
+  return (await hydrateMissingReports()) ? { ...waited.result, ...buildSummary() } : waited.result;
 }
 
 export function registerAgentOrchestrationCommands(registry: CommandRegistry): void {
@@ -147,6 +856,12 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "agent",
     subcommand: "list",
     summary: "List Agents (supports --workspace, --state, --archived, --all-hosts)",
+    usage: "ramulus agent list [--workspace <wsId>] [--state <state>] [--archived] [--all-hosts] [--json]",
+    flags: [
+      { name: "workspace", type: "string", description: "Filter by Workspace ID" },
+      { name: "state", type: "string", description: "Filter by Agent state" },
+      { name: "archived", type: "boolean", description: "Include archived Agents" },
+    ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, env }) => {
       const wsFilter = flagStr(parsed, "workspace");
@@ -190,6 +905,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "show",
     summary: "Show detailed metadata for one Agent",
     usage: "ramulus agent show <agentId> [--json]",
+    flags: [{ name: "agent", type: "string", description: "Agent ID (defaults to RAMULUS_AGENT_ID)" }],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
       const rawId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
@@ -219,6 +935,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "context",
     summary: "Inspect an Agent's adopted Snapshot (Suite/Profile/Skills/L0 tokens), access scope, and latest Report",
     usage: "ramulus agent context [agentId] [--json]",
+    flags: [{ name: "agent", type: "string", description: "Agent ID (defaults to RAMULUS_AGENT_ID)" }],
     requiredCapabilities: ["context.read"],
     handler: async ({ parsed, args, env }) => {
       const rawId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
@@ -345,7 +1062,10 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       }
       const browserSessionId = flagStr(parsed, "browser-session") ?? null;
       const computerSessionId = flagStr(parsed, "computer-session") ?? null;
-      const carriedSourceId = flagStr(parsed, "carried-context-from");
+      const rawCarriedSourceId = flagStr(parsed, "carried-context-from");
+      const carriedSourceId = rawCarriedSourceId ? normalizeAgentIdInput(rawCarriedSourceId) : undefined;
+      const rawParentId = flagStr(parsed, "parent");
+      const parentId = rawParentId ? normalizeAgentIdInput(rawParentId) : null;
       const presetRaw = flagStr(parsed, "preset");
       let carriedPreset: ContextCarryPreset | undefined;
       if (presetRaw) {
@@ -386,7 +1106,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
               effort: flagStr(parsed, "effort") ?? null,
               ...(flagBool(parsed, "fast") ? { fast: true } : {}),
               permissionMode,
-              parentId: flagStr(parsed, "parent") ?? null,
+              parentId,
               ...(guidanceScenario ? { guidanceScenario } : {}),
               ...(browserSessionId ? { browserSessionId } : {}),
               ...(computerSessionId ? { computerSessionId } : {}),
@@ -420,20 +1140,41 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "send",
     summary: "Send a message or steer an active Agent",
     usage: "ramulus agent send <agentId> [--mode queue|steer] <text>",
+    flags: [
+      {
+        name: "agent",
+        aliases: ["id"],
+        type: "string",
+        description: "Target Agent ID (or pass as first positional arg)",
+      },
+      { name: "mode", type: "string", description: "Delivery mode while running: queue (default) | steer" },
+      { name: "text", aliases: ["prompt"], type: "string", description: "Message text" },
+      { name: "text-file", type: "string", description: "Read message text from file (or - for stdin)" },
+      { name: "stdin", type: "boolean", description: "Read message text from stdin" },
+    ],
     mutating: true,
     requiredCapabilities: ["agent.control"],
     handler: async ({ parsed, args, env }) => {
-      const [agentId, ...rest] = args;
-      const rawId = agentId ?? flagStr(parsed, "agent");
+      const explicitAgent = flagStr(parsed, "agent", "id");
+      const rawId = explicitAgent ?? args[0];
       const id = rawId ? normalizeAgentIdInput(rawId) : "";
-      const text = readTextOption(parsed, rest.join(" ").trim() || undefined);
+      const positionalText = (explicitAgent ? args : args.slice(1)).join(" ").trim() || undefined;
+      const text = readTextOption(parsed, positionalText);
       if (!id || !text)
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_argument",
           message: "Usage: ramulus agent send <agentId> <text>",
         });
-      const mode = flagStr(parsed, "mode") === "steer" ? "steer" : "queue";
+      const modeRaw = flagStr(parsed, "mode") ?? "queue";
+      if (modeRaw !== "queue" && modeRaw !== "steer") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_mode",
+          message: `Invalid --mode "${modeRaw}". Expected queue | steer.`,
+        });
+      }
+      const mode = modeRaw;
       const target = await resolveSingleTarget(parsed, env);
       try {
         const receipt = assertReceiptAccepted(
@@ -455,7 +1196,11 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "agent",
     subcommand: "read",
     summary: "Read compact conversation turns/messages for an Agent (bounded by --tail)",
-    usage: "ramulus agent read <agentId> [--tail 10] [--json]",
+    usage: "ramulus agent read <agentId> [--tail 20] [--json]",
+    flags: [
+      { name: "agent", type: "string", description: "Agent ID (defaults to RAMULUS_AGENT_ID)" },
+      { name: "tail", type: "integer", description: "Number of recent items to return (default 20)" },
+    ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
       const rawId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
@@ -470,7 +1215,14 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       const target = await resolveSingleTarget(parsed, env);
       try {
         const conv = await target.client.conversation(id);
-        const items = conv.items.slice(-tail);
+        const turnOrder = new Map<string, number>();
+        for (const t of conv.turns) turnOrder.set(t.id, t.index);
+        const sortedItems = conv.items.slice().sort((a, b) => {
+          const ta = turnOrder.get(a.turnId) ?? Number.MAX_SAFE_INTEGER;
+          const tb = turnOrder.get(b.turnId) ?? Number.MAX_SAFE_INTEGER;
+          return ta - tb || a.order - b.order || a.createdAt - b.createdAt;
+        });
+        const items = sortedItems.slice(-tail);
         return {
           data: { agentId: id, turnCount: conv.turns.length, totalItems: conv.items.length, items },
           renderText: () =>
@@ -495,81 +1247,248 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "agent",
     subcommand: "wait",
     summary: "Block via Host SSE until Agent(s) settle or request attention (zero polling)",
-    usage: "ramulus agent wait <agentIds...> [--mode any|all] [--until settled|attention] [--timeout 300s] [--json]",
+    usage:
+      "ramulus agent wait <agentIds...> [--mode all|any] [--until settled|attention|idle|terminal|any-change] [--ignore-attention] [--timeout 300s] [--json]",
     flags: [
-      { name: "agent", type: "string[]", description: "Agent ID to wait for (repeatable)" },
+      { name: "agent", type: "string[]", description: "Agent ID(s) to wait for (repeatable or comma-separated)" },
       { name: "mode", type: "string", description: "Wait mode: all (default) | any" },
-      { name: "until", type: "string", description: "Stop condition: settled (default) | attention" },
+      {
+        name: "until",
+        type: "string",
+        description: "Stop condition: settled (default) | attention | idle | terminal | any-change",
+      },
+      {
+        name: "ignore-attention",
+        type: "boolean",
+        description: "Do not wake early on approval/question attention or incoming cross-Agent questions",
+      },
       { name: "timeout", type: "string", description: "Max wait duration (default 300s, e.g. 30s, 5m)" },
     ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
-      const requested = new Set(args.length ? args : flagList(parsed, "agent"));
-      const ids = [...requested];
+      const ids = splitNormalizedAgentIds([...args, ...flagList(parsed, "agent")]);
       if (!ids.length)
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_argument",
           message: "Usage: ramulus agent wait <agentId...>",
         });
-      const mode = flagStr(parsed, "mode") === "any" ? "any" : "all";
-      const untilKind = flagStr(parsed, "until") ?? "settled";
+      const modeRaw = flagStr(parsed, "mode") ?? "all";
+      if (modeRaw !== "all" && modeRaw !== "any") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_mode",
+          message: `Invalid --mode "${modeRaw}". Expected all | any.`,
+        });
+      }
+      const mode: "all" | "any" = modeRaw;
+      const untilRaw = flagStr(parsed, "until") ?? "settled";
+      if (!AGENT_WAIT_UNTIL_MODES.has(untilRaw)) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_until",
+          message: `Invalid --until "${untilRaw}". Expected settled | attention | idle | terminal | any-change.`,
+        });
+      }
+      const untilKind = untilRaw as "settled" | "attention" | "idle" | "terminal" | "any-change";
+      const ignoreAttention = flagBool(parsed, "ignore-attention");
       const timeoutMs = parseDurationMs(flagStr(parsed, "timeout"), 300_000);
-      const isDone = (state: string, attention: string | null) =>
-        ["idle", "done", "failed", "interrupted", "unknown"].includes(state) ||
-        (untilKind === "attention" && Boolean(attention));
+      const requested = new Set(ids);
+      const callerAgentId = env.RAMULUS_AGENT_ID ? normalizeAgentIdInput(env.RAMULUS_AGENT_ID) : null;
 
       const target = await resolveSingleTarget(parsed, env);
       try {
         const snap = await target.client.snapshot();
         const states = new Map<string, { state: string; attention: string | null }>();
-        let settled = 0;
+        const initialStates = new Map<string, { state: string; attention: string | null }>();
         for (const agent of snap.agents) {
           if (!requested.has(agent.id)) continue;
-          states.set(agent.id, { state: agent.state, attention: agent.attention });
-          if (isDone(agent.state, agent.attention)) settled++;
+          const entry = { state: agent.state, attention: agent.attention };
+          states.set(agent.id, entry);
+          initialStates.set(agent.id, { ...entry });
         }
         for (const id of ids) {
-          if (!states.has(id))
-            throw new CliError({ exitCode: EXIT_NOT_FOUND, code: "not_found", message: `Agent ${id} not found` });
-        }
-        const checkAll = () => {
-          if (!(mode === "any" ? settled > 0 : settled === ids.length)) return null;
-          const entries: [string, { state: string; attention: string | null }][] = [];
-          for (const id of ids) {
-            const state = states.get(id);
-            if (state) entries.push([id, state]);
+          if (states.has(id)) continue;
+          if (typeof target.client.agentContext === "function") {
+            try {
+              const ctx = await target.client.agentContext(id);
+              const entry = { state: ctx.state, attention: ctx.attention };
+              states.set(id, entry);
+              initialStates.set(id, { ...entry });
+              continue;
+            } catch {
+              // Fall through to not_found below
+            }
           }
-          return Object.fromEntries(entries);
+          throw new CliError({ exitCode: EXIT_NOT_FOUND, code: "not_found", message: `Agent ${id} not found` });
+        }
+
+        const runsById = new Map<string, { agentId: string | null; status: string }>();
+        const loadRuns = (source: Snapshot) => {
+          runsById.clear();
+          for (const run of source.runs ?? []) {
+            runsById.set(run.id, { agentId: run.agentId, status: run.status });
+          }
         };
-        const immediate = checkAll();
-        if (immediate)
-          return { data: { timedOut: false, agents: immediate }, renderText: () => JSON.stringify(immediate) };
+        loadRuns(snap);
+
+        const isRelevantOpenQuestion = (q: CrossAgentQuestion): boolean =>
+          q.status === "open" &&
+          (requested.has(q.toAgent.agentId) || (callerAgentId !== null && q.toAgent.agentId === callerAgentId));
+
+        const openQuestions = new Map<string, CrossAgentQuestion>();
+        const loadQuestions = (source: Snapshot) => {
+          openQuestions.clear();
+          for (const q of source.crossQuestions ?? []) {
+            if (isRelevantOpenQuestion(q)) openQuestions.set(q.id, q);
+          }
+        };
+        loadQuestions(snap);
+
+        const latestReportByAgent = new Map<string, AgentReport>();
+        const recordAgentReport = (report: AgentReport) => {
+          if (!requested.has(report.agentId)) return;
+          const prev = latestReportByAgent.get(report.agentId);
+          if (!prev || report.createdAt >= prev.createdAt) {
+            latestReportByAgent.set(report.agentId, report);
+          }
+        };
+        const loadReports = (source: Snapshot) => {
+          latestReportByAgent.clear();
+          for (const report of source.reports ?? []) recordAgentReport(report);
+        };
+        loadReports(snap);
+
+        const hasActiveRun = (agentId: string): boolean => {
+          for (const run of runsById.values()) {
+            if (run.agentId === agentId && ACTIVE_WORK_RUN_STATUSES.has(run.status)) return true;
+          }
+          return false;
+        };
+
+        const isAgentConditionMet = (id: string): boolean => {
+          const st = states.get(id);
+          if (!st) return false;
+          if (untilKind === "any-change") {
+            const init = initialStates.get(id);
+            return Boolean(init && (st.state !== init.state || st.attention !== init.attention));
+          }
+          if (hasActiveRun(id)) return false;
+          if (untilKind === "idle") return st.state === "idle";
+          if (untilKind === "terminal") return TERMINAL_AGENT_STATES.has(st.state);
+          return SETTLED_AGENT_STATES.has(st.state);
+        };
+
+        const buildStatusSnapshot = () => {
+          const agentsObj: Record<
+            string,
+            { state: string; attention: string | null; latestReport?: InlineReportSummary }
+          > = {};
+          const settledIds: string[] = [];
+          const pendingIds: string[] = [];
+          const attentionList: Array<{ agentId: string; state: string; attention: string }> = [];
+          for (const id of ids) {
+            const st = states.get(id);
+            if (!st) continue;
+            const inlineReport = formatInlineReport(latestReportByAgent.get(id));
+            agentsObj[id] = inlineReport ? { ...st, latestReport: inlineReport } : st;
+            if (isAgentConditionMet(id)) settledIds.push(id);
+            else pendingIds.push(id);
+            const hasBlockingAttention =
+              st.attention === "approval" ||
+              st.attention === "question" ||
+              (untilKind === "attention" && Boolean(st.attention));
+            if (hasBlockingAttention && st.attention) {
+              attentionList.push({ agentId: id, state: st.state, attention: st.attention });
+            }
+          }
+          const questions = [...openQuestions.values()].map(formatQuestionSummary);
+          return { agents: agentsObj, settled: settledIds, pending: pendingIds, attention: attentionList, questions };
+        };
+
+        const wakeOnAttention = untilKind === "attention" || (untilKind === "settled" && !ignoreAttention);
+
+        const evaluate = () => {
+          const summary = buildStatusSnapshot();
+          if (wakeOnAttention) {
+            if (summary.questions.length > 0) {
+              return { wakeReason: "question" as const, ...summary };
+            }
+            if (summary.attention.length > 0) {
+              return { wakeReason: "attention" as const, ...summary };
+            }
+          }
+          const matched = mode === "any" ? summary.settled.length > 0 : summary.settled.length === ids.length;
+          if (matched) {
+            return { wakeReason: "settled" as const, ...summary };
+          }
+          return null;
+        };
+
+        const immediate = evaluate();
+        if (immediate) {
+          return {
+            data: { timedOut: false, ...immediate },
+            renderText: () => JSON.stringify(immediate),
+          };
+        }
 
         const waited = await waitUntilHostEvent(target.client, {
           since: snap.seq,
           timeoutMs,
           check: (ev) => {
             if (ev.type === "agent.upserted") {
-              const previous = states.get(ev.agent.id);
-              if (previous) {
-                if (isDone(previous.state, previous.attention)) settled--;
-                if (isDone(ev.agent.state, ev.agent.attention)) settled++;
+              if (requested.has(ev.agent.id)) {
                 states.set(ev.agent.id, { state: ev.agent.state, attention: ev.agent.attention });
-                return checkAll();
+                return evaluate();
               }
+            } else if (ev.type === "run.upserted") {
+              runsById.set(ev.run.id, { agentId: ev.run.agentId, status: ev.run.status });
+              if (ev.run.agentId && requested.has(ev.run.agentId)) {
+                return evaluate();
+              }
+            } else if (ev.type === "report.created") {
+              recordAgentReport(ev.report);
+            } else if (ev.type === "crossQuestion.upserted") {
+              if (isRelevantOpenQuestion(ev.question)) {
+                openQuestions.set(ev.question.id, ev.question);
+              } else {
+                openQuestions.delete(ev.question.id);
+              }
+              return evaluate();
             }
             return null;
           },
+          checkSnapshot: (freshSnap) => {
+            for (const agent of freshSnap.agents) {
+              if (requested.has(agent.id)) {
+                states.set(agent.id, { state: agent.state, attention: agent.attention });
+              }
+            }
+            loadRuns(freshSnap);
+            loadQuestions(freshSnap);
+            loadReports(freshSnap);
+            return evaluate();
+          },
         });
         if (waited.timedOut) {
+          const partial = buildStatusSnapshot();
           throw new CliError({
             exitCode: EXIT_CONFLICT,
             code: "wait_timeout",
             message: `Timed out waiting for agents (${ids.join(", ")})`,
+            detail: {
+              states: partial.agents,
+              settled: partial.settled,
+              pending: partial.pending,
+              attention: partial.attention,
+            },
           });
         }
-        return { data: { timedOut: false, agents: waited.result }, renderText: () => JSON.stringify(waited.result) };
+        return {
+          data: { timedOut: false, ...waited.result },
+          renderText: () => JSON.stringify(waited.result),
+        };
       } finally {
         target.close();
       }
@@ -581,10 +1500,19 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "stop",
     summary: "Stop a running Agent (supports --cascade to stop descendant subtree)",
     usage: "ramulus agent stop <agentId> [--cascade]",
+    flags: [
+      { name: "agent", type: "string", description: "Target Agent ID (or pass as first positional arg)" },
+      {
+        name: "cascade",
+        type: "boolean",
+        description: "Also stop descendant Agents and cancel pending downstream work",
+      },
+    ],
     mutating: true,
     requiredCapabilities: ["agent.control"],
     handler: async ({ parsed, args, env }) => {
-      const agentId = args[0] ?? flagStr(parsed, "agent");
+      const rawId = args[0] ?? flagStr(parsed, "agent");
+      const agentId = rawId ? normalizeAgentIdInput(rawId) : "";
       if (!agentId)
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -612,10 +1540,16 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "agent",
     subcommand: "archive",
     summary: "Archive or restore (--restore) an Agent",
+    usage: "ramulus agent archive <agentId> [--restore]",
+    flags: [
+      { name: "agent", type: "string", description: "Target Agent ID (or pass as first positional arg)" },
+      { name: "restore", type: "boolean", description: "Restore an archived Agent instead of archiving" },
+    ],
     mutating: true,
     requiredCapabilities: ["agent.control"],
     handler: async ({ parsed, args, env }) => {
-      const agentId = args[0] ?? flagStr(parsed, "agent");
+      const rawId = args[0] ?? flagStr(parsed, "agent");
+      const agentId = rawId ? normalizeAgentIdInput(rawId) : "";
       if (!agentId)
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -640,9 +1574,18 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "agent",
     subcommand: "rename",
     summary: "Rename an Agent",
+    usage: "ramulus agent rename <agentId> <title>",
+    flags: [
+      { name: "agent", type: "string", description: "Target Agent ID (or pass as first positional arg)" },
+      { name: "title", type: "string", description: "New Agent title" },
+    ],
     mutating: true,
+    requiredCapabilities: ["agent.control"],
     handler: async ({ parsed, args, env }) => {
-      const [agentId, title] = [args[0] ?? flagStr(parsed, "agent"), args[1] ?? flagStr(parsed, "title")];
+      const explicitAgent = flagStr(parsed, "agent");
+      const rawId = explicitAgent ?? args[0];
+      const agentId = rawId ? normalizeAgentIdInput(rawId) : "";
+      const title = flagStr(parsed, "title") ?? (explicitAgent ? args : args.slice(1)).join(" ").trim();
       if (!agentId || !title)
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -744,19 +1687,56 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       { name: "no-bootstrap", type: "boolean", description: "Skip bootstrap when creating --new-worktree" },
       { name: "depends-on", type: "string[]", description: "Upstream Assignment ID(s) that must complete first" },
       { name: "gate", type: "string", description: "Launch gate: auto | human | coordinator" },
+      {
+        name: "confirm-graph",
+        type: "boolean",
+        description: "Stage without launching or creating local worktrees until the user confirms the graph",
+      },
+      {
+        name: "timeout-sec",
+        type: "integer",
+        description: "Optional server-side execution timeout in seconds (10..86400; off by default)",
+      },
+      {
+        name: "max-retries",
+        type: "integer",
+        description: "Optional automatic retry count on definite failure/timeout (0..10; off by default)",
+      },
+      {
+        name: "fallback-executor",
+        type: "string",
+        description: "Optional fallback Executor ID used during automatic retries",
+      },
       { name: "from", type: "string", description: "Parent Agent ID (defaults to RAMULUS_AGENT_ID)" },
       { name: "text", aliases: ["prompt"], type: "string", description: "Delegated task objective" },
       { name: "text-file", type: "string", description: "Read objective text from file (or - for stdin)" },
       { name: "stdin", type: "boolean", description: "Read objective text from stdin" },
       { name: "input", type: "string", description: "Path to JSON ContextBundle file (or - for stdin)" },
+      {
+        name: "wait",
+        type: "boolean",
+        description:
+          "Block via Host SSE until the delegated Assignment settles or needs attention (returns inline report)",
+      },
+      { name: "timeout", type: "string", description: "Max wait duration when --wait is set (default 300s)" },
+      {
+        name: "ignore-attention",
+        type: "boolean",
+        description: "When --wait is set, do not wake early on attention/questions",
+      },
     ],
     mutating: true,
     requiredCapabilities: ["agent.spawn"],
     handler: async ({ parsed, args, env }) => {
       const targetWorkspaceId = flagStr(parsed, "target-workspace", "workspace") ?? env.RAMULUS_WORKSPACE_ID;
-      const fromAgentId = flagStr(parsed, "from") ?? env.RAMULUS_AGENT_ID ?? null;
+      const rawFromAgentId = flagStr(parsed, "from") ?? env.RAMULUS_AGENT_ID ?? null;
+      const fromAgentId = rawFromAgentId ? normalizeAgentIdInput(rawFromAgentId) : null;
       const executor = flagStr(parsed, "executor");
-      const context = buildContextBundle(parsed, args.join(" ").trim() || undefined, targetWorkspaceId);
+      const context = buildContextBundle(parsed, args.join(" ").trim() || undefined, {
+        workspaceId: targetWorkspaceId,
+        hostId: env.RAMULUS_HOST_ID,
+        dataEpoch: env.RAMULUS_DATA_EPOCH,
+      });
       const title = flagStr(parsed, "title") ?? context.objective.slice(0, 80);
       if (!targetWorkspaceId || (!executor && !fromAgentId)) {
         throw new CliError({
@@ -797,6 +1777,54 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       }
       const target = await resolveSingleTarget(parsed, env);
       try {
+        const needsSnapEnrich = context.refs.some(
+          (r) =>
+            (r.kind === "agent" && (r.agentRef.hostId === "local" || r.agentRef.dataEpoch === "local")) ||
+            (r.kind === "commit" && (r.repoKey === targetWorkspaceId || r.repoKey === "default")),
+        );
+        if (needsSnapEnrich) {
+          try {
+            const snap = await target.client.snapshot();
+            const wsRepoKey = snap.workspaces.find((w) => w.id === targetWorkspaceId)?.git?.repoKey ?? null;
+            context.refs = context.refs.map((r) => {
+              if (r.kind === "agent" && (r.agentRef.hostId === "local" || r.agentRef.dataEpoch === "local")) {
+                const matched = snap.agents.find((a) => a.id === r.agentRef.agentId);
+                return {
+                  ...r,
+                  agentRef: {
+                    ...r.agentRef,
+                    hostId: r.agentRef.hostId === "local" ? snap.host.id : r.agentRef.hostId,
+                    dataEpoch:
+                      r.agentRef.dataEpoch === "local"
+                        ? (snap.host.dataEpoch ?? r.agentRef.dataEpoch)
+                        : r.agentRef.dataEpoch,
+                    workspaceId: matched?.workspaceId ?? r.agentRef.workspaceId,
+                  },
+                  summary: r.summary || matched?.title || "",
+                };
+              }
+              if (r.kind === "commit" && wsRepoKey && (r.repoKey === targetWorkspaceId || r.repoKey === "default")) {
+                return { ...r, repoKey: wsRepoKey };
+              }
+              return r;
+            });
+          } catch {
+            // Fall back to pre-populated env/default metadata when snapshot is unavailable
+          }
+        }
+        const shouldWait = flagBool(parsed, "wait");
+        const timeoutMs = shouldWait ? parseDurationMs(flagStr(parsed, "timeout"), 300_000) : 0;
+        const ignoreAttention = flagBool(parsed, "ignore-attention");
+        const timeoutSec = flagInt(parsed, "timeout-sec");
+        const maxRetries = flagInt(parsed, "max-retries");
+        const fallbackExecutor = flagStr(parsed, "fallback-executor");
+        const retryPolicy =
+          maxRetries !== undefined || fallbackExecutor
+            ? {
+                maxRetries: maxRetries ?? 1,
+                ...(fallbackExecutor ? { fallbackExecutor } : {}),
+              }
+            : undefined;
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "agent.delegate",
@@ -827,6 +1855,9 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
               permissionMode,
               dependsOn: flagList(parsed, "depends-on"),
               gate,
+              ...(flagBool(parsed, "confirm-graph") ? { confirmGraph: true } : {}),
+              ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+              ...(retryPolicy ? { retryPolicy } : {}),
               context,
               mentions: [],
             },
@@ -834,6 +1865,32 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           ),
           "agent delegate",
         );
+        if (receipt.result?.awaitingGraphConfirmation === "true") {
+          const staged = {
+            ...(receipt.result ?? {}),
+            awaitingGraphConfirmation: true,
+            hint: "Graph staged for user review and confirmation. Summarize briefly and end your turn without waiting.",
+          };
+          return { data: staged, receipt, renderText: () => JSON.stringify(staged) };
+        }
+        if (shouldWait) {
+          const assignmentId = typeof receipt.result?.assignmentId === "string" ? receipt.result.assignmentId : "";
+          const cordId = typeof receipt.result?.coordinationId === "string" ? receipt.result.coordinationId : null;
+          if (assignmentId) {
+            const waited = await waitForAssignments(target.client, {
+              explicitIds: [assignmentId],
+              coordinationId: null,
+              questionCoordinationId: cordId,
+              mode: "all",
+              untilKind: "settled",
+              ignoreAttention,
+              timeoutMs,
+              callerAgentId: fromAgentId,
+            });
+            const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waited } };
+            return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+          }
+        }
         return { data: receipt.result, receipt };
       } finally {
         target.close();
@@ -846,29 +1903,63 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "report",
     summary: "Submit a structured AgentReport (automatically advances dependent DAG nodes)",
     usage:
-      "ramulus agent report --status done|partial|blocked|failed --summary <text> [--agent <id>] [--assignment <id>]",
+      "ramulus agent report --status done|partial|blocked|failed --summary <text> [--summary-file <path>|--stdin] [--finding [severity:]title[:detail]] [--finding-json <json>] [--artifact <path|json>] [--next-action <text>] [--agent <id>] [--assignment <id>] [--input <json|path|->]",
+    flags: [
+      {
+        name: "status",
+        type: "string",
+        description:
+          "Report status: done | partial | blocked | failed (safe aliases: completed/ok/success, error/fail)",
+      },
+      { name: "summary", type: "string", description: "Concise report summary" },
+      { name: "summary-file", type: "string", description: "Read report summary from file (or - for stdin)" },
+      { name: "stdin", type: "boolean", description: "Read report summary from stdin" },
+      {
+        name: "finding",
+        type: "string[]",
+        description: "Repeatable shorthand finding: [severity:]title[:detail] (severity: info|warn|error|blocker)",
+      },
+      { name: "finding-json", type: "string[]", description: "Repeatable JSON ReportFinding object" },
+      {
+        name: "artifact",
+        type: "string[]",
+        description: "Repeatable artifact file path or JSON ReportArtifact object",
+      },
+      { name: "next-action", type: "string", description: "Recommended next action for the coordinator" },
+      { name: "input", type: "string", description: "JSON report payload file, `-` for stdin, or inline JSON" },
+      { name: "agent", type: "string", description: "Reporting Agent ID (defaults to RAMULUS_AGENT_ID)" },
+      { name: "assignment", type: "string", description: "Optional Assignment ID" },
+    ],
     mutating: true,
     requiredCapabilities: ["agent.communicate"],
     handler: async ({ parsed, args, env }) => {
       const fromJson = readJsonInput(parsed) as Record<string, unknown> | null;
-      const agentId = (fromJson?.agentId as string | undefined) ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const rawAgentId = (fromJson?.agentId as string | undefined) ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : "";
       const statusRaw = (fromJson?.status as string | undefined) ?? flagStr(parsed, "status") ?? "done";
-      const summary = (fromJson?.summary as string | undefined) ?? flagStr(parsed, "summary") ?? args.join(" ").trim();
+      const summaryFile = flagStr(parsed, "summary-file");
+      const summary = (
+        (typeof fromJson?.summary === "string" ? fromJson.summary : undefined) ??
+        flagStr(parsed, "summary") ??
+        (summaryFile ? readPayloadText(summaryFile) : undefined) ??
+        (flagBool(parsed, "stdin") ? readPayloadText("-") : undefined) ??
+        args.join(" ")
+      ).trim();
       if (!agentId || !summary) {
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_argument",
-          message: "Usage: ramulus agent report --status done|partial|blocked|failed --summary <text>",
+          message:
+            "Usage: ramulus agent report --status done|partial|blocked|failed --summary <text> (or --summary-file / --stdin)",
         });
       }
-      const status = (["done", "partial", "blocked", "failed"].includes(statusRaw) ? statusRaw : "done") as
-        | "done"
-        | "partial"
-        | "blocked"
-        | "failed";
+      const status = normalizeReportStatus(String(statusRaw));
       const findings: ReportFinding[] = Array.isArray(fromJson?.findings)
         ? [...(fromJson.findings as ReportFinding[])]
         : [];
+      for (const rawShorthand of flagList(parsed, "finding")) {
+        findings.push(parseFindingShorthand(rawShorthand));
+      }
       for (const rawFinding of flagList(parsed, "finding-json")) {
         try {
           const parsedFinding = JSON.parse(rawFinding) as ReportFinding;
@@ -929,24 +2020,32 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "reports",
-    summary: "Query structured AgentReports (supports --recursive and --coordination)",
-    usage: "ramulus agent reports [agentId] [--recursive] [--coordination <id>] [--json]",
+    summary: "Query structured AgentReports (supports --recursive, --coordination, --assignment, --report)",
+    usage:
+      "ramulus agent reports [agentId] [--recursive] [--coordination <id>] [--assignment <id>] [--report <id>] [--json]",
     flags: [
       { name: "agent", type: "string", description: "Filter by Agent ID" },
       { name: "coordination", type: "string", description: "Filter by coordination ID" },
+      { name: "assignment", type: "string", description: "Filter by Assignment ID" },
+      { name: "report", type: "string", description: "Filter by Report ID" },
       { name: "recursive", type: "boolean", description: "Include reports from descendant Agents" },
     ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
-      const agentId = args[0] ?? flagStr(parsed, "agent");
+      const rawAgentId = args[0] ?? flagStr(parsed, "agent");
+      const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : undefined;
       const coordinationId = flagStr(parsed, "coordination");
+      const assignmentId = flagStr(parsed, "assignment");
+      const reportId = flagStr(parsed, "report");
       const target = await resolveSingleTarget(parsed, env);
       try {
         const reports = await requireHostMethod(
           target.client,
           "listReports",
         )({
+          ...(reportId ? { reportId } : {}),
           ...(agentId ? { agentId } : {}),
+          ...(assignmentId ? { assignmentId } : {}),
           ...(coordinationId ? { coordinationId } : {}),
           recursive: flagBool(parsed, "recursive"),
         });
@@ -983,8 +2082,10 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     mutating: true,
     requiredCapabilities: ["agent.communicate"],
     handler: async ({ parsed, args, env }) => {
-      const fromAgentId = flagStr(parsed, "from", "agent") ?? env.RAMULUS_AGENT_ID;
-      const toAgentId = flagStr(parsed, "to");
+      const rawFrom = flagStr(parsed, "from", "agent") ?? env.RAMULUS_AGENT_ID;
+      const fromAgentId = rawFrom ? normalizeAgentIdInput(rawFrom) : "";
+      const rawTo = flagStr(parsed, "to");
+      const toAgentId = rawTo ? normalizeAgentIdInput(rawTo) : "";
       const question = flagStr(parsed, "question") ?? args.join(" ").trim();
       if (!fromAgentId || !toAgentId || !question) {
         throw new CliError({
@@ -1025,13 +2126,15 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     usage: "ramulus agent reply <questionId> <replyText> [--answer <text>]",
     flags: [
       { name: "id", type: "string", description: "Question ID (or pass as first positional arg)" },
-      { name: "reply", type: "string", description: "Reply text (alias --answer)" },
+      { name: "reply", aliases: ["answer"], type: "string", description: "Reply text (alias --answer)" },
     ],
     mutating: true,
     requiredCapabilities: ["agent.communicate"],
     handler: async ({ parsed, args, env }) => {
-      const questionId = args[0] ?? flagStr(parsed, "id");
-      const reply = flagStr(parsed, "reply", "answer") ?? args.slice(1).join(" ").trim();
+      const explicitId = flagStr(parsed, "id");
+      const questionId = explicitId ?? args[0];
+      const positionalReply = (explicitId ? args : args.slice(1)).join(" ").trim();
+      const reply = flagStr(parsed, "reply", "answer") ?? positionalReply;
       if (!questionId || !reply)
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1064,7 +2167,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, env }) => {
       const coordinationId = flagStr(parsed, "coordination");
-      const agentId = flagStr(parsed, "agent");
+      const rawAgentId = flagStr(parsed, "agent");
+      const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : undefined;
       const statusFilter = flagStr(parsed, "status") ?? "all";
       const target = await resolveSingleTarget(parsed, env);
       try {
@@ -1137,9 +2241,42 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         description: "Permission mode: read-only | ask | auto | full (alias --permission)",
       },
       { name: "profile", type: "string", description: "Optional Role Profile name" },
+      {
+        name: "new-worktree",
+        type: "string",
+        description: "Create a new Git Worktree on this branch before launching the handoff Agent",
+      },
+      {
+        name: "base-ref",
+        aliases: ["from-ref"],
+        type: "string",
+        description: "Base Git ref when used with --new-worktree",
+      },
+      {
+        name: "carry-changes",
+        type: "string",
+        description: "Carry dirty changes into --new-worktree: none | copy | move",
+      },
+      {
+        name: "no-untracked",
+        type: "boolean",
+        description: "Exclude untracked files when carrying changes into --new-worktree",
+      },
+      { name: "no-bootstrap", type: "boolean", description: "Skip bootstrap when creating --new-worktree" },
       { name: "include-context", type: "boolean", description: "Attach source Agent's CarriedContextBundle on turn 0" },
       { name: "preset", type: "string", description: "Carried context budget preset: compact | standard | full" },
       { name: "from", type: "string", description: "Source Agent ID (defaults to RAMULUS_AGENT_ID)" },
+      {
+        name: "wait",
+        type: "boolean",
+        description: "Block via Host SSE until the target Agent finishes its turn or needs attention",
+      },
+      { name: "timeout", type: "string", description: "Max wait duration when --wait is set (default 300s)" },
+      {
+        name: "ignore-attention",
+        type: "boolean",
+        description: "When --wait is set, do not wake early on approval/question attention",
+      },
     ],
     mutating: true,
     requiredCapabilities: ["agent.spawn", "agent.communicate"],
@@ -1186,15 +2323,46 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       }
       const titleFlag = flagStr(parsed, "title");
       const executorFlag = flagStr(parsed, "executor");
+      const newWtBranch = flagStr(parsed, "new-worktree");
+      const carryRaw = flagStr(parsed, "carry-changes") ?? "none";
+      if (carryRaw !== "none" && carryRaw !== "copy" && carryRaw !== "move") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_carry_changes",
+          message: `Invalid --carry-changes "${carryRaw}". Expected none | copy | move.`,
+        });
+      }
+      const shouldWait = flagBool(parsed, "wait");
+      const timeoutMs = shouldWait ? parseDurationMs(flagStr(parsed, "timeout"), 300_000) : 0;
+      const ignoreAttention = flagBool(parsed, "ignore-attention");
       const target = await resolveSingleTarget(parsed, env);
       try {
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "agent.handoff",
             {
-              fromAgentId: flagStr(parsed, "from") ?? env.RAMULUS_AGENT_ID ?? null,
+              fromAgentId: (() => {
+                const raw = flagStr(parsed, "from") ?? env.RAMULUS_AGENT_ID ?? null;
+                return raw ? normalizeAgentIdInput(raw) : null;
+              })(),
               targetWorkspaceId,
-              targetAgentId: flagStr(parsed, "target") ?? null,
+              ...(newWtBranch
+                ? {
+                    createWorktree: {
+                      sourceWorkspaceId: targetWorkspaceId,
+                      branch: newWtBranch,
+                      createBranch: true,
+                      baseRef: flagStr(parsed, "base-ref", "from-ref") ?? null,
+                      carryChanges: carryRaw,
+                      includeUntracked: !flagBool(parsed, "no-untracked"),
+                      runBootstrap: !flagBool(parsed, "no-bootstrap"),
+                    },
+                  }
+                : {}),
+              targetAgentId: (() => {
+                const raw = flagStr(parsed, "target") ?? null;
+                return raw ? normalizeAgentIdInput(raw) : null;
+              })(),
               ...(titleFlag ? { title: titleFlag } : {}),
               ...(executorFlag ? { executor: executorFlag } : {}),
               ...(modelFlag !== undefined ? { model: modelFlag } : {}),
@@ -1211,6 +2379,53 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           ),
           "agent handoff",
         );
+        if (shouldWait) {
+          const targetAgentId = typeof receipt.result?.agentId === "string" ? receipt.result.agentId : "";
+          if (targetAgentId) {
+            const snap = await target.client.snapshot();
+            let cur = snap.agents.find((a) => a.id === targetAgentId);
+            const checkHandoffState = () => {
+              if (!cur) return null;
+              if (!ignoreAttention && (cur.attention === "approval" || cur.attention === "question")) {
+                return { wakeReason: "attention" as const, state: cur.state, attention: cur.attention };
+              }
+              if (SETTLED_AGENT_STATES.has(cur.state)) {
+                return { wakeReason: "settled" as const, state: cur.state, attention: cur.attention };
+              }
+              return null;
+            };
+            const immediate = checkHandoffState();
+            let waitedRes = immediate;
+            if (!waitedRes) {
+              const waited = await waitUntilHostEvent(target.client, {
+                since: snap.seq,
+                timeoutMs,
+                check: (ev) => {
+                  if (ev.type === "agent.upserted" && ev.agent.id === targetAgentId) {
+                    cur = ev.agent;
+                    return checkHandoffState();
+                  }
+                  return null;
+                },
+                checkSnapshot: (fresh) => {
+                  cur = fresh.agents.find((a) => a.id === targetAgentId);
+                  return checkHandoffState();
+                },
+              });
+              if (waited.timedOut) {
+                throw new CliError({
+                  exitCode: EXIT_CONFLICT,
+                  code: "wait_timeout",
+                  message: `Timed out waiting for handoff agent ${targetAgentId}`,
+                  detail: { agentId: targetAgentId, state: cur?.state ?? null, attention: cur?.attention ?? null },
+                });
+              }
+              waitedRes = waited.result;
+            }
+            const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waitedRes } };
+            return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+          }
+        }
         return { data: receipt.result, receipt };
       } finally {
         target.close();
@@ -1233,7 +2448,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     ],
     requiredCapabilities: ["context.read"],
     handler: async ({ parsed, args, env }) => {
-      const agentId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const rawAgentId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : "";
       if (!agentId) {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1299,7 +2515,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     mutating: true,
     requiredCapabilities: ["agent.spawn"],
     handler: async ({ parsed, args, env }) => {
-      const agentId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const rawAgentId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : "";
       if (!agentId)
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1367,18 +2584,25 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     summary:
       "Switch an Agent's executor in place (staging carried context or delta resume for the next turn, or reverting a pending switch)",
     usage:
-      "ramulus agent switch <agentId> [--executor <id>] [--model <m>] [--effort <e>] [--fast] [--permission ask|auto|full] [--preset compact|standard|full] [--no-context] [--revert] [--host <id>] [--command-id <id>] [--json]",
+      "ramulus agent switch <agentId> [--executor <id>] [--model <m>] [--effort <e>] [--fast] [--permission read-only|ask|auto|full] [--preset compact|standard|full] [--no-context] [--revert] [--host <id>] [--command-id <id>] [--json]",
     flags: [
+      { name: "agent", type: "string", description: "Target Agent ID (defaults to RAMULUS_AGENT_ID)" },
       { name: "executor", type: "string", description: "Target executor ID (e.g. codex, claude, gemini, ramulus)" },
       { name: "model", type: "string", description: "Optional target model ID" },
       { name: "effort", type: "string", description: "Optional target effort level" },
       { name: "fast", type: "boolean", description: "Enable fast tier when supported by the target model" },
-      { name: "permission", type: "string", description: "Permission mode: ask | auto | full" },
+      {
+        name: "permission",
+        aliases: ["permission-mode"],
+        type: "string",
+        description: "Permission mode: read-only | ask | auto | full (alias --permission-mode)",
+      },
       { name: "preset", type: "string", description: "Carried context budget preset: compact | standard | full" },
       {
         name: "no-context",
+        aliases: ["skip-context"],
         type: "boolean",
-        description: "Start fresh on the target executor without carrying context",
+        description: "Start fresh on the target executor without carrying context (alias --skip-context)",
       },
       {
         name: "revert",
@@ -1395,8 +2619,10 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       "ramulus agent switch a-123 --revert --json",
     ],
     mutating: true,
+    requiredCapabilities: ["agent.control"],
     async handler({ parsed, args, env }) {
-      const agentId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const rawAgentId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const agentId = rawAgentId ? normalizeAgentIdInput(rawAgentId) : "";
       if (!agentId) {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1405,15 +2631,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         });
       }
       const revert = flagBool(parsed, "revert");
-      const executor = flagStr(parsed, "executor");
-      if (!revert && !executor) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "missing_executor",
-          message: "Provide --executor <id> or --revert",
-        });
-      }
-      const permRaw = flagStr(parsed, "permission");
+      const executorFlag = flagStr(parsed, "executor");
+      const permRaw = flagStr(parsed, "permission", "permission-mode");
       let permissionMode: PermissionMode | undefined;
       if (permRaw !== undefined) {
         const parsedPerm = PermissionMode.safeParse(permRaw);
@@ -1442,9 +2661,40 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       const model = flagStr(parsed, "model");
       const effort = flagStr(parsed, "effort");
       const fast = parsed.flags.has("fast") ? flagBool(parsed, "fast") : undefined;
-      const skipContext = parsed.flags.has("no-context") ? flagBool(parsed, "no-context") : undefined;
+      const skipContext =
+        parsed.flags.has("no-context") || parsed.flags.has("skip-context")
+          ? flagBool(parsed, "no-context", "skip-context")
+          : undefined;
+      const hasSameExecutorOverride =
+        model !== undefined || effort !== undefined || fast !== undefined || permissionMode !== undefined;
+      if (!revert && !executorFlag && !hasSameExecutorOverride) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_executor",
+          message:
+            "Provide --executor <id>, --revert, or a same-executor override (--model / --effort / --fast / --permission)",
+        });
+      }
       const target = await resolveSingleTarget(parsed, env);
       try {
+        let executor = executorFlag;
+        if (!revert && !executor) {
+          if (typeof target.client.agentContext === "function") {
+            const ctx = await target.client.agentContext(agentId);
+            executor = ctx.executor;
+          } else {
+            const snap = await target.client.snapshot();
+            const found = snap.agents.find((a) => a.id === agentId);
+            if (!found) {
+              throw new CliError({
+                exitCode: EXIT_NOT_FOUND,
+                code: "not_found",
+                message: `Agent ${agentId} not found`,
+              });
+            }
+            executor = found.executor;
+          }
+        }
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "agent.switchExecutor",
@@ -1567,6 +2817,11 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "assignment",
     subcommand: "list",
     summary: "List delegation Assignments (supports --coordination, --status)",
+    usage: "ramulus assignment list [--coordination <id>] [--status <status>] [--json]",
+    flags: [
+      { name: "coordination", type: "string", description: "Filter by coordination ID" },
+      { name: "status", type: "string", description: "Filter by Assignment status" },
+    ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, env }) => {
       const cord = flagStr(parsed, "coordination");
@@ -1592,41 +2847,269 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
 
   registry.register({
     family: "assignment",
+    subcommand: "show",
+    summary: "Show detailed metadata and blocker status for one Assignment",
+    usage: "ramulus assignment show <assignmentId> [--json]",
+    flags: [
+      {
+        name: "assignment",
+        aliases: ["id"],
+        type: "string",
+        description: "Assignment ID (or pass as first positional arg)",
+      },
+    ],
+    requiredCapabilities: ["agent.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
+      if (!assignmentId)
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment show <assignmentId>",
+        });
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const snap = await target.client.snapshot();
+        const asgn = (snap.assignments ?? []).find((a) => a.id === assignmentId);
+        if (!asgn)
+          throw new CliError({
+            exitCode: EXIT_NOT_FOUND,
+            code: "not_found",
+            message: `Assignment ${assignmentId} not found`,
+          });
+        return {
+          data: asgn,
+          renderText: () =>
+            [
+              `${asgn.id} · ${asgn.title}`,
+              `status=${asgn.status} coordination=${asgn.coordinationId} scope=${asgn.scope} depth=${asgn.depth} gate=${asgn.gate}`,
+              `targetHost=${asgn.targetHostId} targetWorkspace=${asgn.targetWorkspaceId} toAgent=${asgn.toAgent?.agentId ?? "pending"} report=${asgn.latestReportId ?? "none"}`,
+              ...(asgn.blockerDetail ? [`blocker=${asgn.blockerDetail.kind}: ${asgn.blockerDetail.summary}`] : []),
+            ].join("\n"),
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
     subcommand: "apply",
-    summary: "Atomically validate and launch a task DAG from JSON (`--input dag.json` or `-`)",
-    usage: "ramulus assignment apply --input <dag.json|-> [--json]",
+    summary:
+      "Atomically validate and launch a task DAG from JSON (`--input dag.json`, `-`, or inline JSON; supports --wait)",
+    usage:
+      "ramulus assignment apply --input <dag.json|-|inline-json> [--coordination <id>] [--suite <name>] [--from <agentId>] [--wait] [--wait-mode all|any] [--timeout 300s] [--ignore-attention] [--json]",
+    flags: [
+      {
+        name: "input",
+        aliases: ["file"],
+        type: "string",
+        description: "Path to DAG JSON file, `-` for stdin, or inline JSON object/array (alias --file)",
+      },
+      { name: "coordination", type: "string", description: "Optional coordination group ID override" },
+      { name: "suite", type: "string", description: "Optional Suite name override" },
+      { name: "from", type: "string", description: "Originating Agent ID (defaults to RAMULUS_AGENT_ID)" },
+      {
+        name: "max-concurrency",
+        type: "integer",
+        description: "Optional max parallel workers in this coordination (1..64; unbounded by default)",
+      },
+      {
+        name: "confirm-graph",
+        type: "boolean",
+        description: "Stage the entire DAG for user review & editing before creating worktrees or launching",
+      },
+      {
+        name: "wait",
+        type: "boolean",
+        description: "Block via Host SSE until the submitted DAG settles or needs attention (returns inline reports)",
+      },
+      { name: "wait-mode", type: "string", description: "Wait mode when --wait is set: all (default) | any" },
+      { name: "timeout", type: "string", description: "Max wait duration when --wait is set (default 300s)" },
+      {
+        name: "ignore-attention",
+        type: "boolean",
+        description: "When --wait is set, do not wake early on attention/questions",
+      },
+    ],
     mutating: true,
     requiredCapabilities: ["agent.spawn"],
     inputSchema: z.object({
+      fromAgentId: z.string().nullable().optional(),
       coordinationId: z.string().nullable().optional(),
       suite: z.string().nullable().optional(),
-      nodes: z.array(z.record(z.string(), z.unknown())).min(1),
+      maxConcurrency: z.number().int().min(1).max(64).nullable().optional(),
+      nodes: z.array(AssignmentDagNodeInput).min(1),
     }),
     handler: async ({ parsed, env }) => {
-      const payload = readJsonInput(parsed) as Record<string, unknown> | null;
-      if (!payload || !Array.isArray(payload.nodes)) {
+      const shouldWait = flagBool(parsed, "wait");
+      const waitModeRaw = flagStr(parsed, "wait-mode") ?? "all";
+      if (shouldWait && waitModeRaw !== "all" && waitModeRaw !== "any") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_mode",
+          message: `Invalid --wait-mode "${waitModeRaw}". Expected all | any.`,
+        });
+      }
+      const waitMode: "all" | "any" = waitModeRaw === "any" ? "any" : "all";
+      const timeoutMs = shouldWait ? parseDurationMs(flagStr(parsed, "timeout"), 300_000) : 0;
+      const ignoreAttention = flagBool(parsed, "ignore-attention");
+      const rawPayload = readJsonInput(parsed, ["input", "file"]);
+      const payload: Record<string, unknown> | null = Array.isArray(rawPayload)
+        ? { nodes: rawPayload }
+        : rawPayload && typeof rawPayload === "object"
+          ? (rawPayload as Record<string, unknown>)
+          : null;
+      if (!payload || !Array.isArray(payload.nodes) || payload.nodes.length === 0) {
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_input",
-          message: "Provide --input <dag.json|-> with a `nodes` array",
+          message: "Provide --input <dag.json|-|inline-json> with a non-empty `nodes` array",
         });
       }
+      const nodes = normalizeDagNodesInput(payload.nodes, env.RAMULUS_WORKSPACE_ID, env);
+      const rawFromAgentId =
+        flagStr(parsed, "from") ??
+        (typeof payload.fromAgentId === "string" ? payload.fromAgentId : undefined) ??
+        env.RAMULUS_AGENT_ID ??
+        null;
+      const fromAgentId = rawFromAgentId ? normalizeAgentIdInput(rawFromAgentId) : null;
+      const coordinationId =
+        flagStr(parsed, "coordination") ??
+        (typeof payload.coordinationId === "string" ? payload.coordinationId : null) ??
+        null;
+      const suite = flagStr(parsed, "suite") ?? (typeof payload.suite === "string" ? payload.suite : null) ?? null;
+      const maxConcurrency =
+        flagInt(parsed, "max-concurrency") ??
+        (typeof payload.maxConcurrency === "number" ? payload.maxConcurrency : undefined);
+      const confirmGraph =
+        flagBool(parsed, "confirm-graph") ||
+        (typeof payload.confirmGraph === "boolean" ? payload.confirmGraph : undefined);
       const target = await resolveSingleTarget(parsed, env);
       try {
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "assignment.apply",
             {
-              fromAgentId: (payload.fromAgentId as string | undefined) ?? env.RAMULUS_AGENT_ID ?? null,
-              coordinationId: (payload.coordinationId as string | undefined) ?? flagStr(parsed, "coordination") ?? null,
-              suite: (payload.suite as string | undefined) ?? flagStr(parsed, "suite") ?? null,
-              nodes: payload.nodes as Parameters<typeof target.client.command<"assignment.apply">>[1]["nodes"],
+              fromAgentId,
+              coordinationId,
+              suite,
+              ...(confirmGraph !== undefined ? { confirmGraph } : {}),
+              ...(maxConcurrency !== undefined ? { maxConcurrency } : {}),
+              nodes,
             },
             flagStr(parsed, "command-id"),
           ),
           "assignment apply",
         );
+        if (receipt.result?.awaitingGraphConfirmation === "true") {
+          const staged = {
+            ...(receipt.result ?? {}),
+            awaitingGraphConfirmation: true,
+            hint: "Graph staged for user review and confirmation. Summarize briefly and end your turn without waiting.",
+          };
+          return { data: staged, receipt, renderText: () => JSON.stringify(staged) };
+        }
+        if (shouldWait) {
+          const createdIds = splitIds(
+            typeof receipt.result?.assignmentIds === "string" ? [receipt.result.assignmentIds] : [],
+          );
+          const createdCord =
+            typeof receipt.result?.coordinationId === "string" ? receipt.result.coordinationId : coordinationId;
+          if (createdIds.length > 0 || createdCord) {
+            const waited = await waitForAssignments(target.client, {
+              explicitIds: createdIds,
+              coordinationId: createdIds.length > 0 ? null : createdCord,
+              questionCoordinationId: createdCord,
+              mode: waitMode,
+              untilKind: "settled",
+              ignoreAttention,
+              timeoutMs,
+              callerAgentId: fromAgentId,
+            });
+            const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waited } };
+            return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+          }
+        }
         return { data: receipt.result, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
+    subcommand: "wait",
+    summary: "Block via Host SSE until Assignment(s) or a coordination DAG settle or need attention (zero polling)",
+    usage:
+      "ramulus assignment wait [assignmentIds...] [--coordination <cordId>] [--mode all|any] [--until settled|attention] [--ignore-attention] [--timeout 300s] [--json]",
+    flags: [
+      {
+        name: "assignment",
+        aliases: ["id"],
+        type: "string[]",
+        description: "Assignment ID(s) to wait for (repeatable or comma-separated)",
+      },
+      { name: "coordination", type: "string", description: "Wait for all Assignments in this coordination DAG" },
+      { name: "mode", type: "string", description: "Wait mode: all (default) | any" },
+      { name: "until", type: "string", description: "Stop condition: settled (default) | attention" },
+      {
+        name: "ignore-attention",
+        type: "boolean",
+        description: "Do not wake early on blocked/pending_gate assignments, child attention, or cross-Agent questions",
+      },
+      { name: "timeout", type: "string", description: "Max wait duration (default 300s, e.g. 30s, 5m)" },
+    ],
+    requiredCapabilities: ["agent.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const explicitIds = splitIds([...args, ...flagList(parsed, "assignment", "id")]);
+      const coordinationId = flagStr(parsed, "coordination") ?? null;
+      if (!explicitIds.length && !coordinationId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment wait <assignmentId...> or --coordination <cordId>",
+        });
+      }
+      const modeRaw = flagStr(parsed, "mode") ?? "all";
+      if (modeRaw !== "all" && modeRaw !== "any") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_mode",
+          message: `Invalid --mode "${modeRaw}". Expected all | any.`,
+        });
+      }
+      const mode: "all" | "any" = modeRaw;
+      const untilRaw = flagStr(parsed, "until") ?? "settled";
+      if (!ASSIGNMENT_WAIT_UNTIL_MODES.has(untilRaw)) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_until",
+          message: `Invalid --until "${untilRaw}". Expected settled | attention.`,
+        });
+      }
+      const untilKind = untilRaw as "settled" | "attention";
+      const ignoreAttention = flagBool(parsed, "ignore-attention");
+      const timeoutMs = parseDurationMs(flagStr(parsed, "timeout"), 300_000);
+      const callerAgentId = env.RAMULUS_AGENT_ID ? normalizeAgentIdInput(env.RAMULUS_AGENT_ID) : null;
+
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const finalRes = await waitForAssignments(target.client, {
+          explicitIds,
+          coordinationId,
+          mode,
+          untilKind,
+          ignoreAttention,
+          timeoutMs,
+          callerAgentId,
+        });
+        return {
+          data: { timedOut: false, ...finalRes },
+          renderText: () => JSON.stringify(finalRes),
+        };
       } finally {
         target.close();
       }
@@ -1637,6 +3120,15 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     family: "assignment",
     subcommand: "approve",
     summary: "Approve a pending_gate Assignment and launch it",
+    usage: "ramulus assignment approve <assignmentId>",
+    flags: [
+      {
+        name: "assignment",
+        aliases: ["id"],
+        type: "string",
+        description: "Assignment ID (or pass as first positional arg)",
+      },
+    ],
     mutating: true,
     handler: async ({ parsed, args, env }) => {
       const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
@@ -1661,8 +3153,59 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
 
   registry.register({
     family: "assignment",
+    subcommand: "launch-graph",
+    summary: "Confirm and batch-launch all ready pending_gate nodes in a coordination graph",
+    usage: "ramulus assignment launch-graph <coordinationId> [--json]",
+    flags: [
+      {
+        name: "coordination",
+        aliases: ["id"],
+        type: "string",
+        description: "Coordination ID (or pass as first positional arg)",
+      },
+    ],
+    mutating: true,
+    handler: async ({ parsed, args, env }) => {
+      const coordinationId = args[0] ?? flagStr(parsed, "coordination", "id");
+      if (!coordinationId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment launch-graph <coordinationId>",
+        });
+      }
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const receipt = assertReceiptAccepted(
+          await target.client.command("assignment.launchGraph", { coordinationId }, flagStr(parsed, "command-id")),
+          "assignment launch-graph",
+        );
+        return { data: receipt.result, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
     subcommand: "cancel",
-    summary: "Cancel an Assignment (supports --cascade for downstream & descendants)",
+    summary: "Cancel an Assignment (supports --cascade for downstream & descendants, and --cleanup-worktree)",
+    usage: "ramulus assignment cancel <assignmentId> [--cascade] [--cleanup-worktree]",
+    flags: [
+      {
+        name: "assignment",
+        aliases: ["id"],
+        type: "string",
+        description: "Assignment ID (or pass as first positional arg)",
+      },
+      { name: "cascade", type: "boolean", description: "Also cancel downstream dependent Assignments and descendants" },
+      {
+        name: "cleanup-worktree",
+        type: "boolean",
+        description: "Also remove derived Git Worktrees created exclusively for cancelled Assignment(s)",
+      },
+    ],
     mutating: true,
     handler: async ({ parsed, args, env }) => {
       const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
@@ -1670,14 +3213,18 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_argument",
-          message: "Usage: ramulus assignment cancel <assignmentId> [--cascade]",
+          message: "Usage: ramulus assignment cancel <assignmentId> [--cascade] [--cleanup-worktree]",
         });
       const target = await resolveSingleTarget(parsed, env);
       try {
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "assignment.cancel",
-            { assignmentId, cascade: flagBool(parsed, "cascade") },
+            {
+              assignmentId,
+              cascade: flagBool(parsed, "cascade"),
+              ...(flagBool(parsed, "cleanup-worktree") ? { cleanupWorktree: true } : {}),
+            },
             flagStr(parsed, "command-id"),
           ),
           "assignment cancel",
@@ -1691,8 +3238,128 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
 
   registry.register({
     family: "assignment",
+    subcommand: "update",
+    summary: "Edit an unlaunched (pending_deps / pending_gate / queued) Assignment in place",
+    usage:
+      "ramulus assignment update <assignmentId> [--title <t>] [--objective <obj>] [--executor <exec>] [--model <id>] [--effort <lvl>] [--fast] [--permission-mode <mode>] [--gate auto|human|coordinator] [--timeout-sec <sec>] [--depends-on <id>...]",
+    flags: [
+      { name: "assignment", aliases: ["id"], type: "string", description: "Assignment ID (or first positional arg)" },
+      { name: "title", type: "string", description: "Revised title" },
+      { name: "objective", aliases: ["brief"], type: "string", description: "Revised objective" },
+      { name: "executor", type: "string", description: "Revised Executor ID" },
+      { name: "model", type: "string", description: "Revised model ID" },
+      { name: "effort", type: "string", description: "Revised reasoning effort" },
+      { name: "fast", type: "boolean", description: "Toggle fast mode" },
+      {
+        name: "permission-mode",
+        aliases: ["permission"],
+        type: "string",
+        description: "Revised permission mode: read-only | ask | auto | full",
+      },
+      { name: "gate", type: "string", description: "Revised launch gate: auto | human | coordinator" },
+      { name: "timeout-sec", type: "integer", description: "Revised server-side timeout in seconds (10..86400)" },
+      { name: "max-retries", type: "integer", description: "Revised auto-retry count (0..10)" },
+      { name: "fallback-executor", type: "string", description: "Revised fallback Executor ID for auto-retries" },
+      {
+        name: "depends-on",
+        type: "string[]",
+        description: "Replace upstream dependency Assignment IDs (repeatable or comma-separated)",
+      },
+    ],
+    mutating: true,
+    requiredCapabilities: ["agent.spawn"],
+    handler: async ({ parsed, args, env }) => {
+      const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
+      if (!assignmentId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment update <assignmentId> [options]",
+        });
+      }
+      const permRaw = flagStr(parsed, "permission-mode", "permission");
+      let permissionMode: PermissionMode | undefined;
+      if (permRaw !== undefined) {
+        const parsedPerm = PermissionMode.safeParse(permRaw);
+        if (!parsedPerm.success) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_permission_mode",
+            message: `Invalid --permission-mode "${permRaw}". Expected ${PermissionMode.options.join(" | ")}.`,
+          });
+        }
+        permissionMode = parsedPerm.data;
+      }
+      const gateRaw = flagStr(parsed, "gate");
+      let gate: "auto" | "human" | "coordinator" | undefined;
+      if (gateRaw !== undefined) {
+        if (gateRaw !== "auto" && gateRaw !== "human" && gateRaw !== "coordinator") {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_gate",
+            message: `Invalid --gate "${gateRaw}". Expected auto | human | coordinator.`,
+          });
+        }
+        gate = gateRaw;
+      }
+      const title = flagStr(parsed, "title");
+      const objective = flagStr(parsed, "objective", "brief");
+      const executor = flagStr(parsed, "executor");
+      const model = flagStr(parsed, "model");
+      const effort = flagStr(parsed, "effort");
+      const fast = parsed.flags.has("fast") ? flagBool(parsed, "fast") : undefined;
+      const timeoutSec = flagInt(parsed, "timeout-sec");
+      const maxRetries = flagInt(parsed, "max-retries");
+      const fallbackExecutor = flagStr(parsed, "fallback-executor");
+      const retryPolicy =
+        maxRetries !== undefined || fallbackExecutor !== undefined
+          ? { maxRetries: maxRetries ?? 1, ...(fallbackExecutor ? { fallbackExecutor } : {}) }
+          : undefined;
+      const hasDependsOn = parsed.flags.has("depends-on");
+      const dependsOn = hasDependsOn ? splitIds(flagList(parsed, "depends-on")) : undefined;
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const receipt = assertReceiptAccepted(
+          await target.client.command(
+            "assignment.update",
+            {
+              assignmentId,
+              ...(title !== undefined ? { title } : {}),
+              ...(objective !== undefined ? { objective } : {}),
+              ...(executor !== undefined ? { executor } : {}),
+              ...(model !== undefined ? { model } : {}),
+              ...(effort !== undefined ? { effort } : {}),
+              ...(fast !== undefined ? { fast } : {}),
+              ...(permissionMode !== undefined ? { permissionMode } : {}),
+              ...(gate !== undefined ? { gate } : {}),
+              ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+              ...(retryPolicy !== undefined ? { retryPolicy } : {}),
+              ...(dependsOn !== undefined ? { dependsOn } : {}),
+            },
+            flagStr(parsed, "command-id"),
+          ),
+          "assignment update",
+        );
+        return { data: receipt.result, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
     subcommand: "reconcile",
     summary: "Reconcile an unknown local or cross-Host Assignment via original receipt lookup",
+    usage: "ramulus assignment reconcile <assignmentId>",
+    flags: [
+      {
+        name: "assignment",
+        aliases: ["id"],
+        type: "string",
+        description: "Assignment ID (or pass as first positional arg)",
+      },
+    ],
     mutating: true,
     handler: async ({ parsed, args, env }) => {
       const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
@@ -1718,7 +3385,45 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "assignment",
     subcommand: "retry",
-    summary: "Retry a failed, cancelled, unknown, partial, or blocked local Assignment in place",
+    summary:
+      "Retry a failed, cancelled, unknown, partial, or blocked Assignment in place (supports executor/model/effort/objective overrides and --wait)",
+    usage:
+      "ramulus assignment retry <assignmentId> [--executor <exec>] [--model <id>] [--effort <lvl>] [--fast] [--permission-mode <mode>] [--objective <text>] [--wait] [--timeout 300s] [--ignore-attention] [--json]",
+    flags: [
+      {
+        name: "assignment",
+        aliases: ["id"],
+        type: "string",
+        description: "Assignment ID (or pass as first positional arg)",
+      },
+      { name: "executor", type: "string", description: "Optional fallback Executor ID override" },
+      { name: "model", type: "string", description: "Optional model ID override" },
+      { name: "effort", type: "string", description: "Optional reasoning effort override" },
+      { name: "fast", type: "boolean", description: "Enable fast mode if supported by executor" },
+      {
+        name: "permission-mode",
+        aliases: ["permission"],
+        type: "string",
+        description: "Optional permission mode override (capped by parent)",
+      },
+      {
+        name: "objective",
+        aliases: ["brief"],
+        type: "string",
+        description: "Optional revised task objective",
+      },
+      {
+        name: "wait",
+        type: "boolean",
+        description: "Block via Host SSE until the retried Assignment settles or needs attention",
+      },
+      { name: "timeout", type: "string", description: "Max wait duration when --wait is set (default 300s)" },
+      {
+        name: "ignore-attention",
+        type: "boolean",
+        description: "When --wait is set, do not wake early on attention/questions",
+      },
+    ],
     mutating: true,
     requiredCapabilities: ["agent.spawn"],
     handler: async ({ parsed, args, env }) => {
@@ -1729,13 +3434,322 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           code: "missing_argument",
           message: "Usage: ramulus assignment retry <assignmentId>",
         });
+      const permRaw = flagStr(parsed, "permission-mode", "permission");
+      let permissionMode: PermissionMode | undefined;
+      if (permRaw) {
+        const parsedPerm = PermissionMode.safeParse(permRaw);
+        if (!parsedPerm.success) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_permission_mode",
+            message: `Invalid --permission-mode "${permRaw}". Expected ${PermissionMode.options.join(" | ")}.`,
+          });
+        }
+        permissionMode = parsedPerm.data;
+      }
+      const executorFlag = flagStr(parsed, "executor");
+      const modelFlag = flagStr(parsed, "model");
+      const effortFlag = flagStr(parsed, "effort");
+      const objectiveFlag = flagStr(parsed, "objective", "brief");
+      const shouldWait = flagBool(parsed, "wait");
+      const timeoutMs = shouldWait ? parseDurationMs(flagStr(parsed, "timeout"), 300_000) : 0;
+      const ignoreAttention = flagBool(parsed, "ignore-attention");
+      const callerAgentId = env.RAMULUS_AGENT_ID ? normalizeAgentIdInput(env.RAMULUS_AGENT_ID) : null;
       const target = await resolveSingleTarget(parsed, env);
       try {
         const receipt = assertReceiptAccepted(
-          await target.client.command("assignment.retry", { assignmentId }, flagStr(parsed, "command-id")),
+          await target.client.command(
+            "assignment.retry",
+            {
+              assignmentId,
+              ...(executorFlag ? { executor: executorFlag } : {}),
+              ...(modelFlag !== undefined ? { model: modelFlag } : {}),
+              ...(effortFlag !== undefined ? { effort: effortFlag } : {}),
+              ...(flagBool(parsed, "fast") ? { fast: true } : {}),
+              ...(permissionMode !== undefined ? { permissionMode } : {}),
+              ...(objectiveFlag ? { objective: objectiveFlag } : {}),
+            },
+            flagStr(parsed, "command-id"),
+          ),
           "assignment retry",
         );
+        if (shouldWait) {
+          const waited = await waitForAssignments(target.client, {
+            explicitIds: [assignmentId],
+            coordinationId: null,
+            mode: "all",
+            untilKind: "settled",
+            ignoreAttention,
+            timeoutMs,
+            callerAgentId,
+          });
+          const merged = { ...(receipt.result ?? {}), wait: { timedOut: false, ...waited } };
+          return { data: merged, receipt, renderText: () => JSON.stringify(merged) };
+        }
         return { data: receipt.result, receipt };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  const resolveAssignmentWorktreePair = async (
+    client: OrchestrationHostClient,
+    assignmentId: string,
+    explicitTargetWsId?: string,
+  ) => {
+    const snap = await client.snapshot();
+    const asgn = (snap.assignments ?? []).find((a) => a.id === assignmentId);
+    if (!asgn) {
+      throw new CliError({
+        exitCode: EXIT_NOT_FOUND,
+        code: "not_found",
+        message: `Assignment ${assignmentId} not found`,
+      });
+    }
+    const sourceWs = snap.workspaces.find((w) => w.id === asgn.targetWorkspaceId);
+    if (!sourceWs) {
+      throw new CliError({
+        exitCode: EXIT_NOT_FOUND,
+        code: "not_found",
+        message: `Target workspace ${asgn.targetWorkspaceId} for assignment ${assignmentId} not found`,
+      });
+    }
+    const baseWsId =
+      explicitTargetWsId ??
+      asgn.originWorkspaceId ??
+      sourceWs.originWorkspaceId ??
+      (asgn.fromAgent.workspaceId !== sourceWs.id ? asgn.fromAgent.workspaceId : null);
+    return { asgn, sourceWs, baseWsId };
+  };
+
+  registry.register({
+    family: "assignment",
+    subcommand: "diff",
+    summary: "Inspect the Git diff produced by an Assignment's derived Worktree against its base Workspace",
+    usage: "ramulus assignment diff <assignmentId> [--base-workspace <wsId>] [--stat] [--path <rel>] [--json]",
+    flags: [
+      { name: "assignment", aliases: ["id"], type: "string", description: "Assignment ID (or first positional arg)" },
+      { name: "base-workspace", aliases: ["base"], type: "string", description: "Override base Workspace ID" },
+      { name: "stat", type: "boolean", description: "Show diffstat summary only" },
+      { name: "path", type: "string", description: "Limit diff to a specific relative path" },
+      { name: "mode", type: "string", description: "Git diff mode: three-dot (default) | two-dot" },
+    ],
+    requiredCapabilities: ["agent.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
+      if (!assignmentId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment diff <assignmentId>",
+        });
+      }
+      const modeRaw = flagStr(parsed, "mode");
+      const mode: "three-dot" | "two-dot" | undefined =
+        modeRaw === "three-dot" || modeRaw === "two-dot" ? modeRaw : undefined;
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const { sourceWs, baseWsId } = await resolveAssignmentWorktreePair(
+          target.client,
+          assignmentId,
+          flagStr(parsed, "base-workspace", "base"),
+        );
+        if (!baseWsId) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "missing_base_workspace",
+            message: `Assignment ${assignmentId} did not use a separate derived worktree; pass --base-workspace <wsId>.`,
+          });
+        }
+        const pathArg = flagStr(parsed, "path");
+        const diff = await requireHostMethod(target.client, "worktreeDiff")(baseWsId, sourceWs.id, {
+          ...(mode ? { mode } : {}),
+          stat: flagBool(parsed, "stat"),
+          ...(pathArg ? { path: pathArg } : {}),
+        });
+        return {
+          data: { assignmentId, sourceWorkspaceId: sourceWs.id, ...diff },
+          renderText: () => (flagBool(parsed, "stat") ? diff.stat : (diff.patch ?? diff.stat)),
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
+    subcommand: "conflicts",
+    summary: "Run a zero-side-effect merge conflict probe for an Assignment's Worktree",
+    usage: "ramulus assignment conflicts <assignmentId> [--into <targetWsId>] [--json]",
+    flags: [
+      { name: "assignment", aliases: ["id"], type: "string", description: "Assignment ID (or first positional arg)" },
+      { name: "into", aliases: ["target-workspace", "target"], type: "string", description: "Target Workspace ID" },
+    ],
+    requiredCapabilities: ["agent.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
+      if (!assignmentId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment conflicts <assignmentId> [--into <targetWsId>]",
+        });
+      }
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const { sourceWs, baseWsId } = await resolveAssignmentWorktreePair(
+          target.client,
+          assignmentId,
+          flagStr(parsed, "into", "target-workspace", "target"),
+        );
+        if (!baseWsId) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "missing_base_workspace",
+            message: `Cannot infer target workspace for assignment ${assignmentId}; pass --into <targetWsId>.`,
+          });
+        }
+        const report = await requireHostMethod(target.client, "worktreeCheckConflicts")(sourceWs.id, baseWsId);
+        return {
+          data: { assignmentId, ...report },
+          renderText: () =>
+            report.clean
+              ? `✓ Clean merge (${sourceWs.branch ?? sourceWs.id} -> ${baseWsId})`
+              : `✗ Conflicts (${report.conflictedFiles.length}): ${report.conflictedFiles.join(", ")}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
+    subcommand: "merge",
+    summary: "Merge an Assignment's Worktree changes into its origin/base Workspace",
+    usage:
+      "ramulus assignment merge <assignmentId> [--into <targetWsId>] [--strategy ff|merge|squash] [--message <msg>] [--delete-worktree] [--delete-branch] [--json]",
+    flags: [
+      { name: "assignment", aliases: ["id"], type: "string", description: "Assignment ID (or first positional arg)" },
+      { name: "into", aliases: ["target-workspace", "target"], type: "string", description: "Target Workspace ID" },
+      { name: "strategy", type: "string", description: "Merge strategy: merge (default) | ff | squash" },
+      { name: "message", type: "string", description: "Optional merge/squash commit message" },
+      {
+        name: "delete-worktree",
+        aliases: ["delete-source"],
+        type: "boolean",
+        description: "Delete the Assignment's Worktree after a clean merge",
+      },
+      { name: "delete-branch", type: "boolean", description: "Delete the source branch after a clean merge" },
+    ],
+    mutating: true,
+    handler: async ({ parsed, args, env }) => {
+      const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
+      if (!assignmentId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment merge <assignmentId> [--strategy ff|merge|squash]",
+        });
+      }
+      const strategyRaw = flagStr(parsed, "strategy") ?? "merge";
+      if (strategyRaw !== "ff" && strategyRaw !== "merge" && strategyRaw !== "squash") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_strategy",
+          message: `Invalid --strategy "${strategyRaw}". Expected ff | merge | squash.`,
+        });
+      }
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const { sourceWs, baseWsId } = await resolveAssignmentWorktreePair(
+          target.client,
+          assignmentId,
+          flagStr(parsed, "into", "target-workspace", "target"),
+        );
+        if (!baseWsId) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "missing_base_workspace",
+            message: `Cannot infer target workspace for assignment ${assignmentId}; pass --into <targetWsId>.`,
+          });
+        }
+        const receipt = assertReceiptAccepted(
+          await target.client.command(
+            "worktree.merge",
+            {
+              sourceWorkspaceId: sourceWs.id,
+              targetWorkspaceId: baseWsId,
+              strategy: strategyRaw,
+              message: flagStr(parsed, "message") ?? null,
+              deleteSource: flagBool(parsed, "delete-worktree", "delete-source"),
+              deleteBranch: flagBool(parsed, "delete-branch"),
+            },
+            flagStr(parsed, "command-id"),
+          ),
+          "assignment merge",
+        );
+        return {
+          data: {
+            assignmentId,
+            sourceWorkspaceId: sourceWs.id,
+            targetWorkspaceId: baseWsId,
+            ...(receipt.result ?? {}),
+          },
+          receipt,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "assignment",
+    subcommand: "cleanup",
+    summary: "Remove the derived Worktree created for an Assignment (refuses primary Workspaces)",
+    usage: "ramulus assignment cleanup <assignmentId> [--keep-branch] [--json]",
+    flags: [
+      { name: "assignment", aliases: ["id"], type: "string", description: "Assignment ID (or first positional arg)" },
+      { name: "keep-branch", type: "boolean", description: "Preserve the Git branch while removing the Worktree" },
+    ],
+    mutating: true,
+    handler: async ({ parsed, args, env }) => {
+      const assignmentId = args[0] ?? flagStr(parsed, "assignment", "id");
+      if (!assignmentId) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "missing_argument",
+          message: "Usage: ramulus assignment cleanup <assignmentId>",
+        });
+      }
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const { sourceWs } = await resolveAssignmentWorktreePair(target.client, assignmentId);
+        if (!sourceWs.worktree || sourceWs.primary) {
+          throw new CliError({
+            exitCode: EXIT_CONFLICT,
+            code: "not_derived_worktree",
+            message: `Assignment ${assignmentId} targets primary/non-worktree workspace ${sourceWs.id}; refusing to remove.`,
+          });
+        }
+        const receipt = assertReceiptAccepted(
+          await target.client.command(
+            "worktree.remove",
+            {
+              workspaceId: sourceWs.id,
+              deleteBranch: !flagBool(parsed, "keep-branch"),
+              forceDirty: true,
+              forceUnmerged: true,
+              childWorktreePolicy: "cascade",
+            },
+            flagStr(parsed, "command-id"),
+          ),
+          "assignment cleanup",
+        );
+        return { data: { assignmentId, removedWorkspaceId: sourceWs.id, ...(receipt.result ?? {}) }, receipt };
       } finally {
         target.close();
       }
@@ -1755,7 +3769,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     ],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
-      const root = args[0] ?? flagStr(parsed, "root");
+      const rawRoot = args[0] ?? flagStr(parsed, "root");
+      const root = rawRoot ? normalizeAgentIdInput(rawRoot) : undefined;
       const depth = flagInt(parsed, "depth");
       const target = await resolveSingleTarget(parsed, env);
       try {
@@ -1783,6 +3798,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "dag",
     summary: "Query a coordination DAG with critical path, blockers, and Suite acceptance gates",
     usage: "ramulus graph dag <coordinationId> [--json]",
+    flags: [{ name: "coordination", type: "string", description: "Coordination ID (or pass as first positional arg)" }],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
       const cordId = args[0] ?? flagStr(parsed, "coordination");
@@ -1815,9 +3831,11 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
     subcommand: "lineage",
     summary: "Query ancestors, siblings, descendants, assignment, and open questions for one Agent",
     usage: "ramulus graph lineage [agentId] [--json]",
+    flags: [{ name: "agent", type: "string", description: "Agent ID (defaults to RAMULUS_AGENT_ID)" }],
     requiredCapabilities: ["agent.observe"],
     handler: async ({ parsed, args, env }) => {
-      const id = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const rawId = args[0] ?? flagStr(parsed, "agent") ?? env.RAMULUS_AGENT_ID;
+      const id = rawId ? normalizeAgentIdInput(rawId) : "";
       if (!id)
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1871,8 +3889,8 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
           message: "Cannot combine --workspace with --kind agent",
         });
       }
-      const id = wsFlag ?? agentFlag ?? args[0] ?? flagStr(parsed, "id");
-      if (!id)
+      const rawId = wsFlag ?? agentFlag ?? args[0] ?? flagStr(parsed, "id");
+      if (!rawId)
         throw new CliError({
           exitCode: EXIT_USAGE,
           code: "missing_argument",
@@ -1881,9 +3899,10 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
       const kind: "agent" | "workspace" =
         explicitKind === "workspace" || explicitKind === "agent"
           ? explicitKind
-          : wsFlag || id.startsWith("w-")
+          : wsFlag || rawId.startsWith("w-")
             ? "workspace"
             : "agent";
+      const id = kind === "agent" ? normalizeAgentIdInput(rawId) : rawId;
       const target = await resolveSingleTarget(parsed, env);
       try {
         const impact = await requireHostMethod(target.client, "graphImpact")(kind, id);

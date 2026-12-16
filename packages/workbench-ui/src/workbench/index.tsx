@@ -1044,7 +1044,6 @@ function useTerminalCommands() {
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
   const agents = useHostTree((s) => s.agents);
-  const assignments = useHostTree((s) => s.assignments);
   const hostTerminals = useHostTree((s) => s.terminals);
   const browserSessions = useHostTree((s) => s.browserSessions);
   const computerSessions = useHostTree((s) => s.computerSessions);
@@ -1161,24 +1160,6 @@ function useTerminalCommands() {
       });
     }
   }
-  if (activeAgent) {
-    const relAsgn = assignments?.find(
-      (x) =>
-        x.id === activeAgent.assignmentId ||
-        x.fromAgent.agentId === activeAgent.id ||
-        x.rootAgent.agentId === activeAgent.id,
-    );
-    const coordId = activeAgent.coordinationId ?? relAsgn?.coordinationId;
-    if (coordId) {
-      wtCommands.push({
-        group: "palette.groupCommands",
-        label: t("palette.wt.graph"),
-        icon: "diagram",
-        run: () => api.openTab(`graph:${coordId}`, { dest: "workbench", beside: true }),
-      });
-    }
-  }
-
   return [...sessionItems, ...wtCommands];
 }
 

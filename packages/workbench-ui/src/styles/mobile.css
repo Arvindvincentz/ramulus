@@ -502,6 +502,9 @@
 .app[data-tier="mobile"][data-mob-top-floating="true"] :is(.conv, .mob-create-stage) .scroll-stage > .scroll {
   scroll-padding-top: calc(var(--mob-top-total) + 8px);
 }
+.app[data-tier="mobile"][data-mob-top-floating="true"] .conv-worker-strip.is-mobile {
+  top: calc(var(--mob-top-total) + 8px);
+}
 .app[data-tier="mobile"] :is(.conv, .mob-create-stage) .col {
   padding-inline: calc(12px + var(--sal)) calc(12px + var(--sar));
 }
@@ -5398,8 +5401,7 @@
   min-height: 46px;
 }
 
-.pop.is-sheet.orch-studio-pop .op-profile-grid,
-.pop.is-sheet.orch-studio-pop .op-grant-grid {
+.pop.is-sheet.orch-studio-pop .op-profile-grid {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -5497,27 +5499,6 @@
   gap: 1px;
 }
 
-:root[data-tier="mobile"] .orch-dock-sep {
-  display: none;
-}
-
-:root[data-tier="mobile"] .formation-strip {
-  border-radius: var(--radius-card);
-  padding: 8px;
-  gap: 6px;
-}
-
-:root[data-tier="mobile"] .formation-flow {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overscroll-behavior: auto;
-  scrollbar-width: none;
-}
-
-:root[data-tier="mobile"] .formation-flow::-webkit-scrollbar {
-  display: none;
-}
-
 :root[data-tier="mobile"] .ob-routing-card {
   margin-top: 0;
   padding: 12px 14px;
@@ -5539,9 +5520,6 @@
   .suite-starter-btn,
   .suite-pv-link,
   .graph-pop .graph-filter-pill,
-  .formation-strip button,
-  .formation-btn,
-  .formation-exec-opt,
   .orch-studio-tab,
   .orch-foot-chip,
   .orch-foot-done {
@@ -5595,9 +5573,6 @@
   .suite-starter-btn,
   .suite-pv-link,
   .graph-pop .graph-filter-pill,
-  .formation-strip button,
-  .formation-btn,
-  .formation-exec-opt,
   .orch-studio-tab,
   .orch-foot-chip,
   .orch-foot-done {
@@ -5753,8 +5728,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pop.is-sheet.routing-pop-wrap,
-  .pop.is-sheet.orch-pop-suite,
-  .pop.is-sheet.formation-roster-pop {
+  .pop.is-sheet.orch-pop-suite {
     animation: none;
     transition: none;
   }

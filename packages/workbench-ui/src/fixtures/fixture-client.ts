@@ -2330,6 +2330,23 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         emit({ type: "assignment.upserted", assignment: clone(next) });
         return { assignmentId: next.id, status: next.status };
       }
+      case "assignment.launchGraph": {
+        const launched: string[] = [];
+        for (let i = 0; i < state.assignments.length; i++) {
+          const cur = state.assignments[i];
+          if (!cur || cur.coordinationId !== cmd.coordinationId || cur.status !== "pending_gate") continue;
+          const next = { ...cur, status: "running" as const, reason: null, blockerDetail: null, updatedAt: now };
+          delete next.graphConfirmGate;
+          state.assignments[i] = next;
+          emit({ type: "assignment.upserted", assignment: clone(next) });
+          launched.push(next.id);
+        }
+        return {
+          coordinationId: cmd.coordinationId,
+          launchedCount: String(launched.length),
+          assignmentIds: launched.join(","),
+        };
+      }
       case "assignment.cancel": {
         const idx = state.assignments.findIndex((a) => a.id === cmd.assignmentId);
         const cur = state.assignments[idx] ?? reject("not_found", "找不到委派任务");
@@ -2369,6 +2386,28 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             nextStatus === "completed" || nextStatus === "failed" || nextStatus === "cancelled"
               ? (cur.completedAt ?? now)
               : null,
+        };
+        state.assignments[idx] = next;
+        emit({ type: "assignment.upserted", assignment: clone(next) });
+        return { assignmentId: next.id, status: next.status };
+      }
+      case "assignment.update": {
+        const idx = state.assignments.findIndex((a) => a.id === cmd.assignmentId);
+        const cur = state.assignments[idx] ?? reject("not_found", "找不到委派任务");
+        const next = {
+          ...cur,
+          ...(cmd.title !== undefined ? { title: cmd.title } : {}),
+          ...(cmd.objective !== undefined ? { context: { ...cur.context, objective: cmd.objective } } : {}),
+          ...(cmd.executor !== undefined ? { executor: cmd.executor } : {}),
+          ...(cmd.model !== undefined ? { model: cmd.model } : {}),
+          ...(cmd.effort !== undefined ? { effort: cmd.effort } : {}),
+          ...(cmd.fast !== undefined ? { fast: cmd.fast } : {}),
+          ...(cmd.permissionMode !== undefined ? { permissionMode: cmd.permissionMode } : {}),
+          ...(cmd.gate !== undefined ? { gate: cmd.gate } : {}),
+          ...(cmd.timeoutSec !== undefined ? { timeoutSec: cmd.timeoutSec } : {}),
+          ...(cmd.retryPolicy !== undefined ? { retryPolicy: cmd.retryPolicy } : {}),
+          ...(cmd.dependsOn !== undefined ? { dependsOn: cmd.dependsOn } : {}),
+          updatedAt: now,
         };
         state.assignments[idx] = next;
         emit({ type: "assignment.upserted", assignment: clone(next) });
@@ -15151,11 +15190,22 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         requiresConversation: true,
         availableWhileRunning: true,
       });
+      commands.push({
+        id: "ui:agent",
+        name: "agent",
+        aliases: ["switch", "executor"],
+        description: "切换当前对话使用的 Agent（联动 Agent 选择器）",
+        argumentHint: "[Agent 名]",
+        source: "ui_control",
+        execution: "ui_control",
+        scope: "control",
+        behavior: "arm_command",
+        availableWhileRunning: true,
+      });
       if (caps?.modelCatalog && (exec?.readiness.models.length ?? 0) > 0) {
         commands.push({
           id: "ui:model",
           name: "model",
-          aliases: ["switch"],
           description: "切换当前对话使用的模型（联动模型选择器）",
           argumentHint: "[模型名]",
           source: "ui_control",

@@ -135,21 +135,29 @@ export class CompanionDelegationService {
   async listTargets(): Promise<CompanionDelegationTarget[]> {
     const defaults = this.#deps.getDefaults();
     const localCompanions = this.#deps.repo.companionSummaries().filter((p) => p.status !== "archived");
-    const targets: CompanionDelegationTarget[] = localCompanions.map((companion) => ({
-      hostId: this.#deps.hostId,
-      hostName: this.#deps.hostName,
-      dataEpoch: this.#deps.dataEpoch,
-      companionId: companion.companionId,
-      slug: companion.slug,
-      name: companion.name,
-      isPrimary: companion.isPrimary,
-      status: companion.status,
-      local: true,
-      transportMode: "local",
-      transportModes: ["local"],
-      eligible: true,
-      ineligibleReason: null,
-    }));
+    const targets: CompanionDelegationTarget[] = localCompanions.map((companion) => {
+      const eligible = companion.status === "active";
+      const ineligibleReason = eligible
+        ? null
+        : companion.status === "paused"
+          ? "Companion is paused"
+          : "Companion workspace is unavailable";
+      return {
+        hostId: this.#deps.hostId,
+        hostName: this.#deps.hostName,
+        dataEpoch: this.#deps.dataEpoch,
+        companionId: companion.companionId,
+        slug: companion.slug,
+        name: companion.name,
+        isPrimary: companion.isPrimary,
+        status: companion.status,
+        local: true,
+        transportMode: "local",
+        transportModes: ["local"],
+        eligible,
+        ineligibleReason,
+      };
+    });
 
     const peers = this.getPeers();
     const peerSummaries = this.#deps.repo.peerHosts();
@@ -184,8 +192,12 @@ export class CompanionDelegationService {
 
       for (const remoteCompanion of remoteCatalog.companions) {
         if (remoteCompanion.status === "archived") continue;
-        let eligible = true;
-        let ineligibleReason: string | null = null;
+        let eligible = remoteCompanion.status === "active";
+        let ineligibleReason: string | null = eligible
+          ? null
+          : remoteCompanion.status === "paused"
+            ? "Target Companion is paused"
+            : "Target Companion workspace is unavailable";
         if (!defaults.allowCrossHostDelegation) {
           eligible = false;
           ineligibleReason = "Local Host allowCrossHostDelegation is disabled";
@@ -367,9 +379,17 @@ export class CompanionDelegationService {
     const defaults = this.#deps.getDefaults();
     let transportMode: "local" | "peer_direct" | "client_relay";
     if (isLocal) {
-      const targetCompanion = this.#deps.registry.getCompanion(cmd.toCompanion.companionId);
-      if (!targetCompanion || targetCompanion.status === "archived") {
-        throw new CommandError("not_found", `Target Companion not available: ${cmd.toCompanion.companionId}`);
+      if (cmd.toCompanion.companionId === cmd.fromCompanionId) {
+        throw new CommandError("invalid", "A Companion cannot delegate to itself");
+      }
+      const targetCompanion = this.#deps.registry.checkAvailability(cmd.toCompanion.companionId, {
+        throwIfUnavailable: true,
+      });
+      if (targetCompanion.status !== "active") {
+        throw new CommandError(
+          "invalid_state",
+          `Target Companion is ${targetCompanion.status}: ${cmd.toCompanion.companionId}`,
+        );
       }
       transportMode = "local";
     } else {
@@ -383,7 +403,7 @@ export class CompanionDelegationService {
       const hasCompanionCap = peers
         ? peers.hasCompanionCapability(cmd.toCompanion.hostId)
         : Boolean(peerRecord?.capabilities.includes("operate"));
-      if (peerRecord && peerRecord.enabled && hasCompanionCap && peers) {
+      if (peerRecord && peerRecord.enabled && peerRecord.connection === "live" && hasCompanionCap && peers) {
         transportMode = "peer_direct";
       } else {
         transportMode = "client_relay";
@@ -459,16 +479,30 @@ export class CompanionDelegationService {
     if (isLocal) {
       const targetDir = companionDelegationDir(this.#deps.dataDir, cmd.toCompanion.companionId, delegationId);
       mkdirSync(targetDir, { recursive: true });
-      this.#deps.dispatcher.enqueueDelegateTurn({
-        companionId: cmd.toCompanion.companionId,
-        delegationId,
-        promptText: `Delegation "${delegation.title}" from ${fromCompanion.slug} (${fromCompanion.companionId}):\n\n${delegation.brief}`,
-        delegationDir: targetDir,
-        attachments: stagedAttachments.map(({ meta }) => ({
-          ...meta,
-          path: join(targetDir, "attachments", sanitizeLeafName(meta.name)),
-        })),
-      });
+      try {
+        this.#deps.dispatcher.enqueueDelegateTurn({
+          companionId: cmd.toCompanion.companionId,
+          delegationId,
+          promptText: `Delegation "${delegation.title}" from ${fromCompanion.slug} (${fromCompanion.companionId}):\n\n${delegation.brief}`,
+          delegationDir: targetDir,
+          attachments: stagedAttachments.map(({ meta }) => ({
+            ...meta,
+            path: join(targetDir, "attachments", sanitizeLeafName(meta.name)),
+          })),
+        });
+      } catch (err) {
+        const failTs = this.#now();
+        const failed: CompanionDelegation = {
+          ...delegation,
+          status: "failed",
+          version: delegation.version + 1,
+          resultSummary: err instanceof Error ? err.message : String(err),
+          updatedAt: failTs,
+          endedAt: failTs,
+        };
+        this.#deps.repo.write(() => this.#deps.repo.saveCompanionDelegation(failed));
+        throw err;
+      }
       return delegation;
     }
 
@@ -511,10 +545,22 @@ export class CompanionDelegationService {
         this.markCancelledLocal(after);
         return;
       }
+      // Do not overwrite a newer SSE completion/needs_input/terminal update with a stale HTTP response.
+      if (
+        after &&
+        (after.version > remote.version ||
+          after.status === "completed" ||
+          after.status === "failed" ||
+          after.status === "cancelled" ||
+          after.status === "needs_input")
+      ) {
+        return;
+      }
+      const base = after ?? latest;
       const merged: CompanionDelegation = {
-        ...latest,
+        ...base,
         status: remote.status,
-        version: Math.max(latest.version, remote.version),
+        version: Math.max(base.version, remote.version),
         updatedAt: this.#now(),
       };
       this.#deps.repo.write(() => this.#deps.repo.saveCompanionDelegation(merged));
@@ -641,6 +687,15 @@ export class CompanionDelegationService {
 
     const ts = this.#now();
     if (existing.toCompanion.hostId === this.#deps.hostId) {
+      const targetCompanion = this.#deps.registry.checkAvailability(existing.toCompanion.companionId, {
+        throwIfUnavailable: true,
+      });
+      if (targetCompanion.status !== "active") {
+        throw new CommandError(
+          "invalid_state",
+          `Target Companion is ${targetCompanion.status}: ${existing.toCompanion.companionId}`,
+        );
+      }
       const updated: CompanionDelegation = {
         ...existing,
         status: "running",
@@ -656,12 +711,23 @@ export class CompanionDelegationService {
         updated.delegationId,
       );
       mkdirSync(targetDir, { recursive: true });
-      this.#deps.dispatcher.enqueueDelegateTurn({
-        companionId: updated.toCompanion.companionId,
-        delegationId: updated.delegationId,
-        promptText: `User/Caller reply to your question:\n${cmd.text}`,
-        delegationDir: targetDir,
-      });
+      try {
+        this.#deps.dispatcher.enqueueDelegateTurn({
+          companionId: updated.toCompanion.companionId,
+          delegationId: updated.delegationId,
+          promptText: `User/Caller reply to your question:\n${cmd.text}`,
+          delegationDir: targetDir,
+        });
+      } catch (err) {
+        this.#deps.repo.write(() =>
+          this.#deps.repo.saveCompanionDelegation({
+            ...existing,
+            version: updated.version + 1,
+            updatedAt: this.#now(),
+          }),
+        );
+        throw err;
+      }
       return updated;
     }
 
@@ -771,11 +837,13 @@ export class CompanionDelegationService {
         `Target hostId '${incoming.toCompanion.hostId}' does not match this Host`,
       );
     }
-    const targetCompanion = this.#deps.registry.getCompanion(incoming.toCompanion.companionId);
-    if (!targetCompanion || targetCompanion.status === "archived") {
+    const targetCompanion = this.#deps.registry.checkAvailability(incoming.toCompanion.companionId, {
+      throwIfUnavailable: true,
+    });
+    if (targetCompanion.status !== "active") {
       throw new CommandError(
-        "not_found",
-        `Target Companion not found or archived: ${incoming.toCompanion.companionId}`,
+        "invalid_state",
+        `Target Companion is ${targetCompanion.status}: ${incoming.toCompanion.companionId}`,
       );
     }
 
@@ -838,16 +906,31 @@ export class CompanionDelegationService {
       endedAt: null,
     };
     this.#deps.repo.write(() => this.#deps.repo.saveCompanionDelegation(accepted, { direction: "inbound" }));
-    this.#deps.dispatcher.enqueueDelegateTurn({
-      companionId: targetCompanion.companionId,
-      delegationId: accepted.delegationId,
-      promptText: `Cross-Host delegation "${accepted.title}" from ${accepted.fromCompanion.companionId}@${accepted.fromCompanion.hostId}:\n\n${accepted.brief}`,
-      delegationDir: delivDir,
-      attachments: accepted.attachments.map((meta) => ({
-        ...meta,
-        path: join(delivDir, "attachments", sanitizeLeafName(meta.name)),
-      })),
-    });
+    try {
+      this.#deps.dispatcher.enqueueDelegateTurn({
+        companionId: targetCompanion.companionId,
+        delegationId: accepted.delegationId,
+        promptText: `Cross-Host delegation "${accepted.title}" from ${accepted.fromCompanion.companionId}@${accepted.fromCompanion.hostId}:\n\n${accepted.brief}`,
+        delegationDir: delivDir,
+        attachments: accepted.attachments.map((meta) => ({
+          ...meta,
+          path: join(delivDir, "attachments", sanitizeLeafName(meta.name)),
+        })),
+      });
+    } catch (err) {
+      const failTs = this.#now();
+      this.#deps.repo.write(() =>
+        this.#deps.repo.saveCompanionDelegation({
+          ...accepted,
+          status: "failed",
+          version: accepted.version + 1,
+          resultSummary: err instanceof Error ? err.message : String(err),
+          updatedAt: failTs,
+          endedAt: failTs,
+        }),
+      );
+      throw err;
+    }
     return accepted;
   }
 
@@ -1059,7 +1142,8 @@ export class CompanionDelegationService {
     if (delegations.length === 0) return;
 
     const lines = delegations.map((d) => {
-      const companionObj = this.#deps.registry.getCompanion(d.toCompanion.companionId);
+      const companionObj =
+        d.toCompanion.hostId === this.#deps.hostId ? this.#deps.registry.getCompanion(d.toCompanion.companionId) : null;
       const targetLabel = `${companionObj?.slug ?? d.toCompanion.companionId}@${d.toCompanion.hostId}`;
       const detail =
         d.status === "needs_input"
@@ -1197,6 +1281,17 @@ export class CompanionDelegationService {
       }
       if (d.toCompanion.companionId === companionId && d.toCompanion.hostId === this.#deps.hostId) {
         void this.#deps.dispatcher.cancelDelegateTurns(d.delegationId);
+      } else if (
+        d.fromCompanion.companionId === companionId &&
+        d.fromCompanion.hostId === this.#deps.hostId &&
+        d.toCompanion.hostId !== this.#deps.hostId &&
+        d.transportMode === "peer_direct" &&
+        (d.status === "pending_delivery" || d.status === "running" || d.status === "needs_input")
+      ) {
+        const peers = this.getPeers();
+        if (peers) {
+          void peers.cancelPeerDelegation(d.toCompanion.hostId, d.delegationId).catch(() => {});
+        }
       }
     }
   }

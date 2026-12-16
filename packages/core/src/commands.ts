@@ -35,12 +35,13 @@ import {
   ContextCarryPreset,
   ExecutorId,
   ForkReason,
+  GraphLaunchMode,
   Id,
   NativeGoalAction,
   NativeRef,
   PermissionMode,
 } from "./model.ts";
-import { ContextBundle, ReportArtifact, ReportFinding } from "./orchestration.ts";
+import { AssignmentRetryPolicy, ContextBundle, ReportArtifact, ReportFinding } from "./orchestration.ts";
 import { ScheduleSpec } from "./scheduling.ts";
 import { PackageSlug } from "./skills.ts";
 import { BuiltinSkillsPolicy, GuidanceScenario } from "./skills-meta.ts";
@@ -54,6 +55,29 @@ import {
   SpecVerifyOutcome,
 } from "./spec.ts";
 import { WorkspaceCreateMode, WorktreeCarryChangesMode, WorktreeInlineCreateSpec } from "./worktree.ts";
+
+export const AssignmentDagNodeInput = z
+  .object({
+    key: z.string().trim().min(1).max(64),
+    title: z.string().trim().min(1).max(160),
+    targetHostId: Id.nullable().optional(),
+    targetWorkspaceId: Id,
+    createWorktree: WorktreeInlineCreateSpec.nullable().optional(),
+    profile: PackageSlug.nullable().optional(),
+    executor: ExecutorId.optional(),
+    model: z.string().nullable().default(null),
+    effort: z.string().nullable().default(null),
+    fast: z.boolean().optional(),
+    permissionMode: PermissionMode.default("auto"),
+    dependsOnKeys: z.array(z.string().trim().min(1).max(64)).max(32).default([]),
+    gate: z.enum(["auto", "human", "coordinator"]).default("auto"),
+    timeoutSec: z.number().int().min(10).max(86_400).nullable().optional(),
+    retryPolicy: AssignmentRetryPolicy.nullable().optional(),
+    context: ContextBundle,
+    mentions: z.array(Mention).default([]),
+  })
+  .strict();
+export type AssignmentDagNodeInput = z.infer<typeof AssignmentDagNodeInput>;
 
 const cmd = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
   z.object({ type: z.literal(type), commandId: z.string().min(8), ...shape });
@@ -291,6 +315,8 @@ export const Command = z
       profile: PackageSlug.nullable().optional(),
       /** Optional self-contained Suite orchestration mode name. */
       suite: PackageSlug.nullable().optional(),
+      /** Orchestration launch mode (`"direct"` runs immediately; `"confirm"` stages proposed task graphs for review first). */
+      graphLaunchMode: GraphLaunchMode.optional(),
       /** Optional per-session built-in capability skills policy (`null`/omitted inherits Host global LibrarySettings.builtinSkills). */
       builtinSkills: BuiltinSkillsPolicy.nullable().optional(),
       /** Optional explicit launch surface guidance scenario (e.g. "browser" | "computer"). */
@@ -332,8 +358,12 @@ export const Command = z
       effort: z.string().nullable().default(null),
       fast: z.boolean().optional(),
       permissionMode: PermissionMode.default("auto"),
-      dependsOn: z.array(Id).max(16).default([]),
+      dependsOn: z.array(Id).max(32).default([]),
       gate: z.enum(["auto", "human", "coordinator"]).default("auto"),
+      /** When true, stage this node in confirm-graph mode (deferred worktree, awaiting user confirmation) instead of launching immediately. */
+      confirmGraph: z.boolean().optional(),
+      timeoutSec: z.number().int().min(10).max(86_400).nullable().optional(),
+      retryPolicy: AssignmentRetryPolicy.nullable().optional(),
       context: ContextBundle,
       mentions: z.array(Mention).default([]),
     }),
@@ -341,34 +371,43 @@ export const Command = z
       fromAgentId: Id.nullable().optional(),
       coordinationId: Id.nullable().optional(),
       suite: PackageSlug.nullable().optional(),
-      nodes: z
-        .array(
-          z
-            .object({
-              key: z.string().trim().min(1).max(64),
-              title: z.string().trim().min(1).max(160),
-              targetHostId: Id.nullable().optional(),
-              targetWorkspaceId: Id,
-              createWorktree: WorktreeInlineCreateSpec.nullable().optional(),
-              profile: PackageSlug.nullable().optional(),
-              executor: ExecutorId.optional(),
-              model: z.string().nullable().default(null),
-              effort: z.string().nullable().default(null),
-              fast: z.boolean().optional(),
-              permissionMode: PermissionMode.default("auto"),
-              dependsOnKeys: z.array(z.string().trim().min(1).max(64)).max(16).default([]),
-              gate: z.enum(["auto", "human", "coordinator"]).default("auto"),
-              context: ContextBundle,
-              mentions: z.array(Mention).default([]),
-            })
-            .strict(),
-        )
-        .min(1),
+      /** When true, stage the entire DAG in confirm-graph mode (deferred local worktrees, zero child launches until `assignment.launchGraph`). */
+      confirmGraph: z.boolean().optional(),
+      maxConcurrency: z.number().int().min(1).max(64).nullable().optional(),
+      nodes: z.array(AssignmentDagNodeInput).min(1),
     }),
     cmd("assignment.approve", { assignmentId: Id }),
-    cmd("assignment.cancel", { assignmentId: Id, cascade: z.boolean().default(false) }),
+    cmd("assignment.launchGraph", { coordinationId: Id }),
+    cmd("assignment.cancel", {
+      assignmentId: Id,
+      cascade: z.boolean().default(false),
+      cleanupWorktree: z.boolean().default(false).optional(),
+    }),
     cmd("assignment.reconcile", { assignmentId: Id }),
-    cmd("assignment.retry", { assignmentId: Id }),
+    cmd("assignment.update", {
+      assignmentId: Id,
+      title: z.string().trim().min(1).max(160).optional(),
+      objective: z.string().trim().min(1).max(4_000).optional(),
+      executor: ExecutorId.optional(),
+      model: z.string().trim().min(1).max(200).nullable().optional(),
+      effort: z.string().trim().min(1).max(64).nullable().optional(),
+      fast: z.boolean().optional(),
+      permissionMode: PermissionMode.optional(),
+      gate: z.enum(["auto", "human", "coordinator"]).optional(),
+      createWorktree: WorktreeInlineCreateSpec.nullable().optional(),
+      timeoutSec: z.number().int().min(10).max(86_400).nullable().optional(),
+      retryPolicy: AssignmentRetryPolicy.nullable().optional(),
+      dependsOn: z.array(Id).max(32).optional(),
+    }),
+    cmd("assignment.retry", {
+      assignmentId: Id,
+      executor: ExecutorId.optional(),
+      model: z.string().trim().min(1).max(200).nullable().optional(),
+      effort: z.string().trim().min(1).max(64).nullable().optional(),
+      fast: z.boolean().optional(),
+      permissionMode: PermissionMode.optional(),
+      objective: z.string().trim().min(1).max(8_000).optional(),
+    }),
     cmd("agent.report", {
       agentId: Id,
       assignmentId: Id.nullable().optional(),
@@ -394,6 +433,7 @@ export const Command = z
     cmd("agent.handoff", {
       fromAgentId: Id.nullable().optional(),
       targetWorkspaceId: Id,
+      createWorktree: WorktreeInlineCreateSpec.nullable().optional(),
       targetAgentId: Id.nullable().optional(),
       title: z.string().trim().min(1).max(160).nullable().optional(),
       executor: ExecutorId.optional(),
@@ -472,6 +512,8 @@ export const Command = z
       suite: PackageSlug.nullable().optional(),
       /** Optional adopted self-contained Profile role name (`null` clears override; falls back to Suite entryProfile if a Suite is active). */
       profile: PackageSlug.nullable().optional(),
+      /** Optional orchestration launch mode (`"direct"` runs immediately; `"confirm"` stages proposed task graphs for review first). */
+      graphLaunchMode: GraphLaunchMode.optional(),
       /** Optional built-in capability skills policy override (`null` resets to current Host global LibrarySettings.builtinSkills). */
       builtinSkills: BuiltinSkillsPolicy.nullable().optional(),
     }),

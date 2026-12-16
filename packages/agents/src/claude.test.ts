@@ -14,7 +14,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession, LibraryLaunch, ResolvedAttachment } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { claudeArgs, claudeDiffs, claudeToolKind, createClaudeAdapter, toClaudeModels } from "./claude.ts";
+import {
+  claudeArgs,
+  claudeDiffs,
+  claudeToolKind,
+  claudeWireEffort,
+  createClaudeAdapter,
+  toClaudeModels,
+} from "./claude.ts";
 import { ClaudeTaskPlan } from "./internal/claude-tasks.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
 import { EventLog, fixtureEnv, startOptions } from "./testing/harness.ts";
@@ -1952,5 +1959,140 @@ rl.on("line", (line) => {
       message: expect.stringMatching(/Claude Code 5-hour rate limit reached \(resets in /),
     });
     expect(notices.some((n) => n.title === "Permission denied")).toBe(false);
+  });
+
+  it("canonicalizes/clamps --effort tokens, skips apply_flag_settings(fastMode:false) on open, and falls back (returns false) on unsupported configureModel RPCs", async () => {
+    // 1. claudeWireEffort & claudeArgs canonicalization and clamping
+    expect(claudeWireEffort("auto")).toBeNull();
+    expect(claudeWireEffort("off")).toBeNull();
+    expect(claudeWireEffort("none")).toBeNull();
+    expect(claudeWireEffort("")).toBeNull();
+    expect(claudeWireEffort("not-valid")).toBeNull();
+    expect(claudeWireEffort("minimal")).toBe("low");
+    expect(claudeWireEffort("low")).toBe("low");
+    expect(claudeWireEffort("medium")).toBe("medium");
+    expect(claudeWireEffort("on")).toBe("medium");
+    expect(claudeWireEffort("high")).toBe("high");
+    expect(claudeWireEffort("high-fast")).toBe("high");
+    expect(claudeWireEffort("xhigh")).toBe("max");
+    expect(claudeWireEffort("ultra")).toBe("max");
+    expect(claudeWireEffort("xhigh", ["low", "medium", "high"])).toBe("high");
+    expect(claudeWireEffort("xhigh", ["low", "medium", "high", "max"])).toBe("max");
+    expect(claudeWireEffort("xhigh", ["low", "medium", "high", "xhigh", "max"])).toBe("xhigh");
+
+    for (const omitted of ["auto", "off", "none", "", "bogus-effort"]) {
+      expect(claudeArgs(startOptions("/w", { effort: omitted }), { id: "s1", resume: false })).not.toContain(
+        "--effort",
+      );
+    }
+    const minArgs = claudeArgs(startOptions("/w", { effort: "minimal" }), { id: "s2", resume: false });
+    expect(minArgs.slice(minArgs.indexOf("--effort"), minArgs.indexOf("--effort") + 2)).toEqual(["--effort", "low"]);
+    const xhighArgs = claudeArgs(startOptions("/w", { effort: "xhigh" }), { id: "s3", resume: false });
+    expect(xhighArgs.slice(xhighArgs.indexOf("--effort"), xhighArgs.indexOf("--effort") + 2)).toEqual([
+      "--effort",
+      "max",
+    ]);
+
+    // 2. Skip apply_flag_settings({ fastMode: false }) during open(), and return false on unsupported configureModel RPCs
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-claude-ft-"));
+    tempDirs.push(dir);
+    const inboundFile = join(dir, "inbound.jsonl");
+    const fakeClaude = join(dir, "fake-claude-ft.mjs");
+    writeFileSync(
+      fakeClaude,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  appendFileSync(${JSON.stringify(inboundFile)}, JSON.stringify(f) + "\\n");
+  if (f.type === "control_request") {
+    const sub = f.request?.subtype;
+    if (sub === "initialize") {
+      send({
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: f.request_id,
+          response: {
+            models: [
+              { value: "sonnet", displayName: "Sonnet", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
+            ],
+            commands: [],
+          },
+        },
+      });
+    } else if (sub === "apply_flag_settings" || sub === "set_model") {
+      if (process.env.REJECT_MODE === "unsupported") {
+        send({
+          type: "control_response",
+          response: { subtype: "error", request_id: f.request_id, error: "Unsupported control request subtype: " + sub },
+        });
+      } else if (process.env.REJECT_MODE === "unknown_model") {
+        send({
+          type: "control_response",
+          response: { subtype: "error", request_id: f.request_id, error: "Unknown model: nope-model" },
+        });
+      } else {
+        send({ type: "control_response", response: { subtype: "success", request_id: f.request_id, response: {} } });
+      }
+    }
+  }
+});
+`,
+    );
+    chmodSync(fakeClaude, 0o755);
+
+    const readInbound = () =>
+      readFileSync(inboundFile, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+    // 2a. Open with fast: false -> MUST NOT call apply_flag_settings even though server would reject it!
+    const unsupAdapter = createClaudeAdapter({
+      env: { ...process.env, [binaryOverrideVar("claude")]: fakeClaude, REJECT_MODE: "unsupported" },
+    });
+    const s1 = await unsupAdapter.start(
+      startOptions(dir, { permissionMode: "auto", model: "codex/gpt-6.1-terra", effort: "low", fast: false }),
+    );
+    sessions.push(s1);
+    const openFrames = readInbound();
+    expect(
+      openFrames.some(
+        (f) =>
+          f.type === "control_request" && (f.request as Record<string, unknown>)?.subtype === "apply_flag_settings",
+      ),
+    ).toBe(false);
+
+    // 2b. configureModel returns false on unsupported control RPC so runtime.ts can reopen cleanly.
+    expect(
+      await s1.configureModel?.(
+        { model: "sonnet", effort: "xhigh", fast: false },
+        { model: "codex/gpt-6.1-terra", effort: "low", fast: false },
+      ),
+    ).toBe(false);
+    // Also verify effort clamping used the initialize catalog ("xhigh" -> "high" for sonnet)
+    const lastAttempt = readInbound().at(-1) as { request?: { settings?: Record<string, unknown> } };
+    expect(lastAttempt.request?.settings).toEqual({ model: "sonnet", effortLevel: "high" });
+    await s1.close();
+
+    // 2c. Genuine unknown-model error still throws model_unavailable.
+    writeFileSync(inboundFile, "");
+    const unknownAdapter = createClaudeAdapter({
+      env: { ...process.env, [binaryOverrideVar("claude")]: fakeClaude, REJECT_MODE: "unknown_model" },
+    });
+    const s2 = await unknownAdapter.start(
+      startOptions(dir, { permissionMode: "auto", model: "sonnet", effort: "low" }),
+    );
+    sessions.push(s2);
+    await expect(
+      s2.configureModel?.({ model: "nope-model", effort: "low" }, { model: "sonnet", effort: "low" }),
+    ).rejects.toMatchObject({ code: "model_unavailable" });
   });
 });

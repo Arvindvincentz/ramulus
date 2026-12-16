@@ -198,6 +198,8 @@ export interface ComposerProps {
   fixedExecutorReason?: string | undefined;
   /** Executors with a resumable native session in this conversation. */
   resumableExecutors?: ReadonlySet<string> | undefined;
+  /** Optional turn delta per resumable executor (`0` = synced, `>0` = turns behind latest turn). */
+  resumableSessionDeltas?: ReadonlyMap<string, number> | undefined;
   /** Origin executor ID of a staged uncommitted switch (clicking it reverts at zero cost). */
   revertExecutor?: string | null | undefined;
   /** Conversation settings shown on the chips (Agent record); drafts use local prefs. */
@@ -206,6 +208,7 @@ export interface ComposerProps {
   orch?: {
     suite: string | null;
     profile: string | null;
+    graphLaunchMode?: "direct" | "confirm" | undefined;
     suitesCatalog?: readonly SuitePackage[] | null | undefined;
     suitesLoading?: boolean;
     profilesCatalog?: readonly ProfilePackage[] | null | undefined;
@@ -284,8 +287,8 @@ export interface ComposerProps {
   onSwitchExecutor?:
     | ((c: {
         executor: string;
-        model: string | null;
-        effort: string | null;
+        model?: string | null | undefined;
+        effort?: string | null | undefined;
         perm: PermissionMode;
         fast?: boolean;
       }) => Promise<string | null | ConfigureOutcome>)
@@ -616,6 +619,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
 
   const [configureError, setConfigureError] = useState<string | null>(null);
   const [permBusy, setPermBusy] = useState(false);
+  const [switchingExecutor, setSwitchingExecutor] = useState<string | null>(null);
+  const switchingExecutorRef = useRef(false);
   const [leadingCmd, setLeadingCmd] = useState<LeadingCommandState | null>(null);
   const [editorExpanded, setEditorExpanded] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
@@ -630,6 +635,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   const dismissedTriggerRef = useRef<string | null>(null);
   const editorTokensRef = useRef<Mention[]>([]);
   const editorRef = useRef<ComposerEditorHandle>(null);
+  const execChipRef = useRef<HTMLButtonElement>(null);
   const modelChipRef = useRef<ModelChipHandle>(null);
   const permBtnRef = useRef<HTMLButtonElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -646,6 +652,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     setPreviewMode(false);
     setConfigureError(null);
     setStopping(false);
+    setSwitchingExecutor(null);
+    switchingExecutorRef.current = false;
     setDragOverKind(null);
     dragDepthRef.current = 0;
   }, [p.target, ui]);
@@ -1633,6 +1641,29 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       const { command, args } = resolvedLeading;
       if (command.execution === "ui_control") {
         triggerHaptic(api.platform, api.ui, "selection");
+        if (command.id === "ui:agent" || command.name === "agent") {
+          clearComposerDraft();
+          const needle = args.trim().toLowerCase();
+          if (needle && !p.fixedExecutor) {
+            const readyList = executors.filter(
+              (ex) => ex.readiness.status === "ready" || ex.readiness.status === "partial",
+            );
+            const exact =
+              readyList.find(
+                (ex) =>
+                  ex.id.toLowerCase() === needle ||
+                  (rawExecutorKey(ex.id)?.toLowerCase() ?? "") === needle ||
+                  ex.name.toLowerCase() === needle,
+              ) ??
+              readyList.find((ex) => ex.name.toLowerCase().includes(needle) || ex.id.toLowerCase().includes(needle));
+            if (exact && exact.id !== execId) {
+              handlePickExecutor(exact);
+              return;
+            }
+          }
+          requestAnimationFrame(() => execChipRef.current?.click());
+          return;
+        }
         if (command.uiControl === "model") {
           const hit = args ? matchModelArg(exec, args) : null;
           clearComposerDraft();
@@ -1949,13 +1980,14 @@ export const Composer = memo(function Composer(p: ComposerProps) {
   // ── Unified fuzzy trigger candidates (@, /, #) ──
   const linkedControl = useMemo<LinkedControlState>(
     () => ({
+      execLabel: exec?.name ?? execId ?? null,
       modelLabel: model.model?.label ?? model.modelId ?? null,
       effortLabel: model.effort ? effortLabel(t, model.effort) : null,
       fast: fastActive,
       perm,
       permLabel: t(`perm.${perm}`),
     }),
-    [fastActive, model.effort, model.model?.label, model.modelId, perm, t],
+    [exec?.name, execId, fastActive, model.effort, model.model?.label, model.modelId, perm, t],
   );
 
   const {
@@ -2149,6 +2181,79 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           );
         }
       }
+    }
+  };
+
+  const handlePickExecutor = (e: ExecutorInfo) => {
+    const preferred = resolvePreferredModelConfig({
+      prefs: ui.getState().prefs.composer,
+      exec: e,
+      workspaceId: p.workspaceId,
+    });
+    const catalogHydrated = e.readiness.models.length > 0;
+    const onSwitchExecutor = p.onSwitchExecutor;
+    if (onSwitchExecutor) {
+      if (switchingExecutorRef.current) return;
+      switchingExecutorRef.current = true;
+      setSwitchingExecutor(e.name);
+      setConfigureError(null);
+      const nextPerm = effectivePermission(e, perm);
+      const switchModel = catalogHydrated ? preferred.model : (preferred.model ?? undefined);
+      const switchEffort = catalogHydrated ? preferred.effort : (preferred.effort ?? undefined);
+      void (async () => {
+        try {
+          const raw = await onSwitchExecutor({
+            executor: e.id,
+            model: switchModel,
+            effort: switchEffort,
+            perm: nextPerm,
+            fast: preferred.fast,
+          });
+          const err = typeof raw === "string" ? raw : (raw?.error ?? null);
+          if (err) {
+            if (mountedRef.current) setConfigureError(err);
+            api.overlays.toast(err, { kind: "err" });
+          } else if (permSurface !== "companion") {
+            updateComposerMemory((prev) =>
+              recordExecutorChoice(prev, {
+                executorId: e.id,
+                workspaceId: p.workspaceId,
+              }),
+            );
+          }
+        } finally {
+          switchingExecutorRef.current = false;
+          if (mountedRef.current) setSwitchingExecutor(null);
+        }
+      })();
+      return;
+    }
+    if (p.onConfigure) {
+      setConfigureError(null);
+      const nextPerm = effectivePermission(e, perm);
+      void configure({
+        executor: e.id,
+        model: preferred.model,
+        effort: preferred.effort,
+        perm: nextPerm,
+        fast: preferred.fast,
+      });
+      return;
+    }
+    setPrefs({
+      executor: e.id,
+      model: preferred.model,
+      effort: preferred.effort,
+      fast: preferred.fast,
+      executorTouched: true,
+    });
+    if (permSurface !== "companion") {
+      updateComposerMemory((prev) =>
+        recordExecutorChoice(prev, {
+          executorId: e.id,
+          workspaceId: p.workspaceId,
+        }),
+      );
     }
   };
 
@@ -3217,6 +3322,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
               <ComposerOrchChip
                 suite={p.orch.suite}
                 profile={p.orch.profile}
+                graphLaunchMode={p.orch.graphLaunchMode}
                 suitesCatalog={p.orch.suitesCatalog}
                 suitesLoading={Boolean(p.orch.suitesLoading)}
                 profilesCatalog={p.orch.profilesCatalog}
@@ -3259,13 +3365,17 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             const rawExec = rawExecutorKey(execId);
             const execNode = (
               <ExecChip
+                buttonRef={execChipRef}
                 workspaceId={p.workspaceId}
                 executors={executors}
                 exec={exec}
                 execId={execId}
                 fixed={!!p.fixedExecutor}
                 fixedReason={p.fixedExecutorReason}
+                busy={switchingExecutor !== null}
+                busyLabel={switchingExecutor ? t("composer.exec.switching", { name: switchingExecutor }) : undefined}
                 resumableExecutors={p.resumableExecutors}
+                resumableSessionDeltas={p.resumableSessionDeltas}
                 revertExecutor={p.revertExecutor}
                 pinnedDefaultExecutor={permSurface !== "companion" ? composerMemory.defaultExecutor : undefined}
                 onPinDefaultExecutor={
@@ -3281,55 +3391,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       }
                     : undefined
                 }
-                onPick={(e) => {
-                  const preferred = resolvePreferredModelConfig({
-                    prefs: ui.getState().prefs.composer,
-                    exec: e,
-                    workspaceId: p.workspaceId,
-                  });
-                  const onSwitchExecutor = p.onSwitchExecutor;
-                  if (onSwitchExecutor) {
-                    const nextPerm = effectivePermission(e, perm);
-                    void (async () => {
-                      const raw = await onSwitchExecutor({
-                        executor: e.id,
-                        model: preferred.model,
-                        effort: preferred.effort,
-                        perm: nextPerm,
-                        fast: preferred.fast,
-                      });
-                      const err = typeof raw === "string" ? raw : (raw?.error ?? null);
-                      if (err) api.overlays.toast(err, { kind: "err" });
-                    })();
-                    return;
-                  }
-                  if (p.onConfigure) {
-                    const nextPerm = effectivePermission(e, perm);
-                    void configure({
-                      executor: e.id,
-                      model: preferred.model,
-                      effort: preferred.effort,
-                      perm: nextPerm,
-                      fast: preferred.fast,
-                    });
-                    return;
-                  }
-                  setPrefs({
-                    executor: e.id,
-                    model: preferred.model,
-                    effort: preferred.effort,
-                    fast: preferred.fast,
-                    executorTouched: true,
-                  });
-                  if (permSurface !== "companion") {
-                    updateComposerMemory((prev) =>
-                      recordExecutorChoice(prev, {
-                        executorId: e.id,
-                        workspaceId: p.workspaceId,
-                      }),
-                    );
-                  }
-                }}
+                onPick={handlePickExecutor}
               />
             );
             const modelNode = gates.models ? (

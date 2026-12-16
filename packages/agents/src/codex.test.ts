@@ -5,7 +5,7 @@ import { type AgentSession, type LibraryLaunch, SlashCommandCatalog } from "@ram
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAcpAdapter, opencodeConfig } from "./acp.ts";
 import { createClaudeAdapter } from "./claude.ts";
-import { codexPermissionMode, createCodexAdapter } from "./codex.ts";
+import { codexPermissionMode, codexWireEffort, createCodexAdapter, resolveCodexSelection } from "./codex.ts";
 import { binaryOverrideVar } from "./internal/process.ts";
 import {
   discoveredSkillsFromCommands,
@@ -2736,5 +2736,194 @@ rl.on("line", (line) => {
       key: "rev-exit-1",
       text: "No issues found.",
     });
+  });
+
+  it("guards skills/extraRoots/set on fallback/error, omits auto/empty effort & spurious serviceTier:default, and normalizes prefixed gpt-6.1-terra models", async () => {
+    // 1. Unit checks for codexWireEffort and resolveCodexSelection
+    expect(codexWireEffort("auto")).toBeNull();
+    expect(codexWireEffort("default")).toBeNull();
+    expect(codexWireEffort("")).toBeNull();
+    expect(codexWireEffort("   ")).toBeNull();
+    expect(codexWireEffort("off")).toBe("none");
+    expect(codexWireEffort("low")).toBe("low");
+    expect(codexWireEffort("high-fast")).toBe("high");
+    expect(codexWireEffort("on")).toBe("medium");
+    expect(codexWireEffort("max")).toBe("xhigh");
+    expect(codexWireEffort("ultra")).toBe("xhigh");
+
+    const nativeCatalog = [
+      {
+        id: "gpt-6.1-terra",
+        label: "GPT-6.1 Terra",
+        efforts: ["low", "medium", "high", "xhigh"],
+        defaultEffort: "medium",
+        isDefault: true,
+      },
+    ];
+    expect(resolveCodexSelection({ model: "codex/gpt-6.1-terra", effort: "low" }, nativeCatalog)).toEqual({
+      model: "gpt-6.1-terra",
+      effort: "low",
+    });
+    expect(resolveCodexSelection({ model: "magpie/codex/gpt-6.1-terra", effort: "auto" }, nativeCatalog)).toEqual({
+      model: "gpt-6.1-terra",
+      effort: null,
+    });
+    expect(resolveCodexSelection({ model: "GPT-6.1-TERRA", effort: "max" }, nativeCatalog)).toEqual({
+      model: "gpt-6.1-terra",
+      effort: "xhigh",
+    });
+    // Prefix expansion when Codex catalog advertises prefixed ID
+    expect(
+      resolveCodexSelection({ model: "gpt-6.1-terra", effort: "low" }, [
+        { id: "codex/gpt-6.1-terra", label: "Terra", efforts: ["low", "high"], defaultEffort: "low", isDefault: true },
+      ]),
+    ).toEqual({ model: "codex/gpt-6.1-terra", effort: "low" });
+
+    // 2. End-to-end fake Codex server testing extraRoots fallback/catch, auto effort, serviceTier transitions, and model normalization
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-codex-fault-tolerant-"));
+    tempDirs.push(dir);
+    const logFile = join(dir, "rpc.jsonl");
+    const fakeCodex = join(dir, "fake-codex-ft.mjs");
+    writeFileSync(
+      fakeCodex,
+      `#!${process.execPath}
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+const send = (f) => process.stdout.write(JSON.stringify(f) + "\\n");
+let turnN = 0;
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const f = JSON.parse(line);
+  appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(f) + "\\n");
+  if (f.method === "initialize") {
+    if (process.env.REJECT_EXPERIMENTAL === "1" && f.params?.capabilities?.experimentalApi === true) {
+      send({ id: f.id, error: { code: -32602, message: "unsupported capability: experimentalApi" } });
+      return;
+    }
+    send({ id: f.id, result: { userAgent: "fake/0.177.4" } });
+  } else if (f.method === "skills/extraRoots/set") {
+    if (process.env.REJECT_EXTRA_ROOTS === "1") {
+      send({ id: f.id, error: { code: -32601, message: "Method not found: skills/extraRoots/set" } });
+      return;
+    }
+    send({ id: f.id, result: {} });
+  } else if (f.method === "model/list") {
+    send({
+      id: f.id,
+      result: {
+        data: [
+          {
+            id: "gpt-6.1-terra",
+            model: "gpt-6.1-terra",
+            displayName: "GPT-6.1 Terra",
+            isDefault: true,
+            defaultReasoningEffort: "medium",
+            supportedReasoningEfforts: [
+              { reasoningEffort: "low" },
+              { reasoningEffort: "medium" },
+              { reasoningEffort: "high" },
+              { reasoningEffort: "xhigh" },
+            ],
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  } else if (f.method === "skills/list") {
+    send({ id: f.id, result: { data: [] } });
+  } else if (f.method === "thread/start") {
+    send({ id: f.id, result: { thread: { id: "thread-ft-1" } } });
+  } else if (f.method === "turn/start") {
+    const tid = "turn-" + (++turnN);
+    send({ id: f.id, result: { turn: { id: tid, status: "inProgress" } } });
+    send({ method: "turn/completed", params: { threadId: "thread-ft-1", turn: { id: tid, status: "completed", error: null } } });
+  }
+});
+`,
+    );
+    chmodSync(fakeCodex, 0o755);
+    const libDir = join(dir, "lib");
+    mkdirSync(libDir, { recursive: true });
+    const libraryWithSkills: LibraryLaunch = {
+      directory: libDir,
+      guidanceScenario: "default",
+      instructions: "",
+      skills: [{ kind: "skill", name: "demo-skill", description: "Demo", text: "# Demo" }],
+      hooks: [],
+      servers: [],
+    };
+    const readFrames = () =>
+      readFileSync(logFile, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> });
+
+    // 2a. When experimentalApi falls back to false, skills/extraRoots/set is skipped entirely.
+    const fallbackAdapter = createCodexAdapter({
+      env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex, REJECT_EXPERIMENTAL: "1" },
+    });
+    const s1 = await fallbackAdapter.start(
+      startOptions(dir, {
+        model: "codex/gpt-6.1-terra",
+        effort: "auto",
+        fast: false,
+        library: libraryWithSkills,
+      }),
+    );
+    sessions.push(s1);
+    const ev1 = new EventLog(s1);
+    await s1.send(text("ping"));
+    await ev1.waitFor("turn.done");
+    const frames1 = readFrames();
+    expect(frames1.some((f) => f.method === "skills/extraRoots/set")).toBe(false);
+    const start1 = frames1.find((f) => f.method === "thread/start")?.params as Record<string, unknown>;
+    expect(start1.model).toBe("gpt-6.1-terra");
+    expect(start1.serviceTier).toBeUndefined();
+    expect((start1.config as Record<string, unknown> | undefined)?.model_reasoning_effort).toBeUndefined();
+    const turn1 = frames1.find((f) => f.method === "turn/start")?.params as Record<string, unknown>;
+    expect(turn1.model).toBe("gpt-6.1-terra");
+    expect(turn1.effort).toBeUndefined();
+    expect(turn1.serviceTier).toBeUndefined();
+    await s1.close();
+
+    // 2b. When skills/extraRoots/set fails with -32601 under experimentalApi: true, open() succeeds cleanly;
+    //     and serviceTier emits "fast" -> "default" (once on transition) -> omitted on subsequent turns!
+    writeFileSync(logFile, "");
+    const normalAdapter = createCodexAdapter({
+      env: { ...process.env, [binaryOverrideVar("codex")]: fakeCodex, REJECT_EXTRA_ROOTS: "1" },
+    });
+    const s2 = await normalAdapter.start(
+      startOptions(dir, {
+        model: "magpie/codex/gpt-6.1-terra",
+        effort: "low",
+        fast: true,
+        library: libraryWithSkills,
+      }),
+    );
+    sessions.push(s2);
+    const ev2 = new EventLog(s2);
+    await s2.send(text("turn-fast"));
+    await ev2.waitFor("turn.done");
+    expect(
+      await s2.configureModel?.(
+        { model: "codex/gpt-6.1-terra", effort: "low", fast: false },
+        { model: "magpie/codex/gpt-6.1-terra", effort: "low", fast: true },
+      ),
+    ).toBe(true);
+    await s2.send(text("turn-back-to-default"));
+    await EventLog.until(() => ev2.of("turn.done").length === 2);
+    await s2.send(text("turn-steady-non-fast"));
+    await EventLog.until(() => ev2.of("turn.done").length === 3);
+
+    const frames2 = readFrames();
+    expect(frames2.filter((f) => f.method === "skills/extraRoots/set")).toHaveLength(1);
+    const turns2 = frames2.filter((f) => f.method === "turn/start").map((f) => f.params as Record<string, unknown>);
+    expect(turns2[0]).toMatchObject({ model: "gpt-6.1-terra", effort: "low", serviceTier: "fast" });
+    expect(turns2[1]).toMatchObject({ model: "gpt-6.1-terra", effort: "low", serviceTier: "default" });
+    expect(turns2[2]).toMatchObject({ model: "gpt-6.1-terra", effort: "low" });
+    expect(turns2[2]?.serviceTier).toBeUndefined();
   });
 });

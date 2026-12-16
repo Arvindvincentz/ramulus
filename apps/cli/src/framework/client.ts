@@ -2,6 +2,7 @@
 // Every CLI command talks exclusively through @ramulus/client (zero raw fetch calls).
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { HostRequestError } from "@ramulus/client/errors";
 import type { HostClient } from "@ramulus/client/host-client";
 import type {
   CompanionStreamPhase,
@@ -12,6 +13,7 @@ import type {
   McpOAuthStreamEvent,
   RemoteHostBinding,
   SlashCommandsStreamEvent,
+  Snapshot,
   SoftwareStreamEvent,
   StreamDelta,
   StreamDeltaBatch,
@@ -256,44 +258,122 @@ export async function resolveSingleTarget(
   return target;
 }
 
-/** Deterministic SSE event waiter (replaces polling loops for `agent wait` and `terminal wait`). */
+export type WaitableHostEvent =
+  | HostEvent
+  | CompanionStreamPhase
+  | CompanionTraceStreamEvent
+  | StreamDelta
+  | StreamDeltaBatch
+  | SoftwareStreamEvent
+  | SlashCommandsStreamEvent
+  | WorkspaceChangesStreamEvent
+  | WorktreeDiscoveryStreamEvent
+  | HistoryIndexStreamEvent
+  | McpOAuthStreamEvent
+  | GitCloneProgressEvent;
+
+function isFatalWaitError(err: unknown): boolean {
+  return (
+    err instanceof HostRequestError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429
+  );
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(!signal.aborted);
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Deterministic, reconnect-resilient SSE event waiter (replaces polling loops for `agent wait`,
+ * `assignment wait`, and handoff waits). On clean EOF or transient stream errors, backs off with
+ * bounded delay, fetches a fresh `snapshot()` to recover any missed events, and resumes observing
+ * until the wall-clock deadline expires.
+ */
 export async function waitUntilHostEvent<T>(
   client: HostClient,
   options: {
     since: number;
     timeoutMs: number;
-    check: (
-      ev:
-        | HostEvent
-        | CompanionStreamPhase
-        | CompanionTraceStreamEvent
-        | StreamDelta
-        | StreamDeltaBatch
-        | SoftwareStreamEvent
-        | SlashCommandsStreamEvent
-        | WorkspaceChangesStreamEvent
-        | WorktreeDiscoveryStreamEvent
-        | HistoryIndexStreamEvent
-        | McpOAuthStreamEvent
-        | GitCloneProgressEvent,
-    ) => T | null | undefined;
+    check: (ev: WaitableHostEvent) => T | null | undefined;
+    checkSnapshot?: (snap: Snapshot) => T | null | undefined;
+    reconnectBaseMs?: number;
+    reconnectMaxMs?: number;
   },
 ): Promise<{ timedOut: false; result: T } | { timedOut: true }> {
+  const timeoutMs = Math.max(0, options.timeoutMs);
+  if (timeoutMs === 0) return { timedOut: true };
+  const deadline = Date.now() + timeoutMs;
+  const baseBackoffMs = Math.max(10, options.reconnectBaseMs ?? 150);
+  const maxBackoffMs = Math.max(baseBackoffMs, options.reconnectMaxMs ?? 2_000);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let cursor = options.since;
+  let attempt = 0;
+
   try {
-    // CLI state waits consume durable updates and never need token-by-token text deltas.
-    for await (const ev of client.observe(options.since, controller.signal, undefined, { focus: [] })) {
-      const matched = options.check(ev);
-      if (matched !== null && matched !== undefined) {
-        controller.abort();
-        return { timedOut: false, result: matched };
+    while (!controller.signal.aborted) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return { timedOut: true };
+
+      if (attempt > 0) {
+        const delay = Math.min(maxBackoffMs, baseBackoffMs * 2 ** Math.min(attempt - 1, 5), remaining);
+        const awake = await sleepAbortable(delay, controller.signal);
+        if (!awake || controller.signal.aborted) return { timedOut: true };
+
+        try {
+          const snap = await client.snapshot(controller.signal);
+          if (options.checkSnapshot) {
+            const snapMatch = options.checkSnapshot(snap);
+            if (snapMatch !== null && snapMatch !== undefined) {
+              controller.abort();
+              return { timedOut: false, result: snapMatch };
+            }
+            if (snap.seq > cursor || snap.seq < cursor) cursor = snap.seq;
+          } else if (snap.seq < cursor) {
+            cursor = snap.seq;
+          }
+        } catch (err) {
+          if (controller.signal.aborted) return { timedOut: true };
+          if (isFatalWaitError(err)) throw err;
+          attempt++;
+          continue;
+        }
       }
+
+      let sawEvent = false;
+      try {
+        // CLI state waits consume durable updates and never need token-by-token text deltas.
+        for await (const ev of client.observe(cursor, controller.signal, undefined, { focus: [] })) {
+          sawEvent = true;
+          if ("seq" in ev && typeof ev.seq === "number" && ev.seq > cursor) {
+            cursor = ev.seq;
+          }
+          const matched = options.check(ev);
+          if (matched !== null && matched !== undefined) {
+            controller.abort();
+            return { timedOut: false, result: matched };
+          }
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return { timedOut: true };
+        if (isFatalWaitError(err)) throw err;
+      }
+
+      if (controller.signal.aborted) return { timedOut: true };
+      attempt = sawEvent ? 1 : attempt + 1;
     }
     return { timedOut: true };
-  } catch (err) {
-    if (controller.signal.aborted) return { timedOut: true };
-    throw err;
   } finally {
     clearTimeout(timer);
   }

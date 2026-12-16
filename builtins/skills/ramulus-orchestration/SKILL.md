@@ -7,21 +7,45 @@ domain: orchestration
 
 # Ramulus Orchestration & Graph Coordination
 
+## Quick Cheat Sheet (`"$RAMULUS_CLI_BIN"`)
+
+```sh
+# Single delegation (inherits parent executor/model/effort; --new-worktree <branch> isolates edits; --wait returns latestReport)
+"$RAMULUS_CLI_BIN" agent delegate --workspace <wsId> --title "<t>" --objective "<brief>" --profile <role> [--wait] --json
+
+# Atomic DAG (file, `-`, or inline JSON; --wait dispatches & awaits; --confirm-graph stages for user review)
+"$RAMULUS_CLI_BIN" assignment apply --input dag.json [--wait|--confirm-graph] [--max-concurrency <n>] --json
+"$RAMULUS_CLI_BIN" assignment launch-graph <cordId> --json
+
+# Edit unlaunched nodes, retry with fallback executor, deliver worktree, or cancel
+"$RAMULUS_CLI_BIN" assignment update <asgnId> [--title "<t>"] [--executor <e>] [--gate auto|human] [--depends-on <id>] --json
+"$RAMULUS_CLI_BIN" assignment retry <asgnId> [--executor <e>] [--objective "<rev>"] [--wait] --json
+"$RAMULUS_CLI_BIN" assignment diff|conflicts|merge|cleanup <asgnId> --json
+"$RAMULUS_CLI_BIN" assignment cancel <asgnId> [--cascade] [--cleanup-worktree] --json
+
+# SSE wait (no polling; wakes early on approval/question and embeds latestReport + deliverable)
+"$RAMULUS_CLI_BIN" agent wait <agentIds...> --mode all --timeout 300s --json
+"$RAMULUS_CLI_BIN" assignment wait --coordination <cordId> --mode all --timeout 300s --json
+
+# Worker report (fastest: end reply with fenced ```ramulus-report JSON block, or built-in ramulus_report tool)
+"$RAMULUS_CLI_BIN" agent report --status done --summary "<result>" --finding "info:Title:Detail" --artifact path/file --json
+
+# Handoff & in-place executor/model switch
+"$RAMULUS_CLI_BIN" agent handoff --workspace <wsId> [--new-worktree <branch>] --summary "<s>" --files src/a.ts [--wait] --json
+"$RAMULUS_CLI_BIN" agent switch <agentId> [--executor <e>] [--model <m>] [--effort <lvl>] [--revert] --json
+```
+
+- **`switch` vs `handoff` vs `fork`:** `switch` changes executor/model **in place** (`--revert` restores); `handoff` passes a compact brief to another Agent; `fork` branches a sibling Agent.
+
 ## Decision Flow
-1. Check current identity (`actor.executor`, `actor.model`, `actor.effort`, `actor.profile`, `actor.suite`), peers and lineage via `ramulus context --json` and `ramulus graph lineage <self> --json`.
-2. **Inherit execution settings by default**: omit `--executor`, `--model`, and `--effort` on `ramulus agent delegate`, `ramulus assignment apply`, and `ramulus agent handoff` unless the user or task explicitly asks to switch runtimes or models. The Host inherits execution settings, fast mode, and local auth. Live verification model rules apply only to verification.
-3. Choose topology:
-   - 2+ parallel or staged tasks → prefer atomic `ramulus assignment apply --input dag.json --json` so all sibling nodes launch together in one batch.
-   - Single read-only research/review → same-Workspace child (`ramulus agent delegate --workspace <self-ws>`).
-   - Moving current conversation off Main into an isolated branch → prefer `ramulus worktree transfer --new-worktree <feat/...> --carry-changes copy|move --json` (`ramulus-worktree` Skill).
-   - Parallel code edits in isolated branches → 1-step `ramulus agent delegate --workspace <self-ws> --new-worktree <feat/...> --title "..." --objective "..." --json` (supports stacked sub-worktrees when run from an existing worktree).
-   - Offloaded remote execution → explicitly peered Host (`--target-host <peerHostId>` with optional `--new-worktree <feat/...>` when authorized).
-4. Pass a compact **reference-first `ContextBundle`** (objective, constraints, acceptance criteria, file/diff/report refs) — never copy full conversation logs.
-5. Wait via SSE instead of polling: `ramulus agent wait <ids...> --mode any|all --until attention|settled --timeout 300s --json`. Prefer `--until attention` when supervising children under `auto` sandboxes so you immediately surface native permission prompts or cross-Agent questions (`ramulus agent questions --coordination <id> --json`) rather than waiting until timeout.
-6. Inspect outcomes with `ramulus agent reports <id> --recursive --json` and `ramulus graph dag <cordId> --json`.
-7. Before re-investigating prior bugs or decisions in authorized Workspaces, search past active/archived sessions with `ramulus-history` (`ramulus history search "<query>" --file <path> --json` or `ramulus agent search "<query>" --archived --messages --json`).
-8. When acting as a delegated worker, always finish by submitting `ramulus agent report --status done|partial|blocked|failed --summary "..."`.
-9. In user-facing summaries and reports, reference delegated Agents, Worktrees, Assignments, Coordinations, and Reports using canonical Markdown links (`[Title](ramulus://agent|workspace|coordination|assignment|report/<id>)`, see `ramulus-core` `references/identifiers-and-links.md`) so users can click straight into them.
+1. Check context & lineage via `context --json` and `graph lineage <self> --json`.
+2. **Inherit by default:** omit `--executor`/`--model`/`--effort` unless switching runtimes.
+3. Choose topology: 2+ tasks → `assignment apply`; read-only review → same-Workspace `agent delegate`; parallel edits → `--new-worktree <feat/...>`; remote Host → `--target-host <peerHostId>`.
+4. Pass a compact **reference-first `ContextBundle`** (objective, constraints, refs) — never full transcripts.
+5. Wait via SSE (`agent wait` / `assignment wait`); wakes immediately on `attention` / `question` (`agent questions --coordination <id> --json`).
+6. Inspect outcomes via `agent reports <id> --recursive --json` and `graph dag <cordId> --json`.
+7. As a delegated worker, always finish with a fenced `ramulus-report` JSON block or `agent report`.
+8. Link entities in replies as `[Title](ramulus://<kind>/<id>)`.
 
 ## References
 | Task | Read |

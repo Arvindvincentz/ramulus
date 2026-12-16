@@ -5013,36 +5013,146 @@ export function createApp(
     return c.json(bundle);
   });
 
+  const isNodeVisible = (
+    c: Context<HostEnv>,
+    node: { hostId: string; agentId: string | null; workspaceId: string },
+  ): boolean => {
+    const ap = agentPrincipalOf(c);
+    const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
+    if (!ap && !dg && !cp) return true;
+    if (node.hostId !== host.hostId) {
+      if (ap) return ap.allowedPeerHostIds.includes(node.hostId);
+      if (cp) return cp.allowCrossHostDelegation;
+      return true;
+    }
+    if (node.agentId) {
+      if (ap) return host.agentAccess.agentVisible(ap, node.agentId);
+      if (cp) return host.agentAccess.companionAgentVisible(cp, node.agentId);
+      if (dg) return visibleAgent(host, dg, node.agentId);
+    }
+    return allowedWorkspace(c, host, node.workspaceId);
+  };
+
+  const filterGraphTree = <T extends { hostId: string; agentId: string | null; workspaceId: string; children: T[] }>(
+    c: Context<HostEnv>,
+    nodes: readonly T[],
+  ): T[] => {
+    const out: T[] = [];
+    for (const node of nodes) {
+      const children = filterGraphTree(c, node.children);
+      if (isNodeVisible(c, node)) {
+        out.push({ ...node, children });
+      } else if (children.length > 0) {
+        out.push(...children);
+      }
+    }
+    return out;
+  };
+
   app.get(Routes.graphTree, (c) => {
     const root = c.req.query("root") || undefined;
     const depthRaw = c.req.query("depth");
     const maxDepth = depthRaw ? Number.parseInt(depthRaw, 10) : undefined;
     const includeArchived = c.req.query("includeArchived") === "1";
-    return c.json(
-      host.orchestration.graphTree({
-        ...(root ? { root } : {}),
-        ...(maxDepth !== undefined && Number.isFinite(maxDepth) ? { maxDepth } : {}),
-        includeArchived,
-      }),
-    );
+    const tree = host.orchestration.graphTree({
+      ...(root ? { root } : {}),
+      ...(maxDepth !== undefined && Number.isFinite(maxDepth) ? { maxDepth } : {}),
+      includeArchived,
+    });
+    const ap = agentPrincipalOf(c);
+    const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
+    if (!ap && !dg && !cp) return c.json(tree);
+    return c.json({
+      ...tree,
+      children: filterGraphTree(c, tree.children),
+    });
   });
 
   app.get("/api/orchestration/graph/dag/:coordinationId", (c) => {
-    return c.json(host.orchestration.graphDag(c.req.param("coordinationId")));
+    const dag = host.orchestration.graphDag(c.req.param("coordinationId"));
+    const ap = agentPrincipalOf(c);
+    const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
+    if (!ap && !dg && !cp) return c.json(dag);
+    const nodes = dag.nodes.filter((n) => isNodeVisible(c, n));
+    const visibleIds = new Set(nodes.map((n) => n.id));
+    const edges = dag.edges.filter((e) => visibleIds.has(e.from) && visibleIds.has(e.to));
+    return c.json({
+      ...dag,
+      nodes,
+      edges,
+      criticalPathIds: dag.criticalPathIds.filter((id) => visibleIds.has(id)),
+      blockingNodeIds: dag.blockingNodeIds.filter((id) => visibleIds.has(id)),
+    });
   });
 
   app.get("/api/orchestration/graph/lineage/:agentId", (c) => {
     const id = c.req.param("agentId");
     const agent = repo.agent(id);
     if (!agent || !allowedWorkspace(c, host, agent.workspaceId)) return fail(c, 404, "not_found", "Agent not found");
-    return c.json(host.orchestration.graphLineage(id));
+    const lineage = host.orchestration.graphLineage(id);
+    const ap = agentPrincipalOf(c);
+    const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
+    if (!ap && !dg && !cp) return c.json(lineage);
+    return c.json({
+      ...lineage,
+      ancestors: lineage.ancestors.filter((n) => isNodeVisible(c, n)),
+      siblings: lineage.siblings.filter((n) => isNodeVisible(c, n)),
+      descendants: lineage.descendants.filter((n) => isNodeVisible(c, n)),
+      openQuestions: lineage.openQuestions.filter(
+        (q) =>
+          isNodeVisible(c, {
+            hostId: q.fromAgent.hostId,
+            agentId: q.fromAgent.agentId,
+            workspaceId: q.fromAgent.workspaceId,
+          }) ||
+          isNodeVisible(c, {
+            hostId: q.toAgent.hostId,
+            agentId: q.toAgent.agentId,
+            workspaceId: q.toAgent.workspaceId,
+          }),
+      ),
+    });
   });
 
   app.get(Routes.graphImpact, (c) => {
     const targetKind = c.req.query("targetKind") === "workspace" ? "workspace" : "agent";
     const targetId = c.req.query("targetId") ?? "";
     if (!targetId) return fail(c, 400, "bad_request", "Provide targetId");
-    return c.json(host.orchestration.graphImpact(targetKind, targetId));
+    if (targetKind === "workspace") {
+      if (!allowedWorkspace(c, host, targetId)) return fail(c, 404, "not_found", "Workspace not found");
+    } else {
+      const targetAgent = repo.agent(targetId);
+      if (!targetAgent || !allowedWorkspace(c, host, targetAgent.workspaceId)) {
+        return fail(c, 404, "not_found", "Agent not found");
+      }
+    }
+    const impact = host.orchestration.graphImpact(targetKind, targetId);
+    const ap = agentPrincipalOf(c);
+    const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
+    if (!ap && !dg && !cp) return c.json(impact);
+    return c.json({
+      ...impact,
+      activeAgents: impact.activeAgents.filter((n) => isNodeVisible(c, n)),
+      activeAssignments: impact.activeAssignments.filter((a) =>
+        isNodeVisible(c, {
+          hostId: a.targetHostId,
+          agentId: a.toAgent?.agentId ?? null,
+          workspaceId: a.targetWorkspaceId,
+        }),
+      ),
+      waitingDownstream: impact.waitingDownstream.filter((a) =>
+        isNodeVisible(c, {
+          hostId: a.targetHostId,
+          agentId: a.toAgent?.agentId ?? null,
+          workspaceId: a.targetWorkspaceId,
+        }),
+      ),
+    });
   });
 
   app.get(Routes.orchestrationReports, (c) => {
@@ -5077,12 +5187,29 @@ export function createApp(
       statusRaw === "open" || statusRaw === "answered" || statusRaw === "cancelled" || statusRaw === "expired"
         ? statusRaw
         : undefined;
+    const questions = host.orchestration.listCrossQuestions({
+      ...(agentId ? { agentId } : {}),
+      ...(coordinationId ? { coordinationId } : {}),
+      ...(status ? { status } : {}),
+    });
+    const ap = agentPrincipalOf(c);
+    const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
+    if (!ap && !dg && !cp) return c.json(questions);
     return c.json(
-      host.orchestration.listCrossQuestions({
-        ...(agentId ? { agentId } : {}),
-        ...(coordinationId ? { coordinationId } : {}),
-        ...(status ? { status } : {}),
-      }),
+      questions.filter(
+        (q) =>
+          isNodeVisible(c, {
+            hostId: q.fromAgent.hostId,
+            agentId: q.fromAgent.agentId,
+            workspaceId: q.fromAgent.workspaceId,
+          }) ||
+          isNodeVisible(c, {
+            hostId: q.toAgent.hostId,
+            agentId: q.toAgent.agentId,
+            workspaceId: q.toAgent.workspaceId,
+          }),
+      ),
     );
   });
 
@@ -5101,6 +5228,7 @@ export function createApp(
     const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
     const ap = agentPrincipalOf(c);
     const dg = grantOf(c);
+    const cp = companionPrincipalOf(c);
     const hits = host.orchestration.searchAgents({
       q,
       ...(workspaceId ? { workspaceId } : {}),
@@ -5112,11 +5240,13 @@ export function createApp(
       includeMessages,
       ...(limit !== undefined && Number.isFinite(limit) ? { limit } : {}),
     });
-    const scoped = ap
-      ? hits.filter((h) => host.agentAccess.agentVisible(ap, h.agentId))
-      : dg
-        ? hits.filter((h) => visibleWorkspace(host, dg, h.workspaceId))
-        : hits;
+    const scoped = cp
+      ? hits.filter((h) => host.agentAccess.companionAgentVisible(cp, h.agentId))
+      : ap
+        ? hits.filter((h) => host.agentAccess.agentVisible(ap, h.agentId))
+        : dg
+          ? hits.filter((h) => visibleWorkspace(host, dg, h.workspaceId))
+          : hits;
     return c.json(scoped);
   });
 
@@ -5745,7 +5875,12 @@ export function createApp(
     const ws = repo.workspace(id);
     return ws?.hostId === host.hostId ? ws : null;
   };
-  const companionFileSystemRoot = (c: Context<HostEnv>, companionId: string, writable: boolean) => {
+  const companionFileSystemRoot = (
+    c: Context<HostEnv>,
+    companionId: string,
+    writable: boolean,
+    requestedPath?: string,
+  ) => {
     const grant = grantOf(c);
     if (grant && (writable ? !grant.capabilities.includes("operate") : !grant.capabilities.includes("read"))) {
       throw new FileAccessError(403, "Device grant does not include Companion file permission", { code: "forbidden" });
@@ -5771,6 +5906,28 @@ export function createApp(
       const companion = host.companion.registry.checkAvailability(companionId, { throwIfUnavailable: true });
       if (writable && companion.status === "archived") {
         throw new FileAccessError(400, "Companion is archived", { code: "archived" });
+      }
+      if (!writable && requestedPath) {
+        const clean = requestedPath.replace(/\\/g, "/").replace(/^\/+/, "");
+        const delegMatch = /^state\/companions\/([^/]+)\/delegations\/([^/]+)\/(artifacts|attachments)\/[^/]+$/.exec(
+          clean,
+        );
+        if (delegMatch && !clean.includes("..")) {
+          const ownerId = delegMatch[1];
+          const delegationId = delegMatch[2];
+          if (ownerId === companionId) {
+            return host.config.dataDir;
+          }
+          const delegation = delegationId ? repo.companionDelegation(delegationId) : null;
+          if (
+            delegation &&
+            ((delegation.fromCompanion.hostId === host.hostId &&
+              delegation.fromCompanion.companionId === companionId) ||
+              (delegation.toCompanion.hostId === host.hostId && delegation.toCompanion.companionId === companionId))
+          ) {
+            return host.config.dataDir;
+          }
+        }
       }
       return companion.workspacePath;
     } catch (err) {
@@ -5895,7 +6052,7 @@ export function createApp(
     const hostFs = parseHostFsWorkspaceId(id);
     if (hostFs) return hostFileSystemRoot(c, hostFs.root, false);
     const companionId = parseCompanionFsWorkspaceId(id);
-    if (companionId) return companionFileSystemRoot(c, companionId, false);
+    if (companionId) return companionFileSystemRoot(c, companionId, false, requestedPath);
     const specId = parseSpecFsWorkspaceId(id);
     if (specId) return specFileSystemRoot(c, specId, false, requestedPath);
     return workspaceRoot(c);
