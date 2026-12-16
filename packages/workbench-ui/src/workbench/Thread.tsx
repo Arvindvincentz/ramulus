@@ -2603,10 +2603,18 @@ function QuestionEntry({
       (answers[q.id] ?? []).map((v) => formatQuestionAnswerValue(q, v, t)),
       locale,
     );
-  if ((item.status === "answered" || item.skipped) && item.questions.length > 1) {
+  const answeredCount = item.questions.filter((q) => answers[q.id]?.length).length;
+  const messageReply = item.mode === "message" && item.status === "answered";
+  const emptyForm = item.status === "answered" && !answeredCount;
+  const resolvedGroup = (item.status === "answered" || item.skipped) && item.questions.length > 1;
+  if (!emptyForm && (messageReply || resolvedGroup)) {
     const summary = item.skipped
       ? `${t("question.skipped")} · ${t("question.count", { n: item.questions.length })}`
-      : null;
+      : item.questions.length === 1
+        ? t("orch.questionAnswered")
+        : answeredCount < item.questions.length
+          ? t("question.answeredProgress", { done: answeredCount, total: item.questions.length })
+          : t("question.answeredMulti", { n: item.questions.length });
     const pairs = item.questions
       .map((q) => ({
         id: q.id,
@@ -2614,11 +2622,13 @@ function QuestionEntry({
         value: item.skipped || skipped(q) ? t("question.skipped") : formatAnswerList(q),
       }))
       .filter((p) => p.value.length > 0);
-    const answeredCount = item.questions.filter((q) => answers[q.id]?.length).length;
-    const preview = pairs.map((p) => (item.skipped ? p.prompt : p.value)).join(" · ");
+    // Message replies already quote the answers in the conversation. Keep the details on demand.
+    const compact = messageReply || item.skipped;
+    const preview = compact || open ? null : pairs.map((p) => p.value).join(" · ");
     return (
       <div
         className="m tight q-answered"
+        data-compact={compact || undefined}
         data-skipped={item.skipped}
         data-open={open ? "true" : undefined}
         data-find-entry={item.id}
@@ -2629,12 +2639,7 @@ function QuestionEntry({
           <span className="q-answered-ic" aria-hidden="true">
             <Icon name={item.skipped ? "minus" : "check"} cls="xs" />
           </span>
-          <span className="q-answered-title">
-            {summary ??
-              (answeredCount < item.questions.length
-                ? t("question.answeredProgress", { done: answeredCount, total: item.questions.length })
-                : t("question.answeredMulti", { n: item.questions.length }))}
-          </span>
+          <span className="q-answered-title">{summary}</span>
           {preview ? <span className="q-answered-preview ell">{preview}</span> : null}
           <span className="act-trail">
             <Icon name="chev" cls="chv xs" />
@@ -2658,6 +2663,7 @@ function QuestionEntry({
     locale,
     "semicolon",
   );
+  const prompt = first?.prompt ?? t("question.title");
   return (
     <div
       className="decided"
@@ -2668,13 +2674,13 @@ function QuestionEntry({
     >
       <Icon name={item.skipped ? "minus" : item.status === "answered" ? "check" : "info"} />
       <span>
-        {item.skipped
-          ? `${t("question.skipped")} · ${first?.prompt ?? t("question.title")}`
+        {item.skipped || emptyForm
+          ? `${item.skipped ? t("question.skipped") : t("state.done")} · ${prompt}`
           : item.status === "answered"
-            ? t("question.answered", { q: first?.prompt ?? "", a: text })
+            ? t("question.answered", { q: prompt, a: text })
             : item.status === "cancelled"
-              ? t("question.cancelled", { q: first?.prompt ?? "" })
-              : t("question.expired", { q: first?.prompt ?? "" })}
+              ? t("question.cancelled", { q: prompt })
+              : t("question.expired", { q: prompt })}
       </span>
     </div>
   );
@@ -2792,7 +2798,6 @@ function Live({ e, actions }: { e: Extract<Entry, { k: "live" }>; actions?: Thre
     case "question":
       phaseIcon = "waiting";
       verbLabel = t("live.question");
-      detailText = a.prompt;
       break;
     case "retrying":
       phaseIcon = "waiting";

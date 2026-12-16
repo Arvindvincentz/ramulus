@@ -413,6 +413,10 @@ describe("<Workbench> with the fixture client", () => {
     expect(document.querySelector(".qdock")).toBeTruthy();
     const activePanel = document.querySelector('[data-tab-panel="agent:a-wiki"]');
     expect(activePanel).toBeTruthy();
+    expect(activePanel?.querySelectorAll(".qdock-prompt")).toHaveLength(1);
+    expect(activePanel?.querySelector(".q-placeholder")).toBeNull();
+    expect(activePanel?.querySelector('.live[data-kind="question"] .live-detail')).toBeNull();
+    expect(within(activePanel as HTMLElement).getAllByText(/有 3 条引用指向已删除的/)).toHaveLength(1);
     // Codex can be steered: while running the send key action follows the preference (default 跟随)
     expect(activePanel?.querySelector(".stopb")).toBeTruthy();
     store.stop();

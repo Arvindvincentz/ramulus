@@ -1251,6 +1251,30 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const hasNewTurnOptimistic =
     sendingOptimistically &&
     ((activeOptimistic !== null && !activeOptimistic.steer) || extraOptimisticSends.some((s) => !s.steer));
+  // The composer and branch switcher only depend on these immutable rows. A text
+  // or tool-output delta can reuse their projection, including corrected Host rows.
+  const items = conv?.items ?? EMPTY_ITEMS;
+  const previousControls = useRef<Item[]>([]);
+  const controls = useMemo(() => {
+    const selected = items.filter(
+      (it) =>
+        it.kind === "user_message" ||
+        it.kind === "follow_up" ||
+        it.kind === "question" ||
+        it.kind === "permission_request" ||
+        it.kind === "fork_marker",
+    );
+    const prev = previousControls.current;
+    if (prev.length === selected.length && selected.every((it, i) => it === prev[i])) return prev;
+    previousControls.current = selected;
+    return selected;
+  }, [items]);
+  const questions = useMemo(() => pendingQuestions(controls), [controls]);
+  const composerQuestions = canQueueAnswer ? questions : EMPTY_QUESTIONS;
+  // The dock owns the whole queue. Preserve inline anchors for search, direct links and read-only views.
+  const dockedQuestions =
+    isNativeSubagentEarly || findOpen || pendingJump || transientJumpEntryId ? EMPTY_QUESTIONS : composerQuestions;
+
   const entries = useMemo(
     () =>
       buildEntries(threadConv?.turns ?? EMPTY_TURNS, threadConv?.items ?? EMPTY_ITEMS, {
@@ -1261,12 +1285,16 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         awaitingInputTurnId: sendingOptimistically ? awaitingInputTurnId : null,
         reconciledTurnCommands,
         reconciledItemCommands,
-      }).filter(
-        (entry) => entry.k !== "live" || entry.optimistic || (!hasNewTurnOptimistic && entry.turn.id === liveTurnId),
-      ),
+      }).filter((entry) => {
+        if (entry.k === "question" && entry.item.status === "pending") {
+          return !dockedQuestions.some((q) => q.id === entry.item.id);
+        }
+        return entry.k !== "live" || entry.optimistic || (!hasNewTurnOptimistic && entry.turn.id === liveTurnId);
+      }),
     [
       activeOptimistic,
       awaitingInputTurnId,
+      dockedQuestions,
       threadConv,
       effectiveTurnStartOverrides,
       extraOptimisticSends,
@@ -1293,25 +1321,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     return lastEntryIds.current;
   }, [entries]);
 
-  // The composer and branch switcher only depend on these immutable rows. A text
-  // or tool-output delta can reuse their projection, including corrected Host rows.
-  const items = conv?.items ?? EMPTY_ITEMS;
-  const previousControls = useRef<Item[]>([]);
-  const controls = useMemo(() => {
-    const selected = items.filter(
-      (it) =>
-        it.kind === "user_message" ||
-        it.kind === "follow_up" ||
-        it.kind === "question" ||
-        it.kind === "permission_request" ||
-        it.kind === "fork_marker",
-    );
-    const prev = previousControls.current;
-    if (prev.length === selected.length && selected.every((it, i) => it === prev[i])) return prev;
-    previousControls.current = selected;
-    return selected;
-  }, [items]);
-  const questions = useMemo(() => pendingQuestions(controls), [controls]);
   const followUps = useMemo(() => pendingFollowUps(controls), [controls]);
   const optimisticFollowUp = useMemo(() => {
     if (hostRunning && submission && submission.command.type === "agent.send" && submission.command.mode === "queue") {
@@ -3697,8 +3706,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     }),
     [agentEffort, agentExecutor, agentFast, agentModel, agentPerm],
   );
-
-  const composerQuestions = canQueueAnswer ? questions : EMPTY_QUESTIONS;
 
   const blocked = useMemo(
     () =>

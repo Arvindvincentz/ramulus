@@ -4697,6 +4697,29 @@ button.compact-pill:active {
   border-top: 1px solid var(--hairline);
   background: var(--raised);
 }
+.q-answered[data-compact] {
+  border: 0;
+  background: transparent;
+}
+.q-answered[data-compact] .q-answered-sum {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 4.5%, transparent);
+}
+.q-answered[data-compact] .q-answered-list {
+  padding-block-start: 6px;
+  border: 0;
+  background: transparent;
+}
+:root[data-pointer="coarse"] .q-answered-sum {
+  min-height: 44px;
+}
+@media (hover: hover) {
+  .q-answered[data-compact] .q-answered-sum:hover {
+    background: var(--hover-strong);
+  }
+}
 .q-answered-row {
   display: flex;
   flex-direction: column;

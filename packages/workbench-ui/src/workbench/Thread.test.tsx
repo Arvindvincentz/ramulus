@@ -59,6 +59,31 @@ describe("native question history", () => {
       { ...base, id: "q1", requestId: "one", skipped: true as const },
       { ...base, id: "q2", requestId: "two", status: "answered" as const, answers: { "0": [], "1": ["Robin"] } },
       { ...base, id: "q3", requestId: "three" },
+      {
+        ...base,
+        id: "q4",
+        requestId: "four",
+        mode: "message" as const,
+        status: "answered" as const,
+        answers: { "0": ["Blue"], "1": ["Orchid"] },
+      },
+      {
+        ...base,
+        id: "q5",
+        requestId: "five",
+        mode: "message" as const,
+        status: "answered" as const,
+        questions: base.questions.slice(0, 1),
+        answers: { "0": ["Green"] },
+      },
+      {
+        ...base,
+        id: "q6",
+        requestId: "six",
+        status: "answered" as const,
+        answers: {},
+        questions: base.questions.slice(0, 1),
+      },
     ];
     const actions = { agent: { id: "agent" } } as ThreadActions;
     const meta: ThreadMeta = {
@@ -82,15 +107,28 @@ describe("native question history", () => {
         </UiContext.Provider>
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Skipped · 2 questions/ }));
+    const skipped = screen.getByRole("button", { name: "Skipped · 2 questions" });
+    const singleReply = screen.getByRole("button", { name: "Answered" });
+    const reply = screen.getByRole("button", { name: "Answered 2 questions" });
+    expect(reply.querySelector(".q-answered-preview")).toBeNull();
+    expect(skipped.querySelector(".q-answered-preview")).toBeNull();
+    expect(screen.getByRole("button", { name: /1\/2 answered/ }).textContent).toContain("Robin");
+    fireEvent.click(skipped);
     fireEvent.click(screen.getByRole("button", { name: /1\/2 answered/ }));
+    fireEvent.click(reply);
+    fireEvent.click(singleReply);
+    expect(reply.getAttribute("aria-expanded")).toBe("true");
     expect(Array.from(container.querySelectorAll(".q-answered-a"), (el) => el.textContent)).toEqual([
       "Skipped",
       "Skipped",
       "Skipped",
       "Robin",
+      "Blue",
+      "Orchid",
+      "Green",
     ]);
     expect(screen.getByText(/Question withdrawn/)).toBeTruthy();
+    expect(screen.getByText("Done · Color?")).toBeTruthy();
   });
 });
 

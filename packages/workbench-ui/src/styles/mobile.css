@@ -4612,8 +4612,7 @@
   gap: 8px;
   overflow: hidden;
 }
-.app[data-tier="mobile"] .qdock:not([data-collapsed="true"]) .qdock-stage,
-.app[data-tier="mobile"] .qdock:not([data-collapsed="true"]) .qdock-all-scroll {
+.app[data-tier="mobile"] .qdock:not([data-collapsed="true"]) .qdock-stage {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
@@ -4621,10 +4620,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-bottom: 10px;
-}
-.app[data-tier="mobile"] .qdock:not([data-collapsed="true"]) .qdock-opts {
-  max-height: none;
-  overflow-y: visible;
 }
 
 /* Keyboard-aware composer dock: single-pass layout commit paired with GPU-composited translate3d glide
