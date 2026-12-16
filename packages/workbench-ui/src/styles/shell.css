@@ -44,23 +44,25 @@
     radial-gradient(50% 44% at 92% 4%, var(--chrome-ambient-b) 0%, transparent 72%),
     linear-gradient(180deg, var(--glass-sheen), transparent 340px), var(--glass-chrome);
 }
-/* Leave a window in the chrome for the reading surface. The grid positions the
-   unblurred outer fill even during live docking and resizing. A full-size tint
-   behind the panes would multiply both sliders and block stage-only glass. */
-:root:is([data-native-translucency], [data-backdrop-active="true"]):not(
-    [data-stage-glass="off"],
-    [data-theme-transition]
+/* Paint both tints once, below the moving pages. Explicit end lines matter:
+   an absolutely positioned grid item with an auto end extends under the inspector. */
+:root:is(
+    [data-native-translucency],
+    [data-backdrop-active="true"],
+    [data-backdrop="none"]:not([data-stage-glass="off"])
   )
-  .app:not([data-tier="mobile"]) {
-  background-color: transparent;
+  .app:not([data-tier="mobile"], [data-computer-immersive="true"]) {
+  --pane-fill: transparent;
+  background: transparent;
   &::before {
     content: "";
     position: absolute;
-    grid-area: 2 / 3;
+    grid-area: 2 / 3 / -1 / 4;
     inset: 0 var(--stage-right) var(--stage-bottom) var(--stage-left);
     z-index: -1;
     pointer-events: none;
     border-radius: var(--radius-menu);
+    background: var(--stage-fill);
     box-shadow: 0 0 0 max(var(--vp-w), var(--vp-h)) var(--glass-chrome);
   }
   &[data-settings="on"]::before {
@@ -1309,13 +1311,14 @@
   left: calc(var(--rail-w) + var(--sal));
   width: var(--sbw-target, 296px);
   z-index: calc(var(--z-chrome, 30) + 2);
-  background: var(--glass-sheet);
-  border-right: 1px solid var(--hairline);
-  box-shadow: var(--elevation-peek-left, var(--elevation-side));
+  background: var(--sidebar);
+  box-shadow:
+    inset -1px 0 var(--hairline),
+    var(--elevation-peek-left, var(--elevation-side));
   pointer-events: none;
   visibility: visible;
   contain: layout style paint;
-  will-change: transform, opacity, clip-path;
+  will-change: transform, clip-path;
 }
 
 .sidebar-peek-zone {
@@ -2509,22 +2512,20 @@ img.wm {
   .stage[data-mode-switch="true"] > [data-stage-scope] {
     grid-area: 1 / 1;
   }
-  /* Pure GPU opacity cross-dissolve: keep the leaving layer stationary underneath (`z-index: 1`)
-     while WAAPI fades the incoming layer on top (`z-index: 2`, 0 -> 1) — zero dimming and zero
-     full-viewport blend-mode framebuffer readback. */
+  /* Only the incoming page paints during the reveal. This also prevents
+     double text when switching between fully opaque pages. */
   .stage > [data-mode-layer] {
     grid-area: 1 / 1;
   }
   .stage > [data-mode-layer][data-stage-active="false"] {
-    z-index: 1;
     pointer-events: none;
-  }
-  /* An outgoing page is legible through a translucent incoming pane even
-     at the end of a dissolve. Keep it mounted but stop painting it immediately. */
-  :root:not([data-stage-glass="off"]) .stage > [data-mode-layer][data-stage-active="false"] {
     content-visibility: hidden;
     visibility: hidden;
+    opacity: 0;
     transition: var(--defer-content-skip);
+  }
+  .stage > [data-mode-layer][data-has-browser="true"][data-stage-active="false"] {
+    content-visibility: visible;
   }
   .stage > [data-mode-layer][data-stage-active="true"] {
     z-index: 2;
@@ -2762,7 +2763,7 @@ img.wm {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--stage-fill);
+  background: var(--pane-fill, var(--stage-fill));
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-menu);
   box-shadow:
@@ -4539,6 +4540,11 @@ html.touch-dragging * {
 }
 .app .rb[data-peek="closed"][data-peek-source="toggle"] {
   transform: translate3d(8px, -12px, 0) scale(0.972);
+}
+/* A dock exit can hand off to an idle peek. Only a live peek has a
+   retract animation. Never replay it from the dock's resting position. */
+.app :is(.sb, .rb)[data-peek="closed"]:not([data-peek-live]) {
+  transition: none;
 }
 /* Keep backdrop-filter mounted while open AND through the retract glide so glass never flashes flat on exit. */
 .app :is(.sb, .rb)[data-peek][data-peek-live="true"] {

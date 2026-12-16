@@ -9,7 +9,6 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
-  background: var(--stage-fill);
   outline: none;
   container: graph-stage / inline-size;
 }
@@ -26,7 +25,6 @@
   min-height: 40px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--hairline);
-  background: var(--stage-fill);
   flex: none;
 }
 .graph-bar-left,
@@ -288,7 +286,6 @@
   width: 100%;
   overflow: clip;
   cursor: grab;
-  background-color: var(--stage-fill);
   background-image: radial-gradient(circle, color-mix(in oklab, var(--text) 7.5%, transparent) 1px, transparent 1px);
   background-size: var(--graph-grid-step, 22px) var(--graph-grid-step, 22px);
   background-position: var(--graph-grid-x, 0px) var(--graph-grid-y, 0px);

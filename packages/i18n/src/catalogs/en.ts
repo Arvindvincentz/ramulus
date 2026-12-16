@@ -3829,6 +3829,8 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "Photo blur",
   "set.appearance.backdropFailed": "Couldn’t update the photo. Check the file and available storage.",
   "set.appearance.backdropTemporary": "The photo is only available for this session.",
+  "set.appearance.reducedTransparency":
+    "Reduce Transparency is on in system settings. Your choices are saved and take effect when you turn it off.",
   "set.appearance.backdropOff": "Turn on translucency to see your photo.",
   "set.appearance.backdropUpload": "Choose photo",
   "set.appearance.backdropReplace": "Change photo",

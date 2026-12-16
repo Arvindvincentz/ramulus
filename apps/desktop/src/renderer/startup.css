@@ -114,24 +114,16 @@
 :root[data-native-translucency] {
   --boot-tl: var(--tl, 0.3);
   --boot-tl-curve: calc(var(--boot-tl) * (2 - var(--boot-tl)));
-  --boot-bg: color-mix(
-    in srgb,
-    var(--boot-bg-base, var(--boot-surface)) calc(100% - var(--boot-tl-curve) * 86%),
-    transparent
-  );
+  --boot-fill: color-mix(in srgb, var(--boot-bg) calc(100% - var(--boot-tl-curve) * 86%), transparent);
 }
 
 :root[data-native-translucency][data-appearance="dark"] {
-  --boot-bg: color-mix(
-    in srgb,
-    var(--boot-bg-base, var(--boot-surface)) calc(100% - var(--boot-tl-curve) * 76%),
-    transparent
-  );
+  --boot-fill: color-mix(in srgb, var(--boot-bg) calc(100% - var(--boot-tl-curve) * 76%), transparent);
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root[data-native-translucency][data-appearance] {
-    --boot-bg: var(--boot-surface);
+    --boot-fill: var(--boot-bg);
   }
 }
 
@@ -139,7 +131,7 @@ html:has(.boot-shell),
 html:has(.boot-shell) body {
   margin: 0;
   height: 100%;
-  background: var(--boot-bg);
+  background: var(--boot-fill, var(--boot-bg));
   color: var(--boot-text);
   font-family:
     -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",

@@ -1103,6 +1103,12 @@
   min-width: 68px;
   justify-content: center;
 }
+/* Leave room for the transient save badge without moving the slider during a drag. */
+@container settings (width > 520px) {
+  :is([data-setting="appearance.glass"], [data-setting="appearance.stageGlass"]) > .rt {
+    padding-inline-end: 5em;
+  }
+}
 @container settings (max-width: 520px) {
   .disp-prev-win {
     grid-template-columns: 78px minmax(0, 1fr);

@@ -140,10 +140,12 @@
   box-shadow: none;
   background: var(--surface);
 }
-:root[data-backdrop-active="true"] .app[data-tier="mobile"] .pane {
+:root:is([data-backdrop-active="true"], [data-native-translucency]) .app[data-tier="mobile"] .pane {
   background: transparent;
 }
-:root[data-backdrop-active="true"] .app[data-tier="mobile"] :is(.term-view, .comp-stage, .wbb-stage) {
+:root:is([data-backdrop-active="true"], [data-native-translucency])
+  .app[data-tier="mobile"]
+  :is(.term-view, .comp-stage, .wbb-stage) {
   background: var(--surface);
 }
 
@@ -396,7 +398,9 @@
 
 /* When .mob-top sits in normal flow above .stage (e.g. Terminal/File/Computer), skip backdrop-filter
    passes; when an ambient backdrop is active, let the translucent tint breathe over the backdrop. */
-:root[data-backdrop-active="true"] .app[data-tier="mobile"] .mob-top:not([data-floating="true"]) {
+:root:is([data-backdrop-active="true"], [data-native-translucency])
+  .app[data-tier="mobile"]
+  .mob-top:not([data-floating="true"]) {
   background: var(--mob-status-fade);
 }
 .mob-top:not([data-floating="true"]) :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster) {
@@ -404,7 +408,7 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-:root[data-backdrop-active="true"]
+:root:is([data-backdrop-active="true"], [data-native-translucency])
   .mob-top:not([data-floating="true"])
   :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster) {
   background: var(--mob-glass-bg);
@@ -1136,7 +1140,7 @@
   flex-direction: column;
   animation: mob-hub-in var(--motion-surface) var(--ease-standard);
 }
-:root[data-backdrop-active="true"] .mob-hub {
+:root:is([data-backdrop-active="true"], [data-native-translucency]) .mob-hub {
   background: transparent;
 }
 

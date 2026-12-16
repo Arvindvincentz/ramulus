@@ -3914,6 +3914,8 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "Desenfoque de la foto",
   "set.appearance.backdropFailed": "No se pudo actualizar la foto. Revisa el archivo y el espacio disponible.",
   "set.appearance.backdropTemporary": "La foto solo estará disponible durante esta sesión.",
+  "set.appearance.reducedTransparency":
+    "La opción Reducir transparencia está activada en el sistema. Tus ajustes se guardan y se aplicarán cuando la desactives.",
   "set.appearance.backdropOff": "Activa la translucidez para ver tu foto.",
   "set.appearance.backdropUpload": "Elegir foto",
   "set.appearance.backdropReplace": "Cambiar foto",

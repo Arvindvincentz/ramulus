@@ -3928,6 +3928,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropFailed":
     "Foto konnte nicht aktualisiert werden. Prüfe die Datei und den freien Speicherplatz.",
   "set.appearance.backdropTemporary": "Das Foto ist nur in dieser Sitzung verfügbar.",
+  "set.appearance.reducedTransparency":
+    "Die Systemoption „Transparenz reduzieren“ ist aktiv. Deine Einstellungen bleiben gespeichert und werden wirksam, sobald du die Option deaktivierst.",
   "set.appearance.backdropOff": "Aktiviere Transparenz, um das Foto zu sehen.",
   "set.appearance.backdropUpload": "Foto wählen",
   "set.appearance.backdropReplace": "Foto ändern",

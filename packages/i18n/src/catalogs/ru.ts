@@ -3924,6 +3924,8 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "Размытие фото",
   "set.appearance.backdropFailed": "Не удалось обновить фото. Проверьте файл и свободное место.",
   "set.appearance.backdropTemporary": "Фото доступно только в этом сеансе.",
+  "set.appearance.reducedTransparency":
+    "В системных настройках включено уменьшение прозрачности. Ваши настройки сохранятся и вступят в силу, когда вы отключите эту функцию.",
   "set.appearance.backdropOff": "Включите прозрачность, чтобы увидеть фото.",
   "set.appearance.backdropUpload": "Выбрать фото",
   "set.appearance.backdropReplace": "Заменить фото",

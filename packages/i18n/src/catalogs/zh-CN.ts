@@ -3731,6 +3731,7 @@ export const zhCN = {
   "set.appearance.backdropBlur": "图片模糊度",
   "set.appearance.backdropFailed": "未能更新背景，请检查图片和可用存储空间。",
   "set.appearance.backdropTemporary": "图片仅在本次使用期间有效。",
+  "set.appearance.reducedTransparency": "系统已开启「降低透明度」。你的设置会保留，关闭该选项后即可看到透明效果。",
   "set.appearance.backdropOff": "开启透明效果后即可看到背景图片。",
   "set.appearance.backdropUpload": "选择图片",
   "set.appearance.backdropReplace": "更换图片",

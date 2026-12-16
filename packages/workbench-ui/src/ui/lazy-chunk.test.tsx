@@ -7,6 +7,7 @@ import { ErrorBoundary } from "./errors.tsx";
 import {
   attemptChunkRecovery,
   CHUNK_RELOAD_GUARD_KEY,
+  deferredSurface,
   extractEntryModuleSrc,
   installWebChunkRecovery,
   isChunkLoadError,
@@ -29,6 +30,15 @@ describe("lazy-chunk recovery & ErrorBoundary", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("shows the delayed loading bar only while a first visit is pending", async () => {
+    const Page = deferredSurface(async () => ({ default: () => <div>Ready</div> }));
+    const { container, findByText, getByRole } = render(<Page />);
+    expect(getByRole("progressbar")).toBeTruthy();
+    expect(container.querySelector('.surface-pending > .swr-bar[aria-hidden="true"]')).toBeTruthy();
+    await findByText("Ready");
+    expect(container.querySelector(".surface-pending")).toBeNull();
   });
 
   it("identifies dynamic-import / Vite preload chunk errors across browsers without matching regular errors", () => {

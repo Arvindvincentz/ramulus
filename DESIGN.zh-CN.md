@@ -35,22 +35,24 @@ Desktop、Tablet 和 Phone 共享同一套形状语法（[base.css](packages/wor
 - **色点极性与当前外观严格一致**：账号浮层与设置页中的配色色点始终随当前浅色/深色外观动态映射——浅色模式展示各配色的浅色强调色，深色模式展示对应的深色强调色，绝不反向或写死静态色值。
 - **全界面语义色覆盖**：包括嵌入式浏览器工具栏、起始页磁贴、批注浮层与采集 HUD 在内的所有界面，全部基于 Workbench 语义 token 着色，不夹带脱离配色体系的硬编码蓝色或平台默认色。
 - **自定义调色工作台（OKLCH 生成、单槽微调与分享码）**：在六套内置色板之外，用户可在「设置 › 外观」自由创作、保存（最多 24 套）、跨设备同步并分享个人主题（[custom-themes.ts](packages/workbench-ui/src/state/custom-themes.ts)、[CustomThemeStudio.tsx](packages/workbench-ui/src/settings/CustomThemeStudio.tsx)）。每套自定义主题以紧凑的明暗双端种子（`base` 底色基调、`accent` 强调色、`contrast` 对比度 `0–100`）在 OKLCH 空间实时派生全套语义 Token，默认保障表面单调层级（`inset < sidebar < surface <= raised`）与 WCAG AA/AAA 可读性；并可通过可折叠 `<Disclosure>` 展开 7 项核心槽位（主画布、侧栏导航、浮层卡片、主文字、边框线、强调色、用户气泡）手动微调，附带实时对比度体检与一键自动修正、明暗一键互补派生、`ramulus-theme:v1:...` 分享码导入导出，以及 Web/Mobile/Desktop 首帧零闪烁回填与原生窗口/托盘同步。
-- **同心波纹主题切换**：切换配色或浅深外观时，新主题从被点击的控件中心以同心波纹在 `--motion-theme: 680ms` 内沿 `--ease-theme` 曲线舒缓铺展（[theme-transition.ts](packages/workbench-ui/src/theme-transition.ts)）。过渡快照期间（`[data-theme-transition="radial"]`）临时冻结重型 `backdrop-filter` 为实底表面，避免 GPU 模糊合成闪烁或掉帧；在 `prefers-reduced-motion` 下瞬时完成切换。
+- **同心波纹主题切换**：切换配色或浅深外观时，新主题从被点击的控件中心以同心波纹在 `--motion-theme: 680ms` 内沿 `--ease-theme` 曲线舒缓铺展（[theme-transition.ts](packages/workbench-ui/src/theme-transition.ts)）。过渡快照期间（`[data-theme-transition="radial"]`），浮层暂停模糊，氛围底布和照片保持可见。开启「减少动态效果」或使用 macOS 原生毛玻璃时，主题立即切换，避免旧页面透过新页面显现。
 
 ### 四层通透材质与景深架构
 
-浅色和深色分别在本机保存透明度，默认均为 **30%**。自动跟随时主区为 **10%**。两项都为 `0%` 或系统开启「降低透明度」时使用实色。macOS 默认透出真实桌面，可选晨雾极光、暮色丝绒、植物淡彩或暖亚麻。原生磨砂只叠加这些预设的淡色渐变，保留窗口背后的光影。Web/H5、Capacitor 以及 Windows 和 Linux 使用离线[氛围底布](packages/workbench-ui/src/state/ambient-backdrop.ts)，默认跟随色板柔雾，也可选择上述四种配色、本地照片或纯色。所有平台都可以在「自定义」中选取一张不超过 12 MiB 的图片，保存在本机 IndexedDB。图片位于窗框和主区下方，在 macOS 上与系统磨砂桌面叠加。图片不透明度在 macOS 上默认为 70%，其他平台默认为 90%。模糊度默认为 20px，可在 0 至 40px 之间调节。两项设置都只保存在本机。窗口与预览共享同一张图片，模糊仅作用于图片，滚动时不重复采样页面内容。四层材质均定义在 [base.css](packages/workbench-ui/src/styles/base.css)。
+浅色和深色分别在本机保存透明度，默认均为 **30%**。自动跟随时主区为 **10%**。两项都为 `0%` 或系统开启「降低透明度」时使用实色。macOS 默认透出真实桌面，可选晨雾极光、暮色丝绒、植物淡彩或暖亚麻。原生磨砂只叠加这些预设的淡色渐变，保留窗口背后的光影。Web/H5、Capacitor 以及 Windows 和 Linux 使用离线[氛围底布](packages/workbench-ui/src/state/ambient-backdrop.ts)，默认跟随色板柔雾，也可选择上述四种配色、本地照片或纯色。所有平台都可以在「自定义」中选取一张不超过 12 MiB 的图片，保存在本机 IndexedDB。图片位于窗框和主区下方，在 macOS 上与系统磨砂桌面叠加。图片不透明度在 macOS 上默认为 70%，其他平台默认为 90%。模糊度默认为 20px，可在 0 至 40px 之间调节。两项设置都只保存在本机。窗口与预览为照片叠加相同的主题底色，保持文字清晰。模糊仅作用于照片，滚动内容不参与采样。四层材质均定义在 [base.css](packages/workbench-ui/src/styles/base.css)。
 
 | 层级 | 对应界面 | 核心 Token | 材质策略 |
 | --- | --- | --- | --- |
 | **第 1 层 · 窗口框架** | 应用外壳、目的地导航栏、侧边栏、标题栏 | `--glass-chrome`、`--glass-sheen`、`--glass-divider`、`--chrome-glass`、`--chrome-well`、`--chrome-selection`、`--chrome-pill`、`--chrome-card`、`--chrome-accent-pill`、`--chrome-dot-ring` | 标题栏、导航栏、侧边栏和检查器共用一层底色。透明度为 `0%` 时窗框为实色。调高透明度时，底色按 `2t − t²` 缓出，搜索框、选中行和卡片随 `--chrome-glass` 一起变化。[macOS 主窗口](apps/desktop/src/main/index.ts) 使用始终活跃的原生 `sidebar` 毛玻璃，失焦时保持相同质感。滑块拉满时，浅色和深色分别保留 14% 和 24% 的主题底色。 |
-| **第 2 层 · 主阅读舞台** | 主工作区窗格、对话线程、文件编辑器、设置正文及 Companion/History/Plans/Spec/Library 主舞台 | `--stage-tl`、`--stage-tl-curve`、`--stage-opacity`、`--stage-fill`、`--stage-border`、`--stage-shadow`、`--stage-rim`、`--stage-scale`、`--glass-composer` | 主区圆角范围内只绘制一层阅读底色，窗框设为实色时也能独立透出原生毛玻璃或氛围背景。默认（`stageGlass: null`）跟随总透明度的 35%，对齐到 5% 档位。设置 › 外观支持浅色和深色各自覆盖（`0–100%`），预览复用实际底色。macOS 上主区滑块拉满时分别保留 36% 和 46% 的底色。半透明主区切页时立即隐藏旧页面，避免文字重叠。对话边缘使用 `mask-image` 渐隐，输入框保留较浓底色，终端保持实底。桌面和平板可通过头像菜单或设置 › 外观独立缩放主区（`75%–150%`）。 |
+| **第 2 层 · 主阅读舞台** | 主工作区窗格、对话线程、文件编辑器、设置正文及 Companion/History/Plans/Spec/Library 主舞台 | `--stage-tl`、`--stage-tl-curve`、`--stage-opacity`、`--stage-fill`、`--stage-border`、`--stage-shadow`、`--stage-rim`、`--stage-scale`、`--glass-composer` | 布局层在圆角主区内只绘制一层阅读底色，窗框设为实色时也能单独透出背景。切页和分屏时底色保持原位。默认（`stageGlass: null`）跟随总透明度的 35%，对齐到 5% 档位。设置 › 外观支持浅色和深色各自覆盖（`0–100%`），预览复用实际底色。macOS 上主区滑块拉满时分别保留 36% 和 46% 的底色。半透明主区切页时立即隐藏旧页面，避免文字重叠。对话边缘使用 `mask-image` 渐隐，输入框保留较浓底色，终端保持实底。桌面和平板可通过头像菜单或设置 › 外观独立缩放主区（`75%–150%`）。 |
 | **第 3 层 · 磨砂滑出抽屉** | 平板/紧凑模式导航抽屉、悬停 Peek 侧边栏、Browser/Computer 侧抽屉 | `--glass-sheet`、`--glass-sheen-sheet`、`--glass-blur-sheet`、`--glass-highlight`、`--overlay-stage-lift` | 使用半透明遮罩，遮罩本身不模糊。抽屉仅在展开时启用背景模糊，拖动时改用实色 `--raised`。主区半透明时，`--overlay-stage-lift` 增加抽屉底色浓度，避免两层文字重叠。 |
 | **第 4 层 · 悬浮玻璃浮层** | 菜单、弹出浮层、轻提示、回底按钮、浏览器/电脑/图谱 HUD、弹窗与向导、设置详情与底部抽屉、移动端顶部胶囊与底部导航 | `--glass-pop`、`--glass-bnav`、`--glass-dialog`、`--glass-sheen-pop`、`--glass-blur`、`--glass-tip-blur`、`--glass-highlight`、`--glass-border`、`--overlay-stage-lift` | 密集表单和弹窗的底色最浓，菜单次之，移动端浮动导航保留更多透色。调整透明度时只改变底色和高光，保持模糊半径稳定。重复列表行、隐藏元素和缩放画布子节点不启用背景模糊。 |
 
 macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景模糊，避免浮层周围出现矩形暗块。菜单、抽屉和弹窗改用主题实色，主区和窗框继续透出桌面。
 
-当总透明度与主区透明度均为 `0%`、系统开启 `prefers-reduced-transparency: reduce`（或 iOS 15–17.3 原生 `UIAccessibility.isReduceTransparencyEnabled` 桥接 `[data-native-reduced-transparency="true"]`）或处于同心波纹主题过渡（`[data-theme-transition="radial"]`）时，全部玻璃 token 与氛围底布无损退化为干净实底并将 `--glass-blur` / `--glass-blur-sheet` / `--glass-tip-blur` 置为 `none`（零 `backdrop-filter` 合成层）；在拖拽分割线或调整窗口尺寸期间（`:root.is-shell-resizing`），仅暂停浮层 `backdrop-filter` 模糊开销而保持第 1 层 `--chrome-glass` 与第 2 层 `--stage-fill` 稳定以避免闪烁；移动端弹出抽屉、弹窗或打开设置遮盖视口时自动暂停底层顶/底栏模糊以严控同屏 GPU 模糊层数；macOS 桌面端在窗口外围或主区任一透明度大于 `0%` 时开启原生底层毛玻璃，两者均为 `0%` 或降低透明度时通过 `setVibrancy(null)` 关闭并切换为匹配当前配色的实色画布。
+窗框和主区透明度都为 `0%` 或系统开启「降低透明度」时，窗框、主区和浮层恢复实色并关闭背景模糊。系统设置优先时，外观页会显示提示并保留已保存的值。工作台读取 `prefers-reduced-transparency: reduce` 和 iOS 15–17.3 原生 `UIAccessibility.isReduceTransparencyEnabled` 桥接（`[data-native-reduced-transparency="true"]`）。macOS 主窗口从创建时就支持透明合成，任一滑块大于零时启用毛玻璃，两者均为零或开启「降低透明度」时调用 `setVibrancy(null)` 关闭。
+
+拖拽分割线或调整窗口尺寸时（`:root.is-shell-resizing`），浮层暂停模糊，窗框和主区的底色保持稳定。移动端弹出抽屉、弹窗或打开设置时，被遮挡的顶栏和底栏会暂停模糊。
 
 ### 排版、基础质感与动效规范
 

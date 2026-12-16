@@ -3703,6 +3703,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "圖片模糊度",
   "set.appearance.backdropFailed": "無法更新背景，請檢查圖片和可用儲存空間。",
   "set.appearance.backdropTemporary": "圖片僅在本次使用期間有效。",
+  "set.appearance.reducedTransparency": "系統已開啟「降低透明度」。你的設定會保留，關閉該選項後即可看到透明效果。",
   "set.appearance.backdropOff": "開啟透明效果後即可看到背景圖片。",
   "set.appearance.backdropUpload": "選擇圖片",
   "set.appearance.backdropReplace": "更換圖片",

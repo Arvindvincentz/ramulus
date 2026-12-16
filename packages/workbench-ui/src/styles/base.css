@@ -496,16 +496,15 @@
 :root:not([data-native-translucency]):not([data-glass="off"]):not(
   [data-native-reduced-transparency="true"]
 )[data-appearance="dark"] {
-  --glass-inapp-dark-curve: min(1, calc(var(--glass-surface-curve) * 1.4));
-  --glass-sheet: color-mix(in srgb, var(--sidebar) calc(100% - var(--glass-inapp-dark-curve) * 22%), transparent);
-  --glass-pop: color-mix(in srgb, var(--raised) calc(100% - var(--glass-inapp-dark-curve) * 24%), transparent);
-  --glass-bnav: color-mix(in srgb, var(--raised) calc(100% - var(--glass-inapp-dark-curve) * 40%), transparent);
-  --glass-dialog: color-mix(in srgb, var(--raised) calc(100% - var(--glass-inapp-dark-curve) * 16%), transparent);
+  --glass-sheet: color-mix(in srgb, var(--sidebar) calc(100% - var(--glass-surface-curve) * 22%), transparent);
+  --glass-pop: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 24%), transparent);
+  --glass-bnav: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 40%), transparent);
+  --glass-dialog: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 16%), transparent);
   --glass-blur: blur(22px) saturate(1.52) brightness(1.04);
   --glass-blur-sheet: blur(22px) saturate(1.4) brightness(1.03);
-  --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-inapp-dark-curve) * 18%), transparent);
-  --glass-pill-rim: color-mix(in srgb, #ffffff calc(var(--glass-inapp-dark-curve) * 14%), transparent);
-  --glass-border: color-mix(in oklab, #ffffff calc(6% + var(--glass-inapp-dark-curve) * 11%), var(--border));
+  --glass-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 18%), transparent);
+  --glass-pill-rim: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 14%), transparent);
+  --glass-border: color-mix(in oklab, #ffffff calc(6% + var(--glass-surface-curve) * 11%), var(--border));
 }
 :root:not([data-native-translucency]):not([data-glass="off"]):not(
   [data-native-reduced-transparency="true"]
@@ -759,7 +758,6 @@
   --chrome-glass: 0;
   --glass-surface: 0;
   --glass-surface-curve: 0;
-  --glass-inapp-dark-curve: 0;
   --glass-blur: none;
   --glass-blur-sheet: none;
   --glass-veil-blur: none;
@@ -802,7 +800,6 @@
   --chrome-glass: 0 !important;
   --glass-surface: 0 !important;
   --glass-surface-curve: 0 !important;
-  --glass-inapp-dark-curve: 0 !important;
   --stage-tl: 0 !important;
   --stage-tl-curve: 0 !important;
   --stage-opacity: 100% !important;
@@ -840,7 +837,6 @@
     --chrome-glass: 0 !important;
     --glass-surface: 0 !important;
     --glass-surface-curve: 0 !important;
-    --glass-inapp-dark-curve: 0 !important;
     --stage-tl: 0 !important;
     --stage-tl-curve: 0 !important;
     --stage-opacity: 100% !important;
@@ -1146,20 +1142,23 @@ html[data-backdrop-active="true"]:not([data-tier="mobile"]) {
   --window-fill: var(--glass-sheet);
 }
 html[data-backdrop-active="true"][data-appearance="dark"]:not([data-tier="mobile"]) {
-  --chrome-glass: var(--glass-inapp-dark-curve);
-  --glass-opacity: calc(100% - var(--glass-inapp-dark-curve) * 52%);
+  --chrome-glass: var(--glass-surface-curve);
+  --glass-opacity: calc(100% - var(--glass-surface-curve) * 52%);
   --glass-chrome: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
-  --glass-sheen: color-mix(in srgb, #ffffff calc(var(--glass-inapp-dark-curve) * 4%), transparent);
+  --glass-sheen: color-mix(in srgb, #ffffff calc(var(--glass-surface-curve) * 4%), transparent);
   --stage-opacity: calc(100% - var(--stage-tl-curve) * 32%);
   --stage-border: color-mix(in oklab, #ffffff calc(8.5% + var(--stage-tl-curve) * 5%), transparent);
 }
-html[data-backdrop-active="true"][data-tier="mobile"] {
+html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mobile"] {
   --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 34%), transparent);
   --mob-card-bg: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 20%), transparent);
 }
-html[data-backdrop-active="true"][data-tier="mobile"][data-appearance="dark"] {
-  --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-inapp-dark-curve) * 30%), transparent);
-  --mob-card-bg: color-mix(in srgb, var(--raised) calc(100% - var(--glass-inapp-dark-curve) * 18%), transparent);
+html:is([data-backdrop-active="true"], [data-native-translucency])[data-tier="mobile"][data-appearance="dark"] {
+  --mob-canvas-bg: color-mix(in srgb, var(--surface) calc(100% - var(--glass-surface-curve) * 30%), transparent);
+  --mob-card-bg: color-mix(in srgb, var(--raised) calc(100% - var(--glass-surface-curve) * 18%), transparent);
+}
+:root[data-backdrop="custom"] {
+  --photo-secondary: color-mix(in srgb, var(--text) 42%, var(--secondary));
 }
 /* Keep the photograph below both surfaces. Extend its edges to cover the blur radius. */
 .rm-backdrop-img {
@@ -1175,12 +1174,18 @@ html[data-backdrop-active="true"][data-tier="mobile"][data-appearance="dark"] {
 :root[data-appearance="dark"] .rm-backdrop-img {
   filter: blur(var(--photo-blur)) saturate(1.1) brightness(0.72);
 }
-:root:is(
-    [data-glass="off"][data-stage-glass="off"],
-    [data-native-reduced-transparency="true"],
-    [data-theme-transition="radial"]
-  )
-  .rm-backdrop-img {
+/* A local photo can have the opposite polarity to the palette. Temper the
+   photo itself, so lowering its opacity still reveals the unmodified desktop. */
+.rm-backdrop-img::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--surface) 46%, transparent);
+}
+.rm-backdrop-img ~ .app {
+  --secondary: var(--photo-secondary);
+}
+:root:is([data-glass="off"][data-stage-glass="off"], [data-native-reduced-transparency="true"]) .rm-backdrop-img {
   display: none;
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -6698,15 +6703,13 @@ fieldset {
     inset: -2px 0;
   }
 }
+/* Web snapshots already include the ambient canvas. Keep its tints and photo
+   stable and suspend only the filters that sample moving foreground content. */
 :root[data-theme-transition="radial"] {
-  --tl: 0 !important;
-  --chrome-glass: 0 !important;
-  --glass-surface: 0 !important;
-  --stage-tl: 0 !important;
-  --stage-tl-curve: 0 !important;
-  --stage-opacity: 100% !important;
-  --stage-fill: var(--surface) !important;
-  --overlay-stage-lift: 0% !important;
+  --glass-pop: var(--raised) !important;
+  --glass-sheet: var(--sidebar) !important;
+  --glass-dialog: var(--raised) !important;
+  --glass-bnav: var(--raised) !important;
   --glass-blur: none !important;
   --glass-blur-sheet: none !important;
   --glass-veil-blur: none !important;
@@ -6717,16 +6720,6 @@ fieldset {
 :root[data-theme-transition="radial"] *::after {
   transition: none !important;
   animation-play-state: paused !important;
-}
-:root[data-native-translucency][data-theme-transition="radial"],
-:root[data-native-translucency][data-theme-transition="radial"] .app,
-:root[data-backdrop-active="true"][data-theme-transition="radial"],
-:root[data-backdrop-active="true"][data-theme-transition="radial"] .app {
-  background: var(--sidebar);
-}
-:root[data-backdrop-active="true"][data-tier="mobile"][data-theme-transition="radial"],
-:root[data-backdrop-active="true"][data-tier="mobile"][data-theme-transition="radial"] .app {
-  background: var(--surface);
 }
 :root[data-theme-transition="radial"]::view-transition-old(root),
 :root[data-theme-transition="radial"]::view-transition-new(root) {

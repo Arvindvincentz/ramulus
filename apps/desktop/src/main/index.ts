@@ -1786,9 +1786,14 @@ function createWindow(): BrowserWindow {
     titleBarStyle: isMac ? "hiddenInset" : "default",
     trafficLightPosition: { x: 14, y: 16 },
     ...(isMac
-      ? initialTranslucency
-        ? { backgroundColor: "#00000000", vibrancy: MAC_WINDOW_VIBRANCY, visualEffectState: "active" }
-        : { backgroundColor: initialBg, visualEffectState: "active" }
+      ? {
+          // Chromium chooses an alpha-capable compositor at creation. A window
+          // restored at 0% must still support enabling vibrancy without a restart.
+          transparent: true,
+          backgroundColor: initialTranslucency ? "#00000000" : initialBg,
+          ...(initialTranslucency ? { vibrancy: MAC_WINDOW_VIBRANCY } : {}),
+          visualEffectState: "active",
+        }
       : { backgroundColor: initialBg, ...(APP_ICON_PATH ? { icon: APP_ICON_PATH } : {}) }),
     webPreferences: {
       preload: PRELOAD_PATH,

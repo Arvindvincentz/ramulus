@@ -1841,8 +1841,15 @@ export function createTrayPanelController(options: TrayPanelControllerOptions): 
 
   const onThemeUpdated = () => {
     if (!win || win.isDestroyed?.()) return;
+    const previousVibrancy = activeVibrancy;
     syncWindowMaterial(win);
-    win.webContents.send?.(TRAY_PANEL_CHANNELS.themePush, Boolean(nativeTheme?.shouldUseDarkColors));
+    // Light and dark can have different zero points. The theme-only message
+    // cannot update the renderer's nativeVibrancy flag when crossing one.
+    if (previousVibrancy !== activeVibrancy) {
+      win.webContents.send?.(TRAY_PANEL_CHANNELS.statePush, buildPayload());
+    } else {
+      win.webContents.send?.(TRAY_PANEL_CHANNELS.themePush, Boolean(nativeTheme?.shouldUseDarkColors));
+    }
   };
   nativeTheme?.on?.("updated", onThemeUpdated);
 
@@ -1858,7 +1865,7 @@ export function createTrayPanelController(options: TrayPanelControllerOptions): 
       height: currentHeight,
       title: "Ramulus",
       frame: false,
-      transparent: false,
+      transparent: isMac,
       roundedCorners: true,
       backgroundColor: initialBg,
       ...(useVibrancy ? { vibrancy: "under-window" as const, visualEffectState: "followWindow" as const } : {}),

@@ -404,7 +404,7 @@
   overflow: auto;
   min-width: 0;
   min-height: 0;
-  background: var(--stage-fill);
+  background: var(--pane-fill, var(--stage-fill));
   border: 1px solid var(--stage-border);
   border-radius: var(--radius-menu);
   box-shadow:
@@ -1324,6 +1324,15 @@ button.set-row.hit:focus-visible {
   animation: fade-out 140ms var(--ease-standard) forwards;
   pointer-events: none;
 }
+/* The restored destination already occupies these same translucent layers. */
+:root:is(
+    [data-native-translucency],
+    [data-backdrop-active="true"],
+    [data-backdrop="none"]:not([data-stage-glass="off"])
+  )
+  .set-veil[data-state="closing"] {
+  display: none;
+}
 .set-sheet[data-state="closing"] {
   animation: sheet-out 160ms var(--ease-expo) forwards;
   pointer-events: none;
@@ -1995,7 +2004,7 @@ button.set-row.hit:focus-visible {
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-dialog);
-    background: var(--stage-fill);
+    background: var(--pane-fill, var(--stage-fill));
     container-type: inline-size;
     container-name: settings;
     scrollbar-width: thin;
@@ -2244,13 +2253,17 @@ button.set-row.hit:focus-visible {
   scroll-padding-top: calc(var(--set-hd-h) + var(--sat-eff) + 10px);
 }
 /* The large Settings title scrolls with the list underneath the empty header. */
-:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .set-root {
+:root[data-tier="mobile"]:is([data-backdrop-active="true"], [data-native-translucency])
+  .set-veil[data-seat="push"]
+  .set-root {
   background: var(--mob-status-fade) top / 100% calc(var(--set-hd-h) + var(--sat-eff)) no-repeat;
 }
-:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .set-main {
+:root[data-tier="mobile"]:is([data-backdrop-active="true"], [data-native-translucency])
+  .set-veil[data-seat="push"]
+  .set-main {
   background: transparent;
 }
-:root[data-tier="mobile"][data-backdrop-active="true"]
+:root[data-tier="mobile"]:is([data-backdrop-active="true"], [data-native-translucency])
   .set-veil[data-seat="push"]
   :is(
     .set-root-list,
@@ -2296,17 +2309,25 @@ button.set-row.hit:focus-visible {
   border-color: var(--border);
   box-shadow: var(--elevation-raised);
 }
-:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .set-root-search .set-search {
+:root[data-tier="mobile"]:is([data-backdrop-active="true"], [data-native-translucency])
+  .set-veil[data-seat="push"]
+  .set-root-search
+  .set-search {
   background: var(--mob-card-bg, var(--raised));
   border-color: var(--mob-glass-border);
 }
 :root[data-tier="mobile"] .set-veil[data-seat="push"] .kb-toolbar {
   top: calc(var(--set-hd-h) + var(--sat-eff));
 }
-:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .kb-toolbar {
+:root[data-tier="mobile"]:is([data-backdrop-active="true"], [data-native-translucency])
+  .set-veil[data-seat="push"]
+  .kb-toolbar {
   background: transparent;
 }
-:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .kb-toolbar .input-wrap {
+:root[data-tier="mobile"]:is([data-backdrop-active="true"], [data-native-translucency])
+  .set-veil[data-seat="push"]
+  .kb-toolbar
+  .input-wrap {
   background: var(--mob-glass-bg-strong);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
@@ -2423,9 +2444,6 @@ button.set-row.hit:focus-visible {
   }
 }
 @media (pointer: coarse) {
-  :root:not([data-tier="mobile"]) .set-veil[data-seat="push"] {
-    grid-template-rows: calc(50px + var(--sat-eff)) minmax(0, 1fr);
-  }
   .set-veil[data-seat="push"] .set-tabs button,
   .set-veil[data-seat="push"] .set-grp-pick {
     position: relative;
@@ -2489,9 +2507,6 @@ button.set-row.hit:focus-visible {
   }
 }
 :root[data-pointer="coarse"] {
-  &:not([data-tier="mobile"]) .set-veil[data-seat="push"] {
-    grid-template-rows: calc(50px + var(--sat-eff)) minmax(0, 1fr);
-  }
   .set-veil[data-seat="push"] .set-tabs button,
   .set-veil[data-seat="push"] .set-grp-pick {
     position: relative;

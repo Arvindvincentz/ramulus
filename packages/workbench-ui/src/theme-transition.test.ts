@@ -57,6 +57,9 @@ describe("theme palettes and radial transitions", () => {
     delete document.documentElement.dataset.theme;
     delete document.documentElement.dataset.appearance;
     delete document.documentElement.dataset.themeTransition;
+    delete document.documentElement.dataset.nativeTranslucency;
+    delete document.documentElement.dataset.runtime;
+    delete document.documentElement.dataset.os;
     vi.restoreAllMocks();
   });
 
@@ -183,6 +186,25 @@ describe("theme palettes and radial transitions", () => {
     expect(document.documentElement.dataset.theme).toBe("iris");
     expect(document.documentElement.dataset.appearance).toBe("dark");
     expect(startVT).not.toHaveBeenCalled();
+  });
+
+  it("keeps live macOS glass out of root snapshots in both directions, even with only stage glass", () => {
+    const root = document.documentElement;
+    root.dataset.runtime = "electron";
+    root.dataset.os = "macos";
+    root.dataset.appearance = "light";
+    const ui = createUiStore(null);
+    ui.getState().set((s) => ({ prefs: { ...s.prefs, glass: 0, darkGlass: 0, darkStageGlass: 65 } }));
+    const start = vi.fn();
+    Object.defineProperty(document, "startViewTransition", { configurable: true, value: start });
+    HTMLElement.prototype.animate = vi.fn();
+    transitionThemePrefs(ui, { appearance: "dark" });
+    expect(root.dataset.appearance).toBe("dark");
+    root.dataset.nativeTranslucency = "";
+    transitionThemePrefs(ui, { appearance: "light" });
+    expect(root.dataset.appearance).toBe("light");
+    expect(root.dataset.themeTransition).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
   });
 
   it("interrupts an in-flight transition cleanly on rapid consecutive theme switches", async () => {

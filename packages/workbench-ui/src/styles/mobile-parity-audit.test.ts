@@ -48,16 +48,20 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
-  it("keeps the frame out of the reading area and retires the old page before a glass fade", () => {
+  it("anchors one reading tint to the third grid column and retires outgoing content on glass", () => {
     const shell = readFileSync(resolve(STYLES_DIR, "shell.css"), "utf8");
+    const settings = readFileSync(resolve(STYLES_DIR, "settings.css"), "utf8");
     const preview = readFileSync(resolve(STYLES_DIR, "settings-pages.css"), "utf8");
-    const frame =
-      /:root:is\(\[data-native-translucency\][^{}]+\.app:not\(\[data-tier="mobile"\]\)\s*\{[\s\S]*?\n\}/.exec(
-        shell,
-      )?.[0];
-    expect(frame).toContain("background-color: transparent");
-    expect(frame).toContain("grid-area: 2 / 3");
+    const frame = /:root:is\(\s*\[data-native-translucency\][^{}]+\.app:not\([^{]+\{[\s\S]*?\n\}/.exec(shell)?.[0];
+    expect(frame).toContain("--pane-fill: transparent");
+    expect(frame).toContain('[data-backdrop="none"]:not([data-stage-glass="off"])');
+    expect(frame).toContain("grid-area: 2 / 3 / -1 / 4");
+    expect(frame).toContain("background: var(--stage-fill)");
     expect(frame).toContain("var(--glass-chrome)");
+    expect(frame).toMatch(/\[data-settings="on"\]::before\s*\{\s*grid-column-end: -1/);
+    expect(shell).toMatch(/\.pane\s*\{[^}]*background: var\(--pane-fill, var\(--stage-fill\)\)/);
+    expect(settings).toMatch(/\.set-main\s*\{[^}]*background: var\(--pane-fill, var\(--stage-fill\)\)/);
+    expect(settings).toMatch(/\.set-veil\[data-state="closing"\]\s*\{\s*display: none/);
     const miniature = preview.slice(
       preview.indexOf(".disp-prev-wrap {"),
       preview.indexOf(".set-row.set-row-backdrop {"),
@@ -67,7 +71,7 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     expect(preview).toMatch(/\.disp-prev-win::before\s*\{[^}]*var\(--glass-chrome\)/);
     expect(preview).toMatch(/\.disp-prev-pane\s*\{[^}]*background: var\(--stage-fill\)/);
     expect(shell).toMatch(
-      /:root:not\(\[data-stage-glass="off"\]\) \.stage > \[data-mode-layer\]\[data-stage-active="false"\]\s*\{[^}]*content-visibility: hidden/,
+      /(?:^|\})\s*\.stage\s*>\s*\[data-mode-layer\]\[data-stage-active="false"\]\s*\{[^}]*content-visibility: hidden;[^}]*opacity: 0;/,
     );
   });
 

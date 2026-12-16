@@ -3844,6 +3844,8 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "写真のぼかし",
   "set.appearance.backdropFailed": "背景を更新できません。画像と空き容量を確認してください。",
   "set.appearance.backdropTemporary": "写真は今回のセッション中のみ有効です。",
+  "set.appearance.reducedTransparency":
+    "システム設定で「透明度を下げる」がオンです。設定は保存され、このオプションをオフにすると反映されます。",
   "set.appearance.backdropOff": "透明効果をオンにすると写真が表示されます。",
   "set.appearance.backdropUpload": "画像を選択",
   "set.appearance.backdropReplace": "画像を変更",

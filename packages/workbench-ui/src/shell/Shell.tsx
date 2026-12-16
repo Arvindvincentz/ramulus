@@ -532,7 +532,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     } else if (prev.seats.left === "dock" && prev.leftOn !== leftOn) {
       if (leftOn) {
         setLeftDockExiting(false);
-        cancelStageMotion(sidebarRef.current);
         const fromPeek = leftFromPeekRef.current;
         leftFromPeekRef.current = false;
         animateSidebarDockEnter(sidebarRef.current, "left", { fromPeek, headerEl: hdLeftRowRef.current });
@@ -541,6 +540,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
         setLeftDockExiting(true);
         stageDeltaX += 26;
       } else {
+        cancelStageMotion(sidebarRef.current);
         setLeftDockExiting(false);
       }
     }
@@ -553,17 +553,15 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     } else if (prev.seats.right === "dock" && prev.rightOn !== rightOn) {
       if (rightOn) {
         setRightDockExiting(false);
-        cancelStageMotion(inspectorRef.current);
-        cancelStageMotion(rbInRef.current);
         const fromPeek = rightFromPeekRef.current;
         rightFromPeekRef.current = false;
         animateSidebarDockEnter(rbInRef.current ?? inspectorRef.current, "right", {
           fromPeek,
           headerEl: hdRightInRef.current,
+          exitEl: inspectorRef.current,
         });
         stageDeltaX += fromPeek ? 12 : 26;
       } else if (canAnimateStage()) {
-        cancelStageMotion(rbInRef.current);
         setRightDockExiting(true);
         stageDeltaX -= 26;
       } else {
@@ -602,7 +600,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     };
     return () => {
       clearTimeout(timer);
-      cancelStageMotion(el);
+      cancelStageMotion(el, anim);
     };
   }, [leftDockExiting]);
 
@@ -614,7 +612,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     const finish = () => {
       setRightDockExiting(false);
     };
-    const anim = animateSidebarDockExit(el, "right");
+    const anim = animateSidebarDockExit(el, "right", rbInRef.current);
     if (!anim) {
       setRightDockExiting(false);
       return;
@@ -626,7 +624,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
     };
     return () => {
       clearTimeout(timer);
-      cancelStageMotion(el);
+      cancelStageMotion(el, anim);
     };
   }, [rightDockExiting]);
   useEffect(() => {
@@ -2000,7 +1998,9 @@ const KeepAliveStage = memo(function KeepAliveStage({
       finish();
       return;
     }
-    const anim = el.animate([{ opacity: 0 }, { opacity: 1 }], {
+    // Keep the incoming content readable from the first frame. The previous
+    // scope stays mounted but is already hidden.
+    const anim = el.animate([{ opacity: 0.84 }, { opacity: 1 }], {
       duration: 165,
       easing: "cubic-bezier(0.16, 1, 0.3, 1)",
     });

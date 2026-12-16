@@ -9,7 +9,12 @@ import {
   resolveActiveCustomThemePreset,
 } from "./state/custom-themes.ts";
 import type { Appearance, Palette, Prefs, UiStore } from "./state/ui-store.ts";
-import { PALETTE_CHROME_COLORS, type PaletteChromeColorSet } from "./theme-chrome.ts";
+import {
+  PALETTE_CHROME_COLORS,
+  type PaletteChromeColorSet,
+  resolveEffectiveGlass,
+  resolveEffectiveStageGlass,
+} from "./theme-chrome.ts";
 
 export type ResolvedAppearance = ResolvedWindowAppearance;
 export { PALETTE_CHROME_COLORS };
@@ -289,6 +294,7 @@ export type ThemeTransitionPatch = Partial<
 >;
 
 let transitionSeq = 0;
+let appearanceSeq = 0;
 let activeTransition: ViewTransitionLike | null = null;
 let activeAnimation: Animation | null = null;
 let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
@@ -544,17 +550,31 @@ function runRadialTransition(
     }
   };
 
-  if (!visualChange || typeof document === "undefined" || typeof window === "undefined") {
-    commit(false);
-    return;
-  }
-
-  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+  if (typeof document === "undefined" || typeof window === "undefined") {
     commit(false);
     return;
   }
 
   const root = document.documentElement;
+  // A root snapshot cannot include the live desktop behind the window. Compositing
+  // two translucent snapshots exposes the old text through the new page.
+  const { glass, darkGlass, stageGlass, darkStageGlass } = nextPrefs;
+  const nativeGlass =
+    root.hasAttribute("data-native-translucency") ||
+    (root.dataset.runtime === "electron" &&
+      root.dataset.os === "macos" &&
+      (resolveEffectiveGlass(glass, darkGlass, nextResolved) > 0 ||
+        resolveEffectiveStageGlass(glass, darkGlass, stageGlass, darkStageGlass, nextResolved) > 0));
+  if (!visualChange || nativeGlass || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    if (activeTransition) {
+      activeAnimation?.cancel();
+      activeTransition.skipTransition?.();
+      finishTransition(++transitionSeq, root);
+    }
+    commit(nativeGlass);
+    return;
+  }
+
   const startViewTransition = (document as Document & { startViewTransition?: StartViewTransition })
     .startViewTransition;
   if (typeof startViewTransition !== "function" || typeof root.animate !== "function") {
@@ -646,16 +666,17 @@ export function transitionThemePrefs(
   const point = resolveTransitionOrigin(origin, vw, vh);
 
   const setWindowAppearance = options?.setWindowAppearance;
+  // Invalidate a pending system appearance lookup even when this click needs no snapshot.
+  const pendingSeq = ++appearanceSeq;
   if (patch.appearance === "system" && prev.appearance !== "system" && setWindowAppearance) {
     // Switching back to "system" on Desktop restores nativeTheme.themeSource first so we know the real OS mode.
-    const pendingSeq = ++transitionSeq;
     void setWindowAppearance("system")
       .then((resolved) => {
-        if (pendingSeq !== transitionSeq) return;
+        if (pendingSeq !== appearanceSeq) return;
         runRadialTransition(ui, patch, point, vw, vh, resolved);
       })
       .catch(() => {
-        if (pendingSeq !== transitionSeq) return;
+        if (pendingSeq !== appearanceSeq) return;
         runRadialTransition(ui, patch, point, vw, vh);
       });
     return;

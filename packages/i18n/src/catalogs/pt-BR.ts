@@ -3894,6 +3894,8 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "Desfoque da foto",
   "set.appearance.backdropFailed": "Não foi possível atualizar a foto. Confira o arquivo e o espaço disponível.",
   "set.appearance.backdropTemporary": "A foto só estará disponível nesta sessão.",
+  "set.appearance.reducedTransparency":
+    "A opção Reduzir transparência está ativada no sistema. Suas escolhas ficam salvas e entram em vigor quando você desativa essa opção.",
   "set.appearance.backdropOff": "Ative a transparência para ver sua foto.",
   "set.appearance.backdropUpload": "Escolher foto",
   "set.appearance.backdropReplace": "Trocar foto",

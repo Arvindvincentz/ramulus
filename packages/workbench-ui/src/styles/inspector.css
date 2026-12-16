@@ -65,13 +65,14 @@
   right: var(--sar);
   width: var(--rbw-target, 316px);
   z-index: calc(var(--z-chrome, 30) + 2);
-  background: var(--glass-sheet);
-  border-left: 1px solid var(--hairline);
-  box-shadow: var(--elevation-peek-right, var(--elevation-side));
+  background: var(--sidebar);
+  box-shadow:
+    inset 1px 0 var(--hairline),
+    var(--elevation-peek-right, var(--elevation-side));
   pointer-events: none;
   visibility: visible;
   contain: layout style paint;
-  will-change: transform, opacity, clip-path;
+  will-change: transform, clip-path;
 }
 
 .app[data-right-seat="dock"] .rb[data-dock-exiting="true"] > * {

@@ -193,7 +193,8 @@ export function recoverableLazy<T extends ComponentType<any>>(
 export function SurfacePending() {
   return (
     <div role="status" aria-busy="true" className="stage-empty surface-pending">
-      <progress />
+      <progress className="sr-only" />
+      <span className="swr-bar" aria-hidden="true" />
     </div>
   );
 }

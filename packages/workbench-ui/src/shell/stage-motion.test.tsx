@@ -199,6 +199,20 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       for (const a of createdAnims) a.onfinish?.({} as AnimationPlaybackEvent);
       expect(grp.querySelector(".pane-exit-ghost")).toBeNull();
 
+      // Glass keeps the surviving text in place instead of covering it with an exit veil.
+      for (const attr of ["data-backdrop-active", "data-native-translucency"]) {
+        document.documentElement.setAttribute(attr, "true");
+        try {
+          animatedCalls.length = 0;
+          animateStageLayoutChange(grp, nextOpen, prevOpen);
+          expect(grp.querySelector(".pane-exit-ghost")).toBeNull();
+          expect(animatedCalls.map((call) => call.el)).toEqual([p1]);
+          expect(animatedCalls[0]?.frames.every((frame) => !frame.transform)).toBe(true);
+        } finally {
+          document.documentElement.removeAttribute(attr);
+        }
+      }
+
       // 3. Tab strip FLIP: existing tab shifts left, new tab enters.
       animatedCalls.length = 0;
       const strip = document.createElement("div");
@@ -318,8 +332,9 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       const exitAnim = animateSidebarDockExit(panel, "left");
       expect(exitAnim).toBeTruthy();
       expect(animatedCalls[0]?.opts.fill).toBe("forwards");
-      expect(String(animatedCalls[0]?.frames[1]?.transform)).toContain("translate3d(-88%");
-      expect(String(animatedCalls[0]?.frames[1]?.clipPath)).toContain("88%");
+      expect(String(animatedCalls[0]?.frames[1]?.transform)).toContain("translate3d(-100%");
+      expect(String(animatedCalls[0]?.frames[1]?.clipPath)).toContain("100%");
+      expect(animatedCalls[0]?.frames.every((frame) => frame.opacity === undefined)).toBe(true);
       cancelStageMotion(panel);
       expect(createdAnims[createdAnims.length - 1]?.cancel).toHaveBeenCalled();
 
@@ -328,6 +343,59 @@ describe("atomic openTab, tab-info isolation, divider 50/50 reset, and stage-mot
       expect(animatedCalls).toHaveLength(0);
       animateStageDockSettle(plainStage, 18);
       expect(animatedCalls).toHaveLength(1);
+      const priorSettle = createdAnims.at(-1);
+      for (const attr of ["data-native-translucency", "data-backdrop-active"]) {
+        document.documentElement.setAttribute(attr, "true");
+        try {
+          animateStageDockSettle(plainStage, -26);
+          animateStageDockSettle(plainStage, 26);
+          expect(animatedCalls).toHaveLength(1);
+          expect(priorSettle?.cancel).toHaveBeenCalledOnce();
+        } finally {
+          document.documentElement.removeAttribute(attr);
+        }
+      }
+      const root = document.documentElement;
+      const { backdrop, stageGlass } = root.dataset;
+      try {
+        root.dataset.backdrop = "none";
+        delete root.dataset.stageGlass;
+        animateStageDockSettle(plainStage, 26);
+        expect(animatedCalls).toHaveLength(1);
+        root.dataset.stageGlass = "off";
+        animateStageDockSettle(plainStage, 26);
+        expect(animatedCalls).toHaveLength(2);
+      } finally {
+        if (backdrop === undefined) delete root.dataset.backdrop;
+        else root.dataset.backdrop = backdrop;
+        if (stageGlass === undefined) delete root.dataset.stageGlass;
+        else root.dataset.stageGlass = stageGlass;
+      }
+      animateSidebarDockExit(panel, "right");
+      expect(animatedCalls.at(-1)?.frames[1]?.transform).toBe("translate3d(100%, 0, 0)");
+      expect(animatedCalls.at(-1)?.frames.every((frame) => frame.opacity === undefined)).toBe(true);
+      // Reopen a partially closed dock and immediately reverse it again.
+      // The inspector animates its inner track on entry, the left dock reuses the panel.
+      for (const side of ["left", "right"] as const) {
+        const outer = document.createElement("div");
+        const inner = side === "right" ? document.createElement("div") : outer;
+        const sign = side === "left" ? "-" : "";
+        const exit = animateSidebarDockExit(outer, side, inner)!;
+        Object.assign(exit, { effect: { getComputedTiming: () => ({ progress: 0.4 }) } });
+        animateSidebarDockEnter(inner, side, { exitEl: outer });
+        expect(exit.cancel).toHaveBeenCalledOnce();
+        expect(animatedCalls.at(-1)?.frames[0]).toMatchObject({
+          transform: `translate3d(${sign}40%, 0, 0)`,
+          opacity: 1,
+        });
+        const enter = createdAnims.at(-1)!;
+        cancelStageMotion(outer, exit);
+        expect(enter.cancel).not.toHaveBeenCalled();
+        Object.assign(enter, { effect: { getComputedTiming: () => ({ progress: 0.75 }) } });
+        animateSidebarDockExit(outer, side, inner);
+        expect(enter.cancel).toHaveBeenCalledOnce();
+        expect(animatedCalls.at(-1)?.frames[0]?.transform).toBe(`translate3d(${sign}10%, 0, 0)`);
+      }
       animateRailReveal(rail);
       expect(animatedCalls.some((c) => c.el === rail)).toBe(true);
 

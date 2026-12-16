@@ -100,8 +100,12 @@ describe("Settings layout, spacing & visual craft invariants", () => {
     expect(computerCss).toMatch(/\.companion-comp-perm-card\s*\{[\s\S]*?box-shadow:\s*var\(--elevation-raised\);/);
     expect(readSrc("computer/ComputerPermissionsCard.tsx")).toContain('import "./computer.css";');
     expect(readSrc("settings/AboutPage.tsx")).not.toContain("desk-upd-ctl");
-    expect(settingsCss).toMatch(
-      /:root\[data-tier="mobile"\]\[data-backdrop-active="true"\][\s\S]*?\.rm-acct-card[\s\S]*?\.rm-sync-card[\s\S]*?\.typo-studio[\s\S]*?\.about-release[\s\S]*?\.usage-kpi-card/,
+    const mobileCards =
+      /:root\[data-tier="mobile"\]:is\(\[data-backdrop-active="true"\],\s*\[data-native-translucency\]\)\s+\.set-veil\[data-seat="push"\]\s+:is\(([^)]+)\)\s*\{\s*background:\s*var\(--mob-card-bg,\s*var\(--raised\)\);/.exec(
+        settingsCss,
+      )?.[1];
+    expect(mobileCards?.split(",").map((s) => s.trim())).toEqual(
+      expect.arrayContaining([".rm-acct-card", ".rm-sync-card", ".typo-studio", ".about-release", ".usage-kpi-card"]),
     );
   });
 });

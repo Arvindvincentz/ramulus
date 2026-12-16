@@ -47,6 +47,7 @@ const native = vi.hoisted(() => {
     flashFrame: vi.fn(),
     setOverlayIcon: vi.fn(),
   };
+  const createWindow = vi.fn<(options: unknown) => void>();
   const effects = {
     connection: vi.fn(),
     status: vi.fn(),
@@ -195,6 +196,7 @@ const native = vi.hoisted(() => {
     win,
     quickEntryWin,
     liveCapsuleWin,
+    createWindow,
     effects,
     event,
     invoke,
@@ -246,6 +248,7 @@ vi.mock("electron", () => ({
       } else if (opts?.title === "Ramulus Live") {
         Object.assign(this, native.liveCapsuleWin);
       } else {
+        native.createWindow(opts);
         native.win.isDestroyed.mockReturnValue(false);
         Object.assign(this, native.win);
       }
@@ -393,6 +396,20 @@ describe("Desktop renderer bridge", () => {
     retargeted = join(files, "retargeted");
     await Promise.all([mkdir(workspace), mkdir(unregistered), mkdir(remote)]);
     await symlink(unregistered, retargeted, "dir");
+  });
+
+  it("provisions alpha at creation only for the macOS main window", () => {
+    const [options] = native.createWindow.mock.calls[0] ?? [];
+    if (process.platform === "darwin") {
+      expect(options).toMatchObject({
+        transparent: true,
+        backgroundColor: "#00000000",
+        vibrancy: "sidebar",
+        visualEffectState: "active",
+      });
+    } else {
+      expect(options).not.toHaveProperty("transparent", true);
+    }
   });
 
   it("names the application and scopes both Electron data paths to the selected product home", () => {

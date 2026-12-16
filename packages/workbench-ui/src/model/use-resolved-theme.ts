@@ -108,3 +108,27 @@ function subscribeReducedMotion(listener: () => void): () => void {
 export function usePrefersReducedMotion(): boolean {
   return useSyncExternalStore(subscribeReducedMotion, readReducedMotion, () => false);
 }
+
+const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
+
+function readReducedTransparency(): boolean {
+  return (
+    !!globalThis.matchMedia?.(REDUCED_TRANSPARENCY_QUERY)?.matches ||
+    document.documentElement.dataset.nativeReducedTransparency === "true"
+  );
+}
+
+function subscribeReducedTransparency(listener: () => void): () => void {
+  const mq = globalThis.matchMedia?.(REDUCED_TRANSPARENCY_QUERY);
+  mq?.addEventListener?.("change", listener);
+  window.addEventListener("ramulus:reduced-transparency-change", listener);
+  return () => {
+    mq?.removeEventListener?.("change", listener);
+    window.removeEventListener("ramulus:reduced-transparency-change", listener);
+  };
+}
+
+/** Include the native accessibility bridge on WebViews without media query support. */
+export function usePrefersReducedTransparency(): boolean {
+  return useSyncExternalStore(subscribeReducedTransparency, readReducedTransparency, () => false);
+}

@@ -13,7 +13,6 @@
   height: 100%;
   position: relative;
   isolation: isolate;
-  background: var(--stage-fill);
 }
 
 .companion-talk-stage > :not(.companion-backdrop-layer):not(.companion-stage-drop-overlay) {

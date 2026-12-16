@@ -16,27 +16,9 @@
   background:
     radial-gradient(58% 50% at 16% 6%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 68%),
     radial-gradient(50% 46% at 88% 92%, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 66%),
-    var(--glass-chrome, var(--sidebar));
+    var(--mob-canvas-bg, var(--glass-chrome, var(--sidebar)));
   animation: ob-open 240ms var(--ease-expo) both;
   overflow: hidden;
-}
-
-/* On platforms without native OS vibrancy, ensure a calm solid studio backdrop */
-:root:not([data-native-translucency]) .ob {
-  background:
-    radial-gradient(58% 50% at 16% 6%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 68%),
-    radial-gradient(50% 46% at 88% 92%, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 66%),
-    var(--sidebar);
-}
-
-/* Freeze onboarding backdrop to opaque during radial View Transitions while preserving ambient gradients.
-   Do NOT set `animation: none` on `.ob` / `.ob-step`: clearing `animation-name` restarts `ob-open` / `ob-step-in`
-   from opacity 0 when `data-theme-transition` is removed. In-flight entrances are finished via Web Animations API. */
-:root[data-native-translucency][data-theme-transition="radial"] .ob {
-  background:
-    radial-gradient(58% 50% at 16% 6%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 68%),
-    radial-gradient(50% 46% at 88% 92%, color-mix(in oklab, var(--brand-accent) 5%, transparent), transparent 66%),
-    var(--sidebar);
 }
 
 .ob.is-closing {
@@ -3460,12 +3442,10 @@
 }
 
 @media (max-width: 720px) {
-  .ob,
-  :root:not([data-native-translucency]) .ob,
-  :root[data-native-translucency][data-theme-transition="radial"] .ob {
+  .ob {
     background:
       radial-gradient(78% 40% at 50% 0%, color-mix(in oklab, var(--brand-accent) 7%, transparent), transparent 72%),
-      var(--surface);
+      var(--mob-canvas-bg, var(--surface));
   }
 
   .ob-top {
@@ -3589,8 +3569,8 @@
     padding: 24px calc(18px + var(--sar)) calc(14px + var(--sab-eff)) calc(18px + var(--sal));
     background: linear-gradient(
       to top,
-      var(--surface) 44%,
-      color-mix(in oklab, var(--surface) 84%, transparent) 72%,
+      var(--mob-canvas-bg, var(--surface)) 44%,
+      color-mix(in oklab, var(--mob-canvas-bg, var(--surface)) 84%, transparent) 72%,
       transparent 100%
     );
     z-index: 4;

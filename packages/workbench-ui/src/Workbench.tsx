@@ -49,7 +49,7 @@ import {
 import { useCloudE2eeSync } from "./model/use-cloud-e2ee-sync.ts";
 import { useAgentNotifications } from "./model/use-notifications.ts";
 import { usePreferencesSync } from "./model/use-prefs-sync.ts";
-import { useResolvedTheme } from "./model/use-resolved-theme.ts";
+import { usePrefersReducedTransparency, useResolvedTheme } from "./model/use-resolved-theme.ts";
 import {
   type DesktopNotificationClickPayload,
   type DesktopOpenFilePayload,
@@ -174,13 +174,6 @@ function headerHeightForDensity(density: "compact" | "standard" | "comfortable")
   return density === "compact" ? 40 : density === "comfortable" ? 48 : 44;
 }
 
-function readReducedTransparency(): boolean {
-  return (
-    (globalThis.matchMedia?.("(prefers-reduced-transparency: reduce)").matches ?? false) ||
-    (typeof document !== "undefined" && document.documentElement.dataset.nativeReducedTransparency === "true")
-  );
-}
-
 /** Applies palette, dual dark palette, accent tint, 4-role typography, density, display scale, reading width, and system chrome to :root. */
 function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchPlatform; persistBootCache?: boolean }) {
   const prefs = useUi((s) => s.prefs);
@@ -241,20 +234,8 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
   const setWindowTranslucency = platform.window?.setTranslucency;
   const setWindowZoomFactor = platform.window?.setZoomFactor;
   const setSystemChrome = platform.window?.setSystemChrome;
-  const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
+  const reducedTransparency = usePrefersReducedTransparency();
   const lastTranslucencySyncRef = useRef<{ enabled: boolean; bgColor: string } | null>(null);
-
-  useEffect(() => {
-    const mq = globalThis.matchMedia?.("(prefers-reduced-transparency: reduce)");
-    const sync = () => setReducedTransparency(readReducedTransparency());
-    sync();
-    mq?.addEventListener?.("change", sync);
-    window.addEventListener("ramulus:reduced-transparency-change", sync);
-    return () => {
-      mq?.removeEventListener?.("change", sync);
-      window.removeEventListener("ramulus:reduced-transparency-change", sync);
-    };
-  }, []);
 
   useLayoutEffect(() => {
     registerActivePlatform(platform);
@@ -445,26 +426,19 @@ function ThemeSync({ platform, persistBootCache = true }: { platform: WorkbenchP
     void ensureBundledFontsLoaded(bundledFontKey.split(",") as ReturnType<typeof requiredBundledFonts>);
   }, [bundledFontKey]);
 
-  useEffect(() => {
+  // Request the matching native material in the same commit as the CSS tints.
+  useLayoutEffect(() => {
     if (!setWindowTranslucency || !translucency) return;
-    const enabled = !reducedTransparency && (effectiveGlass > 0 || effectiveStageGlass > 0);
     const effective = resolveEffectivePalette(theme, darkTheme, resolvedAppearance);
     const bgColor = activeCustomTokens?.sidebar ?? PALETTE_CHROME_COLORS[effective][resolvedAppearance].sidebar;
     const prev = lastTranslucencySyncRef.current;
-    if (prev && prev.enabled === enabled && prev.bgColor === bgColor) return;
-    lastTranslucencySyncRef.current = { enabled, bgColor };
-    void Promise.resolve(setWindowTranslucency(enabled, bgColor)).catch(() => {});
-  }, [
-    setWindowTranslucency,
-    translucency,
-    reducedTransparency,
-    effectiveGlass,
-    effectiveStageGlass,
-    theme,
-    darkTheme,
-    resolvedAppearance,
-    activeCustomTokens,
-  ]);
+    if (prev && prev.enabled === nativeActive && prev.bgColor === bgColor) return;
+    const request = { enabled: nativeActive, bgColor };
+    lastTranslucencySyncRef.current = request;
+    void Promise.resolve(setWindowTranslucency(nativeActive, bgColor)).catch(() => {
+      if (lastTranslucencySyncRef.current === request) lastTranslucencySyncRef.current = null;
+    });
+  }, [setWindowTranslucency, translucency, nativeActive, theme, darkTheme, resolvedAppearance, activeCustomTokens]);
 
   useEffect(() => {
     if (!setWindowAppearance) return;

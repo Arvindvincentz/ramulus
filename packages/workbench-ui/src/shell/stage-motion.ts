@@ -41,6 +41,17 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** The shell paints one stationary tint behind all visible panes in this mode. */
+function hasGlassBackdrop(): boolean {
+  const root = document.documentElement;
+  // A solid canvas removes the wallpaper, but the reading tint can still be translucent.
+  return (
+    root.hasAttribute("data-native-translucency") ||
+    root.dataset.backdropActive === "true" ||
+    (root.dataset.backdrop === "none" && root.dataset.stageGlass !== "off")
+  );
+}
+
 export function canAnimateStage(): boolean {
   if (typeof window === "undefined" || typeof document === "undefined") return false;
   if (document.visibilityState === "hidden" || document.documentElement.dataset.windowInactive === "true") return false;
@@ -201,6 +212,19 @@ export function animateStageLayoutChange(
   }
   for (const id of prevRects.keys()) {
     if (!nextRects.has(id)) removedIds.push(id);
+  }
+
+  // Moving transparent panes across one another superimposes their contents.
+  // Reveal the changed panes in place and never overlay a second exit tint.
+  if (hasGlassBackdrop()) {
+    clearPaneExitGhosts(grpEl);
+    for (const [id, next] of nextRects) {
+      const prev = prevRects.get(id);
+      if (!prev || prev.left !== next.left || prev.top !== next.top || removedIds.length) {
+        animateTabPanelReveal(findPaneElement(grpEl, id));
+      }
+    }
+    return;
   }
 
   // 1. Split Open: glide new pane(s) out from the split seam + settle shifted sibling(s) + reveal divider(s).
@@ -468,12 +492,26 @@ export function animateMobileDetailEnter(stageEl: HTMLElement | null): Animation
 }
 
 /** Cancels any in-flight WAAPI motion registered on `el`. */
-export function cancelStageMotion(el: HTMLElement | null): void {
+export function cancelStageMotion(el: HTMLElement | null, expected?: Animation): void {
   if (!el) return;
   const anim = activeAnimations.get(el);
-  if (!anim) return;
+  if (!anim || (expected && anim !== expected)) return;
   activeAnimations.delete(el);
   anim.cancel();
+}
+
+// The right dock enters on its inner track and exits on the whole panel.
+// Transfer the current eased offset between them without forcing layout.
+const dockTravel = new WeakMap<Animation, { from: number; to: number }>();
+
+function takeDockOffset(el: HTMLElement): number | undefined {
+  const anim = activeAnimations.get(el);
+  if (!anim) return;
+  const travel = dockTravel.get(anim);
+  const progress = anim.effect?.getComputedTiming?.().progress;
+  cancelStageMotion(el);
+  if (!travel || progress == null) return;
+  return travel.from + (travel.to - travel.from) * progress;
 }
 
 /**
@@ -487,19 +525,23 @@ export function cancelStageMotion(el: HTMLElement | null): void {
 export function animateSidebarDockEnter(
   panelEl: HTMLElement | null,
   side: "left" | "right",
-  opts?: { fromPeek?: boolean; headerEl?: HTMLElement | null },
+  opts?: { fromPeek?: boolean; headerEl?: HTMLElement | null; exitEl?: HTMLElement | null },
 ): void {
-  if (!panelEl || !canAnimateStage()) return;
+  if (!panelEl) return;
+  const offset = takeDockOffset(opts?.exitEl ?? panelEl);
+  if (!canAnimateStage()) return;
   const dir = side === "left" ? -1 : 1;
   const fromPeek = Boolean(opts?.fromPeek);
+  const start = offset ?? 56;
+  const opacity = offset === undefined ? 0.25 : 1;
   const keyframes: Keyframe[] = fromPeek
     ? [{ transform: `translate3d(${dir * 10}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" }]
     : side === "left"
       ? [
           {
-            opacity: 0.25,
-            transform: "translate3d(-56%, 0, 0)",
-            clipPath: "inset(-8px -8px -8px 56%)",
+            opacity,
+            transform: `translate3d(-${start}%, 0, 0)`,
+            clipPath: `inset(-8px -8px -8px ${start}%)`,
           },
           {
             opacity: 1,
@@ -508,14 +550,19 @@ export function animateSidebarDockEnter(
           },
         ]
       : [
-          { opacity: 0.25, transform: "translate3d(56%, 0, 0)" },
+          { opacity, transform: `translate3d(${start}%, 0, 0)` },
           { opacity: 1, transform: "translate3d(0, 0, 0)" },
         ];
-  runAnimation(panelEl, keyframes, {
+  const anim = runAnimation(panelEl, keyframes, {
     duration: fromPeek ? 170 : SIDEBAR_DOCK_ENTER_MS,
     easing: EASE_EXPO,
   });
+  if (anim && !fromPeek) dockTravel.set(anim, { from: start, to: 0 });
   if (opts?.headerEl) {
+    if (offset !== undefined) {
+      cancelStageMotion(opts.headerEl);
+      return;
+    }
     const headerDx = fromPeek ? dir * 8 : dir * 24;
     runAnimation(
       opts.headerEl,
@@ -539,23 +586,33 @@ export function animateSidebarDockEnter(
  * drawer tucks smoothly behind the Rail / window edge without overlapping adjacent chrome or clipping
  * its inner-edge elevation shadow.
  */
-export function animateSidebarDockExit(panelEl: HTMLElement | null, side: "left" | "right"): Animation | null {
-  if (!panelEl || !canAnimateStage()) return null;
+export function animateSidebarDockExit(
+  panelEl: HTMLElement | null,
+  side: "left" | "right",
+  enterEl?: HTMLElement | null,
+): Animation | null {
+  if (!panelEl) return null;
+  const start = takeDockOffset(enterEl ?? panelEl) ?? 0;
+  if (!canAnimateStage()) return null;
+  // The stage has already reclaimed this space. Slide the whole surface out
+  // before retiring it so two sets of text never cross-fade over one another.
   const keyframes: Keyframe[] =
     side === "left"
       ? [
-          { opacity: 1, transform: "translate3d(0, 0, 0)", clipPath: "inset(-24px -24px -24px 0%)" },
-          { opacity: 0.12, transform: "translate3d(-88%, 0, 0)", clipPath: "inset(-24px -24px -24px 88%)" },
+          { transform: `translate3d(-${start}%, 0, 0)`, clipPath: `inset(-24px -24px -24px ${start}%)` },
+          { transform: "translate3d(-100%, 0, 0)", clipPath: "inset(-24px 0px -24px 100%)" },
         ]
       : [
-          { opacity: 1, transform: "translate3d(0, 0, 0)", clipPath: "inset(-24px 0% -24px -24px)" },
-          { opacity: 0.12, transform: "translate3d(88%, 0, 0)", clipPath: "inset(-24px 88% -24px -24px)" },
+          { transform: `translate3d(${start}%, 0, 0)`, clipPath: `inset(-24px ${start}% -24px -24px)` },
+          { transform: "translate3d(100%, 0, 0)", clipPath: "inset(-24px 100% -24px 0px)" },
         ];
-  return runAnimation(panelEl, keyframes, {
+  const anim = runAnimation(panelEl, keyframes, {
     duration: SIDEBAR_DOCK_EXIT_MS,
     easing: EASE_EXPO,
     fill: "forwards",
   });
+  if (anim) dockTravel.set(anim, { from: start, to: 100 });
+  return anim;
 }
 
 /**
@@ -563,8 +620,14 @@ export function animateSidebarDockExit(panelEl: HTMLElement | null, side: "left"
  * (no scaleX distortion) and skipping panes that host embedded `<webview>` / `<iframe>` surfaces.
  */
 export function animateStageDockSettle(stageEl: HTMLElement | null, deltaX: number): void {
-  if (!stageEl || !canAnimateStage() || Math.abs(deltaX) < 1) return;
-  if (hasEmbeddedSurface(stageEl)) return;
+  if (!stageEl) return;
+  // The glass fill belongs to the grid. Translating just the pane exposes a
+  // strip at one edge and moves its opposite border over the sidebar.
+  if (hasGlassBackdrop()) {
+    cancelStageMotion(stageEl);
+    return;
+  }
+  if (!canAnimateStage() || Math.abs(deltaX) < 1 || hasEmbeddedSurface(stageEl)) return;
   const clamped = clamp(deltaX, -32, 32);
   runAnimation(stageEl, [{ transform: `translate3d(${clamped}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" }], {
     duration: STAGE_DOCK_SETTLE_MS,

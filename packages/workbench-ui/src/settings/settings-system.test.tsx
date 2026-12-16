@@ -804,6 +804,47 @@ describe("Settings, Customization & Shortcuts UI Integration", () => {
     }
   });
 
+  it("changes the native material only across the opaque boundary, including stage-only and reduced transparency", async () => {
+    const setTranslucency = vi.fn(async (enabled: boolean) => enabled);
+    const app = mountWorkbench(null, { ...webPlatform(), window: { translucency: true, setTranslucency } });
+    const root = document.documentElement;
+    const reduce = (on: boolean) => {
+      if (on) root.dataset.nativeReducedTransparency = "true";
+      else delete root.dataset.nativeReducedTransparency;
+      act(() => {
+        window.dispatchEvent(new Event("ramulus:reduced-transparency-change"));
+      });
+    };
+    try {
+      const dlg = await openAppearanceSettings();
+      const slide = (name: string, value: number) =>
+        fireEvent.change(within(dlg).getByRole("slider", { name }), { target: { value: String(value) } });
+      slide("透明度", 0);
+      expect(root.hasAttribute("data-native-translucency")).toBe(false);
+      slide("主区透明度", 80);
+      expect(root.style.getPropertyValue("--tl")).toBe("0");
+      expect(root.style.getPropertyValue("--stage-tl")).toBe("0.8");
+      expect(root.hasAttribute("data-native-translucency")).toBe(true);
+      slide("透明度", 55);
+      slide("透明度", 100);
+      slide("主区透明度", 0);
+      expect(root.dataset.stageGlass).toBe("off");
+      expect(root.style.getPropertyValue("--tl")).toBe("1");
+      reduce(true);
+      expect(within(dlg).getByText(/系统已开启「降低透明度」/)).toBeTruthy();
+      expect(dlg.querySelector(".disp-prev-desk")).toBeNull();
+      expect(root.hasAttribute("data-native-translucency")).toBe(false);
+      expect(root.style.getPropertyValue("--tl")).toBe("0");
+      reduce(false);
+      expect(dlg.querySelector(".disp-prev-desk")).toBeTruthy();
+      expect(root.style.getPropertyValue("--tl")).toBe("1");
+      expect(setTranslucency.mock.calls.map(([enabled]) => enabled)).toEqual([true, false, true, false, true]);
+    } finally {
+      delete root.dataset.nativeReducedTransparency;
+      app.dispose();
+    }
+  });
+
   it("keeps the macOS desktop visible while switching optional ambient tints", async () => {
     const app = mountWorkbench(null, { ...webPlatform(), window: { translucency: true } });
     try {

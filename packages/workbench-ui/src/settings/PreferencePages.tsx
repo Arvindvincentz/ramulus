@@ -4,7 +4,7 @@ import { getLocaleMeta } from "@ramulus/i18n/runtime";
 import { useId, useRef, useState } from "react";
 import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import { useResolvedTheme } from "../model/use-resolved-theme.ts";
+import { usePrefersReducedTransparency, useResolvedTheme } from "../model/use-resolved-theme.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import {
@@ -291,6 +291,7 @@ export function Appearance() {
   const env = useDeviceEnvironment();
   const tier = useFormTier();
   const isMobileTier = tier === "mobile";
+  const reducedTransparency = usePrefersReducedTransparency();
   const { appearance: resolvedAppearance } = useResolvedTheme();
   const [prefs, set] = usePrefs();
   const isDarkGlass = resolvedAppearance === "dark";
@@ -595,7 +596,13 @@ export function Appearance() {
       </SetSection>
 
       <SetSection setting="set.appearance.display" title={t("set.appearance.display")}>
-        <DisplayAppearancePreview />
+        {reducedTransparency ? (
+          <div className="disp-prev-wrap" role="status">
+            {t("set.appearance.reducedTransparency")}
+          </div>
+        ) : (
+          <DisplayAppearancePreview />
+        )}
         <Row
           setting="appearance.glass"
           title={t("appearance.glass")}
@@ -740,7 +747,9 @@ export function Appearance() {
                       {t("set.appearance.backdropClear")}
                     </button>
                   ) : null}
-                  <span className="backdrop-off-hint set-sub">{t("set.appearance.backdropOff")}</span>
+                  {!reducedTransparency ? (
+                    <span className="backdrop-off-hint set-sub">{t("set.appearance.backdropOff")}</span>
+                  ) : null}
                 </div>
               ) : null}
             </>

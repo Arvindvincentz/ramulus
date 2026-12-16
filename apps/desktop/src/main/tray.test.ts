@@ -3,6 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { buildTrayMenuTemplate, createDesktopTrayController, resolveTrayVisualState } from "./tray.ts";
 import { buildTrayPanelHtml, createTrayPanelController } from "./tray-panel.ts";
 
+const createWindow = vi.hoisted(() => vi.fn<(options: unknown) => void>());
+const mockTheme = vi.hoisted(() => ({
+  shouldUseDarkColors: false,
+  on: vi.fn<(event: string, listener: () => void) => void>(),
+  removeListener: vi.fn(),
+}));
 const mockTrayPanelWin = vi.hoisted(() => ({
   webContents: {
     setWindowOpenHandler: vi.fn(),
@@ -42,7 +48,8 @@ vi.mock("electron", () => ({
     setBadgeCount: vi.fn(),
   },
   BrowserWindow: class MockBrowserWindow {
-    constructor() {
+    constructor(options: unknown) {
+      createWindow(options);
       Object.assign(this, mockTrayPanelWin);
     }
   },
@@ -58,11 +65,7 @@ vi.mock("electron", () => ({
     createFromBuffer: vi.fn(() => ({ setTemplateImage: vi.fn(), isEmpty: () => false })),
     createFromPath: vi.fn(() => ({ setTemplateImage: vi.fn(), isEmpty: () => false })),
   },
-  nativeTheme: {
-    shouldUseDarkColors: false,
-    on: vi.fn(),
-    removeListener: vi.fn(),
-  },
+  nativeTheme: mockTheme,
   screen: {
     getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
     getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } })),
@@ -259,6 +262,34 @@ describe("Desktop tray controller visual state", () => {
       expect(mockTrayPanelWin.setVisibleOnAllWorkspaces).not.toHaveBeenCalled();
     }
     panel.dispose();
+  });
+
+  it("restores tray glass after an opaque launch and sends the matching material on appearance changes", () => {
+    const panel = createTrayPanelController({
+      platform: "darwin",
+      preloadPath: "/tmp/preload.cjs",
+      isQuitting: () => false,
+      onCommand: vi.fn(),
+    });
+    try {
+      panel.updateState(makeState({ glass: 0, darkGlass: 65 }), null);
+      panel.open({ x: 1200, y: 0, width: 28, height: 24 });
+      expect(createWindow).toHaveBeenLastCalledWith(
+        expect.objectContaining({ transparent: true, backgroundColor: "#ffffff" }),
+      );
+      const update = mockTheme.on.mock.calls.at(-1)?.[1];
+      for (const dark of [true, false]) {
+        mockTheme.shouldUseDarkColors = dark;
+        update?.();
+        expect(mockTrayPanelWin.webContents.send).toHaveBeenLastCalledWith(
+          "ramulus:tray-panel-state",
+          expect.objectContaining({ dark, nativeVibrancy: dark }),
+        );
+      }
+    } finally {
+      mockTheme.shouldUseDarkColors = false;
+      panel.dispose();
+    }
   });
 
   it("uses macOS under-window vibrancy and non-flashing order when toggling tray translucency", () => {

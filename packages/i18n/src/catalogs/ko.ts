@@ -3802,6 +3802,8 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.appearance.backdropBlur": "사진 흐림 효과",
   "set.appearance.backdropFailed": "배경을 변경할 수 없습니다. 이미지와 남은 저장 공간을 확인하세요.",
   "set.appearance.backdropTemporary": "사진은 현재 세션에서만 사용할 수 있습니다.",
+  "set.appearance.reducedTransparency":
+    "시스템 설정에서 ‘투명도 줄이기’가 켜져 있습니다. 선택한 설정은 저장되며 이 옵션을 끄면 적용됩니다.",
   "set.appearance.backdropOff": "사진을 보려면 투명 효과를 켜세요.",
   "set.appearance.backdropUpload": "사진 선택",
   "set.appearance.backdropReplace": "사진 변경",
