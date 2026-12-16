@@ -176,6 +176,18 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
     expect(baseCss).toContain(".avatar-web-acts {");
   });
 
+  it("blends tablet theme-color across the entire header without covering controls or the immersive viewer", () => {
+    const tablet = /^:root\[data-form-factor="tablet"\]:not\(\[data-runtime="electron"\]\) \{[\s\S]*?^\}/m.exec(
+      shellCss,
+    )?.[0];
+    expect(tablet).toMatch(/--tablet-status-fade:\s*linear-gradient\(\s*to bottom,\s*var\(--sidebar\)/);
+    expect(tablet).toContain('.app:not([data-computer-immersive="true"])::after');
+    expect(tablet).toContain("grid-area: 1 / 1 / 2 / -1");
+    expect(tablet).toContain("pointer-events: none");
+    expect(tablet).toContain("background: var(--tablet-status-fade)");
+    expect(tablet).toMatch(/\.drawer-scrim\s*\{[^}]*var\(--tablet-status-fade\)[^}]*var\(--overlay-backdrop\)/);
+  });
+
   it("enforces tablet safe-area corner clearance, zero double --sal padding, and coarse-pointer header/dock targets", () => {
     // .sb-dock and .rail must clear physical rounded tablet corners via --sab-eff / --corner-bl-x
     const dockBlock = /\.sb-dock\s*\{[^}]*\}/.exec(shellCss)?.[0] ?? "";

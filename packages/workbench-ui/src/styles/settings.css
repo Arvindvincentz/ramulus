@@ -2169,22 +2169,18 @@ button.set-row.hit:focus-visible {
   min-height: calc(var(--set-hd-h) + var(--sat-eff));
   padding: var(--sat-eff) calc(var(--sar) + max(14px, var(--corner-tr-x))) 0
     calc(var(--sal) + max(14px, var(--corner-tl-x)));
-  background: var(--mob-glass-bg-strong);
+  background: var(--mob-status-fade), var(--mob-glass-bg-strong);
   -webkit-backdrop-filter: var(--mob-glass-blur);
   backdrop-filter: var(--mob-glass-blur);
-  border-bottom: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--mob-glass-rim);
+  border-bottom: 1px solid var(--hairline);
   isolation: isolate;
-  transition:
-    border-color var(--motion-feedback) var(--ease-standard),
-    box-shadow var(--motion-feedback) var(--ease-standard);
+  transition: border-color var(--motion-feedback) var(--ease-standard);
 }
 :root[data-tier="mobile"] .set-veil[data-seat="push"][data-root="true"]:not([data-titled="true"]) .set-hd {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-bottom-color: transparent;
-  box-shadow: none;
   pointer-events: none;
 }
 :root[data-tier="mobile"] .set-veil[data-seat="push"][data-root="true"]:not([data-titled="true"]) .set-hd > button {
@@ -2247,7 +2243,10 @@ button.set-row.hit:focus-visible {
   box-shadow: none;
   scroll-padding-top: calc(var(--set-hd-h) + var(--sat-eff) + 10px);
 }
-:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .set-root,
+/* The large Settings title scrolls with the list underneath the empty header. */
+:root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .set-root {
+  background: var(--mob-status-fade) top / 100% calc(var(--set-hd-h) + var(--sat-eff)) no-repeat;
+}
 :root[data-tier="mobile"][data-backdrop-active="true"] .set-veil[data-seat="push"] .set-main {
   background: transparent;
 }

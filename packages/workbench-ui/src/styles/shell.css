@@ -75,6 +75,32 @@
     left: 8px;
   }
 }
+/* Tablet theme-color follows the sidebar. Blend across the whole header row,
+   above the frame tint and behind the controls, including the top safe area. */
+:root[data-form-factor="tablet"]:not([data-runtime="electron"]) {
+  --tablet-status-fade: linear-gradient(
+    to bottom,
+    var(--sidebar) 4%,
+    color-mix(in srgb, var(--sidebar) 80%, transparent) 26%,
+    color-mix(in srgb, var(--sidebar) 18%, transparent) 72%,
+    transparent
+  );
+  .app:not([data-computer-immersive="true"])::after {
+    content: "";
+    position: absolute;
+    grid-area: 1 / 1 / 2 / -1;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--tablet-status-fade);
+  }
+  /* Keep the same top edge while a portrait drawer dims the reading area. */
+  .drawer-scrim {
+    background:
+      var(--tablet-status-fade) top / 100% calc(var(--sat-eff) + var(--chrome-header-h)) no-repeat,
+      var(--overlay-backdrop);
+  }
+}
 /* Tablet browsers may pan the visual viewport or resize the whole document on focus.
    Height commits once per keyboard transition while KeyboardMotionController glides the composer on GPU. */
 .app[data-keyboard-viewport] {

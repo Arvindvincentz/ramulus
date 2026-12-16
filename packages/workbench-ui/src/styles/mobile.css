@@ -14,6 +14,14 @@
   --mob-top-pad-t: max(6px, calc(var(--sat-eff) - min(5px, max(0px, calc(var(--sat-eff) - 48px)))));
   --mob-top-h: 48px;
   --mob-top-total: calc(var(--mob-top-pad-t) + var(--mob-top-pill-h) + var(--mob-top-pad-b));
+  /* Phone theme-color and the WebView canvas use --surface. Start there, then
+     reveal the backdrop over the full header, even on H5 with no top inset. */
+  --mob-status-fade: linear-gradient(
+    to bottom,
+    var(--surface) 4%,
+    color-mix(in srgb, var(--surface) var(--mob-status-mid, 28%), transparent) 54%,
+    transparent
+  );
   --mob-bnav-h: 56px;
   --mob-glass-bg: var(--glass-bnav);
   --mob-glass-bg-strong: var(--glass-pop);
@@ -43,6 +51,7 @@
 
 :root[data-tier="mobile"][data-glass="off"],
 :root[data-tier="mobile"][data-native-reduced-transparency="true"] {
+  --mob-status-mid: 64%;
   --mob-glass-bg: var(--raised);
   --mob-glass-bg-strong: var(--raised);
   --mob-glass-blur: none;
@@ -55,6 +64,7 @@
 
 @media (prefers-reduced-transparency: reduce) {
   :root[data-tier="mobile"] {
+    --mob-status-mid: 64%;
     --mob-glass-bg: var(--raised);
     --mob-glass-bg-strong: var(--raised);
     --mob-glass-blur: none;
@@ -355,41 +365,23 @@
     opacity var(--motion-surface) var(--ease-standard);
 }
 
-/* Full-bleed floating Liquid Glass header over scrollable Hub & Conversation views
-   (cards & messages refract cleanly behind floating capsules with only a whisper-soft edge veil). */
+/* Fade upward shadows above the controls without covering the pills or their hit areas. */
+:root[data-tier="mobile"] :is(.mob-top, .set-veil[data-seat="push"] .set-hd)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--mob-top-pad-t);
+  background: linear-gradient(to bottom, var(--surface) 1px, transparent);
+  pointer-events: none;
+}
+
 .mob-top[data-floating="true"] {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--surface) 32%, transparent) 0%,
-    color-mix(in srgb, var(--surface) 10%, transparent) 52%,
-    transparent 100%
-  );
+  background: var(--mob-status-fade);
   pointer-events: none;
-}
-
-:root[data-glass="off"] .mob-top[data-floating="true"],
-:root[data-native-reduced-transparency="true"] .mob-top[data-floating="true"] {
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--surface) 92%, transparent) 0%,
-    color-mix(in srgb, var(--surface) 64%, transparent) 62%,
-    transparent 100%
-  );
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .mob-top[data-floating="true"] {
-    background: linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--surface) 92%, transparent) 0%,
-      color-mix(in srgb, var(--surface) 64%, transparent) 62%,
-      transparent 100%
-    );
-  }
 }
 
 .mob-top[data-floating="true"] > :not(.mob-top-sp) {
@@ -405,7 +397,7 @@
 /* When .mob-top sits in normal flow above .stage (e.g. Terminal/File/Computer), skip backdrop-filter
    passes; when an ambient backdrop is active, let the translucent tint breathe over the backdrop. */
 :root[data-backdrop-active="true"] .app[data-tier="mobile"] .mob-top:not([data-floating="true"]) {
-  background: transparent;
+  background: var(--mob-status-fade);
 }
 .mob-top:not([data-floating="true"]) :is(.mob-scope-pill, .mob-ibtn.glass, .mob-gcluster) {
   background: var(--raised);

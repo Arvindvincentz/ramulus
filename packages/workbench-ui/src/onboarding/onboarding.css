@@ -56,6 +56,14 @@
   min-width: 0;
 }
 
+.ob[data-tier="mobile"] .ob-top {
+  background: var(--mob-status-fade);
+}
+
+.ob[data-form-factor="tablet"] .ob-top {
+  background: var(--tablet-status-fade, none);
+}
+
 .ob[data-lights="on"] .ob-top {
   padding-left: calc(92px + var(--sal));
 }

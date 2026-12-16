@@ -88,6 +88,23 @@ describe("Mobile/H5 parity & anti-drift static audit", () => {
     }
   });
 
+  it("starts phone headers at the status bar surface and keeps the shadow fade above the controls", () => {
+    const mobile = readFileSync(resolve(STYLES_DIR, "mobile.css"), "utf8");
+    const settings = readFileSync(resolve(STYLES_DIR, "settings.css"), "utf8");
+    const onboarding = readFileSync(resolve(SRC_ROOT, "onboarding/onboarding.css"), "utf8");
+    expect(mobile).toMatch(/--mob-status-fade:\s*linear-gradient\(\s*to bottom,\s*var\(--surface\)/);
+    expect(mobile).toMatch(/\.mob-top\[data-floating="true"\]\s*\{[^}]*var\(--mob-status-fade\)/);
+    expect(onboarding).toMatch(/\.ob\[data-tier="mobile"\] \.ob-top\s*\{[^}]*var\(--mob-status-fade\)/);
+    const edge = /:is\(\.mob-top,[^)]*\)::after\s*\{([^}]+)\}/.exec(mobile)?.[1];
+    expect(edge).toContain("height: var(--mob-top-pad-t)");
+    expect(edge).toContain("pointer-events: none");
+    const header = /:root\[data-tier="mobile"\] \.set-veil\[data-seat="push"\] \.set-hd\s*\{([^}]+)\}/.exec(
+      settings,
+    )?.[1];
+    expect(header).toContain("var(--mob-status-fade)");
+    expect(header).not.toContain("inset 0 1px");
+  });
+
   it("wires Capacitor SystemBars --safe-area-inset-* into base.css and forbids direct env(safe-area-inset-*) elsewhere", () => {
     for (const [token, edge] of [
       ["--sat", "top"],
