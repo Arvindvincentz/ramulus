@@ -122,7 +122,7 @@ export function registerIntrospectionCommands(registry: CommandRegistry): void {
                     `Topology:  ${ctx.workspaceSummary.name} · branch=${ctx.workspaceSummary.branch ?? "none"}${ctx.workspaceSummary.isWorktree ? ` [worktree depth=${ctx.workspaceSummary.worktreeDepth}${ctx.workspaceSummary.baseRef ? ` <- ${ctx.workspaceSummary.baseRef}` : ""}]` : ctx.workspaceSummary.isPrimary ? " [primary]" : ""} · siblings=${ctx.workspaceSummary.siblingWorktreeCount} · projectWorkspaces=${ctx.workspaceSummary.projectWorkspaceCount}`,
                   ]
                 : []),
-              `Access:    ${ctx.scope.readOnly ? "read-only" : "workspace"}${ctx.scope.scopeFence ? ` (fence=${ctx.scope.scopeFence.kind})` : ""}`,
+              `Access:    ${ctx.scope.readOnly ? "read-only" : "workspace"}${ctx.scope.projectScope ? ` · scope=${ctx.scope.projectScope}` : ""}${ctx.actor.kind === "agent" && ctx.scope.allowedProjectIds ? ` (${ctx.scope.allowedProjectIds.length} ${ctx.scope.allowedProjectIds.length === 1 ? "project" : "projects"}, ${ctx.scope.allowedWorkspaceIds?.length ?? 0} ${(ctx.scope.allowedWorkspaceIds?.length ?? 0) === 1 ? "workspace" : "workspaces"})` : ""}${ctx.scope.scopeFence ? ` (fence=${ctx.scope.scopeFence.kind})` : ""}`,
               `Depth:     ${ctx.scope.depth ?? "—"}`,
               `Peers:     ${ctx.peers.length}`,
               ...(ctx.runtimeSurfaces &&

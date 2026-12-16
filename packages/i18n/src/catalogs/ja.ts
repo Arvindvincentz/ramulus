@@ -3288,6 +3288,13 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSmooth": "「快適（日常向け）」プリセットを適用しました",
   "set.perm.preset.appliedUnrestricted":
     "フルオートパイロットが有効になりました — 新しいセッションと Companion は中断なしで実行されます",
+  "set.perm.projectScope": "Agent のプロジェクト範囲",
+  "set.perm.projectScopeCurrent": "現在のプロジェクトのみ",
+  "set.perm.projectScopeAll": "すべてのプロジェクト",
+  "set.perm.projectScopeAllSub":
+    "Agent は個人用以外のプロジェクトを管理し、ワークスペースの登録やプロジェクト横断での Agent 作成・委任を行えます。個人スペースは隔離され、プロジェクト削除は人間のみ可能です。",
+  "set.perm.projectScopeCurrentSub":
+    "Agent は現在のプロジェクトと同一リポジトリの兄弟 Worktree に制限され、他プロジェクトの作成・操作はブロックされます。",
   "set.perm.autoDispatchPeers": "クロス Host 委任を自動有効化",
   "set.perm.autoDispatchPeersSub":
     "読み取り専用以外の新規 Agent に対して、委任が許可されている有効なピア Host への委任を自動的に許可します。",

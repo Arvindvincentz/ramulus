@@ -191,6 +191,9 @@ export class SpecService {
       const ws = this.repo.workspaces().find((w) => !w.archived && w.git?.repoKey === spec.repoKey);
       if (ws) return this.agentAccess.workspaceVisible(principal, ws.id);
     }
+    if (spec.projectId) {
+      return spec.projectId === principal.projectId || this.agentAccess.projectVisible(principal, spec.projectId);
+    }
     return true;
   }
 

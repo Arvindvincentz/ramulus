@@ -3354,6 +3354,13 @@ export const de: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSmooth": "Preset „Flüssiger Alltag“ angewendet",
   "set.perm.preset.appliedUnrestricted":
     "Voller Autopilot aktiviert – neue Sitzungen und Companion laufen ohne Unterbrechung",
+  "set.perm.projectScope": "Projektbereich für Agents",
+  "set.perm.projectScopeCurrent": "Aktuelles Projekt",
+  "set.perm.projectScopeAll": "Alle Projekte",
+  "set.perm.projectScopeAllSub":
+    "Agents können nicht-persönliche Projekte verwalten, Arbeitsbereiche registrieren und Agents projektübergreifend starten. Persönlich bleibt isoliert und das Löschen von Projekten bleibt Menschen vorbehalten.",
+  "set.perm.projectScopeCurrentSub":
+    "Agents bleiben auf ihr aktuelles Projekt und zugehörige Worktrees beschränkt. Das Erstellen oder Ansprechen anderer Projekte ist blockiert.",
   "set.perm.autoDispatchPeers": "Host-übergreifende Zuweisung automatisch aktivieren",
   "set.perm.autoDispatchPeersSub":
     "Neuen Agents (außer schreibgeschützt) automatisch erlauben, Aufgaben an aktivierte Peer-Hosts mit Zuweisungsberechtigung zu delegieren.",

@@ -2,6 +2,7 @@
 // scoped preference memory, per-surface/executor overrides, and auto-resume.
 import type { HostSourceSummary } from "@ramulus/client";
 import {
+  type AgentProjectScope,
   applyPermissionPreset,
   clearPermissionMemory,
   DEFAULT_COMPANION_PERMISSION_MODE,
@@ -274,6 +275,11 @@ function HostPermissions({
     );
   };
 
+  const projectScopeSub =
+    permPrefs.agentProjectScope === "all_projects"
+      ? t("set.perm.projectScopeAllSub")
+      : t("set.perm.projectScopeCurrentSub");
+
   const fullConfirmSub =
     permPrefs.fullConfirm === "always"
       ? t("set.perm.fullConfirmAlwaysSub")
@@ -384,6 +390,23 @@ function HostPermissions({
             />
             <p className="perm-native-note">{t("set.perm.nativeNote")}</p>
           </div>
+
+          <Row
+            setting="set.perm.projectScope"
+            title={t("set.perm.projectScope")}
+            sub={projectScopeSub}
+            saved={saved === "projectScope"}
+          >
+            <Seg<AgentProjectScope>
+              label={t("set.perm.projectScope")}
+              value={permPrefs.agentProjectScope}
+              options={[
+                ["current_project", t("set.perm.projectScopeCurrent")],
+                ["all_projects", t("set.perm.projectScopeAll")],
+              ]}
+              onChange={(agentProjectScope) => update((cur) => ({ ...cur, agentProjectScope }), "projectScope")}
+            />
+          </Row>
 
           <Row
             setting="set.perm.autoDispatchPeers"

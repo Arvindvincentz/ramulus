@@ -14,11 +14,16 @@ import {
 
 export { ComputerScope };
 
+/** Host-wide project visibility & management scope for unfenced `Ramulus-Agent` sessions (never opens the Personal project to other workspaces). */
+export const AgentProjectScope = z.enum(["current_project", "all_projects"]);
+export type AgentProjectScope = z.infer<typeof AgentProjectScope>;
+
 /** Derived Agent access and delegation depth. */
 export const AgentAccessSummary = z.object({
   readOnly: z.boolean(),
   depth: z.number().int().min(0),
   allowedPeerHostIds: z.array(Id),
+  projectScope: AgentProjectScope.optional(),
   scopeFence: AgentScopeFence.nullable().optional(),
 });
 export type AgentAccessSummary = z.infer<typeof AgentAccessSummary>;
@@ -145,6 +150,7 @@ export const ActorContext = z.object({
     readOnly: z.boolean().optional(),
     allowedWorkspaceIds: z.array(Id).nullable(),
     allowedProjectIds: z.array(Id).nullable().optional(),
+    projectScope: AgentProjectScope.nullable().optional(),
     allowedPeerHostIds: z.array(Id).nullable(),
     capabilities: z.array(z.string()),
     depth: z.number().int().nullable(),

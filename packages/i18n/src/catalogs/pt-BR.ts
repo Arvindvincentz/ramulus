@@ -3324,6 +3324,13 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSmooth": "Predefinição Diário fluido aplicada",
   "set.perm.preset.appliedUnrestricted":
     "Piloto automático total ativado — novas sessões e o Companion rodarão sem interrupções",
+  "set.perm.projectScope": "Escopo de projetos do Agente",
+  "set.perm.projectScopeCurrent": "Projeto atual",
+  "set.perm.projectScopeAll": "Todos os projetos",
+  "set.perm.projectScopeAllSub":
+    "Os Agentes podem gerenciar projetos não pessoais, registrar espaços de trabalho e criar Agentes entre eles. Pessoal permanece isolado e excluir projetos continua exclusivo para humanos.",
+  "set.perm.projectScopeCurrentSub":
+    "Os Agentes ficam limitados ao projeto atual e worktrees irmãos. Criar ou acessar outros projetos fica bloqueado.",
   "set.perm.autoDispatchPeers": "Ativar envio automático entre Hosts",
   "set.perm.autoDispatchPeersSub":
     "Permitir automaticamente que novos Agentes que não sejam somente leitura deleguem para Peer Hosts ativados com permissão de envio.",

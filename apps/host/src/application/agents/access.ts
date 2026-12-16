@@ -7,6 +7,7 @@ import {
   type ActorContext,
   type Agent,
   type AgentAccessSummary,
+  type AgentProjectScope,
   type AgentReport,
   type AgentScopeFence,
   BrowserRoutes,
@@ -84,6 +85,44 @@ export interface WorkspaceScopeRecord {
   archived: boolean;
 }
 
+/** True when the Agent carries an internal domain fence that restricts general workspace actions. */
+export function isAgentDomainFenced(fence: AgentScopeFence | null): boolean {
+  if (!fence) return false;
+  // Spec implementation agents (allowCodeWrite: true) retain full workspace/worktree/orchestration abilities.
+  if (fence.kind === "spec" && fence.allowCodeWrite) return false;
+  return true;
+}
+
+export interface AgentWorkspaceScopeLookup {
+  workspace(id: string): { projectId: string; gitCommonDir: string | null; archived: boolean } | null;
+  projectPersonal(projectId: string): boolean | null;
+}
+
+/**
+ * Single-source visibility rule shared by AgentAccessService, BrowserCoordinator, and ComputerCoordinator.
+ * Always keeps the Personal project isolated from other workspaces and honors internal domain fences.
+ */
+export function isAgentWorkspaceVisibleInScope(
+  lookup: AgentWorkspaceScopeLookup,
+  p: Pick<AgentPrincipal, "workspaceId" | "projectId" | "scopeFence">,
+  workspaceId: string,
+  projectScope: AgentProjectScope,
+): boolean {
+  if (workspaceId === p.workspaceId) return true;
+  if (isAgentDomainFenced(p.scopeFence)) return false;
+  const ws = lookup.workspace(workspaceId);
+  if (!ws) return false;
+  const ownWs = lookup.workspace(p.workspaceId);
+  if (ownWs?.gitCommonDir && ws.gitCommonDir && ownWs.gitCommonDir === ws.gitCommonDir) {
+    return true;
+  }
+  if (ws.archived) return false;
+  const personal = lookup.projectPersonal(ws.projectId);
+  if (personal !== false) return false;
+  if (projectScope === "all_projects") return true;
+  return ws.projectId === p.projectId;
+}
+
 /** Snapshot, history and exact-ID reads must use the same visibility even for Agents outside the archived window. */
 export function visibleReports(reports: AgentReport[], agentVisible: (id: string) => boolean, coordinationId?: string) {
   const checked = new Map<string, boolean>();
@@ -115,13 +154,16 @@ export class AgentAccessService {
   private readonly companionByTurn = new Map<string, CompanionTurnTokenEntry>();
   private onCompanionTurnInactiveFn: ((companionId: string) => void) | null = null;
   private onCompanionSessionsDrainedFn: ((companionId: string) => void) | null = null;
-  /** O(1) RAM scope caches updated on workspace/agent events so SSE item.delta checks do zero SQLite/git I/O. */
+  /** O(1) RAM scope caches updated on project/workspace/agent events so SSE item.delta checks do zero SQLite/git I/O. */
   private readonly workspaceScopeCache = new Map<string, WorkspaceScopeRecord>();
+  private readonly projectPersonalCache = new Map<string, boolean>();
   private readonly agentWorkspaceCache = new Map<string, string>();
   private readonly agentRootCache = new Map<string, string | null>();
   private static readonly MAX_WORKSPACE_SCOPE_CACHE = 512;
+  private static readonly MAX_PROJECT_SCOPE_CACHE = 512;
   private static readonly MAX_AGENT_SCOPE_CACHE = 2_000;
   private computerEnabled: boolean;
+  private projectScope: AgentProjectScope;
   private readonly unsubscribeRepo: (() => void) | null;
 
   private putBounded<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
@@ -147,6 +189,7 @@ export class AgentAccessService {
   }) {
     this.repo = options.repo;
     this.computerEnabled = this.repo.computerSettings().safety.scopeMode !== "disabled";
+    this.projectScope = this.repo.permissionSettings?.().prefs.agentProjectScope ?? "all_projects";
     this.hostId = options.hostId;
     this.hostName = options.hostName;
     this.hostOrigin = options.hostOrigin;
@@ -161,6 +204,17 @@ export class AgentAccessService {
         ? options.repo.subscribe((ev) => {
             if (ev.type === "computer.settings.upserted") {
               this.computerEnabled = ev.settings.safety.scopeMode !== "disabled";
+            } else if (ev.type === "host.permissions.updated") {
+              this.projectScope = ev.settings.prefs.agentProjectScope;
+            } else if (ev.type === "project.upserted") {
+              this.putBounded(
+                this.projectPersonalCache,
+                ev.project.id,
+                ev.project.personal,
+                AgentAccessService.MAX_PROJECT_SCOPE_CACHE,
+              );
+            } else if (ev.type === "project.deleted") {
+              this.projectPersonalCache.delete(ev.projectId);
             } else if (ev.type === "workspace.upserted") {
               this.noteWorkspace(ev.workspace);
             } else if (ev.type === "workspace.deleted") {
@@ -220,6 +274,30 @@ export class AgentAccessService {
     };
     this.putBounded(this.workspaceScopeCache, ws.id, entry, AgentAccessService.MAX_WORKSPACE_SCOPE_CACHE);
     return entry;
+  }
+
+  private cachedProjectPersonal(projectId: string): boolean | null {
+    const cached = this.projectPersonalCache.get(projectId);
+    if (cached !== undefined) return cached;
+    const project = this.repo.project(projectId);
+    if (!project) return null;
+    this.putBounded(
+      this.projectPersonalCache,
+      project.id,
+      project.personal,
+      AgentAccessService.MAX_PROJECT_SCOPE_CACHE,
+    );
+    return project.personal;
+  }
+
+  private readonly scopeLookup: AgentWorkspaceScopeLookup = {
+    workspace: (id) => this.cachedWorkspaceScope(id),
+    projectPersonal: (projectId) => this.cachedProjectPersonal(projectId),
+  };
+
+  /** Current Host-wide project scope for unfenced `Ramulus-Agent` sessions. */
+  getProjectScope(): AgentProjectScope {
+    return this.projectScope;
   }
 
   private cachedAgentWorkspaceId(agentId: string): string | null {
@@ -305,10 +383,7 @@ export class AgentAccessService {
 
   /** True when the Agent carries an internal domain fence that restricts general workspace actions. */
   private isDomainFenced(fence: AgentScopeFence | null): boolean {
-    if (!fence) return false;
-    // Spec implementation agents (allowCodeWrite: true) retain full workspace/worktree/orchestration abilities.
-    if (fence.kind === "spec" && fence.allowCodeWrite) return false;
-    return true;
+    return isAgentDomainFenced(fence);
   }
 
   /** Derives the live AgentPrincipal for an Agent directly from persisted Agent + Workspace + Tree state. */
@@ -353,6 +428,7 @@ export class AgentAccessService {
       readOnly: p.readOnly,
       depth: p.depth,
       allowedPeerHostIds: [...p.allowedPeerHostIds],
+      projectScope: this.projectScope,
       ...(p.scopeFence ? { scopeFence: p.scopeFence } : {}),
     };
   }
@@ -403,6 +479,7 @@ export class AgentAccessService {
     this.companionByHash.clear();
     this.companionByTurn.clear();
     this.workspaceScopeCache.clear();
+    this.projectPersonalCache.clear();
     this.agentWorkspaceCache.clear();
     this.agentRootCache.clear();
     this.unsubscribeRepo?.();
@@ -659,21 +736,23 @@ export class AgentAccessService {
     return true;
   }
 
-  /** Checks whether a Workspace is dynamically visible to this Agent (own workspace, sibling worktrees, or same non-personal Project). */
-  workspaceVisible(p: AgentPrincipal, workspaceId: string): boolean {
-    if (workspaceId === p.workspaceId) return true;
+  /** True when an unfenced Agent can view and target non-personal Projects beyond its own. */
+  isCrossProjectEnabled(p: Pick<AgentPrincipal, "scopeFence">): boolean {
+    return this.projectScope === "all_projects" && !this.isDomainFenced(p.scopeFence);
+  }
+
+  /** Checks whether a non-personal Project is visible to this Agent under the active Host project scope. */
+  projectVisible(p: Pick<AgentPrincipal, "projectId" | "scopeFence">, projectId: string): boolean {
     if (this.isDomainFenced(p.scopeFence)) return false;
-    const ws = this.cachedWorkspaceScope(workspaceId);
-    if (!ws) return false;
-    const ownWs = this.cachedWorkspaceScope(p.workspaceId);
-    if (ownWs?.gitCommonDir && ws.gitCommonDir && ownWs.gitCommonDir === ws.gitCommonDir) {
-      return true;
-    }
-    if (!ws.archived && ws.projectId === p.projectId) {
-      const project = this.repo.project(ws.projectId);
-      if (project && !project.personal) return true;
-    }
-    return false;
+    const personal = this.cachedProjectPersonal(projectId);
+    if (personal !== false) return false;
+    if (this.projectScope === "all_projects") return true;
+    return projectId === p.projectId;
+  }
+
+  /** Checks whether a Workspace is dynamically visible to this Agent (own workspace, sibling worktrees, or permitted non-personal Project). */
+  workspaceVisible(p: AgentPrincipal, workspaceId: string): boolean {
+    return isAgentWorkspaceVisibleInScope(this.scopeLookup, p, workspaceId, this.projectScope);
   }
 
   /** Checks whether an Agent is visible to this Agent (self, same coordination tree, or allowed workspace). */
@@ -690,6 +769,32 @@ export class AgentAccessService {
     const deny = (code: string, message: string) => ({ status: 403 as const, code, message });
     const fence = p.scopeFence;
     const fullWorkspace = this.canMutateWorkspace(p);
+    const crossProject = this.isCrossProjectEnabled(p);
+    const denyOutOfScope = (label: string) => {
+      if (this.isDomainFenced(fence)) {
+        return deny("agent_scope_forbidden", `${label} is outside this Agent's scope (domain-fenced session)`);
+      }
+      if (this.projectScope === "current_project") {
+        return deny(
+          "agent_scope_forbidden",
+          `${label} is outside this Agent's scope (Agent project scope is limited to the current project)`,
+        );
+      }
+      return deny("agent_scope_forbidden", `${label} is outside this Agent's scope`);
+    };
+    const checkTargetProject = (projectId: string, opts?: { personalAsHumanOnly?: boolean }) => {
+      const personal = this.cachedProjectPersonal(projectId);
+      if (personal === true) {
+        return opts?.personalAsHumanOnly
+          ? deny("human_only", "Modifying the Personal project requires a human operator")
+          : deny("agent_scope_forbidden", "Cannot attach or move workspaces into the Personal project");
+      }
+      if (personal === null) {
+        // Avoid enumerating nonexistent foreign project IDs when isolated to the current project.
+        return crossProject || projectId === p.projectId ? null : denyOutOfScope("Target project");
+      }
+      return this.projectVisible(p, projectId) ? null : denyOutOfScope("Target project");
+    };
 
     // ── 1. Hard human-only security redlines (never allowed for any Agent) ──
     // Native goal changes carry explicit user provenance and can start autonomous work.
@@ -849,7 +954,7 @@ export class AgentAccessService {
           return deny("agent_scope_forbidden", "Spawning subagents is blocked in read-only or fenced mode");
         }
         if (!this.workspaceVisible(p, cmd.workspaceId)) {
-          return deny("agent_scope_forbidden", "Target workspace is outside this Agent's scope");
+          return denyOutOfScope("Target workspace");
         }
         if (cmd.carriedContext && !this.agentVisible(p, cmd.carriedContext.sourceAgentId)) {
           return deny("agent_scope_forbidden", "Source Agent is outside current scope");
@@ -867,10 +972,10 @@ export class AgentAccessService {
           return null;
         }
         if (cmd.targetWorkspaceId && !this.workspaceVisible(p, cmd.targetWorkspaceId)) {
-          return deny("agent_scope_forbidden", "Target workspace is outside this Agent's scope");
+          return denyOutOfScope("Target workspace");
         }
         if (cmd.createWorktree?.sourceWorkspaceId && !this.workspaceVisible(p, cmd.createWorktree.sourceWorkspaceId)) {
-          return deny("agent_scope_forbidden", "Worktree source workspace is outside this Agent's scope");
+          return denyOutOfScope("Worktree source workspace");
         }
         return null;
 
@@ -885,13 +990,13 @@ export class AgentAccessService {
             }
           } else {
             if (node.targetWorkspaceId && !this.workspaceVisible(p, node.targetWorkspaceId)) {
-              return deny("agent_scope_forbidden", "DAG node target workspace is outside this Agent's scope");
+              return denyOutOfScope("DAG node target workspace");
             }
             if (
               node.createWorktree?.sourceWorkspaceId &&
               !this.workspaceVisible(p, node.createWorktree.sourceWorkspaceId)
             ) {
-              return deny("agent_scope_forbidden", "DAG node worktree source workspace is outside this Agent's scope");
+              return denyOutOfScope("DAG node worktree source workspace");
             }
           }
         }
@@ -978,10 +1083,10 @@ export class AgentAccessService {
           return deny("agent_scope_forbidden", "Creating a handoff Agent is blocked in read-only or fenced mode");
         }
         if (!this.workspaceVisible(p, cmd.targetWorkspaceId)) {
-          return deny("agent_scope_forbidden", "Handoff target workspace is outside this Agent's scope");
+          return denyOutOfScope("Handoff target workspace");
         }
         if (cmd.createWorktree?.sourceWorkspaceId && !this.workspaceVisible(p, cmd.createWorktree.sourceWorkspaceId)) {
-          return deny("agent_scope_forbidden", "Handoff worktree source workspace is outside this Agent's scope");
+          return denyOutOfScope("Handoff worktree source workspace");
         }
         return null;
 
@@ -993,7 +1098,7 @@ export class AgentAccessService {
           return deny("agent_scope_forbidden", "Source Agent is outside current scope");
         }
         if (cmd.targetWorkspaceId && !this.workspaceVisible(p, cmd.targetWorkspaceId)) {
-          return deny("agent_scope_forbidden", "Target workspace is outside this Agent's scope");
+          return denyOutOfScope("Target workspace");
         }
         return null;
 
@@ -1079,37 +1184,76 @@ export class AgentAccessService {
 
       // ── 7. Project, Workspace & Worktree ──
       case "project.create":
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Creating projects is blocked in read-only or fenced mode");
+        }
+        return crossProject
+          ? null
+          : deny(
+              "agent_scope_forbidden",
+              "Creating projects is disabled while Agent project scope is limited to the current project",
+            );
+
       case "project.rename":
       case "project.setGroupKey":
       case "project.setAvatar":
-        return deny("human_only", "Project management requires a human operator");
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Project management is blocked in read-only or fenced mode");
+        }
+        return checkTargetProject(cmd.projectId, { personalAsHumanOnly: true });
 
       case "workspace.add":
       case "workspace.addBatch":
       case "workspace.create":
-      case "workspace.reconcile":
-        return fullWorkspace
-          ? null
-          : deny("agent_scope_forbidden", "Registering workspaces is blocked in read-only or fenced mode");
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Registering workspaces is blocked in read-only or fenced mode");
+        }
+        if (cmd.projectId === null) {
+          return crossProject
+            ? null
+            : deny(
+                "agent_scope_forbidden",
+                "Creating a new project via workspace registration is disabled while Agent project scope is limited to the current project; specify --project with your current project ID or enable all-projects scope",
+              );
+        }
+        return checkTargetProject(cmd.projectId);
+
+      case "workspace.reconcile": {
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Registering workspaces is blocked in read-only or fenced mode");
+        }
+        const op = this.repo.worktreeOp(cmd.operationId);
+        if (op?.workspaceId && !this.workspaceVisible(p, op.workspaceId)) {
+          return denyOutOfScope("Workspace");
+        }
+        return null;
+      }
 
       case "workspace.rename":
       case "workspace.setAvatar":
       case "workspace.archive":
+        if (!fullWorkspace) {
+          return deny("agent_scope_forbidden", "Workspace management is blocked in read-only or fenced mode");
+        }
+        return this.workspaceVisible(p, cmd.workspaceId) ? null : denyOutOfScope("Workspace");
+
       case "workspace.move":
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Workspace management is blocked in read-only or fenced mode");
         }
-        return this.workspaceVisible(p, cmd.workspaceId)
-          ? null
-          : deny("agent_scope_forbidden", "Workspace is outside this Agent's scope");
+        if (!this.workspaceVisible(p, cmd.workspaceId)) {
+          return denyOutOfScope("Workspace");
+        }
+        return checkTargetProject(cmd.projectId);
 
       case "worktree.create":
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Managing worktrees is blocked in read-only or fenced mode");
         }
-        return this.workspaceVisible(p, cmd.sourceWorkspaceId)
-          ? null
-          : deny("agent_scope_forbidden", "Base workspace is outside this Agent's scope");
+        if (!this.workspaceVisible(p, cmd.sourceWorkspaceId)) {
+          return denyOutOfScope("Base workspace");
+        }
+        return cmd.projectId ? checkTargetProject(cmd.projectId) : null;
 
       case "worktree.transfer": {
         if (!fullWorkspace) {
@@ -1135,17 +1279,21 @@ export class AgentAccessService {
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Adopting worktrees is blocked in read-only or fenced mode");
         }
-        return this.workspaceVisible(p, cmd.sourceWorkspaceId)
-          ? null
-          : deny("agent_scope_forbidden", "Source workspace is outside this Agent's scope");
+        if (!this.workspaceVisible(p, cmd.sourceWorkspaceId)) {
+          return denyOutOfScope("Source workspace");
+        }
+        return cmd.projectId ? checkTargetProject(cmd.projectId) : null;
 
-      case "worktree.adoptBatch":
+      case "worktree.adoptBatch": {
         if (!fullWorkspace) {
           return deny("agent_scope_forbidden", "Adopting worktrees is blocked in read-only or fenced mode");
         }
+        const projectDenied = checkTargetProject(cmd.projectId);
+        if (projectDenied) return projectDenied;
         return cmd.items.every((item) => this.workspaceVisible(p, item.sourceWorkspaceId))
           ? null
-          : deny("agent_scope_forbidden", "Source workspace is outside this Agent's scope");
+          : denyOutOfScope("Source workspace");
+      }
 
       case "worktree.reconcile": {
         if (!fullWorkspace) {
@@ -1487,7 +1635,7 @@ export class AgentAccessService {
     return {
       ...rest,
       workspaces,
-      projects: snapshot.projects.filter((proj) => projectIds.has(proj.id)),
+      projects: snapshot.projects.filter((proj) => projectIds.has(proj.id) || this.projectVisible(p, proj.id)),
       agents,
       ...(snapshot.pendingPreviews
         ? {
@@ -1550,7 +1698,12 @@ export class AgentAccessService {
       specs: canSpec
         ? (snapshot.specs ?? []).filter(
             (s) =>
-              (s.scope === "global" || !s.workspaceId || wsIds.has(s.workspaceId)) &&
+              (s.scope === "global" ||
+                (s.workspaceId
+                  ? wsIds.has(s.workspaceId)
+                  : s.projectId
+                    ? s.projectId === p.projectId || this.projectVisible(p, s.projectId)
+                    : true)) &&
               (fence?.kind !== "spec" || !fence.specId || fence.specId === s.id),
           )
         : [],
@@ -1574,9 +1727,9 @@ export class AgentAccessService {
       case "workspace.deleted":
         return true;
       case "project.upserted":
-        return event.project.id === p.projectId;
+        return event.project.id === p.projectId || (!event.project.personal && this.isCrossProjectEnabled(p));
       case "project.deleted":
-        return event.projectId === p.projectId;
+        return event.projectId === p.projectId || this.isCrossProjectEnabled(p);
       case "agent.upserted":
         return this.agentVisible(p, event.agent.id);
       case "turn.upserted":
@@ -1642,7 +1795,12 @@ export class AgentAccessService {
       case "spec.upserted":
         return (
           (unfenced || (fence?.kind === "spec" && (!fence.specId || fence.specId === event.spec.id))) &&
-          (event.spec.scope === "global" || !event.spec.workspaceId || this.workspaceVisible(p, event.spec.workspaceId))
+          (event.spec.scope === "global" ||
+            (event.spec.workspaceId
+              ? this.workspaceVisible(p, event.spec.workspaceId)
+              : event.spec.projectId
+                ? event.spec.projectId === p.projectId || this.projectVisible(p, event.spec.projectId)
+                : true))
         );
       case "spec.removed":
         return unfenced || fence?.kind === "spec";
@@ -1658,12 +1816,23 @@ export class AgentAccessService {
     workspaceId: string,
   ): CompanionWorkspaceAccess | "none" {
     const ws = this.repo.workspace(workspaceId);
-    const defaultPolicy = this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
     return resolveCompanionWorkspaceAccess(
       principal.workspaceGrants,
       { workspaceId, projectId: ws?.projectId ?? null },
-      defaultPolicy,
+      this.companionDefaultWorkspacePolicy(),
     );
+  }
+
+  companionProjectAccessFor(principal: CompanionTokenPrincipal, projectId: string): CompanionWorkspaceAccess | "none" {
+    return resolveCompanionWorkspaceAccess(
+      principal.workspaceGrants,
+      { workspaceId: "", projectId },
+      this.companionDefaultWorkspacePolicy(),
+    );
+  }
+
+  private companionDefaultWorkspacePolicy() {
+    return this.repo.companionDefaults()?.defaultWorkspacePolicy ?? "readonly_all";
   }
 
   companionAgentVisible(principal: CompanionTokenPrincipal, agentId: string): boolean {
@@ -2126,6 +2295,106 @@ export class AgentAccessService {
         return null;
       }
 
+      case "project.create": {
+        if (!isMainWritable) {
+          return deny("companion_scope_forbidden", "Creating projects requires a writable Companion Main turn");
+        }
+        if (this.companionDefaultWorkspacePolicy() !== "all_workspaces") {
+          return deny(
+            "companion_workspace_forbidden",
+            "Creating projects requires Companion default workspace access set to all workspaces",
+          );
+        }
+        return null;
+      }
+
+      case "project.rename":
+      case "project.setGroupKey":
+      case "project.setAvatar": {
+        if (!isMainWritable) {
+          return deny("companion_scope_forbidden", "Project management requires a writable Companion Main turn");
+        }
+        if (this.cachedProjectPersonal(cmd.projectId) === true) {
+          return deny("companion_scope_forbidden", "Modifying the Personal project requires a human operator");
+        }
+        if (this.companionProjectAccessFor(principal, cmd.projectId) !== "workspace") {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on project ${cmd.projectId}`,
+          );
+        }
+        return null;
+      }
+
+      case "workspace.add":
+      case "workspace.addBatch":
+      case "workspace.create": {
+        if (!isMainWritable) {
+          return deny("companion_scope_forbidden", "Registering workspaces requires a writable Companion Main turn");
+        }
+        if (cmd.projectId === null) {
+          if (this.companionDefaultWorkspacePolicy() !== "all_workspaces") {
+            return deny(
+              "companion_workspace_forbidden",
+              "Creating a new project via workspace registration requires Companion default workspace access set to all workspaces",
+            );
+          }
+          return null;
+        }
+        if (this.cachedProjectPersonal(cmd.projectId) === true) {
+          return deny("companion_scope_forbidden", "Cannot attach workspaces into the Personal project");
+        }
+        if (this.companionProjectAccessFor(principal, cmd.projectId) !== "workspace") {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on project ${cmd.projectId}`,
+          );
+        }
+        return null;
+      }
+
+      case "workspace.reconcile": {
+        if (!isMainWritable) {
+          return deny("companion_scope_forbidden", "Registering workspaces requires a writable Companion Main turn");
+        }
+        const op = this.repo.worktreeOp(cmd.operationId);
+        if (op?.workspaceId && this.companionWorkspaceAccessFor(principal, op.workspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${op.workspaceId}`);
+        }
+        return null;
+      }
+
+      case "workspace.rename":
+      case "workspace.setAvatar":
+      case "workspace.archive": {
+        if (!isMainWritable) {
+          return deny("companion_scope_forbidden", "Workspace management requires a writable Companion Main turn");
+        }
+        if (this.companionWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
+        }
+        return null;
+      }
+
+      case "workspace.move": {
+        if (!isMainWritable) {
+          return deny("companion_scope_forbidden", "Workspace management requires a writable Companion Main turn");
+        }
+        if (this.companionWorkspaceAccessFor(principal, cmd.workspaceId) !== "workspace") {
+          return deny("companion_workspace_forbidden", `Companion lacks workspace access on ${cmd.workspaceId}`);
+        }
+        if (this.cachedProjectPersonal(cmd.projectId) === true) {
+          return deny("companion_scope_forbidden", "Cannot move workspaces into the Personal project");
+        }
+        if (this.companionProjectAccessFor(principal, cmd.projectId) !== "workspace") {
+          return deny(
+            "companion_workspace_forbidden",
+            `Companion lacks workspace write access on project ${cmd.projectId}`,
+          );
+        }
+        return null;
+      }
+
       case "worktree.create": {
         if (!isMainWritable) {
           return deny("agent_scope_forbidden", "Worktree management requires a writable Companion Main turn");
@@ -2329,7 +2598,10 @@ export class AgentAccessService {
       ...rest,
       ...(canComputer && computerSettings ? { computerSettings } : {}),
       workspaces: visibleWorkspaces,
-      projects: snapshot.projects.filter((p) => projectIds.has(p.id)),
+      projects: snapshot.projects.filter(
+        (p) =>
+          projectIds.has(p.id) || (isMain && !p.personal && this.companionProjectAccessFor(principal, p.id) !== "none"),
+      ),
       agents,
       ...(snapshot.pendingPreviews
         ? {
@@ -2446,6 +2718,12 @@ export class AgentAccessService {
         );
       case "workspace.deleted":
         return principal.role !== "delegate";
+      case "project.upserted":
+        return (
+          isMain && !event.project.personal && this.companionProjectAccessFor(principal, event.project.id) !== "none"
+        );
+      case "project.deleted":
+        return isMain;
       case "agent.upserted":
         return isMain && this.companionWorkspaceAccessFor(principal, event.agent.workspaceId) !== "none";
       case "turn.upserted":
@@ -2572,14 +2850,21 @@ export class AgentAccessService {
       : companionPrincipal
         ? [...companionVisibleWsIds]
         : null;
-    const visibleProjectIds =
-      agentPrincipal && agentPrincipal.scopeFence === null && workspaceProject && !workspaceProject.personal
-        ? [workspaceProject.id]
-        : agentPrincipal
-          ? []
-          : companionPrincipal
-            ? [...new Set(companionVisibleWorkspaces.map((w) => w.projectId))]
-            : null;
+    const allProjects = agentPrincipal || companionPrincipal ? this.repo.projects() : [];
+    const companionVisibleProjectIds = new Set(companionVisibleWorkspaces.map((w) => w.projectId));
+    const visibleProjectIds = agentPrincipal
+      ? allProjects.filter((proj) => this.projectVisible(agentPrincipal, proj.id)).map((proj) => proj.id)
+      : companionPrincipal
+        ? allProjects
+            .filter(
+              (proj) =>
+                companionVisibleProjectIds.has(proj.id) ||
+                (companionPrincipal.role === "main" &&
+                  !proj.personal &&
+                  this.companionProjectAccessFor(companionPrincipal, proj.id) !== "none"),
+            )
+            .map((proj) => proj.id)
+        : null;
 
     const workspaceSummary = workspace
       ? (() => {
@@ -2664,6 +2949,7 @@ export class AgentAccessService {
                 : null
               : null,
         allowedProjectIds: visibleProjectIds,
+        projectScope: agentPrincipal ? this.projectScope : null,
         allowedPeerHostIds: agentPrincipal ? [...agentPrincipal.allowedPeerHostIds] : null,
         capabilities: agentPrincipal
           ? [agentPrincipal.readOnly ? "read-only" : "workspace"]

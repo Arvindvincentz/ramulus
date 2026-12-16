@@ -37,6 +37,7 @@ import type {
   HostCompanionDefaults,
   HostCredential,
   HostEvent,
+  HostPermissionSettings,
   HostWorktreeDiscoverySettings,
   Item,
   LibraryAdoption,
@@ -381,6 +382,7 @@ export interface CommandStore extends UnitOfWork, WorkspaceReader, AgentRecords,
   saveWorktreeOp(op: WorktreeOperation): void;
   worktreeDiscoverySettings(): HostWorktreeDiscoverySettings;
   saveWorktreeDiscoverySettings(settings: HostWorktreeDiscoverySettings): HostWorktreeDiscoverySettings;
+  permissionSettings?(): HostPermissionSettings;
   assignments(): Assignment[];
   assignmentForTarget(hostId: string, agentId: string): Assignment | null;
   activeTurnAssignments(workspaceId: string): Assignment[];

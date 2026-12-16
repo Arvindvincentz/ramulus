@@ -1,7 +1,15 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AttachmentRef, Command, CommandInput, CommandType, Conversation, ToolOutputChunk } from "@ramulus/core";
+import {
+  type AttachmentRef,
+  type Command,
+  type CommandInput,
+  type CommandType,
+  type Conversation,
+  defaultPermissionPrefs,
+  type ToolOutputChunk,
+} from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executeCommand } from "./application/commands.ts";
 import type { HostConfig } from "./config.ts";
@@ -587,9 +595,22 @@ describe("Host streaming, pagination, tool spill & attachments", () => {
     const getDraft = await agentApp.request(`/api/attachments/${unboundDraftAtt.id}`, { headers: agentHeaders });
     expect(getDraft.status).toBe(404);
 
-    // 3. Agent A CANNOT read a bound attachment in an unrelated project/workspace (404 fail-closed).
-    const getForeign = await agentApp.request(`/api/attachments/${foreignAtt.id}`, { headers: agentHeaders });
-    expect(getForeign.status).toBe(404);
+    // 3. Under current_project scope, Agent A CANNOT read a bound attachment in an unrelated project (404 fail-closed);
+    // under all_projects (default), the bound attachment in the non-personal project IS readable while drafts stay 404.
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "current_project" }),
+    );
+    const getForeignScoped = await agentApp.request(`/api/attachments/${foreignAtt.id}`, { headers: agentHeaders });
+    expect(getForeignScoped.status).toBe(404);
+
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "all_projects" }),
+    );
+    const getForeignAll = await agentApp.request(`/api/attachments/${foreignAtt.id}`, { headers: agentHeaders });
+    expect(getForeignAll.status).toBe(200);
+    expect((await agentApp.request(`/api/attachments/${unboundDraftAtt.id}`, { headers: agentHeaders })).status).toBe(
+      404,
+    );
 
     // 4. Agent A CANNOT call attachment upload or stream-ticket endpoints (403 agent_scope_forbidden).
     const postTicket = await agentApp.request(`/api/attachments/${boundAtt.id}/stream-ticket`, {

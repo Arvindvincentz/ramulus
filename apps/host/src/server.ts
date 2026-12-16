@@ -2821,7 +2821,7 @@ export function createApp(
     const principalKey = grant
       ? `device:${grant.id}:${grant.scope}:${grant.scope === "selected_workspaces" ? grant.workspaceIds.join(",") : "*"}:${grant.capabilities.join(",")}`
       : ap
-        ? `agent:${ap.agentId}:${ap.workspaceId}:${ap.permissionMode}:${ap.scopeFence ? JSON.stringify(ap.scopeFence) : "none"}:${ap.allowedPeerHostIds.join(",")}`
+        ? `agent:${ap.agentId}:${ap.workspaceId}:${ap.permissionMode}:${host.agentAccess.getProjectScope()}:${ap.scopeFence ? JSON.stringify(ap.scopeFence) : "none"}:${ap.allowedPeerHostIds.join(",")}`
         : companionPrincipal
           ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
@@ -2987,7 +2987,7 @@ export function createApp(
     const principalKey = grant
       ? `device:${grant.id}:${grant.scope}:${grant.scope === "selected_workspaces" ? grant.workspaceIds.join(",") : "*"}:${grant.capabilities.join(",")}`
       : ap
-        ? `agent:${ap.agentId}:${ap.workspaceId}:${ap.permissionMode}:${ap.scopeFence ? JSON.stringify(ap.scopeFence) : "none"}:${ap.allowedPeerHostIds.join(",")}`
+        ? `agent:${ap.agentId}:${ap.workspaceId}:${ap.permissionMode}:${host.agentAccess.getProjectScope()}:${ap.scopeFence ? JSON.stringify(ap.scopeFence) : "none"}:${ap.allowedPeerHostIds.join(",")}`
         : companionPrincipal
           ? `companion:${companionPrincipal.companionId}:${companionPrincipal.turnId}:${companionPrincipal.role}:${isCompanionPrincipalReadOnly(companionPrincipal) ? "ro" : "rw"}`
           : "full";
@@ -3353,7 +3353,8 @@ export function createApp(
       return fail(c, 403, "forbidden", "Device grant does not include permission settings writes");
     }
     if (!isJson(c)) return fail(c, 400, "bad_request", "Request must be JSON");
-    const parsed = HostPermissionUpdate.safeParse(await c.req.json().catch(() => null));
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = HostPermissionUpdate.safeParse(rawBody);
     if (!parsed.success) return fail(c, 400, "invalid", "Invalid Host permission settings");
     const { revision, preset } = parsed.data;
     const current = repo.permissionSettings();
@@ -3361,7 +3362,16 @@ export function createApp(
       return fail(c, 409, "permission_settings_changed", "Host permission settings changed");
     }
 
-    let next = preset ? applyPermissionPreset(current.prefs, preset) : parsed.data.prefs;
+    const rawPrefs =
+      rawBody && typeof rawBody === "object" && "prefs" in rawBody && rawBody.prefs && typeof rawBody.prefs === "object"
+        ? (rawBody.prefs as Record<string, unknown>)
+        : null;
+    // Preserve saved agentProjectScope when an older client omits the field on PUT.
+    const incomingPrefs =
+      rawPrefs && !Object.hasOwn(rawPrefs, "agentProjectScope")
+        ? { ...parsed.data.prefs, agentProjectScope: current.prefs.agentProjectScope }
+        : parsed.data.prefs;
+    let next = preset ? applyPermissionPreset(current.prefs, preset) : incomingPrefs;
     if (grant && (grant.scope !== "full" || !grant.capabilities.includes("admin"))) {
       const { byWorkspace, confirmedFullWorkspaces, ...policy } = next;
       const {
@@ -4839,9 +4849,7 @@ export function createApp(
     const canSeeProject = (pid: string): boolean => {
       if (g && !visibleProject(host, g, pid)) return false;
       if (ap) {
-        return repo
-          .workspaces()
-          .some((w) => w.projectId === pid && !w.archived && host.agentAccess.workspaceVisible(ap, w.id));
+        return host.agentAccess.projectVisible(ap, pid);
       }
       return true;
     };

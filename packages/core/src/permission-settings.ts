@@ -1,5 +1,6 @@
 // Host-owned Agent permission defaults, memory, and Full access confirmations.
 import { z } from "zod";
+import { AgentProjectScope } from "./agent-access.ts";
 import type { HostCompanionDefaults } from "./companion.ts";
 import { unscopeIdentifier } from "./identifiers.ts";
 import { PERMISSION_MODE_RANK, PermissionMode } from "./model.ts";
@@ -33,6 +34,7 @@ export const PermissionPrefs = z.strictObject({
   rememberFull: z.boolean(),
   rememberFromConversations: z.boolean(),
   autoDispatchPeers: z.boolean(),
+  agentProjectScope: AgentProjectScope.default("all_projects"),
   surfaceDefaults: z.strictObject({ plans: PermissionMode }),
   executorDefaults: z
     .record(PermissionScopeKey, PermissionMode)
@@ -76,6 +78,7 @@ export function defaultPermissionPrefs(): PermissionPrefs {
     rememberFull: true,
     rememberFromConversations: true,
     autoDispatchPeers: true,
+    agentProjectScope: "all_projects",
     surfaceDefaults: {
       plans: "ask",
     },
@@ -229,6 +232,7 @@ export function applyPermissionPreset(prefs: PermissionPrefs, preset: Permission
       defaultMode: "full",
       fullConfirm: "never",
       autoDispatchPeers: true,
+      agentProjectScope: "all_projects",
       rememberFull: true,
       surfaceDefaults: {
         plans: "full",
@@ -244,6 +248,7 @@ export function applyPermissionPreset(prefs: PermissionPrefs, preset: Permission
       defaultMode: "auto",
       fullConfirm: "once",
       autoDispatchPeers: true,
+      agentProjectScope: "all_projects",
       surfaceDefaults: {
         plans: "auto",
       },
@@ -257,6 +262,7 @@ export function applyPermissionPreset(prefs: PermissionPrefs, preset: Permission
     defaultMode: "ask",
     fullConfirm: "once",
     autoDispatchPeers: false,
+    agentProjectScope: "current_project",
     surfaceDefaults: {
       plans: "ask",
     },
@@ -288,6 +294,7 @@ export function detectPermissionPreset(
     prefs.defaultMode === "full" &&
     prefs.fullConfirm === "never" &&
     prefs.autoDispatchPeers &&
+    prefs.agentProjectScope === "all_projects" &&
     prefs.surfaceDefaults.plans === "full" &&
     (!companionDefaults ||
       (companionDefaults.permissionMode === "full" && companionDefaults.defaultWorkspacePolicy === "all_workspaces"))
@@ -297,6 +304,7 @@ export function detectPermissionPreset(
   if (
     prefs.defaultMode === "auto" &&
     prefs.autoDispatchPeers &&
+    prefs.agentProjectScope === "all_projects" &&
     prefs.surfaceDefaults.plans === "auto" &&
     (!companionDefaults ||
       (companionDefaults.permissionMode === "auto" && companionDefaults.defaultWorkspacePolicy === "all_workspaces"))
@@ -306,6 +314,7 @@ export function detectPermissionPreset(
   if (
     prefs.defaultMode === "ask" &&
     !prefs.autoDispatchPeers &&
+    prefs.agentProjectScope === "current_project" &&
     prefs.surfaceDefaults.plans === "ask" &&
     (!companionDefaults ||
       (companionDefaults.permissionMode === "ask" && companionDefaults.defaultWorkspacePolicy !== "all_workspaces"))
@@ -325,6 +334,7 @@ export function isPermissionPrefsCustomized(prefs: PermissionPrefs): boolean {
     prefs.rememberFull !== d.rememberFull ||
     prefs.rememberFromConversations !== d.rememberFromConversations ||
     prefs.autoDispatchPeers !== d.autoDispatchPeers ||
+    prefs.agentProjectScope !== d.agentProjectScope ||
     prefs.surfaceDefaults.plans !== d.surfaceDefaults.plans ||
     Object.keys(prefs.executorDefaults).length > 0 ||
     prefs.lastUsed !== null ||

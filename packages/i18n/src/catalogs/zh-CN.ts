@@ -3226,6 +3226,12 @@ export const zhCN = {
   "set.perm.preset.appliedSafe": "已切换为稳妥确认方案",
   "set.perm.preset.appliedSmooth": "已切换为日常顺畅方案",
   "set.perm.preset.appliedUnrestricted": "已开启全开畅行，新对话与 Companion 将无打断持续推进",
+  "set.perm.projectScope": "Agent 项目范围",
+  "set.perm.projectScopeCurrent": "仅当前项目",
+  "set.perm.projectScopeAll": "全部项目",
+  "set.perm.projectScopeAllSub":
+    "Agent 可管理非个人 Project、注册工作区并跨项目新建或委派 Agent。个人空间保持隔离，删除项目仍仅限人类操作。",
+  "set.perm.projectScopeCurrentSub": "Agent 仅限当前 Project 与同仓库兄弟 Worktree，禁止创建或操作其他 Project。",
   "set.perm.autoDispatchPeers": "跨 Host 自动派发",
   "set.perm.autoDispatchPeersSub":
     "新建非只读 Agent 时自动允许派发到已开启派发权限的在线 Peer Host，无需每次手动勾选。",

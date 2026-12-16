@@ -210,12 +210,15 @@ describe("permission preferences and scoped memory", () => {
     const def = defaultPermissionPrefs();
     expect(def.fullConfirm).toBe("once");
     expect(def.autoDispatchPeers).toBe(true);
+    expect(def.agentProjectScope).toBe("all_projects");
+    expect(isPermissionPrefsCustomized({ ...def, agentProjectScope: "current_project" })).toBe(true);
 
     const dirty = recordPermissionChoice(def, { mode: "ask", workspaceId: "ws-stale", origin: "draft", now: 10 });
     const full = applyPermissionPreset(dirty, "unrestricted");
     expect(full.defaultMode).toBe("full");
     expect(full.fullConfirm).toBe("never");
     expect(full.autoDispatchPeers).toBe(true);
+    expect(full.agentProjectScope).toBe("all_projects");
     expect(full.surfaceDefaults).toEqual({ plans: "full" });
     expect(full.byWorkspace).toEqual({});
     expect(presetCompanionDefaultsPatch("unrestricted")).toEqual({
@@ -225,14 +228,22 @@ describe("permission preferences and scoped memory", () => {
     expect(detectPermissionPreset(full, { permissionMode: "full", defaultWorkspacePolicy: "all_workspaces" })).toBe(
       "unrestricted",
     );
+    expect(
+      detectPermissionPreset(
+        { ...full, agentProjectScope: "current_project" },
+        { permissionMode: "full", defaultWorkspacePolicy: "all_workspaces" },
+      ),
+    ).toBeNull();
 
     const smooth = applyPermissionPreset(full, "smooth");
+    expect(smooth.agentProjectScope).toBe("all_projects");
     expect(detectPermissionPreset(smooth, { permissionMode: "auto", defaultWorkspacePolicy: "all_workspaces" })).toBe(
       "smooth",
     );
 
     const safe = applyPermissionPreset(smooth, "safe");
     expect(safe.autoDispatchPeers).toBe(false);
+    expect(safe.agentProjectScope).toBe("current_project");
     expect(detectPermissionPreset(safe, { permissionMode: "ask", defaultWorkspacePolicy: "readonly_all" })).toBe(
       "safe",
     );

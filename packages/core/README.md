@@ -48,7 +48,7 @@ The Host advertises supported offline TTS models in `LocalVoiceStatus.ttsModels`
 
 Pure domain rules, contract schemas (zod), identity and ownership model.
 
-`permission-settings.ts` defines Host Agent permission defaults, workspace memory, Full access confirmation state, and revisioned updates. The snapshot and event decoders carry those settings to consumers.
+`permission-settings.ts` defines Host Agent permission defaults (including `agentProjectScope`: `"all_projects"` by default and in `smooth`/`unrestricted`, or `"current_project"` in `safe`, exposed on `ActorContext.scope.projectScope` and `AgentAccessSummary.projectScope`), workspace memory, Full access confirmation state, and revisioned updates. The snapshot and event decoders carry those settings to consumers, and older stored settings omitting `agentProjectScope` default to `"all_projects"`.
 
 `HostWorktreeDiscoverySettings` defaults to live discovery and automatic registration of Git worktrees, including those with a detached HEAD. The Host uses these defaults for missing fields and preserves saved choices and ignored paths.
 

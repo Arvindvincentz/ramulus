@@ -3254,6 +3254,13 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSmooth": "원활한 일상 프리셋이 적용되었습니다",
   "set.perm.preset.appliedUnrestricted":
     "전체 자동 진행이 활성화되었습니다 — 새 세션과 Companion이 중단 없이 실행됩니다",
+  "set.perm.projectScope": "Agent 프로젝트 범위",
+  "set.perm.projectScopeCurrent": "현재 프로젝트만",
+  "set.perm.projectScopeAll": "모든 프로젝트",
+  "set.perm.projectScopeAllSub":
+    "Agent가 개인 프로젝트 외의 모든 프로젝트를 관리하고 워크스페이스를 등록하며 다른 프로젝트에 Agent를 생성·위임할 수 있습니다. 개인 공간은 격리되며 프로젝트 삭제는 사람만 가능합니다.",
+  "set.perm.projectScopeCurrentSub":
+    "Agent가 현재 프로젝트와 같은 저장소의 형제 Worktree로 제한되며 다른 프로젝트의 생성이나 조작은 차단됩니다.",
   "set.perm.autoDispatchPeers": "교차 Host 전달 자동 활성화",
   "set.perm.autoDispatchPeersSub":
     "읽기 전용이 아닌 새 Agent가 전달 권한이 있는 활성화된 피어 Host에 자동으로 위임할 수 있도록 허용합니다.",

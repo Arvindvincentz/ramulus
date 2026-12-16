@@ -3193,6 +3193,12 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSafe": "已套用「謹慎確認」方案",
   "set.perm.preset.appliedSmooth": "已套用「日常順暢」方案",
   "set.perm.preset.appliedUnrestricted": "已啟用「全開暢行」——新工作階段與 Companion 將不中斷持續執行",
+  "set.perm.projectScope": "Agent 專案範圍",
+  "set.perm.projectScopeCurrent": "僅目前專案",
+  "set.perm.projectScopeAll": "全部專案",
+  "set.perm.projectScopeAllSub":
+    "Agent 可管理非個人專案、註冊工作區並跨專案建立或委派 Agent。個人空間保持隔離，刪除專案仍僅限人工操作。",
+  "set.perm.projectScopeCurrentSub": "Agent 僅限目前專案與同儲存庫兄弟 Worktree，禁止建立或操作其他專案。",
   "set.perm.autoDispatchPeers": "自動啟用跨 Host 派發",
   "set.perm.autoDispatchPeersSub": "建立新的非唯讀 Agent 時，自動允許委派至已啟用且具備派發權限的 Peer Hosts。",
   "set.perm.advancedTitle": "進階與各介面覆寫",

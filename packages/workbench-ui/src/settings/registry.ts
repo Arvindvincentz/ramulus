@@ -1614,6 +1614,23 @@ export const SETTING_ITEMS: readonly SettingItemDef[] = [
     keywords: ["permission", "ask", "auto", "full", "默认权限"],
   },
   {
+    id: "perm.projectScope",
+    page: "permissions",
+    label: "set.perm.projectScope",
+    scope: "host",
+    keywords: [
+      "project",
+      "scope",
+      "cross-project",
+      "all projects",
+      "current project",
+      "项目范围",
+      "跨项目",
+      "全部项目",
+      "当前项目",
+    ],
+  },
+  {
     id: "perm.autoDispatchPeers",
     page: "permissions",
     label: "set.perm.autoDispatchPeers",

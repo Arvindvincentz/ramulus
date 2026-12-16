@@ -98,7 +98,15 @@ describe("Permissions settings tab, icon-only PermChip, and preference memory", 
         expect(within(defaultGroup).getByRole("radio", { name: /自动判断/, checked: true })).toBeTruthy(),
       );
 
-      // 2. Switch full-access confirm policy to 不再弹窗
+      // 2. Switch full-access confirm policy to 不再弹窗 & Agent project scope to 仅当前项目
+      const scopeSeg = within(dlg).getByRole("group", { name: "Agent 项目范围" });
+      expect(within(scopeSeg).getByRole("button", { name: "全部项目", pressed: true })).toBeTruthy();
+      fireEvent.click(within(scopeSeg).getByRole("button", { name: "仅当前项目" }));
+      await waitFor(() =>
+        expect(within(scopeSeg).getByRole("button", { name: "仅当前项目", pressed: true })).toBeTruthy(),
+      );
+      expect(app.store.getState().permissionSettings?.prefs.agentProjectScope).toBe("current_project");
+
       const confirmSeg = within(dlg).getByRole("group", { name: "切到「完全访问」时确认" });
       fireEvent.click(within(confirmSeg).getByRole("button", { name: "不再弹窗" }));
       await waitFor(() =>

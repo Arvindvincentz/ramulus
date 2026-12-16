@@ -3286,6 +3286,13 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSafe": "Applied Cautious preset",
   "set.perm.preset.appliedSmooth": "Applied Smooth daily preset",
   "set.perm.preset.appliedUnrestricted": "Full autopilot enabled — new sessions and Companion will run uninterrupted",
+  "set.perm.projectScope": "Agent project scope",
+  "set.perm.projectScopeCurrent": "Current project",
+  "set.perm.projectScopeAll": "All projects",
+  "set.perm.projectScopeAllSub":
+    "Agents can manage non-personal Projects, register workspaces, and spawn Agents across them. Personal stays isolated and deleting Projects remains human-only.",
+  "set.perm.projectScopeCurrentSub":
+    "Agents stay limited to their current Project and sibling worktrees. Creating or targeting other Projects is blocked.",
   "set.perm.autoDispatchPeers": "Auto-enable cross-Host dispatch",
   "set.perm.autoDispatchPeersSub":
     "Automatically allow new non-read-only Agents to delegate to enabled Peer Hosts with dispatch permission.",

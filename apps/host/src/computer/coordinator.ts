@@ -49,7 +49,11 @@ import {
   type RuntimeSessionOwnerKind,
   resolveCompanionWorkspaceAccess,
 } from "@ramulus/core";
-import type { AgentPrincipal } from "../application/agents/access.ts";
+import {
+  type AgentPrincipal,
+  isAgentDomainFenced,
+  isAgentWorkspaceVisibleInScope,
+} from "../application/agents/access.ts";
 import type { CommandStore } from "../application/ports.ts";
 import { computerPermissionsGuidance } from "../extensions/computer.ts";
 import { CachedFetcher } from "../util/cached-fetcher.ts";
@@ -187,6 +191,7 @@ export interface ComputerCoordinatorOptions {
   dataDir?: string | null | undefined;
   platform?: NodeJS.Platform;
   arch?: string;
+  isAgentWorkspaceVisible?: (principal: AgentPrincipal, workspaceId: string) => boolean;
   now?: () => number;
   ensureDaemon?: (signal?: AbortSignal) => Promise<boolean>;
   probeFallback?: (
@@ -398,6 +403,7 @@ export class ComputerCoordinator {
   private readonly ensureDaemon: ComputerCoordinatorOptions["ensureDaemon"];
   private readonly probeFallback: ComputerCoordinatorOptions["probeFallback"];
   private readonly onAgentActivity: ComputerCoordinatorOptions["onAgentActivity"];
+  private readonly isAgentWorkspaceVisibleFn: ((principal: AgentPrincipal, workspaceId: string) => boolean) | undefined;
   private readonly probeCache: CachedFetcher<string, ProbeFallbackResult>;
   private readonly targetsCache: CachedFetcher<string, ComputerTarget[]>;
   private readonly permissionsCache: CachedFetcher<string, DaemonPermissionsStatus>;
@@ -656,6 +662,7 @@ export class ComputerCoordinator {
     this.ensureDaemon = options.ensureDaemon;
     this.probeFallback = options.probeFallback;
     this.onAgentActivity = options.onAgentActivity;
+    this.isAgentWorkspaceVisibleFn = options.isAgentWorkspaceVisible;
     const repoDbName = (options.repo as { db?: { name?: unknown } }).db?.name;
     const resolvedDataDir =
       options.dataDir !== undefined
@@ -4575,14 +4582,8 @@ export class ComputerCoordinator {
     return grant.capabilities.includes("computer");
   }
 
-  private isDomainFenced(p: AgentPrincipal): boolean {
-    if (!p.scopeFence) return false;
-    if (p.scopeFence.kind === "spec" && p.scopeFence.allowCodeWrite) return false;
-    return true;
-  }
-
   private agentCanObserve(p: AgentPrincipal): boolean {
-    return !this.isDomainFenced(p) && this.getSettings().safety.scopeMode !== "disabled";
+    return !isAgentDomainFenced(p.scopeFence) && this.getSettings().safety.scopeMode !== "disabled";
   }
 
   private agentCanAct(p: AgentPrincipal): boolean {
@@ -4725,19 +4726,22 @@ export class ComputerCoordinator {
 
   private agentWorkspaceVisible(p: AgentPrincipal, workspaceId: string | null | undefined): boolean {
     if (!workspaceId) return false;
-    if (workspaceId === p.workspaceId) return true;
-    if (this.isDomainFenced(p)) return false;
-    const ws = this.repo.workspace(workspaceId);
-    if (!ws) return false;
-    const ownWs = this.repo.workspace(p.workspaceId);
-    if (ownWs?.git?.gitCommonDir && ws.git?.gitCommonDir && ownWs.git.gitCommonDir === ws.git.gitCommonDir) {
-      return true;
-    }
-    if (!ws.archived && ws.projectId === p.projectId) {
-      const project = this.repo.project(ws.projectId);
-      if (project && !project.personal) return true;
-    }
-    return false;
+    if (this.isAgentWorkspaceVisibleFn) return this.isAgentWorkspaceVisibleFn(p, workspaceId);
+    const scope = this.repo.permissionSettings?.().prefs.agentProjectScope ?? "all_projects";
+    return isAgentWorkspaceVisibleInScope(
+      {
+        workspace: (id) => {
+          const ws = this.repo.workspace(id);
+          return ws
+            ? { projectId: ws.projectId, gitCommonDir: ws.git?.gitCommonDir ?? null, archived: ws.archived }
+            : null;
+        },
+        projectPersonal: (projectId) => this.repo.project(projectId)?.personal ?? null,
+      },
+      p,
+      workspaceId,
+      scope,
+    );
   }
 
   private assertSessionVisible(session: ComputerSession, actor: ComputerActor): void {

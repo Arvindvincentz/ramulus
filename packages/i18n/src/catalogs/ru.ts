@@ -3356,6 +3356,13 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSmooth": "Применён профиль «Сбалансированный»",
   "set.perm.preset.appliedUnrestricted":
     "Полный автопилот включён — новые сеансы и Companion будут работать без прерываний",
+  "set.perm.projectScope": "Область проектов Агента",
+  "set.perm.projectScopeCurrent": "Текущий проект",
+  "set.perm.projectScopeAll": "Все проекты",
+  "set.perm.projectScopeAllSub":
+    "Агенты могут управлять неличными проектами, регистрировать рабочие области и запускать Агентов в других проектах. Личный проект изолирован, а удаление проектов доступно только человеку.",
+  "set.perm.projectScopeCurrentSub":
+    "Агенты ограничены текущим проектом и соседними worktree. Создание и изменение других проектов заблокированы.",
   "set.perm.autoDispatchPeers": "Автораспределение между Host",
   "set.perm.autoDispatchPeersSub":
     "Автоматически разрешать новым Агентам (кроме режима чтения) делегировать задачи доступным Peer Host с правом распределения.",

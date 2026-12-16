@@ -3354,6 +3354,13 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.perm.preset.appliedSmooth": "Préréglage Quotidien fluide appliqué",
   "set.perm.preset.appliedUnrestricted":
     "Pilote automatique complet activé — les nouvelles sessions et Companion s’exécuteront sans interruption",
+  "set.perm.projectScope": "Portée des projets pour les Agents",
+  "set.perm.projectScopeCurrent": "Projet actuel",
+  "set.perm.projectScopeAll": "Tous les projets",
+  "set.perm.projectScopeAllSub":
+    "Les Agents peuvent gérer les projets non personnels, enregistrer des espaces de travail et lancer des Agents dans d’autres projets. Personnel reste isolé et la suppression de projet reste réservée aux humains.",
+  "set.perm.projectScopeCurrentSub":
+    "Les Agents restent limités à leur projet actuel et aux worktrees frères. Créer ou cibler d’autres projets est bloqué.",
   "set.perm.autoDispatchPeers": "Activer automatiquement la délégation inter-Host",
   "set.perm.autoDispatchPeersSub":
     "Autoriser automatiquement les nouveaux Agents non en lecture seule à déléguer aux Hosts pairs activés disposant du droit de répartition.",

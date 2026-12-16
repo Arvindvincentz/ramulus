@@ -12,6 +12,7 @@ import {
   type ConversationSearchResponse,
   type DeviceCapability,
   type DeviceGrant,
+  defaultPermissionPrefs,
   deviceProofPayload,
   type HistoryExportResult,
   type HistoryIndexStatus,
@@ -1383,7 +1384,10 @@ describe("M3 Host History & Full-Stack Search", () => {
       ],
     });
 
-    // AgentPrincipal for agentA is dynamically scoped to Workspace A (not Workspace B).
+    // Restrict Agent project scope to current_project so agentA is isolated to Workspace A (not Workspace B).
+    h.host.repo.write(() =>
+      h.host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "current_project" }),
+    );
     const agentHeaders = h.createAgentHeaders(agentA.id);
 
     // Issue DeviceGrant scoped ONLY to Workspace A (read only, then read+operate)
@@ -1439,6 +1443,15 @@ describe("M3 Host History & Full-Stack Search", () => {
     expect((await h.get(`${HistoryRoutes.agentSearch(agentB.id)}?q=SHARED_KEYWORD`, agentHeaders)).status).toBe(403);
     expect((await h.get(HistoryRoutes.agentById(agentB.id), deviceReadOnly.headers)).status).toBe(404);
     expect((await h.get(HistoryRoutes.agentById(agentB.id), agentHeaders)).status).toBe(404);
+
+    // 5b. Switching back to all_projects restores cross-project history visibility for non-personal projects
+    h.host.repo.write(() =>
+      h.host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "all_projects" }),
+    );
+    const agListAll = (await (
+      await h.get(HistoryRoutes.historySessions, agentHeaders)
+    ).json()) as HistorySessionsResponse;
+    expect(agListAll.items.some((s) => s.agentId === agentB.id)).toBe(true);
 
     // 6. agent.archiveBatch authorization for DeviceGrant
     const noConfigRes = await h.post(

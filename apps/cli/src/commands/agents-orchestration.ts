@@ -1011,7 +1011,11 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
         type: "string",
         description: "Optional bound Computer session ID (sets computer Co-Pilot context)",
       },
-      { name: "parent", type: "string", description: "Optional same-workspace parent Agent ID" },
+      {
+        name: "parent",
+        type: "string",
+        description: "Optional same-workspace parent Agent ID (omit or use agent delegate across workspaces/projects)",
+      },
       { name: "allow-peer", type: "string[]", description: "Host ID this Agent may dispatch to (operator only)" },
       { name: "fast", type: "boolean", description: "Enable fast mode if supported by executor" },
       {
@@ -1608,7 +1612,7 @@ export function registerAgentOrchestrationCommands(registry: CommandRegistry): v
   registry.register({
     family: "agent",
     subcommand: "delegate",
-    summary: "Delegate a bounded task to a same-Workspace, sibling-Worktree, or cross-Host Agent",
+    summary: "Delegate a bounded task to a same-Workspace, sibling-Worktree, cross-Project, or cross-Host Agent",
     usage:
       "ramulus agent delegate --workspace <targetWs> --title <t> --objective <obj> [--executor <exec>] [--profile <role>] [--suite <name>] [--coordination <id>] [--model <id>] [--effort <lvl>] [--permission <ask|auto|full>] [--target-host <peer>] [--gate auto|human|coordinator]",
     flags: [

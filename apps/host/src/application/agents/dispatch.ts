@@ -88,7 +88,10 @@ export function prepareWork({ repo, executors, runtime }: DispatchContext, comma
         throw new CommandError("parent_interrupted", "Parent Agent stop was requested; cannot launch child Agent");
       }
       if (parent.workspaceId !== workspaceId) {
-        throw new CommandError("invalid", "Child Agent must be in the same workspace as its parent");
+        throw new CommandError(
+          "invalid",
+          "Child Agent with parentId must be in the same workspace as its parent; omit parentId or use agent.delegate for cross-workspace or cross-project dispatch",
+        );
       }
     }
     if (command.carriedContext) {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentContextDetail, Command, Routes } from "@ramulus/core";
+import { AgentContextDetail, Command, defaultPermissionPrefs, Routes } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { z } from "zod";
 import { createHost } from "../../host.ts";
@@ -442,8 +442,11 @@ describe("AgentContextDetail service & GET /api/agents/:id/context-detail", () =
     const missingRes = await appFetch(Routes.agentContextDetail("a-does-not-exist"), { headers: auth });
     expect(missingRes.status).toBe(404);
 
-    // Negative boundary 2: out-of-scope Ramulus-Agent token from workspace B -> 403 agent_scope_forbidden
+    // Negative boundary 2: out-of-scope Ramulus-Agent token from workspace B -> 403 under current_project, 200 under all_projects
     const agentBToken = host.agentAccess.issueSessionToken(agentBId);
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "current_project" }),
+    );
     const forbiddenRes = await appFetch(Routes.agentContextDetail(agentAId), {
       headers: { Authorization: `Ramulus-Agent ${agentBToken}` },
     });
@@ -451,6 +454,14 @@ describe("AgentContextDetail service & GET /api/agents/:id/context-detail", () =
     const forbiddenBody = (await forbiddenRes.json()) as { error?: { code?: string } | string };
     const errCode = typeof forbiddenBody.error === "string" ? forbiddenBody.error : forbiddenBody.error?.code;
     expect(errCode).toBe("agent_scope_forbidden");
+
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "all_projects" }),
+    );
+    const crossAllowedRes = await appFetch(Routes.agentContextDetail(agentAId), {
+      headers: { Authorization: `Ramulus-Agent ${agentBToken}` },
+    });
+    expect(crossAllowedRes.status).toBe(200);
 
     // Same-workspace Ramulus-Agent token -> 200
     const agentAToken = host.agentAccess.issueSessionToken(agentAId);

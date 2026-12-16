@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   DEFAULT_HOST_WORKTREE_DISCOVERY_SETTINGS,
   type DeviceGrant,
+  defaultPermissionPrefs,
   type WorktreeDiscoverySnapshot,
 } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -496,7 +497,10 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
     const agentPutBody = (await agentPutSettings.json()) as { error?: { code?: string } };
     expect(agentPutBody.error?.code).toBe("agent_scope_forbidden");
 
-    // Agent CAN read scoped GET /api/worktrees/discovery (sees project1, NOT project2)
+    // Under current_project, Agent sees only project1; under all_projects (default), it sees both non-personal projects.
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "current_project" }),
+    );
     const agentGet = await app.request(
       "http://127.0.0.1/api/worktrees/discovery",
       {
@@ -507,5 +511,19 @@ describe("WorktreeDiscoveryService, HTTP ETag 304, live fs.watch, rules, persist
     expect(agentGet.status).toBe(200);
     const agentSnap = (await agentGet.json()) as WorktreeDiscoverySnapshot;
     expect(agentSnap.projects.map((p) => p.projectId)).toEqual([project1]);
+
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "all_projects" }),
+    );
+    const agentGetAll = await app.request(
+      "http://127.0.0.1/api/worktrees/discovery",
+      {
+        headers: { authorization: `Ramulus-Agent ${agentToken}` },
+      },
+      loopbackEnv,
+    );
+    expect(agentGetAll.status).toBe(200);
+    const agentSnapAll = (await agentGetAll.json()) as WorktreeDiscoverySnapshot;
+    expect(new Set(agentSnapAll.projects.map((p) => p.projectId))).toEqual(new Set([project1, project2]));
   });
 });

@@ -59,7 +59,11 @@ import {
   resolveCompanionWorkspaceAccess,
 } from "@ramulus/core";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
-import type { AgentPrincipal } from "../application/agents/access.ts";
+import {
+  type AgentPrincipal,
+  isAgentDomainFenced,
+  isAgentWorkspaceVisibleInScope,
+} from "../application/agents/access.ts";
 import type { CommandStore } from "../application/ports.ts";
 import { newId } from "../util/ids.ts";
 import { DevServerDiscovery } from "./dev-servers.ts";
@@ -124,6 +128,7 @@ export interface BrowserCoordinatorOptions {
   desktopBridge?: BrowserDriver | null;
   headlessDriver?: BrowserDriver | null;
   excludeServerPorts?: () => ReadonlySet<number>;
+  isAgentWorkspaceVisible?: (principal: AgentPrincipal, workspaceId: string) => boolean;
   now?: () => number;
 }
 
@@ -256,6 +261,7 @@ export class BrowserCoordinator {
   private readonly desktopBridge: BrowserDriver;
   private readonly headlessDriver: BrowserDriver;
   private readonly devServers: DevServerDiscovery;
+  private readonly isAgentWorkspaceVisibleFn: ((principal: AgentPrincipal, workspaceId: string) => boolean) | undefined;
 
   private readonly leases = new Map<string, ActiveBrowserLease>();
   private readonly activeBackends = new Map<string, BrowserDriver>();
@@ -284,6 +290,7 @@ export class BrowserCoordinator {
     this.devServers = new DevServerDiscovery({
       ...(options.excludeServerPorts ? { excludePorts: options.excludeServerPorts } : {}),
     });
+    this.isAgentWorkspaceVisibleFn = options.isAgentWorkspaceVisible;
     if (this.headlessDriver instanceof HeadlessCdpDriver) {
       this.lastHeadlessReady = this.headlessDriver.executablePath() !== null;
     }
@@ -2466,32 +2473,29 @@ export class BrowserCoordinator {
     }
   }
 
-  private isDomainFenced(p: AgentPrincipal): boolean {
-    if (!p.scopeFence) return false;
-    if (p.scopeFence.kind === "spec" && p.scopeFence.allowCodeWrite) return false;
-    return true;
-  }
-
   private agentCanAct(p: AgentPrincipal): boolean {
     if (p.readOnly) return false;
-    return !this.isDomainFenced(p);
+    return !isAgentDomainFenced(p.scopeFence);
   }
 
   private agentWorkspaceVisible(p: AgentPrincipal, workspaceId: string | null | undefined): boolean {
     if (!workspaceId) return false;
-    if (workspaceId === p.workspaceId) return true;
-    if (this.isDomainFenced(p)) return false;
-    const ws = this.repo.workspace(workspaceId);
-    if (!ws) return false;
-    const ownWs = this.repo.workspace(p.workspaceId);
-    if (ownWs?.git?.gitCommonDir && ws.git?.gitCommonDir && ownWs.git.gitCommonDir === ws.git.gitCommonDir) {
-      return true;
-    }
-    if (!ws.archived && ws.projectId === p.projectId) {
-      const project = this.repo.project(ws.projectId);
-      if (project && !project.personal) return true;
-    }
-    return false;
+    if (this.isAgentWorkspaceVisibleFn) return this.isAgentWorkspaceVisibleFn(p, workspaceId);
+    const scope = this.repo.permissionSettings?.().prefs.agentProjectScope ?? "all_projects";
+    return isAgentWorkspaceVisibleInScope(
+      {
+        workspace: (id) => {
+          const ws = this.repo.workspace(id);
+          return ws
+            ? { projectId: ws.projectId, gitCommonDir: ws.git?.gitCommonDir ?? null, archived: ws.archived }
+            : null;
+        },
+        projectPersonal: (projectId) => this.repo.project(projectId)?.personal ?? null,
+      },
+      p,
+      workspaceId,
+      scope,
+    );
   }
 
   private companionWorkspaceVisible(p: CompanionTokenPrincipal, workspaceId: string | null | undefined): boolean {

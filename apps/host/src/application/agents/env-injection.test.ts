@@ -13,6 +13,7 @@ import {
   Command,
   type ComputerSession,
   ComputerSettings,
+  defaultPermissionPrefs,
   type PeerHostSummary,
   type Schedule,
   type Spec,
@@ -577,6 +578,10 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     });
     expect(otherRes.status).toBe("accepted");
     const otherPrincipal = host.agentAccess.principalForAgent(otherRes.result!.agentId!)!;
+    // Under current_project scope, the Personal agent cannot see the project's Computer session.
+    host.repo.write(() =>
+      host.repo.savePermissionSettings({ ...defaultPermissionPrefs(), agentProjectScope: "current_project" }),
+    );
     expect(
       host.computer.listSessions({
         kind: "agent",
