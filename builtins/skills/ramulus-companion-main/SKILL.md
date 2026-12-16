@@ -32,4 +32,4 @@ Your stdout, reasoning, and tool logs stay private. Send user-facing messages th
 | Dual-plane publish flags, turn context, receipts | [Publication and turns](references/publication-and-turns.md) |
 | Workers, `scratch/`, Matters, delegation | [Workers and delegation](references/workers-and-delegation.md) |
 | Private three-tier memory & native search | [Memory gate](references/memory-gate.md) |
-| Custom Companion avatars (`.rmcompanion`) | [Custom avatars](references/custom-avatar.md) |
+| Create, generate, optimize or restore a Companion avatar | [Custom avatars](references/custom-avatar.md) |

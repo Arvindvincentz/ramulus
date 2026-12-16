@@ -747,6 +747,8 @@ export type CompanionAvatarUploadPayload =
     }
   | {
       kind: CompanionCustomAvatarKind;
+      /** Reuse only this Companion's active single-image source for a new foreground. */
+      sourceAssetId?: string;
       label?: string;
       frameMode?: CompanionAvatarFrameMode;
       crop?: Partial<CompanionAvatarCrop>;
@@ -3156,6 +3158,7 @@ export function createHostClient(options: HostClientOptions): HostClient {
 
         const meta = {
           kind: payload.kind,
+          ...(payload.sourceAssetId !== undefined ? { sourceAssetId: payload.sourceAssetId } : {}),
           ...(payload.label !== undefined ? { label: payload.label } : {}),
           ...(payload.frameMode !== undefined ? { frameMode: payload.frameMode } : {}),
           ...(payload.crop !== undefined ? { crop: payload.crop } : {}),

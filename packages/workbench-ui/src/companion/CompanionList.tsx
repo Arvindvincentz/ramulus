@@ -14,6 +14,7 @@ import { SidebarFilter } from "../shell/TreeRow.tsx";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { openCompanionCreateWizard } from "./CompanionCreateWizard.tsx";
+import { useLiveCompanionPose } from "./companion-motion.ts";
 import { type CompanionDisplayStatus, resolveCompanionDisplayStatus } from "./display-status.ts";
 import { openCompanionViewTab } from "./keys.ts";
 import {
@@ -336,6 +337,10 @@ function CompanionPinTile({
   const t = useT();
   const locale = useLocale();
   const status = useCompanionStatus(companion);
+  const turns = useCompanionSlice(active ? companion.companionId : null, (state) =>
+    active ? state.companionTurns?.[companion.companionId] : undefined,
+  );
+  const pose = useLiveCompanionPose(companion.companionId, status.pose, turns ?? []);
   const open = useCompanionOpener(onNavigate);
   const { setPrimary, pauseCompanion, resumeCompanion, resetSession, markRead, deleteCompanion } =
     useCompanionActions();
@@ -399,7 +404,14 @@ function CompanionPinTile({
         }}
       >
         <span className={`companion-pin-face${status.live ? " is-live" : ""}`} data-tone={status.tone}>
-          <CompanionAvatar appearance={companion.appearance} state={status.pose} size={52} />
+          <CompanionAvatar
+            companionId={companion.companionId}
+            followWork
+            motion={active ? "hero" : "calm"}
+            appearance={companion.appearance}
+            state={active ? pose : status.pose}
+            size={52}
+          />
           <span className="companion-pin-corner-star" aria-hidden="true">
             <PinStarIcon filled size={10} />
           </span>

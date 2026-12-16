@@ -13,10 +13,12 @@
   },
   "dependencies": {
     "@ramulus/client": "workspace:*",
+    "@ramulus/companion": "workspace:*",
     "@ramulus/core": "workspace:*",
     "@ramulus/host-service": "workspace:*",
     "@ramulus/i18n": "workspace:*",
     "@ramulus/profile": "workspace:*",
+    "fflate": "catalog:",
     "zod": "catalog:"
   }
 }

@@ -2,7 +2,6 @@
 // crisp static thumbnail generation, and safe compression for Custom Companion Avatars.
 
 import { MAX_AVATAR_FILE_BYTES } from "@ramulus/companion";
-import type { CompanionAvatarCrop, CompanionAvatarFrameMode } from "@ramulus/core";
 
 export interface ProbedAvatarImage {
   width: number;
@@ -127,7 +126,7 @@ export async function prepareAvatarSlotBlob(
     (opts?.preserveSpriteSheet && file.size <= MAX_AVATAR_FILE_BYTES)
   ) {
     if (file.size > MAX_AVATAR_FILE_BYTES) {
-      throw new Error("Image exceeds 2 MiB file limit");
+      throw new RangeError("Image exceeds 2 MiB file limit");
     }
     return { blob: file, probed };
   }
@@ -155,66 +154,23 @@ export async function prepareAvatarSlotBlob(
       : await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   const chosen = png && png.size <= MAX_AVATAR_FILE_BYTES ? png : file;
   if (chosen.size > MAX_AVATAR_FILE_BYTES) {
-    throw new Error("Image exceeds 2 MiB file limit after compression");
+    throw new RangeError("Image exceeds 2 MiB file limit after compression");
   }
   return { blob: chosen, probed };
 }
 
-/** Generates a crisp 96×104 static WebP/PNG thumbnail for compact chrome surfaces (rail/list/bubbles). */
-export async function generateStaticAvatarThumb(
-  img: HTMLImageElement,
-  opts?: { frameMode?: CompanionAvatarFrameMode; crop?: Partial<CompanionAvatarCrop> },
-): Promise<Blob | null> {
+/** A new frame can reuse the thumbnail without cropping an already masked image. */
+export async function generateStaticAvatarThumb(img: HTMLImageElement): Promise<Blob | null> {
   try {
-    const w = 96;
-    const h = 104;
+    const scale = Math.min(1, 160 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-
-    const frameMode = opts?.frameMode ?? "cutout";
-    const scale = opts?.crop?.scale ?? 1;
-    const ox = ((opts?.crop?.offsetX ?? 0) / 100) * w;
-    const oy = ((opts?.crop?.offsetY ?? 0) / 100) * h;
-
-    ctx.save();
-    if (frameMode === "medallion") {
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, 42, 0, Math.PI * 2);
-      ctx.clip();
-    } else if (frameMode === "squircle") {
-      const r = 24;
-      const x = 6;
-      const y = 10;
-      const bw = 84;
-      const bh = 84;
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + bw - r, y);
-      ctx.quadraticCurveTo(x + bw, y, x + bw, y + r);
-      ctx.lineTo(x + bw, y + bh - r);
-      ctx.quadraticCurveTo(x + bw, y + bh, x + bw - r, y + bh);
-      ctx.lineTo(x + r, y + bh);
-      ctx.quadraticCurveTo(x, y + bh, x, y + bh - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
-      ctx.clip();
-    }
-
-    const fit =
-      frameMode === "cutout"
-        ? Math.min(w / Math.max(1, img.naturalWidth), h / Math.max(1, img.naturalHeight))
-        : Math.max(w / Math.max(1, img.naturalWidth), h / Math.max(1, img.naturalHeight));
-    const dw = img.naturalWidth * fit * scale;
-    const dh = img.naturalHeight * fit * scale;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, (w - dw) / 2 + ox, (h - dh) / 2 + oy, dw, dh);
-    ctx.restore();
-
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const webp = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.86));
     if (webp) return webp;
     return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));

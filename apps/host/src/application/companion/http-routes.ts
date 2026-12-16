@@ -532,6 +532,7 @@ export function registerCompanionRoutes<E extends { Variables: Record<string, un
 
   const AvatarUploadMetaSchema = z.object({
     kind: CompanionCustomAvatarKind.default("still"),
+    sourceAssetId: z.string().min(1).max(80).optional(),
     label: z.string().trim().max(64).optional(),
     frameMode: CompanionAvatarFrameMode.optional(),
     crop: CompanionAvatarCrop.partial().optional(),
@@ -589,6 +590,19 @@ export function registerCompanionRoutes<E extends { Variables: Record<string, un
       if (companion.status === "archived") {
         return fail(c, 400, "archived", "Companion is archived");
       }
+      const ingest = (
+        meta: z.infer<typeof AvatarUploadMetaSchema>,
+        files: Record<string, { bytes: Buffer; mime?: string; name?: string }>,
+      ) => {
+        const { sourceAssetId, ...input } = meta;
+        if (sourceAssetId)
+          return companionService.avatars.ingestSubjectThumb(
+            companionService.registry.requireCompanion(companionId).appearance.customAvatar,
+            sourceAssetId,
+            { ...input, files },
+          );
+        return companionService.avatars.ingestUpload({ ...input, files });
+      };
       const ct = c.req.header("content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 
       if (ct === "application/zip" || ct === "application/octet-stream" || ct === "application/x-ramulus-companion") {
@@ -637,20 +651,7 @@ export function registerCompanionRoutes<E extends { Variables: Record<string, un
             ...(name ? { name } : {}),
           };
         }
-        const { customAvatar } = companionService.avatars.ingestUpload({
-          kind: metaParsed.kind,
-          label: metaParsed.label,
-          frameMode: metaParsed.frameMode,
-          crop: metaParsed.crop,
-          motionStyle: metaParsed.motionStyle,
-          dominantGlow: metaParsed.dominantGlow,
-          showEffects: metaParsed.showEffects,
-          allowAccessories: metaParsed.allowAccessories,
-          spriteSheet: metaParsed.spriteSheet,
-          pivots: metaParsed.pivots,
-          patLines: metaParsed.patLines,
-          files,
-        });
+        const { customAvatar } = ingest(metaParsed, files);
         c.header("cache-control", "no-store");
         return c.json({ kind: "custom", customAvatar }, 201);
       }
@@ -676,20 +677,7 @@ export function registerCompanionRoutes<E extends { Variables: Record<string, un
           ...(f.name ? { name: f.name } : {}),
         };
       }
-      const { customAvatar } = companionService.avatars.ingestUpload({
-        kind: data.kind,
-        label: data.label,
-        frameMode: data.frameMode,
-        crop: data.crop,
-        motionStyle: data.motionStyle,
-        dominantGlow: data.dominantGlow,
-        showEffects: data.showEffects,
-        allowAccessories: data.allowAccessories,
-        spriteSheet: data.spriteSheet,
-        pivots: data.pivots,
-        patLines: data.patLines,
-        files,
-      });
+      const { customAvatar } = ingest(data, files);
       c.header("cache-control", "no-store");
       return c.json({ kind: "custom", customAvatar }, 201);
     } catch (err) {

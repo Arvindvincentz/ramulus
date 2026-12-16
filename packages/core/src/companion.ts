@@ -42,7 +42,45 @@ export type CompanionAvatarFrameMode = z.infer<typeof CompanionAvatarFrameMode>;
 export const CompanionCustomAvatarKind = z.enum(["still", "stickers", "spritesheet", "layered_svg"]);
 export type CompanionCustomAvatarKind = z.infer<typeof CompanionCustomAvatarKind>;
 
+/** The original v1 frameMode remains readable by clients predating masks. */
+export const CompanionAvatarStyle = z.enum(["circle", "square", "blend", "subject", "original"]);
+export type CompanionAvatarStyle = z.infer<typeof CompanionAvatarStyle>;
+
+export const DEFAULT_COMPANION_AVATAR_STYLE = "subject" as const;
+
+const PortraitPoint = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 export const CompanionAvatarCrop = z.object({
+  mask: z.enum(["blend", "subject"]).optional(),
+  /** Normalized, uncropped image coordinates. A manual contour wins over the seed. */
+  focus: PortraitPoint.optional(),
+  outline: z
+    .array(PortraitPoint)
+    .min(3)
+    .max(128)
+    .refine((points) => {
+      const area = points.reduce((sum, [x, y], i) => {
+        const next = points[(i + 1) % points.length];
+        return next ? sum + x * next[1] - y * next[0] : sum;
+      }, 0);
+      return Math.abs(area) > 0.001;
+    }, "Select a non-empty subject")
+    .optional(),
+  /** New thumbnails retain the source aspect ratio and can be reframed. */
+  sourceThumb: z.literal(true).optional(),
+  /** Optional transparent, centered rendition in the v1 thumb slot. The original
+   * remains in idle. Rect maps the original into the unit preview square. */
+  subjectThumb: z
+    .object({
+      version: z.literal(1),
+      selection: z.string().regex(/^[0-9a-f]{8}$/),
+      rect: z.tuple([
+        z.number().min(-4).max(1),
+        z.number().min(-4).max(1),
+        z.number().positive().max(4),
+        z.number().positive().max(4),
+      ]),
+    })
+    .optional(),
   scale: z.number().min(0.5).max(2.2).default(1),
   offsetX: z.number().min(-50).max(50).default(0),
   offsetY: z.number().min(-50).max(50).default(0),
@@ -68,6 +106,8 @@ export type CompanionSpriteSheetSpec = z.infer<typeof CompanionSpriteSheetSpec>;
 const PivotPair = z.tuple([z.number().min(0).max(192), z.number().min(0).max(208)]);
 
 export const CompanionLayeredSvgPivots = z.object({
+  /** Pupil centers in the uncropped still image, normalized independently by width and height. */
+  portraitEyes: z.tuple([PortraitPoint, PortraitPoint]).optional(),
   head: PivotPair.optional(),
   ears: PivotPair.optional(),
   tail: PivotPair.optional(),
@@ -125,6 +165,7 @@ export const CompanionAvatarPackManifest = z.object({
       customCoatColor: HEX_COLOR.nullable().default(null),
       customAccentColor: HEX_COLOR.nullable().optional(),
       customEyeColor: HEX_COLOR.nullable().optional(),
+      frameStyle: CompanionAvatarStyle.optional(),
       eyeStyle: CompanionEyeStyle.optional(),
       motionStyle: CompanionAvatarMotionStyle.optional(),
     })
@@ -155,6 +196,8 @@ export const CompanionAppearance = z.object({
   customAccentColor: HEX_COLOR.nullable().optional(),
   /** Optional hex color override (#rrggbb) applied to eye ink. */
   customEyeColor: HEX_COLOR.nullable().optional(),
+  /** Presentation for presets and legacy inline portraits. */
+  frameStyle: CompanionAvatarStyle.optional(),
   /** Optional facial eye expression style for built-in layered puppets. */
   eyeStyle: CompanionEyeStyle.optional(),
   /** Motion temperament for living figurine physics (defaults to poised ceramic rhythm). */

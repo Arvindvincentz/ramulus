@@ -4,8 +4,11 @@
 // - L3+: Visual Sprite Sheet Grid Slicer (2x2 / 3x2 / 4x2 / 8x11 legacy / custom cols×rows + per-pose row & FPS mapping)
 // - L4: `.rmcompanion` pack import/export, `ramulus-companion:v1:...` share codes, and Agent Co-Creation brief launcher
 
+import { HostRequestError } from "@ramulus/client";
 import {
   type AgentAvatarCraftStyle,
+  avatarFrame,
+  avatarStyle,
   buildAgentAvatarPrompt,
   type CompanionLocale,
   decodeCompanionShareCode,
@@ -22,6 +25,7 @@ import type {
   CompanionSpriteRowSpec,
   CompanionSpriteSheetSpec,
 } from "@ramulus/core";
+import { DEFAULT_COMPANION_AVATAR_STYLE } from "@ramulus/core";
 import {
   type ChangeEvent,
   type CSSProperties,
@@ -38,7 +42,15 @@ import { Icon } from "../icons.tsx";
 import { copyClientText, saveClientFile } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
+import { Disclosure } from "../ui/Disclosure.tsx";
+import { AvatarFrames, SubjectEditor } from "./AvatarFrames.tsx";
+import { CompanionAvatar } from "./CompanionAvatar.tsx";
+import { useCompanionAvatarAssetUrls, warmUploadedPortrait } from "./companion-avatar-assets.ts";
 import { generateStaticAvatarThumb, prepareAvatarSlotBlob } from "./companion-image-tools.ts";
+import { PortraitGazeEditor } from "./PortraitGazeEditor.tsx";
+import type { PortraitEyes } from "./portrait-depth.ts";
+import { canModelPortrait, forgetPortrait } from "./portrait-model.ts";
+import { bakeSubject, preparedSubject, useSubjectMask } from "./portrait-subject.ts";
 
 export interface CustomAvatarLivePreview {
   customAvatar: CompanionCustomAvatar;
@@ -50,10 +62,11 @@ export interface CustomAvatarWorkshopProps {
   companionName: string;
   locale: CompanionLocale;
   appearance: CompanionAppearance;
+  livePreview?: CustomAvatarLivePreview | null;
   previewPose: CompanionPoseState;
   onSelectPose: (pose: CompanionPoseState) => void;
   onPreviewChange: (preview: CustomAvatarLivePreview | null) => void;
-  onApplyCustomAvatar: (customAvatar: CompanionCustomAvatar) => Promise<void>;
+  onApplyCustomAvatar: (customAvatar: CompanionCustomAvatar) => Promise<boolean>;
   onApplyParametricPatch: (patch: Partial<CompanionAppearance>) => Promise<void>;
   onClearCustom: () => Promise<void>;
   onCraftWithCompanion: (prompt: string) => void;
@@ -100,18 +113,18 @@ const SHEET_STATE_KEYS: readonly {
   { pose: "sleeping", labelKey: "companion.studio.pose.sleeping" },
 ];
 
-const FRAME_MODES: readonly { id: CompanionAvatarFrameMode; labelKey: string; descKey: string }[] = [
-  { id: "cutout", labelKey: "companion.custom.frame.cutout", descKey: "companion.custom.frame.cutoutDesc" },
-  { id: "medallion", labelKey: "companion.custom.frame.medallion", descKey: "companion.custom.frame.medallionDesc" },
-  { id: "squircle", labelKey: "companion.custom.frame.squircle", descKey: "companion.custom.frame.squircleDesc" },
-];
-
 const CRAFT_STYLES: readonly {
-  id: AgentAvatarCraftStyle;
+  id: AgentAvatarCraftStyle | "refine";
   icon: "sparkles" | "camera" | "film";
   labelKey: string;
   descKey: string;
 }[] = [
+  {
+    id: "refine",
+    icon: "camera",
+    labelKey: "companion.custom.shape.refine",
+    descKey: "companion.custom.shape.refineHint",
+  },
   {
     id: "layered_svg",
     icon: "sparkles",
@@ -154,6 +167,7 @@ export function CustomAvatarWorkshop({
   companionName,
   locale,
   appearance,
+  livePreview,
   previewPose,
   onSelectPose,
   onPreviewChange,
@@ -178,7 +192,9 @@ export function CustomAvatarWorkshop({
 
   const [tab, setTab] = useState<WorkshopTab>(initialTab);
   const [frameMode, setFrameMode] = useState<CompanionAvatarFrameMode>(activeCustom?.frameMode ?? "cutout");
-  const [crop, setCrop] = useState<CompanionAvatarCrop>(activeCustom?.crop ?? { scale: 1, offsetX: 0, offsetY: 0 });
+  const [crop, setCrop] = useState<CompanionAvatarCrop>(
+    activeCustom?.crop ?? { scale: 1, offsetX: 0, offsetY: 0, mask: DEFAULT_COMPANION_AVATAR_STYLE },
+  );
   const [dominantGlow, setDominantGlow] = useState<string | null>(activeCustom?.dominantGlow ?? null);
   const [showEffects, setShowEffects] = useState<boolean>(activeCustom?.showEffects ?? true);
   const [allowAccessories, setAllowAccessories] = useState<boolean>(activeCustom?.allowAccessories ?? false);
@@ -187,6 +203,47 @@ export function CustomAvatarWorkshop({
 
   // Staged local files (with Object URLs cleaned up cleanly on unmount/replace)
   const [portraitFile, setPortraitFile] = useState<StagedSlotFile | null>(null);
+  const [eyes, setEyes] = useState<PortraitEyes | undefined>(activeCustom?.pivots?.portraitEyes);
+  const savedPortrait = useCompanionAvatarAssetUrls({
+    companionId,
+    customAvatar: tab === "portrait" && !portraitFile && activeCustom?.kind === "still" ? activeCustom : null,
+    slots: ["idle"],
+  });
+  const portraitUrl = portraitFile?.url ?? savedPortrait.idle;
+  const framing = avatarStyle({ frameMode, crop });
+  const subject = useSubjectMask(tab === "portrait" ? portraitUrl : undefined, crop, eyes);
+  const [tracing, setTracing] = useState(false);
+  const [modelableUrl, setModelableUrl] = useState("");
+  useEffect(() => {
+    if (!portraitUrl || portraitFile || tab !== "portrait") return;
+    let cancelled = false;
+    void canModelPortrait(portraitUrl).then((ok) => {
+      if (ok && !cancelled) setModelableUrl(portraitUrl);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [portraitFile, portraitUrl, tab]);
+  const canPrepare =
+    tab === "portrait" &&
+    !portraitFile &&
+    activeCustom?.kind === "still" &&
+    activeCustom.slots.length === 1 &&
+    activeCustom.slots[0] === "idle" &&
+    subject &&
+    portraitUrl === modelableUrl &&
+    !preparedSubject(crop, eyes);
+  const focusPending = tab === "portrait" && framing === "subject" && (!subject || tracing);
+  const [sceneCrop, setSceneCrop] = useState<Pick<CompanionAvatarCrop, "scale" | "offsetX" | "offsetY"> | null>(null);
+  const selectFrame = (style: Parameters<typeof avatarFrame>[0]) => {
+    if (style === framing) return;
+    if (style === "subject") setSceneCrop({ scale: crop.scale, offsetX: crop.offsetX, offsetY: crop.offsetY });
+    const next = avatarFrame(style, crop);
+    if (framing === "subject" && sceneCrop) Object.assign(next.crop, sceneCrop);
+    setFrameMode(next.frameMode);
+    setCrop(next.crop);
+    setTracing(false);
+  };
   const [stickerFiles, setStickerFiles] = useState<Partial<Record<CompanionPoseState, StagedSlotFile>>>({});
   const [sheetFile, setSheetFile] = useState<StagedSlotFile | null>(null);
   const [sheetSpec, setSheetSpec] = useState<CompanionSpriteSheetSpec>(
@@ -195,7 +252,9 @@ export function CustomAvatarWorkshop({
 
   // Share code & Agent co-creation state
   const [shareCodeInput, setShareCodeInput] = useState("");
-  const [craftStyle, setCraftStyle] = useState<AgentAvatarCraftStyle>("layered_svg");
+  const [craftStyle, setCraftStyle] = useState<AgentAvatarCraftStyle | "refine">(
+    activeCustom ? "refine" : "layered_svg",
+  );
   const [craftConcept, setCraftConcept] = useState("");
 
   const portraitInputRef = useRef<HTMLInputElement>(null);
@@ -208,6 +267,7 @@ export function CustomAvatarWorkshop({
     if (!url) return;
     trackedUrlsRef.current.delete(url);
     try {
+      forgetPortrait(url);
       URL.revokeObjectURL(url);
     } catch {
       // ignore
@@ -218,6 +278,7 @@ export function CustomAvatarWorkshop({
     return () => {
       for (const url of trackedUrlsRef.current) {
         try {
+          forgetPortrait(url);
           URL.revokeObjectURL(url);
         } catch {
           // ignore
@@ -231,23 +292,76 @@ export function CustomAvatarWorkshop({
   const effectiveMotionStyle: CompanionAvatarMotionStyle =
     appearance.motionStyle ?? activeCustom?.motionStyle ?? "poised";
 
+  const portraitAvatar = useMemo<CompanionCustomAvatar | null>(() => {
+    if (!portraitFile && activeCustom?.kind !== "still") return null;
+    const saved = portraitFile ? null : activeCustom;
+    return {
+      ...(saved ?? { assetId: "preview_portrait", rev: "preview", slots: ["idle"], hasThumb: false }),
+      kind: "still",
+      ...(portraitFile ? { label: portraitFile.name.replace(/\.[^.]+$/, "").slice(0, 64) } : {}),
+      dominantGlow: dominantGlow ?? portraitFile?.dominantGlow ?? null,
+      frameMode,
+      crop,
+      motionStyle: effectiveMotionStyle,
+      showEffects,
+      allowAccessories,
+      pivots: { ...saved?.pivots, portraitEyes: eyes },
+    };
+  }, [
+    activeCustom,
+    allowAccessories,
+    crop,
+    dominantGlow,
+    effectiveMotionStyle,
+    eyes,
+    frameMode,
+    portraitFile,
+    showEffects,
+  ]);
+
+  // An Agent or another device can edit an active pack while the studio
+  // stays mounted. Adopt the update if the user hasn't edited this view.
+  const [previousAvatar, setPreviousAvatar] = useState(activeCustom);
+  const matchesSaved = (saved: CompanionCustomAvatar) =>
+    saved.frameMode === frameMode &&
+    saved.dominantGlow === dominantGlow &&
+    saved.showEffects === showEffects &&
+    saved.allowAccessories === allowAccessories &&
+    saved.crop.mask === crop.mask &&
+    saved.crop.scale === crop.scale &&
+    saved.crop.offsetX === crop.offsetX &&
+    saved.crop.offsetY === crop.offsetY &&
+    (saved.crop.focus === crop.focus || JSON.stringify(saved.crop.focus) === JSON.stringify(crop.focus)) &&
+    (saved.crop.outline === crop.outline || JSON.stringify(saved.crop.outline) === JSON.stringify(crop.outline)) &&
+    (saved.kind !== "still" || JSON.stringify(saved.pivots?.portraitEyes) === JSON.stringify(eyes)) &&
+    (saved.kind !== "spritesheet" || JSON.stringify(saved.spriteSheet) === JSON.stringify(sheetSpec));
+  const changed = activeCustom ? !matchesSaved(activeCustom) : false;
+  if (previousAvatar !== activeCustom) {
+    const previous = previousAvatar;
+    setPreviousAvatar(activeCustom);
+    if (
+      !portraitFile &&
+      !sheetFile &&
+      !Object.values(stickerFiles).some(Boolean) &&
+      (!previous || previous.assetId !== activeCustom?.assetId || (!tracing && matchesSaved(previous)))
+    ) {
+      if (previous?.assetId !== activeCustom?.assetId) setSceneCrop(null);
+      setTracing(false);
+      setEyes(activeCustom?.pivots?.portraitEyes);
+      setFrameMode(activeCustom?.frameMode ?? "cutout");
+      setCrop(activeCustom?.crop ?? { scale: 1, offsetX: 0, offsetY: 0, mask: DEFAULT_COMPANION_AVATAR_STYLE });
+      setDominantGlow(activeCustom?.dominantGlow ?? null);
+      setShowEffects(activeCustom?.showEffects ?? true);
+      setAllowAccessories(activeCustom?.allowAccessories ?? false);
+      if (activeCustom?.spriteSheet) setSheetSpec(activeCustom.spriteSheet);
+    }
+  }
+
   // Emit live zero-latency preview to Look Studio's Hero stage whenever staged assets or framing change
   useEffect(() => {
-    if (tab === "portrait" && portraitFile) {
+    if (tab === "portrait" && portraitFile && portraitAvatar) {
       onPreviewChange({
-        customAvatar: {
-          assetId: "preview_portrait",
-          rev: "preview",
-          kind: "still",
-          slots: ["idle"],
-          hasThumb: false,
-          dominantGlow: dominantGlow ?? portraitFile.dominantGlow,
-          frameMode,
-          crop,
-          motionStyle: effectiveMotionStyle,
-          showEffects,
-          allowAccessories,
-        },
+        customAvatar: portraitAvatar,
         previewUrls: { idle: portraitFile.url },
       });
       return;
@@ -308,19 +422,11 @@ export function CustomAvatarWorkshop({
     // If user already has a saved Host customAvatar and adjusts framing/glow/toggles without re-uploading,
     // preview the live metadata updates immediately!
     if (activeCustom) {
-      const changed =
-        activeCustom.frameMode !== frameMode ||
-        activeCustom.crop.scale !== crop.scale ||
-        activeCustom.crop.offsetX !== crop.offsetX ||
-        activeCustom.crop.offsetY !== crop.offsetY ||
-        activeCustom.dominantGlow !== dominantGlow ||
-        activeCustom.showEffects !== showEffects ||
-        activeCustom.allowAccessories !== allowAccessories ||
-        (activeCustom.kind === "spritesheet" && JSON.stringify(activeCustom.spriteSheet) !== JSON.stringify(sheetSpec));
       if (changed) {
         onPreviewChange({
           customAvatar: {
             ...activeCustom,
+            ...(activeCustom.kind === "still" ? { pivots: { ...activeCustom.pivots, portraitEyes: eyes } } : {}),
             frameMode,
             crop,
             dominantGlow,
@@ -340,10 +446,13 @@ export function CustomAvatarWorkshop({
     activeCustom,
     allowAccessories,
     crop,
+    changed,
     dominantGlow,
     effectiveMotionStyle,
     frameMode,
     onPreviewChange,
+    eyes,
+    portraitAvatar,
     portraitFile,
     sheetFile,
     sheetSpec,
@@ -369,8 +478,10 @@ export function CustomAvatarWorkshop({
           dominantGlow: probed.dominantGlow,
           image: probed.image,
         };
-      } catch {
-        api.overlays.toast(t("companion.studio.uploadTooBig"), { kind: "err" });
+      } catch (error) {
+        api.overlays.toast(t(error instanceof RangeError ? "companion.studio.uploadTooBig" : "preview.imageError"), {
+          kind: "err",
+        });
         return null;
       }
     },
@@ -392,7 +503,20 @@ export function CustomAvatarWorkshop({
           });
           api.overlays.toast(t("companion.custom.packAppliedParam"), { kind: "ok" });
         } else {
-          await onApplyCustomAvatar(imported.customAvatar);
+          if (!(await onApplyCustomAvatar(imported.customAvatar))) return;
+          revokeUrl(portraitFile?.url);
+          setPortraitFile(null);
+          setTracing(false);
+          setTab(
+            imported.customAvatar.kind === "still"
+              ? "portrait"
+              : imported.customAvatar.kind === "layered_svg"
+                ? "pack"
+                : imported.customAvatar.kind,
+          );
+          setSceneCrop(null);
+          setCraftStyle("refine");
+          setEyes(imported.customAvatar.pivots?.portraitEyes);
           setFrameMode(imported.customAvatar.frameMode);
           setCrop(imported.customAvatar.crop);
           setDominantGlow(imported.customAvatar.dominantGlow);
@@ -406,7 +530,16 @@ export function CustomAvatarWorkshop({
         setSaving(false);
       }
     },
-    [api.overlays, hostStore.client.companion, onApplyCustomAvatar, onApplyParametricPatch, companionId, t],
+    [
+      api.overlays,
+      hostStore.client.companion,
+      onApplyCustomAvatar,
+      onApplyParametricPatch,
+      companionId,
+      t,
+      revokeUrl,
+      portraitFile,
+    ],
   );
 
   const handlePortraitSelect = useCallback(
@@ -428,7 +561,12 @@ export function CustomAvatarWorkshop({
         return;
       }
       revokeUrl(portraitFile?.url);
+      setSceneCrop(null);
       setPortraitFile(staged);
+      setEyes(undefined);
+      setTracing(false);
+      setFrameMode("cutout");
+      setCrop({ scale: 1, offsetX: 0, offsetY: 0, mask: DEFAULT_COMPANION_AVATAR_STYLE });
       if (staged.dominantGlow) setDominantGlow(staged.dominantGlow);
     },
     [api.overlays, handleImportPackFile, portraitFile?.url, revokeUrl, sheetFile?.url, stageImageFile, t],
@@ -467,7 +605,8 @@ export function CustomAvatarWorkshop({
   const handleSaveCustom = useCallback(async () => {
     if (!companionId || !hostStore.client.companion?.uploadAvatar || saving) return;
 
-    // Fast path: updating framing/glow/toggles/spritesheet metadata on an already-uploaded customAvatar
+    const scope = hostStore.scopeForResource?.(companionId);
+    // An ordinary metadata edit keeps the immutable asset ID.
     const hasStagedPortrait = tab === "portrait" && Boolean(portraitFile);
     const hasStagedStickers = tab === "stickers" && Object.values(stickerFiles).some(Boolean);
     const hasStagedSheet = tab === "spritesheet" && Boolean(sheetFile);
@@ -476,8 +615,9 @@ export function CustomAvatarWorkshop({
       if (!activeCustom) return;
       setSaving(true);
       try {
-        await onApplyCustomAvatar({
+        let edited: CompanionCustomAvatar = {
           ...activeCustom,
+          ...(activeCustom.kind === "still" ? { pivots: { ...activeCustom.pivots, portraitEyes: eyes } } : {}),
           frameMode,
           crop,
           dominantGlow,
@@ -485,8 +625,59 @@ export function CustomAvatarWorkshop({
           showEffects,
           allowAccessories,
           ...(activeCustom.kind === "spritesheet" ? { spriteSheet: sheetSpec } : {}),
-        });
-        api.overlays.toast(t("companion.custom.saved"), { kind: "ok" });
+        };
+        if (canPrepare && subject && portraitUrl) {
+          // Reuse the current Host original. Send only the new cutout, even
+          // when editing a full-size portrait through a constrained route.
+          const image = new Image();
+          image.src = portraitUrl;
+          await image.decode();
+          const prepared = await bakeSubject(image, subject, crop, eyes);
+          if (prepared) {
+            const { sourceThumb: _source, ...rest } = crop;
+            const blob = prepared.blob;
+            const { label, pivots, patLines } = edited;
+            try {
+              const uploaded = await hostStore.client.companion.uploadAvatar(companionId, {
+                kind: "still",
+                sourceAssetId: activeCustom.assetId,
+                frameMode,
+                ...(label ? { label } : {}),
+                ...(pivots ? { pivots } : {}),
+                ...(patLines ? { patLines } : {}),
+                crop: { ...rest, subjectThumb: prepared.info },
+                motionStyle: effectiveMotionStyle,
+                dominantGlow,
+                showEffects,
+                allowAccessories,
+                files: {
+                  thumb: { data: blob, mime: blob.type, name: blob.type === "image/webp" ? "thumb.webp" : "thumb.png" },
+                },
+              });
+              if (uploaded.kind !== "custom") return;
+              edited = uploaded.customAvatar;
+              const original = await fetch(portraitUrl)
+                .then((r) => r.blob())
+                .catch(() => null);
+              if (original) warmUploadedPortrait(hostStore, companionId, edited, scope, original, blob);
+            } catch (error) {
+              // Older Hosts reject a thumb-only request. They can still store
+              // the selection when this is an edit rather than a cache upgrade.
+              if (
+                !changed ||
+                !(error instanceof HostRequestError && error.status === 400 && error.code === "invalid_input")
+              )
+                throw error;
+            }
+          } else if (!changed) {
+            api.overlays.toast(t("preview.imageError"), { kind: "err" });
+            return;
+          }
+        }
+        const applied = await onApplyCustomAvatar(edited);
+        if (applied) api.overlays.toast(t("companion.custom.saved"), { kind: "ok" });
+      } catch (error) {
+        api.overlays.toast(error instanceof Error ? error.message : t("preview.imageError"), { kind: "err" });
       } finally {
         setSaving(false);
       }
@@ -525,29 +716,51 @@ export function CustomAvatarWorkshop({
         fallbackGlow = fallbackGlow ?? sheetFile.dominantGlow;
       }
 
-      if (thumbSource) {
-        const thumbBlob = await generateStaticAvatarThumb(thumbSource, { frameMode, crop });
-        if (thumbBlob) {
-          files.thumb = { data: thumbBlob, mime: thumbBlob.type || "image/webp", name: "thumb.webp" };
-        }
-      }
+      const prepared =
+        kind === "still" &&
+        portraitFile &&
+        !portraitFile.animated &&
+        subject &&
+        framing === "subject" &&
+        /^image\/(jpeg|webp|png)$/i.test(portraitFile.mime)
+          ? await bakeSubject(portraitFile.image, subject, crop, eyes)
+          : null;
+      const thumbBlob = prepared?.blob ?? (thumbSource ? await generateStaticAvatarThumb(thumbSource) : null);
+      if (thumbBlob)
+        files.thumb = {
+          data: thumbBlob,
+          mime: thumbBlob.type,
+          name: thumbBlob.type === "image/webp" ? "thumb.webp" : "thumb.png",
+        };
+      // Never inherit a derivative belonging to a previously staged file.
+      const { sourceThumb: _source, subjectThumb: _subject, ...framingCrop } = crop;
 
       const uploaded = await hostStore.client.companion.uploadAvatar(companionId, {
         kind,
+        ...(kind === "still" && portraitFile ? { label: portraitFile.name.replace(/\.[^.]+$/, "").slice(0, 64) } : {}),
         frameMode,
-        crop,
+        crop: {
+          ...framingCrop,
+          ...(prepared ? { subjectThumb: prepared.info } : thumbBlob ? { sourceThumb: true as const } : {}),
+        },
         motionStyle: effectiveMotionStyle,
         dominantGlow: fallbackGlow,
         showEffects,
         allowAccessories,
+        ...(kind === "still" && eyes ? { pivots: { portraitEyes: eyes } } : {}),
         ...(kind === "spritesheet" ? { spriteSheet: sheetSpec } : {}),
         files,
       });
 
       if (uploaded.kind === "custom") {
-        await onApplyCustomAvatar(uploaded.customAvatar);
+        if (prepared && portraitFile)
+          warmUploadedPortrait(hostStore, companionId, uploaded.customAvatar, scope, portraitFile.blob, prepared.blob);
+        if (!(await onApplyCustomAvatar(uploaded.customAvatar))) return;
         // Clear local staging now that Host holds the immutable asset
+        setCrop(uploaded.customAvatar.crop);
+        setCraftStyle("refine");
         if (tab === "portrait" && portraitFile) {
+          setEyes(uploaded.customAvatar.pivots?.portraitEyes);
           revokeUrl(portraitFile.url);
           setPortraitFile(null);
         } else if (tab === "stickers") {
@@ -572,8 +785,12 @@ export function CustomAvatarWorkshop({
     dominantGlow,
     effectiveMotionStyle,
     frameMode,
-    hostStore.client.companion,
+    hostStore,
+    canPrepare,
+    changed,
+    portraitUrl,
     onApplyCustomAvatar,
+    eyes,
     companionId,
     portraitFile,
     revokeUrl,
@@ -581,6 +798,8 @@ export function CustomAvatarWorkshop({
     sheetFile,
     sheetSpec,
     showEffects,
+    subject,
+    framing,
     stickerFiles,
     t,
     tab,
@@ -614,21 +833,67 @@ export function CustomAvatarWorkshop({
     api.overlays.toast(t("companion.custom.shareApplied"), { kind: "ok" });
   }, [api.overlays, onApplyParametricPatch, shareCodeInput, t]);
 
-  const agentPrompt = useMemo(
-    () =>
-      buildAgentAvatarPrompt({
+  const unsavedArt = Boolean(portraitFile || sheetFile || Object.values(stickerFiles).some(Boolean));
+  const refineBlocked = craftStyle === "refine" && (unsavedArt || tracing);
+  const agentPrompt = useMemo(() => {
+    if (craftStyle !== "refine")
+      return buildAgentAvatarPrompt({
         locale,
         companionName,
         style: craftStyle,
         concept: craftConcept,
         appearance,
-      }),
-    [appearance, craftConcept, craftStyle, locale, companionName],
-  );
+        frame: activeCustom ? framing : (appearance.frameStyle ?? DEFAULT_COMPANION_AVATAR_STYLE),
+      });
+    const flags = [
+      `--frame ${activeCustom ? framing : (appearance.frameStyle ?? DEFAULT_COMPANION_AVATAR_STYLE)}`,
+      `--motion ${effectiveMotionStyle}`,
+    ];
+    if (activeCustom) {
+      flags.push(`--crop ${crop.scale},${crop.offsetX},${crop.offsetY}`, `--effects ${showEffects ? "on" : "off"}`);
+      if (dominantGlow) flags.push(`--glow '${dominantGlow}'`);
+      if (activeCustom.kind === "still") {
+        // Saved coordinates are already available to the Agent via inspect.
+        if (JSON.stringify(eyes) !== JSON.stringify(activeCustom.pivots?.portraitEyes))
+          flags.push(eyes ? `--eyes ${eyes.flat().join(",")}` : "--eyes none");
+        if (
+          JSON.stringify(crop.outline) !== JSON.stringify(activeCustom.crop.outline) ||
+          JSON.stringify(crop.focus) !== JSON.stringify(activeCustom.crop.focus)
+        ) {
+          if (crop.outline) flags.push(`--outline '${JSON.stringify(crop.outline)}'`);
+          else flags.push(`--focus ${crop.focus?.join(",") ?? "auto"}`);
+        }
+      }
+    }
+    return [
+      t("companion.custom.shape.brief", { name: companionName }),
+      craftConcept.trim(),
+      "ramulus companion avatar inspect --json",
+      `ramulus companion avatar optimize ${flags.join(" ")} --no-apply --json`,
+      "ramulus-companion-main/references/custom-avatar.md",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }, [
+    locale,
+    companionName,
+    craftStyle,
+    craftConcept,
+    appearance,
+    activeCustom,
+    framing,
+    effectiveMotionStyle,
+    crop,
+    eyes,
+    t,
+    dominantGlow,
+    showEffects,
+  ]);
 
   const canSaveCurrentTab =
-    (tab === "portrait" && Boolean(portraitFile || activeCustom)) ||
-    (tab === "stickers" && (Object.values(stickerFiles).some(Boolean) || Boolean(activeCustom))) ||
+    (tab === "portrait" && !focusPending && Boolean(portraitFile || activeCustom?.kind === "still")) ||
+    (tab === "pack" && activeCustom?.kind === "layered_svg") ||
+    (tab === "stickers" && (Object.values(stickerFiles).some(Boolean) || activeCustom?.kind === "stickers")) ||
     (tab === "spritesheet" && Boolean(sheetFile || activeCustom?.kind === "spritesheet"));
 
   const updateSheetState = (pose: CompanionPoseState, patch: Partial<CompanionSpriteRowSpec>) => {
@@ -647,111 +912,153 @@ export function CustomAvatarWorkshop({
 
   const renderFramingControls = () => (
     <div className="companion-custom-controls">
-      <div className="companion-custom-subhead">
-        <b>{t("companion.custom.frameTitle")}</b>
-      </div>
-      <fieldset className="companion-frame-grid" aria-label={t("companion.custom.frameTitle")}>
-        {FRAME_MODES.map((fm) => (
-          <button
-            key={fm.id}
-            type="button"
-            className="companion-frame-card"
-            aria-pressed={frameMode === fm.id}
-            onClick={() => {
-              triggerHaptic(api.platform, api.ui, "selection");
-              setFrameMode(fm.id);
-            }}
-          >
-            <span className="companion-frame-glyph" data-frame={fm.id} aria-hidden="true" />
-            <span className="companion-frame-copy">
-              <b>{t(fm.labelKey as Parameters<typeof t>[0])}</b>
-              <span>{t(fm.descKey as Parameters<typeof t>[0])}</span>
+      <AvatarFrames
+        companionId={companionId}
+        appearance={{
+          ...appearance,
+          customAvatar: tab === "portrait" ? portraitAvatar : (livePreview?.customAvatar ?? activeCustom),
+        }}
+        selected={framing}
+        sceneCrop={framing === "subject" ? sceneCrop : null}
+        onChange={selectFrame}
+        urls={tab === "portrait" && portraitUrl ? { idle: portraitUrl } : livePreview?.previewUrls}
+        disabled={saving}
+      />
+      {tab === "portrait" && portraitUrl && portraitAvatar ? (
+        <PortraitGazeEditor
+          key={portraitUrl}
+          src={portraitUrl}
+          eyes={eyes}
+          onChange={setEyes}
+          appearance={appearance}
+          avatar={portraitAvatar}
+          pose={previewPose}
+          disabled={tracing}
+        >
+          {(toggle) =>
+            framing === "subject" ? (
+              <SubjectEditor
+                key={portraitUrl}
+                src={portraitUrl}
+                crop={crop}
+                onChange={setCrop}
+                trace={tracing}
+                setTrace={setTracing}
+                gaze={toggle}
+                fallback={() => selectFrame("blend")}
+                ready={subject === undefined ? undefined : !!subject}
+                preview={
+                  <CompanionAvatar
+                    appearance={{ ...appearance, customAvatar: portraitAvatar }}
+                    previewUrls={{ idle: portraitUrl }}
+                    size={138}
+                    motion="hero"
+                    state={previewPose}
+                  />
+                }
+              />
+            ) : (
+              <div className="companion-custom-subhead">{toggle}</div>
+            )
+          }
+        </PortraitGazeEditor>
+      ) : null}
+      <Disclosure
+        variant="section"
+        className="companion-adjustments"
+        summary={
+          <>
+            <Icon name="sliders" cls="xs" />
+            {t("companion.custom.shape.tune")}
+          </>
+        }
+      >
+        <div className="companion-crop-grid">
+          <label className="companion-slider-field">
+            <span>
+              {t("companion.custom.scale")} <b className="num">{Math.round(crop.scale * 100)}%</b>
             </span>
-          </button>
-        ))}
-      </fieldset>
+            <input
+              type="range"
+              min={50}
+              max={220}
+              step={1}
+              value={Math.round(crop.scale * 100)}
+              onChange={(e) => setCrop((c) => ({ ...c, scale: Number(e.target.value) / 100 }))}
+            />
+          </label>
+          <label className="companion-slider-field">
+            <span>
+              {t("companion.custom.offsetX")} <b className="num">{crop.offsetX}%</b>
+            </span>
+            <input
+              type="range"
+              min={-50}
+              max={50}
+              step={1}
+              value={crop.offsetX}
+              onChange={(e) => setCrop((c) => ({ ...c, offsetX: Number(e.target.value) }))}
+            />
+          </label>
+          <label className="companion-slider-field">
+            <span>
+              {t("companion.custom.offsetY")} <b className="num">{crop.offsetY}%</b>
+            </span>
+            <input
+              type="range"
+              min={-50}
+              max={50}
+              step={1}
+              value={crop.offsetY}
+              onChange={(e) => setCrop((c) => ({ ...c, offsetY: Number(e.target.value) }))}
+            />
+          </label>
+        </div>
 
-      <div className="companion-crop-grid">
-        <label className="companion-slider-field">
-          <span>
-            {t("companion.custom.scale")} <b className="num">{Math.round(crop.scale * 100)}%</b>
-          </span>
-          <input
-            type="range"
-            min={55}
-            max={185}
-            step={5}
-            value={Math.round(crop.scale * 100)}
-            onChange={(e) => setCrop((c) => ({ ...c, scale: Number(e.target.value) / 100 }))}
-          />
-        </label>
-        <label className="companion-slider-field">
-          <span>
-            {t("companion.custom.offsetX")} <b className="num">{crop.offsetX}%</b>
-          </span>
-          <input
-            type="range"
-            min={-35}
-            max={35}
-            step={1}
-            value={crop.offsetX}
-            onChange={(e) => setCrop((c) => ({ ...c, offsetX: Number(e.target.value) }))}
-          />
-        </label>
-        <label className="companion-slider-field">
-          <span>
-            {t("companion.custom.offsetY")} <b className="num">{crop.offsetY}%</b>
-          </span>
-          <input
-            type="range"
-            min={-35}
-            max={35}
-            step={1}
-            value={crop.offsetY}
-            onChange={(e) => setCrop((c) => ({ ...c, offsetY: Number(e.target.value) }))}
-          />
-        </label>
-      </div>
+        <div className="companion-custom-toggle-bar">
+          <label className="companion-colorway-btn is-picker">
+            <span
+              className="companion-swatch-circle is-rainbow"
+              style={dominantGlow ? { background: dominantGlow } : undefined}
+            >
+              <Icon name="palette" cls="xs" />
+            </span>
+            <span>{t("companion.custom.glowColor")}</span>
+            <input type="color" value={dominantGlow ?? "#8ba79c"} onChange={(e) => setDominantGlow(e.target.value)} />
+          </label>
 
-      <div className="companion-custom-toggle-bar">
-        <label className="companion-colorway-btn is-picker">
-          <span
-            className="companion-swatch-circle is-rainbow"
-            style={dominantGlow ? { background: dominantGlow } : undefined}
+          <button
+            type="button"
+            className="companion-pose-pill"
+            aria-pressed={showEffects}
+            onClick={() => setShowEffects((v) => !v)}
           >
-            <Icon name="palette" cls="xs" />
-          </span>
-          <span>{t("companion.custom.glowColor")}</span>
-          <input type="color" value={dominantGlow ?? "#8ba79c"} onChange={(e) => setDominantGlow(e.target.value)} />
-        </label>
-
-        <button
-          type="button"
-          className="companion-pose-pill"
-          aria-pressed={showEffects}
-          onClick={() => setShowEffects((v) => !v)}
-        >
-          <Icon name="spark" cls="xs" />
-          <span>{t("companion.custom.showEffects")}</span>
-        </button>
-
-        <button
-          type="button"
-          className="companion-pose-pill"
-          aria-pressed={allowAccessories}
-          onClick={() => setAllowAccessories((v) => !v)}
-        >
-          <Icon name="plus" cls="xs" />
-          <span>{t("companion.custom.allowAccessories")}</span>
-        </button>
-
-        {crop.scale !== 1 || crop.offsetX !== 0 || crop.offsetY !== 0 ? (
-          <button type="button" className="btn xs ghost" onClick={() => setCrop({ scale: 1, offsetX: 0, offsetY: 0 })}>
-            <Icon name="reset" cls="xs" />
-            <span>{t("companion.custom.resetCrop")}</span>
+            <Icon name="spark" cls="xs" />
+            <span>{t("companion.custom.showEffects")}</span>
           </button>
-        ) : null}
-      </div>
+
+          <button
+            type="button"
+            className="companion-pose-pill"
+            aria-pressed={allowAccessories}
+            onClick={() => setAllowAccessories((v) => !v)}
+          >
+            <Icon name="plus" cls="xs" />
+            <span>{t("companion.custom.allowAccessories")}</span>
+          </button>
+
+          {crop.scale !== 1 || crop.offsetX !== 0 || crop.offsetY !== 0 ? (
+            <button
+              type="button"
+              className="btn xs ghost"
+              onClick={() => setCrop({ ...crop, scale: 1, offsetX: 0, offsetY: 0 })}
+            >
+              <Icon name="reset" cls="xs" />
+              <span>{t("companion.custom.resetCrop")}</span>
+            </button>
+          ) : null}
+        </div>
+      </Disclosure>
     </div>
   );
 
@@ -796,9 +1103,9 @@ export function CustomAvatarWorkshop({
       </div>
 
       {tab === "portrait" ? (
-        <div className="companion-custom-panel">
+        <div className="companion-custom-panel companion-portrait-panel">
           <div
-            className={`companion-dropzone${draggingOver === "portrait" ? " is-drag" : ""}`}
+            className={`companion-dropzone${portraitAvatar ? " has-image" : ""}${draggingOver === "portrait" ? " is-drag" : ""}`}
             {...onDropFile("portrait", (file) => void handlePortraitSelect(file))}
           >
             <input
@@ -813,35 +1120,51 @@ export function CustomAvatarWorkshop({
               }}
             />
             <div className="companion-dropzone-ic" aria-hidden="true">
-              <Icon name="camera" />
+              {portraitUrl ? <img src={portraitUrl} alt="" /> : <Icon name="camera" />}
             </div>
             <div className="companion-dropzone-copy">
-              <b>{portraitFile ? portraitFile.name : t("companion.custom.portraitTitle")}</b>
+              <b>
+                {portraitFile?.name ||
+                  portraitAvatar?.label ||
+                  (portraitAvatar ? companionName : t("companion.custom.portraitTitle"))}
+              </b>
               <span>
                 {portraitFile
                   ? `${portraitFile.width}×${portraitFile.height}${portraitFile.animated ? ` · ${t("companion.custom.animatedBadge")}` : ""}`
-                  : t("companion.custom.portraitDesc")}
+                  : portraitAvatar
+                    ? null
+                    : t("companion.custom.portraitDesc")}
               </span>
             </div>
             <button type="button" className="btn sm" onClick={() => portraitInputRef.current?.click()}>
-              <Icon name="plus" cls="xs" />
-              <span>{t("companion.studio.uploadBtn")}</span>
+              <Icon name={portraitAvatar ? "camera" : "plus"} cls="xs" />
+              <span>{portraitAvatar ? t("companion.custom.shape.replace") : t("companion.studio.uploadBtn")}</span>
             </button>
           </div>
 
-          {renderFramingControls()}
+          {portraitAvatar ? (
+            <>
+              {renderFramingControls()}
 
-          <div className="companion-custom-actions">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={saving || !canSaveCurrentTab}
-              onClick={() => void handleSaveCustom()}
-            >
-              {saving ? <span className="spin" /> : <Icon name="check" cls="xs" />}
-              <span>{t("companion.custom.saveApply")}</span>
-            </button>
-          </div>
+              <div className="companion-custom-actions">
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={saving || !canSaveCurrentTab || (!portraitFile && !changed && !canPrepare)}
+                  onClick={() => void handleSaveCustom()}
+                >
+                  {saving ? <span className="spin" /> : <Icon name="check" cls="xs" />}
+                  <span>
+                    {!saving && !portraitFile && !changed
+                      ? canPrepare
+                        ? t("companion.custom.shape.optimize")
+                        : t("companion.custom.shape.applied")
+                      : t("companion.custom.saveApply")}
+                  </span>
+                </button>
+              </div>
+            </>
+          ) : null}
         </div>
       ) : null}
 
@@ -973,6 +1296,7 @@ export function CustomAvatarWorkshop({
             </button>
           </div>
 
+          {renderFramingControls()}
           <div className="companion-sheet-presets">
             {(
               [
@@ -1158,6 +1482,16 @@ export function CustomAvatarWorkshop({
             </div>
           </div>
 
+          {activeCustom?.kind === "layered_svg" ? (
+            <>
+              {renderFramingControls()}
+              <div className="companion-custom-actions">
+                <button type="button" className="btn primary" disabled={saving} onClick={() => void handleSaveCustom()}>
+                  {t("companion.custom.saveApply")}
+                </button>
+              </div>
+            </>
+          ) : null}
           {/* Parametric Share Code */}
           <div className="companion-pack-card">
             <div className="companion-pack-head">
@@ -1234,9 +1568,15 @@ export function CustomAvatarWorkshop({
               onChange={(e) => setCraftConcept(e.target.value)}
             />
 
+            {refineBlocked ? (
+              <p className="companion-custom-hint" role="status">
+                {t("companion.custom.shape.saveFirst")}
+              </p>
+            ) : null}
             <div className="companion-pack-acts">
               <button
                 type="button"
+                disabled={refineBlocked}
                 className="btn sm primary"
                 onClick={() => {
                   triggerHaptic(api.platform, api.ui, "selection");
@@ -1249,6 +1589,7 @@ export function CustomAvatarWorkshop({
               <button
                 type="button"
                 className="btn sm ghost"
+                disabled={refineBlocked}
                 onClick={() => {
                   void copyClientText(agentPrompt, api.platform).then((ok) =>
                     api.overlays.toast(ok ? t("companion.custom.agentCopied") : t("common.copyFailed"), {

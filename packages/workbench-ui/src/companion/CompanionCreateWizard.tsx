@@ -8,7 +8,7 @@ import type {
   ExecutorInfo,
   PermissionMode,
 } from "@ramulus/core";
-import { useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
 import { useT } from "../i18n.tsx";
@@ -34,7 +34,6 @@ import {
 import { CompanionAvatar } from "./CompanionAvatar.tsx";
 import { CompanionEmptyEmblem } from "./CompanionEmptyArt.tsx";
 import { COMPANION_BACKDROP_PRESETS } from "./companion-backdrop.ts";
-import { useCompanionGaze } from "./companion-motion.ts";
 import { useCompanionActions, useCompanionSummary, useCompanionsDirectory, usePatReaction } from "./use-companion.ts";
 
 const PERM_OPTIONS: readonly PermissionMode[] = ["read-only", "ask", "auto", "full"];
@@ -230,8 +229,6 @@ function CompanionCreateWizard({
     backdropPreset,
   };
   const { patted, patTier, squished, bubble, pat, pressHandlers } = usePatReaction(selectedSpecies.id, locale);
-  const wizStageRef = useRef<HTMLDivElement>(null);
-  useCompanionGaze(wizStageRef, step === 0);
   const targetHostGroup = hostGroups.find((g) => g.hostId === hostId) ?? hostGroups[0] ?? null;
   const targetHostLive = targetHostGroup ? targetHostGroup.connection === "live" : false;
   const hasActiveCompanionsOnHost = (targetHostGroup?.companions ?? []).some((p) => p.status !== "archived");
@@ -418,7 +415,6 @@ function CompanionCreateWizard({
             </WizardSection>
 
             <div
-              ref={wizStageRef}
               className="companion-wiz-hero-stage"
               data-backdrop={backdropPreset !== "none" ? backdropPreset : undefined}
             >

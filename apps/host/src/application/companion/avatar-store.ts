@@ -22,6 +22,7 @@ import {
   type CompanionInstanceConfig,
   CompanionLayeredSvgPivots,
   CompanionSpriteSheetSpec,
+  DEFAULT_COMPANION_AVATAR_STYLE,
 } from "@ramulus/core";
 import { unzipSync, zipSync } from "fflate";
 import { newId } from "../../util/ids.ts";
@@ -53,13 +54,7 @@ export interface AvatarUploadInput {
   kind: CompanionCustomAvatarKind;
   label?: string | undefined;
   frameMode?: CompanionCustomAvatar["frameMode"] | undefined;
-  crop?:
-    | {
-        scale?: number | undefined;
-        offsetX?: number | undefined;
-        offsetY?: number | undefined;
-      }
-    | undefined;
+  crop?: { [K in keyof CompanionAvatarCrop]?: CompanionAvatarCrop[K] | undefined } | undefined;
   motionStyle?: CompanionCustomAvatar["motionStyle"] | undefined;
   dominantGlow?: string | null | undefined;
   showEffects?: boolean | undefined;
@@ -159,6 +154,37 @@ export class CompanionAvatarAssetStore {
     return join(this.rootDir, assetId);
   }
 
+  /** Keep the existing source immutable. Only the active single-portrait
+   * asset may supply bytes for a new, client-produced foreground. */
+  ingestSubjectThumb(
+    current: CompanionCustomAvatar | null | undefined,
+    sourceAssetId: string,
+    input: AvatarUploadInput,
+  ) {
+    if (!current || current.assetId !== sourceAssetId)
+      throw new CommandError("conflict", "Companion portrait changed while preparing its cutout");
+    if (
+      current.kind !== "still" ||
+      current.slots.length !== 1 ||
+      current.slots[0] !== "idle" ||
+      input.kind !== "still" ||
+      input.crop?.mask !== "subject" ||
+      !input.crop.subjectThumb ||
+      input.crop.sourceThumb ||
+      Object.keys(input.files).length !== 1 ||
+      !input.files.thumb
+    )
+      throw new CommandError("invalid_input", "Expected a single portrait and a prepared cutout");
+    const idle = this.readSlot(current.assetId, "idle");
+    return this.ingestUpload({
+      ...input,
+      files: {
+        idle: { bytes: readFileSync(idle.filePath), mime: idle.mime, name: basename(idle.filePath) },
+        thumb: input.files.thumb,
+      },
+    });
+  }
+
   ingestUpload(input: AvatarUploadInput): { customAvatar: CompanionCustomAvatar } {
     const entries = Object.entries(input.files);
     if (entries.length === 0) {
@@ -250,9 +276,8 @@ export class CompanionAvatarAssetStore {
 
     const frameMode = CompanionAvatarFrameMode.catch("cutout").parse(input.frameMode ?? "cutout");
     const crop = CompanionAvatarCrop.parse({
-      scale: input.crop?.scale ?? 1,
-      offsetX: input.crop?.offsetX ?? 0,
-      offsetY: input.crop?.offsetY ?? 0,
+      ...(!input.frameMode ? { mask: DEFAULT_COMPANION_AVATAR_STYLE } : {}),
+      ...input.crop,
     });
     const motionStyle = CompanionAvatarMotionStyle.catch("poised").parse(input.motionStyle ?? "poised");
     const dominantGlow =
@@ -430,7 +455,7 @@ export class CompanionAvatarAssetStore {
     const { customAvatar } = this.ingestUpload({
       kind: manifest.kind,
       label: manifest.label,
-      frameMode: manifest.frameMode,
+      frameMode: Object.hasOwn(manifestJson as object, "frameMode") ? manifest.frameMode : undefined,
       crop: manifest.crop,
       motionStyle: manifest.motionStyle,
       dominantGlow: manifest.dominantGlow,
@@ -536,6 +561,7 @@ export class CompanionAvatarAssetStore {
       allowAccessories: false,
       files: {},
       parametric: {
+        frameStyle: companion.appearance.frameStyle ?? DEFAULT_COMPANION_AVATAR_STYLE,
         speciesId: companion.appearance.speciesId,
         colorwayId: companion.appearance.colorwayId,
         accessoryId: accessories[0] ?? "none",

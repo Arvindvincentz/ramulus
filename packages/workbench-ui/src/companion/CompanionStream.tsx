@@ -82,6 +82,7 @@ import { CompanionDelegationCard } from "./CompanionDelegationCard.tsx";
 import { useCompanionStatus } from "./CompanionList.tsx";
 import { CompanionPermissionCard } from "./CompanionPermissionCard.tsx";
 import { openCompanionTriggerWizard } from "./CompanionTriggerWizard.tsx";
+import { refreshCompanionAttention } from "./companion-attention.ts";
 import {
   type CompanionSavedScrollAnchor,
   loadCompanionSavedScrollAnchor,
@@ -90,7 +91,7 @@ import {
 } from "./companion-backdrop.ts";
 import { resolveCompanionBubbleTone } from "./companion-bubble-tone.ts";
 import { buildCompanionFailureView, extractRawErrorFromNotice } from "./companion-failure.ts";
-import { useCompanionComposerListening, useCompanionGaze, useTurnCelebrate } from "./companion-motion.ts";
+import { useLiveCompanionPose } from "./companion-motion.ts";
 import { buildQuoteExcerpt, type CompanionReplyQuote, parseQuotedMessage } from "./companion-reply-quote.ts";
 import { formatShortDuration } from "./display-status.ts";
 import { openCompanionMessageRef } from "./open-ref.ts";
@@ -778,6 +779,10 @@ function CompanionLivePhaseCard({
   const nowMs = useNow(true, 1000);
   const elapsedSec = Math.max(0, Math.floor((nowMs - phase.startedAt) / 1000));
 
+  useLayoutEffect(() => {
+    refreshCompanionAttention(phase.companionId);
+  }, [phase]);
+
   const plan = phase.plan ?? [];
   const doneSteps = plan.filter((s) => s.status === "completed").length;
   const elapsedLabel = formatShortDuration(elapsedSec * 1000);
@@ -787,6 +792,7 @@ function CompanionLivePhaseCard({
   return (
     <div
       ref={working ? trackMotionVisibility : undefined}
+      data-phase={phase.phase}
       className={`companion-phase-row companion-typing-row${reemerging ? " is-reemerging" : ""}`}
       role="status"
       aria-live="polite"
@@ -806,6 +812,8 @@ function CompanionLivePhaseCard({
                     ? "thinking"
                     : "running"
             }
+            followWork
+            motion={live ? "hero" : "calm"}
             size={26}
           />
         </span>
@@ -1058,17 +1066,7 @@ export const CompanionStream = memo(function CompanionStream({
     pat,
     pressHandlers,
   } = usePatReaction(summary.species.id, summary.locale, companion.appearance.customAvatar?.patLines);
-  const isListening = useCompanionComposerListening(companion.companionId);
-  const isCelebrating = useTurnCelebrate(companionStatus.tone === "working", companionStatus.tone === "ready");
-  const sanctuaryStageRef = useRef<HTMLDivElement>(null);
-  const sanctuaryPose =
-    companionStatus.tone === "ready"
-      ? isCelebrating
-        ? "celebrate"
-        : isListening && companionStatus.pose === "idle"
-          ? "listening"
-          : companionStatus.pose
-      : companionStatus.pose;
+  const sanctuaryPose = useLiveCompanionPose(companion.companionId, companionStatus.pose, turns);
   const lightbox = useImageLightbox();
   const backdrop = useCompanionBackdrop(companion.companionId, companion.appearance.backdropPreset);
   const [previewArtifact, setPreviewArtifact] = useState<CompanionArtifact | null>(null);
@@ -2040,7 +2038,6 @@ export const CompanionStream = memo(function CompanionStream({
   const palette = resolveCompanionPalette(companion.appearance);
   const bubbleTone = useMemo(() => resolveCompanionBubbleTone(palette), [palette]);
   const isEmpty = visibleMessages.length === 0 && visibleOutbox.length === 0 && status !== "loading";
-  useCompanionGaze(sanctuaryStageRef, isEmpty);
 
   useLayoutEffect(() => {
     if (isEmpty) {
@@ -2172,7 +2169,7 @@ export const CompanionStream = memo(function CompanionStream({
               aria-label={companion.name}
               style={{ "--companion-tint": palette.coat, "--companion-tint-2": palette.accent } as CSSProperties}
             >
-              <div ref={sanctuaryStageRef} className="companion-empty-stage">
+              <div className="companion-empty-stage">
                 <div className="companion-empty-aura" aria-hidden="true" />
                 <button
                   type="button"
@@ -2187,8 +2184,9 @@ export const CompanionStream = memo(function CompanionStream({
                   <CompanionAvatar
                     companionId={companion.companionId}
                     appearance={companion.appearance}
+                    followWork
                     state={sanctuaryPose}
-                    size={92}
+                    size={108}
                     patted={patted}
                     patTier={patTier}
                     squished={squished}

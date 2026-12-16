@@ -1,9 +1,10 @@
 // Living Companion Avatar: 17-species head-only multi-layer GPU-composited porcelain puppet engine +
 // head-native multi-slot accessories, 9 redesigned head poses, independent left/right ear rigs,
-// 2.5D spherical gaze parallax, organic blinking, Host-backed custom avatars (still/animated,
+// 3D head rotation and independent pupil tracking, organic blinking, Host-backed custom avatars (still/animated,
 // multi-state stickers, custom spritesheets, and layered SVG puppets), plus legacy customImage.
 import "./companion-avatar.css";
 import {
+  avatarStyle,
   getCompanionAccessory,
   getCompanionSpecies,
   resolveCompanionAccessories,
@@ -12,15 +13,20 @@ import {
 } from "@ramulus/companion";
 import type {
   CompanionAppearance,
+  CompanionAvatarCrop,
   CompanionAvatarMotionStyle,
   CompanionCustomAvatar,
   CompanionPoseState,
 } from "@ramulus/core";
+import { DEFAULT_COMPANION_AVATAR_STYLE } from "@ramulus/core";
 import { type CSSProperties, memo, useId, useMemo } from "react";
 import { AccessoryGradientDefs, CompanionAccessoriesLayer, DEFAULT_CUSTOM_ANCHORS } from "./accessories.tsx";
+import { useCompanionGaze } from "./companion-attention.ts";
 import { useCompanionAvatarAssetUrls } from "./companion-avatar-assets.ts";
 import { useOrganicBlink } from "./companion-motion.ts";
-import { SPECIES_ANCHORS, SPECIES_RIG_META, SpeciesArtwork } from "./species.tsx";
+import { PortraitSurface } from "./PortraitSurface.tsx";
+import { preparedSubject, useSubjectMask } from "./portrait-subject.ts";
+import { SPECIES_RIG_META, SpeciesArtwork } from "./species.tsx";
 
 export type { CompanionPoseState };
 
@@ -45,44 +51,16 @@ export interface CompanionAvatarProps {
    *   and studio grids; uses GPU-composited whole-surface motion only on `running`, `thinking`, `wave`,
    *   `celebrate`, `patted`, or hover.
    * - `"hero"`: focal showcase stage promoted to a multi-layer GPU-composited head puppet with independent
-   *   cushion shadow, left/right ear choreography, 2.5D spherical gaze parallax, organic blink, and accessory inertia.
+   *   cushion shadow, left/right ear choreography, 3D head rotation and independent pupil tracking, organic blink, and accessory inertia.
    */
   motion?: "calm" | "hero";
-  /** Optional Companion ID to accelerate Host-backed custom avatar lookup across multi-Host directories. */
+  /** Look toward this Companion’s visible work and input controls on live surfaces. */
+  followWork?: boolean;
   companionId?: string | null | undefined;
   /** Optional local preview URL map (`slot -> objectUrl`) used by Look Studio before uploading to Host. */
   previewUrls?: Readonly<Record<string, string>> | null | undefined;
   /** Optional class name on the outer wrapper. */
   className?: string;
-}
-
-function SharedCoatDefs({ uid, palette }: { uid: string; palette: ReturnType<typeof resolveCompanionPalette> }) {
-  return (
-    <defs>
-      <radialGradient id={`${uid}-coat`} cx="32%" cy="24%" r="76%">
-        <stop offset="0%" stopColor={palette.coatLight} />
-        <stop offset="56%" stopColor={palette.coat} />
-        <stop offset="100%" stopColor={palette.coatDark} />
-      </radialGradient>
-      <radialGradient id={`${uid}-belly`} cx="45%" cy="32%" r="72%">
-        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.45" />
-        <stop offset="18%" stopColor={palette.belly} />
-        <stop offset="100%" stopColor={palette.belly} />
-      </radialGradient>
-      <radialGradient id={`${uid}-face`} cx="45%" cy="35%" r="72%">
-        <stop offset="0%" stopColor={palette.face} />
-        <stop offset="100%" stopColor={palette.face} />
-      </radialGradient>
-      <linearGradient id={`${uid}-accent`} x1="20%" y1="0%" x2="80%" y2="100%">
-        <stop offset="0%" stopColor={palette.accent} />
-        <stop offset="100%" stopColor={palette.coatDark} stopOpacity="0.88" />
-      </linearGradient>
-      <radialGradient id={`${uid}-blush`} cx="50%" cy="50%" r="50%">
-        <stop offset="0%" stopColor={palette.blush} stopOpacity="0.86" />
-        <stop offset="100%" stopColor={palette.blush} stopOpacity="0" />
-      </radialGradient>
-    </defs>
-  );
 }
 
 /** Pure HTML GPU-composited state & emotion micro-FX layer (zero inner-SVG animations). */
@@ -195,6 +173,8 @@ function resolveSpriteRow(customAvatar: CompanionCustomAvatar, pose: CompanionPo
   return Object.values(states)[0] ?? null;
 }
 
+const defaultSubjectCrop: CompanionAvatarCrop = { mask: "subject", scale: 1, offsetX: 0, offsetY: 0 } as const;
+
 export const CompanionAvatar = memo(function CompanionAvatar({
   appearance,
   state = "idle",
@@ -204,6 +184,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
   patTier = "gentle",
   squished = false,
   motion = "calm",
+  followWork = false,
   companionId,
   previewUrls,
   className = "",
@@ -220,21 +201,44 @@ export const CompanionAvatar = memo(function CompanionAvatar({
   const eyeStyle = appearance.eyeStyle ?? "default";
 
   const customAvatar = appearance.customAvatar ?? null;
+  const { root, frame, active } = useCompanionGaze(
+    motion === "hero" && motionStyle !== "still",
+    effectivePose,
+    followWork ? companionId : null,
+  );
+  const presentation = customAvatar
+    ? avatarStyle(customAvatar)
+    : (appearance.frameStyle ?? DEFAULT_COMPANION_AVATAR_STYLE);
+  const heroProps = {
+    "data-presentation": presentation,
+    ...(motion === "hero" ? { ref: root, "data-motion-hidden": active ? undefined : "true" } : {}),
+  };
+  const crop = customAvatar?.crop ?? defaultSubjectCrop;
+  const portraitEyes = customAvatar?.pivots?.portraitEyes;
+  const rendition = useMemo(
+    () =>
+      customAvatar?.kind === "still" && customAvatar.hasThumb && presentation === "subject" && !previewUrls?.idle
+        ? preparedSubject(crop, portraitEyes)
+        : null,
+    [customAvatar?.kind, customAvatar?.hasThumb, presentation, previewUrls?.idle, crop, portraitEyes],
+  );
+  const compactThumb =
+    compact && !previewUrls?.idle && customAvatar?.hasThumb && !crop.subjectThumb && (crop.sourceThumb || !crop.mask);
   const canBlink =
-    motion === "hero" &&
-    motionStyle !== "still" &&
+    active &&
     !patted &&
     effectivePose !== "sleeping" &&
     effectivePose !== "wave" &&
     effectivePose !== "celebrate" &&
     effectivePose !== "failed" &&
-    (!customAvatar || customAvatar.kind === "layered_svg");
+    (!customAvatar || customAvatar.kind === "layered_svg") &&
+    !appearance.customImage;
   const blinking = useOrganicBlink(canBlink);
 
   // Determine which Host custom avatar slots need URLs right now
   const neededSlots = useMemo(() => {
     if (!customAvatar) return [] as string[];
-    if (compact && customAvatar.hasThumb) return ["thumb"];
+    if (compactThumb || rendition) return ["thumb"];
     if (customAvatar.kind === "spritesheet") return ["sheet"];
     if (customAvatar.kind === "layered_svg") {
       return customAvatar.slots;
@@ -244,15 +248,52 @@ export const CompanionAvatar = memo(function CompanionAvatar({
     if (poseSlot) out.push(poseSlot);
     if (poseSlot !== "idle" && customAvatar.slots.includes("idle")) out.push("idle");
     return out;
-  }, [compact, customAvatar, effectivePose]);
+  }, [compactThumb, rendition, customAvatar, effectivePose]);
 
   const assetUrls = useCompanionAvatarAssetUrls({
     companionId,
     customAvatar,
     slots: neededSlots,
     previewOverrides: previewUrls,
+    progressive: !compact && !previewUrls && !crop.subjectThumb,
   });
 
+  const activeSlot = customAvatar ? resolveCustomPoseSlot(effectivePose, customAvatar.slots) : null;
+  const usingRendition = Boolean(rendition && assetUrls.thumb);
+  const fullUrl = usingRendition
+    ? assetUrls.thumb
+    : compactThumb
+      ? undefined
+      : ((activeSlot ? assetUrls[activeSlot] : undefined) ?? assetUrls.idle);
+  const activeUrl = fullUrl ?? (crop.subjectThumb ? undefined : assetUrls.thumb);
+  const maskSource = customAvatar
+    ? customAvatar.kind === "still" || customAvatar.kind === "stickers"
+      ? activeUrl
+      : undefined
+    : appearance.customImageKind !== "atlas"
+      ? (appearance.customImage ?? undefined)
+      : undefined;
+  const mask = useSubjectMask(
+    !usingRendition && presentation === "subject" ? maskSource : undefined,
+    crop,
+    portraitEyes,
+  );
+  const subjectStatus =
+    presentation === "subject" && maskSource
+      ? mask || usingRendition
+        ? "ready"
+        : mask === null
+          ? "unavailable"
+          : "pending"
+      : undefined;
+  const subjectStyle: CSSProperties | undefined = mask
+    ? {
+        maskImage: `url("${mask.url}")`,
+        maskSize: "100% 100%",
+        transformOrigin: "center",
+        transform: `translate(${crop.offsetX + mask.x * crop.scale}%, ${crop.offsetY + mask.y * crop.scale}%) scale(${crop.scale * mask.scale})`,
+      }
+    : undefined;
   const baseStyle = {
     "--pw": `${size}px`,
     "--companion-glow": palette.glow,
@@ -263,17 +304,16 @@ export const CompanionAvatar = memo(function CompanionAvatar({
 
   // ── 1. Host-backed Custom Avatar (still / stickers / spritesheet / layered_svg) ──
   if (customAvatar) {
-    const crop = customAvatar.crop ?? { scale: 1, offsetX: 0, offsetY: 0 };
     const cropStyle = {
       "--ca-scale": String(crop.scale ?? 1),
       "--ca-ox": `${crop.offsetX ?? 0}%`,
       "--ca-oy": `${crop.offsetY ?? 0}%`,
     } as CSSProperties;
-    const thumbUrl = compact && customAvatar.hasThumb ? assetUrls.thumb : undefined;
+    const portraitStyle = subjectStyle ?? (fullUrl || crop.sourceThumb ? cropStyle : undefined);
     const showFx = customAvatar.showEffects !== false;
     const showAcc = Boolean(customAvatar.allowAccessories && accessoryIds.length > 0 && !compact);
 
-    if (customAvatar.kind === "spritesheet" && !thumbUrl) {
+    if (customAvatar.kind === "spritesheet" && !compactThumb) {
       const sheetUrl = assetUrls.sheet;
       const spec = customAvatar.spriteSheet;
       const rowSpec = resolveSpriteRow(customAvatar, effectivePose);
@@ -295,6 +335,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
 
         return (
           <span
+            {...heroProps}
             className={wrapperClasses("is-custom-sheet")}
             data-state={effectivePose}
             data-motion={motion}
@@ -304,7 +345,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
             style={baseStyle}
             aria-hidden="true"
           >
-            {motion === "hero" && customAvatar.frameMode === "cutout" ? (
+            {motion === "hero" && (presentation === "subject" || presentation === "original") ? (
               <span className="companion-layer-shadow" />
             ) : null}
             <span className="companion-custom-frame" data-frame={customAvatar.frameMode}>
@@ -343,7 +384,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
       }
     }
 
-    if (customAvatar.kind === "layered_svg" && !thumbUrl) {
+    if (customAvatar.kind === "layered_svg" && !compactThumb) {
       const hasLayeredAssets = Boolean(assetUrls.body || assetUrls.head);
       if (hasLayeredAssets) {
         const pivots = customAvatar.pivots;
@@ -364,6 +405,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
 
         return (
           <span
+            {...heroProps}
             className={wrapperClasses("is-layered-custom is-puppet")}
             data-state={effectivePose}
             data-motion={motion}
@@ -385,52 +427,59 @@ export const CompanionAvatar = memo(function CompanionAvatar({
           >
             {motion === "hero" ? <span className="companion-layer-shadow" /> : null}
             <span className="companion-puppet-rig">
-              {assetUrls.tail ? (
-                <img className="companion-layer companion-layer-back" src={assetUrls.tail} alt="" draggable={false} />
-              ) : null}
-              {assetUrls.body ? (
-                <img className="companion-layer companion-layer-body" src={assetUrls.body} alt="" draggable={false} />
-              ) : null}
-              {assetUrls.ears ? (
-                <img className="companion-layer companion-layer-ears" src={assetUrls.ears} alt="" draggable={false} />
-              ) : null}
-              {assetUrls.head ? (
-                <img className="companion-layer companion-layer-head" src={assetUrls.head} alt="" draggable={false} />
-              ) : null}
-              {assetUrls.mouth ? (
-                <img className="companion-layer companion-layer-face" src={assetUrls.mouth} alt="" draggable={false} />
-              ) : null}
-              {eyeSlot ? (
-                <img
-                  className="companion-layer companion-layer-eyes"
-                  data-blink={useScaleBlink ? "closed" : undefined}
-                  src={eyeSlot}
-                  alt=""
-                  draggable={false}
-                />
-              ) : null}
-              {assetUrls.acc ? (
-                <img className="companion-layer companion-layer-acc" src={assetUrls.acc} alt="" draggable={false} />
-              ) : null}
-              {showAcc ? (
-                <svg
-                  className="companion-svg companion-layer companion-layer-acc"
-                  viewBox="0 0 192 192"
-                  width="192"
-                  height="192"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <AccessoryGradientDefs uid={uid} />
-                  </defs>
-                  <CompanionAccessoriesLayer
-                    accessoryIds={accessoryIds}
-                    anchors={DEFAULT_CUSTOM_ANCHORS}
-                    uid={uid}
-                    accentById={(id) => getCompanionAccessory(id).accent}
+              <span className="companion-head-turn">
+                {assetUrls.tail ? (
+                  <img className="companion-layer companion-layer-back" src={assetUrls.tail} alt="" draggable={false} />
+                ) : null}
+                {assetUrls.body ? (
+                  <img className="companion-layer companion-layer-body" src={assetUrls.body} alt="" draggable={false} />
+                ) : null}
+                {assetUrls.ears ? (
+                  <img className="companion-layer companion-layer-ears" src={assetUrls.ears} alt="" draggable={false} />
+                ) : null}
+                {assetUrls.head ? (
+                  <img className="companion-layer companion-layer-head" src={assetUrls.head} alt="" draggable={false} />
+                ) : null}
+                {assetUrls.mouth ? (
+                  <img
+                    className="companion-layer companion-layer-face"
+                    src={assetUrls.mouth}
+                    alt=""
+                    draggable={false}
                   />
-                </svg>
-              ) : null}
+                ) : null}
+                {eyeSlot ? (
+                  <img
+                    className="companion-layer companion-layer-eyes"
+                    data-blink={useScaleBlink ? "closed" : undefined}
+                    src={eyeSlot}
+                    alt=""
+                    draggable={false}
+                  />
+                ) : null}
+                {assetUrls.acc ? (
+                  <img className="companion-layer companion-layer-acc" src={assetUrls.acc} alt="" draggable={false} />
+                ) : null}
+                {showAcc ? (
+                  <svg
+                    className="companion-svg companion-layer companion-layer-acc"
+                    viewBox="0 0 192 192"
+                    width="192"
+                    height="192"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <AccessoryGradientDefs uid={uid} />
+                    </defs>
+                    <CompanionAccessoriesLayer
+                      accessoryIds={accessoryIds}
+                      anchors={DEFAULT_CUSTOM_ANCHORS}
+                      uid={uid}
+                      accentById={(id) => getCompanionAccessory(id).accent}
+                    />
+                  </svg>
+                ) : null}
+              </span>
             </span>
             {showFx ? (
               <CompanionStateFxOverlay
@@ -447,13 +496,14 @@ export const CompanionAvatar = memo(function CompanionAvatar({
     }
 
     // `still` or `stickers` (or compact `thumb` for any custom avatar kind)
-    const activeSlot = thumbUrl ? "thumb" : resolveCustomPoseSlot(effectivePose, customAvatar.slots);
-    const activeUrl = thumbUrl ?? (activeSlot ? assetUrls[activeSlot] : undefined) ?? assetUrls.idle;
 
     if (activeUrl) {
       return (
         <span
+          {...heroProps}
           className={wrapperClasses("is-still is-custom-asset")}
+          data-subject={subjectStatus}
+          data-prepared={usingRendition || undefined}
           data-state={effectivePose}
           data-motion={motion}
           data-temperament={motionStyle}
@@ -463,37 +513,45 @@ export const CompanionAvatar = memo(function CompanionAvatar({
           style={baseStyle}
           aria-hidden="true"
         >
-          {motion === "hero" && customAvatar.frameMode === "cutout" ? (
+          {motion === "hero" && (presentation === "subject" || presentation === "original") ? (
             <span className="companion-layer-shadow" />
           ) : null}
-          <span className="companion-custom-frame" data-frame={customAvatar.frameMode}>
-            <img
-              className="companion-custom-img"
-              src={activeUrl}
-              alt=""
-              draggable={false}
-              style={thumbUrl ? undefined : cropStyle}
-            />
+          <span className="companion-portrait-turn">
+            <span className="companion-custom-frame" data-frame={customAvatar.frameMode}>
+              {active && fullUrl ? (
+                <PortraitSurface
+                  src={activeUrl}
+                  pose={effectivePose}
+                  cover={presentation !== "original" && presentation !== "subject"}
+                  size={size}
+                  eyes={usingRendition ? rendition?.eyes : customAvatar.kind === "still" ? portraitEyes : undefined}
+                  frame={frame}
+                  style={portraitStyle}
+                />
+              ) : (
+                <img className="companion-custom-img" src={activeUrl} alt="" draggable={false} style={portraitStyle} />
+              )}
+            </span>
+            {showAcc ? (
+              <svg
+                className="companion-svg companion-layer companion-layer-acc"
+                viewBox="0 0 192 192"
+                width="192"
+                height="192"
+                aria-hidden="true"
+              >
+                <defs>
+                  <AccessoryGradientDefs uid={uid} />
+                </defs>
+                <CompanionAccessoriesLayer
+                  accessoryIds={accessoryIds}
+                  anchors={DEFAULT_CUSTOM_ANCHORS}
+                  uid={uid}
+                  accentById={(id) => getCompanionAccessory(id).accent}
+                />
+              </svg>
+            ) : null}
           </span>
-          {showAcc ? (
-            <svg
-              className="companion-svg companion-layer companion-layer-acc"
-              viewBox="0 0 192 192"
-              width="192"
-              height="192"
-              aria-hidden="true"
-            >
-              <defs>
-                <AccessoryGradientDefs uid={uid} />
-              </defs>
-              <CompanionAccessoriesLayer
-                accessoryIds={accessoryIds}
-                anchors={DEFAULT_CUSTOM_ANCHORS}
-                uid={uid}
-                accentById={(id) => getCompanionAccessory(id).accent}
-              />
-            </svg>
-          ) : null}
           {showFx ? (
             <CompanionStateFxOverlay
               pose={effectivePose}
@@ -514,6 +572,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
     if (appearance.customImageKind === "atlas") {
       return (
         <span
+          {...heroProps}
           className={wrapperClasses("is-sprite")}
           data-state={effectivePose}
           data-motion={motion}
@@ -530,7 +589,9 @@ export const CompanionAvatar = memo(function CompanionAvatar({
     }
     return (
       <span
+        {...heroProps}
         className={wrapperClasses("is-still")}
+        data-subject={subjectStatus}
         data-state={effectivePose}
         data-motion={motion}
         data-temperament={motionStyle}
@@ -539,15 +600,38 @@ export const CompanionAvatar = memo(function CompanionAvatar({
         aria-hidden="true"
       >
         {motion === "hero" ? <span className="companion-layer-shadow" /> : null}
-        <img className="companion-custom-img" src={appearance.customImage} alt="" draggable={false} />
+        <span className="companion-portrait-turn">
+          <span
+            className="companion-custom-frame"
+            data-frame={presentation === "circle" ? "medallion" : presentation === "square" ? "squircle" : "cutout"}
+          >
+            {active ? (
+              <PortraitSurface
+                src={appearance.customImage}
+                style={subjectStyle}
+                cover={presentation !== "original" && presentation !== "subject"}
+                size={size}
+                frame={frame}
+              />
+            ) : (
+              <img
+                className="companion-custom-img"
+                src={appearance.customImage}
+                style={subjectStyle}
+                alt=""
+                draggable={false}
+              />
+            )}
+          </span>
+        </span>
       </span>
     );
   }
 
-  const anchors = SPECIES_ANCHORS[species.id];
   const rigMeta = SPECIES_RIG_META[species.id];
+  const anchors = rigMeta.anchors;
 
-  // ── 3. Hero Multi-Layer GPU-Composited Head Puppet (independent ears + 2.5D gaze parallax) ──
+  // ── 3. Hero Multi-Layer GPU-Composited Head Puppet (independent ears + 3D head turn) ──
   if (motion === "hero") {
     const heroStyle = {
       ...baseStyle,
@@ -569,8 +653,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
           height="192"
           aria-hidden="true"
         >
-          <SharedCoatDefs uid={`${uid}-el`} palette={palette} />
-          <SpeciesArtwork speciesId={species.id} pose={effectivePose} p={palette} uid={`${uid}-el`} layer="earL" />
+          <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={`${uid}-el`} layer="earL" />
         </svg>
         {species.id !== "penguin" ? (
           <svg
@@ -580,8 +663,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
             height="192"
             aria-hidden="true"
           >
-            <SharedCoatDefs uid={`${uid}-er`} palette={palette} />
-            <SpeciesArtwork speciesId={species.id} pose={effectivePose} p={palette} uid={`${uid}-er`} layer="earR" />
+            <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={`${uid}-er`} layer="earR" />
           </svg>
         ) : null}
       </>
@@ -589,6 +671,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
 
     return (
       <span
+        {...heroProps}
         className={wrapperClasses("is-svg is-puppet")}
         data-state={effectivePose}
         data-motion="hero"
@@ -606,77 +689,107 @@ export const CompanionAvatar = memo(function CompanionAvatar({
 
         {/* Whole-head rig motion wrapper (handles float, hop, listening lean, sleep settle, squish) */}
         <span className="companion-puppet-rig">
-          {/* Layer 1a: Independent back ears (shift opposite gaze for 2.5D head-turn depth) */}
-          {rigMeta.earPlacement === "back" ? earLayers : null}
+          <span className="companion-head-turn">
+            {/* Layer 1a: Independent back ears (hinged behind the head) */}
+            {rigMeta.earPlacement === "back" ? earLayers : null}
 
-          {/* Layer 2: Sculpted glazed porcelain head volume */}
-          <svg
-            className="companion-svg companion-layer companion-layer-head"
-            viewBox="0 0 192 192"
-            width="192"
-            height="192"
-            aria-hidden="true"
-          >
-            <SharedCoatDefs uid={`${uid}-h`} palette={palette} />
-            <SpeciesArtwork speciesId={species.id} pose={effectivePose} p={palette} uid={`${uid}-h`} layer="head" />
-          </svg>
-
-          {/* Layer 1b: Independent front-draping lop ears (e.g. Lop Bunny) */}
-          {rigMeta.earPlacement === "front" ? earLayers : null}
-
-          {/* Layer 3: Independent face features (blush, whiskers, nose/beak, mouth — shifts forward in 2.5D) */}
-          <svg
-            className="companion-svg companion-layer companion-layer-face"
-            viewBox="0 0 192 192"
-            width="192"
-            height="192"
-            aria-hidden="true"
-          >
-            <SharedCoatDefs uid={`${uid}-f`} palette={palette} />
-            <SpeciesArtwork speciesId={species.id} pose={effectivePose} p={palette} uid={`${uid}-f`} layer="face" />
-          </svg>
-
-          {/* Layer 4: Ultra-lightweight eye & brow layer (organic blink + deepest gaze parallax) */}
-          <svg
-            className="companion-svg companion-layer companion-layer-eyes"
-            data-blink={blinking ? "closed" : undefined}
-            viewBox="0 0 192 192"
-            width="192"
-            height="192"
-            aria-hidden="true"
-          >
-            <SpeciesArtwork
-              speciesId={species.id}
-              pose={effectivePose}
-              p={palette}
-              uid={`${uid}-e`}
-              layer="eyes"
-              eyeStyle={eyeStyle}
-            />
-          </svg>
-
-          {/* Layer 5: Multi-slot head-native accessories with secondary follow-through */}
-          {accessoryIds.length > 0 ? (
+            {/* Layer 2: Sculpted glazed porcelain head volume */}
             <svg
-              className="companion-svg companion-layer companion-layer-acc"
+              className="companion-svg companion-layer companion-layer-head"
               viewBox="0 0 192 192"
               width="192"
               height="192"
               aria-hidden="true"
             >
-              <defs>
-                <AccessoryGradientDefs uid={`${uid}-a`} />
-              </defs>
-              <CompanionAccessoriesLayer
-                accessoryIds={accessoryIds}
-                anchors={anchors}
-                uid={`${uid}-a`}
-                accentById={(id) => getCompanionAccessory(id).accent}
+              <SpeciesArtwork speciesId={species.id} pose="idle" p={palette} uid={`${uid}-h`} layer="head" />
+            </svg>
+
+            {active && size >= 52 ? (
+              <PortraitSurface preset={JSON.stringify([species.id, palette])} frame={frame} size={size} />
+            ) : null}
+
+            {/* Layer 1b: Independent front-draping lop ears (e.g. Lop Bunny) */}
+            {rigMeta.earPlacement === "front" ? earLayers : null}
+
+            {/* Layer 3: Independent face features (blush, whiskers, nose/beak, mouth — shifts forward with the muzzle) */}
+            <svg
+              className="companion-svg companion-layer companion-layer-face"
+              viewBox="0 0 192 192"
+              width="192"
+              height="192"
+              aria-hidden="true"
+            >
+              <SpeciesArtwork speciesId={species.id} pose={effectivePose} p={palette} uid={`${uid}-f`} layer="face" />
+            </svg>
+
+            <svg
+              className="companion-svg companion-layer companion-layer-sockets"
+              viewBox="0 0 192 192"
+              data-blink={blinking ? "closed" : undefined}
+              aria-hidden="true"
+            >
+              <SpeciesArtwork
+                speciesId={species.id}
+                pose={effectivePose}
+                p={palette}
+                uid={`${uid}-s`}
+                layer="sockets"
+                eyeStyle={eyeStyle}
               />
             </svg>
-          ) : null}
-        </span>
 
+            {/* Layer 4: Independent iris layer (organic blink + deepest gaze parallax) */}
+            <svg
+              className="companion-svg companion-layer companion-layer-eyes"
+              data-blink={blinking ? "closed" : undefined}
+              viewBox="0 0 192 192"
+              width="192"
+              height="192"
+              aria-hidden="true"
+            >
+              <SpeciesArtwork
+                speciesId={species.id}
+                pose={effectivePose}
+                p={palette}
+                uid={`${uid}-e`}
+                layer="eyes"
+                eyeStyle={eyeStyle}
+              />
+            </svg>
+
+            {canBlink ? (
+              <svg
+                className="companion-svg companion-layer companion-layer-lids"
+                viewBox="0 0 192 192"
+                data-blink={blinking ? "closed" : undefined}
+                aria-hidden="true"
+              >
+                <SpeciesArtwork speciesId={species.id} pose="sleeping" p={palette} uid={`${uid}-l`} layer="eyes" />
+              </svg>
+            ) : null}
+
+            {/* Layer 5: Multi-slot head-native accessories with secondary follow-through */}
+            {accessoryIds.length > 0 ? (
+              <svg
+                className="companion-svg companion-layer companion-layer-acc"
+                viewBox="0 0 192 192"
+                width="192"
+                height="192"
+                aria-hidden="true"
+              >
+                <defs>
+                  <AccessoryGradientDefs uid={`${uid}-a`} />
+                </defs>
+                <CompanionAccessoriesLayer
+                  accessoryIds={accessoryIds}
+                  anchors={anchors}
+                  uid={`${uid}-a`}
+                  accentById={(id) => getCompanionAccessory(id).accent}
+                />
+              </svg>
+            ) : null}
+          </span>
+        </span>
         {/* Layer 6: Pure HTML emotion & state micro-FX overlay */}
         <CompanionStateFxOverlay
           pose={effectivePose}
@@ -692,6 +805,7 @@ export const CompanionAvatar = memo(function CompanionAvatar({
   // ── 4. Calm Single-SVG Head Portrait (compact chrome, sidebar lists, stream, studio grids) ──
   return (
     <span
+      {...heroProps}
       className={wrapperClasses("is-svg")}
       data-state={effectivePose}
       data-motion="calm"
@@ -703,28 +817,6 @@ export const CompanionAvatar = memo(function CompanionAvatar({
     >
       <svg className="companion-svg" viewBox="0 0 192 192" width="192" height="192" aria-hidden="true">
         <defs>
-          <radialGradient id={`${uid}-coat`} cx="32%" cy="24%" r="76%">
-            <stop offset="0%" stopColor={palette.coatLight} />
-            <stop offset="56%" stopColor={palette.coat} />
-            <stop offset="100%" stopColor={palette.coatDark} />
-          </radialGradient>
-          <radialGradient id={`${uid}-belly`} cx="45%" cy="32%" r="72%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.45" />
-            <stop offset="18%" stopColor={palette.belly} />
-            <stop offset="100%" stopColor={palette.belly} />
-          </radialGradient>
-          <radialGradient id={`${uid}-face`} cx="45%" cy="35%" r="72%">
-            <stop offset="0%" stopColor={palette.face} />
-            <stop offset="100%" stopColor={palette.face} />
-          </radialGradient>
-          <linearGradient id={`${uid}-accent`} x1="20%" y1="0%" x2="80%" y2="100%">
-            <stop offset="0%" stopColor={palette.accent} />
-            <stop offset="100%" stopColor={palette.coatDark} stopOpacity="0.88" />
-          </linearGradient>
-          <radialGradient id={`${uid}-blush`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor={palette.blush} stopOpacity="0.86" />
-            <stop offset="100%" stopColor={palette.blush} stopOpacity="0" />
-          </radialGradient>
           <radialGradient id={`${uid}-shadow`} cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor="#26221e" stopOpacity="0.16" />
             <stop offset="100%" stopColor="#26221e" stopOpacity="0" />

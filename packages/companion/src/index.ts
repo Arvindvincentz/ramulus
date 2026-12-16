@@ -1,4 +1,5 @@
 // Public entry for @ramulus/companion. Responsibilities and boundaries: ../README.md
+export * from "./avatar-framing.ts";
 export * from "./avatar-pack.ts";
 export * from "./catalog.ts";
 export * from "./failure.ts";

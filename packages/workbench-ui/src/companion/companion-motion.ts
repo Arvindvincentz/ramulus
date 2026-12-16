@@ -1,10 +1,11 @@
 // Organic visibility-aware Companion micro-motion hooks:
 // - `useOrganicBlink`: natural randomized blinking with occasional double-blink, zero CPU when hidden
-// - `useCompanionGaze`: zero-rerender pointer gaze parallax writing CSS vars `--gaze-x` / `--gaze-y` via rAF
-// - `useTurnCelebrate`: brief poised victory settle on turn completion
 // - `companionListeningBus`: lightweight per-Companion composer focus/typing signal (`listening` pose)
-import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { CompanionPoseState, CompanionTurn } from "@ramulus/core";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePrefersReducedMotion } from "../model/use-resolved-theme.ts";
 import { useTabHidden } from "../shell/context.ts";
+import { usePageHidden } from "../workbench/use-now.ts";
 import { prefersReducedMotion } from "../workbench/use-smooth-stream.ts";
 
 /**
@@ -81,87 +82,6 @@ export function useOrganicBlink(enabled: boolean): boolean {
   return closed;
 }
 
-/**
- * Zero-rerender pointer gaze controller for Hero stages.
- * Writes bounded `--gaze-x` and `--gaze-y` in `[-1, 1]` directly on the stage DOM element via rAF.
- */
-export function useCompanionGaze(stageRef: RefObject<HTMLElement | null>, enabled: boolean): void {
-  const tabHidden = useTabHidden();
-
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    if (!enabled || tabHidden || prefersReducedMotion()) {
-      el.style.removeProperty("--gaze-x");
-      el.style.removeProperty("--gaze-y");
-      return;
-    }
-
-    let rafId = 0;
-    let nextX = 0;
-    let nextY = 0;
-
-    const flush = () => {
-      rafId = 0;
-      el.style.setProperty("--gaze-x", nextX.toFixed(3));
-      el.style.setProperty("--gaze-y", nextY.toFixed(3));
-    };
-
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType === "touch") return;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const cx = rect.left + rect.width / 2;
-      const cy = rect.top + rect.height / 2;
-      nextX = Math.max(-1, Math.min(1, (e.clientX - cx) / (rect.width * 0.52)));
-      nextY = Math.max(-1, Math.min(1, (e.clientY - cy) / (rect.height * 0.52)));
-      if (!rafId) rafId = requestAnimationFrame(flush);
-    };
-
-    const onLeave = () => {
-      nextX = 0;
-      nextY = 0;
-      if (!rafId) rafId = requestAnimationFrame(flush);
-    };
-
-    el.addEventListener("pointermove", onMove, { passive: true });
-    el.addEventListener("pointerleave", onLeave, { passive: true });
-
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      el.removeEventListener("pointermove", onMove);
-      el.removeEventListener("pointerleave", onLeave);
-      el.style.removeProperty("--gaze-x");
-      el.style.removeProperty("--gaze-y");
-    };
-  }, [enabled, stageRef, tabHidden]);
-}
-
-/**
- * Triggers a poised 1.35s celebratory pose when active work completes cleanly (`true -> false`).
- */
-export function useTurnCelebrate(activeWork: boolean, eligible = true): boolean {
-  const prevWorkRef = useRef(activeWork);
-  const [celebrating, setCelebrating] = useState(false);
-
-  useEffect(() => {
-    const wasWorking = prevWorkRef.current;
-    prevWorkRef.current = activeWork;
-    if (activeWork) {
-      setCelebrating(false);
-      return;
-    }
-    if (wasWorking && !activeWork && eligible && !prefersReducedMotion()) {
-      setCelebrating(true);
-      const timer = setTimeout(() => setCelebrating(false), 1350);
-      return () => clearTimeout(timer);
-    }
-    return undefined;
-  }, [activeWork, eligible]);
-
-  return celebrating;
-}
-
 // ── Lightweight per-Companion composer focus/typing signal (`listening` pose) ────────
 
 const listeningState = new Map<string, boolean>();
@@ -197,4 +117,51 @@ export function useCompanionComposerListening(companionId: string | null | undef
     () => (key ? (listeningState.get(key) ?? false) : false),
     () => false,
   );
+}
+
+/** Match an observed running turn to its own outcome. Losing a phase, cancelling,
+ * clearing a permission or opening a conversation with history is never a win. */
+export function useLiveCompanionPose(
+  companionId: string,
+  pose: CompanionPoseState,
+  turns: readonly Pick<CompanionTurn, "turnId" | "status">[],
+): CompanionPoseState {
+  const listening = useCompanionComposerListening(companionId);
+  const tabHidden = useTabHidden();
+  const pageHidden = usePageHidden();
+  const reduced = usePrefersReducedMotion();
+  const hidden = tabHidden || pageHidden || reduced;
+  const observed = useRef<{ id: string; turn: string } | null>(null);
+  const [reaction, setReaction] = useState<{ id: string; pose: "celebrate" | "failed" } | null>(null);
+  const running = turns.find((turn) => turn.status === "running")?.turnId;
+  useEffect(() => {
+    const outcome = turns.find((turn) => turn.turnId === observed.current?.turn)?.status;
+    if (hidden || pose === "sleeping" || pose === "failed") {
+      observed.current = null;
+      setReaction(null);
+    } else if (running) {
+      observed.current = { id: companionId, turn: running };
+      setReaction(null);
+    } else if (
+      observed.current?.id === companionId &&
+      (pose === "idle" || pose === "waiting" || !outcome || outcome === "cancelled" || outcome === "unknown")
+    ) {
+      observed.current = null;
+      if (pose === "idle" && (outcome === "completed" || outcome === "failed")) {
+        setReaction({ id: companionId, pose: outcome === "completed" ? "celebrate" : "failed" });
+      }
+    } else if (pose !== "idle" || (observed.current && observed.current.id !== companionId)) {
+      setReaction(null);
+    }
+  }, [companionId, hidden, turns, pose, running]);
+
+  useEffect(() => {
+    if (!reaction) return;
+    const timer = setTimeout(() => setReaction(null), reaction.pose === "celebrate" ? 1350 : 2200);
+    return () => clearTimeout(timer);
+  }, [reaction]);
+
+  if (pose !== "idle") return pose;
+  if (!hidden && reaction?.id === companionId && !running) return reaction.pose;
+  return listening ? "listening" : "idle";
 }

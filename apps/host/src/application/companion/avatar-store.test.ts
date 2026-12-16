@@ -137,3 +137,96 @@ describe("CompanionAvatarAssetStore", () => {
     expect(reimported.parametric.eyeStyle).toBe("gentle");
   });
 });
+
+it("defaults new portraits to subject isolation, honors legacy frames and preserves the edited mask on export", () => {
+  const store = new CompanionAvatarAssetStore(makeTempDir());
+  const input = { kind: "still" as const, files: { idle: { bytes: TINY_PNG, name: "idle.png" } } };
+  const { customAvatar } = store.ingestUpload(input);
+  expect(customAvatar.crop.mask).toBe("subject");
+  expect(store.ingestUpload({ ...input, frameMode: "cutout" }).customAvatar.crop.mask).toBeUndefined();
+  const plain = zipSync({
+    "manifest.json": new TextEncoder().encode(JSON.stringify({ kind: "still", files: { idle: "x.png" } })),
+    "x.png": TINY_PNG,
+  });
+  expect(store.ingestZip(Buffer.from(plain))).toMatchObject({ customAvatar: { crop: { mask: "subject" } } });
+  const companion = createDefaultCompanionInstanceConfig({
+    companionId: "c1",
+    hostId: "h1",
+    dataEpoch: "e1",
+    workspacePath: makeTempDir(),
+    slug: "fox",
+  });
+  companion.appearance.customAvatar = {
+    ...customAvatar,
+    crop: {
+      ...customAvatar.crop,
+      sourceThumb: true,
+      mask: "subject",
+      outline: [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+      ],
+    },
+    pivots: {
+      portraitEyes: [
+        [0.3, 0.5],
+        [0.7, 0.45],
+      ],
+    },
+  };
+  const next = store.ingestZip(Buffer.from(store.exportPack(companion).bytes));
+  expect(next).toMatchObject({
+    kind: "custom",
+    customAvatar: { crop: companion.appearance.customAvatar.crop, pivots: companion.appearance.customAvatar.pivots },
+  });
+  companion.appearance.customAvatar = null;
+  companion.appearance.frameStyle = "square";
+  expect(store.ingestZip(Buffer.from(store.exportPack(companion).bytes))).toMatchObject({
+    kind: "parametric",
+    parametric: { frameStyle: "square" },
+  });
+});
+
+it("reuses only the current single portrait, keeps the old asset immutable and exports its cutout mapping", () => {
+  const store = new CompanionAvatarAssetStore(makeTempDir());
+  const { customAvatar: source } = store.ingestUpload({ kind: "still", files: { idle: { bytes: TINY_PNG } } });
+  const input = {
+    kind: "still" as const,
+    files: { thumb: { bytes: TINY_PNG } },
+    crop: {
+      mask: "subject" as const,
+      subjectThumb: {
+        version: 1 as const,
+        selection: "fedcba99",
+        rect: [-0.2, -0.3, 1.4, 1.4] as [number, number, number, number],
+      },
+    },
+  };
+  const { customAvatar: next } = store.ingestSubjectThumb(source, source.assetId, input);
+  expect(next.assetId).not.toBe(source.assetId);
+  expect(next.hasThumb).toBe(true);
+  expect(next.crop.subjectThumb).toEqual(input.crop.subjectThumb);
+  expect(store.readSlot(next.assetId, "idle").sha256).toBe(store.readSlot(source.assetId, "idle").sha256);
+  expect(() => store.readSlot(source.assetId, "thumb")).toThrow();
+  expect(() => store.ingestSubjectThumb(next, source.assetId, input)).toThrow(/changed/);
+  expect(() => store.ingestSubjectThumb(null, source.assetId, input)).toThrow(/changed/);
+  expect(() =>
+    store.ingestSubjectThumb(source, source.assetId, {
+      ...input,
+      files: { ...input.files, idle: { bytes: TINY_PNG } },
+    }),
+  ).toThrow();
+  expect(() => store.ingestSubjectThumb({ ...source, slots: ["wave", "idle"] }, source.assetId, input)).toThrow();
+  const companion = createDefaultCompanionInstanceConfig({
+    companionId: "abc",
+    hostId: "h1",
+    dataEpoch: "e1",
+    workspacePath: makeTempDir(),
+    slug: "cat",
+  });
+  companion.appearance.customAvatar = next;
+  expect(store.ingestZip(Buffer.from(store.exportPack(companion).bytes))).toMatchObject({
+    customAvatar: { hasThumb: true, crop: input.crop },
+  });
+});

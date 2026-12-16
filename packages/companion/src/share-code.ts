@@ -3,8 +3,10 @@
 import {
   type CompanionAppearance,
   CompanionAvatarMotionStyle,
+  CompanionAvatarStyle,
   CompanionBackdropPreset,
   CompanionEyeStyle,
+  DEFAULT_COMPANION_AVATAR_STYLE,
 } from "@ramulus/core";
 import { getCompanionColorway, getCompanionSpecies, resolveCompanionAccessories } from "./catalog.ts";
 
@@ -21,6 +23,7 @@ interface CompactSharePayload {
   ce?: string;
   es?: CompanionEyeStyle;
   ms?: CompanionAvatarMotionStyle;
+  fs?: CompanionAvatarStyle;
   bp?: CompanionBackdropPreset;
 }
 
@@ -68,6 +71,7 @@ export function encodeCompanionShareCode(appearance: CompanionAppearance): strin
       ? { ce: appearance.customEyeColor.toLowerCase() }
       : {}),
     ...(appearance.eyeStyle && appearance.eyeStyle !== "default" ? { es: appearance.eyeStyle } : {}),
+    ...(appearance.frameStyle ? { fs: appearance.frameStyle } : {}),
     ...(appearance.motionStyle && appearance.motionStyle !== "poised" ? { ms: appearance.motionStyle } : {}),
     ...(appearance.backdropPreset && appearance.backdropPreset !== "none" && appearance.backdropPreset !== "custom"
       ? { bp: appearance.backdropPreset }
@@ -130,6 +134,7 @@ export function decodeCompanionShareCode(raw: string): DecodeCompanionShareCodeR
       customCoatColor: cc,
       customAccentColor: ca,
       customEyeColor: ce,
+      frameStyle: CompanionAvatarStyle.safeParse(obj.fs).data ?? DEFAULT_COMPANION_AVATAR_STYLE,
       eyeStyle: esRes?.success ? esRes.data : "default",
       motionStyle: msRes?.success ? msRes.data : "poised",
       customAvatar: null,

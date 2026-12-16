@@ -26,6 +26,10 @@ The optional `aiSharing` flag in `HostBindingsDocument` records a device-wide sh
 
 `ContextUsageSummary.compaction` marks the latest compaction. Its `tokensBefore` records the previous window size. A null `contextTokens` at this boundary means the new size is pending.
 
+Optional `frameStyle` on presets and `crop.mask` on image packs keep the version-one frame enum compatible. `crop.focus` is one normalized seed. `crop.outline` is a non-empty polygon of 3–128 normalized vertices and takes precedence. `crop.sourceThumb` distinguishes uncropped thumbnails. A versioned `crop.subjectThumb` describes a centered cutout in the existing thumbnail slot. Its rectangle maps normalized source coordinates to the preview. The selection tag invalidates stale geometry. Older clients can show the underlying frame and may drop new fields when saving. Keep the exported pack to restore them after upgrading.
+
+An optional `pivots.portraitEyes` pair on a still Companion avatar or version-one avatar pack gives the two pupil centers as `[x, y]` fractions of the original width and height, measured from the top left before framing. Existing layered SVG pivots retain their original units. Older Hosts can discard the optional points. The image remains usable and the user can mark the eyes again after upgrading.
+
 Companion settings and Host dispatch share the executor selection rules in `companion.ts`. Worker execution applies the Companion’s main override to the Host worker defaults before applying the Companion’s worker override.
 
 Voice contracts cover Host models for local offline speech-to-text (`VoiceSttProvider`, `VoiceTranscribeResult`, `VoiceRoutes.transcribe`) and reply synthesis.

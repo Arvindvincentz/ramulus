@@ -317,6 +317,9 @@ importers:
       '@ramulus/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@ramulus/companion':
+        specifier: workspace:*
+        version: link:../../packages/companion
       '@ramulus/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -329,6 +332,9 @@ importers:
       '@ramulus/profile':
         specifier: workspace:*
         version: link:../../packages/profile
+      fflate:
+        specifier: 'catalog:'
+        version: 0.8.3
       zod:
         specifier: 'catalog:'
         version: 4.6.7

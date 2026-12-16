@@ -1,6 +1,13 @@
 // Declarative `.rmcompanion` custom avatar pack helpers, strict SVG sanitizer, pose fallback resolver,
 // legacy 8x11 spritesheet preset, and Agent co-creation prompt builder.
-import type { CompanionAppearance, CompanionPoseState, CompanionSpriteSheetSpec } from "@ramulus/core";
+
+import type {
+  CompanionAppearance,
+  CompanionAvatarStyle,
+  CompanionPoseState,
+  CompanionSpriteSheetSpec,
+} from "@ramulus/core";
+import { DEFAULT_COMPANION_AVATAR_STYLE } from "@ramulus/core";
 import type { CompanionLocale } from "./catalog.ts";
 
 export { CompanionAvatarPackManifest } from "@ramulus/core";
@@ -148,6 +155,7 @@ export function buildAgentAvatarPrompt(opts: {
   locale: CompanionLocale;
   companionName: string;
   style: AgentAvatarCraftStyle;
+  frame?: CompanionAvatarStyle;
   concept?: string;
   appearance?: Pick<CompanionAppearance, "speciesId" | "colorwayId">;
 }): string {
@@ -177,7 +185,7 @@ export function buildAgentAvatarPrompt(opts: {
       ideaLine: (c) =>
         c ? `- 我的灵感描述：${c}` : "- 我的灵感描述：（可补充你想要的动物、颜色、气质，或直接附上一张参考图）",
       outro:
-        "制作完成后，请按 `ramulus-companion-main` 中的自定义形象规范生成目录（含 `manifest.json` 与素材文件），并用 `ramulus companion avatar import <dir> --json` 直接应用到当前 Companion，再向我展示效果说明。",
+        "制作完成后，请按 `ramulus-companion-main` 中的自定义形象规范生成目录（含 `manifest.json` 与素材文件），并用 `ramulus companion avatar import candidate.rmcompanion --json` 直接应用到当前 Companion，再向我展示效果说明。",
     },
     "zh-TW": {
       intro: (name) => `請幫我為「${name}」量身打造一套全新的 Companion 形象。`,
@@ -193,7 +201,7 @@ export function buildAgentAvatarPrompt(opts: {
       ideaLine: (c) =>
         c ? `- 我的靈感描述：${c}` : "- 我的靈感描述：（可補充你想要的動物、配色、氣質，或直接附上一張參考圖）",
       outro:
-        "製作完成後，請依 `ramulus-companion-main` 的自訂形象規範產生資料夾（含 `manifest.json` 與素材檔），並以 `ramulus companion avatar import <dir> --json` 直接套用到目前 Companion，再向我展示效果說明。",
+        "製作完成後，請依 `ramulus-companion-main` 的自訂形象規範產生資料夾（含 `manifest.json` 與素材檔），並以 `ramulus companion avatar import candidate.rmcompanion --json` 直接套用到目前 Companion，再向我展示效果說明。",
     },
     en: {
       intro: (name) => `Please craft a custom Companion appearance for "${name}".`,
@@ -212,7 +220,7 @@ export function buildAgentAvatarPrompt(opts: {
           ? `- Creative direction: ${c}`
           : "- Creative direction: (describe your dream creature, colors, vibe, or attach a reference photo)",
       outro:
-        "Follow the custom avatar specification in `ramulus-companion-main`, build the folder (`manifest.json` + assets), apply it directly with `ramulus companion avatar import <dir> --json`, and let me know when it’s live!",
+        "Follow the custom avatar specification in `ramulus-companion-main`, build the folder (`manifest.json` + assets), apply it directly with `ramulus companion avatar import candidate.rmcompanion --json`, and let me know when it’s live!",
     },
     ja: {
       intro: (name) => `「${name}」のカスタム Companion アバターを作成してください。`,
@@ -229,7 +237,7 @@ export function buildAgentAvatarPrompt(opts: {
       ideaLine: (c) =>
         c ? `- イメージの希望：${c}` : "- イメージの希望：（モチーフの動物、色味、雰囲気、または参考画像を追加）",
       outro:
-        "`ramulus-companion-main` のカスタムアバター仕様に従ってフォルダー（`manifest.json` と素材）を作成し、`ramulus companion avatar import <dir> --json` で適用して結果を教えてください。",
+        "`ramulus-companion-main` のカスタムアバター仕様に従ってフォルダー（`manifest.json` と素材）を作成し、`ramulus companion avatar import candidate.rmcompanion --json` で適用して結果を教えてください。",
     },
     ko: {
       intro: (name) => `"${name}"의 맞춤 Companion 아바타를 제작해 주세요.`,
@@ -246,7 +254,7 @@ export function buildAgentAvatarPrompt(opts: {
       ideaLine: (c) =>
         c ? `- 원하는 콘셉트: ${c}` : "- 원하는 콘셉트: (원하는 동물, 색상, 분위기 또는 참고 이미지를 알려 주세요)",
       outro:
-        "`ramulus-companion-main`의 맞춤 아바타 규격에 따라 폴더(`manifest.json` 및 에셋)를 만들고 `ramulus companion avatar import <dir> --json`으로 적용한 뒤 결과를 알려 주세요.",
+        "`ramulus-companion-main`의 맞춤 아바타 규격에 따라 폴더(`manifest.json` 및 에셋)를 만들고 `ramulus companion avatar import candidate.rmcompanion --json`으로 적용한 뒤 결과를 알려 주세요.",
     },
     es: {
       intro: (name) => `Crea una apariencia personalizada de Companion para «${name}».`,
@@ -265,7 +273,7 @@ export function buildAgentAvatarPrompt(opts: {
           ? `- Idea creativa: ${c}`
           : "- Idea creativa: (describe la criatura, colores, estilo o adjunta una referencia)",
       outro:
-        "Sigue la especificación de `ramulus-companion-main`, genera la carpeta (`manifest.json` + recursos), aplícala con `ramulus companion avatar import <dir> --json` y avísame cuando esté lista.",
+        "Sigue la especificación de `ramulus-companion-main`, genera la carpeta (`manifest.json` + recursos), aplícala con `ramulus companion avatar import candidate.rmcompanion --json` y avísame cuando esté lista.",
     },
     fr: {
       intro: (name) => `Crée une apparence de Companion personnalisée pour « ${name} ».`,
@@ -285,7 +293,7 @@ export function buildAgentAvatarPrompt(opts: {
           ? `- Direction créative : ${c}`
           : "- Direction créative : (décris la créature, les couleurs, l’ambiance ou joins une image de référence)",
       outro:
-        "Suis les spécifications d’avatar personnalisé de `ramulus-companion-main`, génère le dossier (`manifest.json` + ressources), applique-le via `ramulus companion avatar import <dir> --json` et préviens-moi dès que c’est prêt.",
+        "Suis les spécifications d’avatar personnalisé de `ramulus-companion-main`, génère le dossier (`manifest.json` + ressources), applique-le via `ramulus companion avatar import candidate.rmcompanion --json` et préviens-moi dès que c’est prêt.",
     },
     de: {
       intro: (name) => `Erstelle ein individuelles Companion-Erscheinungsbild für „${name}“.`,
@@ -304,7 +312,7 @@ export function buildAgentAvatarPrompt(opts: {
           ? `- Kreative Richtung: ${c}`
           : "- Kreative Richtung: (beschreibe Tier, Farben, Stimmung oder füge ein Referenzbild an)",
       outro:
-        "Folge der Avatar-Spezifikation in `ramulus-companion-main`, erstelle den Ordner (`manifest.json` + Assets), wende ihn mit `ramulus companion avatar import <dir> --json` an und gib mir Bescheid.",
+        "Folge der Avatar-Spezifikation in `ramulus-companion-main`, erstelle den Ordner (`manifest.json` + Assets), wende ihn mit `ramulus companion avatar import candidate.rmcompanion --json` an und gib mir Bescheid.",
     },
     "pt-BR": {
       intro: (name) => `Crie uma aparência personalizada de Companion para "${name}".`,
@@ -323,7 +331,7 @@ export function buildAgentAvatarPrompt(opts: {
           ? `- Direção criativa: ${c}`
           : "- Direção criativa: (descreva a criatura, cores, estilo ou anexe uma referência)",
       outro:
-        "Siga a especificação de avatar em `ramulus-companion-main`, monte a pasta (`manifest.json` + assets), aplique com `ramulus companion avatar import <dir> --json` e me avise quando estiver pronto.",
+        "Siga a especificação de avatar em `ramulus-companion-main`, monte a pasta (`manifest.json` + assets), aplique com `ramulus companion avatar import candidate.rmcompanion --json` e me avise quando estiver pronto.",
     },
     ru: {
       intro: (name) => `Создай кастомный образ Companion для «${name}».`,
@@ -342,7 +350,7 @@ export function buildAgentAvatarPrompt(opts: {
           ? `- Творческая идея: ${c}`
           : "- Творческая идея: (опишите существо, цвета, настроение или приложите референс)",
       outro:
-        "Следуй спецификации в `ramulus-companion-main`, собери папку (`manifest.json` + ассеты), примени через `ramulus companion avatar import <dir> --json` и покажи результат.",
+        "Следуй спецификации в `ramulus-companion-main`, собери папку (`manifest.json` + ассеты), примени через `ramulus companion avatar import candidate.rmcompanion --json` и покажи результат.",
     },
   };
   const tpl = templates[opts.locale] ?? templates.en;
@@ -351,6 +359,9 @@ export function buildAgentAvatarPrompt(opts: {
     `${tpl.formatLabel}${tpl.styles[opts.style]}`,
     tpl.craft,
     tpl.ideaLine(idea),
+    "ramulus companion avatar export before.rmcompanion --json",
+    `ramulus companion avatar create candidate.rmcompanion --source <dir> --frame ${opts.frame ?? DEFAULT_COMPANION_AVATAR_STYLE} --json`,
+    "ramulus companion avatar inspect candidate.rmcompanion --json",
     "",
     tpl.outro,
   ].join("\n");

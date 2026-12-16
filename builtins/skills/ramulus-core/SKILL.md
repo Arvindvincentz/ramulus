@@ -1,7 +1,7 @@
 ---
 name: ramulus-core
 version: "1.0.0"
-description: "Ramulus identity, context inspection, CLI self-discovery, exit codes, and idempotent receipt recovery."
+description: "Ramulus identity, context inspection, CLI self-discovery, Companion avatar creation, exit codes, and idempotent receipt recovery."
 domain: core
 ---
 
@@ -13,6 +13,8 @@ Use the right tool for the task:
 - **Routine single-workspace code edits, search, local tests, single-tree `git`, `gh`**: use your native execution tools.
 - **Ramulus product state & capabilities** (worktrees, delegation, cross-Host dispatch, Spec, Plans, Design, GenUI, Browser, Computer, History, managed terminals, receipts): consult `ramulus-env` (`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"` or `load_skill`) and invoke `"$RAMULUS_CLI_BIN"`.
 - Inspect live runtime surfaces (`terminals`, `browsers`, `computers`) at any time via `"$RAMULUS_CLI_BIN" context --json`, and reference them in assignments/reports via `ramulus://terminal/<id>`, `ramulus://browser/<id>`, and `ramulus://computer/<id>`.
+
+For Companion artwork, use [Avatar packs](references/avatars.md) to generate local candidates, adjust gaze and framing, and hand off an importable pack.
 
 ## Workflow
 1. Invoke the Host-matched CLI via `"$RAMULUS_CLI_BIN"` (or `ramulus` when `PATH` is not shadowed by a login shell).

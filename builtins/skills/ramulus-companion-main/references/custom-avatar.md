@@ -1,92 +1,34 @@
-# Custom Companion Avatars (`.rmcompanion`, Layered SVG Puppets & Expression Packs)
+# Companion avatar authoring
 
-When the user asks you to design, draw, or apply a custom Companion appearance, build a clean directory containing `manifest.json` and the asset files inside a scratch folder, then apply it directly with:
+## Create, compare and refine Companion avatars
+
+Use the Host-matched CLI. The default is `subject` (isolate the character). Use `blend` for soft edges. Start with the user’s reference or a native species. Use a new private working directory and keep user images out of the repository. An avatar pack contains the original art and reversible presentation settings.
 
 ```sh
-"$RAMULUS_CLI_BIN" companion avatar import <dir-or-file.rmcompanion> --json
+"$RAMULUS_CLI_BIN" companion avatar catalog --json
+"$RAMULUS_CLI_BIN" companion avatar create pet.rmcompanion --species otter --motion floaty --json
+"$RAMULUS_CLI_BIN" companion avatar create portrait.rmcompanion --source portrait.jpg --eyes 0.32,0.4,0.68,0.42 --json
+"$RAMULUS_CLI_BIN" companion avatar generate candidates --source portrait.rmcompanion --json
+"$RAMULUS_CLI_BIN" companion avatar inspect candidates/subject.rmcompanion --json
 ```
 
-Useful inspection / backup / reset commands:
-- `"$RAMULUS_CLI_BIN" companion avatar inspect --json`
-- `"$RAMULUS_CLI_BIN" companion avatar export <out.rmcompanion> --json`
-- `"$RAMULUS_CLI_BIN" companion avatar clear --json`
+- `create` takes a PNG, JPEG, WebP, GIF, sanitized SVG, asset directory or existing pack. Rebuild a local candidate with `--source previous.rmcompanion` and only the flags you want to change. For a new preset, choose species, colorway and accessories from `catalog`. Use `--coat`, `--accent`, `--eye-color`, `--eye-style` and `--accessories` to refine a preset. A generated pack uses the supplied artwork or the built-in renderer. Draw new artwork with available native tools when requested.
+- `generate` writes four packs in a new folder. `circle` and `square` crop to a circle or rounded square. `blend` softens the edges. `subject` isolates the character. `original` keeps an existing transparent image unframed. Preserve the background when it is important to the composition. Preserve an existing `thumb` and its `crop.subjectThumb` mapping when repacking the same original. For new or changed artwork, use Optimize for other devices in Look Studio to prepare a shared transparent rendition.
+- For still images, inspect the original and measure both pupil centers from its top left, dividing x by width and y by height. Replace the example numbers. Use `--eyes none` when the portrait has no suitable pair. Do not guess. Mark a broad area of the character’s main color with `--focus x,y`. For complex backgrounds or props, supply `--outline '[[0.2,0.1],[0.8,0.1],[0.8,0.9],[0.2,0.9]]'` with 3–128 ordered normalized vertices tracing the desired silhouette. Use either flag with `auto` to remove the manual selection. Check for clipped ears, hands, glasses and occluded parts.
+- Use `--crop 1.08,-3,4` for scale and horizontal/vertical percentage offsets. Use `--motion poised|floaty|bouncy|still`, `--effects on|off` and `--glow '#rrggbb'` as appropriate. Check legibility at small sizes, both themes and the working, sleeping and waiting poses in Look Studio when accessible. Never report a visual check from metadata alone.
+- Local creation, variant generation and local inspection need no Host. Workspace Agents can deliver a pack for import in Look Studio. Only an authorized operator or writable Companion Main turn can change the live appearance. Honor Host denials and never switch credentials. A Main turn targets its own Companion. Operators should specify `--companion <id>` on each live command.
 
-## Visual Craft Guidance
-- Aim for a **poised, warm Nintendo / glazed-porcelain figurine** feel: soft rounded silhouettes, warm ink outlines (never harsh `#000`), gentle radial gradients, and clean contrast on both Light and Dark Workbench palettes.
-- Canvas coordinate space: **`viewBox="0 0 192 208"`** with the Companion resting around `y = 180` so the independent floor contact shadow (`y ≈ 190`) grounds it naturally.
-- Security rules: SVGs are sanitized automatically on ingest (`<script>`, `<foreignObject>`, SMIL `<animate>`, event handlers `on*`, and external URLs are stripped). Use pure static SVG shapes & local `<defs>` gradients — Ramulus's GPU puppet engine drives breathing, organic blinking, tail sway, gaze parallax, and hops automatically.
+## Apply and recover
 
-## 1. Layered SVG Porcelain Puppet (`kind: "layered_svg"` — Best Living Quality)
-Provide transparent `192×208` SVG files for each anatomical layer:
-- `body.svg` *(required unless `head.svg` is provided)* — feet, torso, paws
-- `head.svg` — head silhouette, face mask, cheeks, mouth
-- `ears.svg` *(optional)* — ears or antennae
-- `tail.svg` *(optional)* — back tail or wings (rotates around `pivots.tail`)
-- `eyes_open.svg` — calm open eyes
-- `eyes_closed.svg` *(optional; if omitted, `eyes_open` smoothly scales vertically on blink)*
-- `eyes_happy.svg` *(optional)* — smiling crescent eyes for `wave` / `celebrate` / pat
-- `eyes_sleep.svg` *(optional)* — resting eyes for `sleeping`
-- `eyes_oops.svg` *(optional)* — worried eyes for `failed`
-- `acc.svg` *(optional)* — custom floating/head accessory layer with secondary lag
+When the user wants to change an existing appearance, inspect it first. For adjustments to the same artwork, use the metadata-only path. Review the dry run, apply with a fresh backup path and verify the returned appearance. The asset ID should stay unchanged.
 
-Example `manifest.json`:
-```json
-{
-  "version": 1,
-  "kind": "layered_svg",
-  "label": "Celadon Otter",
-  "frameMode": "cutout",
-  "motionStyle": "poised",
-  "dominantGlow": "#8ba79c",
-  "showEffects": true,
-  "allowAccessories": false,
-  "pivots": {
-    "tail": [132, 158],
-    "head": [96, 138],
-    "eyes": [96, 106]
-  },
-  "patLines": [
-    "Tail gave a happy little swish.",
-    "Warm celadon calm — ready whenever you are."
-  ],
-  "files": {
-    "tail": "tail.svg",
-    "body": "body.svg",
-    "head": "head.svg",
-    "ears": "ears.svg",
-    "eyes_open": "eyes_open.svg",
-    "eyes_closed": "eyes_closed.svg",
-    "eyes_happy": "eyes_happy.svg"
-  }
-}
+```sh
+"$RAMULUS_CLI_BIN" companion avatar inspect --json
+"$RAMULUS_CLI_BIN" companion avatar optimize --frame blend --motion poised --no-apply --json
+"$RAMULUS_CLI_BIN" companion avatar optimize --frame blend --motion poised --backup before.rmcompanion --json
+"$RAMULUS_CLI_BIN" companion avatar inspect --json
 ```
 
-## 2. Multi-State Expression Pack (`kind: "stickers"`)
-Provide transparent PNG, WebP (still or animated), GIF, APNG, or SVG portraits for any subset of poses (`idle` required; optional: `listening`, `thinking`, `running`, `waiting`, `celebrate`, `wave`, `failed`, `sleeping`, plus optional static `thumb`).
+For replacement artwork, first export the active pack to an unused path. Validate the candidate locally and apply it with `companion avatar import <candidate.rmcompanion> --json`. Import with `--no-apply` still uploads a custom asset. Keep the backup and tell the user how to restore it with `companion avatar import before.rmcompanion --json`. Use `companion avatar clear` only to return to the underlying preset. For exit code 6, recover the receipt by command ID before retrying.
 
-```json
-{
-  "version": 1,
-  "kind": "stickers",
-  "label": "My Companion",
-  "frameMode": "cutout",
-  "crop": { "scale": 1, "offsetX": 0, "offsetY": 0 },
-  "motionStyle": "poised",
-  "dominantGlow": "#c67d57",
-  "showEffects": true,
-  "files": {
-    "idle": "idle.webp",
-    "wave": "wave.webp",
-    "thinking": "thinking.webp",
-    "running": "running.webp",
-    "sleeping": "sleeping.webp"
-  }
-}
-```
-
-## 3. Declarative Sprite Sheet (`kind: "spritesheet"`)
-Provide `sheet.png` (or WebP/GIF) with `spriteSheet: { cols, rows, states }` mapping pose names to `{ row, frames, stillFrame, fps, loop }`.
-
-## Limits
-- Max `2 MiB` per file, max `8 MiB` per pack, max `24` files per pack.
-- Supported formats: PNG, WebP (still & animated), GIF, JPEG, sanitized SVG.
+For layered SVG, pose packs, sprite sheets, file limits and example manifests, read [Avatar art and files](avatar-art.md).

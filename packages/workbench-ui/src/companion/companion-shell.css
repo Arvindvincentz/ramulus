@@ -971,9 +971,12 @@
   animation: none;
 }
 
+.companion-doc:has(> .companion-studio-page) {
+  max-width: 1032px;
+}
 .companion-studio-page {
   width: 100%;
-  max-width: 920px;
+  container: studio / inline-size;
   margin: 0 auto;
   padding: 0;
   display: flex;
@@ -1242,10 +1245,101 @@
   min-width: 0;
 }
 
+/* Keep a live character next to the controls when both fit in this pane. */
+.companion-studio-page .companion-page-head {
+  align-items: center;
+}
+.companion-studio-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.companion-studio-tools {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.companion-studio-page .seg {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.companion-studio-modes button {
+  min-width: 90px;
+}
+.companion-motion-row .seg {
+  width: 100%;
+  border-radius: var(--radius-control);
+}
+.companion-motion-row .seg button {
+  flex: 1 1 auto;
+}
+@container studio (min-width: 808px) {
+  .companion-studio-layout {
+    grid-template-columns: clamp(292px, 32%, 336px) minmax(0, 1fr);
+  }
+  .companion-studio-layout .companion-studio-hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+    gap: 16px;
+  }
+  .companion-studio-summary {
+    padding: 0 4px 4px;
+  }
+  .companion-studio-stage .companion-pose-bar {
+    row-gap: 7px;
+  }
+  .companion-studio-summary .companion-studio-badges {
+    margin: 0;
+  }
+  .companion-studio-summary .companion-studio-desc {
+    margin-top: 8px;
+  }
+  .companion-studio-hero .companion-motion-row .seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (min-height: 800px) and (pointer: fine) {
+    .companion-studio-layout[data-custom] .companion-studio-hero {
+      position: sticky;
+      top: 14px;
+    }
+  }
+}
+@container studio (max-width: 550px) {
+  .companion-studio-layout .companion-studio-hero {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+    gap: 12px;
+  }
+  .companion-studio-modes button {
+    min-width: 0;
+  }
+  .companion-studio-page .companion-page-head h2 {
+    font-size: var(--text-title);
+  }
+  .companion-studio-summary .companion-inline-name {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .companion-inline-name span {
+    flex: none;
+  }
+  .companion-studio-layout[data-custom] .companion-studio-identity {
+    display: none;
+  }
+  .companion-studio-hero .companion-motion-row .seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* Look Studio */
 .companion-studio-hero {
   display: grid;
-  grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+  grid-template-columns: minmax(225px, 0.95fr) minmax(0, 1fr);
   gap: 20px;
   padding: 20px;
   border-radius: var(--radius-card);
@@ -1289,6 +1383,21 @@
     transparent 70%
   );
   opacity: 0.88;
+  pointer-events: none;
+}
+
+.companion-studio-character {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+}
+
+.companion-studio-character .companion-pat-bubble,
+.companion-empty-stage .companion-pat-bubble {
+  position: absolute;
+  bottom: -6px;
+  z-index: 2;
   pointer-events: none;
 }
 
@@ -1809,6 +1918,17 @@
   gap: 10px;
 }
 
+.companion-studio-page :is(.companion-custom-bar, .companion-section-head) > .seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-control);
+}
+
+.companion-studio-page :is(.companion-custom-bar, .companion-section-head) > .seg button {
+  flex: 1 0 auto;
+}
+
 .companion-custom-panel {
   display: flex;
   flex-direction: column;
@@ -1818,6 +1938,226 @@
   border: 1px solid var(--border);
   background: var(--raised);
   box-shadow: var(--elevation-raised);
+}
+
+.companion-gaze-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.companion-gaze-editor .companion-custom-subhead,
+.companion-gaze-pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.companion-gaze-editor .companion-custom-hint {
+  min-height: 1.5em;
+}
+
+@media (pointer: coarse) {
+  .companion-gaze-editor .btn,
+  .companion-studio-page .companion-pose-pill,
+  .companion-studio-page :is(.companion-section-head, .companion-custom-bar) > .seg button {
+    min-height: 44px;
+  }
+}
+
+.companion-gaze-pair {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.companion-gaze-source,
+.companion-gaze-result {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  min-width: 0;
+  border-radius: var(--radius-card);
+  background: var(--inset);
+}
+.companion-gaze-result {
+  background:
+    radial-gradient(
+      ellipse at 50% 34%,
+      color-mix(in oklab, var(--studio-glow, var(--brand-accent)) 15%, transparent),
+      transparent 80%
+    ),
+    var(--surface);
+  border: 1px solid var(--hairline);
+}
+.companion-gaze-result > .companion-avatar {
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 1;
+  height: auto;
+}
+.companion-gaze-pair > div > span:last-child {
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+.companion-adjustments.rm-disc.is-section {
+  margin: 0;
+}
+.companion-adjustments .rm-disc-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.companion-adjustments .rm-disc-body {
+  display: grid;
+  gap: 14px;
+}
+.companion-gaze-editor .companion-custom-subhead .btn[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--selection-text);
+}
+.companion-subject-editor .companion-custom-toggle-bar > button[aria-expanded] {
+  margin-inline-start: auto;
+}
+.companion-subject-editor .seg button {
+  min-height: 28px;
+}
+.companion-gaze-pair .companion-gaze-source > span:last-child,
+.companion-gaze-pair .companion-gaze-result > span:last-child {
+  align-self: end;
+}
+.companion-portrait-panel .companion-custom-actions {
+  padding-top: 12px;
+}
+.companion-portrait-panel .companion-dropzone.has-image {
+  flex-wrap: nowrap;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--radius-nav);
+}
+.companion-portrait-panel .companion-dropzone.has-image.is-drag {
+  border-color: var(--brand-accent);
+  background: var(--selection);
+}
+.companion-portrait-panel .companion-dropzone.has-image .btn {
+  flex: none;
+}
+.companion-dropzone-ic img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.companion-portrait-panel .companion-custom-actions .btn.primary:disabled:not(:has(.spin)) {
+  color: var(--secondary);
+  background: var(--inset);
+  opacity: 1;
+}
+.companion-portrait-panel .companion-custom-actions .btn.primary:disabled:has(.i[data-ic="check"]) {
+  opacity: 0.75;
+}
+.companion-portrait-panel > .companion-custom-controls > .companion-gaze-editor {
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+}
+.companion-studio-tools .companion-frame-options button {
+  padding: 10px 5px;
+  font-size: var(--text-meta);
+}
+.companion-studio-tools .companion-frame-options button > i {
+  top: 6px;
+  right: 6px;
+  width: 17px;
+  height: 17px;
+}
+.companion-studio-tools .companion-frame-options button[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+  box-shadow: inset 0 0 0 1px var(--brand-accent);
+}
+@media (pointer: coarse) {
+  .companion-studio-page :is(.btn, .seg button, .rm-disc-sum) {
+    min-height: 44px;
+  }
+}
+@container studio (max-width: 550px) {
+  .companion-portrait-panel.companion-custom-panel {
+    padding: 12px;
+    gap: 12px;
+  }
+  .companion-subject-editor .companion-custom-toggle-bar > button[aria-expanded] {
+    margin-inline-start: 0;
+  }
+  .companion-studio-page .companion-custom-bar > .seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .companion-custom-bar > .seg button {
+    white-space: normal;
+    height: auto;
+    min-height: 32px;
+  }
+  .companion-gaze-pair {
+    gap: 6px;
+  }
+  .companion-gaze-source,
+  .companion-gaze-result {
+    padding: 6px;
+  }
+  .companion-gaze-pair .companion-gaze-map img {
+    max-height: 164px;
+  }
+  .companion-custom-actions .btn.primary {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+.companion-gaze-map {
+  position: relative;
+  max-width: min(264px, 100%);
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.companion-gaze-map img {
+  display: block;
+  max-height: 178px;
+  max-width: 100%;
+  border-radius: inherit;
+}
+
+.companion-gaze-map span {
+  position: absolute;
+  translate: -50% -50%;
+  width: 15px;
+  height: 15px;
+  border-radius: var(--radius-round);
+  border: 2px solid var(--focus);
+  box-shadow:
+    0 0 0 2px var(--raised),
+    var(--elevation-raised);
+  pointer-events: none;
+}
+
+.companion-gaze-map:not(:focus-visible) .is-cursor {
+  display: none;
+}
+
+.companion-gaze-map .is-cursor {
+  border-style: dashed;
 }
 
 .companion-custom-hint {
@@ -1869,9 +2209,11 @@
 .companion-dropzone-copy b {
   font-size: var(--text-meta);
   font-weight: 600;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .companion-dropzone-copy span {
@@ -1890,6 +2232,102 @@
   color: var(--secondary);
 }
 
+.companion-framing {
+  display: grid;
+  gap: 10px;
+  container-type: inline-size;
+  min-width: 0;
+}
+.companion-frame-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.companion-frame-options button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 6px;
+  background: var(--surface);
+  color: var(--secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-spring);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+.companion-frame-options .companion-avatar {
+  pointer-events: none;
+}
+.companion-frame-options button > i {
+  position: absolute;
+  right: 9px;
+  top: 9px;
+  width: 19px;
+  height: 19px;
+  border-radius: var(--radius-round);
+  display: grid;
+  place-items: center;
+  background: var(--button);
+  color: var(--button-text);
+}
+.companion-frame-options button[aria-pressed="true"] {
+  background: var(--selection);
+  color: var(--text);
+  border-color: var(--brand-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .companion-frame-options button:not(:disabled):hover {
+    border-color: var(--brand-accent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-frame-options button:active {
+    transform: scale(var(--press-scale-card));
+  }
+}
+@container (max-width: 404px) {
+  .companion-frame-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .companion-frame-options button {
+    flex-direction: row;
+    gap: 4px;
+  }
+  .companion-frame-options .companion-avatar {
+    width: 44px;
+    height: 44px;
+  }
+  .companion-frame-options button > span:last-of-type {
+    font-size: var(--text-caption);
+  }
+}
+@container (max-width: 300px) {
+  .companion-frame-options button {
+    flex-direction: column;
+  }
+}
+.companion-subject-line {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  fill: var(--raised);
+}
+.companion-subject-line polygon {
+  fill: color-mix(in oklab, var(--brand-accent) 24%, transparent);
+  stroke: var(--raised);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
 .companion-frame-grid,
 .companion-craft-styles {
   display: grid;
@@ -2943,6 +3381,10 @@
 
 :root[data-tier="mobile"] .companion-doc-scroll.is-wide {
   padding: 0 calc(10px + var(--sar)) 0 calc(10px + var(--sal));
+}
+
+.app[data-tier="mobile"][data-mob-top-floating="true"] .companion-studio-page {
+  padding-top: var(--mob-top-total);
 }
 
 :root[data-tier="mobile"] .companion-doc {

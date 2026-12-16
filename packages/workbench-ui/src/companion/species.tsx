@@ -1,1728 +1,792 @@
-// Handcrafted 17-species head-only layered SVG portraits on a clean 192×192 square canvas.
-// Soft 3D glazed porcelain-plush shading, coordinated living expressions across 9 semantic poses
-// and 4 eye styles, independent left/right ear rigs, and clean 2.5D depth decomposition
-// (`earL` / `earR` / `head` / `face` / `eyes`) for GPU-composited puppets.
-
+// Original animal sculptures. Each part lives in the same 192-unit space.
+// The small portrait and the articulated avatar share the same construction.
 import type { CompanionColorPalette, CompanionSpeciesId } from "@ramulus/companion";
 import type { CompanionEyeStyle, CompanionPoseState } from "@ramulus/core";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import type { CompanionAnchors } from "./accessories.tsx";
 
 export type { CompanionPoseState };
 
-export type SpeciesPartLayer = "all" | "earL" | "earR" | "head" | "face" | "eyes";
+type Part = "all" | "earL" | "earR" | "head" | "face" | "sockets" | "eyes";
+type Ear = "perk" | "lop" | "round" | "tuft" | "none";
 
-export interface SpeciesRigMeta {
-  hasEars: boolean;
-  /** Whether ears sit behind the head cranium (`back`) or drape along the cheeks (`front`). */
-  earPlacement: "back" | "front";
-  /** Ear animation personality (`perk` tall pointed, `lop` soft drooping, `round` plush round, `tuft` feather tuft). */
-  earMotion: "perk" | "lop" | "round" | "tuft" | "none";
-  /** Pivot point (in 192×192 viewBox) for left ear rotation. */
-  earLPivot: readonly [number, number];
-  /** Pivot point (in 192×192 viewBox) for right ear rotation. */
-  earRPivot: readonly [number, number];
-  /** Pivot point for subtle head tilt / breathing poise. */
-  headPivot: readonly [number, number];
-  /** Vertical center of eyes for compositor scaleY blink. */
-  eyeY: number;
+function anatomy(
+  earMotion: Ear,
+  hingeX: number,
+  hingeY: number,
+  topY: number,
+  headRx: number,
+  eyeY: number,
+  eyeDx: number,
+  eyeR: number,
+  earPlacement: "front" | "back" = "back",
+) {
+  const anchors: CompanionAnchors = {
+    eyeY,
+    eyeDx,
+    eyeR,
+    headRx,
+    topY,
+    earAccX: 96 + headRx * 0.69,
+    earAccY: topY + 15,
+    cheekX: 96 + eyeDx + 12,
+    cheekY: Math.max(115, eyeY + 21),
+    cupY: Math.max(105, eyeY),
+  };
+  return {
+    anchors,
+    earMotion,
+    earPlacement,
+    hasEars: earMotion !== "none",
+    earLPivot: [hingeX, hingeY] as const,
+    earRPivot: [192 - hingeX, hingeY] as const,
+    headPivot: [96, 133] as const,
+    eyeY,
+  };
 }
 
-export const SPECIES_RIG_META: Record<CompanionSpeciesId, SpeciesRigMeta> = {
-  ramulus: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "perk",
-    earLPivot: [66, 72],
-    earRPivot: [126, 72],
-    headPivot: [96, 134],
-    eyeY: 110,
-  },
-  shiba: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "perk",
-    earLPivot: [62, 76],
-    earRPivot: [130, 76],
-    headPivot: [96, 134],
-    eyeY: 111,
-  },
-  cat: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "perk",
-    earLPivot: [62, 76],
-    earRPivot: [130, 76],
-    headPivot: [96, 134],
-    eyeY: 111,
-  },
-  bunny: {
-    hasEars: true,
-    earPlacement: "front",
-    earMotion: "lop",
-    earLPivot: [50, 82],
-    earRPivot: [142, 82],
-    headPivot: [96, 134],
-    eyeY: 109,
-  },
-  hamster: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [58, 74],
-    earRPivot: [134, 74],
-    headPivot: [96, 136],
-    eyeY: 109,
-  },
-  lamb: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "lop",
-    earLPivot: [48, 102],
-    earRPivot: [144, 102],
-    headPivot: [96, 136],
-    eyeY: 115,
-  },
-  fox: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "perk",
-    earLPivot: [62, 76],
-    earRPivot: [130, 76],
-    headPivot: [96, 134],
-    eyeY: 111,
-  },
-  redpanda: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [58, 76],
-    earRPivot: [134, 76],
-    headPivot: [96, 134],
-    eyeY: 110,
-  },
-  bear: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [56, 74],
-    earRPivot: [136, 74],
-    headPivot: [96, 134],
-    eyeY: 107,
-  },
-  panda: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [56, 74],
-    earRPivot: [136, 74],
-    headPivot: [96, 134],
-    eyeY: 111,
-  },
-  koala: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [50, 96],
-    earRPivot: [142, 96],
-    headPivot: [96, 134],
-    eyeY: 109,
-  },
-  owl: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "tuft",
-    earLPivot: [60, 74],
-    earRPivot: [132, 74],
-    headPivot: [96, 134],
-    eyeY: 108,
-  },
-  capybara: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [52, 80],
-    earRPivot: [140, 80],
-    headPivot: [96, 136],
-    eyeY: 103,
-  },
-  otter: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "round",
-    earLPivot: [48, 92],
-    earRPivot: [144, 92],
-    headPivot: [96, 134],
-    eyeY: 104,
-  },
-  penguin: {
-    hasEars: true,
-    earPlacement: "back",
-    earMotion: "tuft",
-    earLPivot: [96, 62],
-    earRPivot: [96, 62],
-    headPivot: [96, 134],
-    eyeY: 108,
-  },
-  seal: {
-    hasEars: false,
-    earPlacement: "back",
-    earMotion: "none",
-    earLPivot: [96, 96],
-    earRPivot: [96, 96],
-    headPivot: [96, 136],
-    eyeY: 104,
-  },
-  frog: {
-    hasEars: false,
-    earPlacement: "back",
-    earMotion: "none",
-    earLPivot: [96, 96],
-    earRPivot: [96, 96],
-    headPivot: [96, 138],
-    eyeY: 77,
-  },
-};
+export const SPECIES_RIG_META = {
+  ramulus: anatomy("perk", 54, 74, 46, 70, 105, 29, 11.3),
+  shiba: anatomy("perk", 52, 75, 46, 70, 104, 30, 10),
+  cat: anatomy("perk", 50, 77, 47, 69, 104, 31, 11.8),
+  bunny: anatomy("lop", 52, 64, 43, 64, 103, 25, 10.8, "front"),
+  hamster: anatomy("round", 48, 74, 47, 73, 101, 30, 10.3),
+  lamb: anatomy("lop", 47, 91, 39, 68, 109, 27, 10.4),
+  fox: anatomy("perk", 53, 74, 48, 70, 102, 31, 10.6),
+  redpanda: anatomy("round", 48, 73, 47, 70, 106, 30, 10.2),
+  bear: anatomy("round", 46, 68, 46, 68, 103, 30, 10.6),
+  panda: anatomy("round", 47, 70, 45, 70, 104, 30, 10.3),
+  koala: anatomy("round", 41, 91, 48, 63, 102, 30, 9.9),
+  owl: anatomy("tuft", 51, 68, 48, 69, 100, 30, 13.3),
+  capybara: anatomy("round", 48, 70, 46, 68, 98, 33, 8.9),
+  otter: anatomy("round", 39, 90, 49, 69, 101, 31, 10.3),
+  penguin: anatomy("tuft", 96, 55, 43, 65, 104, 28, 11.6),
+  seal: anatomy("none", 0, 0, 46, 70, 100, 31, 11.6),
+  frog: anatomy("none", 0, 0, 56, 72, 79, 37, 12.5),
+} satisfies Record<CompanionSpeciesId, ReturnType<typeof anatomy>>;
 
-export const SPECIES_ANCHORS: Record<CompanionSpeciesId, CompanionAnchors> = {
-  ramulus: {
-    eyeY: 110,
-    eyeDx: 22,
-    eyeR: 6.8,
-    topY: 60,
-    headRx: 58,
-    earAccX: 134,
-    earAccY: 68,
-    cheekX: 129,
-    cheekY: 128,
-  },
-  shiba: { eyeY: 111, eyeDx: 23, eyeR: 6.8, topY: 60, headRx: 61, earAccX: 136, earAccY: 68, cheekX: 132, cheekY: 128 },
-  cat: { eyeY: 111, eyeDx: 23, eyeR: 7, topY: 62, headRx: 59, earAccX: 136, earAccY: 70, cheekX: 131, cheekY: 128 },
-  bunny: { eyeY: 109, eyeDx: 22, eyeR: 6.8, topY: 58, headRx: 56, earAccX: 136, earAccY: 74, cheekX: 128, cheekY: 126 },
-  hamster: {
-    eyeY: 109,
-    eyeDx: 23,
-    eyeR: 6.8,
-    topY: 60,
-    headRx: 61,
-    earAccX: 138,
-    earAccY: 70,
-    cheekX: 134,
-    cheekY: 127,
-  },
-  lamb: { eyeY: 115, eyeDx: 21, eyeR: 6.6, topY: 52, headRx: 58, earAccX: 140, earAccY: 78, cheekX: 128, cheekY: 132 },
-  fox: { eyeY: 111, eyeDx: 23, eyeR: 6.8, topY: 60, headRx: 61, earAccX: 136, earAccY: 68, cheekX: 131, cheekY: 129 },
-  redpanda: {
-    eyeY: 110,
-    eyeDx: 23,
-    eyeR: 6.8,
-    topY: 60,
-    headRx: 61,
-    earAccX: 138,
-    earAccY: 68,
-    cheekX: 132,
-    cheekY: 128,
-  },
-  bear: { eyeY: 107, eyeDx: 23, eyeR: 6.8, topY: 59, headRx: 61, earAccX: 138, earAccY: 68, cheekX: 132, cheekY: 124 },
-  panda: { eyeY: 111, eyeDx: 24, eyeR: 7, topY: 60, headRx: 61, earAccX: 138, earAccY: 68, cheekX: 133, cheekY: 130 },
-  koala: { eyeY: 109, eyeDx: 27, eyeR: 6.8, topY: 63, headRx: 57, earAccX: 138, earAccY: 74, cheekX: 131, cheekY: 127 },
-  owl: { eyeY: 108, eyeDx: 23, eyeR: 8.6, topY: 59, headRx: 60, earAccX: 136, earAccY: 70, cheekX: 132, cheekY: 127 },
-  capybara: {
-    eyeY: 103,
-    eyeDx: 25,
-    eyeR: 6.4,
-    topY: 58,
-    headRx: 61,
-    earAccX: 140,
-    earAccY: 74,
-    cheekX: 133,
-    cheekY: 122,
-  },
-  otter: { eyeY: 104, eyeDx: 23, eyeR: 6.8, topY: 63, headRx: 59, earAccX: 140, earAccY: 78, cheekX: 132, cheekY: 124 },
-  penguin: {
-    eyeY: 108,
-    eyeDx: 23,
-    eyeR: 6.8,
-    topY: 60,
-    headRx: 58,
-    earAccX: 134,
-    earAccY: 72,
-    cheekX: 130,
-    cheekY: 125,
-  },
-  seal: { eyeY: 104, eyeDx: 24, eyeR: 7.4, topY: 59, headRx: 60, earAccX: 134, earAccY: 72, cheekX: 132, cheekY: 123 },
-  frog: {
-    eyeY: 77,
-    eyeDx: 29,
-    eyeR: 7.6,
-    topY: 66,
-    headRx: 63,
-    cupY: 116,
-    earAccX: 145,
-    earAccY: 66,
-    cheekX: 137,
-    cheekY: 120,
-  },
-};
-
-interface FaceSpec {
-  eyeY: number;
-  eyeDx: number;
-  eyeRx: number;
-  eyeRy: number;
-  mouthY: number;
-  blushDx: number;
-  blushY: number;
-  mouthKind: "smile" | "cat" | "bunny" | "bear" | "beak" | "penguin_beak" | "capy" | "frog";
-  noseY?: number;
-  noseRx?: number;
-  noseRy?: number;
-  relaxedIdle?: boolean;
-  /** High-contrast light crescents & luminous highlights for eyes sitting inside dark eye patches (e.g. Panda). */
-  eyeOnDarkPatch?: boolean;
-}
-
-function FaceEyes({
-  spec,
-  pose,
-  p,
-  eyeStyle = "default",
-}: {
-  spec: FaceSpec;
-  pose: CompanionPoseState;
+interface Art {
+  speciesId: CompanionSpeciesId;
+  uid: string;
   p: CompanionColorPalette;
+  pose: CompanionPoseState;
   eyeStyle?: CompanionEyeStyle;
-}) {
-  const { eyeY, eyeDx, eyeRx, eyeRy, relaxedIdle, eyeOnDarkPatch } = spec;
-  const lx = 96 - eyeDx;
-  const rx = 96 + eyeDx;
-  const strokeInk = eyeOnDarkPatch ? "#f6f7fa" : p.eye;
-  const browInk = eyeOnDarkPatch ? "#e4e7ee" : p.eye;
+}
 
-  const renderEye = (cx: number, side: -1 | 1) => {
-    // 1. Joyful happy crescent eyes on Wave / Pat
-    if (pose === "wave") {
-      return (
-        <path
-          d={`M${cx - eyeRx - 2.4} ${eyeY + 2.5} Q${cx} ${eyeY - eyeRy - 2.6} ${cx + eyeRx + 2.4} ${eyeY + 2.5}`}
-          stroke={strokeInk}
-          strokeWidth="3.8"
-          strokeLinecap="round"
-          fill="none"
-        />
-      );
-    }
+const sides = [-1, 1] as const;
+function mirrored(part: ReactNode) {
+  return (
+    <>
+      {part}
+      <g transform="translate(192 0) scale(-1 1)">{part}</g>
+    </>
+  );
+}
 
-    // 2. Sparkling ecstatic celebration eyes
-    if (pose === "celebrate") {
-      return (
-        <g>
-          <path
-            d={`M${cx - eyeRx - 2.6} ${eyeY + 2.8} Q${cx} ${eyeY - eyeRy - 3.2} ${cx + eyeRx + 2.6} ${eyeY + 2.8}`}
-            stroke={strokeInk}
-            strokeWidth="4"
-            strokeLinecap="round"
-            fill="none"
-          />
-          <circle cx={cx + side * (eyeRx + 3.2)} cy={eyeY - eyeRy + 1.5} r="2.2" fill="#f7cf68" />
-        </g>
-      );
-    }
+function blend(a: string, b: string, t: number) {
+  const rgb = [1, 3, 5].map((i) =>
+    Math.round(Number.parseInt(a.slice(i, i + 2), 16) * (1 - t) + Number.parseInt(b.slice(i, i + 2), 16) * t),
+  );
+  return `rgb(${rgb.join(" ")})`;
+}
 
-    // 3. Peaceful downward-curved closed eyes when sleeping
-    if (pose === "sleeping") {
-      return (
-        <path
-          d={`M${cx - eyeRx - 2} ${eyeY} Q${cx} ${eyeY + eyeRy * 0.9} ${cx + eyeRx + 2} ${eyeY}`}
-          stroke={strokeInk}
-          strokeWidth="3.4"
-          strokeLinecap="round"
-          fill="none"
-          opacity="0.92"
-        />
-      );
-    }
+// Broad skylight, a warm bounce at the chin, and a narrow turned edge.
+// Author the lighting in the artwork so even a 20px menu icon keeps its volume.
+function Paint({ uid, p, part }: { uid: string; p: CompanionColorPalette; part: Part }) {
+  const all = part === "all";
+  return (
+    <defs>
+      {all || part === "head" || part === "earL" || part === "earR" ? (
+        <>
+          <radialGradient id={`${uid}-fur`} cx=".38" cy=".26" r=".75" fx=".34" fy=".2">
+            <stop stopColor={blend(p.coatLight, "#fff7e5", 0.26)} />
+            <stop offset=".34" stopColor={p.coatLight} />
+            <stop offset=".70" stopColor={p.coat} />
+            <stop offset=".93" stopColor={p.coatDark} />
+            <stop offset="1" stopColor={blend(p.coatDark, p.earInner, 0.31)} />
+          </radialGradient>
+          <radialGradient id={`${uid}-cream`} cx=".44" cy=".24" r=".79">
+            <stop stopColor={blend(p.face, "#fff9e9", 0.34)} />
+            <stop offset=".66" stopColor={p.face} />
+            <stop offset=".95" stopColor={blend(p.face, p.coatDark, 0.24)} />
+            <stop offset="1" stopColor={blend(p.face, p.blush, 0.17)} />
+          </radialGradient>
+          <radialGradient id={`${uid}-tip`} cx=".38" cy=".22" r=".78">
+            <stop stopColor={blend(p.accent, "#ffefd9", 0.22)} />
+            <stop offset=".64" stopColor={p.accent} />
+            <stop offset="1" stopColor={blend(p.accent, p.eye, 0.25)} />
+          </radialGradient>
+          <radialGradient id={`${uid}-ear`} cx=".43" cy=".65" r=".70">
+            <stop stopColor={blend(p.earInner, p.face, 0.32)} />
+            <stop offset=".66" stopColor={p.earInner} />
+            <stop offset="1" stopColor={blend(p.earInner, p.nose, 0.34)} />
+          </radialGradient>
+        </>
+      ) : null}
+      {all || part === "face" ? (
+        <>
+          <radialGradient id={`${uid}-blush`}>
+            <stop stopColor={p.blush} stopOpacity=".99" />
+            <stop offset=".54" stopColor={p.blush} stopOpacity=".64" />
+            <stop offset="1" stopColor={p.blush} stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id={`${uid}-snout`} cx=".4" cy=".3" r=".72">
+            <stop stopColor={blend(p.face, "#fff9ed", 0.28)} />
+            <stop offset=".64" stopColor={p.face} />
+            <stop offset="1" stopColor={blend(p.face, p.nose, 0.2)} />
+          </radialGradient>
+          <radialGradient id={`${uid}-nose`} cx=".35" cy=".19" r=".83">
+            <stop stopColor={blend(p.nose, "#fff1e6", 0.28)} />
+            <stop offset=".57" stopColor={p.nose} />
+            <stop offset="1" stopColor={blend(p.nose, p.eye, 0.47)} />
+          </radialGradient>
+        </>
+      ) : null}
+    </defs>
+  );
+}
 
-    // 4. Empathetic worried eyes + soft upturned inner brows on Failed
-    if (pose === "failed") {
-      return (
-        <g>
-          <path
-            d={`M${cx - eyeRx - 1.5} ${eyeY - eyeRy - 2.4 + (side < 0 ? 2.6 : -0.6)} L${cx + eyeRx + 1.5} ${eyeY - eyeRy - 2.4 + (side > 0 ? 2.6 : -0.6)}`}
-            stroke={browInk}
-            strokeWidth="2.8"
-            strokeLinecap="round"
-            opacity="0.82"
-          />
-          <ellipse
-            cx={cx}
-            cy={eyeY + 1.2}
-            rx={eyeRx * 0.94}
-            ry={eyeRy * 0.9}
-            fill={eyeOnDarkPatch ? "#16181f" : p.eye}
-          />
-          <circle cx={cx + 2} cy={eyeY - 1.5} r={Math.max(2.3, eyeRx * 0.4)} fill="#ffffff" />
-          <circle cx={cx - 1.8} cy={eyeY + 2.8} r={Math.max(1.2, eyeRx * 0.2)} fill="#ffffff" opacity="0.72" />
-          {side > 0 ? (
-            <path
-              d={`M${cx + eyeRx + 2.5} ${eyeY + 3.5} Q${cx + eyeRx + 7.5} ${eyeY + 11.5} ${cx + eyeRx + 2.5} ${eyeY + 14.5} Q${cx + eyeRx - 1.8} ${eyeY + 11.5} ${cx + eyeRx + 2.5} ${eyeY + 3.5} Z`}
-              fill="#97cef2"
-              opacity="0.92"
-            />
-          ) : null}
-        </g>
-      );
-    }
-
-    // 5. Calm half-lidded zen eyes (Capybara idle or explicit `calm` eyeStyle)
-    const useCalm = eyeStyle === "calm" || (relaxedIdle && pose === "idle" && eyeStyle === "default");
-    if (useCalm && pose !== "running" && pose !== "listening" && pose !== "waiting") {
-      return (
-        <g>
-          <ellipse
-            cx={cx}
-            cy={eyeY + 0.8}
-            rx={eyeRx + 1.2}
-            ry={eyeRy * 0.62}
-            fill={eyeOnDarkPatch ? "#16181f" : p.eye}
-          />
-          <path
-            d={`M${cx - eyeRx - 2.5} ${eyeY - 2.4} Q${cx} ${eyeY - 5} ${cx + eyeRx + 2.5} ${eyeY - 2.4}`}
-            stroke={eyeOnDarkPatch ? "#e4e7ee" : p.coatDark}
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.62"
-          />
-          <circle cx={cx + 2} cy={eyeY - 0.8} r="2.1" fill="#ffffff" />
-        </g>
-      );
-    }
-
-    // 6. Living open eyes with pose-aware gaze direction & brows
-    const lookDx = pose === "thinking" ? 2.6 : pose === "running" ? 1.4 : pose === "waiting" ? 1.5 : 0;
-    const lookDy = pose === "thinking" ? -2.3 : pose === "waiting" ? -1.4 : pose === "listening" ? 0.8 : 0;
-    const ryScale = eyeStyle === "gentle" ? 0.88 : pose === "listening" ? 1.08 : pose === "running" ? 0.96 : 1;
-    const effRy = eyeRy * ryScale;
-
+function EarPiece({ speciesId: s, p, uid }: Art) {
+  const fur = `url(#${uid}-fur)`,
+    cream = `url(#${uid}-cream)`,
+    tip = `url(#${uid}-tip)`,
+    ear = `url(#${uid}-ear)`;
+  const outline = { stroke: p.coatDark, strokeWidth: 1.4, strokeOpacity: 0.48 };
+  if (s === "penguin")
     return (
       <g>
-        {/* Subtle expressive pose eyebrows */}
-        {pose === "listening" ? (
-          <path
-            d={`M${cx - eyeRx * 0.9} ${eyeY - effRy - 4.2} Q${cx} ${eyeY - effRy - 6.8} ${cx + eyeRx * 0.9} ${eyeY - effRy - 4.2}`}
-            stroke={browInk}
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.62"
-          />
-        ) : pose === "waiting" ? (
-          <path
-            d={`M${cx - eyeRx * 0.9} ${eyeY - effRy - (side < 0 ? 4.8 : 3.2)} Q${cx} ${eyeY - effRy - (side < 0 ? 7.4 : 4.8)} ${cx + eyeRx * 0.9} ${eyeY - effRy - (side < 0 ? 4.6 : 3.2)}`}
-            stroke={browInk}
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.66"
-          />
-        ) : pose === "thinking" && side > 0 ? (
-          <path
-            d={`M${cx - eyeRx * 0.9} ${eyeY - effRy - 3.6} Q${cx} ${eyeY - effRy - 6.4} ${cx + eyeRx * 0.9} ${eyeY - effRy - 4}`}
-            stroke={browInk}
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.62"
-          />
-        ) : null}
+        <path d="M84 57Q78 33 95 22Q99 21 96 31L97 39Q116 23 120 30Q104 36 107 57" fill={fur} />
+        <path d="M89 47 Q88 36 93 31" fill="none" stroke={p.coatLight} strokeWidth="3" strokeLinecap="round" />
+      </g>
+    );
+  if (s === "bunny")
+    return (
+      <g>
+        <path
+          d="M63 61 C43 42 21 56 12 94 C4 128 11 154 30 157 C52 161 53 129 52 106 Q52 81 63 61"
+          fill={fur}
+          {...outline}
+        />
+        <path d="M38 71 C24 76 11 138 26 144 C38 149 43 122 42 100 Q41 86 46 77 Q48 68 38 71" fill={ear} />
+        <path d="M22 84 Q30 58 50 61" fill="none" stroke="#fff" strokeWidth="5" strokeLinecap="round" opacity=".50" />
+      </g>
+    );
+  if (s === "lamb")
+    return (
+      <g>
+        <path d="M58 75 C39 71 7 77 8 92 Q12 119 30 118 C45 117 49 101 58 75" fill={fur} {...outline} />
+        <path d="M43 86 Q12 81 18 98 Q28 124 43 86" fill={ear} />
+      </g>
+    );
+  if (s === "owl") return <path d="M37 95 Q19 69 25 35 Q26 26 36 34 Q51 49 79 55Z" fill={fur} {...outline} />;
+  if (s === "koala")
+    return (
+      <g>
+        <path d="M59 88 C66 38 17 28 8 64 Q3 75 9 72 Q0 93 12 103 Q24 120 47 106Z" fill={fur} {...outline} />
+        <ellipse cx="32" cy="80" rx="22" ry="25" fill={ear} />
+        <path d="M47 63Q31 50 23 64L29 64Q18 70 18 82Q23 77 25 79Q21 88 26 94L44 92Z" fill={cream} />
+      </g>
+    );
+  if (s === "ramulus" || s === "cat" || s === "shiba" || s === "fox" || s === "redpanda") {
+    const point = s === "ramulus" || s === "fox";
+    return (
+      <g
+        transform={
+          s === "cat"
+            ? "translate(0 7)"
+            : s === "shiba"
+              ? "translate(1 5)"
+              : s === "redpanda"
+                ? "translate(-3 7)"
+                : undefined
+        }
+      >
+        <path
+          d={
+            point
+              ? "M39 102 C25 84 20 48 25 24 Q27 10 40 16 Q71 28 84 65Z"
+              : "M36 95 C18 76 22 40 31 25 Q35 17 46 22 Q72 34 81 62Z"
+          }
+          fill={s === "redpanda" ? cream : fur}
+          {...outline}
+        />
+        {s === "fox" ? <path d="M23 50 Q21 8 36 15 Q48 18 63 32 Q34 22 23 50" fill={tip} /> : null}
+        <path
+          d={point ? "M42 81 Q27 54 34 31 Q37 24 46 31 Q60 38 72 61Z" : "M42 76 C32 64 29 31 40 31 Q55 33 68 58Z"}
+          fill={s === "redpanda" ? tip : ear}
+        />
+        <path
+          d="M39 66L39 50Q47 52 51 57L50 47Q64 53 69 68L44 82Z"
+          fill={s === "redpanda" ? fur : cream}
+          opacity=".85"
+        />
+        <path
+          d="M30 43Q29 18 44 24"
+          stroke="#fff"
+          strokeOpacity=".36"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          fill="none"
+        />
+      </g>
+    );
+  }
+  const small = s === "otter" || s === "capybara";
+  const x = s === "otter" ? 34 : s === "capybara" ? 45 : 44;
+  const y = s === "otter" ? 89 : s === "hamster" ? 64 : 57;
+  const r = small ? 14 : s === "hamster" ? 22 : 25;
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <circle r={r} fill={s === "panda" || s === "capybara" ? tip : fur} {...outline} />
+      <circle r={r * 0.63} cy={r * 0.09} fill={s === "bear" ? tip : ear} />
+      <path
+        d={`M${-r * 0.57} ${-r * 0.5}q${r * 0.23} ${-r * 0.34} ${r * 0.62} ${-r * 0.24}`}
+        stroke="#fff"
+        strokeOpacity=".32"
+        strokeLinecap="round"
+        strokeWidth={r * 0.14}
+        fill="none"
+      />
+    </g>
+  );
+}
 
-        {/* Base glossy iris */}
-        {eyeOnDarkPatch ? <ellipse cx={cx} cy={eyeY} rx={eyeRx + 1.1} ry={effRy + 1.1} fill="#14161c" /> : null}
-        <ellipse cx={cx} cy={eyeY} rx={eyeRx} ry={effRy} fill={eyeOnDarkPatch ? "#1a1d26" : p.eye} />
-
-        {/* Gentle upper lid arc */}
-        {eyeStyle === "gentle" ? (
-          <path
-            d={`M${cx - eyeRx - 1.5} ${eyeY - effRy * 0.55} Q${cx} ${eyeY - effRy - 2.2} ${cx + eyeRx + 1.5} ${eyeY - effRy * 0.55}`}
-            stroke={strokeInk}
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.78"
-          />
-        ) : null}
-
-        {/* Catchlights */}
-        {eyeStyle === "starry" ? (
+// The head is a continuous painted surface. Patterns follow the projected
+// cranium rather than sliding with the raised muzzle or the eyes.
+function Skull({ speciesId: s, p, uid }: Art) {
+  const fur = `url(#${uid}-fur)`,
+    cream = `url(#${uid}-cream)`,
+    tip = `url(#${uid}-tip)`;
+  const { headRx, topY } = SPECIES_RIG_META[s].anchors;
+  const outline = { stroke: p.coatDark, strokeOpacity: 0.43, strokeWidth: 1.5, strokeLinejoin: "round" as const };
+  const shape = () => {
+    switch (s) {
+      case "ramulus":
+      case "fox":
+        return (
           <>
             <path
-              d={`M${cx + lookDx} ${eyeY - effRy * 0.58 + lookDy} L${cx + 1.4 + lookDx} ${eyeY - effRy * 0.14 + lookDy} L${cx + 3.8 + lookDx} ${eyeY - effRy * 0.04 + lookDy} L${cx + 1.4 + lookDx} ${eyeY + 1 + lookDy} L${cx + lookDx} ${eyeY + effRy * 0.36 + lookDy} L${cx - 1.4 + lookDx} ${eyeY + 1 + lookDy} L${cx - 3.8 + lookDx} ${eyeY - effRy * 0.04 + lookDy} L${cx - 1.4 + lookDx} ${eyeY - effRy * 0.14 + lookDy} Z`}
-              fill="#ffffff"
-              opacity="0.95"
+              d="M96 46 C134 46 155 68 158 93 Q160 100 171 101 Q171 110 163 115 Q166 120 174 121 C170 136 153 140 144 145 Q120 163 96 163 Q72 163 48 145 C39 140 22 136 18 121 Q26 120 29 115 Q21 110 21 101 Q32 100 34 93 C37 68 58 46 96 46Z"
+              fill={fur}
+              {...outline}
             />
-            <circle
-              cx={cx - eyeRx * 0.32 + lookDx}
-              cy={eyeY + effRy * 0.44 + lookDy}
-              r="1.35"
-              fill="#ffffff"
-              opacity="0.68"
+            <path
+              d="M23 123 Q35 123 43 110 Q50 91 64 91 Q81 89 96 108 Q111 89 128 91 Q142 91 149 110 Q157 123 169 123 Q163 135 141 143 Q116 161 96 161 Q76 161 51 143 Q29 135 23 123Z"
+              fill={cream}
+            />
+            <path d="M67 54 Q73 39 95 35 Q91 39 91 42 Q108 32 123 45 Q114 43 111 48 Q92 45 67 54" fill={fur} />
+            {s === "ramulus" ? (
+              <>
+                <path d="M96 57 C94 65 86 68 87 73 Q88 78 96 83 Q104 78 105 73 C106 68 98 65 96 57" fill={tip} />
+                <path d="M96 64 Q95 69 91 73 L96 80 L101 73Z" fill="#83d9c1" />
+                <path d="M96 66V78L91 73Z" fill="#e0fff3" />
+                {mirrored(<path d="M72 68 Q84 69 85 79 Q75 79 72 68" fill={p.accent} opacity=".63" />)}
+              </>
+            ) : (
+              mirrored(<path d="M54 87 Q58 73 77 79 Q72 89 54 87" fill={cream} />)
+            )}
+          </>
+        );
+      case "frog":
+        return (
+          <>
+            <path
+              d="M30 102 C10 34 81 27 96 65 C111 27 182 34 162 102 C185 129 159 165 96 165 C33 165 7 129 30 102Z"
+              fill={fur}
+              {...outline}
+            />
+            {mirrored(
+              <g>
+                <ellipse cx="59" cy="78" rx="29" ry="31" fill={fur} />
+                <ellipse cx="59" cy="79" rx="21" ry="22" fill={cream} />
+                <circle cx="36" cy="111" r="3" fill={p.accent} />
+                <circle cx="45" cy="107" r="2" fill={p.accent} />
+                <ellipse cx="90" cy="109" rx="1.9" ry="2.6" fill={p.coatDark} />
+              </g>,
+            )}
+            <path d="M38 139 Q96 124 154 139 Q137 163 96 163 Q55 163 38 139" fill={cream} />
+          </>
+        );
+      case "lamb":
+        return (
+          <>
+            <ellipse cx="96" cy="110" rx="63" ry="54" fill={fur} {...outline} />
+            {mirrored(
+              <g>
+                <circle cx="43" cy="108" r="19" fill={fur} />
+                <circle cx="50" cy="130" r="20" fill={fur} />
+                <circle cx="72" cy="146" r="19" fill={fur} />
+              </g>,
+            )}
+            <ellipse cx="96" cy="111" rx="53" ry="48" fill={cream} />
+            {mirrored(
+              <g>
+                <circle cx="47" cy="78" r="21" fill={fur} />
+                <circle cx="63" cy="62" r="23" fill={fur} />
+                <circle cx="72" cy="71" r="18" fill={fur} />
+              </g>,
+            )}
+            <circle cx="97" cy="59" r="28" fill={fur} />
+            <path
+              d="M76 56 C80 35 113 36 113 57 C113 75 89 77 90 61 Q91 54 99 56"
+              fill="none"
+              stroke={p.coatDark}
+              strokeWidth="4"
+              opacity=".56"
+              strokeLinecap="round"
+            />
+          </>
+        );
+      case "hamster":
+        return (
+          <>
+            <path
+              d="M96 47 C134 47 155 70 158 95 C184 116 164 159 131 157 Q96 170 61 157 C28 159 8 116 34 95 C37 70 58 47 96 47Z"
+              fill={fur}
+              {...outline}
+            />
+            <path
+              d="M89 50 Q96 48 103 50 Q100 85 118 106 Q141 111 154 141 Q136 164 96 163 Q56 164 38 141 Q51 111 74 106 Q92 85 89 50"
+              fill={cream}
+            />
+            {mirrored(<ellipse cx="57" cy="128" rx="32" ry="27" fill={cream} />)}
+          </>
+        );
+      case "capybara":
+        return (
+          <>
+            <path
+              d="M96 46 C139 45 160 64 162 101 C169 138 158 161 122 164 Q96 168 70 164 C34 161 23 138 30 101 C32 64 53 45 96 46Z"
+              fill={fur}
+              {...outline}
+            />
+            <path d="M59 118Q63 98 96 96 Q129 98 133 118 Q140 157 96 162 Q52 157 59 118" fill={tip} opacity=".63" />
+          </>
+        );
+      case "penguin":
+        return (
+          <>
+            <path
+              d="M96 43 C137 43 157 72 158 104 Q177 167 96 166 Q15 167 34 104 C35 72 55 43 96 43"
+              fill={fur}
+              {...outline}
+            />
+            <path d="M96 91 C62 47 37 96 39 120 Q42 160 96 162 Q150 160 153 120 C155 96 130 47 96 91Z" fill={cream} />
+            {mirrored(
+              <ellipse
+                cx="43"
+                cy="131"
+                rx="10"
+                ry="17"
+                transform="rotate(-33 43 131)"
+                fill={p.coatDark}
+                opacity=".68"
+              />,
+            )}
+          </>
+        );
+      default:
+        return (
+          <path
+            d={`M96 ${topY} C${96 + headRx * 0.67} ${topY} ${96 + headRx} 76 ${96 + headRx} 111 C${96 + headRx} 146 133 165 96 165 C59 165 ${96 - headRx} 146 ${96 - headRx} 111 C${96 - headRx} 76 ${96 - headRx * 0.67} ${topY} 96 ${topY} Z`}
+            fill={fur}
+            {...outline}
+          />
+        );
+    }
+  };
+  const markings = () => {
+    switch (s) {
+      case "shiba":
+        return (
+          <>
+            <path
+              d="M29 115 Q56 126 76 112 Q96 98 116 112 Q136 126 163 115 Q155 160 96 163 Q37 160 29 115"
+              fill={cream}
+            />
+            {mirrored(<ellipse cx="63" cy="79" rx="11" ry="6.5" transform="rotate(-14 63 79)" fill={cream} />)}
+          </>
+        );
+      case "cat":
+        return (
+          <>
+            <path d="M82 49 Q96 43 110 49 L101 78 Q96 86 91 78Z" fill={tip} />
+            {mirrored(
+              <g>
+                <path d="M55 59Q61 54 68 53 L78 72 Q82 88 69 76Z" fill={tip} />
+                <path
+                  d="M32 87 Q27 99 28 105 L46 98 Q51 89 32 87 M28 113 Q29 123 33 130 L48 117 Q51 109 28 113"
+                  fill={tip}
+                />
+              </g>,
+            )}
+            <path
+              d="M50 148 C44 132 58 125 75 120 Q96 90 117 120 C134 125 148 132 142 148 Q96 180 50 148"
+              fill={cream}
+            />
+          </>
+        );
+      case "redpanda":
+        return (
+          <>
+            <path d="M33 112 Q74 106 96 126 Q118 106 159 112 Q146 160 96 164 Q46 160 33 112" fill={tip} />
+            {mirrored(
+              <g>
+                <path d="M33 101 Q43 80 58 92 Q41 120 67 149 Q34 137 33 101" fill={cream} />
+                <path d="M51 105 C54 84 78 88 83 117 Q65 113 60 129Z" fill={tip} />
+                <path d="M54 86Q54 71 77 74Q78 86 54 86" fill={cream} />
+              </g>,
+            )}
+          </>
+        );
+      case "panda":
+        return mirrored(<ellipse cx="65" cy="104" rx="21" ry="25" transform="rotate(26 65 104)" fill={tip} />);
+      case "owl":
+        return (
+          <>
+            <path d="M96 84 C81 56 27 65 30 104 Q29 140 96 160 Q163 140 162 104 C165 65 111 56 96 84" fill={cream} />
+            {mirrored(
+              <g>
+                <circle cx="66" cy="100" r="29" fill={tip} opacity=".8" />
+                <circle cx="66" cy="100" r="25" fill={cream} />
+                <path d="M48 53 Q73 56 91 83 L80 77 L81 83 Q65 70 48 53Z" fill={tip} />
+                <path d="M75 137L81 142L87 137" stroke={p.accent} fill="none" strokeWidth="4" strokeLinecap="round" />
+              </g>,
+            )}
+          </>
+        );
+      case "otter":
+        return (
+          <>
+            <path
+              d="M31 128 Q50 112 77 114 L96 108 L115 114 Q142 112 161 128 Q135 166 96 164 Q57 166 31 128Z"
+              fill={cream}
+            />
+            {mirrored(<path d="M46 86 Q54 74 69 77 L77 84 Q58 82 46 86" fill={p.face} />)}
+          </>
+        );
+      case "koala":
+        return (
+          <>
+            <path d="M52 141 Q93 119 140 141 Q130 164 96 164 Q62 164 52 141Z" fill={cream} />
+            <path d="M73 56Q85 39 100 38L94 47Q107 38 120 45L108 54" fill={fur} />
+          </>
+        );
+      case "bunny":
+        return <ellipse cx="96" cy="128" rx="42" ry="32" fill={cream} opacity=".68" />;
+      case "seal":
+        return mirrored(
+          <g fill={p.accent} opacity=".65">
+            <ellipse cx="60" cy="72" rx="6" ry="4" transform="rotate(-30 60 72)" />
+            <circle cx="48" cy="83" r="3.6" />
+            <circle cx="72" cy="66" r="2.8" />
+          </g>,
+        );
+      case "bear":
+        return mirrored(<ellipse cx="62" cy="80" rx="8.5" ry="4" fill={tip} transform="rotate(-14 62 80)" />);
+      default:
+        return null;
+    }
+  };
+  return (
+    <g className="companion-svg-head">
+      {shape()}
+      {markings()}
+    </g>
+  );
+}
+
+function Expression({ speciesId: s, p, uid, pose }: Art) {
+  const { eyeY, eyeDx } = SPECIES_RIG_META[s].anchors;
+  const happy = pose === "wave" || pose === "celebrate";
+  const sad = pose === "failed";
+  const asleep = pose === "sleeping";
+  const ink = p.eye;
+  const snout = `url(#${uid}-snout)`;
+  const nose = `url(#${uid}-nose)`;
+  const bird = s === "owl" || s === "penguin";
+  const aquatic = s === "otter" || s === "seal";
+  const muzzle =
+    s === "koala" ? 114 : s === "capybara" ? 116 : s === "frog" ? 118 : s === "lamb" ? 119 : bird ? 114 : eyeY + 12;
+  const blushX = s === "bunny" ? 35 : s === "frog" ? 48 : eyeDx + 11;
+  const blushY = s === "frog" ? 119 : s === "owl" ? 126 : eyeY + 20;
+  const grin = s === "shiba" || s === "bear" || s === "capybara" || s === "koala" || s === "lamb";
+  const mouth = s === "koala" ? 21 : s === "capybara" ? 22 : s === "frog" ? 5 : bird ? 3 : 12;
+  const lip = {
+    stroke: ink,
+    strokeWidth: 3.3,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    fill: "none",
+  };
+
+  function mouthShape() {
+    if (sad) return <path d="M-10 6 Q0 -4 10 6" {...lip} />;
+    if (asleep) return <path d="M-6 2 Q0 6 6 2" {...lip} opacity=".8" />;
+    if (pose === "thinking" || pose === "waiting")
+      return <ellipse cy="4" rx={pose === "waiting" ? 4 : 3.4} ry={pose === "waiting" ? 5 : 3.6} fill={ink} />;
+    if (happy || s === "shiba" || s === "frog")
+      return (
+        <g transform={happy ? "scale(1.18)" : "scale(.84)"}>
+          <path
+            d="M-12 0 Q0 5 12 0 C10 17 -10 17 -12 0Z"
+            fill={ink}
+            stroke={ink}
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+          <path d="M-7 7 Q0 3 7 7 C4 14 -4 14 -7 7" fill="#f19498" />
+        </g>
+      );
+    return (
+      <>
+        {s === "hamster" || s === "bunny" ? (
+          <rect x="-4.5" y="1" width="9" height="7" rx="3" fill="#fff" stroke={p.coatDark} strokeWidth="1" />
+        ) : null}
+        {grin ? <path d="M-9 1 Q0 9 9 1" {...lip} /> : <path d="M-11 1 Q-5 8 0 0 Q5 8 11 1" {...lip} />}
+      </>
+    );
+  }
+  return (
+    <g className="companion-svg-face">
+      {sides.map((side) => (
+        <g key={side} transform={`translate(${96 + side * blushX} ${blushY})`} opacity={asleep ? 0.53 : 1}>
+          <ellipse rx={happy ? 19 : 16} ry={happy ? 11.5 : 9.6} fill={`url(#${uid}-blush)`} />
+          <path
+            d="M-4 1l2 -3M2 1l2 -3"
+            fill="none"
+            stroke="#fff6ef"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            opacity=".76"
+          />
+        </g>
+      ))}
+      {s === "cat" || aquatic
+        ? mirrored(
+            <g stroke={p.nose} strokeLinecap="round" opacity=".68" strokeWidth="2.2">
+              <path
+                d={
+                  s === "cat"
+                    ? "M49 120L19 115 M47 127L17 130 M52 133L27 143"
+                    : "M70 123Q46 117 28 122 M70 130Q50 128 25 138 M69 135Q48 137 38 147"
+                }
+                fill="none"
+              />
+            </g>,
+          )
+        : null}
+      <g transform={`translate(96 ${muzzle})`}>
+        {bird ? (
+          <>
+            <path d="M-12 0 Q0 -12 12 0 Q0 21 -12 0" fill={p.eye} opacity=".23" transform="translate(0 3)" />
+            <path
+              d={
+                s === "owl"
+                  ? "M-10 -2 Q0 -13 10 -2 Q9 6 0 14 Q-9 6 -10 -2"
+                  : "M-16 1 Q0 -15 16 1 Q12 12 0 12 Q-12 12 -16 1"
+              }
+              fill={nose}
+            />
+            <path d="M-6 -2 Q-3 -5 1 -4" fill="none" stroke="#fff3c0" strokeLinecap="round" strokeWidth="2.9" />
+            <path
+              d={happy ? "M-8 3 Q0 5 8 3 Q0 15 -8 3" : "M-8 2 Q0 7 8 2"}
+              fill={happy ? p.eye : "none"}
+              stroke={p.eye}
+              strokeOpacity=".65"
+              strokeWidth="1.6"
+              strokeLinecap="round"
             />
           </>
         ) : (
           <>
-            <circle
-              cx={cx + eyeRx * 0.28 + lookDx}
-              cy={eyeY - effRy * 0.34 + lookDy}
-              r={Math.max(2.3, eyeRx * (eyeOnDarkPatch ? 0.45 : 0.39))}
-              fill="#ffffff"
-            />
-            <circle
-              cx={cx - eyeRx * 0.28 + lookDx}
-              cy={eyeY + effRy * 0.34 + lookDy}
-              r={Math.max(1.25, eyeRx * (eyeOnDarkPatch ? 0.22 : 0.19))}
-              fill="#ffffff"
-              opacity={eyeOnDarkPatch ? 0.78 : 0.65}
-            />
+            {s === "capybara" ? (
+              <ellipse cy="10" rx="29" ry="25" fill={snout} opacity=".58" />
+            ) : s === "koala" || s === "frog" ? null : aquatic ? (
+              <>
+                <ellipse cx="-10" cy="8" rx="17" ry="13.5" fill={snout} />
+                <ellipse cx="10" cy="8" rx="17" ry="13.5" fill={snout} />
+                {sides.map((side) => (
+                  <g key={side} fill={p.nose} opacity=".65" transform={`scale(${side} 1)`}>
+                    <circle cx="14" cy="6" r="1.55" />
+                    <circle cx="19" cy="10" r="1.2" />
+                    <circle cx="14" cy="13" r="1.3" />
+                  </g>
+                ))}
+              </>
+            ) : (
+              <ellipse cy="8" rx={grin ? 25 : 21} ry={grin ? 21 : 17} fill={snout} />
+            )}
+            {s === "frog" ? null : s === "koala" ? (
+              <>
+                <path d="M-12 4 C-12 -24 12 -24 12 4 Q12 16 0 15 Q-12 16 -12 4" fill={nose} />
+                <ellipse cx="-4" cy="-6" rx="3" ry="5" fill="#fff" opacity=".38" />
+              </>
+            ) : s === "capybara" ? (
+              <>
+                <ellipse rx="17" ry="10.5" fill={nose} />
+                {sides.map((side) => (
+                  <ellipse key={side} cx={side * 8} cy="1" rx="2.6" ry="4" fill={p.eye} />
+                ))}
+              </>
+            ) : (
+              <g
+                transform={
+                  s === "bunny" || s === "cat" || s === "lamb"
+                    ? "scale(.76)"
+                    : grin || aquatic
+                      ? "scale(1.14)"
+                      : "scale(1)"
+                }
+              >
+                <path d="M0 6 V11" {...lip} strokeWidth="2.3" />
+                <path
+                  d="M-8 -1 C-9 -8 9 -8 8 -1 Q7 4 0 7 Q-7 4 -8 -1"
+                  fill={s === "bunny" || s === "cat" ? blend(p.blush, p.nose, 0.4) : nose}
+                />
+                <ellipse cx="-2.9" cy="-2.6" rx="3.1" ry="1.45" fill="#fff" opacity=".6" />
+              </g>
+            )}
+            <g transform={`translate(0 ${mouth})`}>{mouthShape()}</g>
           </>
         )}
       </g>
-    );
-  };
-
-  return (
-    <g className="companion-svg-eyes">
-      {renderEye(lx, -1)}
-      {renderEye(rx, 1)}
     </g>
   );
 }
 
-function FaceBase({
-  spec,
-  pose,
-  p,
-  uid,
-}: {
-  spec: FaceSpec;
-  pose: CompanionPoseState;
-  p: CompanionColorPalette;
-  uid: string;
-}) {
-  const { mouthY, blushDx, blushY, mouthKind, noseY, noseRx = 5, noseRy = 3.5 } = spec;
-  const isHappy = pose === "wave" || pose === "celebrate";
-  const isCelebrate = pose === "celebrate";
-
-  const renderNose = () => {
-    if (noseY === undefined) return null;
-    if (mouthKind === "cat") {
-      return (
-        <path
-          d={`M${96 - noseRx} ${noseY - 1.6} Q96 ${noseY - 3.4} ${96 + noseRx} ${noseY - 1.6} L96 ${noseY + noseRy} Z`}
-          fill={p.nose}
-        />
-      );
-    }
-    if (mouthKind === "bunny") {
-      return <ellipse cx="96" cy={noseY} rx={noseRx} ry={noseRy} fill="#e6929b" />;
-    }
-    return (
-      <g>
-        <ellipse cx="96" cy={noseY} rx={noseRx} ry={noseRy} fill={p.nose} />
-        <ellipse
-          cx={96 - noseRx * 0.26}
-          cy={noseY - noseRy * 0.32}
-          rx={Math.max(1.5, noseRx * 0.32)}
-          ry={Math.max(0.9, noseRy * 0.24)}
-          fill="#ffffff"
-          opacity="0.34"
-        />
-      </g>
-    );
-  };
-
-  const renderMouth = () => {
-    if (mouthKind === "beak") {
-      return (
-        <g>
-          <path
-            d={`M96 ${mouthY - 8} L104.5 ${mouthY + 1} L96 ${mouthY + 9} L87.5 ${mouthY + 1} Z`}
-            fill={p.nose}
-            stroke="#9a6020"
-            strokeOpacity="0.28"
-            strokeWidth="1.2"
-            strokeLinejoin="round"
-          />
-          <path
-            d={`M91 ${mouthY + 0.5} Q96 ${mouthY + (isHappy ? 4.8 : 3.2)} 101 ${mouthY + 0.5}`}
-            stroke="#8f5a22"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.6"
-          />
-          <ellipse cx="94" cy={mouthY - 3.2} rx="2.2" ry="1.2" fill="#fff7dd" opacity="0.52" />
-        </g>
-      );
-    }
-
-    if (mouthKind === "penguin_beak") {
-      return (
-        <g>
-          <path
-            d={`M85.5 ${mouthY - 2} C85.5 ${mouthY - 8} 106.5 ${mouthY - 8} 106.5 ${mouthY - 2} C106.5 ${mouthY + 4.5} 101 ${mouthY + 8.5} 96 ${mouthY + 8.5} C91 ${mouthY + 8.5} 85.5 ${mouthY + 4.5} 85.5 ${mouthY - 2} Z`}
-            fill={p.nose}
-            stroke="#b2681a"
-            strokeOpacity="0.28"
-            strokeWidth="1.3"
-          />
-          <path
-            d={`M89 ${mouthY - 0.5} Q96 ${mouthY + (isHappy ? 5.2 : 3)} 103 ${mouthY - 0.5}`}
-            stroke="#9c5a18"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.58"
-          />
-          <ellipse cx="93.5" cy={mouthY - 4} rx="3.4" ry="1.5" fill="#fff6d6" opacity="0.55" />
-        </g>
-      );
-    }
-
-    if (mouthKind === "frog") {
-      return (
-        <g>
-          <circle cx="90.5" cy={mouthY - 12} r="1.7" fill={p.coatDark} opacity="0.65" />
-          <circle cx="101.5" cy={mouthY - 12} r="1.7" fill={p.coatDark} opacity="0.65" />
-          {pose === "failed" ? (
-            <path
-              d={`M84 ${mouthY + 5} Q96 ${mouthY - 3} 108 ${mouthY + 5}`}
-              stroke={p.eye}
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              fill="none"
-            />
-          ) : pose === "thinking" ? (
-            <ellipse cx="97.5" cy={mouthY + 2} rx="4.4" ry="3.4" fill="none" stroke={p.eye} strokeWidth="2.8" />
-          ) : pose === "sleeping" ? (
-            <path
-              d={`M88 ${mouthY + 1} Q96 ${mouthY + 6} 104 ${mouthY + 1}`}
-              stroke={p.eye}
-              strokeWidth="2.8"
-              strokeLinecap="round"
-              fill="none"
-              opacity="0.82"
-            />
-          ) : isCelebrate ? (
-            <g>
+function Eyes({ speciesId: s, p, uid, pose, eyeStyle = "default", sockets }: Art & { sockets: boolean }) {
+  const { eyeY: y, eyeDx: dx, eyeR: r } = SPECIES_RIG_META[s].anchors;
+  const sleeping = pose === "sleeping",
+    happy = pose === "celebrate" || pose === "wave";
+  if (sockets && (sleeping || happy)) return null;
+  const relaxed =
+    (eyeStyle === "calm" || (s === "capybara" && eyeStyle === "default")) && (pose === "idle" || pose === "thinking");
+  const ry =
+    r * (relaxed ? 0.57 : eyeStyle === "gentle" ? 0.93 : pose === "listening" ? 1.16 : pose === "running" ? 1 : 1.07);
+  const iris =
+    s === "ramulus" ? "#66bfb8" : s === "seal" || s === "penguin" ? "#84bce7" : s === "frog" ? "#b4e986" : "#eda667";
+  const stroke = s === "panda" ? p.face : p.eye;
+  return (
+    <g className={sockets ? "companion-svg-sockets" : "companion-svg-eyes"}>
+      {sockets ? (
+        <defs>
+          <radialGradient id={`${uid}-socket`} cx=".47" cy=".62" r=".69">
+            <stop stopColor="#fff" />
+            <stop offset=".72" stopColor="#fffaf4" />
+            <stop offset="1" stopColor={blend(p.eye, p.coat, 0.65)} />
+          </radialGradient>
+        </defs>
+      ) : (
+        <defs>
+          <linearGradient id={`${uid}-iris`} x2="0" y2="1">
+            <stop stopColor={blend(p.eye, "#161628", 0.42)} />
+            <stop offset=".62" stopColor={p.eye} />
+            <stop offset="1" stopColor={blend(p.eye, iris, 0.88)} />
+          </linearGradient>
+          <radialGradient id={`${uid}-shine`} cx=".38" cy="0" r=".94">
+            <stop stopColor="#fff" stopOpacity=".52" />
+            <stop offset=".83" stopColor="#fff" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+      )}
+      {sides.map((side) => {
+        const x = 96 + side * dx;
+        if (sleeping || happy)
+          return (
+            <g key={side} transform={`translate(${x} ${y})`}>
               <path
-                d={`M77 ${mouthY - 1} Q96 ${mouthY + 16} 115 ${mouthY - 1} Z`}
-                fill="#ea8a8d"
-                stroke={p.eye}
-                strokeWidth="3"
-                strokeLinejoin="round"
+                d={happy ? "M-11 3 Q0 -11 11 3" : "M-11 0 Q0 10 11 0"}
+                fill="none"
+                stroke={stroke}
+                strokeWidth={happy ? 4.6 : 3.6}
+                strokeLinecap="round"
               />
+              {pose === "celebrate" ? (
+                <path
+                  d="M0 -5L1.7 -1.7L5 0L1.7 1.7L0 5L-1.7 1.7L-5 0L-1.7 -1.7Z"
+                  transform={`translate(${side * 14} -8)`}
+                  fill="#efb343"
+                />
+              ) : null}
             </g>
-          ) : (
-            <path
-              d={
-                isHappy
-                  ? `M76 ${mouthY - 2} Q96 ${mouthY + 14} 116 ${mouthY - 2}`
-                  : pose === "waiting"
-                    ? `M84 ${mouthY + 1} Q96 ${mouthY + 7.5} 108 ${mouthY + 1}`
-                    : `M79 ${mouthY} Q96 ${mouthY + 11.5} 113 ${mouthY}`
-              }
-              stroke={p.eye}
-              strokeWidth="3.2"
-              strokeLinecap="round"
-              fill="none"
-            />
-          )}
-        </g>
-      );
-    }
-
-    if (pose === "failed") {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M88 ${mouthY + 6} Q96 ${mouthY - 1} 104 ${mouthY + 6}`}
-            stroke={p.eye}
-            strokeWidth="2.9"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </g>
-      );
-    }
-
-    if (pose === "sleeping") {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M91 ${mouthY + 2.5} Q96 ${mouthY + 6} 101 ${mouthY + 2.5}`}
-            stroke={p.eye}
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            fill="none"
-            opacity="0.8"
-          />
-        </g>
-      );
-    }
-
-    if (pose === "thinking") {
-      return (
-        <g>
-          {renderNose()}
-          <ellipse cx="97.5" cy={mouthY + 4} rx="3.8" ry="3" fill="none" stroke={p.eye} strokeWidth="2.6" />
-        </g>
-      );
-    }
-
-    if (isCelebrate) {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M86 ${mouthY + 1} Q96 ${mouthY + 14} 106 ${mouthY + 1} Q96 ${mouthY + 4.5} 86 ${mouthY + 1} Z`}
-            fill="#eb8c91"
-            stroke={p.eye}
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
-        </g>
-      );
-    }
-
-    if (mouthKind === "cat") {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M86 ${mouthY + 2} Q91 ${mouthY + (isHappy ? 9 : 7.5)} 96 ${mouthY + 2.2} Q101 ${mouthY + (isHappy ? 9 : 7.5)} 106 ${mouthY + 2}`}
-            stroke={p.eye}
-            strokeWidth="2.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-        </g>
-      );
-    }
-
-    if (mouthKind === "bunny") {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M96 ${(noseY ?? mouthY - 5) + 3} L96 ${mouthY + 2.5} M89 ${mouthY + 5} Q92.5 ${mouthY + 7.6} 96 ${mouthY + 2.5} Q99.5 ${mouthY + 7.6} 103 ${mouthY + 5}`}
-            stroke={p.eye}
-            strokeWidth="2.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-        </g>
-      );
-    }
-
-    if (mouthKind === "capy") {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M96 ${(noseY ?? mouthY - 7) + noseRy + 0.5} L96 ${mouthY + 2} M85 ${mouthY + 5} Q90.5 ${mouthY + 9} 96 ${mouthY + 2.2} Q101.5 ${mouthY + 9} 107 ${mouthY + 5}`}
-            stroke={p.eye}
-            strokeWidth="2.7"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </g>
-      );
-    }
-
-    if (mouthKind === "bear") {
-      return (
-        <g>
-          {renderNose()}
-          <path
-            d={`M96 ${(noseY ?? mouthY - 6) + noseRy} L96 ${mouthY + 2.2} M87.5 ${mouthY + 3.2} Q96 ${mouthY + (isHappy ? 10 : 7.5)} 104.5 ${mouthY + 3.2}`}
-            stroke={p.eye}
-            strokeWidth="2.8"
-            strokeLinecap="round"
-            fill="none"
-          />
-        </g>
-      );
-    }
-
-    return (
-      <g>
-        {renderNose()}
-        <path
-          d={
-            isHappy
-              ? `M86.5 ${mouthY} Q96 ${mouthY + 10.2} 105.5 ${mouthY}`
-              : pose === "waiting"
-                ? `M90 ${mouthY + 2} Q96 ${mouthY + 5.6} 102 ${mouthY + 2}`
-                : pose === "listening"
-                  ? `M88.5 ${mouthY + 1} Q96 ${mouthY + 7.8} 103.5 ${mouthY + 1}`
-                  : `M88 ${mouthY + 1.2} Q96 ${mouthY + 7.4} 104 ${mouthY + 1.2}`
-          }
-          stroke={p.eye}
-          strokeWidth="3"
-          strokeLinecap="round"
-          fill="none"
-        />
-      </g>
-    );
-  };
-
-  return (
-    <g className="companion-svg-face">
-      <ellipse
-        cx={96 - blushDx}
-        cy={blushY}
-        rx="13.5"
-        ry="8.2"
-        fill={`url(#${uid}-blush)`}
-        opacity={isHappy ? 0.96 : pose === "sleeping" ? 0.56 : 0.78}
-      />
-      <ellipse
-        cx={96 + blushDx}
-        cy={blushY}
-        rx="13.5"
-        ry="8.2"
-        fill={`url(#${uid}-blush)`}
-        opacity={isHappy ? 0.96 : pose === "sleeping" ? 0.56 : 0.78}
-      />
-      {renderMouth()}
+          );
+        if (sockets)
+          return (
+            <g key={side} transform={`translate(${x} ${y})`}>
+              <ellipse
+                rx={r + 2.8}
+                ry={ry + 2.7}
+                fill={`url(#${uid}-socket)`}
+                stroke={p.nose}
+                strokeWidth="1.5"
+                strokeOpacity=".18"
+              />
+              {pose === "failed" || pose === "thinking" || pose === "waiting" || pose === "listening" ? (
+                <path
+                  d={pose === "failed" ? "M-8 2 Q0 1 7 -5" : "M-7 0 Q0 -5 7 -1"}
+                  transform={`translate(0 ${-ry - 7 - (side === 1 && pose === "thinking" ? 5 : 0)}) scale(${-side} 1)`}
+                  stroke={stroke}
+                  strokeLinecap="round"
+                  fill="none"
+                  opacity=".77"
+                  strokeWidth="3"
+                />
+              ) : null}
+            </g>
+          );
+        return (
+          <g key={side} transform={`translate(${x} ${y})`}>
+            <ellipse rx={r} ry={ry} fill={`url(#${uid}-iris)`} stroke={p.eye} strokeWidth="1.15" />
+            <ellipse cy={-ry * 0.09} rx={r * 0.72} ry={ry * 0.76} fill={blend(p.eye, "#0c0b1d", 0.48)} />
+            <ellipse cy={-ry * 0.45} rx={r * 0.87} ry={ry * 0.51} fill={`url(#${uid}-shine)`} />
+            {eyeStyle === "starry" ? (
+              <path d="M0 -6Q1 -1 6 0Q1 1 0 6Q-1 1 -6 0Q-1 -1 0 -6" transform="translate(-2 -2)" fill="#fff" />
+            ) : (
+              <ellipse cx={-r * 0.31} cy={-ry * 0.37} rx={r * 0.33} ry={ry * 0.29} fill="#fff" />
+            )}
+            <circle cx={r * 0.4} cy={ry * 0.23} r={r * 0.15} fill="#fff" opacity=".96" />
+            {pose === "failed" ? (
+              <ellipse cy={ry * 0.6} rx={r * 0.68} ry={ry * 0.29} fill="#acdfff" opacity=".82" />
+            ) : null}
+          </g>
+        );
+      })}
     </g>
   );
 }
 
-interface SpeciesLayers {
-  earL: ReactNode;
-  earR: ReactNode;
-  head: ReactNode;
-  face: ReactNode;
-  eyes: ReactNode;
-}
-
-function buildSpeciesLayers(
-  speciesId: CompanionSpeciesId,
-  pose: CompanionPoseState,
-  p: CompanionColorPalette,
-  uid: string,
-  eyeStyle: CompanionEyeStyle = "default",
-): SpeciesLayers {
-  const coat = `url(#${uid}-coat)`;
-  const belly = `url(#${uid}-belly)`;
-  const face = `url(#${uid}-face)`;
-  const contour = {
-    stroke: p.coatDark,
-    strokeOpacity: 0.28,
-    strokeWidth: 1.9,
-    strokeLinejoin: "round" as const,
-  };
-
-  switch (speciesId) {
-    // ── 1. Ramulus (Signature Porcelain Snow Fox) ────────────────────────────
-    case "ramulus": {
-      const faceSpec: FaceSpec = {
-        eyeY: 110,
-        eyeDx: 22,
-        eyeRx: 6.2,
-        eyeRy: 7.6,
-        mouthY: 126,
-        noseY: 120,
-        noseRx: 4.5,
-        noseRy: 3.1,
-        blushDx: 34,
-        blushY: 123,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
+export const SpeciesArtwork = memo(function SpeciesArtwork({ layer = "all", ...art }: Art & { layer?: Part }) {
+  const meta = SPECIES_RIG_META[art.speciesId];
+  if (layer === "eyes" || layer === "sockets") return <Eyes {...art} sockets={layer === "sockets"} />;
+  const ears = (which: "front" | "back") =>
+    meta.hasEars && meta.earPlacement === which ? (
+      <>
+        {layer === "all" || layer === "earL" ? (
           <g className="companion-svg-ear-l">
-            <path d="M51 94 C39 58 45 27 59 25 C73 23 85 50 88 70 Z" fill={coat} {...contour} />
-            <path d="M56 81 C49 59 53 40 61 39 C69 38 77 53 79 67 Z" fill={p.earInner} />
+            <EarPiece {...art} />
           </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path d="M141 94 C153 58 147 27 133 25 C119 23 107 50 104 70 Z" fill={coat} {...contour} />
-            <path d="M136 81 C143 59 139 40 131 39 C123 38 115 53 113 67 Z" fill={p.earInner} />
+        ) : null}
+        {art.speciesId !== "penguin" && (layer === "all" || layer === "earR") ? (
+          <g className="companion-svg-ear-r" transform="translate(192 0) scale(-1 1)">
+            <EarPiece {...art} />
           </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <path
-              d="M96 60 C130 60 153 81 155 109 C160 119 155 130 143 136 C133 151 117 160 96 160 C75 160 59 151 49 136 C37 130 32 119 37 109 C39 81 62 60 96 60 Z"
-              fill={coat}
-              {...contour}
-            />
-            <ellipse cx="74" cy="80" rx="20" ry="9.5" transform="rotate(-18 74 80)" fill="#ffffff" opacity="0.42" />
-            <ellipse cx="96" cy="122" rx="43" ry="31" fill={face} opacity="0.88" />
-            <path
-              d="M96 68 C100.2 74.5 100.2 81.2 96 85.4 C91.8 81.2 91.8 74.5 96 68 Z"
-              fill={p.accent}
-              opacity="0.74"
-            />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 2. Shiba ─────────────────────────────────────────────────────────────
-    case "shiba": {
-      const faceSpec: FaceSpec = {
-        eyeY: 111,
-        eyeDx: 23,
-        eyeRx: 6.4,
-        eyeRy: 7.5,
-        mouthY: 127,
-        noseY: 120,
-        noseRx: 5.4,
-        noseRy: 3.6,
-        blushDx: 37,
-        blushY: 124,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <path d="M46 92 C37 62 43 34 55 33 C67 32 80 54 84 72 Z" fill={coat} {...contour} />
-            <path d="M51 84 C45 64 49 46 57 45 C65 44 73 57 76 70 Z" fill={p.earInner} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path d="M146 92 C155 62 149 34 137 33 C125 32 112 54 108 72 Z" fill={coat} {...contour} />
-            <path d="M141 84 C147 64 143 46 135 45 C127 44 119 57 116 70 Z" fill={p.earInner} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="111" rx="61" ry="51" fill={coat} {...contour} />
-            <ellipse cx="74" cy="79" rx="19" ry="9" transform="rotate(-18 74 79)" fill="#ffffff" opacity="0.24" />
-            <path
-              d="M96 101 C106 101 112 108 122 111 C138 114 152 112 155 123 C156 142 132 162 96 162 C60 162 36 142 37 123 C40 112 54 114 70 111 C80 108 86 101 96 101 Z"
-              fill={face}
-            />
-            <ellipse cx="96" cy="111" rx="61" ry="51" fill="none" {...contour} />
-            <ellipse cx="73" cy="93" rx="6.8" ry="4.1" transform="rotate(-12 73 93)" fill={p.accent} />
-            <ellipse cx="119" cy="93" rx="6.8" ry="4.1" transform="rotate(12 119 93)" fill={p.accent} />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 3. Kitten ────────────────────────────────────────────────────────────
-    case "cat": {
-      const faceSpec: FaceSpec = {
-        eyeY: 111,
-        eyeDx: 23,
-        eyeRx: 6.7,
-        eyeRy: 7.9,
-        mouthY: 127,
-        noseY: 121,
-        noseRx: 4.8,
-        noseRy: 3.4,
-        blushDx: 36,
-        blushY: 124,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <path d="M45 94 C39 60 48 36 60 36 C72 36 84 56 87 72 Z" fill={coat} {...contour} />
-            <path d="M51 85 C47 64 53 48 61 48 C69 48 76 60 79 71 Z" fill={p.earInner} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path d="M147 94 C153 60 144 36 132 36 C120 36 108 56 105 72 Z" fill={coat} {...contour} />
-            <path d="M141 85 C145 64 139 48 131 48 C123 48 116 60 113 71 Z" fill={p.earInner} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="112" rx="59" ry="50" fill={coat} {...contour} />
-            <ellipse cx="74" cy="81" rx="18" ry="8.5" transform="rotate(-18 74 81)" fill="#ffffff" opacity="0.24" />
-            <path
-              d="M96 63 L96 76 M84 67 L86.5 78 M108 67 L105.5 78"
-              stroke={p.accent}
-              strokeWidth="4"
-              strokeLinecap="round"
-              opacity="0.6"
-            />
-            <ellipse cx="96" cy="131" rx="29" ry="18.5" fill={face} opacity="0.92" />
-          </g>
-        ),
-        face: (
-          <g>
-            <g stroke={p.coatDark} strokeWidth="2.2" strokeLinecap="round" opacity="0.46">
-              <path d="M50 119 L31 115 M50 128 L33 130" />
-              <path d="M142 119 L161 115 M142 128 L159 130" />
-            </g>
-            <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />
-          </g>
-        ),
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 4. Lop Bunny ─────────────────────────────────────────────────────────
-    case "bunny": {
-      const faceSpec: FaceSpec = {
-        eyeY: 109,
-        eyeDx: 22,
-        eyeRx: 6.5,
-        eyeRy: 7.9,
-        mouthY: 126,
-        noseY: 120,
-        noseRx: 5.2,
-        noseRy: 3.4,
-        blushDx: 34,
-        blushY: 123,
-        mouthKind: "bunny",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <path
-              d="M52 78 C27 86 17 122 23 154 C27 168 43 170 50 156 C57 141 56 108 59 88 Z"
-              fill={coat}
-              {...contour}
-            />
-            <path
-              d="M45 96 C32 108 29 132 32 150 C35 158 43 156 46 146 C49 132 49 112 50 98 Z"
-              fill={p.earInner}
-              opacity="0.78"
-            />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path
-              d="M140 78 C165 86 175 122 169 154 C165 168 149 170 142 156 C135 141 136 108 133 88 Z"
-              fill={coat}
-              {...contour}
-            />
-            <path
-              d="M147 96 C160 108 163 132 160 150 C157 158 149 156 146 146 C143 132 143 112 142 98 Z"
-              fill={p.earInner}
-              opacity="0.78"
-            />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="108" rx="56" ry="50" fill={coat} {...contour} />
-            <ellipse cx="76" cy="78" rx="19" ry="9.5" transform="rotate(-18 76 78)" fill="#ffffff" opacity="0.38" />
-            <ellipse cx="96" cy="126" rx="40" ry="27" fill={face} opacity="0.72" />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 5. Hamster (NEW) ─────────────────────────────────────────────────────
-    case "hamster": {
-      const faceSpec: FaceSpec = {
-        eyeY: 109,
-        eyeDx: 23,
-        eyeRx: 6.6,
-        eyeRy: 7.4,
-        mouthY: 126,
-        noseY: 119,
-        noseRx: 4.6,
-        noseRy: 3.3,
-        blushDx: 38,
-        blushY: 124,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <circle cx="52" cy="67" r="16.5" fill={coat} {...contour} />
-            <circle cx="53" cy="68" r="9.5" fill={p.earInner} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <circle cx="140" cy="67" r="16.5" fill={coat} {...contour} />
-            <circle cx="139" cy="68" r="9.5" fill={p.earInner} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            {/* Extra-chubby pear-bottomed puffy hamster cheeks */}
-            <path
-              d="M96 60 C128 60 148 76 151 102 C161 114 164 134 152 149 C140 162 120 164 96 164 C72 164 52 162 40 149 C28 134 31 114 41 102 C44 76 64 60 96 60 Z"
-              fill={coat}
-              {...contour}
-            />
-            <ellipse cx="75" cy="79" rx="18" ry="8.5" transform="rotate(-16 75 79)" fill="#ffffff" opacity="0.28" />
-            {/* Signature creamy cheek pouches + narrow forehead blaze */}
-            <path
-              d="M96 86 C101 86 105 97 109 109 C121 109 134 111 146 119 C155 127 154 142 145 151 C134 160 116 163 96 163 C76 163 58 160 47 151 C38 142 37 127 46 119 C58 111 71 109 83 109 C87 97 91 86 96 86 Z"
-              fill={face}
-            />
-            <path
-              d="M96 60 C128 60 148 76 151 102 C161 114 164 134 152 149 C140 162 120 164 96 164 C72 164 52 162 40 149 C28 134 31 114 41 102 C44 76 64 60 96 60 Z"
-              fill="none"
-              {...contour}
-            />
-          </g>
-        ),
-        face: (
-          <g>
-            <g stroke={p.coatDark} strokeWidth="2.1" strokeLinecap="round" opacity="0.42">
-              <path d="M51 124 L37 121 M52 132 L38 134" />
-              <path d="M141 124 L155 121 M140 132 L154 134" />
-            </g>
-            <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />
-          </g>
-        ),
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 6. Lamb (NEW) ────────────────────────────────────────────────────────
-    case "lamb": {
-      const faceSpec: FaceSpec = {
-        eyeY: 115,
-        eyeDx: 21,
-        eyeRx: 6.2,
-        eyeRy: 7.4,
-        mouthY: 132,
-        noseY: 125,
-        noseRx: 4.6,
-        noseRy: 3.1,
-        blushDx: 33,
-        blushY: 127,
-        mouthKind: "bunny",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <path d="M48 96 C26 98 18 114 23 125 C28 134 45 128 53 114 Z" fill={face} {...contour} />
-            <path d="M44 106 C32 108 27 116 30 121 C34 125 43 120 47 113 Z" fill={p.earInner} opacity="0.78" />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path d="M144 96 C166 98 174 114 169 125 C164 134 147 128 139 114 Z" fill={face} {...contour} />
-            <path d="M148 106 C160 108 165 116 162 121 C158 125 149 120 145 113 Z" fill={p.earInner} opacity="0.78" />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            {/* Soft warm-cream lower face */}
-            <ellipse cx="96" cy="117" rx="51" ry="45" fill={face} {...contour} />
-            {/* Plush scalloped cloud-wool crown */}
-            <path
-              d="M44 104 C35 93 38 75 51 70 C54 55 70 46 84 53 C92 43 108 43 116 53 C130 46 146 55 149 70 C162 75 165 93 156 104 C150 101 142 96 135 88 C126 95 113 94 106 87 C99 95 85 95 78 87 C71 94 58 95 49 88 C47 95 45 100 44 104 Z"
-              fill={coat}
-              {...contour}
-            />
-            <ellipse cx="77" cy="65" rx="16" ry="8" transform="rotate(-14 77 65)" fill="#ffffff" opacity="0.4" />
-            <path
-              d="M72 72 Q80 65 88 71 M104 68 Q113 62 121 69"
-              stroke={p.coatDark}
-              strokeOpacity="0.18"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              fill="none"
-            />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 7. Fox ───────────────────────────────────────────────────────────────
-    case "fox": {
-      const faceSpec: FaceSpec = {
-        eyeY: 111,
-        eyeDx: 23,
-        eyeRx: 6.3,
-        eyeRy: 7.4,
-        mouthY: 130,
-        noseY: 122,
-        noseRx: 5.2,
-        noseRy: 3.6,
-        blushDx: 36,
-        blushY: 125,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <path d="M46 95 C34 55 40 26 53 26 C66 26 82 52 86 73 Z" fill={coat} {...contour} />
-            <path d="M41 53 C42 35 47 26 53 26 C59 26 65 35 70 46 C60 47 50 49 41 53 Z" fill={p.accent} />
-            <path d="M52 84 C47 64 50 47 57 46 C64 45 73 59 75 72 Z" fill={belly} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path d="M146 95 C158 55 152 26 139 26 C126 26 110 52 106 73 Z" fill={coat} {...contour} />
-            <path d="M151 53 C150 35 145 26 139 26 C133 26 127 35 122 46 C132 47 142 49 151 53 Z" fill={p.accent} />
-            <path d="M140 84 C145 64 142 47 135 46 C128 45 119 59 117 72 Z" fill={belly} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <path
-              d="M96 61 C131 61 155 83 157 111 C165 121 160 133 147 138 C134 152 117 161 96 161 C75 161 58 152 45 138 C32 133 27 121 35 111 C37 83 61 61 96 61 Z"
-              fill={coat}
-              {...contour}
-            />
-            <ellipse cx="74" cy="80" rx="18" ry="8.5" transform="rotate(-18 74 80)" fill="#ffffff" opacity="0.24" />
-            <path
-              d="M96 115 C107 115 119 107 135 110 C150 112 162 119 159 128 C151 144 127 161 96 161 C65 161 41 144 33 128 C30 119 42 112 57 110 C73 107 85 115 96 115 Z"
-              fill={face}
-            />
-            <path
-              d="M96 61 C131 61 155 83 157 111 C165 121 160 133 147 138 C134 152 117 161 96 161 C75 161 58 152 45 138 C32 133 27 121 35 111 C37 83 61 61 96 61 Z"
-              fill="none"
-              {...contour}
-            />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 8. Red Panda ─────────────────────────────────────────────────────────
-    case "redpanda": {
-      const faceSpec: FaceSpec = {
-        eyeY: 110,
-        eyeDx: 23,
-        eyeRx: 6.4,
-        eyeRy: 7.5,
-        mouthY: 128,
-        noseY: 121,
-        noseRx: 5.2,
-        noseRy: 3.6,
-        blushDx: 36,
-        blushY: 125,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <circle cx="51" cy="70" r="21.5" fill={face} {...contour} />
-            <circle cx="54" cy="73" r="14.5" fill={coat} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <circle cx="141" cy="70" r="21.5" fill={face} {...contour} />
-            <circle cx="138" cy="73" r="14.5" fill={coat} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="111" rx="61" ry="51" fill={coat} {...contour} />
-            <ellipse cx="74" cy="79" rx="18" ry="8.5" transform="rotate(-18 74 79)" fill="#ffffff" opacity="0.22" />
-            <ellipse cx="60" cy="128" rx="20.5" ry="15.5" transform="rotate(14 60 128)" fill={face} />
-            <ellipse cx="132" cy="128" rx="20.5" ry="15.5" transform="rotate(-14 132 128)" fill={face} />
-            <ellipse cx="96" cy="132" rx="22" ry="16" fill={face} />
-            <ellipse cx="96" cy="111" rx="61" ry="51" fill="none" {...contour} />
-            <ellipse cx="74" cy="92" rx="6.8" ry="4.5" transform="rotate(-14 74 92)" fill={face} />
-            <ellipse cx="118" cy="92" rx="6.8" ry="4.5" transform="rotate(14 118 92)" fill={face} />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 9. Bear ──────────────────────────────────────────────────────────────
-    case "bear": {
-      const faceSpec: FaceSpec = {
-        eyeY: 107,
-        eyeDx: 23,
-        eyeRx: 6.4,
-        eyeRy: 7.5,
-        mouthY: 127,
-        noseY: 118,
-        noseRx: 6.4,
-        noseRy: 4.6,
-        blushDx: 38,
-        blushY: 122,
-        mouthKind: "bear",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <circle cx="49" cy="67" r="21.5" fill={coat} {...contour} />
-            <circle cx="51" cy="69" r="12.5" fill={p.earInner} opacity="0.86" />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <circle cx="143" cy="67" r="21.5" fill={coat} {...contour} />
-            <circle cx="141" cy="69" r="12.5" fill={p.earInner} opacity="0.86" />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="111" rx="61" ry="52" fill={coat} {...contour} />
-            <ellipse cx="74" cy="79" rx="19" ry="9.5" transform="rotate(-18 74 79)" fill="#ffffff" opacity="0.24" />
-            <ellipse cx="96" cy="127" rx="28" ry="20.5" fill={face} />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 10. Panda (NEW) ──────────────────────────────────────────────────────
-    case "panda": {
-      const faceSpec: FaceSpec = {
-        eyeY: 111,
-        eyeDx: 24,
-        eyeRx: 6.4,
-        eyeRy: 7.4,
-        mouthY: 128,
-        noseY: 121,
-        noseRx: 6,
-        noseRy: 4.1,
-        blushDx: 39,
-        blushY: 128,
-        mouthKind: "bear",
-        eyeOnDarkPatch: true,
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <circle cx="49" cy="67" r="21" fill={p.accent} {...contour} />
-            <circle cx="46" cy="63" r="7" fill="#ffffff" opacity="0.12" />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <circle cx="143" cy="67" r="21" fill={p.accent} {...contour} />
-            <circle cx="140" cy="63" r="7" fill="#ffffff" opacity="0.12" />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="111" rx="61" ry="51" fill={coat} {...contour} />
-            <ellipse cx="74" cy="78" rx="19" ry="9.5" transform="rotate(-18 74 78)" fill="#ffffff" opacity="0.46" />
-          </g>
-        ),
-        face: (
-          <g>
-            {/* Iconic softly tilted panda eye patches shift in 2.5D together with face */}
-            <ellipse cx="71" cy="111" rx="15.5" ry="19" transform="rotate(18 71 111)" fill={p.accent} />
-            <ellipse cx="121" cy="111" rx="15.5" ry="19" transform="rotate(-18 121 111)" fill={p.accent} />
-            <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />
-          </g>
-        ),
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 11. Koala (NEW) ──────────────────────────────────────────────────────
-    case "koala": {
-      const faceSpec: FaceSpec = {
-        eyeY: 109,
-        eyeDx: 27,
-        eyeRx: 6.2,
-        eyeRy: 7.2,
-        mouthY: 135,
-        blushDx: 36,
-        blushY: 124,
-        mouthKind: "smile",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <circle cx="38" cy="94" r="27" fill={coat} {...contour} />
-            <path
-              d="M44 76 C30 76 21 86 22 98 C23 108 32 115 44 113 C41 106 42 98 46 94 C41 88 41 82 44 76 Z"
-              fill={p.earInner}
-            />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <circle cx="154" cy="94" r="27" fill={coat} {...contour} />
-            <path
-              d="M148 76 C162 76 171 86 170 98 C169 108 160 115 148 113 C151 106 150 98 146 94 C151 88 151 82 148 76 Z"
-              fill={p.earInner}
-            />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="112" rx="57" ry="49" fill={coat} {...contour} />
-            <ellipse cx="76" cy="82" rx="18" ry="9" transform="rotate(-16 76 82)" fill="#ffffff" opacity="0.26" />
-            <ellipse cx="96" cy="134" rx="34" ry="22" fill={face} opacity="0.58" />
-          </g>
-        ),
-        face: (
-          <g>
-            <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />
-            {/* Iconic smooth sculpted oval koala nose */}
-            <ellipse cx="96" cy="118" rx="9.5" ry="13.5" fill={p.nose} />
-            <ellipse cx="93" cy="113" rx="3" ry="4.5" transform="rotate(-14 93 113)" fill="#ffffff" opacity="0.28" />
-          </g>
-        ),
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 12. Owl ──────────────────────────────────────────────────────────────
-    case "owl": {
-      const faceSpec: FaceSpec = {
-        eyeY: 108,
-        eyeDx: 23,
-        eyeRx: 8.4,
-        eyeRy: 9.2,
-        mouthY: 124,
-        blushDx: 36,
-        blushY: 124,
-        mouthKind: "beak",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <path d="M48 84 C37 59 45 43 59 50 C69 55 76 64 80 72 Z" fill={coat} {...contour} />
-            <path d="M53 76 C48 63 52 56 60 59 C66 62 71 67 73 72 Z" fill={p.coatDark} opacity="0.25" />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <path d="M144 84 C155 59 147 43 133 50 C123 55 116 64 112 72 Z" fill={coat} {...contour} />
-            <path d="M139 76 C144 63 140 56 132 59 C126 62 121 67 119 72 Z" fill={p.coatDark} opacity="0.25" />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="111" rx="60" ry="52" fill={coat} {...contour} />
-            <ellipse cx="75" cy="78" rx="18" ry="8.5" transform="rotate(-18 75 78)" fill="#ffffff" opacity="0.22" />
-            {/* Heart-shaped owl facial disc */}
-            <path
-              d="M96 86 C108 73 133 74 144 91 C154 107 148 131 131 141 C120 148 106 146 96 144 C86 146 72 148 61 141 C44 131 38 107 48 91 C59 74 84 73 96 86 Z"
-              fill={face}
-            />
-            {/* Delicate forehead feather chevrons */}
-            <path
-              d="M84 70 Q90 75 96 70 Q102 75 108 70"
-              stroke={p.accent}
-              strokeWidth="2.4"
-              strokeLinecap="round"
-              fill="none"
-              opacity="0.6"
-            />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 13. Capybara ─────────────────────────────────────────────────────────
-    case "capybara": {
-      const faceSpec: FaceSpec = {
-        eyeY: 103,
-        eyeDx: 25,
-        eyeRx: 6.6,
-        eyeRy: 6.2,
-        mouthY: 132,
-        noseY: 120,
-        noseRx: 7.6,
-        noseRy: 4.8,
-        blushDx: 38,
-        blushY: 121,
-        mouthKind: "capy",
-        relaxedIdle: true,
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <ellipse cx="47" cy="77" rx="13.5" ry="15" transform="rotate(-24 47 77)" fill={coat} {...contour} />
-            <ellipse cx="48.5" cy="78.5" rx="7.5" ry="8.5" transform="rotate(-24 48.5 78.5)" fill={p.earInner} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <ellipse cx="145" cy="77" rx="13.5" ry="15" transform="rotate(24 145 77)" fill={coat} {...contour} />
-            <ellipse cx="143.5" cy="78.5" rx="7.5" ry="8.5" transform="rotate(24 143.5 78.5)" fill={p.earInner} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <path
-              d="M96 58 C134 58 156 76 157 112 C158 145 138 164 96 164 C54 164 34 145 35 112 C36 76 58 58 96 58 Z"
-              fill={coat}
-              {...contour}
-            />
-            <ellipse cx="76" cy="77" rx="20" ry="8.5" transform="rotate(-14 76 77)" fill="#ffffff" opacity="0.18" />
-            <ellipse cx="96" cy="129" rx="34" ry="23" fill={face} />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 14. Otter (NEW) ──────────────────────────────────────────────────────
-    case "otter": {
-      const faceSpec: FaceSpec = {
-        eyeY: 104,
-        eyeDx: 23,
-        eyeRx: 6.4,
-        eyeRy: 7.4,
-        mouthY: 126,
-        noseY: 117,
-        noseRx: 6.8,
-        noseRy: 4.5,
-        blushDx: 36,
-        blushY: 120,
-        mouthKind: "cat",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            <circle cx="40" cy="91" r="13.5" fill={coat} {...contour} />
-            <circle cx="41" cy="92" r="7.2" fill={p.earInner} />
-          </g>
-        ),
-        earR: (
-          <g className="companion-svg-ear-r">
-            <circle cx="152" cy="91" r="13.5" fill={coat} {...contour} />
-            <circle cx="151" cy="92" r="7.2" fill={p.earInner} />
-          </g>
-        ),
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="112" rx="59" ry="49" fill={coat} {...contour} />
-            <ellipse cx="75" cy="81" rx="18" ry="8.5" transform="rotate(-16 75 81)" fill="#ffffff" opacity="0.22" />
-            {/* Creamy wide otter lower face */}
-            <path
-              d="M96 96 C114 96 130 102 141 115 C149 125 147 142 136 151 C124 159 110 161 96 161 C82 161 68 159 56 151 C45 142 43 125 51 115 C62 102 78 96 96 96 Z"
-              fill={face}
-            />
-            <ellipse cx="96" cy="112" rx="59" ry="49" fill="none" {...contour} />
-          </g>
-        ),
-        face: (
-          <g>
-            {/* Dainty whisker pads & short whiskers */}
-            <g fill={p.coatDark} opacity="0.34">
-              <circle cx="71" cy="126" r="1.5" />
-              <circle cx="66" cy="129" r="1.4" />
-              <circle cx="121" cy="126" r="1.5" />
-              <circle cx="126" cy="129" r="1.4" />
-            </g>
-            <g stroke={p.coatDark} strokeWidth="2" strokeLinecap="round" opacity="0.4">
-              <path d="M55 123 L37 120 M56 131 L39 133" />
-              <path d="M137 123 L155 120 M136 131 L153 133" />
-            </g>
-            <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />
-          </g>
-        ),
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 15. Penguin (NEW) ────────────────────────────────────────────────────
-    case "penguin": {
-      const faceSpec: FaceSpec = {
-        eyeY: 108,
-        eyeDx: 23,
-        eyeRx: 6.6,
-        eyeRy: 7.7,
-        mouthY: 124,
-        blushDx: 35,
-        blushY: 122,
-        mouthKind: "penguin_beak",
-      };
-      return {
-        earL: (
-          <g className="companion-svg-ear-l">
-            {/* Cute bouncy little penguin head tuft */}
-            <path
-              d="M92 62 C88 49 95 42 101 47 C103 43 111 45 108 55 C106 59 103 62 98 63 Z"
-              fill={coat}
-              {...contour}
-            />
-          </g>
-        ),
-        earR: null,
-        head: (
-          <g className="companion-svg-head">
-            <ellipse cx="96" cy="112" rx="58" ry="51" fill={coat} {...contour} />
-            <ellipse cx="75" cy="79" rx="18" ry="8.5" transform="rotate(-18 75 79)" fill="#ffffff" opacity="0.22" />
-            {/* Crisp heart-arched white penguin face mask */}
-            <path
-              d="M96 92 C105 78 130 78 142 94 C153 109 151 136 136 150 C125 159 111 163 96 163 C81 163 67 159 56 150 C41 136 39 109 50 94 C62 78 87 78 96 92 Z"
-              fill={face}
-            />
-            <ellipse cx="96" cy="112" rx="58" ry="51" fill="none" {...contour} />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 16. Seal (NEW) ───────────────────────────────────────────────────────
-    case "seal": {
-      const faceSpec: FaceSpec = {
-        eyeY: 104,
-        eyeDx: 24,
-        eyeRx: 7.4,
-        eyeRy: 8.3,
-        mouthY: 127,
-        noseY: 118,
-        noseRx: 6,
-        noseRy: 4,
-        blushDx: 37,
-        blushY: 120,
-        mouthKind: "cat",
-      };
-      return {
-        earL: null,
-        earR: null,
-        head: (
-          <g className="companion-svg-head">
-            {/* Pure earless mochi-teardrop seal silhouette */}
-            <path
-              d="M96 59 C129 59 150 77 156 108 C161 137 144 162 96 162 C48 162 31 137 36 108 C42 77 63 59 96 59 Z"
-              fill={coat}
-              {...contour}
-            />
-            <ellipse cx="76" cy="79" rx="19" ry="9.5" transform="rotate(-18 76 79)" fill="#ffffff" opacity="0.4" />
-            {/* Tiny subtle harp-seal brow spots */}
-            <ellipse cx="75" cy="87" rx="4.5" ry="2.6" transform="rotate(-12 75 87)" fill={p.accent} opacity="0.52" />
-            <ellipse cx="117" cy="87" rx="4.5" ry="2.6" transform="rotate(12 117 87)" fill={p.accent} opacity="0.52" />
-          </g>
-        ),
-        face: (
-          <g>
-            {/* Plush twin-cloud whisker pads */}
-            <ellipse cx="86" cy="126" rx="14.5" ry="11" fill={face} opacity="0.92" />
-            <ellipse cx="106" cy="126" rx="14.5" ry="11" fill={face} opacity="0.92" />
-            <g fill={p.coatDark} opacity="0.38">
-              <circle cx="77" cy="125" r="1.4" />
-              <circle cx="81" cy="129" r="1.3" />
-              <circle cx="115" cy="125" r="1.4" />
-              <circle cx="111" cy="129" r="1.3" />
-            </g>
-            <g stroke={p.coatDark} strokeWidth="2" strokeLinecap="round" opacity="0.38">
-              <path d="M62 123 L45 121 M63 131 L47 133" />
-              <path d="M130 123 L147 121 M129 131 L145 133" />
-            </g>
-            <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />
-          </g>
-        ),
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-
-    // ── 17. Frog (NEW) ───────────────────────────────────────────────────────
-    case "frog": {
-      const faceSpec: FaceSpec = {
-        eyeY: 77,
-        eyeDx: 29,
-        eyeRx: 7.4,
-        eyeRy: 8,
-        mouthY: 121,
-        blushDx: 39,
-        blushY: 117,
-        mouthKind: "frog",
-      };
-      return {
-        earL: null,
-        earR: null,
-        head: (
-          <g className="companion-svg-head">
-            {/* Twin iconic raised eye domes fused cleanly with wide squishy pillow head */}
-            <path
-              d="M96 74 C101 59 112 52 125 52 C140 52 151 64 150 79 C150 82 149 85 148 87 C157 96 161 107 161 119 C161 146 135 164 96 164 C57 164 31 146 31 119 C31 107 35 96 44 87 C43 85 42 82 42 79 C41 64 52 52 67 52 C80 52 91 59 96 74 Z"
-              fill={coat}
-              {...contour}
-            />
-            {/* Soft glossy highlights on eye domes & crown */}
-            <ellipse cx="60" cy="63" rx="9" ry="5" transform="rotate(-24 60 63)" fill="#ffffff" opacity="0.28" />
-            <ellipse cx="118" cy="63" rx="9" ry="5" transform="rotate(-20 118 63)" fill="#ffffff" opacity="0.24" />
-            {/* Soft cream lower chin crescent */}
-            <path
-              d="M44 134 C54 152 73 163 96 163 C119 163 138 152 148 134 C134 143 116 147 96 147 C76 147 58 143 44 134 Z"
-              fill={face}
-              opacity="0.88"
-            />
-            <path
-              d="M96 74 C101 59 112 52 125 52 C140 52 151 64 150 79 C150 82 149 85 148 87 C157 96 161 107 161 119 C161 146 135 164 96 164 C57 164 31 146 31 119 C31 107 35 96 44 87 C43 85 42 82 42 79 C41 64 52 52 67 52 C80 52 91 59 96 74 Z"
-              fill="none"
-              {...contour}
-            />
-          </g>
-        ),
-        face: <FaceBase spec={faceSpec} pose={pose} p={p} uid={uid} />,
-        eyes: <FaceEyes spec={faceSpec} pose={pose} p={p} eyeStyle={eyeStyle} />,
-      };
-    }
-  }
-}
-
-export function SpeciesArtwork({
-  speciesId,
-  pose,
-  p,
-  uid,
-  layer = "all",
-  eyeStyle = "default",
-}: {
-  speciesId: CompanionSpeciesId;
-  pose: CompanionPoseState;
-  p: CompanionColorPalette;
-  uid: string;
-  layer?: SpeciesPartLayer;
-  eyeStyle?: CompanionEyeStyle;
-}) {
-  const layers = buildSpeciesLayers(speciesId, pose, p, uid, eyeStyle);
-  const meta = SPECIES_RIG_META[speciesId];
-  if (layer === "earL") return <>{layers.earL}</>;
-  if (layer === "earR") return <>{layers.earR}</>;
-  if (layer === "head") return <>{layers.head}</>;
-  if (layer === "face") return <>{layers.face}</>;
-  if (layer === "eyes") return <>{layers.eyes}</>;
+        ) : null}
+      </>
+    ) : null;
   return (
     <>
-      {meta.earPlacement === "back" ? (
+      <Paint {...art} part={layer} />
+      {ears("back")}
+      {layer === "all" || layer === "head" ? <Skull {...art} /> : null}
+      {ears("front")}
+      {layer === "all" || layer === "face" ? <Expression {...art} /> : null}
+      {layer === "all" ? (
         <>
-          {layers.earL}
-          {layers.earR}
+          <Eyes {...art} sockets />
+          <Eyes {...art} sockets={false} />
         </>
       ) : null}
-      {layers.head}
-      {meta.earPlacement === "front" ? (
-        <>
-          {layers.earL}
-          {layers.earR}
-        </>
-      ) : null}
-      {layers.face}
-      {layers.eyes}
     </>
   );
-}
+});

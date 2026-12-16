@@ -1,20 +1,16 @@
 // Complete `ramulus companion` v2.0 CLI command suite routing exclusively through @ramulus/client (`client.companion` & `client.command`).
 // Supports `--json`, `--companion <companionId|slug>`, `--command-id <id>`, Pinned Agent Mode, and exit codes 0..6 (`EXIT_CONFLICT` on 409).
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, resolve } from "node:path";
 import type {
-  CompanionAvatarUploadPayload,
+  CompanionAvatarImportResponse,
   CompanionClient,
   CompanionDelegationTarget,
   HostClient,
 } from "@ramulus/client";
 import {
   type CommandOf,
-  CompanionAvatarFrameMode,
-  CompanionAvatarMotionStyle,
-  CompanionAvatarPackManifest,
-  CompanionCustomAvatarKind,
   type CompanionMatter,
   type CompanionMemoryTier,
   CompanionMessageIntent,
@@ -37,6 +33,15 @@ import {
 import { resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
 import type { CommandRegistry } from "../framework/registry.ts";
+import { cliText } from "../i18n.ts";
+import {
+  AVATAR_OPTIONS,
+  avatarCatalog,
+  buildAvatarPack,
+  generateVariants,
+  optimizeAppearance,
+  saveAvatarFile,
+} from "./companion-avatar.ts";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".md": "text/markdown",
@@ -3103,13 +3108,139 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
 
   registry.register({
     family: "companion",
+    subcommand: "avatar catalog",
+    summary: "List available avatar styles, species, colors and accessories for local creation",
+    usage: "ramulus companion avatar catalog [--json]",
+    handler: async ({ env }) => {
+      const data = avatarCatalog();
+      return {
+        data,
+        renderText: () =>
+          [
+            `${cliText("Styles", "呈现样式", env)}  ${data.frames.join(", ")}`,
+            ...data.species.map((s) => `${s.id}  ${s.colorways.join(", ")}`),
+          ].join("\n"),
+      };
+    },
+  });
+
+  registry.register({
+    family: "companion",
+    subcommand: "avatar create",
+    summary:
+      "Generate a new local .rmcompanion pack from a preset, artwork, directory or existing pack without contacting a Host",
+    usage:
+      "ramulus companion avatar create <out.rmcompanion> [--source <image|directory|pack> | --species <id>] [--frame circle|square|blend|subject|original] [--json]",
+    flags: [
+      { name: "source", type: "string", description: "Original artwork, asset directory or .rmcompanion pack" },
+      { name: "species", type: "string", description: "Generate a native animated preset by species ID" },
+      { name: "kind", type: "string", description: "Override the kind for source artwork" },
+      ...AVATAR_OPTIONS,
+    ],
+    mutating: true,
+    handler: async ({ parsed, args, env }) => {
+      const { bytes, manifest } = buildAvatarPack(flagStr(parsed, "source"), parsed);
+      const path = saveAvatarFile(args[0], bytes);
+      return {
+        data: { path, sizeBytes: bytes.length, manifest, applied: false },
+        renderText: () => cliText("Created ", "已生成 ", env) + path,
+      };
+    },
+  });
+
+  registry.register({
+    family: "companion",
+    subcommand: "avatar generate",
+    summary: "Generate four local candidates (blend, circle, square, subject) without changing the active Companion",
+    usage:
+      "ramulus companion avatar generate <new-directory> [--source <image|directory|pack> | --species <id>] [--eyes x1,y1,x2,y2] [--json]",
+    flags: [
+      { name: "source", type: "string", description: "Original artwork, folder or pack" },
+      { name: "species", type: "string", description: "Native species ID" },
+      { name: "kind", type: "string", description: "Source kind override" },
+      ...AVATAR_OPTIONS.filter((f) => f.name !== "frame"),
+    ],
+    mutating: true,
+    handler: async ({ parsed, args }) => {
+      const variants = generateVariants(args[0], parsed);
+      return {
+        data: { applied: false, defaultFrame: avatarCatalog().defaultFrame, variants },
+        renderText: () => variants.map((v) => `${v.style}  ${v.path}`).join("\n"),
+      };
+    },
+  });
+
+  registry.register({
+    family: "companion",
+    subcommand: "avatar optimize",
+    summary: "Adjust the current avatar without re-uploading it. Use --no-apply to inspect the proposed appearance.",
+    usage:
+      "ramulus companion avatar optimize [--companion <id>] [--frame circle|square|blend|subject|original] [--no-apply] [--backup <file>] [--json]",
+    flags: [
+      COMPANION_FLAG,
+      ...AVATAR_OPTIONS,
+      { name: "no-apply", type: "boolean", description: "Show proposed changes without applying them" },
+      { name: "backup", type: "string", description: "Save the current pack to a new file before applying" },
+      { name: "command-id", type: "string", description: "Idempotent command ID for companion.configure" },
+    ],
+    mutating: true,
+    requiredCapabilities: ["companion.write"],
+    handler: async ({ parsed, env }) => {
+      const target = await resolveSingleTarget(parsed, env);
+      try {
+        const companionId = await resolveCompanionId(target.client, parsed, env);
+        const api = requireCompanionClient(target.client);
+        const current = (await api.get(companionId)).appearance;
+        const patch = optimizeAppearance(current, parsed);
+        const proposed = { ...current, ...patch };
+        if (flagBool(parsed, "no-apply"))
+          return {
+            data: { companionId, applied: false, appearance: proposed },
+            renderText: () => JSON.stringify(proposed, null, 2),
+          };
+        let backup: string | undefined;
+        if (parsed.flags.has("backup")) {
+          const file = flagStr(parsed, "backup");
+          if (!file || !api.exportAvatar)
+            throw new CliError({
+              exitCode: EXIT_USAGE,
+              code: "backup_unavailable",
+              message: "A backup requires an output path and avatar export support",
+            });
+          backup = saveAvatarFile(file, new Uint8Array(await (await api.exportAvatar(companionId)).blob.arrayBuffer()));
+        }
+        const receipt = assertReceiptAccepted(
+          await target.client.command(
+            "companion.configure",
+            { companionId, patch: { appearance: patch } },
+            flagStr(parsed, "command-id"),
+          ),
+          "companion avatar optimize",
+        );
+        return {
+          data: { companionId, applied: true, appearance: proposed, backup },
+          receipt,
+          renderText: () => cliText("Updated avatar for ", "已更新形象 ", env) + companionId,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "companion",
     subcommand: "avatar inspect",
     summary: "Inspect a Companion's current appearance, accessories, motion temperament, and custom avatar metadata",
-    usage: "ramulus companion avatar inspect [--companion <companionId|slug>] [--json]",
+    usage: "ramulus companion avatar inspect [file|directory] [--companion <companionId|slug>] [--json]",
     flags: [COMPANION_FLAG],
     mutating: false,
     requiredCapabilities: ["context.read"],
-    handler: async ({ parsed, env }) => {
+    handler: async ({ parsed, args, env }) => {
+      if (args[0]) {
+        const { manifest } = buildAvatarPack(args[0], parsed);
+        return { data: { manifest, path: resolve(args[0]) } };
+      }
       const target = await resolveSingleTarget(parsed, env);
       try {
         const companionId = await resolveCompanionId(target.client, parsed, env);
@@ -3138,14 +3269,11 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
     summary:
       "Import and apply a custom Companion avatar from a .rmcompanion pack, directory (with or without manifest.json), or image",
     usage:
-      "ramulus companion avatar import <path> [--companion <companionId|slug>] [--kind still|stickers|spritesheet|layered_svg] [--frame cutout|medallion|squircle] [--motion poised|floaty|bouncy|still] [--glow #rrggbb] [--label <name>] [--no-apply] [--json]",
+      "ramulus companion avatar import <path> [--companion <companionId|slug>] [--kind still|stickers|spritesheet|layered_svg] [--frame circle|square|blend|subject|original] [--motion poised|floaty|bouncy|still] [--glow #rrggbb] [--label <name>] [--no-apply] [--json]",
     flags: [
       COMPANION_FLAG,
       { name: "kind", type: "string", description: "Avatar kind override (still|stickers|spritesheet|layered_svg)" },
-      { name: "frame", type: "string", description: "Frame mode (cutout|medallion|squircle)" },
-      { name: "motion", type: "string", description: "Motion temperament (poised|floaty|bouncy|still)" },
-      { name: "glow", type: "string", description: "Dominant stage glow hex (#rrggbb)" },
-      { name: "label", type: "string", description: "Optional display label for the custom avatar" },
+      ...AVATAR_OPTIONS,
       { name: "no-apply", type: "boolean", description: "Upload asset pack without updating Companion configuration" },
       { name: "command-id", type: "string", description: "Idempotent command ID for companion.configure" },
     ],
@@ -3160,227 +3288,33 @@ export function registerCompanionCommands(registry: CommandRegistry): void {
           message: "Usage: ramulus companion avatar import <path-to-.rmcompanion-or-dir-or-image> [--companion <id>]",
         });
       }
-      const sourcePath = resolve(sourcePathRaw);
-      if (!existsSync(sourcePath)) {
-        throw new CliError({
-          exitCode: EXIT_NOT_FOUND,
-          code: "not_found",
-          message: `Avatar source not found: ${sourcePath}`,
-        });
-      }
-
-      const kindFlag = flagStr(parsed, "kind");
-      const frameFlag = flagStr(parsed, "frame");
-      const motionFlag = flagStr(parsed, "motion");
-      const glowFlag = flagStr(parsed, "glow");
-      const labelFlag = flagStr(parsed, "label");
+      const { bytes, manifest } = buildAvatarPack(sourcePathRaw, parsed);
       const shouldApply = !flagBool(parsed, "no-apply");
-
-      const parsedKind = kindFlag ? CompanionCustomAvatarKind.safeParse(kindFlag) : null;
-      if (parsedKind && !parsedKind.success) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "invalid_argument",
-          message: `Invalid --kind "${kindFlag}". Expected still, stickers, spritesheet, or layered_svg.`,
-        });
-      }
-      const parsedFrame = frameFlag ? CompanionAvatarFrameMode.safeParse(frameFlag) : null;
-      if (parsedFrame && !parsedFrame.success) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "invalid_argument",
-          message: `Invalid --frame "${frameFlag}". Expected cutout, medallion, or squircle.`,
-        });
-      }
-      const parsedMotion = motionFlag ? CompanionAvatarMotionStyle.safeParse(motionFlag) : null;
-      if (parsedMotion && !parsedMotion.success) {
-        throw new CliError({
-          exitCode: EXIT_USAGE,
-          code: "invalid_argument",
-          message: `Invalid --motion "${motionFlag}". Expected poised, floaty, bouncy, or still.`,
-        });
-      }
-
-      const st = statSync(sourcePath);
-      let uploadPayload: CompanionAvatarUploadPayload | null = null;
-      let directParametricPatch: Record<string, unknown> | null = null;
-
-      if (st.isDirectory()) {
-        const manifestFile = join(sourcePath, "manifest.json");
-        if (existsSync(manifestFile)) {
-          let rawJson: unknown;
-          try {
-            rawJson = JSON.parse(readFileSync(manifestFile, "utf8"));
-          } catch {
-            throw new CliError({
-              exitCode: EXIT_USAGE,
-              code: "invalid_manifest",
-              message: `Invalid JSON in ${manifestFile}`,
-            });
-          }
-          const manifestParsed = CompanionAvatarPackManifest.safeParse(rawJson);
-          if (!manifestParsed.success) {
-            throw new CliError({
-              exitCode: EXIT_USAGE,
-              code: "invalid_manifest",
-              message: `Invalid manifest.json: ${manifestParsed.error.issues.map((i) => i.message).join("; ")}`,
-            });
-          }
-          const m = manifestParsed.data;
-          if (m.kind === "parametric") {
-            if (!m.parametric) {
-              throw new CliError({
-                exitCode: EXIT_USAGE,
-                code: "invalid_manifest",
-                message: 'Parametric manifest is missing the "parametric" object',
-              });
-            }
-            directParametricPatch = {
-              ...m.parametric,
-              customAvatar: null,
-              customImage: null,
-              customImageKind: null,
-            };
-          } else {
-            const files: Record<string, { data: Uint8Array; mime?: string; name?: string }> = {};
-            for (const [slot, relPath] of Object.entries(m.files)) {
-              const abs = resolve(sourcePath, relPath);
-              if (!abs.startsWith(`${sourcePath}/`) && abs !== sourcePath) {
-                throw new CliError({
-                  exitCode: EXIT_USAGE,
-                  code: "invalid_path",
-                  message: `Manifest file "${relPath}" escapes source directory`,
-                });
-              }
-              if (!existsSync(abs)) {
-                throw new CliError({
-                  exitCode: EXIT_NOT_FOUND,
-                  code: "not_found",
-                  message: `Asset file "${relPath}" referenced by slot "${slot}" not found`,
-                });
-              }
-              files[slot] = {
-                data: new Uint8Array(readFileSync(abs)),
-                mime: inferMimeFromPath(abs),
-                name: basename(abs),
-              };
-            }
-            const effectiveLabel = labelFlag ?? m.label;
-            uploadPayload = {
-              kind: parsedKind?.success ? parsedKind.data : m.kind,
-              ...(effectiveLabel ? { label: effectiveLabel } : {}),
-              frameMode: parsedFrame?.success ? parsedFrame.data : m.frameMode,
-              crop: m.crop,
-              motionStyle: parsedMotion?.success ? parsedMotion.data : m.motionStyle,
-              dominantGlow: glowFlag ?? m.dominantGlow,
-              showEffects: m.showEffects,
-              allowAccessories: m.allowAccessories,
-              ...(m.spriteSheet ? { spriteSheet: m.spriteSheet } : {}),
-              ...(m.pivots ? { pivots: m.pivots } : {}),
-              ...(m.patLines ? { patLines: m.patLines } : {}),
-              files,
-            };
-          }
-        } else {
-          // Auto-discover `<slot>.(png|webp|gif|jpg|jpeg|svg)` files in directory
-          const imgExts = new Set([".png", ".webp", ".gif", ".jpg", ".jpeg", ".svg"]);
-          const files: Record<string, { data: Uint8Array; mime?: string; name?: string }> = {};
-          for (const entry of readdirSync(sourcePath)) {
-            const ext = extname(entry).toLowerCase();
-            if (!imgExts.has(ext)) continue;
-            const slot = entry.slice(0, -ext.length).toLowerCase();
-            const full = join(sourcePath, entry);
-            if (!statSync(full).isFile()) continue;
-            files[slot] = {
-              data: new Uint8Array(readFileSync(full)),
-              mime: inferMimeFromPath(full),
-              name: entry,
-            };
-          }
-          const keys = Object.keys(files).filter((k) => k !== "thumb");
-          if (keys.length === 0) {
-            throw new CliError({
-              exitCode: EXIT_USAGE,
-              code: "empty_directory",
-              message: `No image files found in ${sourcePath}`,
-            });
-          }
-          const inferredKind: CompanionCustomAvatarKind = parsedKind?.success
-            ? parsedKind.data
-            : keys.includes("body") || keys.includes("head")
-              ? "layered_svg"
-              : keys.includes("sheet")
-                ? "spritesheet"
-                : keys.length > 1
-                  ? "stickers"
-                  : "still";
-          uploadPayload = {
-            kind: inferredKind,
-            ...(labelFlag ? { label: labelFlag } : { label: basename(sourcePath) }),
-            ...(parsedFrame?.success ? { frameMode: parsedFrame.data } : {}),
-            ...(parsedMotion?.success ? { motionStyle: parsedMotion.data } : {}),
-            ...(glowFlag ? { dominantGlow: glowFlag } : {}),
-            files,
-          };
-        }
-      } else {
-        const ext = extname(sourcePath).toLowerCase();
-        const bytes = new Uint8Array(readFileSync(sourcePath));
-        if (ext === ".rmcompanion" || ext === ".zip") {
-          uploadPayload = { pack: bytes, name: basename(sourcePath) };
-        } else {
-          const kind: CompanionCustomAvatarKind = parsedKind?.success ? parsedKind.data : "still";
-          const slot = kind === "spritesheet" ? "sheet" : "idle";
-          uploadPayload = {
-            kind,
-            ...(labelFlag ? { label: labelFlag } : { label: basename(sourcePath, ext) }),
-            ...(parsedFrame?.success ? { frameMode: parsedFrame.data } : {}),
-            ...(parsedMotion?.success ? { motionStyle: parsedMotion.data } : {}),
-            ...(glowFlag ? { dominantGlow: glowFlag } : {}),
-            files: {
-              [slot]: { data: bytes, mime: inferMimeFromPath(sourcePath), name: basename(sourcePath) },
-            },
-          };
-        }
-      }
-
       const target = await resolveSingleTarget(parsed, env);
       try {
         const companionId = await resolveCompanionId(target.client, parsed, env);
-        const companionClient = requireCompanionClient(target.client);
-        let appearancePatch: Record<string, unknown>;
-        let importedSummary: unknown;
-
-        if (directParametricPatch) {
-          appearancePatch = directParametricPatch;
-          importedSummary = { kind: "parametric", parametric: directParametricPatch };
+        const api = requireCompanionClient(target.client);
+        let importedSummary: CompanionAvatarImportResponse;
+        if (manifest.kind === "parametric" && manifest.parametric) {
+          importedSummary = { kind: "parametric" as const, parametric: manifest.parametric };
         } else {
-          if (!companionClient.uploadAvatar || !uploadPayload) {
+          if (!api.uploadAvatar)
             throw new CliError({
               exitCode: EXIT_NOT_FOUND,
               code: "companion_avatar_unavailable",
               message: "Connected Host client does not support Companion avatar uploads.",
             });
-          }
-          const imported = await companionClient.uploadAvatar(companionId, uploadPayload);
-          importedSummary = imported;
-          if (imported.kind === "parametric") {
-            appearancePatch = {
-              ...imported.parametric,
-              customAvatar: null,
-              customImage: null,
-              customImageKind: null,
-            };
-          } else {
-            appearancePatch = {
-              customAvatar: imported.customAvatar,
-              customImage: null,
-              customImageKind: null,
-              ...(imported.customAvatar.motionStyle ? { motionStyle: imported.customAvatar.motionStyle } : {}),
-            };
-          }
+          importedSummary = await api.uploadAvatar(companionId, { pack: bytes, name: "avatar.rmcompanion" });
         }
-
+        const appearancePatch =
+          importedSummary.kind === "parametric"
+            ? { ...importedSummary.parametric, customAvatar: null, customImage: null, customImageKind: null }
+            : {
+                customAvatar: importedSummary.customAvatar,
+                customImage: null,
+                customImageKind: null,
+                motionStyle: importedSummary.customAvatar.motionStyle,
+              };
         let receipt: ReturnType<typeof assertReceiptAccepted> | undefined;
         if (shouldApply) {
           receipt = assertReceiptAccepted(

@@ -6,6 +6,7 @@
 
 - **目录（`src/catalog.ts`）**：17 种纯头像小动物预设（萌宠日常 / 林间伙伴 / 水岸极地三大分组）、每个物种 6–7 套多区域配色、14 种适配纯头像的多槽位叠加饰品（头饰 / 耳饰 / 眼颊 / 光饰）、多区自定义毛色/点缀色/瞳色推导、人设预设、分层抚摸反馈以及 Host 管理域描述符。
 - **分享码（`src/share-code.ts`）**：紧凑型 `ramulus-companion:v1:...` 参数化捏脸外观编解码器。
+- **头像呈现（`src/avatar-framing.ts`）** 将圆形、圆角方形、柔边融合和默认的角色抠图映射到第一版边框与可选蒙版。切换到主体时会重置场景缩放并保留归一化轮廓。分享码保留预设形象的呈现方式。
 - **自定义形象包（`src/avatar-pack.ts`）**：`.rmcompanion` 角色包清单辅助函数、严格 SVG 净化器、姿态回退解析、旧版 `8×11` 精灵表预设以及 Agent 共创提示词构建器。
 - **工作区文件（`src/workspace-files.ts`）**：非破坏性的 `AGENTS.md` 托管区块辅助函数（`<!-- RAMULUS COMPANION MANAGED BEGIN/END -->`）、`SOUL.md` 序列化与解析（更新 `# Name`、`Tone`、`Greeting`、`Rules` 同时原样保留用户自写章节）、`MATTER.md` frontmatter 与正文序列化、目录冲突与包含边界检查，以及指令字节预算统计。
 - **触发器（`src/triggers.ts`）**：纯 `triggers/<slug>.yaml` 解析/序列化器、明文密钥防护、结构化过滤谓词以及白名单字段提取。

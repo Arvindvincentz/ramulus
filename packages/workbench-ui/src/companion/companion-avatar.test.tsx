@@ -290,6 +290,22 @@ describe("Multi-layer GPU CompanionAvatar puppet engine", () => {
 });
 
 describe("LookStudio & CustomAvatarWorkshop interactive workflows", () => {
+  it("starts with the isolated subject and applies each preset frame through the Host configuration", async () => {
+    const { host } = mountLookStudio("en");
+    const subject = await screen.findByRole("button", { name: "Isolate subject" });
+    expect(subject.getAttribute("aria-pressed")).toBe("true");
+    for (const style of ["circle", "square", "subject", "blend"]) {
+      const option = document.querySelector<HTMLButtonElement>(`button[data-shape="${style}"]`);
+      if (!option) throw Error("Missing avatar option");
+      fireEvent.click(option);
+      await waitFor(() =>
+        expect(host.getState().companionConfigs?.["companion-ramulus"]?.appearance.frameStyle).toBe(style),
+      );
+      expect(
+        document.querySelector(".companion-studio-stage .companion-avatar")?.getAttribute("data-presentation"),
+      ).toBe(style);
+    }
+  });
   it("supports 9 poses, motion temperament, multi-slot accessory stacking, and Custom Avatar Workshop tabs", async () => {
     const { host } = mountLookStudio("zh-CN");
     await waitFor(() => expect(host.getState().companions.length).toBeGreaterThanOrEqual(1));

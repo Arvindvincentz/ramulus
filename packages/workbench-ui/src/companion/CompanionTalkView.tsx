@@ -474,6 +474,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
       className={`companion-talk-stage${stageDragging ? " is-stage-drag" : ""}${backdrop.preset !== "none" ? " has-backdrop" : ""}`}
       data-empty={isEmptyChat ? "true" : undefined}
       data-backdrop={backdrop.preset}
+      data-companion-space={companion.companionId}
       aria-label={companion.name}
       style={
         {

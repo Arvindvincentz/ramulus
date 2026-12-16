@@ -1,6 +1,8 @@
 import { type CompanionMatter, DEFAULT_COMPANION_APPEARANCE, DEFAULT_COMPANION_PERSONA } from "@ramulus/core";
 import { describe, expect, it } from "vitest";
 import {
+  avatarFrame,
+  avatarStyle,
   buildAgentAvatarPrompt,
   buildTriggerRuleFromInput,
   COMPANION_ACCESSORIES,
@@ -501,7 +503,35 @@ describe("@ramulus/companion multi-slot accessories, share codes & custom avatar
       style: "layered_svg",
       concept: "一只青瓷釉色的小水獭",
     });
-    expect(prompt).toContain("ramulus companion avatar import");
+    expect(prompt).toContain("ramulus companion avatar import candidate.rmcompanion");
+    expect(prompt).toContain("--frame subject");
     expect(prompt).toContain("青瓷釉色");
+  });
+});
+
+describe("Avatar framing", () => {
+  it("keeps an explicit original cutout and retains the selected outline across all four modes", () => {
+    const crop = {
+      scale: 1.2,
+      offsetX: 10,
+      offsetY: -8,
+      outline: [
+        [0, 0],
+        [0, 1],
+        [1, 1],
+      ] as [number, number][],
+    };
+    expect(avatarStyle({ frameMode: "cutout", crop })).toBe("original");
+    for (const frameStyle of ["circle", "square", "blend", "subject"] as const) {
+      const frame = avatarFrame(frameStyle, crop);
+      expect(avatarStyle(frame)).toBe(frameStyle);
+      expect(frame.crop.outline).toEqual(crop.outline);
+      expect(frame.crop.scale).toBe(frameStyle === "subject" ? 1 : 1.2);
+      const share = encodeCompanionShareCode({
+        ...DEFAULT_COMPANION_APPEARANCE,
+        frameStyle,
+      });
+      expect(decodeCompanionShareCode(share)).toMatchObject({ ok: true, patch: { frameStyle } });
+    }
   });
 });

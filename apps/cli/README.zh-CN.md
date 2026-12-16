@@ -26,6 +26,12 @@ Ramulus CLI 通过 Client SDK 执行全部 Host 操作。
 
 计划每次新建 Agent 时，`ramulus plan create` 按 `auto`、`ask`、`read-only` 的顺序选择执行器支持的第一个权限模式。可用 `--permission-mode` 明确指定模式。完全访问必须显式选择。唤醒已有 Agent 的计划沿用该 Agent 的设置。
 
+## Companion 头像
+
+用 `ramulus companion avatar catalog` 查看物种、配色与配饰。`avatar create look.rmcompanion --source picture.jpg` 在本地生成默认采用角色抠图的角色包。使用 `--frame blend` 可选用柔边融合。将来源参数改为 `--species otter` 可生成内置角色。`avatar generate candidates --source look.rmcompanion` 在新目录中生成四种形态。用 `avatar inspect <file> --json` 在本地校验，无需连接 Host。瞳孔、主体、构图和动效参数见 `avatar create --help`。
+
+操作者或有写权限的 Companion 主会话可在所属 Host 上使用 `avatar optimize --frame blend --no-apply` 预演元数据更改。将 `--no-apply` 换成 `--backup before.rmcompanion` 可先新建备份再应用。用 `avatar inspect --json` 复核，或用 `avatar import before.rmcompanion` 恢复。操作者可用 `--companion <id>` 指定目标。导入命令的 `--no-apply` 仍会上传自定义素材。
+
 ## 连接到其他 Host
 
 Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录。在 Desktop 中配对好的 Host 会直接出现在 `ramulus host list` 中，可通过别名或 Host ID 配合 `--host` 指定。

@@ -403,6 +403,7 @@ export class CompanionRegistryService {
           ? { customAccentColor: cmd.appearance.customAccentColor }
           : {}),
         ...(cmd.appearance?.customEyeColor !== undefined ? { customEyeColor: cmd.appearance.customEyeColor } : {}),
+        ...(cmd.appearance?.frameStyle !== undefined ? { frameStyle: cmd.appearance.frameStyle } : {}),
         ...(cmd.appearance?.eyeStyle !== undefined ? { eyeStyle: cmd.appearance.eyeStyle } : {}),
         ...(cmd.appearance?.motionStyle !== undefined ? { motionStyle: cmd.appearance.motionStyle } : {}),
         ...(cmd.appearance?.customAvatar !== undefined ? { customAvatar: cmd.appearance.customAvatar } : {}),
@@ -500,6 +501,9 @@ export class CompanionRegistryService {
         : current.appearance.customEyeColor !== undefined
           ? { customEyeColor: current.appearance.customEyeColor }
           : {}),
+      ...((patch.appearance?.frameStyle ?? current.appearance.frameStyle)
+        ? { frameStyle: patch.appearance?.frameStyle ?? current.appearance.frameStyle }
+        : {}),
       ...(patch.appearance?.eyeStyle !== undefined
         ? { eyeStyle: patch.appearance.eyeStyle }
         : current.appearance.eyeStyle !== undefined

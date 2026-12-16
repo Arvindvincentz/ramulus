@@ -2970,7 +2970,14 @@ function CompanionItem({ current, browsing, onClick }: { current: boolean; brows
     >
       <span className="cpn-rail-look" aria-hidden="true">
         {companionReady ? (
-          <LazyCompanionAvatar appearance={appearance} state={pose} size={36} />
+          <LazyCompanionAvatar
+            companionId={companionSummary.companion?.companionId}
+            followWork
+            motion={pose === "idle" || pose === "sleeping" ? "calm" : "hero"}
+            appearance={appearance}
+            state={pose}
+            size={36}
+          />
         ) : (
           <Icon name="companion" />
         )}

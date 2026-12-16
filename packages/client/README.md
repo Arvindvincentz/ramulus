@@ -8,6 +8,8 @@ Use `directory.clientForHost(key)?.maintenance` for a specific [Host](../../docs
 
 `dispatchPushNotification` sends a push test without email. Task emails require a verified address, an eligible plan and the account holder's opt-in.
 
+For a new Companion cutout, `uploadAvatar` can send the current `sourceAssetId` with only a `thumb` file. Apply the returned immutable asset with the normal configure command. A conflict means the active portrait changed. Re-read the current avatar before editing again.
+
 Mobile can register `beforeRemoteCommand` on `createHostDirectoryStore`. Before dispatch, the SDK provides the current projection and command input, including retries from the offline Companion outbox. Rejection or replacement of the connection during review blocks the command. Reads and file uploads use separate APIs.
 
 `HostClient` and `HostDirectory` expose `createFileStreamTicket`, `createAttachmentStreamTicket`, `probeFilePreview`, `probeAttachment`, `readFilePreviewRange`, `readAttachmentRange`, `companion.artifactRange`, `readFileThumbnail` (with ETag `304` reuse), `HostStore.isLocalResource`, and `HostStore.routeKindForResource` so video, audio, and PDF viewers stream directly over HTTP Range `206` without buffering large blobs into the 32 MiB `ResourceCache` (including on-demand PDF Range `206` streaming over Relay, falling back cleanly to Blob reads on legacy Hosts), local loopback Hosts serve original lossless workspace/attachment images directly, and remote Hosts fetch DPR-aware thumbnails on demand.
