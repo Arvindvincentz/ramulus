@@ -47,7 +47,7 @@ Host 生成的实体 ID 采用短类型前缀加 12 位小写字母数字后缀�
 3. **投影出来的原生子 Agent**：`agent.nativeSubagent.nativeId`。
 4. **未导入的外部磁盘 / ACP 会话**：Host 侧 `native_sessions_cache`，可通过 `native:<hostId>:<executor>:<nativeId>`、`native:<executor>:<nativeId>`、`<executor>:<nativeId>` 或 `ramulus://session/native/<executor>/<encodedNativeId>` 寻址。
 
-`@ramulus/core` 提供单一权威纯函数 `parseSessionIdentifier`，统一兼容 `custom:<slug>`、含冒号/斜杠的 `nativeId` 以及多 Host `source~encoded` 前缀，由 Host 历史服务、CLI `ramulus history`、Client SDK 和 Workbench UI 共同复用。其内置的 `KNOWN_EXECUTOR_IDS` 集合识别 23 个执行器 ID（`claude`、`codex`、`pi`、`ramulus`、`opencode`、`gemini`、`copilot`、`kiro`、`kimi`、`codebuddy`、`hermes`、`cline`、`grok`、`grok-build`、`qoder`、`goose`、`omp`、`deepseek-harness`、`devin`、`agy`、`amp`、`auggie`、`qwen-code`），涵盖全部 19 个内置执行器以及已识别的别名/外部 ID，并可通过 `knownExecutors` 扩展动态注册的执行器。
+`@ramulus/core` 提供单一权威纯函数 `parseSessionIdentifier`，统一兼容 `custom:<slug>`、含冒号/斜杠的 `nativeId` 以及多 Host `source~encoded` 前缀，由 Host 历史服务、CLI `ramulus history`、Client SDK 和 Workbench UI 共同复用。其内置的 `KNOWN_EXECUTOR_IDS` 集合识别 26 个执行器 ID（`claude`、`codex`、`pi`、`ramulus`、`opencode`、`gemini`、`copilot`、`kiro`、`kimi`、`codebuddy`、`hermes`、`cline`、`grok`、`grok-build`、`qoder`、`goose`、`omp`、`deepseek-harness`、`kilo`、`factory-droid`、`minimax-code`、`devin`、`agy`、`amp`、`auggie`、`qwen-code`），涵盖21 个外部适配器、保留的 `ramulus` ID 及已识别的别名或外部 ID，并可通过 `knownExecutors` 扩展动态注册的执行器。
 
 ## 2. 分层解析与渲染管线
 

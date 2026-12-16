@@ -20,7 +20,9 @@
   animation: fade var(--motion-surface) var(--ease-standard);
 }
 /* Prevent occluded/background tabs from pausing the one-shot entrance fade at opacity 0. */
-:root[data-page-hidden="true"] .set-veil {
+:root:is([data-page-hidden="true"], [data-window-inactive="true"]) .set-veil,
+:root:is([data-page-hidden="true"], [data-window-inactive="true"])
+  :is(.set-sheet, .set-sheet-backdrop):not([data-state="closing"]) {
   animation: none;
 }
 .set-veil > * {

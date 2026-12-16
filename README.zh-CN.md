@@ -43,14 +43,14 @@ npx --yes --ignore-scripts ramulus-ai
 ## 核心特点
 
 - **换台设备，接着做。** 桌面端（macOS、Windows、Linux）、移动端（iOS、Android）、浏览器或 PWA（[ramulus.app](https://ramulus.app)）和命令行都能连接同一台 Host。在电脑、平板和手机上都能查看代码差异、浏览文件、处理审批和操作 GenUI 卡片。[客户端](docs/zh-CN/architecture/clients.md)
-- **原生低侵入接入 18+ 外部 Agent。** 直接走各家 CLI 自带的结构化协议接入 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）、OpenCode、Gemini CLI、Kimi Code、Copilot CLI** 等主流 Agent，并支持自定义 ACP 与官方 ACP Registry——保留原有订阅登录、Prompt Cache 与原生审批，默认绝不改动 `~/.claude` 或 `~/.codex`。[Agent 接入](docs/zh-CN/architecture/agent-integration.md)
+- **原生低侵入接入 21+ 外部 Agent。** 直接走各家 CLI 自带的结构化协议接入 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）、OpenCode、Gemini CLI、Kimi Code、Copilot CLI、Kilo、Factory Droid、MiniMax Code** 等主流 Agent，并支持自定义 ACP 与官方 ACP Registry——保留原有订阅登录、Prompt Cache 与原生审批，默认绝不改动 `~/.claude` 或 `~/.codex`。[Agent 接入](docs/zh-CN/architecture/agent-integration.md)
 - **递归式多 Agent 编排、自动化与全程可视性。** 围绕 **Project → Workspace / Worktree → Agent** 支持父子递归式 Agent 调度、DAG 依赖拓扑实时可视化（Coordination Graph）、跨 Host 委派、离线定时 **Plans** 与 Webhook 自动化，以及内置 **Browser** 与 基于 MIT 许可 Rust 驱动的 **Computer** 窗口与屏幕控制，让每次执行、审批、变更与自动化轨迹都清晰可见。[工作模型](docs/zh-CN/product/work-model.md) · [Skill + CLI 与编排内核](docs/zh-CN/architecture/skill-cli-system.md)
 - **克制细腻的 UI/UX 与 Generative UI（GenUI）探索。** 提供 Alabaster / Obsidian 双外观、6 套 OKLCH 配色、自适应桌面与触控手势体验，并在对话流中内置沙箱 **Generative UI（GenUI）** 交互卡片，让 Agent 直接在电脑、平板和手机上呈现可交互的图表、方案对比与确认表单。[产品设计](DESIGN.zh-CN.md)
 - **当下即可自部署打通多 Client × 多 Host，云端调度持续演进。** 现已支持通过 **局域网（LAN / Bonjour）**、**Tailscale** 与一键 Docker 自部署 **Noise 端到端加密 Relay** 高效安全互联（中继全程零明文）；可选的 [Ramulus Cloud](https://ramulus.dev/zh-CN/cloud/) 将提供免运维全球中继与同步，并正在规划云端调度与常驻托管主机。
 
 ## 状态
 
-第一阶段正在持续开发中。权威 Host、Client SDK、CLI、多端共享 Workbench（Desktop、Mobile、Web/H5/PWA）、18 个内置外部 Agent 适配器、自定义 ACP Agent 接入、递归编排与 Coordination Graph、Plans / Spec / Companion / Library、Browser 与 MIT Rust Computer 控制以及沙箱 GenUI 交互卡片均已实现。内置 `ramulus` Agent Harness（`packages/engine`）目前已在产品层面断开，不再对外展示或透出，仅作为仓库内保留包留存以备后续重新启用。各客户端与各 Agent 的原生能力见[第一阶段范围](docs/zh-CN/product/phase-1.md)。
+第一阶段正在持续开发中。权威 Host、Client SDK、CLI、多端共享 Workbench（Desktop、Mobile、Web/H5/PWA）、21 个内置外部 Agent 适配器、自定义 ACP Agent 接入、递归编排与 Coordination Graph、Plans / Spec / Companion / Library、Browser 与 MIT Rust Computer 控制以及沙箱 GenUI 交互卡片均已实现。内置 `ramulus` Agent Harness（`packages/engine`）目前已在产品层面断开，不再对外展示或透出，仅作为仓库内保留包留存以备后续重新启用。各客户端与各 Agent 的原生能力见[第一阶段范围](docs/zh-CN/product/phase-1.md)。
 
 Desktop、Mobile、Web/H5/PWA 与 CLI 可以配对多台 Host，通过局域网、Tailscale 和自托管 Relay 连接。Desktop 可独立管理本机 Host，关闭工作台窗口后服务仍可继续运行。计划和运行记录保存在执行任务的 Host。[Host 连接](docs/zh-CN/architecture/clients.md#desktop-与-cli-的-host-连接) · [任务调度](apps/host/README.zh-CN.md#任务调度)
 

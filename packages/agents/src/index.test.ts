@@ -28,13 +28,16 @@ describe("createAgentAdapters", () => {
       ["devin", "Devin", "ACP"],
       ["qoder", "Qoder", "ACP"],
       ["deepseek-harness", "DeepSeek Harness", "ACP"],
+      ["kilo", "Kilo", "ACP"],
+      ["factory-droid", "Factory Droid", "ACP"],
+      ["minimax-code", "MiniMax Code", "ACP"],
     ]);
     for (const adapter of adapters) expect(() => AgentCapabilities.parse(adapter.capabilities())).not.toThrow();
   });
 
   it("probes every adapter as not-installed without throwing when no CLI is on PATH", async () => {
     const results = await Promise.all(createAgentAdapters({ env: { PATH: "/nonexistent" } }).map((a) => a.probe()));
-    expect(results).toHaveLength(18);
+    expect(results).toHaveLength(21);
     expect(results.every((r) => r.status === "not-installed")).toBe(true);
   });
 

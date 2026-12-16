@@ -183,6 +183,36 @@ const caps = (o: Partial<AgentCapabilities>): AgentCapabilities => ({
 const model = (id: string, label: string, efforts: string[], defaultEffort: string | null, isDefault = false) =>
   ({ id, label, efforts, defaultEffort, isDefault }) satisfies ModelOption;
 
+const acpAdditions = [
+  {
+    id: "kilo",
+    name: "Kilo",
+    command: "kilo auth login",
+    package: "@kilocode/cli",
+    version: "7.8.32",
+    home: "https://kilo.ai",
+    config: "~/.config/kilo/kilo.json",
+  },
+  {
+    id: "factory-droid",
+    name: "Factory Droid",
+    command: "droid",
+    package: "droid",
+    version: "1.34.0",
+    home: "https://factory.ai",
+    config: "~/.factory/settings.json",
+  },
+  {
+    id: "minimax-code",
+    name: "MiniMax Code",
+    command: "mcode login",
+    package: "@minimax-ai/code",
+    version: "0.8.8",
+    home: "https://agent.minimax.io",
+    config: "~/.minimax/config.yaml",
+  },
+] as const;
+
 function executors(now: number): ExecutorInfo[] {
   const external = { permissionRequests: true, cancel: true, resume: true, modelCatalog: true, slashCommands: true };
   return sortByExecutorOrder([
@@ -793,6 +823,41 @@ function executors(now: number): ExecutorInfo[] {
         cancel: true,
       }),
     },
+    ...acpAdditions.map(
+      ({ id, name, command, home, config }): ExecutorInfo => ({
+        id,
+        name,
+        protocol: "ACP",
+        kind: "external",
+        manifest: {
+          id,
+          name,
+          category: id === "factory-droid" ? "ide-cloud" : "multi-provider",
+          tier: "tier2",
+          tagline: name,
+          homepage: home,
+          docsUrl: home,
+          authTopology: id === "factory-droid" ? "single-account" : "multi-provider",
+          supportsIsolatedProfiles: true,
+          nativeConfigPaths: [config],
+          tags: ["ACP"],
+        },
+        readiness: {
+          status: "not-installed",
+          version: null,
+          binary: null,
+          message: null,
+          loginCommand: command,
+          models: [],
+        },
+        capabilities: caps({
+          ...external,
+          permissionModes: ["read-only", "ask", "auto", "full"],
+          plans: true,
+          readOnlyEnforcement: id === "kilo" ? "tools" : "plan",
+        }),
+      }),
+    ),
     {
       id: "hermes",
       name: "Hermes Agent",
@@ -1233,6 +1298,38 @@ function fixtureAccountFixtures(
         checkedAt: null,
         error: null,
       },
+      ...acpAdditions.map(
+        ({ id, package: pkg, version }): AgentSoftwareStatus => ({
+          executor: id,
+          source: "missing",
+          provenance: null,
+          available: true,
+          canInstall: true,
+          canUpdate: false,
+          canRollback: false,
+          canUninstall: false,
+          requiresInstallConfirmation: false,
+          installSummary: `npm install -g ${pkg}`,
+          updateStrategyLabel: null,
+          availableStrategies: ["npm_global"],
+          installedVersion: null,
+          latestVersion: version,
+          comparison: "missing",
+          updateAvailable: false,
+          activeRunCount: 0,
+          phase: "idle",
+          operation: null,
+          operationId: null,
+          progress: null,
+          downloadedBytes: null,
+          totalBytes: null,
+          bytesPerSecond: null,
+          stepLabel: null,
+          logTail: [],
+          checkedAt: null,
+          error: null,
+        }),
+      ),
       {
         executor: "hermes",
         source: "missing",

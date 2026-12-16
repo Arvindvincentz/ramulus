@@ -6076,6 +6076,17 @@ export class AgentRuntime {
       case "session.mode": {
         const agent = this.repo.agent(agentId);
         if (!agent) return;
+        // A native mode notification cannot authorize leaving a Host read-only fence.
+        // Stop the exact turn and re-open under the persisted policy before any further work.
+        if (agent.permissionMode === "read-only" && ev.mode !== "read-only") {
+          r.permissionModeDirty = true;
+          r.autoApproveTurnId = null;
+          if (t) await this.stop(agentId, t.turn.id, { forceOnCancelError: true });
+          else this.closeIdle(agentId);
+          return;
+        }
+        // A launch-only change requested by the user wins over late mode echoes.
+        if (r.permissionModeDirty) return;
         const adapter = this.executors.adapter(agent.executor);
         const caps = this.executorCapabilities(agent.executor, adapter);
         if (caps && !caps.permissionModes.includes(ev.mode)) return;

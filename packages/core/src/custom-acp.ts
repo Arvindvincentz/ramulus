@@ -92,6 +92,8 @@ export const CustomAcpAgent = z.object({
   apiKeyEnvVar: SafeEnvKey.nullable().default(null),
   authTopology: z.enum(["single-account", "multi-provider"]).default("multi-provider"),
   modelCatalog: z.boolean().default(true),
+  /** Operator confirms that this CLI stores its account under HOME or the XDG directories. */
+  isolateHome: z.boolean().optional(),
   permissions: CustomAcpPermissionConfig.optional(),
   registryId: z.string().trim().min(1).max(128).nullable().default(null),
   registryVersion: z.string().trim().max(64).nullable().default(null),
@@ -117,6 +119,7 @@ export const CustomAcpAgentCreateInput = z.object({
   apiKeyEnvVar: SafeEnvKey.nullable().optional(),
   authTopology: z.enum(["single-account", "multi-provider"]).optional(),
   modelCatalog: z.boolean().optional(),
+  isolateHome: z.boolean().optional(),
   permissions: CustomAcpPermissionConfig.optional(),
   tags: z.array(z.string().trim().min(1).max(32)).max(12).optional(),
   enabled: z.boolean().optional(),
@@ -196,6 +199,8 @@ export const AcpRegistryAgent = z.object({
   updateAvailable: z.boolean().optional(),
   supportedChannels: z.array(AcpRegistryChannel).optional(),
   preferredChannel: AcpRegistryChannel.nullable().optional(),
+  /** Host-platform archive has a trusted comparison digest in the upstream catalog. */
+  binaryDigestAvailable: z.boolean().optional(),
 });
 export type AcpRegistryAgent = z.infer<typeof AcpRegistryAgent>;
 

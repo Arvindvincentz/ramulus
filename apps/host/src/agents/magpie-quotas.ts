@@ -101,6 +101,16 @@ export function normalizeMagpieProviderExecutor(rawProvider: string): string {
     case "qwen":
     case "qwen-code":
       return "qwen-code";
+    case "kilocode":
+    case "kilo":
+      return "kilo";
+    case "droid":
+    case "factory":
+    case "factory-droid":
+      return "factory-droid";
+    case "mcode":
+    case "minimax-code":
+      return "minimax-code";
     case "deepseek-harness":
     case "dsh":
       return "deepseek-harness";

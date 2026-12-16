@@ -9,11 +9,13 @@ order: 2
 
 [English](../../en/agents/custom-acp.md)
 
-除了 18 個內建轉接器之外，Ramulus 完整實作了 **Agent Client Protocol（ACP v1）** 規格，讓你在數秒內就能連接任何相容的開源、企業內部或實驗性程式開發 Agent。
+除了 21 個內建轉接器之外，Ramulus 完整實作了 **Agent Client Protocol（ACP v1）** 規格，讓你在數秒內就能連接任何相容的開源、企業內部或實驗性程式開發 Agent。
 
 ## 從官方 ACP Registry 安裝
 
 Ramulus 直接連線至官方 ACP Registry（`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`），全程具備強制 HTTPS 傳輸、重新導向與檔案大小上限、私有 IP SSRF 防護、失敗即止（fail-closed）SHA-256 驗證，以及 zip-slip / realpath 解壓縮路徑隔離保護。
+
+下載二進位檔案前須有上游提供的 SHA-256。使用 `custom-add --isolate-home` 可為指令建立獨立的 HOME 和 XDG 設定檔。現有自訂定義優先於相同 ID 的內建介接器。
 
 你可以在 **設定 › Agents › ACP Registry** 或透過 CLI 瀏覽並安裝經驗證的 Agent：
 
@@ -29,7 +31,7 @@ pnpm ramulus agents registry-install <registryId> --channel binary
 pnpm ramulus agents registry-install <registryId> --channel npx --id my-acp-agent
 ```
 
-若官方 Registry 中的項目對應到 Ramulus 18 個內建一等公民轉接器之一，系統會自動對應至功能更完整的原生轉接器，而不會建立重複的通用項目。
+若官方 Registry 中的項目對應到 Ramulus 21 個內建一等公民轉接器之一，系統會自動對應至功能更完整的原生轉接器，而不會建立重複的通用項目。
 
 ## 註冊本機自訂 ACP Agent
 

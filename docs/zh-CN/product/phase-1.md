@@ -4,7 +4,7 @@
 
 第一阶段围绕全部客户端交付三大支柱能力：
 
-1. **原生 Agent 接入** — 18 个内置外部 Agent 适配器（Codex、Claude Code、Pi 与 15 个内置 ACP v1 适配器）以及自定义 ACP Agent 接入，均通过各自原生协议运行，完整支持原生权限、提问、计划、会话标题、斜杠指令与子 Agent 可见性。内置 `ramulus` Agent Harness（`@ramulus/engine`）当前已从产品层面断开，不再对外展示或透出，仅保留在仓库内以备后续考虑。[Agent 接入](../architecture/agent-integration.md) · [原生能力](../architecture/native-capabilities.md)
+1. **原生 Agent 接入** — 21 个内置外部 Agent 适配器（Codex、Claude Code、Pi 与 18 个内置 ACP v1 适配器）以及自定义 ACP Agent 接入，均通过各自原生协议运行，完整支持原生权限、提问、计划、会话标题、斜杠指令与子 Agent 可见性。内置 `ramulus` Agent Harness（`@ramulus/engine`）当前已从产品层面断开，不再对外展示或透出，仅保留在仓库内以备后续考虑。[Agent 接入](../architecture/agent-integration.md) · [原生能力](../architecture/native-capabilities.md)
 2. **完整的 Workbench 与执行闭环** — Project、Workspace、多级 Git Worktree、Agent、多 Agent 编排、内嵌 Ramulus Browser、Ramulus Computer 桌面控制、Spec、History、Plans、Library 与 Companion。
 3. **全客户端覆盖与一等双语国际化** — Desktop（Electron）、Mobile（Capacitor iOS/Android）、Web/H5（PWA）与 `ramulus` CLI 共享同一套 Host + Client SDK 契约，支持多 Host 配对（局域网、Tailscale、自托管 Relay）及完整的 `zh-CN` / `en` + `"system"` 本地化。[客户端](../architecture/clients.md) · [国际化架构](../engineering/i18n.md)
 
@@ -18,7 +18,7 @@
 
 ### Agent
 
-- 适配器：18 个内置外部 Agent 适配器——Codex（`app-server`）、Claude Code（`stream-json`）、Pi（`rpc`）以及 15 个内置 ACP v1 适配器（OpenCode、Gemini CLI、Copilot CLI、Cline、Grok Build、Qoder、Goose、Oh My Pi、DeepSeek Harness、Devin、Antigravity、Kiro、Kimi Code、CodeBuddy、Hermes Agent）——外加自定义 ACP Agent（含官方 ACP Registry 安装）。*（内置 `@ramulus/engine` Harness 当前已从 Host 装配与所有 UI/CLI 表面断开，仅在仓库内保留以备后续按需重新接入。）*
+- 适配器：21 个内置外部 Agent 适配器——Codex（`app-server`）、Claude Code（`stream-json`）、Pi（`rpc`）以及 18 个内置 ACP v1 适配器（OpenCode、Gemini CLI、Copilot CLI、Cline、Grok Build、Qoder、Goose、Oh My Pi、DeepSeek Harness、Devin、Antigravity、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Kilo、Factory Droid 和 MiniMax Code）——外加自定义 ACP Agent（含官方 ACP Registry 安装）。*（内置 `@ramulus/engine` Harness 当前已从 Host 装配与所有 UI/CLI 表面断开，仅在仓库内保留以备后续按需重新接入。）*
 - 发现：是否安装、版本、登录状态、模型目录、推理档位、原生斜杠指令与原生会话发现/导入。
 - 软件管理：检查官方发行版本，按用户确认安装、升级或回滚 Host 受管的可执行文件。外部可执行文件继续由原有安装方式管理。
 - 启动、恢复、发送、流式输出、插话引导/排队、取消、分叉/上下文携带、中途切换执行器、压缩上下文、原生代码审查、回答权限请求/提问、计划更新、子 Agent 可见性、原生会话标题与未知轮次处理。
@@ -61,7 +61,7 @@ Ramulus 已公开开源，由多位维护者与社区共同维护。第一阶段
 | # | 里程碑 | 完成标准 |
 | --- | --- | --- |
 | M1 | Core schema + Host + Client SDK | 客户端通过 HTTP/SSE 创建 Project/Workspace、恢复命令回执并观察实时状态 |
-| M2 | 原生 Agent 适配器 | 全部 18 个内置外部适配器与自定义 ACP 通过协议测试与可选实机检查（内置 `@ramulus/engine` Harness 当前已从产品表面断开） |
+| M2 | 原生 Agent 适配器 | 全部 21 个内置外部适配器与自定义 ACP 通过协议测试与可选实机检查（内置 `@ramulus/engine` Harness 当前已从产品表面断开） |
 | M3 | 响应式 Workbench、目的地与国际化 | 所有目的地、拆分、命令面板、响应式档位与 `zh-CN`/`en` 双语表面通过验收 |
 | M4 | 端到端对话、编排、Browser 与 Computer | 真实 Agent 多轮对话、原生权限/提问、Worktree/DAG 编排、Ramulus Browser 与 Ramulus Computer 稳定运行并在 Host 重启后恢复 |
 | M5 | Desktop、Mobile、Web/H5、CLI 与多 Host Relay | 同一套 Workbench 与 Host 契约运行在 Electron Desktop、Capacitor Mobile、Web/H5 PWA、`ramulus` CLI 及配对远端 Host 上 |

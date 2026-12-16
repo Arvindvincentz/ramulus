@@ -14,7 +14,8 @@ const live = process.env.RAMULUS_LIVE_AGENTS === "1";
 
 describe.skipIf(!live)("live handshake (RAMULUS_LIVE_AGENTS=1)", () => {
   for (const adapter of createAgentAdapters()) {
-    it(`probes ${adapter.id}`, { timeout: 60_000 }, async () => {
+    const timeout = Math.max(60_000, (adapter.probeTimeoutMs ?? 0) + 5_000);
+    it(`probes ${adapter.id}`, { timeout }, async () => {
       const readiness = Readiness.parse(await adapter.probe());
       console.info(
         `[live] ${adapter.id}: ${readiness.status} ${readiness.version ?? "-"} models=${readiness.models.length}` +

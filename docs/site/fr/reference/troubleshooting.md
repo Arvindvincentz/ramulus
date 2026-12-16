@@ -59,7 +59,7 @@ Non. Ramulus Core est **open source sous licence Apache-2.0** (avec `native/comp
 
 ### Quelle est la différence entre Ramulus Core et Ramulus Cloud ?
 
-- **Ramulus Core (gratuit, open source)** : Desktop, Mobile, Web/H5 et CLI complets, plus de 18 adaptateurs d'Agents, Custom ACP, Worktrees, Orchestration, Companion, Plans, Spec, Library, Browser, Computer, Host local et Relay E2EE auto-hébergé mono-instance.
+- **Ramulus Core (gratuit, open source)** : Desktop, Mobile, Web/H5 et CLI complets, au moins 21 adaptateurs d'Agents, Custom ACP, Worktrees, Orchestration, Companion, Plans, Spec, Library, Browser, Computer, Host local et Relay E2EE auto-hébergé mono-instance.
 - **Ramulus Cloud (service managé à venir)** : cluster Relay E2EE mondial multi-région (sans VPS ni configuration de domaine), notifications push officielles APNs/FCM sans configuration, découverte automatique des Hosts au niveau du compte et synchronisation/sauvegarde E2EE multi-appareils, Hosts sandbox hébergés 24h/24 et 7j/7 dans le cloud, ainsi que contrôles SSO/RBAC/Audit pour les entreprises.
 
 ### Ramulus stocke-t-il mon code ou mes prompts, ou entraîne-t-il des modèles dessus ?

@@ -334,6 +334,9 @@ export function AcpRegistrySheet({
                             <p className="ag-reg-desc">{item.description || item.id}</p>
                             <div className="ag-reg-meta-line">
                               <div className="ag-reg-badges">
+                                {item.binaryDigestAvailable === false && !item.builtinExecutorId ? (
+                                  <span className="ag-prov-badge is-warn">{t("agents.registry.missingDigest")}</span>
+                                ) : null}
                                 {channels.map((ch) => (
                                   <span className="ag-reg-tag" key={ch}>
                                     {ch}
@@ -404,7 +407,7 @@ export function AcpRegistrySheet({
                                 </button>
                               ) : null}
                             </div>
-                          ) : (
+                          ) : channels.length === 0 && item.binaryDigestAvailable === false ? null : (
                             <span className="ag-reg-unavail">
                               {channels.length === 0 ? t("agents.registry.unsupported") : t("agents.registry.install")}
                             </span>

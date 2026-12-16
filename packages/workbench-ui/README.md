@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+In Settings → Agents, Kilo, Factory Droid and MiniMax Code offer an explicit local Magpie connection. Factory sign-in can remain pending after models appear. MiniMax Code offers separate global and mainland China logins. Read-only tasks show a warning when they rely on approval prompts. The Custom ACP wizard can isolate HOME and XDG paths.
+
 `QuestionDock` prioritizes blocking prompts, then non-blocking native requests, then questions sent as messages. Each pending prompt keeps its draft in memory across a higher-priority prompt or a temporary disconnect. Message questions open together for review. With several suggestions, the first is preselected. The user can replace it with free text and must explicitly send the reply. The Host decides whether the reply continues the current turn or starts the next one.
 
 On supported prompts, **Skip** closes the current request. For an individual question, the minus button sets it aside and **Undo skip** restores its draft before submission. Skipped fields never send their drafts. Collapsing the dock keeps the request open. The mobile Hub and inline delegation controls read skip support from the blocking preview. History distinguishes user skips from requests withdrawn by the Agent.

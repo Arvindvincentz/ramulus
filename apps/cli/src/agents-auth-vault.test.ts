@@ -139,6 +139,41 @@ describe("CLI agents accounts, agents login, and vault commands", () => {
     expect(parsed[0]).toMatchObject({ executor: "codex", authState: "authenticated" });
   });
 
+  it("uses the advertised local Magpie URL and keeps optional Factory login input out of the report", async () => {
+    const snapshot = fakeSnapshot();
+    const exec = snapshot.executors[0]!;
+    exec.id = "factory-droid";
+    const baseUrl = "http://127.0.0.1:3425/v1";
+    exec.auth!.methods = [
+      {
+        id: "magpie_gateway",
+        description: "Use local models",
+        label: "Magpie",
+        provider: "magpie",
+        channel: "api_key",
+        recommendedForLocal: false,
+        recommendedForRemote: false,
+        remoteCompatible: true,
+        fields: [
+          { key: "baseUrl", kind: "url", label: "URL", required: true, defaultValue: baseUrl },
+          { key: "factoryApiKey", kind: "secret", label: "Factory", required: false },
+        ],
+      },
+    ];
+    const start = vi.fn(async () => ({ state: "succeeded", requiresLogin: true, modelCount: 3 }));
+    const client = { snapshot: async () => snapshot, agentAuth: { start } } as unknown as HostClient;
+    const out = makeIo("fk-fixture-secret");
+    const args = ["factory-droid", "--method", "magpie_gateway"];
+    await runAgentsLoginCommand(args, client, out.io);
+    expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ inputs: { baseUrl } }));
+    await runAgentsLoginCommand([...args, "--secret-stdin"], client, out.io);
+    expect(start).toHaveBeenLastCalledWith(
+      expect.objectContaining({ inputs: { baseUrl, factoryApiKey: "fk-fixture-secret" } }),
+    );
+    expect(out.logs.join(" ")).toContain("Factory Droid");
+    expect(out.logs.join(" ")).not.toContain("fk-fixture-secret");
+  });
+
   it("streams device code auth session events until succeeded", async () => {
     const initial: AuthSessionView = {
       id: "auth-1",

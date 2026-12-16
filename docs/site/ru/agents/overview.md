@@ -1,11 +1,11 @@
 ---
-title: 18+ встроенных внешних Agent
-description: Нативная интеграция с минимальным вмешательством для Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI и ещё 12 агентов программирования с поддержкой ACP v1.
+title: 21+ встроенных внешних Agent
+description: Нативная интеграция с минимальным вмешательством для Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI и ещё 15 агентов программирования с поддержкой ACP v1.
 section: agents
 order: 1
 ---
 
-# 18+ встроенных внешних Agent
+# 21+ встроенных внешних Agent
 
 [English](../../en/agents/overview.md)
 
@@ -33,6 +33,11 @@ Ramulus относится к внешним агентам программир
 | `devin` | **Devin** | ACP v1 | `devin acp` | Параллельное определение effort и скорости по семействам (`standard`/`fast`/`ultrafast`), режимы `smart`/`bypass` |
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | Изолированное обнаружение через `--config-dir`, effort по моделям, нативный `fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | Маппинг `DSH_PERMISSION_MODE`, встроенное определение effort, поддержка роутера Skill |
+| `kilo` | **Kilo** | ACP v1 | `kilo acp` | Список разрешённых инструментов чтения и нативное ветвление |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Даже с Magpie нужна учётная запись Factory |
+| `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | Вход по регионам, уточнения во время хода и статус цели при поддержке среды |
+
+Для локального каталога Magpie выберите Magpie в мастере входа или выполните `pnpm ramulus agents login <executor> --method magpie_gateway`. Kilo поддерживает ключ шлюза. Для Factory Droid и MiniMax Code нужен локальный шлюз без ключа на Host.
 
 ## Единые элементы управления поверх разных протоколов
 

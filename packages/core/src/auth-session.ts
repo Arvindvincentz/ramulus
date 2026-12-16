@@ -64,6 +64,8 @@ export const AuthSessionView = z.object({
   detectedAssist: AuthSessionAssist.nullable(),
   account: AccountSummary.nullable(),
   modelCount: z.number().int().nullable(),
+  /** A model gateway was saved but native Agent authentication is still required. */
+  requiresLogin: z.boolean().optional(),
   warning: z.string().nullable().optional(),
   error: z.string().nullable(),
   createdAt: z.number().int(),

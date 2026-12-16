@@ -59,7 +59,7 @@ pnpm ramulus receipt get <command-id> --json
 
 ### Ramulus Core 與 Ramulus Cloud 有何差別？
 
-- **Ramulus Core（免費開源）**：完整的桌面版、行動版、Web/H5、CLI、18+ Agent 轉接器、Custom ACP、Worktree、多 Agent 編排、Companion、Plans、Spec、Library、Browser、Computer、本機 Host 以及單實例自架端到端加密 Relay。
+- **Ramulus Core（免費開源）**：完整的桌面版、行動版、Web/H5、CLI、21+ Agent 轉接器、Custom ACP、Worktree、多 Agent 編排、Companion、Plans、Spec、Library、Browser、Computer、本機 Host 以及單實例自架端到端加密 Relay。
 - **Ramulus Cloud（即將推出的託管服務）**：全球多區域端到端加密 Relay 叢集（免自行架設 VPS 與網域）、官方零設定 APNs/FCM 行動推播通知、帳號層級自動 Host 探索與跨裝置端到端加密同步／備份、全天候雲端託管沙盒 Host，以及企業級 SSO／RBAC／稽核控管。
 
 ### Ramulus 會儲存我的程式碼或提示詞，或拿去訓練模型嗎？

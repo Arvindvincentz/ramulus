@@ -43,6 +43,7 @@ import {
   executorGate,
   modelHasKnownEfforts,
   PERMISSION_MODES,
+  permissionDescription,
   resolveModel,
 } from "../workbench/model/composer.ts";
 import { PERM_ICON } from "../workbench/PermPicker.tsx";
@@ -1162,7 +1163,9 @@ export function PlanEditor({
                         </div>
                         {chosenPermission ? (
                           <p className="plans-perm-hint" data-tone={PERM_TONE[chosenPermission]}>
-                            {t(`perm.${chosenPermission}.desc`)}
+                            {t(
+                              permissionDescription(chosenPermission, chosenExecutor.capabilities.readOnlyEnforcement),
+                            )}
                           </p>
                         ) : null}
                       </>

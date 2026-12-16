@@ -1,6 +1,6 @@
 // Unified Conversation Fork resolver & single-transaction execution service.
 // Consolidates native head fork, native turn-level fork, deferred UUID-anchored native fork
-// (Claude Code), and universal context-carried fork across all 19 built-in executors + Custom ACP.
+// (Claude Code), and universal context-carried fork across all 21 external Agents + Custom ACP.
 // See docs/en/architecture/fork-and-context-carry.md.
 import { randomUUID } from "node:crypto";
 import {

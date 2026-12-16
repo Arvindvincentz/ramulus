@@ -1,11 +1,11 @@
 ---
-title: 18+ 內建外部 Agent
-description: 原生、低侵入整合 Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI 與另外 12 個 ACP v1 程式開發 Agent。
+title: 21+ 內建外部 Agent
+description: 原生、低侵入整合 Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI 與另外 15 個 ACP v1 程式開發 Agent。
 section: agents
 order: 1
 ---
 
-# 18+ 內建外部 Agent
+# 21+ 內建外部 Agent
 
 [English](../../en/agents/overview.md)
 
@@ -33,6 +33,11 @@ Ramulus 將外部程式開發 Agent 視為一等公民。每個轉接器都會�
 | `devin` | **Devin** | ACP v1 | `devin acp` | 平行推導模型家族思考深度與速度檔位（`standard`/`fast`/`ultrafast`）、`smart`/`bypass` 模式 |
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | 隔離式 `--config-dir` 探索、依模型區分的思考深度、原生 `fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | `DSH_PERMISSION_MODE` 對應、即時思考深度探索、Skill 路由器支援 |
+| `kilo` | **Kilo** | ACP v1 | `kilo acp` | 唯讀工具允許清單與原生分支 |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | 使用 Magpie 時仍需 Factory 帳號 |
+| `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | 分區登入，依執行環境提供回合中引導與目標狀態 |
+
+若要使用本機 Magpie 模型目錄，請在 Agent 登入精靈中選擇 Magpie，或執行 `pnpm ramulus agents login <executor> --method magpie_gateway`。Kilo 支援閘道金鑰。Factory Droid 和 MiniMax Code 需要 Host 上免金鑰的本機閘道。
 
 ## 跨協定的統一控制項
 

@@ -977,19 +977,26 @@ export function AccountsPage({
     accountId?: string | null,
   ) => {
     if (!targetClient.agentAuth || authActionBusy) return;
+    const magpie = exec.auth?.accounts.some(
+      (a) => a.id === accountId && a.source === "host_vault" && a.provider === "magpie",
+    );
     const ok = await api.overlays.confirm({
-      title: t("accounts.logoutConfirmTitle", { name: exec.name }),
-      body: provider
-        ? t("accounts.logoutProviderConfirmBody", { name: exec.name, provider })
-        : t("accounts.logoutConfirmBody"),
-      ok: t("accounts.logout"),
+      title: magpie ? t("auth.disconnectMagpie") : t("accounts.logoutConfirmTitle", { name: exec.name }),
+      body: magpie
+        ? t("auth.disconnectMagpieNote")
+        : provider
+          ? t("accounts.logoutProviderConfirmBody", { name: exec.name, provider })
+          : t("accounts.logoutConfirmBody"),
+      ok: magpie ? t("host.disconnect") : t("accounts.logout"),
       danger: true,
     });
     if (!ok) return;
     setAuthActionBusy(rawId);
     try {
       await targetClient.agentAuth.logout(rawId, provider ?? null, accountId ?? null);
-      api.overlays.toast(t("accounts.logoutOk", { name: exec.name }), { kind: "ok" });
+      api.overlays.toast(magpie ? t("auth.magpieDisconnected") : t("accounts.logoutOk", { name: exec.name }), {
+        kind: "ok",
+      });
     } catch (err) {
       api.overlays.toast(t("accounts.logoutFailed", { error: formatUserError(err, t) }), { kind: "err" });
     } finally {
@@ -1440,6 +1447,7 @@ export function AccountsPage({
           const rawId = rawExecId(e.id);
           const activeAcct = e.auth?.accounts.find((a) => a.isActive) ?? e.auth?.accounts[0];
           const accounts = e.auth?.accounts ?? [];
+          const magpie = activeAcct?.source === "host_vault" && activeAcct.provider === "magpie";
           const execBinding = defaultBindingByExec.get(rawId);
           const boundCred =
             execBinding?.target.kind === "host_credential"
@@ -1604,12 +1612,12 @@ export function AccountsPage({
                       void confirmAndLogoutExecutor(
                         e,
                         rawId,
-                        e.auth?.topology === "multi-provider" ? activeAcct.provider : null,
+                        magpie || e.auth?.topology === "multi-provider" ? activeAcct.provider : null,
                         activeAcct.id,
                       );
                     }}
                   >
-                    {t("accounts.logout")}
+                    {magpie ? t("host.disconnect") : t("accounts.logout")}
                   </button>
                 ) : null}
               </div>

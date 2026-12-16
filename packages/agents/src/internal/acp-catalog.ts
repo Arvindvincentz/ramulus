@@ -40,6 +40,7 @@ const THOUGHT_SELECT_IDS = new Set([
   "thinking",
   "thinking_level",
   "thinking_effort",
+  "thinkingeffort",
   "reasoning",
   "reasoning_effort",
   "reasoning_level",
@@ -441,6 +442,11 @@ export function acpCatalogWithDetails(options: SessionConfigOption[], legacy: Js
     const rec = legacyModelsById.get(modelId);
     if (!rec) return null;
     const meta = obj(rec._meta);
+    const thinking = obj(obj(meta["minimax-code/model"]).thinking);
+    const miniMaxEfforts = arr(thinking.effortOptions)
+      .map((v) => str(v))
+      .filter(Boolean);
+    if (miniMaxEfforts.length) return normalizeEffortOptions(miniMaxEfforts, str(thinking.defaultEffort) || null);
     if (meta.supportsReasoningEffort === false) {
       return { efforts: [], defaultEffort: null, supportsFast: false };
     }

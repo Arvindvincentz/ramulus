@@ -449,6 +449,10 @@ function packageManagerInstallCommand(
     if (options.prefix) args.push("--prefix", options.prefix);
     if (options.cacheDir) args.push("--cache", options.cacheDir);
     if (options.registry) args.push(`--registry=${options.registry}`);
+    // MiniMax's CLI initializes before loading its required session database binding.
+    if (packageSpec === "@minimax-ai/code" || packageSpec.startsWith("@minimax-ai/code@")) {
+      args.push("--allow-scripts=@minimax-ai/code,better-sqlite3");
+    }
     args.push("--no-audit", "--no-fund", "--no-update-notifier", packageSpec);
     return {
       binary: toolchains.npm,

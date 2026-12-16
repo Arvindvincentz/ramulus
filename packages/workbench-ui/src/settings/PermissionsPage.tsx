@@ -34,7 +34,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { WizardOptionCard, WizardOptionGroup } from "../ui/Wizard.tsx";
-import { PERMISSION_MODES } from "../workbench/model/composer.ts";
+import { PERMISSION_MODES, permissionDescription } from "../workbench/model/composer.ts";
 import { PERM_ICON, PermissionModeCards } from "../workbench/PermPicker.tsx";
 import { ComposerMemorySection } from "./ComposerMemorySection.tsx";
 import { hostSourceLabel, PageHead, Row, Seg, SetSection, useSavedFlash } from "./controls.tsx";
@@ -731,7 +731,7 @@ function HostPermissions({
                                     ...PERMISSION_MODES.map((m) => ({
                                       label: t(`perm.${m}`),
                                       sub: permissionModeAvailable(exec.capabilities, m)
-                                        ? t(`perm.${m}.desc`)
+                                        ? t(permissionDescription(m, exec.capabilities.readOnlyEnforcement))
                                         : t("composer.perm.unsupported"),
                                       icon: PERM_ICON[m],
                                       disabled: !permissionModeAvailable(exec.capabilities, m),

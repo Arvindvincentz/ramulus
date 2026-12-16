@@ -1,5 +1,5 @@
 // Authoritative Host slash-command catalog: merges live session commands, workspace-probed
-// native commands (all 19 built-in executors + Custom ACP), adopted Library skills, and capability-gated Host/UI commands.
+// native commands (all 21 external Agents + Custom ACP), adopted Library skills, and capability-gated Host/UI commands.
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";

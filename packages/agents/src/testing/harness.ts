@@ -58,6 +58,18 @@ export function fixtureEnv(executorId: string, fixture: string, extra: NodeJS.Pr
     "GOOGLE_API_KEY",
     "GOOGLE_GEMINI_BASE_URL",
     "GOOGLE_GENAI_USE_VERTEXAI",
+    "KILO_CONFIG",
+    "KILO_CONFIG_DIR",
+    "KILO_CONFIG_CONTENT",
+    "KILO_AUTH_CONTENT",
+    "KILO_API_KEY",
+    "KILO_DB",
+    "XDG_DATA_HOME",
+    "FACTORY_API_KEY",
+    "MINIMAX_DATA_DIR",
+    "MAVIS_DATA_DIR",
+    "MINIMAX_PROFILE",
+    "MCODE_PROVIDER_API_KEY",
   ]) {
     if (!(key in extra)) delete env[key];
   }

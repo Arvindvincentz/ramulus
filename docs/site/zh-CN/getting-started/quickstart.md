@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## 下一步
 
 - 在 [核心概念与工作模型](work-model.md) 中了解 Host、Project、Workspace、Worktree 与 Agent 的边界关系。
-- 在 [18+ 内置外部 Agent](../agents/overview.md) 中查阅完整的原生能力支持矩阵。
+- 在 [21+ 内置外部 Agent](../agents/overview.md) 中查阅完整的原生能力支持矩阵。
 - 在 [多 Host 与自建 Relay](../guides/multi-host-and-relay.md) 中配对你的手机或远程开发机。

@@ -495,9 +495,9 @@ it("scans & imports Goose YAML MCP, Hooks, shared ~/.agents/skills, OMP agent pa
       timeout: 12,
     });
 
-    // 3. Global Native Files list/read/save/write-block across all 18 external agents (including corrected ~/.omp/agent and ~/.grok)
+    // 3. Global Native Files list/read/save/write-block across all external agents (including corrected ~/.omp/agent and ~/.grok)
     const globals = host.nativeSync.listGlobalAgentFiles();
-    expect(globals).toHaveLength(18);
+    expect(globals).toHaveLength(21);
     expect(globals.find((g) => g.executor === "grok")?.displayPath).toBe("~/.grok/AGENTS.md");
     expect(globals.find((g) => g.executor === "omp")?.displayPath).toBe("~/.omp/agent/AGENTS.md");
     expect(globals.find((g) => g.executor === "agy")?.extraPaths.skill).toBe("~/.gemini/config/skills");

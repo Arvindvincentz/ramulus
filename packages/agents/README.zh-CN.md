@@ -2,13 +2,13 @@
 
 [English](README.md)
 
-外部 Agent 适配器、协议与原生会话集成，涵盖 18 个内置外部 Agent 适配器以及 Custom ACP。
+外部 Agent 适配器、协议与原生会话集成，涵盖 21 个内置外部 Agent 适配器以及 Custom ACP。
 
 每个适配器都会运行用户已安装的 Agent CLI，并直接通过该 CLI 已提供的结构化协议通信。Ramulus 不会修改 Agent 的原生配置，Agent 也保留自己的会话与历史记录。参见 [Agent 接入](../../docs/zh-CN/architecture/agent-integration.md) 与 [原生能力](../../docs/zh-CN/architecture/native-capabilities.md)。
 
 - 入口：`src/index.ts`
 - Workspace 依赖：`@ramulus/core`（契约：`src/agent-protocol.ts`）
-- 外部依赖：`@agentclientprotocol/sdk`（ACP v1）
+- 协议与配置依赖包括 `@agentclientprotocol/sdk`（ACP v1）和 `yaml`（MiniMax 配置）。
 
 ## 公共 API
 
@@ -44,28 +44,35 @@ const fake = createFakeAdapter({ turns: [fakeText("t1", "hello")] });
 
 | 执行器             | Agent              | 命令                           | 原生权限模式 |
 | ------------------ | ------------------ | ------------------------------ | ------------ |
-| `copilot`          | GitHub Copilot CLI | `copilot --acp --stdio`        | `ask`、`auto`、`full`（ACP `configOption` `allow_all`：`off` / `auto` / `on`；动态 `modelEffortOptions`、`--add-dir` 原生 `.github/skills` 与 `.github/agents`、隔离发现） |
+| `copilot`          | GitHub Copilot CLI | `copilot --acp --stdio`        | `read-only`（审批兜底）、`ask`、`auto`、`full`（ACP `configOption` `allow_all`：`off` / `auto` / `on`；动态 `modelEffortOptions`、`--add-dir` 原生 `.github/skills` 与 `.github/agents`、隔离发现） |
 | `cline`            | Cline              | `cline --acp`                  | `read-only`、`ask`、`full`（在线 ACP `session/set_mode` `plan`/`act` 配合布尔 `configOption` `auto_approve`：`false` / `true`；动态 `modelEffortOptions`、隔离发现） |
-| `grok`             | Grok Build         | `grok agent --no-leader stdio` | `ask`、`auto`、`full`（在 `session/new`/`resume`/`load`/`fork` 时通过 ACP 会话 `_meta` 传递 `autoMode` / `yoloMode` 与 `_meta.rules`；`--plugin-dir` 会话级 Hook 与子代理；`/compact`） |
-| `qoder`            | Qoder              | `qodercli --acp`               | `ask`、`auto`、`full`（ACP `session/set_mode`：`default` / `auto`·`acceptEdits` / `yolo`；`--plugin-dir` + `--append-system-prompt` 原生 Skill 与子代理；支持 `modelEffortOptions` 与隔离的 `--config-dir` 发现） |
-| `goose`            | Goose              | `goose acp`                    | `ask`、`auto`、`full`（ACP `session/set_mode`：`approve` / `smart_approve` / `auto`；`/compact`；支持 `modelEffortOptions` 与隔离 XDG 发现） |
+| `grok`             | Grok Build         | `grok agent --no-leader stdio` | `read-only`（审批兜底）、`ask`、`auto`、`full`（在 `session/new`/`resume`/`load`/`fork` 时通过 ACP 会话 `_meta` 传递 `autoMode` / `yoloMode` 与 `_meta.rules`；`--plugin-dir` 会话级 Hook 与子代理；`/compact`） |
+| `qoder`            | Qoder              | `qodercli --acp`               | `read-only`（审批兜底）、`ask`、`auto`、`full`（ACP `session/set_mode`：`default` / `auto`·`acceptEdits` / `yolo`；`--plugin-dir` + `--append-system-prompt` 原生 Skill 与子代理；支持 `modelEffortOptions` 与隔离的 `--config-dir` 发现） |
+| `goose`            | Goose              | `goose acp`                    | `read-only`（聊天模式或审批兜底）、`ask`、`auto`、`full`（ACP `session/set_mode`：`approve` / `smart_approve` / `auto`；`/compact`；支持 `modelEffortOptions` 与隔离 XDG 发现） |
 | `omp`              | Oh My Pi           | `omp acp`                      | `read-only`、`ask`、`auto`、`full`（在线 `session/set_mode` `plan`/`default` + 启动参数 `--approval-mode=always-ask\|write\|yolo`；`--append-system-prompt` + `--skill` + `--add-dir` 原生暂存；支持 `modelEffortOptions`） |
 | `deepseek-harness` | DeepSeek Harness   | `dsh --profile acp`            | `read-only`、`ask`、`auto`、`full`（启动环境变量 `DSH_PERMISSION_MODE=read-only\|workspace-write\|danger-full-access`） |
 | `devin`            | Devin              | `devin acp`                    | `read-only`、`ask`、`auto`、`full`（ACP `session/set_mode`：`plan` / `ask` / `smart`·`accept-edits` / `bypass`；`/compact`；`speed` 极速档位；支持 `modelEffortOptions` 与隔离 XDG 发现） |
 | `agy`              | Antigravity        | `agy acp --disable-telemetry`  | `read-only`、`ask`、`auto`、`full`（ACP `session/set_mode` `plan`/`default`/`auto` + 启动参数 `--dangerously-skip-permissions` 或在线 `yolo`） |
-| `kiro`             | Kiro               | `kiro-cli acp`                 | `ask`、`auto`、`full`（ACP `session/set_mode` `default`/`auto` + 保留 v3 引擎优先尝试在线 `trust-all`/`yolo`/`bypass`/`full`，缺失时再回退 `--trust-all-tools`） |
+| `kiro`             | Kiro               | `kiro-cli acp`                 | `read-only`（审批兜底）、`ask`、`auto`、`full`（ACP `session/set_mode` `default`/`auto` + 保留 v3 引擎优先尝试在线 `trust-all`/`yolo`/`bypass`/`full`，缺失时再回退 `--trust-all-tools`） |
 | `kimi`             | Kimi Code          | `kimi acp`                     | `read-only`、`ask`、`auto`、`full`（ACP `session/set_mode` `plan`/`default`/`auto`/`yolo`；`/compact`；支持 `modelEffortOptions` 及声明时启用原生 `fork`） |
 | `codebuddy`        | CodeBuddy          | `codebuddy --acp`              | `read-only`、`ask`、`auto`、`full`（ACP `session/set_mode` `plan`/`default`/`acceptEdits` + 启动参数 `--dangerously-skip-permissions`，支持在线回退 `bypassPermissions`/`bypass_permissions`/`fullAccess`/`yolo`；`--plugin-dir` + `--append-system-prompt` + `--add-dir` 原生 Skill 与子代理；ACP 自定义网关启动时在内存中回填 `models.json` 的 API Key） |
-| `hermes`           | Hermes Agent       | `hermes acp`                   | `ask`、`auto`、`full`（ACP `session/set_mode` `default` / `accept_edits` / `dont_ask`；`/compress`；会话级 `thought_level` 及声明时启用原生 `fork`） |
+| `hermes`           | Hermes Agent       | `hermes acp`                   | `read-only`（审批兜底）、`ask`、`auto`、`full`（ACP `session/set_mode` `default` / `accept_edits` / `dont_ask`；`/compress`；会话级 `thought_level` 及声明时启用原生 `fork`） |
+| `kilo` | Kilo | `kilo acp` | `plan` 配合只读工具白名单，`code` 配合启动时的审批策略 |
+| `factory-droid` | Factory Droid | `droid exec --output-format acp-daemon` | `--use-spec` 规划、交互审批、`--auto low` 或显式完全访问 |
+| `minimax-code` | MiniMax Code | `mcode acp` | 分别设置 `plan` / `default` 模式与 `permissionMode` 审批选项 |
 
 定时只读轮次使用 Oh My Pi 原生工具白名单（`read`、`grep`、`glob`、`ask`）及 `always-ask` 策略，生成报告后可直接结束，无须提交计划。这些轮次不加载 MCP 和扩展工具。交互式只读轮次保留原生规划模式。切换启动设置时，Host 会恢复同一原生会话。
+
+使用完整 CLI 包 `@kilocode/cli`、`droid` 和 `@minimax-ai/code`。可选的 `magpie_gateway` 方式有界读取本机模型目录，并按绑定在私有目录中生成原生配置。仅 Kilo 支持带密钥的网关。Factory Droid 仍需独立登录或提供 `FACTORY_API_KEY`。MiniMax Code 为每个绑定使用独立的 `MINIMAX_DATA_DIR`。MiniMax Code 只在内存中预留探测会话。CLI 要求认证目录由账号独占，因此已有 OAuth 凭据由原生 CLI 原地读取，临时档案不链接或复制该目录。所选模型能否调用由对应运行时决定。断开 Magpie 会恢复 CLI 默认配置，保留原生登录状态及保险库凭据。重新使用原有账号即可找回该档案的原生会话。
 
 ### Custom ACP Agent 与官方 ACP Registry
 
 - `src/custom-acp.ts` 根据用户注册的 `CustomAcpAgent` 记录（本地二进制、`npx`、`uvx` 或经校验的二进制文件）动态构建 `AcpAgentConfig`、`AgentManifestEntry` 与 `AgentAdapter` 实例，并提供 `testCustomAcpConnection()` 用于无提示词的 ACP `initialize` 握手校验（`shell: false`）。
 - `src/acp-registry.ts` 拉取官方 ACP Registry 目录（`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`），强制执行仅 HTTPS、有界重定向、体积限制与私网 IP SSRF 防护，将官方 ID 映射到 Ramulus 一等内置 Agent，并在解压经校验的二进制归档时执行默认拒绝（fail-closed）的 SHA-256 校验以及 zip-slip/realpath 路径约束检查。
 
-全部 13 个额外内置 ACP Agent（`copilot`、`cline`、`grok`、`qoder`、`goose`、`omp`、`deepseek-harness`、`devin`、`agy`、`kiro`、`kimi`、`codebuddy`、`hermes`）以及 Custom ACP Agent 均通过隔离的私有发现目录发布其原生 ACP 会话声明的模型列表（省略用户 MCP 服务器与 Hook、不复制明文凭据、也不修改用户配置）。所有适配器都将推理深度与 Fast 档位统一规范映射到 Ramulus 的正交标准语言（`efforts` 按升序使用 `off / auto / minimal / low / medium / on / high / xhigh / max / ultra`，Fast 档位统一使用 `capabilities.fastTier` / `ModelOption.supportsFast` / `ModelSelection.fast`），并在应用时双向还原为各 Agent 的原生线协议：合并在 `thought_level` 中的 `*-fast` 档位（如 OpenCode Codex 模型）会拆解为基础 `efforts` + `supportsFast`，独立的 ACP 速度配置项（如 Devin 的 `speed`：`standard` / `fast`·`ultrafast`）直接绑定到 `fast`，非标准位置或布尔型的思考配置项会自动识别，成对的 `<base>-thinking` / `<base>-fast`·`<base>-highspeed` 兄弟模型（如 Devin Claude 4.6 思考变体、OpenCode Anthropic Fast 模型、Kimi K3.1 Pro Highspeed 与 Cline GLM Fast）会自动折叠回基础模型。各模型的推理深度与 Fast 支持均提前预热，避免点击模型时再冷启动 CLI 等待：Antigravity 从 `models.availableModels` 直接推导族内档位，Grok Build 读取 `_meta.reasoningEfforts`，Devin 并行执行 `devin models list --format json` 一次性推导全族档位与 Fast 支持，Hermes 将会话级 `reasoning_effort` 绑定到当前已配置模型且不强制触发不支持的 ACP 切模型，快速切换型 ACP Agent（`kimi`、`goose`、`deepseek-harness`、`codebuddy`）在系统负载允许时通过同一探测会话逐个读取模型档位，而大目录或慢切换型 ACP Agent（`opencode`、`omp`、`qoder`、`kiro` 以及动态 Custom ACP）提供单会话后台 `prewarmModelEfforts()`，由 Host `Executors` 在有界并发下后台预热并持久化到 `executor-cache.json`（跨刷新与重启保留；仅对尚未预热的模型按需回退到 `modelEffortOptions()`）。只要声明了 `sessionCapabilities.fork`，就会动态启用原生 `fork`（包括 OpenCode、Qoder、Oh My Pi、Antigravity、Kimi Code 与 Hermes Agent）。当 Agent 支持时，适配器会关闭或删除每次探测会话，等待进程（以及如 Hermes 网关之类的脱离守护进程）退出，并清理探测目录。Grok Build 在 `session/new` 时通过 `_meta.rules` 原生注入 Library 指令与暂存的 Skill 清单。Antigravity 禁用后台 CLI 自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`），通过 `_meta.antigravity.systemPrompt.append` 原生注入 Library 指令，完整支持三种权限模式（`ask` → `default`、`auto` → `auto`/`accept-edits`、`full` → `--dangerously-skip-permissions` 或在线 `yolo`），并在绑定到 Host SecretVault 的 Gemini API Key 时暂存隔离的 `modelProvider: "gemini"` 主目录。Pi（`pi --mode rpc`）根据 `thinkingLevelMap` 精确推导每个模型的推理深度，通过 `--tools read,grep,find,ls` 真实强制 `read-only` 模式，流式转发工具增量输出与 `exitCode`，以 `scope: "turn"` 累加多步轮次 `usage`，并按 Pi 的 Streamable HTTP、`timeout`（秒）与 `toolExposure` 规范注册 Library MCP 服务器。
+二进制渠道要求上游在下载前提供有效的 SHA-256。独立可用的 `npx` 和 `uvx` 渠道仍会显示。自定义 ACP 可选择隔离 HOME 与 XDG 路径。升级时，与三个新适配器同名的已有自定义 ID 会保留原有配置，直至用户显式移除。
+
+全部 16 个额外内置 ACP Agent（`copilot`、`cline`、`grok`、`qoder`、`goose`、`omp`、`deepseek-harness`、`devin`、`agy`、`kiro`、`kimi`、`codebuddy`、`hermes`、`kilo`、`factory-droid`、`minimax-code`）以及 Custom ACP Agent 均通过隔离的私有发现目录发布其原生 ACP 会话声明的模型列表（省略用户 MCP 服务器与 Hook、不复制明文凭据、也不修改用户配置）。所有适配器都将推理深度与 Fast 档位统一规范映射到 Ramulus 的正交标准语言（`efforts` 按升序使用 `off / auto / minimal / low / medium / on / high / xhigh / max / ultra`，Fast 档位统一使用 `capabilities.fastTier` / `ModelOption.supportsFast` / `ModelSelection.fast`），并在应用时双向还原为各 Agent 的原生线协议：合并在 `thought_level` 中的 `*-fast` 档位（如 OpenCode Codex 模型）会拆解为基础 `efforts` + `supportsFast`，独立的 ACP 速度配置项（如 Devin 的 `speed`：`standard` / `fast`·`ultrafast`）直接绑定到 `fast`，非标准位置或布尔型的思考配置项会自动识别，成对的 `<base>-thinking` / `<base>-fast`·`<base>-highspeed` 兄弟模型（如 Devin Claude 4.6 思考变体、OpenCode Anthropic Fast 模型、Kimi K3.1 Pro Highspeed 与 Cline GLM Fast）会自动折叠回基础模型。各模型的推理深度与 Fast 支持均提前预热，避免点击模型时再冷启动 CLI 等待：Antigravity 从 `models.availableModels` 直接推导族内档位，Grok Build 读取 `_meta.reasoningEfforts`，Devin 并行执行 `devin models list --format json` 一次性推导全族档位与 Fast 支持，Hermes 将会话级 `reasoning_effort` 绑定到当前已配置模型且不强制触发不支持的 ACP 切模型，快速切换型 ACP Agent（`kimi`、`goose`、`deepseek-harness`、`codebuddy`）在系统负载允许时通过同一探测会话逐个读取模型档位，而大目录或慢切换型 ACP Agent（`opencode`、`omp`、`qoder`、`kiro` 以及动态 Custom ACP）提供单会话后台 `prewarmModelEfforts()`，由 Host `Executors` 在有界并发下后台预热并持久化到 `executor-cache.json`（跨刷新与重启保留；仅对尚未预热的模型按需回退到 `modelEffortOptions()`）。只要声明了 `sessionCapabilities.fork`，就会动态启用原生 `fork`（包括 OpenCode、Qoder、Oh My Pi、Antigravity、Kimi Code 与 Hermes Agent）。当 Agent 支持时，适配器会关闭或删除每次探测会话，等待进程（以及如 Hermes 网关之类的脱离守护进程）退出，并清理探测目录。Grok Build 在 `session/new` 时通过 `_meta.rules` 原生注入 Library 指令与暂存的 Skill 清单。Antigravity 禁用后台 CLI 自动更新（`AGY_CLI_DISABLE_AUTO_UPDATE=true`），通过 `_meta.antigravity.systemPrompt.append` 原生注入 Library 指令，完整支持三种权限模式（`ask` → `default`、`auto` → `auto`/`accept-edits`、`full` → `--dangerously-skip-permissions` 或在线 `yolo`），并在绑定到 Host SecretVault 的 Gemini API Key 时暂存隔离的 `modelProvider: "gemini"` 主目录。Pi（`pi --mode rpc`）根据 `thinkingLevelMap` 精确推导每个模型的推理深度，通过 `--tools read,grep,find,ls` 真实强制 `read-only` 模式，流式转发工具增量输出与 `exitCode`，以 `scope: "turn"` 累加多步轮次 `usage`，并按 Pi 的 Streamable HTTP、`timeout`（秒）与 `toolExposure` 规范注册 Library MCP 服务器。
 
 ## Library 资源
 
@@ -90,7 +97,7 @@ MCP 支持 stdio、Streamable HTTP 与旧版 SSE（支持可选自定义请求�
 - **可选的用户 Library Skill 路由器（`SKILL_ROUTER_NAME = "ramulus-skills"`）：** 由 `library.skillRouter?.enabled` 独立控制，`stageSkillsWithRouter` 会将可路由的用户 Skill 折叠到 `<skillsRoot>/ramulus-skills/`（采用 `.skills/<slug>` 存储，并可为 Claude Code、Codex `agents/openai.yaml`、Pi 与 DeepSeek Harness 生成 `disable-model-invocation: true` 斜杠桩），从而确保内置能力绝不会在 Codex 的 1024 字节描述限额中挤占用户 Skill 的空间。
 - **Generic ACP 压缩后提醒（`src/acp.ts`）：** 不具备原生系统提示词追加能力的 Generic ACP 执行器会在第 1 轮收到 `<ramulus-library-context>`，以紧凑单行方式列出 `ramulus-env` 及用户 Skill；每当会话发出 `compaction_update` 时，适配器会为下一轮提示词重新装填一条精简的 L0 + `ramulus-env` 提醒（`buildGenericAcpCompactionReminder`），确保长对话压缩后仍保有 Ramulus 环境感知。
 
-`src/native-sync-spec.ts` 与 `src/internal/subagents.ts` 为全部 18 个外部 Agent 声明了原生配置目标与子代理格式，供 Host 的可选 Native Sync 引擎使用。
+`src/native-sync-spec.ts` 与 `src/internal/subagents.ts` 为全部 21 个外部 Agent 声明了原生配置目标与子代理格式，供 Host 的可选 Native Sync 引擎使用。
 
 | Agent            | 原生命令 Hook 事件                                                                                                                                                     | 注册方式                                                    |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -98,17 +105,20 @@ MCP 支持 stdio、Streamable HTTP 与旧版 SSE（支持可选自定义请求�
 | Claude Code      | `PreToolUse`、`PostToolUse`、`UserPromptSubmit`、`Stop`、`SessionStart`                                                                                                | 按 Agent 生成的 `--settings` 文件                           |
 | Gemini CLI       | `AfterAgent`                                                                                                                                                           | Agent 私有 Gemini 主目录视图中的扩展 `hooks/hooks.json`     |
 | Grok Build / Agy | `PreToolUse`、`PostToolUse`、`UserPromptSubmit`、`Stop`、`SessionStart`（`grok`）/ `PreToolUse`、`PostToolUse`、`PreInvocation`、`Stop`、`SessionStart`（`agy`）       | 会话级 `--plugin-dir`（`grok`）/ 隔离 `--gemini-dir` 覆层（`agy`）+ 可选开启的 Host Native Sync Hook 配置 |
+| Factory Droid | `PreToolUse`、`PostToolUse`、`UserPromptSubmit`、`SessionStart`、`Stop` | 与当前网关配置合并的私有 `--settings` 文件 |
 | OpenCode、Pi     | 不可用                                                                                                                                                                 | 其插件接口暴露的是编程式回调                                |
 
 Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行路径。Workbench 会按各 Agent 集成实际支持的能力展示可用事件。工具匹配器接受精确名称，其中 `Shell` 会映射到执行器的原生 Shell 工具。适配器会将秒级超时转换为目标运行时的单位。Hook 命令接收对应运行时的原生负载，并遵循其输出与权限规则。Gemini CLI 读取命令时会应用自身的扩展变量替换。
 
 ## 声明式注册表与原生全局优先软件管理
 
-`src/registry.ts` 按规范展示顺序（`codex`、`claude`、`agy`、`pi`、`opencode`、`gemini`、`grok`、`copilot`、`kiro`、`kimi`、`codebuddy`、`hermes`、`cline`、`omp`、`goose`、`devin`、`qoder`、`deepseek-harness`，与 `packages/core/src/agent-manifest.ts` 中的 `EXECUTOR_DISPLAY_ORDER` 一致；`packages/engine` 中的内置 `ramulus` Harness 当前已从产品表面断开）为全部 18 个内置外部 Agent 适配器定义声明式 `AgentManifest` 条目：分类、原生配置文件、登录方式、配置隔离环境变量（`KIRO_HOME`、`KIMI_CODE_HOME`、`CODEBUDDY_CONFIG_DIR`、`HERMES_HOME` 等），以及原生安装/升级配方。允许执行的认证 PTY 命令白名单位于 `apps/host/src/application/agents/auth-service.ts`。
+`src/registry.ts` 按规范展示顺序（`codex`、`claude`、`agy`、`pi`、`opencode`、`gemini`、`grok`、`copilot`、`kiro`、`kimi`、`codebuddy`、`hermes`、`cline`、`omp`、`goose`、`devin`、`qoder`、`deepseek-harness`、`kilo`、`factory-droid`、`minimax-code`，与 `packages/core/src/agent-manifest.ts` 中的 `EXECUTOR_DISPLAY_ORDER` 一致；`packages/engine` 中的内置 `ramulus` Harness 当前已从产品表面断开）为全部 21 个内置外部 Agent 适配器定义声明式 `AgentManifest` 条目：分类、原生配置文件、登录方式、配置隔离环境变量（`KIRO_HOME`、`KIMI_CODE_HOME`、`CODEBUDDY_CONFIG_DIR`、`HERMES_HOME` 等），以及原生安装/升级配方。允许执行的认证 PTY 命令白名单位于 `apps/host/src/application/agents/auth-service.ts`。
 
-`src/software/` 实现了来源探测（`provenance.ts`）、声明式安装/升级/卸载/版本检查配方（`recipes.ts`）以及白名单进程运行器（`runner.ts`，`shell: false`、脱敏日志尾部、中止与进程组回收）。安装默认走官方全局渠道（`native_default`：Homebrew / 全局 npm / 官方安装器）；升级沿已探测的来源原地执行。沙箱化的 `ramulus_managed` 发行版（`src/managed-binary.ts`）仍保留用于原子切换与版本回滚。二进制解析器按以下顺序查找：显式覆盖（`RAMULUS_AGENT_<ID>_BIN`）、托管版本选择、PATH 与用户的 `.local/bin`。参见 [CLI 命令](../../apps/cli/README.zh-CN.md)。
+`src/software/` 实现了来源探测（`provenance.ts`）、声明式安装/升级/卸载/版本检查配方（`recipes.ts`）以及白名单进程运行器（`runner.ts`，`shell: false`、脱敏日志尾部、中止与进程组回收）。安装默认走官方全局渠道（`native_default`：Homebrew / 全局 npm / 官方安装器）；升级沿已探测的来源原地执行。Kilo 和 Factory Droid 还支持从官方 npm 包锁定的依赖中选择对应平台的发行包，校验后安装，无需运行安装后脚本。MiniMax Code 通过官方 npm 安装流程准备原生 SQLite 依赖。沙箱化的 `ramulus_managed` 发行版（`src/managed-binary.ts`）仍保留用于原子切换与版本回滚。二进制解析器按以下顺序查找：显式覆盖（`RAMULUS_AGENT_<ID>_BIN`）、托管版本选择、PATH 与用户的 `.local/bin`。参见 [CLI 命令](../../apps/cli/README.zh-CN.md)。
 
 ## 会话行为
+
+工作区会话发现从 Kilo、MiniMax Code、Cline 的 SQLite 数据库及 Gemini CLI、CodeBuddy 的会话文件读取元数据。回放和恢复仍由原生协议处理。支持改名的 Cline 版本通过 `history --json update` 回写显式标题。用量扫描新增 Kilo、MiniMax Code、Factory Droid 和 CodeBuddy，Host 根据已跟踪会话对原生记录去重。
 
 Codex 手动与自动压缩均从 `thread/tokenUsage/updated` 读取重新计算的窗口用量。输入和输出均为零时，`last.totalTokens` 给出窗口用量，累计值可能保持不变。适配器将生成摘要的请求消耗与压缩后的窗口用量分开处理。
 
@@ -162,11 +172,13 @@ Pi 从 `get_entries` 的当前分支读取 `@schovest/pi-goal` 状态，并在 P
 | compact             | ✓ `thread/compact/start`（等待完成）                   | ✓ `/compact`（等待压缩边界完成）                     | ✓ `/compact` / `/compress`（`opencode`、`agy`、`copilot`、`devin`、`kimi`、`goose`、`grok`、`hermes` 等） | —（除非声明支持） | ✓ `compact`（等待完成并更新用量） |
 | attachments         | ✓ `localImage`                                         | ✓ `image` 与 PDF `document` 块                       | ✓ ACP `image` 与 `resource` 块（支持时）                               | ✓ ACP `image` 与 `resource` 块            | ✓ 图片附件                      |
 | fastTier            | ✓ `serviceTier: "fast"`                                | ✓ `fastMode` 标志配置                                | ✓ `*-fast` / `speed` / `-highspeed`（声明支持时）                      | —（除非声明支持）                         | —                               |
-| nativeSessions      | ✓ `thread/list` + `read`                               | ✓ `~/.claude/projects` JSONL                         | ✓ `session/list`（支持时）                                             | ✓ `session/list`                          | ✓ `~/.pi/agent/sessions`        |
-| nativeTitles        | ✓ `thread.name` + `thread/name/updated` + `thread/sample` | ✓ `session_title_changed` + `generate_session_title` | ✓ `session_info_update` / `session/list`（除 Gemini/Cline 外的全部 ACP）| —                                         | ✓ `get_state().sessionName`     |
-| renameNativeSession | ✓ `thread/name/set`                                    | ✓ `control_request` `rename_session`                 | ✓ 仅 Devin `_cognition.ai/session/rename`；其余为 `false`              | —                                         | ✓ `set_session_name`            |
+| nativeSessions      | ✓ `thread/list` + `read`                               | ✓ `~/.claude/projects` JSONL                         | ✓ `session/list`（支持时）                                             | 本地会话元数据与 `session/load` | ✓ `~/.pi/agent/sessions`        |
+| nativeTitles        | ✓ `thread.name` + `thread/name/updated` + `thread/sample` | ✓ `session_title_changed` + `generate_session_title` | ✓ `session_info_update` / `session/list` | —                                         | ✓ `get_state().sessionName`     |
+| renameNativeSession | ✓ `thread/name/set`                                    | ✓ `control_request` `rename_session`                 | — | —                                         | ✓ `set_session_name`            |
 | subagents           | ✓ `collabAgentToolCall` / 子线程                       | ✓ `Task` / `Agent` + `task_*` 流                     | ✓ `opencode/child-session` + ACP 流                                    | ✓ ACP / 工具调用                          | ✓ RPC `parentToolCallId` + 工具 |
 | modelCatalog        | ✓ `model/list`                                         | ✓ `initialize` 控制响应                              | ✓ ACP 配置选项                                                         | ✓ ACP 模型状态                            | ✓ `get_available_models`        |
+
+其他 ACP 适配器按协议或已安装的 CLI 提供原生改名。Devin 可声明 `_cognition.ai/session/rename`，Cline 3.0.76 及以上版本支持 `history update`。
 
 ### 原生请求映射
 

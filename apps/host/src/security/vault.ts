@@ -6,7 +6,13 @@ import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { registerSecretRedactor } from "@ramulus/agents";
+import {
+  AgentError,
+  isAnonymousMagpieKey,
+  isLocalMagpieEndpoint,
+  registerSecretRedactor,
+  verifyLocalMagpieModels,
+} from "@ramulus/agents";
 import {
   type CredentialUsageRef,
   type CredentialVerifyResult,
@@ -672,6 +678,16 @@ export class SecretVault {
     return refs;
   }
 
+  private gatewayHint(cred: HostCredential): Pick<HostCredential, "gatewayAuth"> {
+    if (cred.kind !== "custom_gateway" || cred.provider !== "magpie" || cred.headerNames.length) return {};
+    const secrets = this.#secrets[cred.id]?.secrets;
+    if (!secrets) return {};
+    const key = secrets.apiKey ?? secrets.token ?? secrets.bearerToken;
+    return {
+      gatewayAuth: !isAnonymousMagpieKey(key) ? "api_key" : secrets.factoryApiKey ? "agent_key" : "anonymous",
+    };
+  }
+
   enrich(
     credentials: HostCredential[],
     preloaded?: {
@@ -685,6 +701,7 @@ export class SecretVault {
     const index = this.buildUsageIndex(preloaded);
     return credentials.map((cred) => ({
       ...cred,
+      ...this.gatewayHint(cred),
       usedBy: this.computeUsageRefs(cred.id, cred, index),
     }));
   }
@@ -700,7 +717,7 @@ export class SecretVault {
 
   get(id: string): HostCredential | null {
     const cred = this.#repo.vaultCredential(id);
-    return cred ? { ...cred, usedBy: this.computeUsageRefs(cred.id, cred) } : null;
+    return cred ? { ...cred, ...this.gatewayHint(cred), usedBy: this.computeUsageRefs(cred.id, cred) } : null;
   }
 
   /** Host-internal secret reader. Never serialize its return value to HTTP/SSE/SQLite. */
@@ -858,6 +875,32 @@ export class SecretVault {
           models: [],
           checkedAt,
         };
+      } else if (
+        cred.provider === "magpie" &&
+        cred.baseUrl &&
+        isLocalMagpieEndpoint(cred.baseUrl) &&
+        !Object.keys(headers).length
+      ) {
+        try {
+          const models = await verifyLocalMagpieModels(cred.baseUrl, apiKey, sig);
+          result = {
+            ok: models.length > 0,
+            status: models.length ? "ok" : "invalid",
+            message: models.length
+              ? `Connected to Magpie (${models.length} models)`
+              : "Magpie did not return any chat models",
+            models,
+            checkedAt,
+          };
+        } catch (error) {
+          result = {
+            ok: false,
+            status: error instanceof AgentError && error.code === "auth_required" ? "invalid" : "unverified",
+            message: error instanceof AgentError ? error.message : "Unable to load the local Magpie catalog",
+            models: [],
+            checkedAt,
+          };
+        }
       } else if (proto === "anthropic") {
         const base = (resolveProviderBaseUrl(cred.provider, cred.baseUrl) || "https://api.anthropic.com").replace(
           /\/+$/,

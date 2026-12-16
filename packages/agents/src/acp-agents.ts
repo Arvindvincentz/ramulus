@@ -1,4 +1,4 @@
-// Full enablement of the 13 additional ACP v1 Agents with real login probes,
+// Additional ACP v1 Agents with native login probes,
 // accurate auth methods, and zero fake-ready states.
 import { access, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import {
   type ExecutorAuthInfo,
   type ModelEffortOptions,
   type RateLimitSummary,
+  resolveProviderBaseUrl,
   sortByExecutorOrder,
 } from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
@@ -21,18 +22,23 @@ import {
   isolateCodebuddyDiscovery,
   isolateCopilotDiscovery,
   isolateDevinDiscovery,
+  isolateDroidDiscovery,
   isolateDshDiscovery,
   isolateGooseDiscovery,
   isolateGrokDiscovery,
   isolateHermesDiscovery,
+  isolateKiloDiscovery,
   isolateKimiDiscovery,
   isolateKiroDiscovery,
+  isolateMiniMaxDiscovery,
   isolateOmpDiscovery,
   isolateQoderDiscovery,
   parseAgyDirArgs,
   sanitizeAgyChildEnv,
 } from "./internal/acp-discovery.ts";
+import { MAGPIE_ACP_URL_ENV } from "./internal/acp-magpie.ts";
 import { arr, type JsonObject, num, obj, str } from "./internal/json.ts";
+import { mergeOpenCodePermissionConfig } from "./internal/library.ts";
 import {
   detectClineGateway,
   isLoopbackUrl,
@@ -1110,7 +1116,215 @@ function parseDevinStatusText(text: string): {
   };
 }
 
+function magpieMethod(key?: "apiKey" | "factoryApiKey"): AuthMethodDescriptor {
+  return {
+    id: "magpie_gateway",
+    channel: "api_key",
+    provider: "magpie",
+    label: "Magpie",
+    description: "Use the local Magpie model catalog.",
+    recommendedForLocal: false,
+    recommendedForRemote: false,
+    remoteCompatible: true,
+    fields: [
+      {
+        key: "baseUrl",
+        label: "Magpie URL",
+        kind: "url",
+        required: true,
+        defaultValue: resolveProviderBaseUrl("magpie") ?? "",
+      },
+      ...(key
+        ? [
+            {
+              key,
+              label: key === "factoryApiKey" ? "Factory API Key" : "Gateway key",
+              ...(key === "factoryApiKey" ? { placeholder: "fk-…" } : {}),
+              kind: "secret" as const,
+              required: false,
+            },
+          ]
+        : []),
+    ],
+  };
+}
+const kiloMethods = buildDefaultAcpAuthMethods("kilo", "Kilo", "kilo auth login", {
+  provider: "openai",
+  label: "Provider API Key",
+  providerOptions: MULTI_PROVIDER_OPTIONS,
+});
+kiloMethods.push(magpieMethod("apiKey"));
+const droidMethods = buildDefaultAcpAuthMethods("factory-droid", "Factory Droid", "droid", {
+  provider: "factory",
+  label: "Factory API Key",
+  placeholder: "fk-…",
+  recommendedForRemote: true,
+});
+droidMethods.push(magpieMethod("factoryApiKey"));
+const miniMaxMethods: AuthMethodDescriptor[] = (["global", "cn"] as const).map((region) => ({
+  id: region === "global" ? "minimax-code-login-global" : "minimax-code-login",
+  channel: "auth_pty",
+  provider: "minimax",
+  label: region === "global" ? "MiniMax Code (Global)" : "MiniMax Code (Mainland China)",
+  description: `mcode login --region ${region}`,
+  remoteCompatible: true,
+  recommendedForLocal: region === "global",
+  recommendedForRemote: region === "global",
+  fields: [],
+}));
+
+miniMaxMethods.push(magpieMethod());
+
+/** The default Kilo catalog includes paid models even on a signed-out machine. */
+async function probeKiloLogin(_binary: string, env: NodeJS.ProcessEnv): Promise<ProbeLoginReport> {
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const data = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "kilo");
+  const configDir = env.KILO_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "kilo");
+  const authPath = join(data, "auth.json");
+  const configPaths = env.KILO_CONFIG
+    ? [env.KILO_CONFIG]
+    : [join(configDir, "kilo.json"), join(configDir, "kilo.jsonc")];
+  const accounts: AccountSummary[] = [];
+  const add = (provider: string, authKind: AccountSummary["authKind"], source: AccountSummary["source"]) => {
+    if (!provider || accounts.some((a) => a.provider === provider)) return;
+    accounts.push({
+      id: `kilo:${provider}`,
+      provider,
+      source,
+      authKind,
+      status: "active",
+      email: null,
+      displayName: provider,
+      orgOrWorkspace: null,
+      plan: null,
+      endpoint: null,
+      expiresAt: null,
+      rateLimits: null,
+      isActive: accounts.length === 0,
+    });
+  };
+  if (env[MAGPIE_ACP_URL_ENV]) add("magpie", "custom_gateway", "host_env");
+  for (const [key, provider] of [
+    ["KILO_API_KEY", "kilo"],
+    ["OPENAI_API_KEY", "openai"],
+    ["ANTHROPIC_API_KEY", "anthropic"],
+    ["OPENROUTER_API_KEY", "openrouter"],
+    ["GEMINI_API_KEY", "google"],
+    ["DEEPSEEK_API_KEY", "deepseek"],
+  ] as const) {
+    if (env[key]?.trim()) add(provider, "api_key", "host_env");
+  }
+  const parseInline = (text: string) => {
+    try {
+      return JSON.parse(stripJsonComments(text)) as unknown;
+    } catch {
+      return null;
+    }
+  };
+  const auth = obj(env.KILO_AUTH_CONTENT ? parseInline(env.KILO_AUTH_CONTENT) : await readJsonFile(authPath));
+  for (const [provider, value] of Object.entries(auth)) {
+    const entry = obj(value);
+    if (str(entry.access) || str(entry.refresh)) add(provider, "subscription_oauth", "native_store");
+    else if (str(entry.key) || str(entry.token)) add(provider, "api_key", "native_store");
+  }
+  for (const doc of [
+    ...(await Promise.all(configPaths.map(readJsonFile))),
+    parseInline(env.KILO_CONFIG_CONTENT || ""),
+  ]) {
+    for (const [provider, value] of Object.entries(obj(obj(doc).provider))) {
+      const opts = obj(obj(value).options);
+      if (isLoopbackUrl(str(opts.baseURL))) add(provider, "custom_gateway", "native_store");
+      else if (isMeaningfulGatewaySecret(str(opts.apiKey))) add(provider, "api_key", "native_store");
+    }
+  }
+  return accounts.length
+    ? { state: "ready", auth: makeAuth("multi-provider", "authenticated", accounts, kiloMethods, "kilo auth login") }
+    : { state: "needs-login", message: "Run kilo auth login or configure a model provider." };
+}
+
 const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
+  {
+    id: "kilo",
+    name: "Kilo",
+    command: "kilo",
+    args: ["acp"],
+    loginCommand: "kilo auth login",
+    authTopology: "multi-provider",
+    authMethods: kiloMethods,
+    preferHandshakeVersion: true,
+    modelCatalog: true,
+    modelEffortOptions: true,
+    catalogTimeoutMs: 22_000,
+    defaultEnv: { KILO_DISABLE_AUTOUPDATE: "1" },
+    isolateDiscovery: isolateKiloDiscovery,
+    probeLogin: probeKiloLogin,
+    modes: { "read-only": "plan", ask: "code", auto: "code", full: "code" },
+    launchModes: {
+      "read-only": {
+        env: (env) =>
+          mergeOpenCodePermissionConfig(
+            env,
+            { "*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", question: "ask" },
+            "kilo",
+          ),
+      },
+      ask: {
+        env: (env) =>
+          mergeOpenCodePermissionConfig(
+            env,
+            { "*": "ask", read: "allow", glob: "allow", grep: "allow", list: "allow" },
+            "kilo",
+          ),
+      },
+      full: { env: (env) => mergeOpenCodePermissionConfig(env, "allow", "kilo") },
+    },
+  },
+  {
+    id: "factory-droid",
+    name: "Factory Droid",
+    command: "droid",
+    args: ["exec", "--output-format", "acp-daemon"],
+    defaultEnv: { DROID_DISABLE_AUTO_UPDATE: "true", FACTORY_DROID_AUTO_UPDATE_ENABLED: "false" },
+    loginCommand: "droid",
+    authTopology: "single-account",
+    authMethods: droidMethods,
+    preferHandshakeVersion: true,
+    modelCatalog: true,
+    dynamicModelEffortOptions: true,
+    catalogTimeoutMs: 20_000,
+    isolateDiscovery: isolateDroidDiscovery,
+    // Keep the ACP channel interactive. Only a user-selected Full launch may skip approvals.
+    modes: { "read-only": ["spec", "plan"], ask: ["default", "manual", "normal"], auto: ["auto-low", "auto"] },
+    nativeModes: ["ask"],
+    launchModes: {
+      "read-only": { args: ["--use-spec"] },
+      auto: { args: ["--auto", "low"] },
+      full: { args: ["--skip-permissions-unsafe"] },
+    },
+  },
+  {
+    id: "minimax-code",
+    name: "MiniMax Code",
+    command: "mcode",
+    args: ["acp"],
+    defaultEnv: { MCODE_DISABLE_TELEMETRY: "1" },
+    loginCommand: "mcode login",
+    authTopology: "multi-provider",
+    authMethods: miniMaxMethods,
+    logoutArgs: ["logout"],
+    preferHandshakeVersion: true,
+    modelCatalog: true,
+    modelEffortOptions: true,
+    catalogTimeoutMs: 28_000,
+    isolateDiscovery: isolateMiniMaxDiscovery,
+    supportsCompactSlash: true,
+    modes: { "read-only": "plan", ask: "default", auto: "default", full: "default" },
+    permissionConfigOption: {
+      id: "permissionMode",
+      type: "select",
+      values: { "read-only": "default", ask: "default", auto: "auto", full: "bypassPermissions" },
+    },
+  },
   {
     id: "copilot",
     name: "GitHub Copilot CLI",
@@ -1365,7 +1579,8 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     probeLogin: async (_binary, env, _signal, extraArgs): Promise<ProbeLoginReport> => {
       const home =
         env.CLINE_DIR?.trim() || parseFlagValue(extraArgs, "--config") || join(env.HOME || homedir(), ".cline");
-      const [hasDataSecrets, hasRootSecrets, globalStateExists, hasSettingsOrDb] = await Promise.all([
+      const [providerStore, hasDataSecrets, hasRootSecrets, globalStateExists, hasSettingsOrDb] = await Promise.all([
+        readJsonFile(join(home, "data", "settings", "providers.json")),
         hasNonEmptyJsonSecrets(join(home, "data", "secrets.json")),
         hasNonEmptyJsonSecrets(join(home, "secrets.json")),
         fileExists(join(home, "data", "globalState.json")),
@@ -1375,12 +1590,18 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
       ]);
       const globalStateJson = globalStateExists ? await readJsonFile(join(home, "data", "globalState.json")) : null;
       const hasGlobalStateCreds = jsonObjectHasCredential(globalStateJson);
-      const clineGateway = detectClineGateway(globalStateJson);
+      const clineGateway = detectClineGateway(globalStateJson, providerStore);
       const isLoopbackGateway = Boolean(clineGateway.baseUrl && isLoopbackUrl(clineGateway.baseUrl));
       const hasGatewayCreds = Boolean(clineGateway.baseUrl && (clineGateway.hasAuthHeader || isLoopbackGateway));
-      const hasSecrets = hasDataSecrets || hasRootSecrets || hasGlobalStateCreds || hasGatewayCreds;
+      const hasSecrets =
+        hasDataSecrets ||
+        hasRootSecrets ||
+        hasGlobalStateCreds ||
+        hasGatewayCreds ||
+        jsonObjectHasCredential(providerStore);
       const hasEnv = Boolean(
-        env.ANTHROPIC_API_KEY?.trim() ||
+        env.CLINE_API_KEY?.trim() ||
+          env.ANTHROPIC_API_KEY?.trim() ||
           env.OPENAI_API_KEY?.trim() ||
           env.OPENROUTER_API_KEY?.trim() ||
           env.GEMINI_API_KEY?.trim() ||
@@ -1422,7 +1643,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
           auth: makeAuth("multi-provider", "authenticated", [account], clineMethods, "cline auth"),
         };
       }
-      if (globalStateExists || hasSettingsOrDb) {
+      if (providerStore || globalStateExists || hasSettingsOrDb) {
         return {
           state: "unknown",
           auth: makeAuth("multi-provider", "unknown", [], clineMethods, "cline auth"),
@@ -2580,7 +2801,7 @@ const rawAdditionalAcpAgents: readonly AcpAgentConfig[] = [
     isolateDiscovery: isolateKimiDiscovery,
     // Verified against Kimi Code CLI v2.8+: ACP advertises `plan` (read-only planning), `default` (manual), `auto` (safe ops), and `yolo` (everything).
     modes: {
-      "read-only": "plan",
+      "read-only": ["plan", "default", "manual"],
       ask: ["default", "manual"],
       auto: ["auto", "accept_edits", "acceptEdits"],
       full: ["yolo", "bypass"],

@@ -1,6 +1,6 @@
 ---
 title: Présentation de Ramulus
-description: Environnement de travail local-first pour connecter, orchestrer et gérer nativement plus de 18 Agents de codage IA externes sur Desktop, Web, Mobile et CLI.
+description: Environnement de travail local-first pour connecter, orchestrer et gérer nativement au moins 21 Agents de codage IA externes sur Desktop, Web, Mobile et CLI.
 section: getting-started
 order: 1
 ---
@@ -9,13 +9,13 @@ order: 1
 
 [English](../en/index.md)
 
-**Ramulus** a été pensé dès le premier jour pour relier **tous vos appareils**—téléphone, tablette, ordinateur, serveurs cloud auto-hébergés, plusieurs Hosts et futures machines hébergées—avec **Codex, Claude Code, Antigravity, Pi, Oh My Pi (omp) et plus de 18 Agents externes** grâce à **une UI multi-appareils unifiée** et **une logique Host unique**.
+**Ramulus** a été pensé dès le premier jour pour relier **tous vos appareils**—téléphone, tablette, ordinateur, serveurs cloud auto-hébergés, plusieurs Hosts et futures machines hébergées—avec **Codex, Claude Code, Antigravity, Pi, Oh My Pi (omp) et au moins 21 Agents externes** grâce à **une UI multi-appareils unifiée** et **une logique Host unique**.
 
 Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm), associer un ordinateur depuis [ramulus.app](https://ramulus.app) ou télécharger l’application de bureau. Les projets et les Agents s’exécutent sur l’ordinateur connecté.
 
 ## Pourquoi Ramulus
 
-- **Intégration native et peu intrusive des Agents** — Adaptateurs de première classe pour **18 Agents externes intégrés** (Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI, Grok Build, GitHub Copilot CLI, Kiro, Kimi Code, CodeBuddy, Hermes Agent, Cline, Oh My Pi, Goose, Devin, Qoder et DeepSeek Harness), plus les **Agents Custom ACP** et l'**ACP Registry** officiel. Ramulus ne modifie jamais `~/.claude`, `~/.codex` ni vos dépôts, sauf si vous activez explicitement Native Sync.
+- **Intégration native et peu intrusive des Agents** — Adaptateurs de première classe pour **21 Agents externes intégrés** (Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI, Grok Build, GitHub Copilot CLI, Kiro, Kimi Code, CodeBuddy, Hermes Agent, Cline, Oh My Pi, Goose, Devin, Qoder et DeepSeek Harness), plus les **Agents Custom ACP** et l'**ACP Registry** officiel. Ramulus ne modifie jamais `~/.claude`, `~/.codex` ni vos dépôts, sauf si vous activez explicitement Native Sync.
 - **Une seule autorité Host, quatre surfaces clientes** — Chaque client — Electron Desktop, Capacitor iOS/Android Mobile, Vite PWA Web/H5 et le CLI `ramulus` — communique avec le **Host** via le même SDK typé `@ramulus/client` en HTTP et Server-Sent Events (SSE).
 - **Une véritable orchestration, pas de simples onglets de chat** — Organisez votre travail selon `Project → Workspace / Worktree → Agent`, lancez des Agents enfants récursifs et des DAG, visualisez les dépendances dans le Coordination Graph, effectuez des forks natifs ou avec transfert de contexte, et planifiez des exécutions autonomes dans Plans.
 - **Surfaces d'exécution intégrées** — Inspectez et automatisez des applications web avec **Ramulus Browser** (snapshots `@eN`, Co-Pilot, reprise de contrôle depuis le canevas mobile) et pilotez les fenêtres natives et les écrans existants grâce au pilote Rust **Ramulus Computer** sous licence MIT.
@@ -27,7 +27,7 @@ Vous pouvez [lancer une PWA locale avec npm](getting-started/quickstart.md#npm),
 | --- | --- |
 | Télécharger Ramulus ou le lancer avec npm ou depuis les sources | [Démarrage rapide](getting-started/quickstart.md) |
 | Comprendre Host, Project, Workspace, Worktree et Agent | [Concepts clés et modèle de travail](getting-started/work-model.md) |
-| Connecter Claude Code, Codex, OpenCode ou un Agent Custom ACP | [Plus de 18 Agents externes intégrés](agents/overview.md) |
+| Connecter Claude Code, Codex, OpenCode ou un Agent Custom ACP | [Au moins 21 Agents externes intégrés](agents/overview.md) |
 | Faire travailler des Agents en parallèle sur des Worktrees Git empilés | [Workbench et Worktrees Git](guides/workbench-and-worktrees.md) |
 | Coordonner des DAG multi-agents, des forks et des paquets de contexte | [Orchestration multi-agents](guides/orchestration.md) |
 | Appairer votre téléphone ou déployer un Relay E2EE auto-hébergé | [Multi-Host et Relay auto-hébergé](guides/multi-host-and-relay.md) |

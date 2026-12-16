@@ -8,7 +8,7 @@ export const AgentVersion = z
   .regex(/^\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/i);
 
 /** Narrow enum of executors backed by Ramulus's private npm fallback staging. */
-export const ManagedNpmExecutor = z.enum(["codex", "claude", "opencode", "gemini", "pi"]);
+export const ManagedNpmExecutor = z.enum(["codex", "claude", "opencode", "gemini", "pi", "kilo", "factory-droid"]);
 export type ManagedNpmExecutor = z.infer<typeof ManagedNpmExecutor>;
 
 export const AgentSoftwareExecutor = ExecutorId;

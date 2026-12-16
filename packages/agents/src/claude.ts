@@ -71,6 +71,7 @@ const NAME = "Claude Code";
 const claudeCapabilities: AgentCapabilities = {
   permissionRequests: true,
   permissionModes: ["read-only", "ask", "auto", "full"],
+  readOnlyEnforcement: "plan",
   questions: true,
   plans: true,
   cancel: true,

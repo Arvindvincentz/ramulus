@@ -41,9 +41,41 @@ export function profileLaunchConfig(profile: AgentProfile, vault?: SecretVault |
   const manifest = getAgentManifest(profile.executor);
   const env: Record<string, string> = { ...profile.envOverrides };
   const extraArgs: string[] = [];
-  if (manifest?.profile.supported) {
+  if (profile.isolatedHome) {
+    env.HOME = profile.directory;
+    env.USERPROFILE = profile.directory;
+    env.XDG_CONFIG_HOME = join(profile.directory, "config");
+    env.XDG_DATA_HOME = join(profile.directory, "data");
+    env.XDG_STATE_HOME = join(profile.directory, "state");
+    env.XDG_CACHE_HOME = join(profile.directory, "cache");
+  } else if (manifest?.profile.supported) {
     if (manifest.profile.envVar && !(manifest.profile.usesXdg && manifest.profile.envVar === "XDG_CONFIG_HOME")) {
       env[manifest.profile.envVar] = profile.directory;
+    }
+    if (profile.executor === "factory-droid") {
+      env.USERPROFILE = profile.directory;
+      env.FACTORY_API_KEY ??= "";
+    }
+    if (profile.executor === "kilo") {
+      // Explicit environment paths take precedence over XDG. Do not carry the native account into a profile.
+      env.KILO_CONFIG_DIR = join(profile.directory, "config", "kilo");
+      env.KILO_DB ??= join(profile.directory, "data", "kilo", "kilo.db");
+      for (const key of [
+        "KILO_CONFIG",
+        "KILO_CONFIG_CONTENT",
+        "KILO_AUTH_CONTENT",
+        "KILO_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "GEMINI_API_KEY",
+        "DEEPSEEK_API_KEY",
+      ])
+        env[key] ??= "";
+    }
+    if (profile.executor === "minimax-code") {
+      env.MCODE_PROVIDER_API_KEY ??= "";
+      env.MINIMAX_API_KEY ??= "";
     }
     if (profile.executor === "omp") {
       env.PI_CODING_AGENT_DIR = profile.directory;
@@ -104,8 +136,10 @@ export class ProfileService {
   }
 
   async create(input: AgentProfileCreateInput, opts: { emit?: boolean } = {}): Promise<AgentProfile> {
-    const manifest = getAgentManifest(input.executor);
-    if (!manifest || !manifest.profile.supported) {
+    const active = this.#executors.info(input.executor)?.manifest;
+    const custom = active?.tier === "custom";
+    const manifest = custom ? undefined : getAgentManifest(input.executor);
+    if (!(custom ? active.supportsIsolatedProfiles : manifest?.profile.supported)) {
       throw new ProfileError(
         400,
         "profiles_unsupported",
@@ -139,7 +173,7 @@ export class ProfileService {
     } else {
       directory = join(this.#root, input.executor, id);
       await mkdir(directory, { recursive: true, mode: 0o700 });
-      if (manifest.profile.usesXdg) {
+      if (custom || manifest?.profile.usesXdg) {
         await Promise.all([
           mkdir(join(directory, "config"), { recursive: true, mode: 0o700 }),
           mkdir(join(directory, "data"), { recursive: true, mode: 0o700 }),
@@ -147,7 +181,7 @@ export class ProfileService {
           mkdir(join(directory, "cache"), { recursive: true, mode: 0o700 }),
         ]);
       }
-      if (input.cloneBaseConfig !== false) {
+      if (manifest && input.cloneBaseConfig !== false) {
         clonedFromDefault = await this.#cloneBaseConfig(manifest.id, directory);
       }
     }
@@ -159,6 +193,7 @@ export class ProfileService {
       mode: input.mode,
       directory,
       clonedFromDefault,
+      ...(custom ? { isolatedHome: true } : {}),
       envOverrides: input.envOverrides ?? {},
       lastAccountSummary: null,
       createdAt: now,

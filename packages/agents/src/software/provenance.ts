@@ -58,6 +58,9 @@ async function inspectWrapperTarget(binaryPath: string): Promise<string | null> 
         expanded.includes("/.local/share/") ||
         expanded.includes("/.codex/") ||
         expanded.includes("/.pi/") ||
+        expanded.includes("/.kilo/") ||
+        expanded.includes("/.factory/") ||
+        expanded.includes("/.minimax-code/") ||
         expanded.includes("/.devin/") ||
         expanded.includes("/.kimi-code/") ||
         expanded.includes("/.hermes/") ||
@@ -256,6 +259,9 @@ function detectNativeSelfManaged(realPath: string): Extract<InstallProvenance, {
       label: "Official native install (~/.local/share/devin)",
     },
     { regex: /(\/\.opencode\/bin)(?:\/|$)/, label: "Official native install (~/.opencode)" },
+    { regex: /(\/\.kilo\/bin)(?:\/|$)/, label: "Official Kilo install" },
+    { regex: /(\/\.factory\/bin)(?:\/|$)/, label: "Official Factory Droid install" },
+    { regex: /(\/\.minimax-code\/(?:bin|releases))(?:\/|$)/, label: "Official MiniMax Code install" },
     { regex: /(\/\.local\/toolchains-standalone\/[^/]+)(?:\/|$)/, label: "Native standalone toolchain" },
     { regex: /(\/\.pi\/agent\/bin)(?:\/|$)/, label: "Native install (~/.pi/agent)" },
     { regex: /(\/\.kimi-code\/bin)(?:\/|$)/, label: "Official native install (~/.kimi-code)" },

@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   ACP_REGISTRY_BUILTIN_MAP,
   AGENT_MANIFESTS,
+  acpBinaryDigest,
   buildCustomAgentManifest,
   compareAgentVersions,
   createCustomAcpAdapter,
@@ -28,6 +29,7 @@ import {
   AcpRegistryAgent,
   type AcpRegistryCatalogResponse,
   type AcpRegistryInstallRequest,
+  type AgentAdapter,
   type AgentManifestSummary,
   CustomAcpAgent,
   type CustomAcpAgentCreateInput,
@@ -44,6 +46,9 @@ import type { HostExtensions } from "../extensions/registry.ts";
 import type { Repo } from "../storage/repo.ts";
 
 const CUSTOM_AGENTS_KV_KEY = "custom_acp_agents";
+// Previous Hosts used these Registry IDs as custom adapter IDs. Retain the original
+// executable, parameters and session identity until the operator removes that definition.
+const PROMOTED_IDS = new Set(["kilo", "factory-droid", "minimax-code"]);
 const REGISTRY_CACHE_TTL_MS = 6 * 60 * 60_000;
 const SECRET_ENV_KEY_RE = /(?:KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|AUTH)/i;
 
@@ -102,6 +107,7 @@ export class CustomAgentsService {
   readonly #allowInsecureLocalRegistry: boolean;
   readonly #now: () => number;
   readonly #agents = new Map<string, CustomAcpAgent>();
+  readonly #builtins = new Map<string, AgentAdapter>();
   readonly #secretRedactors = new Map<string, () => void>();
   #registryCache: { version: string; fetchedAt: number; agents: AcpRegistryAgent[] } | null = null;
   #registryInFlight: Promise<ParsedAcpRegistry> | null = null;
@@ -128,6 +134,14 @@ export class CustomAgentsService {
   /** Synchronously registers all persisted, enabled custom ACP agents into HostExtensions & Executors during Host startup. */
   hydrateOnStart(): void {
     for (const def of this.#agents.values()) {
+      if (PROMOTED_IDS.has(def.id)) {
+        const original = this.#executors.adapter(def.id);
+        if (original && !this.#builtins.has(def.id)) this.#builtins.set(def.id, original);
+        if (!def.enabled) {
+          this.#extensions.unregister(def.id);
+          this.#executors.unregisterAdapter(def.id);
+        }
+      }
       if (!def.enabled) continue;
       try {
         this.#registerSecrets(def);
@@ -163,8 +177,10 @@ export class CustomAgentsService {
     return { command: def.command, loginArgs: def.loginArgs ? [...def.loginArgs] : [], name: def.name };
   }
 
-  getCustomApiKeyEnvVar(id: ExecutorId): string | null {
-    return this.#agents.get(id)?.apiKeyEnvVar ?? null;
+  /** Undefined identifies a built-in. A custom adapter can itself declare no key variable. */
+  getCustomApiKeyEnvVar(id: ExecutorId): string | null | undefined {
+    const def = this.#agents.get(id);
+    return def ? (def.apiKeyEnvVar ?? null) : undefined;
   }
 
   async create(input: CustomAcpAgentCreateInput, options: { probe?: boolean } = {}): Promise<CustomAcpAgent> {
@@ -189,6 +205,7 @@ export class CustomAgentsService {
       apiKeyEnvVar: input.apiKeyEnvVar ?? null,
       authTopology: input.authTopology ?? "multi-provider",
       modelCatalog: input.modelCatalog ?? true,
+      isolateHome: input.isolateHome ?? false,
       ...(input.permissions ? { permissions: input.permissions } : {}),
       registryId: null,
       registryVersion: null,
@@ -234,6 +251,7 @@ export class CustomAgentsService {
       ...(patch.apiKeyEnvVar !== undefined ? { apiKeyEnvVar: patch.apiKeyEnvVar } : {}),
       ...(patch.authTopology !== undefined ? { authTopology: patch.authTopology } : {}),
       ...(patch.modelCatalog !== undefined ? { modelCatalog: patch.modelCatalog } : {}),
+      ...(patch.isolateHome !== undefined ? { isolateHome: patch.isolateHome } : {}),
       ...(patch.permissions !== undefined ? { permissions: patch.permissions } : {}),
       ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
@@ -265,8 +283,16 @@ export class CustomAgentsService {
     this.#secretRedactors.delete(id);
     this.#saveToDb();
     this.#onExecutorChanged?.(id);
-    this.#extensions.unregister(id);
-    this.#executors.unregisterAdapter(id);
+    const original = this.#builtins.get(id);
+    if (original) {
+      this.#builtins.delete(id);
+      this.#extensions.register(agentExtension(original, this.#hostVersion));
+      await this.#executors.registerAdapter(original, { probe: false });
+      void this.#executors.refreshOne(id, { recover: true }).catch(() => {});
+    } else {
+      this.#extensions.unregister(id);
+      this.#executors.unregisterAdapter(id);
+    }
 
     if (existing.distribution.kind === "binary") {
       const targetRoot = resolve(this.#binariesRoot, id);
@@ -344,7 +370,8 @@ export class CustomAgentsService {
       if (q && !`${raw.id} ${raw.name} ${raw.description} ${raw.authors.join(" ")}`.toLowerCase().includes(q)) {
         continue;
       }
-      const builtinExecutorId = ACP_REGISTRY_BUILTIN_MAP[raw.id] ?? null;
+      const mapped = ACP_REGISTRY_BUILTIN_MAP[raw.id] ?? null;
+      const builtinExecutorId = mapped && !this.#agents.has(mapped) ? mapped : null;
       const installed = customByRegistryId.get(raw.id) ?? null;
       const installedVersion = installed?.registryVersion ?? null;
       const versionOrder =
@@ -357,6 +384,7 @@ export class CustomAgentsService {
           (versionOrder === null || versionOrder > 0),
       );
       const supportedChannels = supportedAcpChannels(raw.distribution);
+      const binary = resolveAcpBinaryTarget(raw.distribution);
       const preferredChannel = preferredAcpChannel(raw.distribution, { hasNpx, hasUvx });
       agents.push({
         ...raw,
@@ -365,6 +393,7 @@ export class CustomAgentsService {
         installedVersion,
         updateAvailable,
         supportedChannels,
+        ...(binary ? { binaryDigestAvailable: Boolean(acpBinaryDigest(binary.target)) } : {}),
         preferredChannel,
       });
     }
@@ -405,6 +434,13 @@ export class CustomAgentsService {
     ]);
 
     const channel = req.channel ?? preferredAcpChannel(entry.distribution, { hasNpx, hasUvx });
+    if ((channel === "binary" || !channel) && entry.binaryDigestAvailable === false) {
+      throw new CustomAgentError(
+        400,
+        "missing_binary_digest",
+        "The registry archive has no valid SHA-256 digest. Use an available package or a trusted local command.",
+      );
+    }
     if (!channel) {
       throw new CustomAgentError(
         400,
@@ -420,7 +456,10 @@ export class CustomAgentsService {
     if (existing) takenIds.delete(existing.id);
 
     const targetId = req.customId ?? existing?.id ?? slugifyCustomAcpId(entry.id, takenIds);
-    if (targetId === "ramulus" || getAgentManifest(targetId)) {
+    if (
+      targetId === "ramulus" ||
+      (getAgentManifest(targetId) && !(PROMOTED_IDS.has(targetId) && existing?.id === targetId))
+    ) {
       throw new CustomAgentError(409, "builtin_conflict", `ID "${targetId}" is reserved by a built-in Agent`);
     }
     if (!existing && this.#agents.has(targetId) && !req.overwrite) {
@@ -510,6 +549,7 @@ export class CustomAgentsService {
       apiKeyEnvVar: existing?.apiKeyEnvVar ?? null,
       authTopology: existing?.authTopology ?? "multi-provider",
       modelCatalog: existing?.modelCatalog ?? true,
+      isolateHome: existing?.isolateHome ?? false,
       ...(existing?.permissions ? { permissions: existing.permissions } : {}),
       registryId: entry.id,
       registryVersion: entry.version,
@@ -592,7 +632,7 @@ export class CustomAgentsService {
       for (const item of parsed) {
         const res = CustomAcpAgent.safeParse(item);
         if (!res.success) continue;
-        if (res.data.id === "ramulus" || getAgentManifest(res.data.id)) continue;
+        if (res.data.id === "ramulus" || (getAgentManifest(res.data.id) && !PROMOTED_IDS.has(res.data.id))) continue;
         this.#agents.set(res.data.id, res.data);
       }
     } catch {

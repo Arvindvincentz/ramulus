@@ -349,7 +349,7 @@ it("supports local Skill probe/install/update protection, portable Skill/Profile
     const gfList = await app.request("/api/library/global-files", { headers: opHeaders });
     expect(gfList.status).toBe(200);
     const gfEntries = (await gfList.json()) as Array<{ executor: string; displayPath: string }>;
-    expect(gfEntries).toHaveLength(18);
+    expect(gfEntries).toHaveLength(21);
     expect(gfEntries.some((e) => e.executor === "omp" && e.displayPath === "~/.omp/agent/AGENTS.md")).toBe(true);
 
     const gfPut = await app.request("/api/library/global-files/claude", {

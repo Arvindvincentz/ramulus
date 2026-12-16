@@ -4,7 +4,7 @@ import { arr, type JsonObject, obj } from "./json.ts";
 import type { JsonRpcConnection } from "./jsonrpc.ts";
 
 type Hook = LibraryAdoption["hooks"][number]["hook"];
-type HookExecutor = "codex" | "claude" | "gemini";
+type HookExecutor = "codex" | "claude" | "gemini" | "factory-droid";
 
 function nativeHook(executor: HookExecutor, hook: Hook) {
   const event = libraryNativeHookEvent(executor, hook.event);
@@ -17,8 +17,8 @@ function nativeHook(executor: HookExecutor, hook: Hook) {
   };
 }
 
-export function libraryJsonHooks(executor: "claude" | "gemini", hooks: LibraryAdoption["hooks"]) {
-  const timeoutUnit = executor === "claude" ? 1 : 1000;
+export function libraryJsonHooks(executor: "claude" | "gemini" | "factory-droid", hooks: LibraryAdoption["hooks"]) {
+  const timeoutUnit = executor === "gemini" ? 1000 : 1;
   const groups: Record<string, { matcher: string; hooks: { type: "command"; command: string; timeout: number }[] }[]> =
     {};
   for (const { hook } of hooks) {

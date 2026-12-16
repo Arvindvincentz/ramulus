@@ -152,6 +152,9 @@ export const ALL_EXTERNAL_EXECUTORS: readonly ExecutorId[] = [
   "goose",
   "omp",
   "deepseek-harness",
+  "kilo",
+  "factory-droid",
+  "minimax-code",
   "devin",
   "agy",
 ];
@@ -176,6 +179,9 @@ export const EXECUTOR_NAMES: Record<string, string> = {
   goose: "Goose",
   omp: "Oh My Pi",
   "deepseek-harness": "DeepSeek Harness",
+  kilo: "Kilo",
+  "factory-droid": "Factory Droid",
+  "minimax-code": "MiniMax Code",
   devin: "Devin",
   agy: "Antigravity",
 };
@@ -279,6 +285,9 @@ const DEFAULT_CHIP_ORDER: readonly ExecutorId[] = [
   "omp",
   "qoder",
   "deepseek-harness",
+  "kilo",
+  "factory-droid",
+  "minimax-code",
   "devin",
 ];
 

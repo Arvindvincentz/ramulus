@@ -337,6 +337,30 @@ export async function stageGenericAcpLibrary(library: LibraryLaunch, env: NodeJS
   };
 }
 
+/** Droid merges a single --settings file for this process. Keep approved hooks out of shared catalog files. */
+export async function stageDroidSettings(library: LibraryLaunch, gateway?: Record<string, unknown>): Promise<string> {
+  const path = join(library.directory, "droid-settings.json");
+  await writeOwnedIfChanged(
+    path,
+    JSON.stringify({ ...gateway, hooks: libraryJsonHooks("factory-droid", library.hooks) }),
+  );
+  return path;
+}
+
+/** Both CLIs accept a process-scoped instruction file on their ACP command. */
+export async function stageAcpPromptFile(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+  executor: "factory-droid" | "minimax-code",
+) {
+  const staged = await stageGenericAcpLibrary(library, env, executor);
+  const context = buildGenericAcpPromptContext(library, join(library.directory, "skills"));
+  if (!context) return { env: staged, args: [] };
+  const path = join(library.directory, "acp-context.md");
+  await writeOwnedIfChanged(path, context);
+  return { env: staged, args: ["--append-system-prompt-file", path] };
+}
+
 export async function stagePiLibrary(library: LibraryLaunch, env: NodeJS.ProcessEnv) {
   const instructions = join(library.directory, "instructions.md");
   const skills = join(library.directory, "skills");
@@ -405,16 +429,23 @@ export type OpenCodePermissionPolicy = "ask" | "allow" | Record<string, "ask" | 
 export function mergeOpenCodePermissionConfig(
   env: NodeJS.ProcessEnv,
   permission: OpenCodePermissionPolicy,
+  executor: "opencode" | "kilo" = "opencode",
 ): NodeJS.ProcessEnv {
-  const overrides = parseOpenCodeOverrides(env.OPENCODE_CONFIG_CONTENT);
+  const key = executor === "kilo" ? "KILO_CONFIG_CONTENT" : "OPENCODE_CONFIG_CONTENT";
+  const overrides = parseOpenCodeOverrides(env[key]);
   overrides.permission = permission;
   return {
     ...env,
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(overrides),
+    [key]: JSON.stringify(overrides),
   };
 }
 
-export async function stageOpenCodeLibrary(library: LibraryLaunch, env: NodeJS.ProcessEnv) {
+export async function stageOpenCodeLibrary(
+  library: LibraryLaunch,
+  env: NodeJS.ProcessEnv,
+  executor: "opencode" | "kilo" = "opencode",
+) {
+  const key = executor === "kilo" ? "KILO_CONFIG_CONTENT" : "OPENCODE_CONFIG_CONTENT";
   const disabledMcpTools: string[] = [];
   for (const { name, server } of library.servers) {
     for (const tool of server.disabledTools ?? []) {
@@ -427,9 +458,9 @@ export async function stageOpenCodeLibrary(library: LibraryLaunch, env: NodeJS.P
   const instructions = join(library.directory, "instructions.md");
   const skills = join(library.directory, "skills");
   if (library.instructions || library.skills.length) {
-    await stageLibrary(library, instructions, skills, { executor: "opencode" });
+    await stageLibrary(library, instructions, skills, { executor });
   }
-  const overrides = parseOpenCodeOverrides(env.OPENCODE_CONFIG_CONTENT);
+  const overrides = parseOpenCodeOverrides(env[key]);
   if (disabledMcpTools.length) {
     const existingTools =
       overrides.tools && typeof overrides.tools === "object" && !Array.isArray(overrides.tools)
@@ -470,10 +501,20 @@ export async function stageOpenCodeLibrary(library: LibraryLaunch, env: NodeJS.P
     overrides[key] = [...(existing ?? []), value];
   };
   if (library.instructions) append("instructions", instructions);
-  if (library.skills.length) append("skills", skills);
+  if (library.skills.length) {
+    if (executor === "kilo") {
+      const cfg = overrides.skills;
+      if (cfg !== undefined && (!cfg || typeof cfg !== "object" || Array.isArray(cfg)))
+        throw new AgentError("library_configuration", "Kilo skills configuration must be an object");
+      const prior = cfg as { paths?: unknown[] } | undefined;
+      if (prior?.paths !== undefined && !Array.isArray(prior.paths))
+        throw new AgentError("library_configuration", "Kilo skill paths must be an array");
+      overrides.skills = { ...prior, paths: [...(prior?.paths ?? []), skills] };
+    } else append("skills", skills);
+  }
   return {
     ...env,
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(overrides),
+    [key]: JSON.stringify(overrides),
     ...(library.skills.length ? { RAMULUS_SKILLS_DIR: skills } : {}),
   };
 }

@@ -1,5 +1,5 @@
-// Disk-only, zero-process native CLI usage scanner across Claude Code, Codex, Pi, OpenCode,
-// GitHub Copilot CLI, Gemini CLI, Qwen Code, Antigravity (`agy`), and Grok Build (`grok`).
+// Disk-only, zero-process native CLI usage scanner across Claude Code, Codex, Pi, OpenCode, Kilo, MiniMax Code,
+// Factory Droid, CodeBuddy, GitHub Copilot CLI, Gemini CLI, Qwen Code, Antigravity, and Grok Build.
 // Never spawns external CLIs, never mutates external directories, uses bounded streaming reads,
 // and caches parsed per-file telemetry keyed by `(mtimeMs, size)` for fast repeat queries.
 import { existsSync } from "node:fs";
@@ -9,8 +9,9 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { UsageQuotaWindow } from "@ramulus/core";
 import { parseAgyDirArgs } from "./internal/acp-discovery.ts";
+import { nativeAcpDb } from "./internal/acp-session-db.ts";
 import { MAX_LINE_BYTES, readJsonlHead, readJsonlTail, streamJsonlLines } from "./internal/bounded-jsonl.ts";
-import { type JsonObject, num, obj, parseLine, redact, str } from "./internal/json.ts";
+import { arr, type JsonObject, num, obj, parseLine, redact, str } from "./internal/json.ts";
 import { stripAnsi } from "./software/progress.ts";
 
 export type NativeUsageSourceId =
@@ -18,6 +19,10 @@ export type NativeUsageSourceId =
   | "codex"
   | "pi"
   | "opencode"
+  | "kilo"
+  | "minimax-code"
+  | "factory-droid"
+  | "codebuddy"
   | "copilot"
   | "gemini"
   | "qwen"
@@ -187,6 +192,10 @@ export function resolveDefaultNativeUsageRoots(env: NodeJS.ProcessEnv = process.
     { source: "codex", rootPath: join(codexBase, "sessions") },
     { source: "pi", rootPath: join(piBase, "sessions") },
     { source: "opencode", rootPath: join(xdgData, "opencode", "opencode.db") },
+    { source: "kilo", rootPath: nativeAcpDb("kilo", env) },
+    { source: "minimax-code", rootPath: nativeAcpDb("minimax-code", env) },
+    { source: "factory-droid", rootPath: join(home, ".factory", "sessions") },
+    { source: "codebuddy", rootPath: join(env.CODEBUDDY_CONFIG_DIR || join(home, ".codebuddy"), "projects") },
     { source: "copilot", rootPath: join(copilotBase, "session-state") },
     { source: "gemini", rootPath: geminiTmpRoot },
     { source: "qwen", rootPath: join(qwenBase, "projects") },
@@ -331,6 +340,7 @@ function extractTextSnippet(content: unknown): string | null {
 async function parseClaudeUsageFile(
   file: DiscoveredFile,
   signal?: AbortSignal,
+  executor: "claude" | "codebuddy" = "claude",
 ): Promise<{ records: NativeUsageRecord[]; truncated: boolean }> {
   let sessionId = basename(file.filePath, ".jsonl");
   let cwd: string | null = null;
@@ -385,8 +395,8 @@ async function parseClaudeUsageFile(
       const model = str(msg.model) || null;
       const reportedCostUsd = posUsd(entry.costUSD ?? entry.cost_usd ?? entry.total_cost_usd);
       const rec: NativeUsageRecord = {
-        source: "claude",
-        executor: "claude",
+        source: executor,
+        executor,
         nativeId: sessionId,
         cwd,
         title,
@@ -878,26 +888,125 @@ async function parseCopilotUsageFile(
   };
 }
 
-// ── 5. Gemini CLI (~/.gemini/tmp/*/chats/session-*.json) ──
+/** A Droid settings file is a cumulative session snapshot. Never sum its transcript deltas too. */
+async function parseDroidUsageFile(
+  file: DiscoveredFile,
+  signal?: AbortSignal,
+): Promise<{ records: NativeUsageRecord[]; truncated: boolean }> {
+  if (file.size > MAX_JSON_FILE_BYTES) return { records: [], truncated: true };
+  const doc = obj(JSON.parse(await readFile(file.filePath, "utf8")));
+  const totals = obj(doc.tokenUsage);
+  const cacheReadTokens = nonNegInt(totals.cacheReadTokens);
+  const cacheWriteTokens = nonNegInt(totals.cacheCreationTokens);
+  const inputTokens = nonNegInt(totals.inputTokens) + cacheReadTokens + cacheWriteTokens;
+  const outputTokens = nonNegInt(totals.outputTokens);
+  const nativeId = basename(file.filePath, ".settings.json");
+  if (!nativeId || (!inputTokens && !outputTokens)) return { records: [], truncated: false };
+  const transcript = join(dirname(file.filePath), `${nativeId}.jsonl`);
+  const head = await readJsonlHead(transcript, HEAD_BYTES, signal ? { signal } : {}).catch(() => null);
+  const start = head?.lines.map(parseLine).find((r) => r?.type === "session_start");
+  return {
+    records: [
+      {
+        source: "factory-droid",
+        executor: "factory-droid",
+        nativeId,
+        cwd: str(start?.cwd) || null,
+        title: cleanTitle(str(start?.title)) || null,
+        model: str(doc.model) || str(doc.modelId) || null,
+        timestamp: parseTs(doc.providerLockTimestamp) ?? file.mtimeMs,
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+        reasoningTokens: nonNegInt(totals.thinkingTokens),
+        reportedCostUsd: null,
+      },
+    ],
+    truncated: false,
+  };
+}
+
+// Gemini JSONL uses snapshots, message IDs and incremental replacement/rewind records.
+// Keep only the usage fields and the first short user text for previews, never the complete tool payloads.
+async function readGeminiUsageStream(file: DiscoveredFile, signal?: AbortSignal) {
+  const meta: JsonObject = {};
+  const records = new Map<string, JsonObject>();
+  let anonymous = 0;
+  const accept = (entry: unknown) => {
+    const m = obj(entry);
+    const id = str(m.id) || `anonymous-${anonymous++}`;
+    const prior = records.get(id);
+    const type = str(m.type) || str(m.role) || str(prior?.type);
+    if (!type) return;
+    records.set(id, {
+      type,
+      timestamp: m.timestamp ?? prior?.timestamp,
+      model: m.model ?? prior?.model,
+      tokens: m.tokens ?? m.usageMetadata ?? prior?.tokens,
+      ...(type === "user" ? { content: extractTextSnippet(m.content) ?? prior?.content } : {}),
+    });
+  };
+  const scan = await streamJsonlLines(
+    file.filePath,
+    { maxBytesToScan: MAX_FULL_JSONL_BYTES, maxLineBytes: MAX_LINE_BYTES, ...(signal ? { signal } : {}) },
+    (line) => {
+      const row = parseLine(line);
+      if (!row) return;
+      if (typeof row.$rewindTo === "string") {
+        if (!records.has(row.$rewindTo)) records.clear();
+        let drop = false;
+        for (const k of records.keys()) {
+          if (k === row.$rewindTo) drop = true;
+          if (drop) records.delete(k);
+        }
+        return;
+      }
+      if (row.$patch) {
+        const patch = obj(row.$patch);
+        if (patch.id) accept(patch);
+        for (const update of arr(patch.updates)) accept(update);
+        for (const id of arr(patch.removeIds)) records.delete(str(id));
+        return;
+      }
+      const event = obj(row.$set ?? row);
+      for (const k of ["sessionId", "cwd", "projectRoot", "directories", "lastUpdated"])
+        if (event[k] !== undefined) meta[k] = event[k];
+      if (Array.isArray(event.messages)) {
+        records.clear();
+        for (const message of event.messages) accept(message);
+      } else if (event.id && event.type) accept(event);
+    },
+  );
+  return { parsed: { ...meta, messages: [...records.values()] }, truncated: scan.truncated };
+}
+
+// ── 5. Gemini CLI (~/.gemini/tmp/*/chats/session-*.json[l]) ──
 
 async function parseGeminiUsageFile(
   file: DiscoveredFile,
+  signal?: AbortSignal,
 ): Promise<{ records: NativeUsageRecord[]; truncated: boolean }> {
   if (file.size > MAX_JSON_FILE_BYTES) return { records: [], truncated: true };
   let parsed: JsonObject;
-  try {
-    const raw = await readFile(file.filePath, "utf8");
-    const json = JSON.parse(raw) as unknown;
-    if (!json || typeof json !== "object" || Array.isArray(json)) return { records: [], truncated: false };
-    parsed = json as JsonObject;
-  } catch {
-    return { records: [], truncated: false };
-  }
+  if (file.name.endsWith(".jsonl")) {
+    const stream = await readGeminiUsageStream(file, signal);
+    if (stream.truncated) return { records: [], truncated: true };
+    parsed = stream.parsed;
+  } else
+    try {
+      const raw = await readFile(file.filePath, "utf8");
+      const json = JSON.parse(raw) as unknown;
+      if (!json || typeof json !== "object" || Array.isArray(json)) return { records: [], truncated: false };
+      parsed = json as JsonObject;
+    } catch {
+      return { records: [], truncated: false };
+    }
   const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
   if (messages.length === 0) return { records: [], truncated: false };
 
-  const sessionId = str(parsed.sessionId) || basename(file.filePath, ".json");
-  const cwd = str(parsed.cwd) || str(parsed.projectRoot) || null;
+  const sessionId = str(parsed.sessionId) || basename(file.filePath).replace(/\.jsonl?$/, "");
+  const cwd = str(parsed.cwd) || str(parsed.projectRoot) || str(arr(parsed.directories)[0]) || null;
   let title: string | null = null;
   const records: NativeUsageRecord[] = [];
 
@@ -1012,7 +1121,8 @@ async function parseQwenUsageFile(
 
 // ── 7. OpenCode (~/.local/share/opencode/opencode.db) ──
 
-async function parseOpenCodeUsageDb(
+async function parseUsageDb(
+  source: "opencode" | "kilo" | "minimax-code",
   dbPath: string,
   sinceMs: number,
   cache: NativeUsageScanCache | undefined,
@@ -1038,7 +1148,7 @@ async function parseOpenCodeUsageDb(
     // no WAL file
   }
 
-  const cacheKey = `opencode:${dbPath}`;
+  const cacheKey = `${source}:${dbPath}`;
   const cached = cache?.get(cacheKey, effectiveMtime, effectiveSize);
   if (cached?.databaseRange && cached.databaseRange.sinceMs <= sinceMs) {
     const first = cached.databaseRange.createdAt.findIndex((time) => time >= sinceMs);
@@ -1046,16 +1156,27 @@ async function parseOpenCodeUsageDb(
   }
 
   try {
+    // Kilo clones message IDs on fork but keeps the original generation times. A message
+    // older than its containing session was inherited and must not be billed a second time.
+    const generatedHere = source === "kilo" ? "AND (s.time_created IS NULL OR m.time_created >= s.time_created)" : "";
     const rows = queryReadOnlySqlite(
       dbPath,
-      `SELECT m.session_id, m.time_created,
+      source === "minimax-code"
+        ? `SELECT u.session_id, u.ts AS time_created, s.workspace_dir AS directory, s.title,
+         json_object('role','assistant','modelID',u.model,'cost',u.cost_usd,
+          'tokens',json_object('input',u.input_tokens,'output',u.output_tokens,'reasoning',u.reasoning_tokens,
+            'cache',json_object('read',u.cache_read_tokens,'write',u.cache_write_tokens))) AS data
+       FROM local_runtime_token_usage u
+       LEFT JOIN local_runtime_sessions s ON s.session_id=u.session_id
+       WHERE u.ts >= ? ORDER BY u.ts ASC, u.id ASC`
+        : `SELECT m.session_id, m.time_created,
               json_object('role', 'assistant', 'providerID', json_extract(m.data, '$.providerID'),
                           'modelID', json_extract(m.data, '$.modelID'), 'tokens', json_extract(m.data, '$.tokens'),
                           'time', json_extract(m.data, '$.time'), 'cost', json_extract(m.data, '$.cost')) AS data,
               s.directory, s.title
        FROM message m
        LEFT JOIN session s ON s.id = m.session_id
-       WHERE m.time_created >= ? AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END = 'assistant'
+       WHERE m.time_created >= ? ${generatedHere} AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.role') END = 'assistant'
        ORDER BY m.time_created ASC`,
       [sinceMs],
     );
@@ -1082,14 +1203,14 @@ async function parseOpenCodeUsageDb(
       const timeObj = obj(parsed.time);
       const ts = parseTs(timeObj.completed) ?? parseTs(timeObj.created) ?? parseTs(row.time_created) ?? effectiveMtime;
       const reportedCostUsd = posUsd(parsed.cost);
-      const nativeId = str(row.session_id) || "opencode";
+      const nativeId = str(row.session_id) || source;
       const cwd = typeof row.directory === "string" && row.directory.trim() ? row.directory.trim() : null;
       const title = typeof row.title === "string" ? cleanTitle(row.title) : null;
 
       createdAt.push(Number(row.time_created));
       records.push({
-        source: "opencode",
-        executor: "opencode",
+        source,
+        executor: source,
         nativeId,
         cwd,
         title,
@@ -1404,6 +1525,10 @@ const ALL_NATIVE_SOURCES: readonly NativeUsageSourceId[] = [
   "codex",
   "pi",
   "opencode",
+  "kilo",
+  "minimax-code",
+  "factory-droid",
+  "codebuddy",
   "copilot",
   "gemini",
   "qwen",
@@ -1437,7 +1562,7 @@ export async function scanNativeUsage(options: ScanNativeUsageOptions = {}): Pro
   let latestCodexRateLimit: NativeRateLimitSnapshot | null = null;
 
   const scanFileSource = async (
-    source: Exclude<NativeUsageSourceId, "opencode" | "agy">,
+    source: Exclude<NativeUsageSourceId, "opencode" | "kilo" | "minimax-code" | "agy">,
     predicate: (name: string) => boolean,
     maxDepth: number,
     parser: (
@@ -1489,6 +1614,13 @@ export async function scanNativeUsage(options: ScanNativeUsageOptions = {}): Pro
 
   await Promise.all([
     scanFileSource("claude", isJsonlFile, 3, (f) => parseClaudeUsageFile(f, options.signal)),
+    scanFileSource("codebuddy", isJsonlFile, 3, (f) => parseClaudeUsageFile(f, options.signal, "codebuddy")),
+    scanFileSource(
+      "factory-droid",
+      (n) => n.endsWith(".settings.json"),
+      3,
+      (f) => parseDroidUsageFile(f, options.signal),
+    ),
     scanFileSource("codex", isJsonlFile, 4, (f) => parseCodexUsageFile(f, options.signal)),
     scanFileSource("pi", isJsonlFile, 3, (f) => parsePiUsageFile(f, options.signal)),
     scanFileSource(
@@ -1499,9 +1631,9 @@ export async function scanNativeUsage(options: ScanNativeUsageOptions = {}): Pro
     ),
     scanFileSource(
       "gemini",
-      (n) => n.endsWith(".json") && n.includes("session"),
+      (n) => /\.jsonl?$/.test(n) && n.includes("session"),
       4,
-      (f) => parseGeminiUsageFile(f),
+      (f) => parseGeminiUsageFile(f, options.signal),
     ),
     scanFileSource("qwen", isJsonlFile, 3, (f) => parseQwenUsageFile(f, options.signal)),
     scanFileSource(
@@ -1510,16 +1642,16 @@ export async function scanNativeUsage(options: ScanNativeUsageOptions = {}): Pro
       3,
       (f) => parseGrokUsageFile(f),
     ),
-    (async () => {
-      const roots = bySource.get("opencode") ?? [];
+    ...(["opencode", "kilo", "minimax-code"] as const).map(async (source) => {
+      const roots = bySource.get(source) ?? [];
       let available = false;
       for (const root of roots) {
-        const res = await parseOpenCodeUsageDb(root.rootPath, mtimeCutoff, options.cache, options.queryReadOnlySqlite);
+        const res = await parseUsageDb(source, root.rootPath, mtimeCutoff, options.cache, options.queryReadOnlySqlite);
         if (res.available) available = true;
         for (const record of res.records) allRecords.push(record);
       }
-      sourceInfos.push({ source: "opencode", available, truncatedFiles: 0 });
-    })(),
+      sourceInfos.push({ source, available, truncatedFiles: 0 });
+    }),
     (async () => {
       const roots = bySource.get("agy") ?? [];
       let available = false;

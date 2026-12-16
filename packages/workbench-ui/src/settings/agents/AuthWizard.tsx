@@ -141,6 +141,22 @@ function localizeAuthMethod(
   executor: ExecutorInfo,
   t: T,
 ): { title: string; description: string | undefined } {
+  if (method.id === "magpie_gateway") return { title: "Magpie", description: t("auth.magpieLocal") };
+  if (
+    method.id === "api_key" &&
+    executor.auth?.methods.some((m) => m.id === "magpie_gateway") &&
+    !method.fields.some((f) => f.key === "baseUrl")
+  ) {
+    return {
+      title: method.provider === "factory" ? `Factory ${t("auth.field.apiKey")}` : t("auth.field.apiKey"),
+      description: t("accounts.vaultSecretNote"),
+    };
+  }
+  if (method.id === "minimax-code-login" || method.id === "minimax-code-login-global")
+    return {
+      title: method.id === "minimax-code-login" ? t("auth.miniMaxCN") : t("auth.miniMaxGlobal"),
+      description: t("auth.method.auth_pty.desc"),
+    };
   if (KNOWN_METHOD_I18N_IDS.has(method.id)) {
     const titleBase = t(`auth.method.${method.id}.label` as Parameters<T>[0]);
     const descBase = t(`auth.method.${method.id}.desc` as Parameters<T>[0]);
@@ -171,6 +187,7 @@ function localizeAuthMethod(
 }
 
 function localizedFieldLabel(field: AuthInputField, t: T): string {
+  if (field.key === "factoryApiKey") return `Factory ${t("auth.field.apiKey")} (${t("auth.field.optional")})`;
   const knownKeys = new Set(["apiKey", "baseUrl", "provider", "email", "host", "region"]);
   if (knownKeys.has(field.key)) {
     const base = t(`auth.field.${field.key}` as Parameters<T>[0]);
@@ -514,21 +531,49 @@ function AuthWizardBody({
   const primaryMethods = useMemo(() => (methods.length > 3 ? methods.slice(0, 3) : methods), [methods]);
   const secondaryMethods = useMemo(() => (methods.length > 3 ? methods.slice(3) : []), [methods]);
 
+  const [methodId, setMethodId] = useState<string>(methods[0]?.id ?? "api_key");
+  const selectedMethod = methods.find((m) => m.id === methodId) ?? methods[0];
+  const offersMagpie = methods.some((m) => m.id === "magpie_gateway");
   const compatibleVaultCreds = useMemo<HostCredential[]>(() => {
     if (profileId) return [];
     const rootState = api.host.getState();
     const hostState = api.host.directory?.hostState?.(hostKey) ?? rootState;
     const creds = hostState.vaultCredentials ?? rootState.vaultCredentials ?? [];
+    const seen = new Set<string>();
+    const useMagpie = offersMagpie && selectedMethod?.id === "magpie_gateway";
     return creds
       .filter(
-        (c) => c.verifyStatus !== "invalid" && isExecutorCompatibleWithProvider(rawExecutorId, c.provider, c.kind),
+        (c) =>
+          c.verifyStatus !== "invalid" &&
+          isExecutorCompatibleWithProvider(rawExecutorId, c.provider, c.kind) &&
+          (!offersMagpie ||
+            (useMagpie
+              ? c.provider === "magpie" &&
+                !c.headerNames.length &&
+                LOOPBACK_URL_RE.test(c.baseUrl ?? "") &&
+                (c.gatewayAuth !== "api_key" || rawExecutorId === "kilo") &&
+                (c.gatewayAuth !== "agent_key" || rawExecutorId === "factory-droid")
+              : c.provider !== "magpie")),
       )
       .sort((a, b) => {
-        const score = (c: HostCredential) => (c.kind === "custom_gateway" ? 4 : 2) + (c.verifyStatus === "ok" ? 2 : 0);
+        const score = (c: HostCredential) =>
+          (c.kind === "custom_gateway" ? 4 : 2) +
+          (c.verifyStatus === "ok" ? 2 : 0) +
+          (useMagpie && c.label === `${executor.name} (magpie)` ? 4 : 0) +
+          (useMagpie && c.usedBy.some((ref) => ref.kind === "executor" && ref.id === rawExecutorId) ? 8 : 0);
         return score(b) - score(a);
       })
+      .filter((cred) => {
+        if (!useMagpie || cred.gatewayAuth !== "anonymous") return true;
+        // Keep named profiles selectable even when two accounts use the same loopback address.
+        if (!cred.label.endsWith(" (magpie)") && cred.label !== getProviderCatalogEntry("magpie")?.name) return true;
+        const url = normalizeGatewayUrlKey(cred.baseUrl);
+        if (seen.has(url)) return false;
+        seen.add(url);
+        return true;
+      })
       .slice(0, 6);
-  }, [api.host, hostKey, profileId, rawExecutorId]);
+  }, [api.host, hostKey, profileId, rawExecutorId, offersMagpie, selectedMethod?.id, executor.name]);
 
   const [localServices, setLocalServices] = useState<DiscoveredLocalService[]>([]);
   const localServicesLoadedRef = useRef(false);
@@ -541,9 +586,6 @@ function AuthWizardBody({
   const singleMethodNeedsInput = singleMethod && Boolean(methods[0]?.fields.some((f) => f.required));
   const [step, setStep] = useState<0 | 1 | 2>(() => (singleMethod && !singleMethodNeedsInput ? 1 : 0));
   const [importMode, setImportMode] = useState(false);
-  const [methodId, setMethodId] = useState<string>(methods[0]?.id ?? "api_key");
-  const selectedMethod = methods.find((m) => m.id === methodId) ?? methods[0];
-
   const [fieldValues, setFieldValues] = useState<Record<string, string>>(() => initFieldValues(methods[0]));
   const [secretVisible, setSecretVisible] = useState<Record<string, boolean>>({});
   const [vaultLabel, setVaultLabel] = useState(`${executor.name} API Key`);
@@ -570,6 +612,10 @@ function AuthWizardBody({
   const [session, setSession] = useState<AuthSessionView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const gatewayErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (error) gatewayErrorRef.current?.scrollIntoView?.({ block: "center" });
+  }, [error]);
   const [relayUrl, setRelayUrl] = useState("");
   const [relayBusy, setRelayBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -775,6 +821,7 @@ function AuthWizardBody({
   const apiKeyFields = useMemo(() => effectiveApiKeyFields(selectedMethod, t), [selectedMethod, t]);
   const isLoopbackBaseUrl = LOOPBACK_URL_RE.test(fieldValues.baseUrl?.trim() ?? "");
   const apiKeyCanSubmit = useMemo(() => {
+    if (selectedMethod?.id === "magpie_gateway" && !isLoopbackBaseUrl) return false;
     const hasKeyOrUrl = Boolean(fieldValues.apiKey?.trim() || fieldValues.baseUrl?.trim());
     if (!hasKeyOrUrl) return false;
     for (const f of apiKeyFields) {
@@ -782,7 +829,7 @@ function AuthWizardBody({
       if (f.required && !fieldValues[f.key]?.trim()) return false;
     }
     return true;
-  }, [apiKeyFields, fieldValues, isLoopbackBaseUrl]);
+  }, [apiKeyFields, fieldValues, isLoopbackBaseUrl, selectedMethod?.id]);
 
   // Discover running local gateways (Magpie / Ollama / LM Studio / configured loopback relays)
   // once when entering Step 1 for API Key / Gateway setup.
@@ -802,8 +849,15 @@ function AuthWizardBody({
 
   const unlinkedLocalServices = useMemo(() => {
     const savedUrls = new Set(compatibleVaultCreds.map((c) => normalizeGatewayUrlKey(c.baseUrl)).filter(Boolean));
-    return localServices.filter((svc) => !savedUrls.has(normalizeGatewayUrlKey(svc.baseUrl)));
-  }, [compatibleVaultCreds, localServices]);
+    return localServices.filter(
+      (svc) =>
+        (!offersMagpie ||
+          (selectedMethod?.id === "magpie_gateway" &&
+            svc.kind === "magpie" &&
+            (!svc.requiresAuth || rawExecutorId === "kilo"))) &&
+        !savedUrls.has(normalizeGatewayUrlKey(svc.baseUrl)),
+    );
+  }, [compatibleVaultCreds, localServices, offersMagpie, selectedMethod?.id, rawExecutorId]);
 
   const bindExistingCredential = useCallback(
     async (cred: HostCredential) => {
@@ -812,6 +866,16 @@ function AuthWizardBody({
       setBusy(true);
       setError(null);
       try {
+        let verifiedModels: number | null = null;
+        if (selectedMethod?.id === "magpie_gateway" && client.vault?.verify) {
+          const verified = await client.vault.verify(cred.id);
+          if (!verified.ok || !verified.models.length) {
+            if (mountedRef.current) setError(t("auth.magpieUnavailable"));
+            return;
+          }
+          verifiedModels = verified.models.length;
+          if (!mountedRef.current) return;
+        }
         await client.bindings.upsert({
           executor: rawExecutorId,
           scope: { kind: "executor_default" },
@@ -845,7 +909,7 @@ function AuthWizardBody({
             rateLimits: null,
             isActive: true,
           },
-          modelCount: null,
+          modelCount: verifiedModels,
           warning: null,
           error: null,
           createdAt: now,
@@ -858,7 +922,7 @@ function AuthWizardBody({
         if (mountedRef.current) setBusy(false);
       }
     },
-    [api.overlays, client.bindings, handleSessionUpdate, rawExecutorId, selectedMethod?.id, t],
+    [api.overlays, client.bindings, client.vault, handleSessionUpdate, rawExecutorId, selectedMethod?.id, t],
   );
 
   const prefillLocalService = useCallback(
@@ -918,8 +982,12 @@ function AuthWizardBody({
         if (api.platform.kind === "web") setStepUpGateTriggered(true);
       }
       if (mountedRef.current) {
-        setError(formatUserError(err, t));
-        if (verify) setAllowSaveUnverified(true);
+        const badGateway =
+          selectedMethod?.id === "magpie_gateway" &&
+          err instanceof HostRequestError &&
+          err.code === "invalid_credentials";
+        setError(badGateway ? t("auth.magpieUnavailable") : formatUserError(err, t));
+        if (verify && !badGateway) setAllowSaveUnverified(true);
       }
     } finally {
       startingRef.current = false;
@@ -972,6 +1040,10 @@ function AuthWizardBody({
     ? localizeAuthMethod(selectedMethod, executor, t)
     : { title: executor.name, description: undefined };
 
+  const needsFactorySignIn =
+    rawExecutorId === "factory-droid" &&
+    (session?.requiresLogin ||
+      (session?.account?.provider === "magpie" && executor.readiness.status === "needs-login"));
   const isFailedOrExpired = session?.state === "failed" || session?.state === "expired";
   const supportsImport = Boolean(client.profiles && isImportSupportedExecutor(rawExecutorId));
 
@@ -1116,7 +1188,10 @@ function AuthWizardBody({
         <WizardStep stepKey="execute">
           {selectedMethod?.channel === "api_key" && !session ? (
             <>
-              <WizardHead title={selectedMethodLocalized.title} sub={t("accounts.vaultSecretNote")} />
+              <WizardHead
+                title={selectedMethodLocalized.title}
+                sub={selectedMethod.id === "magpie_gateway" ? t("auth.magpieLocal") : t("accounts.vaultSecretNote")}
+              />
               {!profileId && (compatibleVaultCreds.length > 0 || unlinkedLocalServices.length > 0) ? (
                 <div className="auth-gw-quick">
                   <div className="auth-gw-quick-head">
@@ -1131,6 +1206,7 @@ function AuthWizardBody({
                           key={cred.id}
                           type="button"
                           className="auth-gw-chip is-vault"
+                          title={host ? `${cred.label} · ${host}` : cred.label}
                           disabled={busy || !client.bindings}
                           onClick={() => void bindExistingCredential(cred)}
                         >
@@ -1149,6 +1225,7 @@ function AuthWizardBody({
                           key={svc.id}
                           type="button"
                           className="auth-gw-chip is-local"
+                          title={host ? `${svc.name} · ${host}` : svc.name}
                           disabled={busy}
                           onClick={() => prefillLocalService(svc)}
                         >
@@ -1163,6 +1240,12 @@ function AuthWizardBody({
                   </div>
                 </div>
               ) : null}
+              {error ? (
+                <div className="notice err" role="alert" ref={gatewayErrorRef}>
+                  <Icon name="info" cls="sm" />
+                  <span>{error}</span>
+                </div>
+              ) : null}
               <AuthFieldsRenderer
                 fields={apiKeyFields}
                 values={fieldValues}
@@ -1171,12 +1254,17 @@ function AuthWizardBody({
                   if (k === "provider" && !vaultLabelTouched && v) {
                     setVaultLabel(`${executor.name} (${v})`);
                   }
+                  if (error) setError(null);
                   if (allowSaveUnverified) setAllowSaveUnverified(false);
                 }}
                 secretVisible={secretVisible}
                 onToggleSecret={(k) => setSecretVisible((prev) => ({ ...prev, [k]: !prev[k] }))}
                 effectiveRemote={effectiveRemote}
-                activeProvider={fieldValues.provider || selectedMethod.provider || rawExecutorId}
+                activeProvider={
+                  selectedMethod.id === "magpie_gateway" && rawExecutorId === "factory-droid"
+                    ? "factory"
+                    : fieldValues.provider || selectedMethod.provider || rawExecutorId
+                }
                 onOpenExternal={openExternal}
               />
               {showVaultSaveToggle ? (
@@ -1201,12 +1289,6 @@ function AuthWizardBody({
                       setVaultLabel(e.target.value);
                     }}
                   />
-                </div>
-              ) : null}
-              {error ? (
-                <div className="notice err" role="alert">
-                  <Icon name="info" cls="sm" />
-                  <span>{error}</span>
                 </div>
               ) : null}
               {allowSaveUnverified ? (
@@ -1504,16 +1586,35 @@ function AuthWizardBody({
         <>
           <WizardStep stepKey="done">
             <WizardDone
-              title={t("auth.doneTitle", { name: executor.name })}
+              icon={needsFactorySignIn ? "info" : "check"}
+              title={
+                session?.methodId === "magpie_gateway"
+                  ? t("auth.magpieSaved")
+                  : needsFactorySignIn
+                    ? t("composer.exec.needsLogin")
+                    : t("auth.doneTitle", { name: executor.name })
+              }
               sub={
-                session?.account?.displayName || session?.account?.email
-                  ? `${session.account.displayName ?? session.account.email}${session.modelCount ? ` · ${t("auth.doneModelsCount", { n: session.modelCount })}` : ""}`
-                  : session?.modelCount
-                    ? t("auth.doneModelsCount", { n: session.modelCount })
-                    : t("auth.doneDesc")
+                needsFactorySignIn ? (
+                  <>
+                    {session?.modelCount ? (
+                      <>
+                        {t("agents.store.modelsCatalogToggle", { n: session.modelCount })}
+                        <br />
+                      </>
+                    ) : null}
+                    {t("agents.droidNeedsLogin")}
+                  </>
+                ) : session?.account?.displayName || session?.account?.email ? (
+                  `${session.account.displayName ?? session.account.email}${session.modelCount ? ` · ${t("auth.doneModelsCount", { n: session.modelCount })}` : ""}`
+                ) : session?.modelCount ? (
+                  t("auth.doneModelsCount", { n: session.modelCount })
+                ) : (
+                  t("auth.doneDesc")
+                )
               }
             />
-            {session?.warning ? (
+            {session?.warning && !needsFactorySignIn ? (
               <div className="notice att" role="status">
                 <Icon name="info" cls="sm" />
                 <span>{t("auth.doneWarning", { detail: session.warning })}</span>
@@ -1524,8 +1625,16 @@ function AuthWizardBody({
             onCancel={close}
             cancelLabel={t("common.close")}
             primaryType="button"
-            primaryLabel={donePrimaryLabel ?? t("auth.startChat")}
+            primaryLabel={
+              needsFactorySignIn ? t("agents.store.pill.signIn") : (donePrimaryLabel ?? t("auth.startChat"))
+            }
             onPrimary={() => {
+              if (needsFactorySignIn) {
+                const native = methods.find((m) => m.id === "auth_pty");
+                if (native) selectMethod(native);
+                void returnToChoose();
+                return;
+              }
               close();
               if (onDonePrimary) {
                 onDonePrimary();

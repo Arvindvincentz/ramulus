@@ -8,7 +8,10 @@ import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ExecutorId } from "@ramulus/core";
-import { type JsonObject, obj, str } from "./json.ts";
+import stripJsonComments from "strip-json-comments";
+import { parse as parseYaml } from "yaml";
+import { miniMaxConfigDir } from "./acp-discovery.ts";
+import { type JsonObject, obj, parseLine, str } from "./json.ts";
 
 const PLACEHOLDER_SECRET_RE =
   /^(?:null|~|none|false|true|\$\{[^}]+\}|\$[A-Z0-9_]+|<[^>]+>|your[_-]?api[_-]?key|changeme|placeholder|replace[_-]?me|sk-xxx+|xxx+)$/i;
@@ -33,6 +36,13 @@ export function isLoopbackUrl(rawUrl: string | null | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+/** A local ACP gateway must not expose credentials or route through a config template. */
+export function isLocalMagpieEndpoint(raw: string): boolean {
+  if (!isLoopbackUrl(raw) || /[{}?#]/.test(raw)) return false;
+  const url = new URL(raw);
+  return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
 }
 
 export function safeGatewayOriginLabel(rawUrl: string): string {
@@ -623,7 +633,22 @@ export interface ClineGatewayInfo {
   hasAuthHeader: boolean;
 }
 
-export function detectClineGateway(globalStateJson: unknown): ClineGatewayInfo {
+export function detectClineGateway(globalStateJson: unknown, providerStore?: unknown): ClineGatewayInfo {
+  const store = obj(providerStore);
+  const active = str(store.lastUsedProvider);
+  const settings = obj(obj(obj(store.providers)[active]).settings);
+  if (/^[a-z0-9_.-]{1,96}$/i.test(active) && Object.keys(settings).length) {
+    const raw = str(settings.baseUrl);
+    const url = URL.canParse(raw) ? new URL(raw) : null;
+    return {
+      provider: active,
+      baseUrl:
+        url && /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash
+          ? raw
+          : null,
+      hasAuthHeader: isMeaningfulGatewaySecret(str(settings.apiKey)),
+    };
+  }
   if (!globalStateJson || typeof globalStateJson !== "object" || Array.isArray(globalStateJson)) {
     return { baseUrl: null, provider: null, hasAuthHeader: false };
   }
@@ -812,8 +837,58 @@ export async function detectNativeGatewayForExecutor(
       }
       return null;
     }
+    case "minimax-code": {
+      const source = await readTextSafe(join(miniMaxConfigDir(home, env), "config.yaml"));
+      if (!source) return null;
+      try {
+        const doc = obj(parseYaml(source, { maxAliasCount: 0, logLevel: "silent" }));
+        const providers = obj(doc.custom_provider);
+        const preferred = str(doc.defaultModel)
+          .split("/")[0]
+          ?.replace(/^custom_provider:/, "");
+        const candidates = Object.entries(providers).sort(
+          ([a], [b]) => Number(b === preferred) - Number(a === preferred),
+        );
+        for (const [id, entry] of candidates) {
+          const config = obj(entry);
+          if (config.enabled === false) continue;
+          const baseUrl = str(obj(config.options).baseURL);
+          if (isLocalMagpieEndpoint(baseUrl)) return { baseUrl, label: safeGatewayOriginLabel(baseUrl), provider: id };
+        }
+      } catch {
+        /* Ignore malformed or untrusted native config without logging its contents. */
+      }
+      return null;
+    }
+    case "factory-droid": {
+      const settings = obj(await readJsonSafe(join(home, ".factory", "settings.json")));
+      const current = str(obj(settings.sessionDefaultSettings).model);
+      const entries = Array.isArray(settings.customModels) ? settings.customModels.map(obj) : [];
+      const selected =
+        entries.find((e) => e.id === current && isLocalMagpieEndpoint(str(e.baseUrl))) ??
+        entries.find((e) => isLocalMagpieEndpoint(str(e.baseUrl)));
+      if (!selected) return null;
+      const baseUrl = str(selected.baseUrl);
+      return {
+        baseUrl,
+        label: safeGatewayOriginLabel(baseUrl),
+        provider: str(selected.id).startsWith("custom:magpie/") ? "magpie" : str(selected.provider) || null,
+      };
+    }
+    case "kilo":
     case "opencode": {
-      const parsed = await readJsonSafe(join(xdgConfig, "opencode", "opencode.json"));
+      const configDir = env.KILO_CONFIG_DIR || join(xdgConfig, "kilo");
+      const parsed =
+        executor === "opencode"
+          ? await readJsonSafe(join(xdgConfig, "opencode", "opencode.json"))
+          : parseLine(
+              stripJsonComments(
+                env.KILO_CONFIG_CONTENT ||
+                  (await readTextSafe(env.KILO_CONFIG || join(configDir, "kilo.json"))) ||
+                  (await readTextSafe(join(configDir, "kilo.jsonc"))) ||
+                  "{}",
+              ),
+            );
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
       const doc = parsed as JsonObject;
       const defaultModel = str(doc.model);
@@ -829,7 +904,7 @@ export async function detectNativeGatewayForExecutor(
           str(obj(cfg.settings).baseUrl) ||
           str(cfg.baseURL) ||
           str(cfg.baseUrl);
-        if (baseUrl && /^https?:\/\//i.test(baseUrl)) {
+        if (baseUrl && /^https?:\/\//i.test(baseUrl) && (executor !== "kilo" || isLocalMagpieEndpoint(baseUrl))) {
           entries.push({ id, baseUrl });
         }
       }
@@ -851,8 +926,11 @@ export async function detectNativeGatewayForExecutor(
     }
     case "cline": {
       const clineDir = env.CLINE_DIR?.trim() || join(home, ".cline");
-      const gs = await readJsonSafe(join(clineDir, "data", "globalState.json"));
-      const gw = detectClineGateway(gs);
+      const [gs, providers] = await Promise.all([
+        readJsonSafe(join(clineDir, "data", "globalState.json")),
+        readJsonSafe(join(clineDir, "data", "settings", "providers.json")),
+      ]);
+      const gw = detectClineGateway(gs, providers);
       if (gw.baseUrl) {
         return { baseUrl: gw.baseUrl, label: safeGatewayOriginLabel(gw.baseUrl), provider: gw.provider };
       }
@@ -953,6 +1031,9 @@ const NATIVE_GATEWAY_SCAN_EXECUTORS: readonly ExecutorId[] = [
   "omp",
   "pi",
   "opencode",
+  "kilo",
+  "factory-droid",
+  "minimax-code",
   "goose",
   "cline",
   "grok",

@@ -6,8 +6,14 @@
 //    and SSRF-hardened loopback callback relay for remote/mobile OAuth completion.
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { stripVTControlCharacters } from "node:util";
-import { findAgentBinary, getAgentManifest, redact } from "@ramulus/agents";
+import { isDeepStrictEqual, stripVTControlCharacters } from "node:util";
+import {
+  findAgentBinary,
+  getAgentManifest,
+  isAnonymousMagpieKey,
+  isLocalMagpieEndpoint,
+  redact,
+} from "@ramulus/agents";
 import type {
   AccountSummary,
   AgentProtocolLoginHandle,
@@ -15,6 +21,7 @@ import type {
   AuthSessionStartRequest,
   AuthSessionState,
   AuthSessionView,
+  ExecutorBinding,
   ExecutorId,
 } from "@ramulus/core";
 import * as pty from "node-pty";
@@ -172,6 +179,12 @@ export function buildAllowlistedPtyArgs(
       return [...profileArgs, ...(methodId === "chatgpt_device_code" ? ["login", "--device-auth"] : ["login"])];
     case "claude":
       return [...profileArgs, "auth", "login", ...claudeLoginFlags(methodId), ...emailArgs];
+    case "kilo":
+      return [...profileArgs, "auth", "login"];
+    case "factory-droid":
+      return [...profileArgs];
+    case "minimax-code":
+      return [...profileArgs, "login", "--region", methodId === "minimax-code-login" ? "cn" : "global"];
     case "opencode":
       return [...profileArgs, "auth", "login", ...(safeProvider ? [safeProvider] : [])];
     case "gemini":
@@ -255,6 +268,7 @@ interface LiveSession {
   expectedCallbackPort: number | null;
   account: AccountSummary | null;
   modelCount: number | null;
+  requiresLogin?: boolean;
   warning: string | null;
   error: string | null;
   createdAt: number;
@@ -329,6 +343,7 @@ export class AgentAuthService {
           : null,
       account: s.account,
       modelCount: s.modelCount,
+      ...(s.requiresLogin ? { requiresLogin: true } : {}),
       warning: s.warning,
       error: s.error,
       createdAt: s.createdAt,
@@ -406,6 +421,39 @@ export class AgentAuthService {
     this.emitState(s);
   }
 
+  private restoreNativeDefault(binding: ExecutorBinding) {
+    this.#repo.write(() => {
+      if (Object.keys(binding.envOverrides).length || binding.customBinary) {
+        this.#repo.saveExecutorBinding({ ...binding, target: { kind: "native_default" }, updatedAt: Date.now() });
+      } else {
+        this.#repo.deleteExecutorBinding(binding.id);
+      }
+    });
+  }
+
+  /** Deactivate the selected gateway without signing out an unrelated CLI account or deleting its Vault entry. */
+  disconnectMagpie(executor: ExecutorId, provider?: string | null, accountId?: string | null): boolean {
+    if (!["kilo", "factory-droid", "minimax-code"].includes(executor) || this.#resolveCustomLogin?.(executor))
+      return false;
+    const binding = this.#repo.executorBindings(executor).find((b) => b.scope.kind === "executor_default");
+    const cred =
+      binding?.target.kind === "host_credential" ? this.#repo.vaultCredential(binding.target.credentialId) : null;
+    if (binding && cred?.kind === "custom_gateway" && cred.provider === "magpie") {
+      if (
+        (accountId && accountId !== cred.id && accountId !== `${executor}:magpie`) ||
+        (provider && provider !== "magpie")
+      ) {
+        throw new AuthSessionError(409, "binding_changed", "Refresh the Agent account before disconnecting");
+      }
+      this.restoreNativeDefault(binding);
+      return true;
+    }
+    if (provider === "magpie" || accountId === `${executor}:magpie` || accountId?.startsWith("cred-")) {
+      throw new AuthSessionError(409, "binding_changed", "Magpie is no longer the active account");
+    }
+    return false;
+  }
+
   /**
    * Transitions through `verifying`, reconciles conflicting default Vault bindings on native login,
    * awaits a bounded readiness/profile refresh so `account` and `modelCount` are populated BEFORE
@@ -421,20 +469,12 @@ export class AgentAuthService {
     // executor_default `host_credential` binding while preserving proxy envOverrides and customBinary.
     if (!s.profileId && s.channel !== "api_key") {
       const existingDefault = this.#repo.executorBindings(s.executor).find((b) => b.scope.kind === "executor_default");
-      if (existingDefault?.target.kind === "host_credential") {
-        const hasOverrides =
-          Object.keys(existingDefault.envOverrides ?? {}).length > 0 || Boolean(existingDefault.customBinary);
-        this.#repo.write(() => {
-          if (hasOverrides) {
-            this.#repo.saveExecutorBinding({
-              ...existingDefault,
-              target: { kind: "native_default" },
-              updatedAt: Date.now(),
-            });
-          } else {
-            this.#repo.deleteExecutorBinding(existingDefault.id);
-          }
-        });
+      const keepDroidModels =
+        s.executor === "factory-droid" &&
+        existingDefault?.target.kind === "host_credential" &&
+        this.#repo.vaultCredential(existingDefault.target.credentialId)?.provider === "magpie";
+      if (existingDefault?.target.kind === "host_credential" && !keepDroidModels) {
+        this.restoreNativeDefault(existingDefault);
       }
     }
 
@@ -471,6 +511,9 @@ export class AgentAuthService {
               const updated = this.#executors.info(s.executor);
               s.account = updated?.auth?.accounts.find((a) => a.isActive) ?? updated?.auth?.accounts[0] ?? null;
               s.modelCount = updated?.readiness.models.length ?? null;
+              if (s.executor === "factory-droid" && updated?.readiness.status === "needs-login") {
+                s.requiresLogin = true;
+              }
             })
             .catch(() => {}),
         );
@@ -534,6 +577,9 @@ export class AgentAuthService {
 
     const info = this.#executors.info(req.executor);
     const method = info?.auth?.methods.find((m) => m.id === req.methodId);
+    if (req.methodId === "magpie_gateway" && (method?.channel !== "api_key" || method.provider !== "magpie")) {
+      throw new AuthSessionError(400, "invalid_credentials", "This Agent does not offer a Magpie gateway binding");
+    }
     const channel: AuthSessionView["channel"] =
       method?.channel ??
       (req.methodId.includes("api_key")
@@ -646,6 +692,31 @@ export class AgentAuthService {
                       : "openrouter"
                     : req.executor);
 
+    const nativeAgent = !this.#resolveCustomLogin?.(req.executor);
+    const localGateway =
+      nativeAgent && provider === "magpie" && ["factory-droid", "minimax-code", "kilo"].includes(req.executor);
+    const factoryApiKey = inputs.factoryApiKey?.trim();
+    if (
+      (req.methodId === "magpie_gateway" && !localGateway) ||
+      (factoryApiKey && !(req.executor === "factory-droid" && req.methodId === "magpie_gateway")) ||
+      (nativeAgent &&
+        !localGateway &&
+        (req.executor === "minimax-code" ||
+          (req.executor === "factory-droid" && (provider !== "factory" || baseUrl || !apiKey))))
+    ) {
+      throw new AuthSessionError(400, "invalid_credentials", "Unsupported provider or credential for this Agent");
+    }
+    if (localGateway) {
+      if (!baseUrl || !isLocalMagpieEndpoint(baseUrl))
+        throw new AuthSessionError(400, "invalid_credentials", "A local Magpie base URL is required");
+      if (req.executor !== "kilo" && !isAnonymousMagpieKey(apiKey)) {
+        throw new AuthSessionError(
+          400,
+          "invalid_credentials",
+          "Use a keyless local Magpie gateway or native sign-in with this Agent",
+        );
+      }
+    }
     if (!apiKey && !baseUrl) {
       throw new AuthSessionError(400, "missing_credentials", "Provide an API key or custom gateway URL");
     }
@@ -687,20 +758,52 @@ export class AgentAuthService {
         req.vaultLabel?.trim() ||
         inputs.label?.trim() ||
         `${getAgentManifest(req.executor)?.name ?? req.executor} (${provider})`;
-      const cred = this.#vault.create({
-        label,
-        kind: baseUrl ? "custom_gateway" : "api_key",
-        provider,
-        secrets: apiKey ? { apiKey } : { apiKey: "local-no-key" },
-        baseUrl,
-      });
+      // A repeated gateway connection must preserve the native profile (especially MiniMax history).
+      // Prefer the active binding, then an identical saved account, including after disconnect.
+      const existingDefault = this.#repo
+        .executorBindings(req.executor)
+        .find((b) => b.scope.kind === "executor_default");
+      const currentId = existingDefault?.target.kind === "host_credential" ? existingDefault.target.credentialId : null;
+      const secrets = {
+        apiKey: !apiKey || (localGateway && isAnonymousMagpieKey(apiKey)) ? "local-no-key" : apiKey,
+        ...(factoryApiKey ? { factoryApiKey } : {}),
+      };
+      const reusable = localGateway
+        ? this.#repo
+            .vaultCredentials()
+            .sort((a, b) => Number(b.id === currentId) - Number(a.id === currentId))
+            .find((c) => {
+              if (
+                c.kind !== "custom_gateway" ||
+                c.provider !== provider ||
+                c.baseUrl !== baseUrl ||
+                c.label !== label ||
+                c.headerNames.length
+              )
+                return false;
+              const stored = this.#vault.readSecrets(c.id)?.secrets;
+              if (!stored) return false;
+              if (isAnonymousMagpieKey(stored.apiKey)) stored.apiKey = "local-no-key";
+              return isDeepStrictEqual(stored, secrets);
+            })
+        : undefined;
+      const cred =
+        reusable ??
+        this.#vault.create({
+          label,
+          kind: baseUrl ? "custom_gateway" : "api_key",
+          provider,
+          // The Factory account key is only consumed by Droid. Never present it to the model gateway.
+          secrets,
+          baseUrl,
+        });
 
       if (req.verify) {
         session.state = "verifying";
         this.emitState(session);
         const vr = await this.#vault.verify(cred.id);
-        if (vr.status === "invalid") {
-          this.#vault.remove(cred.id, { force: true });
+        if (vr.status === "invalid" || (localGateway && vr.status !== "ok")) {
+          if (!reusable) this.#vault.remove(cred.id, { force: true });
           throw new AuthSessionError(
             400,
             "invalid_credentials",
@@ -714,10 +817,7 @@ export class AgentAuthService {
         }
       }
 
-      if (!session.profileId) {
-        const existingDefault = this.#repo
-          .executorBindings(req.executor)
-          .find((b) => b.scope.kind === "executor_default");
+      if (!session.profileId && cred.id !== currentId) {
         this.#repo.write(() =>
           this.#repo.saveExecutorBinding({
             id: existingDefault?.id ?? `bind_${randomUUID().slice(0, 10)}`,
@@ -805,8 +905,8 @@ export class AgentAuthService {
     profileArgs: string[],
     terminalArgs?: readonly string[],
   ): Promise<void> {
-    const manifest = getAgentManifest(req.executor);
-    const customLogin = manifest ? null : (this.#resolveCustomLogin?.(req.executor) ?? null);
+    const customLogin = this.#resolveCustomLogin?.(req.executor) ?? null;
+    const manifest = customLogin ? undefined : getAgentManifest(req.executor);
     const command = manifest?.command ?? customLogin?.command ?? null;
     const displayName = manifest?.name ?? customLogin?.name ?? req.executor;
     if (!command) {

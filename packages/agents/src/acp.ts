@@ -79,7 +79,16 @@ import {
   parseCodeBuddyGoalMeta,
   parseDevinGoalMeta,
   parseGrokGoalUpdate,
+  parseMiniMaxGoal,
 } from "./internal/acp-goal.ts";
+import {
+  createMagpieLaunch,
+  droidGatewayModels,
+  MAGPIE_ACP_BINDING_ENV,
+  MAGPIE_ACP_URL_ENV,
+} from "./internal/acp-magpie.ts";
+import { listSqliteSessions } from "./internal/acp-session-db.ts";
+import { listTranscriptSessions } from "./internal/acp-session-files.ts";
 import {
   classifyAcpToolKind,
   computeAcpOutputDelta,
@@ -101,16 +110,18 @@ import {
 import { composeTurnText, isImageAttachment, readImageBase64 } from "./internal/attachments.ts";
 import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationForm } from "./internal/elicitation.ts";
 import { AgentError, buildAgentError, classifyFailure, errorMessage, transportLost } from "./internal/errors.ts";
-import { arr, type JsonObject, num, obj, str } from "./internal/json.ts";
+import { arr, type JsonObject, num, obj, parseLine, redact, str } from "./internal/json.ts";
 import {
   buildGenericAcpCompactionReminder,
   buildGenericAcpPromptContext,
   formatGenericAcpSkillsManifest,
   mergeOpenCodePermissionConfig,
   requiredVariable,
+  stageAcpPromptFile,
   stageAgyHooksOverlay,
   stageClaudePluginAcpLibrary,
   stageCopilotLibrary,
+  stageDroidSettings,
   stageGeminiLibrary,
   stageGenericAcpLibrary,
   stageGrokLibrary,
@@ -177,6 +188,8 @@ export interface AcpPermissionLaunchSpec {
 }
 
 export interface AcpAgentConfig {
+  /** A saved custom command may predate a built-in with the same ID. */
+  custom?: boolean;
   id: ExecutorId;
   name: string;
   command: string;
@@ -883,7 +896,7 @@ function resolveEffectiveAcpPermissionMode(config: AcpAgentConfig, mode: Permiss
   if (acpHasConfiguredMode(config, mode)) return mode;
   if (mode === "read-only") {
     if (acpHasConfiguredMode(config, "ask")) return "ask";
-    if (acpHasConfiguredMode(config, "auto")) return "auto";
+    // Automatic execution has no prompt boundary for a read-only request.
     return null;
   }
   return null;
@@ -893,15 +906,26 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
   const configuredModes = (["read-only", "ask", "auto", "full"] as const).filter((mode) =>
     acpHasConfiguredMode(config, mode),
   );
-  const permissionModes: PermissionMode[] = configuredModes.includes("read-only")
-    ? [...configuredModes]
-    : ["read-only", ...configuredModes];
-  const skillInjectionMode: SkillInjectionMode =
-    config.id === "opencode"
+  const permissionModes: PermissionMode[] =
+    !configuredModes.includes("read-only") && configuredModes.includes("ask")
+      ? ["read-only", ...configuredModes]
+      : [...configuredModes];
+  const readOnlyEnforcement: AgentCapabilities["readOnlyEnforcement"] = config.custom
+    ? "approval"
+    : config.id === "kilo"
+      ? "tools"
+      : config.id === "deepseek-harness"
+        ? "native"
+        : config.id === "factory-droid" || config.modes["read-only"] === "plan"
+          ? "plan"
+          : "approval";
+  const skillInjectionMode: SkillInjectionMode = config.custom
+    ? "prompt-fallback"
+    : config.id === "opencode" || config.id === "kilo"
       ? "native-config"
       : config.id === "gemini"
         ? "isolated-home"
-        : config.id === "omp"
+        : config.id === "omp" || config.id === "minimax-code" || config.id === "factory-droid"
           ? "native-flag"
           : config.id === "copilot" || config.id === "qoder" || config.id === "codebuddy"
             ? "native-root"
@@ -911,7 +935,8 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
   return {
     permissionRequests: true,
     permissionModes,
-    questions: config.id === "agy",
+    ...(permissionModes.includes("read-only") ? { readOnlyEnforcement } : {}),
+    questions: config.id === "agy" || (!config.custom && config.id === "minimax-code"),
     plans: true,
     cancel: true,
     steer: false,
@@ -924,6 +949,7 @@ export function acpCapabilities(config: AcpAgentConfig): AgentCapabilities {
     skillInjectionMode,
     nativeSubagents:
       config.id === "opencode" ||
+      (!config.custom && config.id === "kilo") ||
       config.id === "gemini" ||
       config.id === "copilot" ||
       config.id === "grok" ||
@@ -1620,9 +1646,13 @@ interface AcpInitSnapshot {
   supportsSessionClose: boolean;
   supportsEmbeddedContext: boolean;
   supportsDevinSessionRename: boolean;
+  supportsClineRename: boolean;
   supportsSessionList: boolean;
   supportsGrokSessionMeta: boolean;
   supportsLogout: boolean;
+  hasLocalHistory: boolean;
+  miniMaxSteer: boolean;
+  miniMaxGoal: boolean;
   modelState: JsonObject | null;
 }
 
@@ -1653,6 +1683,8 @@ function addHermesGatewayGoal({ commands }: ParsedAcpCommands, raw: unknown[]) {
 
 interface AcpCatalogDiscovery {
   models: ModelOption[];
+  /** Some CLIs offer plan only in newer versions. Older builds use manual approval. */
+  offersPlan?: boolean;
   derivedFamilyEfforts: boolean;
   allEffortsPopulated: boolean;
   hasThoughtLevel: boolean;
@@ -1675,6 +1707,8 @@ class AcpSession implements AgentSession {
   readonly #proc: AgentProcess;
   readonly #conn: acp.ClientConnection;
   readonly #options: StartOptions;
+  readonly #binary: string;
+  #supportsClineRename = false;
   readonly #launchedPermissionMode: PermissionMode;
   readonly #launchedWithLaunchMode: boolean;
   readonly #ownedTempDir: string | null;
@@ -1750,6 +1784,8 @@ class AcpSession implements AgentSession {
   #supportsDevinSessionRename = false;
   #supportsSessionList = false;
   #supportsLogout = false;
+  steer?: (input: TurnInput) => Promise<void>;
+  #miniMaxGoal = false;
   #supportsFork = false;
   #lastTitle: string | null = null;
   #receivedLiveTitle = false;
@@ -1805,6 +1841,7 @@ class AcpSession implements AgentSession {
     extraSessionOpts?: { forceLaunchMode?: boolean; grokPluginDir?: string | null; nativeCliSystemPrompt?: boolean },
   ) {
     this.executor = config.id;
+    this.#binary = binary;
     this.#activePermissionMode = options.permissionMode;
     // OMP's plan mode requires an ask/propose decision even after a complete answer.
     // Keep scheduled reads non-mutating with a native allowlist and retain real questions.
@@ -1902,6 +1939,13 @@ class AcpSession implements AgentSession {
         } catch (err) {
           console.error("[acp] session/update error:", err);
         }
+        return;
+      }
+      if (msg.method === "mcode/session/goal_update" && msg.id === undefined && this.#miniMaxGoal) {
+        const params = obj(msg.params);
+        const sid = str(params.sessionId);
+        const parsed = parseMiniMaxGoal(params.goal, sid);
+        if (sid && parsed !== undefined) this.#recordNativeGoal(sid, parsed);
         return;
       }
       if (msg.method === "_x.ai/session/update" && msg.id === undefined) {
@@ -2020,7 +2064,17 @@ class AcpSession implements AgentSession {
     const supportsLogout = Boolean((agentCapabilities as { auth?: { logout?: unknown } }).auth?.logout);
     const rawModelState = obj(initMeta.modelState);
     const modelState = arr(rawModelState.availableModels).length > 0 ? rawModelState : null;
+    const ext = obj(initMeta["minimax-code/extensions"]);
+    const methods = this.executor === "minimax-code" && ext.version === 1 ? arr(ext.methods) : [];
+    if (methods.includes("mcode/session/steer")) this.steer = this.#steerMiniMax.bind(this);
+    this.#miniMaxGoal =
+      methods.includes("mcode/session/goal/get") &&
+      methods.includes("mcode/session/goal/patch") &&
+      methods.includes("mcode/session/goal/clear") &&
+      arr(ext.notifications).includes("mcode/session/goal_update");
     const rawAgentVersion = str(obj(init.agentInfo).version).trim();
+    this.#supportsClineRename =
+      this.executor === "cline" && init.agentInfo?.name === "cline" && isSemverAtLeast(rawAgentVersion, [3, 0, 76]);
     this.#hermesGateway =
       this.executor === "hermes" &&
       init.agentInfo?.name === "hermes-agent" &&
@@ -2038,13 +2092,25 @@ class AcpSession implements AgentSession {
       agentCapabilities,
       agentVersion,
       hermesGateway: this.#hermesGateway,
-      authMethods: arr(obj(init).authMethods).map(obj),
+      hasLocalHistory:
+        !this.#config.custom &&
+        Boolean(agentCapabilities.loadSession) &&
+        ["gemini", "codebuddy", "cline"].includes(this.executor),
+      miniMaxSteer: Boolean(this.steer),
+      miniMaxGoal: this.#miniMaxGoal,
+      // A terminal login and a Vault binding already cover these agents. ACP env_var methods
+      // would persist the raw key into the CLI config and cannot be invoked without a secret.
+      authMethods:
+        !this.#config.custom && ["factory-droid", "minimax-code", "kilo"].includes(this.executor)
+          ? []
+          : arr(obj(init).authMethods).map(obj),
       supportsAntigravitySystemPrompt,
       supportsSystemPrompt,
       supportsAdditionalDirectories,
       supportsSessionClose,
       supportsEmbeddedContext,
       supportsDevinSessionRename,
+      supportsClineRename: this.#supportsClineRename,
       supportsSessionList,
       supportsGrokSessionMeta,
       supportsLogout,
@@ -2137,6 +2203,7 @@ class AcpSession implements AgentSession {
     try {
       const caps = init.agentCapabilities;
       const canProbeEfforts = Boolean(isolated || caps.sessionCapabilities?.delete);
+      await this.#checkDiscoveryAuth(init);
       if (!model && init.modelState && arr(init.modelState.availableModels).length > 0) {
         const catalog = acpCatalogWithDetails([], init.modelState);
         if (catalog.models.length > 0) {
@@ -2240,8 +2307,14 @@ class AcpSession implements AgentSession {
         const tierName = str(obj(obj(obj(obj(result)._meta).antigravity).tier).name).trim() || null;
         const probeCommands = this.#pendingCommands.get(result.sessionId)?.commands ?? [];
         const offersCompact = Boolean(findCompactSlashCommand(probeCommands));
+        const modeOption = selectConfig(this.#configOptions, "mode");
+        const offersPlan = Boolean(
+          result.modes?.availableModes.some((m) => m.id === "plan") ||
+            (modeOption && selectChoices(modeOption).some((m) => m.value === "plan")),
+        );
         return {
           ...catalog,
+          offersPlan,
           models,
           hasFastTier,
           allEffortsPopulated,
@@ -2266,6 +2339,7 @@ class AcpSession implements AgentSession {
     maxBudgetMs = 6_000,
   ): Promise<{ complete: boolean }> {
     const caps = init.agentCapabilities;
+    await this.#checkDiscoveryAuth(init);
     const canProbeEfforts = Boolean(isolated || caps.sessionCapabilities?.delete);
     if (!canProbeEfforts || targetModels.length === 0) return { complete: false };
     const result = await withTimeout(
@@ -2299,6 +2373,16 @@ class AcpSession implements AgentSession {
     await withTimeout(this.#conn.agent.request(method, { sessionId }), 1_500, `discovery ${method}`);
   }
 
+  async #checkDiscoveryAuth(init: AcpInitSnapshot) {
+    if (this.#config.custom || this.executor !== "factory-droid" || !obj(obj(init.agentCapabilities).auth).status)
+      return;
+    const client = this.#conn.agent as unknown as {
+      request: (method: string, params: JsonObject) => Promise<JsonObject>;
+    };
+    const response = await withTimeout(client.request("auth/status", {}), 8_000, "Factory Droid authentication");
+    if (response.state === "unauthenticated") throw new AgentError("auth_required", "Factory Droid requires sign-in");
+  }
+
   async discoverCommands(isolated: boolean, signal?: AbortSignal): Promise<SlashCommand[]> {
     let createdSessionId: string | null = null;
     let capabilities: acp.AgentCapabilities | undefined;
@@ -2306,6 +2390,7 @@ class AcpSession implements AgentSession {
       if (signal?.aborted) return [];
       const init = await this.#initialize(this.#config.catalogTimeoutMs ?? 8_000);
       capabilities = init.agentCapabilities;
+      await this.#checkDiscoveryAuth(init);
       if (signal?.aborted) return [];
       if (
         this.#config.requireSafeCommandDiscovery &&
@@ -2423,6 +2508,7 @@ class AcpSession implements AgentSession {
       const seenCursors = new Set<string>();
       const seenIds = new Set<string>();
       const collected: NativeSessionSummary[] = [];
+      const workspace = cwd ? await normalizeCwdKey(cwd) : null;
       let cursor: string | null = null;
       for (let page = 0; page < maxPages && collected.length < limit; page++) {
         if (signal?.aborted) return [];
@@ -2440,10 +2526,12 @@ class AcpSession implements AgentSession {
           const item = obj(raw);
           const nativeId = str(item.sessionId);
           if (!nativeId || seenIds.has(nativeId)) continue;
+          const dir = str(item.cwd);
+          if (workspace && (!dir || (await normalizeCwdKey(dir)) !== workspace)) continue;
           seenIds.add(nativeId);
           const updated = str(item.updatedAt);
           const parsedTs = updated ? Date.parse(updated) : Number.NaN;
-          const cleanTitle = sanitizeNativeTitle(str(item.title));
+          const cleanTitle = sanitizeNativeTitle(redact(str(item.title)));
           collected.push({
             executor: this.executor,
             nativeId,
@@ -2517,6 +2605,7 @@ class AcpSession implements AgentSession {
       // Standard ACP v1 `sessionCapabilities.systemPrompt` takes priority when advertised.
       const usesCliNativeLibrary =
         this.#config.id === "opencode" ||
+        (!this.#config.custom && this.#config.id === "kilo") ||
         this.#config.id === "gemini" ||
         this.#config.id === "omp" ||
         this.#config.id === "qoder" ||
@@ -2737,6 +2826,10 @@ class AcpSession implements AgentSession {
         this.#publishGoal(bufferedGoal);
       } else {
         this.#pendingGoals.clear();
+        if (this.#miniMaxGoal && (resumeId || forkFromId)) {
+          // Refresh resumed goals without synthesizing a user turn. A later notification wins.
+          void this.#miniMaxGoalAction({ kind: "refresh" }).catch(() => {});
+        }
       }
       this.#configOptions = configOptions ?? [];
       this.#legacyModels = models;
@@ -2979,7 +3072,7 @@ class AcpSession implements AgentSession {
 
   async #applyMode(mode: PermissionMode, current: string | null): Promise<void> {
     const effective = resolveEffectiveAcpPermissionMode(this.#config, mode);
-    if (!effective) return;
+    if (!effective) throw new AgentError("unsupported", `${this.#config.name} cannot express permission mode ${mode}`);
     const launchSpec = this.#config.launchModes?.[effective];
     const liveFallback = this.#resolveLiveModeFallback(launchSpec);
     if (liveFallback) {
@@ -3001,20 +3094,24 @@ class AcpSession implements AgentSession {
     const target = this.#resolveModeTarget(effective);
     if (target === null) {
       if (appliedPermissionConfig || appliedLaunchSpec) return;
-      if (this.#config.nativeModes?.includes(effective)) return;
-      if (mode === "read-only") return;
+      if (this.#config.nativeModes?.includes(effective) && (mode !== "read-only" || !currentWireMode)) return;
       throw new AgentError("unsupported", `${this.#config.name} cannot express permission mode ${mode}`);
     }
     if (target === currentWireMode) return;
     if (!this.#modes.includes(target)) {
-      if (appliedPermissionConfig || appliedLaunchSpec) return;
-      if (mode === "read-only") {
-        // Older CLIs may not advertise a dedicated plan/read-only mode; stay on safest advertised mode.
-        const askFallback = this.#resolveModeTarget("ask");
-        if (askFallback && this.#modes.includes(askFallback) && askFallback !== currentWireMode) {
-          await this.#setWireMode(askFallback);
-        }
+      // A permission option can govern approvals separately from a planning mode (MiniMax, Cline).
+      if (
+        appliedLaunchSpec ||
+        (appliedPermissionConfig && !(mode === "read-only" && this.#capabilities.readOnlyEnforcement === "plan"))
+      )
         return;
+      if (mode === "read-only" && this.#capabilities.readOnlyEnforcement === "approval") {
+        const askFallback = this.#resolveModeTarget("ask");
+        if (askFallback && this.#modes.includes(askFallback)) {
+          if (askFallback !== currentWireMode) await this.#setWireMode(askFallback);
+          return;
+        }
+        if (this.#config.nativeModes?.includes("ask") && !currentWireMode) return;
       }
       throw new AgentError("unsupported", `${this.#config.name} does not offer mode ${target}`);
     }
@@ -3215,6 +3312,21 @@ class AcpSession implements AgentSession {
     return [...this.#discoveredSkills];
   }
 
+  async #steerMiniMax(input: TurnInput): Promise<void> {
+    if (!this.#sessionId || !this.#core.turnActive || this.#cancelling || input.attachments?.length) {
+      throw new AgentError("unsupported", "This session cannot steer the current turn with that input");
+    }
+    const agent = this.#conn.agent as unknown as {
+      request: (method: string, params: JsonObject) => Promise<JsonObject>;
+    };
+    const result = await withTimeout(
+      agent.request("mcode/session/steer", { sessionId: this.#sessionId, text: formatPromptText(input) }),
+      15_000,
+      "MiniMax Code steer",
+    );
+    if (result.mode !== "steered") throw new AgentError("protocol_error", "MiniMax Code did not confirm steering");
+  }
+
   async send(input: TurnInput): Promise<void> {
     if (this.#compacting) throw new AgentError("invalid_request", "Context compaction is still in progress");
     this.#clearTitleSync();
@@ -3393,7 +3505,42 @@ class AcpSession implements AgentSession {
     this.#core.emit({ type: "goal.updated", nativeId: this.#sessionId, goal });
   }
 
+  async #miniMaxGoalAction(action: NativeGoalAction): Promise<NativeGoal | null> {
+    if (action.kind === "set") throw new AgentError("unsupported", "Creating a goal does not start an ACP turn");
+    const sessionId = this.#sessionId;
+    const before = this.#lastGoalJson;
+    const request = this.#conn.agent as unknown as {
+      request: (method: string, params: JsonObject) => Promise<JsonObject>;
+    };
+    const suffix = action.kind === "refresh" ? "get" : action.kind === "clear" ? "clear" : "patch";
+    const params: JsonObject = { sessionId };
+    if (action.kind === "pause" || action.kind === "resume")
+      params.status = action.kind === "pause" ? "paused" : "active";
+    if (action.kind === "edit") params.objective = action.objective;
+    if (action.kind === "budget" || action.kind === "edit") {
+      if (action.tokenBudget !== undefined) params.tokenBudget = action.tokenBudget;
+      if (action.kind === "budget" && action.resume) params.status = "active";
+    }
+    const result = await withTimeout(
+      request.request(`mcode/session/goal/${suffix}`, params),
+      12_000,
+      "MiniMax Code goal",
+    );
+    if (
+      this.#core.closing ||
+      sessionId !== this.#sessionId ||
+      (action.kind === "refresh" && this.#lastGoalJson !== before)
+    )
+      return this.#goal ?? null;
+    const goal =
+      action.kind === "clear" && typeof result.cleared === "boolean" ? null : parseMiniMaxGoal(result.goal, sessionId);
+    if (goal === undefined) throw new AgentError("protocol_error", "MiniMax Code did not confirm the session goal");
+    this.#publishGoal(goal);
+    return goal;
+  }
+
   async updateGoal(action: NativeGoalAction): Promise<NativeGoal | null> {
+    if (this.#miniMaxGoal) return this.#miniMaxGoalAction(action);
     if (!this.#config.supportsGoalState) {
       throw new AgentError("unsupported", `${this.#config.name} does not support native goal controls`);
     }
@@ -3726,7 +3873,7 @@ class AcpSession implements AgentSession {
       throw new AgentError("unsupported", `${this.#config.name} cannot express permission mode ${mode}`);
     }
     const effective = resolveEffectiveAcpPermissionMode(this.#config, mode);
-    if (!effective) return true;
+    if (!effective) throw new AgentError("unsupported", `${this.#config.name} cannot express permission mode ${mode}`);
     const launchedSpec = this.#config.launchModes?.[this.#launchedPermissionMode];
     const targetLaunchSpec = this.#config.launchModes?.[effective];
     const identicalLaunch = sameLaunchSpec(launchedSpec, targetLaunchSpec);
@@ -3743,6 +3890,7 @@ class AcpSession implements AgentSession {
       // Leaving a mode-specific launch configuration requires resuming the session in a fresh process.
       return false;
     }
+    this.#applyingConfigCount += 1;
     try {
       await this.#applyMode(mode, this.#currentModeId);
       this.#activePermissionMode = mode;
@@ -3757,6 +3905,8 @@ class AcpSession implements AgentSession {
         activeSessionId: this.#sessionId,
         fallback: "protocol_error",
       });
+    } finally {
+      this.#applyingConfigCount -= 1;
     }
   }
 
@@ -3784,6 +3934,25 @@ class AcpSession implements AgentSession {
   async setTitle(title: string): Promise<boolean> {
     const clean = title.trim();
     if (!clean || !this.#sessionId) return false;
+    if (this.#supportsClineRename) {
+      // Cline 3.0.76 exposes rename via history update. Keep the current binary and account.
+      const run = await runCommand(
+        this.#binary,
+        [
+          "history",
+          "--json",
+          ...(this.#env.CLINE_DIR ? ["--config", this.#env.CLINE_DIR] : []),
+          "update",
+          `--session-id=${this.#sessionId}`,
+          `--title=${clean}`,
+        ],
+        { env: this.#env, cwd: this.#options.cwd, timeoutMs: 10_000 },
+      );
+      if (!run.ok || parseLine(run.stdout)?.updated !== true)
+        throw new AgentError("protocol_error", "Cline did not confirm the title update");
+      this.#lastTitle = clean;
+      return true;
+    }
     if (!this.#supportsDevinSessionRename) return false;
     const rawAgent = this.#conn.agent as unknown as {
       request: (method: string, params: JsonObject) => Promise<JsonObject>;
@@ -4011,16 +4180,19 @@ class AcpSession implements AgentSession {
         : `Warning: ${agyWarning}`
       : baseDetail;
     const toolKind = normalizeApprovalToolKind(tool.kind ?? cached?.kind, tool.name ?? cached?.name);
-    // Defense-in-depth for ACP agents lacking a strict native read-only mode: reject explicit file edits/deletes automatically,
-    // while staying generous toward reads, searches, and read-only inspection commands.
-    if (this.#activePermissionMode === "read-only" && (toolKind === "edit" || toolKind === "delete")) {
+    // Only read/search/fetch prompts can be authorized in read-only mode. Unknown tools,
+    // shell commands and edits are not safe to classify as reads from a title or script string.
+    const command = extractApprovalCommand(raw);
+    if (
+      this.#activePermissionMode === "read-only" &&
+      (!toolKind || !["read", "search", "fetch"].includes(toolKind) || (typeof raw === "object" && Boolean(command)))
+    ) {
       const rejectOpt =
         params.options.find((o) => o.kind === "reject_once") ?? params.options.find((o) => o.kind === "reject_always");
       return Promise.resolve(
         rejectOpt ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } } : cancelledPermission,
       );
     }
-    const command = extractApprovalCommand(raw);
     const cwd = extractApprovalCwd(raw) ?? this.#options.cwd ?? null;
     const paths = extractApprovalPaths(tool.locations, tool.content, raw, cached?.locations);
     const baseRiskView = buildApprovalRiskView({
@@ -4392,6 +4564,7 @@ class AcpSession implements AgentSession {
       !this.#pendingPromptContext &&
       !this.#usesNativeSystemPrompt &&
       this.executor !== "opencode" &&
+      (this.#config.custom || this.executor !== "kilo") &&
       this.executor !== "gemini" &&
       this.executor !== "omp" &&
       this.executor !== "qoder" &&
@@ -4677,6 +4850,7 @@ class AcpSession implements AgentSession {
           if (this.#applyingConfigCount === 0) {
             const nextPerm = this.#permissionModeFromConfigOptions(nextOptions, this.#currentModeId);
             if (nextPerm && nextPerm !== prevPerm) {
+              if (nextPerm === "read-only") this.#activePermissionMode = nextPerm;
               this.#core.emit({ type: "session.mode", mode: nextPerm });
             }
             const nextModel = extractConfigModelSnapshot(nextOptions);
@@ -4705,6 +4879,7 @@ class AcpSession implements AgentSession {
             if (this.#applyingConfigCount === 0 && nextModeId !== prevModeId) {
               const mapped = this.#permissionModeFromWireMode(nextModeId);
               if (mapped) {
+                if (mapped === "read-only") this.#activePermissionMode = mapped;
                 this.#core.emit({ type: "session.mode", mode: mapped });
               }
             }
@@ -5397,13 +5572,15 @@ function mergeDynamicCapabilities(
   return {
     ...base,
     resume: Boolean(sessionCaps?.resume || caps.loadSession),
+    ...(init.miniMaxSteer ? { steer: true } : {}),
+    ...(init.miniMaxGoal ? { goalState: true } : {}),
     fork: Boolean(obj(sessionCaps).fork),
     forkFromTurn: false,
     forkMaterialization: "eager",
     portableCwdFork: false,
-    nativeSessions: Boolean(sessionCaps?.list || base.nativeSessions),
-    nativeTitles: Boolean(sessionCaps?.list) || Boolean(base.nativeTitles),
-    renameNativeSession: init.supportsDevinSessionRename,
+    nativeSessions: Boolean(sessionCaps?.list || base.nativeSessions || init.hasLocalHistory),
+    nativeTitles: Boolean(sessionCaps?.list) || Boolean(base.nativeTitles) || init.supportsClineRename,
+    renameNativeSession: init.supportsDevinSessionRename || init.supportsClineRename,
     imageInput: supportsImages,
     attachments: { images: supportsImages, files: supportsEmbeddedContext },
     mcpCapabilities: { http: Boolean(mcpCaps?.http), sse: Boolean(mcpCaps?.sse) },
@@ -5512,8 +5689,15 @@ function mergeAcpAuthMethods(
   return [...primaryAdditions, ...result, ...secondaryAdditions];
 }
 
+async function readDroidGatewayCatalog(env: NodeJS.ProcessEnv) {
+  const path = join(env.HOME || env.USERPROFILE || homedir(), ".factory", "settings.json");
+  const text = await readFile(path, "utf8").catch(() => "");
+  return droidGatewayModels(text ? parseLine(text) : null);
+}
+
 export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions): AgentAdapter {
   const baseCapabilities = acpCapabilities(config);
+  const prepareGateway = createMagpieLaunch(config.custom ? "custom" : config.id, options.gatewayProfileRoot);
   // Keep cancellation and cleanup inside the Host deadline, including cold local gateways.
   const loginBudgetMs = Math.max(config.modelCatalog ? 43_000 : 26_000, config.loginTimeoutMs ?? 0);
   const { switchAccount, readRateLimits: readRateLimitsFn } = config;
@@ -5527,14 +5711,27 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     }
     const launch = await resolveAgentLaunch(config.id, config.command, options, opts.binaryOverride);
     if (!launch) throw new AgentError("unsupported", `${config.name} (${config.command}) was not found`);
-    let env = sessionEnv(launch.env, opts.env, config.defaultEnv);
-    let extraArgs = opts.extraArgs ? [...opts.extraArgs] : [];
+    const prepared = await prepareGateway(
+      { env: sessionEnv(launch.env, opts.env, config.defaultEnv), extraArgs: opts.extraArgs ?? [] },
+      "open",
+    );
+    let env = prepared.env;
+    let extraArgs = [...prepared.extraArgs];
     let ownedTempDir: string | null = null;
     let grokPluginDir: string | null = null;
     let nativeCliSystemPrompt = false;
     if (opts.library && !(forkFromId && forkOnly)) {
-      if (config.id === "opencode") {
-        env = await stageOpenCodeLibrary(opts.library, env);
+      if (config.id === "opencode" || (!config.custom && config.id === "kilo")) {
+        env = await stageOpenCodeLibrary(opts.library, env, config.id);
+      } else if (!config.custom && (config.id === "factory-droid" || config.id === "minimax-code")) {
+        const staged = await stageAcpPromptFile(opts.library, env, config.id);
+        env = staged.env;
+        if (config.id === "factory-droid" && opts.library.hooks.length) {
+          const path = await stageDroidSettings(opts.library, prepared.droidSettings);
+          extraArgs = [...(opts.extraArgs ?? []), "--settings", path];
+        }
+        extraArgs.push(...staged.args);
+        nativeCliSystemPrompt = staged.args.length > 0;
       } else if (config.id === "gemini") {
         env = await stageGeminiLibrary(opts.library, env);
       } else if (config.id === "copilot") {
@@ -5612,6 +5809,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     binary: string,
     purpose: "catalog" | "commands" | "history",
     options: {
+      nativeId?: string;
       cwd?: string;
       env: NodeJS.ProcessEnv;
       extraArgs?: string[];
@@ -5620,8 +5818,13 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     },
     request: (session: AcpSession, isolated: boolean) => Promise<T>,
   ): Promise<T> => {
-    const { env, extraArgs = [], grokPluginDir, signal } = options;
+    const { grokPluginDir, signal } = options;
     signal?.throwIfAborted();
+    const { env, extraArgs } = await prepareGateway(
+      { env: options.env, extraArgs: options.extraArgs ?? [] },
+      purpose,
+      signal,
+    );
     const geminiDiscovery = config.id === "gemini";
     const openCodeDiscovery = config.id === "opencode";
     const isolated = Boolean(config.isolateDiscovery) || geminiDiscovery;
@@ -5632,7 +5835,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     const onAbort = () => void session?.close().catch(() => {});
     try {
       const launch = config.isolateDiscovery
-        ? await config.isolateDiscovery(directory, cwd, { env, extraArgs }, purpose)
+        ? await config.isolateDiscovery(directory, cwd, { env, extraArgs }, purpose, options.nativeId)
         : {
             env:
               purpose === "catalog" || geminiDiscovery || openCodeDiscovery
@@ -5672,7 +5875,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     }
   };
 
-  return {
+  const adapter: AgentAdapter = {
     id: config.id,
     name: config.name,
     protocol: "ACP",
@@ -5777,6 +5980,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         loginTimeoutMs: loginBudgetMs,
         ...(signal ? { signal } : {}),
         login: async (binary, env, sig): Promise<ProbeLoginReport> => {
+          const gateway = await prepareGateway({ env, extraArgs: probeOptions?.extraArgs ?? [] }, "probe", sig);
           const now = Date.now();
           const buildDefaultAuth = (state: ProbeLoginReport["state"]): ExecutorAuthInfo => ({
             topology: config.authTopology ?? "single-account",
@@ -5816,8 +6020,8 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
               binary,
               "catalog",
               {
-                env,
-                ...(probeOptions?.extraArgs?.length ? { extraArgs: probeOptions.extraArgs } : {}),
+                env: gateway.env,
+                extraArgs: [...gateway.extraArgs],
                 signal: ctrl.signal,
               },
               async (session, isolated) => {
@@ -5969,8 +6173,12 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
                 );
               }
               const baseProbeCaps = report.capabilities ?? baseCapabilities;
+              const roModes = config.modes["read-only"];
               const capabilities = {
                 ...baseProbeCaps,
+                ...(!config.custom && catalog.offersPlan && Array.isArray(roModes) && roModes[0] === "plan"
+                  ? { readOnlyEnforcement: "plan" as const }
+                  : {}),
                 ...(catalog.derivedFamilyEfforts || allEffortsPopulated
                   ? { modelEffortOptions: false }
                   : config.dynamicModelEffortOptions
@@ -5980,6 +6188,31 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
               };
               const prevAuth = report.auth as ExecutorAuthInfo;
               let accounts = prevAuth.accounts;
+              const gatewayId = !config.custom && env[MAGPIE_ACP_URL_ENV] ? env[MAGPIE_ACP_BINDING_ENV] : undefined;
+              if (gatewayId) {
+                // Preserve the exact wire ID for selection. Give all Magpie groups their account provider
+                // so clients do not offer sign-in for the already connected custom_provider:magpie prefix.
+                finalModels = finalModels.map((model) =>
+                  /^(?:custom_provider:|custom:)?magpie\//.test(model.id) ? { ...model, provider: "magpie" } : model,
+                );
+                accounts = [
+                  {
+                    id: gatewayId,
+                    provider: "magpie",
+                    source: "host_vault",
+                    authKind: "custom_gateway",
+                    status: "active",
+                    isActive: true,
+                    displayName: "Magpie",
+                    endpoint: env[MAGPIE_ACP_URL_ENV] ?? null,
+                    email: null,
+                    orgOrWorkspace: null,
+                    plan: null,
+                    expiresAt: null,
+                    rateLimits: null,
+                  },
+                ];
+              }
               if (config.id === "agy") {
                 if (accounts.length === 0) {
                   accounts = [
@@ -6022,7 +6255,8 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
                 auth: {
                   ...prevAuth,
                   accounts,
-                  activeAccountId: prevAuth.activeAccountId ?? accounts[0]?.id ?? null,
+                  activeAccountId: gatewayId ?? prevAuth.activeAccountId ?? accounts[0]?.id ?? null,
+                  ...(gatewayId ? { canLogout: true, canSwitchAccount: false } : {}),
                   state: prevAuth.state === "unknown" ? "authenticated" : prevAuth.state,
                 },
               };
@@ -6047,8 +6281,13 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
               if (error instanceof AgentError && error.code === "auth_required") {
                 return {
                   state: "needs-login",
-                  message: error.message,
-                  models: [],
+                  message:
+                    !config.custom && config.id === "factory-droid"
+                      ? "Sign in to Factory or supply a Factory API key. Custom models still require Factory authentication."
+                      : error.message,
+                  models:
+                    gateway.models ??
+                    (!config.custom && config.id === "factory-droid" ? await readDroidGatewayCatalog(env) : []),
                   ...(report.version ? { version: report.version } : {}),
                   ...(report.capabilities ? { capabilities: report.capabilities } : {}),
                   auth: {
@@ -6101,8 +6340,8 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
               binary,
               "catalog",
               {
-                env,
-                ...(probeOptions?.extraArgs?.length ? { extraArgs: probeOptions.extraArgs } : {}),
+                env: gateway.env,
+                extraArgs: [...gateway.extraArgs],
                 ...(sig ? { signal: sig } : {}),
               },
               (session) => session.probeInitialize(catalogBudgetMs),
@@ -6228,6 +6467,14 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
           }
         : {}),
       async probeProfile(env, extraArgs, signal) {
+        if (!config.custom && (config.id === "factory-droid" || config.id === "minimax-code")) {
+          // These runtimes report account status over ACP, without a separate login command.
+          const report = await adapter.probe(signal, env, extraArgs ? { extraArgs } : {});
+          return {
+            state: report.auth?.state ?? (report.status === "needs-login" ? "unauthenticated" : "unknown"),
+            account: report.auth?.accounts.find((a) => a.isActive) ?? null,
+          };
+        }
         if (!config.probeLogin) return { state: "unknown", account: null };
         const mergedInput = { ...options.env, ...env };
         const launch = await resolveAgentLaunch(config.id, config.command, { ...options, env: mergedInput });
@@ -6267,8 +6514,12 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
       let extraArgs: string[] = opts?.extraArgs ? [...opts.extraArgs] : [];
       let grokPluginDir: string | null = null;
       if (opts?.library) {
-        if (config.id === "opencode") {
-          env = await stageOpenCodeLibrary(opts.library, env);
+        if (config.id === "opencode" || (!config.custom && config.id === "kilo")) {
+          env = await stageOpenCodeLibrary(opts.library, env, config.id);
+        } else if (!config.custom && (config.id === "factory-droid" || config.id === "minimax-code")) {
+          const staged = await stageAcpPromptFile(opts.library, env, config.id);
+          env = staged.env;
+          extraArgs.push(...staged.args);
         } else if (config.id === "gemini") {
           env = await stageGeminiLibrary(opts.library, env);
         } else if (config.id === "copilot") {
@@ -6306,9 +6557,38 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
     },
     async listNativeSessions(cwd, opts): Promise<NativeSessionSummary[]> {
       if (opts?.signal?.aborted) return [];
-      const env = opts?.env ? { ...options.env, ...opts.env } : options.env;
+      const { env } = await prepareGateway(
+        { env: opts?.env ? { ...options.env, ...opts.env } : options.env, extraArgs: opts?.extraArgs ?? [] },
+        "history",
+        opts?.signal,
+      );
       const limit = opts?.limit ?? 30;
       const scope = opts?.scope ?? "workspace";
+      if (!config.custom && (config.id === "gemini" || config.id === "codebuddy")) {
+        const fromFiles = await listTranscriptSessions(
+          config.id,
+          env,
+          scope === "all" ? null : cwd,
+          limit,
+          opts?.signal,
+        );
+        if (fromFiles.length || opts?.signal?.aborted) return fromFiles;
+      }
+      if (
+        !config.custom &&
+        (config.id === "kilo" || config.id === "minimax-code" || config.id === "cline") &&
+        opts?.queryReadOnlySqlite
+      ) {
+        const sessions = await listSqliteSessions(
+          config.id,
+          env,
+          scope === "all" ? null : cwd,
+          limit,
+          opts.queryReadOnlySqlite,
+          opts.signal,
+        );
+        if (sessions !== null) return sessions;
+      }
       if (config.id === "agy") {
         const diskMatched = await discoverAgyDiskSessions(cwd, env, opts?.extraArgs ?? [], {
           limit,
@@ -6395,7 +6675,7 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         return discover(
           launch.binary,
           "history",
-          { cwd, env: mergedEnv, ...(extraArgs?.length ? { extraArgs } : {}) },
+          { nativeId: ref.nativeId, cwd, env: mergedEnv, ...(extraArgs?.length ? { extraArgs } : {}) },
           (session) => session.readHistory(ref.nativeId),
         );
       }
@@ -6457,7 +6737,12 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
                 ? await discover(
                     launch.binary,
                     "history",
-                    { cwd, env: mergedEnv, ...(opts?.extraArgs?.length ? { extraArgs: opts.extraArgs } : {}) },
+                    {
+                      nativeId: ref.nativeId,
+                      cwd,
+                      env: mergedEnv,
+                      ...(opts?.extraArgs?.length ? { extraArgs: opts.extraArgs } : {}),
+                    },
                     (session) => session.readHistory(ref.nativeId),
                   )
                 : await new AcpSession(
@@ -6483,4 +6768,5 @@ export function createAcpAdapter(config: AcpAgentConfig, options: AdapterOptions
         }
       : {}),
   };
+  return adapter;
 }

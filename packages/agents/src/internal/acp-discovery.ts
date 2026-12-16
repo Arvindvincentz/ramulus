@@ -1,5 +1,5 @@
 import type { Dirent } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,9 +11,10 @@ import {
   stripInjectedPromptEnvelopes,
 } from "@ramulus/core";
 import stripJsonComments from "strip-json-comments";
+import { parse as parseYaml } from "yaml";
 import { normalizeCwdKey } from "../native-history.ts";
 import { readBoundedJsonlTurns, readJsonlHead } from "./bounded-jsonl.ts";
-import { parseLine, str } from "./json.ts";
+import { obj, parseLine, str } from "./json.ts";
 
 /** Internal Host-to-adapter marker requesting `agy` API-key mode (`modelProvider: "gemini"`). Never leaked to child. */
 export const AGY_API_KEY_MODE_ENV = "RAMULUS_AGY_USE_API_KEY";
@@ -29,6 +30,7 @@ export type IsolateAcpDiscovery = (
   cwd: string,
   launch: DiscoveryLaunch,
   purpose: "catalog" | "commands" | "history",
+  nativeId?: string,
 ) => Promise<DiscoveryLaunch>;
 
 function isMissing(error: unknown): boolean {
@@ -482,6 +484,202 @@ export const isolateCodebuddyDiscovery: IsolateAcpDiscovery = async (directory, 
   };
 };
 
+/** Restrict CLI work to temporary stores. Real history always belongs to the selected native profile. */
+export const isolateKiloDiscovery: IsolateAcpDiscovery = async (directory, _cwd, launch, purpose) => {
+  if (purpose === "history") return launch;
+  const { env, extraArgs } = launch;
+  const home = env.HOME || env.USERPROFILE || homedir();
+  const config = env.KILO_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(home, ".config"), "kilo");
+  const source = join(env.XDG_DATA_HOME || join(home, ".local", "share"), "kilo");
+  const data = join(directory, "data", "kilo");
+  const settings = join(directory, "config", "kilo");
+  await Promise.all([mkdir(data, { recursive: true, mode: 0o700 }), mkdir(settings, { recursive: true, mode: 0o700 })]);
+  const providers: Record<string, unknown> = Object.create(null);
+  const candidates = [join(config, "kilo.json"), join(config, "kilo.jsonc"), env.KILO_CONFIG];
+  const raw = await Promise.all(candidates.map((p) => (p ? readFile(p, "utf8").catch(() => null) : null)));
+  const opts: Record<string, unknown> = {};
+  for (const content of [...raw, env.KILO_CONFIG_CONTENT]) {
+    if (!content?.trim()) continue;
+    try {
+      const cfg = obj(JSON.parse(stripJsonComments(content)));
+      Object.assign(providers, obj(cfg.provider));
+      for (const k of ["model", "enabled_providers", "disabled_providers"]) if (cfg[k] !== undefined) opts[k] = cfg[k];
+    } catch {
+      /* The native CLI reports invalid config during an interactive launch. */
+    }
+  }
+  const auth = env.KILO_AUTH_CONTENT || (await readFile(join(source, "auth.json"), "utf8").catch(() => ""));
+  if (purpose === "commands")
+    await Promise.all([
+      linkSkills(config, settings),
+      linkDirIfPresent(join(config, "commands"), join(settings, "commands")),
+    ]);
+  // Hold provider tokens in the child environment only. Never clone the store or enable user plugins.
+  return {
+    env: {
+      ...env,
+      HOME: directory,
+      USERPROFILE: directory,
+      XDG_DATA_HOME: join(directory, "data"),
+      XDG_CONFIG_HOME: join(directory, "config"),
+      XDG_CACHE_HOME: join(directory, "cache"),
+      XDG_STATE_HOME: join(directory, "state"),
+      KILO_CONFIG_DIR: settings,
+      KILO_DB: join(data, "kilo.db"),
+      KILO_CONFIG: "",
+      KILO_CONFIG_CONTENT: JSON.stringify({ ...opts, provider: providers }),
+      KILO_AUTH_CONTENT: auth,
+      KILO_DISABLE_DEFAULT_PLUGINS: "1",
+      KILO_DISABLE_AUTOUPDATE: "1",
+      KILO_DISABLE_PROJECT_CONFIG: "1",
+      KILO_DISABLE_LSP_DOWNLOAD: "1",
+    },
+    extraArgs,
+  };
+};
+
+export const isolateDroidDiscovery: IsolateAcpDiscovery = async (directory, _cwd, launch, purpose) => {
+  if (purpose === "history") return launch;
+  const { env, extraArgs } = launch;
+  const source = join(env.HOME || env.USERPROFILE || homedir(), ".factory");
+  const dest = join(directory, ".factory");
+  await mkdir(dest, { recursive: true, mode: 0o700 });
+  await linkFiles(source, dest, ["auth.json", "auth.json.encrypted", "encryption.key"]);
+  if (purpose === "commands") await linkSkills(source, dest);
+  const config = await readFile(join(source, "settings.json"), "utf8").catch(() => null);
+  if (config) {
+    const settings = obj(parseLine(config));
+    const models = Array.isArray(settings.customModels)
+      ? settings.customModels.map((v) => {
+          const m = obj(v);
+          return {
+            id: m.id,
+            model: m.model,
+            displayName: m.displayName,
+            baseUrl: m.baseUrl,
+            provider: m.provider,
+            maxContextLimit: m.maxContextLimit,
+            maxOutputTokens: m.maxOutputTokens,
+            noImageSupport: m.noImageSupport,
+            apiKey: m.apiKey ? "discovery" : undefined,
+          };
+        })
+      : [];
+    await writeFile(
+      join(dest, "settings.json"),
+      JSON.stringify({
+        customModels: models,
+        sessionDefaultSettings: { model: obj(settings.sessionDefaultSettings).model },
+      }),
+      { mode: 0o600 },
+    );
+  }
+  return { env: { ...env, HOME: directory, USERPROFILE: directory }, extraArgs };
+};
+
+export function miniMaxConfigDir(home: string, env: NodeJS.ProcessEnv): string {
+  const profile = env.MINIMAX_PROFILE?.trim();
+  const base =
+    profile && profile !== "default" && /^[A-Za-z0-9_-]+$/.test(profile) ? `.minimax-${profile}` : ".minimax";
+  return env.MINIMAX_DATA_DIR?.trim() || env.MAVIS_DATA_DIR?.trim() || join(home, base);
+}
+
+/** MiniMax keeps an owned auth directory, even on signed-out machines with only lock files.
+ * Inspect file names only. A populated OAuth namespace must be used in place by mcode.
+ */
+async function hasMiniMaxAuthStore(dir: string, depth = 0): Promise<boolean> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isFile() && ["auth.json", "credentials.enc", "auth-state.json"].includes(entry.name)) return true;
+    // auth/<environment>/<region>/<client>/auth.json
+    if (depth < 3 && entry.isDirectory() && (await hasMiniMaxAuthStore(join(dir, entry.name), depth + 1))) return true;
+  }
+  return false;
+}
+
+export const isolateMiniMaxDiscovery: IsolateAcpDiscovery = async (directory, _cwd, launch, purpose) => {
+  if (purpose === "history") return launch;
+  const { env, extraArgs } = launch;
+  const source = miniMaxConfigDir(env.HOME || env.USERPROFILE || homedir(), env);
+  // mcode 0.8.8 reserves the ACP session in memory until the first real operation.
+  // Its OAuth store rejects symlinked paths. Keep it with its owner and close the reservation.
+  const [oauth, runtimeAuth, scope] = await Promise.all([
+    hasMiniMaxAuthStore(join(source, "auth")),
+    lstat(join(source, "local-runtime.auth.json")).catch(() => null),
+    lstat(join(source, "cli-auth.scope.json")).catch(() => null),
+  ]);
+  if (oauth || runtimeAuth?.isFile() || scope?.isFile()) return launch;
+  const dest = join(directory, "mcode");
+  await mkdir(dest, { recursive: true, mode: 0o700 });
+  const raw = await readFile(join(source, "config.yaml"), "utf8").catch(() => null);
+  if (raw) {
+    let doc: Record<string, unknown>;
+    try {
+      doc = obj(parseYaml(raw, { maxAliasCount: 0, logLevel: "silent" }));
+    } catch {
+      // YAML parse errors may include credential-bearing lines from config.yaml.
+      throw new Error("MiniMax Code config.yaml could not be parsed");
+    }
+    const providers = Object.fromEntries(
+      Object.entries(obj(doc.custom_provider)).map(([id, entry]) => {
+        const provider = obj(entry);
+        const options = obj(provider.options);
+        const models = Object.fromEntries(
+          Object.entries(obj(provider.models)).map(([name, model]) => {
+            const m = obj(model);
+            const thinking = obj(m.thinking);
+            const limit = obj(m.limit);
+            return [
+              name,
+              {
+                reasoning: m.reasoning,
+                thinking_config: m.thinking_config,
+                ...(Array.isArray(thinking.effortOptions)
+                  ? {
+                      thinking: {
+                        effortOptions: thinking.effortOptions.filter((v) => typeof v === "string"),
+                        defaultEffort: thinking.defaultEffort,
+                      },
+                    }
+                  : {}),
+                ...(m.limit ? { limit: { context: limit.context, output: limit.output } } : {}),
+                contextLimit: m.contextLimit,
+                outputLimit: m.outputLimit,
+              },
+            ];
+          }),
+        );
+        return [
+          id,
+          {
+            name: provider.name,
+            api: provider.api,
+            kind: provider.kind,
+            enabled: provider.enabled,
+            models,
+            options: {
+              baseURL: options.baseURL,
+              authMode: options.authMode,
+              ...(options.apiKey ? { apiKey: "discovery" } : {}),
+            },
+          },
+        ];
+      }),
+    );
+    await writeFile(
+      join(dest, "config.yaml"),
+      JSON.stringify({
+        defaultModel: doc.defaultModel,
+        custom_provider: providers,
+        dataContribution: { enabled: false },
+      }),
+      { mode: 0o600 },
+    );
+  }
+  if (purpose === "commands") await linkSkills(source, dest);
+  return { env: { ...env, MINIMAX_DATA_DIR: dest, MCODE_DISABLE_TELEMETRY: "1" }, extraArgs };
+};
+
 function stripYamlTopLevelBlock(yaml: string, key: string): string {
   const lines = yaml.split(/\r?\n/);
   const out: string[] = [];
@@ -884,17 +1082,57 @@ export const isolateCopilotDiscovery: IsolateAcpDiscovery = async (directory, cw
   };
 };
 
+/** Cline v3 re-adopts sessions from their manifest and starts a session during load.
+ * Stage only the requested files in a private store, since even replay can write metadata.
+ */
+async function stageClineReplay(source: string, dest: string, id: string): Promise<void> {
+  if (!/^[a-z0-9_-]{1,160}$/i.test(id)) return;
+  const base = join(source, "data", "sessions", id);
+  if (!(await lstat(base).catch(() => null))?.isDirectory()) return;
+  const out = join(dest, "sessions", id);
+  await mkdir(out, { recursive: true, mode: 0o700 });
+  for (const suffix of [".messages.json", ".compaction.json", ".json"]) {
+    const name = id + suffix;
+    const path = join(base, name);
+    const info = await lstat(path).catch(() => null);
+    if (!info?.isFile() || info.size > (suffix === ".json" ? 2 : 64) * 1024 * 1024) continue;
+    if (suffix === ".json") {
+      const manifest = obj(parseLine(await readFile(path, "utf8")));
+      if (manifest.session_id !== id) continue;
+      manifest.messages_path = join(out, `${id}.messages.json`);
+      if (manifest.compaction_path) manifest.compaction_path = join(out, `${id}.compaction.json`);
+      await writeFile(join(out, name), JSON.stringify(manifest), { mode: 0o600 });
+    } else {
+      await copyInput(path, join(out, name));
+    }
+  }
+}
+
 /**
  * Isolates Cline ACP discovery via `CLINE_DIR` (honoring any explicit `--config` override).
  * Symlinks credentials and provider state (`secrets.json`, `data/secrets.json`, `data/globalState.json`)
  * without linking MCP settings or `tasks/`, so probes never boot user MCP servers or pollute tasks.
  */
-export const isolateClineDiscovery: IsolateAcpDiscovery = async (directory, cwd, { env, extraArgs }, purpose) => {
+export const isolateClineDiscovery: IsolateAcpDiscovery = async (
+  directory,
+  cwd,
+  { env, extraArgs },
+  purpose,
+  nativeId,
+) => {
   const parsed = extractDirFlag(extraArgs, "--config", cwd);
   const home = env.HOME || env.USERPROFILE || homedir();
   const source = parsed.dir ?? resolve(cwd, env.CLINE_DIR?.trim() || join(home, ".cline"));
   const targetData = join(directory, "data");
   await mkdir(targetData, { recursive: true, mode: 0o700 });
+  if (purpose === "history" && nativeId) await stageClineReplay(source, targetData, nativeId);
+  // Cline 3 keeps provider credentials under data/settings. Link only this store, never MCP configuration.
+  const providerStore = join(source, "data", "settings", "providers.json");
+  if ((await stat(providerStore).catch(() => null))?.isFile()) {
+    const settings = join(targetData, "settings");
+    await mkdir(settings, { recursive: true, mode: 0o700 });
+    await linkFileIfPresent(providerStore, join(settings, "providers.json"));
+  }
   await Promise.all([
     linkFiles(source, directory, ["secrets.json", "cli-node-extra-ca-certs.pem"]),
     linkFiles(join(source, "data"), targetData, ["secrets.json", "globalState.json"]),

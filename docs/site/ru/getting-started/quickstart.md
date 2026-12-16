@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## Что дальше
 
 - Узнайте, как взаимодействуют Host, Project, Workspace, Worktree и Agent, в разделе [Базовые концепции и рабочая модель](work-model.md).
-- Изучите все 18 встроенных адаптеров и пользовательские ACP в разделе [Обзор внешних Agent](../agents/overview.md).
+- Изучите все 21 встроенных адаптеров и пользовательские ACP в разделе [Обзор внешних Agent](../agents/overview.md).
 - Подключите телефон или другой ноутбук по инструкции [Мульти-Host и собственный Relay](../guides/multi-host-and-relay.md).

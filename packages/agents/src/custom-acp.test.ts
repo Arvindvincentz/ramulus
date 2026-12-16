@@ -478,12 +478,12 @@ describe("Custom ACP Agent factory & handshake tester", () => {
     expect(adapter.id).toBe("my-custom-acp");
     expect(adapter.capabilities().permissionModes).toEqual(["read-only", "ask", "auto", "full"]);
 
-    // Restricting permissions.nativeModes or permissions.modes reflects honestly in capabilities() while always supporting read-only.
+    // Without a native read-only or ask mode the server cannot enforce a read-only launch.
     const autoOnlyAdapter = createCustomAcpAdapter(
       CustomAcpAgent.parse({ ...sampleDef, permissions: { nativeModes: ["auto"] } }),
       { env: process.env },
     );
-    expect(autoOnlyAdapter.capabilities().permissionModes).toEqual(["read-only", "auto"]);
+    expect(autoOnlyAdapter.capabilities().permissionModes).toEqual(["auto"]);
 
     const askFullAdapter = createCustomAcpAdapter(
       CustomAcpAgent.parse({ ...sampleDef, permissions: { modes: { ask: "manual", full: "yolo" } } }),
@@ -495,7 +495,7 @@ describe("Custom ACP Agent factory & handshake tester", () => {
       CustomAcpAgent.parse({ ...sampleDef, permissions: { nativeModes: ["auto"], launchArgs: { full: ["--yolo"] } } }),
       { env: process.env },
     );
-    expect(launchPlusNativeAdapter.capabilities().permissionModes).toEqual(["read-only", "auto", "full"]);
+    expect(launchPlusNativeAdapter.capabilities().permissionModes).toEqual(["auto", "full"]);
   });
 
   it("reports unavailable discovery when a custom Agent cannot clean up a catalog session", async () => {
@@ -893,13 +893,36 @@ describe("Official ACP Registry client & secure archive installer", () => {
       npx: { package: "@org/agent@1.0.0", args: ["--acp"], env: {} },
     };
     expect(resolveAcpBinaryTarget(dist, "darwin", "arm64")?.platformKey).toBe("darwin-aarch64");
-    expect(supportedAcpChannels(dist, "darwin", "arm64")).toEqual(["binary", "npx"]);
-    expect(preferredAcpChannel(dist, { platform: "darwin", arch: "arm64" })).toBe("binary");
+    expect(supportedAcpChannels(dist, "darwin", "arm64")).toEqual(["npx"]);
+    expect(preferredAcpChannel(dist, { platform: "darwin", arch: "arm64" })).toBe("npx");
+    const signed = {
+      ...dist,
+      binary: { "darwin-aarch64": { ...dist.binary["darwin-aarch64"], sha256: "a".repeat(64) } },
+    };
+    expect(preferredAcpChannel(signed, { platform: "darwin", arch: "arm64" })).toBe("binary");
     expect(preferredAcpChannel(dist, { platform: "linux", arch: "x64" })).toBe("npx");
 
     const taken = new Set(["qwen-code", "codex"]);
     expect(slugifyCustomAcpId("Qwen Code", taken)).toBe("qwen-code-2");
     expect(slugifyCustomAcpId("123 Agent!!", taken)).toBe("acp-123-agent");
+  });
+
+  it("declines a missing or malformed platform checksum before download", async () => {
+    const dir = await makeTempDir("acp-unverified-");
+    let requests = 0;
+    for (const sha256 of [undefined, "", "f".repeat(63), "z".repeat(64)]) {
+      await expect(
+        installAcpRegistryBinary({
+          target: { archive: "https://example.com/agent.zip", cmd: "./agent", args: [], env: {}, sha256 },
+          installDir: join(dir, "agent"),
+          fetchImpl: async () => {
+            requests++;
+            return new Response("invalid");
+          },
+        }),
+      ).rejects.toThrow(/SHA-256/);
+    }
+    expect(requests).toBe(0);
   });
 
   it("parses valid entries, skips malformed entries, and blocks non-HTTPS/private URLs", async () => {
@@ -998,6 +1021,7 @@ exit 0
       installAcpRegistryBinary({
         target: {
           archive: "https://example.com/releases/agent.zip",
+          sha256: createHash("sha256").update(Buffer.from("PK\x03\x04fake")).digest("hex"),
           cmd: "./bin/my-acp",
           args: ["acp"],
           env: {},

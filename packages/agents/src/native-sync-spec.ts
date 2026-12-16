@@ -1,9 +1,10 @@
-// Declarative Host Native Sync specifications for all 18 supported external Agents.
+// Declarative Host Native Sync specifications for all supported external Agents.
 // Used both by read-only Native Inventory scanning and Opt-in Host Native Sync.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import type { ExecutorId, LibrarySyncKind } from "@ramulus/core";
+import { miniMaxConfigDir } from "./internal/acp-discovery.ts";
 
 export type NativeMcpFormat =
   | "claude"
@@ -109,6 +110,11 @@ export interface NativeSyncTargetSpec {
 /** Environment variables that redirect native Agent config roots away from `$HOME`. */
 export const NATIVE_SYNC_PATH_ENV_VARS = [
   "XDG_CONFIG_HOME",
+  "MINIMAX_DATA_DIR",
+  "MAVIS_DATA_DIR",
+  "MINIMAX_PROFILE",
+  "KILO_CONFIG",
+  "KILO_CONFIG_DIR",
   "CLAUDE_CONFIG_DIR",
   "CODEX_HOME",
   "GEMINI_CLI_HOME",
@@ -204,6 +210,9 @@ function codebuddyDir(home: string, env: NodeJS.ProcessEnv): string {
   return env.CODEBUDDY_CONFIG_DIR?.trim() || join(home, ".codebuddy");
 }
 
+function kiloDir(home: string, env: NodeJS.ProcessEnv) {
+  return env.KILO_CONFIG_DIR?.trim() || join(xdgConfig(home, env), "kilo");
+}
 function hermesDir(home: string, env: NodeJS.ProcessEnv): string {
   return env.HERMES_HOME?.trim() || join(home, ".hermes");
 }
@@ -888,6 +897,99 @@ export const NATIVE_SYNC_SPECS: readonly NativeSyncTargetSpec[] = [
         skillsDirs: [".codebuddy/skills", ".agents/skills"],
         subagentsDirs: [".codebuddy/agents"],
       },
+    },
+  },
+  {
+    executor: "kilo",
+    supportedKinds: ["instruction", "mcp", "skill", "profile"],
+    configRoot: kiloDir,
+    binaryNames: ["kilo", "kilocode"],
+    instructionsFile: (home, env) => join(kiloDir(home, env), "AGENTS.md"),
+    readsSharedSkillsDir: true,
+    skillsDir: (home, env) => join(kiloDir(home, env), "skills"),
+    mcp: {
+      path: (home, env) => env.KILO_CONFIG?.trim() || join(kiloDir(home, env), "kilo.json"),
+      format: "opencode",
+      supportsSse: true,
+      supportsHttp: true,
+      supportsDisabledTools: true,
+      supportsStartupTimeout: false,
+      supportsEnvPlaceholder: true,
+    },
+    subagents: {
+      dir: (home, env) => join(kiloDir(home, env), "agents"),
+      format: "opencode-md",
+      ext: ".md",
+      reservedNames: ["code", "plan", "ask", "debug", "orchestrator", "general", "explore"],
+    },
+    project: {
+      // Shared AGENTS.md is discovery-only. Keep executor-specific addenda in the per-session launch.
+      mcp: { path: "kilo.json", format: "opencode" },
+      skillsDir: ".kilo/skills",
+      readsSharedProjectSkills: true,
+      subagents: { dir: ".kilo/agents", format: "opencode-md", ext: ".md" },
+      ownFiles: {
+        instructions: ["AGENTS.md"],
+        mcp: ["kilo.json", "kilo.jsonc"],
+        skillsDirs: [".kilo/skills", ".agents/skills"],
+        subagentsDirs: [".kilo/agents"],
+      },
+    },
+  },
+  {
+    executor: "factory-droid",
+    configRoot: (home) => join(home, ".factory"),
+    binaryNames: ["droid"],
+    supportedKinds: ["instruction", "skill", "mcp", "hook"],
+    instructionsFile: (home) => join(home, ".factory", "AGENTS.md"),
+    skillsDir: (home) => join(home, ".factory", "skills"),
+    mcp: {
+      path: (home) => join(home, ".factory", "mcp.json"),
+      format: "standard",
+      supportsHttp: true,
+      supportsSse: false,
+      supportsDisabledTools: false,
+      supportsStartupTimeout: false,
+      supportsEnvPlaceholder: true,
+    },
+    hooks: { path: (home) => join(home, ".factory", "settings.json"), format: "claude" },
+    project: {
+      // Shared AGENTS.md is discovery-only. Keep executor-specific addenda in the per-session launch.
+      skillsDir: ".factory/skills",
+      mcp: { path: ".factory/mcp.json", format: "standard" },
+      hooks: { path: ".factory/settings.json", format: "claude" },
+      ownFiles: {
+        instructions: ["AGENTS.md"],
+        skillsDirs: [".factory/skills"],
+        mcp: [".factory/mcp.json"],
+        hooks: [".factory/settings.json"],
+        subagentsDirs: [".factory/droids"],
+      },
+    },
+  },
+  {
+    executor: "minimax-code",
+    configRoot: miniMaxConfigDir,
+    binaryNames: ["mcode"],
+    readsSharedSkillsDir: true,
+    supportedKinds: ["instruction", "skill", "mcp"],
+    instructionsFile: (home, env) => join(miniMaxConfigDir(home, env), "AGENTS.md"),
+    skillsDir: (home, env) => join(miniMaxConfigDir(home, env), "skills"),
+    mcp: {
+      path: (home, env) => join(miniMaxConfigDir(home, env), "mcp.json"),
+      format: "standard",
+      supportsHttp: true,
+      supportsSse: true,
+      supportsDisabledTools: false,
+      supportsStartupTimeout: false,
+      supportsEnvPlaceholder: false,
+    },
+    project: {
+      // Shared AGENTS.md is discovery-only. Keep executor-specific addenda in the per-session launch.
+      skillsDir: ".agents/skills",
+      readsSharedProjectSkills: true,
+      mcp: { path: ".mcp.json", format: "standard" },
+      ownFiles: { instructions: ["AGENTS.md"], skillsDirs: [".agents/skills", ".claude/skills"], mcp: [".mcp.json"] },
     },
   },
   {

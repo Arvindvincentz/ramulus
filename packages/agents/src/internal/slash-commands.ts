@@ -386,7 +386,7 @@ export function parseAcpCommandsWithSkills(executorId: string, rawCommands: unkn
   return { commands, discoveredSkills };
 }
 
-/** Parse ACP `available_commands_update.availableCommands[]` across all 15 built-in ACP Agents + Custom ACP. */
+/** Parse ACP `available_commands_update.availableCommands[]` across all 18 built-in ACP Agents + Custom ACP. */
 export function parseAcpCommands(executorId: string, rawCommands: unknown): SlashCommand[] {
   return parseAcpCommandsWithSkills(executorId, rawCommands).commands;
 }

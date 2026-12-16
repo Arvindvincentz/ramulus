@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## 下一步
 
 - 前往 [核心概念與工作模型](work-model.md) 了解 Host、Project、Workspace、Worktree 與 Agent 如何協同運作。
-- 前往 [18+ 內建外部 Agent](../agents/overview.md) 探索全部 18 個內建轉接器與 Custom ACP。
+- 前往 [21+ 內建外部 Agent](../agents/overview.md) 探索全部 21 個內建轉接器與 Custom ACP。
 - 前往 [多 Host、行動裝置配對與自架 Relay](../guides/multi-host-and-relay.md) 配對你的手機或另一台筆電。

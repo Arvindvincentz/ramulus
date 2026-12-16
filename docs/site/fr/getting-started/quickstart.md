@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## Étapes suivantes
 
 - Découvrez comment Hosts, Projects, Workspaces, Worktrees et Agents s'articulent dans [Concepts clés et modèle de travail](work-model.md).
-- Explorez les 18 adaptateurs intégrés et Custom ACP dans [Vue d'ensemble des Agents externes](../agents/overview.md).
+- Explorez les 21 adaptateurs intégrés et Custom ACP dans [Vue d'ensemble des Agents externes](../agents/overview.md).
 - Appairez votre téléphone ou un autre ordinateur dans [Multi-Host et Relay auto-hébergé](../guides/multi-host-and-relay.md).

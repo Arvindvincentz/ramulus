@@ -1535,13 +1535,21 @@
   color: var(--brand-accent);
 }
 .auth-gw-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
   gap: 8px;
+}
+@media (max-height: 720px) {
+  .auth-gw-quick {
+    padding: 8px 12px;
+    gap: 6px;
+  }
 }
 .auth-gw-chip {
   appearance: none;
   display: inline-flex;
+  min-width: 0;
+  justify-content: space-between;
   align-items: center;
   gap: 8px;
   padding: 7px 11px;
@@ -1576,6 +1584,12 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
+}
+.auth-gw-chip-main b,
+.auth-gw-chip-main small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .auth-gw-chip-main b {
   font-size: var(--text-meta);

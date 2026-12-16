@@ -241,6 +241,9 @@ export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
         resolve(userHome, ".bun", "bin"),
         resolve(userHome, ".cargo", "bin"),
         resolve(userHome, ".opencode", "bin"),
+        resolve(userHome, ".kilo", "bin"),
+        resolve(userHome, ".factory", "bin"),
+        resolve(userHome, ".minimax-code", "bin"),
         resolve(userHome, ".grok", "bin"),
         resolve(userHome, ".kimi-code", "bin"),
         resolve(userHome, ".kimi", "bin"),
@@ -257,6 +260,9 @@ export function collectExtraUserBinDirs(env: NodeJS.ProcessEnv): string[] {
       dirs.push(
         resolve(userHome, ".local", "bin"),
         resolve(userHome, ".opencode", "bin"),
+        resolve(userHome, ".kilo", "bin"),
+        resolve(userHome, ".factory", "bin"),
+        resolve(userHome, ".minimax-code", "bin"),
         resolve(userHome, ".grok", "bin"),
         resolve(userHome, ".pi", "agent", "bin"),
         resolve(userHome, ".kimi-code", "bin"),
@@ -595,7 +601,11 @@ export function spawnAgentProcess(
   options: { env: NodeJS.ProcessEnv; cwd?: string },
   input: boolean,
 ): AgentCommand {
-  const env = stripHostInternalEnv(sanitizeChildTempEnv(options.env));
+  // Gateway markers are adapter inputs. Even --version must not inherit a gateway credential.
+  const env = { ...stripHostInternalEnv(sanitizeChildTempEnv(options.env)) };
+  delete env.RAMULUS_MAGPIE_ACP_URL;
+  delete env.RAMULUS_MAGPIE_ACP_BINDING;
+  delete env.RAMULUS_MAGPIE_API_KEY;
   if (sessionLauncher) {
     return sessionLauncher({
       binary,

@@ -1,11 +1,11 @@
 ---
-title: 18+ 組み込み外部 Agent
-description: Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI およびその他 12 種類の ACP v1 コーディング Agent とのネイティブかつ低侵襲な統合ガイドです。
+title: 21+ 組み込み外部 Agent
+description: Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI およびその他 15 種類の ACP v1 コーディング Agent とのネイティブかつ低侵襲な統合ガイドです。
 section: agents
 order: 1
 ---
 
-# 18+ 組み込み外部 Agent
+# 21+ 組み込み外部 Agent
 
 [English](../../en/agents/overview.md)
 
@@ -33,6 +33,11 @@ Ramulusは外部コーディングAgentをファーストクラスの存在と�
 | `devin` | **Devin** | ACP v1 | `devin acp` | ファミリー別Effortと速度ティア（`standard`/`fast`/`ultrafast`）の並列導出、`smart`/`bypass`モード |
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | 隔離`--config-dir`検出、モデル別Effort対応、ネイティブ`fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | `DSH_PERMISSION_MODE`マッピング、インラインEffort検出、Skillルーター対応 |
+| `kilo` | **Kilo** | ACP v1 | `kilo acp` | 読み取りツールの許可リストとネイティブ分岐 |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Magpie 利用時も Factory アカウントが必要 |
+| `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | リージョン別ログイン。対応環境ではターン中の追加指示と目標状態も利用可能 |
+
+ローカルの Magpie モデル一覧を使うには、ログインウィザードで Magpie を選ぶか、`pnpm ramulus agents login <executor> --method magpie_gateway` を実行します。Kilo はゲートウェイキーに対応します。Factory Droid と MiniMax Code には Host 上のキー不要なローカルゲートウェイが必要です。
 
 ## 異なるプロトコルを横断する統一コントロール
 

@@ -1,6 +1,6 @@
 ---
 title: Ramulus 簡介
-description: 本機優先的 AI Agent 協同工作台：原生連接、編排並管理 18+ 外部程式開發 Agent，跨桌面版、Web/H5、行動版與 CLI 統一協作。
+description: 本機優先的 AI Agent 協同工作台：原生連接、編排並管理 21+ 外部程式開發 Agent，跨桌面版、Web/H5、行動版與 CLI 統一協作。
 section: getting-started
 order: 1
 ---
@@ -15,7 +15,7 @@ order: 1
 
 ## 為什麼選擇 Ramulus
 
-- **原生、低侵入的外部 Agent 整合** — 內建 **18 個主流外部 Agent 的一等公民轉接器**（Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI、Grok Build、GitHub Copilot CLI、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Cline、Oh My Pi、Goose、Devin、Qoder 與 DeepSeek Harness），並支援 **Custom ACP Agents** 與官方 **ACP Registry**。除非你明確啟用 Native Sync，否則 Ramulus 絕不會改動 `~/.claude`、`~/.codex` 或你的程式碼儲存庫。
+- **原生、低侵入的外部 Agent 整合** — 內建 **21 個主流外部 Agent 的一等公民轉接器**（Codex、Claude Code、Antigravity、Pi、OpenCode、Gemini CLI、Grok Build、GitHub Copilot CLI、Kiro、Kimi Code、CodeBuddy、Hermes Agent、Cline、Oh My Pi、Goose、Devin、Qoder 與 DeepSeek Harness），並支援 **Custom ACP Agents** 與官方 **ACP Registry**。除非你明確啟用 Native Sync，否則 Ramulus 絕不會改動 `~/.claude`、`~/.codex` 或你的程式碼儲存庫。
 - **單一 Host 權威，四端統一介面** — Electron 桌面版、Capacitor iOS/Android 行動版、Vite PWA Web/H5 與 `ramulus` CLI 全部透過同一套強型別 `@ramulus/client` SDK，經由 HTTP 與 Server-Sent Events（SSE）與 **Host** 通訊。
 - **真正的多 Agent 編排，而不只是聊天分頁** — 以 `Project → Workspace / Worktree → Agent` 組織工作，支援遞迴派生子 Agent 與 DAG 任務相依圖、透過 Coordination Graph 視覺化相依拓樸、原生或攜帶上下文分岔（Fork）對話，以及使用 Plans 排程無人值守的自動化執行。
 - **內建瀏覽器與原生桌面執行介面** — 透過 **Ramulus Browser**（`@eN` 快照、Co-Pilot、行動版畫布接管）檢視並自動化操作 Web 應用程式；透過 MIT 授權的 Rust 原生驅動程式 **Ramulus Computer** 操作現有視窗和顯示器。
@@ -27,7 +27,7 @@ order: 1
 | --- | --- |
 | 下載安裝程式、透過 npm 啟動或從原始碼執行 | [快速開始](getting-started/quickstart.md) |
 | 了解 Host、Project、Workspace、Worktree 與 Agent | [核心概念與工作模型](getting-started/work-model.md) |
-| 連接 Claude Code、Codex、OpenCode 或自訂 ACP | [18+ 內建外部 Agent](agents/overview.md) |
+| 連接 Claude Code、Codex、OpenCode 或自訂 ACP | [21+ 內建外部 Agent](agents/overview.md) |
 | 在多層級疊層 Git Worktree 中平行執行多個 Agent | [Workbench、多窗格分割與 Git Worktree](guides/workbench-and-worktrees.md) |
 | 編排多 Agent DAG、分岔對話與上下文引用包 | [多 Agent 編排與對話分岔](guides/orchestration.md) |
 | 配對手機或部署自架端到端加密 Relay | [多 Host、行動裝置配對與自架 Relay](guides/multi-host-and-relay.md) |

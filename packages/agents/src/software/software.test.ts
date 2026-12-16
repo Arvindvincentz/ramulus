@@ -40,8 +40,8 @@ async function makeTempDir() {
 }
 
 describe("agent manifest, provenance, redaction and mentions", () => {
-  it("declares complete manifests for all 18 external agents without exposing disconnected built-in ramulus", () => {
-    expect(AGENT_MANIFESTS.length).toBe(18);
+  it("declares complete manifests for all built-in external agents without exposing disconnected built-in ramulus", () => {
+    expect(AGENT_MANIFESTS).toHaveLength(21);
     expect(getAgentManifest("codex")?.profile.envVar).toBe("CODEX_HOME");
     expect(getAgentManifest("claude")?.profile.envVar).toBe("CLAUDE_CONFIG_DIR");
     expect(getAgentManifest("gemini")?.profile.envVar).toBe("GEMINI_CLI_HOME");
@@ -526,7 +526,7 @@ exec sleep 30
   });
 
   it("aligns registry manifests and native-sync-spec across hermes, kiro, kimi, codebuddy, agy, copilot, qoder, devin, omp, and dsh", () => {
-    expect(NATIVE_SYNC_SPECS).toHaveLength(18);
+    expect(NATIVE_SYNC_SPECS.map((spec) => spec.executor).sort()).toEqual(AGENT_MANIFESTS.map(({ id }) => id).sort());
     expect(NATIVE_SYNC_PATH_ENV_VARS).toContain("GEMINI_CLI_HOME");
     expect(NATIVE_SYNC_PATH_ENV_VARS).toContain("ANTIGRAVITY_APP_DATA_DIR");
 

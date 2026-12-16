@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+`EXECUTOR_DISPLAY_ORDER` 包含 `kilo`、`factory-droid` 和 `minimax-code`。`AgentCapabilities.readOnlyEnforcement` 描述适配器如何约束只读任务，缺失时视为未知。`AuthSessionView.requiresLogin` 表示保存网关后仍需登录原生账号。自定义 ACP 可选择启用 `isolateHome`。可选字段 `HostCredential.gatewayAuth` 区分匿名目录、网关密钥和 Agent 密钥，不暴露密钥内容。旧记录可以缺少这些字段。
+
 `question.requested` 和会话问题通过可选的 `QuestionMode` 区分阻塞式原生请求（默认）、`non_blocking` 非阻塞请求和 `message` 消息回复。消息回复由 Host 通过 `replyTo` 绑定原生会话。三者共用仅限人工操作的 `agent.answer` 命令。
 
 问题和阻塞式问题预览通过 `skipPolicy` 声明可跳过整组（`request`），或同时支持整组和逐题跳过（`individual`）。省略时保留原行为。`answers: null` 表示明确跳过整组，空对象仍表示提交空表单。部分作答时，`[]` 表示明确跳过该题。整组跳过在历史中记录为 `status: "cancelled"` 和 `skipped: true`，部分跳过则保留在答案映射中。

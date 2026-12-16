@@ -23,6 +23,9 @@ export const EXECUTOR_DISPLAY_ORDER = [
   "devin",
   "qoder",
   "deepseek-harness",
+  "kilo",
+  "factory-droid",
+  "minimax-code",
 ] as const;
 
 const EXECUTOR_ORDER_RANK = new Map<string, number>(EXECUTOR_DISPLAY_ORDER.map((id, index) => [id, index]));

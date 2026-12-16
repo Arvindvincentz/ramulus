@@ -6,7 +6,7 @@ Ramulus 通过**引导优先（Guidance-First）、零安装、零侵入的 Skil
 
 ## 核心设计原则
 
-1. **内置 `ramulus-env` 零污染隔离，与用户 Library 资产的所见即所得（WYSIWYG）原生管家并行。** Ramulus 内置系统技能（`ramulus-env`）、子代理暂存与 CLI shim 始终隔离在 Host 私有会话目录（`<dataDir>/library/agents/<agentId>/...`），通过子进程参数与环境变量注入，绝不污染用户仓库或全局主目录。面向用户自有 **Library 资产**（技能、MCP、指令、Hooks、子 Agent 与插件包），**宿主机原生配置同步**（默认开启 `nativeSync.enabled: true`、`projectSync: true`）提供零阻力的所见即所得本机原生管家体验：自动发现全部 18 个内置外部 Agent，提供写前滚动备份、所有权账本、冲突保护（含复制模式 `takeEdits` 反向拉回修改与 `~/.agents/skills` 共享去重）、可逆技能纳管（交由 Ramulus 管理 / 删除时放回原处）、完整目录技能存储（保留 `scripts/`、`code.js` 与二进制资源），以及自动跟随兄弟 Git Worktree 并仅写入 `<gitCommonDir>/info/exclude`（绝不改动 `.gitignore`）的工作区项目同步。所有原生同步、存量盘点、插件包、项目同步、技能文件读写与库设置接口均严格限定为本机操作员专属（`Ramulus-Agent` 恒返回 `403`）。
+1. **内置 `ramulus-env` 零污染隔离，与用户 Library 资产的所见即所得（WYSIWYG）原生管家并行。** Ramulus 内置系统技能（`ramulus-env`）、子代理暂存与 CLI shim 始终隔离在 Host 私有会话目录（`<dataDir>/library/agents/<agentId>/...`），通过子进程参数与环境变量注入，绝不污染用户仓库或全局主目录。面向用户自有 **Library 资产**（技能、MCP、指令、Hooks、子 Agent 与插件包），**宿主机原生配置同步**（默认开启 `nativeSync.enabled: true`、`projectSync: true`）提供零阻力的所见即所得本机原生管家体验：自动发现全部 21 个内置外部 Agent，提供写前滚动备份、所有权账本、冲突保护（含复制模式 `takeEdits` 反向拉回修改与 `~/.agents/skills` 共享去重）、可逆技能纳管（交由 Ramulus 管理 / 删除时放回原处）、完整目录技能存储（保留 `scripts/`、`code.js` 与二进制资源），以及自动跟随兄弟 Git Worktree 并仅写入 `<gitCommonDir>/info/exclude`（绝不改动 `.gitignore`）的工作区项目同步。所有原生同步、存量盘点、插件包、项目同步、技能文件读写与库设置接口均严格限定为本机操作员专属（`Ramulus-Agent` 恒返回 `403`）。
 2. **引导优先的环境注入与零安装 `ramulus-env` 系统 Skill 路由。** 在 Ramulus 中拉起的每个 Agent 开箱即具备环境感知能力：Host 注入紧凑、按场景定制的 **L0 环境引导头**（携带零 I/O 的实时工作区/仓库/资产事实），并在 Host 私有目录自动物化零安装的 **`ramulus-env` 系统 Skill 路由器**，将全部通用内置 Ramulus 能力 Skill 折叠为单个顶层索引 Skill（无论内置目录如何增长，顶层提示词开销恒为 `O(1)`）。`ramulus-env` 与用户工作区 Library 的可选 `ramulus-skills` 路由器彻底隔离，确保内置能力绝不挤占用户技能的描述预算（如 Codex 1024 字节上限），也不污染 `/` 斜杠命令面板。
 3. **用引导区分启动场景，而非隐藏 Skill 或堆砌能力高墙。** 所有启动场景（`default`、`spec`、`orchestration`、`browser`、`computer`、`computer_live`、`companion`）共享同一套环境与技能发现底座，仅通过简洁的场景引导与关注指针区分工作重心。新增任何 Ramulus 产品能力都不需要再造能力隐藏门控、`ELEVATED_CAPS` 开关或让用户手动安装 Skill。
 4. **最小硬红线拦截与 Host 唯一权威。** 加载 Skill 不授予任何权限。所有操作均经 `ramulus` CLI -> `@ramulus/client` -> Host HTTP/SSE API 执行，并受短生命周期内存 `Ramulus-Agent` 会话令牌约束，实时访问权限直接由 Agent 记录（`permissionMode`：`read-only` | `ask` | `auto` | `full`、`allowedPeerHostIds` 与可选 `scopeFence`：`spec`）派生，不再维护独立的 `agent_grants` 表或 `GrantPreset` 层。Host 拦截严格收口于真正的安全、隔离、治理与防失控红线，而默认交互式工作区会话（`ask` / `auto` / `full`）在日常 Ramulus 领域内保持全能力开放，避免引导词与运行时权限互相打架。
@@ -54,7 +54,7 @@ Suite 内嵌的只读 `templates/`（如示例 `AGENTS.md`）仅供用户显式�
 
 向 Agent 开放任何新的 Ramulus 产品能力或特色工作流时，严格遵循同一两步契约：
 
-1. **在 `builtins/skills/<feature>/SKILL.md` 编写自包含 Skill**（明确触发 `description`、精炼 L1 工作流与 CLI/API 契约，以及可选的 `references/*.md` L2 深度参考），并通过 `@ramulus/profile` 包校验。新 Skill 会自动进入 `ramulus-env` 并覆盖全部 19 个内置执行器（18 个内置外部 Agent + 内置 `ramulus` 引擎）与 Custom ACP Agent，零新增顶层提示词开销、零用户安装成本。
+1. **在 `builtins/skills/<feature>/SKILL.md` 编写自包含 Skill**（明确触发 `description`、精炼 L1 工作流与 CLI/API 契约，以及可选的 `references/*.md` L2 深度参考），并通过 `@ramulus/profile` 包校验。新 Skill 会自动进入 `ramulus-env` 并覆盖全部 21 个外部 Agent 适配器与 Custom ACP Agent，零新增顶层提示词开销、零用户安装成本。
 2. **仅当该能力拥有独立 UI 启动入口时**，在 `packages/profile/src/resolver.ts` 补充 2–3 行场景引导（并在对应 Host 启动点传入 `guidanceScenario` 与 `envContext`）。
 
 **严禁**为了控制 Agent 对内置特性的感知而引入能力隐藏门控、`ELEVATED_CAPS` 开关、伪造权限绕路或要求用户手动安装内置 Skill。

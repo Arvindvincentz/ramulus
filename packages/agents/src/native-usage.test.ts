@@ -383,9 +383,13 @@ describe("native-usage", () => {
       },
     });
 
-    // Verify all 9 sources discovered
-    expect(result.sources).toHaveLength(9);
-    expect(result.sources.every((s) => s.available)).toBe(true);
+    expect(result.sources).toHaveLength(13);
+    expect(result.sources.filter((s) => !s.available).map((s) => s.source)).toEqual([
+      "kilo",
+      "minimax-code",
+      "factory-droid",
+      "codebuddy",
+    ]);
 
     const bySource = (src: string) => result.records.filter((r) => r.source === src);
     // Claude deduped to 1 message with final outputTokens = 240 and normalized input = 5500

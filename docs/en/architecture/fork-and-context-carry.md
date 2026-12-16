@@ -2,7 +2,7 @@
 
 [简体中文](../../zh-CN/architecture/fork-and-context-carry.md) · [Documentation](../index.md) · [Architecture](../../../ARCHITECTURE.md) · [Product design](../../../DESIGN.md) · [Native capabilities](native-capabilities.md)
 
-This document defines Ramulus's unified architecture for **Conversation Fork** and **Copy Context** across **all 19 built-in executors + Custom ACP** (the built-in engine, all 18 built-in external Agents, and user-registered Custom ACP Agents). All core protocol conclusions below were empirically verified in isolated local environments against the real installed binaries.
+This document describes conversation forks and context copying for the 21 external Agent adapters and Custom ACP. The disconnected built-in engine is documented separately for maintainers.
 
 It establishes three core goals:
 
@@ -80,31 +80,33 @@ Given source Agent `src`, target executor `targetExecutor` (default `src.executo
 
 ---
 
-## 3. Complete 19-Executor (+ Custom ACP) Fork Integration Matrix (Empirically Verified)
+## 3. Fork support for 21 external Agents and Custom ACP
 
-Capabilities below were verified against locally installed CLI binaries, live ACP `initialize` handshakes, and isolated local-mock protocol tests for Codex, Claude Code, Pi and ACP. Re-verify when upstream versions change.
+The matrix records version-specific protocol checks and distinguishes native operations from advertised capabilities. The Host checks the installed runtime before choosing a strategy.
 
 | # | Executor (`id`) | Protocol | Verified Version | Head Native Fork | Turn-Level Native Fork | Empirical Findings & Fallback |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Ramulus Built-in** (`ramulus`) | Built-in Direct | builtin | ✅ `native_head` (JSONL copy) | ✅ `native_turn` (JSONL truncate by `turnIndex`) | `context_carry` on 0-turn or missing store |
-| 2 | **Codex** (`codex`) | `app-server` JSON-RPC | 0.174.0 | ✅ `native_head` (`thread/fork`) | ✅ `native_turn` (`thread/fork` + `lastTurnId`) | **Verified**: `thread/fork(lastTurnId, excludeTurns:true)` persists immediately and resumes cleanly after process close excluding later turns; 0-turn thread returns `no rollout` |
-| 3 | **Claude Code** (`claude`) | `stream-json` | 2.1.337 | ✅ `native_deferred` (`--resume --fork-session --resume-session-at --session-id`) | ✅ `native_deferred` + `native_turn` (`--resume-session-at <assistantUuid>`) | **Verified**: Official SDK flag combo truncates cleanly to exact `assistant` UUID, writes independent `<forkId>.jsonl` on first turn, leaves parent `.jsonl` byte-identical, immune to parent drift |
-| 4 | **Pi** (`pi`) | `--mode rpc` | 1.8.0 | ✅ `native_head` (RPC `clone`) | ✅ `native_turn` (RPC `fork(nextTurn.entryId)`) | **Verified**: Both `clone` and `fork` persist immediately and resume after restart; `fork(entryId)` cuts **before** that `user` entry, so keeping turn `k` passes turn `k+1`'s user `entryId` |
-| 5 | **OpenCode** (`opencode`) | ACP | 2.3.2 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | **Verified**: Advertises `sessionCapabilities.fork: {}`; empty session fails with `Cannot fork empty session` (guarded by `completedTurns > 0`) |
-| 6 | **Qoder** (`qoder`) | ACP | 1.1.106 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` |
-| 7 | **Oh My Pi** (`omp`) | ACP | 19.4.4 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | **Verified**: `session/fork` persists immediately and resumes across restarts; **requires decoupling probe from `modelCatalog`** |
-| 8 | **Antigravity** (`agy`) | ACP | 1.5.25 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` (added in 1.5.25) |
-| 9 | **Kimi Code** (`kimi`) | ACP | 2.8.1 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` |
-| 10 | **Hermes Agent** (`hermes`) | ACP | 0.23.6 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` |
-| 11 | **Gemini CLI** (`gemini`) | ACP | 0.72.0 | ⛔ No `sessionCapabilities.fork` | ⛔ Unsupported | `context_carry`; auto-upgrades if upstream adds ACP `session/fork` |
-| 12 | **GitHub Copilot CLI** (`copilot`) | ACP | 1.0.121 | ⛔ Only `close`/`list` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 13 | **Cline** (`cline`) | ACP | 3.0.76 | ⛔ `sessionCapabilities` null | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 14 | **Grok Build** (`grok`) | ACP | 1.0.97 | ⛔ `list` / `resume` / `close` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 15 | **Goose** (`goose`) | ACP | 1.61.1 | ⛔ Only `list`/`delete`/`close` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 16 | **DeepSeek Harness** (`deepseek-harness`) | ACP | 0.2.2-rc.5 | ⛔ Only `close`/`list`/`resume` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 17 | **Devin** (`devin`) | ACP | 3000.15.14 | ⛔ Only `list`/`delete`/`additionalDirectories`/`close` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 18 | **Kiro** (`kiro`) | ACP | 3.5.0 | ⛔ No `sessionCapabilities.fork` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
-| 19 | **CodeBuddy** (`codebuddy`) | ACP | 2.189.0 | ⛔ No `sessionCapabilities.fork` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 1 | **Codex** (`codex`) | `app-server` JSON-RPC | 0.174.0 | ✅ `native_head` (`thread/fork`) | ✅ `native_turn` (`thread/fork` + `lastTurnId`) | **Verified**: `thread/fork(lastTurnId, excludeTurns:true)` persists immediately and resumes cleanly after process close excluding later turns; 0-turn thread returns `no rollout` |
+| 2 | **Claude Code** (`claude`) | `stream-json` | 2.1.337 | ✅ `native_deferred` (`--resume --fork-session --resume-session-at --session-id`) | ✅ `native_deferred` + `native_turn` (`--resume-session-at <assistantUuid>`) | **Verified**: Official SDK flag combo truncates cleanly to exact `assistant` UUID, writes independent `<forkId>.jsonl` on first turn, leaves parent `.jsonl` byte-identical, immune to parent drift |
+| 3 | **Pi** (`pi`) | `--mode rpc` | 1.8.0 | ✅ `native_head` (RPC `clone`) | ✅ `native_turn` (RPC `fork(nextTurn.entryId)`) | **Verified**: Both `clone` and `fork` persist immediately and resume after restart; `fork(entryId)` cuts **before** that `user` entry, so keeping turn `k` passes turn `k+1`'s user `entryId` |
+| 4 | **OpenCode** (`opencode`) | ACP | 2.3.2 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | **Verified**: Advertises `sessionCapabilities.fork: {}`; empty session fails with `Cannot fork empty session` (guarded by `completedTurns > 0`) |
+| 5 | **Qoder** (`qoder`) | ACP | 1.1.106 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` |
+| 6 | **Oh My Pi** (`omp`) | ACP | 19.4.4 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | **Verified**: `session/fork` persists immediately and resumes across restarts; **requires decoupling probe from `modelCatalog`** |
+| 7 | **Antigravity** (`agy`) | ACP | 1.5.25 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` (added in 1.5.25) |
+| 8 | **Kimi Code** (`kimi`) | ACP | 2.8.1 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` |
+| 9 | **Hermes Agent** (`hermes`) | ACP | 0.23.6 | ✅ `native_head` (`session/fork`) | ⛔ No ACP turn anchor → `context_carry` | Advertises `sessionCapabilities.fork: {}` in `initialize` |
+| 10 | **Gemini CLI** (`gemini`) | ACP | 0.72.0 | ⛔ No `sessionCapabilities.fork` | ⛔ Unsupported | `context_carry`; auto-upgrades if upstream adds ACP `session/fork` |
+| 11 | **GitHub Copilot CLI** (`copilot`) | ACP | 1.0.121 | ⛔ Only `close`/`list` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 12 | **Cline** (`cline`) | ACP | 3.0.76 | ⛔ `sessionCapabilities` null | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 13 | **Grok Build** (`grok`) | ACP | 1.0.97 | ⛔ `list` / `resume` / `close` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 14 | **Goose** (`goose`) | ACP | 1.61.1 | ⛔ Only `list`/`delete`/`close` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 15 | **DeepSeek Harness** (`deepseek-harness`) | ACP | 0.2.2-rc.5 | ⛔ Only `close`/`list`/`resume` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 16 | **Devin** (`devin`) | ACP | 3000.15.14 | ⛔ Only `list`/`delete`/`additionalDirectories`/`close` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 17 | **Kiro** (`kiro`) | ACP | 3.5.0 | ⛔ No `sessionCapabilities.fork` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 18 | **CodeBuddy** (`codebuddy`) | ACP | 2.189.0 | ⛔ No `sessionCapabilities.fork` | ⛔ Unsupported | `context_carry`; dynamic probe ready |
+| 19 | **Kilo** (`kilo`) | ACP | 7.8.32 | `native_head` (`session/fork`) | `context_carry` | Verified a native fork through the Host |
+| 20 | **Factory Droid** (`factory-droid`) | ACP | 1.34.0 | Advertises `session/fork` | `context_carry` | Requires Factory sign-in. Authenticated fork remains unverified. |
+| 21 | **MiniMax Code** (`minimax-code`) | ACP | 0.8.8 | `native_head` (`session/fork`) | `context_carry` | Verified a native fork and resumed it after restart |
 | + | **Custom ACP** (`custom:<id>`) | ACP | user-registered | ✅ `native_head` (`session/fork`) when advertised | ⛔ No ACP turn anchor → `context_carry` | Dynamically probed via ACP `initialize`; falls back to `context_carry` when `sessionCapabilities.fork` is absent |
 
 ### Per-Protocol Integration & Fixes
@@ -154,8 +156,8 @@ Capabilities below were verified against locally installed CLI binaries, live AC
 - Check `cancelled !== true` on the RPC response and assert post-fork `state.sessionId !== resumeId`.
 - Declare `capabilities: { fork: true, forkFromTurn: true, forkMaterialization: "eager" }`.
 
-#### 5. All 15 Built-in ACP Executors + Custom ACP (`packages/agents/src/acp.ts`, `acp-agents.ts`, `custom-acp.ts`)
-- **Decouple dynamic capability discovery from `modelCatalog`**: During `probe`, every ACP executor (all 15 built-in ACP Agents plus Custom ACP) performs a lightweight ACP `initialize` handshake and runs `mergeDynamicCapabilities()` without creating a disposable `session/new`. This automatically enables native fork for every ACP Agent advertising `sessionCapabilities.fork` (`opencode`, `qoder`, `omp`, `agy`, `kimi`, `hermes`, and fork-capable Custom ACP Agents) and automatically upgrades the remaining 9 built-in ACP executors the moment their upstream CLIs advertise `sessionCapabilities.fork`.
+#### 5. All 18 Built-in ACP Executors + Custom ACP (`packages/agents/src/acp.ts`, `acp-agents.ts`, `custom-acp.ts`)
+- **Decouple dynamic capability discovery from `modelCatalog`**: During `probe`, every ACP executor (all 18 built-in ACP Agents plus Custom ACP) performs a lightweight ACP `initialize` handshake and runs `mergeDynamicCapabilities()` without creating a disposable `session/new`. This automatically enables native fork for every ACP Agent advertising `sessionCapabilities.fork` (`opencode`, `qoder`, `omp`, `agy`, `kimi`, `hermes`, and fork-capable Custom ACP Agents) and automatically upgrades the remaining 9 built-in ACP executors the moment their upstream CLIs advertise `sessionCapabilities.fork`.
 - **Fix Host dispatch check**: [commands.ts](../../../apps/host/src/application/commands.ts) and `fork.ts` must check `executors.info(src.executor)?.capabilities.fork === true` rather than merely testing whether `adapter.fork` is defined.
 - Assert `result.sessionId` is non-empty and strictly `!== forkFromId`, and standardize [native-capabilities.md](native-capabilities.md) on `session/fork`.
 
@@ -182,7 +184,7 @@ The menu is organized into **5 clear groups** separated by subtle dividers:
 2. **Conversation & Context Core Group** *(always present on the Agent page)*:
    - `Find in chat` (`⌘F`)
    - `Quick Commands` (submenu with an outline chevron dynamically listing supported executor actions: `/compact`, `/goal`, `/review`, `/clear`, `Rename`)
-   - `Fork conversation` (enabled for all 19 built-in executors + Custom ACP, subtitle reflects actual strategy)
+   - `Fork conversation` (enabled for all 21 external adapters + Custom ACP, subtitle reflects actual strategy)
    - `Hand off to agent…` (opens a new Agent draft pre-loaded with a `ContextBundleChip` so the user can choose any target executor, model or workspace)
    - `Copy Context` (top-level 1-click clipboard copy with immediate token-count toast)
 3. **Pane Layout Group** *(Desktop / Tablet, directly invoking Ramulus's existing `splitActive` `"right" | "down"`)*:
@@ -342,7 +344,7 @@ Following one-way dependencies in [Layering](layering.md):
 
 - **`@ramulus/client`**: Add `readAgentContext(agentId, opts)`; sync `forkMode`, `pendingNativeFork`, `fork_marker` and `carried_context` across `HostDirectory` and `store.ts`.
 - **`apps/cli`**: Add `ramulus agent copy-context <agentId> [--up-to-turn <turnId|index>] [--preset compact|standard|full] [--json]` and extend `ramulus agent fork` with `--turn`, `--mode`, `--preset`, and `--executor`.
-- **`packages/workbench-ui`**: Implement the 5-group conversation-page right-click menu and unified `agentMenuItems`, enable fork across all 19 built-in executors + Custom ACP, wire real `fromTurnId`, add `CarriedContextCard`, `ForkMarker` and `ContextBundleChip`, and provide immediate in-flight fork progress feedback (`model/pending-forks.ts`, `forkAgentWithFeedback()`): Sidebar ghost fork row + source pulse + arrival glow, Conversation Tier-4 frosted-glass fork dock capsule, and turn-level highlight across all fork triggers.
+- **`packages/workbench-ui`**: Implement the 5-group conversation-page right-click menu and unified `agentMenuItems`, enable fork across all 21 external adapters + Custom ACP, wire real `fromTurnId`, add `CarriedContextCard`, `ForkMarker` and `ContextBundleChip`, and provide immediate in-flight fork progress feedback (`model/pending-forks.ts`, `forkAgentWithFeedback()`): Sidebar ghost fork row + source pulse + arrival glow, Conversation Tier-4 frosted-glass fork dock capsule, and turn-level highlight across all fork triggers.
 
 ---
 
@@ -351,12 +353,12 @@ Following one-way dependencies in [Layering](layering.md):
 ### Phases
 
 1. **Phase 1 · Copy Context Foundation + P0 Native Fork Fixes**: `context-bundle.ts` (compaction-aware anchoring, file footprint, recency-weighted 3 presets, redaction) + `GET /api/agents/:id/context-bundle` + 5-group conversation-page right-click menu & unified `agentMenuItems` + `ContextBundleChip` + Claude `native_deferred` (`--resume-session-at` + `--session-id`) + Host `nativeId` uniqueness guard + ACP dynamic capability probe decoupling (`omp` enabled immediately) & `commands.ts` capability check.
-2. **Phase 2 · Universal 19-Executor (+ Custom ACP) Context-Carried Fork + Dedicated UI**: `carried_context` / `fork_marker` items, first-turn clean injection & restart recovery, `CarriedContextCard` (card-only layout), `ForkMarker`, dual-mode lineage UI, and single-transaction `fork.ts`.
+2. **Phase 2 · 21 External Agents (+ Custom ACP) Context-Carried Fork + Dedicated UI**: `carried_context` / `fork_marker` items, first-turn clean injection & restart recovery, `CarriedContextCard` (card-only layout), `ForkMarker`, dual-mode lineage UI, and single-transaction `fork.ts`.
 3. **Phase 3 · End-to-End Turn-Level Native Fork + Adapter Suite + Optional AI Distillation**: Persist Codex `nativeTurnId`, Claude `assistant.uuid`, Pi `user entryId` and built-in `turnIndex`; wire `fromTurnId` end-to-end; add adapter fixture tests & live regression checks; add opt-in `Distill with AI` action on heavily truncated bundles.
 
 ### Verification Criteria
 
-- **Unit tests**: `context-bundle` (empty, compaction anchor, multi-turn tools & file footprint, 3 presets, redaction); `ForkResolver` (all 19 built-in executors + Custom ACP × state matrix); new `fork` fixture tests in `codex.test.ts`, `claude.test.ts`, `pi.test.ts`, and `acp.test.ts` (including Pi off-by-one, Claude `--resume-session-at`, `cancelled`, and duplicate-ID rejection).
+- **Unit tests**: `context-bundle` (empty, compaction anchor, multi-turn tools & file footprint, 3 presets, redaction); `ForkResolver` (all 21 external adapters + Custom ACP × state matrix); new `fork` fixture tests in `codex.test.ts`, `claude.test.ts`, `pi.test.ts`, and `acp.test.ts` (including Pi off-by-one, Claude `--resume-session-at`, `cancelled`, and duplicate-ID rejection).
 - **Host integration & crash-recovery tests**: Single-transaction atomicity, zero `turn_usage` double counting, Claude `pendingNativeFork` restart recovery, zero parent-drift when parent advances first, fork-of-unmaterialized-fork, missing source `.jsonl` fallback, and `context_carry` clean first-turn injection with zero double injection.
 - **Live isolated CLI verification**: Built-in Engine, Codex, Claude Code, Pi, ACP-native (OpenCode / Qoder / Oh My Pi / Antigravity / Kimi Code / Hermes Agent) and ACP-fallback (Gemini / Copilot) each run `chat → fork (including mid-thread) → continue on fork → verify parent native session byte-identical / untouched`.
 - **Responsive UI verification**: Inspect rendered screenshots across `1440×900`, `820×1180`, and `390×844` in light & dark themes and multiple palettes: 5-group page right-click menu (yielding cleanly on selection/input/link), `CarriedContextCard` collapse/expand/preset toggle, and cross-executor `ContextBundleChip` handoff.

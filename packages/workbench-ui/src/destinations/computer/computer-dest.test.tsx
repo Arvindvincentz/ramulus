@@ -19,8 +19,13 @@ function setViewport(width: number, height: number) {
   window.dispatchEvent(new Event("resize"));
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Fleet probes are shared across mounts. Let the previous fixture finish writing its
+  // status before resetting the snapshot for the next Host with the same local key.
+  await waitFor(() => {
+    expect(Object.values(useComputerDestStore.getState().hostSnapshots).some((host) => host.loading)).toBe(false);
+  });
   useComputerDestStore.setState({
     route: { view: "deck" },
     warmSessionIds: [],

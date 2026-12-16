@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+服务还会检查用户主目录下的 `.kilo/bin`、`.factory/bin` 和 `.minimax-code/bin`，并读取 Kilo 配置路径及 MiniMax 数据目录和档案选择项。网关和 Factory 凭据由 Host 在启动所选 Agent 时注入。
+
 在 [Web 维护 Host](../../docs/zh-CN/architecture/host-continuity.md#web-维护-host) 时，受管子进程通过已有的私有进程间通信通道转发类型化请求。监督进程将预览保存在内存中，有效期 90 秒。它在执行前核对当前子进程的授权，等待空闲时持续复核，并在日志中保留最多 50 条维护回执。新监督进程不会续跑中断的等待。确认后的交接沿用原操作 ID。
 
 监督进程优先从 `https://releases.ramulus.dev/channels.json` 选择兼容的原生包（不可达时回退到官方不可变的 `v*` 或历史 `npm-v*` GitHub Releases），核对地址、大小和 SHA-256，再计算解压目录的完整指纹。新进程认证就绪后，将当前和上一个构建写入 npm 的 `host-service/standalone.json` 或受管桌面端的 `host-service/desktop.json`。主动回退和新版本启动失败后的一次自动恢复，均需确认文件完好，且旧程序自行通过数据库只读预检。两者都会保留当前数据库。

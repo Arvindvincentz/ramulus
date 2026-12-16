@@ -79,6 +79,7 @@ const NAME = "Pi";
 const piCapabilities: AgentCapabilities = {
   permissionRequests: true,
   permissionModes: ["read-only", "auto"],
+  readOnlyEnforcement: "tools",
   questions: true,
   plans: false,
   cancel: true,

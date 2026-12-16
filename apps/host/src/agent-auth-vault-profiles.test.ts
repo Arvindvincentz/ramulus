@@ -844,6 +844,124 @@ describe("SecretVault, Isolated Profiles, AuthResolver, and AuthService", () => 
     ]);
   });
 
+  it("keeps the Factory account credential separate from the Magpie catalog and its authentication", async () => {
+    const adapter = createControlledAdapter("factory-droid");
+    adapter.probe = async () => ({
+      status: "needs-login",
+      version: "1.34.0",
+      binary: "/fake/droid",
+      message: null,
+      loginCommand: "droid",
+      models: [
+        {
+          id: "custom:magpie/fixture",
+          label: "Fixture",
+          provider: "magpie",
+          efforts: [],
+          defaultEffort: null,
+          isDefault: true,
+        },
+      ],
+      auth: {
+        topology: "single-account",
+        state: "unauthenticated",
+        accounts: [],
+        activeAccountId: null,
+        methods: [
+          {
+            id: "magpie_gateway",
+            description: "Use local models",
+            label: "Magpie",
+            channel: "api_key",
+            provider: "magpie",
+            recommendedForLocal: false,
+            recommendedForRemote: false,
+            remoteCompatible: true,
+            fields: [],
+          },
+        ],
+        canLogout: false,
+        canSwitchAccount: false,
+        supportsIsolatedProfiles: true,
+        manualCommand: "droid",
+        lastCheckedAt: Date.now(),
+      },
+    });
+    const { host, wsId, origin, operator } = await startFixture({ adapter });
+    const target = { executor: "factory-droid", workspaceId: wsId };
+    let accept = true;
+    const seenAuth: Array<string | undefined> = [];
+    const endpoint = createServer((req, res) => {
+      seenAuth.push(req.headers.authorization);
+      res.writeHead(accept ? 200 : 503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "fixture" }] }));
+    });
+    endpoint.listen(0, "127.0.0.1");
+    await once(endpoint, "listening");
+    cleanup.push(
+      () =>
+        new Promise<void>((r) => {
+          endpoint.close(() => r());
+          endpoint.closeAllConnections();
+        }),
+    );
+    const addr = endpoint.address();
+    if (!addr || typeof addr === "string") throw new Error("Expected TCP address");
+    const gateway = { executor: target.executor, methodId: "magpie_gateway", verify: true };
+    const baseUrl = `http://127.0.0.1:${addr.port}/v1`;
+    const factoryApiKey = "fk-fixture-only-factory-secret";
+    await expect(
+      host.authService.start({ ...gateway, inputs: { baseUrl, apiKey: factoryApiKey } }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+    await expect(
+      host.authService.start({ ...gateway, provider: "factory", inputs: { baseUrl, factoryApiKey } }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+    await expect(
+      host.authService.start({ ...gateway, inputs: { baseUrl: "https://example.org/v1", factoryApiKey } }),
+    ).rejects.toMatchObject({ code: "invalid_credentials" });
+    const session = await host.authService.start({ ...gateway, inputs: { baseUrl, factoryApiKey } });
+    expect(session).toMatchObject({ state: "succeeded", requiresLogin: true, modelCount: 1 });
+    expect(JSON.stringify(session)).not.toContain(factoryApiKey);
+    const auth = host.authResolver.resolveForTarget(target, null);
+    expect(auth.env).toMatchObject({
+      FACTORY_API_KEY: factoryApiKey,
+      RAMULUS_MAGPIE_ACP_URL: baseUrl,
+      RAMULUS_MAGPIE_API_KEY: "local-no-key",
+    });
+    const bound = host.repo.executorBindings(target.executor)[0]?.target;
+    if (bound?.kind !== "host_credential") throw new Error("Missing gateway credential");
+    await host.authService.start({ ...gateway, inputs: { baseUrl, factoryApiKey } });
+    expect(host.repo.vaultCredentials()).toHaveLength(1);
+    expect(host.vault.list()[0]?.gatewayAuth).toBe("agent_key");
+    expect(seenAuth).toEqual([undefined, undefined]);
+    accept = false;
+    await expect(host.authService.start({ ...gateway, inputs: { baseUrl, factoryApiKey } })).rejects.toMatchObject({
+      code: "invalid_credentials",
+    });
+    await expect(host.authService.start({ ...gateway, inputs: { baseUrl } })).rejects.toMatchObject({
+      code: "invalid_credentials",
+    });
+    expect(host.repo.vaultCredentials()).toHaveLength(1);
+    expect(host.repo.executorBindings(target.executor)[0]?.target).toEqual(bound);
+    const reuse = host.authResolver.resolveForTarget({ ...target, executor: "kilo", authBindingOverride: bound }, null);
+    expect(JSON.stringify(reuse)).not.toContain(factoryApiKey);
+    const disconnect = () =>
+      fetch(origin + AccountVaultRoutes.executorAccountLogout(target.executor), {
+        method: "POST",
+        headers: operator,
+        body: JSON.stringify({ provider: "magpie", accountId: bound.credentialId }),
+      });
+    // No native logout API is present on this adapter. Only the exact binding can be removed.
+    expect((await disconnect()).status).toBe(200);
+    expect(host.repo.executorBindings(target.executor)).toEqual([]);
+    expect(host.vault.get(bound.credentialId)).not.toBeNull();
+    expect((await disconnect()).status).toBe(409);
+    accept = true;
+    await host.authService.start({ ...gateway, inputs: { baseUrl, apiKey: "magpie", factoryApiKey } });
+    expect(host.repo.vaultCredentials()).toHaveLength(1);
+    expect(host.repo.executorBindings(target.executor)[0]?.target).toEqual(bound);
+  });
+
   it("verifies API keys honestly, preserves existing proxy/customBinary bindings, clears stale API binding on OAuth, and keeps vault.verify safe for non-OpenAI providers", async () => {
     let openaiHitCount = 0;
     const mockProvider = createServer((req, res) => {
@@ -1539,6 +1657,10 @@ setTimeout(() => process.exit(0), 50);
     // Seed Cline base config including POSIX-slash excluded data/secrets.json
     mkdirSync(join(winHome, ".cline", "data", "settings"), { recursive: true });
     writeFileSync(join(winHome, ".cline", "data", "settings", "ui.json"), JSON.stringify({ compact: true }));
+    writeFileSync(
+      join(winHome, ".cline", "data", "settings", "providers.json"),
+      JSON.stringify({ apiKey: "private-fixture" }),
+    );
     writeFileSync(join(winHome, ".cline", "data", "secrets.json"), JSON.stringify({ apiKey: "top-secret" }));
 
     const h = await startFixture({
@@ -1573,6 +1695,7 @@ setTimeout(() => process.exit(0), 50);
     expect(clineProfile.clonedFromDefault).toBe(true);
     expect(existsSync(join(clineProfile.directory, "data", "settings", "ui.json"))).toBe(true);
     expect(existsSync(join(clineProfile.directory, "data", "secrets.json"))).toBe(false);
+    expect(existsSync(join(clineProfile.directory, "data", "settings", "providers.json"))).toBe(false);
   });
 
   it("reserves all built-in manifest IDs, avoids local slug collision, flags non-semver updates, and prunes stale binary versions on upgrade", async () => {

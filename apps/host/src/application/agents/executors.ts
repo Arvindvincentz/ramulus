@@ -1177,6 +1177,17 @@ export class Executors {
     const cached = this.cache.get(id);
     const { status, models: nextModels, probeFailure } = next.readiness;
     const signedOut = status === "needs-login" || next.auth?.state === "unauthenticated";
+    // Factory sign-in and an independently configured local gateway are separate. Never
+    // recover a signed-out account's cached catalog here, or change its admission status.
+    if (id === "factory-droid" && status === "needs-login" && nextModels.length) {
+      return {
+        ...next,
+        readiness: {
+          ...next.readiness,
+          models: nextModels.filter((m) => m.provider === "magpie" && m.id.startsWith("custom:magpie/")),
+        },
+      };
+    }
     if (
       signedOut ||
       status === "not-installed" ||

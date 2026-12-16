@@ -218,6 +218,33 @@ describe("Host agent wiring parity regressions", () => {
     }
   });
 
+  it("keeps the Host read-only fence when an Agent tries to leave its native plan", async () => {
+    const adapter = createControlledAdapter("acp-demo", { ...fullCaps, permissionModes: ["read-only", "auto", "ask"] });
+    const { host, cmd, workspaceId } = await setupHost([adapter]);
+    const created = await cmd("agent.create", {
+      workspaceId,
+      parentId: null,
+      executor: "acp-demo",
+      model: null,
+      effort: null,
+      permissionMode: "read-only",
+      text: "Inspect only",
+      mentions: [],
+    });
+    const agentId = created.result?.agentId ?? "";
+    const session = await adapter.waitForSend(1, 1);
+    session.emit({ type: "session.mode", mode: "auto" });
+    await until(() => session.cancels === 1);
+    session.emit({ type: "turn.done", status: "interrupted", message: null });
+    await until(() => host.repo.agent(agentId)?.state === "interrupted");
+    expect(host.repo.agent(agentId)?.permissionMode).toBe("read-only");
+    await cmd("agent.send", { agentId, text: "Continue", mentions: [], mode: "queue" });
+    const next = await adapter.waitForSend(2, 1);
+    expect(session.closed).toBe(true);
+    expect(next.options.permissionMode).toBe("read-only");
+    next.emit({ type: "turn.done", status: "completed", message: null });
+  });
+
   it("syncs session.mode and session.model events onto the persisted Agent record while gating invalid modes", async () => {
     const adapter = createControlledAdapter("acp-demo", {
       ...fullCaps,

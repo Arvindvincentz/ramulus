@@ -282,6 +282,7 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
       { name: "auth-topology", type: "string", description: "Account model: single-account | multi-provider" },
       { name: "homepage", type: "string", description: "Homepage URL" },
       { name: "docs-url", type: "string", description: "Documentation URL" },
+      { name: "isolate-home", type: "boolean", description: "Allow separate HOME and XDG profiles for this command" },
       { name: "no-model-catalog", type: "boolean", description: "Disable automatic ACP model catalog probing" },
       { name: "tag", type: "string[]", description: "Tag label (repeatable)" },
     ],
@@ -337,6 +338,7 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
           ...(apiKeyEnvVar ? { apiKeyEnvVar } : {}),
           ...(authTopology ? { authTopology } : {}),
           ...(noModelCatalog ? { modelCatalog: false } : {}),
+          ...(flagBool(parsed, "isolate-home") ? { isolateHome: true } : {}),
           ...(tags.length > 0 ? { tags } : {}),
         });
         return { data: agent, renderText: () => `Registered custom ACP agent "${agent.name}" (${agent.id}).` };
@@ -365,6 +367,7 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
       { name: "auth-topology", type: "string", description: "Account model: single-account | multi-provider" },
       { name: "homepage", type: "string", description: "Homepage URL (empty to clear)" },
       { name: "docs-url", type: "string", description: "Documentation URL (empty to clear)" },
+      { name: "isolate-home", type: "boolean", description: "Allow separate HOME and XDG profiles for this command" },
       { name: "no-model-catalog", type: "boolean", description: "Disable automatic ACP model catalog probing" },
       { name: "model-catalog", type: "boolean", description: "Enable automatic ACP model catalog probing" },
       { name: "tag", type: "string[]", description: "Tag label (repeatable)" },
@@ -434,6 +437,7 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
           }
           patch.authTopology = topo;
         }
+        if (parsed.flags.has("isolate-home")) patch.isolateHome = flagBool(parsed, "isolate-home");
         if (flagBool(parsed, "no-model-catalog")) {
           patch.modelCatalog = false;
         } else if (parsed.flags.has("model-catalog")) {
@@ -614,7 +618,11 @@ export function registerExecutorCommands(registry: CommandRegistry): void {
                   : a.installedCustomId
                     ? `installed:${a.installedCustomId}`
                     : (a.supportedChannels ?? []).join("/") || "unsupported";
-                return terminalText(`${a.id.padEnd(22)} ${a.version.padEnd(10)} ${status.padEnd(22)} ${a.name}`);
+                const verification =
+                  a.binaryDigestAvailable === false && !a.builtinExecutorId ? " · binary: SHA-256 unavailable" : "";
+                return terminalText(
+                  `${a.id.padEnd(22)} ${a.version.padEnd(10)} ${status.padEnd(22)} ${a.name}${verification}`,
+                );
               })
               .join("\n"),
         };

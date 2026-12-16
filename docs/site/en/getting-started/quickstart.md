@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## Next steps
 
 - Learn how Hosts, Projects, Workspaces, Worktrees, and Agents fit together in [Core Concepts & Work Model](work-model.md).
-- Explore all 18 built-in adapters and Custom ACP in [External Agents Overview](../agents/overview.md).
+- Explore all 21 built-in adapters and Custom ACP in [External Agents Overview](../agents/overview.md).
 - Pair your phone or another laptop in [Multi-Host & Self-Hosted Relay](../guides/multi-host-and-relay.md).

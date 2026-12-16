@@ -95,6 +95,47 @@ describe("AuthResolver credential binding priority", () => {
       baseUrl: "http://127.0.0.1:3425/v1",
       secrets: { apiKey: "mgp-test-key" },
     });
+    for (const executor of ["kilo", "factory-droid", "minimax-code"]) {
+      const config = resolver.resolveForTarget(
+        { workspaceId: "", executor, authBindingOverride: { kind: "host_credential", credentialId: magpieCred.id } },
+        null,
+      );
+      expect(config.env).toMatchObject({
+        RAMULUS_MAGPIE_ACP_URL: "http://127.0.0.1:3425/v1",
+        RAMULUS_MAGPIE_ACP_BINDING: magpieCred.id,
+      });
+      expect(config.env.FACTORY_API_KEY).toBeUndefined();
+      expect(config.env.OPENAI_API_KEY).toBeUndefined();
+    }
+    resolver.setCustomApiKeyEnvVarResolver((id) => (id === "factory-droid" ? null : undefined));
+    const legacy = resolver.resolveForTarget(
+      {
+        workspaceId: "",
+        executor: "factory-droid",
+        authBindingOverride: { kind: "host_credential", credentialId: magpieCred.id },
+      },
+      null,
+    );
+    expect(legacy.env.RAMULUS_MAGPIE_ACP_URL).toBeUndefined();
+    expect(legacy.env.FACTORY_API_KEY).toBeUndefined();
+    expect(legacy.env.OPENAI_API_KEY).toBe("mgp-test-key");
+    resolver.setCustomApiKeyEnvVarResolver(null);
+    const factory = vault.create({
+      label: "Factory",
+      provider: "factory",
+      kind: "api_key",
+      secrets: { apiKey: "fixture-factory" },
+    });
+    expect(
+      resolver.resolveForTarget(
+        {
+          workspaceId: "",
+          executor: "factory-droid",
+          authBindingOverride: { kind: "host_credential", credentialId: factory.id },
+        },
+        null,
+      ).env,
+    ).toEqual({ FACTORY_API_KEY: "fixture-factory" });
     const compatCred = vault.create({
       label: "Local Compat",
       provider: "openai-compatible",

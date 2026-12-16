@@ -107,7 +107,7 @@ export function compactSubagentSummary(raw: string | null | undefined, maxLen = 
 }
 
 /**
- * Recognizes a native subagent spawn tool call across Claude, Pi, and all 15 built-in ACP CLIs + Custom ACP
+ * Recognizes a native subagent spawn tool call across Claude, Pi, and all 18 built-in ACP CLIs + Custom ACP
  * (OpenCode, Gemini, Copilot, Cline, Grok Build, Qoder, Goose, OMP, DeepSeek Harness, Devin, Antigravity, Kiro, Kimi, CodeBuddy, Hermes).
  * Returns null for ordinary tools or non-spawn subagent management tools.
  */

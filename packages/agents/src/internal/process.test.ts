@@ -44,6 +44,23 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("never exposes ACP binding markers or the Host gateway secret to CLI version probes", async () => {
+  const env = {
+    ...process.env,
+    RAMULUS_MAGPIE_API_KEY: "gateway-secret",
+    RAMULUS_MAGPIE_ACP_URL: "private",
+    RAMULUS_MAGPIE_ACP_BINDING: "private",
+  };
+  const res = await runCommand(
+    process.execPath,
+    ["-e", "process.stdout.write(Object.keys(process.env).filter(k=>k.startsWith('RAMULUS_MAGPIE_')).join(','))"],
+    { env, timeoutMs: 5_000 },
+  );
+  expect(res.ok).toBe(true);
+  expect(res.stdout).toBe("");
+  expect(env.RAMULUS_MAGPIE_API_KEY).toBe("gateway-secret");
+});
+
 it("repairs missing TMPDIR/TMP/TEMP before spawning child processes", async () => {
   const missing = join(tmpdir(), `ramulus-missing-tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const brokenEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: missing, TMP: missing, TEMP: missing };

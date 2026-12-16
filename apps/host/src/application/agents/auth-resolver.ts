@@ -1,6 +1,12 @@
 // Effective auth binding resolution (Agent > Workspace > Project > Executor default > Native / Host env)
 // and Vault MCP secret env injection.
-import { AGY_API_KEY_MODE_ENV, vaultEnvVarName } from "@ramulus/agents";
+import {
+  AGY_API_KEY_MODE_ENV,
+  MAGPIE_ACP_BINDING_ENV,
+  MAGPIE_ACP_KEY_ENV,
+  MAGPIE_ACP_URL_ENV,
+  vaultEnvVarName,
+} from "@ramulus/agents";
 import {
   type Agent,
   type ExecutorBinding,
@@ -86,6 +92,10 @@ function injectCredentialEnv(
       if (executor === "agy") target[AGY_API_KEY_MODE_ENV] = "1";
     }
     if (effectiveBaseUrl) target.GOOGLE_GEMINI_BASE_URL = effectiveBaseUrl;
+    return;
+  }
+  if (executor === "factory-droid") {
+    if (pLower === "factory" && kind === "api_key" && apiKey) target.FACTORY_API_KEY = apiKey;
     return;
   }
   if (executor === "deepseek-harness") {
@@ -231,7 +241,7 @@ export class AuthResolver {
   readonly #repo: Repo;
   readonly #vault: SecretVault;
   #accountPools: AccountPoolService | null = null;
-  #resolveCustomApiKeyEnvVar: ((executor: ExecutorId) => string | null) | null = null;
+  #resolveCustomApiKeyEnvVar: ((executor: ExecutorId) => string | null | undefined) | null = null;
 
   constructor(repo: Repo, vault: SecretVault, accountPools?: AccountPoolService | null) {
     this.#repo = repo;
@@ -243,7 +253,7 @@ export class AuthResolver {
     this.#accountPools = pools;
   }
 
-  setCustomApiKeyEnvVarResolver(resolver: ((executor: ExecutorId) => string | null) | null): void {
+  setCustomApiKeyEnvVarResolver(resolver: ((executor: ExecutorId) => string | null | undefined) | null): void {
     this.#resolveCustomApiKeyEnvVar = resolver;
   }
 
@@ -323,8 +333,31 @@ export class AuthResolver {
         const cred = this.#repo.vaultCredential(concrete.credentialId);
         const secretRec = this.#vault.readSecrets(concrete.credentialId);
         if (cred && secretRec) {
-          injectCredentialEnv(target.executor, cred.provider, cred.kind, cred.baseUrl, secretRec.secrets, env);
           const customKeyVar = this.#resolveCustomApiKeyEnvVar?.(target.executor);
+          if (
+            cred.provider === "magpie" &&
+            cred.kind === "custom_gateway" &&
+            ["kilo", "factory-droid", "minimax-code"].includes(target.executor) &&
+            customKeyVar === undefined
+          ) {
+            env[MAGPIE_ACP_URL_ENV] = resolveProviderBaseUrl("magpie", cred.baseUrl) ?? "";
+            env[MAGPIE_ACP_BINDING_ENV] = concrete.credentialId;
+            const gatewayKey = secretRec.secrets.apiKey ?? secretRec.secrets.token ?? secretRec.secrets.bearerToken;
+            if (gatewayKey) env[MAGPIE_ACP_KEY_ENV] = gatewayKey;
+            if (target.executor === "factory-droid" && secretRec.secrets.factoryApiKey) {
+              env.FACTORY_API_KEY = secretRec.secrets.factoryApiKey;
+            }
+          } else {
+            // Legacy custom definitions retain their original provider mapping, even after promotion.
+            injectCredentialEnv(
+              customKeyVar === undefined ? target.executor : "custom",
+              cred.provider,
+              cred.kind,
+              cred.baseUrl,
+              secretRec.secrets,
+              env,
+            );
+          }
           const rawKey = secretRec.secrets.apiKey ?? secretRec.secrets.token ?? secretRec.secrets.bearerToken ?? "";
           if (customKeyVar && rawKey) {
             env[customKeyVar] = rawKey;

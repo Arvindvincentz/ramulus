@@ -7389,7 +7389,18 @@ export function createApp(
   });
 
   // ── native sessions ──
-  const DISK_NATIVE_SESSION_EXECUTORS = new Set(["claude", "codex", "pi", "grok", "agy"]);
+  const DISK_NATIVE_SESSION_EXECUTORS = new Set([
+    "claude",
+    "codex",
+    "pi",
+    "grok",
+    "agy",
+    "kilo",
+    "minimax-code",
+    "gemini",
+    "codebuddy",
+    "cline",
+  ]);
   const NATIVE_SESSIONS_DISK_TIMEOUT_MS = 5_000;
   const NATIVE_SESSIONS_MULTI_ACP_TIMEOUT_MS = 3_500;
   const NATIVE_SESSIONS_SINGLE_ACP_TIMEOUT_MS = 10_000;
@@ -7912,8 +7923,6 @@ export function createApp(
     const execId = ExecutorId.safeParse(c.req.param("executor"));
     if (!execId.success) return fail(c, 404, "not_found", "Executor not found");
     const adapter = host.executors.adapter(execId.data);
-    if (!adapter?.auth?.logout)
-      return fail(c, 400, "unsupported", "This executor does not support one-click sign-out yet");
     const body = z
       .object({
         provider: z.string().nullable().optional(),
@@ -7923,7 +7932,16 @@ export function createApp(
       .safeParse(await c.req.json().catch(() => ({})));
     let env: NodeJS.ProcessEnv = host.executors.runtimeEnv();
     let extraArgs: string[] | undefined;
-    const profileId = body.success ? (body.data.profileId ?? null) : null;
+    if (!body.success) return fail(c, 400, "bad_request", "Invalid sign-out target");
+    const profileId = body.data.profileId ?? null;
+    if (!profileId && host.authService.disconnectMagpie(execId.data, body.data.provider, body.data.accountId)) {
+      host.caches.nativeSessions.clear();
+      host.runtime.invalidateIdleSessionsForExecutor(execId.data);
+      await host.executors.refreshOne(execId.data, { invalidate: true });
+      return c.json({ ok: true, executor: host.executors.info(execId.data) });
+    }
+    if (!adapter?.auth?.logout)
+      return fail(c, 400, "unsupported", "This executor does not support one-click sign-out yet");
     if (profileId) {
       const profile = host.profiles.get(profileId);
       if (!profile) return fail(c, 404, "not_found", "Isolated account profile not found");
@@ -7935,8 +7953,8 @@ export function createApp(
       if (launch.extraArgs.length > 0) extraArgs = launch.extraArgs;
     }
     await adapter.auth.logout({
-      provider: body.success ? (body.data.provider ?? null) : null,
-      accountId: body.success ? (body.data.accountId ?? null) : null,
+      provider: body.data.provider ?? null,
+      accountId: body.data.accountId ?? null,
       env,
       ...(extraArgs ? { extraArgs } : {}),
     });

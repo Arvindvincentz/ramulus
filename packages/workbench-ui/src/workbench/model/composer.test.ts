@@ -7,10 +7,24 @@ import {
   executorGate,
   matchCatalogEffort,
   modelSupportsFast,
+  permissionDescription,
   resolveModel,
 } from "./composer.ts";
 import { agentMentionToken, fileMentions, fileMentionToken, formatMentionSubPath, unscopeHostId } from "./mentions.ts";
 import { matchEffortArg } from "./slash-router.ts";
+
+it("describes each read-only policy without presuming native protection on older Hosts", () => {
+  expect(permissionDescription("read-only")).toBe("perm.readOnlyUnknown");
+  for (const [mode, label] of [
+    ["approval", "Approval"],
+    ["tools", "Tools"],
+    ["native", "Native"],
+    ["plan", "Plan"],
+  ] as const) {
+    expect(permissionDescription("read-only", mode)).toBe(`perm.readOnly${label}`);
+    expect(permissionDescription("ask", mode)).toBe("perm.ask.desc");
+  }
+});
 
 const caps = {
   permissionRequests: true,

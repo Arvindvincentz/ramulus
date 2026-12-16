@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## 次のステップ
 
 - Host、Project、Workspace、Worktree、Agentの全体構造は[コアコンセプトとワークモデル](work-model.md)をご覧ください。
-- 18種類の組み込みアダプターとCustom ACPの詳細は[18+ 組み込み外部 Agent](../agents/overview.md)を参照してください。
+- 21種類の組み込みアダプターとCustom ACPの詳細は[21+ 組み込み外部 Agent](../agents/overview.md)を参照してください。
 - スマートフォンや別マシンとのペアリングは[マルチ Host・モバイルペアリング・セルフホスト Relay](../guides/multi-host-and-relay.md)で解説しています。

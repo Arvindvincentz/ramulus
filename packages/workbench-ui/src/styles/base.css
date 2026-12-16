@@ -3727,6 +3727,10 @@ fieldset {
 .wiz-body .field {
   margin-bottom: 0;
 }
+/* A step can mount while the Host window is inactive. Pausing its first frame would hide the form. */
+:root:is([data-page-hidden="true"], [data-window-inactive="true"]) .dlg.wiz :is(.wiz-body, .wiz-done) {
+  animation: none;
+}
 @keyframes wiz-in {
   from {
     opacity: 0;

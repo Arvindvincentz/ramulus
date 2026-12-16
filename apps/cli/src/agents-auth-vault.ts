@@ -137,7 +137,12 @@ export async function runAgentsLoginCommand(args: string[], client: HostClient, 
   }
 
   const inputs: Record<string, string> = {};
-  if (chosenMethod?.channel === "api_key" || values["secret-stdin"]) {
+  const localMagpie = chosenMethod?.id === "magpie_gateway" && chosenMethod.provider === "magpie";
+  if (localMagpie) {
+    const baseUrl = values["base-url"] ?? chosenMethod.fields.find((f) => f.key === "baseUrl")?.defaultValue;
+    if (baseUrl) inputs.baseUrl = baseUrl;
+  }
+  if ((chosenMethod?.channel === "api_key" && !localMagpie) || values["secret-stdin"]) {
     if (!values["secret-stdin"]) {
       throw new Error(
         cliText(
@@ -160,6 +165,7 @@ export async function runAgentsLoginCommand(args: string[], client: HostClient, 
   const session = await client.agentAuth.start({
     executor,
     methodId,
+    ...(localMagpie ? { verify: true } : {}),
     ...(values.profile ? { profileId: values.profile } : {}),
     ...(values.provider ? { provider: values.provider } : {}),
     ...(Object.keys(inputs).length ? { inputs } : {}),
@@ -233,6 +239,28 @@ export async function runAgentsLoginCommand(args: string[], client: HostClient, 
 
 function finishLoginReport(executor: string, session: AuthSessionView, io: CliIo): void {
   if (session.state === "succeeded") {
+    if (executor === "factory-droid" && session.requiresLogin) {
+      io.log(
+        terminalText(
+          cliText(
+            `Factory Droid requires sign-in. Configured models: ${session.modelCount ?? 0}.`,
+            `Factory Droid 仍需登录，已配置 ${session.modelCount ?? 0} 个模型。`,
+          ),
+        ),
+      );
+      return;
+    }
+    if (session.methodId === "magpie_gateway") {
+      io.log(
+        terminalText(
+          cliText(
+            `Magpie connected for ${executor}. Configured models: ${session.modelCount ?? 0}.`,
+            `${executor} 已连接 Magpie，已配置 ${session.modelCount ?? 0} 个模型。`,
+          ),
+        ),
+      );
+      return;
+    }
     const acct = session.account?.displayName ?? session.account?.email ?? session.account?.provider ?? "";
     const models =
       session.modelCount != null
@@ -304,8 +332,8 @@ export async function runAgentsLogoutCommand(args: string[], client: HostClient,
   io.log(
     terminalText(
       cliText(
-        `Signed out native session for ${execParsed.data}${profileId ? ` (profile ${profileId})` : ""}`,
-        `已退出 ${execParsed.data} 的原生登录态${profileId ? `（档案 ${profileId}）` : ""}`,
+        `Signed out of ${execParsed.data}${profileId ? ` (profile ${profileId})` : ""}`,
+        `已断开 ${execParsed.data}${profileId ? `（档案 ${profileId}）` : ""}`,
       ),
     ),
   );

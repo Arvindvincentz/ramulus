@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { miniMaxConfigDir } from "@ramulus/agents";
 import type { Agent, ExecutorId } from "@ramulus/core";
 import type { ResolvedAgentLaunchAuth } from "./auth-resolver.ts";
 
@@ -102,7 +103,24 @@ export function nativeAuthWatchPaths(executor: ExecutorId, env: NodeJS.ProcessEn
         join(clineDir, "data", "secrets.json"),
         join(clineDir, "secrets.json"),
         join(clineDir, "data", "globalState.json"),
+        join(clineDir, "data", "settings", "providers.json"),
       ];
+    }
+    case "kilo": {
+      const config = env.KILO_CONFIG_DIR || join(xdgConfig, "kilo");
+      return [
+        join(xdgData, "kilo", "auth.json"),
+        env.KILO_CONFIG || join(config, "kilo.json"),
+        join(config, "kilo.jsonc"),
+      ];
+    }
+    case "factory-droid":
+      return ["auth.json", "auth.json.encrypted", "settings.json", "settings.local.json"].map((name) =>
+        join(home, ".factory", name),
+      );
+    case "minimax-code": {
+      const root = miniMaxConfigDir(home, env);
+      return [join(root, "local-runtime.auth.json"), join(root, "auth"), join(root, "config.yaml")];
     }
     case "kimi": {
       const kimiHome = env.KIMI_CODE_HOME?.trim() || join(home, ".kimi-code");

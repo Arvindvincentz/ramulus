@@ -98,6 +98,7 @@ function parseCodexAgentPath(raw: string | null): { title: string | null; role: 
 const codexCapabilities: AgentCapabilities = {
   permissionRequests: true,
   permissionModes: ["read-only", "ask", "auto", "full"],
+  readOnlyEnforcement: "native",
   questions: true,
   plans: true,
   cancel: true,

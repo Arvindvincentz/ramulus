@@ -82,6 +82,13 @@ const nativeEvents: Readonly<Record<string, Partial<Record<LibraryHookEvent, str
     "turn-end": "AfterAgent",
     "session-start": "SessionStart",
   },
+  "factory-droid": {
+    "before-tool": "PreToolUse",
+    "after-tool": "PostToolUse",
+    "session-start": "SessionStart",
+    "turn-end": "Stop",
+    "on-prompt": "UserPromptSubmit",
+  },
   grok: {
     "before-tool": "PreToolUse",
     "after-tool": "PostToolUse",
@@ -118,6 +125,10 @@ const PORTABLE_TOOL_ALIASES: Readonly<Record<string, Readonly<Record<"shell" | "
   gemini: {
     shell: ["run_shell_command"],
     edit: ["write_file", "replace"],
+  },
+  "factory-droid": {
+    shell: ["Execute"],
+    edit: ["ApplyPatch", "Edit", "Create", "MultiEdit"],
   },
   grok: {
     shell: ["bash", "Bash"],

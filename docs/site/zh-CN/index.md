@@ -1,6 +1,6 @@
 ---
 title: Ramulus 简介
-description: 像枝杈一样连起手机、平板、电脑、云主机与多台 Host，用一套统一多端 UI 与一套 Host 逻辑原生接入并递归式调度 Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 18+ 编程 Agent。
+description: 像枝杈一样连起手机、平板、电脑、云主机与多台 Host，用一套统一多端 UI 与一套 Host 逻辑原生接入并递归式调度 Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 21+ 编程 Agent。
 section: getting-started
 order: 1
 ---
@@ -15,7 +15,7 @@ order: 1
 
 ## 为什么选择 Ramulus
 
-- **原生连接各家 Agent，零锁定、低侵入** — 内置 **18+ 外部编程 Agent 适配器**，原生覆盖 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）、OpenCode、Gemini CLI、Kimi Code、GitHub Copilot CLI** 等主流工具，并支持 **Custom ACP** 与官方 **ACP Registry** 一键安装。直接走各自原生结构化协议，完整保留原有订阅登录、Prompt Cache、思考深度与原生权限审批，默认绝不改动 `~/.claude` 或 `~/.codex`。
+- **原生连接各家 Agent，零锁定、低侵入** — 内置 **21+ 外部编程 Agent 适配器**，原生覆盖 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）、OpenCode、Gemini CLI、Kimi Code、GitHub Copilot CLI** 等主流工具，并支持 **Custom ACP** 与官方 **ACP Registry** 一键安装。直接走各自原生结构化协议，完整保留原有订阅登录、Prompt Cache、思考深度与原生权限审批，默认绝不改动 `~/.claude` 或 `~/.codex`。
 - **一套统一多端 UI，手机与网页同样高度等同** — Desktop、平板、手机（iOS/Android）、Web/H5/PWA（`ramulus.app`）与 CLI 共用同一套 Host 与 `@ramulus/client` 契约。桌面端能力强大、功能完整；切到手机或平板浏览器同样不是“简陋遥控器”，可以**秒级审批权限与提问、直接浏览工作区文件、多格式渲染预览（代码/Markdown/文档/HTML & React 产物）、直接交互沙箱 GenUI 卡片、完整审阅 Git Diff 代码变更，并随时发起与调度编排 Agent**。
 - **递归式 Agent 调度、自动化与全程可视性** — 以 `Project → Workspace / Worktree → Agent` 组织并行工程，支持**递归式子 Agent 委派**、DAG 依赖在 **Coordination Graph** 实时可视化、原生或跨执行器分叉（Fork）、跨 Host 委派，以及关闭窗口依然持续运行的 **Plans** 定时与 Webhook 自动化，让每次调用、审批与改动轨迹清晰透明。
 - **克制细腻的 UI/UX 与 Generative UI（GenUI）探索** — Alabaster 亮色与 Obsidian 深色双外观、6 套精心调校的 OKLCH 配色、自适应桌面与触控手势体系，并在对话流内支持沙箱 **Generative UI（GenUI）** 交互卡片，让 Agent 直接在电脑、平板与手机上输出可交互的图表、方案对比与确认表单。
@@ -29,7 +29,7 @@ order: 1
 | 零安装先在浏览器体验完整工作台 | [即开即用 PWA（`ramulus.app`）](https://ramulus.app) |
 | 下载安装包、通过 npm 启动或从源码运行 | [快速开始](getting-started/quickstart.md) |
 | 理解 Host、Project、Workspace、Worktree 与 Agent | [核心概念与工作模型](getting-started/work-model.md) |
-| 接入 Codex、Claude Code、Antigravity、Pi、omp 或自定义 ACP | [18+ 内置外部 Agent](agents/overview.md) |
+| 接入 Codex、Claude Code、Antigravity、Pi、omp 或自定义 ACP | [21+ 内置外部 Agent](agents/overview.md) |
 | 在多级 Git Worktree 中并行驱动多个 Agent | [Workbench 与 Git Worktree](guides/workbench-and-worktrees.md) |
 | 了解递归式多 Agent 编排、DAG 可视性与上下文分叉 | [多 Agent 编排](guides/orchestration.md) |
 | 用手机/平板连多台电脑与服务器（现已支持自部署 + 云端演进） | [多 Host 与自建 Relay](guides/multi-host-and-relay.md) |

@@ -163,6 +163,8 @@ export const HostCredential = z.object({
   baseUrl: z.string().nullable(),
   region: z.string().nullable(),
   headerNames: z.array(z.string()).default([]),
+  /** Secret-free connection type for the local Magpie quick picker. Older Hosts omit this hint. */
+  gatewayAuth: z.enum(["anonymous", "api_key", "agent_key"]).optional(),
   verifyStatus: z.enum(["ok", "invalid", "unverified"]),
   lastVerifiedAt: z.number().int().nullable(),
   lastVerifyError: z.string().nullable().optional(),
@@ -226,6 +228,8 @@ export const AgentProfile = z.object({
   mode: z.enum(["managed", "external"]),
   directory: z.string().min(1),
   clonedFromDefault: z.boolean(),
+  /** Fixed at profile creation so a later adapter change cannot silently share the native HOME. */
+  isolatedHome: z.boolean().optional(),
   envOverrides: z.record(z.string(), z.string()).default({}),
   lastAccountSummary: AccountSummary.nullable().default(null),
   /** Optional provenance metadata recorded when a profile is auto-discovered or imported. */

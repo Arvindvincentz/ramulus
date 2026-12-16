@@ -18,7 +18,7 @@ For Ramulus-specific awareness and operations, Ramulus uses **Guidance-First Env
 
 | Concern | Owner |
 | --- | --- |
-| Declarative 18-executor external Agent registry, Custom ACP factory, official ACP Registry client, provenance & native software recipes, adapters, protocol clients, process management | [packages/agents](../../../packages/agents) |
+| Declarative registry of 21 external Agents, Custom ACP factory, official ACP Registry client, provenance & native software recipes, adapters, protocol clients, process management | [packages/agents](../../../packages/agents) |
 | Built-in direct-provider Agent harness *(currently disconnected from Host and all product surfaces; preserved in-repo)* | [packages/engine](../../../packages/engine) |
 | Stdio and Streamable HTTP MCP client pool (Host MCP Health / MCP Router, and dormant `@ramulus/engine`) | [packages/mcp-client](../../../packages/mcp-client) |
 | Admission, authorization, SecretVault, isolated profiles, unified AuthSession, software manager & persistence | [apps/host](../../../apps/host) |
@@ -27,7 +27,7 @@ For Ramulus-specific awareness and operations, Ramulus uses **Guidance-First Env
 
 ## Integrated Agents and entry points
 
-Ramulus ships **18 built-in external Agent adapters**, alongside dynamically registered **Custom ACP Agents** via the official ACP Registry and custom manifests.
+Ramulus ships **21 built-in external Agent adapters**, alongside dynamically registered **Custom ACP Agents** via the official ACP Registry and custom manifests.
 
 > [!NOTE]
 > **Built-in Agent harness (`@ramulus/engine` / `executor: "ramulus"`):** Currently disconnected from the product layer (`apps/host`, Workbench pickers, Onboarding, Settings › Agents, Settings › Accounts, Library targets, CLI, and fixtures) so it is not registered or exposed anywhere in the product. `packages/engine` remains preserved in the repository for potential future reactivation, and `"ramulus"` remains reserved in custom ACP registration to prevent ID collisions.
@@ -40,11 +40,17 @@ Ramulus ships **18 built-in external Agent adapters**, alongside dynamically reg
 | Gemini CLI | `gemini` | `gemini --acp` | ACP v1 |
 | Pi | `pi` | `pi --mode rpc` | JSON-lines RPC (`prompt`, `steer`, `compact`, `fork`, `set_model`) |
 
-The Host also registers thirteen additional built-in external CLIs through the declarative registry and shared ACP adapter. See the [entry point list](../../../packages/agents/README.md#additional-acp-agents) for Kiro, Kimi Code, CodeBuddy Code, Hermes Agent, GitHub Copilot CLI, Cline, Grok Build, Qoder, Goose, Oh My Pi, DeepSeek Harness, Devin and Antigravity.
+The Host also registers sixteen additional built-in external CLIs through the declarative registry and shared ACP adapter. See the [entry point list](../../../packages/agents/README.md#additional-acp-agents) for Kiro, Kimi Code, CodeBuddy Code, Hermes Agent, GitHub Copilot CLI, Cline, Grok Build, Qoder, Goose, Oh My Pi, DeepSeek Harness, Devin, Antigravity, Kilo, Factory Droid and MiniMax Code.
 
 In addition, operators (or devices with `admin`) can dynamically register **Custom ACP Agents** (any local CLI, `npx`, or `uvx` ACP server with live prompt-free `initialize` verification) or install verified community/vendor servers directly from the official **ACP Registry** (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`, with HTTPS-only downloads and fail-closed SHA-256 verification on binary distributions) via Settings › Agents or `ramulus agents custom-add` / `ramulus agents registry-install`. Built-in integrations are linked directly in the Registry view so users retain first-class auth probes, isolated profiles, and native install recipes.
 
 The Host refreshes the model catalog separately from per-model effort options. When a client selects an OpenCode, Antigravity or DeepSeek Harness model, the Workspace’s Host opens a disposable native session, activates that model and reads its effort options. Successful lookups are shared briefly across clients and invalidated on an executor refresh.
+
+### Connecting a local Magpie catalog
+
+From Settings → Agents, choose Kilo, Factory Droid or MiniMax Code, then Magpie. The Host reads `/v1/models` from its loopback interface without following redirects. It generates native, binding-scoped configuration for `kilo acp`, `droid exec --output-format acp-daemon` or `mcode acp`. A successful model listing only confirms catalog access. Factory Droid also needs a Factory account, either via native login or an optional Factory API key. The Host keeps this key in the Vault and passes it only as `FACTORY_API_KEY`. Kilo can receive a separate gateway key through its child environment. For MiniMax and Droid, use a local gateway that needs no gateway key.
+
+Existing custom definitions with IDs `kilo`, `factory-droid` or `minimax-code` retain priority when upgrading. Remove the custom definition to return to the built-in adapter after reviewing the account and native session mapping. New custom definitions can opt into a private HOME and XDG paths. An ACP binary distribution without an upstream SHA-256 is unavailable. Other advertised channels remain independent.
 
 Permissions, questions, plans, compaction, attachments, native sessions and subagents use each Agent's native mechanism. [Native capabilities](native-capabilities.md)
 

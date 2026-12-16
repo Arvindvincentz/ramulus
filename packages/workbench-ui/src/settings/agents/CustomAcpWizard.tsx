@@ -189,6 +189,7 @@ function CustomAcpWizardBody({ client, existing, onSaved, onOpenChat, close }: C
   const [authTopology, setAuthTopology] = useState<"single-account" | "multi-provider">(
     existing?.authTopology ?? "multi-provider",
   );
+  const [isolateHome, setIsolateHome] = useState(existing?.isolateHome ?? false);
   const [modelCatalog, setModelCatalog] = useState(existing?.modelCatalog ?? true);
   const [enabled, setEnabled] = useState(existing?.enabled ?? true);
   const [modeReadOnly, setModeReadOnly] = useState(existing?.permissions?.modes?.["read-only"] ?? "");
@@ -399,6 +400,7 @@ function CustomAcpWizardBody({ client, existing, onSaved, onOpenChat, close }: C
           apiKeyEnvVar: cleanApiKeyVar,
           authTopology,
           modelCatalog,
+          isolateHome,
           enabled,
           tags: parsedTags.length > 0 ? parsedTags : ["ACP", "Custom"],
           // Explicitly send `{}` when cleared so Host update replaces any previously persisted permissions.
@@ -420,6 +422,7 @@ function CustomAcpWizardBody({ client, existing, onSaved, onOpenChat, close }: C
           apiKeyEnvVar: cleanApiKeyVar,
           authTopology,
           modelCatalog,
+          isolateHome,
           enabled,
           ...(parsedTags.length > 0 ? { tags: parsedTags } : {}),
           ...(permissionsObj ? { permissions: permissionsObj } : {}),
@@ -757,6 +760,12 @@ function CustomAcpWizardBody({ client, existing, onSaved, onOpenChat, close }: C
                   onChange={setEnabled}
                   title={t("agents.custom.enabledLabel")}
                   description={t("agents.custom.enabledDesc")}
+                />
+                <WizardToggleRow
+                  checked={isolateHome}
+                  onChange={setIsolateHome}
+                  title={t("agents.custom.isolateHomeLabel")}
+                  description={t("agents.custom.isolateHomeDesc")}
                 />
                 <WizardToggleRow
                   checked={modelCatalog}

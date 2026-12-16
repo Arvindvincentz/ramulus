@@ -328,6 +328,7 @@ const host = createHost(config, {
   routes: configuredDirectRoutes(env),
   adapters: createAgentAdapters({
     env,
+    gatewayProfileRoot: join(config.dataDir, "agent-gateways"),
     managedRoot: agentSoftwareRoot(config.dataDir),
     ...(cliShimDir ? { cliShimDir } : {}),
   }),

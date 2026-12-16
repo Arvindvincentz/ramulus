@@ -1421,6 +1421,12 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "perm.ask": "Toujours demander",
   "perm.auto": "Automatique",
   "perm.full": "Accès complet",
+  "perm.readOnlyNative": "Cette CLI impose nativement la lecture seule.",
+  "perm.readOnlyTools": "Seuls certains outils d’inspection sont disponibles en lecture seule.",
+  "perm.readOnlyPlan": "La lecture seule utilise le mode de planification de la CLI.",
+  "perm.readOnlyUnknown": "Le Host bloque les écritures. Les restrictions de la CLI restent à confirmer.",
+  "perm.readOnlyApproval":
+    "Le Host bloque les écritures. Cette CLI dépend des demandes d’autorisation en lecture seule.",
   "perm.read-only.desc":
     "Consultation du code, de la documentation et de l’historique uniquement ; bloque la modification de fichiers, les terminaux, les Worktrees et les sous-agents",
   "perm.ask.desc": "Demander avant de modifier des fichiers hors de l’espace de travail ou d’utiliser le réseau",
@@ -4032,6 +4038,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "cap.cancel": "Arrêter",
   "cap.steer": "Orienter",
   "cap.resume": "Reprendre",
+  "cap.forkFromTurn": "Créer une branche depuis un tour",
+  "cap.nativeTitles": "Titres de session natifs",
   "cap.fork": "Bifurquer",
   "cap.modelCatalog": "Catalogue de modèles",
   "cap.compact": "Compacter",
@@ -5317,6 +5325,8 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "agents.store.confirmExternalInstallerBody":
     "L’installation de {name} téléchargera et exécutera le script d’installation officiel de l’éditeur sur ce Host.",
   "agents.store.confirmExternalInstallerConfirm": "Lancer l’installateur",
+  "agents.store.localPackage": "en dossier isolé",
+  "agents.store.globalPackage": "global",
   "agents.store.sourceNative": "Globale native",
   "agents.store.sourceManaged": "Gérée par Ramulus",
   "agents.store.sourceOverride": "Binaire personnalisé",
@@ -5405,6 +5415,9 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "agents.custom.authMultiDesc": "Fonctionne avec plusieurs fournisseurs de modèles ou passerelles API.",
   "agents.custom.authSingle": "Compte unique",
   "agents.custom.authSingleDesc": "Utilise une seule connexion éditeur ou une clé API dédiée.",
+  "agents.custom.isolateHomeLabel": "Autoriser des profils de compte distincts",
+  "agents.custom.isolateHomeDesc":
+    "Pour les CLI qui stockent les comptes sous HOME ou XDG. Chaque nouveau profil est vide.",
   "agents.custom.modelCatalogLabel": "Détecter le catalogue de modèles natif",
   "agents.custom.modelCatalogDesc": "Découvrir les modèles annoncés et les niveaux de raisonnement via ACP.",
   "agents.custom.modesTitle": "ID des modes d’autorisation (facultatif)",
@@ -5467,6 +5480,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "agents.registry.retry": "Réessayer",
   "agents.registry.installedToast": "« {name} » ajouté depuis le registre ACP.",
   "agents.registry.updatedToast": "« {name} » mis à jour vers v{version}.",
+  "agents.registry.missingDigest": "Binaire indisponible sans SHA-256",
   "agents.registry.channelBinary": "Binaire vérifié",
   "agents.registry.channelNpx": "npx (Node.js)",
   "agents.registry.channelUvx": "uvx (Python)",
@@ -5682,6 +5696,21 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "auth.method.hermes_portal.label": "Connexion Nous Portal",
   "auth.method.hermes_portal.desc":
     "Autorisez via OAuth Nous Portal (`hermes setup --portal`) pour le routage de modèles et les passerelles intégrées.",
+  "auth.disconnectMagpie": "Déconnecter Magpie",
+  "auth.disconnectMagpieNote":
+    "Les réglages natifs de l’Agent seront rétablis. La session CLI et les identifiants du coffre seront conservés.",
+  "auth.magpieDisconnected": "Magpie déconnecté",
+  "auth.magpieSaved": "Paramètres Magpie enregistrés",
+  "auth.magpieUnavailable": "Aucun modèle reçu. Vérifiez la passerelle Magpie de ce Host et réessayez.",
+  "auth.magpieLocal": "Charger les modèles depuis Magpie sur ce Host.",
+  "auth.miniMaxCN": "MiniMax Code · Chine continentale",
+  "auth.miniMaxGlobal": "MiniMax Code · International",
+  "agents.droidNeedsLogin":
+    "Connectez-vous à Factory ou ajoutez une clé API Factory. Les modèles personnalisés exigent aussi un compte Factory.",
+  "agents.loginOrMagpie": "Connectez-vous à la CLI ou à Magpie sur ce Host.",
+  "agents.kiloDesc": "Utilisez Kilo Code avec plusieurs fournisseurs et vos propres agents.",
+  "agents.droidDesc": "Utilisez les sessions natives et les modèles personnalisés de Factory Droid.",
+  "agents.miniMaxDesc": "Choisissez un compte régional MiniMax ou une passerelle locale.",
   "auth.method.api_key.label": "Clé API / Passerelle personnalisée",
   "auth.method.api_key.desc":
     "Utilisez une clé API ou une passerelle compatible, chiffrée dans le SecretVault du Host.",

@@ -1,3 +1,4 @@
+import type { ManagedNpmExecutor } from "@ramulus/core";
 import { z } from "zod";
 import { geminiConfig, opencodeConfig } from "./acp.ts";
 import {
@@ -14,7 +15,7 @@ import type { SoftwareProgressUpdate } from "./software/progress.ts";
 
 export { compareAgentVersions } from "./distribution/version.ts";
 
-export type ManagedExecutor = "codex" | "claude" | "opencode" | "gemini" | "pi";
+export type ManagedExecutor = ManagedNpmExecutor;
 
 export const agentDistributions = {
   codex: { command: "codex", packageName: "@openai/codex" },
@@ -22,6 +23,8 @@ export const agentDistributions = {
   opencode: { command: "opencode", packageName: "@opencode/cli" },
   gemini: { command: "gemini", packageName: "@google/gemini-cli" },
   pi: { command: "pi", packageName: "@earendil-works/pi-coding-agent" },
+  kilo: { command: "kilo", packageName: "@kilocode/cli" },
+  "factory-droid": { command: "droid", packageName: "droid" },
 } as const satisfies Readonly<Record<ManagedExecutor, { command: string; packageName: string }>>;
 
 export interface AgentRelease {
@@ -113,7 +116,32 @@ export async function resolveAgentRelease(
   const version = metadata.version;
   let release: PinnedRelease;
 
-  if (executor === "claude" || executor === "opencode") {
+  if (executor === "kilo" || executor === "factory-droid") {
+    // Pin the native npm artifact referenced by the official wrapper. Managed installs never run postinstall.
+    const kilo = executor === "kilo";
+    const packagePrefix = kilo ? packageName : "@factory/cli";
+    const os = kilo && platform === "win32" ? "windows" : platform;
+    const musl =
+      platform === "linux" &&
+      !(process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header.glibcVersionRuntime;
+    const name = `${packagePrefix}-${os}-${arch}${arch === "x64" ? "-baseline" : ""}${musl ? "-musl" : ""}`;
+    if (metadata.optionalDependencies?.[name] !== version) {
+      throw new Error(`No matching native npm release for ${command} on this platform`);
+    }
+    const native = await readMetadata(name, version, deadline);
+    release = {
+      main: pinnedPackage(native, `bin/${command}${platform === "win32" ? ".exe" : ""}`),
+      acp: kilo
+        ? {
+            args: ["acp"],
+            env: { KILO_DISABLE_AUTOUPDATE: "1", KILO_DISABLE_PROJECT_CONFIG: "1", KILO_DISABLE_DEFAULT_PLUGINS: "1" },
+          }
+        : {
+            args: ["exec", "--output-format", "acp-daemon"],
+            env: { DROID_DISABLE_AUTO_UPDATE: "true", FACTORY_DROID_AUTO_UPDATE_ENABLED: "false" },
+          },
+    };
+  } else if (executor === "claude" || executor === "opencode") {
     const header =
       platform === "linux"
         ? (process.report.getReport() as { header: { glibcVersionRuntime?: string } }).header

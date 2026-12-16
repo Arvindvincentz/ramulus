@@ -1,5 +1,5 @@
 // Opt-in Host Native Sync engine + Read-only Native Inventory + Launch Deduplication
-// across all 18 external Agents declared in @ramulus/agents.
+// across all 21 external Agents declared in @ramulus/agents.
 import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync,
@@ -963,7 +963,7 @@ export class NativeSyncService {
     return fullPath;
   }
 
-  /** Lists all 18 external Agents' machine-global instruction files and native config paths (read-only). */
+  /** Lists all 21 external Agents' machine-global instruction files and native config paths (read-only). */
   listGlobalAgentFiles(): GlobalAgentFileEntry[] {
     const settings = this.#repo.librarySettings();
     const out: GlobalAgentFileEntry[] = [];
@@ -1122,7 +1122,7 @@ export class NativeSyncService {
     };
   }
 
-  /** Read-only scan of all 18 external Agents' native config files and directories (never mutates, secrets redacted). */
+  /** Read-only scan of all 21 external Agents' native config files and directories (never mutates, secrets redacted). */
   async scanNativeInventory(): Promise<NativeInventorySnapshot> {
     const now = this.#now();
     const entries = this.#repo.library();

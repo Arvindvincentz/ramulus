@@ -1,11 +1,11 @@
 ---
-title: 18+ Agents Externos Integrados
-description: Integração nativa e de baixa intrusão com Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI e mais 12 agentes de programação ACP v1.
+title: 21+ Agents Externos Integrados
+description: Integração nativa e de baixa intrusão com Codex, Claude Code, Antigravity, Pi, OpenCode, Gemini CLI e mais 15 agentes de programação ACP v1.
 section: agents
 order: 1
 ---
 
-# 18+ Agents Externos Integrados
+# 21+ Agents Externos Integrados
 
 [English](../../en/agents/overview.md)
 
@@ -33,6 +33,11 @@ O Ramulus trata Agents externos de programação como cidadãos de primeira clas
 | `devin` | **Devin** | ACP v1 | `devin acp` | Derivação paralela de esforço por família e camada de velocidade (`standard`/`fast`/`ultrafast`), modos `smart`/`bypass` |
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | Descoberta isolada por `--config-dir`, esforços por modelo, `fork` nativo |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | Mapeamento `DSH_PERMISSION_MODE`, descoberta inline de esforço, suporte ao roteador de Skills |
+| `kilo` | **Kilo** | ACP v1 | `kilo acp` | Lista de ferramentas de leitura permitidas e bifurcação nativa |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Uma conta Factory é necessária mesmo com Magpie |
+| `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | Login regional, orientação durante o turno e estado da meta quando disponíveis |
+
+Para usar o catálogo local do Magpie, selecione Magpie no assistente de login ou execute `pnpm ramulus agents login <executor> --method magpie_gateway`. O Kilo aceita uma chave de gateway. O Factory Droid e o MiniMax Code exigem um gateway local sem chave no Host.
 
 ## Controles Unificados entre Diferentes Protocolos
 

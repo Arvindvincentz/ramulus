@@ -1208,6 +1208,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     vault,
     env,
     enableNativeScan: options.nativeUsage?.enabled ?? true,
+    gatewayProfileRoot: join(config.dataDir, "agent-gateways"),
     queryReadOnlySqlite,
     ...(options.nativeUsage?.roots !== undefined ? { nativeRoots: options.nativeUsage.roots } : {}),
     ...(options.runtime?.now ? { now: options.runtime.now } : {}),
@@ -1381,6 +1382,7 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
     env: getRuntimeEnv,
     resolveCustomLogin: (id) => customAgents.getCustomLogin(id),
     onAuthCompleted: (executor) => {
+      caches.nativeSessions.clear();
       runtime.invalidateIdleSessionsForExecutor(executor);
     },
   });

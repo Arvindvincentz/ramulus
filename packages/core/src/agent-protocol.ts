@@ -85,6 +85,8 @@ export const AgentCapabilities = z.object({
   permissionRequests: z.boolean(),
   /** Composer permission-chip options this Agent can express natively. */
   permissionModes: z.array(PermissionMode),
+  /** Native policy, restricted tool set, plan mode, or only the requests relayed for review. */
+  readOnlyEnforcement: z.enum(["native", "tools", "plan", "approval"]).optional(),
   questions: z.boolean(),
   plans: z.boolean(),
   cancel: z.boolean(),

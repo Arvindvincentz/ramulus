@@ -299,6 +299,82 @@ describe("AuthWizard", () => {
     }
   });
 
+  it("saves Magpie models separately from Factory sign-in and returns to the native account flow", async () => {
+    const baseUrl = "http://127.0.0.1:3425/v1";
+    const executor: ExecutorInfo = {
+      ...piExecutor,
+      id: "factory-droid",
+      name: "Factory Droid",
+      protocol: "ACP",
+      auth: {
+        ...piExecutor.auth!,
+        manualCommand: "droid",
+        methods: [
+          { ...piExecutor.auth!.methods[0]!, fields: [], provider: "factory" },
+          {
+            id: "magpie_gateway",
+            label: "Magpie",
+            description: "Local gateway",
+            channel: "api_key",
+            provider: "magpie",
+            recommendedForLocal: false,
+            recommendedForRemote: false,
+            remoteCompatible: true,
+            fields: [
+              { key: "baseUrl", label: "URL", kind: "url", required: true, defaultValue: baseUrl },
+              { key: "factoryApiKey", label: "Factory", kind: "secret", required: false },
+            ],
+          },
+        ],
+      },
+    };
+    const start = vi.fn().mockResolvedValue({
+      id: "auth-gw",
+      executor: executor.id,
+      methodId: "magpie_gateway",
+      channel: "api_key",
+      state: "succeeded",
+      requiresLogin: true,
+      modelCount: 79,
+    });
+    const h = makeHarness({
+      agentAuth: {
+        start,
+        get: vi.fn(),
+        events: async function* () {},
+        input: vi.fn(),
+        resize: vi.fn(),
+        callbackRelay: vi.fn(),
+        cancel: vi.fn(),
+        switchAccount: vi.fn(),
+        logout: vi.fn(),
+      },
+    });
+    const view = h.renderWithTrigger((api) => openAuthWizard(api, { executor }));
+    try {
+      const dlg = await screen.findByRole("dialog", { name: "登录 Factory Droid" });
+      fireEvent.click(within(dlg).getByRole("radio", { name: /Magpie/ }));
+      fireEvent.click(within(dlg).getByRole("button", { name: "继续" }));
+      expect(await within(dlg).findByLabelText(/Factory API Key/)).toBeTruthy();
+      fireEvent.click(within(dlg).getByRole("button", { name: "验证并保存" }));
+      expect(await within(dlg).findByText("已保存 Magpie 设置")).toBeTruthy();
+      expect(within(dlg).getByText(/模型目录（79）/)).toBeTruthy();
+      expect(within(dlg).getByText(/也需登录 Factory/)).toBeTruthy();
+      expect(start).toHaveBeenCalledWith(
+        expect.objectContaining({ verify: true, methodId: "magpie_gateway", inputs: { baseUrl } }),
+      );
+      fireEvent.click(within(dlg).getByRole("button", { name: "登录" }));
+      expect((await within(dlg).findByRole("radio", { name: /官方交互终端登录/ })).getAttribute("aria-checked")).toBe(
+        "true",
+      );
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      h.store.stop();
+      h.base.dispose();
+    }
+  });
+
   it("handles cli_device_code fetching -> code hero -> failed retry & switch method cleanly", async () => {
     let pushEvent!: (ev: AuthSessionEvent) => void;
     const baseSession: AuthSessionView = {

@@ -9,11 +9,13 @@ order: 2
 
 [English](../../en/agents/custom-acp.md)
 
-18種類の組み込みアダプターに加えて、Ramulusは**Agent Client Protocol（ACP v1）**仕様を完全実装しています。互換性のあるオープンソース、社内専用、あるいは実験的なコーディングAgentを数秒で接続できます。
+21種類の組み込みアダプターに加えて、Ramulusは**Agent Client Protocol（ACP v1）**仕様を完全実装しています。互換性のあるオープンソース、社内専用、あるいは実験的なコーディングAgentを数秒で接続できます。
 
 ## 公式 ACP Registry からのインストール
 
 Ramulusは公式ACP Registry（`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`）に直接接続します。HTTPS専用通信、リダイレクト回数・サイズ上限、プライベートIPへのSSRF対策、フェイルクローズなSHA-256検証、およびzip-slip／realpath展開封じ込めを備えています。
+
+バイナリのダウンロードには配布元の SHA-256 が必要です。`custom-add --isolate-home` で HOME と XDG の独立したプロファイルを作成できます。既存のカスタム定義は同じ ID の組み込みアダプターより優先されます。
 
 **設定 › Agents › ACP Registry**またはCLIから検証済みAgentを検索してインストールできます。
 
@@ -29,7 +31,7 @@ pnpm ramulus agents registry-install <registryId> --channel binary
 pnpm ramulus agents registry-install <registryId> --channel npx --id my-acp-agent
 ```
 
-Ramulusの18種類の組み込みファーストクラスアダプターに該当するレジストリ項目は、汎用エントリを重複生成するのではなく、より高機能なネイティブアダプターへ自動的にマッピングされます。
+Ramulusの21種類の組み込みファーストクラスアダプターに該当するレジストリ項目は、汎用エントリを重複生成するのではなく、より高機能なネイティブアダプターへ自動的にマッピングされます。
 
 ## ローカルのカスタム ACP Agent を登録する
 

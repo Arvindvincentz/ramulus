@@ -84,6 +84,11 @@ if (process.env.FAKE_ACP_AUTH_MODE === "1") {
     process.exit(0);
   }
 }
+if (process.argv[2] === "history" && process.argv.includes("update")) {
+  log({ historyUpdate: process.argv.slice(2) });
+  process.stdout.write(JSON.stringify({ updated: true }));
+  process.exit(0);
+}
 if (process.argv.includes("auth") || process.argv.includes("status")) {
   process.exit(1);
 }
@@ -110,6 +115,8 @@ const MODES = process.env.FAKE_ACP_MODES_JSON
       };
 let copilotAllowAll = "off";
 let clineAutoApprove = false;
+let miniMaxPermission = "auto";
+let miniMaxGoal = null;
 let model = process.env.FAKE_ACP_AGY_STYLE ? "gemini-4-neon" : "m1";
 const defaultEffort = process.env.FAKE_ACP_AGY_STYLE ? "high" : process.env.FAKE_ACP_EMPTY_EFFORT ? "" : "low";
 let effort = defaultEffort;
@@ -192,6 +199,18 @@ const configOptions = () =>
                   },
                 ],
         },
+        ...(process.env.FAKE_MINIMAX
+          ? [
+              {
+                id: "permissionMode",
+                type: "select",
+                name: "Permissions",
+                category: "_permission",
+                currentValue: miniMaxPermission,
+                options: ["default", "auto", "bypassPermissions"].map((value) => ({ name: value, value })),
+              },
+            ]
+          : []),
         ...(process.env.FAKE_ACP_COPILOT_PERMS
           ? [
               {
@@ -251,6 +270,21 @@ function scenario(text, promptId) {
     activePrompt = null;
     result(promptId, { stopReason, ...extra });
   };
+  if (process.env.FAKE_MINIMAX && text === "goal-run") {
+    miniMaxGoal = {
+      sessionId,
+      status: "active",
+      objective: "Test goal",
+      tokensUsed: 42,
+      tokenBudget: 500,
+      turnsUsed: 1,
+      timeUsedSeconds: 2,
+      createdAt: 1796000000000,
+      updatedAt: 1796000002000,
+    };
+    send({ jsonrpc: "2.0", method: "mcode/session/goal_update", params: { sessionId, goal: miniMaxGoal } });
+    return;
+  }
   if (text === "hello") {
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Let me think" } });
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hello " } });
@@ -1025,6 +1059,7 @@ onFrames((frame) => {
       return result(id, {
         protocolVersion: Number(process.env.FAKE_ACP_PROTOCOL_VERSION ?? 1),
         agentCapabilities: {
+          ...(process.env.FAKE_DROID_AUTH ? { auth: { status: {} } } : {}),
           ...(process.env.FAKE_ACP_IMAGE ? { promptCapabilities: { image: true } } : {}),
           ...(process.env.FAKE_ACP_NO_SESSIONS
             ? {}
@@ -1054,6 +1089,22 @@ onFrames((frame) => {
           name: process.env.FAKE_ACP_NAME ?? (process.env.FAKE_ACP_AGY_STYLE ? "Antigravity ACP Server" : "fake-acp"),
           version: process.env.FAKE_VERSION ?? "1.5.22",
         },
+        ...(process.env.FAKE_MINIMAX
+          ? {
+              _meta: {
+                "minimax-code/extensions": {
+                  version: 1,
+                  methods: [
+                    "mcode/session/steer",
+                    "mcode/session/goal/get",
+                    "mcode/session/goal/patch",
+                    "mcode/session/goal/clear",
+                  ],
+                  notifications: ["mcode/session/goal_update"],
+                },
+              },
+            }
+          : {}),
         ...(process.env.FAKE_ACP_GROK_STYLE
           ? {
               _meta: {
@@ -1097,6 +1148,18 @@ onFrames((frame) => {
             }
           : {}),
       });
+    case "auth/status":
+      return result(id, { state: process.env.FAKE_DROID_AUTH });
+    case "mcode/session/goal/get":
+      return result(id, { goal: miniMaxGoal });
+    case "mcode/session/goal/patch":
+      miniMaxGoal = { ...miniMaxGoal, ...params };
+      return result(id, { goal: miniMaxGoal });
+    case "mcode/session/goal/clear":
+      miniMaxGoal = null;
+      return result(id, { cleared: true });
+    case "mcode/session/steer":
+      return result(id, { mode: "steered", turnId: "t1" });
     case "session/new": {
       if (process.env.FAKE_ACP_DISCOVERY) {
         const argv = process.argv.slice(2);
@@ -1154,7 +1217,12 @@ onFrames((frame) => {
           modes: MODES,
           models: {
             currentModelId: process.env.FAKE_ACP_CURRENT_MODEL,
-            availableModels: [{ modelId: "m1", name: "M1" }],
+            availableModels: [
+              { modelId: "m1", name: "M1" },
+              ...(process.env.FAKE_ACP_EXTRA_MODEL
+                ? [{ modelId: process.env.FAKE_ACP_EXTRA_MODEL, name: "Extra" }]
+                : []),
+            ],
           },
         });
       }
@@ -1214,7 +1282,7 @@ onFrames((frame) => {
         sessions: [
           {
             sessionId,
-            cwd: params?.cwd ?? "/w",
+            cwd: process.env.FAKE_ACP_LIST_CWD || (params?.cwd ?? "/w"),
             ...(title ? { title } : {}),
             updatedAt: "2026-12-04T02:00:00.000Z",
           },
@@ -1245,6 +1313,8 @@ onFrames((frame) => {
           effort = model === "m1" ? defaultEffort : "medium";
         } else if (params.configId === effortId()) {
           effort = params.value;
+        } else if (process.env.FAKE_MINIMAX && params.configId === "permissionMode") {
+          miniMaxPermission = params.value;
         } else if (process.env.FAKE_ACP_COPILOT_PERMS && params.configId === "allow_all") {
           if (!["off", "auto", "on"].includes(params.value)) {
             return error(id, -32602, "Invalid allow_all value");

@@ -11,6 +11,7 @@ import {
   type AcpRegistryDistribution,
   type ExecutorId,
 } from "@ramulus/core";
+import { readBoundedText } from "./internal/http-body.ts";
 import { runCommand } from "./internal/process.ts";
 
 export const OFFICIAL_ACP_REGISTRY_URL = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -49,6 +50,9 @@ export const ACP_REGISTRY_BUILTIN_MAP: Readonly<Record<string, ExecutorId>> = {
   goose: "goose",
   devin: "devin",
   qoder: "qoder",
+  kilo: "kilo",
+  "factory-droid": "factory-droid",
+  "minimax-code": "minimax-code",
 };
 
 /** Maps Node `process.platform` + `process.arch` to ordered ACP Registry binary platform keys. */
@@ -82,13 +86,19 @@ export function resolveAcpBinaryTarget(
   return null;
 }
 
+export function acpBinaryDigest(target: AcpRegistryBinaryTarget): string | null {
+  const value = target.sha256?.trim();
+  return value && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null;
+}
+
 export function supportedAcpChannels(
   dist: AcpRegistryDistribution,
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): AcpRegistryChannel[] {
   const channels: AcpRegistryChannel[] = [];
-  if (resolveAcpBinaryTarget(dist, platform, arch)) channels.push("binary");
+  const binary = resolveAcpBinaryTarget(dist, platform, arch);
+  if (binary && acpBinaryDigest(binary.target)) channels.push("binary");
   if (dist.npx) channels.push("npx");
   if (dist.uvx) channels.push("uvx");
   return channels;
@@ -216,34 +226,6 @@ async function fetchSafeWithRedirects(
   throw new Error("Redirect limit exceeded");
 }
 
-async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
-  if (!response.body) return await response.text();
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        throw new Error(`Response exceeded ${maxBytes} byte limit`);
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8").decode(merged);
-}
-
 function normalizeRawRegistryAgent(raw: unknown): AcpRegistryAgent | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -357,6 +339,11 @@ export async function installAcpRegistryBinary(options: {
   allowInsecureLocal?: boolean;
 }): Promise<{ executablePath: string; installedDir: string; sha256: string }> {
   const { target, installDir } = options;
+  const expected = acpBinaryDigest(target);
+  if (!expected)
+    throw new Error(
+      "ACP Registry binary has no valid SHA-256 digest. Choose a package channel or a trusted local executable.",
+    );
   const archiveUrl = assertSafeRemoteUrl(target.archive, options.allowInsecureLocal);
   const lowerPath = archiveUrl.pathname.toLowerCase();
   const isZip = lowerPath.endsWith(".zip");
@@ -427,13 +414,10 @@ export async function installAcpRegistryBinary(options: {
     }
 
     const digest = hash.digest("hex").toLowerCase();
-    if (target.sha256) {
-      const expected = target.sha256.trim().toLowerCase();
-      if (digest !== expected) {
-        throw new Error(
-          `SHA-256 digest mismatch for archive (expected ${expected.slice(0, 12)}…, got ${digest.slice(0, 12)}…)`,
-        );
-      }
+    if (digest !== expected) {
+      throw new Error(
+        `SHA-256 digest mismatch for archive (expected ${expected.slice(0, 12)}…, got ${digest.slice(0, 12)}…)`,
+      );
     }
 
     const env = options.env ?? process.env;

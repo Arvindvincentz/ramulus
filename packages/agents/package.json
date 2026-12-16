@@ -15,6 +15,7 @@
     "@agentclientprotocol/sdk": "catalog:",
     "@ramulus/core": "workspace:*",
     "strip-json-comments": "catalog:",
+    "yaml": "catalog:",
     "zod": "catalog:"
   }
 }

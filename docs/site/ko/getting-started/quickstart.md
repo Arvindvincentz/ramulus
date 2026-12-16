@@ -168,5 +168,5 @@ pnpm ramulus agents login claude
 ## 다음 단계
 
 - [핵심 개념과 작업 모델](work-model.md)에서 Host, Project, Workspace, Worktree, Agent가 어떻게 맞물리는지 살펴보세요.
-- [18개 이상의 내장 외부 Agent](../agents/overview.md)에서 모든 내장 어댑터와 Custom ACP를 확인하세요.
+- [21개 이상의 내장 외부 Agent](../agents/overview.md)에서 모든 내장 어댑터와 Custom ACP를 확인하세요.
 - [멀티 Host, 모바일 페어링 및 자체 호스팅 Relay](../guides/multi-host-and-relay.md)에서 휴대폰이나 다른 노트북을 페어링하세요.

@@ -9,11 +9,13 @@ order: 2
 
 [English](../../en/agents/custom-acp.md)
 
-18개 내장 어댑터 외에도 Ramulus는 **Agent Client Protocol(ACP v1)** 사양 전체를 구현하여 호환되는 오픈소스, 사내 전용 또는 실험적 코딩 Agent를 몇 초 만에 연결할 수 있습니다.
+21개 내장 어댑터 외에도 Ramulus는 **Agent Client Protocol(ACP v1)** 사양 전체를 구현하여 호환되는 오픈소스, 사내 전용 또는 실험적 코딩 Agent를 몇 초 만에 연결할 수 있습니다.
 
 ## 공식 ACP Registry에서 설치하기
 
 Ramulus는 공식 ACP Registry(`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`)에 직접 연결하며, HTTPS 전용 전송, 리다이렉트·크기 제한, 사설 IP SSRF 차단, 실패 시 차단(fail-closed) 방식의 SHA-256 무결성 검증, zip-slip 및 realpath 압축 해제 격리를 적용합니다.
+
+바이너리를 다운로드하려면 배포자가 제공한 SHA-256이 필요합니다. `custom-add --isolate-home` 옵션으로 HOME과 XDG 프로필을 별도로 만들 수 있습니다. 기존 사용자 정의 항목이 같은 ID의 기본 어댑터보다 우선합니다.
 
 **설정 › Agents › ACP Registry** 또는 CLI에서 검증된 Agent를 탐색하고 설치할 수 있습니다.
 
@@ -29,7 +31,7 @@ pnpm ramulus agents registry-install <registryId> --channel binary
 pnpm ramulus agents registry-install <registryId> --channel npx --id my-acp-agent
 ```
 
-Ramulus의 18개 내장 퍼스트클래스 어댑터 중 하나에 해당하는 레지스트리 항목은 중복된 일반 항목을 만들지 않고 더 풍부한 네이티브 어댑터로 자동 매핑됩니다.
+Ramulus의 21개 내장 퍼스트클래스 어댑터 중 하나에 해당하는 레지스트리 항목은 중복된 일반 항목을 만들지 않고 더 풍부한 네이티브 어댑터로 자동 매핑됩니다.
 
 ## 커스텀 로컬 ACP Agent 등록하기
 

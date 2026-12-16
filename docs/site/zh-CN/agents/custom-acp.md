@@ -9,11 +9,13 @@ order: 2
 
 [English](../../en/agents/custom-acp.md)
 
-除 18 个内置适配器外，Ramulus 完整实现了 **Agent Client Protocol（ACP v1）** 协议，让你在几秒钟内接入任意开源、企业内部或实验性的编程 Agent。
+除 21 个内置适配器外，Ramulus 完整实现了 **Agent Client Protocol（ACP v1）** 协议，让你在几秒钟内接入任意开源、企业内部或实验性的编程 Agent。
 
 ## 从官方 ACP Registry 一键安装
 
 Ramulus 直连官方 ACP Registry（`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`），内置强制 HTTPS、重定向与包体上限、内网 IP SSRF 防护、失败即止（fail-closed）的 SHA-256 校验以及解压路径穿越防护。
+
+下载二进制文件前须有上游提供的 SHA-256。使用 `custom-add --isolate-home` 可为命令创建独立的 HOME 和 XDG 档案。已有自定义定义优先于同 ID 的内置适配器。
 
 你可以在 **设置 › Agents › ACP Registry** 或 CLI 中浏览并安装：
 
@@ -29,7 +31,7 @@ pnpm ramulus agents registry-install <registryId> --channel binary
 pnpm ramulus agents registry-install <registryId> --channel npx --id my-acp-agent
 ```
 
-对于已对应 18 个内置一等适配器的官方条目，Ramulus 会自动映射到增强版原生适配器，不会产生重复项。
+对于已对应 21 个内置一等适配器的官方条目，Ramulus 会自动映射到增强版原生适配器，不会产生重复项。
 
 ## 注册本地自定义 ACP Agent
 

@@ -4,6 +4,8 @@
 // rollups, workspace/project/session attribution, live subscription quotas, and monthly budget alerts.
 import { basename, join } from "node:path";
 import {
+  isLocalMagpieEndpoint,
+  magpieProfileDirectory,
   type NativeRateLimitSnapshot,
   type NativeUsageRootTarget,
   NativeUsageScanCache,
@@ -92,6 +94,7 @@ export interface UsageAnalyticsServiceOptions {
   env?: NodeJS.ProcessEnv;
   /** Override native disk usage roots (defaults to local CLI roots + isolated profiles). */
   nativeRoots?: readonly NativeUsageRootTarget[];
+  gatewayProfileRoot?: string;
   /** Enable zero-process local native CLI usage scanning (default: true). */
   enableNativeScan?: boolean;
   /** Enable bounded live quota probes (adapter `readRateLimits` + local Magpie gateway, default: true). */
@@ -339,6 +342,10 @@ const NATIVE_SOURCE_LABELS: Record<NativeUsageSourceId, string> = {
   codex: "Codex",
   pi: "Pi",
   opencode: "OpenCode",
+  kilo: "Kilo",
+  "minimax-code": "MiniMax Code",
+  "factory-droid": "Factory Droid",
+  codebuddy: "CodeBuddy",
   copilot: "GitHub Copilot",
   gemini: "Gemini CLI",
   qwen: "Qwen Code",
@@ -450,6 +457,7 @@ export class UsageAnalyticsService {
   readonly #vault: SecretVault | undefined;
   readonly #env: NodeJS.ProcessEnv;
   readonly #nativeRoots: readonly NativeUsageRootTarget[] | undefined;
+  readonly #gatewayProfileRoot: string | undefined;
   readonly #enableNativeScan: boolean;
   readonly #enableLiveQuotas: boolean;
   readonly #fetchFn: typeof fetch | undefined;
@@ -469,6 +477,7 @@ export class UsageAnalyticsService {
     this.#vault = options.vault;
     this.#env = options.env ?? process.env;
     this.#nativeRoots = options.nativeRoots;
+    this.#gatewayProfileRoot = options.gatewayProfileRoot;
     this.#enableNativeScan = options.enableNativeScan !== false;
     this.#enableLiveQuotas = options.enableLiveQuotas !== false;
     this.#fetchFn = options.fetchFn;
@@ -500,6 +509,24 @@ export class UsageAnalyticsService {
     } catch {
       return extra;
     }
+    if (this.#gatewayProfileRoot) {
+      // MiniMax keeps native history under its active configuration directory.
+      for (const cred of this.#repo.vaultCredentials()) {
+        if (
+          cred.kind !== "custom_gateway" ||
+          cred.provider !== "magpie" ||
+          !cred.baseUrl ||
+          !isLocalMagpieEndpoint(cred.baseUrl)
+        )
+          continue;
+        const dir = magpieProfileDirectory(this.#gatewayProfileRoot, "minimax-code", cred.baseUrl, cred.id);
+        extra.push({
+          source: "minimax-code",
+          rootPath: join(dir, "v2", "sqlite", "runtime-state.sqlite"),
+          profileName: cred.label,
+        });
+      }
+    }
     for (const p of profiles) {
       if (!p.directory) continue;
       if (p.executor === "claude") {
@@ -523,6 +550,18 @@ export class UsageAnalyticsService {
           profileName: p.name,
         });
         extra.push({ source: "copilot", rootPath: join(p.directory, "session-state"), profileName: p.name });
+      } else if (p.executor === "factory-droid") {
+        extra.push({ source: p.executor, rootPath: join(p.directory, ".factory", "sessions"), profileName: p.name });
+      } else if (p.executor === "codebuddy") {
+        extra.push({ source: p.executor, rootPath: join(p.directory, "projects"), profileName: p.name });
+      } else if (p.executor === "kilo") {
+        extra.push({ source: "kilo", rootPath: join(p.directory, "data", "kilo", "kilo.db"), profileName: p.name });
+      } else if (p.executor === "minimax-code") {
+        extra.push({
+          source: "minimax-code",
+          rootPath: join(p.directory, "v2", "sqlite", "runtime-state.sqlite"),
+          profileName: p.name,
+        });
       } else if (p.executor === "opencode") {
         extra.push({
           source: "opencode",

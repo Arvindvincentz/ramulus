@@ -347,6 +347,18 @@ export const PROVIDER_CATALOG: readonly ProviderCatalogEntry[] = [
 
   // ── Native CLI-specific token providers (not shown as general model presets, used for lookup/links) ──
   {
+    id: "factory",
+    aliases: ["droid", "factory-droid"],
+    name: "Factory Droid",
+    category: "global",
+    protocol: "native",
+    kind: "api_key",
+    keyPlaceholder: "fk-...",
+    apiKeyUrl: "https://app.factory.ai/settings/api-keys",
+    docsUrl: "https://docs.factory.com/droid-cli/cli-reference",
+    showInWizard: false,
+  },
+  {
     id: "qoder",
     name: "Qoder",
     category: "china",
@@ -481,6 +493,8 @@ export function isExecutorCompatibleWithProvider(
 
   // Native-only token providers map 1:1 to their owning CLI.
   if (p === "github" || p === "copilot") return exec === "copilot";
+  if (p === "factory") return exec === "factory-droid" && kind === "api_key";
+  if (exec === "factory-droid" || exec === "minimax-code") return p === "magpie" && kind === "custom_gateway";
   if (p === "qoder") return exec === "qoder";
   if (p === "devin") return exec === "devin";
   if (p === "kiro") return exec === "kiro";
@@ -488,7 +502,7 @@ export function isExecutorCompatibleWithProvider(
 
   // Multi-provider built-ins and user-registered custom ACP executors accept standard model providers.
   const isMultiOrCustom =
-    ["opencode", "pi", "cline", "goose", "omp", "kimi", "hermes", "grok"].includes(exec) ||
+    ["opencode", "pi", "cline", "goose", "omp", "kimi", "hermes", "grok", "kilo"].includes(exec) ||
     !SINGLE_PROTOCOL_BUILTINS.has(exec);
 
   // Magpie exposes both OpenAI and Anthropic compatible routes.

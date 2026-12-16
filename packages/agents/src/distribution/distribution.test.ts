@@ -53,6 +53,26 @@ describe("Agent version precedence", () => {
 });
 
 describe.runIf(/^(darwin|linux|win32)-(x64|arm64)$/.test(platformPackage))("Agent release resolution", () => {
+  it.each([
+    ["kilo", "@kilocode/cli", "@kilocode/cli-windows-x64-baseline", "win32", "x64"],
+    ["factory-droid", "droid", "@factory/cli-win32-arm64", "win32", "arm64"],
+    ["kilo", "@kilocode/cli", "@kilocode/cli-darwin-arm64", "darwin", "arm64"],
+    ["factory-droid", "droid", "@factory/cli-darwin-x64-baseline", "darwin", "x64"],
+  ] as const)("pins %s via the matching native package %s -> %s", async (id, pkg, native, platform, arch) => {
+    const version = "1.34.0";
+    const fetch = mockRegistry(
+      { ...manifest(pkg, version), optionalDependencies: { [native]: version } },
+      manifest(native, version),
+    );
+    expect((await resolveAgentRelease(id, signal, { platform, arch })).version).toBe(version);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      `${registry}/${encodeURIComponent(pkg)}/latest`,
+      `${registry}/${encodeURIComponent(native)}/${version}`,
+    ]);
+    mockRegistry({ ...manifest(pkg, version), optionalDependencies: { [native]: "^1.34.0" } });
+    await expect(resolveAgentRelease(id, signal, { platform, arch })).rejects.toThrow("No matching native npm release");
+  });
+
   it("pins the Codex wrapper and exact native alias from the official registry", async () => {
     const version = "0.172.0";
     const name = "@openai/codex";

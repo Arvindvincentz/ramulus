@@ -8,6 +8,7 @@ import {
   type AgentSoftwareStatus,
   type CustomAcpAgent,
   type ExecutorInfo,
+  getProviderCatalogEntry,
   type InstallStrategy,
   sortByExecutorOrder,
 } from "@ramulus/core";
@@ -28,12 +29,13 @@ import { Disclosure } from "../../ui/Disclosure.tsx";
 import type { MenuItem } from "../../ui/overlays.tsx";
 import { currentWs } from "../../workbench/actions.tsx";
 import { catalogStatus } from "../../workbench/model/catalog-status.ts";
+import { permissionDescription } from "../../workbench/model/composer.ts";
 import { useActiveExecutorCatalog, useExecutorInventory } from "../../workbench/use-executor-catalog.ts";
 import { CommandLine, HostPicker, PageHead } from "../controls.tsx";
 import { StepUpInlinePanel } from "../host/StepUpInlinePanel.tsx";
 import { AcpRegistrySheet } from "./AcpRegistrySheet.tsx";
 import { AgentActionPill, freshManagedVersion } from "./AgentActionPill.tsx";
-import { AgentSoftwareMeta, AgentTransferInline } from "./AgentSoftware.tsx";
+import { AgentSoftwareMeta, AgentTransferInline, softwareProvenanceLabel } from "./AgentSoftware.tsx";
 import { openAuthWizard } from "./AuthWizard.tsx";
 import { openCustomAcpWizard } from "./CustomAcpWizard.tsx";
 import { statusChip } from "./readiness.ts";
@@ -50,6 +52,7 @@ const CAPS: [keyof ExecutorInfo["capabilities"], MessageKey][] = [
   ["steer", "cap.steer"],
   ["resume", "cap.resume"],
   ["fork", "cap.fork"],
+  ["forkFromTurn", "cap.forkFromTurn"],
   ["modelCatalog", "cap.modelCatalog"],
   ["compact", "cap.compact"],
   ["fastTier", "cap.fastTier"],
@@ -58,6 +61,7 @@ const CAPS: [keyof ExecutorInfo["capabilities"], MessageKey][] = [
   ["imageInput", "cap.imageInput"],
   ["slashCommands", "cap.slashCommands"],
   ["nativeSessions", "cap.nativeSessions"],
+  ["nativeTitles", "cap.nativeTitles"],
   ["renameNativeSession", "cap.renameNativeSession"],
 ];
 
@@ -98,7 +102,7 @@ function provenanceLabel(t: ReturnType<typeof useT>, e: ExecutorInfo, status?: A
   if (e.manifest?.registryId) return t("agents.store.sourceRegistry");
   if (e.manifest?.category === "custom") return t("agents.store.sourceCustom");
   const prov = status?.provenance ?? e.readiness.provenance;
-  if (prov) return prov.label;
+  if (prov) return softwareProvenanceLabel(t, prov, true) ?? null;
   if (status?.source === "managed") return t("agents.store.sourceManaged");
   if (status?.source === "external") return t("agents.store.sourceNative");
   return null;
@@ -595,6 +599,31 @@ export function AgentsPage({
   const hasBothAddOptions = hasRegistry && hasCustom;
   const showStatusStrip = filterPills.length > 0 || (classified.updatable.length > 0 && canSoftware);
 
+  const setupMessage = (e: ExecutorInfo) => {
+    if (e.manifest?.tier !== "custom" && e.readiness.status === "needs-login") {
+      switch (rawExecId(e.id)) {
+        case "factory-droid":
+          return t("agents.droidNeedsLogin");
+        case "kilo":
+        case "minimax-code":
+          return t("agents.loginOrMagpie");
+      }
+    }
+    return e.readiness.message;
+  };
+  const tagline = (e: ExecutorInfo) => {
+    if (e.manifest?.tier !== "custom") {
+      switch (rawExecId(e.id)) {
+        case "kilo":
+          return t("agents.kiloDesc");
+        case "factory-droid":
+          return t("agents.droidDesc");
+        case "minimax-code":
+          return t("agents.miniMaxDesc");
+      }
+    }
+    return e.manifest?.tagline;
+  };
   const readMeta = (e: ExecutorInfo) => {
     const rawId = rawExecId(e.id);
     const status = softwareByExecutor.get(rawId);
@@ -660,7 +689,7 @@ export function AgentsPage({
     );
     const availableSub = !installed
       ? [
-          e.manifest?.tagline ?? status?.installSummary ?? e.protocol,
+          tagline(e) ?? status?.installSummary ?? e.protocol,
           status?.latestVersion ? formatVersion(status.latestVersion) : null,
         ]
           .filter(Boolean)
@@ -754,7 +783,7 @@ export function AgentsPage({
                 className={`set-error${e.readiness.status === "error" ? "" : e.readiness.status === "needs-login" ? " att" : " muted"}`}
               >
                 <Icon name="info" cls="sm" />
-                <span>{e.readiness.message}</span>
+                <span>{setupMessage(e)}</span>
               </div>
             ) : null}
           </div>
@@ -775,6 +804,7 @@ export function AgentsPage({
     const customAgent = customAgentsById.get(rawId) ?? null;
     const prov = provenanceLabel(t, e, status);
     const noteKind = e.readiness.status === "error" ? "err" : e.readiness.status === "needs-login" ? "warn" : "";
+    const magpie = activeAcct?.source === "host_vault" && activeAcct.provider === "magpie";
     const rl = activeAcct?.rateLimits;
     const numericWins = rl?.windows.filter((w) => !w.textOnly) ?? [];
     const maxPct = numericWins.length ? Math.max(...numericWins.map((w) => w.usedPercent)) : null;
@@ -830,7 +860,10 @@ export function AgentsPage({
         run: async () => {
           const ok = await api.overlays.confirm({
             title: `${t("agents.store.uninstall")} ${e.name}`,
-            body: status.source === "managed" ? t("agents.store.sourceManaged") : status.provenance?.label,
+            body:
+              status.source === "managed"
+                ? t("agents.store.sourceManaged")
+                : softwareProvenanceLabel(t, status.provenance),
             ok: t("agents.store.uninstall"),
             danger: true,
           });
@@ -844,12 +877,15 @@ export function AgentsPage({
       if (!catalogOpen) return [];
       for (const m of e.readiness.models) {
         const prefix = m.id.includes("/") ? (m.id.split("/", 1)[0] ?? "") : "";
-        const key = prefix || e.name;
+        const key = m.provider?.trim() || prefix || e.name;
         const list = groups.get(key) ?? [];
         list.push(m);
         groups.set(key, list);
       }
-      return [...groups.entries()];
+      const current = activeAcct?.provider.toLowerCase();
+      return [...groups.entries()].sort(
+        ([a], [b]) => Number(b.toLowerCase() === current) - Number(a.toLowerCase() === current),
+      );
     })();
     const authedProviders = new Set((e.auth?.accounts ?? []).map((a) => a.provider.toLowerCase()));
 
@@ -870,7 +906,14 @@ export function AgentsPage({
                 <div className="sheet-h-title">
                   <b>{e.name}</b>
                   {chip ? <span className={`set-status ${chip[1]}`}>{chip[0]}</span> : null}
-                  {prov ? <span className="ag-prov-badge">{prov}</span> : null}
+                  {prov ? (
+                    <span
+                      className="ag-prov-badge ell"
+                      title={softwareProvenanceLabel(t, status?.provenance ?? e.readiness.provenance) ?? prov}
+                    >
+                      <span className="ell">{prov}</span>
+                    </span>
+                  ) : null}
                 </div>
                 <span
                   className="set-sub"
@@ -880,7 +923,7 @@ export function AgentsPage({
                   {isSheetWorking && status ? (
                     <AgentTransferInline status={status} />
                   ) : (
-                    (e.manifest?.tagline ??
+                    (tagline(e) ??
                     (status ? <AgentSoftwareMeta status={status} showSource={!prov} fallback={meta} /> : meta))
                   )}
                 </span>
@@ -953,7 +996,7 @@ export function AgentsPage({
             {showAlert ? (
               <div className={`set-note${noteKind ? ` ${noteKind}` : ""}`}>
                 <Icon name="info" cls="sm" />
-                <span>{e.readiness.message}</span>
+                <span>{setupMessage(e)}</span>
               </div>
             ) : null}
 
@@ -969,7 +1012,11 @@ export function AgentsPage({
                     </b>
                     <span className="set-sub">
                       {activeAcct
-                        ? [activeAcct.provider, activeAcct.plan, activeAcct.orgOrWorkspace].filter(Boolean).join(" · ")
+                        ? magpie
+                          ? t("auth.magpieLocal")
+                          : [activeAcct.provider, activeAcct.plan, activeAcct.orgOrWorkspace]
+                              .filter(Boolean)
+                              .join(" · ")
                         : (chip?.[0] ?? t("set.agents.ready"))}
                     </span>
                     {maxPct !== null ? (
@@ -999,9 +1046,11 @@ export function AgentsPage({
                         disabled={loggingOutId === rawId}
                         onClick={async () => {
                           const ok = await api.overlays.confirm({
-                            title: t("accounts.logoutConfirmTitle", { name: e.name }),
-                            body: t("accounts.logoutConfirmBody"),
-                            ok: t("accounts.logout"),
+                            title: magpie
+                              ? t("auth.disconnectMagpie")
+                              : t("accounts.logoutConfirmTitle", { name: e.name }),
+                            body: magpie ? t("auth.disconnectMagpieNote") : t("accounts.logoutConfirmBody"),
+                            ok: magpie ? t("host.disconnect") : t("accounts.logout"),
                             danger: true,
                           });
                           if (!ok) return;
@@ -1009,10 +1058,13 @@ export function AgentsPage({
                           try {
                             await targetClient.agentAuth?.logout(
                               rawId,
-                              e.auth?.topology === "multi-provider" ? activeAcct.provider : null,
+                              magpie || e.auth?.topology === "multi-provider" ? activeAcct.provider : null,
                               activeAcct.id,
                             );
-                            api.overlays.toast(t("accounts.logoutOk", { name: e.name }), { kind: "ok" });
+                            api.overlays.toast(
+                              magpie ? t("auth.magpieDisconnected") : t("accounts.logoutOk", { name: e.name }),
+                              { kind: "ok" },
+                            );
                           } catch (logoutErr) {
                             api.overlays.toast(t("accounts.logoutFailed", { error: formatUserError(logoutErr, t) }), {
                               kind: "err",
@@ -1022,7 +1074,7 @@ export function AgentsPage({
                           }
                         }}
                       >
-                        {t("accounts.logout")}
+                        {magpie ? t("host.disconnect") : t("accounts.logout")}
                       </button>
                     ) : null}
                   </div>
@@ -1121,7 +1173,7 @@ export function AgentsPage({
                         <div className="ag-model-group" key={groupName}>
                           {multiGroup ? (
                             <div className="ag-model-group-head">
-                              <span>{groupName}</span>
+                              <span>{getProviderCatalogEntry(groupName)?.name ?? groupName}</span>
                               {unauthed ? (
                                 <button type="button" className="btn xs ghost" onClick={() => triggerSignIn(e)}>
                                   {t("agents.store.providerNeedsAuth")}
@@ -1256,6 +1308,9 @@ export function AgentsPage({
                     <dd className="mono">{e.readiness.binary ?? "—"}</dd>
                   </div>
                 </dl>
+                {e.capabilities.permissionModes.includes("read-only") ? (
+                  <p className="set-sub">{t(permissionDescription("read-only", e.capabilities.readOnlyEnforcement))}</p>
+                ) : null}
                 <div className="set-caps">
                   {CAPS.map(([k, labelKey]) => (
                     <span className={`cap${e.capabilities[k] ? " on" : ""}`} key={k}>

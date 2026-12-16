@@ -66,7 +66,11 @@ describe("fixture client", () => {
       "codebuddy",
       "hermes",
       "goose",
+      "kilo",
+      "factory-droid",
+      "minimax-code",
     ]);
+    expect(snap.executors.find((e) => e.id === "kilo")?.capabilities.readOnlyEnforcement).toBe("tools");
     expect(snap.vaultCredentials?.length).toBeGreaterThanOrEqual(2);
     expect(snap.agentProfiles?.length).toBeGreaterThanOrEqual(1);
     expect(Array.isArray(snap.executorBindings)).toBe(true);

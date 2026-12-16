@@ -4,7 +4,7 @@
 
 Phase 1 delivers three pillars across all client surfaces:
 
-1. **Native Agent integration** — 18 built-in external Agent adapters (Codex, Claude Code, Pi, and 15 built-in ACP v1 adapters) and Custom ACP Agent support through each runtime's native protocol, including native permissions, questions, plans, titles, slash commands, and subagent visibility. The built-in `ramulus` Agent harness (`@ramulus/engine`) is currently disconnected from product surfaces and preserved in-repo for potential future reactivation. [Agent integration](../architecture/agent-integration.md) · [Native capabilities](../architecture/native-capabilities.md)
+1. **Native Agent integration** — 21 built-in external Agent adapters (Codex, Claude Code, Pi, and 18 built-in ACP v1 adapters) and Custom ACP Agent support through each runtime's native protocol, including native permissions, questions, plans, titles, slash commands, and subagent visibility. The built-in `ramulus` Agent harness (`@ramulus/engine`) is currently disconnected from product surfaces and preserved in-repo for potential future reactivation. [Agent integration](../architecture/agent-integration.md) · [Native capabilities](../architecture/native-capabilities.md)
 2. **A full-featured Workbench and execution loop** — Projects, Workspaces, multi-level Git Worktrees, Agents, multi-Agent orchestration, embedded Ramulus Browser, Ramulus Computer desktop control, Spec, History, Plans, Library, and Companion.
 3. **Every client surface with first-class bilingual i18n** — Desktop (Electron), Mobile (Capacitor iOS/Android), Web/H5 (PWA), and `ramulus` CLI sharing one Host + Client SDK contract, multi-Host pairing (LAN, Tailscale, self-hosted Relay), and full `zh-CN` / `en` + `"system"` localization. [Clients](../architecture/clients.md) · [Internationalization](../engineering/i18n.md)
 
@@ -18,7 +18,7 @@ Phase 1 delivers three pillars across all client surfaces:
 
 ### Agents
 
-- Adapters: 18 built-in external Agent adapters — Codex (`app-server`), Claude Code (`stream-json`), Pi (`rpc`), and 15 built-in ACP v1 adapters (OpenCode, Gemini CLI, Copilot CLI, Cline, Grok Build, Qoder, Goose, Oh My Pi, DeepSeek Harness, Devin, Antigravity, Kiro, Kimi Code, CodeBuddy, Hermes Agent) — plus Custom ACP Agents (including official ACP Registry installs). *(The built-in `@ramulus/engine` harness is currently disconnected from Host wiring and all UI/CLI surfaces, and preserved in-repo for future consideration.)*
+- Adapters: 21 built-in external Agent adapters — Codex (`app-server`), Claude Code (`stream-json`), Pi (`rpc`), and 18 built-in ACP v1 adapters (OpenCode, Gemini CLI, Copilot CLI, Cline, Grok Build, Qoder, Goose, Oh My Pi, DeepSeek Harness, Devin, Antigravity, Kiro, Kimi Code, CodeBuddy, Hermes Agent, Kilo, Factory Droid and MiniMax Code) — plus Custom ACP Agents (including official ACP Registry installs). *(The built-in `@ramulus/engine` harness is currently disconnected from Host wiring and all UI/CLI surfaces, and preserved in-repo for future consideration.)*
 - Discovery: installed status, version, login state, model catalog, reasoning effort, native slash commands, and native session discovery/import.
 - Software management: check official releases and explicitly install, upgrade, or roll back Host-managed executables. External executables stay under their original package manager.
 - Start, resume, send, stream, steer/queue, cancel, fork / context carry, executor switch, compact, native code review, answer permission/question, plan updates, subagent visibility, native titles, and unknown-turn handling.
@@ -61,7 +61,7 @@ Ramulus is a public open-source project maintained by the community. Phase 1 des
 | # | Milestone | Done when |
 | --- | --- | --- |
 | M1 | Core schemas + Host + Client SDK | Clients create Projects/Workspaces, recover command receipts, and observe live state over HTTP/SSE |
-| M2 | Native Agent adapters | All 18 built-in external adapters and Custom ACP pass protocol tests and live opt-in checks (built-in `@ramulus/engine` harness is currently disconnected from product surfaces) |
+| M2 | Native Agent adapters | All 21 built-in external adapters and Custom ACP pass protocol tests and live opt-in checks (built-in `@ramulus/engine` harness is currently disconnected from product surfaces) |
 | M3 | Responsive Workbench, Destinations & i18n | All destinations, splits, palette, responsive tiers, and bilingual `zh-CN`/`en` surfaces pass verification |
 | M4 | End-to-end Conversations, Orchestration, Browser & Computer | Real Agent turns, native permissions/questions, Worktree/DAG orchestration, Ramulus Browser, and Ramulus Computer run cleanly and survive Host restarts |
 | M5 | Desktop, Mobile, Web/H5, CLI & Multi-Host Relay | The same Workbench and Host contract run across Electron Desktop, Capacitor Mobile, Web/H5 PWA, `ramulus` CLI, and paired remote Hosts |

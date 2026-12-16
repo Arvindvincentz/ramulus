@@ -9,11 +9,13 @@ order: 2
 
 [English](../../en/agents/custom-acp.md)
 
-Au-delà des 18 adaptateurs intégrés, Ramulus implémente l'intégralité de la spécification **Agent Client Protocol (ACP v1)** afin de vous permettre de connecter en quelques secondes n'importe quel Agent de codage open source, interne ou expérimental compatible.
+Au-delà des 21 adaptateurs intégrés, Ramulus implémente l'intégralité de la spécification **Agent Client Protocol (ACP v1)** afin de vous permettre de connecter en quelques secondes n'importe quel Agent de codage open source, interne ou expérimental compatible.
 
 ## Installer depuis l'ACP Registry officiel
 
 Ramulus se connecte directement à l'ACP Registry officiel (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) avec un transport HTTPS exclusif, des limites strictes de redirection et de taille, une protection SSRF contre les adresses IP privées, une vérification SHA-256 à échec fermé (*fail-closed*) ainsi qu'un confinement d'extraction contre les attaques zip-slip et les chemins réels (*realpath*).
+
+Le téléchargement d’un binaire exige une somme SHA-256 du fournisseur. Avec `custom-add --isolate-home`, vous pouvez créer des profils HOME et XDG distincts. Les définitions personnalisées existantes restent prioritaires sur les adaptateurs intégrés de même ID.
 
 Vous pouvez parcourir et installer des Agents vérifiés dans **Paramètres › Agents › ACP Registry** ou via le CLI :
 
@@ -29,7 +31,7 @@ pnpm ramulus agents registry-install <registryId> --channel binary
 pnpm ramulus agents registry-install <registryId> --channel npx --id my-acp-agent
 ```
 
-Les entrées du registre qui correspondent à l'un des 18 adaptateurs natifs intégrés de Ramulus sont automatiquement associées à l'adaptateur natif plus riche, évitant ainsi de créer un doublon générique.
+Les entrées du registre qui correspondent à l'un des 21 adaptateurs natifs intégrés de Ramulus sont automatiquement associées à l'adaptateur natif plus riche, évitant ainsi de créer un doublon générique.
 
 ## Enregistrer un Agent Custom ACP local
 

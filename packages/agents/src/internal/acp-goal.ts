@@ -89,6 +89,29 @@ function finalizeGoal(candidate: Record<string, unknown>): NativeGoal | undefine
   return parsed.success ? parsed.data : undefined;
 }
 
+/** MiniMax's ACP extension returns a complete goal snapshot, including its session identity. */
+export function parseMiniMaxGoal(raw: unknown, nativeId: string): NativeGoal | null | undefined {
+  if (raw === null) return null;
+  const goal = obj(raw);
+  if (str(goal.sessionId) !== nativeId) return undefined;
+  const status = normalizeGoalStatus(goal.status);
+  if (!status || status === "cleared") return undefined;
+  const updatedAt = toEpochMs(goal.updatedAt);
+  return finalizeGoal({
+    nativeId,
+    objective: str(goal.objective),
+    status,
+    tokensUsed: goal.tokensUsed,
+    tokenBudget: goal.tokenBudget,
+    timeUsedSeconds: goal.timeUsedSeconds,
+    turnsUsed: goal.turnsUsed,
+    createdAt: toEpochMs(goal.createdAt),
+    updatedAt,
+    ...(status === "complete" && updatedAt ? { completedAt: updatedAt } : {}),
+    controls: { edit: true, budget: true, pause: true, resume: true, refresh: true, clear: true },
+  });
+}
+
 /** Parse Grok Build's `_x.ai/session/update` (`sessionUpdate: "goal_updated"`). */
 export function parseGrokGoalUpdate(
   upd: JsonObject,

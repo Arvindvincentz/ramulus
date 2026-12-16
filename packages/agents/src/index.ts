@@ -24,6 +24,7 @@ export type { AcpAgentConfig, NormalizedAcpPromptUsage } from "./acp.ts";
 export { createAcpAdapter, geminiConfig, normalizeAcpPromptUsage, opencodeConfig } from "./acp.ts";
 export {
   ACP_REGISTRY_BUILTIN_MAP,
+  acpBinaryDigest,
   fetchAcpRegistryCatalog,
   installAcpRegistryBinary,
   OFFICIAL_ACP_REGISTRY_URL,
@@ -51,7 +52,15 @@ export {
 } from "./distribution.ts";
 export type { FakeAdapter, FakeForkOptions, FakeScript, FakeSession, FakeStep, FakeTurn } from "./fake.ts";
 export { createFakeAdapter, fakeText } from "./fake.ts";
-export { AGY_API_KEY_MODE_ENV } from "./internal/acp-discovery.ts";
+export { AGY_API_KEY_MODE_ENV, miniMaxConfigDir } from "./internal/acp-discovery.ts";
+export {
+  isAnonymousMagpieKey,
+  MAGPIE_ACP_BINDING_ENV,
+  MAGPIE_ACP_KEY_ENV,
+  MAGPIE_ACP_URL_ENV,
+  magpieProfileDirectory,
+  verifyLocalMagpieModels,
+} from "./internal/acp-magpie.ts";
 export {
   CHUNK_SIZE,
   DEFAULT_HEAD_BYTES,
@@ -78,6 +87,7 @@ export { formatPromptText, imageAttachmentsOf, readImageBase64 } from "./interna
 export {
   detectNativeGatewayForExecutor,
   discoverNativeLoopbackGateways,
+  isLocalMagpieEndpoint,
   isLoopbackUrl,
   type NativeDetectedGateway,
   stripJsonProviderSecrets,

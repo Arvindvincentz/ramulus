@@ -7,8 +7,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
+import { createFakeAdapter } from "@ramulus/agents";
 import { CustomAcpRoutes, deviceProofPayload, type HostInvitation } from "@ramulus/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { profileLaunchConfig } from "./agents/profiles.ts";
 import { createHost, type HostInstance } from "./host.ts";
 import { createApp } from "./server.ts";
 
@@ -107,6 +109,76 @@ async function redeemDevice(
 }
 
 describe("Host Custom ACP Agents & Official ACP Registry", () => {
+  it("keeps existing custom commands and IDs when a registry integration becomes built in", async () => {
+    const { dir, host, closeServer } = await makeTempHost();
+    const ids = ["kilo", "factory-droid", "minimax-code"];
+    const definitions = ids.map((id) => ({
+      id,
+      name: `Existing ${id}`,
+      command: process.execPath,
+      args: [FAKE_ACP],
+      registryId: id,
+      env: { OLD_FLAG: "keep" },
+      enabled: id !== "minimax-code",
+      createdAt: 1,
+      updatedAt: 1,
+    }));
+    host.repo.setKv("custom_acp_agents", JSON.stringify(definitions));
+    await closeServer();
+    await host.close();
+    const restarted = createHost(
+      {
+        home: dir,
+        dataDir: join(dir, "data"),
+        personalDir: join(dir, "personal"),
+        host: "127.0.0.1",
+        port: 0,
+        hostName: "Test Host",
+        webDist: null,
+      },
+      {
+        adapters: ids.map((id) => createFakeAdapter({ id, name: `Built-in ${id}`, turns: [] })),
+        probeOnStart: false,
+      },
+    );
+    cleanups.push(() => restarted.close());
+    for (const id of ids) {
+      expect(restarted.customAgents.get(id)).toMatchObject({
+        id,
+        command: process.execPath,
+        env: { OLD_FLAG: "keep" },
+      });
+      if (id === "minimax-code") expect(restarted.executors.info(id)).toBeNull();
+      else expect(restarted.executors.info(id)?.manifest?.tier).toBe("custom");
+    }
+    await restarted.customAgents.update("kilo", { name: "Updated Kilo" }, { probe: false });
+    expect(restarted.executors.info("kilo")?.name).toBe("Updated Kilo");
+    await restarted.customAgents.remove("kilo");
+    expect(restarted.executors.info("kilo")?.name).toBe("Built-in kilo");
+    expect(restarted.customAgents.list().length).toBe(2);
+    await expect(restarted.customAgents.create({ id: "kilo", name: "New", command: "kilo" })).rejects.toMatchObject({
+      code: "builtin_conflict",
+    });
+  });
+
+  it("creates opt-in HOME/XDG profiles without cloning the native login and preserves isolation across edits", async () => {
+    const { host } = await makeTempHost();
+    const id = "test-custom-home";
+    await host.customAgents.create({ id, name: "Test", command: process.execPath, args: [FAKE_ACP] }, { probe: false });
+    const input = { mode: "managed" as const, executor: id, name: "Personal", cloneBaseConfig: true };
+    await expect(host.profiles.create(input)).rejects.toMatchObject({ code: "profiles_unsupported" });
+    await host.customAgents.update(id, { isolateHome: true }, { probe: false });
+    const profile = await host.profiles.create(input);
+    expect(profile.clonedFromDefault).toBe(false);
+    expect(profileLaunchConfig(profile).env).toMatchObject({
+      HOME: profile.directory,
+      USERPROFILE: profile.directory,
+      XDG_DATA_HOME: join(profile.directory, "data"),
+    });
+    await host.customAgents.update(id, { isolateHome: false }, { probe: false });
+    expect(profileLaunchConfig(host.profiles.get(profile.id)!).env.HOME).toBe(profile.directory);
+  });
+
   it("supports CRUD, live handshake testing, built-in collision rejection, and restart survival", async () => {
     const { dir, host, origin, closeServer, headers } = await makeTempHost();
 

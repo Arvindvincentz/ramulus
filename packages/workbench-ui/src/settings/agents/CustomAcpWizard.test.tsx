@@ -196,7 +196,12 @@ describe("AgentsPage: new built-ins, Custom ACP Wizard & Official ACP Registry",
       // Filter to npx channel
       fireEvent.click(within(sheet).getByRole("button", { name: "npx" }));
       expect(within(sheet).getByText("Qwen Code")).toBeTruthy();
-      expect(within(sheet).queryByText("Factory Droid")).toBeNull();
+      for (const name of ["Factory Droid", "Kilo", "MiniMax Code"]) {
+        const row = within(sheet).getByText(name).closest("article");
+        expect(within(row!).getByText("Built-in")).toBeTruthy();
+        expect(within(row!).getByRole("button", { name: "Open" })).toBeTruthy();
+      }
+      expect(within(sheet).queryByText("Mistral Vibe")).toBeNull();
 
       // Install Qwen Code in one click
       const qwenRow = within(sheet).getByText("Qwen Code").closest("article")!;

@@ -9,7 +9,7 @@ import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
 import type { ResolvedPermission } from "../state/permissions.ts";
 import { WizardOptionCard, WizardOptionGroup } from "../ui/Wizard.tsx";
-import { type ComposerGates, PERMISSION_MODES } from "./model/composer.ts";
+import { type ComposerGates, PERMISSION_MODES, permissionDescription } from "./model/composer.ts";
 
 export const PERM_ICON: Record<PermissionMode, IconName> = {
   "read-only": "read",
@@ -159,11 +159,13 @@ function PermPickerPopover(p: PermChipProps & { close: () => void }) {
           checked: p.perm === mode,
           disabled,
           label: t(`perm.${mode}`),
-          desc: disabled ? t(gate.reason ?? "composer.perm.unsupported") : t(`perm.${mode}.desc`),
+          desc: disabled
+            ? t(gate.reason ?? "composer.perm.unsupported")
+            : t(permissionDescription(mode, p.gates.readOnlyEnforcement)),
           isWorkspaceDefault: Boolean(p.showMemoryActions && wsMemory?.mode === mode),
         };
       }),
-    [p.gates.permission, p.perm, p.showMemoryActions, t, wsMemory?.mode],
+    [p.gates.permission, p.gates.readOnlyEnforcement, p.perm, p.showMemoryActions, t, wsMemory?.mode],
   );
 
   const defaultFocusIdx = useMemo(() => {

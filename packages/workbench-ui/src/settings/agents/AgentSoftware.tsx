@@ -3,6 +3,16 @@ import { Fragment, type ReactNode } from "react";
 import { useT } from "../../i18n.tsx";
 import { softwareBusy } from "./use-agent-software.ts";
 
+export function softwareProvenanceLabel(
+  t: ReturnType<typeof useT>,
+  source: AgentSoftwareStatus["provenance"] | undefined,
+  compact = false,
+) {
+  if (source?.kind !== "package_manager") return source?.label;
+  const scope = source.scope === "local" ? t("agents.store.localPackage") : t("agents.store.globalPackage");
+  return compact ? `${source.manager} ${scope}` : `${source.manager} ${scope} (${source.packageName})`;
+}
+
 function formatTransferBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
   if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
@@ -80,7 +90,10 @@ export function AgentSoftwareMeta({
   const t = useT();
   const parts: { key: string; node: ReactNode }[] = [];
   if (showSource) {
-    parts.push({ key: "source", node: status.provenance?.label ?? t(`agentSoftware.source.${status.source}`) });
+    parts.push({
+      key: "source",
+      node: softwareProvenanceLabel(t, status.provenance) ?? t(`agentSoftware.source.${status.source}`),
+    });
   }
   if (status.installedVersion && status.latestVersion && status.comparison === "behind") {
     parts.push({

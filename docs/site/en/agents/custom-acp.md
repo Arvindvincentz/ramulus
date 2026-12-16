@@ -9,11 +9,13 @@ order: 2
 
 [简体中文](../../zh-CN/agents/custom-acp.md)
 
-Beyond the 18 built-in adapters, Ramulus implements the full **Agent Client Protocol (ACP v1)** specification so you can connect any compatible open-source, internal, or experimental coding Agent in seconds.
+Beyond the 21 built-in adapters, Ramulus implements the full **Agent Client Protocol (ACP v1)** specification so you can connect any compatible open-source, internal, or experimental coding Agent in seconds.
 
 ## Installing from the Official ACP Registry
 
 Ramulus connects directly to the official ACP Registry (`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) with HTTPS-only transport, bounded redirect/size limits, private-IP SSRF guards, fail-closed SHA-256 verification, and zip-slip / realpath extraction containment.
+
+Binary downloads require an upstream SHA-256. With `custom-add --isolate-home`, you can create separate HOME and XDG profiles for the command. Existing custom definitions keep priority over built-in adapters with the same ID.
 
 You can browse and install verified Agents in **Settings › Agents › ACP Registry** or via CLI:
 
@@ -29,7 +31,7 @@ pnpm ramulus agents registry-install <registryId> --channel binary
 pnpm ramulus agents registry-install <registryId> --channel npx --id my-acp-agent
 ```
 
-Registry entries that correspond to one of Ramulus's 18 built-in first-class adapters automatically map to the richer native adapter instead of creating a duplicate generic entry.
+Registry entries that correspond to one of Ramulus's 21 built-in first-class adapters automatically map to the richer native adapter instead of creating a duplicate generic entry.
 
 ## Registering a Custom Local ACP Agent
 

@@ -47,6 +47,9 @@ const ACTIVE_EXECUTORS = [
   "goose",
   "omp",
   "deepseek-harness",
+  "kilo",
+  "factory-droid",
+  "minimax-code",
   "devin",
   "agy",
 ] as const;

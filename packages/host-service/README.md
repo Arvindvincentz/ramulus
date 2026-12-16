@@ -2,6 +2,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Shell discovery also checks `.kilo/bin`, `.factory/bin` and `.minimax-code/bin` under the user home. The service imports Kilo configuration paths and MiniMax data directory and profile selectors. Gateway and Factory credentials stay in the Host's launch environment for the selected Agent.
+
 For [Web maintenance](../../docs/en/architecture/host-continuity.md#web-host-maintenance), the managed child forwards typed requests over its existing private IPC channel. The supervisor holds reviews in memory for 90 seconds. It checks the live child’s authorization before dispatch, rechecks it during idle waits and records up to 50 maintenance receipts in its journal. A new supervisor will not resume an interrupted wait. A confirmed handoff keeps the same operation ID.
 
 The supervisor selects compatible native archives from `https://releases.ramulus.dev/channels.json` (falling back to immutable official `v*` or legacy `npm-v*` GitHub Releases), verifies the URL, size and SHA-256, then fingerprints its extracted tree. After authenticated readiness it records the active and previous builds in `host-service/standalone.json` for npm or `host-service/desktop.json` for a managed Desktop installation. Rollback and the one recovery attempt after a failed start require intact files and a successful read-only database check by the previous executable. They preserve the current database.

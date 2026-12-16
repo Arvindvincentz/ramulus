@@ -12,6 +12,25 @@ import type { MessageKey } from "@ramulus/i18n";
 
 export const PERMISSION_MODES: readonly PermissionMode[] = ["read-only", "ask", "auto", "full"];
 
+export function permissionDescription(
+  mode: PermissionMode,
+  enforcement?: ExecutorInfo["capabilities"]["readOnlyEnforcement"],
+): MessageKey {
+  if (mode !== "read-only") return `perm.${mode}.desc`;
+  switch (enforcement) {
+    case "native":
+      return "perm.readOnlyNative";
+    case "tools":
+      return "perm.readOnlyTools";
+    case "plan":
+      return "perm.readOnlyPlan";
+    case "approval":
+      return "perm.readOnlyApproval";
+    default:
+      return "perm.readOnlyUnknown";
+  }
+}
+
 export interface Gate {
   enabled: boolean;
   /** i18n key of the reason when disabled. */
@@ -26,6 +45,7 @@ export interface ComposerGates {
   /** null hides the model chip (the executor exposes no catalog). */
   models: ModelOption[] | null;
   permission: Record<PermissionMode, Gate>;
+  readOnlyEnforcement?: ExecutorInfo["capabilities"]["readOnlyEnforcement"];
   steer: Gate;
   stop: Gate;
   imageInput: Gate;
@@ -84,7 +104,16 @@ export function composerGates(exec: ExecutorInfo | undefined, ctx: { running: bo
     caps?.fileAttachment === false
       ? { enabled: false, reason: "composer.attach.fileUnsupported" }
       : { enabled: true, reason: null };
-  return { send, models, permission, steer, stop, imageInput, fileAttachment };
+  return {
+    send,
+    models,
+    permission,
+    ...(caps?.readOnlyEnforcement ? { readOnlyEnforcement: caps.readOnlyEnforcement } : {}),
+    steer,
+    stop,
+    imageInput,
+    fileAttachment,
+  };
 }
 
 /** The send key's action while running: the preference, falling back to queue where steering is not native. */

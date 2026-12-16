@@ -51,6 +51,9 @@ export const EXPANDED_AGENT_FILES: ReadonlyArray<{
       "Qoder",
       "Oh My Pi",
       "DeepSeek Harness",
+      "Kilo",
+      "Factory Droid",
+      "MiniMax Code",
       "Devin",
       "Gemini CLI",
       "Antigravity",
@@ -997,6 +1000,9 @@ export function AgentFilesSection({
     if (lower.includes("qoder")) return "qoder";
     if (lower.includes("oh-my-pi") || /(?:^|[/._-])omp(?:$|[/._-])/.test(lower)) return "omp";
     if (lower.includes("deepseek")) return "deepseek-harness";
+    if (lower.includes("kilo")) return "kilo";
+    if (lower.includes("droid")) return "factory-droid";
+    if (lower.includes("minimax")) return "minimax-code";
     return "codex";
   };
 

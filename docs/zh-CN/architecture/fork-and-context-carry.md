@@ -2,7 +2,7 @@
 
 [English](../../en/architecture/fork-and-context-carry.md) · [文档](../index.md) · [架构](../../../ARCHITECTURE.zh-CN.md) · [产品设计](../../../DESIGN.zh-CN.md) · [原生能力](native-capabilities.md)
 
-本文档定义 Ramulus 面向**全部 19 个内置执行器 + Custom ACP**（内置引擎、全部 18 个内置外部 Agent 与用户注册的自定义 ACP Agent）的**对话分叉（Fork）**与**复制上下文（Copy Context）**统一架构。所有核心协议结论均已在本机隔离环境中对照真实安装版本完成无损实测验证。
+本文介绍 21 个外部 Agent 适配器及自定义 ACP 的会话分叉与上下文复制。已断开产品入口的内置引擎单独保留技术说明，供维护者参考。
 
 核心目标有三条：
 
@@ -80,31 +80,33 @@ flowchart TD
 
 ---
 
-## 三、全部 19 个内置执行器（+ Custom ACP）分叉对接矩阵（已实测核验）
+## 三、21 个外部 Agent 与自定义 ACP 的分叉支持
 
-以下能力基线已对照本机实际安装的 CLI 版本、ACP `initialize` 实时握手，以及 Codex / Claude Code / Pi / ACP 的隔离桩实测验证完成；版本升级时通过自动化探针与协议回归测试复核。
+下表记录对应版本的协议检查，并区分实际完成的原生操作与握手声明的能力。Host 选择分叉策略前会检查已安装的运行时。
 
 | # | 执行器 (`id`) | 接入协议 | 已核验版本 | 整会话原生分叉 | 按轮次原生分叉 | 实测结论与降级说明 |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Ramulus 内置引擎** (`ramulus`) | Built-in Direct | builtin | ✅ `native_head`（复制 JSONL） | ✅ `native_turn`（按 `turnIndex` 截断 JSONL） | 0 轮或无存储记录时走 `context_carry` |
-| 2 | **Codex** (`codex`) | `app-server` JSON-RPC | 0.174.0 | ✅ `native_head`（`thread/fork`） | ✅ `native_turn`（`thread/fork` + `lastTurnId`） | **已实测**：`thread/fork(lastTurnId, excludeTurns:true)` 立即落盘、关闭进程后 `thread/resume` 精准截断后续轮次；0 轮空线程报 `no rollout` 故走降级 |
-| 3 | **Claude Code** (`claude`) | `stream-json` | 2.1.337 | ✅ `native_deferred`（`--resume --fork-session --resume-session-at --session-id`） | ✅ `native_deferred` + `native_turn`（`--resume-session-at <assistantUuid>`） | **已实测**：官方 SDK 参数组合可在首轮精准截断至指定 `assistant` UUID、独立落盘 `<forkId>.jsonl`，且父 `.jsonl` 字节级零修改、完全免疫父会话后续推进漂移 |
-| 4 | **Pi** (`pi`) | `--mode rpc` | 1.8.0 | ✅ `native_head`（RPC `clone`） | ✅ `native_turn`（RPC `fork(nextTurn.entryId)`） | **已实测**：`clone` 与 `fork` 均立即落盘且跨重启 `resume` 生效；`fork(entryId)` 语义为截断至该 `user` 消息**之前**，故保留第 `k` 轮需传第 `k+1` 轮的用户 `entryId` |
-| 5 | **OpenCode** (`opencode`) | ACP | 2.3.2 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | **已实测**：`initialize` 声明 `sessionCapabilities.fork: {}`；空会话报 `Cannot fork empty session`，Host 按 `completedTurns > 0` 门控 |
-| 6 | **Qoder** (`qoder`) | ACP | 1.1.106 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}` |
-| 7 | **Oh My Pi** (`omp`) | ACP | 19.4.4 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | **已实测**：`session/fork` 立即落盘且跨进程 `session/resume` 成功；**需解除 `modelCatalog` 探测门控以点亮** |
-| 8 | **Antigravity** (`agy`) | ACP | 1.5.25 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}`（1.5.25 起支持） |
-| 9 | **Kimi Code** (`kimi`) | ACP | 2.8.1 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}` |
-| 10 | **Hermes Agent** (`hermes`) | ACP | 0.23.6 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}` |
-| 11 | **Gemini CLI** (`gemini`) | ACP | 0.72.0 | ⛔ 未声明 `sessionCapabilities.fork` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪，上游支持后自动升级 |
-| 12 | **GitHub Copilot CLI** (`copilot`) | ACP | 1.0.121 | ⛔ 仅声明 `close`/`list` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 13 | **Cline** (`cline`) | ACP | 3.0.76 | ⛔ `sessionCapabilities` 为空 | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 14 | **Grok Build** (`grok`) | ACP | 1.0.97 | ⛔ 仅声明 `list`/`resume`/`close` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 15 | **Goose** (`goose`) | ACP | 1.61.1 | ⛔ 仅声明 `list`/`delete`/`close` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 16 | **DeepSeek Harness** (`deepseek-harness`) | ACP | 0.2.2-rc.5 | ⛔ 仅声明 `close`/`list`/`resume` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 17 | **Devin** (`devin`) | ACP | 3000.15.14 | ⛔ 仅声明 `list`/`delete`/`additionalDirectories`/`close` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 18 | **Kiro** (`kiro`) | ACP | 3.5.0 | ⛔ 未声明 `sessionCapabilities.fork` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
-| 19 | **CodeBuddy** (`codebuddy`) | ACP | 2.189.0 | ⛔ 未声明 `sessionCapabilities.fork` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 1 | **Codex** (`codex`) | `app-server` JSON-RPC | 0.174.0 | ✅ `native_head`（`thread/fork`） | ✅ `native_turn`（`thread/fork` + `lastTurnId`） | **已实测**：`thread/fork(lastTurnId, excludeTurns:true)` 立即落盘、关闭进程后 `thread/resume` 精准截断后续轮次；0 轮空线程报 `no rollout` 故走降级 |
+| 2 | **Claude Code** (`claude`) | `stream-json` | 2.1.337 | ✅ `native_deferred`（`--resume --fork-session --resume-session-at --session-id`） | ✅ `native_deferred` + `native_turn`（`--resume-session-at <assistantUuid>`） | **已实测**：官方 SDK 参数组合可在首轮精准截断至指定 `assistant` UUID、独立落盘 `<forkId>.jsonl`，且父 `.jsonl` 字节级零修改、完全免疫父会话后续推进漂移 |
+| 3 | **Pi** (`pi`) | `--mode rpc` | 1.8.0 | ✅ `native_head`（RPC `clone`） | ✅ `native_turn`（RPC `fork(nextTurn.entryId)`） | **已实测**：`clone` 与 `fork` 均立即落盘且跨重启 `resume` 生效；`fork(entryId)` 语义为截断至该 `user` 消息**之前**，故保留第 `k` 轮需传第 `k+1` 轮的用户 `entryId` |
+| 4 | **OpenCode** (`opencode`) | ACP | 2.3.2 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | **已实测**：`initialize` 声明 `sessionCapabilities.fork: {}`；空会话报 `Cannot fork empty session`，Host 按 `completedTurns > 0` 门控 |
+| 5 | **Qoder** (`qoder`) | ACP | 1.1.106 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}` |
+| 6 | **Oh My Pi** (`omp`) | ACP | 19.4.4 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | **已实测**：`session/fork` 立即落盘且跨进程 `session/resume` 成功；**需解除 `modelCatalog` 探测门控以点亮** |
+| 7 | **Antigravity** (`agy`) | ACP | 1.5.25 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}`（1.5.25 起支持） |
+| 8 | **Kimi Code** (`kimi`) | ACP | 2.8.1 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}` |
+| 9 | **Hermes Agent** (`hermes`) | ACP | 0.23.6 | ✅ `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | `initialize` 声明 `sessionCapabilities.fork: {}` |
+| 10 | **Gemini CLI** (`gemini`) | ACP | 0.72.0 | ⛔ 未声明 `sessionCapabilities.fork` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪，上游支持后自动升级 |
+| 11 | **GitHub Copilot CLI** (`copilot`) | ACP | 1.0.121 | ⛔ 仅声明 `close`/`list` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 12 | **Cline** (`cline`) | ACP | 3.0.76 | ⛔ `sessionCapabilities` 为空 | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 13 | **Grok Build** (`grok`) | ACP | 1.0.97 | ⛔ 仅声明 `list`/`resume`/`close` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 14 | **Goose** (`goose`) | ACP | 1.61.1 | ⛔ 仅声明 `list`/`delete`/`close` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 15 | **DeepSeek Harness** (`deepseek-harness`) | ACP | 0.2.2-rc.5 | ⛔ 仅声明 `close`/`list`/`resume` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 16 | **Devin** (`devin`) | ACP | 3000.15.14 | ⛔ 仅声明 `list`/`delete`/`additionalDirectories`/`close` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 17 | **Kiro** (`kiro`) | ACP | 3.5.0 | ⛔ 未声明 `sessionCapabilities.fork` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 18 | **CodeBuddy** (`codebuddy`) | ACP | 2.189.0 | ⛔ 未声明 `sessionCapabilities.fork` | ⛔ 不支持 | 全场景走 `context_carry`；动态探测就绪 |
+| 19 | **Kilo** (`kilo`) | ACP | 7.8.32 | `native_head` (`session/fork`) | `context_carry` | 已通过 Host 验证原生分叉 |
+| 20 | **Factory Droid** (`factory-droid`) | ACP | 1.34.0 | 声明 `session/fork` | `context_carry` | 需要登录 Factory，登录后的分叉尚未验证。 |
+| 21 | **MiniMax Code** (`minimax-code`) | ACP | 0.8.8 | `native_head` (`session/fork`) | `context_carry` | 已验证原生分叉及重启后的恢复 |
 | + | **Custom ACP** (`custom:<id>`) | ACP | 用户注册 | ✅ 声明时支持 `native_head`（`session/fork`） | ⛔ ACP 无 turn 锚点 → `context_carry` | 通过 ACP `initialize` 动态探测；未声明 `sessionCapabilities.fork` 时自动降级为 `context_carry` |
 
 ### 各协议族关键对接与修复要点
@@ -154,8 +156,8 @@ flowchart TD
 - 必须校验响应中 `cancelled !== true`，并在 `get_state` 后断言新 `sessionId !== resumeId`。
 - 声明 `capabilities: { fork: true, forkFromTurn: true, forkMaterialization: "eager" }`。
 
-#### 5. 全部 15 个内置 ACP 执行器 + Custom ACP（`packages/agents/src/acp.ts`、`acp-agents.ts`、`custom-acp.ts`）
-- **解除 `modelCatalog` 探测门控**：所有 ACP 执行器（全部 15 个内置 ACP Agent 与 Custom ACP）在 `probe` 阶段执行轻量 ACP `initialize` 握手并运行 `mergeDynamicCapabilities()`，**不建临时 `session/new`、不阻塞拉模型目录**。由此：
+#### 5. 全部 18 个内置 ACP 执行器 + Custom ACP（`packages/agents/src/acp.ts`、`acp-agents.ts`、`custom-acp.ts`）
+- **解除 `modelCatalog` 探测门控**：所有 ACP 执行器（全部 18 个内置 ACP Agent 与 Custom ACP）在 `probe` 阶段执行轻量 ACP `initialize` 握手并运行 `mergeDynamicCapabilities()`，**不建临时 `session/new`、不阻塞拉模型目录**。由此：
   - `opencode`、`qoder`、`omp`、`agy`、`kimi`、`hermes`（以及声明支持分叉的 Custom ACP Agent）自动点亮 `capabilities.fork = true`；
   - 其余 9 个内置 ACP 执行器保持 `capabilities.fork = false`，并在上游新版本声明 `sessionCapabilities.fork` 后零改码自动升级。
 - **修正 Host 路由判定**：[commands.ts](../../../apps/host/src/application/commands.ts) 与 `fork.ts` 必须检查 `executors.info(src.executor)?.capabilities.fork === true`，不再仅凭 `adapter.fork` 方法是否存在。
@@ -184,7 +186,7 @@ flowchart TD
 2. **对话与上下文核心操作组** *(对话页任意空白处与消息处均常驻)*：
    - `页内查找`（`Find in chat`，`⌘F`；接入对话页内快速查找，见阶段 1/2 联动）
    - `快捷指令`（带描边展开箭头的 `Quick Commands` 子菜单：动态列出当前执行器可用的 `/compact`、`/goal`、`/review`、`/clear`、`重命名` 等动作）
-   - `分叉对话`（`Fork conversation`，全部 19 个内置执行器 + Custom ACP 均可用，副文案标出实际模式）
+   - `分叉对话`（`Fork conversation`，全部 21 个外部适配器 + Custom ACP 均可用，副文案标出实际模式）
    - `交接给其他 Agent…`（`Hand off to agent`：打开新 Agent 草稿并挂载 `ContextBundleChip`，可自由切换目标执行器/模型/工作区）
    - `复制上下文`（`Copy Context`：一级入口，单击即刻写入剪贴板并弹 Toast）
 3. **分屏布局组** *(Desktop / Tablet，直接复用 `Stage.tsx` / `layout.ts` 既有的 `splitActive` 双向分屏)*：
@@ -352,7 +354,7 @@ Host 新增领域模块 `apps/host/src/application/agents/context-bundle.ts`，�
 
 - **`@ramulus/client`**：新增 `readAgentContext(agentId, opts)`；`HostDirectory` 与 `store.ts` 同步 `forkMode`、`pendingNativeFork`、`fork_marker` 与 `carried_context`。
 - **`apps/cli`**：新增 `ramulus agent copy-context <agentId> [--up-to-turn <turnId|index>] [--preset compact|standard|full] [--json]`；升级 `ramulus agent fork` 支持 `--turn`、`--mode`、`--preset`、`--executor`。
-- **`packages/workbench-ui`**：落地对话页 5 组右键菜单与统一 `agentMenuItems`；解除分叉入口仅看 `capabilities.fork` 的禁用限制（全部 19 个内置执行器与 Custom ACP 全部可用）；接入真实 `fromTurnId`；新增 `CarriedContextCard`、`ForkMarker` 与 `ContextBundleChip`，并通过 `model/pending-forks.ts` 与 `forkAgentWithFeedback()` 为全部触发入口提供即时的分叉过程反馈（侧栏幽灵分支行、源会话呼吸脉冲、新分支落地微光、对话页 Tier-4 液态玻璃浮动进度胶囊及按轮次高亮）。
+- **`packages/workbench-ui`**：落地对话页 5 组右键菜单与统一 `agentMenuItems`；解除分叉入口仅看 `capabilities.fork` 的禁用限制（全部 21 个外部适配器与 Custom ACP 全部可用）；接入真实 `fromTurnId`；新增 `CarriedContextCard`、`ForkMarker` 与 `ContextBundleChip`，并通过 `model/pending-forks.ts` 与 `forkAgentWithFeedback()` 为全部触发入口提供即时的分叉过程反馈（侧栏幽灵分支行、源会话呼吸脉冲、新分支落地微光、对话页 Tier-4 液态玻璃浮动进度胶囊及按轮次高亮）。
 
 ---
 
@@ -364,8 +366,8 @@ Host 新增领域模块 `apps/host/src/application/agents/context-bundle.ts`，�
    - 实现 `context-bundle.ts`（含压缩锚点感知、文件足迹、近密远疏三档裁剪与脱敏）与 `GET /api/agents/:id/context-bundle`；
    - 实现 Agent 对话页 5 组右键菜单（含不劫持选区/输入框/链接保护）、Tab/侧栏统一菜单、「复制上下文」「交接给其他 Agent…」「复制原生会话 ID / Agent ID」与 `ContextBundleChip`；
    - 修复 **Claude Code** `native_deferred`（`--resume-session-at` + `--session-id`）与 Host `nativeId` 去重硬校验；
-   - 修复 **ACP** 动态能力探测解耦（覆盖全部 15 个内置 ACP Agent 与 Custom ACP）与 `commands.ts` 能力路由检查。
-2. **阶段 2 · 全 19 内置执行器（+ Custom ACP）上下文携带分叉 + 专属 UI**
+   - 修复 **ACP** 动态能力探测解耦（覆盖全部 18 个内置 ACP Agent 与 Custom ACP）与 `commands.ts` 能力路由检查。
+2. **阶段 2 · 21 个外部适配器（+ Custom ACP）上下文携带分叉 + 专属 UI**
    - 落地 `carried_context` / `fork_marker` 条目、首轮无侵入注入与重启恢复；
    - 实现 `CarriedContextCard`（纯卡片模式，无重复灰阶源气泡）、`ForkMarker`、双态血缘栏与全执行器统一 `agent.fork`；
    - 收拢 `fork.ts` 单事务提交，移除旧 `orchestration.forkAgent` 空壳降级。
@@ -376,7 +378,7 @@ Host 新增领域模块 `apps/host/src/application/agents/context-bundle.ts`，�
 
 ### 验证标准
 
-- **单元测试**：`context-bundle`（空会话、压缩锚点、多轮工具与文件足迹、三档预算裁剪、脱敏）；`ForkResolver`（19 个内置执行器 + Custom ACP × 全状态矩阵）；`codex.test.ts`、`claude.test.ts`、`pi.test.ts`、`acp.test.ts` 补齐 `fork` 协议单测（含 Pi off-by-one 校验、Claude `--resume-session-at` 参数校验、`cancelled` 与同 ID 拒绝）。
+- **单元测试**：`context-bundle`（空会话、压缩锚点、多轮工具与文件足迹、三档预算裁剪、脱敏）；`ForkResolver`（21 个外部适配器 + Custom ACP × 全状态矩阵）；`codex.test.ts`、`claude.test.ts`、`pi.test.ts`、`acp.test.ts` 补齐 `fork` 协议单测（含 Pi off-by-one 校验、Claude `--resume-session-at` 参数校验、`cancelled` 与同 ID 拒绝）。
 - **Host 集成与恢复测试**：单事务原子性、不重复计费 `turn_usage`；Claude `pendingNativeFork` 跨重启物化与父继续推进零漂移、连续二次分叉、源 `.jsonl` 丢失自动降级；`context_carry` 首轮注入不污染 `user_message` 且不二次注入。
 - **实机隔离验证**：覆盖内置引擎、Codex、Claude Code、Pi、ACP 原生组（OpenCode / Qoder / Oh My Pi / Antigravity / Kimi Code / Hermes Agent）与 ACP 携带组（Gemini / Copilot），统一验收「对话 → 分叉（含中间轮次）→ 在新分支续聊 → **核验父会话原生文件/历史零修改**」。
 - **跨端 UI 验收**：在 `1440×900`（Desktop）、`820×1180`（Tablet）、`390×844`（Phone）与亮/暗主题及多套调色板下，实测对话页 5 组右键菜单（含选区/输入框/链接放行）、`CarriedContextCard` 折叠展开与档位切换、`ContextBundleChip` 跨执行器交接。

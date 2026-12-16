@@ -18,7 +18,7 @@ Agent 编排、调度、Companion 及其他 Ramulus 能力优先使用 Agent 自
 
 | 关注点 | 负责方 |
 | --- | --- |
-| 18 个外部 Agent 声明式注册表、自定义 ACP 工厂、官方 ACP Registry 客户端、安装来源检测与原生软件配方、适配器、协议客户端与进程管理 | [packages/agents](../../../packages/agents) |
+| 21 个外部 Agent 声明式注册表、自定义 ACP 工厂、官方 ACP Registry 客户端、安装来源检测与原生软件配方、适配器、协议客户端与进程管理 | [packages/agents](../../../packages/agents) |
 | 内置直连 Agent Harness *（当前已从 Host 与全部产品表面断开，仅在仓库内保留）* | [packages/engine](../../../packages/engine) |
 | Stdio 与 Streamable HTTP MCP 客户端池（供 Host MCP Health / MCP Router 及休眠的 `@ramulus/engine` 使用） | [packages/mcp-client](../../../packages/mcp-client) |
 | 准入、授权、SecretVault 凭据保险库、多号隔离档案、统一 AuthSession、软件管理与持久化 | [apps/host](../../../apps/host) |
@@ -27,7 +27,7 @@ Agent 编排、调度、Companion 及其他 Ramulus 能力优先使用 Agent 自
 
 ## 已接入的 Agent 与入口
 
-Ramulus 内置 **18 个外部 Agent 适配器**，并支持通过官方 ACP Registry 与自定义清单动态注册 **自定义 ACP Agent**。
+Ramulus 内置 **21 个外部 Agent 适配器**，并支持通过官方 ACP Registry 与自定义清单动态注册 **自定义 ACP Agent**。
 
 > [!NOTE]
 > **内置 Agent Harness（`@ramulus/engine` / `executor: "ramulus"`）：** 目前已在产品层面从 `apps/host`、Workbench 执行器选择器、Onboarding、设置 › Agents、设置 › 账号与供应商、Library 目标配置、CLI 与夹具中断开，不再在任何产品界面注册、展示或透出。`packages/engine` 代码与测试继续保留在仓库中以便未来按需重新接入，自定义 ACP 注册仍保留 `"ramulus"` ID 以防冲突。
@@ -40,11 +40,17 @@ Ramulus 内置 **18 个外部 Agent 适配器**，并支持通过官方 ACP Regi
 | Gemini CLI | `gemini` | `gemini --acp` | ACP v1 |
 | Pi | `pi` | `pi --mode rpc` | JSON-lines RPC（`prompt`、`steer`、`compact`、`fork`、`set_model`） |
 
-Host 还通过声明式注册表与共享 ACP 适配器注册十三个内置外部 CLI，包括 Kiro、Kimi Code、CodeBuddy Code、Hermes Agent、GitHub Copilot CLI、Cline、Grok Build、Qoder、Goose、Oh My Pi、DeepSeek Harness、Devin 和 Antigravity。[CLI 入口列表](../../../packages/agents/README.zh-CN.md#其他-acp-agent)
+Host 还通过声明式注册表与共享 ACP 适配器注册十六个内置外部 CLI，包括 Kiro、Kimi Code、CodeBuddy Code、Hermes Agent、GitHub Copilot CLI、Cline、Grok Build、Qoder、Goose、Oh My Pi、DeepSeek Harness、Devin、Antigravity、Kilo、Factory Droid 和 MiniMax Code。[CLI 入口列表](../../../packages/agents/README.zh-CN.md#其他-acp-agent)
 
 此外，本机操作者（或具备 `admin` 能力的已配对设备）可通过「设置 › Agents」或 `ramulus agents custom-add` / `ramulus agents registry-install` 动态注册**自定义 ACP Agent**（支持本地二进制、`npx`、`uvx` 与无提示词 ACP `initialize` 实时握手验证），或一键浏览并接入官方 **ACP Registry**（`https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`，二进制渠道默认强制 HTTPS 下载与 fail-closed SHA-256 校验）。内置集成会在 Registry 视图中直接关联，使用户继续享有一等认证探测、多号隔离档案与原生安装配方。
 
 Host 分别刷新模型目录和读取单个模型的推理档位。客户端选中 OpenCode、Antigravity 或 DeepSeek Harness 的模型时，工作区所在的 Host 创建一个临时原生会话，激活该模型并读取它的档位。读取成功的结果可供客户端短时共用，并在刷新执行器时失效。
+
+### 连接本机 Magpie 模型目录
+
+在“设置 → Agent”中选择 Kilo、Factory Droid 或 MiniMax Code，再选择 Magpie。Host 从自己的回环接口读取 `/v1/models`，禁止跟随重定向。Host 按绑定为 `kilo acp`、`droid exec --output-format acp-daemon` 或 `mcode acp` 生成独立的原生配置。能列出模型仅代表目录可访问。Factory Droid 还需要 Factory 账号，可使用原生登录或选填 Factory API 密钥。Host 在 Vault 中保存该密钥，仅通过 `FACTORY_API_KEY` 传入。Kilo 可通过子进程环境接收单独的网关密钥。MiniMax 和 Droid 需使用无需网关密钥的本机服务。
+
+升级时，已有的 `kilo`、`factory-droid` 或 `minimax-code` 自定义定义优先生效。核对账号和原生会话映射后，移除自定义定义即可恢复内置适配器。新建自定义条目可选用独立的 HOME 与 XDG 路径。上游未提供 SHA-256 的 ACP 二进制渠道不可用，另行声明的其他渠道独立处理。
 
 权限、提问、计划、上下文压缩、多模态附件、原生会话与子 Agent 均使用各 Agent 的原生机制。[原生能力](native-capabilities.md)
 
