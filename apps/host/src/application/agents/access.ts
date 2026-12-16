@@ -1328,7 +1328,13 @@ export class AgentAccessService {
     }
     if (path === ComputerRoutes.base || path.startsWith(`${ComputerRoutes.base}/`)) {
       if (!this.canObserveComputer(p)) return false;
-      if (path === ComputerRoutes.status || path === ComputerRoutes.targets || path === ComputerRoutes.settings) {
+      if (
+        path === ComputerRoutes.status ||
+        path === ComputerRoutes.targets ||
+        path === ComputerRoutes.settings ||
+        path === ComputerRoutes.telemetry ||
+        path === ComputerRoutes.liveCredentials
+      ) {
         return method === "GET";
       }
       if (/^\/api\/computer\/displays\/[^/]+\/windows$/.test(path)) return method === "GET";
@@ -1352,15 +1358,21 @@ export class AgentAccessService {
       ) {
         return false; // Human-only boundary
       }
+      if (/^\/api\/computer\/sessions\/[^/]+\/live-loop$/.test(path)) {
+        return method === "GET";
+      }
+      if (/^\/api\/computer\/sessions\/[^/]+\/live-loop\/(start|stop)$/.test(path)) {
+        return method === "POST" && this.canActComputer(p);
+      }
       if (
-        /^\/api\/computer\/sessions\/[^/]+\/(inspect|wait|audit|stream-ticket|stream-http|webrtc\/(offer|ice))$/.test(
+        /^\/api\/computer\/sessions\/[^/]+\/(inspect|wait|audit|stream-ticket|stream-http|webrtc\/(offer|ice)|ai-frame|telemetry)$/.test(
           path,
         )
       ) {
         return true;
       }
       if (
-        /^\/api\/computer\/sessions\/[^/]+\/(script|act|input|batch|lease|control|attach-browser|record)(\/[^/]+)*$/.test(
+        /^\/api\/computer\/sessions\/[^/]+\/(script|act|input|batch|lease|control|attach-browser|record|annotations|mode|barge-in)(\/[^/]+)*$/.test(
           path,
         )
       ) {
@@ -2178,6 +2190,7 @@ export class AgentAccessService {
       if (!this.computerEnabled || !isMainWritable || !principal.computerScope) return false;
       if (
         path === "/api/computer/settings" ||
+        (path === "/api/computer/live-credentials" && method !== "GET") ||
         path === "/api/computer/reconnect" ||
         path === "/api/computer/emergency-stop" ||
         /^\/api\/computer\/sessions\/[^/]+\/(resume|handoff\/resume)$/.test(path) ||

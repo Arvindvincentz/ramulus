@@ -85,6 +85,14 @@ import {
   type ComposioToolkitStatus,
   type ComputerAuditEvent,
   type ComputerFileTransferRecord,
+  type ComputerLiveAnnotation,
+  type ComputerLiveCredentialsStatus,
+  type ComputerLiveCredentialsUpdateRequest,
+  type ComputerLiveModeTransferRequest,
+  type ComputerLiveOverlayUpsertRequest,
+  type ComputerLiveRunnerStartRequest,
+  type ComputerLiveRunnerStatus,
+  type ComputerLoopTelemetryEntry,
   type ContextCarryPreset,
   type Conversation,
   type ConversationSearchHit,
@@ -9072,12 +9080,72 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
         truncated,
       });
     },
-    computer: ((): ComputerClient => {
+    computer: ((): ComputerClient & {
+      startLiveLoop(
+        sessionId: string,
+        req?: ComputerLiveRunnerStartRequest,
+        signal?: AbortSignal,
+      ): Promise<ComputerLiveRunnerStatus>;
+      stopLiveLoop(sessionId: string, signal?: AbortSignal): Promise<ComputerLiveRunnerStatus>;
+      getLiveLoopStatus(sessionId: string, signal?: AbortSignal): Promise<ComputerLiveRunnerStatus>;
+      getLiveCredentials(signal?: AbortSignal): Promise<ComputerLiveCredentialsStatus>;
+      updateLiveCredentials(
+        patch: ComputerLiveCredentialsUpdateRequest,
+        signal?: AbortSignal,
+      ): Promise<ComputerLiveCredentialsStatus>;
+    } => {
       let fixtureClipboardText = "pnpm --filter @ramulus/workbench-ui test";
       let fixtureClipboardImage: string | null = null;
       const fixtureCurtains = new Map<number, boolean>();
       const fixtureFiles = new Map<string, ComputerFileTransferRecord[]>();
       const fixtureAudits = new Map<string, ComputerAuditEvent[]>();
+      const fixtureAnnotations = new Map<string, ComputerLiveAnnotation[]>();
+      const fixtureLiveLoops = new Map<string, ComputerLiveRunnerStatus>();
+      let fixtureLiveCredentials: ComputerLiveCredentialsStatus = {
+        preferredProvider: "auto",
+        standardFallbackReady: true,
+        openai: {
+          configured: false,
+          primaryMasked: null,
+          fallbackConfigured: false,
+          fallbackMasked: null,
+          baseUrl: null,
+          realtimeUrl: null,
+          source: "none",
+        },
+        gemini: {
+          configured: false,
+          primaryMasked: null,
+          source: "none",
+        },
+        openVlm: {
+          configured: false,
+          endpointUrl: null,
+        },
+      };
+      const maskSecretKey = (raw: string): string => {
+        const trimmed = raw.trim();
+        if (trimmed.length <= 8) return `••••${trimmed.slice(-2)}`;
+        const prefix = trimmed.startsWith("sk-") ? "sk-" : trimmed.slice(0, 3);
+        return `${prefix}…${trimmed.slice(-4)}`;
+      };
+      const idleLiveLoopStatus = (sessionId: string): ComputerLiveRunnerStatus => ({
+        sessionId,
+        running: false,
+        state: "idle",
+        requestedProvider: null,
+        effectiveProvider: null,
+        degradedReason: null,
+        model: null,
+        activeKeySlot: "none",
+        startedAt: null,
+        lastFrameSeq: null,
+        framesSent: 0,
+        audioChunksSent: 0,
+        actionsExecuted: 0,
+        lastTranscript: null,
+        lastError: null,
+      });
       const findSess = (id: string) => {
         const s = state.computerSessions.find((x) => x.id === id);
         if (!s) throw new HostRequestError(404, "not_found", `找不到电脑会话 ${id}`);
@@ -9196,6 +9264,8 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             controller: { kind: "none" as const, actorId: null, leaseId: null, expiresAt: null },
             transport: "local_ws" as const,
             qualityPreset: opts.qualityPreset ?? "auto",
+            ...(opts.mode ? { mode: opts.mode } : {}),
+            ...(opts.liveSubMode ? { liveSubMode: opts.liveSubMode } : {}),
             recordingPath: null,
             handoff: null,
             createdAt: nowTs,
@@ -9291,6 +9361,10 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
             if (sessionId === "all" || sess.id === sessionId) {
               sess.state = "stopped";
               sess.controller = { kind: "none", actorId: null, leaseId: null, expiresAt: null };
+              const prevLoop = fixtureLiveLoops.get(sess.id);
+              if (prevLoop?.running) {
+                fixtureLiveLoops.set(sess.id, { ...prevLoop, running: false, state: "paused" });
+              }
               sess.updatedAt = Date.now();
               emit({ type: "computer.session.upserted", session: clone(sess) });
               stoppedCount += 1;
@@ -9503,6 +9577,211 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           state.computerSettings = clone(next);
           emit({ type: "computer.settings.upserted", settings: clone(state.computerSettings) });
           return clone(state.computerSettings);
+        },
+        async upsertAnnotations(sessionId: string, body: ComputerLiveOverlayUpsertRequest) {
+          await wait(15);
+          const sess = findSess(sessionId);
+          const cur = body.replace ? [] : [...(fixtureAnnotations.get(sessionId) ?? [])];
+          const byId = new Map<string, ComputerLiveAnnotation>(cur.map((a) => [a.id, a]));
+          for (const ann of body.annotations) byId.set(ann.id, clone(ann));
+          const next = [...byId.values()];
+          fixtureAnnotations.set(sessionId, next);
+          return { ok: true as const, count: next.length, geometryEpoch: sess.target.geometryEpoch };
+        },
+        async clearAnnotations(sessionId: string, ids?: string[]) {
+          await wait(15);
+          findSess(sessionId);
+          const cur = fixtureAnnotations.get(sessionId) ?? [];
+          if (!ids || ids.length === 0) {
+            fixtureAnnotations.set(sessionId, []);
+            return { ok: true as const, cleared: cur.length };
+          }
+          const removeSet = new Set(ids);
+          const next = cur.filter((a) => !removeSet.has(a.id));
+          fixtureAnnotations.set(sessionId, next);
+          return { ok: true as const, cleared: cur.length - next.length };
+        },
+        async transferMode(sessionId: string, req: ComputerLiveModeTransferRequest) {
+          await wait(20);
+          const sess = findSess(sessionId);
+          sess.mode = req.mode;
+          if (req.mode === "live") {
+            sess.liveSubMode = req.liveSubMode ?? state.computerSettings.live.defaultSubMode ?? "guide";
+          } else {
+            sess.liveSubMode = undefined;
+            const prevLoop = fixtureLiveLoops.get(sessionId);
+            if (prevLoop?.running) {
+              fixtureLiveLoops.set(sessionId, { ...prevLoop, running: false, state: "idle" });
+            }
+          }
+          sess.preempted = false;
+          sess.preemptReason = null;
+          sess.updatedAt = Date.now();
+          emit({ type: "computer.session.upserted", session: clone(sess) });
+          return clone(sess);
+        },
+        async triggerBargeIn(sessionId: string, reason?: string) {
+          await wait(10);
+          const sess = findSess(sessionId);
+          sess.preempted = true;
+          sess.preemptReason = reason ?? "voice_barge_in";
+          sess.updatedAt = Date.now();
+          emit({ type: "computer.session.upserted", session: clone(sess) });
+          return { ok: true as const, sessionId, paused: true };
+        },
+        async getAiVisionFrame(sessionId: string, opts?: { maxEdge?: number }) {
+          await wait(15);
+          const sess = findSess(sessionId);
+          const maxEdge = opts?.maxEdge ?? state.computerSettings.live.aiVisionMaxEdge ?? 1024;
+          return {
+            frameBase64: "",
+            mimeType: "image/jpeg",
+            width: Math.min(maxEdge, Math.round(sess.target.bounds.width)),
+            height: Math.min(maxEdge, Math.round(sess.target.bounds.height)),
+            anchor: {
+              frameSeq: 1,
+              captureTsUs: Date.now() * 1000,
+              geometryEpoch: sess.target.geometryEpoch,
+              displayId: sess.target.displayId,
+            },
+          };
+        },
+        async getLoopTelemetry(opts?: { sessionId?: string; limit?: number }) {
+          await wait(15);
+          const all = state.computerLoopTelemetry ?? [];
+          const filtered = opts?.sessionId ? all.filter((e) => e.sessionId === opts.sessionId) : all;
+          const entries = clone(filtered.slice(-(opts?.limit ?? 50)));
+          const totals = entries.map((e) => e.totalStepMs).sort((a, b) => a - b);
+          const pct = (q: number) =>
+            totals.length === 0
+              ? 0
+              : (totals[Math.min(totals.length - 1, Math.max(0, Math.ceil(totals.length * q) - 1))] ?? 0);
+          const avg = totals.length === 0 ? 0 : totals.reduce((acc, v) => acc + v, 0) / totals.length;
+          return {
+            entries,
+            summary: {
+              count: entries.length,
+              p50StepMs: pct(0.5),
+              p95StepMs: pct(0.95),
+              avgStepMs: avg,
+            },
+          };
+        },
+        async recordLoopTelemetry(sessionId: string, entry: ComputerLoopTelemetryEntry) {
+          await wait(10);
+          const normalized = clone({ ...entry, sessionId });
+          state.computerLoopTelemetry.push(normalized);
+          return { ok: true as const };
+        },
+        async startLiveLoop(sessionId: string, req?: ComputerLiveRunnerStartRequest) {
+          await wait(20);
+          findSess(sessionId);
+          const requested = req?.provider ?? fixtureLiveCredentials.preferredProvider ?? "auto";
+          let effectiveProvider: "standard_agent" | "openai_realtime" | "gemini_live" | "open_vlm" = "standard_agent";
+          let degradedReason: string | null = null;
+          let model: string | null = req?.model ?? null;
+          let activeKeySlot: "primary" | "fallback" | "none" = "none";
+
+          if ((requested === "openai_realtime" || requested === "auto") && fixtureLiveCredentials.openai.configured) {
+            effectiveProvider = "openai_realtime";
+            model = model ?? "gpt-realtime";
+            activeKeySlot = fixtureLiveCredentials.openai.primaryMasked ? "primary" : "fallback";
+          } else if (
+            (requested === "gemini_live" || requested === "auto") &&
+            fixtureLiveCredentials.gemini.configured
+          ) {
+            effectiveProvider = "gemini_live";
+            model = model ?? "gemini-2.5-flash-native-audio-preview";
+            activeKeySlot = "primary";
+          } else if ((requested === "open_vlm" || requested === "auto") && fixtureLiveCredentials.openVlm.configured) {
+            effectiveProvider = "open_vlm";
+            model = model ?? "open-vlm";
+            activeKeySlot = "none";
+          } else {
+            effectiveProvider = "standard_agent";
+            degradedReason = requested === "standard_agent" ? null : "no_realtime_key_configured";
+          }
+
+          const next: ComputerLiveRunnerStatus = {
+            sessionId,
+            running: true,
+            state: "listening",
+            requestedProvider: requested,
+            effectiveProvider,
+            degradedReason,
+            model,
+            activeKeySlot,
+            startedAt: Date.now(),
+            lastFrameSeq: 1,
+            framesSent: 1,
+            audioChunksSent: 0,
+            actionsExecuted: 0,
+            lastTranscript: null,
+            lastError: null,
+          };
+          fixtureLiveLoops.set(sessionId, next);
+          return clone(next);
+        },
+        async stopLiveLoop(sessionId: string) {
+          await wait(15);
+          findSess(sessionId);
+          const prev = fixtureLiveLoops.get(sessionId) ?? idleLiveLoopStatus(sessionId);
+          const next: ComputerLiveRunnerStatus = {
+            ...prev,
+            running: false,
+            state: "idle",
+          };
+          fixtureLiveLoops.set(sessionId, next);
+          return clone(next);
+        },
+        async getLiveLoopStatus(sessionId: string) {
+          await wait(10);
+          findSess(sessionId);
+          return clone(fixtureLiveLoops.get(sessionId) ?? idleLiveLoopStatus(sessionId));
+        },
+        async getLiveCredentials() {
+          await wait(10);
+          return clone(fixtureLiveCredentials);
+        },
+        async updateLiveCredentials(patch: ComputerLiveCredentialsUpdateRequest) {
+          await wait(20);
+          const next = clone(fixtureLiveCredentials);
+          if (patch.preferredProvider !== undefined) {
+            next.preferredProvider = patch.preferredProvider;
+          }
+          if (patch.openaiPrimaryKey !== undefined) {
+            const val = patch.openaiPrimaryKey?.trim() || "";
+            next.openai.primaryMasked = val ? maskSecretKey(val) : null;
+          }
+          if (patch.openaiFallbackKey !== undefined) {
+            const val = patch.openaiFallbackKey?.trim() || "";
+            next.openai.fallbackMasked = val ? maskSecretKey(val) : null;
+            next.openai.fallbackConfigured = Boolean(val);
+          }
+          if (patch.openaiBaseUrl !== undefined) {
+            next.openai.baseUrl = patch.openaiBaseUrl?.trim() || null;
+          }
+          if (patch.openaiRealtimeUrl !== undefined) {
+            next.openai.realtimeUrl = patch.openaiRealtimeUrl?.trim() || null;
+          }
+          next.openai.configured = Boolean(next.openai.primaryMasked || next.openai.fallbackMasked);
+          next.openai.source = next.openai.configured ? "vault" : "none";
+
+          if (patch.geminiApiKey !== undefined) {
+            const val = patch.geminiApiKey?.trim() || "";
+            next.gemini.primaryMasked = val ? maskSecretKey(val) : null;
+            next.gemini.configured = Boolean(val);
+            next.gemini.source = val ? "vault" : "none";
+          }
+
+          if (patch.openVlmEndpointUrl !== undefined) {
+            const val = patch.openVlmEndpointUrl?.trim() || "";
+            next.openVlm.endpointUrl = val || null;
+            next.openVlm.configured = Boolean(val);
+          }
+
+          fixtureLiveCredentials = next;
+          return clone(fixtureLiveCredentials);
         },
         connectStream(sessionId, callbacks): ComputerStreamConnection {
           let active = true;

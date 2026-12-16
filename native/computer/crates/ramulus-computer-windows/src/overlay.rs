@@ -366,6 +366,126 @@ pub fn send_command_default(cmd: OverlayCommand) {
     send_command("default".to_owned(), cmd);
 }
 
+/// Upsert live desktop overlay annotations for `session_id` (bypassing cursor
+/// suppression so Guide-mode annotations still paint).
+pub fn upsert_annotations(
+    session_id: String,
+    geometry_epoch: u32,
+    items: Vec<ramulus_computer_overlay::LiveAnnotation>,
+    replace: bool,
+) -> usize {
+    let key = if session_id.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        session_id
+    };
+    let accepted = items
+        .iter()
+        .filter(|a| !a.id.trim().is_empty() && a.nx.is_finite() && a.ny.is_finite())
+        .count();
+    if let Some(tx) = CMD_TX.get() {
+        if replace {
+            let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
+                key: key.clone(),
+                cmd: OverlayCommand::ClearAnnotations {
+                    session_id: key.clone(),
+                    ids: None,
+                },
+            }));
+        }
+        let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
+            key: key.clone(),
+            cmd: OverlayCommand::UpsertAnnotations {
+                session_id: key,
+                geometry_epoch,
+                items,
+            },
+        }));
+        wake_overlay();
+        return accepted;
+    }
+    if let Ok(mut guard) = RENDER.lock() {
+        if let Some(map) = guard.as_mut() {
+            let mut events = Vec::new();
+            if replace {
+                let _ = apply_msg(
+                    map,
+                    OverlayMsg::Cmd(KeyedOverlayCommand {
+                        key: key.clone(),
+                        cmd: OverlayCommand::ClearAnnotations {
+                            session_id: key.clone(),
+                            ids: None,
+                        },
+                    }),
+                    &mut events,
+                );
+            }
+            let _ = apply_msg(
+                map,
+                OverlayMsg::Cmd(KeyedOverlayCommand {
+                    key: key.clone(),
+                    cmd: OverlayCommand::UpsertAnnotations {
+                        session_id: key.clone(),
+                        geometry_epoch,
+                        items,
+                    },
+                }),
+                &mut events,
+            );
+            return map
+                .cursors
+                .get(&key)
+                .map(|rs| rs.core.annotations.snapshot_for_session(&key).len())
+                .unwrap_or(accepted);
+        }
+    }
+    accepted
+}
+
+/// Clear live desktop overlay annotations for `session_id`.
+pub fn clear_annotations(session_id: String, ids: Option<Vec<String>>) -> usize {
+    let key = if session_id.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        session_id
+    };
+    let existing = RENDER
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            let map = guard.as_ref()?;
+            let rs = map.cursors.get(&key)?;
+            let snap = rs.core.annotations.snapshot_for_session(&key);
+            Some(match &ids {
+                None => snap.len(),
+                Some(filter) => snap.iter().filter(|a| filter.contains(&a.annotation.id)).count(),
+            })
+        })
+        .unwrap_or(0);
+    if let Some(tx) = CMD_TX.get() {
+        let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
+            key: key.clone(),
+            cmd: OverlayCommand::ClearAnnotations { session_id: key, ids },
+        }));
+        wake_overlay();
+        return existing;
+    }
+    if let Ok(mut guard) = RENDER.lock() {
+        if let Some(map) = guard.as_mut() {
+            let mut events = Vec::new();
+            let _ = apply_msg(
+                map,
+                OverlayMsg::Cmd(KeyedOverlayCommand {
+                    key: key.clone(),
+                    cmd: OverlayCommand::ClearAnnotations { session_id: key, ids },
+                }),
+                &mut events,
+            );
+        }
+    }
+    existing
+}
+
 /// Remove a session's owned cursor from the render collection (fired from the
 /// `session_end` hook). The `"default"` key is guarded against removal on the
 /// render side, so this is a no-op for it; removing an absent key (anonymous
@@ -1082,10 +1202,18 @@ fn composite_dirty(map: &RenderMap) -> Option<DirtyRect> {
         }
         let surf = slot.as_mut()?;
 
-        // Union of every cursor that will produce pixels this frame
-        // (mirrors paint_cursor's own visibility early-return).
+        // Union of every cursor (and any active live annotations) that will
+        // produce pixels this frame.
         let mut current: Option<DirtyRect> = None;
         for rs in map.cursors.values() {
+            if rs.core.cfg.enabled && rs.core.annotations.has_active() {
+                current = Some(DirtyRect {
+                    x0: 0,
+                    y0: 0,
+                    x1: w,
+                    y1: h,
+                });
+            }
             current = DirtyRect::union(current, cursor_dirty_rect(&rs.core, screen.virt_x, screen.virt_y, w, h));
         }
 
@@ -1094,6 +1222,12 @@ fn composite_dirty(map: &RenderMap) -> Option<DirtyRect> {
             surf.clear_rect(r);
         }
         for rs in map.cursors.values() {
+            if rs.core.cfg.enabled && rs.core.annotations.has_active() {
+                let snapshot = rs.core.annotations.snapshot();
+                if !snapshot.is_empty() {
+                    ramulus_computer_overlay::paint_annotations(&mut surf.pixmap, &snapshot, w as f32, h as f32, 1.0);
+                }
+            }
             ramulus_computer_overlay::paint_cursor(
                 &mut surf.pixmap,
                 &rs.core,

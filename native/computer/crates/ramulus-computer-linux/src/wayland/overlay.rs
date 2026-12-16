@@ -1157,6 +1157,18 @@ fn redraw(state: &mut OverlayState, shm: &WlShm, qh: &QueueHandle<OverlayState>)
             targets.push(FrameTarget { id });
         }
     }
+    if state
+        .render
+        .cursors
+        .values()
+        .any(|core| core.cfg.enabled && core.annotations.has_active())
+    {
+        for layout in &layouts {
+            if selected.insert(layout.id) && !targets.iter().any(|target| target.id == layout.id) {
+                targets.push(FrameTarget { id: layout.id });
+            }
+        }
+    }
 
     for target in targets {
         redraw_output(state, shm, qh, target, &layouts)?;
@@ -1215,6 +1227,14 @@ fn redraw_output(
     let pixels: &mut [u8] = unsafe { std::slice::from_raw_parts_mut(ptr as *mut u8, size) };
     let mut painted_positions = Vec::new();
     {
+        for core in state.render.cursors.values() {
+            if core.cfg.enabled && core.annotations.has_active() {
+                let snapshot = core.annotations.snapshot();
+                if !snapshot.is_empty() {
+                    ramulus_computer_overlay::paint_annotations(&mut pm, &snapshot, w as f32, h as f32, 1.0);
+                }
+            }
+        }
         // HashMap iteration is intentionally normalized by key so overlapping
         // named cursors composite deterministically from frame to frame.
         for (_, core) in visible_cores_for_output(&state.render.cursors, layouts, target.id) {

@@ -402,6 +402,7 @@ export function startDesktopWorkbench({ root, bridge, connection, savedBindings 
       nativeWebview: true,
       ...bridge.browser,
     },
+    ...(bridge.computerLive ? { computerLive: bridge.computerLive } : {}),
     localHost: {
       status: bridge.localHostStatus,
       diagnose: bridge.diagnoseLocalHost,

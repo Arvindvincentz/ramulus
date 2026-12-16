@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("@ramulus/profile built-in catalog", () => {
-  it("loads and validates all 15 built-in Skills, 13 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
+  it("loads and validates all 16 built-in Skills, 13 standalone built-in Profiles, and 7 paradigm built-in Suites from unified builtins/", () => {
     const catalog = new ProfileCatalog();
     const skills = catalog.listSkills();
     const suites = catalog.listSuites();
@@ -64,6 +64,7 @@ describe("@ramulus/profile built-in catalog", () => {
       "ramulus-companion-main",
       "ramulus-companion-worker",
       "ramulus-computer",
+      "ramulus-computer-live",
       "ramulus-core",
       "ramulus-genui",
       "ramulus-help",
@@ -1300,5 +1301,200 @@ describe("portable package security & export/import round-trip", () => {
     expect(companionMain.adoption.skills.filter((s) => s.source === "builtin").map((s) => s.name)).toEqual([
       "ramulus-companion-main",
     ]);
+  });
+
+  it("gates ramulus-computer-live by computerLiveReady, covers all 4 dual-mode toggle combinations, and stays <= 350 L0 tokens", () => {
+    const catalog = new ProfileCatalog();
+    const richEnv = {
+      hostName: "Mac-Studio",
+      projectName: "ramulus",
+      workspaceName: "main",
+      isGit: true,
+      gitBranch: "main",
+      browserReady: true,
+      computerReady: true,
+      computerLiveReady: true,
+    };
+
+    // 1. Both ramulus-computer and ramulus-computer-live ON -> defaults to background ramulus-computer, live only on explicit request, <= 350 tokens
+    const bothOn = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      envContext: richEnv,
+      catalog,
+    });
+    const bothNames = bothOn.adoption.skills.filter((s) => s.source === "builtin").map((s) => s.name);
+    expect(bothNames).toContain("ramulus-computer");
+    expect(bothNames).toContain("ramulus-computer-live");
+    expect(bothOn.adoption.l0Bootstrap).toContain("Ready: browser, computer, computer-live");
+    expect(bothOn.adoption.l0Bootstrap).toContain("ramulus-computer");
+    expect(bothOn.adoption.l0Bootstrap).toContain("ramulus-computer-live");
+    expect(bothOn.adoption.l0Bootstrap).toMatch(/explicitly/i);
+    expect(bothOn.summary.l0Tokens).toBeLessThanOrEqual(350);
+
+    // 2. computer ON, computer-live OFF via builtinSkillsPolicy -> only ramulus-computer routed
+    const onlyBg = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      envContext: richEnv,
+      builtinSkillsPolicy: { enabled: true, disabled: ["ramulus-computer-live"] },
+      catalog,
+    });
+    expect(onlyBg.adoption.skills.map((s) => s.name)).toContain("ramulus-computer");
+    expect(onlyBg.adoption.skills.map((s) => s.name)).not.toContain("ramulus-computer-live");
+    expect(onlyBg.adoption.l0Bootstrap).toContain("Ready: browser, computer");
+    expect(onlyBg.adoption.l0Bootstrap).not.toContain("computer-live");
+    expect(onlyBg.summary.l0Tokens).toBeLessThanOrEqual(350);
+
+    // 3. computer OFF, computer-live ON via builtinSkillsPolicy -> only ramulus-computer-live routed
+    const onlyLive = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      envContext: richEnv,
+      builtinSkillsPolicy: { enabled: true, disabled: ["ramulus-computer"] },
+      catalog,
+    });
+    expect(onlyLive.adoption.skills.map((s) => s.name)).not.toContain("ramulus-computer");
+    expect(onlyLive.adoption.skills.map((s) => s.name)).toContain("ramulus-computer-live");
+    expect(onlyLive.adoption.l0Bootstrap).toContain("Ready: browser, computer-live");
+    expect(onlyLive.adoption.l0Bootstrap).toContain("ramulus-computer-live");
+    expect(onlyLive.adoption.l0Bootstrap).not.toMatch(/`ramulus-computer`(?![-])/);
+    expect(onlyLive.summary.l0Tokens).toBeLessThanOrEqual(350);
+
+    // 4. Both computer and computer-live OFF via builtinSkillsPolicy -> neither staged nor mentioned
+    const bothOff = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      envContext: richEnv,
+      builtinSkillsPolicy: { enabled: true, disabled: ["ramulus-computer", "ramulus-computer-live"] },
+      catalog,
+    });
+    expect(bothOff.adoption.skills.map((s) => s.name)).not.toContain("ramulus-computer");
+    expect(bothOff.adoption.skills.map((s) => s.name)).not.toContain("ramulus-computer-live");
+    expect(bothOff.adoption.l0Bootstrap).toContain("Ready: browser");
+    expect(bothOff.adoption.l0Bootstrap).not.toContain("ramulus-computer");
+    expect(bothOff.summary.l0Tokens).toBeLessThanOrEqual(350);
+
+    // 5. Host computerLiveReady === false excludes ramulus-computer-live from staged skills even when policy is all-enabled
+    const liveDisabledHost = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      envContext: { ...richEnv, computerLiveReady: false },
+      catalog,
+    });
+    expect(liveDisabledHost.adoption.skills.map((s) => s.name)).toContain("ramulus-computer");
+    expect(liveDisabledHost.adoption.skills.map((s) => s.name)).not.toContain("ramulus-computer-live");
+    expect(liveDisabledHost.adoption.l0Bootstrap).not.toContain("computer-live");
+
+    // 6. Dedicated scenario "computer_live" is strictly gated by computerLiveReady === true (never bypasses live.enabled!)
+    const liveScenarioDisabled = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      guidanceScenario: "computer_live",
+      envContext: { ...richEnv, computerLiveReady: false },
+      builtinSkillsPolicy: { enabled: false, disabled: [] },
+      catalog,
+    });
+    expect(liveScenarioDisabled.adoption.skills.filter((s) => s.source === "builtin")).toEqual([]);
+    expect(liveScenarioDisabled.adoption.l0Bootstrap).not.toContain("ramulus-computer-live");
+
+    const liveScenarioUndefined = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      guidanceScenario: "computer_live",
+      builtinSkillsPolicy: { enabled: false, disabled: [] },
+      catalog,
+    });
+    expect(liveScenarioUndefined.adoption.skills.filter((s) => s.source === "builtin")).toEqual([]);
+    expect(liveScenarioUndefined.adoption.l0Bootstrap).not.toContain("ramulus-computer-live");
+
+    const liveScenarioEnabled = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      guidanceScenario: "computer_live",
+      envContext: {
+        ...richEnv,
+        boundComputerSession: {
+          id: "cs-live-1",
+          targetLabel: "Xcode",
+          targetKind: "window",
+          displayId: 1,
+          mode: "live",
+        },
+      },
+      builtinSkillsPolicy: { enabled: false, disabled: [] },
+      catalog,
+    });
+    expect(liveScenarioEnabled.adoption.skills.filter((s) => s.source === "builtin").map((s) => s.name)).toEqual([
+      "ramulus-computer-live",
+    ]);
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("Bound computer cs-live-1 [live] (Xcode)");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("ramulus-computer-live");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("guide");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("physical_preempt");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("stale_frame_nack");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).not.toContain("**Browser & Computer");
+    expect(liveScenarioEnabled.summary.l0Tokens).toBeLessThanOrEqual(350);
+
+    // With ramulus-computer also enabled, computer_live scenario mentions handoff to ramulus-computer
+    const liveScenarioWithBg = resolveAgentAdoption({
+      workspaceId: "ws-1",
+      executor: "codex",
+      cliVersion: "1.0.0",
+      libraryEntries: [],
+      guidanceScenario: "computer_live",
+      envContext: {
+        ...richEnv,
+        boundComputerSession: {
+          id: "cs-live-2",
+          targetLabel: "Figma",
+          targetKind: "window",
+          displayId: 1,
+          mode: "live",
+        },
+      },
+      catalog,
+    });
+    expect(liveScenarioWithBg.adoption.l0Bootstrap).toContain("Hand off long/unattended tasks to `ramulus-computer`");
+    expect(liveScenarioWithBg.summary.l0Tokens).toBeLessThanOrEqual(350);
+
+    // 7. Non-browser combinations of computerReady & computerLiveReady + Companion excludes computerLiveReady
+    const computerAndLiveOnly = buildL0Bootstrap({
+      scenario: "default",
+      envContext: { workspaceName: "demo", browserReady: false, computerReady: true, computerLiveReady: true },
+    });
+    expect(computerAndLiveOnly).toContain("ramulus-computer");
+    expect(computerAndLiveOnly).toContain("ramulus-computer-live");
+    expect(estimateTokens(computerAndLiveOnly)).toBeLessThanOrEqual(350);
+
+    const liveOnly = buildL0Bootstrap({
+      scenario: "default",
+      envContext: { workspaceName: "demo", browserReady: false, computerReady: false, computerLiveReady: true },
+    });
+    expect(liveOnly).toContain("**Computer Live:**");
+    expect(liveOnly).toContain("ramulus-computer-live");
+
+    const companionLive = buildL0Bootstrap({
+      scenario: "companion",
+      companionRole: "main",
+      envContext: { workspaceName: "demo", browserReady: true, computerReady: true, computerLiveReady: true },
+    });
+    expect(companionLive).not.toContain("ramulus-computer-live");
   });
 });

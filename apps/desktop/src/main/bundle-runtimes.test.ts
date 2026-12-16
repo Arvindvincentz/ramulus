@@ -372,7 +372,7 @@ describe("stageManagedRuntimes", () => {
 });
 
 describe("stageBuiltinsCatalog", () => {
-  it("stages all 15 built-in Skills, 13 Profiles, 6 Suites, and 9 L3 Help Topics into Resources/builtins cleanly", () => {
+  it("stages all 16 built-in Skills, 13 Profiles, 6 Suites, and 9 L3 Help Topics into Resources/builtins cleanly", () => {
     const resDir = makeTempDir("ramulus-builtins-res-");
     const stagedDir = stageBuiltinsCatalog(resDir);
 
@@ -383,8 +383,9 @@ describe("stageBuiltinsCatalog", () => {
         .sort();
 
     const skills = listDirs("skills");
-    expect(skills).toHaveLength(15);
+    expect(skills).toHaveLength(16);
     expect(skills).toContain("ramulus-browser");
+    expect(skills).toContain("ramulus-computer-live");
     expect(skills).toContain("ramulus-history");
     expect(skills).toContain("ramulus-companion-main");
     expect(skills).toContain("ramulus-companion-worker");

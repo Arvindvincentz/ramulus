@@ -21,10 +21,44 @@ use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
     ColorType, ImageEncoder,
 };
+use ramulus_computer_core::blackout::{mask_bgra_in_place, mask_rgba_in_place, BlackoutConfig, BlackoutMasker};
 #[cfg(target_os = "linux")]
 use ramulus_computer_core::stream_engine::{EncodedUnit, VideoSourceConfig};
 use ramulus_computer_core::stream_engine::{NativeVideoSource, VideoSourceFactory};
 use ramulus_media_core::{EncodedOpusFrame, OpusAudioEncoder, DEFAULT_OPUS_BITRATE_BPS};
+
+static GLOBAL_BLACKOUT: OnceLock<Arc<BlackoutMasker>> = OnceLock::new();
+
+/// Access the process-wide Linux [`BlackoutMasker`] shared across Wayland and
+/// X11 capture pipelines.
+pub fn global_blackout_masker() -> &'static Arc<BlackoutMasker> {
+    GLOBAL_BLACKOUT.get_or_init(|| Arc::new(BlackoutMasker::default()))
+}
+
+/// Synchronize the active [`BlackoutConfig`] on Linux capture pipelines.
+pub fn sync_blackout_config(config: BlackoutConfig) {
+    global_blackout_masker().update_config(config);
+}
+
+/// Apply active blackout regions in-place to a packed 4-bpp BGRA or RGBA frame buffer.
+pub fn mask_frame_pixels_in_place(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    is_bgra: bool,
+    display_id: Option<u32>,
+) -> usize {
+    let regions = global_blackout_masker().combined_regions(&[], width, height, display_id);
+    if regions.is_empty() {
+        return 0;
+    }
+    let stride = (width as usize).saturating_mul(4);
+    if is_bgra {
+        mask_bgra_in_place(pixels, width, height, stride, &regions)
+    } else {
+        mask_rgba_in_place(pixels, width, height, stride, &regions)
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct DynamicEncoderAvailability {
@@ -399,7 +433,17 @@ mod live_frame {
         is_bgra: bool,
     ) -> Result<Vec<u8>> {
         let (w, h) = dims;
-        let pixels = pixels.into();
+        let mut pixels = pixels.into();
+        let blackout_regions = super::global_blackout_masker().combined_regions(&[], w, h, None);
+        if !blackout_regions.is_empty() {
+            let buf = Arc::make_mut(&mut pixels);
+            let stride = (w as usize).saturating_mul(4);
+            if is_bgra {
+                ramulus_computer_core::blackout::mask_bgra_in_place(buf, w, h, stride, &blackout_regions);
+            } else {
+                ramulus_computer_core::blackout::mask_rgba_in_place(buf, w, h, stride, &blackout_regions);
+            }
+        }
         let capture_ts_us = monotonic_now_us();
         let started = Instant::now();
         let (data, pw, ph) =

@@ -6,6 +6,12 @@ import {
   ComputerControlEnvelope,
   ComputerHandoffKind,
   ComputerInputAction,
+  ComputerLiveCredentialsUpdateRequest,
+  ComputerLiveModeTransferRequest,
+  ComputerLiveOverlayUpsertRequest,
+  ComputerLiveRunnerStartRequest,
+  ComputerLoopTelemetryEntry,
+  ComputerObserveAfterOptions,
   ComputerOpenSession,
   ComputerRecordingOptions,
   ComputerSettings,
@@ -94,12 +100,26 @@ const ActBody = z.object({
   value: z.string().max(16_384).optional(),
   menuPath: z.string().max(512).optional(),
   geometryEpoch: z.number().int().nonnegative().optional(),
+  observeAfter: ComputerObserveAfterOptions.optional(),
+  observedFrameSeq: z.number().int().nonnegative().optional(),
+  expectedGeometryEpoch: z.number().int().nonnegative().optional(),
 });
 
 const InputBody = z.object({
   leaseId: z.string().min(1).optional(),
   action: ComputerInputAction,
   preserveHostPointer: z.boolean().optional(),
+  observeAfter: ComputerObserveAfterOptions.optional(),
+  observedFrameSeq: z.number().int().nonnegative().optional(),
+  expectedGeometryEpoch: z.number().int().nonnegative().optional(),
+});
+
+const AnnotationsClearBody = z.object({
+  ids: z.array(z.string().min(1).max(128)).max(32).optional(),
+});
+
+const BargeInBody = z.object({
+  reason: z.string().max(256).optional(),
 });
 
 const BatchBody = z.object({
@@ -275,6 +295,8 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
         ...(parsed.data.reuse !== undefined ? { reuse: parsed.data.reuse } : {}),
         ...(parsed.data.qualityPreset !== undefined ? { qualityPreset: parsed.data.qualityPreset } : {}),
         ...(parsed.data.isolationMode !== undefined ? { isolationMode: parsed.data.isolationMode } : {}),
+        ...(parsed.data.mode !== undefined ? { mode: parsed.data.mode } : {}),
+        ...(parsed.data.liveSubMode !== undefined ? { liveSubMode: parsed.data.liveSubMode } : {}),
       },
       actorFrom(c),
       c.req.raw.signal,
@@ -372,6 +394,9 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
         seq: item.seq,
         leaseId: item.leaseId,
         ...(item.preserveHostPointer !== undefined ? { preserveHostPointer: item.preserveHostPointer } : {}),
+        ...(item.observedFrameSeq !== undefined ? { observedFrameSeq: item.observedFrameSeq } : {}),
+        ...(item.expectedGeometryEpoch !== undefined ? { expectedGeometryEpoch: item.expectedGeometryEpoch } : {}),
+        ...(item.observeAfter !== undefined ? { observeAfter: item.observeAfter } : {}),
         action: item.action,
       };
       try {
@@ -389,7 +414,9 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
           code === "session_paused" ||
           code === "forbidden" ||
           code === "stale_epoch" ||
-          code === "stale_geometry_epoch"
+          code === "stale_geometry_epoch" ||
+          code === "stale_frame_nack" ||
+          code === "physical_preempt"
         ) {
           abortedAtSeq = item.seq;
           break;
@@ -494,6 +521,11 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
           ...(parsed.data.value !== undefined ? { value: parsed.data.value } : {}),
           ...(parsed.data.menuPath !== undefined ? { menuPath: parsed.data.menuPath } : {}),
           ...(parsed.data.geometryEpoch !== undefined ? { geometryEpoch: parsed.data.geometryEpoch } : {}),
+          ...(parsed.data.observeAfter !== undefined ? { observeAfter: parsed.data.observeAfter } : {}),
+          ...(parsed.data.observedFrameSeq !== undefined ? { observedFrameSeq: parsed.data.observedFrameSeq } : {}),
+          ...(parsed.data.expectedGeometryEpoch !== undefined
+            ? { expectedGeometryEpoch: parsed.data.expectedGeometryEpoch }
+            : {}),
         },
         actorFrom(c),
         c.req.raw.signal,
@@ -512,6 +544,11 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
           action: parsed.data.action,
           ...(parsed.data.preserveHostPointer !== undefined
             ? { preserveHostPointer: parsed.data.preserveHostPointer }
+            : {}),
+          ...(parsed.data.observeAfter !== undefined ? { observeAfter: parsed.data.observeAfter } : {}),
+          ...(parsed.data.observedFrameSeq !== undefined ? { observedFrameSeq: parsed.data.observedFrameSeq } : {}),
+          ...(parsed.data.expectedGeometryEpoch !== undefined
+            ? { expectedGeometryEpoch: parsed.data.expectedGeometryEpoch }
             : {}),
         },
         actorFrom(c),
@@ -685,6 +722,140 @@ export function computerHttpRoutes(host: HostInstance, opts?: { relay?: boolean 
     const parsed = AttachBrowserBody.safeParse(await c.req.json().catch(() => ({})));
     if (!parsed.success) return fail(c, 400, "bad_request", "Invalid attach-browser payload");
     return c.json(computer.attachBrowser(c.req.param("id"), parsed.data.browserSessionId ?? null, actorFrom(c)));
+  });
+
+  app.post("/sessions/:id/annotations", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerLiveOverlayUpsertRequest.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid live annotations payload");
+    return c.json(await computer.upsertAnnotations(c.req.param("id"), parsed.data, actorFrom(c), c.req.raw.signal));
+  });
+
+  app.delete("/sessions/:id/annotations", async (c) => {
+    const contentLength = Number.parseInt(c.req.header("content-length") ?? "0", 10);
+    if (Number.isFinite(contentLength) && contentLength > CONTROL_BODY_BYTES) {
+      return fail(c, 413, "body_too_large", "Computer request body too large");
+    }
+    let rawBody: unknown = null;
+    if (c.req.raw.body !== null) {
+      const rawText = await c.req.text().catch(() => "");
+      if (Buffer.byteLength(rawText, "utf8") > CONTROL_BODY_BYTES) {
+        return fail(c, 413, "body_too_large", "Computer request body too large");
+      }
+      if (rawText.trim()) {
+        try {
+          rawBody = JSON.parse(rawText);
+        } catch {
+          return fail(c, 400, "bad_request", "Invalid annotations clear payload");
+        }
+      }
+    }
+    let ids: string[] | undefined;
+    if (rawBody !== null) {
+      const parsed = AnnotationsClearBody.safeParse(rawBody);
+      if (!parsed.success) return fail(c, 400, "bad_request", "Invalid annotations clear payload");
+      ids = parsed.data.ids;
+    } else {
+      const repeated = c.req.queries("id");
+      const csv = c.req.query("ids");
+      const collected = [...(repeated ?? []), ...(csv ? csv.split(",").map((s) => s.trim()) : [])].filter(Boolean);
+      if (collected.length > 0) ids = collected.slice(0, 32);
+    }
+    return c.json(await computer.clearAnnotations(c.req.param("id"), ids, actorFrom(c), c.req.raw.signal));
+  });
+
+  app.post("/sessions/:id/mode", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerLiveModeTransferRequest.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid mode transfer payload");
+    return c.json(await computer.transferMode(c.req.param("id"), parsed.data, actorFrom(c), c.req.raw.signal));
+  });
+
+  app.post("/sessions/:id/barge-in", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = BargeInBody.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid barge-in payload");
+    return c.json(await computer.triggerBargeIn(c.req.param("id"), parsed.data.reason, actorFrom(c)));
+  });
+
+  app.get("/sessions/:id/ai-frame", async (c) => {
+    c.header("cache-control", "no-store");
+    const maxEdgeRaw = c.req.query("maxEdge");
+    const parsedMaxEdge = maxEdgeRaw !== undefined ? Number.parseInt(maxEdgeRaw, 10) : undefined;
+    const maxEdge =
+      parsedMaxEdge !== undefined && Number.isFinite(parsedMaxEdge) && parsedMaxEdge >= 256 && parsedMaxEdge <= 2048
+        ? parsedMaxEdge
+        : undefined;
+    return c.json(
+      await computer.getAiVisionFrame(
+        c.req.param("id"),
+        { ...(maxEdge !== undefined ? { maxEdge } : {}) },
+        actorFrom(c),
+        c.req.raw.signal,
+      ),
+    );
+  });
+
+  app.post("/sessions/:id/live-loop/start", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerLiveRunnerStartRequest.safeParse(await c.req.json().catch(() => ({})));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid live loop start payload");
+    return c.json(await computer.startLiveLoop(c.req.param("id"), parsed.data, actorFrom(c), c.req.raw.signal));
+  });
+
+  app.post("/sessions/:id/live-loop/stop", async (c) => {
+    return c.json(await computer.stopLiveLoop(c.req.param("id"), actorFrom(c)));
+  });
+
+  app.get("/sessions/:id/live-loop", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json(computer.getLiveLoopStatus(c.req.param("id"), actorFrom(c)));
+  });
+
+  app.get("/live-credentials", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json(computer.getLiveCredentialsStatus(actorFrom(c)));
+  });
+
+  app.put("/live-credentials", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerLiveCredentialsUpdateRequest.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid live credentials payload");
+    return c.json(computer.updateLiveCredentials(parsed.data, actorFrom(c)));
+  });
+
+  app.get("/telemetry", (c) => {
+    c.header("cache-control", "no-store");
+    const sessionId = c.req.query("sessionId") || undefined;
+    const limitRaw = c.req.query("limit");
+    const parsedLimit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : undefined;
+    const limit = parsedLimit !== undefined && Number.isFinite(parsedLimit) ? parsedLimit : undefined;
+    return c.json(
+      computer.getLoopTelemetry(
+        {
+          ...(sessionId ? { sessionId } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        },
+        actorFrom(c),
+      ),
+    );
+  });
+
+  app.get("/sessions/:id/telemetry", (c) => {
+    c.header("cache-control", "no-store");
+    const limitRaw = c.req.query("limit");
+    const parsedLimit = limitRaw !== undefined ? Number.parseInt(limitRaw, 10) : undefined;
+    const limit = parsedLimit !== undefined && Number.isFinite(parsedLimit) ? parsedLimit : undefined;
+    return c.json(
+      computer.getLoopTelemetry(
+        {
+          sessionId: c.req.param("id"),
+          ...(limit !== undefined ? { limit } : {}),
+        },
+        actorFrom(c),
+      ),
+    );
+  });
+
+  app.post("/sessions/:id/telemetry", limitBody(CONTROL_BODY_BYTES), async (c) => {
+    const parsed = ComputerLoopTelemetryEntry.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return fail(c, 400, "bad_request", "Invalid telemetry entry payload");
+    return c.json(computer.recordLoopTelemetry(c.req.param("id"), parsed.data, actorFrom(c)));
   });
 
   app.get("/settings", (c) => {

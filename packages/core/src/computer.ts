@@ -330,6 +330,207 @@ export function encodeComputerRoiPayload(rect: ComputerRoiRect, imageBytes: Uint
 
 // ── B. Targets, Displays, Sessions, Leases & Handoff Schemas ───────────────────
 
+const normCoord = z.number().min(0).max(1);
+const geometryEpoch = z.number().int().nonnegative();
+
+export const ComputerSessionMode = z.enum(["background", "live"]);
+export type ComputerSessionMode = z.infer<typeof ComputerSessionMode>;
+
+export const ComputerLiveSubMode = z.enum(["guide", "act"]);
+export type ComputerLiveSubMode = z.infer<typeof ComputerLiveSubMode>;
+
+export const ComputerClickPacing = z.enum(["instant", "confirm"]);
+export type ComputerClickPacing = z.infer<typeof ComputerClickPacing>;
+
+export const ComputerBlackoutMode = z.enum(["exclude_and_mask", "mask_only", "off"]);
+export type ComputerBlackoutMode = z.infer<typeof ComputerBlackoutMode>;
+
+export const ComputerRedactedRect = z.object({
+  id: z.string().min(1).max(128),
+  displayId: z.number().int().nullable(),
+  nx: normCoord,
+  ny: normCoord,
+  nw: normCoord,
+  nh: normCoord,
+  label: z.string().max(120).optional(),
+});
+export type ComputerRedactedRect = z.infer<typeof ComputerRedactedRect>;
+
+export const ComputerLiveAnnotationKind = z.enum(["circle", "rect", "arrow", "label", "highlight", "confirm_ring"]);
+export type ComputerLiveAnnotationKind = z.infer<typeof ComputerLiveAnnotationKind>;
+
+export const ComputerLiveAnnotation = z.object({
+  id: z.string().min(1).max(128),
+  kind: ComputerLiveAnnotationKind,
+  nx: normCoord,
+  ny: normCoord,
+  nw: normCoord.optional(),
+  nh: normCoord.optional(),
+  toNx: normCoord.optional(),
+  toNy: normCoord.optional(),
+  label: z.string().max(160).optional(),
+  color: z.string().min(1).max(64).optional(),
+  ttlMs: z.number().int().min(0).max(60_000).optional(),
+  confirmTimeoutMs: z.number().int().min(100).max(30_000).optional(),
+  geometryEpoch: geometryEpoch.optional(),
+});
+export type ComputerLiveAnnotation = z.infer<typeof ComputerLiveAnnotation>;
+
+export const ComputerObserveAfterMode = z.enum(["none", "ax_diff", "frame", "both"]);
+export type ComputerObserveAfterMode = z.infer<typeof ComputerObserveAfterMode>;
+
+export const ComputerObserveAfterOptions = z.object({
+  mode: ComputerObserveAfterMode.default("none"),
+  settleMs: z.number().int().min(0).max(5_000).optional(),
+  maxEdge: z.number().int().min(256).max(2048).optional(),
+});
+export type ComputerObserveAfterOptions = z.infer<typeof ComputerObserveAfterOptions>;
+
+export const ComputerActionObserveResult = z.object({
+  frameSeq: z.number().int().nonnegative().optional(),
+  captureTsUs: z.number().int().nonnegative().optional(),
+  geometryEpoch: geometryEpoch.optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  mimeType: z.string().min(1).max(64).optional(),
+  frameBase64: z.string().optional(),
+  axDiff: z.unknown().optional(),
+  timingsUs: z.record(z.string(), z.number().nonnegative()).optional(),
+});
+export type ComputerActionObserveResult = z.infer<typeof ComputerActionObserveResult>;
+
+export const ComputerFrameAnchor = z.object({
+  frameSeq: z.number().int().nonnegative(),
+  captureTsUs: z.number().int().nonnegative(),
+  geometryEpoch,
+  displayId: z.number().int().nullable(),
+  cursorNx: normCoord.optional(),
+  cursorNy: normCoord.optional(),
+});
+export type ComputerFrameAnchor = z.infer<typeof ComputerFrameAnchor>;
+
+export const ComputerLoopTelemetryEntry = z.object({
+  ts: z.number().nonnegative(),
+  sessionId: Id,
+  agentId: Id.nullable(),
+  mode: ComputerSessionMode,
+  actionKind: z.string().min(1).max(64),
+  outcome: z.string().min(1).max(64),
+  captureUs: z.number().nonnegative().optional(),
+  blackoutUs: z.number().nonnegative().optional(),
+  encodeUs: z.number().nonnegative().optional(),
+  llmTtftMs: z.number().nonnegative().optional(),
+  llmDecodeMs: z.number().nonnegative().optional(),
+  safetyWaitMs: z.number().nonnegative().optional(),
+  ipcDispatchMs: z.number().nonnegative().optional(),
+  osInjectMs: z.number().nonnegative().optional(),
+  damageSettledMs: z.number().nonnegative().optional(),
+  totalStepMs: z.number().nonnegative(),
+});
+export type ComputerLoopTelemetryEntry = z.infer<typeof ComputerLoopTelemetryEntry>;
+
+export const ComputerLiveOverlayUpsertRequest = z.object({
+  annotations: z.array(ComputerLiveAnnotation).max(32),
+  replace: z.boolean().optional(),
+  observedFrameSeq: z.number().int().nonnegative().optional(),
+  expectedGeometryEpoch: geometryEpoch.optional(),
+});
+export type ComputerLiveOverlayUpsertRequest = z.infer<typeof ComputerLiveOverlayUpsertRequest>;
+
+export const ComputerLiveModeTransferRequest = z.object({
+  mode: ComputerSessionMode,
+  liveSubMode: ComputerLiveSubMode.optional(),
+  targetId: z.string().min(1).max(160).optional(),
+  reason: z.string().max(256).optional(),
+});
+export type ComputerLiveModeTransferRequest = z.infer<typeof ComputerLiveModeTransferRequest>;
+
+export const ComputerLiveRunnerProvider = z.enum([
+  "auto",
+  "standard_agent",
+  "openai_realtime",
+  "gemini_live",
+  "open_vlm",
+]);
+export type ComputerLiveRunnerProvider = z.infer<typeof ComputerLiveRunnerProvider>;
+
+export const ComputerLiveRunnerState = z.enum([
+  "idle",
+  "connecting",
+  "listening",
+  "speaking",
+  "acting",
+  "paused",
+  "error",
+]);
+export type ComputerLiveRunnerState = z.infer<typeof ComputerLiveRunnerState>;
+
+export const ComputerLiveRunnerStartRequest = z.object({
+  provider: ComputerLiveRunnerProvider.optional(),
+  model: z.string().trim().min(1).max(120).optional(),
+  endpointUrl: z.string().trim().min(1).max(512).optional(),
+  voice: z.string().trim().min(1).max(64).optional(),
+  instructions: z.string().trim().max(4000).optional(),
+  maxFps: z.number().int().min(1).max(15).optional(),
+  maxEdge: z.union([z.literal(768), z.literal(1024), z.literal(1280)]).optional(),
+});
+export type ComputerLiveRunnerStartRequest = z.infer<typeof ComputerLiveRunnerStartRequest>;
+
+export const ComputerLiveRunnerStatus = z.object({
+  sessionId: Id,
+  running: z.boolean(),
+  state: ComputerLiveRunnerState,
+  requestedProvider: ComputerLiveRunnerProvider.nullable(),
+  effectiveProvider: z.enum(["standard_agent", "openai_realtime", "gemini_live", "open_vlm"]).nullable(),
+  degradedReason: z.string().nullable(),
+  model: z.string().nullable(),
+  activeKeySlot: z.enum(["primary", "fallback", "none"]).optional(),
+  startedAt: z.number().nullable(),
+  lastFrameSeq: z.number().int().nonnegative().nullable(),
+  framesSent: z.number().int().nonnegative(),
+  audioChunksSent: z.number().int().nonnegative(),
+  actionsExecuted: z.number().int().nonnegative(),
+  lastTranscript: z.string().nullable(),
+  lastError: z.string().nullable(),
+});
+export type ComputerLiveRunnerStatus = z.infer<typeof ComputerLiveRunnerStatus>;
+
+export const ComputerLiveCredentialsStatus = z.object({
+  preferredProvider: ComputerLiveRunnerProvider,
+  standardFallbackReady: z.boolean(),
+  openai: z.object({
+    configured: z.boolean(),
+    primaryMasked: z.string().nullable(),
+    fallbackConfigured: z.boolean(),
+    fallbackMasked: z.string().nullable(),
+    baseUrl: z.string().nullable(),
+    realtimeUrl: z.string().nullable(),
+    source: z.enum(["vault", "env_file", "env", "none"]),
+  }),
+  gemini: z.object({
+    configured: z.boolean(),
+    primaryMasked: z.string().nullable(),
+    source: z.enum(["vault", "env_file", "env", "none"]),
+  }),
+  openVlm: z.object({
+    configured: z.boolean(),
+    endpointUrl: z.string().nullable(),
+  }),
+});
+export type ComputerLiveCredentialsStatus = z.infer<typeof ComputerLiveCredentialsStatus>;
+
+export const ComputerLiveCredentialsUpdateRequest = z.object({
+  preferredProvider: ComputerLiveRunnerProvider.optional(),
+  openaiPrimaryKey: z.string().max(512).nullable().optional(),
+  openaiFallbackKey: z.string().max(512).nullable().optional(),
+  openaiBaseUrl: z.string().max(512).nullable().optional(),
+  openaiRealtimeUrl: z.string().max(512).nullable().optional(),
+  geminiApiKey: z.string().max(512).nullable().optional(),
+  openVlmEndpointUrl: z.string().max(512).nullable().optional(),
+  openVlmApiKey: z.string().max(512).nullable().optional(),
+});
+export type ComputerLiveCredentialsUpdateRequest = z.infer<typeof ComputerLiveCredentialsUpdateRequest>;
+
 export const ComputerTargetKind = z.enum(["window", "display"]);
 export type ComputerTargetKind = z.infer<typeof ComputerTargetKind>;
 
@@ -418,8 +619,11 @@ export const ComputerOpenSession = z
     reuse: z.boolean().optional(),
     qualityPreset: ComputerQualityPreset.optional(),
     isolationMode: ComputerIsolationMode.optional(),
+    mode: ComputerSessionMode.optional(),
+    liveSubMode: ComputerLiveSubMode.optional(),
   })
   .strict();
+export type ComputerOpenSession = z.infer<typeof ComputerOpenSession>;
 
 export const DEFAULT_SENSITIVE_APP_BLOCKLIST = [
   "Keychain Access",
@@ -506,6 +710,10 @@ export const ComputerSession = z.object({
   transport: z.enum(["local_ws", "webrtc", "relay_abr", "none"]),
   qualityPreset: ComputerQualityPreset,
   isolationMode: ComputerIsolationMode.optional(),
+  mode: ComputerSessionMode.optional(),
+  liveSubMode: ComputerLiveSubMode.optional(),
+  preempted: z.boolean().optional(),
+  preemptReason: z.string().max(256).nullable().optional(),
   recordingPath: z.string().nullable(),
   handoff: ComputerHandoffState.nullable(),
   pendingApproval: ComputerPendingApproval.nullable().optional(),
@@ -537,7 +745,10 @@ export const ComputerViewerTicket = z.object({
 });
 export type ComputerViewerTicket = z.infer<typeof ComputerViewerTicket>;
 
-export const ComputerInputResult = z.object({ status: z.enum(["sent", "confirmed"]) });
+export const ComputerInputResult = z.object({
+  status: z.enum(["sent", "confirmed"]),
+  observe: ComputerActionObserveResult.optional(),
+});
 export type ComputerInputResult = z.infer<typeof ComputerInputResult>;
 
 export const ComputerClipboardReadResult = z.object({
@@ -633,9 +844,6 @@ export const SystemCursorShapeName = z.enum([
 ]);
 export type SystemCursorShapeName = z.infer<typeof SystemCursorShapeName>;
 
-const normCoord = z.number().min(0).max(1);
-const geometryEpoch = z.number().int().nonnegative();
-
 /** Allows full Unicode (including CJK/IME & supplementary planes) while rejecting C0 controls except `\n`/`\t`, plus DEL. */
 export function isValidComputerInputText(text: string): boolean {
   for (const ch of text) {
@@ -647,6 +855,11 @@ export function isValidComputerInputText(text: string): boolean {
   return true;
 }
 
+const staleFrameGuardFields = {
+  observedFrameSeq: z.number().int().nonnegative().optional(),
+  expectedGeometryEpoch: geometryEpoch.optional(),
+};
+
 export const ComputerInputAction = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("pointer_move"),
@@ -654,6 +867,7 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     ny: normCoord,
     geometryEpoch,
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("pointer_down"),
@@ -663,6 +877,7 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     clickCount: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
     geometryEpoch,
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("pointer_up"),
@@ -672,6 +887,7 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     clickCount: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
     geometryEpoch,
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("click"),
@@ -681,6 +897,7 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     clickCount: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
     geometryEpoch,
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("wheel"),
@@ -691,6 +908,7 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     geometryEpoch,
     smooth: z.boolean().optional(),
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("drag"),
@@ -701,6 +919,7 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     button: ComputerPointerButton.optional(),
     geometryEpoch,
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("key_down"),
@@ -708,26 +927,31 @@ export const ComputerInputAction = z.discriminatedUnion("kind", [
     code: z.string().min(1).max(64).optional(),
     repeat: z.boolean().optional(),
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("key_up"),
     key: z.string().min(1).max(64),
     code: z.string().min(1).max(64).optional(),
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("key_press"),
     key: z.string().min(1).max(64),
     code: z.string().min(1).max(64).optional(),
     modifiers: z.array(ComputerModifierKey).optional(),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("hotkey"),
     keys: z.array(z.string().min(1).max(64)).min(1).max(8),
+    ...staleFrameGuardFields,
   }),
   z.strictObject({
     kind: z.literal("text"),
     text: z.string().min(1).max(1024).refine(isValidComputerInputText),
+    ...staleFrameGuardFields,
   }),
 ]);
 export type ComputerInputAction = z.infer<typeof ComputerInputAction>;
@@ -829,6 +1053,9 @@ export const ComputerControlBatchItem = z.object({
   seq: z.number().int().nonnegative(),
   leaseId: z.string().min(1),
   preserveHostPointer: z.boolean().optional(),
+  observedFrameSeq: z.number().int().nonnegative().optional(),
+  expectedGeometryEpoch: geometryEpoch.optional(),
+  observeAfter: ComputerObserveAfterOptions.optional(),
   action: ComputerInputAction,
 });
 export type ComputerControlBatchItem = z.infer<typeof ComputerControlBatchItem>;
@@ -861,6 +1088,9 @@ export const ComputerControlEnvelope = z.discriminatedUnion("type", [
     seq: z.number().int().nonnegative(),
     leaseId: z.string().min(1),
     preserveHostPointer: z.boolean().optional(),
+    observedFrameSeq: z.number().int().nonnegative().optional(),
+    expectedGeometryEpoch: geometryEpoch.optional(),
+    observeAfter: ComputerObserveAfterOptions.optional(),
     action: ComputerInputAction,
   }),
   z.object({
@@ -870,6 +1100,7 @@ export const ComputerControlEnvelope = z.discriminatedUnion("type", [
       z.object({ ok: z.literal(true) }),
       z.object({ ok: z.literal(false), code: z.string(), message: z.string() }),
     ]),
+    observe: ComputerActionObserveResult.optional(),
   }),
   z.object({
     type: z.literal("cursor.hit_test"),
@@ -938,6 +1169,29 @@ export const ComputerControlEnvelope = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("emergency_stop"),
     reason: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("overlay.annotations.upsert"),
+    annotations: z.array(ComputerLiveAnnotation).max(32),
+    replace: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("overlay.annotations.clear"),
+    ids: z.array(z.string().min(1).max(128)).max(32).optional(),
+    reason: z.string().max(256).optional(),
+  }),
+  z.object({
+    type: z.literal("voice.barge_in"),
+    ts: z.number().nonnegative().optional(),
+    source: z.enum(["user_speech", "manual", "system"]).optional(),
+    reason: z.string().max(256).optional(),
+  }),
+  z.object({
+    type: z.literal("session.mode_changed"),
+    mode: ComputerSessionMode,
+    liveSubMode: ComputerLiveSubMode.optional(),
+    preempted: z.boolean().optional(),
+    reason: z.string().max(256).optional(),
   }),
 ]);
 export type ComputerControlEnvelope = z.infer<typeof ComputerControlEnvelope>;
@@ -1071,6 +1325,24 @@ export const ComputerCursorSettings = z
   })
   .prefault({});
 
+export const ComputerLiveSettings = z
+  .object({
+    enabled: z.boolean().default(false),
+    defaultSubMode: ComputerLiveSubMode.default("guide"),
+    clickPacing: ComputerClickPacing.default("instant"),
+    globalEmergencyShortcut: z.string().min(1).max(64).default("CommandOrControl+Shift+."),
+    doubleEscEmergencyStop: z.boolean().default(true),
+    physicalPreemptThresholdPx: z.number().int().min(4).max(128).default(16),
+    blackoutMode: ComputerBlackoutMode.default("exclude_and_mask"),
+    customRedactedRects: z.array(ComputerRedactedRect).max(16).default([]),
+    allowRealtimeModelDirect: z.boolean().default(true),
+    voiceBargeIn: z.boolean().default(true),
+    aiVisionMaxFps: z.number().int().min(1).max(15).default(5),
+    aiVisionMaxEdge: z.union([z.literal(768), z.literal(1024), z.literal(1280)]).default(1024),
+  })
+  .prefault({});
+export type ComputerLiveSettings = z.infer<typeof ComputerLiveSettings>;
+
 export const ComputerAdvancedSettings = z
   .object({
     transportLock: z.enum(["auto", "local_ws", "webrtc", "relay_abr"]).default("auto"),
@@ -1099,6 +1371,7 @@ export const ComputerSettings = z
     mobile: ComputerMobileSettings,
     safety: ComputerSafetySettings,
     cursor: ComputerCursorSettings,
+    live: ComputerLiveSettings,
     advanced: ComputerAdvancedSettings,
   })
   .prefault({});
@@ -1268,5 +1541,15 @@ export const ComputerRoutes = {
   filesRecent: (id: string) => `${session(id)}/files`,
   audit: (id: string) => `${session(id)}/audit`,
   attachBrowser: (id: string) => `${session(id)}/attach-browser`,
+  annotations: (id: string) => `${session(id)}/annotations`,
+  modeTransfer: (id: string) => `${session(id)}/mode`,
+  bargeIn: (id: string) => `${session(id)}/barge-in`,
+  aiVisionFrame: (id: string) => `${session(id)}/ai-frame`,
+  liveLoopStart: (id: string) => `${session(id)}/live-loop/start`,
+  liveLoopStop: (id: string) => `${session(id)}/live-loop/stop`,
+  liveLoopStatus: (id: string) => `${session(id)}/live-loop`,
+  liveCredentials: `${base}/live-credentials`,
+  telemetry: `${base}/telemetry`,
+  sessionTelemetry: (id: string) => `${session(id)}/telemetry`,
   settings: `${base}/settings`,
 } as const;

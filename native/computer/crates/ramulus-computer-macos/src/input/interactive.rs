@@ -438,6 +438,7 @@ impl NativeInputState {
         unsafe { CGEventSetLocation(event.as_ptr().cast(), point.x, point.y) };
 
         if self.is_foreground() {
+            super::global_safety_macos::stamp_ramulus_inject_tag(&event);
             crate::focus_arbiter::note_synthetic_hid_mouse();
             event.post(CGEventTapLocation::HID);
         } else {
@@ -473,6 +474,7 @@ impl NativeInputState {
 
     fn post_keyboard(&self, event: &CGEvent) {
         if self.is_foreground() {
+            super::global_safety_macos::stamp_ramulus_inject_tag(event);
             crate::focus_arbiter::note_synthetic_hid_key();
             event.post(CGEventTapLocation::HID);
         } else {
@@ -482,6 +484,7 @@ impl NativeInputState {
 
     fn post_pointer(&self, event: &CGEvent, window_local: (f64, f64), button: PointerButton, click: bool) {
         if self.is_foreground() {
+            super::global_safety_macos::stamp_ramulus_inject_tag(event);
             crate::focus_arbiter::note_synthetic_hid_mouse();
             event.post(CGEventTapLocation::HID);
         } else {

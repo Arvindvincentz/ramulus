@@ -9,9 +9,13 @@ import {
   type ComputerAuditEvent,
   type ComputerInputAction,
   type ComputerInputLease,
+  type ComputerLiveRunnerStartRequest,
+  type ComputerLiveRunnerStatus,
+  type ComputerLiveSubMode,
   type ComputerModifierKey,
   type ComputerQualityPreset,
   type ComputerSession,
+  type ComputerSessionMode,
   type ComputerTarget,
   type ComputerTouchMode,
   DEFAULT_COMPUTER_SETTINGS,
@@ -19,8 +23,9 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { classifyUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
-import { useT } from "../i18n.tsx";
+import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import type { ComputerLiveCapsuleStatePatch, ComputerLiveCapsuleStatus } from "../platform.ts";
 import { copyClientText, readClientText } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden, useViewport } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
@@ -63,6 +68,17 @@ import { computerFramePoint, computerFrameRect } from "./viewport-geometry.ts";
 const EMPTY_SOURCES: readonly HostSourceSummary[] = [];
 const QUALITY_PRESETS: readonly ComputerQualityPreset[] = ["auto", "sharp", "smooth", "saver"];
 const TOUCH_MODES: readonly ComputerTouchMode[] = ["direct", "touchpad", "pan_zoom"];
+const LIVE_LOOP_POLL_MS = 1500;
+
+interface ComputerLiveLoopClientExt {
+  startLiveLoop?: (
+    sessionId: string,
+    req?: ComputerLiveRunnerStartRequest,
+    signal?: AbortSignal,
+  ) => Promise<ComputerLiveRunnerStatus>;
+  stopLiveLoop?: (sessionId: string, signal?: AbortSignal) => Promise<ComputerLiveRunnerStatus>;
+  getLiveLoopStatus?: (sessionId: string, signal?: AbortSignal) => Promise<ComputerLiveRunnerStatus>;
+}
 
 function isViewerDenied(error: unknown) {
   if (!error || typeof error !== "object" || !("status" in error)) return false;
@@ -107,6 +123,7 @@ export function ComputerStageView({
 }: ComputerStageViewProps) {
   const api = useShell();
   const t = useT();
+  const locale = useLocale();
   const env = useDeviceEnvironment();
   const viewport = useViewport();
   const tabHidden = useTabHidden();
@@ -182,6 +199,12 @@ export function ComputerStageView({
   const [busyControl, setBusyControl] = useState(false);
   const [busyHandoff, setBusyHandoff] = useState(false);
   const [busyRecord, setBusyRecord] = useState(false);
+  const [busyModeTransfer, setBusyModeTransfer] = useState(false);
+  const [liveLoop, setLiveLoop] = useState<ComputerLiveRunnerStatus | null>(null);
+  const [busyLiveLoop, setBusyLiveLoop] = useState(false);
+  const [busyGuideTest, setBusyGuideTest] = useState(false);
+  const [streamBargeInActive, setStreamBargeInActive] = useState(false);
+  const streamBargeInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [streamStatus, setStreamStatus] = useState<"connecting" | "preview" | "live" | "reconnecting" | "error">(
     "connecting",
   );
@@ -440,6 +463,12 @@ export function ComputerStageView({
     setImePillOpen(false);
     setImeDraft("");
     setLease(null);
+    setLiveLoop(null);
+    setStreamBargeInActive(false);
+    if (streamBargeInTimerRef.current) {
+      clearTimeout(streamBargeInTimerRef.current);
+      streamBargeInTimerRef.current = null;
+    }
     confirmedLeaseId.current = null;
     firstFrameAtRef.current = null;
     lastThumbPublishRef.current = 0;
@@ -809,6 +838,26 @@ export function ComputerStageView({
             if (!active) return;
             setLease(null);
             setEmergencyReceipt(envMsg.reason || tRef.current("computer.emergencyStopped"));
+          } else if (envMsg.type === "voice.barge_in") {
+            if (!active) return;
+            setStreamBargeInActive(true);
+            if (streamBargeInTimerRef.current) clearTimeout(streamBargeInTimerRef.current);
+            streamBargeInTimerRef.current = setTimeout(() => {
+              streamBargeInTimerRef.current = null;
+              setStreamBargeInActive(false);
+            }, 2500);
+          } else if (envMsg.type === "session.mode_changed") {
+            if (!active) return;
+            setFetchedSession((prev) =>
+              prev && prev.id === sessionId
+                ? {
+                    ...prev,
+                    mode: envMsg.mode,
+                    ...(envMsg.liveSubMode ? { liveSubMode: envMsg.liveSubMode } : {}),
+                    ...(envMsg.preempted !== undefined ? { preempted: envMsg.preempted } : {}),
+                  }
+                : prev,
+            );
           }
         },
       },
@@ -1034,6 +1083,7 @@ export function ComputerStageView({
   const handleEmergencyStop = useCallback(async () => {
     setLease(null);
     setEmergencyReceipt(t("computer.emergencyStopped"));
+    setLiveLoop((prev) => (prev ? { ...prev, running: false, state: "paused" } : prev));
     gestureRef.current?.clearAgentCursors();
     try {
       await computer.emergencyStop(sessionId, "operator_emergency_stop");
@@ -1318,11 +1368,108 @@ export function ComputerStageView({
     [canControl, handleTakeOver, sendAction],
   );
 
-  // Floating IME + Voice Dictation controller for Mobile / Touch & IME composition preview
+  useEffect(
+    () => () => {
+      if (streamBargeInTimerRef.current) {
+        clearTimeout(streamBargeInTimerRef.current);
+        streamBargeInTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const liveSettings = settings.live ?? DEFAULT_COMPUTER_SETTINGS.live;
+  const isLiveSession = session?.mode === "live";
+  const currentLiveSubMode: ComputerLiveSubMode = session?.liveSubMode ?? liveSettings.defaultSubMode ?? "guide";
+  const liveClient = computer as typeof computer & ComputerLiveLoopClientExt;
+
+  // Hydrate & lightly poll Live runner status while a Live session is active on stage.
+  const liveLoopActivePoll = Boolean(liveLoop?.running || liveLoop?.state === "connecting");
+  useEffect(() => {
+    if (!isLiveSession || !canView || isHidden || hostConnection !== "live") {
+      if (!isLiveSession) setLiveLoop(null);
+      return;
+    }
+    const getStatus = liveClient.getLiveLoopStatus;
+    if (typeof getStatus !== "function") return;
+    let alive = true;
+    const ac = new AbortController();
+    const pull = () => {
+      void getStatus(sessionId, ac.signal)
+        .then((st) => {
+          if (alive && !ac.signal.aborted) setLiveLoop(st);
+        })
+        .catch(() => {});
+    };
+    pull();
+    const timer = liveLoopActivePoll ? setInterval(pull, LIVE_LOOP_POLL_MS) : null;
+    return () => {
+      alive = false;
+      ac.abort();
+      if (timer) clearInterval(timer);
+    };
+  }, [canView, hostConnection, isHidden, isLiveSession, liveClient.getLiveLoopStatus, liveLoopActivePoll, sessionId]);
+
+  const handleTransferMode = useCallback(
+    async (req: { mode: ComputerSessionMode; liveSubMode?: ComputerLiveSubMode; reason?: string }) => {
+      if (!canControl || busyModeTransfer) return;
+      const transferMode = computer.transferMode;
+      if (typeof transferMode !== "function") return;
+      const wasLive = session?.mode === "live";
+      setBusyModeTransfer(true);
+      try {
+        if (req.mode === "background" && liveLoop?.running) {
+          void liveClient.stopLiveLoop?.(sessionId).catch(() => {});
+          setLiveLoop((prev) => (prev ? { ...prev, running: false, state: "idle" } : prev));
+        }
+        const updated = await transferMode(sessionId, req);
+        setFetchedSession(updated);
+        triggerHaptic(api.platform, api.ui, "selection");
+        if (req.mode === "background") {
+          api.overlays.toast(t("computer.liveBar.transferredToBg"), { kind: "ok" });
+        } else if (!wasLive) {
+          api.overlays.toast(t("computer.liveBar.transferredToLive"), { kind: "ok" });
+        } else if (req.liveSubMode) {
+          api.overlays.toast(t("computer.liveBar.subModeChanged", { mode: t(`computer.liveBar.${req.liveSubMode}`) }), {
+            kind: "ok",
+          });
+        }
+      } catch (err) {
+        api.overlays.toast(classifyUserError(err, t).message, { kind: "err" });
+      } finally {
+        setBusyModeTransfer(false);
+      }
+    },
+    [
+      api.overlays,
+      api.platform,
+      api.ui,
+      busyModeTransfer,
+      canControl,
+      computer,
+      liveClient,
+      liveLoop?.running,
+      session?.mode,
+      sessionId,
+      t,
+    ],
+  );
+
+  // Floating IME + Voice Dictation controller for Mobile / Touch, IME composition & Live voice barge-in
   const voice = useVoiceDictation({
     targetKey: `computer:${sessionId}`,
     workspaceId: session?.workspaceId ?? undefined,
     hostKey: hostSource?.key,
+    streaming: Boolean(isLiveSession && liveSettings.voiceBargeIn),
+    computerSessionId: isLiveSession ? sessionId : undefined,
+    onBargeIn: () => {
+      setStreamBargeInActive(true);
+      if (streamBargeInTimerRef.current) clearTimeout(streamBargeInTimerRef.current);
+      streamBargeInTimerRef.current = setTimeout(() => {
+        streamBargeInTimerRef.current = null;
+        setStreamBargeInActive(false);
+      }, 2500);
+    },
     disabled: !canControl || isHidden || Boolean(emergencyReceipt || session?.state === "stopped"),
     onCommitText: (committed) => {
       const clean = committed.trim();
@@ -1333,6 +1480,263 @@ export function ComputerStageView({
       sendAction({ kind: "text", text: clean });
     },
   });
+
+  const handleToggleLiveLoop = useCallback(async () => {
+    if (!canControl || busyLiveLoop || stopped) return;
+    if (liveLoop?.running) {
+      if (typeof liveClient.stopLiveLoop !== "function") return;
+      setBusyLiveLoop(true);
+      try {
+        const next = await liveClient.stopLiveLoop(sessionId);
+        setLiveLoop(next);
+        if (voice.phase === "listening" || voice.phase === "starting") {
+          voice.cancel();
+        }
+        triggerHaptic(api.platform, api.ui, "light");
+        api.overlays.toast(t("computer.liveBar.loopStopped"));
+      } catch (err) {
+        api.overlays.toast(classifyUserError(err, t).message, { kind: "err" });
+      } finally {
+        setBusyLiveLoop(false);
+      }
+      return;
+    }
+    if (typeof liveClient.startLiveLoop !== "function") return;
+    setBusyLiveLoop(true);
+    try {
+      const next = await liveClient.startLiveLoop(sessionId, {
+        maxFps: liveSettings.aiVisionMaxFps,
+        maxEdge: liveSettings.aiVisionMaxEdge,
+      });
+      setLiveLoop(next);
+      triggerHaptic(api.platform, api.ui, "light");
+      // Auto-start streaming mic dictation for instant voice barge-in when available.
+      if (
+        liveSettings.voiceBargeIn &&
+        voice.phase === "idle" &&
+        typeof navigator !== "undefined" &&
+        typeof navigator.mediaDevices?.getUserMedia === "function"
+      ) {
+        voice.toggle();
+      }
+      const isRealtimeTier = Boolean(next.effectiveProvider && next.effectiveProvider !== "standard_agent");
+      api.overlays.toast(
+        t(isRealtimeTier ? "computer.liveBar.loopStartedRealtime" : "computer.liveBar.loopStartedStandard"),
+        { kind: "ok" },
+      );
+    } catch (err) {
+      api.overlays.toast(classifyUserError(err, t).message, { kind: "err" });
+    } finally {
+      setBusyLiveLoop(false);
+    }
+  }, [
+    api.overlays,
+    api.platform,
+    api.ui,
+    busyLiveLoop,
+    canControl,
+    liveClient,
+    liveLoop?.running,
+    liveSettings.aiVisionMaxEdge,
+    liveSettings.aiVisionMaxFps,
+    liveSettings.voiceBargeIn,
+    sessionId,
+    stopped,
+    t,
+    voice,
+  ]);
+
+  const handleTestGuideCircle = useCallback(async () => {
+    if (!canControl || busyGuideTest || stopped) return;
+    if (typeof computer.upsertAnnotations !== "function") return;
+    setBusyGuideTest(true);
+    try {
+      await computer.upsertAnnotations(sessionId, {
+        annotations: [
+          {
+            id: "live-guide-demo-circle",
+            kind: "circle",
+            nx: 0.5,
+            ny: 0.48,
+            nw: 0.14,
+            nh: 0.14,
+            color: "#2f855a",
+            ttlMs: 3000,
+          },
+          {
+            id: "live-guide-demo-label",
+            kind: "label",
+            nx: 0.5,
+            ny: 0.36,
+            label: t("computer.liveBar.testGuideAnnotation"),
+            color: "#2f855a",
+            ttlMs: 3000,
+          },
+        ],
+        replace: false,
+      });
+      triggerHaptic(api.platform, api.ui, "light");
+      api.overlays.toast(t("computer.liveBar.testGuideSent"), { kind: "ok" });
+    } catch (err) {
+      api.overlays.toast(classifyUserError(err, t).message, { kind: "err" });
+    } finally {
+      setBusyGuideTest(false);
+    }
+  }, [api.overlays, api.platform, api.ui, busyGuideTest, canControl, computer, sessionId, stopped, t]);
+
+  const showBargeInBadge = voice.bargeInActive || streamBargeInActive;
+  const showLiveModeBar = Boolean(
+    session && session.state !== "closed" && (isLiveSession || (liveSettings.enabled && canControl && !stopped)),
+  );
+  const liveRunnerState = liveLoop?.state ?? "idle";
+  const liveEngineTier: "standard" | "realtime" =
+    liveLoop?.effectiveProvider && liveLoop.effectiveProvider !== "standard_agent" ? "realtime" : "standard";
+  const liveTranscriptSnippet = (voice.interimText || liveLoop?.lastTranscript || "").trim();
+  const liveOrbState: "idle" | "listening" | "speaking" | "thinking" | "paused" | "error" =
+    liveRunnerState === "error"
+      ? "error"
+      : session?.preempted || liveRunnerState === "paused"
+        ? "paused"
+        : liveRunnerState === "speaking"
+          ? "speaking"
+          : liveRunnerState === "acting" || liveRunnerState === "connecting"
+            ? "thinking"
+            : liveRunnerState === "listening" || voice.phase === "listening" || showBargeInBadge
+              ? "listening"
+              : "idle";
+
+  // Desktop focusless floating Live Capsule auto-bridge (show / live state update / action dispatch / hide).
+  const platformComputerLive = api.platform.computerLive;
+  const platformComputerLiveRef = useRef(platformComputerLive);
+  platformComputerLiveRef.current = platformComputerLive;
+  const capsuleShownSessionRef = useRef<string | null>(null);
+  const handleTransferModeRef = useRef(handleTransferMode);
+  handleTransferModeRef.current = handleTransferMode;
+  const handleEmergencyStopRef = useRef(handleEmergencyStop);
+  handleEmergencyStopRef.current = handleEmergencyStop;
+  const voiceCancelRef = useRef(voice.cancel);
+  voiceCancelRef.current = voice.cancel;
+  const liveLoopRunningRef = useRef(Boolean(liveLoop?.running));
+  liveLoopRunningRef.current = Boolean(liveLoop?.running);
+
+  const capsuleActive = Boolean(
+    platformComputerLive && isLiveSession && session && session.state !== "closed" && !isHidden,
+  );
+  const capsuleStatus: ComputerLiveCapsuleStatus = stopped
+    ? "stopped"
+    : session?.preempted
+      ? "preempted"
+      : currentLiveSubMode === "act"
+        ? "act"
+        : "guide";
+  const capsuleVoiceLevel = useMemo(() => {
+    if (voice.phase !== "listening" || voice.levels.length === 0) return 0;
+    let peak = 0;
+    for (const lv of voice.levels) {
+      if (lv > peak) peak = lv;
+    }
+    return Math.round(Math.max(0, Math.min(1, peak)) * 20) / 20;
+  }, [voice.levels, voice.phase]);
+  const capsuleVoiceActive = Boolean(
+    voice.phase === "listening" ||
+      showBargeInBadge ||
+      liveRunnerState === "listening" ||
+      liveRunnerState === "speaking",
+  );
+  const capsuleTargetLabel = session?.target.label ?? null;
+  const capsuleDisplayId = session?.target.displayId ?? null;
+  const capsuleTranscript = liveTranscriptSnippet || null;
+  const capsuleProviderLabel = liveEngineTier === "realtime" ? liveLoop?.model || "gpt-realtime" : null;
+
+  useEffect(() => {
+    const bridge = platformComputerLive;
+    if (!bridge) return;
+    if (!capsuleActive) {
+      if (capsuleShownSessionRef.current !== null) {
+        capsuleShownSessionRef.current = null;
+        void bridge.hideCapsule().catch(() => {});
+      }
+      return;
+    }
+    const patch: ComputerLiveCapsuleStatePatch = {
+      sessionId,
+      status: capsuleStatus,
+      subMode: currentLiveSubMode,
+      voiceLevel: capsuleVoiceLevel,
+      voiceActive: capsuleVoiceActive,
+      label: capsuleTargetLabel,
+      locale,
+      displayId: capsuleDisplayId,
+      transcript: capsuleTranscript,
+      providerLabel: capsuleProviderLabel,
+    };
+    if (capsuleShownSessionRef.current !== sessionId) {
+      capsuleShownSessionRef.current = sessionId;
+      void bridge.showCapsule(patch).catch(() => {});
+    } else {
+      void bridge.updateCapsuleState(patch).catch(() => {});
+    }
+  }, [
+    capsuleActive,
+    capsuleDisplayId,
+    capsuleProviderLabel,
+    capsuleStatus,
+    capsuleTargetLabel,
+    capsuleTranscript,
+    capsuleVoiceActive,
+    capsuleVoiceLevel,
+    currentLiveSubMode,
+    locale,
+    platformComputerLive,
+    sessionId,
+  ]);
+
+  const hasActiveLiveSession = Boolean(isLiveSession && session && session.state !== "closed");
+  useEffect(() => {
+    const bridge = platformComputerLive;
+    if (!bridge || !hasActiveLiveSession) return;
+    const unsubAction = bridge.onCapsuleAction((action) => {
+      if (action.sessionId && action.sessionId !== sessionIdRef.current) return;
+      if (action.kind === "toggle-submode") {
+        void handleTransferModeRef.current({ mode: "live", liveSubMode: action.targetSubMode });
+      } else if (action.kind === "handoff-bg") {
+        if (liveLoopRunningRef.current) {
+          const clientExt = computerRef.current as typeof computerRef.current & ComputerLiveLoopClientExt;
+          void clientExt.stopLiveLoop?.(sessionIdRef.current).catch(() => {});
+        }
+        void handleTransferModeRef.current({ mode: "background", reason: "handoff_to_background" });
+      } else if (action.kind === "emergency-stop") {
+        if (liveLoopRunningRef.current) {
+          const clientExt = computerRef.current as typeof computerRef.current & ComputerLiveLoopClientExt;
+          void clientExt.stopLiveLoop?.(sessionIdRef.current).catch(() => {});
+        }
+        voiceCancelRef.current();
+        void handleEmergencyStopRef.current();
+      }
+    });
+    const unsubStop = bridge.onEmergencyStop((event) => {
+      if (event.sessionId !== "all" && event.sessionId !== sessionIdRef.current) return;
+      setLease(null);
+      gestureRef.current?.clearAgentCursors();
+      voiceCancelRef.current();
+      setLiveLoop((prev) => (prev ? { ...prev, running: false, state: "paused" } : prev));
+      setEmergencyReceipt(event.reason || tRef.current("computer.emergencyStopped"));
+    });
+    return () => {
+      unsubAction();
+      unsubStop();
+    };
+  }, [hasActiveLiveSession, platformComputerLive]);
+
+  useEffect(
+    () => () => {
+      if (capsuleShownSessionRef.current !== null) {
+        capsuleShownSessionRef.current = null;
+        void platformComputerLiveRef.current?.hideCapsule().catch(() => {});
+      }
+    },
+    [],
+  );
 
   const openFloatingIme = useCallback(() => {
     if (!leaseRef.current && canControl) {
@@ -2413,6 +2817,193 @@ export function ComputerStageView({
                     ) : null}
                   </div>
                 ) : null}
+              </div>
+            ) : null}
+
+            {/* ChatGPT / Skydive-style Floating Bottom-Center Glass Live Companion Dock */}
+            {!annotating && showLiveModeBar ? (
+              <div
+                className="comp-live-dock-anchor"
+                data-live-mode={isLiveSession ? "live" : "background"}
+                data-touch={useTouchHud ? "true" : "false"}
+                data-computer-swipe-lock="true"
+              >
+                {isLiveSession && liveTranscriptSnippet ? (
+                  <div
+                    className="comp-live-whisper"
+                    role="status"
+                    aria-live="polite"
+                    data-testid="computer-live-whisper"
+                    title={liveTranscriptSnippet}
+                  >
+                    <span className="comp-live-whisper-dot" aria-hidden="true" />
+                    <span className="comp-live-whisper-text">{liveTranscriptSnippet}</span>
+                  </div>
+                ) : null}
+                <div
+                  className="comp-live-bar"
+                  role="toolbar"
+                  aria-label={t("computer.liveBar.aria")}
+                  data-testid="computer-live-bar"
+                  data-live-mode={isLiveSession ? "live" : "background"}
+                  data-runner-state={liveRunnerState}
+                  data-computer-swipe-lock="true"
+                >
+                  {isLiveSession ? (
+                    <>
+                      <span
+                        className="comp-live-orb"
+                        data-state={liveOrbState}
+                        style={{ ["--comp-orb-level" as string]: String(capsuleVoiceLevel) }}
+                        aria-hidden="true"
+                      >
+                        <span className="comp-live-orb-core" />
+                      </span>
+                      {typeof liveClient.startLiveLoop === "function" ? (
+                        <button
+                          type="button"
+                          className={`comp-live-action-btn ${liveLoop?.running ? "is-loop-stop" : "is-loop-start"}`}
+                          data-testid="computer-live-loop-toggle"
+                          data-running={liveLoop?.running ? "true" : "false"}
+                          disabled={busyLiveLoop || !canControl || stopped}
+                          aria-busy={busyLiveLoop || undefined}
+                          onClick={() => void handleToggleLiveLoop()}
+                        >
+                          {busyLiveLoop ? (
+                            <span className="spin" aria-hidden="true" />
+                          ) : (
+                            <Icon name={liveLoop?.running ? "stop" : "play"} cls="xs" />
+                          )}
+                          <span>
+                            {t(liveLoop?.running ? "computer.liveBar.stopLive" : "computer.liveBar.startLive")}
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="comp-live-pill-badge">
+                          <span className="comp-status-dot is-run" aria-hidden="true" />
+                          <span>{t("computer.liveBar.badge")}</span>
+                        </span>
+                      )}
+                      <span
+                        className={`comp-live-engine-pill is-${liveEngineTier}`}
+                        data-testid="computer-live-engine-status"
+                        data-tier={liveEngineTier}
+                        data-runner-state={liveRunnerState}
+                      >
+                        <span
+                          className={`comp-status-dot is-${
+                            liveRunnerState === "error"
+                              ? "err"
+                              : liveRunnerState === "paused"
+                                ? "att"
+                                : liveLoop?.running
+                                  ? "run"
+                                  : "muted"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {t(
+                            liveEngineTier === "realtime"
+                              ? "computer.liveBar.tierRealtime"
+                              : "computer.liveBar.tierStandard",
+                          )}
+                        </span>
+                        <span className="comp-live-engine-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="comp-live-engine-state">{t(`computer.liveBar.state.${liveRunnerState}`)}</span>
+                      </span>
+                      <fieldset className="comp-live-seg" aria-label={t("computer.settings.live.defaultSubMode")}>
+                        {(["guide", "act"] as const).map((sub) => (
+                          <button
+                            key={sub}
+                            type="button"
+                            className={`comp-live-seg-btn${currentLiveSubMode === sub ? " is-active" : ""}`}
+                            aria-pressed={currentLiveSubMode === sub}
+                            disabled={busyModeTransfer || !canControl || stopped}
+                            onClick={() => {
+                              if (currentLiveSubMode === sub) return;
+                              void handleTransferMode({ mode: "live", liveSubMode: sub });
+                            }}
+                          >
+                            {t(`computer.liveBar.${sub}`)}
+                          </button>
+                        ))}
+                      </fieldset>
+                      {session?.preempted ? (
+                        <span
+                          className="comp-live-status-pill is-preempted"
+                          data-testid="computer-live-preempted"
+                          title={session.preemptReason ?? undefined}
+                        >
+                          <Icon name="hand" cls="xs" />
+                          <span>{t("computer.liveBar.preempted")}</span>
+                        </span>
+                      ) : null}
+                      {showBargeInBadge ? (
+                        <span className="comp-live-status-pill is-barge" data-testid="computer-live-barge-in">
+                          <Icon name="mic" cls="xs" />
+                          <span>{t("computer.liveBar.bargeIn")}</span>
+                        </span>
+                      ) : null}
+                      <span className="comp-live-sep" aria-hidden="true" />
+                      <button
+                        type="button"
+                        className="comp-live-icon-btn is-guide-test"
+                        data-testid="computer-live-test-guide"
+                        aria-label={t("computer.liveBar.testGuide")}
+                        data-tip={t("computer.liveBar.testGuide")}
+                        title={t("computer.liveBar.testGuide")}
+                        disabled={busyGuideTest || !canControl || stopped}
+                        aria-busy={busyGuideTest || undefined}
+                        onClick={() => void handleTestGuideCircle()}
+                      >
+                        {busyGuideTest ? <span className="spin" aria-hidden="true" /> : <Icon name="target" cls="xs" />}
+                      </button>
+                      <button
+                        type="button"
+                        className="comp-live-action-btn is-ghost"
+                        disabled={busyModeTransfer || !canControl}
+                        aria-busy={busyModeTransfer || undefined}
+                        onClick={() => void handleTransferMode({ mode: "background", reason: "handoff_to_background" })}
+                      >
+                        {busyModeTransfer ? (
+                          <span className="spin" aria-hidden="true" />
+                        ) : (
+                          <Icon name="monitor" cls="xs" />
+                        )}
+                        <span>{t("computer.liveBar.moveToBackground")}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="comp-live-orb" data-state="idle" aria-hidden="true">
+                        <span className="comp-live-orb-core" />
+                      </span>
+                      <button
+                        type="button"
+                        className="comp-live-action-btn is-promote"
+                        disabled={busyModeTransfer || !canControl}
+                        aria-busy={busyModeTransfer || undefined}
+                        onClick={() =>
+                          void handleTransferMode({
+                            mode: "live",
+                            liveSubMode: liveSettings.defaultSubMode ?? "guide",
+                            reason: "promote_to_live",
+                          })
+                        }
+                      >
+                        {busyModeTransfer ? (
+                          <span className="spin" aria-hidden="true" />
+                        ) : (
+                          <Icon name="sparkles" cls="xs" />
+                        )}
+                        <span>{t("computer.liveBar.promoteToLive")}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ) : null}
 

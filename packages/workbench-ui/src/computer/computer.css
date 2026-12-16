@@ -918,6 +918,14 @@ button.comp-hud-stop {
   bottom: 64px;
 }
 
+.comp-stage-frame:has(.comp-live-dock-anchor) .comp-observe-hint {
+  bottom: 78px;
+}
+
+.comp-stage-frame:has(.comp-live-dock-anchor) .comp-voice-wrap {
+  bottom: calc(84px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+}
+
 .comp-cursor-locate {
   position: absolute;
   width: 36px;
@@ -3120,7 +3128,998 @@ button.comp-hud-stop {
 
 @media (prefers-reduced-motion: reduce) {
   .comp-copilot-drawer,
-  .comp-observe-hint {
+  .comp-observe-hint,
+  .comp-live-bar,
+  .comp-live-whisper,
+  .comp-live-orb,
+  .comp-live-orb::after,
+  .comp-live-orb-core,
+  .comp-live-seg-btn,
+  .comp-live-action-btn,
+  .comp-live-icon-btn,
+  .comp-dual-card,
+  .comp-live-engine-card {
     transition: none;
+    animation: none;
+  }
+}
+
+/* ── Dual-Mode Overview Cards & Live Co-Presence Settings ───────────────── */
+.comp-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@container settings (max-width: 680px) {
+  .comp-dual-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  .comp-dual-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.comp-dual-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-dual-card.is-active {
+  border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+}
+
+.comp-dual-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.comp-dual-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in oklab, var(--brand-accent) 12%, var(--inset));
+  color: var(--brand-accent);
+}
+
+.comp-dual-ic.is-live {
+  background: color-mix(in oklab, var(--status-accepted) 14%, var(--inset));
+  color: var(--status-accepted);
+}
+
+.comp-dual-titles {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.comp-dual-titles b {
+  font-size: var(--text-nav);
+  color: var(--text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-dual-titles > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-dual-head > button,
+.comp-dual-head > .pill {
+  flex: none;
+}
+
+.comp-dual-desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.comp-dual-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.comp-live-warn {
+  border-color: color-mix(in oklab, var(--status-attention) 48%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 10%, var(--raised));
+  color: var(--text);
+}
+
+.comp-live-muted {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  margin: 0;
+  line-height: 1.45;
+}
+
+/* ── Compact 1-Row Quick Launch Bar & Built-In Safety Reassurance Strip ─── */
+.comp-quick-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.comp-safety-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in oklab, var(--status-accepted) 24%, var(--hairline));
+  background: color-mix(in oklab, var(--status-accepted) 6%, var(--inset));
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.comp-safety-strip > .i {
+  flex: none;
+  color: var(--status-accepted);
+}
+
+.comp-set-drawer {
+  padding-block: 8px 10px;
+}
+
+.comp-adv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+
+.comp-adv-group:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+
+.comp-adv-subhead {
+  margin: 0;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--secondary);
+  letter-spacing: 0.01em;
+}
+
+.comp-live-custom-disc {
+  margin-top: 2px;
+}
+
+.comp-live-custom-disc > .rm-disc-body {
+  padding-top: 6px;
+}
+
+/* ── Live Engine & Optional Realtime API Upgrade Card ───────────────────── */
+.comp-live-engine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--status-accepted) 32%, var(--border));
+  background: color-mix(in oklab, var(--status-accepted) 4%, var(--raised));
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-live-engine-card[data-tier="realtime"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 38%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+}
+
+.comp-live-engine-status,
+.comp-live-engine-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.comp-live-engine-hero {
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--status-accepted) 38%, var(--border));
+  background: color-mix(in oklab, var(--status-accepted) 7%, var(--raised));
+}
+
+.comp-live-engine-hero[data-tier="realtime"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 42%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 7%, var(--raised));
+}
+
+.comp-live-engine-hero-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in oklab, var(--status-accepted) 16%, var(--raised));
+  color: var(--status-accepted);
+}
+
+.comp-live-engine-card[data-tier="realtime"] .comp-live-engine-hero-ic,
+.comp-live-engine-hero[data-tier="realtime"] .comp-live-engine-hero-ic {
+  background: color-mix(in oklab, var(--brand-accent) 16%, var(--raised));
+  color: var(--brand-accent);
+}
+
+.comp-live-engine-hero-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.comp-live-engine-hero-copy b {
+  font-size: var(--text-meta);
+  color: var(--text);
+  line-height: 1.35;
+}
+
+.comp-live-engine-hero-copy > span,
+.comp-live-engine-desc {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.comp-live-engine-head-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.comp-live-key-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.comp-live-upgrade-disc {
+  margin-top: 2px;
+}
+
+.comp-live-engine-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.comp-live-provider-seg {
+  flex-wrap: wrap;
+}
+
+.comp-live-engine-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.comp-live-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@container settings (max-width: 680px) {
+  .comp-live-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .comp-live-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.comp-live-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.comp-live-field > span {
+  font-size: var(--text-caption);
+  font-weight: 500;
+  color: var(--secondary);
+}
+
+.comp-live-engine-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* ── Live Co-Presence Guided Wizard Kill-Switch Rehearsal ───────────────── */
+.comp-live-rehearsal {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 42%, var(--border));
+  background: color-mix(in oklab, var(--status-attention) 8%, var(--raised));
+}
+
+.comp-live-rehearsal[data-verified="true"] {
+  border-color: color-mix(in oklab, var(--status-accepted) 46%, var(--border));
+  background: color-mix(in oklab, var(--status-accepted) 9%, var(--raised));
+}
+
+.comp-live-rehearsal-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: color-mix(in oklab, var(--status-attention) 18%, var(--raised));
+  color: var(--status-attention);
+}
+
+.comp-live-rehearsal[data-verified="true"] .comp-live-rehearsal-ic {
+  background: color-mix(in oklab, var(--status-accepted) 18%, var(--raised));
+  color: var(--status-accepted);
+}
+
+.comp-live-rehearsal-copy {
+  flex: 1;
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.comp-live-rehearsal-copy b {
+  font-size: var(--text-meta);
+  color: var(--text);
+}
+
+.comp-live-rehearsal-kbd {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* ── L3 Closed-Loop Latency Telemetry Drawer ────────────────────────────── */
+.comp-loop-empty {
+  margin: 4px 0 2px;
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.45;
+}
+
+.comp-loop-stage-row {
+  grid-template-columns: 96px minmax(0, 1fr) 72px;
+}
+
+.comp-loop-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hairline);
+}
+
+.comp-loop-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 172px;
+  overflow-y: auto;
+}
+
+.comp-loop-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  font-size: var(--text-caption);
+}
+
+.comp-loop-recent-action {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+}
+
+.comp-loop-mode-tag {
+  flex: none;
+  font-size: var(--text-micro);
+}
+
+.comp-loop-recent-ms {
+  flex: none;
+  color: var(--secondary);
+  font-weight: 500;
+}
+
+/* ── ChatGPT / Skydive-Grade Floating Bottom-Center Glass Live Companion Dock ── */
+.comp-live-dock-anchor {
+  position: absolute;
+  bottom: calc(20px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px - var(--sal, 0px) - var(--sar, 0px));
+  pointer-events: none;
+}
+
+.comp-live-dock-anchor[data-touch="true"] {
+  bottom: calc(56px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+}
+
+/* Floating Live Subtitle Whisper Pill (elevated gently above the dock) */
+.comp-live-whisper {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-sheen-pop), color-mix(in oklab, var(--glass-pop) 88%, var(--raised));
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  backdrop-filter: blur(22px) saturate(1.45);
+  box-shadow:
+    0 10px 26px -10px color-mix(in oklab, var(--text) 20%, transparent),
+    var(--glass-highlight);
+  color: var(--text);
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  animation: comp-live-whisper-in var(--motion-surface) var(--ease-expo);
+}
+
+@keyframes comp-live-whisper-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.comp-live-whisper-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--brand-accent);
+  flex: none;
+}
+
+.comp-live-whisper-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comp-live-bar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(100%, 760px);
+  padding: 6px 8px 6px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-sheen-pop), color-mix(in oklab, var(--glass-pop) 84%, var(--raised));
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+  backdrop-filter: blur(22px) saturate(1.45);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 16px 38px -12px color-mix(in oklab, var(--text) 22%, transparent),
+    0 2px 10px -2px color-mix(in oklab, var(--text) 10%, transparent),
+    var(--glass-highlight);
+  contain: layout style;
+  transition:
+    background var(--motion-surface) var(--ease-standard),
+    border-color var(--motion-surface) var(--ease-standard),
+    box-shadow var(--motion-surface) var(--ease-standard);
+}
+
+:root[data-appearance="dark"] .comp-live-bar,
+:root[data-appearance="dark"] .comp-live-whisper {
+  background: var(--glass-sheen-pop), color-mix(in oklab, var(--glass-pop) 82%, var(--raised));
+  box-shadow:
+    0 18px 44px -12px rgba(0, 0, 0, 0.52),
+    0 2px 10px -2px rgba(0, 0, 0, 0.28),
+    var(--glass-highlight);
+}
+
+/* Collapse floating glass cleanly under reduced transparency, radial theme transition, or resize drags */
+@media (prefers-reduced-transparency: reduce) {
+  .comp-live-bar,
+  .comp-live-whisper {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--raised);
+  }
+}
+
+:root[data-native-reduced-transparency="true"] .comp-live-bar,
+:root[data-native-reduced-transparency="true"] .comp-live-whisper,
+:root[data-theme-transition="radial"] .comp-live-bar,
+:root[data-theme-transition="radial"] .comp-live-whisper,
+:root.is-shell-resizing .comp-live-bar,
+:root.is-shell-resizing .comp-live-whisper {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--raised);
+}
+
+/* Living Organic Voice Orb (calms in idle, breathes in listening/speaking/thinking) */
+.comp-live-orb {
+  --comp-orb-level: 0;
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-round);
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  background: radial-gradient(
+    circle at 34% 30%,
+    color-mix(in oklab, var(--surface) 44%, var(--brand-accent)) 0%,
+    color-mix(in oklab, var(--brand-accent) 72%, var(--status-accepted)) 58%,
+    color-mix(in oklab, var(--brand-accent) 92%, var(--text)) 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.42),
+    0 2px 8px -2px color-mix(in oklab, var(--brand-accent) 44%, transparent);
+  transform: scale(calc(1 + var(--comp-orb-level, 0) * 0.14));
+  transition:
+    transform var(--motion-feedback) var(--ease-standard),
+    background var(--motion-surface) var(--ease-standard),
+    box-shadow var(--motion-surface) var(--ease-standard);
+}
+
+.comp-live-orb::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: var(--radius-round);
+  border: 1.5px solid color-mix(in oklab, var(--brand-accent) 36%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.comp-live-orb-core {
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-round);
+  background: radial-gradient(circle at 36% 32%, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.14) 72%);
+  opacity: 0.78;
+}
+
+.comp-live-orb[data-state="listening"] {
+  background: radial-gradient(
+    circle at 34% 30%,
+    color-mix(in oklab, var(--surface) 42%, var(--status-accepted)) 0%,
+    var(--status-accepted) 58%,
+    color-mix(in oklab, var(--brand-accent) 82%, var(--status-accepted)) 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.46),
+    0 0 0 3px color-mix(in oklab, var(--status-accepted) 18%, transparent),
+    0 3px 12px -2px color-mix(in oklab, var(--status-accepted) 52%, transparent);
+  animation: comp-orb-breathe 2.2s var(--ease-standard) infinite;
+}
+
+.comp-live-orb[data-state="listening"]::after {
+  border-color: color-mix(in oklab, var(--status-accepted) 45%, transparent);
+  animation: comp-orb-halo 2.2s var(--ease-expo) infinite;
+}
+
+.comp-live-orb[data-state="speaking"] {
+  background: radial-gradient(
+    circle at 32% 28%,
+    color-mix(in oklab, var(--surface) 50%, var(--brand-accent)) 0%,
+    var(--brand-accent) 56%,
+    color-mix(in oklab, var(--status-accepted) 68%, var(--brand-accent)) 100%
+  );
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.52),
+    0 0 0 4px color-mix(in oklab, var(--brand-accent) 22%, transparent),
+    0 4px 16px -2px color-mix(in oklab, var(--brand-accent) 56%, transparent);
+  animation: comp-orb-speak 1.25s var(--ease-standard) infinite;
+}
+
+.comp-live-orb[data-state="speaking"]::after {
+  border-color: color-mix(in oklab, var(--brand-accent) 54%, transparent);
+  animation: comp-orb-halo 1.4s var(--ease-expo) infinite;
+}
+
+.comp-live-orb[data-state="thinking"] {
+  background: conic-gradient(
+    from 0deg,
+    var(--brand-accent),
+    var(--status-accepted),
+    color-mix(in oklab, var(--surface) 45%, var(--brand-accent)),
+    var(--brand-accent)
+  );
+  animation: comp-orb-orbit 2.4s linear infinite;
+}
+
+.comp-live-orb[data-state="paused"] {
+  background: radial-gradient(
+    circle at 34% 30%,
+    color-mix(in oklab, var(--surface) 42%, var(--status-attention)) 0%,
+    var(--status-attention) 68%,
+    color-mix(in oklab, var(--status-attention) 84%, var(--text)) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.36);
+}
+
+.comp-live-orb[data-state="error"] {
+  background: radial-gradient(
+    circle at 34% 30%,
+    color-mix(in oklab, var(--surface) 38%, var(--status-error)) 0%,
+    var(--status-error) 70%,
+    color-mix(in oklab, var(--status-error) 84%, var(--text)) 100%
+  );
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.32);
+}
+
+@keyframes comp-orb-breathe {
+  0%,
+  100% {
+    transform: scale(calc(1 + var(--comp-orb-level, 0) * 0.14));
+  }
+  50% {
+    transform: scale(calc(1.07 + var(--comp-orb-level, 0) * 0.16));
+  }
+}
+
+@keyframes comp-orb-speak {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.12);
+  }
+}
+
+@keyframes comp-orb-halo {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+}
+
+@keyframes comp-orb-orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.comp-live-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--hairline);
+  flex: none;
+  margin-inline: 1px;
+}
+
+.comp-live-engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--inset) 82%, transparent);
+  border: 1px solid var(--hairline);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.comp-live-engine-pill.is-realtime {
+  border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--hairline));
+  background: color-mix(in oklab, var(--brand-accent) 9%, var(--inset));
+}
+
+.comp-live-engine-sep {
+  color: var(--muted);
+}
+
+.comp-live-engine-state {
+  color: var(--secondary);
+  font-weight: var(--weight-medium);
+}
+
+.comp-live-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.comp-live-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--inset) 84%, transparent);
+  border: 1px solid var(--hairline);
+}
+
+.comp-live-seg-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--secondary);
+  white-space: nowrap;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-live-seg-btn.is-active {
+  background: var(--button);
+  color: var(--button-text);
+  font-weight: var(--weight-semibold);
+}
+
+.comp-live-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.comp-live-status-pill.is-preempted {
+  background: color-mix(in oklab, var(--status-attention) 16%, var(--raised));
+  color: var(--status-attention);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 40%, transparent);
+}
+
+.comp-live-status-pill.is-barge {
+  background: color-mix(in oklab, var(--brand-accent) 16%, var(--raised));
+  color: var(--brand-accent);
+  border: 1px solid color-mix(in oklab, var(--brand-accent) 40%, transparent);
+}
+
+.comp-live-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-round);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--raised) 86%, transparent);
+  color: var(--secondary);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-live-icon-btn:active:not(:disabled) {
+  transform: scale(var(--press-scale-icon, 0.92));
+}
+
+.comp-live-icon-btn.is-guide-test {
+  border-color: color-mix(in oklab, var(--status-accepted) 34%, var(--hairline));
+  background: color-mix(in oklab, var(--status-accepted) 10%, var(--raised));
+  color: var(--status-accepted);
+}
+
+.comp-live-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    border-color var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
+}
+
+.comp-live-action-btn:active:not(:disabled) {
+  transform: scale(var(--press-scale-pill, 0.97));
+}
+
+.comp-live-action-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--secondary);
+  padding: 0 10px;
+}
+
+.comp-live-action-btn.is-promote {
+  border-color: transparent;
+  background: var(--button);
+  color: var(--button-text);
+  font-weight: var(--weight-semibold);
+}
+
+.comp-live-action-btn.is-loop-start {
+  border-color: transparent;
+  background: var(--button);
+  color: var(--button-text);
+  font-weight: var(--weight-semibold);
+}
+
+.comp-live-action-btn.is-loop-stop {
+  border-color: transparent;
+  background: var(--status-error);
+  color: #ffffff;
+  font-weight: var(--weight-semibold);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .comp-live-action-btn:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: var(--border-strong);
+  }
+  .comp-live-action-btn.is-ghost:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: transparent;
+    color: var(--text);
+  }
+  .comp-live-action-btn.is-promote:hover:not(:disabled),
+  .comp-live-action-btn.is-loop-start:hover:not(:disabled) {
+    background: var(--btn-primary-hover, color-mix(in oklab, var(--button) 88%, var(--text)));
+    border-color: transparent;
+  }
+  .comp-live-action-btn.is-loop-stop:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--status-error) 88%, #000000);
+    border-color: transparent;
+  }
+  .comp-live-icon-btn:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .comp-live-icon-btn.is-guide-test:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--status-accepted) 18%, var(--raised));
+    border-color: color-mix(in oklab, var(--status-accepted) 48%, var(--border));
+    color: var(--status-accepted);
+  }
+  .comp-live-seg-btn:hover:not(.is-active, :disabled) {
+    color: var(--text);
+  }
+}
+
+@container comp-pane (max-width: 620px) {
+  .comp-live-dock-anchor {
+    bottom: calc(50px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+  }
+  .comp-live-bar {
+    border-radius: var(--radius-composer);
+    padding: 6px 8px;
+    gap: 5px;
+  }
+  .comp-live-sep {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .comp-live-seg-btn,
+  .comp-live-action-btn {
+    min-height: 44px;
+    height: auto;
+    padding: 0 13px;
+  }
+  .comp-live-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+:root[data-pointer="coarse"] .comp-live-seg-btn,
+:root[data-pointer="coarse"] .comp-live-action-btn {
+  min-height: 44px;
+  height: auto;
+  padding: 0 13px;
+}
+
+:root[data-pointer="coarse"] .comp-live-icon-btn {
+  width: 44px;
+  height: 44px;
+}
+
+@media (max-height: 680px) {
+  .comp-live-dock-anchor {
+    bottom: calc(12px + max(var(--sab-eff, 0px), var(--inset-bottom, 0px)));
+    gap: 6px;
+  }
+  .comp-live-bar {
+    padding: 4px 7px;
+    gap: 5px;
   }
 }

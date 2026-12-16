@@ -208,6 +208,8 @@ pub struct RenderStateCore {
     /// trail). Platforms clear it where they cannot, such as X11 without a
     /// compositing manager.
     pub effects_capable: bool,
+    /// Thread-safe live desktop annotations scoped to this render state.
+    pub annotations: crate::AnnotationRegistry,
 }
 
 impl RenderStateCore {
@@ -270,6 +272,7 @@ impl RenderStateCore {
             minimal_name_presence: 0.0,
             key_chip: None,
             effects_capable: true,
+            annotations: crate::AnnotationRegistry::new(),
         }
     }
 
@@ -512,6 +515,7 @@ impl RenderStateCore {
             || self.session_badge_needs_frame_tick()
             || self.has_resting_motion()
             || self.idle_fade_in_progress()
+            || self.annotations.has_active()
     }
 
     /// Time until the idle fade starts for a placed, visible, settled cursor,
@@ -791,6 +795,7 @@ impl RenderStateCore {
         }
 
         self.tick_idle(dt);
+        self.annotations.expire_stale();
 
         fire_arrival
     }
@@ -1125,6 +1130,14 @@ impl RenderStateCore {
                 true
             }
             OverlayCommand::ShowFocusRect(_) => false, // caller-specific
+            OverlayCommand::UpsertAnnotations {
+                session_id,
+                geometry_epoch,
+                items,
+            } => self.annotations.upsert(&session_id, geometry_epoch, items) > 0,
+            OverlayCommand::ClearAnnotations { session_id, ids } => {
+                self.annotations.clear(&session_id, ids.as_deref()) > 0
+            }
         }
     }
 }
@@ -2435,7 +2448,7 @@ mod backing_scale_tests {
         // Count strongly visible coverage, not the halo's feather pixels.
         // Low-alpha gradient coverage is quantized differently across scales
         // and is not useful evidence for the backing-scale regression.
-        pm.data().chunks_exact(4).filter(|px| px[3] > 96).count() as u32
+        pm.data().as_chunks::<4>().0.iter().filter(|px| px[3] > 96).count() as u32
     }
 
     fn visible_bounds(pm: &tiny_skia::Pixmap) -> (u32, u32) {
@@ -2443,7 +2456,7 @@ mod backing_scale_tests {
         let mut min_y = u32::MAX;
         let mut max_x = 0;
         let mut max_y = 0;
-        for (index, pixel) in pm.data().chunks_exact(4).enumerate() {
+        for (index, pixel) in pm.data().as_chunks::<4>().0.iter().enumerate() {
             if pixel[3] <= 96 {
                 continue;
             }
@@ -2699,16 +2712,15 @@ mod pointer_anchor_tests {
     fn painted_hotspot(core: &RenderStateCore, backing_scale: f32) -> (f64, f64) {
         let (width, height) = ((400.0 * backing_scale) as u32, (300.0 * backing_scale) as u32);
         let pm = render_frame(core, width, height, 0.0, 0.0, None, backing_scale);
-        let (weight, x_sum, y_sum) =
-            pm.data()
-                .chunks_exact(4)
-                .enumerate()
-                .fold((0.0, 0.0, 0.0), |(weight, x_sum, y_sum), (index, pixel)| {
-                    let alpha = f64::from(pixel[3]);
-                    let x = (index % pm.width() as usize) as f64 + 0.5;
-                    let y = (index / pm.width() as usize) as f64 + 0.5;
-                    (weight + alpha, x_sum + x * alpha, y_sum + y * alpha)
-                });
+        let (weight, x_sum, y_sum) = pm.data().as_chunks::<4>().0.iter().enumerate().fold(
+            (0.0, 0.0, 0.0),
+            |(weight, x_sum, y_sum), (index, pixel)| {
+                let alpha = f64::from(pixel[3]);
+                let x = (index % pm.width() as usize) as f64 + 0.5;
+                let y = (index / pm.width() as usize) as f64 + 0.5;
+                (weight + alpha, x_sum + x * alpha, y_sum + y * alpha)
+            },
+        );
         assert!(weight > 0.0, "hotspot marker was not painted");
         let scale = f64::from(backing_scale);
         (x_sum / weight / scale, y_sum / weight / scale)

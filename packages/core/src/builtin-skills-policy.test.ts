@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  BoundComputerEnvSummary,
   BUILTIN_GENERAL_SKILL_SLUGS,
   BuiltinSkillsPolicy,
   builtinSkillsPoliciesEqual,
   countEnabledBuiltinSkills,
   DEFAULT_BUILTIN_SKILLS_POLICY,
   DEFAULT_LIBRARY_SETTINGS,
+  GuidanceScenario,
   isAllBuiltinSkillsEnabled,
   isBuiltinSkillEnabled,
   normalizeBuiltinSkillsPolicy,
+  RamulusEnvContext,
   toggleAllBuiltinSkillsInPolicy,
   toggleBuiltinSkillInPolicy,
 } from "./index.ts";
@@ -82,5 +85,61 @@ describe("BuiltinSkillsPolicy", () => {
         { enabled: true, disabled: ["ramulus-browser"] },
       ),
     ).toBe(false);
+  });
+
+  it("registers ramulus-computer-live right after ramulus-computer and supports independent policy toggling", () => {
+    expect(BUILTIN_GENERAL_SKILL_SLUGS).toHaveLength(13);
+    const computerIdx = BUILTIN_GENERAL_SKILL_SLUGS.indexOf("ramulus-computer");
+    const liveIdx = BUILTIN_GENERAL_SKILL_SLUGS.indexOf("ramulus-computer-live");
+    expect(computerIdx).toBeGreaterThanOrEqual(0);
+    expect(liveIdx).toBe(computerIdx + 1);
+
+    const disabledLive = toggleBuiltinSkillInPolicy(
+      DEFAULT_BUILTIN_SKILLS_POLICY,
+      "ramulus-computer-live",
+      false,
+      BUILTIN_GENERAL_SKILL_SLUGS,
+    );
+    expect(isBuiltinSkillEnabled("ramulus-computer-live", disabledLive)).toBe(false);
+    expect(isBuiltinSkillEnabled("ramulus-computer", disabledLive)).toBe(true);
+    expect(countEnabledBuiltinSkills(BUILTIN_GENERAL_SKILL_SLUGS, disabledLive)).toBe(12);
+
+    const reEnabledLive = toggleBuiltinSkillInPolicy(
+      disabledLive,
+      "ramulus-computer-live",
+      true,
+      BUILTIN_GENERAL_SKILL_SLUGS,
+    );
+    expect(isAllBuiltinSkillsEnabled(reEnabledLive)).toBe(true);
+  });
+
+  it("supports computer_live guidance scenario, bound session mode, and computerLiveReady env context", () => {
+    expect(GuidanceScenario.options).toContain("computer_live");
+    expect(GuidanceScenario.parse("computer_live")).toBe("computer_live");
+
+    const legacyBound = BoundComputerEnvSummary.parse({
+      id: "cs_bg",
+      targetLabel: "Xcode",
+      targetKind: "window",
+      displayId: 1,
+    });
+    expect(legacyBound.mode).toBeUndefined();
+
+    const liveBound = BoundComputerEnvSummary.parse({
+      id: "cs_live",
+      targetLabel: "Main Display",
+      targetKind: "display",
+      displayId: 1,
+      mode: "live",
+    });
+    expect(liveBound.mode).toBe("live");
+
+    const env = RamulusEnvContext.parse({
+      computerReady: true,
+      computerLiveReady: true,
+      boundComputerSession: liveBound,
+    });
+    expect(env.computerLiveReady).toBe(true);
+    expect(env.boundComputerSession?.mode).toBe("live");
   });
 });

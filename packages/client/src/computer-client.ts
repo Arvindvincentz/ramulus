@@ -13,6 +13,7 @@ import {
   COMPUTER_STREAM_PACKET_MEDIA,
   COMPUTER_WS_FLOW_PROTOCOL,
   COMPUTER_WS_FLOW_PROTOCOL_V2,
+  ComputerActionObserveResult,
   ComputerAttachBrowserResult,
   type ComputerAudioFrame,
   ComputerAuditEvent,
@@ -26,18 +27,29 @@ import {
   ComputerDisplayLaunchResult,
   ComputerDisplayWindow,
   ComputerFileTransferRecord,
+  ComputerFrameAnchor,
   type ComputerHandoffKind,
   ComputerHandoffState,
   type ComputerInputAction,
   ComputerInputLease,
   ComputerInputResult,
   type ComputerIsolationMode,
+  ComputerLiveCredentialsStatus,
+  ComputerLiveCredentialsUpdateRequest,
+  ComputerLiveModeTransferRequest,
+  ComputerLiveOverlayUpsertRequest,
+  ComputerLiveRunnerStartRequest,
+  ComputerLiveRunnerStatus,
+  type ComputerLiveSubMode,
+  ComputerLoopTelemetryEntry,
+  type ComputerObserveAfterOptions,
   ComputerOpenSession,
   type ComputerQualityPreset,
   type ComputerRecordingOptions,
   ComputerRecordingStats,
   ComputerRoutes,
   ComputerSession,
+  type ComputerSessionMode,
   ComputerSettings,
   type ComputerStreamPipelineStats,
   ComputerTarget,
@@ -70,6 +82,11 @@ export const ComputerStatus = z.object({
     targetedRecording: z.boolean().optional(),
     pointerShape: z.boolean(),
     backgroundInput: z.boolean(),
+    blackoutZones: z.boolean().optional(),
+    liveAnnotations: z.boolean().optional(),
+    globalKillSwitch: z.boolean().optional(),
+    aiVisionTap: z.boolean().optional(),
+    axPruneV2: z.boolean().optional(),
   }),
   permissions: z
     .object({
@@ -132,6 +149,9 @@ export interface ComputerActInput {
   value?: string;
   menuPath?: string;
   geometryEpoch?: number;
+  observeAfter?: ComputerObserveAfterOptions;
+  observedFrameSeq?: number;
+  expectedGeometryEpoch?: number;
 }
 
 export const ComputerActResult = z.object({
@@ -139,8 +159,49 @@ export const ComputerActResult = z.object({
   effect: z.string().optional(),
   route: z.string().optional(),
   geometryEpoch: z.number().int().nonnegative().optional(),
+  observe: ComputerActionObserveResult.optional(),
 });
 export type ComputerActResult = z.infer<typeof ComputerActResult>;
+
+export const ComputerLiveAnnotationsUpsertResult = z.object({
+  ok: z.literal(true),
+  count: z.number().int().nonnegative(),
+  geometryEpoch: z.number().int().nonnegative(),
+});
+export type ComputerLiveAnnotationsUpsertResult = z.infer<typeof ComputerLiveAnnotationsUpsertResult>;
+
+export const ComputerLiveAnnotationsClearResult = z.object({
+  ok: z.literal(true),
+  cleared: z.number().int().nonnegative(),
+});
+export type ComputerLiveAnnotationsClearResult = z.infer<typeof ComputerLiveAnnotationsClearResult>;
+
+export const ComputerBargeInResult = z.object({
+  ok: z.literal(true),
+  sessionId: z.string().min(1),
+  paused: z.boolean(),
+});
+export type ComputerBargeInResult = z.infer<typeof ComputerBargeInResult>;
+
+export const ComputerAiVisionFrameResult = z.object({
+  frameBase64: z.string(),
+  mimeType: z.string().min(1),
+  width: z.number().int().nonnegative(),
+  height: z.number().int().nonnegative(),
+  anchor: ComputerFrameAnchor,
+});
+export type ComputerAiVisionFrameResult = z.infer<typeof ComputerAiVisionFrameResult>;
+
+export const ComputerLoopTelemetryQueryResult = z.object({
+  entries: z.array(ComputerLoopTelemetryEntry),
+  summary: z.object({
+    count: z.number().int().nonnegative(),
+    p50StepMs: z.number().nonnegative(),
+    p95StepMs: z.number().nonnegative(),
+    avgStepMs: z.number().nonnegative(),
+  }),
+});
+export type ComputerLoopTelemetryQueryResult = z.infer<typeof ComputerLoopTelemetryQueryResult>;
 
 export type ComputerBatchStep = Record<string, unknown>;
 
@@ -327,6 +388,8 @@ export interface ComputerClient {
       reuse?: boolean;
       qualityPreset?: ComputerQualityPreset;
       isolationMode?: ComputerIsolationMode;
+      mode?: ComputerSessionMode;
+      liveSubMode?: ComputerLiveSubMode;
     },
     signal?: AbortSignal,
   ): Promise<ComputerSession>;
@@ -345,12 +408,26 @@ export interface ComputerClient {
   act(sessionId: string, input: ComputerActInput, signal?: AbortSignal): Promise<ComputerActResult>;
   input(
     sessionId: string,
-    input: { leaseId?: string; action: ComputerInputAction; preserveHostPointer?: boolean },
+    input: {
+      leaseId?: string;
+      action: ComputerInputAction;
+      preserveHostPointer?: boolean;
+      observeAfter?: ComputerObserveAfterOptions;
+      observedFrameSeq?: number;
+      expectedGeometryEpoch?: number;
+    },
     signal?: AbortSignal,
   ): Promise<ComputerInputResult>;
   sendInput(
     sessionId: string,
-    input: { leaseId?: string; action: ComputerInputAction; preserveHostPointer?: boolean },
+    input: {
+      leaseId?: string;
+      action: ComputerInputAction;
+      preserveHostPointer?: boolean;
+      observeAfter?: ComputerObserveAfterOptions;
+      observedFrameSeq?: number;
+      expectedGeometryEpoch?: number;
+    },
     signal?: AbortSignal,
   ): Promise<ComputerInputResult>;
   batch(sessionId: string, steps: readonly ComputerBatchStep[], signal?: AbortSignal): Promise<ComputerBatchResult>;
@@ -401,6 +478,47 @@ export interface ComputerClient {
     browserSessionId?: string | null,
     signal?: AbortSignal,
   ): Promise<ComputerAttachBrowserResult>;
+  upsertAnnotations(
+    sessionId: string,
+    body: ComputerLiveOverlayUpsertRequest,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; count: number; geometryEpoch: number }>;
+  clearAnnotations(sessionId: string, ids?: string[], signal?: AbortSignal): Promise<{ ok: true; cleared: number }>;
+  transferMode(sessionId: string, req: ComputerLiveModeTransferRequest, signal?: AbortSignal): Promise<ComputerSession>;
+  triggerBargeIn(
+    sessionId: string,
+    reason?: string,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; sessionId: string; paused: boolean }>;
+  getAiVisionFrame(
+    sessionId: string,
+    opts?: { maxEdge?: number },
+    signal?: AbortSignal,
+  ): Promise<{ frameBase64: string; mimeType: string; width: number; height: number; anchor: ComputerFrameAnchor }>;
+  startLiveLoop?(
+    sessionId: string,
+    req?: ComputerLiveRunnerStartRequest,
+    signal?: AbortSignal,
+  ): Promise<ComputerLiveRunnerStatus>;
+  stopLiveLoop?(sessionId: string, signal?: AbortSignal): Promise<ComputerLiveRunnerStatus>;
+  getLiveLoopStatus?(sessionId: string, signal?: AbortSignal): Promise<ComputerLiveRunnerStatus>;
+  getLiveCredentials?(signal?: AbortSignal): Promise<ComputerLiveCredentialsStatus>;
+  updateLiveCredentials?(
+    patch: ComputerLiveCredentialsUpdateRequest,
+    signal?: AbortSignal,
+  ): Promise<ComputerLiveCredentialsStatus>;
+  getLoopTelemetry(
+    opts?: { sessionId?: string; limit?: number },
+    signal?: AbortSignal,
+  ): Promise<{
+    entries: ComputerLoopTelemetryEntry[];
+    summary: { count: number; p50StepMs: number; p95StepMs: number; avgStepMs: number };
+  }>;
+  recordLoopTelemetry(
+    sessionId: string,
+    entry: ComputerLoopTelemetryEntry,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true }>;
   getSettings(signal?: AbortSignal): Promise<ComputerSettings>;
   updateSettings(settings: ComputerSettings, signal?: AbortSignal): Promise<ComputerSettings>;
   connectStream(
@@ -836,6 +954,87 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
         ComputerAttachBrowserResult,
         ComputerRoutes.attachBrowser(sessionId),
         browserSessionId ? { browserSessionId } : {},
+        signal,
+      ),
+
+    upsertAnnotations: (sessionId, body, signal) =>
+      postJson(
+        ComputerLiveAnnotationsUpsertResult,
+        ComputerRoutes.annotations(sessionId),
+        ComputerLiveOverlayUpsertRequest.parse(body),
+        signal,
+      ),
+
+    clearAnnotations: (sessionId, ids, signal) =>
+      json(ComputerLiveAnnotationsClearResult, ComputerRoutes.annotations(sessionId), {
+        method: "DELETE",
+        ...(ids !== undefined ? { body: JSON.stringify({ ids }) } : {}),
+        signal: signal ?? null,
+      }),
+
+    transferMode: (sessionId, req, signal) =>
+      postJson(
+        ComputerSession,
+        ComputerRoutes.modeTransfer(sessionId),
+        ComputerLiveModeTransferRequest.parse(req),
+        signal,
+      ),
+
+    triggerBargeIn: (sessionId, reason, signal) =>
+      postJson(
+        ComputerBargeInResult,
+        ComputerRoutes.bargeIn(sessionId),
+        reason !== undefined ? { reason } : {},
+        signal,
+      ),
+
+    getAiVisionFrame: (sessionId, opts, signal) => {
+      const qs = opts?.maxEdge !== undefined ? `?maxEdge=${encodeURIComponent(String(opts.maxEdge))}` : "";
+      return json(ComputerAiVisionFrameResult, `${ComputerRoutes.aiVisionFrame(sessionId)}${qs}`, {
+        signal: signal ?? null,
+      });
+    },
+
+    startLiveLoop: (sessionId, req = {}, signal) =>
+      postJson(
+        ComputerLiveRunnerStatus,
+        ComputerRoutes.liveLoopStart(sessionId),
+        ComputerLiveRunnerStartRequest.parse(req),
+        signal,
+        30_000,
+      ),
+
+    stopLiveLoop: (sessionId, signal) =>
+      postJson(ComputerLiveRunnerStatus, ComputerRoutes.liveLoopStop(sessionId), {}, signal),
+
+    getLiveLoopStatus: (sessionId, signal) =>
+      json(ComputerLiveRunnerStatus, ComputerRoutes.liveLoopStatus(sessionId), { signal: signal ?? null }),
+
+    getLiveCredentials: (signal) =>
+      json(ComputerLiveCredentialsStatus, ComputerRoutes.liveCredentials, { signal: signal ?? null }),
+
+    updateLiveCredentials: (patch, signal) =>
+      json(ComputerLiveCredentialsStatus, ComputerRoutes.liveCredentials, {
+        method: "PUT",
+        body: JSON.stringify(ComputerLiveCredentialsUpdateRequest.parse(patch)),
+        signal: signal ?? null,
+      }),
+
+    getLoopTelemetry: (opts, signal) => {
+      const qs = new URLSearchParams();
+      if (opts?.limit !== undefined) qs.set("limit", String(opts.limit));
+      const basePath = opts?.sessionId ? ComputerRoutes.sessionTelemetry(opts.sessionId) : ComputerRoutes.telemetry;
+      const suffix = qs.size ? `?${qs.toString()}` : "";
+      return json(ComputerLoopTelemetryQueryResult, `${basePath}${suffix}`, {
+        signal: signal ?? null,
+      });
+    },
+
+    recordLoopTelemetry: (sessionId, entry, signal) =>
+      postJson(
+        z.object({ ok: z.literal(true) }),
+        ComputerRoutes.sessionTelemetry(sessionId),
+        ComputerLoopTelemetryEntry.parse(entry),
         signal,
       ),
 

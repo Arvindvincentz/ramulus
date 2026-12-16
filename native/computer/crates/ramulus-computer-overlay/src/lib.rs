@@ -12,6 +12,7 @@
 //! - `SurfaceFit` — keeps each platform's overlay surface fitted to the live
 //!   display geometry, so screen-coordinate cursors stay on the pointer
 
+pub mod annotations;
 pub mod badge_glyphs;
 pub mod badge_mode;
 pub mod capture_exclusion;
@@ -32,6 +33,10 @@ pub mod trajectory;
 pub use ramulus_computer_motion::dubins as path_planner;
 pub mod z_order;
 
+pub use annotations::{
+    paint_annotations, parse_hex_rgba, ActiveAnnotation, AnnotationRegistry, LiveAnnotation, LiveAnnotationKind,
+    DEFAULT_ANNOTATION_RGBA, DEFAULT_ANNOTATION_TTL_MS, MAX_ANNOTATIONS_PER_SESSION, MAX_ANNOTATION_TTL_MS,
+};
 pub use badge_glyphs::{BadgeChip, BadgeGlyph};
 pub use badge_mode::BadgeMode;
 pub use cursor_options::{CursorOptions, RotateMode};
@@ -431,6 +436,17 @@ pub enum OverlayCommand {
     /// focus highlight any more and this command is ignored. The variant stays
     /// so existing senders and platform matches keep compiling.
     ShowFocusRect(Option<[f64; 4]>),
+    /// Upsert live desktop annotations scoped to `session_id`.
+    UpsertAnnotations {
+        session_id: String,
+        geometry_epoch: u32,
+        items: Vec<LiveAnnotation>,
+    },
+    /// Clear live desktop annotations scoped to `session_id` (all when `ids` is `None`).
+    ClearAnnotations {
+        session_id: String,
+        ids: Option<Vec<String>>,
+    },
 }
 
 // `RenderStateCore::pos` is the anchor that path motion, the session badge,

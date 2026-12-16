@@ -506,13 +506,16 @@ struct StreamShared {
     subscriber_count: AtomicUsize,
     next_subscriber_id: AtomicU64,
     media_hub: Arc<SubscriberHub>,
+    ai_vision_hub: Arc<crate::ai_vision::AiVisionHub>,
     rendition_graph: std::sync::Mutex<RenditionGraph>,
-    wake: Notify,
+    wake: Arc<Notify>,
 }
 
 impl StreamShared {
     fn total_subscriber_count(&self) -> usize {
-        self.subscriber_count.load(Ordering::Acquire) + self.media_hub.subscriber_count()
+        self.subscriber_count.load(Ordering::Acquire)
+            + self.media_hub.subscriber_count()
+            + self.ai_vision_hub.subscriber_count()
     }
 
     /// True iff at least one active UDS Media Pipe subscriber or in-process `SubscriberHub`
@@ -526,6 +529,36 @@ impl StreamShared {
     }
 
     async fn fan_out_async(&self, packet: StreamFramePacket, media_frame: Option<MediaFrame>) {
+        if !packet.meta.codec.is_audio() {
+            let anchor = crate::ai_vision::FrameAnchor {
+                frame_seq: u64::from(packet.meta.frame_seq),
+                capture_ts_us: packet.meta.capture_ts_us,
+                geometry_epoch: packet.meta.geometry_epoch,
+                display_id: self.ai_vision_hub.fence().display_id(),
+                cursor_nx: None,
+                cursor_ny: None,
+            };
+            if self.ai_vision_hub.subscriber_count() > 0 {
+                let bytes = media_frame
+                    .as_ref()
+                    .map(|f| f.payload.clone())
+                    .unwrap_or_else(|| Bytes::copy_from_slice(&packet.packet_bytes));
+                let ai_frame = crate::ai_vision::AiVisionFrame {
+                    anchor,
+                    payload: crate::ai_vision::AiVisionFramePayload::Encoded {
+                        codec: packet.meta.codec,
+                        width: u32::from(packet.meta.width),
+                        height: u32::from(packet.meta.height),
+                        bytes,
+                    },
+                    digest: None,
+                    is_heartbeat: false,
+                };
+                self.ai_vision_hub.push_frame(ai_frame, true);
+            } else {
+                self.ai_vision_hub.record_anchor_only(&anchor);
+            }
+        }
         if let Some(frame) = media_frame {
             let report = self.media_hub.dispatch(&frame);
             if report.request_keyframe_primary || report.request_keyframe_observer {
@@ -676,6 +709,7 @@ impl StreamEngine {
         let guard = self.streams.lock().await;
         for managed in guard.values() {
             managed.shared.geometry_epoch.fetch_max(epoch, Ordering::AcqRel);
+            managed.shared.ai_vision_hub.advance_geometry_epoch(epoch);
         }
     }
 
@@ -712,6 +746,12 @@ impl StreamEngine {
             .current_geometry_epoch()
             .max(self.base_geometry_epoch.load(Ordering::Acquire));
         let stream_id = format!("stream-{}", uuid::Uuid::new_v4().simple());
+        let display_id = params
+            .target_id
+            .strip_prefix("display:")
+            .and_then(|s| s.parse::<u32>().ok());
+        let wake = Arc::new(Notify::new());
+        let ai_vision_hub = crate::ai_vision::AiVisionHub::with_wake(display_id, initial_epoch, Arc::clone(&wake));
 
         let shared = Arc::new(StreamShared {
             stream_id: stream_id.clone(),
@@ -735,8 +775,9 @@ impl StreamEngine {
             subscriber_count: AtomicUsize::new(0),
             next_subscriber_id: AtomicU64::new(1),
             media_hub: Arc::new(SubscriberHub::new()),
+            ai_vision_hub,
             rendition_graph: std::sync::Mutex::new(RenditionGraph::new(RenditionGraphConfig::default())),
-            wake: Notify::new(),
+            wake,
         });
 
         let task = tokio::spawn(run_stream_loop(
@@ -986,6 +1027,47 @@ impl StreamEngine {
         guard
             .get(stream_id)
             .map(|m| m.shared.idle_paused.load(Ordering::Acquire))
+    }
+
+    /// Access the [`crate::ai_vision::AiVisionHub`] bound to an open stream.
+    pub async fn ai_vision_hub(&self, stream_id: &str) -> Option<Arc<crate::ai_vision::AiVisionHub>> {
+        let guard = self.streams.lock().await;
+        guard.get(stream_id).map(|m| Arc::clone(&m.shared.ai_vision_hub))
+    }
+
+    /// Subscribe to damage-gated masked AI vision frames on an open stream.
+    pub async fn subscribe_ai_vision(
+        &self,
+        stream_id: &str,
+        config: crate::ai_vision::AiVisionConfig,
+    ) -> Result<crate::ai_vision::AiVisionSubscriber> {
+        let shared = {
+            let guard = self.streams.lock().await;
+            guard
+                .get(stream_id)
+                .map(|m| Arc::clone(&m.shared))
+                .ok_or_else(|| anyhow!("unknown stream_id: {stream_id}"))?
+        };
+        if shared.closed.load(Ordering::Acquire) {
+            bail!("stream {stream_id} is closed");
+        }
+        Ok(shared.ai_vision_hub.subscribe(config))
+    }
+
+    /// Validate an action's [`crate::ai_vision::FrameAnchor`] against the stream's
+    /// live [`crate::ai_vision::DisplayFrameFence`].
+    pub async fn validate_frame_anchor(
+        &self,
+        stream_id: &str,
+        observed_seq: u64,
+        expected_epoch: u32,
+        max_age_us: u64,
+    ) -> Result<std::result::Result<(), crate::ai_vision::StaleFrameNack>> {
+        let hub = self
+            .ai_vision_hub(stream_id)
+            .await
+            .ok_or_else(|| anyhow!("unknown stream_id: {stream_id}"))?;
+        Ok(hub.validate_frame_anchor(observed_seq, expected_epoch, max_age_us))
     }
 }
 
@@ -1989,5 +2071,81 @@ mod tests {
         let payload = encode_roi_payload(120, 80, 1440, 900, &[1, 2, 3, 4]);
         assert_eq!(decode_roi_header(&payload), Some((120, 80, 1440, 900)));
         assert_eq!(&payload[COMPUTER_ROI_HEADER_BYTES..], &[1, 2, 3, 4]);
+    }
+
+    #[tokio::test]
+    async fn ai_vision_subscription_taps_stream_frames_and_enforces_frame_fence() {
+        let now = monotonic_now_us();
+        let units = Arc::new(std::sync::Mutex::new(VecDeque::from([EncodedUnit {
+            codec: EncodedCodec::H264AnnexB,
+            is_keyframe: true,
+            is_config_change: false,
+            is_roi: false,
+            width: 800,
+            height: 600,
+            capture_ts_us: now,
+            encode_us: 800,
+            geometry_epoch: 4,
+            data: vec![0, 0, 0, 1, 0x65],
+        }])));
+        let factory = Arc::new(FakeFactory {
+            units,
+            starts: Arc::new(AtomicUsize::new(0)),
+            stops: Arc::new(AtomicUsize::new(0)),
+            lossless_calls: Arc::new(AtomicUsize::new(0)),
+            epoch: Arc::new(AtomicU32::new(4)),
+            refresh_gate: None,
+        });
+        let engine = StreamEngine::new(factory);
+        let info = engine
+            .open_stream(StreamOpenParams {
+                target_id: "display:2".into(),
+                codec: None,
+                max_fps: Some(60),
+                max_width: Some(800),
+                max_height: Some(600),
+                max_bitrate_bps: None,
+                lossless_delay_ms: Some(0),
+                chroma_mode: None,
+                hevc_high_chroma: None,
+                audio_enabled: None,
+                audio_codec: None,
+                media_channel_id: None,
+            })
+            .await
+            .unwrap();
+
+        let ai_sub = engine
+            .subscribe_ai_vision(&info.stream_id, crate::ai_vision::AiVisionConfig::default())
+            .await
+            .unwrap();
+        let frame = ai_sub
+            .wait_for_frame(None, Duration::from_secs(1))
+            .await
+            .expect("ai subscriber should receive tapped frame");
+        assert_eq!(frame.anchor.display_id, Some(2));
+        assert_eq!(frame.anchor.geometry_epoch, 4);
+
+        // Matching anchor passes fence validation.
+        assert_eq!(
+            engine
+                .validate_frame_anchor(&info.stream_id, frame.anchor.frame_seq, 4, 10_000_000)
+                .await
+                .unwrap(),
+            Ok(())
+        );
+
+        // Advancing geometry epoch immediately causes StaleFrameNack on older epoch.
+        engine.sync_geometry_epoch(5).await;
+        let nack = engine
+            .validate_frame_anchor(&info.stream_id, frame.anchor.frame_seq, 4, 10_000_000)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(nack.reason, "geometry_epoch_mismatch");
+        assert_eq!(nack.current_geometry_epoch, 5);
+
+        drop(ai_sub);
+        engine.close_stream(&info.stream_id).await.unwrap();
     }
 }

@@ -1690,4 +1690,241 @@ describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)",
       conn.close();
     }
   });
+
+  it("supports dual-mode Live APIs: openSession mode/liveSubMode, act/input observeAfter, annotations, mode transfer, barge-in, AI frame, and telemetry", async () => {
+    const calls: Array<{ path: string; method: string; body?: unknown }> = [];
+    const client = createComputerClient({
+      baseUrl: "http://127.0.0.1:4317",
+      request: async (path, init) => {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ path, method: init?.method ?? "GET", body });
+        if (path === ComputerRoutes.sessions && init?.method === "POST") {
+          return Response.json({ ...session, mode: body.mode, liveSubMode: body.liveSubMode });
+        }
+        if (path === ComputerRoutes.act("cs-1")) {
+          return Response.json({
+            status: "confirmed",
+            geometryEpoch: 3,
+            observe: {
+              frameSeq: 12,
+              geometryEpoch: 3,
+              frameBase64: "AQID",
+              mimeType: "image/jpeg",
+              timingsUs: { settleUs: 5000, observeUs: 12000 },
+            },
+          });
+        }
+        if (path === ComputerRoutes.input("cs-1")) {
+          return Response.json({
+            status: "confirmed",
+            observe: { frameSeq: 13, geometryEpoch: 3, axDiff: { changed: 1 } },
+          });
+        }
+        if (path === ComputerRoutes.annotations("cs-1") && init?.method === "POST") {
+          return Response.json({ ok: true, count: body.annotations.length, geometryEpoch: 3 });
+        }
+        if (path === ComputerRoutes.annotations("cs-1") && init?.method === "DELETE") {
+          return Response.json({ ok: true, cleared: body?.ids?.length ?? 2 });
+        }
+        if (path === ComputerRoutes.modeTransfer("cs-1")) {
+          return Response.json({ ...session, mode: body.mode, liveSubMode: body.liveSubMode });
+        }
+        if (path === ComputerRoutes.bargeIn("cs-1")) {
+          return Response.json({ ok: true, sessionId: "cs-1", paused: true });
+        }
+        if (path.startsWith(ComputerRoutes.aiVisionFrame("cs-1"))) {
+          return Response.json({
+            frameBase64: "AAAA",
+            mimeType: "image/jpeg",
+            width: 1024,
+            height: 640,
+            anchor: { frameSeq: 14, captureTsUs: 99_000, geometryEpoch: 3, displayId: 1 },
+          });
+        }
+        if (path.startsWith(ComputerRoutes.sessionTelemetry("cs-1")) && init?.method === "POST") {
+          return Response.json({ ok: true });
+        }
+        if (path.startsWith(ComputerRoutes.sessionTelemetry("cs-1")) || path.startsWith(ComputerRoutes.telemetry)) {
+          return Response.json({
+            entries: [
+              {
+                ts: 1000,
+                sessionId: "cs-1",
+                agentId: "a-1",
+                mode: "live",
+                actionKind: "click",
+                outcome: "ok",
+                totalStepMs: 42,
+              },
+            ],
+            summary: { count: 1, p50StepMs: 42, p95StepMs: 42, avgStepMs: 42 },
+          });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    const opened = await client.openSession(target.id, { mode: "live", liveSubMode: "guide" });
+    expect(opened.mode).toBe("live");
+    expect(opened.liveSubMode).toBe("guide");
+
+    const acted = await client.act("cs-1", {
+      token: "el-1",
+      op: "click",
+      observedFrameSeq: 11,
+      expectedGeometryEpoch: 3,
+      observeAfter: { mode: "both", settleMs: 25, maxEdge: 1024 },
+    });
+    expect(acted.observe?.frameSeq).toBe(12);
+    expect(acted.observe?.frameBase64).toBe("AQID");
+
+    const inputted = await client.input("cs-1", {
+      action: { kind: "click", nx: 0.5, ny: 0.5, geometryEpoch: 3 },
+      observedFrameSeq: 12,
+      expectedGeometryEpoch: 3,
+      observeAfter: { mode: "ax_diff" },
+    });
+    expect(inputted.observe?.frameSeq).toBe(13);
+
+    const upserted = await client.upsertAnnotations("cs-1", {
+      annotations: [{ id: "a1", kind: "circle", nx: 0.5, ny: 0.5, label: "Click here" }],
+      replace: true,
+      observedFrameSeq: 13,
+      expectedGeometryEpoch: 3,
+    });
+    expect(upserted).toEqual({ ok: true, count: 1, geometryEpoch: 3 });
+
+    const clearedPartial = await client.clearAnnotations("cs-1", ["a1"]);
+    expect(clearedPartial).toEqual({ ok: true, cleared: 1 });
+    const clearedAll = await client.clearAnnotations("cs-1");
+    expect(clearedAll).toEqual({ ok: true, cleared: 2 });
+
+    const transferred = await client.transferMode("cs-1", { mode: "background", reason: "handoff-bg" });
+    expect(transferred.mode).toBe("background");
+
+    const barged = await client.triggerBargeIn("cs-1", "user_spoke");
+    expect(barged).toEqual({ ok: true, sessionId: "cs-1", paused: true });
+
+    const frame = await client.getAiVisionFrame("cs-1", { maxEdge: 768 });
+    expect(frame.width).toBe(1024);
+    expect(frame.anchor.frameSeq).toBe(14);
+    expect(calls.some((c) => c.path === `${ComputerRoutes.aiVisionFrame("cs-1")}?maxEdge=768`)).toBe(true);
+
+    const rec = await client.recordLoopTelemetry("cs-1", {
+      ts: 1000,
+      sessionId: "cs-1",
+      agentId: "a-1",
+      mode: "live",
+      actionKind: "click",
+      outcome: "ok",
+      totalStepMs: 42,
+    });
+    expect(rec).toEqual({ ok: true });
+
+    const sessionTel = await client.getLoopTelemetry({ sessionId: "cs-1", limit: 20 });
+    expect(sessionTel.summary.p50StepMs).toBe(42);
+    expect(calls.some((c) => c.path === `${ComputerRoutes.sessionTelemetry("cs-1")}?limit=20`)).toBe(true);
+
+    const globalTel = await client.getLoopTelemetry({ limit: 50 });
+    expect(globalTel.entries).toHaveLength(1);
+    expect(calls.some((c) => c.path === `${ComputerRoutes.telemetry}?limit=50`)).toBe(true);
+  });
+
+  it("supports live runner loop lifecycle & masked live credentials endpoints", async () => {
+    const calls: Array<{ path: string; method: string; body?: unknown }> = [];
+    const baseLoopStatus = {
+      sessionId: "cs-1",
+      running: true,
+      state: "listening" as const,
+      requestedProvider: "auto" as const,
+      effectiveProvider: "openai_realtime" as const,
+      degradedReason: null,
+      model: "gpt-4o-realtime-preview",
+      activeKeySlot: "primary" as const,
+      startedAt: 1_700_000_000_000,
+      lastFrameSeq: 12,
+      framesSent: 3,
+      audioChunksSent: 8,
+      actionsExecuted: 1,
+      lastTranscript: "Highlight Export",
+      lastError: null,
+    };
+    const credsStatus = {
+      preferredProvider: "auto" as const,
+      standardFallbackReady: true,
+      openai: {
+        configured: true,
+        primaryMasked: "sk-…abcd",
+        fallbackConfigured: true,
+        fallbackMasked: "sk-…ef99",
+        baseUrl: null,
+        realtimeUrl: null,
+        source: "vault" as const,
+      },
+      gemini: { configured: false, primaryMasked: null, source: "none" as const },
+      openVlm: { configured: false, endpointUrl: null },
+    };
+
+    const client = createComputerClient({
+      baseUrl: "http://127.0.0.1:4317",
+      request: async (path, init) => {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ path, method: init?.method ?? "GET", body });
+        if (path === ComputerRoutes.liveLoopStart("cs-1") && init?.method === "POST") {
+          return Response.json({ ...baseLoopStatus, requestedProvider: body.provider ?? "auto" });
+        }
+        if (path === ComputerRoutes.liveLoopStatus("cs-1") && (init?.method ?? "GET") === "GET") {
+          return Response.json(baseLoopStatus);
+        }
+        if (path === ComputerRoutes.liveLoopStop("cs-1") && init?.method === "POST") {
+          return Response.json({ ...baseLoopStatus, running: false, state: "idle", activeKeySlot: "none" });
+        }
+        if (path === ComputerRoutes.liveCredentials && (init?.method ?? "GET") === "GET") {
+          return Response.json(credsStatus);
+        }
+        if (path === ComputerRoutes.liveCredentials && init?.method === "PUT") {
+          return Response.json({ ...credsStatus, preferredProvider: body.preferredProvider ?? "auto" });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+
+    const started = await client.startLiveLoop!("cs-1", {
+      provider: "openai_realtime",
+      model: "gpt-4o-realtime-preview",
+      voice: "alloy",
+      maxFps: 5,
+      maxEdge: 1024,
+    });
+    expect(started.running).toBe(true);
+    expect(started.effectiveProvider).toBe("openai_realtime");
+    expect(calls.at(-1)).toMatchObject({
+      path: ComputerRoutes.liveLoopStart("cs-1"),
+      method: "POST",
+      body: { provider: "openai_realtime", model: "gpt-4o-realtime-preview", voice: "alloy", maxFps: 5, maxEdge: 1024 },
+    });
+
+    const status = await client.getLiveLoopStatus!("cs-1");
+    expect(status.framesSent).toBe(3);
+    expect(status.actionsExecuted).toBe(1);
+
+    const stopped = await client.stopLiveLoop!("cs-1");
+    expect(stopped.running).toBe(false);
+    expect(stopped.state).toBe("idle");
+
+    const creds = await client.getLiveCredentials!();
+    expect(creds.standardFallbackReady).toBe(true);
+    expect(creds.openai.primaryMasked).toBe("sk-…abcd");
+
+    const updated = await client.updateLiveCredentials!({
+      preferredProvider: "standard_agent",
+      openaiPrimaryKey: "sk-test-new-key-9999",
+    });
+    expect(updated.preferredProvider).toBe("standard_agent");
+    expect(calls.at(-1)).toMatchObject({
+      path: ComputerRoutes.liveCredentials,
+      method: "PUT",
+      body: { preferredProvider: "standard_agent", openaiPrimaryKey: "sk-test-new-key-9999" },
+    });
+  });
 });

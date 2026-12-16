@@ -6,16 +6,16 @@ Cross-platform native desktop observation and background input daemon for Ramulu
 
 ## Architecture
 
-- `ramulus-computer-contract` — Shared tool and wire contract schemas.
-- `ramulus-computer-core` — Platform-independent session, authorization, capture, browser CDP, and sandboxed script engine.
+- `ramulus-computer-contract` — Shared tool and wire contract schemas, including `live_ipc.rs` (`BlackoutMode`/`PrivacyBlackoutSyncParams`, `LiveAnnotation`/`OverlayAnnotationsUpsertParams`/`OverlayAnnotationsClearParams`, `FrameAnchor`/`StaleFrameNack`, `ObserveAfterParams`/`ObserveAfterResult`, and `GlobalSafetyEvent`).
+- `ramulus-computer-core` — Platform-independent session, authorization, capture, browser CDP, sandboxed script engine, and Live Co-Presence subsystems: `global_safety.rs` (`RAMULUS_INJECT_TAG`, `DoubleEscDetector`, `PhysicalPreemptMonitor`, `GlobalSafetyCoordinator`), `lease_fastpath.rs` (human fast-path plus tracked autonomous agent leases strictly for sub-millisecond cutoff and held-key release), `blackout.rs` (`BlackoutMasker` in-place BGRA/RGBA/NV12 physical pixel masking), `ai_vision.rs` (`AiVisionHub`/`AiVisionSubscriber` depth-2 ring + `DisplayFrameFence` stale-frame guard), and `ax_prune.rs` (9-step semantic AX pruning and `AxTreeDiff`).
 - `ramulus-computer-macos` — macOS Accessibility, ScreenCaptureKit, CoreGraphics, SkyLight background focus, and AppKit overlay.
 - `ramulus-computer-windows` — Windows Win32, UI Automation, Windows.Graphics.Capture, and layered overlay.
 - `ramulus-computer-linux` — Linux X11/MIT-SHM, AT-SPI over D-Bus (`zbus`), Wayland, and xdg-desktop-portal + libei.
 - `ramulus-computer-uia` — Windows UI Automation helper binary.
-- `ramulus-computer-overlay` & `ramulus-computer-motion` — Agent cursor motion curves and vector overlay rendering (runtime OS system font lookup; no embedded OFL fonts).
+- `ramulus-computer-overlay` & `ramulus-computer-motion` — Agent cursor motion curves and vector overlay rendering (`annotations.rs` adds thread-safe `AnnotationRegistry` and capture-excluded `tiny-skia` rendering for `circle`, `rect`, `arrow`, `label`, `highlight`, and `confirm_ring` live guide overlays; runtime OS system font lookup with no embedded OFL fonts).
 - `ramulus-computer-runtime` — Pure-Rust driver runtime (no UniFFI / MPL-2.0 bindings).
 - `ramulus-media-core` — Zero-copy `bytes::Bytes` `MediaFrame` hub, `RMC2 v2` 64-byte header framing (v1 32B compatible), unified `BweController`, `RenditionGraph`, `ResolutionFpsScheduler`, and pure-Rust `rusty-opus` 48 kHz Opus encoder.
-- `ramulus-media-rtc` — Native Rust WebRTC media plane (`str0m` + `dimpl` + `str0m-rust-crypto`, H.264/HEVC RTP + Leaky-Bucket Pacing + TWCC/NACK/PLI + Opus track + `control`/`telemetry`/`detail` SCTP DataChannels + strict `LanOnly`/`PublicDirect`/`ManagedTurnRelayOnly` ICE driver).
+- `ramulus-media-rtc` — Native Rust WebRTC media plane (`str0m` + `dimpl` + `str0m-rust-crypto`, H.264/HEVC RTP + Leaky-Bucket Pacing + TWCC/NACK/PLI + Opus track + `control`/`telemetry`/`detail` SCTP DataChannels + strict `LanOnly`/`PublicDirect`/`ManagedTurnRelayOnly` ICE driver + `sei.rs` H.264 Annex-B `user_data_unregistered` SEI frame-anchor injection/parsing with ITU-T EPB escaping).
 - `ramulus-media-transport` — Direct binary WebSocket server (Loopback + LAN + Tailscale private-NIC binding, Host-minted 30s single-use SHA-256 tickets, `ramulus-computer-flow-v2` dual `frame_ack`, instant device/session revocation).
 - `ramulus-media-browser` — Native Rust Browser media pipeline (`headless_cdp` direct single-pass decode + SOF/IHDR size probe and Electron `beginFrameSubscription` binary ingest).
 - `ramulus-relay-core` — Host-side outbound Relay WSS client, libp2p-compatible `Noise_XX_25519_ChaChaPoly_SHA256`, exact 9-byte `RelayMux`, and 4-tier pre-encryption priority scheduler with zero-UDS-copy media stream injection.
@@ -45,6 +45,15 @@ Each media subscriber has a bounded queue. If its queue drops a video frame, tha
 PCM audio has its own queue and frame sequence. Delayed or dropped audio does not interrupt the video decoder's prediction chain. Optional region refreshes include an 8-byte little-endian header with the crop origin and the full source dimensions, followed by the cropped PNG.
 
 The Linux video source dynamically probes system `libva.so.2`, `libnvidia-encode.so.1`, and `libopenh264.so.7` via `libloading` (advertising `"h264"` only after a runtime encoder self-test succeeds), uses `XDamage` dirty-rect ROI cropping on X11, encodes PipeWire audio to 48 kHz Opus, and falls back cleanly to lossless frames. On Windows, `ramulus-computer-windows` provides D3D11 single-texture dual-rendition GPU scaling, original-pixel BGRA ROI crops, WASAPI Loopback → Opus, and `StreamPipelineStats`.
+
+### Live Co-Presence Safety, Blackout & Vision Pipeline
+
+For opt-in Live Co-Presence (`mode: "live"`), the native daemon enforces safety, privacy, and frame-locking invariants directly in Rust:
+
+- **Synthetic Event Tagging & Global Kill-Switch (`global_safety.rs`, `lease_fastpath.rs`):** Synthetic events injected by Ramulus carry `RAMULUS_INJECT_TAG` (`0x5241_4D55_4C55_5301`) so OS event monitors distinguish real human input. `DoubleEscDetector` (400 ms window) and `PhysicalPreemptMonitor` (default `16` px pointer displacement, mouse clicks, or key presses) revoke tracked autonomous agent leases immediately in Rust (`revoke_all_agent_leases` / `preempt_lease`) and release only the keys/buttons held by those revoked leases, without waiting on Host IPC.
+- **Physical Pixel Blackout (`blackout.rs`):** Host syncs `BlackoutMode` (`exclude_and_mask` default, `mask_only`, or `off`), sensitive app blocklists, and normalized `customRects` via `privacy.blackout.sync`. `BlackoutMasker` physically overwrites BGRA/RGBA and NV12 buffers (including every overlapping 2×2 UV chroma block set to neutral `(128, 128)`) before video encoding, screenshots, `AiVisionHub` taps, or MP4 recording.
+- **Capture-Excluded Live Guide Overlay (`ramulus-computer-overlay/src/annotations.rs`):** `AnnotationRegistry` manages up to 64 TTL-bounded annotations per session (`circle`, `rect`, `arrow`, `label`, `highlight`, `confirm_ring`) painted onto the capture-excluded physical overlay so human guidance never leaks into captured frames.
+- **AI Vision Tap, Stale-Frame Fence & H.264 SEI (`ai_vision.rs`, `sei.rs`, `ax_prune.rs`):** `AiVisionSubscriber` buffers the latest 2 post-blackout frames (gated by damage, `max_fps`, `max_edge`, and `heartbeat_ms`) with monotonic `FrameAnchor`s; `DisplayFrameFence` rejects outdated anchors with structured `StaleFrameNack`; `ramulus-media-rtc/src/sei.rs` embeds 25-byte `SeiFrameAnchor` payloads into H.264 `user_data_unregistered` SEI NAL units (UUIDv5 `4abd1049-99e9-5d8c-a341-6546d2927bcb`); and `ax_prune.rs` computes compact pruned AX trees and `AxTreeDiff`s.
 
 ## Build & Verification Tiers
 

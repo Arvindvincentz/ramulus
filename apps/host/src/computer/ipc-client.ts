@@ -11,6 +11,10 @@ import {
   COMPUTER_FRAME_HEADER_BYTES,
   COMPUTER_FRAME_MAX_BYTES,
   type ComputerBinaryFrameMeta,
+  type ComputerBlackoutMode,
+  type ComputerFrameAnchor,
+  type ComputerLiveAnnotation,
+  type ComputerRedactedRect,
   type ComputerSettings,
   type ComputerStreamPipelineStats,
   type ComputerTarget,
@@ -58,6 +62,11 @@ export interface DaemonHelloInfo {
     targetedRecording?: boolean;
     pointerShape: boolean;
     backgroundInput: boolean;
+    blackoutZones?: boolean;
+    liveAnnotations?: boolean;
+    globalKillSwitch?: boolean;
+    aiVisionTap?: boolean;
+    axPruneV2?: boolean;
     media?: DaemonMediaCapabilities;
   };
 }
@@ -319,6 +328,13 @@ function settingsToDaemonConfig(settings: ComputerSettings): Record<string, unkn
   };
 }
 
+export interface DaemonPhysicalPreemptNotify {
+  sessionId?: string | null;
+  targetId?: string | null;
+  reason?: string;
+  deltaPx?: number;
+}
+
 export interface PersistentIpcEvents {
   connected: [DaemonHelloInfo];
   disconnected: [Error | null];
@@ -327,6 +343,7 @@ export interface PersistentIpcEvents {
   "cursor.pose": [DaemonCursorPoseNotify];
   "stream.stats": [DaemonStreamStatsNotify];
   "damage.event": [DaemonDamageNotify];
+  "physical.preempt": [DaemonPhysicalPreemptNotify];
   "media.rtc.state": [DaemonMediaRtcStateNotify];
   "media.rtc.control": [DaemonMediaRtcControlNotify];
   "media.rtc.pose": [DaemonMediaRtcPoseNotify];
@@ -670,6 +687,9 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
         break;
       case "damage.event":
         this.emit("damage.event", params as DaemonDamageNotify);
+        break;
+      case "physical.preempt":
+        this.emit("physical.preempt", (params ?? {}) as DaemonPhysicalPreemptNotify);
         break;
       case "media.rtc.state":
         this.emit("media.rtc.state", params as DaemonMediaRtcStateNotify);
@@ -1141,6 +1161,60 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
 
   mediaRelayStatus(signal?: AbortSignal): Promise<DaemonMediaRelayStatusNotify> {
     return this.call("media.relay.status", {}, signal);
+  }
+
+  privacyBlackoutSync(
+    params: {
+      blackoutMode: ComputerBlackoutMode;
+      sensitiveAppBlocklist: readonly string[];
+      customRedactedRects: readonly ComputerRedactedRect[];
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok?: boolean }> {
+    return this.call("privacy.blackout.sync", params, signal);
+  }
+
+  overlayAnnotationsUpsert(
+    params: {
+      sessionId: string;
+      targetId: string;
+      annotations: readonly ComputerLiveAnnotation[];
+      replace?: boolean;
+      geometryEpoch?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok?: boolean; count?: number; geometryEpoch?: number }> {
+    return this.call("overlay.annotations.upsert", params, signal);
+  }
+
+  overlayAnnotationsClear(
+    params: {
+      sessionId: string;
+      targetId?: string;
+      ids?: readonly string[];
+      reason?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<{ ok?: boolean; cleared?: number }> {
+    return this.call("overlay.annotations.clear", params, signal);
+  }
+
+  aiVisionFrame(
+    params: {
+      sessionId: string;
+      targetId: string;
+      maxEdge?: number;
+      blackoutMode?: ComputerBlackoutMode;
+    },
+    signal?: AbortSignal,
+  ): Promise<{
+    frameBase64: string;
+    mimeType?: string;
+    width: number;
+    height: number;
+    anchor: ComputerFrameAnchor;
+  }> {
+    return this.call("ai.vision.frame", params, signal);
   }
 
   // ── Media Binary Pipe Channel ──

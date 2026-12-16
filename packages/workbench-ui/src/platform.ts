@@ -850,6 +850,53 @@ export interface WorkbenchSandboxFrameAdapter {
   release(id: string): Promise<void>;
 }
 
+export type ComputerLiveCapsuleStatus = "guide" | "act" | "preempted" | "stopped";
+export type ComputerLiveCapsuleSubMode = "guide" | "act";
+
+export type ComputerLiveCapsuleAction =
+  | { kind: "toggle-submode"; targetSubMode: ComputerLiveCapsuleSubMode; sessionId?: string | null }
+  | { kind: "handoff-bg"; sessionId?: string | null }
+  | { kind: "emergency-stop"; sessionId?: string | null };
+
+export interface ComputerLiveCapsuleState {
+  sessionId: string | null;
+  status: ComputerLiveCapsuleStatus;
+  subMode: ComputerLiveCapsuleSubMode;
+  voiceLevel: number;
+  voiceActive: boolean;
+  label: string | null;
+  locale: Locale;
+  displayId: number | null;
+  transcript?: string | null;
+  providerLabel?: string | null;
+}
+
+export type ComputerLiveCapsuleStatePatch = Partial<ComputerLiveCapsuleState>;
+
+export interface ComputerLiveEmergencyShortcutResult {
+  registered: boolean;
+  accelerator: string | null;
+  error: string | null;
+}
+
+export interface ComputerLiveEmergencyStopPayload {
+  sessionId: string | "all";
+  reason: string;
+  source: "global_shortcut" | "live_capsule";
+  triggeredAt: number;
+  accelerator?: string | null;
+}
+
+/** Focusless floating Live Capsule & OS-level global emergency shortcut bridge supplied by Desktop shell. */
+export interface WorkbenchComputerLiveAdapter {
+  showCapsule(state?: ComputerLiveCapsuleStatePatch): Promise<ComputerLiveCapsuleState>;
+  hideCapsule(): Promise<void>;
+  updateCapsuleState(patch: ComputerLiveCapsuleStatePatch): Promise<ComputerLiveCapsuleState>;
+  setEmergencyShortcut(accelerator: string): Promise<ComputerLiveEmergencyShortcutResult>;
+  onCapsuleAction(listener: (action: ComputerLiveCapsuleAction) => void): () => void;
+  onEmergencyStop(listener: (event: ComputerLiveEmergencyStopPayload) => void): () => void;
+}
+
 export interface WorkbenchPlatform {
   kind: PlatformKind;
   /** Native folder picker on the Host machine. Absent → remote Host directory browser or manual path input. */
@@ -878,6 +925,8 @@ export interface WorkbenchPlatform {
   desktop?: WorkbenchDesktopShellAdapter;
   /** Embedded browser capabilities supplied by native desktop shells (or synthetic fixtures). */
   browser?: WorkbenchBrowserAdapter;
+  /** Focusless floating Live Capsule & OS-level global emergency shortcut bridge (Desktop shell). */
+  computerLive?: WorkbenchComputerLiveAdapter;
   /** Isolated sandbox protocol adapter for untrusted HTML preview iframes (e.g. Electron `ramulus-sandbox://`). */
   sandboxFrame?: WorkbenchSandboxFrameAdapter;
   localHost?: {

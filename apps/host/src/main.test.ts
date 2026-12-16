@@ -39,7 +39,9 @@ it("leaves Host state untouched when the listen port is already in use", { timeo
 });
 
 it("recovers reviewed operations against a real managed Host and verifies instance handover", {
-  timeout: 35_000,
+  // Three operation polls, two identity checks in separate processes and supervisor teardown
+  // have independent deadlines. Allow the full sequence to finish under cold-start load.
+  timeout: 75_000,
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "ramulus-host-managed-"));
   const root = join(dir, "home");

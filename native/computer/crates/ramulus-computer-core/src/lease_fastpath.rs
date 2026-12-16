@@ -96,6 +96,46 @@ pub struct ActiveHumanLease {
     pub held_buttons: BTreeMap<String, (f64, f64)>,
 }
 
+/// Registration payload for tracking an active autonomous agent lease in Rust
+/// solely for sub-millisecond safety cutoff (`revoke_all_agent_leases` /
+/// `preempt_lease`) and targeted release of pressed keys/buttons.
+///
+/// Autonomous leases are NEVER accepted into the human fast-path execution
+/// table (`evaluate_control_json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentLeaseTrackParams {
+    pub lease_id: String,
+    pub session_id: String,
+    pub target_id: String,
+    pub actor_id: String,
+    #[serde(default)]
+    pub geometry_epoch: u32,
+    #[serde(default)]
+    pub expected_pid: Option<i64>,
+    #[serde(default)]
+    pub expected_width: Option<f64>,
+    #[serde(default)]
+    pub expected_height: Option<f64>,
+    pub expires_at_ms: u64,
+}
+
+/// Snapshot of an active tracked agent lease held for instant safety revocation.
+#[derive(Debug, Clone)]
+pub struct ActiveAgentLease {
+    pub lease_id: String,
+    pub session_id: String,
+    pub target_id: String,
+    pub actor_id: String,
+    pub geometry_epoch: u32,
+    pub expected_pid: Option<i64>,
+    pub expected_width: Option<f64>,
+    pub expected_height: Option<f64>,
+    pub expires_at_ms: u64,
+    pub held_keys: BTreeMap<String, Option<String>>,
+    pub held_buttons: BTreeMap<String, (f64, f64)>,
+}
+
 /// Exact keys/buttons that MUST be released when a lease is invalidated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RevokedHoldState {
@@ -218,6 +258,10 @@ pub struct FastPathAuditEntry {
 struct LeaseTableInner {
     /// session_id -> active human lease
     by_session: HashMap<String, ActiveHumanLease>,
+    /// lease_id -> active tracked agent lease (safety cutoff & key-hold tracking only)
+    agent_leases: HashMap<String, ActiveAgentLease>,
+    /// Agent lease IDs explicitly revoked or preempted in Rust.
+    revoked_agent_leases: HashSet<String>,
     /// Sessions explicitly stopped via `emergency_stop` until a new human lease is synced.
     stopped_sessions: HashSet<String>,
     /// Sessions that have ever participated in fast-path sync (so revoked/expired
@@ -362,7 +406,205 @@ impl LeaseFastPathTable {
             }
         }
 
+        // Also clean up any matching tracked autonomous agent leases so Host
+        // revocation and Rust safety cutoffs stay strictly synchronized.
+        let matching_agent_keys: Vec<String> = guard
+            .agent_leases
+            .iter()
+            .filter(|(lid, lease)| {
+                let match_session = params.session_id.as_ref().is_none_or(|s| s == &lease.session_id);
+                let match_lease = params.lease_id.as_ref().is_none_or(|l| l == *lid);
+                let any_selector = params.session_id.is_some() || params.lease_id.is_some() || is_emergency;
+                any_selector && match_session && match_lease && params.device_grant_id.is_none()
+            })
+            .map(|(lid, _)| lid.clone())
+            .collect();
+        for lid in matching_agent_keys {
+            if let Some(lease) = guard.agent_leases.remove(&lid) {
+                guard.revoked_agent_leases.insert(lid);
+                if is_emergency {
+                    guard.stopped_sessions.insert(lease.session_id.clone());
+                }
+                removed.push(agent_lease_to_revoked_holds(lease));
+            }
+        }
+
         removed
+    }
+
+    /// Track an active autonomous agent lease for immediate Rust safety cutoff
+    /// and held-key/button release. Never enters the human fast-path execution table.
+    pub fn track_agent_lease(&self, params: AgentLeaseTrackParams) -> Result<Option<RevokedHoldState>, String> {
+        if params.lease_id.is_empty()
+            || params.session_id.is_empty()
+            || params.target_id.is_empty()
+            || params.actor_id.is_empty()
+        {
+            return Err("leaseId, sessionId, targetId, and actorId are required".to_owned());
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        guard.revoked_agent_leases.remove(&params.lease_id);
+        guard.stopped_sessions.remove(&params.session_id);
+
+        // If the same lease_id is renewed, preserve its held keys/buttons.
+        let (held_keys, held_buttons) = if let Some(prev) = guard.agent_leases.remove(&params.lease_id) {
+            if prev.session_id == params.session_id && prev.target_id == params.target_id {
+                (prev.held_keys, prev.held_buttons)
+            } else {
+                let revoked = agent_lease_to_revoked_holds(prev);
+                guard.agent_leases.insert(
+                    params.lease_id.clone(),
+                    ActiveAgentLease {
+                        lease_id: params.lease_id,
+                        session_id: params.session_id,
+                        target_id: params.target_id,
+                        actor_id: params.actor_id,
+                        geometry_epoch: params.geometry_epoch,
+                        expected_pid: params.expected_pid,
+                        expected_width: params.expected_width,
+                        expected_height: params.expected_height,
+                        expires_at_ms: params.expires_at_ms,
+                        held_keys: BTreeMap::new(),
+                        held_buttons: BTreeMap::new(),
+                    },
+                );
+                return Ok(Some(revoked));
+            }
+        } else {
+            (BTreeMap::new(), BTreeMap::new())
+        };
+
+        // If a different agent lease was active on the same session, preempt it cleanly.
+        let displaced_key = guard
+            .agent_leases
+            .iter()
+            .find(|(_, l)| l.session_id == params.session_id)
+            .map(|(k, _)| k.clone());
+        let displaced = displaced_key
+            .and_then(|k| guard.agent_leases.remove(&k))
+            .map(agent_lease_to_revoked_holds);
+
+        guard.agent_leases.insert(
+            params.lease_id.clone(),
+            ActiveAgentLease {
+                lease_id: params.lease_id,
+                session_id: params.session_id,
+                target_id: params.target_id,
+                actor_id: params.actor_id,
+                geometry_epoch: params.geometry_epoch,
+                expected_pid: params.expected_pid,
+                expected_width: params.expected_width,
+                expected_height: params.expected_height,
+                expires_at_ms: params.expires_at_ms,
+                held_keys,
+                held_buttons,
+            },
+        );
+        Ok(displaced)
+    }
+
+    /// Record a key press (`down = true`) or release (`down = false`) for a
+    /// tracked agent lease so safety cutoff releases ONLY keys pressed by it.
+    pub fn record_agent_key_hold(&self, lease_id: &str, key: &str, code: Option<String>, down: bool) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(lease) = guard.agent_leases.get_mut(lease_id) else {
+            return false;
+        };
+        if down {
+            lease.held_keys.insert(key.to_owned(), code);
+        } else {
+            lease.held_keys.remove(key);
+        }
+        true
+    }
+
+    /// Record a mouse button press (`down = true`) or release (`down = false`)
+    /// for a tracked agent lease.
+    pub fn record_agent_button_hold(&self, lease_id: &str, button: &str, nx: f64, ny: f64, down: bool) -> bool {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(lease) = guard.agent_leases.get_mut(lease_id) else {
+            return false;
+        };
+        if down {
+            lease.held_buttons.insert(button.to_owned(), (nx, ny));
+        } else {
+            lease.held_buttons.remove(button);
+        }
+        true
+    }
+
+    /// Check in microseconds whether an autonomous agent lease is still active
+    /// and unrevoked before dispatching synthetic OS input.
+    pub fn is_agent_lease_active(&self, lease_id: &str, now_ms: u64) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.revoked_agent_leases.contains(lease_id) {
+            return false;
+        }
+        guard
+            .agent_leases
+            .get(lease_id)
+            .is_some_and(|lease| now_ms < lease.expires_at_ms && !guard.stopped_sessions.contains(&lease.session_id))
+    }
+
+    pub fn active_agent_lease_count(&self) -> usize {
+        self.inner.lock().unwrap_or_else(|p| p.into_inner()).agent_leases.len()
+    }
+
+    pub fn active_agent_lease_ids(&self) -> BTreeSet<String> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .agent_leases
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    /// Immediately cut off EVERY active autonomous agent lease (e.g. on
+    /// physical Double-Esc emergency stop) and return all held keys/buttons so
+    /// callers can synthesize targeted release events in microseconds.
+    pub fn revoke_all_agent_leases(&self, reason: &str) -> Vec<RevokedHoldState> {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let is_emergency = reason == "emergency_stop";
+        let mut drained: Vec<(String, ActiveAgentLease)> = guard.agent_leases.drain().collect();
+        drained.sort_by(|(a, _), (b, _)| a.cmp(b));
+
+        let mut released = Vec::with_capacity(drained.len());
+        for (lease_id, lease) in drained {
+            guard.revoked_agent_leases.insert(lease_id);
+            if is_emergency {
+                guard.stopped_sessions.insert(lease.session_id.clone());
+            }
+            released.push(agent_lease_to_revoked_holds(lease));
+        }
+        released
+    }
+
+    /// Immediately preempt a specific lease by `lease_id` (checking tracked
+    /// autonomous agent leases first, then synced human fast-path leases) and
+    /// return its pressed keys and mouse buttons for immediate release.
+    pub fn preempt_lease(&self, lease_id: &str, reason: &str) -> Option<RevokedHoldState> {
+        let mut guard = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let is_emergency = reason == "emergency_stop";
+
+        if let Some(agent_lease) = guard.agent_leases.remove(lease_id) {
+            guard.revoked_agent_leases.insert(lease_id.to_owned());
+            if is_emergency {
+                guard.stopped_sessions.insert(agent_lease.session_id.clone());
+            }
+            return Some(agent_lease_to_revoked_holds(agent_lease));
+        }
+
+        let session_key = guard
+            .by_session
+            .iter()
+            .find(|(_, lease)| lease.lease_id == lease_id)
+            .map(|(sid, _)| sid.clone())?;
+        let human_lease = guard.by_session.remove(&session_key)?;
+        if is_emergency {
+            guard.stopped_sessions.insert(human_lease.session_id.clone());
+        }
+        Some(lease_to_revoked_holds(human_lease))
     }
 
     /// Revoke active lease if it belongs to `session_id` and `actor_id` (e.g. transport disconnect).
@@ -502,6 +744,25 @@ impl LeaseFastPathTable {
 }
 
 fn lease_to_revoked_holds(lease: ActiveHumanLease) -> RevokedHoldState {
+    RevokedHoldState {
+        session_id: lease.session_id,
+        target_id: lease.target_id,
+        lease_id: lease.lease_id,
+        actor_id: lease.actor_id,
+        geometry_epoch: lease.geometry_epoch,
+        expected_pid: lease.expected_pid,
+        expected_width: lease.expected_width,
+        expected_height: lease.expected_height,
+        held_keys: lease.held_keys.into_iter().collect(),
+        held_buttons: lease
+            .held_buttons
+            .into_iter()
+            .map(|(btn, (nx, ny))| (btn, nx, ny))
+            .collect(),
+    }
+}
+
+fn agent_lease_to_revoked_holds(lease: ActiveAgentLease) -> RevokedHoldState {
     RevokedHoldState {
         session_id: lease.session_id,
         target_id: lease.target_id,
@@ -955,5 +1216,63 @@ mod tests {
         assert_eq!(drained[1].count, 1);
         assert_eq!(drained[2].event_type, "input.click");
         assert!(buf.drain().is_empty());
+    }
+
+    #[test]
+    fn preempt_lease_and_revoke_all_agent_leases_release_exact_held_inputs() {
+        let table = LeaseFastPathTable::new();
+        // Track two agent leases and one human lease.
+        table.sync_lease(sample_human_lease("cl-human-1", 50_000)).unwrap();
+        table
+            .track_agent_lease(AgentLeaseTrackParams {
+                lease_id: "cl-agent-a".into(),
+                session_id: "cs-a".into(),
+                target_id: "display:1".into(),
+                actor_id: "agent-a".into(),
+                geometry_epoch: 1,
+                expected_pid: None,
+                expected_width: Some(1280.0),
+                expected_height: Some(800.0),
+                expires_at_ms: 50_000,
+            })
+            .unwrap();
+        table
+            .track_agent_lease(AgentLeaseTrackParams {
+                lease_id: "cl-agent-b".into(),
+                session_id: "cs-b".into(),
+                target_id: "display:1".into(),
+                actor_id: "agent-b".into(),
+                geometry_epoch: 1,
+                expected_pid: None,
+                expected_width: Some(1280.0),
+                expected_height: Some(800.0),
+                expires_at_ms: 50_000,
+            })
+            .unwrap();
+
+        table.record_agent_key_hold("cl-agent-a", "Alt", Some("AltLeft".into()), true);
+        table.record_agent_button_hold("cl-agent-a", "left", 0.5, 0.5, true);
+        table.record_agent_key_hold("cl-agent-b", "Control", Some("ControlLeft".into()), true);
+
+        // Preempting cl-agent-a removes only cl-agent-a and returns its held Alt + left button.
+        let preempted = table.preempt_lease("cl-agent-a", "physical_pointer_move").unwrap();
+        assert_eq!(preempted.lease_id, "cl-agent-a");
+        assert_eq!(preempted.held_keys, vec![("Alt".into(), Some("AltLeft".into()))]);
+        assert_eq!(preempted.held_buttons, vec![("left".into(), 0.5, 0.5)]);
+        assert!(!table.is_agent_lease_active("cl-agent-a", 1_000));
+        assert!(table.is_agent_lease_active("cl-agent-b", 1_000));
+
+        // revoke_all_agent_leases cuts off remaining agent leases without removing human lease.
+        let all = table.revoke_all_agent_leases("emergency_stop");
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].lease_id, "cl-agent-b");
+        assert_eq!(all[0].held_keys, vec![("Control".into(), Some("ControlLeft".into()))]);
+        assert_eq!(table.active_agent_lease_count(), 0);
+        assert_eq!(table.active_lease_count(), 1);
+
+        // preempt_lease also works on human leases when targeted directly by lease_id.
+        let human = table.preempt_lease("cl-human-1", "preempted").unwrap();
+        assert_eq!(human.lease_id, "cl-human-1");
+        assert_eq!(table.active_lease_count(), 0);
     }
 }

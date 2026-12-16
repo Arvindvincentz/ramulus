@@ -62,6 +62,7 @@ export interface SwitchExecutorDeps {
     terminals?: readonly import("@ramulus/core").TerminalInfo[];
     browserReady?: boolean;
     computerReady?: boolean;
+    computerLiveReady?: boolean;
   };
   now: () => number;
 }

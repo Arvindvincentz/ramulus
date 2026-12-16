@@ -11,6 +11,7 @@
 //! - 3 SCTP DataChannels: `control` (reliable JSON), `telemetry` (unordered binary pose/stats),
 //!   and `detail` (ordered original-pixel BGRA lossless/ROI patches)
 
+use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,7 +25,7 @@ use ramulus_media_core::{
 use serde::{Deserialize, Serialize};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::SdpOffer;
-use str0m::channel::ChannelId;
+use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::format::Codec;
 use str0m::media::{MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive};
@@ -32,11 +33,60 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use tokio::sync::mpsc;
 
 use crate::opus::{OpusAudioEncoder, DEFAULT_OPUS_BITRATE_BPS};
+use crate::sei::{inject_sei_into_annexb, SeiFrameAnchor};
 use crate::stun_turn::{BoundIceTransport, IceDriver, IcePolicy};
 
 const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const DEFAULT_DISCONNECT_GRACE: Duration = Duration::from_secs(4);
 const PLI_COALESCE_INTERVAL: Duration = Duration::from_millis(250);
+const BWE_SILENCE_PADDING_MIN_BPS: u64 = 150_000;
+
+/// Default interval (ms) between silence-period BWE keepalive ticks when enabled.
+pub const DEFAULT_BWE_SILENCE_PADDING_INTERVAL_MS: u32 = 500;
+
+/// Out-of-band pre-negotiated SCTP stream ID for the reliable `"control"` DataChannel.
+pub const PRE_NEGOTIATED_CONTROL_CHANNEL_ID: u16 = 0;
+
+/// Label for the pre-negotiated reliable control DataChannel.
+pub const PRE_NEGOTIATED_CONTROL_CHANNEL_LABEL: &str = "control";
+
+/// Optional low-latency Live Screen Share RTC tuning knobs.
+///
+/// All toggles default to `false` to preserve classic viewer compatibility.
+/// Use [`LiveScreenShareRtcTuning::live_default`] to enable silence-period BWE
+/// keepalive padding, pre-negotiated control DataChannel (`id = 0`), and H.264
+/// frame-anchor SEI injection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveScreenShareRtcTuning {
+    pub bwe_silence_padding_enabled: bool,
+    pub bwe_silence_padding_interval_ms: u32,
+    pub pre_negotiated_control_channel: bool,
+    pub inject_frame_anchor_sei: bool,
+}
+
+impl Default for LiveScreenShareRtcTuning {
+    fn default() -> Self {
+        Self {
+            bwe_silence_padding_enabled: false,
+            bwe_silence_padding_interval_ms: DEFAULT_BWE_SILENCE_PADDING_INTERVAL_MS,
+            pre_negotiated_control_channel: false,
+            inject_frame_anchor_sei: false,
+        }
+    }
+}
+
+impl LiveScreenShareRtcTuning {
+    /// Recommended preset for Live Screen Share WebRTC sessions.
+    pub const fn live_default() -> Self {
+        Self {
+            bwe_silence_padding_enabled: true,
+            bwe_silence_padding_interval_ms: DEFAULT_BWE_SILENCE_PADDING_INTERVAL_MS,
+            pre_negotiated_control_channel: true,
+            inject_frame_anchor_sei: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +119,7 @@ pub struct RtcPeerConfig {
     pub bwe_config: BweConfig,
     pub handshake_timeout: Duration,
     pub disconnect_grace: Duration,
+    pub live_tuning: LiveScreenShareRtcTuning,
 }
 
 impl Default for RtcPeerConfig {
@@ -85,6 +136,7 @@ impl Default for RtcPeerConfig {
             bwe_config: BweConfig::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             disconnect_grace: DEFAULT_DISCONNECT_GRACE,
+            live_tuning: LiveScreenShareRtcTuning::default(),
         }
     }
 }
@@ -124,9 +176,18 @@ pub enum RtcPeerEvent {
 
 enum PeerCommand {
     AddRemoteCandidate(String),
-    SendVideo(MediaFrame),
-    SendAudioOpus { data: Bytes, rtp_ts_48k: u32 },
-    SendAudioPcm16 { pcm16: Bytes, capture_ts_us: u64 },
+    SendVideo {
+        frame: MediaFrame,
+        anchor: Option<SeiFrameAnchor>,
+    },
+    SendAudioOpus {
+        data: Bytes,
+        rtp_ts_48k: u32,
+    },
+    SendAudioPcm16 {
+        pcm16: Bytes,
+        capture_ts_us: u64,
+    },
     SendDetailPatch(MediaFrame),
     SendCursorPose(Bytes),
     SendControlJson(String),
@@ -150,7 +211,23 @@ impl RtcPeerHandle {
     }
 
     pub fn try_send_video(&self, frame: MediaFrame) -> bool {
-        self.cmd_tx.try_send(PeerCommand::SendVideo(frame)).is_ok()
+        self.cmd_tx
+            .try_send(PeerCommand::SendVideo { frame, anchor: None })
+            .is_ok()
+    }
+
+    /// Queue an outbound video frame together with an optional [`SeiFrameAnchor`].
+    ///
+    /// When `RtcPeerConfig::live_tuning.inject_frame_anchor_sei` is enabled and the
+    /// frame codec is H.264 Annex-B, the peer loop injects the anchor as an
+    /// unregistered user-data SEI NAL unit prior to RTP packetization.
+    pub fn try_send_video_with_anchor(&self, frame: MediaFrame, anchor: SeiFrameAnchor) -> bool {
+        self.cmd_tx
+            .try_send(PeerCommand::SendVideo {
+                frame,
+                anchor: Some(anchor),
+            })
+            .is_ok()
     }
 
     pub fn try_send_audio_opus(&self, data: Bytes, rtp_ts_48k: u32) -> bool {
@@ -180,6 +257,114 @@ impl RtcPeerHandle {
     pub async fn close(&self, reason: impl Into<String>) {
         let _ = self.cmd_tx.send(PeerCommand::Close(reason.into())).await;
     }
+}
+
+/// Build the canonical [`ChannelConfig`] for the out-of-band pre-negotiated
+/// reliable `"control"` DataChannel (`negotiated: Some(0)`).
+pub fn pre_negotiated_control_channel_config() -> ChannelConfig {
+    ChannelConfig {
+        label: PRE_NEGOTIATED_CONTROL_CHANNEL_LABEL.to_owned(),
+        ordered: true,
+        reliability: Reliability::Reliable,
+        negotiated: Some(PRE_NEGOTIATED_CONTROL_CHANNEL_ID),
+        protocol: String::new(),
+    }
+}
+
+/// Attach the out-of-band pre-negotiated reliable `"control"` DataChannel (`id = 0`)
+/// to a `str0m` peer session so stream `0` opens without an in-band DCEP round-trip.
+pub fn attach_pre_negotiated_control_channel(rtc: &mut Rtc) -> ChannelId {
+    if let Some(existing) = rtc
+        .direct_api()
+        .channel_id_by_sctp_stream_id(PRE_NEGOTIATED_CONTROL_CHANNEL_ID)
+    {
+        return existing;
+    }
+    rtc.direct_api()
+        .create_data_channel(pre_negotiated_control_channel_config())
+}
+
+/// Prepare an outbound Annex-B video frame payload for RTP packetization.
+///
+/// Injects [`SeiFrameAnchor`] as an H.264 unregistered user-data SEI NAL unit only
+/// when `tuning.inject_frame_anchor_sei` is `true`, `codec` is `H264AnnexB`, and
+/// `anchor` is `Some`. Otherwise returns `Cow::Borrowed(payload)` with zero allocation.
+pub fn prepare_outbound_video_payload<'a>(
+    codec: EncodedCodec,
+    payload: &'a [u8],
+    anchor: Option<&SeiFrameAnchor>,
+    tuning: &LiveScreenShareRtcTuning,
+) -> Cow<'a, [u8]> {
+    if tuning.inject_frame_anchor_sei && codec == EncodedCodec::H264AnnexB {
+        if let Some(anchor) = anchor {
+            return Cow::Owned(inject_sei_into_annexb(payload, anchor));
+        }
+    }
+    Cow::Borrowed(payload)
+}
+
+/// Decide whether a silence-period BWE keepalive tick should fire at `now`.
+///
+/// Returns `true` only when silence padding is enabled with a non-zero interval,
+/// at least one video frame has been sent, no video has been sent for at least
+/// `bwe_silence_padding_interval_ms`, and no keepalive has already been emitted
+/// within the current interval.
+pub fn should_send_bwe_keepalive(
+    tuning: &LiveScreenShareRtcTuning,
+    last_video_sent_at: Option<Instant>,
+    last_keepalive_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    if !tuning.bwe_silence_padding_enabled || tuning.bwe_silence_padding_interval_ms == 0 {
+        return false;
+    }
+    let Some(last_video) = last_video_sent_at else {
+        return false;
+    };
+    let interval = Duration::from_millis(u64::from(tuning.bwe_silence_padding_interval_ms));
+    if now.saturating_duration_since(last_video) < interval {
+        return false;
+    }
+    match last_keepalive_at {
+        Some(last_ka) => now.saturating_duration_since(last_ka) >= interval,
+        None => true,
+    }
+}
+
+/// Compute the earliest [`Instant`] when the next silence-period BWE keepalive
+/// should wake the peer loop.
+pub fn next_bwe_keepalive_at(
+    tuning: &LiveScreenShareRtcTuning,
+    last_video_sent_at: Option<Instant>,
+    last_keepalive_at: Option<Instant>,
+) -> Option<Instant> {
+    if !tuning.bwe_silence_padding_enabled || tuning.bwe_silence_padding_interval_ms == 0 {
+        return None;
+    }
+    let last_video = last_video_sent_at?;
+    let interval = Duration::from_millis(u64::from(tuning.bwe_silence_padding_interval_ms));
+    let anchor = match last_keepalive_at {
+        Some(last_ka) if last_ka > last_video => last_ka,
+        _ => last_video,
+    };
+    Some(anchor + interval)
+}
+
+fn desired_bwe_bps(cfg: &RtcPeerConfig, decision: &BweDecision) -> u64 {
+    u64::from(decision.target_bitrate_bps)
+        .max(cfg.initial_bwe_bps)
+        .max(BWE_SILENCE_PADDING_MIN_BPS)
+}
+
+fn apply_bwe_silence_keepalive(rtc: &mut Rtc, cfg: &RtcPeerConfig, decision: &BweDecision) {
+    let desired = desired_bwe_bps(cfg, decision);
+    let minimum = BWE_SILENCE_PADDING_MIN_BPS.min(desired);
+    rtc.bwe().set_bitrate(Bitrate::bps(minimum), Bitrate::bps(desired));
+}
+
+fn clear_bwe_silence_padding(rtc: &mut Rtc, cfg: &RtcPeerConfig, decision: &BweDecision) {
+    let desired = desired_bwe_bps(cfg, decision);
+    rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::bps(desired));
 }
 
 /// Spawn a live `str0m` WebRTC peer session accepting an incoming remote SDP Offer.
@@ -242,6 +427,13 @@ pub async fn spawn_rtc_peer(
                 _ => {}
             }
         }
+    }
+
+    if cfg.live_tuning.pre_negotiated_control_channel {
+        let _ = attach_pre_negotiated_control_channel(&mut rtc);
+    }
+    if cfg.live_tuning.bwe_silence_padding_enabled {
+        rtc.bwe().set_bitrate(Bitrate::ZERO, Bitrate::bps(cfg.initial_bwe_bps));
     }
 
     let offer_answer = RtcOfferAnswer {
@@ -326,6 +518,9 @@ async fn run_peer_loop(
 
     let mut connected = false;
     let mut video_start_ts_us: Option<u64> = None;
+    let mut last_video_sent_at: Option<Instant> = None;
+    let mut last_bwe_keepalive_at: Option<Instant> = None;
+    let mut silence_padding_active = false;
     let mut last_pli_at: Option<Instant> = None;
     let mut pli_count = 0u64;
     let mut egress_probe_seq = 0u64;
@@ -516,6 +711,20 @@ async fn run_peer_loop(
             }
         }
 
+        if connected
+            && video_mid.is_some()
+            && should_send_bwe_keepalive(&cfg.live_tuning, last_video_sent_at, last_bwe_keepalive_at, now)
+        {
+            last_bwe_keepalive_at = Some(now);
+            silence_padding_active = true;
+            apply_bwe_silence_keepalive(&mut rtc, &cfg, &last_bwe_decision);
+            if let Err(err) = rtc.handle_input(Input::Timeout(now)) {
+                close_reason = format!("bwe_keepalive_err: {err}");
+                break 'outer;
+            }
+            continue 'outer;
+        }
+
         let wake_at = {
             let mut w = next_timeout;
             if !connected && handshake_deadline < w {
@@ -530,6 +739,14 @@ async fn run_peer_loop(
             if let Some(exp) = turn_expiry_deadline {
                 if exp < w {
                     w = exp;
+                }
+            }
+            if connected && video_mid.is_some() {
+                if let Some(ka_at) = next_bwe_keepalive_at(&cfg.live_tuning, last_video_sent_at, last_bwe_keepalive_at)
+                {
+                    if ka_at < w {
+                        w = ka_at;
+                    }
                 }
             }
             w
@@ -582,7 +799,7 @@ async fn run_peer_loop(
                             rtc.add_remote_candidate(cand);
                         }
                     }
-                    PeerCommand::SendVideo(frame) => {
+                    PeerCommand::SendVideo { frame, anchor } => {
                         if !connected || !frame.meta.codec.is_video() {
                             continue;
                         }
@@ -598,13 +815,25 @@ async fn run_peer_loop(
                         let base_ts = video_start_ts_us.unwrap_or(frame.meta.capture_ts_us);
                         let delta_us = frame.meta.capture_ts_us.saturating_sub(base_ts);
                         let rtp_ticks = ((delta_us as u128 * 90_000) / 1_000_000) as u64;
+                        let wire_payload = prepare_outbound_video_payload(
+                            frame.meta.codec,
+                            frame.payload.as_ref(),
+                            anchor.as_ref(),
+                            &cfg.live_tuning,
+                        );
+                        if silence_padding_active {
+                            silence_padding_active = false;
+                            clear_bwe_silence_padding(&mut rtc, &cfg, &last_bwe_decision);
+                        }
+                        let send_now = Instant::now();
                         if let Some(writer) = rtc.writer(mid) {
                             let _ = writer.write(
                                 pt,
-                                Instant::now(),
+                                send_now,
                                 MediaTime::from_90khz(rtp_ticks),
-                                frame.payload.as_ref(),
+                                wire_payload.as_ref(),
                             );
+                            last_video_sent_at = Some(send_now);
                         }
                     }
                     PeerCommand::SendAudioOpus { data, rtp_ts_48k } => {
@@ -1165,6 +1394,401 @@ mod tests {
         assert!(
             ticks_with_tx >= 2,
             "str0m should transmit across multiple paced ticks rather than a single unpaced burst"
+        );
+    }
+
+    #[test]
+    fn live_tuning_defaults_preserve_classic_behavior_and_live_default_enables_all() {
+        let default_tuning = LiveScreenShareRtcTuning::default();
+        assert!(!default_tuning.bwe_silence_padding_enabled);
+        assert!(!default_tuning.pre_negotiated_control_channel);
+        assert!(!default_tuning.inject_frame_anchor_sei);
+        assert_eq!(
+            default_tuning.bwe_silence_padding_interval_ms,
+            DEFAULT_BWE_SILENCE_PADDING_INTERVAL_MS
+        );
+
+        let peer_cfg = RtcPeerConfig::default();
+        assert_eq!(peer_cfg.live_tuning, default_tuning);
+
+        let live = LiveScreenShareRtcTuning::live_default();
+        assert!(live.bwe_silence_padding_enabled);
+        assert!(live.pre_negotiated_control_channel);
+        assert!(live.inject_frame_anchor_sei);
+        assert_eq!(
+            live.bwe_silence_padding_interval_ms,
+            DEFAULT_BWE_SILENCE_PADDING_INTERVAL_MS
+        );
+    }
+
+    #[test]
+    fn pre_negotiated_control_channel_opens_on_id_0_and_exchanges_json() {
+        let mut now = Instant::now();
+        let client_addr: SocketAddr = "127.0.0.1:41031".parse().unwrap();
+        let host_addr: SocketAddr = "127.0.0.1:41032".parse().unwrap();
+
+        let provider = Arc::new(str0m_rust_crypto::default_provider());
+        let mut client = Rtc::builder()
+            .set_crypto_provider(Arc::clone(&provider))
+            .clear_codecs()
+            .enable_h264(true)
+            .build(now);
+        let mut host = Rtc::builder()
+            .set_crypto_provider(provider)
+            .clear_codecs()
+            .enable_h264(true)
+            .build(now);
+
+        client.add_local_candidate(Candidate::host(client_addr, "udp").unwrap());
+        host.add_local_candidate(Candidate::host(host_addr, "udp").unwrap());
+
+        // Client offers video + pre-negotiated control (id=0) + regular DCEP detail channel
+        let mut change = client.sdp_api();
+        let _vid = change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let client_ctrl_cid = change.add_channel_with_config(pre_negotiated_control_channel_config());
+        let _client_detail_cid = change.add_channel("detail".into());
+        let (offer, pending) = change.apply().expect("create offer");
+
+        let answer = host.sdp_api().accept_offer(offer).expect("host accept offer");
+        let host_ctrl_cid = attach_pre_negotiated_control_channel(&mut host);
+        client
+            .sdp_api()
+            .accept_answer(pending, answer)
+            .expect("client accept answer");
+
+        let mut host_ctrl_opened = None;
+        let mut host_detail_opened = None;
+        let mut client_ctrl_opened = false;
+        for step in 0..40 {
+            now += Duration::from_millis(25);
+            let _ = host.handle_input(Input::Timeout(now));
+            let _ = client.handle_input(Input::Timeout(now));
+            let (he, ce, _) = drive_in_memory_rtc_pair(&mut host, &mut client, host_addr, client_addr, now, None);
+            for e in he {
+                if let Event::ChannelOpen(cid, label) = e {
+                    match label.as_str() {
+                        PRE_NEGOTIATED_CONTROL_CHANNEL_LABEL => host_ctrl_opened = Some(cid),
+                        "detail" => host_detail_opened = Some(cid),
+                        _ => {}
+                    }
+                }
+            }
+            for e in ce {
+                if let Event::ChannelOpen(cid, label) = e {
+                    if cid == client_ctrl_cid && label == PRE_NEGOTIATED_CONTROL_CHANNEL_LABEL {
+                        client_ctrl_opened = true;
+                    }
+                }
+            }
+            if host_ctrl_opened.is_some() && host_detail_opened.is_some() && client_ctrl_opened {
+                break;
+            }
+            assert!(step < 39, "pre-negotiated control channel did not open");
+        }
+
+        assert_eq!(host_ctrl_opened, Some(host_ctrl_cid));
+        // Calling helper again after stream 0 is bound returns the existing ChannelId.
+        assert_eq!(attach_pre_negotiated_control_channel(&mut host), host_ctrl_cid);
+        assert_eq!(
+            host.direct_api().sctp_stream_id_by_channel_id(host_ctrl_cid),
+            Some(PRE_NEGOTIATED_CONTROL_CHANNEL_ID)
+        );
+        assert_eq!(
+            client.direct_api().sctp_stream_id_by_channel_id(client_ctrl_cid),
+            Some(PRE_NEGOTIATED_CONTROL_CHANNEL_ID)
+        );
+
+        let c2h_msg = br#"{"type":"live.pointer","x":120,"y":240}"#;
+        let h2c_msg = br#"{"type":"live.ack","seq":1}"#;
+        assert!(client
+            .channel(client_ctrl_cid)
+            .expect("client control channel open")
+            .write(false, c2h_msg)
+            .expect("client write"));
+        assert!(host
+            .channel(host_ctrl_cid)
+            .expect("host control channel open")
+            .write(false, h2c_msg)
+            .expect("host write"));
+
+        let mut got_c2h = false;
+        let mut got_h2c = false;
+        for _ in 0..20 {
+            now += Duration::from_millis(10);
+            let _ = host.handle_input(Input::Timeout(now));
+            let _ = client.handle_input(Input::Timeout(now));
+            let (he, ce, _) = drive_in_memory_rtc_pair(&mut host, &mut client, host_addr, client_addr, now, None);
+            for e in he {
+                if let Event::ChannelData(cd) = e {
+                    if cd.id == host_ctrl_cid && !cd.binary && cd.data == c2h_msg {
+                        got_c2h = true;
+                    }
+                }
+            }
+            for e in ce {
+                if let Event::ChannelData(cd) = e {
+                    if cd.id == client_ctrl_cid && !cd.binary && cd.data == h2c_msg {
+                        got_h2c = true;
+                    }
+                }
+            }
+            if got_c2h && got_h2c {
+                break;
+            }
+        }
+        assert!(got_c2h, "host should receive client JSON on pre-negotiated id=0");
+        assert!(got_h2c, "client should receive host JSON on pre-negotiated id=0");
+    }
+
+    #[test]
+    fn bwe_silence_keepalive_trigger_schedule_and_padding_rearm() {
+        let t0 = Instant::now();
+        let classic = LiveScreenShareRtcTuning::default();
+        let live = LiveScreenShareRtcTuning::live_default();
+        let interval = Duration::from_millis(u64::from(live.bwe_silence_padding_interval_ms));
+
+        // Disabled tuning never triggers or schedules keepalive.
+        assert!(!should_send_bwe_keepalive(&classic, Some(t0), None, t0 + interval * 4));
+        assert_eq!(next_bwe_keepalive_at(&classic, Some(t0), None), None);
+
+        // Zero interval never triggers or spins.
+        let zero_interval = LiveScreenShareRtcTuning {
+            bwe_silence_padding_enabled: true,
+            bwe_silence_padding_interval_ms: 0,
+            ..live
+        };
+        assert!(!should_send_bwe_keepalive(
+            &zero_interval,
+            Some(t0),
+            None,
+            t0 + interval
+        ));
+        assert_eq!(next_bwe_keepalive_at(&zero_interval, Some(t0), None), None);
+
+        // Before any video frame is transmitted, silence keepalive stays dormant.
+        assert!(!should_send_bwe_keepalive(&live, None, None, t0 + interval));
+        assert_eq!(next_bwe_keepalive_at(&live, None, None), None);
+
+        // Video frame sent at t0: should NOT trigger before interval elapses.
+        assert!(!should_send_bwe_keepalive(
+            &live,
+            Some(t0),
+            None,
+            t0 + interval - Duration::from_millis(1)
+        ));
+        assert_eq!(next_bwe_keepalive_at(&live, Some(t0), None), Some(t0 + interval));
+
+        // Exact boundary triggers keepalive.
+        let ka1 = t0 + interval;
+        assert!(should_send_bwe_keepalive(&live, Some(t0), None, ka1));
+
+        // Immediately after firing, must not fire again until another full interval.
+        assert!(!should_send_bwe_keepalive(&live, Some(t0), Some(ka1), ka1));
+        assert!(!should_send_bwe_keepalive(
+            &live,
+            Some(t0),
+            Some(ka1),
+            ka1 + interval - Duration::from_millis(1)
+        ));
+        assert_eq!(next_bwe_keepalive_at(&live, Some(t0), Some(ka1)), Some(ka1 + interval));
+        assert!(should_send_bwe_keepalive(&live, Some(t0), Some(ka1), ka1 + interval));
+
+        // A fresh video frame resets the silence window relative to the new frame.
+        let v2 = ka1 + Duration::from_millis(100);
+        assert!(!should_send_bwe_keepalive(&live, Some(v2), Some(ka1), ka1 + interval));
+        assert_eq!(next_bwe_keepalive_at(&live, Some(v2), Some(ka1)), Some(v2 + interval));
+        assert!(should_send_bwe_keepalive(&live, Some(v2), Some(ka1), v2 + interval));
+
+        // Exercise live str0m BWE silence-padding configure & clear transitions.
+        let mut now = Instant::now();
+        let client_addr: SocketAddr = "127.0.0.1:41041".parse().unwrap();
+        let host_addr: SocketAddr = "127.0.0.1:41042".parse().unwrap();
+        let provider = Arc::new(str0m_rust_crypto::default_provider());
+        let mut client = Rtc::builder()
+            .set_crypto_provider(Arc::clone(&provider))
+            .clear_codecs()
+            .enable_h264(true)
+            .enable_bwe(Some(Bitrate::mbps(8)))
+            .build(now);
+        let mut host = Rtc::builder()
+            .set_crypto_provider(provider)
+            .clear_codecs()
+            .enable_h264(true)
+            .enable_bwe(Some(Bitrate::mbps(8)))
+            .build(now);
+        client.add_local_candidate(Candidate::host(client_addr, "udp").unwrap());
+        host.add_local_candidate(Candidate::host(host_addr, "udp").unwrap());
+
+        let mut change = client.sdp_api();
+        let _vid = change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        let answer = host.sdp_api().accept_offer(offer).unwrap();
+        client.sdp_api().accept_answer(pending, answer).unwrap();
+
+        let mut v_mid = None;
+        let mut connected = false;
+        for _ in 0..40 {
+            now += Duration::from_millis(25);
+            let _ = host.handle_input(Input::Timeout(now));
+            let _ = client.handle_input(Input::Timeout(now));
+            let (he, _, _) = drive_in_memory_rtc_pair(&mut host, &mut client, host_addr, client_addr, now, None);
+            for e in he {
+                match e {
+                    Event::Connected => connected = true,
+                    Event::MediaAdded(ma) if ma.kind == MediaKind::Video => v_mid = Some(ma.mid),
+                    _ => {}
+                }
+            }
+            if connected && v_mid.is_some() {
+                break;
+            }
+        }
+        assert!(connected);
+        let v_mid = v_mid.unwrap();
+        let (v_pt, _) = select_video_pt(&mut host, v_mid, false).unwrap();
+
+        let idr: [u8; 24] = [
+            0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f, 0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x38, 0x80, 0x00, 0x00,
+            0x00, 0x01, 0x65, 0x88, 0x84, 0x21,
+        ];
+        host.writer(v_mid)
+            .unwrap()
+            .write(v_pt, now, MediaTime::from_90khz(0), idr.as_slice())
+            .unwrap();
+        let cfg = RtcPeerConfig {
+            live_tuning: live,
+            ..RtcPeerConfig::default()
+        };
+        let bwe_dec = BweController::new(cfg.bwe_config.clone()).current_decision();
+
+        apply_bwe_silence_keepalive(&mut host, &cfg, &bwe_dec);
+        let mut keepalive_pkts = 0usize;
+        for _ in 0..10 {
+            now += Duration::from_millis(20);
+            let _ = host.handle_input(Input::Timeout(now));
+            let _ = client.handle_input(Input::Timeout(now));
+            let (_, _, pkts) = drive_in_memory_rtc_pair(&mut host, &mut client, host_addr, client_addr, now, None);
+            keepalive_pkts += pkts;
+        }
+        assert!(keepalive_pkts > 0, "silence BWE keepalive should emit packets");
+        clear_bwe_silence_padding(&mut host, &cfg, &bwe_dec);
+    }
+
+    #[test]
+    fn outbound_h264_sei_injection_path_and_str0m_rtp_round_trip() {
+        use crate::sei::extract_sei_from_annexb;
+
+        let mut idr = vec![0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f];
+        idr.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x38, 0x80]);
+        idr.extend_from_slice(&[0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21]);
+        idr.resize(4096, 0x55);
+
+        // Anchor with embedded 00 00 00 / 00 00 01 / 00 00 02 / 00 00 03 patterns
+        let anchor = SeiFrameAnchor {
+            frame_seq: 0x0000_0000,
+            capture_ts_us: 0x0300_0002_0000_0100,
+            geometry_epoch: 0x0100_0000,
+            display_id: 0x0200_0000,
+            cursor_nx_q16: 32_768,
+            cursor_ny_q16: 16_384,
+            flags: 0x07,
+        };
+
+        let classic = LiveScreenShareRtcTuning::default();
+        let live = LiveScreenShareRtcTuning::live_default();
+
+        // 1. Classic tuning (inject_frame_anchor_sei = false) leaves payload borrowed & unmodified.
+        let classic_out = prepare_outbound_video_payload(EncodedCodec::H264AnnexB, &idr, Some(&anchor), &classic);
+        assert!(matches!(classic_out, Cow::Borrowed(_)));
+        assert_eq!(extract_sei_from_annexb(classic_out.as_ref()), None);
+
+        // 2. Live tuning without an anchor leaves payload borrowed & unmodified.
+        let no_anchor_out = prepare_outbound_video_payload(EncodedCodec::H264AnnexB, &idr, None, &live);
+        assert!(matches!(no_anchor_out, Cow::Borrowed(_)));
+
+        // 3. HEVC frames are never modified with H.264 SEI NALs.
+        let hevc_out = prepare_outbound_video_payload(EncodedCodec::HevcAnnexB, &idr, Some(&anchor), &live);
+        assert!(matches!(hevc_out, Cow::Borrowed(_)));
+
+        // 4. Live tuning + H.264 + anchor injects SEI and round-trips through real str0m H.264 RTP!
+        let live_out = prepare_outbound_video_payload(EncodedCodec::H264AnnexB, &idr, Some(&anchor), &live);
+        assert!(matches!(live_out, Cow::Owned(_)));
+        assert_eq!(extract_sei_from_annexb(live_out.as_ref()), Some(anchor));
+
+        let mut now = Instant::now();
+        let client_addr: SocketAddr = "127.0.0.1:41051".parse().unwrap();
+        let host_addr: SocketAddr = "127.0.0.1:41052".parse().unwrap();
+        let provider = Arc::new(str0m_rust_crypto::default_provider());
+        let mut client = Rtc::builder()
+            .set_crypto_provider(Arc::clone(&provider))
+            .clear_codecs()
+            .enable_h264(true)
+            .build(now);
+        let mut host = Rtc::builder()
+            .set_crypto_provider(provider)
+            .clear_codecs()
+            .enable_h264(true)
+            .build(now);
+
+        client.add_local_candidate(Candidate::host(client_addr, "udp").unwrap());
+        host.add_local_candidate(Candidate::host(host_addr, "udp").unwrap());
+
+        let mut change = client.sdp_api();
+        let _vid = change.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
+        let (offer, pending) = change.apply().unwrap();
+        let answer = host.sdp_api().accept_offer(offer).unwrap();
+        client.sdp_api().accept_answer(pending, answer).unwrap();
+
+        let mut v_mid = None;
+        let mut connected = false;
+        for _ in 0..40 {
+            now += Duration::from_millis(25);
+            let _ = host.handle_input(Input::Timeout(now));
+            let _ = client.handle_input(Input::Timeout(now));
+            let (he, _, _) = drive_in_memory_rtc_pair(&mut host, &mut client, host_addr, client_addr, now, None);
+            for e in he {
+                match e {
+                    Event::Connected => connected = true,
+                    Event::MediaAdded(ma) if ma.kind == MediaKind::Video => v_mid = Some(ma.mid),
+                    _ => {}
+                }
+            }
+            if connected && v_mid.is_some() {
+                break;
+            }
+        }
+        assert!(connected);
+        let v_mid = v_mid.unwrap();
+        let (v_pt, _) = select_video_pt(&mut host, v_mid, false).unwrap();
+
+        host.writer(v_mid)
+            .unwrap()
+            .write(v_pt, now, MediaTime::from_90khz(0), live_out.as_ref())
+            .expect("write H.264 frame with injected SEI");
+
+        let mut recovered_anchor = None;
+        for _ in 0..30 {
+            now += Duration::from_millis(10);
+            let _ = host.handle_input(Input::Timeout(now));
+            let _ = client.handle_input(Input::Timeout(now));
+            let (_, ce, _) = drive_in_memory_rtc_pair(&mut host, &mut client, host_addr, client_addr, now, None);
+            for e in ce {
+                if let Event::MediaData(md) = e {
+                    if md.params.spec().codec == Codec::H264 {
+                        if let Some(decoded) = extract_sei_from_annexb(&md.data) {
+                            recovered_anchor = Some(decoded);
+                        }
+                    }
+                }
+            }
+            if recovered_anchor.is_some() {
+                break;
+            }
+        }
+        assert_eq!(
+            recovered_anchor,
+            Some(anchor),
+            "receiver must recover exact SeiFrameAnchor after str0m H.264 RTP packetization/depacketization"
         );
     }
 }

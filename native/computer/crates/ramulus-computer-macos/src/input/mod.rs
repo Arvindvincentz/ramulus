@@ -14,6 +14,7 @@
 pub mod appkit_activation;
 pub mod ax_actions;
 pub mod electron_drag;
+pub mod global_safety_macos;
 pub mod hover;
 pub mod input_source;
 pub mod interactive;
@@ -23,6 +24,7 @@ pub mod pointer_toolkit;
 pub mod skylight;
 
 pub use ax_actions::perform_ax_action;
+pub use global_safety_macos::{stamp_ramulus_inject_tag, GlobalSafetyTap};
 pub use interactive::{
     GesturePhase, InteractiveDeliveryMode, InteractiveInputBatch, InteractiveInputConfig, InteractiveInputError,
     InteractiveInputEvent, InteractiveInputReceipt, InteractiveInputSession, KeyState, Modifier, PointerButton,

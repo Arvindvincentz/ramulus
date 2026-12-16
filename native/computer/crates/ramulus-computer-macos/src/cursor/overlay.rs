@@ -275,13 +275,11 @@ fn finite_position(pos: (f64, f64)) -> bool {
 
 fn cursor_may_paint(state: &RenderState) -> bool {
     state.core.cfg.enabled
-        && state.core.visible
-        && state.core.placed
-        && state.core.idle_alpha > 0.0
-        && finite_position(state.core.pos)
+        && ((state.core.visible && state.core.placed && state.core.idle_alpha > 0.0 && finite_position(state.core.pos))
+            || state.core.annotations.has_active())
 }
 
-/// Paint cursor art into a display tile at a global top-left origin.
+/// Paint live annotations and cursor art into a display tile at a global top-left origin.
 /// Only the display containing the anchor paints the session badge.
 fn paint_surface<'a>(
     pm: &mut tiny_skia::Pixmap,
@@ -291,6 +289,21 @@ fn paint_surface<'a>(
     frame: ScreenFrame,
 ) {
     for rs in cursors {
+        if rs.core.pinned_target_off_workspace {
+            continue;
+        }
+        if rs.core.cfg.enabled && rs.core.annotations.has_active() {
+            let snapshot = rs.core.annotations.snapshot();
+            if !snapshot.is_empty() {
+                ramulus_computer_overlay::paint_annotations(
+                    pm,
+                    &snapshot,
+                    frame.width as f32,
+                    frame.height as f32,
+                    backing_scale,
+                );
+            }
+        }
         if !finite_position(rs.core.pos) {
             continue;
         }
@@ -343,7 +356,13 @@ fn cursor_paint_bounds<'a>(
     let scale = geometry.scale.max(1.0);
     for rs in cursors {
         let core = &rs.core;
-        if !finite_position(core.pos) || !core.is_revealed() || core.pinned_target_off_workspace {
+        if core.pinned_target_off_workspace {
+            continue;
+        }
+        if core.cfg.enabled && core.annotations.has_active() {
+            add([ox, oy, ox + w, oy + h]);
+        }
+        if !finite_position(core.pos) || !core.is_revealed() {
             continue;
         }
         if core
@@ -595,6 +614,128 @@ fn try_send_command(key: CursorKey, cmd: OverlayCommand) -> bool {
 /// seeded `"default"` cursor (the anonymous / one-shot identity).
 pub fn send_command_default(cmd: OverlayCommand) {
     send_command("default".to_owned(), cmd);
+}
+
+/// Upsert live desktop overlay annotations for `session_id`.
+///
+/// Bypasses `overlay_suppressed` so Guide-mode annotations still paint on the
+/// click-through capture-excluded desktop overlay even when the human drives
+/// the host cursor. Returns the number of accepted annotations.
+pub fn upsert_annotations(
+    session_id: String,
+    geometry_epoch: u32,
+    items: Vec<ramulus_computer_overlay::LiveAnnotation>,
+    replace: bool,
+) -> usize {
+    let key = if session_id.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        session_id
+    };
+    let accepted = items
+        .iter()
+        .filter(|a| !a.id.trim().is_empty() && a.nx.is_finite() && a.ny.is_finite())
+        .count();
+
+    if let Some(tx) = CMD_TX.get() {
+        if replace {
+            let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
+                key: key.clone(),
+                cmd: OverlayCommand::ClearAnnotations {
+                    session_id: key.clone(),
+                    ids: None,
+                },
+            }));
+        }
+        let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
+            key: key.clone(),
+            cmd: OverlayCommand::UpsertAnnotations {
+                session_id: key,
+                geometry_epoch,
+                items,
+            },
+        }));
+        return accepted;
+    }
+
+    if let Ok(mut guard) = RENDER.lock() {
+        if let Some(map) = guard.as_mut() {
+            if replace {
+                let _ = apply_msg(
+                    map,
+                    OverlayMsg::Cmd(KeyedOverlayCommand {
+                        key: key.clone(),
+                        cmd: OverlayCommand::ClearAnnotations {
+                            session_id: key.clone(),
+                            ids: None,
+                        },
+                    }),
+                );
+            }
+            let _ = apply_msg(
+                map,
+                OverlayMsg::Cmd(KeyedOverlayCommand {
+                    key: key.clone(),
+                    cmd: OverlayCommand::UpsertAnnotations {
+                        session_id: key.clone(),
+                        geometry_epoch,
+                        items,
+                    },
+                }),
+            );
+            return map
+                .cursors
+                .get(&key)
+                .map(|rs| rs.core.annotations.snapshot_for_session(&key).len())
+                .unwrap_or(accepted);
+        }
+    }
+    accepted
+}
+
+/// Clear live desktop overlay annotations for `session_id` (all if `ids` is `None`).
+/// Returns the number of cleared annotations known to the overlay state.
+pub fn clear_annotations(session_id: String, ids: Option<Vec<String>>) -> usize {
+    let key = if session_id.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        session_id
+    };
+
+    let existing_count = RENDER
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            let map = guard.as_ref()?;
+            let rs = map.cursors.get(&key)?;
+            let snap = rs.core.annotations.snapshot_for_session(&key);
+            Some(match &ids {
+                None => snap.len(),
+                Some(filter) => snap.iter().filter(|a| filter.contains(&a.annotation.id)).count(),
+            })
+        })
+        .unwrap_or(0);
+
+    if let Some(tx) = CMD_TX.get() {
+        let _ = tx.try_send(OverlayMsg::Cmd(KeyedOverlayCommand {
+            key: key.clone(),
+            cmd: OverlayCommand::ClearAnnotations { session_id: key, ids },
+        }));
+        return existing_count;
+    }
+
+    if let Ok(mut guard) = RENDER.lock() {
+        if let Some(map) = guard.as_mut() {
+            let _ = apply_msg(
+                map,
+                OverlayMsg::Cmd(KeyedOverlayCommand {
+                    key: key.clone(),
+                    cmd: OverlayCommand::ClearAnnotations { session_id: key, ids },
+                }),
+            );
+        }
+    }
+    existing_count
 }
 
 /// Truthful render acknowledgement for lifecycle inspection. This never falls
@@ -1387,11 +1528,12 @@ fn hardware_cursor_position() -> Option<(f64, f64)> {
 
 fn cursor_is_externally_visible(state: &RenderState) -> bool {
     state.core.cfg.enabled
-        && state.core.visible
-        && state.core.placed
         && !state.core.pinned_target_off_workspace
-        && finite_position(state.core.pos)
-        && state.core.idle_alpha >= 0.004
+        && ((state.core.visible
+            && state.core.placed
+            && finite_position(state.core.pos)
+            && state.core.idle_alpha >= 0.004)
+            || state.core.annotations.has_active())
 }
 
 /// Place `tile` on the tile `CALayer` via `dispatch_async(main_queue, ...)`;
@@ -2536,5 +2678,80 @@ mod tests {
             rxb.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
+    }
+
+    #[test]
+    fn live_annotations_paint_through_macos_tile_pipeline_and_clear() {
+        use ramulus_computer_overlay::{LiveAnnotation, LiveAnnotationKind};
+
+        let mut map = empty_map();
+        let items = vec![
+            LiveAnnotation {
+                id: "guide-circle".to_owned(),
+                kind: LiveAnnotationKind::Circle,
+                nx: 0.35,
+                ny: 0.40,
+                nw: Some(0.10),
+                nh: Some(0.10),
+                to_nx: None,
+                to_ny: None,
+                label: Some("Click here".to_owned()),
+                color: Some("#FF6B35".to_owned()),
+                ttl_ms: Some(10_000),
+                confirm_timeout_ms: None,
+                geometry_epoch: 3,
+            },
+            LiveAnnotation {
+                id: "guide-confirm".to_owned(),
+                kind: LiveAnnotationKind::ConfirmRing,
+                nx: 0.65,
+                ny: 0.55,
+                nw: Some(0.08),
+                nh: Some(0.08),
+                to_nx: None,
+                to_ny: None,
+                label: None,
+                color: Some("#33CC99".to_owned()),
+                ttl_ms: Some(10_000),
+                confirm_timeout_ms: Some(1_500),
+                geometry_epoch: 3,
+            },
+        ];
+
+        // Even with no cursor placed yet (Guide mode), upserting annotations
+        // produces a visible tile with painted pixels and keeps frame ticks alive.
+        apply_msg(
+            &mut map,
+            OverlayMsg::Cmd(KeyedOverlayCommand {
+                key: "guide-sess".to_owned(),
+                cmd: OverlayCommand::UpsertAnnotations {
+                    session_id: "guide-sess".to_owned(),
+                    geometry_epoch: 3,
+                    items,
+                },
+            }),
+        );
+        assert!(map.needs_frame_tick());
+        let tile = paint_tile(&map).expect("active annotations should produce a display tile");
+        assert!(
+            tiles_have_pixels(&[Some(tile)]),
+            "painted annotation tile must contain non-transparent pixels"
+        );
+
+        // Clearing annotations removes the pixels and parks the overlay.
+        apply_msg(
+            &mut map,
+            OverlayMsg::Cmd(KeyedOverlayCommand {
+                key: "guide-sess".to_owned(),
+                cmd: OverlayCommand::ClearAnnotations {
+                    session_id: "guide-sess".to_owned(),
+                    ids: None,
+                },
+            }),
+        );
+        assert!(
+            paint_tile(&map).is_none(),
+            "cleared annotations with no cursor should produce no tile"
+        );
     }
 }

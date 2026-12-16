@@ -105,6 +105,7 @@ export interface ForkDependencies {
     terminals?: readonly import("@ramulus/core").TerminalInfo[];
     browserReady?: boolean;
     computerReady?: boolean;
+    computerLiveReady?: boolean;
   };
   now?: () => number;
 }

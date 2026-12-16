@@ -861,7 +861,7 @@ pub fn screenshot_window_bytes(window_id: u32) -> anyhow::Result<Vec<u8>> {
 pub fn screenshot_window_image(window_id: u32) -> anyhow::Result<CapturedImage> {
     refuse_without_direct_capture_consent()?;
     let off_space = crate::windows::window_on_current_space_by_id(window_id) == Some(false);
-    capture_window_with_space_route(
+    let img = capture_window_with_space_route(
         window_id,
         off_space,
         |id| {
@@ -870,7 +870,94 @@ pub fn screenshot_window_image(window_id: u32) -> anyhow::Result<CapturedImage> 
             })
         },
         screenshot_window_bytes_skylight,
-    )
+    )?;
+    apply_blackout_to_window_image(window_id, img)
+}
+
+fn apply_blackout_to_window_image(window_id: u32, img: CapturedImage) -> anyhow::Result<CapturedImage> {
+    let cfg = crate::stream_source::global_blackout_masker().config();
+    if !cfg.should_mask_pixels() {
+        return Ok(img);
+    }
+    let target_blocked = !cfg.blocked_apps.is_empty()
+        && crate::windows::describe_window(window_id).is_some_and(|desc| cfg.matches_app(&desc.app_name));
+    if !target_blocked && cfg.custom_rects.is_empty() {
+        return Ok(img);
+    }
+    let mut frame = match img {
+        CapturedImage::Rgba(f) => f,
+        CapturedImage::Png(bytes) => {
+            let decoded = image::load_from_memory(&bytes)?.to_rgba8();
+            RgbaFrame {
+                width: decoded.width(),
+                height: decoded.height(),
+                rgba: decoded.into_raw(),
+            }
+        }
+    };
+    let mut regions = cfg.resolve_custom_regions(frame.width, frame.height, None);
+    if target_blocked {
+        regions.push(ramulus_computer_core::blackout::BlackoutRegion::new(
+            0,
+            0,
+            frame.width,
+            frame.height,
+            Some("blocked_app".to_owned()),
+        ));
+    }
+    if !regions.is_empty() {
+        let stride = (frame.width as usize).saturating_mul(4);
+        ramulus_computer_core::blackout::mask_rgba_in_place(
+            &mut frame.rgba,
+            frame.width,
+            frame.height,
+            stride,
+            &regions,
+        );
+    }
+    Ok(CapturedImage::Rgba(frame))
+}
+
+fn apply_blackout_to_display_png(
+    png_bytes: Vec<u8>,
+    display_id: u32,
+    display_rect: (f64, f64, f64, f64),
+) -> anyhow::Result<Vec<u8>> {
+    let cfg = crate::stream_source::global_blackout_masker().config();
+    if !cfg.should_mask_pixels() {
+        return Ok(png_bytes);
+    }
+    let has_mask_only_apps =
+        cfg.mode == ramulus_computer_core::blackout::BlackoutMode::MaskOnly && !cfg.blocked_apps.is_empty();
+    if cfg.custom_rects.is_empty() && !has_mask_only_apps {
+        return Ok(png_bytes);
+    }
+    let decoded = image::load_from_memory(&png_bytes)?.to_rgba8();
+    let (width, height) = (decoded.width(), decoded.height());
+    let mut regions = cfg.resolve_custom_regions(width, height, Some(display_id));
+    if has_mask_only_apps {
+        let own_pid = std::process::id() as i32;
+        for w in crate::windows::visible_windows_without_spaces() {
+            if w.pid != own_pid && cfg.matches_app(&w.app_name) {
+                if let Some(reg) = crate::stream_source::project_logical_rect_to_pixels(
+                    (w.bounds.x, w.bounds.y, w.bounds.width, w.bounds.height),
+                    display_rect,
+                    width,
+                    height,
+                    Some("blocked_app".to_owned()),
+                ) {
+                    regions.push(reg);
+                }
+            }
+        }
+    }
+    if regions.is_empty() {
+        return Ok(png_bytes);
+    }
+    let mut rgba = decoded.into_raw();
+    let stride = (width as usize).saturating_mul(4);
+    ramulus_computer_core::blackout::mask_rgba_in_place(&mut rgba, width, height, stride, &regions);
+    CapturedImage::Rgba(RgbaFrame { width, height, rgba }).into_png()
 }
 
 /// Route a window capture by Space.
@@ -1201,30 +1288,47 @@ fn screenshot_display_sck(target_display_id: Option<u32>, excluded_window_id: Op
         .into_iter()
         .find(|display| display.display_id() == display_id)
         .ok_or_else(|| anyhow::anyhow!("ScreenCaptureKit does not list display {display_id}"))?;
-    let overlay = excluded_window_id
-        .map(|window_id| {
-            content
-                .windows()
-                .into_iter()
-                .find(|window| window.window_id() == window_id)
-                .ok_or_else(|| anyhow::anyhow!("ScreenCaptureKit does not list the overlay window {window_id}"))
-        })
-        .transpose()?;
+    let windows = content.windows();
+    let blackout_cfg = crate::stream_source::global_blackout_masker().config();
+    let exclude_blocked_apps = blackout_cfg.should_exclude_capture() && !blackout_cfg.blocked_apps.is_empty();
+
+    let mut excluded_windows = Vec::new();
+    if let Some(window_id) = excluded_window_id {
+        let overlay = windows
+            .iter()
+            .find(|window| window.window_id() == window_id)
+            .ok_or_else(|| anyhow::anyhow!("ScreenCaptureKit does not list the overlay window {window_id}"))?;
+        excluded_windows.push(overlay);
+    }
+    if exclude_blocked_apps {
+        for window in &windows {
+            if excluded_window_id == Some(window.window_id()) {
+                continue;
+            }
+            if let Some(app) = window.owning_application() {
+                if blackout_cfg.matches_app(&app.application_name())
+                    || blackout_cfg.matches_app(&app.bundle_identifier())
+                {
+                    excluded_windows.push(window);
+                }
+            }
+        }
+    }
 
     let mut filter = SCContentFilter::create()
         .with_display(&display)
-        .with_excluding_windows(&overlay.iter().collect::<Vec<_>>())
+        .with_excluding_windows(&excluded_windows)
         .build();
     // `screencapture` includes the menu bar; keep the same image.
     filter.set_include_menu_bar(true);
 
     let scale = f64::from(filter.point_pixel_scale());
     let rect = filter.content_rect();
+    let df = display.frame();
     let (width_pts, height_pts) = if content_rect_usable(rect) {
         (rect.size.width, rect.size.height)
     } else {
-        let frame = display.frame();
-        (frame.size.width, frame.size.height)
+        (df.size.width, df.size.height)
     };
     let config = SCStreamConfiguration::new()
         .with_width(rounded_pixel_dim(width_pts * scale, "width")?)
@@ -1234,7 +1338,12 @@ fn screenshot_display_sck(target_display_id: Option<u32>, excluded_window_id: Op
 
     let image = SCScreenshotManager::capture_image(&filter, &config)
         .map_err(|e| anyhow::anyhow!("SCScreenshotManager::capture_image failed: {e}"))?;
-    cgimage_to_png(&image, "main display")
+    let png = cgimage_to_png(&image, "main display")?;
+    apply_blackout_to_display_png(
+        png,
+        display_id,
+        (df.origin.x, df.origin.y, df.size.width, df.size.height),
+    )
 }
 
 /// Skip an implicit capture that would make macOS show its one-time

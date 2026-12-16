@@ -84,15 +84,27 @@ pub struct DaemonMediaCapabilities {
     pub relay_mux: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonCapabilities {
     #[serde(default)]
     pub targeted_recording: bool,
+    #[serde(default)]
     pub pointer_shape: bool,
+    #[serde(default)]
     pub background_input: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<DaemonMediaCapabilities>,
+    #[serde(default)]
+    pub blackout_zones: bool,
+    #[serde(default)]
+    pub live_annotations: bool,
+    #[serde(default)]
+    pub global_kill_switch: bool,
+    #[serde(default)]
+    pub ai_vision_tap: bool,
+    #[serde(default)]
+    pub ax_prune_v2: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -329,6 +341,33 @@ impl RpcError {
             })),
         }
     }
+
+    pub fn stale_frame_nack(nack: &crate::ai_vision::StaleFrameNack) -> Self {
+        Self {
+            code: -32009,
+            message: nack.to_string(),
+            data: Some(json!({
+                "code": "stale_frame_nack",
+                "observedFrameSeq": nack.observed_frame_seq,
+                "latestFrameSeq": nack.latest_frame_seq,
+                "expectedGeometryEpoch": nack.expected_geometry_epoch,
+                "currentGeometryEpoch": nack.current_geometry_epoch,
+                "reason": nack.reason,
+            })),
+        }
+    }
+
+    pub fn password_field_blocked(reason: impl Into<String>) -> Self {
+        let reason_str = reason.into();
+        Self {
+            code: -32010,
+            message: format!("password_field_blocked: {reason_str}"),
+            data: Some(json!({
+                "code": "password_field_blocked",
+                "reason": reason_str,
+            })),
+        }
+    }
 }
 
 // ── Backend Trait (implemented by `ramulus-computer` daemon) ─────────────────
@@ -426,6 +465,24 @@ pub trait IpcV2Backend: Send + Sync {
     }
     async fn media_relay_status(&self, _params: Value) -> Result<Value, RpcError> {
         Err(RpcError::method_not_found("media.relay.status"))
+    }
+
+    // ── Dual-Mode Live Privacy, Overlay Annotations, AI Vision & Atomic Observe ──
+
+    async fn privacy_blackout_sync(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("privacy.blackout.sync"))
+    }
+    async fn overlay_annotations_upsert(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("overlay.annotations.upsert"))
+    }
+    async fn overlay_annotations_clear(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("overlay.annotations.clear"))
+    }
+    async fn ai_vision_frame(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("ai.vision.frame"))
+    }
+    async fn live_act_and_observe(&self, _params: Value) -> Result<Value, RpcError> {
+        Err(RpcError::method_not_found("live.act_and_observe"))
     }
 }
 
@@ -1136,6 +1193,9 @@ impl IpcV2Server {
                 Ok(json!({ "closed": closed }))
             }
             "input.pointer" => {
+                if has_live_observe_envelope(&params) {
+                    return self.backend.live_act_and_observe(params).await;
+                }
                 let pointer: InputPointerParams = serde_json::from_value(params)
                     .map_err(|e| RpcError::invalid_params(format!("invalid input.pointer params: {e}")))?;
                 let queue_key = pointer
@@ -1147,6 +1207,9 @@ impl IpcV2Server {
                     .await
             }
             "input.key" => {
+                if has_live_observe_envelope(&params) {
+                    return self.backend.live_act_and_observe(params).await;
+                }
                 let key_params: InputKeyParams = serde_json::from_value(params)
                     .map_err(|e| RpcError::invalid_params(format!("invalid input.key params: {e}")))?;
                 let queue_key = key_params
@@ -1158,6 +1221,9 @@ impl IpcV2Server {
                     .await
             }
             "input.text" => {
+                if has_live_observe_envelope(&params) {
+                    return self.backend.live_act_and_observe(params).await;
+                }
                 let text_params: InputTextParams = serde_json::from_value(params)
                     .map_err(|e| RpcError::invalid_params(format!("invalid input.text params: {e}")))?;
                 let queue_key = text_params
@@ -1211,9 +1277,26 @@ impl IpcV2Server {
             "media.lease.revoke" => self.backend.media_lease_revoke(params).await,
             "media.relay.configure" => self.backend.media_relay_configure(params).await,
             "media.relay.status" => self.backend.media_relay_status(params).await,
+            "privacy.blackout.sync" => self.backend.privacy_blackout_sync(params).await,
+            "overlay.annotations.upsert" => self.backend.overlay_annotations_upsert(params).await,
+            "overlay.annotations.clear" => self.backend.overlay_annotations_clear(params).await,
+            "ai.vision.frame" => self.backend.ai_vision_frame(params).await,
+            "live.act_and_observe" => self.backend.live_act_and_observe(params).await,
             _ => Err(RpcError::method_not_found(method)),
         }
     }
+}
+
+/// Returns true when an `input.{pointer,key,text}` RPC carries frame-anchor
+/// validation or post-action observation directives and should route through
+/// atomic `live_act_and_observe`.
+fn has_live_observe_envelope(params: &Value) -> bool {
+    params.get("observedFrameSeq").is_some()
+        || params.get("observed_frame_seq").is_some()
+        || params.get("expectedGeometryEpoch").is_some()
+        || params.get("expected_geometry_epoch").is_some()
+        || params.get("observeAfter").is_some()
+        || params.get("observe_after").is_some()
 }
 
 /// Apply Host-pushed `daemon.configure` settings into in-memory core stores
@@ -1702,6 +1785,7 @@ mod tests {
                     pointer_shape: true,
                     background_input: true,
                     media: None,
+                    ..DaemonCapabilities::default()
                 },
             }
         }
@@ -2146,6 +2230,7 @@ mod tests {
                         pointer_shape: true,
                         background_input: true,
                         media: None,
+                        ..DaemonCapabilities::default()
                     },
                 }
             }

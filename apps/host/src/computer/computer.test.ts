@@ -13,6 +13,7 @@ import {
   COMPUTER_STREAM_PACKET_MEDIA,
   COMPUTER_WS_FLOW_PROTOCOL,
   Command,
+  ComputerRoutes,
   type ComputerSession,
   ComputerSettings,
   type ComputerTarget,
@@ -32,6 +33,7 @@ import type { HostConfig } from "../config.ts";
 import { createHost, type HostInstance } from "../host.ts";
 import { attachServerUpgrade, createApp } from "../server.ts";
 import { encodeControlRpcFrame, PersistentIpcClient } from "./ipc-client.ts";
+import { ComputerLoopTelemetryStore } from "./telemetry.ts";
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -2279,5 +2281,431 @@ describe("ComputerCoordinator, MediaBroker & HTTP/WS/WebRTC", () => {
         ),
       ).toBe(true),
     );
+  });
+
+  it("enforces dual-gate Live mode, annotations, mode transfers, barge-in, observeAfter, AI frame, blackout sync, and rolling JSONL telemetry", async () => {
+    let supportAiFrameRpc = true;
+    const daemon = await startFakeDaemon({
+      onRpc: (method, params) => {
+        if (method === "privacy.blackout.sync") return { ok: true };
+        if (method === "overlay.annotations.upsert") {
+          const anns = Array.isArray(params.annotations) ? params.annotations : [];
+          return { ok: true, count: anns.length, geometryEpoch: 1 };
+        }
+        if (method === "overlay.annotations.clear") return { ok: true, cleared: 1 };
+        if (method === "ai.vision.frame") {
+          if (!supportAiFrameRpc) {
+            throw Object.assign(new Error("Method not found"), { code: -32601 });
+          }
+          return {
+            frameBase64: "MASKED_JPEG_B64",
+            mimeType: "image/jpeg",
+            width: 1024,
+            height: 640,
+            anchor: { frameSeq: 7, captureTsUs: 77_000, geometryEpoch: 1, displayId: null },
+          };
+        }
+        if (method === "agent.tool" && params.name === "get_window_state") {
+          return {
+            isError: false,
+            content: [],
+            structuredContent: {
+              geometryEpoch: 1,
+              revision: 2,
+              elements: [{ token: "el_1", role: "AXButton", title: "Submit" }],
+              diff: { added: ["el_1"] },
+              screenshot_b64: "FALLBACK_JPEG_B64",
+              screenshot_mime_type: "image/jpeg",
+              screenshot_width: 800,
+              screenshot_height: 600,
+            },
+          };
+        }
+        if (method === "agent.tool" && params.name === "click") {
+          return {
+            isError: false,
+            content: [],
+            structuredContent: { effect: "confirmed", geometryEpoch: 1, route: "ax" },
+          };
+        }
+        if (method === "input.pointer") {
+          return { effect: "confirmed" };
+        }
+        return undefined;
+      },
+    });
+    const { host, origin, stop } = await startHostServer(daemon);
+    cleanup.push(stop);
+
+    const operatorHeaders = {
+      authorization: `Ramulus-Host ${host.token}`,
+      "content-type": "application/json",
+    };
+    const { agent, principal } = createAgentSession(host);
+    const agentToken = host.agentAccess.issueSessionToken(agent.id)!;
+    const agentHeaders = {
+      authorization: `Ramulus-Agent ${agentToken}`,
+      "content-type": "application/json",
+    };
+
+    // 1. Default live.enabled === false -> no "computer:live" tag, live open & annotations fail with 403 computer_live_disabled
+    expect(host.computer.capacityTags()).toContain("computer:ready");
+    expect(host.computer.capacityTags()).not.toContain("computer:live");
+
+    const deniedLiveOpen = await fetch(`${origin}${ComputerRoutes.sessions}`, {
+      method: "POST",
+      headers: operatorHeaders,
+      body: JSON.stringify({ targetId: SAMPLE_TARGET.id, mode: "live" }),
+    });
+    expect(deniedLiveOpen.status).toBe(403);
+    expect(((await deniedLiveOpen.json()) as { error: { code: string } }).error.code).toBe("computer_live_disabled");
+
+    // Open a background session while live is disabled
+    const bgOpenRes = await fetch(`${origin}${ComputerRoutes.sessions}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ targetId: SAMPLE_TARGET.id, workspaceId: principal.workspaceId }),
+    });
+    expect(bgOpenRes.status).toBe(201);
+    const bgSess = (await bgOpenRes.json()) as ComputerSession;
+    expect(bgSess.mode).toBe("background");
+
+    const deniedUpgrade = await fetch(`${origin}${ComputerRoutes.modeTransfer(bgSess.id)}`, {
+      method: "POST",
+      headers: operatorHeaders,
+      body: JSON.stringify({ mode: "live" }),
+    });
+    expect(deniedUpgrade.status).toBe(403);
+    expect(((await deniedUpgrade.json()) as { error: { code: string } }).error.code).toBe("computer_live_disabled");
+
+    // 2. Enable live mode via human settings update -> capacityTags gains "computer:live" + privacy.blackout.sync IPC fires
+    const nextSettings = ComputerSettings.parse({
+      live: {
+        enabled: true,
+        defaultSubMode: "guide",
+        blackoutMode: "exclude_and_mask",
+        customRedactedRects: [{ id: "r1", displayId: null, nx: 0.1, ny: 0.1, nw: 0.2, nh: 0.2, label: "Secret" }],
+      },
+    });
+    const putSettingsRes = await fetch(`${origin}${ComputerRoutes.settings}`, {
+      method: "PUT",
+      headers: operatorHeaders,
+      body: JSON.stringify(nextSettings),
+    });
+    expect(putSettingsRes.status).toBe(200);
+    expect(host.computer.capacityTags()).toContain("computer:live");
+    await vi.waitFor(() => expect(daemon.rpcCalls.some((c) => c.method === "privacy.blackout.sync")).toBe(true));
+
+    // Agent cannot upgrade background -> live (human-only guard)
+    const agentUpgradeDenied = await fetch(`${origin}${ComputerRoutes.modeTransfer(bgSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ mode: "live" }),
+    });
+    expect(agentUpgradeDenied.status).toBe(403);
+    expect(((await agentUpgradeDenied.json()) as { error: { code: string } }).error.code).toBe("human_only");
+
+    // Human can upgrade background -> live (defaults to guide sub-mode)
+    const humanUpgradeRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(bgSess.id)}`, {
+      method: "POST",
+      headers: operatorHeaders,
+      body: JSON.stringify({ mode: "live" }),
+    });
+    expect(humanUpgradeRes.status).toBe(200);
+    const liveSess = (await humanUpgradeRes.json()) as ComputerSession;
+    expect(liveSess.mode).toBe("live");
+    expect(liveSess.liveSubMode).toBe("guide");
+
+    // 3. In guide sub-mode, agent can upsert/clear annotations, but direct act is blocked with live_guide_mode_only
+    const upsertAnnRes = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({
+        annotations: [
+          { id: "ann-1", kind: "circle", nx: 0.5, ny: 0.5, label: "Look here" },
+          { id: "ann-2", kind: "arrow", nx: 0.2, ny: 0.2, toNx: 0.5, toNy: 0.5 },
+        ],
+        replace: true,
+        expectedGeometryEpoch: 1,
+      }),
+    });
+    expect(upsertAnnRes.status).toBe(200);
+    expect(await upsertAnnRes.json()).toEqual({ ok: true, count: 2, geometryEpoch: 1 });
+    expect(daemon.rpcCalls.some((c) => c.method === "overlay.annotations.upsert")).toBe(true);
+
+    // Stale expectedGeometryEpoch on annotations -> 409 stale_frame_nack
+    const staleAnnRes = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({
+        annotations: [{ id: "ann-3", kind: "highlight", nx: 0.1, ny: 0.1 }],
+        expectedGeometryEpoch: 99,
+      }),
+    });
+    expect(staleAnnRes.status).toBe(409);
+    expect(((await staleAnnRes.json()) as { error: { code: string } }).error.code).toBe("stale_frame_nack");
+
+    // Clear one annotation, then clear remainder
+    const clearOneRes = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
+      method: "DELETE",
+      headers: agentHeaders,
+      body: JSON.stringify({ ids: ["ann-1"] }),
+    });
+    expect(clearOneRes.status).toBe(200);
+    expect(await clearOneRes.json()).toEqual({ ok: true, cleared: 1 });
+    const clearRestRes = await fetch(`${origin}${ComputerRoutes.annotations(liveSess.id)}`, {
+      method: "DELETE",
+      headers: agentHeaders,
+    });
+    expect(clearRestRes.status).toBe(200);
+    expect(await clearRestRes.json()).toEqual({ ok: true, cleared: 1 });
+
+    // Agent act in guide sub-mode rejected until switched to act sub-mode
+    const guideActDenied = await fetch(`${origin}${ComputerRoutes.act(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ token: "el_1", op: "click" }),
+    });
+    expect(guideActDenied.status).toBe(403);
+    expect(((await guideActDenied.json()) as { error: { code: string } }).error.code).toBe("live_guide_mode_only");
+
+    // 4. Switch live session guide -> act, execute act + input with observeAfter, verify inline observe & telemetry!
+    const toActRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ mode: "live", liveSubMode: "act" }),
+    });
+    expect(toActRes.status).toBe(200);
+    expect(((await toActRes.json()) as ComputerSession).liveSubMode).toBe("act");
+
+    const actObserveRes = await fetch(`${origin}${ComputerRoutes.act(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({
+        token: "el_1",
+        op: "click",
+        observedFrameSeq: 6,
+        expectedGeometryEpoch: 1,
+        observeAfter: { mode: "both", settleMs: 5, maxEdge: 1024 },
+      }),
+    });
+    expect(actObserveRes.status).toBe(200);
+    const actObserveBody = (await actObserveRes.json()) as {
+      status: string;
+      observe?: { frameBase64?: string; axDiff?: unknown; timingsUs?: Record<string, number>; frameSeq?: number };
+    };
+    expect(actObserveBody.status).toBe("confirmed");
+    expect(actObserveBody.observe?.frameBase64).toBe("FALLBACK_JPEG_B64");
+    expect(actObserveBody.observe?.axDiff).toEqual({ added: ["el_1"] });
+    expect(actObserveBody.observe?.timingsUs?.settleUs).toBeGreaterThanOrEqual(0);
+
+    // Input with stale expectedGeometryEpoch -> 409 stale_frame_nack
+    const staleInputRes = await fetch(`${origin}${ComputerRoutes.input(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({
+        action: { kind: "click", nx: 0.5, ny: 0.5, geometryEpoch: 1 },
+        expectedGeometryEpoch: 42,
+      }),
+    });
+    expect(staleInputRes.status).toBe(409);
+    expect(((await staleInputRes.json()) as { error: { code: string } }).error.code).toBe("stale_frame_nack");
+
+    // Valid input with observeAfter: "frame" -> uses ai.vision.frame
+    const inputObserveRes = await fetch(`${origin}${ComputerRoutes.input(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({
+        action: { kind: "click", nx: 0.5, ny: 0.5, geometryEpoch: 1 },
+        observedFrameSeq: 7,
+        expectedGeometryEpoch: 1,
+        observeAfter: { mode: "frame", maxEdge: 768 },
+      }),
+    });
+    expect(inputObserveRes.status).toBe(200);
+    const inputObserveBody = (await inputObserveRes.json()) as {
+      status: string;
+      observe?: { frameBase64?: string; frameSeq?: number; geometryEpoch?: number };
+    };
+    expect(inputObserveBody.status).toBe("confirmed");
+    expect(inputObserveBody.observe?.frameBase64).toBe("MASKED_JPEG_B64");
+    expect(inputObserveBody.observe?.frameSeq).toBe(7);
+
+    // 5. GET /ai-frame works with daemon IPC AND falls back gracefully when daemon lacks ai.vision.frame
+    const aiFrameRes = await fetch(`${origin}${ComputerRoutes.aiVisionFrame(liveSess.id)}?maxEdge=768`, {
+      headers: agentHeaders,
+    });
+    expect(aiFrameRes.status).toBe(200);
+    expect(await aiFrameRes.json()).toMatchObject({
+      frameBase64: "MASKED_JPEG_B64",
+      width: 1024,
+      anchor: { frameSeq: 7, geometryEpoch: 1 },
+    });
+
+    supportAiFrameRpc = false;
+    const aiFrameFallbackRes = await fetch(`${origin}${ComputerRoutes.aiVisionFrame(liveSess.id)}`, {
+      headers: agentHeaders,
+    });
+    expect(aiFrameFallbackRes.status).toBe(200);
+    expect(await aiFrameFallbackRes.json()).toMatchObject({
+      frameBase64: "FALLBACK_JPEG_B64",
+      width: 800,
+      anchor: { frameSeq: 8, geometryEpoch: 1 },
+    });
+
+    // 6. Barge-in pauses live session, marks preempted, and blocks agent actions until human resumes
+    const bargeRes = await fetch(`${origin}${ComputerRoutes.bargeIn(liveSess.id)}`, {
+      method: "POST",
+      headers: operatorHeaders,
+      body: JSON.stringify({ reason: "user_interrupted" }),
+    });
+    expect(bargeRes.status).toBe(200);
+    expect(await bargeRes.json()).toEqual({ ok: true, sessionId: liveSess.id, paused: true });
+    expect(host.computer.getSession(liveSess.id).preempted).toBe(true);
+    expect(host.computer.getSession(liveSess.id).preemptReason).toBe("user_interrupted");
+
+    const preemptedAct = await fetch(`${origin}${ComputerRoutes.act(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ token: "el_1", op: "click" }),
+    });
+    expect(preemptedAct.status).toBe(409);
+    expect(((await preemptedAct.json()) as { error: { code: string } }).error.code).toBe("physical_preempt");
+
+    // 7. Agent can hand off live -> background (`handoff-bg`) cleanly even after preemption
+    const handoffBgRes = await fetch(`${origin}${ComputerRoutes.modeTransfer(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({ mode: "background", reason: "handoff-bg" }),
+    });
+    expect(handoffBgRes.status).toBe(200);
+    const bgAfterHandoff = (await handoffBgRes.json()) as ComputerSession;
+    expect(bgAfterHandoff.mode).toBe("background");
+    expect(bgAfterHandoff.isolationMode).toBe("background_only");
+    expect(bgAfterHandoff.preempted).toBe(false);
+
+    // 8. Telemetry endpoints + JSONL persistence under <dataDir>/telemetry/computer-loop.jsonl (zero host.db writes)
+    const postTelRes = await fetch(`${origin}${ComputerRoutes.sessionTelemetry(liveSess.id)}`, {
+      method: "POST",
+      headers: agentHeaders,
+      body: JSON.stringify({
+        ts: Date.now(),
+        sessionId: liveSess.id,
+        agentId: agent.id,
+        mode: "live",
+        actionKind: "custom.step",
+        outcome: "ok",
+        totalStepMs: 120,
+      }),
+    });
+    expect(postTelRes.status).toBe(200);
+    await host.computer.flushTelemetry();
+
+    const sessTelRes = await fetch(`${origin}${ComputerRoutes.sessionTelemetry(liveSess.id)}?limit=10`, {
+      headers: agentHeaders,
+    });
+    expect(sessTelRes.status).toBe(200);
+    const sessTel = (await sessTelRes.json()) as {
+      entries: Array<{ actionKind: string }>;
+      summary: { count: number; p50StepMs: number; p95StepMs: number; avgStepMs: number };
+    };
+    expect(sessTel.summary.count).toBeGreaterThanOrEqual(3);
+    expect(sessTel.entries.some((e) => e.actionKind === "act.click")).toBe(true);
+    expect(sessTel.entries.some((e) => e.actionKind === "input.click")).toBe(true);
+    expect(sessTel.entries.some((e) => e.actionKind === "custom.step")).toBe(true);
+
+    const globalTelRes = await fetch(`${origin}${ComputerRoutes.telemetry}`, { headers: operatorHeaders });
+    expect(globalTelRes.status).toBe(200);
+    expect(((await globalTelRes.json()) as { summary: { count: number } }).summary.count).toBe(sessTel.summary.count);
+
+    const jsonlPath = host.computer.getTelemetryFilePath();
+    expect(jsonlPath).toBeTruthy();
+    expect(jsonlPath?.endsWith(join("telemetry", "computer-loop.jsonl"))).toBe(true);
+    expect(existsSync(jsonlPath!)).toBe(true);
+    const lines = readFileSync(jsonlPath!, "utf8").trim().split("\n");
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("rotates ComputerLoopTelemetryStore JSONL files up to 3 generations and caps in-memory ring at 500 entries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-tel-rot-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const store = new ComputerLoopTelemetryStore({
+      dataDir: dir,
+      maxFileBytes: 1024,
+      maxRotatedFiles: 3,
+      ringCapacity: 500,
+    });
+    for (let i = 1; i <= 520; i += 1) {
+      store.record({
+        ts: 10_000 + i,
+        sessionId: i % 2 === 0 ? "cs-even" : "cs-odd",
+        agentId: "a-1",
+        mode: "live",
+        actionKind: "act.click",
+        outcome: "ok",
+        totalStepMs: i,
+      });
+    }
+    await store.flush();
+
+    // In-memory ring capped at last 500 entries (21..520)
+    const all = store.query({ limit: 500 });
+    expect(all.summary.count).toBe(500);
+    expect(all.entries[0]?.totalStepMs).toBe(21);
+    expect(all.entries.at(-1)?.totalStepMs).toBe(520);
+    expect(all.summary.p50StepMs).toBe(270);
+    expect(all.summary.p95StepMs).toBe(495);
+
+    // Per-session filtering works cleanly
+    const evenOnly = store.query({ sessionId: "cs-even", limit: 10 });
+    expect(evenOnly.summary.count).toBe(10);
+    expect(evenOnly.entries.every((e) => e.sessionId === "cs-even")).toBe(true);
+
+    // Rolling files exist up to .3 and never exceed .3 (.4 must not exist)
+    expect(existsSync(store.filePath!)).toBe(true);
+    expect(existsSync(`${store.filePath!}.1`)).toBe(true);
+    expect(existsSync(`${store.filePath!}.2`)).toBe(true);
+    expect(existsSync(`${store.filePath!}.3`)).toBe(true);
+    expect(existsSync(`${store.filePath!}.4`)).toBe(false);
+  });
+
+  it("mounts /api/voice/stream WebSocket upgrade and forwards speech barge-in to live Computer session", async () => {
+    const daemon = await startFakeDaemon();
+    const { host, origin, stop } = await startHostServer(daemon);
+    cleanup.push(stop);
+
+    const operator = { kind: "local-operator" as const, actorId: "local-operator" };
+    host.computer.updateSettings(ComputerSettings.parse({ live: { enabled: true } }), operator);
+    const liveSess = await host.computer.openSession({ targetId: SAMPLE_TARGET.id, mode: "live" }, operator);
+    expect(liveSess.preempted).toBe(false);
+
+    const wsUrl = `${origin.replace(/^http/, "ws")}/api/voice/stream?computerSessionId=${encodeURIComponent(liveSess.id)}`;
+    const ws = new WebSocket(wsUrl);
+    const events: Array<{ type?: string; computerSessionId?: string | null }> = [];
+    ws.on("message", (data) => {
+      try {
+        events.push(JSON.parse(String(data)) as { type?: string; computerSessionId?: string | null });
+      } catch {
+        // ignore
+      }
+    });
+    await once(ws, "open");
+    await vi.waitFor(() => expect(events.some((e) => e.type === "ready")).toBe(true));
+
+    // Push loud 16 kHz mono PCM16 frames (400 Hz tone) to trigger VAD speech onset & barge-in
+    const frameSamples = new Int16Array(640);
+    for (let i = 0; i < frameSamples.length; i += 1) {
+      frameSamples[i] = Math.round(Math.sin((2 * Math.PI * 400 * i) / 16_000) * 18_000);
+    }
+    const frameBuf = Buffer.from(frameSamples.buffer, frameSamples.byteOffset, frameSamples.byteLength);
+    for (let i = 0; i < 6; i += 1) {
+      ws.send(frameBuf);
+    }
+
+    await vi.waitFor(() => expect(events.some((e) => e.type === "barge_in")).toBe(true));
+    await vi.waitFor(() => expect(host.computer.getSession(liveSess.id).preempted).toBe(true));
+    expect(host.computer.getSession(liveSess.id).preemptReason).toBe("vad_speech_onset");
+    ws.close();
   });
 });

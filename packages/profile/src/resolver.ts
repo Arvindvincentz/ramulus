@@ -320,7 +320,7 @@ function clipLabel(value: string | null | undefined, max = 48): string | null {
 
 function formatEnvContextLine(
   ctx: RamulusEnvContext | null | undefined,
-  opts: { allowBrowserReady?: boolean; allowComputerReady?: boolean } = {},
+  opts: { allowBrowserReady?: boolean; allowComputerReady?: boolean; allowComputerLiveReady?: boolean } = {},
 ): string | null {
   if (!ctx) return null;
   const parts: string[] = [];
@@ -375,6 +375,7 @@ function formatEnvContextLine(
   const ready: string[] = [];
   if (ctx.browserReady && opts.allowBrowserReady !== false) ready.push("browser");
   if (ctx.computerReady && opts.allowComputerReady !== false) ready.push("computer");
+  if (ctx.computerLiveReady && opts.allowComputerLiveReady !== false) ready.push("computer-live");
   if (ready.length > 0) {
     parts.push(`Ready: ${ready.join(", ")}`);
   }
@@ -387,10 +388,11 @@ function formatEnvContextLine(
   }
   if (ctx.boundComputerSession?.id) {
     const label = clipLabel(ctx.boundComputerSession.targetLabel, 36);
+    const liveTag = ctx.boundComputerSession.mode === "live" ? " [live]" : "";
     parts.push(
       label
-        ? `Bound computer ${ctx.boundComputerSession.id} (${label})`
-        : `Bound computer ${ctx.boundComputerSession.id}`,
+        ? `Bound computer ${ctx.boundComputerSession.id}${liveTag} (${label})`
+        : `Bound computer ${ctx.boundComputerSession.id}${liveTag}`,
     );
   }
 
@@ -459,6 +461,14 @@ function scenarioGuidanceLine(
       const web = hasBrowser ? " Prefer `ramulus-browser` for web pages." : "";
       return `- Computer Co-Pilot: ${target} with \`ramulus-computer\`. Inspect first, use background input, and request human handoff for sign-in. Never substitute the primary display.${web}`;
     }
+    case "computer_live": {
+      if (!capabilities.hasBuiltin("ramulus-computer-live") || !envContext?.computerLiveReady) return null;
+      const bound = envContext?.boundComputerSession?.id;
+      const hasComputer = capabilities.hasBuiltin("ramulus-computer");
+      const target = bound ? `Stay on live session \`${bound}\`` : "Use the active live session";
+      const handoff = hasComputer ? " Hand off long/unattended tasks to `ramulus-computer`." : "";
+      return `- Computer Live: ${target} with \`ramulus-computer-live\`; default to \`guide\` before \`act\` and yield immediately on \`physical_preempt\`/\`stale_frame_nack\`.${handoff}`;
+    }
     case "companion": {
       const companionSkill = companionRole ? COMPANION_SKILL_BY_ROLE[companionRole] : "ramulus-companion-*";
       return `- Companion session: strictly follow \`${companionSkill}\` via \`ramulus-env\` (\`"$RAMULUS_SKILLS_DIR/ramulus-env/SKILL.md"\` or \`load_skill\`) and respect active Companion role and grant boundaries.`;
@@ -482,6 +492,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const envLine = formatEnvContextLine(options.envContext, {
     allowBrowserReady: hasBuiltin("ramulus-browser"),
     allowComputerReady: hasBuiltin("ramulus-computer"),
+    allowComputerLiveReady: hasBuiltin("ramulus-computer-live"),
   });
   const scenarioLine = scenarioGuidanceLine(
     options.scenario,
@@ -522,6 +533,7 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
   const emitAutomationRouting =
     options.scenario !== "browser" &&
     options.scenario !== "computer" &&
+    options.scenario !== "computer_live" &&
     (options.scenario !== "companion" || options.companionRole === "main" || options.companionRole == null);
   const browserReady = Boolean(
     emitAutomationRouting && hasBuiltin("ramulus-browser") && options.envContext?.browserReady,
@@ -532,22 +544,44 @@ export function buildL0Bootstrap(options: L0BootstrapOptions): string {
       options.scenario !== "companion" &&
       options.envContext?.computerReady,
   );
+  const computerLiveReady = Boolean(
+    emitAutomationRouting &&
+      hasBuiltin("ramulus-computer-live") &&
+      options.scenario !== "companion" &&
+      options.envContext?.computerLiveReady,
+  );
   const fullAutomationLine =
-    browserReady && computerReady
-      ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first). Prefer these over external browser/GUI tools.'
-      : browserReady
-        ? '- **Browser (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`) over external browser tools.'
-        : computerReady
-          ? '- **Computer (live):** Native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first) over external GUI tools.'
-          : null;
+    browserReady && computerReady && computerLiveReady
+      ? '- **Browser & Computer (live):** Web/DOM → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); background GUI/recording defaults to `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window); live co-presence/guide → `ramulus-computer-live` only when the user explicitly requests live collaboration.'
+      : browserReady && computerReady
+        ? '- **Browser & Computer (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first). Prefer these over external browser/GUI tools.'
+        : browserReady && computerLiveReady
+          ? '- **Browser & Computer Live:** Web/DOM → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`); live co-presence/guide → `ramulus-computer-live` only when the user explicitly requests live collaboration.'
+          : computerReady && computerLiveReady
+            ? '- **Computer (live):** Background GUI/recording defaults to `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window); live co-presence/guide → `ramulus-computer-live` only when the user explicitly requests live collaboration.'
+            : browserReady
+              ? '- **Browser (live):** Web/dev-server/DOM/console/network → `"$RAMULUS_CLI_BIN" browser` (`ramulus-browser`) over external browser tools.'
+              : computerReady
+                ? '- **Computer (live):** Native GUI/OS dialogs/screen recording → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer`, existing window, background first) over external GUI tools.'
+                : computerLiveReady
+                  ? '- **Computer Live:** Live co-presence/guide → `"$RAMULUS_CLI_BIN" computer` (`ramulus-computer-live`) only when the user explicitly requests live collaboration.'
+                  : null;
   const conciseAutomationLine =
-    browserReady && computerReady
-      ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
-      : browserReady
-        ? "- **Browser:** Web/DOM/console → `ramulus browser` (`ramulus-browser`)."
-        : computerReady
-          ? "- **Computer:** Native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
-          : null;
+    browserReady && computerReady && computerLiveReady
+      ? "- **Browser & Computer:** Web → `ramulus browser`; background GUI/recording → `ramulus computer` (`ramulus-computer`, default); live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
+      : browserReady && computerReady
+        ? "- **Browser & Computer:** Web/DOM → `ramulus browser` (`ramulus-browser`); native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
+        : browserReady && computerLiveReady
+          ? "- **Browser & Computer Live:** Web → `ramulus browser`; live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
+          : computerReady && computerLiveReady
+            ? "- **Computer:** Background GUI/recording → `ramulus computer` (`ramulus-computer`, default); live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
+            : browserReady
+              ? "- **Browser:** Web/DOM/console → `ramulus browser` (`ramulus-browser`)."
+              : computerReady
+                ? "- **Computer:** Native GUI or recording → `ramulus computer` (`ramulus-computer`, existing window, background first)."
+                : computerLiveReady
+                  ? "- **Computer Live:** Live co-presence/guide → `ramulus-computer-live` only if explicitly requested."
+                  : null;
   const customSkills = (options.skills ?? []).filter((s) => s.source !== "builtin");
   const customSkillsLine = customSkills.length
     ? `- Additional skills: ${customSkills.map((s) => `\`${s.name}\``).join(", ")}`
@@ -751,14 +785,20 @@ export function resolveAgentAdoption(input: ResolveAdoptionInput): ResolvedAdopt
       ? "ramulus-browser"
       : scenario === "computer"
         ? "ramulus-computer"
-        : scenario === "spec" || input.requiresSpecSkill
-          ? "ramulus-spec"
-          : null;
+        : scenario === "computer_live"
+          ? input.envContext?.computerLiveReady === true
+            ? "ramulus-computer-live"
+            : null
+          : scenario === "spec" || input.requiresSpecSkill
+            ? "ramulus-spec"
+            : null;
   for (const builtin of catalog.listSkills()) {
     if (COMPANION_ROLE_SKILLS.has(builtin.name)) {
       if (!activeCompanionRole || COMPANION_SKILL_BY_ROLE[activeCompanionRole] !== builtin.name) {
         continue;
       }
+    } else if (builtin.name === "ramulus-computer-live" && input.envContext?.computerLiveReady === false) {
+      continue;
     } else if (builtin.name !== requiredBuiltin && !isBuiltinSkillEnabled(builtin.name, input.builtinSkillsPolicy)) {
       continue;
     }

@@ -19,6 +19,7 @@ import {
   type ToolKind,
 } from "@ramulus/core";
 import type { McpClientPool, McpContentBlock } from "@ramulus/mcp-client";
+import { COMPUTER_ACTION_TOOL_NAME, executeComputerAction, isComputerActionReadOnlyArgs } from "./computer-tool.ts";
 import { type GeneratedImageSize, generateProviderImage } from "./providers.ts";
 import { runPythonScript } from "./python-tool.ts";
 import {
@@ -29,6 +30,7 @@ import {
   wrapSandboxedCommand,
 } from "./sandbox.ts";
 import type {
+  DirectComputerTransport,
   EngineBeforeMutateContext,
   EngineImagePart,
   EngineProviderConfig,
@@ -69,7 +71,9 @@ export interface ExecuteEngineToolOptions {
   mcpPool: McpClientPool;
   signal: AbortSignal;
   sessionId?: string | undefined;
+  computerSessionId?: string | undefined;
   permissionMode?: PermissionMode | undefined;
+  readOnly?: boolean | undefined;
   writableRoots?: string[] | undefined;
   providers?: EngineProviderConfig[] | undefined;
   activeProvider?: EngineProviderConfig | null | undefined;
@@ -79,9 +83,13 @@ export interface ExecuteEngineToolOptions {
     | ((input: GenuiPublishInput, ctx: EnginePublishGenuiContext) => Promise<GenuiSurfaceMeta>)
     | undefined;
   onOutputDelta?: ((delta: string) => void) | ((delta: string) => Promise<void>) | undefined;
+  directComputerTransport?: DirectComputerTransport | undefined;
+  postTelemetry?: boolean | undefined;
   fetch?: typeof globalThis.fetch | undefined;
   lookup?: DnsLookupFn | undefined;
 }
+
+export { COMPUTER_ACTION_TOOL_NAME };
 
 export const BUILTIN_TOOL_DEFINITIONS: EngineToolDefinition[] = [
   {
@@ -563,6 +571,7 @@ export function engineToolKind(name: string): ToolKind {
       return "fetch";
     case "run_command":
     case "run_python":
+    case COMPUTER_ACTION_TOOL_NAME:
       return "execute";
     case "spawn_subagent":
       return "agent";
@@ -572,6 +581,13 @@ export function engineToolKind(name: string): ToolKind {
 }
 
 export function engineToolTitle(name: string, args: Record<string, unknown>): string {
+  if (name === COMPUTER_ACTION_TOOL_NAME) {
+    const action = typeof args.action === "string" && args.action.trim() ? args.action.trim() : "";
+    const nx = typeof args.nx === "number" ? args.nx : null;
+    const ny = typeof args.ny === "number" ? args.ny : null;
+    const coords = nx !== null && ny !== null ? ` (${nx.toFixed(2)}, ${ny.toFixed(2)})` : "";
+    return action ? `${name}: ${action}${coords}` : name;
+  }
   const detail =
     name === "create_genui" && typeof args.title === "string" && args.title.trim()
       ? args.title.trim().slice(0, 80)
@@ -647,7 +663,10 @@ const READ_ONLY_ALLOWED_TOOLS = new Set([
 ]);
 
 /** Returns true when a built-in/MCP tool mutates files or executes code and must be blocked in `read-only` mode. */
-export function toolBlockedInReadOnly(name: string): boolean {
+export function toolBlockedInReadOnly(name: string, args?: Record<string, unknown>): boolean {
+  if (name === COMPUTER_ACTION_TOOL_NAME) {
+    return !isComputerActionReadOnlyArgs(args);
+  }
   return !READ_ONLY_ALLOWED_TOOLS.has(name);
 }
 
@@ -659,6 +678,10 @@ export function toolRequiresPermission(
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
   if (mode === "full") return false;
+  if (name === COMPUTER_ACTION_TOOL_NAME) {
+    if (isComputerActionReadOnlyArgs(args)) return false;
+    return mode === "read-only" || mode === "ask";
+  }
   if (
     name === "update_plan" ||
     name === "spawn_subagent" ||
@@ -770,6 +793,9 @@ export function computePermissionGrant(
 
   if (name === "run_python") {
     return { key: "tool:run_python:workspace", label: "Allow run_python for session" };
+  }
+  if (name === COMPUTER_ACTION_TOOL_NAME) {
+    return { key: "tool:computer_action", label: "Allow direct computer actions for session" };
   }
   if (name === "web_search" || name === "fetch_url") {
     return { key: `tool:${name}`, label: `Allow ${name} for session` };
@@ -2237,6 +2263,18 @@ export async function executeEngineTool(
           diffs: null,
           locations: [],
         };
+      }
+      case COMPUTER_ACTION_TOOL_NAME: {
+        return await executeComputerAction(args, {
+          env: options.env,
+          signal: options.signal,
+          permissionMode: mode,
+          readOnly: options.readOnly,
+          computerSessionId: options.computerSessionId,
+          directComputerTransport: options.directComputerTransport,
+          fetch: options.fetch,
+          postTelemetry: options.postTelemetry,
+        });
       }
       case "update_plan": {
         const raw = Array.isArray(args.entries) ? args.entries : [];

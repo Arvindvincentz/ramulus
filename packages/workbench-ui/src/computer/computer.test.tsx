@@ -15,18 +15,30 @@ import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { HostProvider } from "../host.tsx";
 import { I18nProvider } from "../i18n.tsx";
-import { type PlatformKind, type SystemPrivacyPane, type WorkbenchPlatform, webPlatform } from "../platform.ts";
+import {
+  type ComputerLiveCapsuleAction,
+  type ComputerLiveEmergencyStopPayload,
+  type PlatformKind,
+  type SystemPrivacyPane,
+  type WorkbenchComputerLiveAdapter,
+  type WorkbenchPlatform,
+  webPlatform,
+} from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext, setActiveCssZoom, TabVisibilityContext } from "../shell/context.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
 import { Workbench } from "../Workbench.tsx";
 import { createWorkbenchActions } from "../workbench/actions.tsx";
+import { BuiltinSkillsPopover } from "../workbench/BuiltinSkillsPicker.tsx";
 import { workbenchDest } from "../workbench/index.tsx";
+import { useVoiceDictation } from "../workbench/use-voice-dictation.ts";
+import { invalidateCachedVoiceStatus } from "../workbench/voice-stt-router.ts";
 import { ComputerCanvas, type ComputerCanvasHandle } from "./ComputerCanvas.tsx";
 import { ComputerLiveCard } from "./ComputerLiveCard.tsx";
 import { ComputerSettingsSection } from "./ComputerSettingsSection.tsx";
 import { ComputerTabView } from "./ComputerTabView.tsx";
+import { ComputerTelemetryDrawer, summarizeLoopTelemetry } from "./ComputerTelemetryDrawer.tsx";
 import { ComputerWizard } from "./ComputerWizard.tsx";
 import { DEFAULT_STICKY_MODIFIERS, FloatingGestureDock } from "./FloatingGestureDock.tsx";
 import { GestureCursorEngine, type GestureCursorHandle } from "./GestureCursorEngine.tsx";
@@ -2124,6 +2136,9 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
       </TestHarness>,
     );
 
+    const advSummary = screen.getByText(/Advanced & Performance Tuning/i).closest("summary")!;
+    fireEvent.click(advSummary);
+
     const section = container.querySelector<HTMLElement>('[data-setting="computer.settings.isolation"]')!;
     expect(section.querySelectorAll('[role="radio"]')).toHaveLength(2);
     expect(section.querySelector('[aria-checked="true"]')?.textContent).toMatch(/background only/i);
@@ -2367,5 +2382,837 @@ describe("Computer V2 Workbench UI & Gesture-Cursor", () => {
         configurable: true,
       });
     }
+  });
+});
+
+describe("Dual-Mode Computer Live UI (#T4, #T9, #T12, #T13, #T14)", () => {
+  it("summarizeLoopTelemetry computes P50/P95/Avg and converts microsecond capture/blackout/encode timings to ms", () => {
+    const empty = summarizeLoopTelemetry([]);
+    expect(empty.count).toBe(0);
+    expect(empty.p50Ms).toBe(0);
+
+    const summary = summarizeLoopTelemetry([
+      {
+        ts: 1,
+        sessionId: "cs-1",
+        agentId: "a-1",
+        mode: "live",
+        actionKind: "click",
+        outcome: "confirmed",
+        captureUs: 2000,
+        blackoutUs: 1000,
+        encodeUs: 4000,
+        llmTtftMs: 100,
+        safetyWaitMs: 20,
+        ipcDispatchMs: 4,
+        osInjectMs: 2,
+        damageSettledMs: 10,
+        totalStepMs: 200,
+      },
+      {
+        ts: 2,
+        sessionId: "cs-1",
+        agentId: "a-1",
+        mode: "live",
+        actionKind: "click",
+        outcome: "confirmed",
+        captureUs: 4000,
+        blackoutUs: 1000,
+        encodeUs: 6000,
+        llmTtftMs: 200,
+        safetyWaitMs: 40,
+        ipcDispatchMs: 6,
+        osInjectMs: 4,
+        damageSettledMs: 20,
+        totalStepMs: 400,
+      },
+      {
+        ts: 3,
+        sessionId: "cs-1",
+        agentId: "a-1",
+        mode: "background",
+        actionKind: "inspect",
+        outcome: "ok",
+        captureUs: 3000,
+        blackoutUs: 1000,
+        encodeUs: 5000,
+        llmTtftMs: 300,
+        safetyWaitMs: 0,
+        ipcDispatchMs: 5,
+        osInjectMs: 3,
+        damageSettledMs: 30,
+        totalStepMs: 600,
+      },
+    ]);
+
+    expect(summary.count).toBe(3);
+    expect(summary.p50Ms).toBe(400);
+    expect(summary.p95Ms).toBe(600);
+    expect(summary.avgMs).toBe(400);
+    expect(summary.stages.capture).toBeCloseTo(3, 5);
+    expect(summary.stages.blackout).toBeCloseTo(1, 5);
+    expect(summary.stages.encode).toBeCloseTo(5, 5);
+    expect(summary.stages.llm_ttft).toBeCloseTo(200, 5);
+    expect(summary.stages.safety_wait).toBeCloseTo(20, 5);
+    expect(summary.stages.ipc).toBeCloseTo(5, 5);
+    expect(summary.stages.inject).toBeCloseTo(3, 5);
+    expect(summary.stages.settle).toBeCloseTo(20, 5);
+    expect(summary.stages.total).toBeCloseTo(400, 5);
+  });
+
+  it("ComputerSettingsSection renders streamlined Dual-Mode cards, 1-click Live toggle, on-demand 4-step wizard, simplified Live Engine keys, and collapsed Advanced overrides", async () => {
+    const updateSpy = vi.fn();
+    const setEmergencyShortcutSpy = vi.fn(async (accelerator: string) => ({
+      registered: true,
+      accelerator,
+      error: null,
+    }));
+    const mockComputerLive: WorkbenchComputerLiveAdapter = {
+      showCapsule: vi.fn(async (state) => ({
+        sessionId: state?.sessionId ?? null,
+        status: state?.status ?? "guide",
+        subMode: state?.subMode ?? "guide",
+        voiceLevel: state?.voiceLevel ?? 0,
+        voiceActive: state?.voiceActive ?? false,
+        label: state?.label ?? null,
+        locale: state?.locale ?? "en",
+        displayId: state?.displayId ?? null,
+        transcript: state?.transcript ?? null,
+        providerLabel: state?.providerLabel ?? null,
+      })),
+      hideCapsule: vi.fn(async () => {}),
+      updateCapsuleState: vi.fn(async (patch) => ({
+        sessionId: patch.sessionId ?? null,
+        status: patch.status ?? "guide",
+        subMode: patch.subMode ?? "guide",
+        voiceLevel: patch.voiceLevel ?? 0,
+        voiceActive: patch.voiceActive ?? false,
+        label: patch.label ?? null,
+        locale: patch.locale ?? "en",
+        displayId: patch.displayId ?? null,
+        transcript: patch.transcript ?? null,
+        providerLabel: patch.providerLabel ?? null,
+      })),
+      setEmergencyShortcut: setEmergencyShortcutSpy,
+      onCapsuleAction: vi.fn(() => () => {}),
+      onEmergencyStop: vi.fn(() => () => {}),
+    };
+
+    const { container } = render(
+      <TestHarness
+        platformOverrides={{ computerLive: mockComputerLive }}
+        customizeClient={(client) => {
+          const origUpdate = client.computer.updateSettings.bind(client.computer);
+          client.computer.updateSettings = async (next) => {
+            updateSpy(next);
+            return origUpdate(next);
+          };
+        }}
+      >
+        <ComputerSettingsSection connected />
+      </TestHarness>,
+    );
+
+    // Syncs globalEmergencyShortcut to Desktop bridge on load
+    await waitFor(() => expect(setEmergencyShortcutSpy).toHaveBeenCalledWith("CommandOrControl+Shift+."));
+
+    // Dual-Mode cards + sleek 1-row quick-launch bar + built-in safety reassurance strip render without raw <select>
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+    expect(screen.getByText("Background Mode")).toBeTruthy();
+    expect(screen.getByText("Live Co-Presence")).toBeTruthy();
+
+    const playbook = screen.getByTestId("computer-workflow-playbook");
+    expect(within(playbook).getByRole("button", { name: "Set up & try Guide" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Set up & try Act" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Pick background window" })).toBeTruthy();
+    expect(screen.getByTestId("computer-safety-defaults-strip")).toBeTruthy();
+
+    // Live Engine card shows friendly Standard-ready status with zero keys required
+    const engineCard = screen.getByTestId("computer-live-engine-card");
+    expect(within(engineCard).getByTestId("computer-live-standard-ready")).toBeTruthy();
+    expect(within(engineCard).getByText(/No extra API key needed/i)).toBeTruthy();
+
+    // Expanding optional Realtime upgrade disclosure exposes clean API key fields up top (URLs & provider tucked in nested Disclosure)
+    const upgradeSummary = within(engineCard)
+      .getByText(/Configure \/ upgrade native Realtime audio-video API key/i)
+      .closest("summary")!;
+    fireEvent.click(upgradeSummary);
+
+    const engineForm = within(engineCard).getByTestId("computer-live-engine-form");
+    const primaryKeyInput = within(engineForm).getByLabelText("OpenAI primary API key");
+    const fallbackKeyInput = within(engineForm).getByLabelText("OpenAI fallback API key (optional)");
+    expect(within(engineForm).getByLabelText("Gemini API key")).toBeTruthy();
+    expect(engineForm.querySelector("details.comp-live-custom-disc")).toBeTruthy();
+    fireEvent.change(primaryKeyInput, { target: { value: "sk-live-secret-primary-9876" } });
+    fireEvent.change(fallbackKeyInput, { target: { value: "sk-live-secret-fallback-4321" } });
+    fireEvent.click(within(engineForm).getByRole("button", { name: "Save engine settings" }));
+
+    await waitFor(() => expect(within(engineCard).getByTestId("computer-live-realtime-ready")).toBeTruthy());
+    const maskedKeys = within(engineCard).getByTestId("computer-live-masked-keys");
+    expect(maskedKeys.textContent).toContain("sk-…9876");
+    expect(maskedKeys.textContent).toContain("sk-…4321");
+    expect(maskedKeys.textContent).not.toContain("secret-primary");
+    expect(maskedKeys.textContent).not.toContain("secret-fallback");
+
+    fireEvent.click(within(engineForm).getByRole("button", { name: "Clear saved keys" }));
+    await waitFor(() => expect(within(engineCard).getByTestId("computer-live-standard-ready")).toBeTruthy());
+
+    // 1-click Live switch enables Live immediately with safe defaults (NO mandatory blocking wizard)
+    const liveSwitch = screen.getByRole("switch", { name: "Enable Live Co-Presence" });
+    expect(liveSwitch.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(liveSwitch);
+
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          live: expect.objectContaining({
+            enabled: true,
+            defaultSubMode: "guide",
+            blackoutMode: "exclude_and_mask",
+            doubleEscEmergencyStop: true,
+            voiceBargeIn: true,
+          }),
+        }),
+      ),
+    );
+    await waitFor(() => expect(liveSwitch.getAttribute("aria-checked")).toBe("true"));
+    expect(screen.queryByTestId("computer-live-wizard")).toBeNull();
+    expect(within(playbook).getByRole("button", { name: "Try Guide" })).toBeTruthy();
+    expect(within(playbook).getByRole("button", { name: "Start Live Act" })).toBeTruthy();
+
+    // On-demand Setup button still launches and completes the 4-step ComputerLiveWizard
+    fireEvent.click(screen.getByRole("button", { name: /Guided setup/i }));
+    const wizard = await screen.findByTestId("computer-live-wizard");
+    expect(within(wizard).getByText("Pick how Live fits your day")).toBeTruthy();
+
+    // Step 1 -> Step 2 (Privacy Shield)
+    fireEvent.click(within(wizard).getByRole("button", { name: /Continue/i }));
+    await waitFor(() => expect(within(wizard).getByText("1Password")).toBeTruthy());
+
+    // Step 2 -> Step 3 (Live Engine — Ready without keys)
+    fireEvent.click(within(wizard).getByRole("button", { name: /Continue/i }));
+    await waitFor(() => expect(within(wizard).getByTestId("live-wizard-engine-ready")).toBeTruthy());
+    expect(within(wizard).getByText(/No extra API key needed/i)).toBeTruthy();
+
+    // Step 3 -> Step 4 (Kill-Switch rehearsal)
+    fireEvent.click(within(wizard).getByRole("button", { name: /Continue/i }));
+    await waitFor(() => expect(within(wizard).getByText("Rehearse your instant kill-switches")).toBeTruthy());
+
+    // Press Esc twice to complete double-Esc rehearsal
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await waitFor(() => expect(within(wizard).getByText(/Kill-switch verified/i)).toBeTruthy());
+
+    fireEvent.click(within(wizard).getByRole("button", { name: "Enable Live Co-Presence" }));
+    await waitFor(() => expect(screen.queryByTestId("computer-live-wizard")).toBeNull());
+
+    // Opening collapsed L3 Advanced disclosure reveals blackoutMode override, isolation, and closed-loop telemetry
+    const advSummary = screen.getByText(/Advanced & Performance Tuning/i).closest("summary")!;
+    fireEvent.click(advSummary);
+
+    const liveSection = container.querySelector<HTMLElement>('[data-setting="computer.settings.live"]')!;
+    const blackoutGroup = within(liveSection).getByRole("group", { name: "Privacy blackout" });
+    fireEvent.click(within(blackoutGroup).getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(screen.getByTestId("computer-blackout-off-warning")).toBeTruthy());
+
+    const loopCard = await screen.findByTestId("computer-loop-telemetry");
+    await waitFor(() => expect(within(loopCard).getByText("Average stage breakdown")).toBeTruthy());
+    expect(within(loopCard).getByText("Capture")).toBeTruthy();
+    expect(within(loopCard).getByText("Blackout")).toBeTruthy();
+    expect(within(loopCard).getByText("LLM TTFT")).toBeTruthy();
+    expect(within(loopCard).getByText("Recent steps")).toBeTruthy();
+  });
+
+  it("ComputerTelemetryDrawer renders graceful empty state when no closed-loop steps exist", async () => {
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          client.computer.getLoopTelemetry = async () => ({
+            entries: [],
+            summary: { count: 0, p50StepMs: 0, p95StepMs: 0, avgStepMs: 0 },
+          });
+        }}
+      >
+        <ComputerTelemetryDrawer connected />
+      </TestHarness>,
+    );
+
+    await waitFor(() => expect(screen.getByText(/No closed-loop steps recorded yet/i)).toBeTruthy());
+  });
+
+  it("ComputerStageView renders Live Mode pill bar with Start/Stop Live loop, Test Guide circle, Desktop capsule auto-bridge, Guide/Act switcher, Preempted badge, and Background handoff", async () => {
+    const transferSpy = vi.fn();
+    const startLoopSpy = vi.fn();
+    const stopLoopSpy = vi.fn();
+    const upsertAnnotationsSpy = vi.fn();
+    const emergencyStopSpy = vi.fn();
+    let activeApi: ShellApi | null = null;
+
+    const capsuleActionListeners = new Set<(action: ComputerLiveCapsuleAction) => void>();
+    const emergencyListeners = new Set<(ev: ComputerLiveEmergencyStopPayload) => void>();
+    const showCapsuleSpy = vi.fn(async (state?: { sessionId?: string | null }) => ({
+      sessionId: state?.sessionId ?? "cs-fx-1",
+      status: "guide" as const,
+      subMode: "guide" as const,
+      voiceLevel: 0,
+      voiceActive: false,
+      label: null,
+      locale: "en" as const,
+      displayId: null,
+    }));
+    const updateCapsuleSpy = vi.fn(async () => ({
+      sessionId: "cs-fx-1",
+      status: "act" as const,
+      subMode: "act" as const,
+      voiceLevel: 0,
+      voiceActive: false,
+      label: null,
+      locale: "en" as const,
+      displayId: null,
+    }));
+    const hideCapsuleSpy = vi.fn(async () => {});
+    const mockComputerLive: WorkbenchComputerLiveAdapter = {
+      showCapsule: showCapsuleSpy,
+      hideCapsule: hideCapsuleSpy,
+      updateCapsuleState: updateCapsuleSpy,
+      setEmergencyShortcut: vi.fn(async (accelerator: string) => ({ registered: true, accelerator, error: null })),
+      onCapsuleAction: vi.fn((listener: (action: ComputerLiveCapsuleAction) => void) => {
+        capsuleActionListeners.add(listener);
+        return () => capsuleActionListeners.delete(listener);
+      }),
+      onEmergencyStop: vi.fn((listener: (ev: ComputerLiveEmergencyStopPayload) => void) => {
+        emergencyListeners.add(listener);
+        return () => emergencyListeners.delete(listener);
+      }),
+    };
+
+    const { unmount } = render(
+      <TestHarness
+        platformOverrides={{ computerLive: mockComputerLive }}
+        onReady={(api) => {
+          activeApi = api;
+        }}
+        customizeClient={(client) => {
+          const origTransfer = client.computer.transferMode.bind(client.computer);
+          client.computer.transferMode = async (id, req) => {
+            transferSpy(id, req);
+            return origTransfer(id, req);
+          };
+          const origUpsert = client.computer.upsertAnnotations.bind(client.computer);
+          client.computer.upsertAnnotations = async (id, body) => {
+            upsertAnnotationsSpy(id, body);
+            return origUpsert(id, body);
+          };
+          const origStop = client.computer.emergencyStop.bind(client.computer);
+          client.computer.emergencyStop = async (id, reason) => {
+            emergencyStopSpy(id, reason);
+            return origStop(id, reason);
+          };
+          const origStartLoop = client.computer.startLiveLoop?.bind(client.computer);
+          if (origStartLoop) {
+            client.computer.startLiveLoop = async (id, req, signal) => {
+              startLoopSpy(id, req);
+              return origStartLoop(id, req, signal);
+            };
+          }
+          const origStopLoop = client.computer.stopLiveLoop?.bind(client.computer);
+          if (origStopLoop) {
+            client.computer.stopLiveLoop = async (id, signal) => {
+              stopLoopSpy(id);
+              return origStopLoop(id, signal);
+            };
+          }
+        }}
+      >
+        <ComputerTabView sessionId="cs-fx-1" />
+      </TestHarness>,
+    );
+
+    // Enable Live mode in Host settings first so Go Live button appears on a background session
+    await waitFor(() => expect(activeApi).not.toBeNull());
+    await act(async () => {
+      await activeApi!.host.client.computer.updateSettings({
+        ...DEFAULT_COMPUTER_SETTINGS,
+        live: { ...DEFAULT_COMPUTER_SETTINGS.live, enabled: true },
+      });
+    });
+
+    const goLiveBtn = await screen.findByRole("button", { name: "Go Live" });
+    fireEvent.click(goLiveBtn);
+    await waitFor(() =>
+      expect(transferSpy).toHaveBeenCalledWith(
+        "cs-fx-1",
+        expect.objectContaining({ mode: "live", liveSubMode: "guide", reason: "promote_to_live" }),
+      ),
+    );
+
+    // Entering Live mode automatically opens the Desktop focusless floating capsule
+    await waitFor(() =>
+      expect(showCapsuleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: "cs-fx-1",
+          status: "guide",
+          subMode: "guide",
+          transcript: null,
+          providerLabel: null,
+        }),
+      ),
+    );
+
+    // Live dock shows Living Orb, Start Live, Engine tier status (Standard Live), Guide/Act switcher, circular Test Guide button, and Move to Background
+    const liveBar = await screen.findByTestId("computer-live-bar");
+    await waitFor(() => expect(liveBar.getAttribute("data-live-mode")).toBe("live"));
+    const liveOrb = liveBar.querySelector<HTMLElement>(".comp-live-orb");
+    expect(liveOrb?.getAttribute("data-state")).toBe("idle");
+    const engineStatus = within(liveBar).getByTestId("computer-live-engine-status");
+    expect(engineStatus.getAttribute("data-tier")).toBe("standard");
+
+    // Start Live loop -> flips button to Stop Live, animates orb to listening, and shows Listening state
+    const loopToggleBtn = within(liveBar).getByTestId("computer-live-loop-toggle");
+    fireEvent.click(loopToggleBtn);
+    await waitFor(() => expect(startLoopSpy).toHaveBeenCalledWith("cs-fx-1", expect.any(Object)));
+    await waitFor(() => expect(loopToggleBtn.getAttribute("data-running")).toBe("true"));
+    expect(within(liveBar).getByText("Stop Live")).toBeTruthy();
+    expect(engineStatus.getAttribute("data-runner-state")).toBe("listening");
+    expect(liveOrb?.getAttribute("data-state")).toBe("listening");
+
+    // Test Guide Circle icon button draws a 3-second click-through circle + label
+    const testGuideBtn = within(liveBar).getByTestId("computer-live-test-guide");
+    expect(testGuideBtn.getAttribute("aria-label")).toBe("Test Guide");
+    fireEvent.click(testGuideBtn);
+    await waitFor(() =>
+      expect(upsertAnnotationsSpy).toHaveBeenCalledWith(
+        "cs-fx-1",
+        expect.objectContaining({
+          annotations: expect.arrayContaining([
+            expect.objectContaining({ kind: "circle", ttlMs: 3000 }),
+            expect.objectContaining({ kind: "label", ttlMs: 3000 }),
+          ]),
+        }),
+      ),
+    );
+
+    // Stop Live loop
+    fireEvent.click(loopToggleBtn);
+    await waitFor(() => expect(stopLoopSpy).toHaveBeenCalledWith("cs-fx-1"));
+    await waitFor(() => expect(loopToggleBtn.getAttribute("data-running")).toBe("false"));
+
+    // Switch Guide -> Act updates Desktop floating capsule state
+    const guideBtn = within(liveBar).getByRole("button", { name: "Guide" });
+    const actBtn = within(liveBar).getByRole("button", { name: "Act" });
+    const moveBgBtn = within(liveBar).getByRole("button", { name: "Move to Background" }) as HTMLButtonElement;
+    fireEvent.click(actBtn);
+    await waitFor(() => expect(transferSpy).toHaveBeenCalledWith("cs-fx-1", { mode: "live", liveSubMode: "act" }));
+    await waitFor(() => expect(actBtn.getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(moveBgBtn.disabled).toBe(false));
+    await waitFor(() =>
+      expect(updateCapsuleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: "cs-fx-1", status: "act", subMode: "act" }),
+      ),
+    );
+
+    // Capsule action `toggle-submode` switches back to Guide
+    act(() => {
+      for (const listener of capsuleActionListeners) {
+        listener({ kind: "toggle-submode", targetSubMode: "guide", sessionId: "cs-fx-1" });
+      }
+    });
+    await waitFor(() => expect(transferSpy).toHaveBeenCalledWith("cs-fx-1", { mode: "live", liveSubMode: "guide" }));
+    await waitFor(() => expect(guideBtn.getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(moveBgBtn.disabled).toBe(false));
+
+    // Trigger barge-in to mark session preempted and verify Preempted badge shows up
+    await act(async () => {
+      await activeApi!.host.client.computer.triggerBargeIn("cs-fx-1", "voice_barge_in");
+    });
+    await waitFor(() => expect(screen.getByTestId("computer-live-preempted")).toBeTruthy());
+
+    // Capsule action `handoff-bg` moves session to Background and hides Desktop floating capsule
+    act(() => {
+      for (const listener of capsuleActionListeners) {
+        listener({ kind: "handoff-bg", sessionId: "cs-fx-1" });
+      }
+    });
+    await waitFor(() =>
+      expect(transferSpy).toHaveBeenCalledWith("cs-fx-1", {
+        mode: "background",
+        reason: "handoff_to_background",
+      }),
+    );
+    await waitFor(() => expect(hideCapsuleSpy).toHaveBeenCalled());
+
+    // Promote back to Live and verify Desktop global emergency-stop event stops session and unmount hides capsule
+    const goLiveAgain = await screen.findByRole("button", { name: "Go Live" });
+    fireEvent.click(goLiveAgain);
+    await waitFor(() => expect(liveBar.getAttribute("data-live-mode")).toBe("live"));
+
+    act(() => {
+      for (const listener of capsuleActionListeners) {
+        listener({ kind: "emergency-stop", sessionId: "cs-fx-1" });
+      }
+    });
+    await waitFor(() => expect(emergencyStopSpy).toHaveBeenCalledWith("cs-fx-1", "operator_emergency_stop"));
+
+    act(() => {
+      for (const listener of emergencyListeners) {
+        listener({
+          sessionId: "all",
+          reason: "desktop_global_shortcut",
+          source: "global_shortcut",
+          triggeredAt: Date.now(),
+        });
+      }
+    });
+    await waitFor(() => expect(screen.getByText("desktop_global_shortcut")).toBeTruthy());
+
+    const hideCountBeforeUnmount = hideCapsuleSpy.mock.calls.length;
+    unmount();
+    expect(hideCapsuleSpy.mock.calls.length).toBeGreaterThan(hideCountBeforeUnmount);
+  });
+
+  it("BuiltinSkillsPopover displays localized ramulus-computer-live hint when Host Live mode is disabled", async () => {
+    const onChange = vi.fn();
+    render(
+      <TestHarness>
+        <BuiltinSkillsPopover
+          initialPolicy={{ enabled: true, disabled: [] }}
+          globalDefault={{ enabled: true, disabled: [] }}
+          onChange={onChange}
+          close={vi.fn()}
+        />
+      </TestHarness>,
+    );
+
+    const liveToggle = await screen.findByRole("switch", { name: /Live Computer/i });
+    expect(liveToggle.getAttribute("data-builtin-toggle")).toBe("ramulus-computer-live");
+    await waitFor(() => expect(screen.getByText("Live mode off")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Enable Live mode in Computer Settings" })).toBeTruthy();
+  });
+
+  it("streams interim text and voice barge-in, then flushes once when the microphone disconnects", async () => {
+    const onCommit = vi.fn();
+    const onBargeIn = vi.fn();
+    const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [track] })),
+      },
+      configurable: true,
+    });
+
+    const createdSockets: Array<{
+      url: string;
+      readyState: number;
+      sent: unknown[];
+      onopen: (() => void) | null;
+      onmessage: ((ev: { data: string }) => void) | null;
+      onerror: (() => void) | null;
+      onclose: (() => void) | null;
+      send: (d: unknown) => void;
+      close: () => void;
+    }> = [];
+
+    class FakeVoiceWs {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      url: string;
+      binaryType = "arraybuffer";
+      readyState = 0;
+      sent: unknown[] = [];
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        createdSockets.push(this);
+        queueMicrotask(() => {
+          this.readyState = 1;
+          this.onopen?.();
+        });
+      }
+      send(d: unknown) {
+        this.sent.push(d);
+      }
+      close() {
+        this.readyState = 3;
+        this.onclose?.();
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeVoiceWs);
+
+    function VoiceProbe() {
+      const voice = useVoiceDictation({
+        streaming: true,
+        computerSessionId: "cs-live-42",
+        onBargeIn,
+        onCommitText: onCommit,
+      });
+      return (
+        <div>
+          <button type="button" onClick={voice.toggle}>
+            Toggle Voice
+          </button>
+          <span data-testid="voice-phase">{voice.phase}</span>
+          <span data-testid="voice-mode">{voice.mode ?? "none"}</span>
+          <span data-testid="voice-interim">{voice.interimText}</span>
+          <span data-testid="voice-barge">{String(voice.bargeInActive)}</span>
+        </div>
+      );
+    }
+
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          Object.defineProperty(client, "baseUrl", { value: "http://127.0.0.1:4317", configurable: true });
+          invalidateCachedVoiceStatus(client);
+          client.getVoiceStatus = async () => ({
+            config: {
+              sttProvider: "auto",
+              activeModelId: "sensevoice-small-int8",
+              language: "en",
+              mirror: "official",
+              ttsEnabled: true,
+              ttsProvider: "edge_neural",
+              ttsRate: 1,
+              ttsEdgeVoice: "auto",
+              ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
+              ttsLocalSpeakerId: 3,
+              ttsVoice: null,
+            },
+            models: [
+              {
+                id: "sensevoice-small-int8",
+                engine: "sherpa_onnx",
+                modelKind: "sense_voice",
+                tier: "zh_en",
+                fileName: "sensevoice.tar.bz2",
+                dirName: "sensevoice",
+                sizeMb: 158,
+                languages: ["en", "zh"],
+                officialUrl: "https://example.com/model",
+                cnMirrorUrl: "https://example.com/model",
+                sha256: null,
+                recommended: true,
+                installed: true,
+                active: true,
+                downloading: false,
+                progressPercent: 100,
+                downloadedBytes: 100,
+                totalBytes: 100,
+                localPath: "/models/sensevoice",
+                error: null,
+              },
+            ],
+            ttsModels: [],
+            sherpaRuntime: {
+              installed: true,
+              installing: false,
+              managed: true,
+              version: "2.0.3",
+              asrPath: "/bin/asr",
+              ttsPath: "/bin/tts",
+              progressPercent: 100,
+              error: null,
+            },
+            whisperCliAvailable: false,
+            whisperCliPath: null,
+            sherpaAvailable: true,
+            sherpaTtsAvailable: true,
+            modelsDir: "/models",
+          });
+        }}
+      >
+        <VoiceProbe />
+      </TestHarness>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Toggle Voice" }));
+    await waitFor(() => expect(screen.getByTestId("voice-phase").textContent).toBe("listening"));
+    expect(screen.getByTestId("voice-mode").textContent).toBe("host_stream");
+    expect(createdSockets[0]?.url).toContain("/api/voice/stream");
+    expect(createdSockets[0]?.url).toContain("computerSessionId=cs-live-42");
+
+    // Emit streaming barge-in + interim + final messages
+    act(() => {
+      createdSockets[0]?.onmessage?.({
+        data: JSON.stringify({
+          type: "barge_in",
+          tsMs: 1234,
+          reason: "vad_speech_onset",
+          computerSessionId: "cs-live-42",
+        }),
+      });
+      createdSockets[0]?.onmessage?.({
+        data: JSON.stringify({ type: "interim", text: "stop clicking" }),
+      });
+    });
+
+    await waitFor(() => expect(screen.getByTestId("voice-barge").textContent).toBe("true"));
+    expect(screen.getByTestId("voice-interim").textContent).toBe("stop clicking");
+    expect(onBargeIn).toHaveBeenCalledWith(
+      expect.objectContaining({ computerSessionId: "cs-live-42", reason: "vad_speech_onset" }),
+    );
+
+    act(() => {
+      track.dispatchEvent(new Event("ended"));
+      track.dispatchEvent(new Event("ended"));
+    });
+    expect(screen.getByTestId("voice-phase").textContent).toBe("transcribing");
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(createdSockets[0]?.sent).toEqual([JSON.stringify({ type: "flush" })]);
+
+    act(() => {
+      createdSockets[0]?.onmessage?.({
+        data: JSON.stringify({ type: "final", text: "stop clicking that button", language: "en", durationMs: 320 }),
+      });
+    });
+    await waitFor(() =>
+      expect(onCommit).toHaveBeenCalledWith(
+        "stop clicking that button",
+        expect.objectContaining({ engine: "sherpa_onnx" }),
+      ),
+    );
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("voice-phase").textContent).toBe("idle");
+    expect(createdSockets[0]?.readyState).toBe(FakeVoiceWs.CLOSED);
+  });
+
+  it("useVoiceDictation automatically falls back to offline recorder when streaming WebSocket fails to connect", async () => {
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })),
+      },
+      configurable: true,
+    });
+
+    class FailingVoiceWs {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSING = 2;
+      static CLOSED = 3;
+      readyState = 0;
+      binaryType = "arraybuffer";
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor() {
+        queueMicrotask(() => {
+          this.readyState = 3;
+          this.onerror?.();
+        });
+      }
+      send() {}
+      close() {}
+    }
+    class FakeMediaRecorder {
+      static isTypeSupported = () => true;
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+      }
+    }
+    vi.stubGlobal("WebSocket", FailingVoiceWs);
+    vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+
+    function FallbackProbe() {
+      const voice = useVoiceDictation({
+        streaming: true,
+        computerSessionId: "cs-live-fallback",
+        onCommitText: vi.fn(),
+      });
+      return (
+        <div>
+          <button type="button" onClick={voice.toggle}>
+            Start Fallback Voice
+          </button>
+          <span data-testid="fb-phase">{voice.phase}</span>
+          <span data-testid="fb-mode">{voice.mode ?? "none"}</span>
+        </div>
+      );
+    }
+
+    render(
+      <TestHarness
+        customizeClient={(client) => {
+          Object.defineProperty(client, "baseUrl", { value: "http://127.0.0.1:4317", configurable: true });
+          invalidateCachedVoiceStatus(client);
+          client.getVoiceStatus = async () => ({
+            config: {
+              sttProvider: "auto",
+              activeModelId: "sensevoice-small-int8",
+              language: "en",
+              mirror: "official",
+              ttsEnabled: true,
+              ttsProvider: "edge_neural",
+              ttsRate: 1,
+              ttsEdgeVoice: "auto",
+              ttsLocalModelId: "kokoro-int8-multi-lang-v1_1",
+              ttsLocalSpeakerId: 3,
+              ttsVoice: null,
+            },
+            models: [
+              {
+                id: "sensevoice-small-int8",
+                engine: "sherpa_onnx",
+                modelKind: "sense_voice",
+                tier: "zh_en",
+                fileName: "sensevoice.tar.bz2",
+                dirName: "sensevoice",
+                sizeMb: 158,
+                languages: ["en"],
+                officialUrl: "https://example.com/model",
+                cnMirrorUrl: "https://example.com/model",
+                sha256: null,
+                recommended: true,
+                installed: true,
+                active: true,
+                downloading: false,
+                progressPercent: 100,
+                downloadedBytes: 100,
+                totalBytes: 100,
+                localPath: "/models/sensevoice",
+                error: null,
+              },
+            ],
+            ttsModels: [],
+            sherpaRuntime: {
+              installed: true,
+              installing: false,
+              managed: true,
+              version: "2.0.3",
+              asrPath: "/bin/asr",
+              ttsPath: "/bin/tts",
+              progressPercent: 100,
+              error: null,
+            },
+            whisperCliAvailable: false,
+            whisperCliPath: null,
+            sherpaAvailable: true,
+            sherpaTtsAvailable: true,
+            modelsDir: "/models",
+          });
+        }}
+      >
+        <FallbackProbe />
+      </TestHarness>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Start Fallback Voice" }));
+    await waitFor(() => expect(screen.getByTestId("fb-phase").textContent).toBe("listening"));
+    expect(screen.getByTestId("fb-mode").textContent).toBe("host_model");
   });
 });

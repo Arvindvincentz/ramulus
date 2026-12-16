@@ -2118,9 +2118,14 @@ export class NativeSyncService {
     }
 
     const hostBaseUrl = this.#getHostBaseUrl?.() ?? null;
+    const computerLiveEnabled = this.#repo.computerSettings?.()?.live?.enabled ?? false;
     const builtinSkills =
       settings.nativeSync.enabled && settings.nativeSync.includeBuiltinSkills
-        ? this.builtinSkillsAsLibrarySkills().filter((s) => isBuiltinSkillEnabled(s.name, settings.builtinSkills))
+        ? this.builtinSkillsAsLibrarySkills().filter(
+            (s) =>
+              isBuiltinSkillEnabled(s.name, settings.builtinSkills) &&
+              (s.name !== "ramulus-computer-live" || computerLiveEnabled),
+          )
         : [];
 
     // Step 1: Sync shared `~/.agents/skills` BEFORE per-executor skills so `readsSharedSkillsDir` agents avoid duplicates!

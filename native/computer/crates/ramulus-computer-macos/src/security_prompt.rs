@@ -162,6 +162,69 @@ pub fn security_prompt_on_screen() -> bool {
         })
 }
 
+/// Atomic password-field preflight check for live input dispatch.
+///
+/// Checks both:
+/// 1. Whether a system security/keychain prompt covers `screen_point` (or is
+///    frontmost when no point is supplied).
+/// 2. Whether the focused AX UI element of `pid` (or the frontmost app) OR the
+///    AX element hit-tested at `screen_point` carries `AXSubrole == "AXSecureTextField"`.
+///
+/// Bounded by a tight 80ms AX messaging timeout so an unresponsive app never
+/// stalls interactive input dispatch.
+pub fn is_secure_text_field_at_or_focused(pid: Option<i32>, screen_point: Option<(f64, f64)>) -> Option<String> {
+    if let Some((x, y)) = screen_point {
+        if let Err(protected) = refuse_point(PromptInput::Refuse, x, y) {
+            return Some(format!("security_prompt:{}", protected.owner));
+        }
+    } else if let Err(protected) = refuse_frontmost_keys(PromptInput::Refuse) {
+        return Some(format!("security_prompt:{}", protected.owner));
+    }
+
+    let target_pid = pid.or_else(crate::apps::frontmost_pid)?;
+    use crate::ax::bindings::{
+        copy_element_attr, kAXErrorSuccess, AXUIElementCopyElementAtPosition, AXUIElementCreateApplication,
+        AXUIElementSetMessagingTimeout,
+    };
+    use core_foundation::base::{CFRelease, CFTypeRef};
+
+    const PREFLIGHT_TIMEOUT_S: f32 = 0.08;
+    unsafe {
+        let app = AXUIElementCreateApplication(target_pid);
+        if app.is_null() {
+            return None;
+        }
+        AXUIElementSetMessagingTimeout(app, PREFLIGHT_TIMEOUT_S);
+
+        // 1. Check focused element first (covers keyboard/text dispatch).
+        if let Some(focused) = copy_element_attr(app, "AXFocusedUIElement") {
+            let is_secure = read_string(focused, "AXSubrole").flatten().as_deref() == Some("AXSecureTextField");
+            CFRelease(focused as CFTypeRef);
+            if is_secure {
+                CFRelease(app as CFTypeRef);
+                return Some("focused_secure_text_field".to_owned());
+            }
+        }
+
+        // 2. Check element under the pointer coordinates (covers click/focus dispatch).
+        if let Some((x, y)) = screen_point {
+            let mut hit: crate::ax::bindings::AXUIElementRef = std::ptr::null_mut();
+            let err = AXUIElementCopyElementAtPosition(app, x as f32, y as f32, &mut hit);
+            if err == kAXErrorSuccess && !hit.is_null() {
+                let is_secure = read_string(hit, "AXSubrole").flatten().as_deref() == Some("AXSecureTextField");
+                CFRelease(hit as CFTypeRef);
+                if is_secure {
+                    CFRelease(app as CFTypeRef);
+                    return Some("pointer_secure_text_field".to_owned());
+                }
+            }
+        }
+
+        CFRelease(app as CFTypeRef);
+    }
+    None
+}
+
 struct Owner {
     kind: PromptOwner,
     name: String,

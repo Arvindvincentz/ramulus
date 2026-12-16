@@ -432,6 +432,73 @@ fn try_send_command_for(key: CursorKey, cmd: OverlayCommand) -> bool {
     crate::routes::routes().dispatch(&msg)
 }
 
+/// Upsert live desktop overlay annotations for `session_id` (dispatches to X11
+/// or Wayland overlay regardless of cursor suppression).
+pub fn upsert_annotations(
+    session_id: String,
+    geometry_epoch: u32,
+    items: Vec<ramulus_computer_overlay::LiveAnnotation>,
+    replace: bool,
+) -> usize {
+    let key = if session_id.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        session_id
+    };
+    let accepted = items
+        .iter()
+        .filter(|a| !a.id.trim().is_empty() && a.nx.is_finite() && a.ny.is_finite())
+        .count();
+    if replace {
+        let clear_msg = OverlayMsg::Cmd(KeyedOverlayCommand {
+            key: key.clone(),
+            cmd: OverlayCommand::ClearAnnotations {
+                session_id: key.clone(),
+                ids: None,
+            },
+        });
+        let _ = crate::routes::routes().dispatch(&clear_msg);
+    }
+    let upsert_msg = OverlayMsg::Cmd(KeyedOverlayCommand {
+        key: key.clone(),
+        cmd: OverlayCommand::UpsertAnnotations {
+            session_id: key,
+            geometry_epoch,
+            items,
+        },
+    });
+    let _ = crate::routes::routes().dispatch(&upsert_msg);
+    accepted
+}
+
+/// Clear live desktop overlay annotations for `session_id`.
+pub fn clear_annotations(session_id: String, ids: Option<Vec<String>>) -> usize {
+    let key = if session_id.trim().is_empty() {
+        "default".to_owned()
+    } else {
+        session_id
+    };
+    let existing = RENDER
+        .lock()
+        .ok()
+        .and_then(|guard| {
+            let map = guard.as_ref()?;
+            let rs = map.cursors.get(&key)?;
+            let snap = rs.core.annotations.snapshot_for_session(&key);
+            Some(match &ids {
+                None => snap.len(),
+                Some(filter) => snap.iter().filter(|a| filter.contains(&a.annotation.id)).count(),
+            })
+        })
+        .unwrap_or(0);
+    let clear_msg = OverlayMsg::Cmd(KeyedOverlayCommand {
+        key: key.clone(),
+        cmd: OverlayCommand::ClearAnnotations { session_id: key, ids },
+    });
+    let _ = crate::routes::routes().dispatch(&clear_msg);
+    existing
+}
+
 impl OverlayRoute {
     /// Hand `msg` to this route's renderer. `Done` says whether a renderer
     /// that fires `ARRIVAL_TX` accepted it.
@@ -2730,11 +2797,26 @@ fn cursor_tile_bounds_with_effects(
 
 #[cfg(target_os = "linux")]
 fn render_x11_tiles(map: &RenderMap) -> Vec<X11PaintTile> {
+    let has_annotations = map
+        .cursors
+        .values()
+        .any(|rs| rs.core.cfg.enabled && rs.core.annotations.has_active());
     let mut bounds = Vec::new();
-    for rs in map.cursors.values() {
-        if let Some(tile) = cursor_tile_bounds(&rs.core, map.platform.scr_w, map.platform.scr_h) {
-            if !bounds.contains(&tile) {
-                bounds.push(tile);
+    if has_annotations && map.platform.scr_w > 0 && map.platform.scr_h > 0 {
+        if let (Ok(w), Ok(h)) = (u16::try_from(map.platform.scr_w), u16::try_from(map.platform.scr_h)) {
+            bounds.push(X11TileBounds {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            });
+        }
+    } else {
+        for rs in map.cursors.values() {
+            if let Some(tile) = cursor_tile_bounds(&rs.core, map.platform.scr_w, map.platform.scr_h) {
+                if !bounds.contains(&tile) {
+                    bounds.push(tile);
+                }
             }
         }
     }
@@ -2743,6 +2825,22 @@ fn render_x11_tiles(map: &RenderMap) -> Vec<X11PaintTile> {
         .into_iter()
         .filter_map(|bounds| {
             let mut pixmap = tiny_skia::Pixmap::new(bounds.width.into(), bounds.height.into())?;
+            if has_annotations && bounds.x == 0 && bounds.y == 0 {
+                for rs in map.cursors.values() {
+                    if rs.core.cfg.enabled && rs.core.annotations.has_active() {
+                        let snapshot = rs.core.annotations.snapshot();
+                        if !snapshot.is_empty() {
+                            ramulus_computer_overlay::paint_annotations(
+                                &mut pixmap,
+                                &snapshot,
+                                map.platform.scr_w as f32,
+                                map.platform.scr_h as f32,
+                                1.0,
+                            );
+                        }
+                    }
+                }
+            }
             // Paint every cursor into every intersecting tile. tiny-skia clips
             // automatically, so overlapping cursor tiles carry the same
             // composite pixels regardless of upload order — and identical

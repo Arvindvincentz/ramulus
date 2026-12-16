@@ -46,12 +46,18 @@ import { createDesktopBrowserController } from "./browser.ts";
 import { type DesktopBrowserBridgeHandle, startDesktopBrowserBridge } from "./browser-bridge.ts";
 import { configureBrowserWebAuthn } from "./browser-webauthn.ts";
 import { createEmbeddedComputerController } from "./computer.ts";
+import { COMPUTER_LIVE_SAFETY_CHANNELS, createComputerLiveSafetyController } from "./computer-live-safety.ts";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv } from "./deep-links.ts";
 import { createDesktopFileIoController, type LocalHostFileContext } from "./file-io.ts";
 import { loadHostBindings, saveHostBindings } from "./host-bindings.ts";
 import { resolveBundledBuiltinsDir, resolveBundledRuntimesDir, resolveLocalHostEntry } from "./host-entry.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
 import { attachRendererLifecycle } from "./lifecycle.ts";
+import {
+  createLiveCapsuleController,
+  LIVE_CAPSULE_RENDERER_CHANNELS,
+  type LiveCapsuleStatePatch,
+} from "./live-capsule.ts";
 import { buildDesktopMenuTemplate } from "./menu.ts";
 import { createMacPermissionGuideController, resolvePermissionGuideBinaryPath } from "./permission-guide.ts";
 import {
@@ -483,6 +489,38 @@ const quickEntryController = {
     quickEntryImpl = null;
   },
 };
+
+const liveCapsuleController = createLiveCapsuleController({
+  preloadPath: PRELOAD_PATH,
+  initialLocale: currentLocale,
+  isQuitting: () => quitting,
+  onAction: (action) => {
+    broadcastToMainRenderers(LIVE_CAPSULE_RENDERER_CHANNELS.action, action);
+    if (action.kind === "emergency-stop") {
+      void computerLiveSafety.trigger("live_capsule", "live_capsule_emergency_stop");
+    }
+  },
+});
+
+const computerLiveSafety = createComputerLiveSafetyController({
+  globalShortcut,
+  getLocale: () => currentLocale,
+  isQuitting: () => quitting,
+  invokeEmergencyStop: async (sessionId, reason) => {
+    const conn = await localHost.connection(true);
+    if (!conn?.baseUrl || !conn.token) return { stoppedCount: 0 };
+    const client = createDesktopHostClient(conn);
+    return client.computer.emergencyStop(
+      sessionId,
+      reason,
+      AbortSignal.any([shutdown.signal, AbortSignal.timeout(2_500)]),
+    );
+  },
+  onEmergencyStopTriggered: (payload) => {
+    liveCapsuleController.markEmergencyStopped(payload.reason);
+    broadcastToMainRenderers(COMPUTER_LIVE_SAFETY_CHANNELS.emergencyStopTriggered, payload);
+  },
+});
 
 function getMainWindow(): BrowserWindow | null {
   if (mainWin && !mainWin.isDestroyed?.() && renderers.has(mainWin.webContents)) {
@@ -1041,6 +1079,19 @@ handle("ramulus:refresh-computer-runtime", async () => {
   return embeddedComputer.restart();
 });
 
+handle(COMPUTER_LIVE_SAFETY_CHANNELS.setEmergencyShortcut, (_win, accelerator: unknown) =>
+  computerLiveSafety.setShortcut(accelerator),
+);
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.show, (_win, rawState?: unknown) =>
+  liveCapsuleController.show(rawState as LiveCapsuleStatePatch | undefined),
+);
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.hide, () => {
+  liveCapsuleController.hide();
+});
+handle(LIVE_CAPSULE_RENDERER_CHANNELS.update, (_win, rawPatch: unknown) =>
+  liveCapsuleController.updateState(rawPatch as LiveCapsuleStatePatch),
+);
+
 const fileIo = createDesktopFileIoController({
   desktopData,
   getDownloadsDir: () => app.getPath("downloads"),
@@ -1509,6 +1560,7 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
   if (locale !== currentLocale) {
     currentLocale = locale;
     quickEntryController.setLocale(locale);
+    liveCapsuleController.setLocale(locale);
     rebuildAppMenu();
     persistWindowLocale(locale);
   }
@@ -1631,6 +1683,7 @@ handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {
   if (next === currentLocale) return;
   currentLocale = next;
   quickEntryController.setLocale(next);
+  liveCapsuleController.setLocale(next);
   rebuildAppMenu();
   persistWindowLocale(next);
   lastTrayState = { ...lastTrayState, locale: next };
@@ -2371,6 +2424,7 @@ if (gotSingleInstanceLock) {
       if (shellPrefs.quickEntryShortcut) {
         quickEntryController.registerShortcut(shellPrefs.quickEntryShortcut);
       }
+      computerLiveSafety.registerDefaultShortcut();
       if (app.isPackaged && shellPrefs.launchAtLogin && typeof app.setLoginItemSettings === "function") {
         try {
           const alreadyEnabled =
@@ -2426,6 +2480,8 @@ if (gotSingleInstanceLock) {
     updaterController.stop();
     permissionGuideController.dispose();
     quickEntryController.dispose();
+    computerLiveSafety.dispose();
+    liveCapsuleController.dispose();
     stopDeferredUpgradeWatch();
     runtimePower.dispose();
     trayPanelController?.dispose();
@@ -2482,5 +2538,10 @@ if (gotSingleInstanceLock) {
         computerStopped = true;
         setImmediate(() => app.quit());
       });
+  });
+
+  app.on("will-quit", () => {
+    computerLiveSafety.dispose();
+    liveCapsuleController.dispose();
   });
 }

@@ -6,16 +6,16 @@
 
 ## 架构
 
-- `ramulus-computer-contract` — 共享工具与线缆协议 Schema。
-- `ramulus-computer-core` — 平台无关的会话、授权、捕获、浏览器 CDP 与沙箱脚本引擎。
+- `ramulus-computer-contract` — 共享工具与线缆协议 Schema，包含 `live_ipc.rs`（`BlackoutMode`/`PrivacyBlackoutSyncParams`、`LiveAnnotation`/`OverlayAnnotationsUpsertParams`/`OverlayAnnotationsClearParams`、`FrameAnchor`/`StaleFrameNack`、`ObserveAfterParams`/`ObserveAfterResult` 与 `GlobalSafetyEvent`）。
+- `ramulus-computer-core` — 平台无关的会话、授权、捕获、浏览器 CDP、沙箱脚本引擎，以及实时共在核心子系统：`global_safety.rs`（`RAMULUS_INJECT_TAG`、`DoubleEscDetector`、`PhysicalPreemptMonitor`、`GlobalSafetyCoordinator`）、`lease_fastpath.rs`（人类输入快路径及仅用于亚毫秒级安全切断与按键释放的自主 Agent 租约追踪）、`blackout.rs`（`BlackoutMasker` 原地 BGRA/RGBA/NV12 物理像素涂黑遮罩）、`ai_vision.rs`（`AiVisionHub`/`AiVisionSubscriber` 深度 2 环形缓冲与 `DisplayFrameFence` 过时帧围栏）以及 `ax_prune.rs`（9 步语义 AX 裁剪与 `AxTreeDiff`）。
 - `ramulus-computer-macos` — macOS Accessibility、ScreenCaptureKit、CoreGraphics、SkyLight 后台焦点与 AppKit 叠层。
 - `ramulus-computer-windows` — Windows Win32、UI Automation、Windows.Graphics.Capture 与分层叠层。
 - `ramulus-computer-linux` — Linux X11/MIT-SHM、基于 D-Bus（`zbus`）的 AT-SPI、Wayland 与 xdg-desktop-portal + libei。
 - `ramulus-computer-uia` — Windows UI Automation 辅助二进制。
-- `ramulus-computer-overlay` 与 `ramulus-computer-motion` — Agent 光标运动曲线与矢量叠层渲染（运行时按系统字体查找，不内嵌 OFL 字体）。
+- `ramulus-computer-overlay` 与 `ramulus-computer-motion` — Agent 光标运动曲线与矢量叠层渲染（`annotations.rs` 新增线程安全 `AnnotationRegistry` 与防捕获 `tiny-skia` 绘制，支持 `circle`、`rect`、`arrow`、`label`、`highlight`、`confirm_ring` 实时引导标注；运行时按系统字体查找，不内嵌 OFL 字体）。
 - `ramulus-computer-runtime` — 纯 Rust 驱动运行时（无 UniFFI / MPL-2.0 绑定）。
 - `ramulus-media-core` — 基于 `bytes::Bytes` 的零拷贝 `MediaFrame` 分发总线、`RMC2 v2` 64 字节帧头（兼容 v1 32 字节）、统一 `BweController`、`RenditionGraph`、`ResolutionFpsScheduler` 与纯 Rust `rusty-opus` 48 kHz Opus 编码器。
-- `ramulus-media-rtc` — 原生 Rust WebRTC 媒体面（`str0m` + `dimpl` + `str0m-rust-crypto`，H.264/HEVC RTP + 漏桶 Pacing + TWCC/NACK/PLI + Opus 音轨 + `control`/`telemetry`/`detail` 三条 SCTP DataChannel + 强制三态隐私策略 `IceDriver`）。
+- `ramulus-media-rtc` — 原生 Rust WebRTC 媒体面（`str0m` + `dimpl` + `str0m-rust-crypto`，H.264/HEVC RTP + 漏桶 Pacing + TWCC/NACK/PLI + Opus 音轨 + `control`/`telemetry`/`detail` 三条 SCTP DataChannel + 强制三态隐私策略 `IceDriver` + `sei.rs` H.264 Annex-B `user_data_unregistered` SEI 帧锚点注入/解析与 ITU-T EPB 转义）。
 - `ramulus-media-transport` — 一步到位直连二进制 WebSocket 服务（Loopback + LAN + Tailscale 私网动态绑定、Host 签发 30 秒单次 SHA-256 票据、`ramulus-computer-flow-v2` 双确认 `frame_ack`、毫秒级撤权断连）。
 - `ramulus-media-browser` — 原生 Rust 浏览器媒体管线（`headless_cdp` 单次解码与 SOF/IHDR 真实尺寸探测、Electron `beginFrameSubscription` 二进制直入）。
 - `ramulus-relay-core` — Host 侧出站 Relay WSS 客户端、与 `@libp2p/noise` 字节级互通的 `Noise_XX_25519_ChaChaPoly_SHA256`、9 字节 `RelayMux` 与 4 级加密前优先级调度器，支持零 UDS 拷贝直入媒体流。
@@ -45,6 +45,15 @@ macOS 流在 `stream.stats.pipeline` 中上报采集、编码器提交、编码�
 PCM 音频拥有独立的队列与帧序号。音频延迟或丢包时，视频解码的预测链仍可继续。局部刷新使用 8 字节小端序头部记录裁剪原点与完整画面尺寸，其后为裁剪后的 PNG。
 
 Linux 视频源通过 `libloading` 运行时动态探测系统 `libva.so.2`、`libnvidia-encode.so.1` 与 `libopenh264.so.7`（仅在编码器自检通过后才广告 `"h264"`），在 X11 上采用 `XDamage` 脏区 ROI 局部裁剪，并将 PipeWire 音频编码为 48 kHz Opus，硬件不可用时平滑回退无损帧。Windows 侧 `ramulus-computer-windows` 提供 D3D11 单纹理双路 GPU 缩放、原像素 BGRA ROI 裁剪、WASAPI Loopback → Opus 与 `StreamPipelineStats`。
+
+### 实时共在安全、隐私涂黑与 AI 视觉管线
+
+面向显式开启的实时共在模式（`mode: "live"`），原生守护进程直接在 Rust 层强制执行安全、隐私与帧锚定不变量：
+
+- **合成事件标记与全局急停（`global_safety.rs`、`lease_fastpath.rs`）：** Ramulus 注入的合成事件均携带 `RAMULUS_INJECT_TAG`（`0x5241_4D55_4C55_5301`），便于系统事件监听器区分真实人工操作。`DoubleEscDetector`（400 ms 窗口）与 `PhysicalPreemptMonitor`（默认 `16` px 指针位移、鼠标按键或键盘按键）直接在 Rust 侧即时吊销被追踪的 Agent 租约（`revoke_all_agent_leases` / `preempt_lease`）并仅释放被吊销租约按下的键位，无需等待 Host IPC 往返。
+- **物理像素涂黑遮罩（`blackout.rs`）：** Host 通过 `privacy.blackout.sync` 下发 `BlackoutMode`（默认 `exclude_and_mask`，可选 `mask_only` 或 `off`）、敏感应用黑名单与归一化 `customRects`。`BlackoutMasker` 在视频编码、截图、`AiVisionHub` 取帧与 MP4 录制之前物理覆写 BGRA/RGBA 与 NV12 缓冲区（含全部相交的 2×2 UV 色度块统一置为中性色度 `(128, 128)`）。
+- **防捕获实时引导叠层（`ramulus-computer-overlay/src/annotations.rs`）：** `AnnotationRegistry` 为每个会话管理最多 64 条带 TTL 的标注（`circle`、`rect`、`arrow`、`label`、`highlight`、`confirm_ring`），绘制在防捕获物理叠层上，确保引导信息对人类可见且绝不混入采集画面。
+- **AI 视觉取帧、过时帧围栏与 H.264 SEI（`ai_vision.rs`、`sei.rs`、`ax_prune.rs`）：** `AiVisionSubscriber` 按脏区、`max_fps`、`max_edge` 与 `heartbeat_ms` 缓存最近 2 帧已完成涂黑的画面并附带单调 `FrameAnchor`；`DisplayFrameFence` 对过时锚点返回结构化 `StaleFrameNack`；`ramulus-media-rtc/src/sei.rs` 将 25 字节 `SeiFrameAnchor` 写入 H.264 `user_data_unregistered` SEI NAL 单元（UUIDv5 `4abd1049-99e9-5d8c-a341-6546d2927bcb`）；`ax_prune.rs` 负责输出裁剪后的紧凑 AX 树与 `AxTreeDiff`。
 
 ## 构建与验证分层
 

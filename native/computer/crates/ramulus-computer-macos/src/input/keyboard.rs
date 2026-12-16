@@ -214,9 +214,13 @@ fn pid_key_press(key_code: u16, flags: CGEventFlags) -> [(u16, bool, CGEventFlag
 pub fn type_text(pid: i32, text: &str) -> anyhow::Result<()> {
     let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
         .map_err(|_| anyhow::anyhow!("CGEventSource::new failed"))?;
+    let mut period_guard = crate::input::skylight::PeriodSubstitutionGuard::new();
 
     for ch in text.chars() {
-        let (down, up) = char_key_events(&source, ch)?;
+        let (down, up) = match period_guard.record_char(ch, std::time::Instant::now()) {
+            crate::input::skylight::SpaceGuardDecision::PreventAutoPeriod { .. } => key_events(&source, 0, Some(" "))?,
+            crate::input::skylight::SpaceGuardDecision::Pass => char_key_events(&source, ch)?,
+        };
         post_keyboard_event(pid, &down);
         key_gap_sleep();
         post_keyboard_event(pid, &up);
@@ -273,8 +277,12 @@ pub fn type_text_while(
         return Ok(sent);
     }
 
+    let mut period_guard = crate::input::skylight::PeriodSubstitutionGuard::new();
     for ch in text.chars() {
-        let (down, up) = char_key_events(&source, ch)?;
+        let (down, up) = match period_guard.record_char(ch, std::time::Instant::now()) {
+            crate::input::skylight::SpaceGuardDecision::PreventAutoPeriod { .. } => key_events(&source, 0, Some(" "))?,
+            crate::input::skylight::SpaceGuardDecision::Pass => char_key_events(&source, ch)?,
+        };
         let submit_down = prepare_keyboard_event(pid, &down);
         if !may_send() {
             return Ok(sent);
@@ -398,6 +406,7 @@ pub(super) fn with_global_modifier_keys<T>(
 
 /// Hand one key event to the global HID queue.
 fn post_hid_key(event: &CGEvent) {
+    crate::input::global_safety_macos::stamp_ramulus_inject_tag(event);
     #[cfg(test)]
     if hid_sink::record() {
         return;
@@ -1018,6 +1027,7 @@ pub(super) fn post_keyboard_event(pid: i32, event: &CGEvent) {
 /// the returned closure only submits, so a check made just before calling it
 /// is the last thing before the post.
 fn prepare_keyboard_event(pid: i32, event: &CGEvent) -> impl FnOnce() + '_ {
+    crate::input::global_safety_macos::stamp_ramulus_inject_tag(event);
     let event_ptr = event.as_ptr() as *mut std::ffi::c_void;
     // attachAuthMessage = true: required for Chromium keyboard on macOS 14+.
     let post = crate::input::skylight::prepare_post_to_pid(pid as libc::pid_t, event_ptr, true);
@@ -1050,6 +1060,7 @@ fn post_key_no_auth(pid: i32, key_code: u16, key_down: bool, flags: CGEventFlags
     let event = CGEvent::new_keyboard_event(source, key_code, key_down)
         .map_err(|_| anyhow::anyhow!("CGEvent::new_keyboard_event failed"))?;
     event.set_flags(flags);
+    crate::input::global_safety_macos::stamp_ramulus_inject_tag(&event);
     let event_ptr = event.as_ptr() as *mut std::ffi::c_void;
     // attach_auth_message = false → IOHIDPostEvent path → NSMenu fires
     if !crate::input::skylight::post_to_pid(pid as libc::pid_t, event_ptr, false) {

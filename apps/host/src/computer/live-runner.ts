@@ -1,0 +1,1932 @@
+// Continuous Computer Live Runner (`ComputerLiveRunnerManager`):
+// Orchestrates per-session Live Co-Presence loops supporting BOTH:
+// 1) Zero-key `standard_agent` fallback loop (bounded damage-gated 1024px frame pump + voice transcripts/VAD barge-in)
+// 2) Native Realtime multimodal loops (`openai_realtime`, `gemini_live`, `open_vlm`) with automatic primary -> fallback
+//    key failover on 401/403/429/insufficient_quota, continuous video+audio streaming, and Coordinator-enforced tools.
+import { randomUUID } from "node:crypto";
+import {
+  type ComputerFrameAnchor,
+  ComputerInputAction,
+  type ComputerInputResult,
+  ComputerLiveAnnotation,
+  type ComputerLiveModeTransferRequest,
+  ComputerLiveOverlayUpsertRequest,
+  ComputerLiveRunnerStartRequest,
+  type ComputerLiveRunnerState,
+  type ComputerLiveRunnerStatus,
+  ComputerObserveAfterOptions,
+  type ComputerSession,
+  type ComputerSettings,
+} from "@ramulus/core";
+import { type RawData, WebSocket } from "ws";
+import type { ComputerActor } from "./coordinator.ts";
+import type {
+  ComputerLiveCredentialsStore,
+  EffectiveLiveRunnerProvider,
+  LiveCredentialSlot,
+} from "./live-credentials.ts";
+
+export type LiveRealtimeProviderKind = "openai_realtime" | "gemini_live" | "open_vlm";
+export type LiveRealtimeInterruptReason = "barge_in" | "physical_preempt" | "emergency_stop" | "user_cancel";
+export type LiveRealtimeActionPhase = "begin" | "delta" | "ready" | "cancelled";
+
+export interface LiveRealtimeVideoFrame {
+  dataBase64: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  width: number;
+  height: number;
+  anchor?: ComputerFrameAnchor | undefined;
+}
+
+export interface LiveRealtimeAudioChunk {
+  pcm16Base64?: string | undefined;
+  opusBase64?: string | undefined;
+  sampleRateHz: number;
+  channels: number;
+  timestampMs?: number | undefined;
+}
+
+export interface LiveRealtimeToolResultInput {
+  callId: string;
+  toolName: string;
+  output: unknown;
+  isError?: boolean | undefined;
+  frame?: LiveRealtimeVideoFrame | undefined;
+}
+
+export interface LiveRealtimeActionEvent {
+  type: "action";
+  phase: LiveRealtimeActionPhase;
+  callId: string;
+  toolName: string;
+  partialArgs?: string | undefined;
+  args?: Record<string, unknown> | undefined;
+  reason?: string | undefined;
+}
+
+export type LiveRealtimeOutputEvent =
+  | { type: "connected"; sessionId: string; provider: LiveRealtimeProviderKind; model: string }
+  | {
+      type: "audio_delta";
+      pcm16Base64?: string | undefined;
+      opusBase64?: string | undefined;
+      sampleRateHz: number;
+      channels?: number | undefined;
+      mimeType?: string | undefined;
+    }
+  | { type: "transcript_delta"; role: "user" | "assistant"; delta: string; final?: boolean | undefined }
+  | LiveRealtimeActionEvent
+  | {
+      type: "turn_complete";
+      usage?:
+        | {
+            inputTokens?: number | undefined;
+            outputTokens?: number | undefined;
+            totalTokens?: number | undefined;
+          }
+        | undefined;
+    }
+  | { type: "interrupted"; reason: LiveRealtimeInterruptReason; source: "client" | "server" }
+  | { type: "error"; code: string; message: string; retryable?: boolean | undefined }
+  | { type: "closed"; code?: number | undefined; reason?: string | undefined };
+
+export interface LiveRealtimeToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface LiveRealtimeSessionConfig {
+  provider: LiveRealtimeProviderKind;
+  model: string;
+  apiKey?: string | undefined;
+  endpointUrl?: string | undefined;
+  headers?: Record<string, string> | undefined;
+  systemInstruction?: string | undefined;
+  tools?: LiveRealtimeToolDefinition[] | undefined;
+  voice?: string | undefined;
+  inputSampleRateHz?: number | undefined;
+  outputSampleRateHz?: number | undefined;
+  modalities?: Array<"audio" | "text"> | undefined;
+  vadEnabled?: boolean | undefined;
+  signal?: AbortSignal | undefined;
+}
+
+/** Structurally compatible with `@ramulus/engine`'s `RealtimeSession`. */
+export interface LiveRealtimeSession {
+  readonly provider: LiveRealtimeProviderKind;
+  readonly model: string;
+  readonly state: "connecting" | "open" | "closing" | "closed";
+  sendVideoFrame(frame: LiveRealtimeVideoFrame): Promise<void>;
+  sendAudioChunk(chunk: LiveRealtimeAudioChunk): Promise<void>;
+  sendText(text: string, opts?: { endOfTurn?: boolean }): Promise<void>;
+  sendToolResult(result: LiveRealtimeToolResultInput): Promise<void>;
+  interrupt(reason: LiveRealtimeInterruptReason): Promise<void>;
+  onEvent(listener: (event: LiveRealtimeOutputEvent) => void): () => void;
+  close(reason?: string): Promise<void>;
+}
+
+/** Structurally compatible with `@ramulus/engine`'s `RealtimeSessionAdapter`. */
+export interface LiveRealtimeSessionAdapter {
+  readonly kind: LiveRealtimeProviderKind;
+  readonly label: string;
+  connect(config: LiveRealtimeSessionConfig): Promise<LiveRealtimeSession>;
+}
+
+export type LiveRealtimeAdapterFactory = (kind: LiveRealtimeProviderKind) => LiveRealtimeSessionAdapter;
+
+export interface ComputerLiveRunnerBridge {
+  getSession(sessionId: string, actor: ComputerActor): ComputerSession;
+  getSettings(): ComputerSettings;
+  takeControl(sessionId: string, actor: ComputerActor): { id: string };
+  getAiVisionFrame(
+    sessionId: string,
+    opts: { maxEdge?: number },
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<{
+    frameBase64: string;
+    mimeType: string;
+    width: number;
+    height: number;
+    anchor: ComputerFrameAnchor;
+  }>;
+  upsertAnnotations(
+    sessionId: string,
+    body: ComputerLiveOverlayUpsertRequest,
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; count: number; geometryEpoch: number }>;
+  clearAnnotations(
+    sessionId: string,
+    ids: string[] | undefined,
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true; cleared: number }>;
+  dispatchInput(
+    sessionId: string,
+    body: {
+      leaseId?: string;
+      action: ComputerInputAction;
+      preserveHostPointer?: boolean;
+      observeAfter?: ComputerObserveAfterOptions;
+      observedFrameSeq?: number;
+      expectedGeometryEpoch?: number;
+    },
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<ComputerInputResult>;
+  act(
+    sessionId: string,
+    input: {
+      token: string;
+      op: string;
+      value?: string;
+      menuPath?: string;
+      geometryEpoch?: number;
+      observeAfter?: ComputerObserveAfterOptions;
+      observedFrameSeq?: number;
+      expectedGeometryEpoch?: number;
+    },
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<unknown>;
+  transferMode(
+    sessionId: string,
+    req: ComputerLiveModeTransferRequest,
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<ComputerSession>;
+}
+
+export interface ComputerLiveRunnerManagerOptions {
+  bridge: ComputerLiveRunnerBridge;
+  credentials: ComputerLiveCredentialsStore;
+  adapterFactory?: LiveRealtimeAdapterFactory | undefined;
+  now?: (() => number) | undefined;
+  createError?:
+    | ((
+        status: 400 | 401 | 403 | 404 | 409 | 410 | 429 | 500 | 503,
+        code: string,
+        message: string,
+        detail?: Record<string, unknown>,
+      ) => Error)
+    | undefined;
+  onStatusChange?: ((status: ComputerLiveRunnerStatus) => void) | undefined;
+  onAudioOutput?:
+    | ((ev: {
+        sessionId: string;
+        pcm16Base64?: string | undefined;
+        opusBase64?: string | undefined;
+        sampleRateHz: number;
+      }) => void)
+    | undefined;
+}
+
+export const LIVE_RUNNER_TOOLS: readonly LiveRealtimeToolDefinition[] = [
+  {
+    name: "computer_annotate",
+    description:
+      "Draw normalized [0..1] live desktop guide annotations (circle, rect, arrow, label, highlight, confirm_ring) on the user's screen.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        annotations: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              kind: { type: "string", enum: ["circle", "rect", "arrow", "label", "highlight", "confirm_ring"] },
+              nx: { type: "number" },
+              ny: { type: "number" },
+              nw: { type: "number" },
+              nh: { type: "number" },
+              toNx: { type: "number" },
+              toNy: { type: "number" },
+              label: { type: "string" },
+              color: { type: "string" },
+              ttlMs: { type: "integer" },
+              confirmTimeoutMs: { type: "integer" },
+            },
+            required: ["id", "kind", "nx", "ny"],
+          },
+        },
+        kind: { type: "string", enum: ["circle", "rect", "arrow", "label", "highlight", "confirm_ring"] },
+        nx: { type: "number" },
+        ny: { type: "number" },
+        nw: { type: "number" },
+        nh: { type: "number" },
+        toNx: { type: "number" },
+        toNy: { type: "number" },
+        label: { type: "string" },
+        color: { type: "string" },
+        ttlMs: { type: "integer" },
+        replace: { type: "boolean" },
+        observedFrameSeq: { type: "integer" },
+        expectedGeometryEpoch: { type: "integer" },
+      },
+    },
+  },
+  {
+    name: "computer_clear_annotations",
+    description: "Clear active desktop guide annotations (specific IDs or all).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ids: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    name: "computer_act",
+    description:
+      "Execute a live desktop action through Host security gates (only allowed in live act sub-mode). Provide either AX token+op or normalized input action (click, pointer_move, wheel, drag, key_press, text).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: { type: "string" },
+        op: { type: "string", enum: ["click", "double-click", "right-click", "set-value", "focus", "menu"] },
+        value: { type: "string" },
+        menuPath: { type: "string" },
+        kind: {
+          type: "string",
+          enum: ["click", "pointer_move", "pointer_down", "pointer_up", "wheel", "drag", "key_press", "text"],
+        },
+        nx: { type: "number" },
+        ny: { type: "number" },
+        button: { type: "string", enum: ["left", "right", "middle"] },
+        clickCount: { type: "integer" },
+        fromNx: { type: "number" },
+        fromNy: { type: "number" },
+        toNx: { type: "number" },
+        toNy: { type: "number" },
+        dx: { type: "number" },
+        dy: { type: "number" },
+        key: { type: "string" },
+        text: { type: "string" },
+        modifiers: { type: "array", items: { type: "string", enum: ["meta", "ctrl", "alt", "shift"] } },
+        observedFrameSeq: { type: "integer" },
+        expectedGeometryEpoch: { type: "integer" },
+      },
+    },
+  },
+  {
+    name: "computer_handoff_bg",
+    description: "Transfer the current Live session cleanly into Background mode to free the user's screen.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        targetId: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+];
+
+const AUTH_OR_QUOTA_RE =
+  /\b(401|403|429)\b|insufficient_quota|invalid_api_key|quota|rate_limit|unauthorized|forbidden|authentication|billing|permission_denied|resource_exhausted|api_key_invalid/i;
+
+export function isAuthOrQuotaErrorText(code?: string | null, message?: string | null): boolean {
+  return AUTH_OR_QUOTA_RE.test(`${code ?? ""} ${message ?? ""}`);
+}
+
+export function isAuthOrQuotaError(err: unknown): boolean {
+  if (!err || typeof err !== "object") {
+    return typeof err === "string" && AUTH_OR_QUOTA_RE.test(err);
+  }
+  const rec = err as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown };
+  const status = typeof rec.status === "number" ? rec.status : typeof rec.statusCode === "number" ? rec.statusCode : 0;
+  if (status === 401 || status === 403 || status === 429) return true;
+  return isAuthOrQuotaErrorText(
+    typeof rec.code === "string" ? rec.code : undefined,
+    typeof rec.message === "string" ? rec.message : undefined,
+  );
+}
+
+function normalizeInterruptReason(raw: string | undefined): LiveRealtimeInterruptReason {
+  const lower = (raw ?? "").toLowerCase();
+  if (lower.includes("emergency")) return "emergency_stop";
+  if (lower.includes("physical") || lower.includes("preempt")) return "physical_preempt";
+  if (lower.includes("cancel")) return "user_cancel";
+  return "barge_in";
+}
+
+function parseArgsObject(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function rawWsDataToString(data: RawData): string {
+  if (typeof data === "string") return data;
+  if (Buffer.isBuffer(data)) return data.toString("utf8");
+  if (Array.isArray(data)) return Buffer.concat(data).toString("utf8");
+  return Buffer.from(data as ArrayBufferLike).toString("utf8");
+}
+
+function buildLiveRunnerSystemInstruction(session: ComputerSession, custom?: string): string {
+  const base = [
+    `You are Ramulus Computer Live Co-Presence assisting on "${session.target.label}" (${session.targetId}).`,
+    `Current sub-mode: ${session.liveSubMode ?? "guide"}.`,
+    "In guide sub-mode, ONLY use computer_annotate / computer_clear_annotations and speak briefly; NEVER inject OS clicks.",
+    "In act sub-mode, anchor clicks to the latest frameAnchor, prefer minimal verified actions, and immediately yield on user speech or physical mouse movement.",
+    "Use computer_handoff_bg when long unattended work can continue in the background.",
+  ];
+  if (custom?.trim()) base.push(custom.trim());
+  return base.join("\n");
+}
+
+// ── Built-in `ws` Realtime Protocol Adapters (OpenAI Realtime, Gemini Live, Open VLM) ──
+
+const DEFAULT_OPENAI_REALTIME_URL = "wss://api.openai.com/v1/realtime";
+const DEFAULT_GEMINI_LIVE_URL =
+  "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
+const DEFAULT_OPEN_VLM_URL = "ws://127.0.0.1:8080/v1/realtime";
+
+async function openNodeWebSocket(
+  url: string,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<WebSocket> {
+  if (signal?.aborted) {
+    throw new Error("Realtime WebSocket connection aborted before opening");
+  }
+  const ws = new WebSocket(url, Object.keys(headers).length > 0 ? { headers } : undefined);
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      ws.off("open", onOpen);
+      ws.off("error", onError);
+      ws.off("unexpected-response", onUnexpectedResponse);
+      ws.off("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onOpen = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+    const onUnexpectedResponse = (_req: unknown, res: { statusCode?: number; statusMessage?: string }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      const status = res.statusCode ?? 500;
+      const err = Object.assign(
+        new Error(`Realtime WebSocket rejected with HTTP ${status}${res.statusMessage ? ` ${res.statusMessage}` : ""}`),
+        { status, statusCode: status },
+      );
+      try {
+        ws.terminate();
+      } catch {
+        // ignore
+      }
+      reject(err);
+    };
+    const onClose = (code: number, reason: Buffer) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Realtime WebSocket closed before open (code ${code}: ${reason.toString("utf8") || "closed"})`));
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        ws.terminate();
+      } catch {
+        // ignore
+      }
+      reject(new Error("Realtime WebSocket connection aborted"));
+    };
+    ws.on("open", onOpen);
+    ws.on("error", onError);
+    ws.on("unexpected-response", onUnexpectedResponse);
+    ws.on("close", onClose);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  return ws;
+}
+
+class WsRealtimeSession implements LiveRealtimeSession {
+  readonly provider: LiveRealtimeProviderKind;
+  readonly model: string;
+  readonly #ws: WebSocket;
+  readonly #listeners = new Set<(ev: LiveRealtimeOutputEvent) => void>();
+  readonly #activeCalls = new Map<string, { callId: string; toolName: string; argsBuffer: string }>();
+  readonly #outputSampleRateHz: number;
+  #sessionId: string;
+  #state: LiveRealtimeSession["state"] = "open";
+  #connectedEmitted = false;
+  #callSeq = 0;
+
+  constructor(config: LiveRealtimeSessionConfig, ws: WebSocket) {
+    this.provider = config.provider;
+    this.model = config.model;
+    this.#ws = ws;
+    this.#sessionId = `rt-${config.provider}-${randomUUID()}`;
+    this.#outputSampleRateHz = config.outputSampleRateHz ?? 24_000;
+
+    ws.on("message", (data) => this.#handleIncoming(data));
+    ws.on("error", (err) => {
+      this.#emit({ type: "error", code: "transport_error", message: err.message, retryable: true });
+    });
+    ws.on("close", (code, reason) => {
+      if (this.#state !== "closed") {
+        this.#state = "closed";
+        this.#emit({ type: "closed", code, reason: reason.toString("utf8") });
+      }
+      this.#listeners.clear();
+    });
+
+    this.#sendInit(config);
+  }
+
+  get state(): LiveRealtimeSession["state"] {
+    return this.#state;
+  }
+
+  #emit(ev: LiveRealtimeOutputEvent): void {
+    for (const fn of this.#listeners) {
+      try {
+        fn(ev);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  #sendJson(payload: Record<string, unknown>): void {
+    if (this.#state !== "open" || this.#ws.readyState !== WebSocket.OPEN) {
+      throw new Error(`Realtime session (${this.provider}) is not open`);
+    }
+    this.#ws.send(JSON.stringify(payload));
+  }
+
+  #sendInit(config: LiveRealtimeSessionConfig): void {
+    const modalities = config.modalities?.length ? config.modalities : ["audio", "text"];
+    if (this.provider === "openai_realtime") {
+      const outputModalities = modalities.includes("audio") ? ["audio"] : ["text"];
+      this.#sendJson({
+        type: "session.update",
+        session: {
+          type: "realtime",
+          output_modalities: outputModalities,
+          audio: {
+            input: {
+              format: { type: "audio/pcm", rate: 24_000 },
+              turn_detection: config.vadEnabled === false ? null : { type: "server_vad" },
+            },
+            output: {
+              format: { type: "audio/pcm", rate: 24_000 },
+              ...(config.voice ? { voice: config.voice } : {}),
+            },
+          },
+          ...(config.systemInstruction?.trim() ? { instructions: config.systemInstruction.trim() } : {}),
+          ...(config.tools?.length
+            ? {
+                tools: config.tools.map((t) => ({
+                  type: "function",
+                  name: t.name,
+                  description: t.description,
+                  parameters: t.inputSchema,
+                })),
+                tool_choice: "auto",
+              }
+            : {}),
+        },
+      });
+      return;
+    }
+
+    if (this.provider === "gemini_live") {
+      const modelResource = config.model.startsWith("models/") ? config.model : `models/${config.model}`;
+      this.#sendJson({
+        setup: {
+          model: modelResource,
+          generationConfig: {
+            responseModalities: modalities.map((m) => m.toUpperCase()),
+            ...(config.voice
+              ? { speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: config.voice } } } }
+              : {}),
+          },
+          ...(config.systemInstruction?.trim()
+            ? { systemInstruction: { parts: [{ text: config.systemInstruction.trim() }] } }
+            : {}),
+          ...(config.tools?.length
+            ? {
+                tools: [
+                  {
+                    functionDeclarations: config.tools.map((t) => ({
+                      name: t.name,
+                      description: t.description,
+                      parameters: t.inputSchema,
+                    })),
+                  },
+                ],
+              }
+            : {}),
+        },
+      });
+      return;
+    }
+
+    this.#sendJson({
+      type: "session_init",
+      model: config.model,
+      modalities,
+      vad_enabled: config.vadEnabled !== false,
+      ...(config.systemInstruction?.trim() ? { system_instruction: config.systemInstruction.trim() } : {}),
+      ...(config.voice ? { voice: config.voice } : {}),
+      ...(config.inputSampleRateHz ? { input_sample_rate_hz: config.inputSampleRateHz } : {}),
+      ...(config.outputSampleRateHz ? { output_sample_rate_hz: config.outputSampleRateHz } : {}),
+      ...(config.tools?.length
+        ? {
+            tools: config.tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              input_schema: t.inputSchema,
+            })),
+          }
+        : {}),
+    });
+  }
+
+  #cancelCalls(reason: string): void {
+    for (const [callId, entry] of this.#activeCalls) {
+      this.#emit({ type: "action", phase: "cancelled", callId, toolName: entry.toolName, reason });
+    }
+    this.#activeCalls.clear();
+  }
+
+  #handleIncoming(data: RawData): void {
+    const text = rawWsDataToString(data).trim();
+    if (!text) return;
+    let msg: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      msg = parsed as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (this.provider === "openai_realtime") {
+      this.#handleOpenAiMessage(msg);
+    } else if (this.provider === "gemini_live") {
+      this.#handleGeminiMessage(msg);
+    } else {
+      this.#handleOpenVlmMessage(msg);
+    }
+  }
+
+  #handleOpenAiMessage(msg: Record<string, unknown>): void {
+    const type = typeof msg.type === "string" ? msg.type : "";
+    switch (type) {
+      case "session.created":
+      case "session.updated": {
+        const sObj = msg.session as Record<string, unknown> | undefined;
+        if (typeof sObj?.id === "string" && sObj.id) this.#sessionId = sObj.id;
+        if (!this.#connectedEmitted) {
+          this.#connectedEmitted = true;
+          this.#emit({ type: "connected", sessionId: this.#sessionId, provider: this.provider, model: this.model });
+        }
+        break;
+      }
+      case "response.audio.delta":
+      case "response.output_audio.delta": {
+        if (typeof msg.delta === "string" && msg.delta) {
+          this.#emit({
+            type: "audio_delta",
+            pcm16Base64: msg.delta,
+            sampleRateHz: this.#outputSampleRateHz,
+            channels: 1,
+          });
+        }
+        break;
+      }
+      case "response.audio_transcript.delta":
+      case "response.output_audio_transcript.delta":
+      case "response.text.delta":
+      case "response.output_text.delta": {
+        if (typeof msg.delta === "string" && msg.delta) {
+          this.#emit({ type: "transcript_delta", role: "assistant", delta: msg.delta });
+        }
+        break;
+      }
+      case "conversation.item.input_audio_transcription.completed": {
+        if (typeof msg.transcript === "string" && msg.transcript) {
+          this.#emit({ type: "transcript_delta", role: "user", delta: msg.transcript, final: true });
+        }
+        break;
+      }
+      case "input_audio_buffer.speech_started": {
+        this.#cancelCalls("barge_in");
+        this.#emit({ type: "interrupted", reason: "barge_in", source: "server" });
+        break;
+      }
+      case "response.output_item.added": {
+        const item = msg.item as Record<string, unknown> | undefined;
+        if (item?.type === "function_call") {
+          const callId =
+            (typeof item.call_id === "string" && item.call_id) ||
+            (typeof item.id === "string" && item.id) ||
+            `oai_${++this.#callSeq}`;
+          const toolName = typeof item.name === "string" ? item.name : "";
+          if (toolName) {
+            this.#activeCalls.set(callId, { callId, toolName, argsBuffer: "" });
+            this.#emit({ type: "action", phase: "begin", callId, toolName });
+          }
+        }
+        break;
+      }
+      case "response.function_call_arguments.delta": {
+        const callId =
+          (typeof msg.call_id === "string" && msg.call_id) || (typeof msg.item_id === "string" && msg.item_id) || "";
+        const delta = typeof msg.delta === "string" ? msg.delta : "";
+        if (!callId) break;
+        const entry = this.#activeCalls.get(callId);
+        if (entry) {
+          entry.argsBuffer += delta;
+          this.#emit({ type: "action", phase: "delta", callId, toolName: entry.toolName, partialArgs: delta });
+        }
+        break;
+      }
+      case "response.function_call_arguments.done": {
+        const callId =
+          (typeof msg.call_id === "string" && msg.call_id) || (typeof msg.item_id === "string" && msg.item_id) || "";
+        if (!callId) break;
+        const entry = this.#activeCalls.get(callId);
+        const toolName = (typeof msg.name === "string" && msg.name) || entry?.toolName || "unknown";
+        const rawArgs = typeof msg.arguments === "string" ? msg.arguments : (entry?.argsBuffer ?? "");
+        this.#emit({ type: "action", phase: "ready", callId, toolName, args: parseArgsObject(rawArgs) });
+        break;
+      }
+      case "response.done": {
+        const responseObj = msg.response as Record<string, unknown> | undefined;
+        if (responseObj?.status === "cancelled") {
+          this.#cancelCalls("server_cancelled");
+          this.#emit({ type: "interrupted", reason: "user_cancel", source: "server" });
+        } else {
+          this.#emit({ type: "turn_complete" });
+        }
+        break;
+      }
+      case "error": {
+        const errObj = (msg.error && typeof msg.error === "object" ? msg.error : msg) as Record<string, unknown>;
+        const code = typeof errObj.code === "string" && errObj.code ? errObj.code : "openai_realtime_error";
+        const message =
+          typeof errObj.message === "string" && errObj.message ? errObj.message : "OpenAI Realtime server error";
+        this.#emit({ type: "error", code, message });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  #handleGeminiMessage(msg: Record<string, unknown>): void {
+    if (msg.error && typeof msg.error === "object") {
+      const e = msg.error as Record<string, unknown>;
+      this.#emit({
+        type: "error",
+        code: typeof e.status === "string" ? e.status : String(e.code ?? "gemini_live_error"),
+        message: typeof e.message === "string" ? e.message : "Gemini Live server error",
+      });
+      return;
+    }
+    if (msg.setupComplete !== undefined) {
+      this.#emit({ type: "connected", sessionId: this.#sessionId, provider: this.provider, model: this.model });
+    }
+    if (msg.toolCall && typeof msg.toolCall === "object") {
+      const calls = Array.isArray((msg.toolCall as Record<string, unknown>).functionCalls)
+        ? ((msg.toolCall as Record<string, unknown>).functionCalls as unknown[])
+        : [];
+      for (const rawCall of calls) {
+        if (!rawCall || typeof rawCall !== "object") continue;
+        const c = rawCall as Record<string, unknown>;
+        const toolName = typeof c.name === "string" ? c.name.trim() : "";
+        if (!toolName) continue;
+        const callId = typeof c.id === "string" && c.id ? c.id : `gem_${++this.#callSeq}`;
+        this.#activeCalls.set(callId, { callId, toolName, argsBuffer: "" });
+        this.#emit({ type: "action", phase: "begin", callId, toolName });
+        this.#emit({ type: "action", phase: "ready", callId, toolName, args: parseArgsObject(c.args) });
+      }
+    }
+    if (msg.serverContent && typeof msg.serverContent === "object") {
+      const sc = msg.serverContent as Record<string, unknown>;
+      if (sc.interrupted === true) {
+        this.#cancelCalls("barge_in");
+        this.#emit({ type: "interrupted", reason: "barge_in", source: "server" });
+      }
+      const inTr = sc.inputTranscription as Record<string, unknown> | undefined;
+      if (typeof inTr?.text === "string" && inTr.text) {
+        this.#emit({
+          type: "transcript_delta",
+          role: "user",
+          delta: inTr.text,
+          ...(typeof inTr.finished === "boolean" ? { final: inTr.finished } : {}),
+        });
+      }
+      const outTr = sc.outputTranscription as Record<string, unknown> | undefined;
+      if (typeof outTr?.text === "string" && outTr.text) {
+        this.#emit({
+          type: "transcript_delta",
+          role: "assistant",
+          delta: outTr.text,
+          ...(typeof outTr.finished === "boolean" ? { final: outTr.finished } : {}),
+        });
+      }
+      if (sc.modelTurn && typeof sc.modelTurn === "object") {
+        const parts = Array.isArray((sc.modelTurn as Record<string, unknown>).parts)
+          ? ((sc.modelTurn as Record<string, unknown>).parts as unknown[])
+          : [];
+        for (const p of parts) {
+          if (!p || typeof p !== "object") continue;
+          const part = p as Record<string, unknown>;
+          if (typeof part.text === "string" && part.text) {
+            this.#emit({ type: "transcript_delta", role: "assistant", delta: part.text });
+          }
+          if (part.inlineData && typeof part.inlineData === "object") {
+            const inline = part.inlineData as Record<string, unknown>;
+            if (
+              typeof inline.data === "string" &&
+              typeof inline.mimeType === "string" &&
+              inline.mimeType.startsWith("audio/")
+            ) {
+              this.#emit({
+                type: "audio_delta",
+                pcm16Base64: inline.data,
+                sampleRateHz: this.#outputSampleRateHz,
+                channels: 1,
+                mimeType: inline.mimeType,
+              });
+            }
+          }
+        }
+      }
+      if (sc.turnComplete === true) {
+        this.#emit({ type: "turn_complete" });
+      }
+    }
+  }
+
+  #handleOpenVlmMessage(msg: Record<string, unknown>): void {
+    const type = typeof msg.type === "string" ? msg.type : "";
+    switch (type) {
+      case "session_ready":
+      case "connected":
+        this.#emit({ type: "connected", sessionId: this.#sessionId, provider: this.provider, model: this.model });
+        break;
+      case "audio_delta": {
+        const pcm16Base64 =
+          typeof msg.pcm16_base64 === "string"
+            ? msg.pcm16_base64
+            : typeof msg.pcm16Base64 === "string"
+              ? msg.pcm16Base64
+              : undefined;
+        if (pcm16Base64) {
+          this.#emit({ type: "audio_delta", pcm16Base64, sampleRateHz: this.#outputSampleRateHz, channels: 1 });
+        }
+        break;
+      }
+      case "transcript_delta": {
+        const delta = typeof msg.delta === "string" ? msg.delta : typeof msg.text === "string" ? msg.text : "";
+        if (delta) {
+          this.#emit({
+            type: "transcript_delta",
+            role: msg.role === "user" ? "user" : "assistant",
+            delta,
+            ...(typeof msg.final === "boolean" ? { final: msg.final } : {}),
+          });
+        }
+        break;
+      }
+      case "action_ready": {
+        const callId =
+          (typeof msg.call_id === "string" && msg.call_id) ||
+          (typeof msg.callId === "string" && msg.callId) ||
+          `vlm_${++this.#callSeq}`;
+        const toolName =
+          (typeof msg.tool_name === "string" && msg.tool_name) ||
+          (typeof msg.toolName === "string" && msg.toolName) ||
+          "unknown";
+        this.#emit({ type: "action", phase: "begin", callId, toolName });
+        this.#emit({ type: "action", phase: "ready", callId, toolName, args: parseArgsObject(msg.args) });
+        break;
+      }
+      case "interrupted":
+        this.#cancelCalls("barge_in");
+        this.#emit({
+          type: "interrupted",
+          reason: normalizeInterruptReason(typeof msg.reason === "string" ? msg.reason : undefined),
+          source: "server",
+        });
+        break;
+      case "turn_complete":
+        this.#emit({ type: "turn_complete" });
+        break;
+      case "error":
+        this.#emit({
+          type: "error",
+          code: typeof msg.code === "string" ? msg.code : "open_vlm_error",
+          message: typeof msg.message === "string" ? msg.message : "Open Streaming VLM error",
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  async sendVideoFrame(frame: LiveRealtimeVideoFrame): Promise<void> {
+    if (this.provider === "openai_realtime") {
+      const content: Array<Record<string, unknown>> = [
+        { type: "input_image", image_url: `data:${frame.mimeType};base64,${frame.dataBase64}` },
+      ];
+      if (frame.anchor) {
+        content.push({
+          type: "input_text",
+          text: JSON.stringify({ frameAnchor: frame.anchor, width: frame.width, height: frame.height }),
+        });
+      }
+      this.#sendJson({
+        type: "conversation.item.create",
+        item: { type: "message", role: "user", content },
+      });
+      return;
+    }
+    if (this.provider === "gemini_live") {
+      this.#sendJson({
+        realtimeInput: { mediaChunks: [{ mimeType: frame.mimeType, data: frame.dataBase64 }] },
+      });
+      return;
+    }
+    this.#sendJson({
+      type: "video_frame",
+      data_base64: frame.dataBase64,
+      mime_type: frame.mimeType,
+      width: frame.width,
+      height: frame.height,
+      ...(frame.anchor ? { anchor: frame.anchor } : {}),
+    });
+  }
+
+  async sendAudioChunk(chunk: LiveRealtimeAudioChunk): Promise<void> {
+    const audio = chunk.pcm16Base64 ?? chunk.opusBase64 ?? "";
+    if (!audio) return;
+    if (this.provider === "openai_realtime") {
+      this.#sendJson({ type: "input_audio_buffer.append", audio });
+      return;
+    }
+    if (this.provider === "gemini_live") {
+      const mimeType = chunk.opusBase64 && !chunk.pcm16Base64 ? "audio/opus" : `audio/pcm;rate=${chunk.sampleRateHz}`;
+      this.#sendJson({ realtimeInput: { mediaChunks: [{ mimeType, data: audio }] } });
+      return;
+    }
+    this.#sendJson({
+      type: "audio_chunk",
+      ...(chunk.pcm16Base64 ? { pcm16_base64: chunk.pcm16Base64 } : {}),
+      ...(chunk.opusBase64 ? { opus_base64: chunk.opusBase64 } : {}),
+      sample_rate_hz: chunk.sampleRateHz,
+      channels: chunk.channels,
+    });
+  }
+
+  async sendText(text: string, opts?: { endOfTurn?: boolean }): Promise<void> {
+    if (this.provider === "openai_realtime") {
+      this.#sendJson({
+        type: "conversation.item.create",
+        item: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+      });
+      if (opts?.endOfTurn !== false) this.#sendJson({ type: "response.create" });
+      return;
+    }
+    if (this.provider === "gemini_live") {
+      this.#sendJson({
+        clientContent: { turns: [{ role: "user", parts: [{ text }] }], turnComplete: opts?.endOfTurn ?? true },
+      });
+      return;
+    }
+    this.#sendJson({ type: "text_input", text, end_of_turn: opts?.endOfTurn ?? true });
+  }
+
+  async sendToolResult(result: LiveRealtimeToolResultInput): Promise<void> {
+    this.#activeCalls.delete(result.callId);
+    if (this.provider === "openai_realtime") {
+      this.#sendJson({
+        type: "conversation.item.create",
+        item: {
+          type: "function_call_output",
+          call_id: result.callId,
+          output:
+            typeof result.output === "string"
+              ? result.output
+              : JSON.stringify(result.isError ? { error: result.output } : result.output),
+        },
+      });
+      if (result.frame) await this.sendVideoFrame(result.frame);
+      this.#sendJson({ type: "response.create" });
+      return;
+    }
+    if (this.provider === "gemini_live") {
+      this.#sendJson({
+        toolResponse: {
+          functionResponses: [
+            {
+              id: result.callId,
+              name: result.toolName,
+              response: result.isError ? { error: result.output } : { output: result.output },
+            },
+          ],
+        },
+      });
+      if (result.frame) await this.sendVideoFrame(result.frame);
+      return;
+    }
+    this.#sendJson({
+      type: "tool_result",
+      call_id: result.callId,
+      tool_name: result.toolName,
+      output: result.output,
+      is_error: Boolean(result.isError),
+    });
+  }
+
+  async interrupt(reason: LiveRealtimeInterruptReason): Promise<void> {
+    this.#cancelCalls(reason);
+    if (this.#state === "open" && this.#ws.readyState === WebSocket.OPEN) {
+      if (this.provider === "openai_realtime") {
+        this.#sendJson({ type: "response.cancel" });
+        this.#sendJson({ type: "input_audio_buffer.clear" });
+      } else if (this.provider === "gemini_live") {
+        if (reason === "barge_in") {
+          this.#sendJson({ realtimeInput: { activityStart: {} } });
+        } else {
+          this.#sendJson({
+            clientContent: {
+              turns: [{ role: "user", parts: [{ text: `[system:interrupt:${reason}]` }] }],
+              turnComplete: true,
+            },
+          });
+        }
+      } else {
+        this.#sendJson({ type: "interrupt", reason });
+      }
+    }
+    this.#emit({ type: "interrupted", reason, source: "client" });
+  }
+
+  onEvent(listener: (event: LiveRealtimeOutputEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  async close(reason = "runner_stop"): Promise<void> {
+    if (this.#state === "closed") return;
+    this.#state = "closing";
+    this.#cancelCalls("user_cancel");
+    try {
+      this.#ws.close(1000, reason.slice(0, 120));
+    } catch {
+      // ignore
+    }
+    this.#state = "closed";
+    this.#emit({ type: "closed", code: 1000, reason });
+    this.#listeners.clear();
+  }
+}
+
+export function createDefaultLiveRealtimeAdapter(kind: LiveRealtimeProviderKind): LiveRealtimeSessionAdapter {
+  return {
+    kind,
+    label:
+      kind === "openai_realtime"
+        ? "OpenAI Realtime API"
+        : kind === "gemini_live"
+          ? "Google Gemini Multimodal Live"
+          : "Open Streaming VLM",
+    async connect(config: LiveRealtimeSessionConfig): Promise<LiveRealtimeSession> {
+      let url: string;
+      const headers: Record<string, string> = { ...(config.headers ?? {}) };
+      if (kind === "openai_realtime") {
+        const parsed = new URL(config.endpointUrl?.trim() || DEFAULT_OPENAI_REALTIME_URL);
+        if (!parsed.searchParams.has("model") && config.model.trim()) {
+          parsed.searchParams.set("model", config.model.trim());
+        }
+        url = parsed.toString();
+        if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+      } else if (kind === "gemini_live") {
+        const parsed = new URL(config.endpointUrl?.trim() || DEFAULT_GEMINI_LIVE_URL);
+        if (config.apiKey?.trim() && !parsed.searchParams.has("key")) {
+          parsed.searchParams.set("key", config.apiKey.trim());
+        }
+        url = parsed.toString();
+      } else {
+        url = config.endpointUrl?.trim() || DEFAULT_OPEN_VLM_URL;
+        if (config.apiKey?.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+      }
+
+      const ws = await openNodeWebSocket(url, headers, config.signal);
+      return new WsRealtimeSession(config, ws);
+    },
+  };
+}
+
+// ── Live Runner Manager ───────────────────────────────────────────────────────
+
+interface ActiveLiveLoop {
+  readonly sessionId: string;
+  readonly actor: ComputerActor;
+  readonly req: ComputerLiveRunnerStartRequest;
+  readonly abort: AbortController;
+  readonly maxFps: number;
+  readonly maxEdge: number;
+  readonly slots: readonly LiveCredentialSlot[];
+  slotIndex: number;
+  status: ComputerLiveRunnerStatus;
+  realtimeSession: LiveRealtimeSession | null;
+  unsubscribeRealtime: (() => void) | null;
+  pumpTimer: NodeJS.Timeout | null;
+  pumpInFlight: boolean;
+  stopping: boolean;
+  failingOver: boolean;
+  transcriptTurnBuf: string;
+  actionChain: Promise<void>;
+  lastAnchor: ComputerFrameAnchor | null;
+  lastFrame: {
+    frameBase64: string;
+    mimeType: string;
+    width: number;
+    height: number;
+    anchor: ComputerFrameAnchor;
+  } | null;
+}
+
+function defaultIdleStatus(sessionId: string): ComputerLiveRunnerStatus {
+  return {
+    sessionId,
+    running: false,
+    state: "idle",
+    requestedProvider: null,
+    effectiveProvider: null,
+    degradedReason: null,
+    model: null,
+    activeKeySlot: "none",
+    startedAt: null,
+    lastFrameSeq: null,
+    framesSent: 0,
+    audioChunksSent: 0,
+    actionsExecuted: 0,
+    lastTranscript: null,
+    lastError: null,
+  };
+}
+
+function cloneStatus(status: ComputerLiveRunnerStatus): ComputerLiveRunnerStatus {
+  return { ...status };
+}
+
+export class ComputerLiveRunnerManager {
+  private readonly bridge: ComputerLiveRunnerBridge;
+  private readonly credentials: ComputerLiveCredentialsStore;
+  private readonly adapterFactory: LiveRealtimeAdapterFactory;
+  private readonly now: () => number;
+  private readonly makeError: NonNullable<ComputerLiveRunnerManagerOptions["createError"]>;
+  private readonly onStatusChange: ComputerLiveRunnerManagerOptions["onStatusChange"];
+  private readonly onAudioOutput: ComputerLiveRunnerManagerOptions["onAudioOutput"];
+  private readonly loops = new Map<string, ActiveLiveLoop>();
+
+  constructor(options: ComputerLiveRunnerManagerOptions) {
+    this.bridge = options.bridge;
+    this.credentials = options.credentials;
+    this.adapterFactory = options.adapterFactory ?? createDefaultLiveRealtimeAdapter;
+    this.now = options.now ?? Date.now;
+    this.makeError =
+      options.createError ??
+      ((status, code, message, detail) => Object.assign(new Error(message), { status, code, detail }));
+    this.onStatusChange = options.onStatusChange;
+    this.onAudioOutput = options.onAudioOutput;
+  }
+
+  isRunning(sessionId: string): boolean {
+    return Boolean(this.loops.get(sessionId)?.status.running);
+  }
+
+  getStatus(sessionId: string): ComputerLiveRunnerStatus {
+    const loop = this.loops.get(sessionId);
+    return loop ? cloneStatus(loop.status) : defaultIdleStatus(sessionId);
+  }
+
+  getLatestFrame(sessionId: string): ActiveLiveLoop["lastFrame"] {
+    return this.loops.get(sessionId)?.lastFrame ?? null;
+  }
+
+  private emitStatus(loop: ActiveLiveLoop): void {
+    try {
+      this.onStatusChange?.(cloneStatus(loop.status));
+    } catch {
+      // isolate status observers
+    }
+  }
+
+  async start(
+    sessionId: string,
+    rawReq: ComputerLiveRunnerStartRequest,
+    actor: ComputerActor,
+    signal?: AbortSignal,
+  ): Promise<ComputerLiveRunnerStatus> {
+    const req = ComputerLiveRunnerStartRequest.parse(rawReq ?? {});
+    const settings = this.bridge.getSettings();
+    if (!settings.live.enabled) {
+      throw this.makeError(403, "computer_live_disabled", "Computer Live mode is disabled in Host Computer settings", {
+        setting: "live.enabled",
+      });
+    }
+    const session = this.bridge.getSession(sessionId, actor);
+    if (session.state === "closed" || session.state === "stopped") {
+      throw this.makeError(409, "session_stopped", "Session is stopped or closed");
+    }
+    if (session.mode !== "live") {
+      throw this.makeError(409, "session_not_live", "Live runner requires a Computer session in live mode");
+    }
+
+    // Stop any existing loop on this session cleanly before starting a fresh one.
+    if (this.loops.has(sessionId)) {
+      await this.stop(sessionId);
+    }
+
+    const resolved = this.credentials.resolveProviderCredentials(req.provider, {
+      ...(req.endpointUrl ? { endpointUrl: req.endpointUrl } : {}),
+    });
+
+    let effectiveProvider: EffectiveLiveRunnerProvider = resolved.effectiveProvider;
+    let degradedReason = resolved.degradedReason;
+    let slots = [...resolved.slots];
+
+    if (effectiveProvider !== "standard_agent" && settings.live.allowRealtimeModelDirect === false) {
+      effectiveProvider = "standard_agent";
+      degradedReason = "realtime_direct_disabled_by_policy";
+      slots = [];
+    }
+
+    const maxFps = Math.max(1, Math.min(15, req.maxFps ?? settings.live.aiVisionMaxFps ?? 5));
+    const maxEdge = req.maxEdge ?? settings.live.aiVisionMaxEdge ?? 1024;
+    const model =
+      effectiveProvider === "standard_agent" ? req.model?.trim() || null : req.model?.trim() || resolved.defaultModel;
+
+    const startedAt = this.now();
+    const loop: ActiveLiveLoop = {
+      sessionId,
+      actor,
+      req,
+      abort: new AbortController(),
+      maxFps,
+      maxEdge,
+      slots,
+      slotIndex: 0,
+      status: {
+        sessionId,
+        running: true,
+        state: effectiveProvider === "standard_agent" ? "listening" : "connecting",
+        requestedProvider: resolved.requestedProvider,
+        effectiveProvider,
+        degradedReason,
+        model,
+        activeKeySlot: "none",
+        startedAt,
+        lastFrameSeq: null,
+        framesSent: 0,
+        audioChunksSent: 0,
+        actionsExecuted: 0,
+        lastTranscript: null,
+        lastError: null,
+      },
+      realtimeSession: null,
+      unsubscribeRealtime: null,
+      pumpTimer: null,
+      pumpInFlight: false,
+      stopping: false,
+      failingOver: false,
+      transcriptTurnBuf: "",
+      actionChain: Promise.resolve(),
+      lastAnchor: null,
+      lastFrame: null,
+    };
+
+    this.loops.set(sessionId, loop);
+
+    if (effectiveProvider === "standard_agent") {
+      this.emitStatus(loop);
+      this.startVisionPump(loop);
+      return cloneStatus(loop.status);
+    }
+
+    // Native Realtime path with primary -> fallback failover on 401/403/429/quota errors.
+    const connected = await this.connectRealtimeWithFailover(loop, session, effectiveProvider, 0, signal);
+    if (!connected) {
+      if (resolved.requestedProvider === "auto") {
+        // Graceful fallback to standard_agent so everyday auto-mode users are never stuck at a dead end.
+        loop.status.effectiveProvider = "standard_agent";
+        loop.status.degradedReason = "realtime_connect_failed_using_standard_mode";
+        loop.status.activeKeySlot = "none";
+        loop.status.running = true;
+        loop.status.state = "listening";
+        this.emitStatus(loop);
+        this.startVisionPump(loop);
+        return cloneStatus(loop.status);
+      }
+      loop.status.running = false;
+      loop.status.state = "error";
+      loop.status.activeKeySlot = "none";
+      this.emitStatus(loop);
+      return cloneStatus(loop.status);
+    }
+
+    loop.status.state = "listening";
+    this.emitStatus(loop);
+    this.startVisionPump(loop);
+    return cloneStatus(loop.status);
+  }
+
+  private async connectRealtimeWithFailover(
+    loop: ActiveLiveLoop,
+    session: ComputerSession,
+    provider: LiveRealtimeProviderKind,
+    startIndex: number,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const adapter = this.adapterFactory(provider);
+    const systemInstruction = buildLiveRunnerSystemInstruction(session, loop.req.instructions);
+    const connectSignal = signal ? AbortSignal.any([loop.abort.signal, signal]) : loop.abort.signal;
+
+    for (let i = startIndex; i < loop.slots.length; i++) {
+      const slot = loop.slots[i];
+      if (!slot) continue;
+      const endpointUrl = loop.req.endpointUrl?.trim() || slot.realtimeUrl;
+      try {
+        const rtSession = await adapter.connect({
+          provider,
+          model: loop.status.model ?? "gpt-realtime",
+          ...(slot.apiKey ? { apiKey: slot.apiKey } : {}),
+          ...(endpointUrl ? { endpointUrl } : {}),
+          systemInstruction,
+          tools: [...LIVE_RUNNER_TOOLS],
+          ...(loop.req.voice ? { voice: loop.req.voice } : {}),
+          inputSampleRateHz: 16_000,
+          outputSampleRateHz: 24_000,
+          modalities: ["audio", "text"],
+          vadEnabled: true,
+          signal: connectSignal,
+        });
+        loop.slotIndex = i;
+        loop.realtimeSession = rtSession;
+        loop.status.activeKeySlot = slot.slot;
+        loop.status.lastError = null;
+        this.attachRealtimeEvents(loop, rtSession, provider);
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        loop.status.lastError = message;
+        const hasNextSlot = i + 1 < loop.slots.length;
+        if (hasNextSlot && isAuthOrQuotaError(err)) {
+          continue;
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  private attachRealtimeEvents(
+    loop: ActiveLiveLoop,
+    rtSession: LiveRealtimeSession,
+    provider: LiveRealtimeProviderKind,
+  ): void {
+    loop.unsubscribeRealtime?.();
+    loop.unsubscribeRealtime = rtSession.onEvent((event) => {
+      if (loop.stopping || loop.realtimeSession !== rtSession) return;
+      switch (event.type) {
+        case "connected": {
+          if (loop.status.state === "connecting") {
+            loop.status.state = "listening";
+            this.emitStatus(loop);
+          }
+          break;
+        }
+        case "audio_delta": {
+          if (loop.status.state !== "paused") {
+            loop.status.state = "speaking";
+            this.emitStatus(loop);
+          }
+          try {
+            this.onAudioOutput?.({
+              sessionId: loop.sessionId,
+              pcm16Base64: event.pcm16Base64,
+              opusBase64: event.opusBase64,
+              sampleRateHz: event.sampleRateHz,
+            });
+          } catch {
+            // isolate audio listener errors
+          }
+          break;
+        }
+        case "transcript_delta": {
+          if (event.final) {
+            loop.transcriptTurnBuf = "";
+            loop.status.lastTranscript = event.delta.trim().slice(0, 2000) || loop.status.lastTranscript;
+          } else {
+            loop.transcriptTurnBuf = `${loop.transcriptTurnBuf}${event.delta}`.slice(-2000);
+            const cleaned = loop.transcriptTurnBuf.trim();
+            if (cleaned) loop.status.lastTranscript = cleaned;
+          }
+          if (event.role === "assistant" && loop.status.state !== "paused" && loop.status.state !== "acting") {
+            loop.status.state = "speaking";
+          }
+          this.emitStatus(loop);
+          break;
+        }
+        case "action": {
+          if (event.phase === "begin") {
+            if (loop.status.state !== "paused") {
+              loop.status.state = "acting";
+              this.emitStatus(loop);
+            }
+          } else if (event.phase === "ready") {
+            loop.actionChain = loop.actionChain
+              .then(() => this.handleRealtimeAction(loop, rtSession, event))
+              .catch(() => {});
+          } else if (event.phase === "cancelled") {
+            if (loop.status.state === "acting") {
+              loop.status.state = "listening";
+              this.emitStatus(loop);
+            }
+          }
+          break;
+        }
+        case "interrupted": {
+          loop.transcriptTurnBuf = "";
+          loop.status.state = "paused";
+          this.stopVisionPump(loop);
+          this.emitStatus(loop);
+          break;
+        }
+        case "turn_complete": {
+          loop.transcriptTurnBuf = "";
+          if (loop.status.state === "speaking" || loop.status.state === "acting") {
+            loop.status.state = "listening";
+            this.emitStatus(loop);
+          }
+          break;
+        }
+        case "error": {
+          loop.status.lastError = event.message;
+          const canFailover =
+            !loop.failingOver &&
+            loop.slotIndex + 1 < loop.slots.length &&
+            isAuthOrQuotaErrorText(event.code, event.message);
+          if (canFailover) {
+            void this.failoverRealtimeSession(loop, provider);
+          } else {
+            if (event.retryable === false) {
+              loop.status.state = "error";
+            }
+            this.emitStatus(loop);
+          }
+          break;
+        }
+        case "closed": {
+          if (!loop.failingOver && !loop.stopping) {
+            this.stopVisionPump(loop);
+            loop.status.running = false;
+            loop.status.state = loop.status.lastError ? "error" : "idle";
+            this.emitStatus(loop);
+          }
+          break;
+        }
+      }
+    });
+  }
+
+  private async failoverRealtimeSession(loop: ActiveLiveLoop, provider: LiveRealtimeProviderKind): Promise<void> {
+    if (loop.failingOver || loop.stopping) return;
+    loop.failingOver = true;
+    const prev = loop.realtimeSession;
+    loop.unsubscribeRealtime?.();
+    loop.unsubscribeRealtime = null;
+    loop.realtimeSession = null;
+    try {
+      await prev?.close("auth_quota_failover").catch(() => {});
+      const session = this.bridge.getSession(loop.sessionId, loop.actor);
+      const ok = await this.connectRealtimeWithFailover(loop, session, provider, loop.slotIndex + 1);
+      if (ok && !loop.stopping) {
+        loop.status.state = "listening";
+        this.emitStatus(loop);
+      } else if (!loop.stopping) {
+        this.stopVisionPump(loop);
+        loop.status.running = false;
+        loop.status.state = "error";
+        this.emitStatus(loop);
+      }
+    } catch (err) {
+      loop.status.lastError = err instanceof Error ? err.message : String(err);
+      loop.status.running = false;
+      loop.status.state = "error";
+      this.emitStatus(loop);
+    } finally {
+      loop.failingOver = false;
+    }
+  }
+
+  private startVisionPump(loop: ActiveLiveLoop): void {
+    this.stopVisionPump(loop);
+    const intervalMs = Math.max(66, Math.round(1000 / loop.maxFps));
+    const scheduleNext = () => {
+      if (loop.stopping || !loop.status.running || loop.status.state === "paused" || loop.abort.signal.aborted) {
+        return;
+      }
+      loop.pumpTimer = setTimeout(() => {
+        loop.pumpTimer = null;
+        void tick();
+      }, intervalMs);
+      loop.pumpTimer.unref?.();
+    };
+    const tick = async () => {
+      if (
+        loop.stopping ||
+        !loop.status.running ||
+        loop.status.state === "paused" ||
+        loop.abort.signal.aborted ||
+        loop.pumpInFlight
+      ) {
+        return;
+      }
+      loop.pumpInFlight = true;
+      try {
+        await this.pumpSingleFrame(loop);
+      } catch {
+        // Transient capture errors must not crash the loop; next tick retries cleanly.
+      } finally {
+        loop.pumpInFlight = false;
+        scheduleNext();
+      }
+    };
+    // Kick initial capture right away without blocking `start()`.
+    queueMicrotask(() => {
+      void tick();
+    });
+  }
+
+  private stopVisionPump(loop: ActiveLiveLoop): void {
+    if (loop.pumpTimer) {
+      clearTimeout(loop.pumpTimer);
+      loop.pumpTimer = null;
+    }
+  }
+
+  private canPump(loop: ActiveLiveLoop): boolean {
+    return !loop.stopping && loop.status.running && loop.status.state !== "paused" && !loop.abort.signal.aborted;
+  }
+
+  private async pumpSingleFrame(loop: ActiveLiveLoop): Promise<void> {
+    if (!this.canPump(loop)) return;
+    const frame = await this.bridge.getAiVisionFrame(
+      loop.sessionId,
+      { maxEdge: loop.maxEdge },
+      loop.actor,
+      loop.abort.signal,
+    );
+    if (!this.canPump(loop)) return;
+
+    // Damage-gated deduplication: never re-send identical frameSeq.
+    if (loop.status.lastFrameSeq !== null && frame.anchor.frameSeq === loop.status.lastFrameSeq) {
+      return;
+    }
+    if (!frame.frameBase64) {
+      loop.status.lastFrameSeq = frame.anchor.frameSeq;
+      loop.lastAnchor = frame.anchor;
+      return;
+    }
+
+    if (loop.status.effectiveProvider !== "standard_agent") {
+      const rt = loop.realtimeSession;
+      if (!rt || rt.state !== "open") return;
+      const mimeType: LiveRealtimeVideoFrame["mimeType"] =
+        frame.mimeType === "image/png" || frame.mimeType === "image/webp" ? frame.mimeType : "image/jpeg";
+      await rt.sendVideoFrame({
+        dataBase64: frame.frameBase64,
+        mimeType,
+        width: frame.width,
+        height: frame.height,
+        anchor: frame.anchor,
+      });
+    }
+
+    loop.lastFrame = frame;
+    loop.lastAnchor = frame.anchor;
+    loop.status.lastFrameSeq = frame.anchor.frameSeq;
+    loop.status.framesSent += 1;
+    this.emitStatus(loop);
+  }
+
+  private async handleRealtimeAction(
+    loop: ActiveLiveLoop,
+    rtSession: LiveRealtimeSession,
+    event: LiveRealtimeActionEvent,
+  ): Promise<void> {
+    if (loop.stopping || !loop.status.running || loop.status.state === "paused" || loop.abort.signal.aborted) {
+      return;
+    }
+    loop.status.state = "acting";
+    this.emitStatus(loop);
+
+    const args = event.args ?? {};
+    let output: unknown;
+    let isError = false;
+    try {
+      output = await this.executeToolOnBridge(loop, event.toolName, args);
+      loop.status.actionsExecuted += 1;
+    } catch (err) {
+      isError = true;
+      const rec = err as { code?: unknown; message?: unknown; detail?: unknown };
+      const code = typeof rec?.code === "string" ? rec.code : "live_tool_error";
+      const message = err instanceof Error ? err.message : String(err);
+      output = {
+        code,
+        message,
+        ...(rec?.detail && typeof rec.detail === "object" ? { detail: rec.detail } : {}),
+      };
+      if (code === "physical_preempt") {
+        loop.status.state = "paused";
+        this.stopVisionPump(loop);
+      }
+    }
+
+    if (!loop.stopping && rtSession.state === "open") {
+      await rtSession
+        .sendToolResult({
+          callId: event.callId,
+          toolName: event.toolName,
+          output,
+          isError,
+        })
+        .catch(() => {});
+    }
+
+    if (!loop.stopping && loop.status.running && loop.status.state === "acting") {
+      loop.status.state = "listening";
+      this.emitStatus(loop);
+    } else {
+      this.emitStatus(loop);
+    }
+  }
+
+  /** Executes a live tool call through `ComputerCoordinator` enforcing all Host security gates. */
+  async executeAction(sessionId: string, toolName: string, args: Record<string, unknown>): Promise<unknown> {
+    const loop = this.loops.get(sessionId);
+    if (!loop || !loop.status.running) {
+      throw this.makeError(409, "live_loop_not_running", "Live runner loop is not active for this session");
+    }
+    const prevState: ComputerLiveRunnerState = loop.status.state;
+    loop.status.state = "acting";
+    this.emitStatus(loop);
+    try {
+      const res = await this.executeToolOnBridge(loop, toolName, args);
+      loop.status.actionsExecuted += 1;
+      if (loop.status.running && loop.status.state === "acting") {
+        loop.status.state = prevState === "paused" ? "paused" : "listening";
+      }
+      this.emitStatus(loop);
+      return res;
+    } catch (err) {
+      if (loop.status.running && loop.status.state === "acting") {
+        loop.status.state = prevState === "paused" ? "paused" : "listening";
+      }
+      this.emitStatus(loop);
+      throw err;
+    }
+  }
+
+  private async executeToolOnBridge(
+    loop: ActiveLiveLoop,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<unknown> {
+    const signal = loop.abort.signal;
+    const sessionId = loop.sessionId;
+    const actor = loop.actor;
+
+    if (toolName === "computer_annotate") {
+      let bodyCandidate: unknown;
+      if (Array.isArray(args.annotations)) {
+        bodyCandidate = args;
+      } else {
+        const single = ComputerLiveAnnotation.safeParse({
+          id: typeof args.id === "string" && args.id.trim() ? args.id.trim() : `ann-${randomUUID().slice(0, 8)}`,
+          kind: args.kind,
+          nx: args.nx,
+          ny: args.ny,
+          ...(args.nw !== undefined ? { nw: args.nw } : {}),
+          ...(args.nh !== undefined ? { nh: args.nh } : {}),
+          ...(args.toNx !== undefined ? { toNx: args.toNx } : {}),
+          ...(args.toNy !== undefined ? { toNy: args.toNy } : {}),
+          ...(args.label !== undefined ? { label: args.label } : {}),
+          ...(args.color !== undefined ? { color: args.color } : {}),
+          ...(args.ttlMs !== undefined ? { ttlMs: args.ttlMs } : {}),
+          ...(args.confirmTimeoutMs !== undefined ? { confirmTimeoutMs: args.confirmTimeoutMs } : {}),
+          ...(args.geometryEpoch !== undefined ? { geometryEpoch: args.geometryEpoch } : {}),
+        });
+        if (!single.success) {
+          throw this.makeError(400, "invalid_annotation", single.error.issues[0]?.message ?? "Invalid annotation");
+        }
+        bodyCandidate = {
+          annotations: [single.data],
+          ...(typeof args.replace === "boolean" ? { replace: args.replace } : {}),
+          ...(args.observedFrameSeq !== undefined ? { observedFrameSeq: args.observedFrameSeq } : {}),
+          ...(args.expectedGeometryEpoch !== undefined ? { expectedGeometryEpoch: args.expectedGeometryEpoch } : {}),
+        };
+      }
+      const parsed = ComputerLiveOverlayUpsertRequest.safeParse(bodyCandidate);
+      if (!parsed.success) {
+        throw this.makeError(
+          400,
+          "invalid_annotation",
+          parsed.error.issues[0]?.message ?? "Invalid annotations payload",
+        );
+      }
+      return this.bridge.upsertAnnotations(sessionId, parsed.data, actor, signal);
+    }
+
+    if (toolName === "computer_clear_annotations") {
+      const ids = Array.isArray(args.ids)
+        ? args.ids.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        : undefined;
+      return this.bridge.clearAnnotations(sessionId, ids && ids.length > 0 ? ids : undefined, actor, signal);
+    }
+
+    if (toolName === "computer_handoff_bg") {
+      const targetId = typeof args.targetId === "string" && args.targetId.trim() ? args.targetId.trim() : undefined;
+      const reason =
+        typeof args.reason === "string" && args.reason.trim() ? args.reason.trim() : "live_runner_handoff_bg";
+      return this.bridge.transferMode(
+        sessionId,
+        {
+          mode: "background",
+          ...(targetId ? { targetId } : {}),
+          reason,
+        },
+        actor,
+        signal,
+      );
+    }
+
+    if (toolName === "computer_act") {
+      // Unconditionally enforce live safety gates on model-initiated actuation even when started by a human operator.
+      const settings = this.bridge.getSettings();
+      if (!settings.live.enabled) {
+        throw this.makeError(403, "computer_live_disabled", "Computer Live mode is disabled in Host Computer settings");
+      }
+      const session = this.bridge.getSession(sessionId, actor);
+      if (session.state === "closed" || session.state === "stopped") {
+        throw this.makeError(409, "session_stopped", "Session is stopped or closed");
+      }
+      if (session.preempted) {
+        throw this.makeError(
+          409,
+          "physical_preempt",
+          "Live session was preempted by user input or voice barge-in; wait for human resumption before acting",
+        );
+      }
+      if (session.mode === "live" && session.liveSubMode !== "act") {
+        throw this.makeError(
+          403,
+          "live_guide_mode_only",
+          "Live session is in guide sub-mode; switch to act sub-mode before injecting OS input",
+        );
+      }
+      if (actor.kind === "agent" && actor.agentPrincipal?.readOnly) {
+        throw this.makeError(
+          403,
+          "agent_scope_forbidden",
+          "Computer actuation is blocked in read-only permission mode",
+        );
+      }
+
+      const observedFrameSeq =
+        typeof args.observedFrameSeq === "number" && Number.isInteger(args.observedFrameSeq)
+          ? args.observedFrameSeq
+          : (loop.lastAnchor?.frameSeq ?? undefined);
+      const expectedGeometryEpoch =
+        typeof args.expectedGeometryEpoch === "number" && Number.isInteger(args.expectedGeometryEpoch)
+          ? args.expectedGeometryEpoch
+          : undefined;
+      const observeAfterParsed = args.observeAfter
+        ? ComputerObserveAfterOptions.safeParse(args.observeAfter)
+        : undefined;
+      const observeAfter = observeAfterParsed?.success ? observeAfterParsed.data : undefined;
+
+      // Semantic AX path (`token` + `op`)
+      if (typeof args.token === "string" && args.token.trim() && typeof args.op === "string" && args.op.trim()) {
+        return this.bridge.act(
+          sessionId,
+          {
+            token: args.token.trim(),
+            op: args.op.trim(),
+            ...(typeof args.value === "string" ? { value: args.value } : {}),
+            ...(typeof args.menuPath === "string" ? { menuPath: args.menuPath } : {}),
+            ...(typeof args.geometryEpoch === "number" ? { geometryEpoch: args.geometryEpoch } : {}),
+            ...(observeAfter ? { observeAfter } : {}),
+            ...(observedFrameSeq !== undefined ? { observedFrameSeq } : {}),
+            ...(expectedGeometryEpoch !== undefined ? { expectedGeometryEpoch } : {}),
+          },
+          actor,
+          signal,
+        );
+      }
+
+      // Raw coordinate / keyboard input path
+      const rawAction =
+        args.action && typeof args.action === "object" && !Array.isArray(args.action)
+          ? (args.action as Record<string, unknown>)
+          : args;
+      const defaultEpoch = expectedGeometryEpoch ?? loop.lastAnchor?.geometryEpoch ?? session.target.geometryEpoch;
+      const needsEpoch =
+        rawAction.kind === "click" ||
+        rawAction.kind === "pointer_move" ||
+        rawAction.kind === "pointer_down" ||
+        rawAction.kind === "pointer_up" ||
+        rawAction.kind === "wheel" ||
+        rawAction.kind === "drag";
+      const parsedAction = ComputerInputAction.safeParse({
+        ...rawAction,
+        ...(needsEpoch && rawAction.geometryEpoch === undefined ? { geometryEpoch: defaultEpoch } : {}),
+      });
+      if (!parsedAction.success) {
+        throw this.makeError(
+          400,
+          "invalid_input_action",
+          parsedAction.error.issues[0]?.message ?? "Invalid computer_act payload",
+        );
+      }
+
+      const isAutonomous = actor.kind === "agent" || actor.kind === "companion_turn";
+      const leaseId = isAutonomous ? undefined : this.bridge.takeControl(sessionId, actor).id;
+      return this.bridge.dispatchInput(
+        sessionId,
+        {
+          ...(leaseId ? { leaseId } : {}),
+          action: parsedAction.data,
+          ...(observeAfter ? { observeAfter } : {}),
+          ...(observedFrameSeq !== undefined ? { observedFrameSeq } : {}),
+          ...(expectedGeometryEpoch !== undefined ? { expectedGeometryEpoch } : {}),
+        },
+        actor,
+        signal,
+      );
+    }
+
+    throw this.makeError(400, "unknown_live_tool", `Unsupported live runner tool: ${toolName}`);
+  }
+
+  pushAudioChunk(sessionId: string, chunk: LiveRealtimeAudioChunk): boolean {
+    const loop = this.loops.get(sessionId);
+    if (!loop || loop.stopping || !loop.status.running || loop.status.state === "paused") return false;
+    if (!chunk.pcm16Base64 && !chunk.opusBase64) return false;
+
+    if (loop.status.effectiveProvider === "standard_agent") {
+      loop.status.audioChunksSent += 1;
+      return true;
+    }
+
+    const rt = loop.realtimeSession;
+    if (!rt || rt.state !== "open") return false;
+    loop.status.audioChunksSent += 1;
+    void rt.sendAudioChunk(chunk).catch((err) => {
+      loop.status.lastError = err instanceof Error ? err.message : String(err);
+    });
+    return true;
+  }
+
+  pushTranscript(sessionId: string, input: { text: string; final?: boolean | undefined }): boolean {
+    const loop = this.loops.get(sessionId);
+    if (!loop || loop.stopping || !loop.status.running) return false;
+    const cleaned = input.text.trim();
+    if (!cleaned) return false;
+    loop.status.lastTranscript = cleaned.slice(0, 2000);
+    this.emitStatus(loop);
+    return true;
+  }
+
+  async interrupt(sessionId: string, reason?: string): Promise<ComputerLiveRunnerStatus> {
+    const loop = this.loops.get(sessionId);
+    if (!loop || loop.stopping || !loop.status.running) {
+      return this.getStatus(sessionId);
+    }
+    const normalized = normalizeInterruptReason(reason);
+    loop.status.state = "paused";
+    loop.transcriptTurnBuf = "";
+    this.stopVisionPump(loop);
+    if (loop.realtimeSession && loop.realtimeSession.state === "open") {
+      await loop.realtimeSession.interrupt(normalized).catch(() => {});
+    }
+    this.emitStatus(loop);
+    return cloneStatus(loop.status);
+  }
+
+  resume(sessionId: string): ComputerLiveRunnerStatus {
+    const loop = this.loops.get(sessionId);
+    if (!loop || loop.stopping || !loop.status.running) {
+      return this.getStatus(sessionId);
+    }
+    if (loop.status.state === "paused") {
+      loop.status.state = "listening";
+      this.emitStatus(loop);
+      this.startVisionPump(loop);
+    }
+    return cloneStatus(loop.status);
+  }
+
+  async stop(sessionId: string): Promise<ComputerLiveRunnerStatus> {
+    const loop = this.loops.get(sessionId);
+    if (!loop) return defaultIdleStatus(sessionId);
+    if (loop.stopping) return cloneStatus(loop.status);
+    loop.stopping = true;
+    this.stopVisionPump(loop);
+    loop.abort.abort("live_runner_stopped");
+    loop.unsubscribeRealtime?.();
+    loop.unsubscribeRealtime = null;
+    const rt = loop.realtimeSession;
+    loop.realtimeSession = null;
+    if (rt) {
+      await rt.close("live_runner_stopped").catch(() => {});
+    }
+    loop.status.running = false;
+    loop.status.state = "idle";
+    loop.status.activeKeySlot = "none";
+    const snapshot = cloneStatus(loop.status);
+    this.loops.delete(sessionId);
+    this.emitStatus(loop);
+    return snapshot;
+  }
+
+  async stopAll(): Promise<void> {
+    const ids = [...this.loops.keys()];
+    await Promise.allSettled(ids.map((id) => this.stop(id)));
+  }
+}

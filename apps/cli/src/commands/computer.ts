@@ -1,18 +1,28 @@
 // The `ramulus computer` CLI family routes exclusively through @ramulus/client.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ComputerActResult, ComputerInspectResult } from "@ramulus/client";
 import { CommandOutcomeUnknownError, HostRequestError } from "@ramulus/client/errors";
 import type { HostClient } from "@ramulus/client/host-client";
 import {
+  type ComputerActionObserveResult,
   ComputerHandoffKind,
   ComputerInputAction,
+  ComputerLiveAnnotation,
+  ComputerLiveAnnotationKind,
+  ComputerLiveModeTransferRequest,
+  ComputerLiveOverlayUpsertRequest,
+  ComputerLiveRunnerProvider,
+  ComputerLiveRunnerStartRequest,
+  ComputerLiveSubMode,
   type ComputerModifierKey,
+  ComputerObserveAfterOptions,
   ComputerOpenSession,
   type ComputerPointerButton,
   ComputerRecordingOptions,
   type ComputerSession,
+  ComputerSessionMode,
 } from "@ramulus/core";
 import { z } from "zod";
 import {
@@ -44,6 +54,34 @@ const INPUT_LEASE_FLAG: FlagDoc = {
   description: "Current input lease from computer control take (required for operators)",
 };
 
+const LIVE_OBSERVE_AND_FENCE_FLAGS: readonly FlagDoc[] = [
+  {
+    name: "observe-after",
+    type: "string",
+    description: "Post-action observation: none | ax_diff | frame | both",
+  },
+  {
+    name: "settle-ms",
+    type: "integer",
+    description: "Post-action settle wait in ms (0..5000; requires --observe-after)",
+  },
+  {
+    name: "max-edge",
+    type: "integer",
+    description: "Max long-edge pixels for observe-after frame (256..2048; requires --observe-after)",
+  },
+  {
+    name: "observed-frame-seq",
+    type: "integer",
+    description: "Monotonic frame sequence anchor for stale-frame protection",
+  },
+  {
+    name: "expected-geometry-epoch",
+    type: "integer",
+    description: "Expected geometryEpoch fence for stale-frame protection",
+  },
+];
+
 function nextActionHint(nextAction: Record<string, unknown> | string | undefined): string | null {
   if (typeof nextAction === "string") return nextAction;
   if (nextAction && typeof nextAction.command === "string") return `Run \`${nextAction.command}\`.`;
@@ -60,6 +98,12 @@ const COMPUTER_SENSITIVE_OR_AUTH_CODES = new Set([
   "password_field_blocked",
   "scope_denied",
   "capability_denied",
+  "computer_live_disabled",
+  "live_disabled",
+  "live_mode_disabled",
+  "live_guide_only",
+  "live_guide_mode_only",
+  "blackout_blocked",
 ]);
 
 function mapComputerError(err: unknown): never {
@@ -85,6 +129,40 @@ function mapComputerError(err: unknown): never {
         code: err.code,
         message: err.message,
         hint: autoHint ?? "Input lease was revoked due to unknown outcome. Re-inspect target before retrying.",
+        ...extra,
+      });
+    }
+    if (err.code === "stale_frame_nack") {
+      throw new CliError({
+        exitCode: EXIT_CONFLICT,
+        code: err.code,
+        message: err.message,
+        retryable: true,
+        hint:
+          autoHint ??
+          "Visual frame changed since observation. Capture a fresh frame with `ramulus computer live frame <session> --json` or `ramulus computer inspect <session> --json` and retry.",
+        ...extra,
+      });
+    }
+    if (err.code === "physical_preempt") {
+      throw new CliError({
+        exitCode: EXIT_CONFLICT,
+        code: err.code,
+        message: err.message,
+        retryable: false,
+        hint:
+          autoHint ??
+          "Human physically moved the mouse or typed. Pause actuation immediately and wait for user instruction.",
+        ...extra,
+      });
+    }
+    if (err.code === "emergency_stop" || err.code === "emergency_stopped") {
+      throw new CliError({
+        exitCode: EXIT_CONFLICT,
+        code: err.code,
+        message: err.message,
+        retryable: false,
+        hint: autoHint ?? "Emergency stop is active. Wait for explicit human resumption.",
         ...extra,
       });
     }
@@ -131,15 +209,19 @@ function mapComputerError(err: unknown): never {
       err.code.includes("sensitive") ||
       err.code.includes("password")
     ) {
+      const defaultAuthHint =
+        err.code === "computer_live_disabled" || err.code === "live_disabled" || err.code === "live_mode_disabled"
+          ? "Enable Live Mode in Settings → AI & capabilities → Computer (ComputerSettings.live.enabled) first."
+          : err.code === "live_guide_only" || err.code === "live_guide_mode_only"
+            ? "Session is in live guide sub-mode. Switch to act sub-mode with `ramulus computer live mode <session> --to live --sub-mode act --json` when authorized."
+            : err.code.includes("sensitive") || err.code.includes("password")
+              ? "Use `ramulus computer handoff` to request human assistance on sensitive prompts."
+              : null;
       throw new CliError({
         exitCode: EXIT_AUTH,
         code: err.code,
         message: err.message,
-        hint:
-          autoHint ??
-          (err.code.includes("sensitive") || err.code.includes("password")
-            ? "Use `ramulus computer handoff` to request human assistance on sensitive prompts."
-            : null),
+        hint: autoHint ?? defaultAuthHint,
         ...extra,
       });
     }
@@ -261,6 +343,88 @@ function parseNormCoord(parsed: ParsedArgs, name: string): number {
   return v;
 }
 
+function parseNormCoordOptional(parsed: ParsedArgs, name: string): number | undefined {
+  if (!parsed.flags.has(name)) return undefined;
+  return parseNormCoord(parsed, name);
+}
+
+function parseNonNegIntFlag(parsed: ParsedArgs, name: string): number | undefined {
+  if (!parsed.flags.has(name)) return undefined;
+  const val = flagInt(parsed, name);
+  if (val === undefined || val < 0) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_flag",
+      message: `--${name} must be a non-negative integer`,
+    });
+  }
+  return val;
+}
+
+function parseObserveAfterOptions(parsed: ParsedArgs): ComputerObserveAfterOptions | undefined {
+  const hasMode = parsed.flags.has("observe-after");
+  const hasSettle = parsed.flags.has("settle-ms");
+  const hasMaxEdge = parsed.flags.has("max-edge");
+  if (!hasMode && !hasSettle && !hasMaxEdge) return undefined;
+  const modeRaw = flagStr(parsed, "observe-after");
+  if (!modeRaw) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_flag",
+      message: "--settle-ms and --max-edge require --observe-after <none|ax_diff|frame|both>",
+    });
+  }
+  const settleMs = hasSettle ? flagInt(parsed, "settle-ms") : undefined;
+  const maxEdge = hasMaxEdge ? flagInt(parsed, "max-edge") : undefined;
+  const parsedOpts = ComputerObserveAfterOptions.safeParse({
+    mode: modeRaw,
+    ...(settleMs !== undefined ? { settleMs } : {}),
+    ...(maxEdge !== undefined ? { maxEdge } : {}),
+  });
+  if (!parsedOpts.success) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_flag",
+      message: "--observe-after must be none, ax_diff, frame, or both; --settle-ms in 0..5000; --max-edge in 256..2048",
+    });
+  }
+  return parsedOpts.data;
+}
+
+function parseFrameFenceOptions(parsed: ParsedArgs): {
+  observedFrameSeq?: number;
+  expectedGeometryEpoch?: number;
+} {
+  const observedFrameSeq = parseNonNegIntFlag(parsed, "observed-frame-seq");
+  const expectedGeometryEpoch = parseNonNegIntFlag(parsed, "expected-geometry-epoch");
+  return {
+    ...(observedFrameSeq !== undefined ? { observedFrameSeq } : {}),
+    ...(expectedGeometryEpoch !== undefined ? { expectedGeometryEpoch } : {}),
+  };
+}
+
+function needSessionPositional(args: readonly string[], usage: string): string {
+  const id = args[0]?.trim();
+  if (!id) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "missing_argument",
+      message: `Usage: ${usage}`,
+    });
+  }
+  if (!ComputerOpenSession.shape.targetId.safeParse(id).success) {
+    throw new CliError({
+      exitCode: EXIT_USAGE,
+      code: "invalid_target",
+      message: cliText(
+        "Select an existing window or display with `ramulus computer targets --json`.",
+        "请运行 `ramulus computer targets --json` 并选择已有窗口或显示器。",
+      ),
+    });
+  }
+  return id;
+}
+
 function parseModifiers(parsed: ParsedArgs): ComputerModifierKey[] | undefined {
   const raw = flagStr(parsed, "modifiers");
   if (!raw) return undefined;
@@ -308,13 +472,23 @@ function inputLease(parsed: ParsedArgs, env: NodeJS.ProcessEnv): { leaseId?: str
 const COMPUTER_SESSION_ID_RE = /^cs[-_][a-zA-Z0-9_-]+$/;
 const MAX_TEMP_COMPUTER_SCREENSHOTS_PER_SESSION = 20;
 
-function pruneDirFiles(dir: string, keep: number): void {
+function pruneDirFiles(dir: string, keep: number, protectName?: string): void {
   try {
-    const names = readdirSync(dir).sort();
-    if (names.length <= keep) return;
-    for (const stale of names.slice(0, names.length - keep)) {
+    const entries = readdirSync(dir)
+      .filter((name) => name !== protectName)
+      .map((name) => {
+        let mtimeMs = 0;
+        try {
+          mtimeMs = statSync(join(dir, name)).mtimeMs;
+        } catch {}
+        return { name, mtimeMs };
+      })
+      .sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
+    const maxOthers = protectName ? Math.max(0, keep - 1) : keep;
+    if (entries.length <= maxOthers) return;
+    for (const stale of entries.slice(0, entries.length - maxOthers)) {
       try {
-        rmSync(join(dir, stale), { force: true });
+        rmSync(join(dir, stale.name), { force: true });
       } catch {}
     }
   } catch {
@@ -397,6 +571,56 @@ async function resolveSession(
   });
 }
 
+function writePrivateFrameBytes(
+  sessionId: string,
+  base64: string,
+  mimeType: string | undefined,
+  tag: string,
+  explicitPath?: string,
+): string {
+  const bytes = Buffer.from(base64, "base64");
+  if (explicitPath) {
+    mkdirSync(dirname(explicitPath), { recursive: true, mode: 0o700 });
+    writeFileSync(explicitPath, bytes, { mode: 0o600 });
+    return explicitPath;
+  }
+  const safeSession = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "session";
+  const dir = join(tmpdir(), "ramulus-computer-screenshots", safeSession);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const ext = mimeType?.includes("png") ? "png" : mimeType?.includes("webp") ? "webp" : "jpg";
+  const fileName = `${Date.now()}-${tag}.${ext}`;
+  const filePath = join(dir, fileName);
+  writeFileSync(filePath, bytes, { mode: 0o600 });
+  pruneDirFiles(dir, MAX_TEMP_COMPUTER_SCREENSHOTS_PER_SESSION, fileName);
+  return filePath;
+}
+
+type SanitizedActionObserveResult = Omit<ComputerActionObserveResult, "frameBase64"> & {
+  framePath?: string;
+};
+
+function sanitizeActionObserve(
+  sessionId: string,
+  observe: ComputerActionObserveResult | undefined,
+): SanitizedActionObserveResult | undefined {
+  if (!observe) return undefined;
+  const { frameBase64, ...rest } = observe;
+  if (!frameBase64) return rest;
+  const seqTag = observe.frameSeq !== undefined ? `observe-seq${observe.frameSeq}` : "observe";
+  const framePath = writePrivateFrameBytes(sessionId, frameBase64, observe.mimeType, seqTag);
+  return { ...rest, framePath };
+}
+
+function sanitizeActionResult<T extends { observe?: ComputerActionObserveResult | undefined }>(
+  sessionId: string,
+  res: T,
+): Omit<T, "observe"> & { observe?: SanitizedActionObserveResult | undefined } {
+  const { observe, ...rest } = res;
+  if (!observe) return rest;
+  const sanitized = sanitizeActionObserve(sessionId, observe);
+  return { ...rest, ...(sanitized ? { observe: sanitized } : {}) };
+}
+
 function writePrivateScreenshot(
   sessionId: string,
   res: ComputerInspectResult,
@@ -406,13 +630,8 @@ function writePrivateScreenshot(
   if (!screenshotBase64) {
     return { ...rest, screenshotPath: null };
   }
-  const safeSession = sessionId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "session";
-  const dir = join(tmpdir(), "ramulus-computer-screenshots", safeSession);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const ext = res.screenshotMime?.includes("png") || requestedFormat === "png" ? "png" : "jpg";
-  const filePath = join(dir, `inspect-rev${res.revision}-${Date.now()}.${ext}`);
-  writeFileSync(filePath, Buffer.from(screenshotBase64, "base64"), { mode: 0o600 });
-  pruneDirFiles(dir, MAX_TEMP_COMPUTER_SCREENSHOTS_PER_SESSION);
+  const mime = res.screenshotMime ?? (requestedFormat === "png" ? "image/png" : "image/jpeg");
+  const filePath = writePrivateFrameBytes(sessionId, screenshotBase64, mime, `inspect-rev${res.revision}`);
   return { ...rest, screenshotPath: filePath };
 }
 
@@ -801,7 +1020,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     subcommand: "act",
     summary: "Execute a semantic AX action on a target element token",
     usage:
-      "ramulus computer act <target> --token <tok> --op click|double-click|right-click|set-value|focus|menu [--value <v>] [--menu-path <p>] [--json]",
+      "ramulus computer act <target> --token <tok> --op click|double-click|right-click|set-value|focus|menu [--value <v>] [--menu-path <p>] [--epoch <n>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "token", type: "string", required: true, description: "AX element token from inspect" },
       {
@@ -813,6 +1032,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       { name: "value", type: "string", description: "Value for set-value" },
       { name: "menu-path", type: "string", description: "Menu path for menu op" },
       { name: "epoch", type: "integer", description: "Expected geometryEpoch" },
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -844,22 +1064,29 @@ export function registerComputerCommands(registry: CommandRegistry): void {
           message: "--op menu requires --menu-path <p>",
         });
       }
-      const epoch = flagInt(parsed, "epoch");
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const epoch = flagInt(parsed, "epoch") ?? fence.expectedGeometryEpoch;
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res: ComputerActResult = await runComputer(async () => {
-          const sessionId = await resolveSessionId(target.client, targetArg, env);
-          return target.client.computer.act(sessionId, {
+        const { sessionId, res } = await runComputer(async () => {
+          const sid = await resolveSessionId(target.client, targetArg, env);
+          const result: ComputerActResult = await target.client.computer.act(sid, {
             token,
             op: op as "click" | "double-click" | "right-click" | "set-value" | "focus" | "menu",
             ...(value !== undefined ? { value } : {}),
             ...(menuPath ? { menuPath } : {}),
             ...(epoch !== undefined ? { geometryEpoch: epoch } : {}),
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
           });
+          return { sessionId: sid, res: result };
         });
+        const clean = sanitizeActionResult(sessionId, res);
         return {
-          data: res,
-          renderText: () => `${res.status}${res.effect ? ` (${res.effect})` : ""}`,
+          data: clean,
+          renderText: () =>
+            `${clean.status}${clean.effect ? ` (${clean.effect})` : ""}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
         };
       } finally {
         target.close();
@@ -913,13 +1140,13 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     },
   });
 
-  // 6. click | type | key | hotkey | scroll | drag
+  // 6. click | move | type | key | hotkey | scroll | drag
   registry.register({
     family: "computer",
     subcommand: "click",
     summary: "Click at normalized (0..1) coordinates with geometryEpoch fence",
     usage:
-      "ramulus computer click <target> --nx <0..1> --ny <0..1> [--epoch <n>] [--button left|right|middle] [--click-count 1|2|3] [--modifiers meta,shift] [--lease-id <id>] [--json]",
+      "ramulus computer click <target> --nx <0..1> --ny <0..1> [--epoch <n>] [--button left|right|middle] [--click-count 1|2|3] [--modifiers meta,shift] [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "nx", type: "string", required: true, description: "Normalized X coordinate (0..1)" },
       { name: "ny", type: "string", required: true, description: "Normalized Y coordinate (0..1)" },
@@ -928,6 +1155,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       { name: "click-count", type: "integer", description: "1 | 2 | 3" },
       { name: "modifiers", type: "string", description: "Comma-separated: meta,ctrl,alt,shift" },
       INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -941,12 +1169,14 @@ export function registerComputerCommands(registry: CommandRegistry): void {
         throw new CliError({ exitCode: EXIT_USAGE, code: "invalid_flag", message: "--click-count must be 1, 2, or 3" });
       }
       const modifiers = parseModifiers(parsed);
-      const explicitEpoch = flagInt(parsed, "epoch");
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const explicitEpoch = flagInt(parsed, "epoch") ?? fence.expectedGeometryEpoch;
       const lease = inputLease(parsed, env);
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res = await runComputer(async () => {
-          const [sessionId, epoch]: [string, number] =
+        const { sessionId, res } = await runComputer(async () => {
+          const [sid, epoch]: [string, number] =
             explicitEpoch !== undefined && COMPUTER_SESSION_ID_RE.test(targetArg)
               ? [targetArg, explicitEpoch]
               : await resolveSession(target.client, targetArg, env, { openIfMissing: !lease.leaseId }).then(
@@ -960,10 +1190,84 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             ...(button ? { button } : {}),
             ...(clickCountRaw ? { clickCount: clickCountRaw as 1 | 2 | 3 } : {}),
             ...(modifiers ? { modifiers } : {}),
+            ...fence,
           });
-          return target.client.computer.input(sessionId, { action, ...lease });
+          const result = await target.client.computer.input(sid, {
+            action,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
         });
-        return { data: res, renderText: () => `click ${res.status}` };
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `click ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "move",
+    summary: "Move pointer to normalized (0..1) coordinates with geometryEpoch fence",
+    usage:
+      "ramulus computer move <target> --nx <0..1> --ny <0..1> [--epoch <n>] [--modifiers meta,shift] [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
+    flags: [
+      { name: "nx", type: "string", required: true, description: "Normalized X coordinate (0..1)" },
+      { name: "ny", type: "string", required: true, description: "Normalized Y coordinate (0..1)" },
+      { name: "epoch", type: "integer", description: "Expected geometryEpoch fence" },
+      { name: "modifiers", type: "string", description: "Comma-separated: meta,ctrl,alt,shift" },
+      INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needTargetArg(parsed, args, "ramulus computer move <target> --nx <0..1> --ny <0..1>");
+      const nx = parseNormCoord(parsed, "nx");
+      const ny = parseNormCoord(parsed, "ny");
+      const modifiers = parseModifiers(parsed);
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const explicitEpoch = flagInt(parsed, "epoch") ?? fence.expectedGeometryEpoch;
+      const lease = inputLease(parsed, env);
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const { sessionId, res } = await runComputer(async () => {
+          const [sid, epoch]: [string, number] =
+            explicitEpoch !== undefined && COMPUTER_SESSION_ID_RE.test(targetArg)
+              ? [targetArg, explicitEpoch]
+              : await resolveSession(target.client, targetArg, env, { openIfMissing: !lease.leaseId }).then(
+                  (s): [string, number] => [s.id, explicitEpoch ?? s.target.geometryEpoch],
+                );
+          const action = ComputerInputAction.parse({
+            kind: "pointer_move",
+            nx,
+            ny,
+            geometryEpoch: epoch,
+            ...(modifiers ? { modifiers } : {}),
+            ...fence,
+          });
+          const result = await target.client.computer.input(sid, {
+            action,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
+        });
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `move ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
       } finally {
         target.close();
       }
@@ -974,11 +1278,13 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     family: "computer",
     subcommand: "type",
     summary: "Commit Unicode/IME text into a target",
-    usage: "ramulus computer type <target> --text <str> [--stdin] [--lease-id <id>] [--json]",
+    usage:
+      "ramulus computer type <target> --text <str> [--stdin] [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "text", type: "string", description: "Unicode text to type" },
       { name: "stdin", type: "boolean", description: "Read text from stdin" },
       INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -988,7 +1294,9 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       if (!text) {
         throw new CliError({ exitCode: EXIT_USAGE, code: "missing_text", message: "Provide --text <str> or --stdin" });
       }
-      const parsedAction = ComputerInputAction.safeParse({ kind: "text", text });
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const parsedAction = ComputerInputAction.safeParse({ kind: "text", text, ...fence });
       if (!parsedAction.success) {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -999,11 +1307,22 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       const lease = inputLease(parsed, env);
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res = await runComputer(async () => {
-          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: !lease.leaseId });
-          return target.client.computer.input(sessionId, { action: parsedAction.data, ...lease });
+        const { sessionId, res } = await runComputer(async () => {
+          const sid = await resolveSessionId(target.client, targetArg, env, { openIfMissing: !lease.leaseId });
+          const result = await target.client.computer.input(sid, {
+            action: parsedAction.data,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
         });
-        return { data: res, renderText: () => `type ${res.status}` };
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `type ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
       } finally {
         target.close();
       }
@@ -1014,11 +1333,13 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     family: "computer",
     subcommand: "key",
     summary: "Press a single key with optional modifiers",
-    usage: "ramulus computer key <target> --key <key> [--modifiers meta,shift] [--lease-id <id>] [--json]",
+    usage:
+      "ramulus computer key <target> --key <key> [--modifiers meta,shift] [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "key", type: "string", required: true, description: "Key name (e.g. Return, Escape, Tab, a)" },
       { name: "modifiers", type: "string", description: "Comma-separated: meta,ctrl,alt,shift" },
       INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -1029,19 +1350,33 @@ export function registerComputerCommands(registry: CommandRegistry): void {
         throw new CliError({ exitCode: EXIT_USAGE, code: "missing_key", message: "Provide --key <k>" });
       }
       const modifiers = parseModifiers(parsed);
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
       const action = ComputerInputAction.parse({
         kind: "key_press",
         key,
         ...(modifiers ? { modifiers } : {}),
+        ...fence,
       });
       const lease = inputLease(parsed, env);
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res = await runComputer(async () => {
-          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: !lease.leaseId });
-          return target.client.computer.input(sessionId, { action, ...lease });
+        const { sessionId, res } = await runComputer(async () => {
+          const sid = await resolveSessionId(target.client, targetArg, env, { openIfMissing: !lease.leaseId });
+          const result = await target.client.computer.input(sid, {
+            action,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
         });
-        return { data: res, renderText: () => `key ${key} ${res.status}` };
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `key ${key} ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
       } finally {
         target.close();
       }
@@ -1052,10 +1387,12 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     family: "computer",
     subcommand: "hotkey",
     summary: "Send a key chord (e.g. --keys meta+shift+p)",
-    usage: "ramulus computer hotkey <target> --keys <a+b> [--lease-id <id>] [--json]",
+    usage:
+      "ramulus computer hotkey <target> --keys <a+b> [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "keys", type: "string", required: true, description: "Key chord joined by + (e.g. meta+shift+p)" },
       INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -1075,15 +1412,28 @@ export function registerComputerCommands(registry: CommandRegistry): void {
           message: "Provide --keys <a+b> (1..8 keys)",
         });
       }
-      const action = ComputerInputAction.parse({ kind: "hotkey", keys });
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const action = ComputerInputAction.parse({ kind: "hotkey", keys, ...fence });
       const lease = inputLease(parsed, env);
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res = await runComputer(async () => {
-          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: !lease.leaseId });
-          return target.client.computer.input(sessionId, { action, ...lease });
+        const { sessionId, res } = await runComputer(async () => {
+          const sid = await resolveSessionId(target.client, targetArg, env, { openIfMissing: !lease.leaseId });
+          const result = await target.client.computer.input(sid, {
+            action,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
         });
-        return { data: res, renderText: () => `hotkey ${keys.join("+")} ${res.status}` };
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `hotkey ${keys.join("+")} ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
       } finally {
         target.close();
       }
@@ -1095,7 +1445,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     subcommand: "scroll",
     summary: "Scroll at normalized coordinates (nx, ny) by (dx, dy)",
     usage:
-      "ramulus computer scroll <target> --nx <0..1> --ny <0..1> --dx <n> --dy <n> [--epoch <n>] [--lease-id <id>] [--json]",
+      "ramulus computer scroll <target> --nx <0..1> --ny <0..1> --dx <n> --dy <n> [--epoch <n>] [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "nx", type: "string", required: true, description: "Normalized X coordinate (0..1)" },
       { name: "ny", type: "string", required: true, description: "Normalized Y coordinate (0..1)" },
@@ -1103,6 +1453,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       { name: "dy", type: "string", description: "Vertical scroll delta" },
       { name: "epoch", type: "integer", description: "Expected geometryEpoch fence" },
       INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -1116,12 +1467,14 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       const ny = parseNormCoord(parsed, "ny");
       const dx = flagFloat(parsed, "dx") ?? 0;
       const dy = flagFloat(parsed, "dy") ?? 0;
-      const explicitEpoch = flagInt(parsed, "epoch");
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const explicitEpoch = flagInt(parsed, "epoch") ?? fence.expectedGeometryEpoch;
       const lease = inputLease(parsed, env);
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res = await runComputer(async () => {
-          const [sessionId, epoch]: [string, number] =
+        const { sessionId, res } = await runComputer(async () => {
+          const [sid, epoch]: [string, number] =
             explicitEpoch !== undefined && COMPUTER_SESSION_ID_RE.test(targetArg)
               ? [targetArg, explicitEpoch]
               : await resolveSession(target.client, targetArg, env, { openIfMissing: !lease.leaseId }).then(
@@ -1134,10 +1487,22 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             dx,
             dy,
             geometryEpoch: epoch,
+            ...fence,
           });
-          return target.client.computer.input(sessionId, { action, ...lease });
+          const result = await target.client.computer.input(sid, {
+            action,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
         });
-        return { data: res, renderText: () => `scroll ${res.status}` };
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `scroll ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
       } finally {
         target.close();
       }
@@ -1149,7 +1514,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
     subcommand: "drag",
     summary: "Drag from (nx, ny) to (to-nx, to-ny) in normalized coordinates",
     usage:
-      "ramulus computer drag <target> --nx <0..1> --ny <0..1> --to-nx <0..1> --to-ny <0..1> [--button left|right|middle] [--epoch <n>] [--lease-id <id>] [--json]",
+      "ramulus computer drag <target> --nx <0..1> --ny <0..1> --to-nx <0..1> --to-ny <0..1> [--button left|right|middle] [--epoch <n>] [--lease-id <id>] [--observe-after none|ax_diff|frame|both] [--settle-ms <ms>] [--max-edge <px>] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
     flags: [
       { name: "nx", type: "string", required: true, description: "Start normalized X coordinate (0..1)" },
       { name: "ny", type: "string", required: true, description: "Start normalized Y coordinate (0..1)" },
@@ -1158,6 +1523,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       { name: "button", type: "string", description: "left | right | middle" },
       { name: "epoch", type: "integer", description: "Expected geometryEpoch fence" },
       INPUT_LEASE_FLAG,
+      ...LIVE_OBSERVE_AND_FENCE_FLAGS,
     ],
     mutating: true,
     requiredCapabilities: ["computer.act"],
@@ -1172,12 +1538,14 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       const toNx = parseNormCoord(parsed, "to-nx");
       const toNy = parseNormCoord(parsed, "to-ny");
       const button = parseButton(parsed);
-      const explicitEpoch = flagInt(parsed, "epoch");
+      const observeAfter = parseObserveAfterOptions(parsed);
+      const fence = parseFrameFenceOptions(parsed);
+      const explicitEpoch = flagInt(parsed, "epoch") ?? fence.expectedGeometryEpoch;
       const lease = inputLease(parsed, env);
       const target = await resolveComputerTarget(parsed, env);
       try {
-        const res = await runComputer(async () => {
-          const [sessionId, epoch]: [string, number] =
+        const { sessionId, res } = await runComputer(async () => {
+          const [sid, epoch]: [string, number] =
             explicitEpoch !== undefined && COMPUTER_SESSION_ID_RE.test(targetArg)
               ? [targetArg, explicitEpoch]
               : await resolveSession(target.client, targetArg, env, { openIfMissing: !lease.leaseId }).then(
@@ -1191,10 +1559,22 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             toNy,
             geometryEpoch: epoch,
             ...(button ? { button } : {}),
+            ...fence,
           });
-          return target.client.computer.input(sessionId, { action, ...lease });
+          const result = await target.client.computer.input(sid, {
+            action,
+            ...lease,
+            ...fence,
+            ...(observeAfter ? { observeAfter } : {}),
+          });
+          return { sessionId: sid, res: result };
         });
-        return { data: res, renderText: () => `drag ${res.status}` };
+        const clean = sanitizeActionResult(sessionId, res);
+        return {
+          data: clean,
+          renderText: () =>
+            `drag ${clean.status}${clean.observe?.framePath ? ` frame=${clean.observe.framePath}` : ""}`,
+        };
       } finally {
         target.close();
       }
@@ -1715,7 +2095,7 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             sessions
               .map(
                 (s) =>
-                  `${s.id}  ${s.state}  ${s.customTitle || s.target.label}${s.name ? ` [${s.name}]` : ""}  target=${s.targetId}`,
+                  `${s.id}  ${s.state}${s.mode === "live" ? `  mode=live(${s.liveSubMode ?? "guide"})` : ""}${s.preempted ? "  [preempted]" : ""}  ${s.customTitle || s.target.label}${s.name ? ` [${s.name}]` : ""}  target=${s.targetId}`,
               )
               .join("\n") || "No active computer sessions.",
         };
@@ -1728,10 +2108,18 @@ export function registerComputerCommands(registry: CommandRegistry): void {
   registry.register({
     family: "computer",
     subcommand: "session open",
+    aliases: ["open"],
     summary: "Open a Computer session for an existing window or display",
     usage:
-      "ramulus computer session open <targetId> [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--isolation background_only|allow_foreground] [--json]",
+      "ramulus computer session open <targetId> [--mode background|live] [--live-sub-mode guide|act] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--isolation background_only|allow_foreground] [--json]",
     flags: [
+      { name: "mode", type: "string", description: "Session mode: background (default) | live (opt-in)" },
+      {
+        name: "live-sub-mode",
+        aliases: ["sub-mode"],
+        type: "string",
+        description: "Live sub-mode: guide (default) | act (for --mode live)",
+      },
       { name: "workspace", type: "string", description: "Workspace ID (defaults to RAMULUS_WORKSPACE_ID)" },
       { name: "name", type: "string", description: "Logical session name" },
       { name: "reuse", type: "boolean", description: "Reuse a live session with the same --name and target" },
@@ -1755,6 +2143,31 @@ export function registerComputerCommands(registry: CommandRegistry): void {
       const quality = flagStr(parsed, "quality");
       const requestedIsolation = flagStr(parsed, "isolation");
       const isolation = requestedIsolation === "smart" ? "background_only" : requestedIsolation;
+      const rawMode = flagStr(parsed, "mode");
+      const rawLiveSubMode = flagStr(parsed, "live-sub-mode", "sub-mode");
+      const parsedMode = rawMode !== undefined ? ComputerSessionMode.safeParse(rawMode) : null;
+      if (parsedMode && !parsedMode.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--mode must be background or live",
+        });
+      }
+      const parsedLiveSubMode = rawLiveSubMode !== undefined ? ComputerLiveSubMode.safeParse(rawLiveSubMode) : null;
+      if (parsedLiveSubMode && !parsedLiveSubMode.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--live-sub-mode must be guide or act",
+        });
+      }
+      if (parsedLiveSubMode?.success && parsedMode?.data === "background") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--live-sub-mode cannot be combined with --mode background",
+        });
+      }
       if (lifecycle !== undefined && lifecycle !== "task" && lifecycle !== "workspace") {
         throw new CliError({
           exitCode: EXIT_USAGE,
@@ -1794,11 +2207,14 @@ export function registerComputerCommands(registry: CommandRegistry): void {
             ...(flagBool(parsed, "reuse") ? { reuse: true } : {}),
             ...(quality ? { qualityPreset: quality } : {}),
             ...(isolation ? { isolationMode: isolation } : {}),
+            ...(parsedMode?.success ? { mode: parsedMode.data } : {}),
+            ...(parsedLiveSubMode?.success ? { liveSubMode: parsedLiveSubMode.data } : {}),
           }),
         );
         return {
           data: sess,
-          renderText: () => `${sess.id}  ${sess.state}  ${sess.customTitle || sess.target.label}`,
+          renderText: () =>
+            `${sess.id}  ${sess.state}${sess.mode === "live" ? `  mode=live(${sess.liveSubMode ?? "guide"})` : ""}  ${sess.customTitle || sess.target.label}`,
         };
       } finally {
         target.close();
@@ -1928,6 +2344,746 @@ export function registerComputerCommands(registry: CommandRegistry): void {
           return target.client.computer.resumeSession(id);
         });
         return { data: sess, renderText: () => `Resumed computer session ${sess.id} (${sess.state})` };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  // 13. live open|annotate|clear|mode|handoff-bg|barge-in|frame|telemetry
+  registry.register({
+    family: "computer",
+    subcommand: "live open",
+    aliases: ["live-open"],
+    summary: "Open an opt-in Live Co-Presence Computer session (defaults to guide sub-mode)",
+    usage:
+      "ramulus computer live open <targetId> [--sub-mode guide|act] [--workspace <id>] [--name <slug>] [--reuse] [--title <label>] [--lifecycle task|workspace] [--quality auto|sharp|smooth|saver] [--json]",
+    flags: [
+      {
+        name: "sub-mode",
+        aliases: ["live-sub-mode"],
+        type: "string",
+        description: "Live sub-mode: guide (default) | act",
+      },
+      { name: "workspace", type: "string", description: "Workspace ID (defaults to RAMULUS_WORKSPACE_ID)" },
+      { name: "name", type: "string", description: "Logical session name" },
+      { name: "reuse", type: "boolean", description: "Reuse an existing live session with the same --name and target" },
+      { name: "title", type: "string", description: "Custom display title" },
+      { name: "lifecycle", type: "string", description: "task | workspace" },
+      { name: "quality", type: "string", description: "auto | sharp | smooth | saver" },
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const targetId = needTargetArg(parsed, args, "ramulus computer live open <targetId> [--sub-mode guide|act]");
+      const rawSubMode = flagStr(parsed, "sub-mode", "live-sub-mode");
+      const parsedSubMode = rawSubMode !== undefined ? ComputerLiveSubMode.safeParse(rawSubMode) : null;
+      if (parsedSubMode && !parsedSubMode.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--sub-mode must be guide or act",
+        });
+      }
+      const workspaceId = flagStr(parsed, "workspace") ?? env.RAMULUS_WORKSPACE_ID ?? null;
+      const name = flagStr(parsed, "name");
+      const customTitle = flagStr(parsed, "title");
+      const lifecycle = flagStr(parsed, "lifecycle");
+      const quality = flagStr(parsed, "quality");
+      if (lifecycle !== undefined && lifecycle !== "task" && lifecycle !== "workspace") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--lifecycle must be task or workspace",
+        });
+      }
+      if (
+        quality !== undefined &&
+        quality !== "auto" &&
+        quality !== "sharp" &&
+        quality !== "smooth" &&
+        quality !== "saver"
+      ) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--quality must be auto, sharp, smooth, or saver",
+        });
+      }
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const sess = await runComputer(() =>
+          target.client.computer.openSession(targetId, {
+            workspaceId,
+            agentId: env.RAMULUS_AGENT_ID ?? null,
+            mode: "live",
+            ...(parsedSubMode?.success ? { liveSubMode: parsedSubMode.data } : {}),
+            ...(name !== undefined ? { name } : {}),
+            ...(customTitle !== undefined ? { customTitle } : {}),
+            ...(lifecycle ? { lifecycle } : isAgentMode(env) ? { lifecycle: "task" as const } : {}),
+            ...(flagBool(parsed, "reuse") ? { reuse: true } : {}),
+            ...(quality ? { qualityPreset: quality } : {}),
+          }),
+        );
+        return {
+          data: sess,
+          renderText: () =>
+            `${sess.id}  ${sess.state}  mode=live(${sess.liveSubMode ?? "guide"})  ${sess.customTitle || sess.target.label}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live annotate",
+    aliases: ["annotate"],
+    summary: "Upsert normalized desktop guide annotations onto a Live Computer overlay",
+    usage:
+      "ramulus computer live annotate <sessionId> [--kind circle|rect|arrow|label|highlight|confirm_ring --nx <0..1> --ny <0..1>] [--nw <0..1>] [--nh <0..1>] [--to-nx <0..1>] [--to-ny <0..1>] [--label <text>] [--color <color>] [--ttl-ms <ms>] [--confirm-timeout-ms <ms>] [--id <id>] [--epoch <n>] [--replace] [--input <annotations.json|->] [--observed-frame-seq <n>] [--expected-geometry-epoch <n>] [--json]",
+    flags: [
+      {
+        name: "kind",
+        type: "string",
+        description: "circle | rect | arrow | label | highlight | confirm_ring",
+      },
+      { name: "nx", type: "string", description: "Normalized origin X coordinate (0..1)" },
+      { name: "ny", type: "string", description: "Normalized origin Y coordinate (0..1)" },
+      { name: "nw", type: "string", description: "Optional normalized width (0..1)" },
+      { name: "nh", type: "string", description: "Optional normalized height (0..1)" },
+      { name: "to-nx", type: "string", description: "Optional normalized arrow target X (0..1)" },
+      { name: "to-ny", type: "string", description: "Optional normalized arrow target Y (0..1)" },
+      { name: "label", type: "string", description: "Optional annotation label (max 160 chars)" },
+      { name: "color", type: "string", description: "Optional hex/CSS color (e.g. #ff6b35)" },
+      { name: "ttl-ms", type: "integer", description: "Optional lifetime in ms (0..60000)" },
+      {
+        name: "confirm-timeout-ms",
+        type: "integer",
+        description: "Optional confirm_ring countdown in ms (100..30000)",
+      },
+      { name: "id", type: "string", description: "Optional annotation ID (auto-generated if omitted)" },
+      { name: "epoch", type: "integer", description: "Optional annotation geometryEpoch" },
+      { name: "replace", type: "boolean", description: "Replace all active annotations on the session" },
+      { name: "input", type: "string", description: "JSON file or '-' containing annotations[] or upsert request" },
+      {
+        name: "observed-frame-seq",
+        type: "integer",
+        description: "Monotonic frame sequence anchor for stale-frame protection",
+      },
+      {
+        name: "expected-geometry-epoch",
+        type: "integer",
+        description: "Expected geometryEpoch fence for stale-frame protection",
+      },
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(
+        args,
+        "ramulus computer live annotate <sessionId> --kind <kind> --nx <0..1> --ny <0..1>",
+      );
+      const fence = parseFrameFenceOptions(parsed);
+      const replaceFlag = flagBool(parsed, "replace");
+      let payloadInput: unknown;
+
+      if (parsed.flags.has("input")) {
+        const raw = readJsonInput(parsed);
+        if (Array.isArray(raw)) {
+          payloadInput = {
+            annotations: raw,
+            ...(replaceFlag ? { replace: true } : {}),
+            ...fence,
+          };
+        } else if (raw && typeof raw === "object") {
+          const obj = raw as Record<string, unknown>;
+          payloadInput = {
+            ...obj,
+            ...(replaceFlag ? { replace: true } : {}),
+            ...fence,
+          };
+        } else {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_input",
+            message: "--input must be a JSON annotations array or overlay upsert request object",
+          });
+        }
+      } else {
+        const rawKind = flagStr(parsed, "kind");
+        const parsedKind = rawKind !== undefined ? ComputerLiveAnnotationKind.safeParse(rawKind) : null;
+        if (!parsedKind?.success) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_flag",
+            message: "--kind must be circle, rect, arrow, label, highlight, or confirm_ring",
+          });
+        }
+        const nx = parseNormCoord(parsed, "nx");
+        const ny = parseNormCoord(parsed, "ny");
+        const nw = parseNormCoordOptional(parsed, "nw");
+        const nh = parseNormCoordOptional(parsed, "nh");
+        const toNx = parseNormCoordOptional(parsed, "to-nx");
+        const toNy = parseNormCoordOptional(parsed, "to-ny");
+        const label = flagStr(parsed, "label");
+        const color = flagStr(parsed, "color");
+        const ttlMs = parseNonNegIntFlag(parsed, "ttl-ms");
+        const confirmTimeoutMs = parseNonNegIntFlag(parsed, "confirm-timeout-ms");
+        const annotationEpoch = parseNonNegIntFlag(parsed, "epoch") ?? fence.expectedGeometryEpoch;
+        const id = flagStr(parsed, "id")?.trim() || `ann-${Date.now()}`;
+
+        const single = ComputerLiveAnnotation.safeParse({
+          id,
+          kind: parsedKind.data,
+          nx,
+          ny,
+          ...(nw !== undefined ? { nw } : {}),
+          ...(nh !== undefined ? { nh } : {}),
+          ...(toNx !== undefined ? { toNx } : {}),
+          ...(toNy !== undefined ? { toNy } : {}),
+          ...(label !== undefined ? { label } : {}),
+          ...(color !== undefined ? { color } : {}),
+          ...(ttlMs !== undefined ? { ttlMs } : {}),
+          ...(confirmTimeoutMs !== undefined ? { confirmTimeoutMs } : {}),
+          ...(annotationEpoch !== undefined ? { geometryEpoch: annotationEpoch } : {}),
+        });
+        if (!single.success) {
+          throw new CliError({
+            exitCode: EXIT_USAGE,
+            code: "invalid_annotation",
+            message: single.error.issues[0]?.message ?? "Invalid annotation parameters",
+          });
+        }
+        payloadInput = {
+          annotations: [single.data],
+          ...(replaceFlag ? { replace: true } : {}),
+          ...fence,
+        };
+      }
+
+      const payload = ComputerLiveOverlayUpsertRequest.safeParse(payloadInput);
+      if (!payload.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_annotation",
+          message: payload.error.issues[0]?.message ?? "Invalid live overlay upsert payload",
+        });
+      }
+
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.upsertAnnotations(sessionId, payload.data);
+        });
+        return {
+          data: res,
+          renderText: () => `annotations count=${res.count} epoch=${res.geometryEpoch}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live clear",
+    aliases: ["annotations-clear"],
+    summary: "Clear active Live desktop overlay annotations on a Computer session",
+    usage: "ramulus computer live clear <sessionId> [--ids <id1,id2>] [--json]",
+    flags: [
+      {
+        name: "ids",
+        type: "string",
+        description: "Comma-separated annotation IDs to clear (omit to clear all)",
+      },
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(args, "ramulus computer live clear <sessionId> [--ids <id1,id2>]");
+      const rawIds = flagStr(parsed, "ids");
+      const ids =
+        rawIds !== undefined
+          ? rawIds
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined;
+      if (parsed.flags.has("ids") && (!ids || ids.length === 0)) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--ids must contain at least one non-empty annotation ID",
+        });
+      }
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.clearAnnotations(sessionId, ids);
+        });
+        return {
+          data: res,
+          renderText: () => `cleared=${res.cleared}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live mode",
+    aliases: ["mode"],
+    summary: "Transfer a Computer session between background and live modes (or switch guide/act sub-mode)",
+    usage:
+      "ramulus computer live mode <sessionId> --to background|live [--sub-mode guide|act] [--target <targetId>] [--reason <text>] [--json]",
+    flags: [
+      { name: "to", type: "string", required: true, description: "Target mode: background | live" },
+      {
+        name: "sub-mode",
+        aliases: ["live-sub-mode"],
+        type: "string",
+        description: "Live sub-mode: guide | act (for --to live)",
+      },
+      { name: "target", type: "string", description: "Optional target window/display ID for the transferred session" },
+      { name: "reason", type: "string", description: "Optional reason for the mode transition" },
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(
+        args,
+        "ramulus computer live mode <sessionId> --to background|live [--sub-mode guide|act]",
+      );
+      const rawTo = flagStr(parsed, "to");
+      const parsedTo = rawTo !== undefined ? ComputerSessionMode.safeParse(rawTo) : null;
+      if (!parsedTo?.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--to must be background or live",
+        });
+      }
+      const rawSubMode = flagStr(parsed, "sub-mode", "live-sub-mode");
+      const parsedSubMode = rawSubMode !== undefined ? ComputerLiveSubMode.safeParse(rawSubMode) : null;
+      if (parsedSubMode && !parsedSubMode.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--sub-mode must be guide or act",
+        });
+      }
+      if (parsedSubMode?.success && parsedTo.data === "background") {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--sub-mode cannot be combined with --to background",
+        });
+      }
+      const nextTargetId = flagStr(parsed, "target");
+      const reason = flagStr(parsed, "reason");
+      const req = ComputerLiveModeTransferRequest.safeParse({
+        mode: parsedTo.data,
+        ...(parsedSubMode?.success ? { liveSubMode: parsedSubMode.data } : {}),
+        ...(nextTargetId ? { targetId: nextTargetId } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      });
+      if (!req.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: req.error.issues[0]?.message ?? "Invalid mode transfer parameters",
+        });
+      }
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const sess = await runComputer(async () => {
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.transferMode(sessionId, req.data);
+        });
+        return {
+          data: sess,
+          renderText: () =>
+            `${sess.id}  mode=${sess.mode ?? req.data.mode}${sess.liveSubMode ? `(${sess.liveSubMode})` : ""}  state=${sess.state}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live handoff-bg",
+    aliases: ["handoff-bg"],
+    summary: "Transfer a Live Computer session cleanly into Background mode",
+    usage: "ramulus computer live handoff-bg <sessionId> [--target <targetId>] [--reason <text>] [--json]",
+    flags: [
+      { name: "target", type: "string", description: "Optional background-capable target window/display ID" },
+      { name: "reason", type: "string", description: "Optional reason for transferring to background" },
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(
+        args,
+        "ramulus computer live handoff-bg <sessionId> [--target <targetId>] [--reason <text>]",
+      );
+      const nextTargetId = flagStr(parsed, "target");
+      const reason = flagStr(parsed, "reason");
+      const req = ComputerLiveModeTransferRequest.safeParse({
+        mode: "background",
+        ...(nextTargetId ? { targetId: nextTargetId } : {}),
+        ...(reason !== undefined ? { reason } : {}),
+      });
+      if (!req.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: req.error.issues[0]?.message ?? "Invalid handoff-bg parameters",
+        });
+      }
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const sess = await runComputer(async () => {
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.transferMode(sessionId, req.data);
+        });
+        return {
+          data: sess,
+          renderText: () => `${sess.id}  mode=${sess.mode ?? "background"}  target=${sess.targetId}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live barge-in",
+    aliases: ["barge-in"],
+    summary: "Trigger immediate voice/manual barge-in pause on a Live Computer session",
+    usage: "ramulus computer live barge-in <sessionId> [--reason <text>] [--json]",
+    flags: [{ name: "reason", type: "string", description: "Optional reason for barge-in pause" }],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(args, "ramulus computer live barge-in <sessionId> [--reason <text>]");
+      const reason = flagStr(parsed, "reason");
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.triggerBargeIn(sessionId, reason);
+        });
+        return {
+          data: res,
+          renderText: () => `barge-in session=${res.sessionId} paused=${res.paused}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live frame",
+    aliases: ["ai-frame"],
+    summary: "Capture the latest blackout-masked AI vision frame and FrameAnchor (saved to file)",
+    usage: "ramulus computer live frame <sessionId> [--max-edge <px>] [--output <path>] [--json]",
+    flags: [
+      { name: "max-edge", type: "integer", description: "Max long-edge pixels (256..2048)" },
+      {
+        name: "output",
+        aliases: ["out"],
+        type: "string",
+        description: "Optional destination file path (defaults to session-private temp file)",
+      },
+    ],
+    requiredCapabilities: ["computer.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(
+        args,
+        "ramulus computer live frame <sessionId> [--max-edge <px>] [--output <path>]",
+      );
+      const maxEdge = parsed.flags.has("max-edge") ? flagInt(parsed, "max-edge") : undefined;
+      if (maxEdge !== undefined && (maxEdge < 256 || maxEdge > 2048)) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--max-edge must be an integer in 256..2048",
+        });
+      }
+      const explicitOutput = flagStr(parsed, "output", "out");
+      if ((parsed.flags.has("output") || parsed.flags.has("out")) && !explicitOutput?.trim()) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--output must be a non-empty file path",
+        });
+      }
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const { sessionId, res } = await runComputer(async () => {
+          const sid = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          const frame = await target.client.computer.getAiVisionFrame(
+            sid,
+            maxEdge !== undefined ? { maxEdge } : undefined,
+          );
+          return { sessionId: sid, res: frame };
+        });
+        const { frameBase64, ...rest } = res;
+        const framePath = frameBase64
+          ? writePrivateFrameBytes(
+              sessionId,
+              frameBase64,
+              res.mimeType,
+              `ai-frame-seq${res.anchor.frameSeq}`,
+              explicitOutput?.trim(),
+            )
+          : null;
+        const clean = { ...rest, framePath };
+        return {
+          data: clean,
+          renderText: () =>
+            `session=${sessionId} seq=${clean.anchor.frameSeq} epoch=${clean.anchor.geometryEpoch} ${clean.width}x${clean.height}${clean.framePath ? ` path=${clean.framePath}` : ""}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live telemetry",
+    aliases: ["telemetry"],
+    summary: "Inspect Computer loop latency telemetry and summary percentiles",
+    usage: "ramulus computer live telemetry [sessionId] [--session <id>] [--limit <n>] [--json]",
+    flags: [
+      { name: "session", type: "string", description: "Optional Computer session ID filter" },
+      { name: "limit", type: "integer", description: "Maximum number of entries to return (1..500)" },
+    ],
+    requiredCapabilities: ["computer.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const sessionArg = args[0] ?? flagStr(parsed, "session");
+      const limit = parsed.flags.has("limit") ? flagInt(parsed, "limit") : undefined;
+      if (limit !== undefined && (limit < 1 || limit > 500)) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--limit must be an integer in 1..500",
+        });
+      }
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          const sessionId = sessionArg
+            ? await resolveSessionId(target.client, sessionArg, env, { openIfMissing: false })
+            : undefined;
+          return target.client.computer.getLoopTelemetry({
+            ...(sessionId ? { sessionId } : {}),
+            ...(limit !== undefined ? { limit } : {}),
+          });
+        });
+        return {
+          data: res,
+          renderText: () =>
+            `entries=${res.summary.count} p50=${res.summary.p50StepMs.toFixed(1)}ms p95=${res.summary.p95StepMs.toFixed(1)}ms avg=${res.summary.avgStepMs.toFixed(1)}ms`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live start-loop",
+    aliases: ["start-loop"],
+    summary: "Start the continuous Live Co-Presence runner loop (native Realtime or zero-key standard_agent fallback)",
+    usage:
+      "ramulus computer live start-loop <sessionId> [--provider auto|standard_agent|openai_realtime|gemini_live|open_vlm] [--model <model>] [--voice <voice>] [--endpoint-url <url>] [--instructions <text>] [--max-fps <1..15>] [--max-edge <768|1024|1280>] [--json]",
+    flags: [
+      {
+        name: "provider",
+        type: "string",
+        description: "Provider: auto (default) | standard_agent | openai_realtime | gemini_live | open_vlm",
+      },
+      { name: "model", type: "string", description: "Optional model identifier override" },
+      { name: "voice", type: "string", description: "Optional realtime voice preset" },
+      { name: "endpoint-url", type: "string", description: "Optional custom realtime WebSocket endpoint URL" },
+      {
+        name: "instructions",
+        type: "string",
+        description: "Optional additional system instructions for the live loop",
+      },
+      { name: "max-fps", type: "integer", description: "Maximum vision pump FPS (1..15)" },
+      { name: "max-edge", type: "integer", description: "Max vision frame long-edge pixels (768 | 1024 | 1280)" },
+    ],
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(
+        args,
+        "ramulus computer live start-loop <sessionId> [--provider auto|standard_agent|openai_realtime|gemini_live|open_vlm]",
+      );
+      const rawProvider = flagStr(parsed, "provider");
+      if (rawProvider !== undefined && !ComputerLiveRunnerProvider.safeParse(rawProvider).success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: "--provider must be auto, standard_agent, openai_realtime, gemini_live, or open_vlm",
+        });
+      }
+      const model = flagStr(parsed, "model");
+      const voice = flagStr(parsed, "voice");
+      const endpointUrl = flagStr(parsed, "endpoint-url");
+      const instructions = flagStr(parsed, "instructions");
+      const maxFps = parsed.flags.has("max-fps") ? flagInt(parsed, "max-fps") : undefined;
+      const maxEdge = parsed.flags.has("max-edge") ? flagInt(parsed, "max-edge") : undefined;
+
+      const reqParsed = ComputerLiveRunnerStartRequest.safeParse({
+        ...(rawProvider !== undefined ? { provider: rawProvider } : {}),
+        ...(model !== undefined ? { model } : {}),
+        ...(voice !== undefined ? { voice } : {}),
+        ...(endpointUrl !== undefined ? { endpointUrl } : {}),
+        ...(instructions !== undefined ? { instructions } : {}),
+        ...(maxFps !== undefined ? { maxFps } : {}),
+        ...(maxEdge !== undefined ? { maxEdge } : {}),
+      });
+      if (!reqParsed.success) {
+        throw new CliError({
+          exitCode: EXIT_USAGE,
+          code: "invalid_flag",
+          message: reqParsed.error.issues[0]?.message ?? "Invalid live start-loop flags",
+        });
+      }
+
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          if (!target.client.computer.startLiveLoop) {
+            throw new CliError({
+              exitCode: EXIT_ERROR,
+              code: "unsupported",
+              message: "Starting a Computer live loop is not supported by this Host",
+            });
+          }
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.startLiveLoop(sessionId, reqParsed.data);
+        });
+        return {
+          data: res,
+          renderText: () =>
+            `session=${res.sessionId} running=${res.running} state=${res.state} provider=${res.effectiveProvider ?? "none"}${res.model ? ` model=${res.model}` : ""}${res.degradedReason ? ` degraded=${res.degradedReason}` : ""}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live stop-loop",
+    aliases: ["stop-loop"],
+    summary: "Stop the active Live Co-Presence runner loop for a Computer session",
+    usage: "ramulus computer live stop-loop <sessionId> [--json]",
+    mutating: true,
+    requiredCapabilities: ["computer.act"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(args, "ramulus computer live stop-loop <sessionId>");
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          if (!target.client.computer.stopLiveLoop) {
+            throw new CliError({
+              exitCode: EXIT_ERROR,
+              code: "unsupported",
+              message: "Stopping a Computer live loop is not supported by this Host",
+            });
+          }
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.stopLiveLoop(sessionId);
+        });
+        return {
+          data: res,
+          renderText: () =>
+            `session=${res.sessionId} running=${res.running} state=${res.state} frames=${res.framesSent} actions=${res.actionsExecuted}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live loop-status",
+    aliases: ["loop-status"],
+    summary: "Inspect the Live Co-Presence runner loop status and counters for a Computer session",
+    usage: "ramulus computer live loop-status <sessionId> [--json]",
+    requiredCapabilities: ["computer.observe"],
+    handler: async ({ parsed, args, env }) => {
+      const targetArg = needSessionPositional(args, "ramulus computer live loop-status <sessionId>");
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          if (!target.client.computer.getLiveLoopStatus) {
+            throw new CliError({
+              exitCode: EXIT_ERROR,
+              code: "unsupported",
+              message: "Inspecting Computer live loop status is not supported by this Host",
+            });
+          }
+          const sessionId = await resolveSessionId(target.client, targetArg, env, { openIfMissing: false });
+          return target.client.computer.getLiveLoopStatus(sessionId);
+        });
+        return {
+          data: res,
+          renderText: () =>
+            `session=${res.sessionId} running=${res.running} state=${res.state} provider=${res.effectiveProvider ?? "none"} frames=${res.framesSent} audio=${res.audioChunksSent} actions=${res.actionsExecuted}${res.degradedReason ? ` degraded=${res.degradedReason}` : ""}`,
+        };
+      } finally {
+        target.close();
+      }
+    },
+  });
+
+  registry.register({
+    family: "computer",
+    subcommand: "live credentials",
+    aliases: ["live-credentials"],
+    summary: "Show masked read-only Live Realtime provider credential status (never reveals raw keys)",
+    usage: "ramulus computer live credentials [--json]",
+    requiredCapabilities: ["computer.observe"],
+    handler: async ({ parsed, env }) => {
+      const target = await resolveComputerTarget(parsed, env);
+      try {
+        const res = await runComputer(async () => {
+          if (!target.client.computer.getLiveCredentials) {
+            throw new CliError({
+              exitCode: EXIT_ERROR,
+              code: "unsupported",
+              message: "Reading Computer live credentials status is not supported by this Host",
+            });
+          }
+          return target.client.computer.getLiveCredentials();
+        });
+        return {
+          data: res,
+          renderText: () =>
+            `preferred=${res.preferredProvider} standardFallback=${res.standardFallbackReady} openai=${res.openai.configured ? `${res.openai.primaryMasked ?? "configured"} (${res.openai.source})` : "unconfigured"} gemini=${res.gemini.configured ? `${res.gemini.primaryMasked ?? "configured"} (${res.gemini.source})` : "unconfigured"} openVlm=${res.openVlm.configured ? (res.openVlm.endpointUrl ?? "configured") : "unconfigured"}`,
+        };
       } finally {
         target.close();
       }

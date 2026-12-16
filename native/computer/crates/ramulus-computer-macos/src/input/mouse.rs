@@ -66,6 +66,7 @@ fn skylight_available() -> bool {
 
 /// Hand one stamped event to its transport.
 fn dispatch_mouse_event(route: PostRoute, pid: i32, event: &CGEvent) {
+    crate::input::global_safety_macos::stamp_ramulus_inject_tag(event);
     #[cfg(test)]
     if post_sink::record(route, event) {
         return;

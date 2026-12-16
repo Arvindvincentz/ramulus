@@ -9,7 +9,7 @@ domain: computer
 
 Use `ramulus computer` with `--json` for Host-authorized macOS, Windows and Linux automation.
 
-> For web pages, dev servers, DOM controls, Console/Network/HAR and responsive testing, use `ramulus-browser` first. Use Computer for native apps and identifiable OS dialogs. Keep credentials, passkeys, permission prompts and CAPTCHAs with the person using the device.
+> For web pages, dev servers, DOM controls, Console/Network/HAR and responsive testing, use `ramulus-browser` first. Use Computer for native apps and identifiable OS dialogs. Use `ramulus-computer-live` only when the user explicitly requests live voice/screen co-presence or real-time desktop guide annotations and Live mode is enabled. Keep credentials, passkeys, permission prompts and CAPTCHAs with the person using the device.
 
 ## Golden Loop
 1. **Choose the exact target**: Run `ramulus computer status --json` and `ramulus computer targets --json`. Prefer the task's existing window with `backgroundCapable: true`. Confirm its app, PID, title and ID. Use `ramulus computer session open <targetId> --lifecycle task --isolation background_only --json` and keep the returned session ID. Never substitute the primary screen for a missing target. Do not change the display layout or move unrelated windows.

@@ -19,6 +19,7 @@ pub mod cursor;
 mod cursor_tools;
 mod desktop;
 mod inputs;
+pub mod live_ipc;
 mod outputs;
 mod session;
 mod verification;
@@ -26,6 +27,7 @@ mod visual;
 pub mod window_id;
 mod windows;
 pub mod witness;
+pub use live_ipc::*;
 pub use windows::*;
 pub use witness::*;
 

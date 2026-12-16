@@ -256,12 +256,18 @@ export function dispatchWork(
         r.resolvedExecutor !== null ? [{ role: r.role, archetype: r.archetype, executor: r.resolvedExecutor }] : [],
       )
     : undefined;
+  const computerTags = ctx.computer?.capacityTags() ?? [];
+  const computerReady = computerTags.length > 0;
+  const computerLiveReady = computerTags.includes("computer:live");
+  const boundComputer = command.computerSessionId ? repo.computerSession(command.computerSessionId) : null;
   const guidanceScenario =
     command.guidanceScenario ??
     (command.browserSessionId
       ? "browser"
       : command.computerSessionId
-        ? "computer"
+        ? boundComputer?.mode === "live" && computerLiveReady
+          ? "computer_live"
+          : "computer"
         : agent.suite || agent.profile
           ? "orchestration"
           : "default");
@@ -276,7 +282,8 @@ export function dispatchWork(
       schedules: ctx.schedules?.() ?? ctx.scheduler?.schedules(),
       terminals: ctx.terminals?.list(),
       browserReady: ctx.browser?.cachedReadiness().ready,
-      computerReady: (ctx.computer?.capacityTags().length ?? 0) > 0,
+      computerReady,
+      computerLiveReady,
       boundBrowserSessionId: command.browserSessionId ?? null,
       boundComputerSessionId: command.computerSessionId ?? null,
     }),

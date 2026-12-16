@@ -17,7 +17,7 @@ import {
   toggleAllBuiltinSkillsInPolicy,
   toggleBuiltinSkillInPolicy,
 } from "@ramulus/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { localizeBuiltinSkillMeta } from "../destinations/library/builtin-l10n.ts";
 import { runCommand, useOptionalHostStore, useOptionalHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -41,6 +41,7 @@ const BUILTIN_SKILL_GROUP_BY_NAME: Readonly<Record<string, BuiltinSkillGroupId>>
   "ramulus-genui": "interactive",
   "ramulus-browser": "interactive",
   "ramulus-computer": "interactive",
+  "ramulus-computer-live": "interactive",
   "ramulus-orchestration": "workflow",
   "ramulus-worktree": "workflow",
   "ramulus-spec": "workflow",
@@ -56,6 +57,7 @@ const BUILTIN_SKILL_ICON_BY_NAME: Readonly<Record<string, IconName>> = {
   "ramulus-genui": "design",
   "ramulus-browser": "globe",
   "ramulus-computer": "monitor",
+  "ramulus-computer-live": "sparkles",
   "ramulus-orchestration": "suites",
   "ramulus-worktree": "branch",
   "ramulus-spec": "spec",
@@ -135,6 +137,8 @@ export function BuiltinSkillsPopover(p: BuiltinSkillsPopoverProps) {
 
   const hostStore = useOptionalHostStore();
   const liveLibrarySettings = useOptionalHostTree((s) => s.librarySettings, undefined);
+  const computerSettings = useOptionalHostTree((s) => s.computerSettings, undefined);
+  const hostLiveDisabled = computerSettings?.live?.enabled === false;
   const effectiveGlobal = useMemo(
     () => normalizeBuiltinSkillsPolicy(liveLibrarySettings?.builtinSkills ?? p.globalDefault),
     [liveLibrarySettings?.builtinSkills, p.globalDefault],
@@ -307,31 +311,61 @@ export function BuiltinSkillsPopover(p: BuiltinSkillsPopoverProps) {
                   { name: item.name, source: "builtin", description: item.description },
                   t,
                 );
+                const showLiveOffHint = item.name === "ramulus-computer-live" && hostLiveDisabled;
                 return (
-                  <button
-                    key={item.name}
-                    type="button"
-                    role="switch"
-                    aria-checked={isOn}
-                    disabled={controlsDisabled}
-                    data-builtin-toggle={item.name}
-                    className={`builtin-row${isOn ? " is-on" : " is-off"}`}
-                    onClick={() =>
-                      commitPolicy(toggleBuiltinSkillInPolicy(policy, item.name, !isOn, allNames), "selection")
-                    }
-                  >
-                    <span className="builtin-row-ic" aria-hidden="true">
-                      <Icon name={item.icon} cls="xs" />
-                    </span>
-                    <span className="builtin-row-copy">
-                      <span className="builtin-row-head">
-                        <span className="builtin-row-title ell">{loc.title}</span>
-                        <span className="builtin-row-slug mono ell">{item.name}</span>
+                  <Fragment key={item.name}>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isOn}
+                      disabled={controlsDisabled}
+                      data-builtin-toggle={item.name}
+                      className={`builtin-row${isOn ? " is-on" : " is-off"}`}
+                      onClick={() =>
+                        commitPolicy(toggleBuiltinSkillInPolicy(policy, item.name, !isOn, allNames), "selection")
+                      }
+                    >
+                      <span className="builtin-row-ic" aria-hidden="true">
+                        <Icon name={item.icon} cls="xs" />
                       </span>
-                      <span className="builtin-row-desc ell">{loc.description}</span>
-                    </span>
-                    <span className="builtin-row-switch" aria-hidden="true" />
-                  </button>
+                      <span className="builtin-row-copy">
+                        <span className="builtin-row-head">
+                          <span className="builtin-row-title ell">{loc.title}</span>
+                          <span className="builtin-row-slug mono ell">{item.name}</span>
+                        </span>
+                        <span className="builtin-row-desc ell">{loc.description}</span>
+                      </span>
+                      <span className="builtin-row-switch" aria-hidden="true" />
+                    </button>
+                    {showLiveOffHint ? (
+                      <div
+                        className="builtin-row-sub"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "8px",
+                          padding: "4px 10px 6px 43px",
+                          borderTop: "1px solid color-mix(in oklab, var(--hairline) 45%, transparent)",
+                        }}
+                      >
+                        <span className="builtin-pop-badge is-off" data-live-disabled-hint="true">
+                          {t("draft.builtins.liveDisabledHint")}
+                        </span>
+                        <button
+                          type="button"
+                          className="orch-foot-link"
+                          onClick={() => {
+                            p.close();
+                            api.openSettings?.("computer", "computer.settings.live");
+                          }}
+                        >
+                          <Icon name="sliders" cls="xs" />
+                          <span>{t("draft.builtins.openComputerSettings")}</span>
+                        </button>
+                      </div>
+                    ) : null}
+                  </Fragment>
                 );
               })}
             </div>

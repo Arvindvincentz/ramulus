@@ -58,6 +58,13 @@ import type {
   WorkbenchSystemPermissionsAdapter,
 } from "@ramulus/workbench-ui";
 import { contextBridge, ipcRenderer, webFrame } from "electron";
+import type { ComputerEmergencyStopPayload, EmergencyShortcutResult } from "../main/computer-live-safety.ts";
+import type {
+  LiveCapsuleAction,
+  LiveCapsuleRenderPayload,
+  LiveCapsuleState,
+  LiveCapsuleStatePatch,
+} from "../main/live-capsule.ts";
 
 export interface RamulusDesktopBrowserBridge {
   browserActivity(profileId: string, action?: BrowserActivityAction): Promise<BrowserActivity>;
@@ -136,6 +143,22 @@ export interface RamulusTrayPanelBridge {
   onThemeChange(listener: (dark: boolean) => void): () => void;
 }
 
+export interface RamulusLiveCapsuleBridge {
+  getState(): Promise<LiveCapsuleRenderPayload>;
+  dispatchAction(action: LiveCapsuleAction): Promise<boolean>;
+  onState(listener: (payload: LiveCapsuleRenderPayload) => void): () => void;
+  onThemeChange(listener: (dark: boolean) => void): () => void;
+}
+
+export interface RamulusDesktopComputerLiveBridge {
+  showCapsule(state?: LiveCapsuleStatePatch): Promise<LiveCapsuleState>;
+  hideCapsule(): Promise<void>;
+  updateCapsuleState(patch: LiveCapsuleStatePatch): Promise<LiveCapsuleState>;
+  setEmergencyShortcut(accelerator: string): Promise<EmergencyShortcutResult>;
+  onCapsuleAction(listener: (action: LiveCapsuleAction) => void): () => void;
+  onEmergencyStop(listener: (event: ComputerEmergencyStopPayload) => void): () => void;
+}
+
 export interface RamulusDesktopBridge {
   host(authenticate?: boolean): Promise<LocalHostConnection>;
   localHostStatus(): Promise<LocalHostStatus>;
@@ -189,6 +212,7 @@ export interface RamulusDesktopBridge {
   onQuickEntrySubmit(listener: (payload: DesktopQuickEntryPayload) => void): () => void;
   desktop: WorkbenchDesktopShellAdapter;
   browser: RamulusDesktopBrowserBridge;
+  computerLive: RamulusDesktopComputerLiveBridge;
   sandboxFrame: {
     register(html: string): Promise<{ id: string; url: string }>;
     release(id: string): Promise<void>;
@@ -199,6 +223,7 @@ export interface RamulusDesktopBridge {
 const isMainFrame = Boolean(process.isMainFrame);
 const isQuickEntryWindow = Array.isArray(process.argv) && process.argv.includes("--ramulus-quick-entry");
 const isTrayPanelWindow = Array.isArray(process.argv) && process.argv.includes("--ramulus-tray-panel");
+const isLiveCapsuleWindow = Array.isArray(process.argv) && process.argv.includes("--ramulus-live-capsule");
 
 const quickEntryBridge: RamulusQuickEntryBridge = {
   submit: (payload) => ipcRenderer.invoke("ramulus:quick-entry-submit", payload),
@@ -253,6 +278,27 @@ const trayPanelBridge: RamulusTrayPanelBridge = {
     };
     ipcRenderer.on("ramulus:tray-panel-theme", handler);
     return () => ipcRenderer.removeListener("ramulus:tray-panel-theme", handler);
+  },
+};
+
+const liveCapsuleBridge: RamulusLiveCapsuleBridge = {
+  getState: () => ipcRenderer.invoke("ramulus:live-capsule-get-state"),
+  dispatchAction: (action) => ipcRenderer.invoke("ramulus:live-capsule-action", action),
+  onState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (payload && typeof payload === "object" && "state" in payload) {
+        listener(payload as LiveCapsuleRenderPayload);
+      }
+    };
+    ipcRenderer.on("ramulus:live-capsule-state", handler);
+    return () => ipcRenderer.removeListener("ramulus:live-capsule-state", handler);
+  },
+  onThemeChange: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, dark: unknown) => {
+      if (typeof dark === "boolean") listener(dark);
+    };
+    ipcRenderer.on("ramulus:live-capsule-theme", handler);
+    return () => ipcRenderer.removeListener("ramulus:live-capsule-theme", handler);
   },
 };
 
@@ -527,6 +573,35 @@ const bridge: RamulusDesktopBridge = {
       return () => ipcRenderer.removeListener("ramulus:browser-media-changed", handler);
     },
   },
+  computerLive: {
+    showCapsule: (state) => ipcRenderer.invoke("computer:live-capsule-show", state),
+    hideCapsule: () => ipcRenderer.invoke("computer:live-capsule-hide"),
+    updateCapsuleState: (patch) => ipcRenderer.invoke("computer:live-capsule-update", patch),
+    setEmergencyShortcut: (accelerator) => ipcRenderer.invoke("computer:set-emergency-shortcut", accelerator),
+    onCapsuleAction: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (
+          payload &&
+          typeof payload === "object" &&
+          "kind" in payload &&
+          (payload.kind === "toggle-submode" || payload.kind === "handoff-bg" || payload.kind === "emergency-stop")
+        ) {
+          listener(payload as LiveCapsuleAction);
+        }
+      };
+      ipcRenderer.on("computer:live-capsule-action", handler);
+      return () => ipcRenderer.removeListener("computer:live-capsule-action", handler);
+    },
+    onEmergencyStop: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (payload && typeof payload === "object" && "reason" in payload && typeof payload.reason === "string") {
+          listener(payload as ComputerEmergencyStopPayload);
+        }
+      };
+      ipcRenderer.on("computer:emergency-stop-triggered", handler);
+      return () => ipcRenderer.removeListener("computer:emergency-stop-triggered", handler);
+    },
+  },
   sandboxFrame: {
     register: (html: string) => ipcRenderer.invoke("ramulus:sandbox-frame-register", html),
     release: (id: string) => ipcRenderer.invoke("ramulus:sandbox-frame-release", id),
@@ -539,6 +614,8 @@ if (isMainFrame) {
     contextBridge.exposeInMainWorld("ramulusQuickEntry", quickEntryBridge);
   } else if (isTrayPanelWindow) {
     contextBridge.exposeInMainWorld("ramulusTrayPanel", trayPanelBridge);
+  } else if (isLiveCapsuleWindow) {
+    contextBridge.exposeInMainWorld("ramulusLiveCapsule", liveCapsuleBridge);
   } else {
     contextBridge.exposeInMainWorld("ramulusDesktop", bridge);
   }

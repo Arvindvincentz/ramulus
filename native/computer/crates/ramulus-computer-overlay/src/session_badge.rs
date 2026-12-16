@@ -599,11 +599,14 @@ mod tests {
             paint_session_badge(&mut purple, &layout, [178, 132, 255, 255], 1.0);
             paint_session_badge(&mut hidden, &layout, [94, 192, 232, 255], 0.0);
             assert!(
-                blue.data().chunks_exact(4).any(|pixel| pixel[3] > 0),
+                blue.data().as_chunks::<4>().0.iter().any(|pixel| pixel[3] > 0),
                 "badge paints at {scale}x"
             );
             assert_ne!(blue.data(), purple.data(), "{scale}x");
-            assert!(hidden.data().chunks_exact(4).all(|pixel| pixel[3] == 0), "{scale}x");
+            assert!(
+                hidden.data().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0),
+                "{scale}x"
+            );
 
             // Without chips, only the pill paints, so the session colour must
             // tint the pill itself rather than just the chips.

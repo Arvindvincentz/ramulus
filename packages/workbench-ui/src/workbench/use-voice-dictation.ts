@@ -17,6 +17,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import {
   closeAudioContextQuietly,
   createUnlockedAudioContext,
+  downsampleTo16k,
   startStreamLevelMeter,
   startWavRecorder,
   type WavRecorderHandle,
@@ -53,6 +54,12 @@ export interface VoiceDictationErrorState {
   targetHostKey?: string;
 }
 
+export interface VoiceBargeInEvent {
+  tsMs: number;
+  computerSessionId?: string | undefined;
+  reason?: string | undefined;
+}
+
 export interface VoiceDictationOptions {
   /** Resets active recording when switching composer target (e.g. switching conversation tabs). */
   targetKey?: string;
@@ -63,18 +70,25 @@ export interface VoiceDictationOptions {
   disabled?: boolean | undefined;
   /** Whether to pre-warm Host voice status on mount (defaults to true while enabled). */
   prewarm?: boolean | undefined;
+  /** Enable real-time streaming WebSocket dictation (`/api/voice/stream`) with automatic offline WAV fallback. */
+  streaming?: boolean | undefined;
+  /** Optional Live Computer session ID to bind for immediate voice barge-in (`< 100 ms`). */
+  computerSessionId?: string | undefined;
+  /** Called immediately when Host VAD emits a `barge_in` event on the streaming voice channel. */
+  onBargeIn?: ((event: VoiceBargeInEvent) => void) | undefined;
   onCommitText: (text: string, meta?: VoiceTranscribeResult | { engine: "os_dictation" }) => void;
 }
 
 export interface VoiceDictationController {
   phase: VoiceDictationPhase;
-  mode: "host_model" | "os_dictation" | null;
+  mode: "host_model" | "host_stream" | "os_dictation" | null;
   targetHostName: string | null;
   targetModelLabel: string | null;
   isRemoteTarget: boolean;
   elapsedMs: number;
   levels: readonly number[];
   interimText: string;
+  bargeInActive: boolean;
   silenceWarning: boolean;
   error: VoiceDictationErrorState | null;
   toggle: () => void;
@@ -88,6 +102,53 @@ export interface VoiceDictationController {
 const WAVE_BAR_COUNT = 15;
 const IDLE_LEVELS: readonly number[] = Object.freeze(new Array<number>(WAVE_BAR_COUNT).fill(0));
 const SILENCE_HINT_AFTER_MS = 4_500;
+const STREAM_WS_HANDSHAKE_TIMEOUT_MS = 1_500;
+const STREAM_WS_FLUSH_TIMEOUT_MS = 1_500;
+const BARGE_IN_INDICATOR_MS = 2_500;
+
+interface StreamSessionHandle {
+  ws: WebSocket;
+  stopAudio: () => void;
+  flushTimer: ReturnType<typeof setTimeout> | null;
+  finishing: boolean;
+  committedAny: boolean;
+  modelId: VoiceTranscribeResult["modelId"];
+  language: string;
+}
+
+function buildVoiceStreamWsUrl(
+  candidate: VoiceHostCandidate,
+  opts: { language: string; computerSessionId?: string | undefined },
+): string | null {
+  if (typeof WebSocket === "undefined") return null;
+  if (candidate.client.getRouteKind?.() === "relay") return null;
+  const rawBase = candidate.client.baseUrl?.trim() || (typeof window !== "undefined" ? window.location.origin : "");
+  if (!rawBase || !/^https?:\/\//i.test(rawBase)) return null;
+  try {
+    const url = new URL("/api/voice/stream", rawBase);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    url.searchParams.set("sampleRate", "16000");
+    if (opts.language && opts.language !== "auto") {
+      url.searchParams.set("language", opts.language);
+    }
+    if (opts.computerSessionId) {
+      url.searchParams.set("computerSessionId", opts.computerSessionId);
+    }
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function float32ToPcm16Buffer(samples: Float32Array): ArrayBuffer {
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i += 1) {
+    const s = Math.max(-1, Math.min(1, samples[i] ?? 0));
+    out[i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+  }
+  return out.buffer;
+}
+
 const TOGGLE_DOUBLE_TAP_GUARD_MS = 550;
 const OS_RESTART_DELAY_MS = 120;
 const OS_RAPID_END_WINDOW_MS = 3_000;
@@ -240,29 +301,49 @@ export function formatDictationDuration(ms: number): string {
 }
 
 export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictationController {
-  const { targetKey, workspaceId, hostId, hostKey, disabled = false, prewarm = true, onCommitText } = options;
+  const {
+    targetKey,
+    workspaceId,
+    hostId,
+    hostKey,
+    disabled = false,
+    prewarm = true,
+    streaming = false,
+    computerSessionId,
+    onBargeIn,
+    onCommitText,
+  } = options;
   const api = useShell();
   const hostStore = useHostStore();
   const t = useT();
 
   const [phase, setPhase] = useState<VoiceDictationPhase>("idle");
-  const [mode, setMode] = useState<"host_model" | "os_dictation" | null>(null);
+  const [mode, setMode] = useState<"host_model" | "host_stream" | "os_dictation" | null>(null);
   const [targetHostName, setTargetHostName] = useState<string | null>(null);
   const [targetModelLabel, setTargetModelLabel] = useState<string | null>(null);
   const [isRemoteTarget, setIsRemoteTarget] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [levels, setLevels] = useState<readonly number[]>(IDLE_LEVELS);
   const [interimText, setInterimText] = useState("");
+  const [bargeInActive, setBargeInActive] = useState(false);
   const [silenceWarning, setSilenceWarning] = useState(false);
   const [error, setError] = useState<VoiceDictationErrorState | null>(null);
 
   const mountedRef = useRef(true);
   const phaseRef = useRef<VoiceDictationPhase>(phase);
   phaseRef.current = phase;
+  const interimTextRef = useRef(interimText);
+  interimTextRef.current = interimText;
   const onCommitRef = useRef(onCommitText);
   onCommitRef.current = onCommitText;
+  const onBargeInRef = useRef(onBargeIn);
+  onBargeInRef.current = onBargeIn;
+  const computerSessionIdRef = useRef(computerSessionId);
+  computerSessionIdRef.current = computerSessionId;
 
   const sessionSeqRef = useRef(0);
+  const streamSessionRef = useRef<StreamSessionHandle | null>(null);
+  const bargeInTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wavRecorderRef = useRef<WavRecorderHandle | null>(null);
   const wavMetaRef = useRef<{ candidate: VoiceHostCandidate; language: string; modelLabel: string | null } | null>(
     null,
@@ -361,6 +442,36 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       releaseWakeLock();
       detachTrackEndedGuard();
 
+      if (bargeInTimerRef.current) {
+        clearTimeout(bargeInTimerRef.current);
+        bargeInTimerRef.current = null;
+      }
+
+      const activeStream = streamSessionRef.current;
+      streamSessionRef.current = null;
+      if (activeStream) {
+        if (activeStream.flushTimer) {
+          clearTimeout(activeStream.flushTimer);
+          activeStream.flushTimer = null;
+        }
+        try {
+          activeStream.stopAudio();
+        } catch {
+          // ignore
+        }
+        try {
+          activeStream.ws.onopen = null;
+          activeStream.ws.onmessage = null;
+          activeStream.ws.onerror = null;
+          activeStream.ws.onclose = null;
+          if (activeStream.ws.readyState === WebSocket.OPEN || activeStream.ws.readyState === WebSocket.CONNECTING) {
+            activeStream.ws.close();
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       const osSess = osSessionRef.current;
       osSessionRef.current = null;
       if (osSess) {
@@ -442,6 +553,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     levelRingRef.current = new Array<number>(WAVE_BAR_COUNT).fill(0);
     setLevels(IDLE_LEVELS);
     setInterimText("");
+    setBargeInActive(false);
     setSilenceWarning(false);
   }, []);
 
@@ -887,6 +999,288 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         await ctxForWav.resume().catch(() => {});
       }
       const canUseWav = !preferCompressedForRelay && (!ctxForWav || ctxForWav.state === "running");
+
+      // Optional streaming WebSocket mode (`/api/voice/stream`) for real-time interim text + <100ms voice barge-in.
+      // Automatically falls back to offline WAV / MediaRecorder if WS is unavailable or fails handshake.
+      if (streaming && canUseWav) {
+        const wsUrl = buildVoiceStreamWsUrl(plan.candidate, {
+          language,
+          computerSessionId: computerSessionIdRef.current,
+        });
+        if (wsUrl) {
+          const startedStreaming = await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const settle = (ok: boolean) => {
+              if (settled) return;
+              settled = true;
+              resolve(ok);
+            };
+            let ws: WebSocket;
+            try {
+              ws = new WebSocket(wsUrl);
+              ws.binaryType = "arraybuffer";
+            } catch {
+              settle(false);
+              return;
+            }
+            const openTimer = setTimeout(() => {
+              try {
+                ws.close();
+              } catch {
+                // ignore
+              }
+              settle(false);
+            }, STREAM_WS_HANDSHAKE_TIMEOUT_MS);
+
+            ws.onerror = () => {
+              clearTimeout(openTimer);
+              if (!settled) settle(false);
+            };
+            ws.onclose = () => {
+              clearTimeout(openTimer);
+              if (!settled) {
+                settle(false);
+                return;
+              }
+              if (streamSessionRef.current?.ws === ws) {
+                const handle = streamSessionRef.current;
+                streamSessionRef.current = null;
+                if (handle.flushTimer) {
+                  clearTimeout(handle.flushTimer);
+                  handle.flushTimer = null;
+                }
+                detachTrackEndedGuard();
+                handle.stopAudio();
+                const stoppedStream = mediaStreamRef.current;
+                mediaStreamRef.current = null;
+                stopMediaStream(stoppedStream);
+                if (mountedRef.current && sessionSeqRef.current === sessionId) {
+                  const fallbackInterim = interimTextRef.current.trim();
+                  if (handle.finishing && !handle.committedAny && fallbackInterim) {
+                    onCommitRef.current(fallbackInterim, {
+                      text: fallbackInterim,
+                      language: handle.language !== "auto" ? handle.language : null,
+                      durationMs: Math.max(0, Date.now() - startedAtRef.current),
+                      engine: "sherpa_onnx",
+                      modelId: handle.modelId,
+                    });
+                  }
+                  setPhase("idle");
+                  setMode(null);
+                  setElapsedMs(0);
+                  resetVisuals();
+                }
+              }
+            };
+            ws.onopen = () => {
+              clearTimeout(openTimer);
+              if (!mountedRef.current || sessionSeqRef.current !== sessionId) {
+                try {
+                  ws.close();
+                } catch {
+                  // ignore
+                }
+                settle(false);
+                return;
+              }
+
+              // Attach Web Audio PCM16 streamer onto the active MediaStream.
+              let audioCtx: AudioContext | null = ctxForWav;
+              if (!audioCtx && typeof window !== "undefined") {
+                const win = window as unknown as {
+                  AudioContext?: typeof AudioContext;
+                  webkitAudioContext?: typeof AudioContext;
+                };
+                const Ctor = win.AudioContext ?? win.webkitAudioContext;
+                if (Ctor) {
+                  try {
+                    audioCtx = new Ctor();
+                  } catch {
+                    audioCtx = null;
+                  }
+                }
+              }
+
+              let sourceNode: MediaStreamAudioSourceNode | null = null;
+              let procNode: ScriptProcessorNode | null = null;
+              let gainNode: GainNode | null = null;
+              let audioStopped = false;
+              let lastMeterAt = 0;
+
+              const stopAudio = () => {
+                if (audioStopped) return;
+                audioStopped = true;
+                try {
+                  if (procNode) procNode.onaudioprocess = null;
+                  procNode?.disconnect();
+                  sourceNode?.disconnect();
+                  gainNode?.disconnect();
+                } catch {
+                  // ignore
+                }
+                if (audioCtx) {
+                  const toClose = audioCtx;
+                  audioCtx = null;
+                  closeAudioContextQuietly(toClose);
+                }
+              };
+
+              if (
+                audioCtx &&
+                typeof audioCtx.createMediaStreamSource === "function" &&
+                typeof audioCtx.createScriptProcessor === "function"
+              ) {
+                try {
+                  const inputRate = audioCtx.sampleRate || 48_000;
+                  sourceNode = audioCtx.createMediaStreamSource(stream);
+                  procNode = audioCtx.createScriptProcessor(2048, 1, 1);
+                  gainNode = audioCtx.createGain();
+                  gainNode.gain.value = 0;
+                  procNode.onaudioprocess = (ev) => {
+                    if (audioStopped || ws.readyState !== WebSocket.OPEN) return;
+                    const input = ev.inputBuffer.getChannelData(0);
+                    if (!input || input.length === 0) return;
+                    let sumSq = 0;
+                    for (let i = 0; i < input.length; i += 1) {
+                      const s = input[i] ?? 0;
+                      sumSq += s * s;
+                    }
+                    const rms = Math.sqrt(sumSq / input.length);
+                    const lvl = Math.min(1, (rms * 5.2) ** 0.72);
+                    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+                    if (now - lastMeterAt >= 50) {
+                      lastMeterAt = now;
+                      pushAudioLevel(lvl);
+                    }
+                    const pcm16k = downsampleTo16k(input, inputRate);
+                    try {
+                      ws.send(float32ToPcm16Buffer(pcm16k));
+                    } catch {
+                      // ignore closed socket write
+                    }
+                  };
+                  sourceNode.connect(procNode);
+                  procNode.connect(gainNode);
+                  gainNode.connect(audioCtx.destination);
+                  hasRealMeterRef.current = true;
+                } catch {
+                  stopAudio();
+                }
+              }
+
+              const handle: StreamSessionHandle = {
+                ws,
+                stopAudio,
+                flushTimer: null,
+                finishing: false,
+                committedAny: false,
+                modelId: plan.readiness.activeModel?.id ?? null,
+                language,
+              };
+              streamSessionRef.current = handle;
+
+              ws.onmessage = (ev) => {
+                if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
+                if (typeof ev.data !== "string") return;
+                let msg: Record<string, unknown>;
+                try {
+                  msg = JSON.parse(ev.data) as Record<string, unknown>;
+                } catch {
+                  return;
+                }
+                const kind = typeof msg.type === "string" ? msg.type : "";
+                if (kind === "speech_start") {
+                  hadVoiceActivityRef.current = true;
+                  setSilenceWarning(false);
+                } else if (kind === "barge_in") {
+                  hadVoiceActivityRef.current = true;
+                  setBargeInActive(true);
+                  if (bargeInTimerRef.current) clearTimeout(bargeInTimerRef.current);
+                  bargeInTimerRef.current = setTimeout(() => {
+                    bargeInTimerRef.current = null;
+                    if (mountedRef.current) setBargeInActive(false);
+                  }, BARGE_IN_INDICATOR_MS);
+                  onBargeInRef.current?.({
+                    tsMs: typeof msg.tsMs === "number" ? msg.tsMs : Date.now(),
+                    computerSessionId:
+                      typeof msg.computerSessionId === "string" ? msg.computerSessionId : computerSessionIdRef.current,
+                    reason: typeof msg.reason === "string" ? msg.reason : undefined,
+                  });
+                } else if (kind === "interim") {
+                  if (typeof msg.text === "string") {
+                    hadVoiceActivityRef.current = true;
+                    setInterimText(msg.text);
+                  }
+                } else if (kind === "final") {
+                  const committed = typeof msg.text === "string" ? msg.text.trim() : "";
+                  setInterimText("");
+                  if (committed) {
+                    handle.committedAny = true;
+                    onCommitRef.current(committed, {
+                      text: committed,
+                      language: typeof msg.language === "string" ? msg.language : null,
+                      durationMs: typeof msg.durationMs === "number" ? msg.durationMs : 0,
+                      engine: "sherpa_onnx",
+                      modelId: handle.modelId,
+                    });
+                    triggerHaptic(api.platform, api.ui, "light");
+                  }
+                  if (handle.finishing && streamSessionRef.current === handle) {
+                    streamSessionRef.current = null;
+                    if (handle.flushTimer) {
+                      clearTimeout(handle.flushTimer);
+                      handle.flushTimer = null;
+                    }
+                    handle.stopAudio();
+                    const stoppedStream = mediaStreamRef.current;
+                    mediaStreamRef.current = null;
+                    stopMediaStream(stoppedStream);
+                    try {
+                      ws.close();
+                    } catch {
+                      // ignore
+                    }
+                    setPhase("idle");
+                    setMode(null);
+                    setElapsedMs(0);
+                    resetVisuals();
+                  }
+                } else if (kind === "speech_end") {
+                  if (bargeInTimerRef.current) clearTimeout(bargeInTimerRef.current);
+                  bargeInTimerRef.current = setTimeout(() => {
+                    bargeInTimerRef.current = null;
+                    if (mountedRef.current) setBargeInActive(false);
+                  }, 350);
+                } else if (kind === "error" && msg.recoverable === false) {
+                  cleanupHardware(true);
+                  failWith({
+                    code: "transcribe_failed",
+                    message: t("chat.dictateFailed", {
+                      message: typeof msg.message === "string" ? msg.message : t("err.generic"),
+                    }),
+                    canRetry: false,
+                    canUploadFile: false,
+                    canOpenSettings: false,
+                    canOpenMicPermission: false,
+                    targetHostKey: plan.candidate.key,
+                  });
+                }
+              };
+
+              listeningSinceRef.current = Date.now();
+              attachTrackEndedGuard(stream, sessionId);
+              setMode("host_stream");
+              setPhase("listening");
+              triggerHaptic(api.platform, api.ui, "selection");
+              settle(true);
+            };
+          });
+
+          if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
+          if (startedStreaming) return;
+        }
+      }
+
       const wavRec = canUseWav
         ? startWavRecorder(stream, {
             audioContext: ctxForWav,
@@ -1020,9 +1414,12 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
       api.ui,
       attachTrackEndedGuard,
       cleanupHardware,
+      detachTrackEndedGuard,
       failWith,
       pushAudioLevel,
+      resetVisuals,
       startBrowserRecognition,
+      streaming,
       submitRecording,
       t,
     ],
@@ -1175,6 +1572,50 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     detachTrackEndedGuard();
     releaseWakeLock();
 
+    if (streamSessionRef.current) {
+      const handle = streamSessionRef.current;
+      handle.finishing = true;
+      handle.stopAudio();
+      const stoppedStream = mediaStreamRef.current;
+      mediaStreamRef.current = null;
+      stopMediaStream(stoppedStream);
+      setPhase("transcribing");
+      try {
+        if (handle.ws.readyState === WebSocket.OPEN) {
+          handle.ws.send(JSON.stringify({ type: "flush" }));
+        }
+      } catch {
+        // ignore
+      }
+      handle.flushTimer = setTimeout(() => {
+        if (streamSessionRef.current !== handle) return;
+        streamSessionRef.current = null;
+        handle.flushTimer = null;
+        try {
+          handle.ws.close();
+        } catch {
+          // ignore
+        }
+        if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
+        const pendingInterim = interimTextRef.current.trim();
+        if (!handle.committedAny && pendingInterim) {
+          onCommitRef.current(pendingInterim, {
+            text: pendingInterim,
+            language: handle.language !== "auto" ? handle.language : null,
+            durationMs: Math.max(0, Date.now() - startedAtRef.current),
+            engine: "sherpa_onnx",
+            modelId: handle.modelId,
+          });
+          triggerHaptic(api.platform, api.ui, "light");
+        }
+        setPhase("idle");
+        setMode(null);
+        setElapsedMs(0);
+        resetVisuals();
+      }, STREAM_WS_FLUSH_TIMEOUT_MS);
+      return;
+    }
+
     if (wavRecorderRef.current) {
       const wavRec = wavRecorderRef.current;
       const meta = wavMetaRef.current;
@@ -1278,7 +1719,17 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     setPhase("idle");
     setMode(null);
     resetVisuals();
-  }, [cleanupHardware, detachTrackEndedGuard, failWith, releaseWakeLock, resetVisuals, submitRecording, t]);
+  }, [
+    api.platform,
+    api.ui,
+    cleanupHardware,
+    detachTrackEndedGuard,
+    failWith,
+    releaseWakeLock,
+    resetVisuals,
+    submitRecording,
+    t,
+  ]);
   finishRef.current = finish;
 
   const cancel = useCallback(() => {
@@ -1402,6 +1853,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
     elapsedMs,
     levels,
     interimText,
+    bargeInActive,
     silenceWarning,
     error,
     toggle,

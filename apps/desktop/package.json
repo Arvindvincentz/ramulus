@@ -17,6 +17,7 @@
     "prepare:bundle": "node scripts/prepare-bundle.ts",
     "setup:mac-cert": "node scripts/mac-signing.ts --setup",
     "package:local": "node scripts/bundle-computer.ts --package-local",
+    "launch:local": "node scripts/launch-local.ts",
     "package:mac": "pnpm run prepare:bundle && pnpm dlx electron-builder@26.18.1 --mac --config electron-builder.yml",
     "package:win": "pnpm run prepare:bundle && pnpm dlx electron-builder@26.18.1 --win --config electron-builder.yml",
     "package:linux": "pnpm run prepare:bundle && pnpm dlx electron-builder@26.18.1 --linux --config electron-builder.yml",

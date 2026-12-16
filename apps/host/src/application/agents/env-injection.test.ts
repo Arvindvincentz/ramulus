@@ -12,13 +12,14 @@ import { join } from "node:path";
 import {
   Command,
   type ComputerSession,
+  ComputerSettings,
   type PeerHostSummary,
   type Schedule,
   type Spec,
   SpecRoutes,
   type Workspace,
 } from "@ramulus/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { createHost } from "../../host.ts";
 import { createApp } from "../../server.ts";
@@ -1036,5 +1037,251 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     expect(builtinNames).toContain("ramulus-worktree");
     expect(builtinNames).not.toContain("ramulus-genui");
     resumed.emit({ type: "turn.done", status: "completed", message: null });
+  }, 30_000);
+
+  it("gates ramulus-computer-live by live.enabled and verifies the 4-combination toggle matrix across global, per-session, mid-conversation agent.configure, and subagent inheritance", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ramulus-live-matrix-"));
+    const dataDir = join(dir, "host-data");
+    const repoDir = join(dir, "repo");
+    mkdirSync(repoDir, { recursive: true });
+    writeFileSync(join(repoDir, "README.md"), "# Live Matrix\n", "utf8");
+
+    const codex = createControlledAdapter("codex");
+    const host = createHost(
+      {
+        host: "127.0.0.1",
+        port: 0,
+        home: dir,
+        dataDir,
+        personalDir: join(dir, "personal"),
+        hostName: "Live Matrix Host",
+        webDist: null,
+      },
+      { adapters: [codex], probeOnStart: false },
+    );
+    cleanups.push(async () => {
+      await host.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await host.executors.refresh();
+
+    // Simulate connected computer daemon via capacityTags() driven by live ComputerSettings
+    vi.spyOn(host.computer, "capacityTags").mockImplementation(() => {
+      const settings = host.computer.getSettings();
+      if (settings.safety.scopeMode === "disabled") return [];
+      return settings.live.enabled ? ["computer:ready", "computer:live"] : ["computer:ready"];
+    });
+
+    const send = (raw: z.input<typeof Command>) => executeCommand(host, Command.parse(raw));
+    const ws = await send({
+      type: "workspace.add",
+      commandId: "live-ws-1",
+      projectId: null,
+      name: "live-main",
+      path: repoDir,
+    });
+    const wsId = ws.result!.workspaceId!;
+    const operator = { kind: "local-operator" as const, actorId: "local-operator" };
+
+    // 1. Default live.enabled === false -> computerLiveReady === false -> ramulus-computer-live excluded from staged skills & L0
+    expect(host.computer.capacityTags()).toEqual(["computer:ready"]);
+    const offAgent = await send({
+      type: "agent.create",
+      commandId: "live-off-a1",
+      workspaceId: wsId,
+      executor: "codex",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Check default when live is off",
+      mentions: [],
+    });
+    const offSession = await codex.waitForSend(1);
+    const offId = offAgent.result!.agentId!;
+    const offAdoption = host.repo.libraryAdoption(offId)!;
+    const offBuiltins = offAdoption.skills.filter((s) => s.source === "builtin").map((s) => s.name);
+    expect(offBuiltins).toContain("ramulus-computer");
+    expect(offBuiltins).not.toContain("ramulus-computer-live");
+    expect(offAdoption.l0Bootstrap).toMatch(/Ready: .*computer\b/);
+    expect(offAdoption.l0Bootstrap).not.toContain("computer-live");
+    offSession.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.runtime.isActive(offId)).toBe(false);
+
+    // 2. Enable Host ComputerSettings.live.enabled === true -> capacityTags includes "computer:live"
+    host.computer.updateSettings(ComputerSettings.parse({ live: { enabled: true } }), operator);
+    expect(host.computer.capacityTags()).toEqual(["computer:ready", "computer:live"]);
+
+    // 3. Global LibrarySettings.builtinSkills 4-combination matrix
+    const baseLibSettings = host.repo.librarySettings();
+    const combinations = [
+      { id: "both-on", disabled: [] as string[], expectBg: true, expectLive: true },
+      { id: "bg-only", disabled: ["ramulus-computer-live"], expectBg: true, expectLive: false },
+      { id: "live-only", disabled: ["ramulus-computer"], expectBg: false, expectLive: true },
+      { id: "both-off", disabled: ["ramulus-computer", "ramulus-computer-live"], expectBg: false, expectLive: false },
+    ];
+    let sendIdx = 1;
+    for (const combo of combinations) {
+      await send({
+        type: "library.settings.update",
+        commandId: `live-glob-${combo.id}`,
+        settings: {
+          ...baseLibSettings,
+          builtinSkills: { enabled: true, disabled: combo.disabled },
+        },
+      });
+      const res = await send({
+        type: "agent.create",
+        commandId: `live-create-${combo.id}`,
+        workspaceId: wsId,
+        executor: "codex",
+        model: null,
+        effort: null,
+        permissionMode: "auto",
+        parentId: null,
+        text: `Test ${combo.id}`,
+        mentions: [],
+      });
+      sendIdx += 1;
+      const s = await codex.waitForSend(sendIdx);
+      const adoption = host.repo.libraryAdoption(res.result!.agentId!)!;
+      const names = adoption.skills.filter((sk) => sk.source === "builtin").map((sk) => sk.name);
+      expect(names.includes("ramulus-computer"), combo.id).toBe(combo.expectBg);
+      expect(names.includes("ramulus-computer-live"), combo.id).toBe(combo.expectLive);
+      expect(adoption.l0Bootstrap?.includes("computer-live") ?? false, combo.id).toBe(combo.expectLive);
+      s.emit({ type: "turn.done", status: "completed", message: null });
+      await expect.poll(() => host.runtime.isActive(res.result!.agentId!)).toBe(false);
+    }
+
+    // Reset global to all enabled
+    await send({
+      type: "library.settings.update",
+      commandId: "live-glob-reset",
+      settings: { ...baseLibSettings, builtinSkills: { enabled: true, disabled: [] } },
+    });
+
+    // 4. Per-session override disabling ramulus-computer-live, mid-conversation agent.configure re-enabling it,
+    //    and subagent delegation inheriting the parent's effective builtinSkills policy!
+    const parentRes = await send({
+      type: "agent.create",
+      commandId: "live-parent-override",
+      workspaceId: wsId,
+      executor: "codex",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      text: "Parent without live skill",
+      mentions: [],
+      builtinSkills: { enabled: true, disabled: ["ramulus-computer-live"] },
+    });
+    sendIdx += 1;
+    const parentSess = await codex.waitForSend(sendIdx);
+    const parentId = parentRes.result!.agentId!;
+    expect(host.repo.libraryAdoption(parentId)!.skills.map((s) => s.name)).not.toContain("ramulus-computer-live");
+    parentSess.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.runtime.isActive(parentId)).toBe(false);
+
+    // Subagent delegated from parent inherits parent's disabled ramulus-computer-live!
+    const childRes = await send({
+      type: "agent.delegate",
+      commandId: "live-child-inherit",
+      fromAgentId: parentId,
+      targetWorkspaceId: wsId,
+      executor: "codex",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      profile: "builder",
+      title: "Child task",
+      dependsOn: [],
+      gate: "auto",
+      context: {
+        objective: "Check inherited builtin skills",
+        background: "",
+        decisions: [],
+        constraints: [],
+        acceptanceCriteria: [],
+        refs: [],
+      },
+      mentions: [],
+    });
+    expect(childRes.status).toBe("accepted");
+    sendIdx += 1;
+    const childSess = await codex.waitForSend(sendIdx);
+    const childId = childRes.result!.agentId!;
+    expect(host.repo.libraryAdoption(childId)!.skills.map((s) => s.name)).not.toContain("ramulus-computer-live");
+    expect(host.repo.libraryAdoption(childId)!.skills.map((s) => s.name)).toContain("ramulus-computer");
+    childSess.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.runtime.isActive(childId)).toBe(false);
+
+    // Mid-conversation agent.configure re-enables ramulus-computer-live on parent
+    const cfgLiveOn = await send({
+      type: "agent.configure",
+      commandId: "live-parent-cfg-on",
+      agentId: parentId,
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      builtinSkills: { enabled: true, disabled: [] },
+    });
+    expect(cfgLiveOn.status).toBe("accepted");
+    expect(host.repo.libraryAdoption(parentId)!.skills.map((s) => s.name)).toContain("ramulus-computer-live");
+    expect(host.repo.libraryAdoption(parentId)!.l0Bootstrap).toMatch(/Ready: .*computer, computer-live/);
+
+    // 5. Bound live computer session sets guidanceScenario: "computer_live" and renders [live] tag in L0
+    const liveComputerSess: ComputerSession = {
+      id: "cs-bound-live",
+      targetId: "win:10:20",
+      target: {
+        id: "win:10:20",
+        kind: "window",
+        label: "Figma",
+        detail: null,
+        appName: "Figma",
+        pid: 10,
+        windowId: 20,
+        displayId: 1,
+        bounds: { x: 0, y: 0, width: 1280, height: 800 },
+        spaceId: null,
+        onCurrentSpace: true,
+        backgroundCapable: true,
+        geometryEpoch: 1,
+      },
+      workspaceId: wsId,
+      agentId: null,
+      state: "observing",
+      controller: { kind: "none", actorId: null, leaseId: null, expiresAt: null },
+      transport: "none",
+      qualityPreset: "auto",
+      mode: "live",
+      liveSubMode: "guide",
+      recordingPath: null,
+      handoff: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    host.repo.write(() => host.repo.saveComputerSession(liveComputerSess));
+
+    const boundAgent = await send({
+      type: "agent.create",
+      commandId: "live-bound-agent",
+      workspaceId: wsId,
+      executor: "codex",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      parentId: null,
+      computerSessionId: liveComputerSess.id,
+      text: "Guide me through this Figma canvas",
+      mentions: [],
+    });
+    sendIdx += 1;
+    const boundSess = await codex.waitForSend(sendIdx);
+    const boundAdoption = host.repo.libraryAdoption(boundAgent.result!.agentId!)!;
+    expect(boundAdoption.guidanceScenario).toBe("computer_live");
+    expect(boundAdoption.l0Bootstrap).toContain("Bound computer cs-bound-live [live] (Figma)");
+    expect(boundAdoption.l0Bootstrap).toContain("ramulus-computer-live");
+    boundSess.emit({ type: "turn.done", status: "completed", message: null });
   }, 30_000);
 });

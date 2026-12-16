@@ -31,6 +31,9 @@ use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
     ColorType, ImageEncoder,
 };
+use ramulus_computer_core::blackout::{
+    mask_bgra_in_place, mask_nv12_planes_in_place, BlackoutConfig, BlackoutMasker, BlackoutMode, BlackoutRegion,
+};
 use ramulus_computer_core::damage_settle::{frame_digest, DamageSignal, Region};
 use ramulus_computer_core::stream_engine::{
     encode_roi_payload, monotonic_now_us, EncodedCodec, EncodedUnit, NativeVideoSource, StreamPipelineStats,
@@ -141,12 +144,12 @@ extern "C" {
     fn CVPixelBufferGetPixelFormatType(pixel_buffer: CVPixelBufferRef) -> u32;
     fn CVPixelBufferLockBaseAddress(pixel_buffer: CVPixelBufferRef, lock_flags: u64) -> i32;
     fn CVPixelBufferUnlockBaseAddress(pixel_buffer: CVPixelBufferRef, unlock_flags: u64) -> i32;
-    fn CVPixelBufferGetBaseAddress(pixel_buffer: CVPixelBufferRef) -> *const u8;
+    fn CVPixelBufferGetBaseAddress(pixel_buffer: CVPixelBufferRef) -> *mut u8;
     fn CVPixelBufferGetBytesPerRow(pixel_buffer: CVPixelBufferRef) -> usize;
     fn CVPixelBufferGetWidth(pixel_buffer: CVPixelBufferRef) -> usize;
     fn CVPixelBufferGetHeight(pixel_buffer: CVPixelBufferRef) -> usize;
     fn CVPixelBufferGetPlaneCount(pixel_buffer: CVPixelBufferRef) -> usize;
-    fn CVPixelBufferGetBaseAddressOfPlane(pixel_buffer: CVPixelBufferRef, plane_index: usize) -> *const u8;
+    fn CVPixelBufferGetBaseAddressOfPlane(pixel_buffer: CVPixelBufferRef, plane_index: usize) -> *mut u8;
     fn CVPixelBufferGetBytesPerRowOfPlane(pixel_buffer: CVPixelBufferRef, plane_index: usize) -> usize;
     fn CVPixelBufferGetWidthOfPlane(pixel_buffer: CVPixelBufferRef, plane_index: usize) -> usize;
     fn CVPixelBufferGetHeightOfPlane(pixel_buffer: CVPixelBufferRef, plane_index: usize) -> usize;
@@ -237,6 +240,218 @@ extern "C" {
         complete_until_presentation_time_stamp: CMTime,
     ) -> i32;
     fn VTCompressionSessionInvalidate(session: VTCompressionSessionRef);
+}
+
+// ── Process-wide Privacy Blackout Masker ──────────────────────────────────────
+
+static GLOBAL_BLACKOUT: std::sync::OnceLock<Arc<BlackoutMasker>> = std::sync::OnceLock::new();
+static BLACKOUT_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Access the process-wide macOS [`BlackoutMasker`] shared by `SCStream` video
+/// pipelines, lossless detail refreshes, and single-frame screenshots.
+pub fn global_blackout_masker() -> &'static Arc<BlackoutMasker> {
+    GLOBAL_BLACKOUT.get_or_init(|| Arc::new(BlackoutMasker::default()))
+}
+
+/// Synchronize the active [`BlackoutConfig`] across all running macOS capture
+/// pipelines and bump the filter generation so active `SCStream`s dynamically
+/// refresh their `SCContentFilter`.
+pub fn sync_blackout_config(config: BlackoutConfig) {
+    global_blackout_masker().update_config(config);
+    BLACKOUT_GEN.fetch_add(1, Ordering::AcqRel);
+}
+
+pub(crate) fn blackout_generation() -> u64 {
+    BLACKOUT_GEN.load(Ordering::Acquire)
+}
+
+const BLACKOUT_WINDOW_CACHE_TTL: Duration = Duration::from_millis(120);
+
+#[derive(Default)]
+struct BlackoutWindowCache {
+    gen: u64,
+    refreshed_at: Option<Instant>,
+    blocked_rects: Vec<(f64, f64, f64, f64)>,
+    target_window_blocked: bool,
+}
+
+/// Map a logical screen rectangle `(wx, wy, ww, wh)` into pixel-space
+/// [`BlackoutRegion`] coordinates within a `(frame_w, frame_h)` frame whose
+/// logical screen rect is `(fx, fy, fw, fh)`.
+pub(crate) fn project_logical_rect_to_pixels(
+    window_rect: (f64, f64, f64, f64),
+    surface_rect: (f64, f64, f64, f64),
+    frame_w: u32,
+    frame_h: u32,
+    label: Option<String>,
+) -> Option<BlackoutRegion> {
+    let (wx, wy, ww, wh) = window_rect;
+    let (fx, fy, fw, fh) = surface_rect;
+    if frame_w == 0 || frame_h == 0 || fw <= 0.0 || fh <= 0.0 || ww <= 0.0 || wh <= 0.0 {
+        return None;
+    }
+    let ix0 = wx.max(fx);
+    let iy0 = wy.max(fy);
+    let ix1 = (wx + ww).min(fx + fw);
+    let iy1 = (wy + wh).min(fy + fh);
+    if ix1 <= ix0 || iy1 <= iy0 {
+        return None;
+    }
+    let sx = f64::from(frame_w) / fw;
+    let sy = f64::from(frame_h) / fh;
+    let px0 = (((ix0 - fx) * sx).floor().max(0.0) as u32).min(frame_w);
+    let py0 = (((iy0 - fy) * sy).floor().max(0.0) as u32).min(frame_h);
+    let px1 = (((ix1 - fx) * sx).ceil().max(0.0) as u32).min(frame_w);
+    let py1 = (((iy1 - fy) * sy).ceil().max(0.0) as u32).min(frame_h);
+    if px1 <= px0 || py1 <= py0 {
+        return None;
+    }
+    Some(BlackoutRegion::new(px0, py0, px1 - px0, py1 - py0, label))
+}
+
+/// Overwrite all blackout `regions` in-place inside a BGRA8 or bi-planar NV12
+/// `CVPixelBuffer` BEFORE VideoToolbox encoding, lossless extraction, or AI
+/// vision tapping. Returns total pixel/luma writes performed.
+unsafe fn mask_pixel_buffer_in_place(
+    raw_ptr: CVPixelBufferRef,
+    pb_w: u32,
+    pb_h: u32,
+    regions: &[BlackoutRegion],
+) -> usize {
+    if raw_ptr.is_null() || pb_w == 0 || pb_h == 0 || regions.is_empty() {
+        return 0;
+    }
+    if CVPixelBufferLockBaseAddress(raw_ptr, 0) != 0 {
+        return 0;
+    }
+    let planes = CVPixelBufferGetPlaneCount(raw_ptr);
+    let written = if planes == 0 {
+        let base = CVPixelBufferGetBaseAddress(raw_ptr);
+        let stride = CVPixelBufferGetBytesPerRow(raw_ptr);
+        if !base.is_null() && stride >= (pb_w as usize).saturating_mul(4) {
+            let len = stride.saturating_mul(pb_h as usize);
+            let slice = std::slice::from_raw_parts_mut(base, len);
+            mask_bgra_in_place(slice, pb_w, pb_h, stride, regions)
+        } else {
+            0
+        }
+    } else if planes >= 2 {
+        let y_ptr = CVPixelBufferGetBaseAddressOfPlane(raw_ptr, 0);
+        let y_stride = CVPixelBufferGetBytesPerRowOfPlane(raw_ptr, 0);
+        let y_h = CVPixelBufferGetHeightOfPlane(raw_ptr, 0);
+        let uv_ptr = CVPixelBufferGetBaseAddressOfPlane(raw_ptr, 1);
+        let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(raw_ptr, 1);
+        let uv_h = CVPixelBufferGetHeightOfPlane(raw_ptr, 1);
+        if !y_ptr.is_null() && !uv_ptr.is_null() && y_stride >= pb_w as usize && uv_stride > 0 && y_h > 0 && uv_h > 0 {
+            let y_slice = std::slice::from_raw_parts_mut(y_ptr, y_stride.saturating_mul(y_h));
+            let uv_slice = std::slice::from_raw_parts_mut(uv_ptr, uv_stride.saturating_mul(uv_h));
+            mask_nv12_planes_in_place(y_slice, y_stride, uv_slice, uv_stride, pb_w, pb_h, regions)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let _ = CVPixelBufferUnlockBaseAddress(raw_ptr, 0);
+    written
+}
+
+fn build_display_content_filter(
+    content: &SCShareableContent,
+    display_id: u32,
+    exclude_overlay: bool,
+    blackout_cfg: &BlackoutConfig,
+) -> Result<(SCContentFilter, screencapturekit::cg::CGRect)> {
+    let display = content
+        .displays()
+        .into_iter()
+        .find(|d| d.display_id() == display_id)
+        .ok_or_else(|| anyhow!("ScreenCaptureKit does not list display {display_id}"))?;
+    let df = display.frame();
+    let own_pid = std::process::id() as i32;
+    let exclude_blocked_apps = blackout_cfg.should_exclude_capture() && !blackout_cfg.blocked_apps.is_empty();
+
+    let excluded_apps: Vec<_> = content
+        .applications()
+        .into_iter()
+        .filter(|app| {
+            let is_own = exclude_overlay && app.process_id() == own_pid;
+            let is_blocked = exclude_blocked_apps
+                && (blackout_cfg.matches_app(&app.application_name())
+                    || blackout_cfg.matches_app(&app.bundle_identifier()));
+            is_own || is_blocked
+        })
+        .collect();
+    let excluded_refs: Vec<_> = excluded_apps.iter().collect();
+    let filter = SCContentFilter::create()
+        .with_display(&display)
+        .with_excluding_applications(&excluded_refs, &[])
+        .build();
+    Ok((filter, df))
+}
+
+fn resolve_stream_blackout_regions(state: &StreamSharedState, pb_w: u32, pb_h: u32) -> Vec<BlackoutRegion> {
+    let cfg = global_blackout_masker().config();
+    if !cfg.should_mask_pixels() {
+        return Vec::new();
+    }
+    let display_id = match state.target {
+        ResolvedTarget::Display { id } => Some(id),
+        ResolvedTarget::Window { .. } => None,
+    };
+    let mut regions = cfg.resolve_custom_regions(pb_w, pb_h, display_id);
+
+    let needs_window_lookup = !cfg.blocked_apps.is_empty()
+        && (cfg.mode == BlackoutMode::MaskOnly || matches!(state.target, ResolvedTarget::Window { .. }));
+    if !needs_window_lookup {
+        return regions;
+    }
+
+    let cur_gen = blackout_generation();
+    let mut cache = state.blackout_window_cache.lock().unwrap_or_else(|p| p.into_inner());
+    let stale = cache.gen != cur_gen
+        || cache
+            .refreshed_at
+            .is_none_or(|ts| ts.elapsed() >= BLACKOUT_WINDOW_CACHE_TTL);
+    if stale {
+        cache.gen = cur_gen;
+        cache.refreshed_at = Some(Instant::now());
+        cache.blocked_rects.clear();
+        cache.target_window_blocked = false;
+        match state.target {
+            ResolvedTarget::Window { id } => {
+                if let Some(desc) = crate::windows::describe_window(id) {
+                    cache.target_window_blocked = cfg.matches_app(&desc.app_name);
+                }
+            }
+            ResolvedTarget::Display { .. } => {
+                let own_pid = std::process::id() as i32;
+                for w in crate::windows::visible_windows_without_spaces() {
+                    if w.pid != own_pid && cfg.matches_app(&w.app_name) {
+                        cache
+                            .blocked_rects
+                            .push((w.bounds.x, w.bounds.y, w.bounds.width, w.bounds.height));
+                    }
+                }
+            }
+        }
+    }
+
+    if cache.target_window_blocked {
+        regions.push(BlackoutRegion::new(0, 0, pb_w, pb_h, Some("blocked_app".to_owned())));
+        return regions;
+    }
+
+    if let Some((_, surface_rect)) = state.display_frame {
+        for &wrect in &cache.blocked_rects {
+            if let Some(reg) =
+                project_logical_rect_to_pixels(wrect, surface_rect, pb_w, pb_h, Some("blocked_app".to_owned()))
+            {
+                regions.push(reg);
+            }
+        }
+    }
+    regions
 }
 
 // ── Retained CVPixelBuffer wrapper ────────────────────────────────────────────
@@ -1556,6 +1771,8 @@ struct StreamSharedState {
     audio_seq: AtomicU32,
     start_instant: Instant,
     target: ResolvedTarget,
+    display_frame: Option<(u32, (f64, f64, f64, f64))>,
+    blackout_window_cache: Mutex<BlackoutWindowCache>,
     window_geometry: Mutex<WindowGeometry>,
     runtime: tokio::runtime::Handle,
     pipeline: Arc<PipelineState>,
@@ -1593,6 +1810,7 @@ pub struct MacVideoSource {
     audio_rx: Option<mpsc::Receiver<EncodedUnit>>,
     keyframe_deadline: Option<Instant>,
     capture_config_fps: u32,
+    blackout_gen: u64,
 }
 
 impl MacVideoSource {
@@ -1607,6 +1825,7 @@ impl MacVideoSource {
             audio_rx: None,
             keyframe_deadline: None,
             capture_config_fps: 0,
+            blackout_gen: 0,
         })
     }
 
@@ -1690,30 +1909,12 @@ impl MacVideoSource {
         let capture_config_fps = Self::capture_rate_for(config.max_fps);
 
         let content = SCShareableContent::get().map_err(|e| anyhow!("SCShareableContent::get failed: {e}"))?;
-        let own_pid = std::process::id() as i32;
-        let own_apps: Vec<_> = if config.exclude_overlay {
-            content
-                .applications()
-                .into_iter()
-                .filter(|app| app.process_id() == own_pid)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let own_refs: Vec<_> = own_apps.iter().collect();
+        let blackout_gen = blackout_generation();
+        let blackout_cfg = global_blackout_masker().config();
 
         let (filter, display_frame, initial_win_bounds) = match self.target {
             ResolvedTarget::Display { id } => {
-                let display = content
-                    .displays()
-                    .into_iter()
-                    .find(|d| d.display_id() == id)
-                    .ok_or_else(|| anyhow!("ScreenCaptureKit does not list display {id}"))?;
-                let df = display.frame();
-                let filter = SCContentFilter::create()
-                    .with_display(&display)
-                    .with_excluding_applications(&own_refs, &[])
-                    .build();
+                let (filter, df) = build_display_content_filter(&content, id, config.exclude_overlay, &blackout_cfg)?;
                 (filter, Some((id, df)), None)
             }
             ResolvedTarget::Window { id } => {
@@ -1796,6 +1997,10 @@ impl MacVideoSource {
             audio_seq: AtomicU32::new(0),
             start_instant: Instant::now(),
             target: self.target,
+            display_frame: display_frame
+                .as_ref()
+                .map(|(id, f)| (*id, (f.origin.x, f.origin.y, f.size.width, f.size.height))),
+            blackout_window_cache: Mutex::new(BlackoutWindowCache::default()),
             window_geometry: Mutex::new(WindowGeometry {
                 bounds: initial_win_bounds,
                 last_sample_bounds: None,
@@ -1863,6 +2068,7 @@ impl MacVideoSource {
 
         self.stream = Some(stream);
         self.capture_config_fps = capture_config_fps;
+        self.blackout_gen = blackout_gen;
         self.shared = Some(shared);
         self.unit_rx = Some(unit_rx);
         self.observer_unit_rx = Some(observer_unit_rx);
@@ -2038,6 +2244,16 @@ fn handle_sc_sample(state: &Arc<StreamSharedState>, sample: &CMSampleBuffer) {
     let pb_h = unsafe { CVPixelBufferGetHeight(raw_ptr) } as u32;
     if pb_w == 0 || pb_h == 0 {
         return;
+    }
+
+    // Apply privacy blackout masking in-place BEFORE digest, latest_frame retention,
+    // VideoToolbox encoding, lossless detail extraction, recording, and AI vision tap
+    // so zero sensitive pixels can ever escape the capture boundary.
+    let blackout_regions = resolve_stream_blackout_regions(state, pb_w, pb_h);
+    if !blackout_regions.is_empty() {
+        unsafe {
+            mask_pixel_buffer_in_place(raw_ptr, pb_w, pb_h, &blackout_regions);
+        }
     }
     state.pipeline.captured.fetch_add(1, Ordering::Relaxed);
 
@@ -2477,6 +2693,28 @@ impl NativeVideoSource for MacVideoSource {
     }
 
     async fn next_unit(&mut self, timeout: Duration) -> Result<Option<EncodedUnit>> {
+        // Dynamically refresh SCContentFilter when privacy blackout policy changes
+        // on a running display capture so newly blocked apps vanish immediately.
+        let latest_blackout_gen = blackout_generation();
+        if latest_blackout_gen != self.blackout_gen {
+            self.blackout_gen = latest_blackout_gen;
+            if let (ResolvedTarget::Display { id }, Some(stream), Some(shared)) =
+                (self.target, &self.stream, &self.shared)
+            {
+                let exclude_overlay = shared.config.lock().unwrap_or_else(|p| p.into_inner()).exclude_overlay;
+                let cfg = global_blackout_masker().config();
+                if let Ok(content) = SCShareableContent::get() {
+                    if let Ok((new_filter, _)) = build_display_content_filter(&content, id, exclude_overlay, &cfg) {
+                        if let Err(err) = stream.update_content_filter(&new_filter) {
+                            tracing::warn!(%err, display_id = id, "SCStream::update_content_filter failed after blackout sync");
+                        } else {
+                            self.request_keyframe();
+                        }
+                    }
+                }
+            }
+        }
+
         let mut budget = timeout;
         let now = Instant::now();
         if let Some(shared) = &self.shared {
@@ -3352,5 +3590,79 @@ mod tests {
             unit.data.len(),
             unit.encode_us,
         );
+    }
+
+    #[test]
+    fn blackout_masks_bgra_and_nv12_cvpixelbuffers_in_place() {
+        use ramulus_computer_core::blackout::{BLACKOUT_BORDER_RGBA, BLACKOUT_CHROMA_UV, BLACKOUT_FILL_Y};
+
+        // 1. BGRA CVPixelBuffer: secret region overwritten, outside pixels preserved.
+        let bgra_pb = CVPixelBuffer::create(64, 64, 0x4247_5241).expect("create BGRA CVPixelBuffer");
+        {
+            let mut guard = bgra_pb.lock_read_write().unwrap();
+            let buf = guard.as_slice_mut().unwrap();
+            for px in buf.as_chunks_mut::<4>().0 {
+                px.copy_from_slice(&[11, 22, 233, 255]); // distinct BGRA sentinel
+            }
+        }
+        let regions = [BlackoutRegion::new(10, 12, 20, 16, Some("secret".into()))];
+        let written = unsafe { mask_pixel_buffer_in_place(bgra_pb.as_ptr(), 64, 64, &regions) };
+        assert_eq!(written, 20 * 16);
+        {
+            let guard = bgra_pb.lock_read_only().unwrap();
+            let stride = guard.bytes_per_row();
+            let buf = guard.as_slice();
+            // Outside pixel (2, 2) untouched
+            let out_off = 2 * stride + 2 * 4;
+            assert_eq!(&buf[out_off..out_off + 4], &[11, 22, 233, 255]);
+            // Border pixel (10, 12) overwritten with BGRA-encoded BLACKOUT_BORDER_RGBA
+            let in_off = 12 * stride + 10 * 4;
+            assert_eq!(
+                &buf[in_off..in_off + 4],
+                &[
+                    BLACKOUT_BORDER_RGBA[2],
+                    BLACKOUT_BORDER_RGBA[1],
+                    BLACKOUT_BORDER_RGBA[0],
+                    BLACKOUT_BORDER_RGBA[3]
+                ]
+            );
+        }
+
+        // 2. NV12 CVPixelBuffer (420f): luma and overlapping 2x2 UV chroma destroyed.
+        let nv12_pb = CVPixelBuffer::create(64, 64, K_CV_PIXEL_FORMAT_420F).expect("create NV12 CVPixelBuffer");
+        unsafe {
+            assert_eq!(CVPixelBufferLockBaseAddress(nv12_pb.as_ptr(), 0), 0);
+            let y_ptr = CVPixelBufferGetBaseAddressOfPlane(nv12_pb.as_ptr(), 0);
+            let y_stride = CVPixelBufferGetBytesPerRowOfPlane(nv12_pb.as_ptr(), 0);
+            let y_h = CVPixelBufferGetHeightOfPlane(nv12_pb.as_ptr(), 0);
+            std::slice::from_raw_parts_mut(y_ptr, y_stride * y_h).fill(210);
+            let uv_ptr = CVPixelBufferGetBaseAddressOfPlane(nv12_pb.as_ptr(), 1);
+            let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(nv12_pb.as_ptr(), 1);
+            let uv_h = CVPixelBufferGetHeightOfPlane(nv12_pb.as_ptr(), 1);
+            std::slice::from_raw_parts_mut(uv_ptr, uv_stride * uv_h).fill(42);
+            let _ = CVPixelBufferUnlockBaseAddress(nv12_pb.as_ptr(), 0);
+        }
+        let nv12_regions = [BlackoutRegion::new(11, 13, 18, 18, Some("vault".into()))];
+        let written_y = unsafe { mask_pixel_buffer_in_place(nv12_pb.as_ptr(), 64, 64, &nv12_regions) };
+        assert_eq!(written_y, 18 * 18);
+        unsafe {
+            assert_eq!(
+                CVPixelBufferLockBaseAddress(nv12_pb.as_ptr(), K_CV_PIXEL_BUFFER_LOCK_READ_ONLY),
+                0
+            );
+            let y_ptr = CVPixelBufferGetBaseAddressOfPlane(nv12_pb.as_ptr(), 0);
+            let y_stride = CVPixelBufferGetBytesPerRowOfPlane(nv12_pb.as_ptr(), 0);
+            let uv_ptr = CVPixelBufferGetBaseAddressOfPlane(nv12_pb.as_ptr(), 1);
+            let uv_stride = CVPixelBufferGetBytesPerRowOfPlane(nv12_pb.as_ptr(), 1);
+            // Outside luma untouched
+            assert_eq!(*y_ptr.add(2 * y_stride + 2), 210);
+            // Interior luma masked (non-hatch pixel at 15, 17 -> 15+17=32 % 16 == 0 is hatch; try 16, 18 -> 34 % 16 == 2 -> fill)
+            assert_eq!(*y_ptr.add(18 * y_stride + 16), BLACKOUT_FILL_Y);
+            // Overlapping odd-edge chroma (cx=5, cy=6) neutralized to (128, 128)
+            let uv_off = 6 * uv_stride + 5 * 2;
+            assert_eq!(*uv_ptr.add(uv_off), BLACKOUT_CHROMA_UV[0]);
+            assert_eq!(*uv_ptr.add(uv_off + 1), BLACKOUT_CHROMA_UV[1]);
+            let _ = CVPixelBufferUnlockBaseAddress(nv12_pb.as_ptr(), K_CV_PIXEL_BUFFER_LOCK_READ_ONLY);
+        }
     }
 }

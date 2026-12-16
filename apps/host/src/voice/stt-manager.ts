@@ -44,7 +44,12 @@ import { resolveExecutablesOnPath } from "../runtime/manager.ts";
 import type { Repo } from "../storage/repo.ts";
 import { installQwen, qwenDownloadBytes, qwenInstalled, qwenWav, streamQwen } from "./qwen-tts.ts";
 import { QwenWorker } from "./qwen-worker.ts";
-import { extractTarArchive, resolveExtractedRoot, SherpaRuntimeManager } from "./sherpa-runtime.ts";
+import {
+  extractTarArchive,
+  resolveExtractedRoot,
+  type SherpaNodeAddon,
+  SherpaRuntimeManager,
+} from "./sherpa-runtime.ts";
 import {
   defaultEdgeSynthesize,
   type EdgeSynthesizeFn,
@@ -52,6 +57,7 @@ import {
   type SynthesizedSpeech,
   synthesizeWithSherpaLocal,
 } from "./tts-service.ts";
+import type { VadMode } from "./vad.ts";
 
 const execFileAsync = promisify(execFile);
 const VOICE_CONFIG_KV_KEY = "voice_config";
@@ -89,6 +95,7 @@ export interface LocalVoiceManagerOptions {
   execFileFn?: VoiceExecFileFn;
   extractArchiveFn?: (archivePath: string, destDir: string) => Promise<void>;
   edgeSynthesizeFn?: EdgeSynthesizeFn;
+  loadOnlineAddonFn?: () => Promise<SherpaNodeAddon | null>;
   catalog?: readonly LocalSttModelSpec[];
   ttsCatalog?: readonly LocalTtsModelSpec[];
   autoInstallRuntime?: boolean;
@@ -97,6 +104,17 @@ export interface LocalVoiceManagerOptions {
   osRelease?: string;
   now?: () => number;
 }
+
+export interface StreamingVoiceReadiness {
+  readonly streamingSupported: boolean;
+  readonly onlineModelReady: boolean;
+  readonly offlineFallbackReady: boolean;
+  readonly vadMode: VadMode;
+  readonly onlineModelId: string | null;
+  readonly sileroVadPath: string | null;
+}
+
+export type LocalVoiceStatusWithStreaming = LocalVoiceStatus & StreamingVoiceReadiness;
 
 export interface TranscribeAudioInput {
   bytes: Buffer;
@@ -164,7 +182,7 @@ function extractWavDataChunk(bytes: Buffer): Buffer | null {
   return null;
 }
 
-function wrapPcm16kMonoWav(pcm: Buffer): Buffer {
+export function wrapPcm16kMonoWav(pcm: Buffer): Buffer {
   const header = Buffer.alloc(44);
   header.write("RIFF", 0, "ascii");
   header.writeUInt32LE(36 + pcm.byteLength, 4);
@@ -383,6 +401,7 @@ export class LocalVoiceManager {
       ...(options.platform ? { platform: options.platform } : {}),
       ...(options.arch ? { arch: options.arch } : {}),
       extractArchiveFn: this.#extractArchiveFn,
+      ...(options.loadOnlineAddonFn ? { loadOnlineAddonFn: options.loadOnlineAddonFn } : {}),
     });
     this.#now = options.now ?? (() => Date.now());
     this.#prepareSelectedQwen(this.getConfig());
@@ -400,6 +419,29 @@ export class LocalVoiceManager {
 
   get modelsDir(): string {
     return this.#modelsDir;
+  }
+
+  get sherpaRuntime(): SherpaRuntimeManager {
+    return this.#sherpa;
+  }
+
+  getStreamingReadiness(): StreamingVoiceReadiness {
+    const onlineModel = this.#sherpa.resolveOnlineModel(this.#modelsDir);
+    const sileroVadPath = this.#sherpa.resolveSileroVadModel(this.#modelsDir);
+    const whisperCliAvailable = this.#resolveWhisperBinary() !== null;
+    const sherpaAvailable = this.#sherpa.resolveAsrBinary() !== null;
+    const offlineFallbackReady = this.#catalog.some((spec) => {
+      if (!this.#isSttInstalledOnDisk(spec).installed) return false;
+      return spec.engine === "whisper_cpp" ? whisperCliAvailable : sherpaAvailable;
+    });
+    return {
+      streamingSupported: true,
+      onlineModelReady: onlineModel !== null,
+      offlineFallbackReady,
+      vadMode: sileroVadPath !== null ? "silero" : "adaptive_energy",
+      onlineModelId: onlineModel?.modelId ?? null,
+      sileroVadPath,
+    };
   }
 
   getConfig(): VoiceConfig {
@@ -601,12 +643,13 @@ export class LocalVoiceManager {
     };
   }
 
-  getStatus(): LocalVoiceStatus {
+  getStatus(): LocalVoiceStatusWithStreaming {
     const config = this.getConfig();
     const whisperCliPath = this.#resolveWhisperBinary();
     const sherpaRuntime = this.#sherpa.getStatus();
     const models = this.#catalog.map((spec) => this.#buildSttStatus(spec, config));
     const ttsModels = this.#ttsCatalog.map((spec) => this.#buildTtsStatus(spec, config));
+    const streaming = this.getStreamingReadiness();
     return {
       config,
       models,
@@ -617,6 +660,7 @@ export class LocalVoiceManager {
       sherpaAvailable: sherpaRuntime.asrPath !== null,
       sherpaTtsAvailable: sherpaRuntime.ttsPath !== null,
       modelsDir: this.#modelsDir,
+      ...streaming,
     };
   }
 

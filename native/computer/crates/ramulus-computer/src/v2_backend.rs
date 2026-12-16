@@ -5,12 +5,25 @@
 //! in `ramulus-computer` to the platform adapters, `SdkAdapter`, `StreamEngine`,
 //! and `ramulus-computer-overlay`.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use ramulus_computer_contract::{
+    BlackoutMode, BlackoutRect, FrameAnchor, LiveAnnotation, LiveAnnotationKind, ObserveAfterMode, ObserveAfterParams,
+    ObserveAfterResult,
+};
+use ramulus_computer_core::ai_vision::{AiVisionFrame, AiVisionFramePayload, AiVisionHub};
+use ramulus_computer_core::ax_prune::{diff_ax_trees, AxNode};
+#[cfg(target_os = "macos")]
+use ramulus_computer_core::ax_prune::{prune_ax_tree, AxBounds, AxPruneConfig};
+use ramulus_computer_core::blackout::{BlackoutConfig, BlackoutMasker};
+use ramulus_computer_core::global_safety::{GlobalSafetyCoordinator, DEFAULT_PREEMPT_THRESHOLD_PX};
+#[cfg(any(target_os = "macos", test))]
+use ramulus_computer_core::global_safety::{GlobalSafetyEvent, SafetyOutcome};
+use ramulus_computer_core::image_utils::{CapturedImage, RgbaFrame, ScreenshotEncoding};
 use ramulus_computer_core::interactive_input::gestures::{Gesture, GestureFolder};
 use ramulus_computer_core::interactive_input::{InteractiveInputEvent, Modifier, PointerButton, PointerPhase};
 use ramulus_computer_core::ipc_v2::{
@@ -19,10 +32,10 @@ use ramulus_computer_core::ipc_v2::{
     PermissionsStatusResult, RpcError, TargetBounds, TargetSummary,
 };
 use ramulus_computer_core::lease_fastpath::{
-    now_epoch_ms, AuditBatchBuffer, FastPathDecision, HumanLeaseSyncParams, LeaseFastPathTable, LeaseRevokeParams,
-    RevokedHoldState, AUDIT_BATCH_FLUSH_INTERVAL_MS,
+    now_epoch_ms, AgentLeaseTrackParams, AuditBatchBuffer, FastPathDecision, HumanLeaseSyncParams, LeaseFastPathTable,
+    LeaseRevokeParams, RevokedHoldState, AUDIT_BATCH_FLUSH_INTERVAL_MS,
 };
-use ramulus_computer_core::stream_engine::{StreamEngine, VideoSourceFactory};
+use ramulus_computer_core::stream_engine::{monotonic_now_us, StreamEngine, VideoSourceFactory};
 use ramulus_media_browser::{BrowserMediaManager, BrowserMediaOpenParams, CdpScreencastConfig};
 use ramulus_media_core::{BweConfig, RenditionId, SubscriberCapabilities, TransportKind};
 use ramulus_media_rtc::{IcePolicy, RtcMediaManager, RtcPeerConfig, RtcPeerEvent};
@@ -76,6 +89,14 @@ pub struct DaemonIpcV2Backend {
     relay_events_rx: Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<RelayHostEvent>>>,
     lease_fastpath: Arc<LeaseFastPathTable>,
     audit_buffer: Arc<AuditBatchBuffer>,
+    blackout_masker: Arc<BlackoutMasker>,
+    safety_coordinator: Arc<GlobalSafetyCoordinator>,
+    #[cfg(target_os = "macos")]
+    safety_tap: Mutex<Option<ramulus_computer_macos::input::GlobalSafetyTap>>,
+    target_vision_hubs: Mutex<HashMap<String, Arc<AiVisionHub>>>,
+    vision_frame_seq: AtomicU64,
+    last_ax_trees: Mutex<HashMap<String, AxNode>>,
+    annotation_ids: Mutex<HashMap<String, HashSet<String>>>,
     server_ref: Mutex<Option<Weak<IpcV2Server>>>,
     epoch: AtomicU32,
     encoders: Vec<String>,
@@ -102,6 +123,11 @@ impl DaemonIpcV2Backend {
         let (direct_ws, direct_ws_events_rx) = DirectWsServer::new(Arc::clone(&subscribe_fn));
         let relay_sub_fn: RelayMediaSubscribeFn = subscribe_fn;
         let (relay_runtime, relay_events_rx) = RelayHostRuntime::new(relay_sub_fn);
+        let lease_fastpath = Arc::new(LeaseFastPathTable::new());
+        let safety_coordinator = Arc::new(GlobalSafetyCoordinator::new(
+            Arc::clone(&lease_fastpath),
+            DEFAULT_PREEMPT_THRESHOLD_PX,
+        ));
         Arc::new(Self {
             sdk,
             stream_engine,
@@ -113,14 +139,100 @@ impl DaemonIpcV2Backend {
             browser_media,
             relay_runtime: Arc::new(relay_runtime),
             relay_events_rx: Mutex::new(Some(relay_events_rx)),
-            lease_fastpath: Arc::new(LeaseFastPathTable::new()),
+            lease_fastpath,
             audit_buffer: Arc::new(AuditBatchBuffer::new()),
+            blackout_masker: Arc::new(BlackoutMasker::default()),
+            safety_coordinator,
+            #[cfg(target_os = "macos")]
+            safety_tap: Mutex::new(None),
+            target_vision_hubs: Mutex::new(HashMap::new()),
+            vision_frame_seq: AtomicU64::new(1),
+            last_ax_trees: Mutex::new(HashMap::new()),
+            annotation_ids: Mutex::new(HashMap::new()),
             server_ref: Mutex::new(None),
             epoch: AtomicU32::new(1),
             encoders,
             pointer_sessions: Mutex::new(HashMap::new()),
             agent_action_hints: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    #[cfg(test)]
+    pub fn safety_coordinator(&self) -> &Arc<GlobalSafetyCoordinator> {
+        &self.safety_coordinator
+    }
+
+    #[cfg(test)]
+    pub fn blackout_masker(&self) -> &Arc<BlackoutMasker> {
+        &self.blackout_masker
+    }
+
+    fn target_vision_hub(&self, target_id: &str, display_id: Option<u32>, epoch: u32) -> Arc<AiVisionHub> {
+        let mut guard = self.target_vision_hubs.lock().unwrap_or_else(|p| p.into_inner());
+        let hub = guard
+            .entry(target_id.to_owned())
+            .or_insert_with(|| AiVisionHub::new(display_id, epoch));
+        hub.advance_geometry_epoch(epoch);
+        Arc::clone(hub)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn emit_safety_outcome_via_server(server: &Arc<IpcV2Server>, outcome: SafetyOutcome) {
+        for holds in outcome.released_holds {
+            Self::release_revoked_holds_via_server(server, holds);
+        }
+        if let Some(event) = outcome.event {
+            let event_val = serde_json::to_value(&event).unwrap_or(Value::Null);
+            server.emit_notification("safety.global_event", event_val);
+            match event {
+                GlobalSafetyEvent::PhysicalPreempt {
+                    lease_id,
+                    delta_px,
+                    reason,
+                    ts_us,
+                } => {
+                    server.emit_notification(
+                        "physical.preempt",
+                        json!({
+                            "kind": "physical_preempt",
+                            "leaseId": lease_id,
+                            "deltaPx": delta_px,
+                            "reason": reason,
+                            "tsUs": ts_us,
+                        }),
+                    );
+                }
+                GlobalSafetyEvent::EmergencyStop { trigger, ts_us } => {
+                    server.emit_notification(
+                        "physical.preempt",
+                        json!({
+                            "kind": "emergency_stop",
+                            "reason": trigger,
+                            "tsUs": ts_us,
+                        }),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn spawn_global_safety_monitor(&self, server: Arc<IpcV2Server>) {
+        #[cfg(target_os = "macos")]
+        {
+            let server_weak = Arc::downgrade(&server);
+            let on_outcome: Arc<dyn Fn(SafetyOutcome) + Send + Sync + 'static> = Arc::new(move |outcome| {
+                if let Some(srv) = server_weak.upgrade() {
+                    Self::emit_safety_outcome_via_server(&srv, outcome);
+                }
+            });
+            let tap =
+                ramulus_computer_macos::input::GlobalSafetyTap::start(Arc::clone(&self.safety_coordinator), on_outcome);
+            *self.safety_tap.lock().unwrap_or_else(|p| p.into_inner()) = tap;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = server;
+        }
     }
 
     pub fn attach_server(&self, server: &Arc<IpcV2Server>) {
@@ -1039,6 +1151,11 @@ impl IpcV2Backend for DaemonIpcV2Backend {
                     input_fast_path: true,
                     relay_mux: true,
                 }),
+                blackout_zones: true,
+                live_annotations: true,
+                global_kill_switch: true,
+                ai_vision_tap: true,
+                ax_prune_v2: true,
             },
         }
     }
@@ -2793,6 +2910,35 @@ impl IpcV2Backend for DaemonIpcV2Backend {
     }
 
     async fn media_lease_sync(&self, params: Value) -> Result<Value, RpcError> {
+        let holder_kind = params
+            .get("holderKind")
+            .or_else(|| params.get("actorKind"))
+            .and_then(Value::as_str);
+        if holder_kind == Some("agent") {
+            let track: AgentLeaseTrackParams = serde_json::from_value(params)
+                .map_err(|e| RpcError::invalid_params(format!("invalid agent media.lease.sync params: {e}")))?;
+            let lease_id = track.lease_id.clone();
+            let prev = self
+                .lease_fastpath
+                .track_agent_lease(track)
+                .map_err(RpcError::invalid_params)?;
+            let mut released_keys = 0usize;
+            let mut released_buttons = 0usize;
+            if let Some(holds) = prev {
+                released_keys = holds.held_keys.len();
+                released_buttons = holds.held_buttons.len();
+                self.release_revoked_holds(holds);
+            }
+            self.safety_coordinator.arm_agent_lease(lease_id.clone(), None);
+            return Ok(json!({
+                "synced": true,
+                "leaseId": lease_id,
+                "holderKind": "agent",
+                "releasedKeys": released_keys,
+                "releasedButtons": released_buttons,
+            }));
+        }
+
         let sync: HumanLeaseSyncParams = serde_json::from_value(params)
             .map_err(|e| RpcError::invalid_params(format!("invalid media.lease.sync params: {e}")))?;
         let lease_id = sync.lease_id.clone();
@@ -2817,6 +2963,9 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             .map_err(|e| RpcError::invalid_params(format!("invalid media.lease.revoke params: {e}")))?;
         let revoked_list = self.lease_fastpath.revoke(&revoke);
         let revoked_count = revoked_list.len();
+        if revoked_count > 0 && self.lease_fastpath.active_agent_lease_count() == 0 {
+            self.safety_coordinator.disarm();
+        }
         let mut released_keys = 0usize;
         let mut released_buttons = 0usize;
         for holds in revoked_list {
@@ -2845,6 +2994,948 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 
     async fn media_relay_status(&self, _params: Value) -> Result<Value, RpcError> {
         serde_json::to_value(self.relay_runtime.status()).map_err(|e| RpcError::internal(e.to_string()))
+    }
+
+    async fn privacy_blackout_sync(&self, params: Value) -> Result<Value, RpcError> {
+        let cfg = parse_blackout_config(&params)?;
+        let mode_str = match cfg.mode {
+            BlackoutMode::ExcludeAndMask => "exclude_and_mask",
+            BlackoutMode::MaskOnly => "mask_only",
+            BlackoutMode::Off => "off",
+        };
+        let blocked_apps_count = cfg.blocked_apps.len();
+        let custom_rects_count = cfg.custom_rects.len();
+
+        self.blackout_masker.update_config(cfg.clone());
+        sync_platform_blackout_config(cfg);
+
+        Ok(json!({
+            "ok": true,
+            "mode": mode_str,
+            "blockedAppsCount": blocked_apps_count,
+            "customRectsCount": custom_rects_count,
+        }))
+    }
+
+    async fn overlay_annotations_upsert(&self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("default")
+            .to_owned();
+        let geometry_epoch = params
+            .get("geometryEpoch")
+            .or_else(|| params.get("geometry_epoch"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or_else(|| self.epoch.load(Ordering::Acquire));
+        let replace = params.get("replace").and_then(Value::as_bool).unwrap_or(false);
+
+        let raw_items = params
+            .get("items")
+            .or_else(|| params.get("annotations"))
+            .and_then(Value::as_array)
+            .ok_or_else(|| RpcError::invalid_params("items or annotations array is required"))?;
+
+        let mut items = Vec::with_capacity(raw_items.len());
+        for raw in raw_items {
+            if let Some(ann) = parse_live_annotation(raw, geometry_epoch) {
+                items.push(ann);
+            }
+        }
+
+        let valid_ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        let count = platform_upsert_annotations(session_id.clone(), geometry_epoch, items, replace);
+
+        {
+            let mut guard = self.annotation_ids.lock().unwrap_or_else(|p| p.into_inner());
+            let set = guard.entry(session_id).or_default();
+            if replace {
+                set.clear();
+            }
+            for id in valid_ids {
+                set.insert(id);
+            }
+        }
+
+        Ok(json!({
+            "ok": true,
+            "count": count,
+            "geometryEpoch": geometry_epoch,
+        }))
+    }
+
+    async fn overlay_annotations_clear(&self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("default")
+            .to_owned();
+        let ids: Option<Vec<String>> = params.get("ids").and_then(Value::as_array).map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .collect()
+        });
+
+        let tracked_cleared = {
+            let mut guard = self.annotation_ids.lock().unwrap_or_else(|p| p.into_inner());
+            match guard.get_mut(&session_id) {
+                None => 0,
+                Some(set) => match &ids {
+                    None => {
+                        let n = set.len();
+                        set.clear();
+                        n
+                    }
+                    Some(filter) => {
+                        let before = set.len();
+                        set.retain(|id| !filter.contains(id));
+                        before - set.len()
+                    }
+                },
+            }
+        };
+        let overlay_cleared = platform_clear_annotations(session_id, ids);
+        let cleared = overlay_cleared.max(tracked_cleared);
+
+        Ok(json!({
+            "ok": true,
+            "cleared": cleared,
+        }))
+    }
+
+    async fn ai_vision_frame(&self, params: Value) -> Result<Value, RpcError> {
+        let stream_id = params
+            .get("streamId")
+            .or_else(|| params.get("stream_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let target_id = params
+            .get("targetId")
+            .or_else(|| params.get("target_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("primary");
+        let max_edge = params
+            .get("maxEdge")
+            .or_else(|| params.get("max_edge"))
+            .and_then(Value::as_u64)
+            .map(|v| (v as u32).clamp(64, 4096))
+            .unwrap_or(1024);
+        let format = params
+            .get("format")
+            .and_then(Value::as_str)
+            .map(str::to_ascii_lowercase);
+        let quality = params
+            .get("quality")
+            .and_then(Value::as_u64)
+            .map(|q| q.clamp(1, 95) as u8)
+            .unwrap_or(78);
+        let encoding = if format.as_deref() == Some("png") {
+            ScreenshotEncoding::Png
+        } else {
+            ScreenshotEncoding::Jpeg { quality }
+        };
+
+        let captured = self
+            .capture_masked_vision_frame(stream_id, target_id, max_edge, encoding)
+            .await?;
+
+        Ok(json!({
+            "frameBase64": captured.frame_base64,
+            "mimeType": captured.mime_type,
+            "width": captured.width,
+            "height": captured.height,
+            "anchor": captured.anchor,
+        }))
+    }
+
+    async fn live_act_and_observe(&self, params: Value) -> Result<Value, RpcError> {
+        let total_started = Instant::now();
+        let stream_id = params
+            .get("streamId")
+            .or_else(|| params.get("stream_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let target_id = params
+            .get("targetId")
+            .or_else(|| params.get("target_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("primary")
+            .to_owned();
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let actor_kind = params
+            .get("actorKind")
+            .or_else(|| params.get("actor_kind"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+
+        // ── Stage 1: FrameAnchor validation ───────────────────────────────────
+        let anchor_started = Instant::now();
+        let observed_seq = params
+            .get("observedFrameSeq")
+            .or_else(|| params.get("observed_frame_seq"))
+            .and_then(Value::as_u64);
+        let expected_epoch = params
+            .get("expectedGeometryEpoch")
+            .or_else(|| params.get("expected_geometry_epoch"))
+            .or_else(|| params.get("geometryEpoch"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let max_age_us = params
+            .get("maxAgeMs")
+            .or_else(|| params.get("max_age_ms"))
+            .and_then(Value::as_u64)
+            .unwrap_or(15_000)
+            .saturating_mul(1_000);
+
+        if observed_seq.is_some()
+            || params.get("expectedGeometryEpoch").is_some()
+            || params.get("expected_geometry_epoch").is_some()
+        {
+            let seq = observed_seq.unwrap_or(0);
+            let exp_epoch = expected_epoch.unwrap_or_else(|| self.epoch.load(Ordering::Acquire));
+            if let Some(ref sid) = stream_id {
+                match self
+                    .stream_engine
+                    .validate_frame_anchor(sid, seq, exp_epoch, max_age_us)
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(nack)) => return Err(RpcError::stale_frame_nack(&nack)),
+                    Err(e) => return Err(RpcError::invalid_params(e.to_string())),
+                }
+            } else {
+                let current_epoch = self.epoch.load(Ordering::Acquire);
+                let hub = self.target_vision_hub(&target_id, None, current_epoch);
+                if let Err(nack) = hub.validate_frame_anchor(seq, exp_epoch, max_age_us) {
+                    return Err(RpcError::stale_frame_nack(&nack));
+                }
+            }
+        }
+        let anchor_check_us = anchor_started.elapsed().as_micros() as u64;
+
+        // ── Stage 2: Atomic password-field preflight ──────────────────────────
+        let preflight_started = Instant::now();
+        let allow_secure = params
+            .get("allowSecureField")
+            .or_else(|| params.get("allow_secure_field"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let target_summary = self.resolve_target(&target_id).await.ok().map(|r| r.summary);
+        let screen_pt = match (
+            &target_summary,
+            params.get("nx").and_then(Value::as_f64),
+            params.get("ny").and_then(Value::as_f64),
+        ) {
+            (Some(t), Some(nx), Some(ny)) => Some((
+                t.bounds.x + nx.clamp(0.0, 1.0) * t.bounds.width,
+                t.bounds.y + ny.clamp(0.0, 1.0) * t.bounds.height,
+            )),
+            _ => None,
+        };
+        if !allow_secure {
+            let target_pid = target_summary.as_ref().and_then(|t| t.pid).map(|p| p as i32);
+            if let Some(reason) = platform_secure_field_preflight(target_pid, screen_pt).await {
+                return Err(RpcError::password_field_blocked(reason));
+            }
+        }
+        let preflight_us = preflight_started.elapsed().as_micros() as u64;
+
+        // Parse observeAfter specification (defaults to Frame 1024px when calling `live.act_and_observe`
+        // without an explicit `observeAfter`, or respects caller's `observeAfter` object).
+        let observe_params: ObserveAfterParams = params
+            .get("observeAfter")
+            .or_else(|| params.get("observe_after"))
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or(ObserveAfterParams {
+                mode: ObserveAfterMode::Frame,
+                settle_ms: Some(60),
+                max_edge: Some(1024),
+            });
+        let want_ax = matches!(observe_params.mode, ObserveAfterMode::AxDiff | ObserveAfterMode::Both);
+        let want_frame = matches!(observe_params.mode, ObserveAfterMode::Frame | ObserveAfterMode::Both);
+
+        let ax_key = format!("{}:{target_id}", session_id.as_deref().unwrap_or("default"));
+        let before_ax = if want_ax {
+            let cached = self
+                .last_ax_trees
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get(&ax_key)
+                .cloned();
+            if cached.is_some() {
+                cached
+            } else {
+                capture_pruned_ax_tree(target_summary.as_ref()).await
+            }
+        } else {
+            None
+        };
+
+        // ── Stage 3: Execute action ───────────────────────────────────────────
+        let action_started = Instant::now();
+        let action_result = self
+            .dispatch_live_action(
+                &params,
+                &target_id,
+                session_id.as_deref(),
+                actor_kind.as_deref(),
+                target_summary.as_ref().map(|t| t.geometry_epoch),
+            )
+            .await?;
+        let action_us = action_started.elapsed().as_micros() as u64;
+
+        // ── Stage 4: Settle wait ──────────────────────────────────────────────
+        let settle_started = Instant::now();
+        let settle_ms = if observe_params.mode == ObserveAfterMode::None {
+            0
+        } else {
+            observe_params.settle_ms.unwrap_or(60).min(1500)
+        };
+        if settle_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(settle_ms)).await;
+        }
+        let settle_us = settle_started.elapsed().as_micros() as u64;
+
+        // ── Stage 5: Post-action masked vision frame ──────────────────────────
+        let capture_started = Instant::now();
+        let mut observe = ObserveAfterResult {
+            mode: observe_params.mode,
+            settled: true,
+            elapsed_ms: 0,
+            ..ObserveAfterResult::default()
+        };
+        if want_frame {
+            let max_edge = observe_params.max_edge.unwrap_or(1024).clamp(64, 4096);
+            if let Ok(captured) = self
+                .capture_masked_vision_frame(
+                    stream_id.as_deref(),
+                    &target_id,
+                    max_edge,
+                    ScreenshotEncoding::Jpeg { quality: 78 },
+                )
+                .await
+            {
+                observe.frame_anchor = Some(captured.anchor);
+                observe.frame_mime_type = Some(captured.mime_type);
+                observe.frame_base64 = Some(captured.frame_base64);
+                observe.frame_width = Some(captured.width);
+                observe.frame_height = Some(captured.height);
+            }
+        }
+        let capture_us = capture_started.elapsed().as_micros() as u64;
+
+        // ── Stage 6: Optional pruned AX diff ──────────────────────────────────
+        let ax_diff_started = Instant::now();
+        if want_ax {
+            let after_ax = capture_pruned_ax_tree(target_summary.as_ref()).await;
+            let empty_root = AxNode {
+                role: "AXApplication".to_owned(),
+                ..AxNode::default()
+            };
+            let diff = diff_ax_trees(
+                before_ax.as_ref().unwrap_or(&empty_root),
+                after_ax.as_ref().unwrap_or(&empty_root),
+            );
+            if let Some(after) = after_ax {
+                self.last_ax_trees
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .insert(ax_key, after);
+            }
+            observe.ax_diff = serde_json::to_value(diff).ok();
+        }
+        let ax_diff_us = ax_diff_started.elapsed().as_micros() as u64;
+
+        let total_us = total_started.elapsed().as_micros() as u64;
+        observe.elapsed_ms = total_us / 1_000;
+
+        Ok(json!({
+            "ok": true,
+            "actionResult": action_result,
+            "observe": observe,
+            "timingsUs": {
+                "anchorCheckUs": anchor_check_us,
+                "preflightUs": preflight_us,
+                "actionUs": action_us,
+                "settleUs": settle_us,
+                "captureUs": capture_us,
+                "axDiffUs": ax_diff_us,
+                "totalUs": total_us,
+            }
+        }))
+    }
+}
+
+struct CapturedVisionFrame {
+    frame_base64: String,
+    mime_type: String,
+    width: u32,
+    height: u32,
+    anchor: FrameAnchor,
+}
+
+impl DaemonIpcV2Backend {
+    async fn dispatch_live_action(
+        &self,
+        params: &Value,
+        target_id: &str,
+        session_id: Option<&str>,
+        actor_kind: Option<&str>,
+        resolved_epoch: Option<u32>,
+    ) -> Result<Value, RpcError> {
+        let action_obj = params.get("action").and_then(Value::as_object);
+        let raw_kind = params
+            .get("kind")
+            .and_then(Value::as_str)
+            .or_else(|| action_obj.and_then(|o| o.get("kind").and_then(Value::as_str)))
+            .or_else(|| params.get("action").and_then(Value::as_str))
+            .or_else(|| params.get("op").and_then(Value::as_str))
+            .unwrap_or_else(|| if params.get("text").is_some() { "text" } else { "click" });
+
+        let src = action_obj
+            .map(|o| Value::Object(o.clone()))
+            .unwrap_or_else(|| params.clone());
+
+        if matches!(raw_kind, "text" | "type_text") {
+            let text = src
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| RpcError::invalid_params("text is required for text action"))?
+                .to_owned();
+            return self
+                .input_text(InputTextParams {
+                    target_id: target_id.to_owned(),
+                    session_id: session_id.map(str::to_owned),
+                    actor_kind: actor_kind.map(str::to_owned),
+                    text,
+                })
+                .await;
+        }
+
+        if matches!(raw_kind, "key" | "press" | "press_key" | "hotkey") || src.get("op").is_some() {
+            let op = src
+                .get("op")
+                .and_then(Value::as_str)
+                .unwrap_or(if raw_kind == "hotkey" { "hotkey" } else { "press" })
+                .to_owned();
+            let key = src.get("key").and_then(Value::as_str).map(str::to_owned);
+            let code = src.get("code").and_then(Value::as_str).map(str::to_owned);
+            let repeat = src.get("repeat").and_then(Value::as_bool);
+            let keys = src
+                .get("keys")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+            let modifiers = src
+                .get("modifiers")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default();
+            return self
+                .input_key(InputKeyParams {
+                    target_id: target_id.to_owned(),
+                    session_id: session_id.map(str::to_owned),
+                    actor_kind: actor_kind.map(str::to_owned),
+                    op,
+                    key,
+                    code,
+                    repeat,
+                    keys,
+                    modifiers,
+                })
+                .await;
+        }
+
+        let geometry_epoch = src
+            .get("geometryEpoch")
+            .or_else(|| params.get("geometryEpoch"))
+            .or_else(|| params.get("expectedGeometryEpoch"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .or(resolved_epoch)
+            .unwrap_or_else(|| self.epoch.load(Ordering::Acquire));
+
+        let pointer = InputPointerParams {
+            target_id: target_id.to_owned(),
+            preserve_host_pointer: src
+                .get("preserveHostPointer")
+                .or_else(|| params.get("preserveHostPointer"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            session_id: session_id.map(str::to_owned),
+            actor_id: params.get("actorId").and_then(Value::as_str).map(str::to_owned),
+            actor_kind: actor_kind.map(str::to_owned),
+            geometry_epoch,
+            expected_pid: src.get("expectedPid").and_then(Value::as_i64),
+            expected_width: src.get("expectedWidth").and_then(Value::as_f64),
+            expected_height: src.get("expectedHeight").and_then(Value::as_f64),
+            action: raw_kind.to_owned(),
+            nx: src.get("nx").and_then(Value::as_f64).unwrap_or(0.5),
+            ny: src.get("ny").and_then(Value::as_f64).unwrap_or(0.5),
+            button: src.get("button").and_then(Value::as_str).map(str::to_owned),
+            click_count: src
+                .get("clickCount")
+                .and_then(Value::as_u64)
+                .and_then(|v| u8::try_from(v).ok()),
+            dx: src.get("dx").and_then(Value::as_f64),
+            dy: src.get("dy").and_then(Value::as_f64),
+            to_nx: src.get("toNx").and_then(Value::as_f64),
+            to_ny: src.get("toNy").and_then(Value::as_f64),
+            smooth: src.get("smooth").and_then(Value::as_bool),
+            modifiers: src
+                .get("modifiers")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default(),
+        };
+        self.input_pointer(pointer).await
+    }
+
+    async fn capture_masked_vision_frame(
+        &self,
+        stream_id: Option<&str>,
+        target_id: &str,
+        max_edge: u32,
+        encoding: ScreenshotEncoding,
+    ) -> Result<CapturedVisionFrame, RpcError> {
+        use base64::Engine as _;
+
+        let mime_type = match encoding {
+            ScreenshotEncoding::Png => "image/png".to_owned(),
+            ScreenshotEncoding::Jpeg { .. } => "image/jpeg".to_owned(),
+        };
+
+        // 1. Prefer an already-cached masked frame from the open stream's AiVisionHub
+        //    when it can be directly encoded as an image (RGBA / PNG / JPEG).
+        let stream_hub = match stream_id {
+            Some(sid) => self.stream_engine.ai_vision_hub(sid).await,
+            None => None,
+        };
+        if let Some(ref hub) = stream_hub {
+            if let Some(latest) = hub.latest_frame() {
+                if let Ok((bytes, width, height)) = latest.payload.encode_image(max_edge, encoding) {
+                    return Ok(CapturedVisionFrame {
+                        frame_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+                        mime_type,
+                        width,
+                        height,
+                        anchor: latest.anchor,
+                    });
+                }
+            }
+        }
+
+        // 2. On-demand masked capture (automatically applies BlackoutMasker + capture exclusion).
+        let resolved = self.resolve_target(target_id).await?;
+        let target = resolved.summary;
+        let epoch = target.geometry_epoch.max(self.epoch.load(Ordering::Acquire));
+        let display_id = target.display_id;
+        let blackout = Arc::clone(&self.blackout_masker);
+
+        let captured_img: CapturedImage = {
+            #[cfg(target_os = "macos")]
+            {
+                let wid = target.window_id.and_then(|w| u32::try_from(w).ok());
+                let did = display_id;
+                tokio::task::spawn_blocking(move || -> anyhow::Result<CapturedImage> {
+                    if let Some(window_id) = wid {
+                        ramulus_computer_macos::capture::screenshot_window_image(window_id)
+                    } else if let Some(d) = did {
+                        let (png, _) =
+                            ramulus_computer_macos::capture::screenshot_display_id_bytes_excluding_overlay(d)?;
+                        Ok(CapturedImage::Png(png))
+                    } else {
+                        let (png, _) = ramulus_computer_macos::capture::screenshot_display_bytes_excluding_overlay()?;
+                        Ok(CapturedImage::Png(png))
+                    }
+                })
+                .await
+                .map_err(|e| RpcError::internal(format!("ai.vision.frame task failed: {e}")))?
+                .map_err(|e| RpcError::internal(format!("ai.vision.frame capture failed: {e}")))?
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let res = self
+                    .sdk
+                    .invoke_raw("get_desktop_state", json!({}))
+                    .await
+                    .map_err(|e| RpcError::internal(format!("ai.vision.frame capture failed: {e}")))?;
+                let b64 = res
+                    .pointer("/content/0/data")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::internal("ai.vision.frame: no image returned"))?;
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|e| RpcError::internal(format!("ai.vision.frame decode failed: {e}")))?;
+                CapturedImage::Png(raw)
+            }
+        };
+
+        // Defense-in-depth pixel blackout check for custom rects on non-macOS or fallback paths.
+        let mut rgba_frame = match captured_img {
+            CapturedImage::Rgba(f) => f,
+            CapturedImage::Png(bytes) => {
+                let decoded = image::load_from_memory(&bytes)
+                    .map_err(|e| RpcError::internal(format!("ai.vision.frame image decode failed: {e}")))?
+                    .to_rgba8();
+                RgbaFrame {
+                    width: decoded.width(),
+                    height: decoded.height(),
+                    rgba: decoded.into_raw(),
+                }
+            }
+        };
+        blackout.mask_rgba(
+            &mut rgba_frame.rgba,
+            rgba_frame.width,
+            rgba_frame.height,
+            (rgba_frame.width as usize).saturating_mul(4),
+            &[],
+            display_id,
+        );
+
+        let capture_ts_us = monotonic_now_us();
+        let frame_seq = self.vision_frame_seq.fetch_add(1, Ordering::AcqRel);
+        let anchor = FrameAnchor {
+            frame_seq,
+            capture_ts_us,
+            geometry_epoch: epoch,
+            display_id,
+            cursor_nx: None,
+            cursor_ny: None,
+        };
+
+        // Record into both stream hub (if open) and per-target hub so subsequent
+        // `live.act_and_observe` anchor validation succeeds deterministically.
+        let target_hub = self.target_vision_hub(target_id, display_id, epoch);
+        let shared_pixels = Arc::new(rgba_frame.rgba);
+        let vision_frame = AiVisionFrame {
+            anchor: anchor.clone(),
+            payload: AiVisionFramePayload::Rgba {
+                width: rgba_frame.width,
+                height: rgba_frame.height,
+                pixels: Arc::clone(&shared_pixels),
+            },
+            digest: None,
+            is_heartbeat: false,
+        };
+        target_hub.push_frame(vision_frame.clone(), true);
+        if let Some(hub) = stream_hub {
+            hub.push_frame(vision_frame, true);
+        }
+
+        let (encoded_bytes, width, height) = CapturedImage::Rgba(RgbaFrame {
+            width: rgba_frame.width,
+            height: rgba_frame.height,
+            rgba: Arc::try_unwrap(shared_pixels).unwrap_or_else(|arc| (*arc).clone()),
+        })
+        .encode(max_edge, encoding)
+        .map_err(|e| RpcError::internal(format!("ai.vision.frame encode failed: {e}")))?;
+
+        Ok(CapturedVisionFrame {
+            frame_base64: base64::engine::general_purpose::STANDARD.encode(&encoded_bytes),
+            mime_type,
+            width,
+            height,
+            anchor,
+        })
+    }
+}
+
+fn parse_display_id_value(v: &Value) -> Option<u32> {
+    if let Some(n) = v.as_u64() {
+        return u32::try_from(n).ok();
+    }
+    let s = v.as_str()?.trim();
+    if let Some(rest) = s.strip_prefix("display:") {
+        return rest.parse::<u32>().ok();
+    }
+    s.parse::<u32>().ok()
+}
+
+fn parse_blackout_config(params: &Value) -> Result<BlackoutConfig, RpcError> {
+    let mode_raw = params
+        .get("mode")
+        .or_else(|| params.get("blackoutMode"))
+        .or_else(|| params.get("blackout_mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("exclude_and_mask");
+    let mode = match mode_raw.trim().to_ascii_lowercase().as_str() {
+        "exclude_and_mask" | "excludeandmask" => BlackoutMode::ExcludeAndMask,
+        "mask_only" | "maskonly" => BlackoutMode::MaskOnly,
+        "off" | "disabled" => BlackoutMode::Off,
+        other => {
+            return Err(RpcError::invalid_params(format!(
+                "invalid blackout mode '{other}' (expected exclude_and_mask, mask_only, or off)"
+            )));
+        }
+    };
+
+    let blocked_apps: Vec<String> = params
+        .get("blockedApps")
+        .or_else(|| params.get("blocked_apps"))
+        .or_else(|| params.get("sensitiveAppBlocklist"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut custom_rects = Vec::new();
+    if let Some(arr) = params
+        .get("customRects")
+        .or_else(|| params.get("custom_rects"))
+        .or_else(|| params.get("customRedactedRects"))
+        .and_then(Value::as_array)
+    {
+        for item in arr {
+            let Some(obj) = item.as_object() else { continue };
+            let (x, y, width, height, normalized) = if obj.contains_key("nx") {
+                let (Some(nx), Some(ny), Some(nw), Some(nh)) = (
+                    obj.get("nx").and_then(Value::as_f64),
+                    obj.get("ny").and_then(Value::as_f64),
+                    obj.get("nw").and_then(Value::as_f64),
+                    obj.get("nh").and_then(Value::as_f64),
+                ) else {
+                    continue;
+                };
+                (nx, ny, nw, nh, true)
+            } else {
+                let (Some(x), Some(y), Some(w), Some(h)) = (
+                    obj.get("x").and_then(Value::as_f64),
+                    obj.get("y").and_then(Value::as_f64),
+                    obj.get("width").and_then(Value::as_f64),
+                    obj.get("height").and_then(Value::as_f64),
+                ) else {
+                    continue;
+                };
+                let norm = obj.get("normalized").and_then(Value::as_bool).unwrap_or(false);
+                (x, y, w, h, norm)
+            };
+            let display_id = obj
+                .get("displayId")
+                .or_else(|| obj.get("display_id"))
+                .and_then(parse_display_id_value);
+            let label = obj.get("label").and_then(Value::as_str).map(str::to_owned);
+            custom_rects.push(BlackoutRect {
+                x,
+                y,
+                width,
+                height,
+                display_id,
+                normalized,
+                label,
+            });
+        }
+    }
+
+    Ok(BlackoutConfig {
+        mode,
+        blocked_apps,
+        custom_rects,
+    })
+}
+
+fn parse_live_annotation(raw: &Value, default_epoch: u32) -> Option<LiveAnnotation> {
+    if let Ok(mut ann) = serde_json::from_value::<LiveAnnotation>(raw.clone()) {
+        if ann.geometry_epoch == 0 {
+            ann.geometry_epoch = default_epoch;
+        }
+        return Some(ann);
+    }
+    let obj = raw.as_object()?;
+    let id = obj.get("id").and_then(Value::as_str)?.trim().to_owned();
+    if id.is_empty() {
+        return None;
+    }
+    let kind_str = obj.get("kind").and_then(Value::as_str)?;
+    let kind = match kind_str.trim().to_ascii_lowercase().as_str() {
+        "circle" => LiveAnnotationKind::Circle,
+        "rect" => LiveAnnotationKind::Rect,
+        "arrow" => LiveAnnotationKind::Arrow,
+        "label" => LiveAnnotationKind::Label,
+        "highlight" => LiveAnnotationKind::Highlight,
+        "confirm_ring" | "confirmring" => LiveAnnotationKind::ConfirmRing,
+        _ => return None,
+    };
+    let nx = obj.get("nx").and_then(Value::as_f64)?;
+    let ny = obj.get("ny").and_then(Value::as_f64)?;
+    Some(LiveAnnotation {
+        id,
+        kind,
+        nx,
+        ny,
+        nw: obj.get("nw").and_then(Value::as_f64),
+        nh: obj.get("nh").and_then(Value::as_f64),
+        to_nx: obj.get("toNx").or_else(|| obj.get("to_nx")).and_then(Value::as_f64),
+        to_ny: obj.get("toNy").or_else(|| obj.get("to_ny")).and_then(Value::as_f64),
+        label: obj.get("label").and_then(Value::as_str).map(str::to_owned),
+        color: obj.get("color").and_then(Value::as_str).map(str::to_owned),
+        ttl_ms: obj.get("ttlMs").or_else(|| obj.get("ttl_ms")).and_then(Value::as_u64),
+        confirm_timeout_ms: obj
+            .get("confirmTimeoutMs")
+            .or_else(|| obj.get("confirm_timeout_ms"))
+            .and_then(Value::as_u64),
+        geometry_epoch: obj
+            .get("geometryEpoch")
+            .or_else(|| obj.get("geometry_epoch"))
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(default_epoch),
+    })
+}
+
+fn sync_platform_blackout_config(cfg: BlackoutConfig) {
+    #[cfg(target_os = "macos")]
+    ramulus_computer_macos::stream_source::sync_blackout_config(cfg);
+    #[cfg(target_os = "windows")]
+    ramulus_computer_windows::stream_source::sync_blackout_config(cfg);
+    #[cfg(target_os = "linux")]
+    ramulus_computer_linux::stream_source::sync_blackout_config(cfg);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    let _ = cfg;
+}
+
+fn platform_upsert_annotations(
+    session_id: String,
+    geometry_epoch: u32,
+    items: Vec<LiveAnnotation>,
+    replace: bool,
+) -> usize {
+    #[cfg(target_os = "macos")]
+    {
+        ramulus_computer_macos::cursor::overlay::upsert_annotations(session_id, geometry_epoch, items, replace)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ramulus_computer_windows::overlay::upsert_annotations(session_id, geometry_epoch, items, replace)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        ramulus_computer_linux::overlay::upsert_annotations(session_id, geometry_epoch, items, replace)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (session_id, geometry_epoch, replace);
+        items.len()
+    }
+}
+
+fn platform_clear_annotations(session_id: String, ids: Option<Vec<String>>) -> usize {
+    #[cfg(target_os = "macos")]
+    {
+        ramulus_computer_macos::cursor::overlay::clear_annotations(session_id, ids)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ramulus_computer_windows::overlay::clear_annotations(session_id, ids)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        ramulus_computer_linux::overlay::clear_annotations(session_id, ids)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (session_id, ids);
+        0
+    }
+}
+
+async fn platform_secure_field_preflight(pid: Option<i32>, screen_point: Option<(f64, f64)>) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        tokio::task::spawn_blocking(move || {
+            ramulus_computer_macos::security_prompt::is_secure_text_field_at_or_focused(pid, screen_point)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (pid, screen_point);
+        None
+    }
+}
+
+async fn capture_pruned_ax_tree(target: Option<&TargetSummary>) -> Option<AxNode> {
+    #[cfg(target_os = "macos")]
+    {
+        let pid = target
+            .and_then(|t| t.pid)
+            .and_then(|p| i32::try_from(p).ok())
+            .or_else(ramulus_computer_macos::apps::frontmost_pid)?;
+        let wid = target.and_then(|t| t.window_id).and_then(|w| u32::try_from(w).ok());
+        let viewport = target.map(|t| AxBounds::new(t.bounds.x, t.bounds.y, t.bounds.width, t.bounds.height));
+        tokio::task::spawn_blocking(move || {
+            let walked = ramulus_computer_macos::ax::tree::walk_tree_budgeted(
+                pid,
+                wid,
+                None,
+                12,
+                ramulus_computer_core::walk_budget::WalkBudget::new(250, 256),
+            );
+            // RAII-release retained AXUIElementRef handles after reading fields.
+            let _release_guard = ramulus_computer_macos::ax::snapshot::AxSnapshot::from_nodes(&walked.nodes);
+            let mut root = AxNode {
+                id: Some(format!("pid:{pid}")),
+                role: "AXApplication".to_owned(),
+                bounds: viewport,
+                visible: true,
+                enabled: true,
+                ..AxNode::default()
+            };
+            for node in &walked.nodes {
+                root.children.push(AxNode {
+                    id: node
+                        .identifier
+                        .clone()
+                        .or_else(|| node.element_index.map(|i| format!("el:{i}"))),
+                    role: node.role.clone(),
+                    name: node.title.clone().or_else(|| node.description.clone()),
+                    value: node.value.clone(),
+                    description: node.description.clone(),
+                    bounds: node.frame.map(|[x, y, w, h]| AxBounds::new(x, y, w, h)),
+                    visible: true,
+                    enabled: true,
+                    focused: false,
+                    interactive: node.element_index.is_some() || !node.actions.is_empty(),
+                    ..AxNode::default()
+                });
+            }
+            let cfg = AxPruneConfig {
+                viewport,
+                ..AxPruneConfig::default()
+            };
+            prune_ax_tree(&root, &cfg)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = target;
+        None
     }
 }
 
@@ -3181,6 +4272,7 @@ pub fn build_ipc_v2_hub(sdk: Arc<SdkAdapter>) -> (Arc<StreamEngine>, Arc<IpcV2Se
     backend.spawn_direct_ws_event_bridge(Arc::clone(&server));
     backend.spawn_audit_flush_loop(Arc::clone(&server));
     backend.spawn_relay_event_bridge(Arc::clone(&server));
+    backend.spawn_global_safety_monitor(Arc::clone(&server));
     install_cursor_pose_hook(&server, Arc::clone(&backend.agent_action_hints));
     (stream_engine, server, backend)
 }
@@ -3328,5 +4420,260 @@ mod permissions_status_tests {
         assert!(super::is_window_chrome_point(&bounds, 3000.0, 836.0));
         // Interior content stays background window-targeted.
         assert!(!super::is_window_chrome_point(&bounds, 3000.0, 200.0));
+    }
+
+    #[test]
+    fn parses_blackout_config_in_both_contract_and_host_wire_shapes() {
+        use ramulus_computer_contract::BlackoutMode;
+        use serde_json::json;
+
+        let host_payload = json!({
+            "blackoutMode": "mask_only",
+            "sensitiveAppBlocklist": ["1Password", "Keychain Access"],
+            "customRedactedRects": [{
+                "id": "r1",
+                "displayId": "display:2",
+                "nx": 0.1,
+                "ny": 0.2,
+                "nw": 0.3,
+                "nh": 0.4,
+                "label": "vault"
+            }]
+        });
+        let parsed = super::parse_blackout_config(&host_payload).expect("host payload parses");
+        assert_eq!(parsed.mode, BlackoutMode::MaskOnly);
+        assert_eq!(parsed.blocked_apps, vec!["1Password", "Keychain Access"]);
+        assert_eq!(parsed.custom_rects.len(), 1);
+        assert!(parsed.custom_rects[0].normalized);
+        assert_eq!(parsed.custom_rects[0].display_id, Some(2));
+        assert!((parsed.custom_rects[0].x - 0.1).abs() < 1e-9);
+        assert!((parsed.custom_rects[0].width - 0.3).abs() < 1e-9);
+
+        let contract_payload = json!({
+            "mode": "exclude_and_mask",
+            "blockedApps": ["Bitwarden"],
+            "customRects": [{
+                "x": 10.0,
+                "y": 20.0,
+                "width": 100.0,
+                "height": 50.0,
+                "displayId": 1,
+                "normalized": false
+            }]
+        });
+        let parsed2 = super::parse_blackout_config(&contract_payload).expect("contract payload parses");
+        assert_eq!(parsed2.mode, BlackoutMode::ExcludeAndMask);
+        assert_eq!(parsed2.blocked_apps, vec!["Bitwarden"]);
+        assert!(!parsed2.custom_rects[0].normalized);
+        assert_eq!(parsed2.custom_rects[0].display_id, Some(1));
+    }
+
+    #[tokio::test]
+    async fn live_ipc_rpcs_capabilities_stale_nack_and_safety_notifications_work() {
+        use ramulus_computer_contract::{FrameAnchor, GlobalSafetyEvent};
+        use ramulus_computer_core::ipc_v2::{read_control_frame, serve_control_connection, write_control_frame};
+        use serde_json::{json, Value};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let _runtime_guard = crate::test_runtime_lock().lock().await;
+        let driver =
+            ramulus_computer_runtime::CuaDriver::create_for_host(ramulus_computer_runtime::DriverHostOptions {
+                cursor: ramulus_computer_overlay::CursorConfig {
+                    enabled: false,
+                    ..ramulus_computer_overlay::CursorConfig::default()
+                },
+                host_owns_permission_ux: false,
+                host_bundle_id: None,
+                claude_code_compatibility: false,
+                prepare_desktop_environment: false,
+                register_host_tools: None,
+                authorization_host: None,
+                activity_observer: None,
+            });
+        let sdk = crate::sdk_adapter::SdkAdapter::load(driver).await.expect("SDK adapter");
+        let stream_engine =
+            ramulus_computer_core::stream_engine::StreamEngine::new(super::platform_video_source_factory());
+        let backend = super::DaemonIpcV2Backend::new(sdk, Arc::clone(&stream_engine), vec!["h264".into()]);
+        let server = ramulus_computer_core::ipc_v2::IpcV2Server::new(backend.clone(), Arc::clone(&stream_engine));
+        backend.attach_server(&server);
+
+        let (client_stream, server_stream) = tokio::io::duplex(64 * 1024);
+        let srv_clone = Arc::clone(&server);
+        let conn_task = tokio::spawn(async move {
+            let _ = serve_control_connection(srv_clone, server_stream, Vec::new()).await;
+        });
+        let (mut cr, mut cw) = tokio::io::split(client_stream);
+
+        let send_rpc = |id: u64, method: &str, params: Value| {
+            serde_json::to_vec(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params,
+            }))
+            .unwrap()
+        };
+
+        // 1. daemon.hello exposes all 5 new capability flags
+        write_control_frame(&mut cw, &send_rpc(1, "daemon.hello", json!({})))
+            .await
+            .unwrap();
+        let hello: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        let caps = &hello["result"]["capabilities"];
+        assert_eq!(caps["blackoutZones"], true);
+        assert_eq!(caps["liveAnnotations"], true);
+        assert_eq!(caps["globalKillSwitch"], true);
+        assert_eq!(caps["aiVisionTap"], true);
+        assert_eq!(caps["axPruneV2"], true);
+
+        // 2. privacy.blackout.sync updates masker and returns counts
+        write_control_frame(
+            &mut cw,
+            &send_rpc(
+                2,
+                "privacy.blackout.sync",
+                json!({
+                    "mode": "mask_only",
+                    "blockedApps": ["1Password"],
+                    "customRects": [{ "x": 0.1, "y": 0.1, "width": 0.2, "height": 0.2, "normalized": true }]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        let sync_res: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        assert_eq!(sync_res["result"]["ok"], true);
+        assert_eq!(sync_res["result"]["mode"], "mask_only");
+        assert_eq!(sync_res["result"]["blockedAppsCount"], 1);
+        assert_eq!(sync_res["result"]["customRectsCount"], 1);
+        assert!(backend.blackout_masker().matches_app("1Password"));
+
+        // 3. overlay.annotations.upsert & clear
+        write_control_frame(
+            &mut cw,
+            &send_rpc(
+                3,
+                "overlay.annotations.upsert",
+                json!({
+                    "sessionId": "s-ann",
+                    "geometryEpoch": 7,
+                    "items": [
+                        { "id": "a1", "kind": "circle", "nx": 0.25, "ny": 0.5 },
+                        { "id": "a2", "kind": "confirm_ring", "nx": 0.75, "ny": 0.5, "confirmTimeoutMs": 1500 }
+                    ]
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        let upsert_res: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        assert_eq!(upsert_res["result"]["ok"], true);
+        assert_eq!(upsert_res["result"]["count"], 2);
+        assert_eq!(upsert_res["result"]["geometryEpoch"], 7);
+
+        write_control_frame(
+            &mut cw,
+            &send_rpc(
+                4,
+                "overlay.annotations.clear",
+                json!({ "sessionId": "s-ann", "ids": ["a1"] }),
+            ),
+        )
+        .await
+        .unwrap();
+        let clear_res: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        assert_eq!(clear_res["result"]["ok"], true);
+        assert_eq!(clear_res["result"]["cleared"], 1);
+
+        // 4. live.act_and_observe enforces FrameAnchor and returns explicit stale_frame_nack
+        let hub = backend.target_vision_hub("display:1", Some(1), 5);
+        hub.push_frame(
+            ramulus_computer_core::ai_vision::AiVisionFrame {
+                anchor: FrameAnchor {
+                    frame_seq: 10,
+                    capture_ts_us: ramulus_computer_core::stream_engine::monotonic_now_us(),
+                    geometry_epoch: 5,
+                    display_id: Some(1),
+                    cursor_nx: None,
+                    cursor_ny: None,
+                },
+                payload: ramulus_computer_core::ai_vision::AiVisionFramePayload::Rgba {
+                    width: 4,
+                    height: 4,
+                    pixels: Arc::new(vec![0u8; 4 * 4 * 4]),
+                },
+                digest: None,
+                is_heartbeat: false,
+            },
+            true,
+        );
+        write_control_frame(
+            &mut cw,
+            &send_rpc(
+                5,
+                "live.act_and_observe",
+                json!({
+                    "targetId": "display:1",
+                    "observedFrameSeq": 3,
+                    "expectedGeometryEpoch": 5,
+                    "action": "click",
+                    "nx": 0.5,
+                    "ny": 0.5
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+        let nack_res: Value = serde_json::from_slice(&read_control_frame(&mut cr).await.unwrap().unwrap()).unwrap();
+        assert_eq!(nack_res["error"]["code"], -32009);
+        assert_eq!(nack_res["error"]["data"]["code"], "stale_frame_nack");
+        assert_eq!(nack_res["error"]["data"]["observedFrameSeq"], 3);
+        assert_eq!(nack_res["error"]["data"]["latestFrameSeq"], 10);
+
+        // 5. GlobalSafetyCoordinator Double-Esc fires EmergencyStop and emits
+        //    `safety.global_event` (+ `physical.preempt`)
+        let first_esc = backend
+            .safety_coordinator()
+            .handle_key_down("Escape", 100_000, 0, false);
+        assert!(first_esc.event.is_none());
+        let outcome = backend
+            .safety_coordinator()
+            .handle_key_down("Escape", 200_000, 0, false);
+        assert!(matches!(
+            outcome.event,
+            Some(GlobalSafetyEvent::EmergencyStop { ref trigger, .. }) if trigger == "double_esc"
+        ));
+        super::DaemonIpcV2Backend::emit_safety_outcome_via_server(&server, outcome);
+        let mut saw_global_event = false;
+        let mut saw_preempt = false;
+        for _ in 0..4 {
+            let Ok(Ok(Some(raw))) = tokio::time::timeout(Duration::from_millis(200), read_control_frame(&mut cr)).await
+            else {
+                break;
+            };
+            let msg: Value = serde_json::from_slice(&raw).unwrap();
+            if msg.get("method").and_then(Value::as_str) == Some("safety.global_event") {
+                assert_eq!(msg["params"]["kind"], "emergency_stop");
+                assert_eq!(msg["params"]["trigger"], "double_esc");
+                saw_global_event = true;
+            }
+            if msg.get("method").and_then(Value::as_str) == Some("physical.preempt") {
+                assert_eq!(msg["params"]["kind"], "emergency_stop");
+                saw_preempt = true;
+            }
+            if saw_global_event && saw_preempt {
+                break;
+            }
+        }
+        assert!(saw_global_event, "expected safety.global_event IPC notification");
+        assert!(saw_preempt, "expected physical.preempt IPC notification");
+
+        // Reset global blackout state so other tests stay isolated.
+        super::sync_platform_blackout_config(ramulus_computer_core::blackout::BlackoutConfig::default());
+
+        drop(cw);
+        drop(cr);
+        let _ = tokio::time::timeout(Duration::from_secs(1), conn_task).await;
     }
 }

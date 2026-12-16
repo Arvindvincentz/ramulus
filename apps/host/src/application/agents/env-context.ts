@@ -3,6 +3,7 @@
 import type {
   BrowserSession,
   ComputerSession,
+  ComputerSettings,
   PeerHostSummary,
   Project,
   RamulusEnvContext,
@@ -20,6 +21,7 @@ export interface EnvContextStore {
   peerHosts?(): PeerHostSummary[];
   browserSessions?(): BrowserSession[];
   computerSessions?(): ComputerSession[];
+  computerSettings?(): ComputerSettings;
   workspaceEnvAssetCounts?(
     workspaceId: string,
     repoKey: string | null,
@@ -34,6 +36,7 @@ export interface CollectWorkspaceEnvContextOptions {
   terminals?: readonly TerminalInfo[] | undefined;
   browserReady?: boolean | undefined;
   computerReady?: boolean | undefined;
+  computerLiveReady?: boolean | undefined;
   boundBrowserSessionId?: string | null | undefined;
   boundComputerSessionId?: string | null | undefined;
 }
@@ -114,6 +117,13 @@ export function collectWorkspaceEnvContext(
     ? (allComputers.find((c) => c.id === options.boundComputerSessionId) ?? null)
     : null;
 
+  const resolvedComputerLiveReady =
+    options?.computerLiveReady !== undefined
+      ? options.computerLiveReady
+      : options?.computerReady !== undefined && typeof repo.computerSettings === "function"
+        ? Boolean(options.computerReady && repo.computerSettings().live.enabled)
+        : undefined;
+
   return {
     hostName: hostName?.trim() || null,
     projectName: project && !project.personal ? project.name : null,
@@ -134,6 +144,7 @@ export function collectWorkspaceEnvContext(
     activeComputerCount,
     ...(options?.browserReady !== undefined ? { browserReady: options.browserReady } : {}),
     ...(options?.computerReady !== undefined ? { computerReady: options.computerReady } : {}),
+    ...(resolvedComputerLiveReady !== undefined ? { computerLiveReady: resolvedComputerLiveReady } : {}),
     ...(boundBrowser
       ? {
           boundBrowserSession: {
@@ -151,6 +162,7 @@ export function collectWorkspaceEnvContext(
             targetLabel: boundComputer.target.label,
             targetKind: boundComputer.target.kind,
             displayId: boundComputer.target.displayId,
+            ...(boundComputer.mode ? { mode: boundComputer.mode } : {}),
           },
         }
       : {}),

@@ -12,9 +12,10 @@
 //! - Suppresses Win11 capture borders and system cursor (`SetIsBorderRequired(false)`,
 //!   `SetIsCursorCaptureEnabled(false)`).
 
+use std::borrow::Cow;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 #[cfg(target_os = "windows")]
 use std::time::Duration;
 
@@ -24,10 +25,33 @@ use image::{
     codecs::png::{CompressionType, FilterType, PngEncoder},
     ColorType, ImageEncoder,
 };
+use ramulus_computer_core::blackout::{mask_bgra_in_place, BlackoutConfig, BlackoutMasker};
 #[cfg(target_os = "windows")]
 use ramulus_computer_core::stream_engine::{encode_roi_payload, EncodedUnit, VideoSourceConfig};
 use ramulus_computer_core::stream_engine::{NativeVideoSource, StreamPipelineStats, VideoSourceFactory};
 use ramulus_media_core::{EncodedOpusFrame, OpusAudioEncoder, DEFAULT_OPUS_BITRATE_BPS};
+
+static GLOBAL_BLACKOUT: OnceLock<Arc<BlackoutMasker>> = OnceLock::new();
+
+/// Access the process-wide Windows [`BlackoutMasker`] shared across live video
+/// streaming and lossless screenshot capture.
+pub fn global_blackout_masker() -> &'static Arc<BlackoutMasker> {
+    GLOBAL_BLACKOUT.get_or_init(|| Arc::new(BlackoutMasker::default()))
+}
+
+/// Synchronize the active [`BlackoutConfig`] on Windows capture pipelines.
+pub fn sync_blackout_config(config: BlackoutConfig) {
+    global_blackout_masker().update_config(config);
+}
+
+/// Apply active blackout regions in-place to a packed 4-bpp BGRA frame buffer.
+pub fn mask_bgra_frame_in_place(bgra: &mut [u8], width: u32, height: u32, display_id: Option<u32>) -> usize {
+    let regions = global_blackout_masker().combined_regions(&[], width, height, display_id);
+    if regions.is_empty() {
+        return 0;
+    }
+    mask_bgra_in_place(bgra, width, height, (width as usize).saturating_mul(4), &regions)
+}
 
 /// Portable Windows pipeline telemetry counters (`StreamPipelineStats`).
 #[derive(Default)]
@@ -115,6 +139,16 @@ pub fn bgra_to_png_roi_with_origin(
             expected
         ));
     }
+
+    let regions = global_blackout_masker().combined_regions(&[], width, height, None);
+    let bgra_cow: Cow<'_, [u8]> = if regions.is_empty() {
+        Cow::Borrowed(bgra)
+    } else {
+        let mut owned = bgra[..expected].to_vec();
+        mask_bgra_in_place(&mut owned, width, height, (width as usize).saturating_mul(4), &regions);
+        Cow::Owned(owned)
+    };
+    let bgra = bgra_cow.as_ref();
 
     let (crop_x, crop_y, crop_w, crop_h) = if let Some([nx, ny, nw, nh]) = roi {
         let nx = f64::from(nx).clamp(0.0, 1.0);

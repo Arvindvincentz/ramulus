@@ -85,7 +85,10 @@ describe("BuiltinSkillsPicker", () => {
     const onChange = vi.fn();
     render(<Harness onChangeSpy={onChange} />);
 
-    const trigger = screen.getByRole("button", { name: /Built-in skills: 12 of 12 enabled/i });
+    const total = BUILTIN_GENERAL_SKILL_SLUGS.length;
+    const trigger = screen.getByRole("button", {
+      name: new RegExp(`Built-in skills: ${total} of ${total} enabled`, "i"),
+    });
     fireEvent.click(trigger);
 
     const dialog = await screen.findByRole("dialog");
@@ -100,9 +103,11 @@ describe("BuiltinSkillsPicker", () => {
     expect(onChange).toHaveBeenLastCalledWith({ enabled: true, disabled: ["ramulus-genui"] });
     expect(genuiRow.getAttribute("aria-checked")).toBe("false");
 
-    // Trigger reflects partial count 11/12
+    // Trigger reflects partial count (total-1)/total
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Built-in skills: 11 of 12 enabled/i })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: new RegExp(`Built-in skills: ${total - 1} of ${total} enabled`, "i") }),
+      ).toBeTruthy();
     });
 
     // Save as global default button appears when overriding global default
@@ -117,7 +122,9 @@ describe("BuiltinSkillsPicker", () => {
     fireEvent.click(masterSwitch);
     expect(onChange).toHaveBeenLastCalledWith({ enabled: false, disabled: [] });
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /Built-in skills: 0 of 12 enabled/i })).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: new RegExp(`Built-in skills: 0 of ${total} enabled`, "i") }),
+      ).toBeTruthy();
     });
 
     // Turning one skill ON while master is OFF enables only that skill
@@ -131,7 +138,8 @@ describe("BuiltinSkillsPicker", () => {
 
   it("keeps all toggles off when the draft disables built-in skills", async () => {
     render(<Harness initialPolicy={{ enabled: false, disabled: [] }} />);
-    const chip = screen.getByRole("button", { name: /Built-in skills: 0 of 12 enabled/i });
+    const total = BUILTIN_GENERAL_SKILL_SLUGS.length;
+    const chip = screen.getByRole("button", { name: new RegExp(`Built-in skills: 0 of ${total} enabled`, "i") });
     expect(chip.className).toContain("is-off");
     fireEvent.click(chip);
     const dialog = await screen.findByRole("dialog");

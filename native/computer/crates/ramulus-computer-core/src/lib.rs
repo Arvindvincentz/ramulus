@@ -71,12 +71,15 @@ pub fn parent_liveness_stdin_enabled() -> bool {
 pub mod action_record;
 pub mod action_target;
 pub mod agent_cursor;
+pub mod ai_vision;
 pub mod app_names;
 pub mod authorization;
+pub mod ax_prune;
 pub mod background_input;
 pub mod background_retry;
 pub mod batch_nudge;
 pub mod batch_tools;
+pub mod blackout;
 pub mod blocking;
 pub mod browser;
 pub mod build_info;
@@ -104,6 +107,7 @@ pub mod element_token;
 pub mod expectation;
 pub mod fast_path;
 pub mod ffmpeg_install;
+pub mod global_safety;
 pub mod health_report;
 pub mod history;
 #[cfg(feature = "keyring")]

@@ -199,6 +199,7 @@ describe("Ramulus CLI framework, 4-level help, Pinned Agent Mode & anti-corrupti
       "ramulus-companion-main",
       "ramulus-companion-worker",
       "ramulus-computer",
+      "ramulus-computer-live",
       "ramulus-core",
       "ramulus-genui",
       "ramulus-help",

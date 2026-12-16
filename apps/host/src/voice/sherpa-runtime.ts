@@ -14,10 +14,11 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { SherpaRuntimeStatus, VoiceDownloadMirror } from "@ramulus/core";
 import { resolveExecutablesOnPath } from "../runtime/manager.ts";
+import type { SileroVadBackend } from "./vad.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -100,6 +101,276 @@ export function resolveExtractedRoot(extractDir: string): string {
   return extractDir;
 }
 
+export type OnlineSttModelKind = "zipformer_transducer" | "paraformer";
+
+export interface OnlineSttModelFiles {
+  readonly kind: OnlineSttModelKind;
+  readonly dir: string;
+  readonly modelId: string;
+  readonly encoder: string;
+  readonly decoder: string;
+  readonly joiner: string | null;
+  readonly tokens: string;
+}
+
+export interface SherpaOnlineStreamLike {
+  acceptWaveform(input: { sampleRate: number; samples: Float32Array }): void;
+  inputFinished?(): void;
+  free?(): void;
+}
+
+export interface SherpaOnlineRecognizerLike {
+  createStream(): SherpaOnlineStreamLike;
+  isReady(stream: SherpaOnlineStreamLike): boolean;
+  decode(stream: SherpaOnlineStreamLike): void;
+  getResult(stream: SherpaOnlineStreamLike): { text?: string };
+  isEndpoint?(stream: SherpaOnlineStreamLike): boolean;
+  reset(stream: SherpaOnlineStreamLike): void;
+  free?(): void;
+}
+
+export type SherpaOnlineRecognizerCtor = new (config: Record<string, unknown>) => SherpaOnlineRecognizerLike;
+
+export interface SherpaSileroVadLike {
+  acceptWaveform(samples: Float32Array): void;
+  isDetected(): boolean;
+  reset(): void;
+  clear?(): void;
+  free?(): void;
+}
+
+export type SherpaSileroVadCtor = new (
+  config: Record<string, unknown>,
+  bufferSizeInSeconds: number,
+) => SherpaSileroVadLike;
+
+export interface SherpaNodeAddon {
+  readonly moduleName: string;
+  readonly OnlineRecognizer?: SherpaOnlineRecognizerCtor;
+  readonly Vad?: SherpaSileroVadCtor;
+}
+
+function isDirectory(dirPath: string): boolean {
+  try {
+    return statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function findMatchingFile(dir: string, predicate: (name: string) => boolean): string | null {
+  try {
+    const names = readdirSync(dir).sort();
+    for (const name of names) {
+      if (predicate(name)) {
+        const full = join(dir, name);
+        if (isRegularFile(full)) return full;
+      }
+    }
+  } catch {
+    // ignore unreadable directory
+  }
+  return null;
+}
+
+function inspectOnlineModelDir(dir: string, allowImplicitParaformer: boolean): OnlineSttModelFiles | null {
+  if (!isDirectory(dir)) return null;
+  const dirName = basename(dir);
+  const tokens =
+    findMatchingFile(dir, (name) => name === "tokens.txt") ??
+    findMatchingFile(dir, (name) => name.endsWith("tokens.txt"));
+  if (!tokens) return null;
+
+  const encoder =
+    findMatchingFile(dir, (name) => name.includes("encoder") && name.endsWith(".int8.onnx")) ??
+    findMatchingFile(dir, (name) => name.includes("encoder") && name.endsWith(".onnx"));
+  const decoder =
+    findMatchingFile(dir, (name) => name.includes("decoder") && name.endsWith(".int8.onnx")) ??
+    findMatchingFile(dir, (name) => name.includes("decoder") && name.endsWith(".onnx"));
+  if (!encoder || !decoder) return null;
+
+  const joiner =
+    findMatchingFile(dir, (name) => name.includes("joiner") && name.endsWith(".int8.onnx")) ??
+    findMatchingFile(dir, (name) => name.includes("joiner") && name.endsWith(".onnx"));
+  if (joiner) {
+    return {
+      kind: "zipformer_transducer",
+      dir,
+      modelId: dirName,
+      encoder,
+      decoder,
+      joiner,
+      tokens,
+    };
+  }
+
+  // Avoid mistaking offline Whisper models (which also contain encoder/decoder/tokens) for streaming Paraformer.
+  const looksStreamingParaformer =
+    allowImplicitParaformer || (/(streaming|online|paraformer)/i.test(dirName) && !/whisper/i.test(dirName));
+  if (looksStreamingParaformer) {
+    return {
+      kind: "paraformer",
+      dir,
+      modelId: dirName,
+      encoder,
+      decoder,
+      joiner: null,
+      tokens,
+    };
+  }
+  return null;
+}
+
+/**
+ * Resolves an installed Sherpa-ONNX streaming ASR model (Zipformer transducer or streaming Paraformer)
+ * from `RAMULUS_SHERPA_ONLINE_MODEL_DIR`, `<modelsDir>/streaming/*`, or `<modelsDir>/*`.
+ */
+export function resolveOnlineSttModel(
+  modelsDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): OnlineSttModelFiles | null {
+  const explicit = env.RAMULUS_SHERPA_ONLINE_MODEL_DIR?.trim();
+  if (explicit) {
+    const found = inspectOnlineModelDir(resolve(explicit), true);
+    if (found) return found;
+  }
+
+  const scanRoots = [join(modelsDir, "streaming"), modelsDir];
+  for (const root of scanRoots) {
+    if (!isDirectory(root)) continue;
+    let entries: string[];
+    try {
+      entries = readdirSync(root).sort();
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      if (name.startsWith(".") || name === "_runtime" || name === "tts" || name === "vad" || name === "streaming") {
+        continue;
+      }
+      const candidate = inspectOnlineModelDir(join(root, name), root.endsWith("streaming"));
+      if (candidate) return candidate;
+    }
+  }
+  return null;
+}
+
+/** Resolves an optional local Silero ONNX VAD model file (`silero_vad.onnx`), returning `null` when absent. */
+export function resolveSileroVadModelPath(
+  modelsDir: string,
+  runtimeDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const explicit = env.RAMULUS_SILERO_VAD_MODEL?.trim();
+  if (explicit && isRegularFile(explicit)) return resolve(explicit);
+
+  const candidates = [
+    join(modelsDir, "silero_vad.onnx"),
+    join(modelsDir, "silero_vad.int8.onnx"),
+    join(modelsDir, "vad", "silero_vad.onnx"),
+    join(modelsDir, "vad", "silero_vad.int8.onnx"),
+    ...(runtimeDir ? [join(runtimeDir, "silero_vad.onnx"), join(runtimeDir, "silero_vad.int8.onnx")] : []),
+  ];
+  for (const candidate of candidates) {
+    if (isRegularFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function tryImportOptionalModule(specifier: string): Promise<unknown> {
+  try {
+    return await import(specifier);
+  } catch {
+    return null;
+  }
+}
+
+function extractAddonExports(mod: unknown, moduleName: string): SherpaNodeAddon | null {
+  if (!mod || typeof mod !== "object") return null;
+  const record = mod as Record<string, unknown>;
+  const fallback =
+    record.default && typeof record.default === "object" ? (record.default as Record<string, unknown>) : null;
+  const onlineRecognizerRaw = record.OnlineRecognizer ?? fallback?.OnlineRecognizer;
+  const vadRaw = record.Vad ?? fallback?.Vad;
+  const OnlineRecognizer =
+    typeof onlineRecognizerRaw === "function" ? (onlineRecognizerRaw as SherpaOnlineRecognizerCtor) : undefined;
+  const Vad = typeof vadRaw === "function" ? (vadRaw as SherpaSileroVadCtor) : undefined;
+  if (!OnlineRecognizer && !Vad) return null;
+  return {
+    moduleName,
+    ...(OnlineRecognizer ? { OnlineRecognizer } : {}),
+    ...(Vad ? { Vad } : {}),
+  };
+}
+
+/**
+ * Lazily attempts to load the optional native `sherpa-onnx-node` addon for in-process `OnlineRecognizer` / Silero `Vad`.
+ * Returns `null` cleanly without throwing when not installed.
+ */
+export async function loadSherpaNodeAddon(env: NodeJS.ProcessEnv = process.env): Promise<SherpaNodeAddon | null> {
+  const candidates: string[] = [];
+  const explicit = env.RAMULUS_SHERPA_ONNX_NODE_MODULE?.trim();
+  if (explicit) candidates.push(explicit);
+  candidates.push("sherpa-onnx-node", "sherpa-onnx");
+
+  for (const specifier of candidates) {
+    const loaded = await tryImportOptionalModule(specifier);
+    const extracted = extractAddonExports(loaded, specifier);
+    if (extracted) return extracted;
+  }
+  return null;
+}
+
+/** Builds a `SileroVadBackend` backed by `sherpa-onnx-node`'s `Vad` when both model file and native addon exist. */
+export async function tryCreateSileroVadBackend(options: {
+  modelPath: string | null;
+  sampleRate?: number;
+  threshold?: number;
+  minSilenceDurationSec?: number;
+  minSpeechDurationSec?: number;
+  env?: NodeJS.ProcessEnv;
+  loadAddon?: () => Promise<SherpaNodeAddon | null>;
+}): Promise<SileroVadBackend | null> {
+  if (!options.modelPath || !isRegularFile(options.modelPath)) return null;
+  const addon = options.loadAddon ? await options.loadAddon() : await loadSherpaNodeAddon(options.env);
+  if (!addon?.Vad) return null;
+
+  try {
+    const sampleRate = options.sampleRate ?? 16_000;
+    const vad = new addon.Vad(
+      {
+        sileroVad: {
+          model: options.modelPath,
+          threshold: options.threshold ?? 0.5,
+          minSilenceDuration: options.minSilenceDurationSec ?? 0.55,
+          minSpeechDuration: options.minSpeechDurationSec ?? 0.04,
+          windowSize: 512,
+        },
+        sampleRate,
+        debug: false,
+        numThreads: 1,
+      },
+      30,
+    );
+    return {
+      name: `silero:${basename(options.modelPath)}`,
+      processFrame(samples: Float32Array): number {
+        vad.acceptWaveform(samples);
+        return vad.isDetected() ? 1 : 0;
+      },
+      reset(): void {
+        vad.clear?.();
+        vad.reset();
+      },
+      dispose(): void {
+        vad.free?.();
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface SherpaRuntimeManagerOptions {
   runtimeRoot: string;
   getEnv: () => NodeJS.ProcessEnv;
@@ -107,6 +378,7 @@ export interface SherpaRuntimeManagerOptions {
   platform?: NodeJS.Platform;
   arch?: string;
   extractArchiveFn?: (archivePath: string, destDir: string) => Promise<void>;
+  loadOnlineAddonFn?: () => Promise<SherpaNodeAddon | null>;
 }
 
 export class SherpaRuntimeManager {
@@ -116,10 +388,12 @@ export class SherpaRuntimeManager {
   readonly #platform: NodeJS.Platform;
   readonly #arch: string;
   readonly #extractArchiveFn: (archivePath: string, destDir: string) => Promise<void>;
+  readonly #loadOnlineAddonFn?: () => Promise<SherpaNodeAddon | null>;
   #installing = false;
   #progressPercent = 0;
   #lastError: string | null = null;
   #inFlight: Promise<SherpaRuntimeStatus> | null = null;
+  #cachedAddon: Promise<SherpaNodeAddon | null> | null = null;
 
   constructor(options: SherpaRuntimeManagerOptions) {
     this.#runtimeDir = resolve(options.runtimeRoot, "sherpa-onnx");
@@ -128,6 +402,9 @@ export class SherpaRuntimeManager {
     this.#platform = options.platform ?? process.platform;
     this.#arch = options.arch ?? process.arch;
     this.#extractArchiveFn = options.extractArchiveFn ?? extractTarArchive;
+    if (options.loadOnlineAddonFn) {
+      this.#loadOnlineAddonFn = options.loadOnlineAddonFn;
+    }
   }
 
   get managedDir(): string {
@@ -160,6 +437,37 @@ export class SherpaRuntimeManager {
     const found = resolveExecutablesOnPath("sherpa-onnx-offline-tts", env);
     if (found[0]) return { path: found[0], managed: false };
     return null;
+  }
+
+  resolveOnlineAsrBinary(): { path: string; managed: boolean } | null {
+    const env = this.#getEnv();
+    const explicit = env.RAMULUS_SHERPA_ONNX_ONLINE_BIN?.trim();
+    if (explicit && isRegularFile(explicit)) return { path: explicit, managed: false };
+
+    for (const candidate of ["sherpa-onnx-online", "sherpa-onnx"]) {
+      const managedBin = join(this.#runtimeDir, "bin", exeName(candidate, this.#platform));
+      if (isRegularFile(managedBin)) return { path: managedBin, managed: true };
+    }
+
+    const found = resolveExecutablesOnPath("sherpa-onnx-online", env);
+    if (found[0]) return { path: found[0], managed: false };
+    return null;
+  }
+
+  resolveOnlineModel(modelsDir: string): OnlineSttModelFiles | null {
+    return resolveOnlineSttModel(modelsDir, this.#getEnv());
+  }
+
+  resolveSileroVadModel(modelsDir: string): string | null {
+    return resolveSileroVadModelPath(modelsDir, this.#runtimeDir, this.#getEnv());
+  }
+
+  loadOnlineAddon(): Promise<SherpaNodeAddon | null> {
+    if (this.#loadOnlineAddonFn) return this.#loadOnlineAddonFn();
+    if (!this.#cachedAddon) {
+      this.#cachedAddon = loadSherpaNodeAddon(this.#getEnv());
+    }
+    return this.#cachedAddon;
   }
 
   /** Builds child-process env with shared library search paths for Linux/macOS/Windows when running managed binaries. */

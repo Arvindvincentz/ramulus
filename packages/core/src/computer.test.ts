@@ -15,15 +15,32 @@ import {
   COMPUTER_STREAM_PACKET_CONTROL,
   COMPUTER_STREAM_PACKET_CURSOR_POSE,
   COMPUTER_STREAM_PACKET_MEDIA,
+  ComputerActionObserveResult,
   ComputerAuditEvent,
+  ComputerBlackoutMode,
+  ComputerClickPacing,
   ComputerControlBatchRequest,
   ComputerControlEnvelope,
+  ComputerFrameAnchor,
   ComputerInputAction,
+  ComputerInputResult,
+  ComputerLiveAnnotation,
+  ComputerLiveAnnotationKind,
+  ComputerLiveModeTransferRequest,
+  ComputerLiveOverlayUpsertRequest,
+  ComputerLiveSettings,
+  ComputerLiveSubMode,
+  ComputerLoopTelemetryEntry,
+  ComputerObserveAfterMode,
+  ComputerObserveAfterOptions,
+  ComputerOpenSession,
   ComputerRecordingOptions,
   ComputerRecordingStats,
+  ComputerRedactedRect,
   ComputerRoutes,
   ComputerScope,
   ComputerSession,
+  ComputerSessionMode,
   ComputerSettings,
   ComputerSubscriberTelemetry,
   ComputerTarget,
@@ -508,6 +525,20 @@ describe("computer input, CJK/IME, schemas, and 3-tier settings", () => {
     expect(defaults.cursor.colorMode).toBe("theme_adaptive");
     expect(defaults.cursor.motionStyle).toBe("signature_arc");
     expect(defaults.cursor.captureExclusion).toBe(true);
+    expect(defaults.live).toEqual({
+      enabled: false,
+      defaultSubMode: "guide",
+      clickPacing: "instant",
+      globalEmergencyShortcut: "CommandOrControl+Shift+.",
+      doubleEscEmergencyStop: true,
+      physicalPreemptThresholdPx: 16,
+      blackoutMode: "exclude_and_mask",
+      customRedactedRects: [],
+      allowRealtimeModelDirect: true,
+      voiceBargeIn: true,
+      aiVisionMaxFps: 5,
+      aiVisionMaxEdge: 1024,
+    });
     expect(defaults.advanced.transportLock).toBe("auto");
     expect(defaults.advanced.queueDepth).toBe(2);
     expect(defaults.advanced.idleEncoderReleaseS).toBe(30);
@@ -532,5 +563,342 @@ describe("computer input, CJK/IME, schemas, and 3-tier settings", () => {
     expect(ComputerSettings.safeParse({ safety: { scopeMode: "virtual_display_only" } }).success).toBe(false);
     expect(ComputerScope.safeParse({ virtualDisplayOnly: true }).success).toBe(false);
     expect(ComputerScope.parse({ virtualDisplayOnly: false })).not.toHaveProperty("virtualDisplayOnly");
+  });
+});
+
+describe("computer dual-mode live contracts", () => {
+  it("validates ComputerLiveSettings defaults, partial overrides, and strict bounds", () => {
+    expect(ComputerSessionMode.options).toEqual(["background", "live"]);
+    expect(ComputerLiveSubMode.options).toEqual(["guide", "act"]);
+    expect(ComputerClickPacing.options).toEqual(["instant", "confirm"]);
+    expect(ComputerBlackoutMode.options).toEqual(["exclude_and_mask", "mask_only", "off"]);
+
+    const rect = ComputerRedactedRect.parse({
+      id: "mask-1",
+      displayId: 1,
+      nx: 0.1,
+      ny: 0.2,
+      nw: 0.3,
+      nh: 0.15,
+      label: "Password manager",
+    });
+    expect(rect.displayId).toBe(1);
+    expect(
+      ComputerRedactedRect.parse({ id: "mask-all", displayId: null, nx: 0, ny: 0, nw: 1, nh: 1 }).label,
+    ).toBeUndefined();
+    expect(ComputerRedactedRect.safeParse({ id: "", displayId: null, nx: 0, ny: 0, nw: 0.5, nh: 0.5 }).success).toBe(
+      false,
+    );
+    expect(ComputerRedactedRect.safeParse({ id: "bad", displayId: 1, nx: 1.1, ny: 0, nw: 0.2, nh: 0.2 }).success).toBe(
+      false,
+    );
+
+    const parsed = ComputerSettings.parse({
+      live: {
+        enabled: true,
+        defaultSubMode: "act",
+        clickPacing: "confirm",
+        aiVisionMaxFps: 10,
+        aiVisionMaxEdge: 1280,
+        customRedactedRects: [rect],
+      },
+    });
+    expect(parsed.live.enabled).toBe(true);
+    expect(parsed.live.defaultSubMode).toBe("act");
+    expect(parsed.live.clickPacing).toBe("confirm");
+    expect(parsed.live.globalEmergencyShortcut).toBe("CommandOrControl+Shift+.");
+    expect(parsed.live.doubleEscEmergencyStop).toBe(true);
+    expect(parsed.live.physicalPreemptThresholdPx).toBe(16);
+    expect(parsed.live.blackoutMode).toBe("exclude_and_mask");
+    expect(parsed.live.customRedactedRects).toEqual([rect]);
+    expect(parsed.live.aiVisionMaxFps).toBe(10);
+    expect(parsed.live.aiVisionMaxEdge).toBe(1280);
+
+    // Out-of-bounds live settings fail cleanly
+    expect(ComputerLiveSettings.safeParse({ physicalPreemptThresholdPx: 3 }).success).toBe(false);
+    expect(ComputerLiveSettings.safeParse({ physicalPreemptThresholdPx: 129 }).success).toBe(false);
+    expect(ComputerLiveSettings.safeParse({ aiVisionMaxFps: 0 }).success).toBe(false);
+    expect(ComputerLiveSettings.safeParse({ aiVisionMaxFps: 16 }).success).toBe(false);
+    expect(ComputerLiveSettings.safeParse({ aiVisionMaxEdge: 512 }).success).toBe(false);
+    expect(ComputerLiveSettings.safeParse({ globalEmergencyShortcut: "" }).success).toBe(false);
+    expect(
+      ComputerLiveSettings.safeParse({
+        customRedactedRects: Array.from({ length: 17 }, (_, i) => ({
+          id: `r-${i}`,
+          displayId: 1,
+          nx: 0,
+          ny: 0,
+          nw: 0.1,
+          nh: 0.1,
+        })),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("extends ComputerOpenSession and ComputerSession with backward-compatible live mode and preemption fields", () => {
+    expect(ComputerOpenSession.parse({ targetId: "win:10:20" })).toEqual({ targetId: "win:10:20" });
+    expect(
+      ComputerOpenSession.parse({
+        targetId: "display:1",
+        mode: "live",
+        liveSubMode: "guide",
+        lifecycle: "task",
+      }),
+    ).toEqual({
+      targetId: "display:1",
+      mode: "live",
+      liveSubMode: "guide",
+      lifecycle: "task",
+    });
+    expect(ComputerOpenSession.safeParse({ targetId: "display:1", mode: "foreground" }).success).toBe(false);
+    expect(ComputerOpenSession.safeParse({ targetId: "display:1", extraField: true }).success).toBe(false);
+
+    const target = ComputerTarget.parse({
+      id: "display:1",
+      kind: "display",
+      label: "Built-in Retina Display",
+      detail: null,
+      appName: null,
+      pid: null,
+      windowId: null,
+      displayId: 1,
+      bounds: { x: 0, y: 0, width: 1728, height: 1117 },
+      spaceId: 1,
+      onCurrentSpace: true,
+      backgroundCapable: false,
+      geometryEpoch: 2,
+    });
+
+    const liveSession = ComputerSession.parse({
+      id: "cs_live_1",
+      targetId: target.id,
+      target,
+      workspaceId: "w_1",
+      agentId: "a_1",
+      state: "human_control",
+      controller: { kind: "human", actorId: "human", leaseId: null, expiresAt: null },
+      transport: "local_ws",
+      qualityPreset: "sharp",
+      mode: "live",
+      liveSubMode: "act",
+      preempted: true,
+      preemptReason: "physical_pointer_move",
+      recordingPath: null,
+      handoff: null,
+      createdAt: 1_760_000_000_000,
+      updatedAt: 1_760_000_005_000,
+    });
+    expect(liveSession.mode).toBe("live");
+    expect(liveSession.liveSubMode).toBe("act");
+    expect(liveSession.preempted).toBe(true);
+    expect(liveSession.preemptReason).toBe("physical_pointer_move");
+  });
+
+  it("validates live annotations, overlay upsert requests, and mode transfer requests", () => {
+    expect(ComputerLiveAnnotationKind.options).toEqual([
+      "circle",
+      "rect",
+      "arrow",
+      "label",
+      "highlight",
+      "confirm_ring",
+    ]);
+
+    const arrow = ComputerLiveAnnotation.parse({
+      id: "ann-1",
+      kind: "arrow",
+      nx: 0.2,
+      ny: 0.3,
+      toNx: 0.5,
+      toNy: 0.6,
+      label: "Click Save",
+      color: "#ff7a59",
+      ttlMs: 4000,
+      geometryEpoch: 5,
+    });
+    const confirm = ComputerLiveAnnotation.parse({
+      id: "ann-2",
+      kind: "confirm_ring",
+      nx: 0.5,
+      ny: 0.6,
+      nw: 0.08,
+      nh: 0.08,
+      confirmTimeoutMs: 2500,
+    });
+    expect(arrow.toNx).toBe(0.5);
+    expect(confirm.confirmTimeoutMs).toBe(2500);
+    expect(ComputerLiveAnnotation.safeParse({ id: "bad", kind: "circle", nx: -0.1, ny: 0.5 }).success).toBe(false);
+
+    const upsert = ComputerLiveOverlayUpsertRequest.parse({
+      annotations: [arrow, confirm],
+      replace: true,
+      observedFrameSeq: 120,
+      expectedGeometryEpoch: 5,
+    });
+    expect(upsert.annotations).toHaveLength(2);
+    expect(upsert.observedFrameSeq).toBe(120);
+
+    const transfer = ComputerLiveModeTransferRequest.parse({
+      mode: "background",
+      targetId: "win:101:202",
+      reason: "handoff-bg for long verification",
+    });
+    expect(transfer.mode).toBe("background");
+    expect(ComputerLiveModeTransferRequest.parse({ mode: "live", liveSubMode: "guide" }).liveSubMode).toBe("guide");
+  });
+
+  it("validates observe-after options/results, frame anchors, and loop telemetry entries", () => {
+    expect(ComputerObserveAfterMode.options).toEqual(["none", "ax_diff", "frame", "both"]);
+    expect(ComputerObserveAfterOptions.parse({})).toEqual({ mode: "none" });
+    expect(ComputerObserveAfterOptions.parse({ mode: "both", settleMs: 120, maxEdge: 1024 })).toEqual({
+      mode: "both",
+      settleMs: 120,
+      maxEdge: 1024,
+    });
+    expect(ComputerObserveAfterOptions.safeParse({ mode: "frame", settleMs: -1 }).success).toBe(false);
+
+    const observe = ComputerActionObserveResult.parse({
+      frameSeq: 88,
+      captureTsUs: 1_760_000_000_123_456,
+      geometryEpoch: 4,
+      width: 1024,
+      height: 640,
+      mimeType: "image/jpeg",
+      frameBase64: "AQID",
+      axDiff: { added: 2, removed: 0 },
+      timingsUs: { captureUs: 4100, blackoutUs: 600, encodeUs: 3200 },
+    });
+    expect(observe.timingsUs?.captureUs).toBe(4100);
+    expect(ComputerInputResult.parse({ status: "confirmed", observe }).observe?.frameSeq).toBe(88);
+    expect(ComputerInputResult.parse({ status: "sent" })).toEqual({ status: "sent" });
+
+    const anchor = ComputerFrameAnchor.parse({
+      frameSeq: 88,
+      captureTsUs: 1_760_000_000_123_456,
+      geometryEpoch: 4,
+      displayId: 1,
+      cursorNx: 0.45,
+      cursorNy: 0.52,
+    });
+    expect(anchor.cursorNx).toBe(0.45);
+    expect(ComputerFrameAnchor.safeParse({ ...anchor, frameSeq: -1 }).success).toBe(false);
+
+    const telemetry = ComputerLoopTelemetryEntry.parse({
+      ts: 1_760_000_000_500,
+      sessionId: "cs_live_1",
+      agentId: "a_1",
+      mode: "live",
+      actionKind: "click",
+      outcome: "ok",
+      captureUs: 4000,
+      blackoutUs: 500,
+      encodeUs: 2500,
+      llmTtftMs: 210,
+      llmDecodeMs: 95,
+      safetyWaitMs: 0,
+      ipcDispatchMs: 4,
+      osInjectMs: 6,
+      damageSettledMs: 42,
+      totalStepMs: 364,
+    });
+    expect(telemetry.totalStepMs).toBe(364);
+    expect(ComputerLoopTelemetryEntry.safeParse({ ...telemetry, totalStepMs: -5 }).success).toBe(false);
+  });
+
+  it("supports stale-frame guards on input actions/batches and live control envelope variants", () => {
+    expect(
+      ComputerInputAction.parse({
+        kind: "click",
+        nx: 0.4,
+        ny: 0.6,
+        geometryEpoch: 3,
+        observedFrameSeq: 55,
+        expectedGeometryEpoch: 3,
+      }),
+    ).toMatchObject({ kind: "click", observedFrameSeq: 55, expectedGeometryEpoch: 3 });
+
+    expect(
+      ComputerInputAction.parse({
+        kind: "text",
+        text: "hello",
+        observedFrameSeq: 56,
+        expectedGeometryEpoch: 3,
+      }),
+    ).toMatchObject({ kind: "text", observedFrameSeq: 56 });
+
+    expect(
+      ComputerControlBatchRequest.parse({
+        items: [
+          {
+            seq: 1,
+            leaseId: "l-1",
+            observedFrameSeq: 56,
+            expectedGeometryEpoch: 3,
+            observeAfter: { mode: "frame", settleMs: 80, maxEdge: 1024 },
+            action: { kind: "key_press", key: "Return" },
+          },
+        ],
+      }).items[0]?.observeAfter?.mode,
+    ).toBe("frame");
+
+    expect(
+      ComputerControlEnvelope.parse({
+        type: "input",
+        seq: 15,
+        leaseId: "lease-1",
+        observedFrameSeq: 70,
+        expectedGeometryEpoch: 4,
+        observeAfter: { mode: "ax_diff" },
+        action: { kind: "click", nx: 0.5, ny: 0.5, geometryEpoch: 4 },
+      }),
+    ).toMatchObject({ type: "input", observedFrameSeq: 70 });
+
+    expect(
+      ComputerControlEnvelope.parse({
+        type: "input.result",
+        seq: 15,
+        outcome: { ok: true },
+        observe: { frameSeq: 71, geometryEpoch: 4 },
+      }),
+    ).toMatchObject({ type: "input.result", observe: { frameSeq: 71 } });
+
+    expect(
+      ComputerControlEnvelope.parse({
+        type: "overlay.annotations.upsert",
+        replace: true,
+        annotations: [{ id: "g-1", kind: "highlight", nx: 0.1, ny: 0.1, nw: 0.2, nh: 0.1, ttlMs: 3000 }],
+      }),
+    ).toMatchObject({ type: "overlay.annotations.upsert", replace: true });
+
+    expect(
+      ComputerControlEnvelope.parse({
+        type: "overlay.annotations.clear",
+        ids: ["g-1"],
+        reason: "step_complete",
+      }),
+    ).toMatchObject({ type: "overlay.annotations.clear", ids: ["g-1"] });
+
+    expect(ComputerControlEnvelope.parse({ type: "overlay.annotations.clear" })).toEqual({
+      type: "overlay.annotations.clear",
+    });
+
+    expect(
+      ComputerControlEnvelope.parse({
+        type: "voice.barge_in",
+        ts: 1_760_000_000_999,
+        source: "user_speech",
+        reason: "user interrupted instruction",
+      }),
+    ).toMatchObject({ type: "voice.barge_in", source: "user_speech" });
+
+    expect(
+      ComputerControlEnvelope.parse({
+        type: "session.mode_changed",
+        mode: "live",
+        liveSubMode: "guide",
+        preempted: true,
+        reason: "physical_preempt",
+      }),
+    ).toMatchObject({ type: "session.mode_changed", mode: "live", liveSubMode: "guide", preempted: true });
   });
 });

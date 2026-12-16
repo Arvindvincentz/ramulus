@@ -24,6 +24,7 @@ import {
   type CompanionTriggerRun,
   type CompanionTurn,
   type CompanionWorkerSession,
+  type ComputerLoopTelemetryEntry,
   type ComputerSession,
   type ComputerSettings,
   type ComputerTarget,
@@ -120,6 +121,7 @@ export interface FixtureState {
   browserSessions: BrowserSession[];
   computerSessions: ComputerSession[];
   computerSettings: ComputerSettings;
+  computerLoopTelemetry: ComputerLoopTelemetryEntry[];
   builtinSkills: SkillPackage[];
   companionDefaults: HostCompanionDefaults;
   companions: CompanionInstanceConfig[];
@@ -3265,6 +3267,23 @@ function fixtureBuiltinSkills(): SkillPackage[] {
     },
     {
       kind: "skill",
+      name: "ramulus-computer-live",
+      source: "builtin",
+      version: "1.0.0",
+      digest: digest("2a55e7f30b050019"),
+      description:
+        "Live voice/screen co-presence and desktop guide annotations. Use only when requested or in a computer_live session; default to ramulus-computer for background automation.",
+      domain: "computer",
+      entryMarkdown:
+        "# Ramulus Computer Live\n\nUse live co-presence only when enabled and requested; start in guide mode before act mode and yield immediately on preempt or barge-in.",
+      references: {
+        "live-workflows.md":
+          "# Live Workflows\n\nAnchor every annotation or click to observedFrameSeq and expectedGeometryEpoch, and hand heavy work off to background mode.",
+      },
+      readOnly: true,
+    },
+    {
+      kind: "skill",
       name: "ramulus-browser",
       source: "builtin",
       version: "1.0.0",
@@ -4004,6 +4023,63 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     },
   ];
 
+  const computerLoopTelemetry: ComputerLoopTelemetryEntry[] = [
+    {
+      ts: now - 45_000,
+      sessionId: "cs-fx-1",
+      agentId: "a-scroll",
+      mode: "background",
+      actionKind: "inspect",
+      outcome: "ok",
+      captureUs: 3200,
+      blackoutUs: 800,
+      encodeUs: 4100,
+      llmTtftMs: 210,
+      llmDecodeMs: 95,
+      safetyWaitMs: 0,
+      ipcDispatchMs: 4.5,
+      osInjectMs: 1.8,
+      damageSettledMs: 28,
+      totalStepMs: 348,
+    },
+    {
+      ts: now - 25_000,
+      sessionId: "cs-fx-1",
+      agentId: "a-scroll",
+      mode: "live",
+      actionKind: "annotate",
+      outcome: "ok",
+      captureUs: 2900,
+      blackoutUs: 1100,
+      encodeUs: 3800,
+      llmTtftMs: 185,
+      llmDecodeMs: 80,
+      safetyWaitMs: 0,
+      ipcDispatchMs: 3.2,
+      osInjectMs: 1.2,
+      damageSettledMs: 18,
+      totalStepMs: 295,
+    },
+    {
+      ts: now - 10_000,
+      sessionId: "cs-fx-1",
+      agentId: "a-scroll",
+      mode: "live",
+      actionKind: "click",
+      outcome: "confirmed",
+      captureUs: 3400,
+      blackoutUs: 950,
+      encodeUs: 4300,
+      llmTtftMs: 240,
+      llmDecodeMs: 110,
+      safetyWaitMs: 45,
+      ipcDispatchMs: 5.1,
+      osInjectMs: 3.4,
+      damageSettledMs: 42,
+      totalStepMs: 454,
+    },
+  ];
+
   return {
     host: { id: "local", name: "这台 Mac", kind: "local", status: "online", version: "0.0.0-fixture" },
     executors: executors(now),
@@ -4017,6 +4093,7 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
     browserSessions,
     computerSessions,
     computerSettings: structuredClone(DEFAULT_COMPUTER_SETTINGS),
+    computerLoopTelemetry,
     companionDefaults,
     companions: [primaryCompanion, owlCompanion, otterCompanion],
     primaryCompanionId: primaryCompanion.companionId,

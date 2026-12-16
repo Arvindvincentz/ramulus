@@ -27,6 +27,26 @@ export interface EnginePublishGenuiContext {
   signal: AbortSignal;
 }
 
+export interface DirectComputerHttpRequest {
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  path: string;
+  body?: unknown;
+  headers?: Record<string, string> | undefined;
+  signal: AbortSignal;
+}
+
+export interface DirectComputerHttpResponse {
+  status: number;
+  ok: boolean;
+  bodyText: string;
+  json: unknown;
+}
+
+export interface DirectComputerTransport {
+  request(req: DirectComputerHttpRequest): Promise<DirectComputerHttpResponse>;
+  close?(): Promise<void> | void;
+}
+
 export interface EngineAdapterOptions {
   /** Host-owned data directory where built-in engine sessions are persisted. */
   dataDir: string;
@@ -39,6 +59,8 @@ export interface EngineAdapterOptions {
   onPublishGenui?:
     | ((input: GenuiPublishInput, ctx: EnginePublishGenuiContext) => Promise<GenuiSurfaceMeta>)
     | undefined;
+  /** Optional persistent transport client for the direct `computer_action` tool (bypasses shell/CLI overhead). */
+  directComputerTransport?: DirectComputerTransport | undefined;
   /** Optional custom fetch implementation (used by providers and web tools for deterministic testing). */
   fetch?: typeof globalThis.fetch | undefined;
   /** Optional SSE idle timeout in milliseconds (default 90_000). */

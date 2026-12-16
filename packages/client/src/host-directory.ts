@@ -4119,6 +4119,100 @@ export function createHostDirectoryStore(
             }
           : res;
       },
+      async upsertAnnotations(sessionId, body, signal) {
+        const { target, rawId } = unwrapForEntry(sessionId);
+        return target.upsertAnnotations(rawId, body, signal);
+      },
+      async clearAnnotations(sessionId, ids, signal) {
+        const { target, rawId } = unwrapForEntry(sessionId);
+        return target.clearAnnotations(rawId, ids, signal);
+      },
+      async transferMode(sessionId, req, signal) {
+        const { target, rawId, src } = unwrapForEntry(sessionId);
+        const sess = await target.transferMode(rawId, req, signal);
+        return src ? scopeComputerSession(sess, src) : sess;
+      },
+      async triggerBargeIn(sessionId, reason, signal) {
+        const { target, rawId, src } = unwrapForEntry(sessionId);
+        const res = await target.triggerBargeIn(rawId, reason, signal);
+        return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
+      },
+      async getAiVisionFrame(sessionId, opts, signal) {
+        const { target, rawId } = unwrapForEntry(sessionId);
+        return target.getAiVisionFrame(rawId, opts, signal);
+      },
+      async startLiveLoop(sessionId, req, signal) {
+        const { target, rawId, src } = unwrapForEntry(sessionId);
+        if (!target.startLiveLoop) {
+          throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
+        }
+        const res = await target.startLiveLoop(rawId, req, signal);
+        return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
+      },
+      async stopLiveLoop(sessionId, signal) {
+        const { target, rawId, src } = unwrapForEntry(sessionId);
+        if (!target.stopLiveLoop) {
+          throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
+        }
+        const res = await target.stopLiveLoop(rawId, signal);
+        return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
+      },
+      async getLiveLoopStatus(sessionId, signal) {
+        const { target, rawId, src } = unwrapForEntry(sessionId);
+        if (!target.getLiveLoopStatus) {
+          throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
+        }
+        const res = await target.getLiveLoopStatus(rawId, signal);
+        return src ? { ...res, sessionId: scoped(src, res.sessionId) } : res;
+      },
+      async getLiveCredentials(signal) {
+        if (!raw.getLiveCredentials) {
+          throw new HostRequestError(501, "unsupported", "Live credentials status is not supported by this Host");
+        }
+        return raw.getLiveCredentials(signal);
+      },
+      async updateLiveCredentials(patch, signal) {
+        if (!raw.updateLiveCredentials) {
+          throw new HostRequestError(501, "unsupported", "Updating live credentials is not supported by this Host");
+        }
+        return raw.updateLiveCredentials(patch, signal);
+      },
+      async getLoopTelemetry(opts, signal) {
+        if (opts?.sessionId) {
+          const { target, rawId, src } = unwrapForEntry(opts.sessionId);
+          const res = await target.getLoopTelemetry({ ...opts, sessionId: rawId }, signal);
+          return src
+            ? {
+                ...res,
+                entries: res.entries.map((e) => ({
+                  ...e,
+                  sessionId: scoped(src, e.sessionId),
+                  agentId: e.agentId ? scoped(src, e.agentId) : null,
+                })),
+              }
+            : res;
+        }
+        const res = await raw.getLoopTelemetry(opts, signal);
+        const src = sourceId(entry.store.getState(), entry.binding);
+        return src
+          ? {
+              ...res,
+              entries: res.entries.map((e) => ({
+                ...e,
+                sessionId: scoped(src, e.sessionId),
+                agentId: e.agentId ? scoped(src, e.agentId) : null,
+              })),
+            }
+          : res;
+      },
+      async recordLoopTelemetry(sessionId, telemetryEntry, signal) {
+        const { target, rawId } = unwrapForEntry(sessionId);
+        const rawAgentId =
+          typeof telemetryEntry.agentId === "string" && telemetryEntry.agentId.includes("~")
+            ? route(telemetryEntry.agentId).value
+            : telemetryEntry.agentId;
+        return target.recordLoopTelemetry(rawId, { ...telemetryEntry, sessionId: rawId, agentId: rawAgentId }, signal);
+      },
       getSettings: (signal) => raw.getSettings(signal),
       updateSettings: (settings, signal) => raw.updateSettings(settings, signal),
       connectStream(sessionId, callbacks, streamOpts) {
@@ -4385,6 +4479,108 @@ export function createHostDirectoryStore(
             browserSessionId: scoped(resolved.source, res.browserSessionId),
           }
         : res;
+    },
+    async upsertAnnotations(sessionId, body, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      return resolved.computer.upsertAnnotations(resolved.sessionId, body, signal);
+    },
+    async clearAnnotations(sessionId, ids, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      return resolved.computer.clearAnnotations(resolved.sessionId, ids, signal);
+    },
+    async transferMode(sessionId, req, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      const sess = await resolved.computer.transferMode(resolved.sessionId, req, signal);
+      return resolved.source ? scopeComputerSession(sess, resolved.source) : sess;
+    },
+    async triggerBargeIn(sessionId, reason, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      const res = await resolved.computer.triggerBargeIn(resolved.sessionId, reason, signal);
+      return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
+    },
+    async getAiVisionFrame(sessionId, opts, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      return resolved.computer.getAiVisionFrame(resolved.sessionId, opts, signal);
+    },
+    async startLiveLoop(sessionId, req, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      if (!resolved.computer.startLiveLoop) {
+        throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
+      }
+      const res = await resolved.computer.startLiveLoop(resolved.sessionId, req, signal);
+      return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
+    },
+    async stopLiveLoop(sessionId, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      if (!resolved.computer.stopLiveLoop) {
+        throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
+      }
+      const res = await resolved.computer.stopLiveLoop(resolved.sessionId, signal);
+      return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
+    },
+    async getLiveLoopStatus(sessionId, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      if (!resolved.computer.getLiveLoopStatus) {
+        throw new HostRequestError(501, "unsupported", "Live runner loop is not supported by this Host");
+      }
+      const res = await resolved.computer.getLiveLoopStatus(resolved.sessionId, signal);
+      return resolved.source ? { ...res, sessionId: scoped(resolved.source, res.sessionId) } : res;
+    },
+    async getLiveCredentials(signal) {
+      const comp = primaryEntry().store.client.computer;
+      if (!comp.getLiveCredentials) {
+        throw new HostRequestError(501, "unsupported", "Live credentials status is not supported by this Host");
+      }
+      return comp.getLiveCredentials(signal);
+    },
+    async updateLiveCredentials(patch, signal) {
+      const comp = primaryEntry().store.client.computer;
+      if (!comp.updateLiveCredentials) {
+        throw new HostRequestError(501, "unsupported", "Updating live credentials is not supported by this Host");
+      }
+      return comp.updateLiveCredentials(patch, signal);
+    },
+    async getLoopTelemetry(opts, signal) {
+      if (opts?.sessionId) {
+        const resolved = resolveComputerSession(opts.sessionId);
+        const res = await resolved.computer.getLoopTelemetry({ ...opts, sessionId: resolved.sessionId }, signal);
+        const src = resolved.source;
+        return src
+          ? {
+              ...res,
+              entries: res.entries.map((e) => ({
+                ...e,
+                sessionId: scoped(src, e.sessionId),
+                agentId: e.agentId ? scoped(src, e.agentId) : null,
+              })),
+            }
+          : res;
+      }
+      const primary = primaryEntry();
+      const res = await primary.store.client.computer.getLoopTelemetry(opts, signal);
+      const src = sourceId(primary.store.getState(), primary.binding);
+      return src
+        ? {
+            ...res,
+            entries: res.entries.map((e) => ({
+              ...e,
+              sessionId: scoped(src, e.sessionId),
+              agentId: e.agentId ? scoped(src, e.agentId) : null,
+            })),
+          }
+        : res;
+    },
+    async recordLoopTelemetry(sessionId, telemetryEntry, signal) {
+      const resolved = resolveComputerSession(sessionId);
+      const rawAgentId =
+        typeof telemetryEntry.agentId === "string" && telemetryEntry.agentId.includes("~")
+          ? route(telemetryEntry.agentId).value
+          : telemetryEntry.agentId;
+      return resolved.computer.recordLoopTelemetry(
+        resolved.sessionId,
+        { ...telemetryEntry, sessionId: resolved.sessionId, agentId: rawAgentId },
+        signal,
+      );
     },
     getSettings: (signal) => primaryEntry().store.client.computer.getSettings(signal),
     updateSettings: (settings, signal) => primaryEntry().store.client.computer.updateSettings(settings, signal),

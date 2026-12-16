@@ -2179,3 +2179,230 @@ mod repin_tests {
         assert!(crate::cursor::overlay::take_repin_request());
     }
 }
+
+// ── Input Polish: Double-Space Period Substitution Guard & Pointer Accel Compensation ──
+
+/// Default macOS double-space period-substitution detection window.
+///
+/// macOS System Settings -> Keyboard -> "Add period with double-space"
+/// triggers when two consecutive spacebar events arrive within ~1.2 seconds
+/// after a word character.
+pub const DEFAULT_PERIOD_SUBSTITUTION_WINDOW: std::time::Duration = std::time::Duration::from_millis(1250);
+
+/// Decision returned by [`PeriodSubstitutionGuard::record_char`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceGuardDecision {
+    /// Safe to inject normally without triggering macOS double-space auto-period.
+    Pass,
+    /// A consecutive space arrived inside the auto-period window after a word
+    /// character; caller should emit a clean non-substituted space keycode /
+    /// Unicode injection and reset space cadence.
+    PreventAutoPeriod {
+        /// Recommended minimum cadence break if posting raw space key events.
+        cadence_break: std::time::Duration,
+    },
+}
+
+/// Guards synthetic macOS text/key injection against unwanted double-space
+/// period substitution (`. `) during rapid consecutive space typing.
+#[derive(Debug, Clone)]
+pub struct PeriodSubstitutionGuard {
+    window: std::time::Duration,
+    last_space_at: Option<std::time::Instant>,
+    armed_after_word: bool,
+}
+
+impl Default for PeriodSubstitutionGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PeriodSubstitutionGuard {
+    pub fn new() -> Self {
+        Self::with_window(DEFAULT_PERIOD_SUBSTITUTION_WINDOW)
+    }
+
+    pub fn with_window(window: std::time::Duration) -> Self {
+        Self {
+            window,
+            last_space_at: None,
+            armed_after_word: false,
+        }
+    }
+
+    pub fn window(&self) -> std::time::Duration {
+        self.window
+    }
+
+    /// Clear tracked space cadence (e.g. after focus change or explicit reset).
+    pub fn reset(&mut self) {
+        self.last_space_at = None;
+        self.armed_after_word = false;
+    }
+
+    /// Whether a space injected at `now` would trigger macOS double-space
+    /// period substitution.
+    pub fn would_trigger_auto_period(&self, now: std::time::Instant) -> bool {
+        if !self.armed_after_word {
+            return false;
+        }
+        self.last_space_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) <= self.window)
+    }
+
+    /// Record an outgoing character at monotonic timestamp `now` and report
+    /// whether double-space period-substitution protection is required.
+    pub fn record_char(&mut self, ch: char, now: std::time::Instant) -> SpaceGuardDecision {
+        if ch == ' ' {
+            if self.would_trigger_auto_period(now) {
+                // Reset cadence after guarding so a 3rd space in an indentation
+                // run doesn't leave stale armed state behind.
+                self.armed_after_word = false;
+                self.last_space_at = Some(now);
+                return SpaceGuardDecision::PreventAutoPeriod {
+                    cadence_break: std::time::Duration::from_millis(12),
+                };
+            }
+            self.last_space_at = Some(now);
+            return SpaceGuardDecision::Pass;
+        }
+
+        // Any alphanumeric / word character arms auto-period for a subsequent
+        // double-space; punctuation/control resets it.
+        self.last_space_at = None;
+        self.armed_after_word = ch.is_alphanumeric();
+        SpaceGuardDecision::Pass
+    }
+}
+
+/// Compensate a synthetic relative pointer delta `(dx, dy)` for macOS pointer
+/// acceleration / sensitivity gain `accel_scale`.
+///
+/// - `accel_scale == 1.0` returns `(dx, dy)` unchanged.
+/// - `accel_scale > 1.0` scales the outgoing relative delta down (`delta / scale`)
+///   so after macOS applies pointer acceleration the physical cursor displacement
+///   matches the requested `(dx, dy)`.
+/// - Non-finite inputs return `(0.0, 0.0)`, and `accel_scale` is clamped to
+///   `[0.1, 16.0]` to avoid division blowups.
+pub fn compensate_relative_pointer_delta(dx: f64, dy: f64, accel_scale: f64) -> (f64, f64) {
+    if !dx.is_finite() || !dy.is_finite() {
+        return (0.0, 0.0);
+    }
+    let gain = if accel_scale.is_finite() {
+        accel_scale.clamp(0.1, 16.0)
+    } else {
+        1.0
+    };
+    (dx / gain, dy / gain)
+}
+
+/// Non-linear inverse velocity-curve compensation helper for relative pointer
+/// motion where macOS accelerates high-speed bursts (`gain = base * speed^(exp - 1)`).
+pub fn compensate_relative_pointer_delta_curved(dx: f64, dy: f64, base_gain: f64, curve_exponent: f64) -> (f64, f64) {
+    if !dx.is_finite() || !dy.is_finite() {
+        return (0.0, 0.0);
+    }
+    let mag = dx.hypot(dy);
+    if mag <= f64::EPSILON {
+        return (0.0, 0.0);
+    }
+    let base = if base_gain.is_finite() {
+        base_gain.clamp(0.1, 16.0)
+    } else {
+        1.0
+    };
+    let exp = if curve_exponent.is_finite() {
+        curve_exponent.clamp(1.0, 3.0)
+    } else {
+        1.0
+    };
+    let linear_mag = mag / base;
+    let compensated_mag = if (exp - 1.0).abs() < 1e-9 || linear_mag <= 1.0 {
+        linear_mag
+    } else {
+        linear_mag.powf(1.0 / exp)
+    };
+    let ratio = compensated_mag / mag;
+    (dx * ratio, dy * ratio)
+}
+
+#[cfg(test)]
+mod input_polish_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn period_substitution_guard_detects_rapid_double_space_after_word() {
+        let mut guard = PeriodSubstitutionGuard::with_window(Duration::from_millis(1200));
+        let t0 = Instant::now();
+
+        assert_eq!(guard.record_char('h', t0), SpaceGuardDecision::Pass);
+        assert_eq!(
+            guard.record_char('i', t0 + Duration::from_millis(10)),
+            SpaceGuardDecision::Pass
+        );
+        // First space after word passes normally.
+        assert_eq!(
+            guard.record_char(' ', t0 + Duration::from_millis(20)),
+            SpaceGuardDecision::Pass
+        );
+        // Second space within window triggers PreventAutoPeriod.
+        assert!(matches!(
+            guard.record_char(' ', t0 + Duration::from_millis(50)),
+            SpaceGuardDecision::PreventAutoPeriod { .. }
+        ));
+        // Third space after cadence reset passes cleanly.
+        assert_eq!(
+            guard.record_char(' ', t0 + Duration::from_millis(80)),
+            SpaceGuardDecision::Pass
+        );
+    }
+
+    #[test]
+    fn period_substitution_guard_ignores_leading_indent_and_slow_spaces() {
+        let mut guard = PeriodSubstitutionGuard::with_window(Duration::from_millis(500));
+        let t0 = Instant::now();
+
+        // Leading indentation spaces (not preceded by a word) never trigger auto-period.
+        assert_eq!(guard.record_char(' ', t0), SpaceGuardDecision::Pass);
+        assert_eq!(
+            guard.record_char(' ', t0 + Duration::from_millis(10)),
+            SpaceGuardDecision::Pass
+        );
+
+        // Word + slow double space beyond window does not trigger.
+        assert_eq!(
+            guard.record_char('a', t0 + Duration::from_millis(20)),
+            SpaceGuardDecision::Pass
+        );
+        assert_eq!(
+            guard.record_char(' ', t0 + Duration::from_millis(30)),
+            SpaceGuardDecision::Pass
+        );
+        assert_eq!(
+            guard.record_char(' ', t0 + Duration::from_millis(700)),
+            SpaceGuardDecision::Pass
+        );
+    }
+
+    #[test]
+    fn compensate_relative_pointer_delta_scales_and_guards_non_finite() {
+        assert_eq!(compensate_relative_pointer_delta(20.0, -10.0, 1.0), (20.0, -10.0));
+        let (cx, cy) = compensate_relative_pointer_delta(20.0, -10.0, 2.0);
+        assert!((cx - 10.0).abs() < 1e-9);
+        assert!((cy + 5.0).abs() < 1e-9);
+
+        // Non-finite delta -> zeroed safely; extreme scale -> clamped safely.
+        assert_eq!(compensate_relative_pointer_delta(f64::NAN, 5.0, 2.0), (0.0, 0.0));
+        assert_eq!(compensate_relative_pointer_delta(5.0, f64::INFINITY, 2.0), (0.0, 0.0));
+        let (clamped_x, _) = compensate_relative_pointer_delta(10.0, 0.0, 0.0);
+        assert!((clamped_x - 100.0).abs() < 1e-9);
+
+        // Curved compensation compresses fast deltas while preserving direction.
+        let (fx, fy) = compensate_relative_pointer_delta_curved(30.0, 40.0, 1.0, 2.0);
+        let mag = fx.hypot(fy);
+        assert!((mag - 50.0_f64.sqrt()).abs() < 1e-6);
+        assert!((fx / fy - 0.75).abs() < 1e-6);
+    }
+}
