@@ -208,4 +208,27 @@ describe("Terminals idempotent resize and ref-counted backpressure", () => {
       await terminals.closeAll();
     }
   });
+
+  it.skipIf(process.platform === "win32")(
+    "escalates close() to SIGKILL on POSIX when a PTY ignores SIGHUP",
+    async () => {
+      const terminals = new Terminals();
+      try {
+        const info = await terminals.create("w-1", process.cwd(), { cols: 80, rows: 24 });
+        const pty = terminals.get(info.id)!.pty!;
+        const realKill = pty.kill.bind(pty);
+        const signals: Array<string | undefined> = [];
+        vi.spyOn(pty, "kill").mockImplementation((signal?: string) => {
+          signals.push(signal);
+          // Drop the initial default SIGHUP to simulate an initializing/trapping shell.
+          if (!signal || signal === "SIGHUP") return;
+          realKill(signal);
+        });
+        await terminals.closeAll();
+        expect(signals).toEqual([undefined, "SIGKILL"]);
+      } finally {
+        await terminals.closeAll();
+      }
+    },
+  );
 });

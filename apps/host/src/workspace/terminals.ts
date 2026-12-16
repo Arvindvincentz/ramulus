@@ -36,6 +36,7 @@ const OSC_TAIL_LIMIT = 512;
 const METADATA_DEBOUNCE_MS = 200;
 const OUTPUT_COALESCE_MS = 4;
 const OUTPUT_COALESCE_MAX_CHARS = 16 * 1024;
+const PTY_CLOSE_KILL_GRACE_MS = 1_500;
 
 export class TerminalUnavailableError extends Error {}
 
@@ -1292,12 +1293,28 @@ export class Terminals {
     if (t.heldByHolder) {
       this.holderClient?.closeTerminal(id);
     } else if (t.pty) {
+      const pty = t.pty;
       this.closing.add(t);
       try {
-        t.pty.kill();
+        pty.kill();
       } catch (err) {
         this.closing.delete(t);
         throw err;
+      }
+      if (process.platform !== "win32") {
+        // node-pty's default kill() sends SIGHUP only, which an initializing or
+        // signal-trapping POSIX shell (for example bash -l right after Ctrl-C) can
+        // ignore or delay. Escalate to SIGKILL so closeAll() cannot hang indefinitely.
+        const killTimer = setTimeout(() => {
+          if (t.pty !== pty) return;
+          try {
+            pty.kill("SIGKILL");
+          } catch {
+            // Ignore kill error on already-exited PTY.
+          }
+        }, PTY_CLOSE_KILL_GRACE_MS);
+        killTimer.unref?.();
+        void t.exited.finally(() => clearTimeout(killTimer));
       }
     }
     this.terms.delete(id);
