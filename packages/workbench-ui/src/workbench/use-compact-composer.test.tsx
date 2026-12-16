@@ -73,6 +73,7 @@ function Harness({
           data-expanded={expanded ? "true" : "false"}
         >
           <input data-testid="editor" />
+          <button type="button" data-testid="shortcut" data-composer-rest-action="" />
         </div>
       </div>
     </div>
@@ -128,6 +129,19 @@ describe("useCompactComposer responsive sizing", () => {
     editor.scrollTop = 0;
     triggerResize();
     expect(editor.scrollTop).toBe(0);
+  });
+
+  it("keeps a resting shortcut reachable while its picker is open", () => {
+    const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+    const composer = getByTestId("composer");
+    const shortcut = getByTestId("shortcut");
+    shortcut.setAttribute("aria-expanded", "true");
+    act(() => shortcut.focus());
+    expect(composer.dataset.expanded).toBe("false");
+    expect(document.activeElement).toBe(shortcut);
+    shortcut.removeAttribute("aria-expanded");
+    act(() => getByTestId("editor").focus());
+    expect(composer.dataset.expanded).toBe("true");
   });
 
   it("collapses narrow fine-pointer windows even when shell tier is mobile", () => {
@@ -480,6 +494,59 @@ describe("useCompactComposer responsive sizing", () => {
       expect(composer.dataset.expanded).toBe("true");
     } finally {
       act(() => dispatchNativeKeyboardEvent({ height: 0, durationMs: 0, phase: "closed" }));
+    }
+  });
+
+  it.each([false, true])("reuses only unchanged phone rows on timed dismissal (resized: %s)", (resized) => {
+    vi.useFakeTimers();
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
+    const animations: { startTime: number | null; onfinish?: () => void }[] = [];
+    const animate = () => {
+      const animation = { startTime: null, timeline: document.timeline, cancel: vi.fn() };
+      animations.push(animation);
+      return animation;
+    };
+    Object.defineProperty(Element.prototype, "animate", { configurable: true, value: animate });
+    try {
+      const { getByTestId } = render(<Harness tier="mobile" alwaysCompact />);
+      const field = getByTestId("editor");
+      field.className = "composer-editor";
+      const box = getByTestId("composer");
+      const parent = box.parentElement!;
+      parent.classList.add("dock");
+      parent.dataset.phoneTalk = "true";
+      box.style.cssText = "--motion-sheet: .3s; --motion-sheet-exit: .22s;";
+      const surface = document.createElement("span");
+      surface.className = "composer-surface";
+      box.prepend(surface);
+      let foldedReads = 0;
+      let width = 380;
+      surface.getBoundingClientRect = () => {
+        const expanded = box.dataset.expanded === "true" || box.dataset.morphing;
+        if (!expanded) foldedReads++;
+        const height = expanded ? 102 : 52;
+        // Android can report slightly different fractional coordinates for
+        // the same dock edge when the taller editor closes with the IME.
+        return new DOMRect(0, (expanded ? 800.00002 : 800) - height, width, height);
+      };
+      act(() => field.focus());
+      animations[0]?.onfinish?.();
+      animations.length = 0;
+      act(() => dispatchNativeKeyboardEvent({ height: 320, phase: "open", durationMs: 0 }));
+      if (resized) width = 340;
+      foldedReads = 0;
+      act(() => dispatchNativeKeyboardEvent({ height: 0, phase: "closing", targetHeight: 0, durationMs: 270 }));
+      expect(foldedReads).toBe(resized ? 1 : 0);
+      expect(animations.length).toBeGreaterThan(1);
+      expect(animations.every((animation) => animation.startTime === performance.now())).toBe(true);
+      animations[0]?.onfinish?.();
+      expect(box.dataset.morphing).toBeUndefined();
+      expect(box.dataset.expanded).toBe("false");
+    } finally {
+      act(() => dispatchNativeKeyboardEvent({ height: 0, durationMs: 0, phase: "closed" }));
+      if (original) Object.defineProperty(Element.prototype, "animate", original);
+      else Reflect.deleteProperty(Element.prototype, "animate");
+      vi.useRealTimers();
     }
   });
 

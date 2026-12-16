@@ -113,6 +113,12 @@ Agent permission preferences are stored in Host SQLite and projected through sna
 
 Encrypted backups save Agent permission settings, Host preferences, usage settings, portable Library settings and entries, and eligible Skill assets. Each Host processes one archive at a time and allows one operation to wait, including scheduled exports. Additional requests receive HTTP 429 with code `backup_busy` and can be retried after an active operation finishes.
 
+## Companion conversations
+
+Companion sends use the running native turn for steering only after it accepts a chat or CLI prompt and while it is still receiving events. A follow-up arriving during setup, background work or teardown enters the regular queue. Cancelling a quiet session releases its slot after teardown without waiting for a new event. A post-turn skill inventory refresh can finish in the background. Its result is discarded if the session was replaced, reused or closed.
+
+Cancelling during startup releases the queue slot and closes any late native session. Ordinary progress updates retain their message IDs for turn history. They leave the final chat or CLI reply pending so the existing post-tool fallback can deliver it.
+
 ## History and full-stack search
 
 The session list selects authorized keys and computes facet counts in SQLite. It loads previews, diffs and usage details for the requested page. A database write, a change of scope or filters, or a rolling time-window boundary invalidates reusable facet counts.

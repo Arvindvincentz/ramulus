@@ -150,8 +150,10 @@ import {
   resolveCompanionFromList,
   sameCompanionRef,
   toCompanionRef,
+  useCompanionPhase,
   useCompanionSlice,
 } from "./companion-ref.ts";
+import { foregroundCompanionTurn } from "./display-status.ts";
 
 export {
   computeCompanionPose,
@@ -235,6 +237,7 @@ export interface CompanionSummaryView {
   species: ReturnType<typeof getCompanionSpecies>;
   colorway: ReturnType<typeof getCompanionColorway>;
   pose: CompanionPoseState;
+  phase: CompanionStreamPhase | null;
   activeWorkerCount: number;
   activeDelegationCount: number;
   unreadCount: number;
@@ -279,27 +282,7 @@ export function useCompanionSummary(targetRef?: CompanionRef | null): CompanionS
   const config = useCompanionSlice(effectiveCompanionId, (s) =>
     effectiveCompanionId ? (s.companionConfigs?.[effectiveCompanionId] ?? null) : null,
   );
-  const phase = useCompanionSlice(effectiveCompanionId, (s) =>
-    effectiveCompanionId ? (s.companionPhases?.[effectiveCompanionId] ?? null) : null,
-  );
-  const turns = useCompanionSlice(effectiveCompanionId, (s) =>
-    effectiveCompanionId ? (s.companionTurns?.[effectiveCompanionId] ?? EMPTY_TURNS) : EMPTY_TURNS,
-  );
-  const activeTurn = useMemo(
-    () => turns.find((item) => item.status === "running" || item.status === "queued") ?? null,
-    [turns],
-  );
-  const livePhase: CompanionStreamPhase | null = useMemo(() => {
-    if (phase) return phase;
-    if (!effectiveCompanionId || !activeTurn) return null;
-    return {
-      type: "companion.phase",
-      companionId: effectiveCompanionId,
-      turnId: activeTurn.turnId,
-      phase: activeTurn.status === "queued" ? "queued" : "thinking",
-      startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
-    };
-  }, [activeTurn, effectiveCompanionId, phase]);
+  const livePhase = useCompanionPhase(effectiveCompanionId);
 
   return useMemo(() => {
     const appearance = effectiveCompanion?.appearance ?? DEFAULT_COMPANION_APPEARANCE;
@@ -348,6 +331,7 @@ export function useCompanionSummary(targetRef?: CompanionRef | null): CompanionS
       species,
       colorway,
       pose,
+      phase: livePhase,
       activeWorkerCount: effectiveCompanion?.activeWorkerCount ?? 0,
       activeDelegationCount: effectiveCompanion?.activeDelegationCount ?? 0,
       unreadCount: effectiveCompanion?.unreadCount ?? 0,
@@ -619,18 +603,6 @@ export function useCompanionStream(
     ),
   );
 
-  const phase: CompanionStreamPhase | null = useSyncExternalStore(
-    subscribe,
-    useCallback(
-      () => (companionId ? (hostStore.getState().companionPhases?.[companionId] ?? null) : null),
-      [hostStore, companionId],
-    ),
-    useCallback(
-      () => (companionId ? (hostStore.getState().companionPhases?.[companionId] ?? null) : null),
-      [hostStore, companionId],
-    ),
-  );
-
   const outbox: readonly CompanionOutboxItem[] = useSyncExternalStore(
     subscribe,
     useCallback(
@@ -795,9 +767,7 @@ export function useCompanionStream(
           transportUnknown: false,
         };
       const resolvedTurnId =
-        turnId ??
-        hostStore.getState().companionTurns?.[companionId]?.find((t) => t.status === "running" || t.status === "queued")
-          ?.turnId;
+        turnId ?? foregroundCompanionTurn(hostStore.getState().companionTurns?.[companionId] ?? EMPTY_TURNS)?.turnId;
       if (!resolvedTurnId)
         return { receipt: null, error: companionLocalMsg("companion.err.noActiveTurn"), transportUnknown: false };
       return runCommand(hostStore, "companion.turn.cancel", {
@@ -906,7 +876,6 @@ export function useCompanionStream(
     reload,
     scrollAnchorSeq,
     setScrollAnchorSeq,
-    phase,
     outbox,
     draft,
     setDraft,
@@ -1153,7 +1122,11 @@ export function useCompanionWorkers(companionId: string | null | undefined) {
 
   const refresh = useCallback(async () => {
     if (!companionId) return [];
-    return (await hostStore.loadCompanionWorkers?.(companionId)) ?? [];
+    return (
+      (await runDedupedLoad(hostStore, `workers:${companionId}`, 0, async () =>
+        hostStore.loadCompanionWorkers?.(companionId),
+      )) ?? []
+    );
   }, [hostStore, companionId]);
 
   useEffect(() => {
@@ -1248,7 +1221,11 @@ export function useCompanionDelegations(companionId: string | null | undefined) 
 
   const refresh = useCallback(async () => {
     if (!companionId) return [];
-    return (await hostStore.loadCompanionDelegations?.(companionId)) ?? [];
+    return (
+      (await runDedupedLoad(hostStore, `delegations:${companionId}`, 0, async () =>
+        hostStore.loadCompanionDelegations?.(companionId),
+      )) ?? []
+    );
   }, [hostStore, companionId]);
 
   const refreshTargets = useCallback(async () => {
@@ -1363,7 +1340,7 @@ export function useCompanionTurns(companionId: string | null | undefined, limit 
     void refresh();
   }, [companionId, refresh, tabHidden]);
 
-  const activeTurn = useMemo(() => turns.find((t) => t.status === "running" || t.status === "queued") ?? null, [turns]);
+  const activeTurn = useMemo(() => foregroundCompanionTurn(turns), [turns]);
 
   const cancelTurn = useCallback(
     async (turnId?: string) => {
@@ -1373,12 +1350,12 @@ export function useCompanionTurns(companionId: string | null | undefined, limit 
           error: companionLocalMsg("companion.err.noCompanionSelected"),
           transportUnknown: false,
         };
-      const resolvedTurnId = turnId ?? turns.find((t) => t.status === "running" || t.status === "queued")?.turnId;
+      const resolvedTurnId = turnId ?? activeTurn?.turnId;
       if (!resolvedTurnId)
         return { receipt: null, error: companionLocalMsg("companion.err.noActiveTurn"), transportUnknown: false };
       return runCommand(hostStore, "companion.turn.cancel", { companionId, turnId: resolvedTurnId });
     },
-    [hostStore, companionId, turns],
+    [hostStore, companionId, activeTurn],
   );
 
   return { turns, activeTurn, refresh, cancelTurn };
@@ -2200,18 +2177,32 @@ export function useCompanionVoice(config?: CompanionInstanceConfig | null, defau
     [api.overlays, hostStore, t, voiceId],
   );
 
-  return {
-    sttEnabled,
-    ttsEnabled,
-    autoReadReplies,
-    voiceId,
-    inQuietHours,
-    transcribing,
-    speakingMessageId,
-    transcribe,
-    speak,
-    stopSpeaking,
-  };
+  return useMemo(
+    () => ({
+      sttEnabled,
+      ttsEnabled,
+      autoReadReplies,
+      voiceId,
+      inQuietHours,
+      transcribing,
+      speakingMessageId,
+      transcribe,
+      speak,
+      stopSpeaking,
+    }),
+    [
+      sttEnabled,
+      ttsEnabled,
+      autoReadReplies,
+      voiceId,
+      inQuietHours,
+      transcribing,
+      speakingMessageId,
+      transcribe,
+      speak,
+      stopSpeaking,
+    ],
+  );
 }
 
 /** Comprehensive v2.0 Companion command actions for Views, Onboarding, Switcher, Settings & Wizards. */
@@ -2308,7 +2299,7 @@ export function useCompanionActions() {
         path,
         ...(opts?.line !== undefined ? { line: opts.line } : {}),
         ...(opts?.endLine !== undefined ? { endLine: opts.endLine } : {}),
-        beside: opts?.beside ?? true,
+        beside: opts?.beside ?? false,
       });
     },
     [api, resolveActiveCompanionId],
@@ -2327,14 +2318,14 @@ export function useCompanionActions() {
   /** Opens the Companion right sidebar on a tab (docked or as a sheet, per layout tier). */
   const openPanel = useCallback((tab: CompanionPanelTab) => api.setRtab(tab), [api]);
 
-  /** Opens a turn's full trace inspector in a split Companion Stage tab; `null` clears peek state. */
+  /** Open the trace in the current pane. Keep explicitly created splits intact. */
   const peekRun = useCallback(
     (companionPeekRunId: string | null, companionId?: string | null) => {
       api.ui.getState().set(() => ({ companionPeekRunId }));
       if (companionPeekRunId) {
         const targetCompanionId = resolveActiveCompanionId(companionId);
         if (targetCompanionId) {
-          api.openTab(companionTurnKey(targetCompanionId, companionPeekRunId), { dest: "companion", beside: true });
+          api.openTab(companionTurnKey(targetCompanionId, companionPeekRunId), { dest: "companion" });
         }
       }
     },

@@ -161,6 +161,6 @@ export function openCompanionViewTab(
   }));
   api.openTab(key, {
     dest: "companion",
-    ...(opts?.paneId ? { paneId: opts.paneId } : view === "talk" ? {} : { beside: opts?.beside ?? true }),
+    ...(opts?.paneId ? { paneId: opts.paneId } : opts?.beside ? { beside: opts.beside } : {}),
   });
 }

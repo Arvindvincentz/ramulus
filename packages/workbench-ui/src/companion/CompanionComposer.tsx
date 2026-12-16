@@ -15,12 +15,12 @@ import type {
   PermissionMode,
   Workspace,
 } from "@ramulus/core";
-import { rawExecutorKey, unscopeIdentifier } from "@ramulus/core";
+import { DEFAULT_COMPANION_PERMISSION_MODE, rawExecutorKey, unscopeIdentifier } from "@ramulus/core";
 import { type DragEvent, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostTree } from "../host.tsx";
 import { type T, useT } from "../i18n.tsx";
-import { FileIcon, Icon } from "../icons.tsx";
+import { ExecMark, FileIcon, Icon } from "../icons.tsx";
 import { confirmHostFullAccess, permissionHostKey } from "../model/host-permission-settings.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic, useDeviceEnvironment } from "../shell/environment.ts";
@@ -28,18 +28,18 @@ import { findExecutorByRawKey } from "../state/composer-memory.ts";
 import type { DraftMaterial } from "../state/draft-store.ts";
 import { resolveShortcutEvent } from "../state/shortcuts.ts";
 import { newId, useShortcutChord, useUi } from "../state/ui-store.ts";
-import { ExecChip } from "../workbench/AgentPicker.tsx";
+import { type AgentPickerOptions, ExecChip, openAgentPicker } from "../workbench/AgentPicker.tsx";
 import { type AttachMenuAction, openComposerAttachMenu } from "../workbench/ComposerAttachMenu.tsx";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "../workbench/ComposerEditor.tsx";
 import { ComposerModeBar, useExpandedSurfaceMotion } from "../workbench/ComposerModeBar.tsx";
 import { ComposerTriggerPop } from "../workbench/ComposerTriggerPop.tsx";
-import { ModelChip } from "../workbench/ModelPicker.tsx";
+import { ModelChip, type ModelChipProps, modelDisplayName, openModelPicker } from "../workbench/ModelPicker.tsx";
 import { composerGates, defaultModel, modelSupportsFast, resolveModel } from "../workbench/model/composer.ts";
 import { formatSnippetForPrompt, type LongPasteClassification } from "../workbench/model/composer-snippet.ts";
 import { openWorkspaceFile } from "../workbench/model/file-navigation.ts";
 import { fuzzyScore } from "../workbench/model/mentions.ts";
 import { isDraftMaterialPulsed, useDraftMaterialPulseVersion } from "../workbench/model/selection-handoff.ts";
-import { PermChip } from "../workbench/PermPicker.tsx";
+import { PermChip, type PermChipProps } from "../workbench/PermPicker.tsx";
 import { dataUrlToFile } from "../workbench/rich/data-url.ts";
 import { useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
 import {
@@ -97,7 +97,7 @@ export interface CompanionComposerProps {
   voice: ReturnType<typeof useCompanionVoice>;
   config?: CompanionInstanceConfig | null | undefined;
   hostDefaults?: HostCompanionDefaults | null | undefined;
-  running?: boolean | undefined;
+  runningTurnId?: string | null;
   pendingApprovals?: number | undefined;
   /** True when the Companion chat has no messages yet, giving the centered composer calm studio prominence. */
   isEmpty?: boolean | undefined;
@@ -152,7 +152,7 @@ export const CompanionComposer = memo(function CompanionComposer({
   activeMatter,
   config,
   hostDefaults,
-  running = false,
+  runningTurnId = null,
   pendingApprovals = 0,
   isEmpty = false,
   onStop,
@@ -270,7 +270,12 @@ export const CompanionComposer = memo(function CompanionComposer({
   const [text, setText] = useState(draft?.text ?? "");
   const [attachments, setAttachments] = useState<CompanionDraftAttachment[]>([]);
   const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
+  // Once a text-only draft enters the outbox it has one visible home. Keep
+  // a rollback copy only until the user begins another draft or switches chats.
+  const handedOffText = useRef<string | null>(null);
+  const [stoppingTurnId, setStoppingTurnId] = useState<string | null>(null);
+  const running = runningTurnId !== null;
+  const stopping = running && stoppingTurnId === runningTurnId;
   const [permBusy, setPermBusy] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [editorExpanded, setEditorExpanded] = useState(false);
@@ -323,11 +328,6 @@ export const CompanionComposer = memo(function CompanionComposer({
     };
   }, [revokeAttachmentUrls]);
 
-  // Reset stopping spinner when active turn finishes
-  useEffect(() => {
-    if (!running) setStopping(false);
-  }, [running]);
-
   // Keep local text synced across Companion switches, async initial draft hydration, and external starter fills
   const syncStateRef = useRef<{ companionId: string; lastDraftText: string }>({
     companionId: companion.companionId,
@@ -336,6 +336,7 @@ export const CompanionComposer = memo(function CompanionComposer({
   useEffect(() => {
     const incoming = draft?.text ?? "";
     if (syncStateRef.current.companionId !== companion.companionId) {
+      handedOffText.current = null;
       syncStateRef.current = { companionId: companion.companionId, lastDraftText: incoming };
       revokeAttachmentUrls(attachmentsRef.current);
       setText(incoming);
@@ -349,6 +350,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       return;
     }
     if (incoming && incoming !== syncStateRef.current.lastDraftText) {
+      handedOffText.current = null;
       syncStateRef.current.lastDraftText = incoming;
       setText(incoming);
     }
@@ -502,6 +504,7 @@ export const CompanionComposer = memo(function CompanionComposer({
 
   const updateText = useCallback(
     (next: string) => {
+      handedOffText.current = null;
       syncStateRef.current.lastDraftText = next;
       setText(next);
       setDraft(next, { matterId: activeMatter?.matterId ?? null, mode: "queue" });
@@ -791,6 +794,7 @@ export const CompanionComposer = memo(function CompanionComposer({
     [attachments],
   );
   const hasSendablePayload = text.trim().length > 0 || snippets.length > 0 || readyAttachments.length > 0;
+  const showFollowUp = running && hasSendablePayload && !sending;
   const canSend = hasSendablePayload && !sending && !disabled && !uploading;
 
   useEffect(() => {
@@ -880,7 +884,8 @@ export const CompanionComposer = memo(function CompanionComposer({
           seenRefKeys.add(k);
           activeRefs.push(mapped);
         };
-        for (const tok of editorRef.current?.getTokens() ?? []) {
+        const tokens = editorRef.current?.getTokens() ?? [];
+        for (const tok of tokens) {
           pushRef(tokenRefMapRef.current.get(tok.ref));
         }
         for (const item of attachedRefs) {
@@ -890,13 +895,26 @@ export const CompanionComposer = memo(function CompanionComposer({
           pushRef(visibleStageContext.ref);
         }
         const sendMode = overrideMode ?? (running ? primaryHow : "queue");
-        await onSend({
+        const pending = onSend({
           text: composedText || (readyAttachments[0]?.name ?? "Attachment"),
           matterId: activeMatter?.matterId ?? null,
           mode: sendMode,
           attachments: readyAttachments,
           refs: activeRefs,
         });
+        if (!hasExplicitMaterials && !tokens.length && !editorExpanded) {
+          handedOffText.current = text;
+          setText("");
+          setTrigger(null);
+          recallIdxRef.current = -1;
+          await pending;
+          if (!mountedRef.current || handedOffText.current === null) return;
+          handedOffText.current = null;
+          syncStateRef.current.lastDraftText = "";
+          await clearDraft();
+          return;
+        }
+        await pending;
         if (!mountedRef.current || latestVersion.current !== composerVersion) return;
         syncStateRef.current.lastDraftText = "";
         editorRef.current?.clear();
@@ -913,7 +931,12 @@ export const CompanionComposer = memo(function CompanionComposer({
         recallIdxRef.current = -1;
         await clearDraft();
       } catch (err) {
-        if (mountedRef.current) setComposerError(formatUserError(err, t));
+        if (!mountedRef.current || syncStateRef.current.companionId !== companion.companionId) return;
+        if (handedOffText.current !== null) {
+          setText(handedOffText.current);
+          handedOffText.current = null;
+        }
+        setComposerError(formatUserError(err, t));
       } finally {
         if (mountedRef.current) setSending(false);
       }
@@ -927,6 +950,8 @@ export const CompanionComposer = memo(function CompanionComposer({
       onClearReplyQuote,
       onSend,
       companion.companionId,
+      editorExpanded,
+      hasExplicitMaterials,
       primaryHow,
       readyAttachments,
       replyQuote,
@@ -1101,7 +1126,30 @@ export const CompanionComposer = memo(function CompanionComposer({
       },
     ];
 
-    openComposerAttachMenu(api.overlays, anchor, { attachments: [...files, ...capture], insert });
+    // These shortcuts also work in a narrow split or during a follow-up.
+    const settings: AttachMenuAction[] = [];
+    if (isMobile && execPicker) {
+      settings.push({
+        id: "executor",
+        label: t("composer.exec.pick"),
+        detail: activeExec?.name ?? activeExecId ?? t("composer.exec.none"),
+        icon: "agent",
+        hasPopup: "menu",
+        run: () => openAgentPicker(api.overlays, anchor, execPicker, { align: "start" }),
+      });
+    }
+    if (isMobile && modelPicker) {
+      settings.push({
+        id: "model",
+        label: t("model.label"),
+        detail: modelDisplayName(currentModelOption, resolvedModel.modelId, t("model.defaultBadge")),
+        icon: "spark",
+        hasPopup: "dialog",
+        run: () => openModelPicker(api.overlays, anchor, { ...modelPicker, align: "start" }),
+      });
+    }
+
+    openComposerAttachMenu(api.overlays, anchor, { attachments: [...files, ...capture], insert, settings });
   };
 
   const imageAttachments = attachments.filter((a) => a.kind === "image" && a.localUrl);
@@ -1182,7 +1230,7 @@ export const CompanionComposer = memo(function CompanionComposer({
 
   const gates = useMemo(() => composerGates(activeExec ?? undefined, { running }), [activeExec, running]);
   const permScopeKey = `companion:${unscopeIdentifier(companion.companionId)}`;
-  const effectivePerm: PermissionMode = config?.permissionMode ?? hostDefaults?.permissionMode ?? "ask";
+  const effectivePerm = config?.permissionMode ?? hostDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
   const hasPermOverride = Boolean(config?.permissionMode);
 
   const confirmFullAccessIfNeeded = useCallback(
@@ -1196,7 +1244,7 @@ export const CompanionComposer = memo(function CompanionComposer({
       setPermBusy(true);
       try {
         await onConfigurePermission(mode);
-        const targetMode = mode ?? hostDefaults?.permissionMode ?? "ask";
+        const targetMode = mode ?? hostDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
         api.overlays.toast(t("perm.appliedNow", { label: t(`perm.${targetMode}`) }), { kind: "ok" });
       } catch (err) {
         api.overlays.toast(formatUserError(err, t), { kind: "err" });
@@ -1207,62 +1255,64 @@ export const CompanionComposer = memo(function CompanionComposer({
     [api.overlays, hostDefaults?.permissionMode, onConfigurePermission, permBusy, t],
   );
 
-  const permNode = onConfigurePermission ? (
-    <PermChip
-      gates={gates}
-      perm={effectivePerm}
-      resolved={null}
-      isConversation
-      pendingApprovals={pendingApprovals}
-      busy={permBusy}
-      showMemoryActions={false}
-      confirmFull={confirmFullAccessIfNeeded}
-      onPick={(mode) => void applyPermissionMode(mode)}
-      onResetToDefault={hasPermOverride ? () => void applyPermissionMode(null) : undefined}
-      resetToDefaultLabel={hasPermOverride ? t("set.companion.inheritHost") : undefined}
-    />
-  ) : null;
-
-  const execNode =
-    onConfigureExec && executors.length > 0 ? (
-      <ExecChip
-        executors={executors}
-        exec={activeExec}
-        execId={activeExecId}
-        onPick={(nextExec) => {
-          const d = defaultModel(nextExec);
-          void onConfigureExec({
-            mode: "override",
-            executor: rawExecutorKey(nextExec.id),
-            model: d.model,
-            effort: d.effort,
-            fast: false,
-          });
-          focusEditor();
-        }}
-      />
-    ) : null;
-
-  const modelNode =
-    onConfigureExec && activeExec && activeExec.readiness.models.length > 0 ? (
-      <ModelChip
-        exec={activeExec}
-        workspaceId={uploadWorkspaceId}
-        modelId={resolvedModel.modelId}
-        effort={resolvedModel.effort}
-        fast={fastActive}
-        onPick={(c) => {
-          void onConfigureExec({
-            mode: "override",
-            executor: rawExecutorKey(activeExec.id),
-            model: c.model !== undefined ? c.model : resolvedModel.modelId,
-            effort: c.effort !== undefined ? c.effort : resolvedModel.effort,
-            ...(c.fast !== undefined ? { fast: c.fast } : {}),
-          });
-          focusEditor();
-        }}
-      />
-    ) : null;
+  const permPicker: PermChipProps | null =
+    !isMobile && onConfigurePermission
+      ? {
+          gates,
+          perm: effectivePerm,
+          resolved: null,
+          isConversation: true,
+          pendingApprovals,
+          busy: permBusy,
+          showMemoryActions: false,
+          confirmFull: confirmFullAccessIfNeeded,
+          onPick: (mode) => void applyPermissionMode(mode),
+          onResetToDefault: hasPermOverride ? () => void applyPermissionMode(null) : undefined,
+          resetToDefaultLabel: hasPermOverride ? t("set.companion.inheritHost") : undefined,
+        }
+      : null;
+  const execPicker: AgentPickerOptions | null =
+    onConfigureExec && executors.length > 0
+      ? {
+          executors,
+          exec: activeExec,
+          execId: activeExecId,
+          onPick: (nextExec) => {
+            const d = defaultModel(nextExec);
+            void onConfigureExec({
+              mode: "override",
+              executor: rawExecutorKey(nextExec.id),
+              model: d.model,
+              effort: d.effort,
+              fast: false,
+            });
+            if (!isMobile) focusEditor();
+          },
+        }
+      : null;
+  const modelPicker: ModelChipProps | null =
+    onConfigureExec &&
+    activeExec &&
+    (activeExec.readiness.models.length > 0 || (isMobile && activeExec.capabilities.modelCatalog))
+      ? {
+          exec: activeExec,
+          workspaceId: uploadWorkspaceId,
+          modelId: resolvedModel.modelId,
+          effort: resolvedModel.effort,
+          fast: fastActive,
+          initialView: isMobile ? "browse" : undefined,
+          onPick: (c) => {
+            void onConfigureExec({
+              mode: "override",
+              executor: rawExecutorKey(activeExec.id),
+              model: c.model !== undefined ? c.model : resolvedModel.modelId,
+              effort: c.effort !== undefined ? c.effort : resolvedModel.effort,
+              ...(c.fast !== undefined ? { fast: c.fast } : {}),
+            });
+            if (!isMobile) focusEditor();
+          },
+        }
+      : null;
 
   useEffect(() => {
     const el = composerRef.current;
@@ -1270,25 +1320,52 @@ export const CompanionComposer = memo(function CompanionComposer({
       setCompanionComposerListening(companion.companionId, false);
       return;
     }
-    const onFocusIn = () => setCompanionComposerListening(companion.companionId, true);
-    const onFocusOut = () => {
-      requestAnimationFrame(() => {
-        const active = document.activeElement;
-        setCompanionComposerListening(companion.companionId, Boolean(active && el.contains(active)));
-      });
+    let frame = 0;
+    const updateListening = () => {
+      const active = document.activeElement;
+      setCompanionComposerListening(
+        companion.companionId,
+        Boolean(active?.matches(".composer-editor, textarea") && el.contains(active)),
+      );
     };
-    el.addEventListener("focusin", onFocusIn);
+    const onFocusOut = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(updateListening);
+    };
+    el.addEventListener("focusin", updateListening);
     el.addEventListener("focusout", onFocusOut);
     return () => {
-      el.removeEventListener("focusin", onFocusIn);
+      cancelAnimationFrame(frame);
+      el.removeEventListener("focusin", updateListening);
       el.removeEventListener("focusout", onFocusOut);
       setCompanionComposerListening(companion.companionId, false);
     };
   }, [composerRef, disabled, companion.companionId]);
 
-  const voiceNode = voice.sttEnabled ? (
-    <VoiceDictationButton voice={voiceDictation} disabled={disabled || !hostOnline} />
-  ) : null;
+  const modelName = modelDisplayName(currentModelOption, resolvedModel.modelId, t("model.defaultBadge"));
+  const phoneModel =
+    mobileVisuallyCompact && modelPicker && !showFollowUp && hostOnline ? (
+      <button
+        type="button"
+        className="companion-model-pick"
+        data-composer-rest-action=""
+        aria-label={t("model.label")}
+        aria-description={modelName}
+        data-tip={modelName}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          triggerHaptic(api.platform, api.ui, "selection");
+          openModelPicker(api.overlays, event.currentTarget, { ...modelPicker, align: "end" });
+        }}
+      >
+        <ExecMark executor={modelPicker.exec.id} />
+        <Icon name="down" cls="xs" />
+      </button>
+    ) : null;
+  const voiceNode =
+    voice.sttEnabled && !sending ? (
+      <VoiceDictationButton voice={voiceDictation} disabled={disabled || !hostOnline} />
+    ) : null;
 
   return (
     <div
@@ -1752,7 +1829,9 @@ export const CompanionComposer = memo(function CompanionComposer({
             ref={editorRef}
             value={text}
             className={editorExpanded && previewMode ? "is-hidden" : undefined}
-            placeholder={t("companion.composer.placeholder", { name: companion.name })}
+            placeholder={t(isMobile ? "companion.composer.mobilePlaceholder" : "companion.composer.placeholder", {
+              name: companion.name,
+            })}
             ariaLabel={t("composer.input")}
             disabled={disabled}
             expanded={editorExpanded}
@@ -1937,17 +2016,25 @@ export const CompanionComposer = memo(function CompanionComposer({
 
           {voice.sttEnabled ? <VoiceDictationBar voice={voiceDictation} compact={isMobile} /> : null}
 
+          {phoneModel}
           <div className="cbar" data-mobile={isMobile ? "true" : undefined}>
             <div className="l">
               {attachNode}
               {isMobile ? (
-                <>
-                  {execNode}
-                  {modelNode}
-                  {permNode}
-                  {mentionNode}
+                <div className="cbar-strip">
+                  {execPicker ? <ExecChip {...execPicker} /> : null}
+                  {modelPicker ? (
+                    <ModelChip
+                      {...modelPicker}
+                      compactLabel={
+                        resolvedModel.modelId && modelName.length > resolvedModel.modelId.length
+                          ? resolvedModel.modelId
+                          : undefined
+                      }
+                    />
+                  ) : null}
                   {expandNode}
-                </>
+                </div>
               ) : (
                 <>
                   {mentionNode}
@@ -1959,15 +2046,15 @@ export const CompanionComposer = memo(function CompanionComposer({
             <div className="r">
               {!isMobile ? (
                 <>
-                  {permNode}
-                  {execNode}
-                  {modelNode}
+                  {permPicker ? <PermChip {...permPicker} /> : null}
+                  {execPicker ? <ExecChip {...execPicker} /> : null}
+                  {modelPicker ? <ModelChip {...modelPicker} /> : null}
                 </>
               ) : null}
               {voiceNode}
               {running && hostOnline ? (
                 <>
-                  {hasSendablePayload ? (
+                  {showFollowUp ? (
                     <div className="send-split has-alt">
                       <button
                         type="button"
@@ -1979,7 +2066,7 @@ export const CompanionComposer = memo(function CompanionComposer({
                         data-kbd={isVirtualKb ? undefined : primaryKbd}
                         onClick={() => void handleSubmit(primaryHow)}
                       >
-                        {sending ? <span className="spin" /> : <Icon name={primaryHow === "steer" ? "bolt" : "up"} />}
+                        <Icon name={primaryHow === "steer" ? "bolt" : "up"} />
                         <span>{primaryHow === "steer" ? t("composer.steer") : t("composer.queue")}</span>
                       </button>
                       <button
@@ -2007,9 +2094,9 @@ export const CompanionComposer = memo(function CompanionComposer({
                     onClick={() => {
                       if (stopping || !onStop) return;
                       triggerHaptic(api.platform, api.ui, "light");
-                      setStopping(true);
+                      setStoppingTurnId(runningTurnId);
                       void Promise.resolve(onStop()).catch(() => {
-                        if (mountedRef.current) setStopping(false);
+                        if (mountedRef.current) setStoppingTurnId((id) => (id === runningTurnId ? null : id));
                       });
                     }}
                   >

@@ -15,7 +15,7 @@ Ramulus 是陪伴日常创作与工程协作的工作伙伴，而不是冰冷的
 Desktop、Tablet 和 Phone 共享同一套形状语法（[base.css](packages/workbench-ui/src/styles/base.css)）：
 
 - **交互控件采用胶囊形（`--radius-pill: 999px`）**：按钮、chip、pill、标签、分段切换、开关、滑块轨道、滚动条滑块与单行输入框。
-- **紧凑目标采用正圆形（`--radius-round: 50%`）**：纯图标按钮、头像、滑块拇指、开关圆钮、状态点与紧凑标识。
+- **紧凑目标采用正圆形（`--radius-round: 50%`）**，适用于纯图标按钮、个人照片、滑块拇指、开关圆钮、状态点与紧凑标识。内置伙伴头像保留自然轮廓，自定义头像沿用用户选定的裁切样式。
 - **容器采用舒展的同心圆角（`外圆角 = 内圆角 + 内边距`）**：嵌套层级彼此呼应、曲率自然包裹，消除生硬夹角与拥挤感。例如 Library、Plans、History、设置页与嵌入式浏览器中的分组列表卡片统一以 `--radius-card: 22px` 外壳搭配 `10px` 内距与 `--radius-nav: 12px` 内嵌图标块；向导选项卡片以 `--radius-control: 16px` 外框嵌套 `--radius-nav: 12px` 图标徽标。
 
 | 角色 | Token | 圆角值 | 典型界面元素 |
@@ -78,7 +78,7 @@ macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景�
 | `--motion-activity` | `1100ms` | 运行态柔和呼吸节拍 |
 | `--ease-standard` / `--ease-theme` / `--ease-expo` / `--ease-spring` | 三次贝塞尔曲线 | 标准落位、舒缓波纹切换、柔缓减速、轻快微弹 |
 
-- **源于真实状态的趣味与温度**：默认 Companion（`Ramulus`）把 Host 与 Agent 的实时状态化作鲜活而克制的陪伴表达，配合温和友好的空状态引导，并以统一的非流式**三点呼吸等待气泡 → 原地优雅绽放成完整回复气泡**交互（`CompanionStream.tsx` + `companion-stream.css`）呈现所有陪伴消息；所有非必要动效在 `prefers-reduced-motion` 下优雅降级。
+- **伙伴动态**和名字共用一个短胶囊。头像回应轻触，并随实际任务变化。工作时，简短的公开进度或当前阶段替换名字，保持相同的字体、字号与字重。较长的进度与计划步骤点开查看。对话区留给消息、成果和需要用户决定的内容。停止按钮留在输入区。非必要动效遵循 `prefers-reduced-motion`。
 - **守住风格边界，避免漂移**：
   - 不把大圆角与胶囊控件拍扁或拉尖成冷硬的小圆角企业风方框、僵硬表格与尖锐网格。
   - 不退化成干瘪寡淡、毫无温度的灰白后台，也不引入浮夸的营销页套路、刺眼渐变、霓虹发光、突兀装饰字体、无意义徽章堆砌或干扰阅读的持续晃动动画。
@@ -131,7 +131,7 @@ macOS 主窗口使用原生毛玻璃时，第 3、4 层不再叠加 CSS 背景�
 | 能力库（Library） | [destinations/library.tsx](packages/workbench-ui/src/destinations/library.tsx) |
 | 电脑（Computer） | [destinations/computer/index.tsx](packages/workbench-ui/src/destinations/computer/index.tsx) |
 
-默认 Companion 名为 Ramulus，与产品同名。Companion 将主对话画布与平铺清晰的 5 标签右侧面板（概览 / 工作区 / 事项与协作 / 私有记忆与监听 / 文件与电脑）、一等公民委派交接卡（`CompanionDelegationCard.tsx`）、Workbench 双向分栏联动以及顶层 Library 能力绑定融为一体。设置页位于 [settings/](packages/workbench-ui/src/settings)，外壳与导航框架位于 [shell/](packages/workbench-ui/src/shell)，共享控件与向导原语位于 [ui/](packages/workbench-ui/src/ui)。
+默认伙伴名为 Ramulus。手机对话页上方悬浮显示头像与名字，左侧按钮打开导航，右侧的分栏按钮打开详情面板。在左侧抽屉切换伙伴或功能区。详情面板保留概览、事项和文件三个主标签，从概览进入工作区或记忆，再原路返回。普通详情在当前栏打开，用户仍可主动分栏和打开工作台会话。设置页位于 [settings/](packages/workbench-ui/src/settings)，外壳与导航框架位于 [shell/](packages/workbench-ui/src/shell)，共享控件位于 [ui/](packages/workbench-ui/src/ui)。
 
 ## 客户端
 

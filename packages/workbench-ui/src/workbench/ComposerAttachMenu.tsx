@@ -13,7 +13,7 @@ export interface AttachMenuAction {
   label: string;
   detail?: string;
   icon: IconName;
-  hasPopup?: "dialog";
+  hasPopup?: "dialog" | "menu";
   kbd?: string | undefined;
   disabled?: boolean | string;
   run: () => void;

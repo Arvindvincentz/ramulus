@@ -124,7 +124,7 @@ export function useCompanionComposerListening(companionId: string | null | undef
 export function useLiveCompanionPose(
   companionId: string,
   pose: CompanionPoseState,
-  turns: readonly Pick<CompanionTurn, "turnId" | "status">[],
+  turns: readonly Pick<CompanionTurn, "turnId" | "status" | "sourceKind" | "publicDelivery">[],
 ): CompanionPoseState {
   const listening = useCompanionComposerListening(companionId);
   const tabHidden = useTabHidden();
@@ -133,9 +133,12 @@ export function useLiveCompanionPose(
   const hidden = tabHidden || pageHidden || reduced;
   const observed = useRef<{ id: string; turn: string } | null>(null);
   const [reaction, setReaction] = useState<{ id: string; pose: "celebrate" | "failed" } | null>(null);
-  const running = turns.find((turn) => turn.status === "running")?.turnId;
+  const running = turns.find(
+    (turn) => turn.status === "running" && (turn.sourceKind === "chat" || turn.sourceKind === "cli"),
+  )?.turnId;
   useEffect(() => {
-    const outcome = turns.find((turn) => turn.turnId === observed.current?.turn)?.status;
+    const turn = turns.find((entry) => entry.turnId === observed.current?.turn);
+    const outcome = turn?.status;
     if (hidden || pose === "sleeping" || pose === "failed") {
       observed.current = null;
       setReaction(null);
@@ -147,7 +150,8 @@ export function useLiveCompanionPose(
       (pose === "idle" || pose === "waiting" || !outcome || outcome === "cancelled" || outcome === "unknown")
     ) {
       observed.current = null;
-      if (pose === "idle" && (outcome === "completed" || outcome === "failed")) {
+      const delivered = turn?.publicDelivery === "published" || turn?.publicDelivery === "fallback_published";
+      if (pose === "idle" && ((outcome === "completed" && delivered) || outcome === "failed")) {
         setReaction({ id: companionId, pose: outcome === "completed" ? "celebrate" : "failed" });
       }
     } else if (pose !== "idle" || (observed.current && observed.current.id !== companionId)) {

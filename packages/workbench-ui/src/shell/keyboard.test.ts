@@ -137,7 +137,11 @@ it("keeps native closing and interrupted opening frames authoritative while the 
 it("finishes a native dismissal without starting an extra browser glide", () => {
   tabletViewport();
   dispatchNativeKeyboardEvent({ height: 312, phase: "open", durationMs: 0 });
+  const mark = performance.now();
+  dispatchNativeKeyboardEvent({ height: 0, targetHeight: 0, phase: "closing", durationMs: 277 });
+  expect(getKeyboardState().dismissalStart).toBeGreaterThanOrEqual(mark);
   dispatchNativeKeyboardEvent({ height: 0, phase: "closed", durationMs: 0 });
+  expect(getKeyboardState().dismissalStart).toBeUndefined();
   expect(getKeyboardState()).toMatchObject({ inset: 0, phase: "closed", durationMs: 0, viewportDurationMs: 0 });
 });
 
@@ -423,6 +427,74 @@ describe("keyboard-motion GPU glide math and lifecycle", () => {
     // side, then follows the dock only once the bottom actions reach it.
     expect(computeScrollShiftPx(392, 627, 0, true, 120, true)).toBe(60);
     expect(computeScrollShiftPx(392, 627, 0, true, 270, true)).toBe(152.5);
+  });
+
+  it("starts the native phone Talk dock and message clip on the same dismissal frame", () => {
+    const app = document.body.appendChild(document.createElement("div"));
+    app.dataset.tier = "mobile";
+    app.dataset.companionTalk = "true";
+    app.innerHTML = `<main class="stage"><div class="companion-talk-stage">
+      <div class="companion-stream-wrap"><div class="companion-stream-scroll" data-pin="latest">
+        <div class="companion-stream-inner"></div></div></div><div class="dock"></div>
+    </div></main>`;
+    const dock = app.querySelector<HTMLElement>(".dock")!;
+    let top = 440;
+    vi.spyOn(dock, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, top, 390, 60));
+    const original = Element.prototype.animate;
+    const animations: { startTime: number | null; timeline: AnimationTimeline }[] = [];
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: () => {
+        const animation = { startTime: null, timeline: document.timeline, cancel: vi.fn() };
+        animations.push(animation);
+        return animation;
+      },
+    });
+    const controller = createKeyboardMotionController({
+      getAppEl: () => app,
+      commitLayout: (kb) => {
+        top = kb.viewportHeight - 60;
+      },
+    });
+    const open: KeyboardState = {
+      ...getKeyboardState(),
+      phase: "open",
+      open: true,
+      inset: 300,
+      rawHeight: 300,
+      stableWidth: 390,
+      stableHeight: 800,
+      viewportHeight: 500,
+      viewportDurationMs: 0,
+    };
+    try {
+      controller.apply(open, 1, false, false);
+      const time = performance.now() - 25;
+      controller.apply(
+        {
+          ...open,
+          phase: "closing",
+          dismissalStart: time,
+          open: false,
+          inset: 0,
+          rawHeight: 0,
+          targetHeight: 0,
+          viewportHeight: 800,
+          durationMs: 270,
+        },
+        1,
+        false,
+        false,
+      );
+      expect(animations.length).toBeGreaterThanOrEqual(2);
+      expect(animations[0]?.startTime).toBe(time);
+      expect(animations.every((a) => a.startTime === animations[0]?.startTime)).toBe(true);
+    } finally {
+      controller.dispose();
+      if (original) Element.prototype.animate = original;
+      else Reflect.deleteProperty(Element.prototype, "animate");
+    }
   });
 
   it("streams Android API 30+ opening/closing frames purely via GPU transform with single atomic layout commits", () => {

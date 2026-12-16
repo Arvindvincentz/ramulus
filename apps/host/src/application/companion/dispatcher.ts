@@ -20,7 +20,7 @@ import {
   type WriteStream,
 } from "node:fs";
 import { basename, join } from "node:path";
-import { classifyCompanionFailure } from "@ramulus/companion";
+import { classifyCompanionFailure, isCompanionProgressUpdate } from "@ramulus/companion";
 import {
   type AgentEvent,
   type AgentSession,
@@ -127,6 +127,28 @@ function extractReadMemoryRelPaths(ev: {
   return [...touched];
 }
 
+/** Cancellation must wake a quiet adapter even if it never emits turn.done.
+ * Detach the listener after each event instead of retaining a race per token. */
+function untilCancelled<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+/** Native startup has no cancellation handle until a session is returned. A
+ * late session belongs to this turn only and must never enter the warm pool. */
+async function openTurnSession(pending: Promise<AgentSession>, signal: AbortSignal): Promise<AgentSession> {
+  try {
+    return await untilCancelled(pending, signal);
+  } catch (error) {
+    if (signal.aborted) void pending.then((session) => session.close()).catch(() => {});
+    throw error;
+  }
+}
+
 interface QueuedTask {
   taskKey: string;
   companionId: string;
@@ -161,6 +183,7 @@ interface WarmSessionEntry {
   tokenTurnId: string;
   idleTimer: ReturnType<typeof setTimeout> | null;
   busy: boolean;
+  refreshingSkills?: boolean;
   closing: boolean;
 }
 
@@ -178,6 +201,7 @@ interface ActiveTurnRuntime {
   delegationId?: string;
   triggerId?: string | null;
   abortController: AbortController;
+  acceptingSteer: boolean;
   session: AgentSession | null;
   sourceKind: CompanionTurnSourceKind;
   priority: CompanionPriority;
@@ -664,7 +688,19 @@ export class CompanionDispatcher {
 
     // If steering an active Main session turn
     const warm = this.warmMainSessions.get(companion.companionId);
-    if (cmd.mode === "steer" && warm?.busy && warm.session.steer) {
+    const active = warm && this.activeTurns.get(warm.tokenTurnId);
+    // A warm session is also busy during setup, background work and teardown.
+    // Follow-ups outside the accepted chat window take the normal durable queue.
+    if (
+      cmd.mode === "steer" &&
+      warm?.busy &&
+      warm.session.steer &&
+      active?.acceptingSteer &&
+      active.session === warm.session &&
+      !active.abortController.signal.aborted &&
+      (active.sourceKind === "chat" || active.sourceKind === "cli") &&
+      this.repo.companionTurn(warm.tokenTurnId)?.publicDelivery === null
+    ) {
       const ts = this.now();
       const messageId = newId("cmsg");
       const userArtifacts = this.materializeUserAttachments(
@@ -1192,7 +1228,10 @@ export class CompanionDispatcher {
     }
     // Check if a public reply was actually published before the stream dropped
     const recent = this.repo.companionMessages(cmd.companionId, { limit: 100 }).messages;
-    const published = recent.some((m) => m.turnId === cmd.turnId && m.role === "companion");
+    const interactive = turn.sourceKind === "chat" || turn.sourceKind === "cli";
+    const published = recent.some(
+      (m) => m.turnId === cmd.turnId && m.role === "companion" && !(interactive && isCompanionProgressUpdate(m)),
+    );
     const ts = this.now();
     const nextStatus: CompanionTurn["status"] = published ? "completed" : "failed";
     this.repo.write(() => {
@@ -1673,6 +1712,7 @@ export class CompanionDispatcher {
       ...(delegationId ? { delegationId } : {}),
       ...(input.triggerId !== undefined ? { triggerId: input.triggerId } : {}),
       abortController: new AbortController(),
+      acceptingSteer: false,
       session: null,
       sourceKind: input.sourceKind,
       priority: input.priority,
@@ -1685,6 +1725,7 @@ export class CompanionDispatcher {
       attachments: input.attachments,
       triggerPayload: input.triggerPayload ?? null,
     };
+    const turnSignal = activeRuntime.abortController.signal;
     const onExternalAbort = () => activeRuntime.abortController.abort();
     signal.addEventListener("abort", onExternalAbort, { once: true });
     this.activeTurns.set(turnId, activeRuntime);
@@ -1823,13 +1864,14 @@ export class CompanionDispatcher {
         throw new CommandError("executor_not_ready", `Executor adapter not found: ${resolved.executor}`);
       }
 
-      const allowCompanionMcp = role === "main" && !input.untrustedSource && input.grantCap === "standard";
-      const companionReadOnly =
-        resolved.permissionMode === "read-only" || input.untrustedSource || input.grantCap === "readonly_triage";
+      // Apply the turn's trust cap to the native session and permission prompts as well as its Host token.
+      const triage = input.untrustedSource || input.grantCap === "readonly_triage";
+      if (triage) resolved.permissionMode = "read-only";
+      const allowCompanionMcp = role === "main" && !triage;
       const companionLibrary = this.buildCompanionLibraryLaunch(companion, {
         role,
         executor: resolved.executor,
-        readOnly: companionReadOnly,
+        readOnly: resolved.permissionMode === "read-only",
         allowCompanionMcp,
       });
       const configHash = allowCompanionMcp
@@ -1861,7 +1903,10 @@ export class CompanionDispatcher {
           const prevSel: ModelSelection = { model: warm.model, effort: warm.effort, fast: warm.fast };
           const nextSel: ModelSelection = { model: resolved.model, effort: resolved.effort, fast: resolved.fast };
           const configured = warm.session.configureModel
-            ? await warm.session.configureModel(nextSel, prevSel).catch(() => false)
+            ? await untilCancelled(
+                warm.session.configureModel(nextSel, prevSel).catch(() => false),
+                turnSignal,
+              )
             : false;
           if (!configured) {
             sessionResetReason = "model_changed";
@@ -1874,9 +1919,13 @@ export class CompanionDispatcher {
         }
       }
 
+      turnSignal.throwIfAborted();
       if (warm && warm.permissionMode !== resolved.permissionMode) {
         const applied = warm.session.setPermissionMode
-          ? await warm.session.setPermissionMode(resolved.permissionMode).catch(() => false)
+          ? await untilCancelled(
+              warm.session.setPermissionMode(resolved.permissionMode).catch(() => false),
+              turnSignal,
+            )
           : false;
         if (applied === false) {
           sessionResetReason = "permission_changed";
@@ -1916,6 +1965,7 @@ export class CompanionDispatcher {
       }
 
       if (!warm) {
+        turnSignal.throwIfAborted();
         const issued = this.agentAccess.issueCompanionToken({
           companionId,
           turnId,
@@ -1983,20 +2033,21 @@ export class CompanionDispatcher {
 
         if (canResumeNative && companion.nativeRef) {
           try {
-            session = await adapter.resume(companion.nativeRef, startOpts);
+            session = await openTurnSession(adapter.resume(companion.nativeRef, startOpts), turnSignal);
             sessionContinuity = "resumed";
           } catch (resumeErr) {
+            turnSignal.throwIfAborted();
             console.warn(
               "[companion-dispatcher] native session resume failed, falling back to fresh session:",
               resumeErr,
             );
             sessionResetReason = "resume_failed";
             sessionContinuity = "reset_fallback";
-            session = await adapter.start(startOpts);
+            session = await openTurnSession(adapter.start(startOpts), turnSignal);
           }
         } else {
           sessionContinuity = "fresh";
-          session = await adapter.start(startOpts);
+          session = await openTurnSession(adapter.start(startOpts), turnSignal);
         }
 
         const initialNativeRef = session.nativeRef();
@@ -2036,6 +2087,7 @@ export class CompanionDispatcher {
       }
 
       activeRuntime.session = warm.session;
+      turnSignal.throwIfAborted();
 
       const startTs = this.now();
       lastEventAt = startTs;
@@ -2068,9 +2120,8 @@ export class CompanionDispatcher {
       const knownSkillNames = new Set<string>(
         this.sync.getCapabilityStatus(companion, defaults).discoveredSkills.map((s) => s.name),
       );
-      if (typeof warm.session.listDiscoveredSkills === "function") {
-        await warm.session
-          .listDiscoveredSkills()
+      if (sessionContinuity !== "warm_reused" && warm.session.listDiscoveredSkills) {
+        await untilCancelled(warm.session.listDiscoveredSkills(), turnSignal)
           .then((skills) => {
             if (skills.length > 0) {
               this.sync.recordLiveDiscoveredSkills(companionId, resolved.executor, skills);
@@ -2080,6 +2131,7 @@ export class CompanionDispatcher {
           .catch(() => {});
       }
 
+      turnSignal.throwIfAborted();
       this.emitPhase(companionId, turnId, "thinking", { startedAt: startTs, lastEventAt: startTs });
 
       // Raw prompt pass-through + lightweight 1-line external memory delta hint on warm session reuse
@@ -2114,7 +2166,8 @@ export class CompanionDispatcher {
       };
 
       const iterator = warm.session.events()[Symbol.asyncIterator]();
-      await warm.session.send(turnInput);
+      await untilCancelled(warm.session.send(turnInput), turnSignal);
+      activeRuntime.acceptingSteer = true;
 
       // Delta coalescing (16ms) + ToolOutputSpill (> 40 KiB) -> trace .jsonl + live SSE trace entries
       let pendingDeltaKind: "text.delta" | "reasoning.delta" | null = null;
@@ -2216,13 +2269,20 @@ export class CompanionDispatcher {
       };
 
       while (true) {
-        if (activeRuntime.abortController.signal.aborted) {
+        if (turnSignal.aborted) {
           turnStatus = "cancelled";
           break;
         }
-        const step = await iterator.next();
+        const step = await untilCancelled(iterator.next(), turnSignal).catch((error: unknown) => {
+          if (turnSignal.aborted) return null;
+          throw error;
+        });
+        if (!step || turnSignal.aborted) {
+          turnStatus = "cancelled";
+          break;
+        }
         if (step.done) {
-          if (turnStatus === "completed" && !activeRuntime.abortController.signal.aborted) {
+          if (turnStatus === "completed") {
             // Session stream ended cleanly or crashed before turn.done
             turnStatus = "unknown";
             turnError = "Session stream closed before turn completed";
@@ -2249,6 +2309,7 @@ export class CompanionDispatcher {
             }));
           if (discovered.length > 0) {
             this.sync.recordLiveDiscoveredSkills(companionId, resolved.executor, discovered);
+            for (const skill of discovered) knownSkillNames.add(skill.name);
           }
           continue;
         }
@@ -2395,10 +2456,7 @@ export class CompanionDispatcher {
           }
           activeToolTitle = ev.title ? ev.title.slice(0, 160) : null;
           const readMemoryPaths = extractReadMemoryRelPaths(ev);
-          const phaseKind =
-            ev.toolKind === "read" || ev.toolKind === "search" || readMemoryPaths.length > 0
-              ? "reading_memory"
-              : "working";
+          const phaseKind = readMemoryPaths.length > 0 ? "reading_memory" : "working";
           this.emitPhase(companionId, turnId, phaseKind, {
             toolTitle: activeToolTitle,
             toolKind: ev.toolKind ?? null,
@@ -2601,6 +2659,7 @@ export class CompanionDispatcher {
         }
       }
 
+      activeRuntime.acceptingSteer = false;
       finishReasoningSpan();
       flushCoalescedDelta();
       await closeTraceStream();
@@ -2623,18 +2682,34 @@ export class CompanionDispatcher {
         }
       }
 
-      // Re-probe discovered skills post-turn
-      if (typeof warm.session.listDiscoveredSkills === "function") {
-        await warm.session
+      // Inventory is advisory. Never hold the chat slot or its final reply for a
+      // post-turn refresh, and ignore a result after reuse, replacement or closure.
+      if (turnStatus === "completed" && warm.session.listDiscoveredSkills && !warm.refreshingSkills) {
+        const entry = warm;
+        entry.refreshingSkills = true;
+        void warm.session
           .listDiscoveredSkills()
           .then((skills) => {
-            if (skills.length > 0) {
+            if (
+              !this.closed &&
+              !entry.closing &&
+              entry.tokenTurnId === turnId &&
+              warmMap.get(warmKey) === entry &&
+              skills.length > 0
+            ) {
               this.sync.recordLiveDiscoveredSkills(companionId, resolved.executor, skills);
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            entry.refreshingSkills = false;
+          });
       }
     } catch (err) {
+      if (turnSignal.aborted) {
+        turnStatus = "cancelled";
+        return;
+      }
       turnStatus = "failed";
       turnError = err instanceof Error ? err.message : String(err);
       try {
@@ -2643,6 +2718,7 @@ export class CompanionDispatcher {
         // ignore
       }
     } finally {
+      activeRuntime.acceptingSteer = false;
       this.resolvePermissionsForTurn(turnId, "cancelled");
       const remainingStream = traceStream as WriteStream | null;
       if (remainingStream && !remainingStream.destroyed) {
@@ -2661,6 +2737,9 @@ export class CompanionDispatcher {
         if (turnStatus === "failed" || turnStatus === "unknown" || turnStatus === "cancelled" || this.closed) {
           if (warmMap.get(warmKey) === warm) warmMap.delete(warmKey);
           await this.closeWarmSession(warm, turnStatus);
+          if (role === "main" && !this.closed && !warmMap.has(warmKey)) {
+            this.updateCompanionNativeState(companionId, "dormant");
+          }
         } else {
           const idleCloseMs = defaults.idleCloseMs;
           const capturedWarm = warm;

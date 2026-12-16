@@ -8668,6 +8668,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "Companion ごと",
   "set.companion.inheritHost": "Host のデフォルトを継承",
   "companion.action.refresh": "更新",
+  "companion.composer.mobilePlaceholder": "{name} にメッセージ",
   "companion.composer.placeholder": "{name} にメッセージを送る、またはファイルをドロップ…",
   "companion.composer.mentionTip": "事項・ワークスペース・他の Companion をメンション",
   "companion.composer.mentionShort": "事項または Companion をメンション",

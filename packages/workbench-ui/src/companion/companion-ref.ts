@@ -13,7 +13,7 @@ import {
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useUi } from "../state/ui-store.ts";
-import { resolveCompanionDisplayStatus } from "./display-status.ts";
+import { foregroundCompanionTurn, resolveCompanionDisplayStatus, resolveForegroundPhase } from "./display-status.ts";
 
 const EMPTY_COMPANIONS: readonly CompanionSummary[] = [];
 const EMPTY_TURNS: readonly CompanionTurn[] = [];
@@ -97,6 +97,29 @@ export function useCompanionSlice<T>(companionId: string | null | undefined, sel
   );
 }
 
+/** Project a single foreground activity for the name, avatar and composer. */
+export function useCompanionPhase(companionId: string | null | undefined) {
+  const turn = useCompanionSlice(companionId, (s) => {
+    if (!companionId) return null;
+    const turns = s.companionTurns?.[companionId] ?? EMPTY_TURNS;
+    const active = foregroundCompanionTurn(turns);
+    if (active?.status !== "running") return active;
+    const current = s.companionPhases?.[companionId];
+    if (current?.turnId === active.turnId && current.phase === "waiting") return active;
+    // Publishing can precede turn.done. A newly queued prompt must not bring
+    // back the previous answer's activity while the adapter is winding down.
+    const messages = s.companionConversations?.[companionId]?.messages;
+    const last = messages?.findLast((m) => m.turnId === active.turnId);
+    return last?.role === "companion" && last.intent === "answer"
+      ? foregroundCompanionTurn(turns, active.turnId)
+      : active;
+  });
+  const phase = useCompanionSlice(companionId, (s) =>
+    companionId ? (s.companionPhases?.[companionId] ?? null) : null,
+  );
+  return useMemo(() => resolveForegroundPhase(turn, phase), [turn, phase]);
+}
+
 export interface CompanionChromeSummary {
   companion: CompanionSummary | null;
   primaryCompanion: CompanionSummary | null;
@@ -137,27 +160,7 @@ export function useCompanionChromeSummary(targetRef?: CompanionRef | null): Comp
   const config = useCompanionSlice(effectiveCompanionId, (s) =>
     effectiveCompanionId ? (s.companionConfigs?.[effectiveCompanionId] ?? null) : null,
   );
-  const phase = useCompanionSlice(effectiveCompanionId, (s) =>
-    effectiveCompanionId ? (s.companionPhases?.[effectiveCompanionId] ?? null) : null,
-  );
-  const turns = useCompanionSlice(effectiveCompanionId, (s) =>
-    effectiveCompanionId ? (s.companionTurns?.[effectiveCompanionId] ?? EMPTY_TURNS) : EMPTY_TURNS,
-  );
-  const activeTurn = useMemo(
-    () => turns.find((item) => item.status === "running" || item.status === "queued") ?? null,
-    [turns],
-  );
-  const livePhase: CompanionStreamPhase | null = useMemo(() => {
-    if (phase) return phase;
-    if (!effectiveCompanionId || !activeTurn) return null;
-    return {
-      type: "companion.phase",
-      companionId: effectiveCompanionId,
-      turnId: activeTurn.turnId,
-      phase: activeTurn.status === "queued" ? "queued" : "thinking",
-      startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
-    };
-  }, [activeTurn, effectiveCompanionId, phase]);
+  const livePhase = useCompanionPhase(effectiveCompanionId);
 
   return useMemo(() => {
     const appearance = effectiveCompanion?.appearance ?? DEFAULT_COMPANION_APPEARANCE;

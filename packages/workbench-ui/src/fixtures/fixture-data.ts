@@ -31,6 +31,7 @@ import {
   type CrossAgentQuestion,
   createDefaultCompanionInstanceConfig,
   createDefaultHostCompanionDefaults,
+  DEFAULT_COMPANION_PERMISSION_MODE,
   DEFAULT_COMPUTER_SETTINGS,
   type DiscoveredLocalService,
   type ExecutorBinding,
@@ -3716,7 +3717,10 @@ export function createFixtureState(now: number = Date.now()): FixtureState {
   const files: Record<string, FixtureFile[]> = {};
   for (const w of wm.workspaces)
     files[w.id] = w.id === "w-main" || w.id === "w-renderer" ? defaultFiles(w.name) : minimalFiles(w.name);
-  const companionDefaults = createDefaultHostCompanionDefaults("local", now - 20 * MIN);
+  const companionDefaults = {
+    ...createDefaultHostCompanionDefaults("local", now - 20 * MIN),
+    permissionMode: DEFAULT_COMPANION_PERMISSION_MODE,
+  };
   const primaryCompanion = createDefaultCompanionInstanceConfig({
     companionId: "companion-ramulus",
     hostId: "local",
@@ -5319,10 +5323,10 @@ function fixtureCompanionEcosystem(
       },
     ],
     effectiveGrants: {
-      permissionMode: companion.permissionMode ?? "ask",
+      permissionMode: companion.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE,
       defaultWorkspacePolicy: "readonly_all",
       workspaceGrants: companion.workspaceGrants,
-      readOnly: (companion.permissionMode ?? "ask") === "read-only",
+      readOnly: companion.permissionMode === "read-only",
     },
   });
 

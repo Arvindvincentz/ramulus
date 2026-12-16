@@ -14,6 +14,7 @@ import type {
   McpHealthReport,
   PermissionMode,
 } from "@ramulus/core";
+import { DEFAULT_COMPANION_PERMISSION_MODE } from "@ramulus/core";
 import { type ChangeEvent, type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ComposioLoginWizard } from "../destinations/library/ConnectorsPanel.tsx";
 import { formatUserError } from "../errors.ts";
@@ -25,7 +26,7 @@ import { confirmHostFullAccess, permissionHostKey } from "../model/host-permissi
 import { formatWorkspacePath } from "../model/tree.ts";
 import type { DesktopKeepAwakeMode } from "../platform.ts";
 import { copyClientText, openExternalUrl } from "../platform-io.ts";
-import { useShell } from "../shell/context.ts";
+import { useFormTier, useShell } from "../shell/context.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { SurfacePending } from "../ui/lazy-chunk.tsx";
 import { RemoteDirBrowser } from "../ui/RemoteDirBrowser.tsx";
@@ -43,7 +44,6 @@ import {
   rawCompanionId,
   resolveCompanionFromList,
   useCompanionActions,
-  useCompanionSlice,
   useCompanionSummary,
   useCompanionsDirectory,
   useCompanionTurns,
@@ -64,6 +64,7 @@ export interface CompanionSettingsViewProps {
 
 export function CompanionSettingsView({ companionRef }: CompanionSettingsViewProps) {
   const api = useShell();
+  const phone = useFormTier() === "mobile";
   const t = useT();
   const conn = useConnectionOverview();
   const locale = useLocale();
@@ -77,10 +78,7 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   const companionId = companion?.companionId ?? (companionRef ? rawCompanionId(companionRef.companionId) : null);
 
   const { config, loading, error: configError, refresh } = useSelectedCompanionConfig(companionId);
-  const livePhase = useCompanionSlice(companionId, (s) =>
-    companionId ? (s.companionPhases?.[companionId] ?? null) : null,
-  );
-  const { turns } = useCompanionTurns(companionId, 8);
+  useCompanionTurns(companionId);
   const {
     openStudio,
     openFile,
@@ -170,19 +168,7 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
   const hostOnline = source ? source.enabled && source.connection === "live" : conn.online;
   const colorway = getCompanionColorway(companion.appearance.speciesId, companion.appearance.colorwayId);
   const tintColor = companion.appearance.customCoatColor ?? colorway.palette.coat;
-  const activeTurn = turns.find((item) => item.status === "running" || item.status === "queued") ?? null;
-  const effectivePhase =
-    livePhase ??
-    (activeTurn
-      ? {
-          type: "companion.phase" as const,
-          companionId: companion.companionId,
-          turnId: activeTurn.turnId,
-          phase: activeTurn.status === "queued" ? ("queued" as const) : ("thinking" as const),
-          startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
-        }
-      : null);
-  const displayStatus = resolveCompanionDisplayStatus(companion, { phase: effectivePhase, online: hostOnline });
+  const displayStatus = resolveCompanionDisplayStatus(companion, { phase: summaryState.phase, online: hostOnline });
 
   const saveOutcome = async (promise: Promise<{ error?: string | null }>, toastMessage?: string) => {
     setSaving(true);
@@ -206,7 +192,8 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
     confirmHostFullAccess(api, t, permissionHostKey(api.host, { hostId: companion?.hostId ?? null }), scopeKey);
 
   const permOverride = config?.permissionMode ?? null;
-  const effectivePerm: PermissionMode = permOverride ?? hostDefaults?.permissionMode ?? "ask";
+  const effectivePerm: PermissionMode =
+    permOverride ?? hostDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
   const defaultWsPolicy: CompanionDefaultWorkspacePolicy = hostDefaults?.defaultWorkspacePolicy ?? "readonly_all";
   const activeBackdropPreset: CompanionBackdropPreset = config?.appearance.backdropPreset ?? "none";
   const activeBackdropEntry = COMPANION_BACKDROP_PRESETS.find((p) => p.id === activeBackdropPreset);
@@ -341,11 +328,7 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
 
         <header className="companion-page-head">
           <div>
-            <div className="eyebrow">
-              <Icon name="gear" cls="xs" />
-              <span>{t("companion.view.settings")}</span>
-            </div>
-            <h1>{t("companion.settings")}</h1>
+            <h1 className={phone ? "sr-only" : undefined}>{t("companion.settings")}</h1>
             <p className="lead">{t("companion.cfg.lead")}</p>
           </div>
           <div className="companion-page-head-acts">
@@ -389,7 +372,7 @@ export function CompanionSettingsView({ companionRef }: CompanionSettingsViewPro
             >
               <div className="companion-cfg-look-left">
                 <span className="companion-cfg-hero-av">
-                  <CompanionAvatar appearance={companion.appearance} state={displayStatus.pose} size={52} />
+                  <CompanionAvatar appearance={companion.appearance} state={displayStatus.pose} size={60} />
                 </span>
                 <div className="companion-cfg-hero-copy">
                   <div className="companion-cfg-look-title">
@@ -1563,7 +1546,7 @@ function HostDefaultsSections({
       .finally(() => setKeepAwakeBusy(false));
   };
 
-  const perm: PermissionMode = defaults?.permissionMode ?? "ask";
+  const perm: PermissionMode = defaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
   const wsPolicy: CompanionDefaultWorkspacePolicy = defaults?.defaultWorkspacePolicy ?? "readonly_all";
   const WS_POLICIES: readonly CompanionDefaultWorkspacePolicy[] = ["all_workspaces", "readonly_all", "deny_all"];
 

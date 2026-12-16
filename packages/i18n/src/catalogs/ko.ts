@@ -8526,6 +8526,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "Companion별 독립",
   "set.companion.inheritHost": "Host 기본값 상속",
   "companion.action.refresh": "새로고침",
+  "companion.composer.mobilePlaceholder": "{name}에게 메시지 보내기",
   "companion.composer.placeholder": "{name}에게 메시지를 보내거나 파일을 끌어다 놓으세요…",
   "companion.composer.mentionTip": "안건, 워크스페이스 또는 다른 Companion 멘션",
   "companion.composer.mentionShort": "안건 또는 Companion 멘션",

@@ -17,7 +17,7 @@ import { useHostStore, useOptionalHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
 import { ExecMark, Icon } from "../icons.tsx";
 import { useDeviceEnvironment } from "../shell/environment.ts";
-import { useOverlays } from "../ui/overlays.tsx";
+import { type Overlays, useOverlays } from "../ui/overlays.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { catalogStatus } from "./model/catalog-status.ts";
 import { defaultModel, matchCatalogEffort, modelHasKnownEfforts, modelSupportsFast } from "./model/composer.ts";
@@ -40,6 +40,8 @@ export interface ModelChipProps {
   effort: string | null;
   /** Optional extra class name(s) for trigger styling outside the Composer bar. */
   className?: string | undefined;
+  /** Short toolbar text only. The picker and accessible name retain the full catalog label. */
+  compactLabel?: string | undefined;
   /** Preferred popover side (defaults to "top"). */
   side?: "top" | "bottom" | undefined;
   /** Preferred popover alignment (defaults to "center"). */
@@ -96,7 +98,7 @@ function EffortMeterIcon({ level }: { level: number }) {
 
 const GENERIC_DEFAULT_RE = /^default(?:\s*\(.*\))?$/i;
 
-function modelDisplayName(m: ModelOption | undefined, fallbackId: string | null, noneLabel: string): string {
+export function modelDisplayName(m: ModelOption | undefined, fallbackId: string | null, noneLabel: string): string {
   if (!m) return fallbackId ?? noneLabel;
   if (m.resolvedModel && GENERIC_DEFAULT_RE.test(m.label.trim())) return m.resolvedModel;
   return m.label || m.resolvedModel || m.id;
@@ -109,6 +111,16 @@ function modelSubId(m: ModelOption, displayName: string): string {
 
 export interface ModelChipHandle {
   open: (options?: { view?: "browse" | "effort"; query?: string }) => void;
+}
+
+export function openModelPicker(overlays: Overlays, anchor: HTMLElement, props: Omit<ModelPopoverProps, "close">) {
+  return overlays.popover(anchor, (close) => <ModelPopover {...props} close={close} />, {
+    side: props.side ?? "top",
+    align: props.align ?? "center",
+    cls: "model-pop",
+    focus: false,
+    lockX: (props.align ?? "center") === "center",
+  });
 }
 
 export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function ModelChip(p, ref) {
@@ -144,25 +156,12 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
     if (!anchor) return;
     const latest = latestPropsRef.current;
     const view = opts?.view ?? latest.initialView;
-    overlays.popover(
-      anchor,
-      (close) => (
-        <ModelPopover
-          {...latest}
-          {...(view ? { initialView: view } : {})}
-          {...(opts?.query !== undefined ? { initialQuery: opts.query } : {})}
-          onPick={(c) => latestOnPickRef.current(c)}
-          close={close}
-        />
-      ),
-      {
-        side: latest.side ?? "top",
-        align: latest.align ?? "center",
-        cls: "model-pop",
-        focus: false,
-        lockX: (latest.align ?? "center") === "center",
-      },
-    );
+    openModelPicker(overlays, anchor, {
+      ...latest,
+      ...(view ? { initialView: view } : {}),
+      ...(opts?.query !== undefined ? { initialQuery: opts.query } : {}),
+      onPick: (c) => latestOnPickRef.current(c),
+    });
   };
 
   const openWithRef = useRef(openWith);
@@ -181,7 +180,7 @@ export const ModelChip = forwardRef<ModelChipHandle, ModelChipProps>(function Mo
       data-tip={tip}
       onClick={() => openWith()}
     >
-      <span className="mn">{label}</span>
+      <span className="mn">{p.compactLabel || label}</span>
       {fastActive ? (
         <span className="chip-fast" role="img" aria-label={t("model.fastAria")}>
           <Icon name="bolt" cls="xs" />

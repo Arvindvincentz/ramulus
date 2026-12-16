@@ -337,6 +337,9 @@ export const HostCompanionVoiceDefaults = z.object({
 });
 export type HostCompanionVoiceDefaults = z.infer<typeof HostCompanionVoiceDefaults>;
 
+/** Applied at first setup. Older defaults without a permission field still decode as Ask. */
+export const DEFAULT_COMPANION_PERMISSION_MODE = "full" as const;
+
 export const HostCompanionDefaults = z.object({
   hostId: Id,
   mainExecutor: ExecutorId.nullable().default(null),

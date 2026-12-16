@@ -121,6 +121,8 @@ Library 目录条目、定时自动化与运行记录在相同的 Host 与授权
 
 Companion 详情订阅跟踪每个 Companion 的消息、触发器运行、通知与缓存记忆。单个 Companion 的变化不会影响同一 Host 上其他 Companion 的作用域投影。树订阅者还会收到共享默认配置，以及图视图和权限视图所需的记录。
 
+同一伙伴的轮次和权限读取会复用并发请求。迟到的 HTTP 响应不会覆盖较新的事件。排队追问和后台事件不会替换正在运行的聊天状态。发送成功后立即清除持久化重试记录。正在查看的会话可在内存中保留一份只读的已发气泡，最多等待匹配消息 1.5 秒。未收到对应事件时，会按会话恢复流程重新读取。
+
 当 SDK 无法取得匹配回执时，`CommandOutcomeUnknownError` 会附带原始 `commandId`。确定性的执行前拒绝（`400`、`401`、`403`、`404`、`409`、`413`、`422`、`429`）直接以 `HostRequestError` 抛出，其中 `401` / `host_identity_*` 失败会使存储失效并清空对应作用域缓存。请将命令 ID 与原始输入一并保留：使用 `getReceipt()` 或目录层按来源隔离的恢复 API 查询该回执而不重新执行命令；若要显式重发，必须使用原始权限、命令 ID 与负载。若匹配回执的 `error.code` 为 `outcome_unknown`，则说明原生 Agent 副作用仍未确定。
 
 快照、会话与持久化 SSE 事件解码统一使用 `@ramulus/core` 的容错解码器（`parseSnapshotResilient`、`parseConversationResilient`、`parseHostEventResilient`）：单个畸形记录或未知的未来事件类型会被挽救或隔离至非致命、已去重的 `HostState.syncWarnings`（可通过 `dismissSyncWarnings()` 关闭），同时维持活跃的 `live` 连接并继续推进持久化游标。致命的核心/Schema 解码错误会作为类型化的 `HostProtocolDecodeError` 抛出（附带精简字段摘要而非原始 Zod JSON），避免与网络故障或用户输入错误混淆。

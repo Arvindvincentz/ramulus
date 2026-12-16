@@ -71,6 +71,7 @@ import {
   type FormTier,
   FormTierContext,
   getSidebarResizeBounds,
+  MobileCompanionNavigation,
   RAIL,
   RB_FLOOR,
   resolveDisplayScale,
@@ -108,7 +109,13 @@ import {
   LazyMobileTopBar,
   preloadMobileShell,
 } from "./lazy-mobile-shell.tsx";
-import { MOBILE_CREATE_TARGET, mobileHubCoversStage, mobileTopBarFloats, PLAN_DESTS } from "./mobile-shell-meta.ts";
+import {
+  isMobileCompanionTalk,
+  MOBILE_CREATE_TARGET,
+  mobileHubCoversStage,
+  mobileTopBarFloats,
+  PLAN_DESTS,
+} from "./mobile-shell-meta.ts";
 import { useNavigationSheet } from "./navigation-sheet.ts";
 import { beginShellResize, isShellResizing, subscribeShellResizing } from "./resize-phase.ts";
 import { Stage } from "./Stage.tsx";
@@ -282,8 +289,18 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   const keyboardAware = env.keyboardAware || initialKeyboardAware;
   useSyncShellFormTier(api, seats.tier);
   const key = useActiveKey();
+  const isMobileSplit = useUi((s) => (api.dests[s.dest].Single ? false : panes(api.group(s).root).length > 1));
+  const companionTalk = seats.compact && isMobileCompanionTalk({ dest: destId, mobileTab }, key, isMobileSplit);
+  // Restored groups can come from a different form factor. Align Back,
+  // gestures and the toolbar with the active tab before the first paint.
+  useLayoutEffect(() => {
+    if (!seats.compact || destId !== "companion" || mobileTab !== "companion" || isMobileSplit || !key) return;
+    const view = companionTalk || key.startsWith("companion-empty:") ? "hub" : "detail";
+    if (mobileView !== view) ui.getState().set(() => ({ mobileView: view }));
+  }, [seats.compact, destId, mobileTab, isMobileSplit, key, companionTalk, mobileView, ui]);
+  const hasLeftSheet = seats.left === "sheet" || companionTalk;
   const { root, rememberOpener } = useNavigationSheet(
-    seats.left === "sheet" && sheet,
+    hasLeftSheet && sheet,
     seats.right !== "dock" && !!dest.right && rightSheet,
     browsing,
     destId,
@@ -295,7 +312,11 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useKeyboardStyles(keyboardAware, cssZoom, fitKeyboardViewport, undefined, root);
   const leftOn = seats.leftDocked;
   const rightOn = seats.right === "dock" ? seats.rightDocked : !!dest.right && rightSheet;
-  const leftShown = seats.left === "dock" ? leftOn : seats.left === "sheet" && sheet;
+  const leftShown = seats.left === "dock" ? leftOn : hasLeftSheet && sheet;
+  const openCompanionNavigation = useCallback(() => {
+    rememberOpener();
+    ui.getState().set(() => ({ sheet: true, rightSheet: false, browsing: null }));
+  }, [rememberOpener, ui]);
   const showSidebarDock = !railVisible && !seats.compact && Boolean(sidebar.SidebarBody);
   const sidebarDockDocked = showSidebarDock && seats.left === "dock" && leftOn;
   const lastLeftWRef = useRef<number>(Math.max(SB_FLOOR, sbwPref));
@@ -359,7 +380,6 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
   useEffect(() => {
     if (seats.compact) void preloadMobileShell();
   }, [seats.compact]);
-  const isMobileSplit = useUi((s) => (api.dests[s.dest].Single ? false : panes(api.group(s).root).length > 1));
   const mobileTopFloats = seats.compact && mobileTopBarFloats(mobileView, mobileTab, key, isMobileSplit);
   // Immersive Computer fullscreen works across ALL tiers (Desktop, Tablet & Phone),
   // both in Workbench computer:<sid> split tabs and the dedicated Computer destination!
@@ -907,8 +927,8 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
 
   // Clear temporary overlay sheets cleanly when resizing into a docked tier (preserving persisted intent)
   useEffect(() => {
-    if (seats.left === "dock" && sheet) ui.getState().set(() => ({ sheet: false, browsing: null }));
-  }, [seats.left, sheet, ui]);
+    if (!hasLeftSheet && sheet) ui.getState().set(() => ({ sheet: false, browsing: null }));
+  }, [hasLeftSheet, sheet, ui]);
   useEffect(() => {
     if (seats.right === "dock" && rightSheet) ui.getState().set(() => ({ rightSheet: false }));
   }, [seats.right, rightSheet, ui]);
@@ -1109,7 +1129,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
           planOverview: (destId === "plans" && (!key || key === "plans:overview")) || destId === "history",
           leftShown,
           rightShown: rightOn,
-          canOpenLeft: !!dest.SidebarBody,
+          canOpenLeft: seats.compact ? companionTalk : !!dest.SidebarBody,
           canOpenRight: !!dest.right,
           start,
           fromRight,
@@ -1494,6 +1514,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
           data-right-sheet={seats.right !== "dock" && rightOn ? "on" : "off"}
           data-mobile-view={seats.compact ? mobileView : undefined}
           data-mobile-tab={seats.compact ? mobileTab : undefined}
+          data-companion-talk={companionTalk || undefined}
           data-mobile-hub-cover={mobileCoversStage ? "true" : undefined}
           data-mob-top-floating={mobileTopFloats ? "true" : undefined}
           data-computer-immersive={isComputerImmersive ? "true" : undefined}
@@ -1522,6 +1543,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
             <>
               <LazyMobileTopBar
                 updateSlot={setUpdateSlot}
+                companionTalk={companionTalk}
                 dest={dest}
                 activeKey={key}
                 rightShown={rightOn}
@@ -1812,7 +1834,7 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               (!touchDrag &&
                 ((!seats.compact && (sheet || (seats.right === "sheet" && rightOn))) ||
                   mobileCoversStage ||
-                  (seats.compact && rightOn)))
+                  (seats.compact && (rightOn || (companionTalk && sheet)))))
                 ? true
                 : undefined
             }
@@ -1821,15 +1843,17 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
               <ConnectionTag compact />
             ) : null}
             {!seats.compact ? <LocalHostRecoveryBanner /> : null}
-            <KeepAliveStage
-              animateModeSwitch={!seats.compact}
-              compact={seats.compact}
-              covered={seats.compact && mobileCoversStage && !swipingBack}
-            />
+            <MobileCompanionNavigation.Provider value={companionTalk ? openCompanionNavigation : null}>
+              <KeepAliveStage
+                animateModeSwitch={!seats.compact}
+                compact={seats.compact}
+                covered={seats.compact && mobileCoversStage && !swipingBack}
+              />
+            </MobileCompanionNavigation.Provider>
           </main>
           {seats.compact ? (
             <>
-              <LazyMobileBottomNav hidden={!mobileNavBaseVisible} />
+              {!companionTalk ? <LazyMobileBottomNav hidden={!mobileNavBaseVisible} /> : null}
               <LazyMobileInspectorSheet
                 dest={dest}
                 activeKey={mobileCoversStage ? (mobileTab === "create" ? MOBILE_CREATE_TARGET : null) : key}
@@ -2400,7 +2424,7 @@ function toggleLeft(api: ReturnType<typeof useShell>, seats: Seats, onOpen: () =
     }
     return;
   }
-  if (seats.left === "hub") {
+  if (seats.left === "hub" && !isMobileCompanionTalk(s, api.activeKey(), panes(api.group(s).root).length > 1)) {
     s.set((x) => ({ mobileView: x.mobileView === "hub" ? "detail" : "hub", rightSheet: false }));
     return;
   }

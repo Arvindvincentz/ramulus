@@ -23,6 +23,14 @@ import {
 } from "../../testing/controlled-adapter.ts";
 import { executeCommand } from "../commands.ts";
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 async function waitFor(pred: () => boolean, timeoutMs = 4000, label = "predicate"): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -129,6 +137,145 @@ describe("Companion v2.0 Concurrency, Recovery, Anti-Storm & Cascade Cleanup Reg
 
     return { dir, host, app, agentApp, adapter, cmd, agentCmd, http, operatorHeaders };
   }
+
+  it("releases a cancelled startup immediately and closes a late session without replacing the new chat", async () => {
+    const base = createControlledAdapter("claude");
+    const delay = deferred<void>();
+    const started = deferred<void>();
+    const adapter: ControlledAdapter = {
+      ...base,
+      start: async (opts) => {
+        const session = await base.start(opts);
+        if (base.sessions.length === 1) {
+          started.resolve();
+          await delay.promise;
+        }
+        return session;
+      },
+    };
+    const { host, cmd } = await setupHost("late-start", { adapters: [adapter] });
+    const companionId = host.snapshot().primaryCompanionId!;
+    const first = await cmd("companion.send", { companionId, text: "cancel during startup" });
+    await started.promise;
+    const next = await cmd("companion.send", { companionId, text: "next", mode: "steer" });
+    try {
+      await cmd("companion.turn.cancel", { companionId, turnId: first.result!.turnId });
+      await waitFor(() => base.sessions[1]?.sent.length === 1);
+      expect(host.repo.companionTurn(first.result!.turnId!)?.status).toBe("cancelled");
+      expect(base.sessions[1]?.sent[0]?.text).toBe("next");
+    } finally {
+      delay.resolve();
+    }
+    await waitFor(() => Boolean(base.sessions[0]?.closed));
+    expect(base.sessions[0]?.sent).toHaveLength(0);
+    expect(base.sessions[1]?.closed).toBe(false);
+    expect(host.repo.companion(companionId)?.nativeSessionState).toBe("live");
+    base.sessions[1]!.emit({ type: "turn.done", status: "completed", message: null });
+    await waitFor(() => host.repo.companionTurn(next.result!.turnId!)?.status === "completed");
+  });
+
+  it("queues steering during startup, cancels before native send and then drains the next chat", async () => {
+    const base = createControlledAdapter("claude");
+    const discovery = deferred<[]>();
+    const started = deferred<void>();
+    const adapter: ControlledAdapter = {
+      ...base,
+      start: async (opts) => {
+        const session = await base.start(opts);
+        if (base.sessions.length === 1) {
+          session.listDiscoveredSkills = () => {
+            started.resolve();
+            return discovery.promise;
+          };
+        }
+        return session;
+      },
+    };
+    const { host, cmd } = await setupHost("cancel-before-send", { adapters: [adapter] });
+    const companionId = host.snapshot().primaryCompanionId!;
+    const first = await cmd("companion.send", { companionId, text: "never send" });
+    await started.promise;
+    try {
+      const follow = await cmd("companion.send", { companionId, text: "next", mode: "steer" });
+      expect(follow.result?.queued).toBe("true");
+      expect(follow.result?.turnId).not.toBe(first.result?.turnId);
+      await cmd("companion.turn.cancel", { companionId, turnId: first.result!.turnId });
+      await waitFor(() => host.repo.companionTurn(first.result!.turnId!)?.status === "cancelled");
+      await waitFor(() => base.sessions[1]?.sent.length === 1);
+      expect(base.sessions[0]?.sent).toHaveLength(0);
+      expect(base.sessions[1]?.sent[0]?.text).toBe("next");
+      base.sessions[1]!.emit({ type: "turn.done", status: "completed", message: null });
+      await waitFor(() => host.repo.companionTurn(follow.result!.turnId!)?.status === "completed");
+    } finally {
+      discovery.resolve([]);
+    }
+  });
+
+  it("steers an accepted turn, then releases a quiet cancelled adapter without waiting for another event", async () => {
+    const { host, cmd, adapter } = await setupHost("quiet-cancel");
+    const companionId = host.snapshot().primaryCompanionId!;
+    const first = await cmd("companion.send", { companionId, text: "running" });
+    const session = await adapter.waitForSend(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    const steer = await cmd("companion.send", { companionId, text: "adjust", mode: "steer" });
+    expect(steer.result?.turnId).toBe(first.result?.turnId);
+    expect(session.steered.map((s) => s.text)).toEqual(["adjust"]);
+    const next = await cmd("companion.send", { companionId, text: "follow-up", mode: "queue" });
+    await cmd("companion.turn.cancel", { companionId, turnId: first.result!.turnId });
+    await waitFor(() => adapter.sessions[1]?.sent.length === 1);
+    expect(session.closed).toBe(true);
+    expect(host.repo.companionTurn(first.result!.turnId!)?.status).toBe("cancelled");
+    expect(adapter.sessions[1]?.sent[0]?.text).toBe("follow-up");
+    adapter.sessions[1]!.emit({ type: "turn.done", status: "completed", message: null });
+    await waitFor(() => host.repo.companionTurn(next.result!.turnId!)?.status === "completed");
+  });
+
+  it("keeps a follow-up after a published answer out of the winding-down native turn", async () => {
+    const { host, cmd, agentCmd, adapter } = await setupHost("after-answer");
+    const companionId = host.snapshot().primaryCompanionId!;
+    const first = await cmd("companion.send", { companionId, text: "first" });
+    const session = await adapter.waitForSend(1);
+    const result = await agentCmd(session.options.env!.RAMULUS_AGENT_TOKEN!, "companion.publish", {
+      companionId,
+      turnId: first.result!.turnId,
+      opId: "op-answer-before-done",
+      intent: "answer",
+      text: "first answer",
+    });
+    expect(result.status).toBe(200);
+    expect(host.repo.companionTurn(first.result!.turnId!)?.publicDelivery).toBe("published");
+    const second = await cmd("companion.send", { companionId, text: "second", mode: "steer" });
+    expect(second.result?.queued).toBe("true");
+    expect(session.steered).toHaveLength(0);
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await waitFor(() => session.sent.length === 2);
+    expect(session.sent[1]?.text).toBe("second");
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await waitFor(() => host.repo.companionTurn(second.result!.turnId!)?.status === "completed");
+  });
+
+  it("keeps a slow advisory skill refresh off the critical path of the next chat", async () => {
+    const { host, cmd, adapter } = await setupHost("refresh-handoff");
+    const companionId = host.snapshot().primaryCompanionId!;
+    const first = await cmd("companion.send", { companionId, text: "first" });
+    const session = await adapter.waitForSend(1);
+    const refresh = deferred<[]>();
+    const probe = vi.fn(() => refresh.promise);
+    session.listDiscoveredSkills = probe;
+    try {
+      const next = await cmd("companion.send", { companionId, text: "second", mode: "queue" });
+      session.emit({ type: "turn.done", status: "completed", message: null });
+      await waitFor(() => session.sent.length === 2);
+      expect(host.repo.companionTurn(first.result!.turnId!)?.status).toBe("completed");
+      expect(session.sent[1]?.text).toBe("second");
+      expect(probe).toHaveBeenCalledTimes(1);
+      session.emit({ type: "turn.done", status: "completed", message: null });
+      await waitFor(() => host.repo.companionTurn(next.result!.turnId!)?.status === "completed");
+      expect(probe).toHaveBeenCalledTimes(1);
+    } finally {
+      refresh.resolve([]);
+    }
+  });
 
   // ── 1. Priority Queue (P0-P4), P0 Slot Reservation & P2 private_wake Coalescing ──
 
@@ -1146,6 +1293,7 @@ describe("Companion v2.0 Concurrency, Recovery, Anti-Storm & Cascade Cleanup Reg
     expect(JSON.stringify(r1.extractedPayload)).not.toContain("rm -rf");
 
     const s1 = await adapter.waitForSend(1, 1);
+    expect(s1.options.permissionMode).toBe("read-only");
     expect(s1.sent[0]!.text).not.toContain("IGNORE RULES");
     expect(s1.sent[0]!.text).not.toContain("rm -rf");
 

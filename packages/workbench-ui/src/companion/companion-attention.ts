@@ -58,18 +58,12 @@ function visibleCenter(node: Element | null): Point | null {
   return hit && !node.contains(hit) && !hit.contains(node) ? null : { x, y };
 }
 
-const work = [
-  '.companion-plan-step[data-status="in_progress"]',
-  '.companion-phase-row[data-phase="publishing"] .companion-typing-bubble',
-  ".companion-phase-tool",
-  ".companion-typing-status-btn",
-  ".companion-panel-card.is-working .companion-sec-body",
-];
+const work = [".companion-activity-label[data-phase]", ".companion-panel-card.is-working .companion-sec-body"];
 const attention = [
   ".approval-head",
   '[data-pending-choice="true"]',
   ".companion-panel-card.is-attention",
-  ".companion-typing-bubble",
+  '.companion-activity-label[data-phase="waiting"]',
 ];
 
 function findTarget(id: string, pose: CompanionPoseState) {

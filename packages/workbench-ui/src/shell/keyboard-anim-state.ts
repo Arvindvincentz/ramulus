@@ -5,6 +5,15 @@ let activeMotionCount = 0;
 let activeComposerMorphCount = 0;
 const motionListeners = new Set<(animating: boolean) => void>();
 
+/** The keyboard already started moving. Give the dock, clip and composer
+ * one clock instead of waiting for separate compositor ready frames. */
+export function syncDismissal(animations: readonly Animation[], startTime: number | undefined): void {
+  if (startTime === undefined) return;
+  for (const animation of animations) {
+    if (animation.timeline === document.timeline) animation.startTime = startTime;
+  }
+}
+
 export interface MorphFinishOptions {
   /** True when stopping mid-flight for a reversal, reset, or unmount (do not commit end-of-expand scrollTop). */
   aborted?: boolean;

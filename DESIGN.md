@@ -15,7 +15,7 @@ Ramulus is a daily creative and engineering companion, not a cold control consol
 One shape language applies across Desktop, Tablet and Phone ([base.css](packages/workbench-ui/src/styles/base.css)):
 
 - **Capsules for controls (`--radius-pill: 999px`)**: buttons, chips, pills, tags, segmented controls, switches, slider rails, scrollbar thumbs and single-line text fields.
-- **True circles for compact targets (`--radius-round: 50%`)**: icon-only buttons, avatars, slider thumbs, switch knobs, status dots and compact marks.
+- **True circles for compact targets (`--radius-round: 50%`)** suit icon buttons, profile photos, slider thumbs, switch knobs, status dots and compact marks. Built-in Companion portraits retain their natural outline. Custom portraits keep their chosen framing.
 - **Generous concentric containers (`outer = inner + inset`)**: nested surfaces wrap one another with matching curvature so corners feel optically continuous rather than pinched or boxy. For example, grouped list cards across Library, Plans, History, Settings and Browser pair `--radius-card: 22px` outer containers with `10px` padding and `--radius-nav: 12px` inner icon tiles; wizard choice cards pair `--radius-control: 16px` frames with `--radius-nav: 12px` icon badges.
 
 | Role | Token | Radius | Surfaces |
@@ -78,7 +78,7 @@ While dragging a splitter or resizing a window (`:root.is-shell-resizing`), floa
 | `--motion-activity` | `1100ms` | Subtle running-state pulse |
 | `--ease-standard` / `--ease-theme` / `--ease-expo` / `--ease-spring` | Cubic-bezier curves | Standard settles, unhurried radial theme sweeps, smooth decelerations, playful micro-bounces |
 
-- **Delight rooted in real state**: Companion (`Ramulus` by default) turns live Host and Agent activity into an expressive partner with poised avatar motion, welcoming empty states, and a unified non-streaming **three-dot breathing waiting bubble → in-place bubble bloom** reply reveal (`CompanionStream.tsx` + `companion-stream.css`). All non-essential motion degrades cleanly under `prefers-reduced-motion`.
+- **Companion activity** shares one compact line with the name. The portrait responds to a tap and reflects real work. While active, a short public update or phase replaces the name in the same type style. Longer updates and plan steps open on demand. The conversation reserves space for messages, results and decisions. Stop stays in the composer. Respect `prefers-reduced-motion` for all nonessential transitions.
 - **Keep the identity pure**:
   - Do not sharpen generous corners into rigid enterprise boxes, flat tables or harsh grids.
   - Do not flatten the product into a cold, joyless gray shell, and do not import generic marketing-page clichés, loud gradients, neon glows, novelty display fonts, filler badges or restless loop animations.
@@ -131,7 +131,7 @@ The shared React Workbench ([packages/workbench-ui](packages/workbench-ui)) defi
 | Library | [destinations/library.tsx](packages/workbench-ui/src/destinations/library.tsx) |
 | Computer | [destinations/computer/index.tsx](packages/workbench-ui/src/destinations/computer/index.tsx) |
 
-The default Companion is named Ramulus, the same as the product. Companion pairs its main Talk canvas with a flat 5-tab right panel (`Overview`, `Workspaces`, `Work`, `Memory`, `Files`), first-class Delegation Handoff Cards (`CompanionDelegationCard.tsx`), bidirectional Workbench split-pane linkage, and top-level Library capability bindings. Settings live under [settings/](packages/workbench-ui/src/settings), shell chrome under [shell/](packages/workbench-ui/src/shell), and shared controls and wizards under [ui/](packages/workbench-ui/src/ui).
+The default Companion is named Ramulus. On a phone, Talk has a floating portrait and name, a navigation button on the left and a sidebar button for the inspector on the right. Open the drawer to switch Companions or destinations. The inspector has three main tabs (`Overview`, `Work`, `Files`). Open Workspaces or Memory from Overview and return in place. Ordinary detail views use the current pane. Users can still split panes and open linked Workbench sessions explicitly. Settings live under [settings/](packages/workbench-ui/src/settings), the shell under [shell/](packages/workbench-ui/src/shell) and shared controls under [ui/](packages/workbench-ui/src/ui).
 
 ## Clients
 

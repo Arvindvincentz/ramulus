@@ -14,6 +14,8 @@ export { useKeyboardInset };
 
 export const ShellContext = createContext<ShellApi | null>(null);
 export const TabVisibilityContext = createContext(false);
+/** Only the single-pane Companion Talk hub owns its phone header and navigation drawer. */
+export const MobileCompanionNavigation = createContext<(() => void) | null>(null);
 
 /** True when the enclosing tab, Stage scope or keep-alive panel is hidden. */
 export function useTabHidden(): boolean {

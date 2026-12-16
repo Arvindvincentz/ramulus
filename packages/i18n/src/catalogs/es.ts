@@ -8808,6 +8808,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "Por Companion",
   "set.companion.inheritHost": "Heredar predeterminado del Host",
   "companion.action.refresh": "Actualizar",
+  "companion.composer.mobilePlaceholder": "Mensaje para {name}",
   "companion.composer.placeholder": "Envía un mensaje a {name} o suelta archivos…",
   "companion.composer.mentionTip": "Menciona asuntos, espacios de trabajo u otros Companions",
   "companion.composer.mentionShort": "Mencionar asunto o Companion",

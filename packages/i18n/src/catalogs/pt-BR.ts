@@ -8740,6 +8740,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "Por Companion",
   "set.companion.inheritHost": "Herdar padrão do Host",
   "companion.action.refresh": "Atualizar",
+  "companion.composer.mobilePlaceholder": "Mensagem para {name}",
   "companion.composer.placeholder": "Enviar mensagem para {name} ou soltar arquivos…",
   "companion.composer.mentionTip": "Mencionar assuntos, espaços de trabalho ou outros Companions",
   "companion.composer.mentionShort": "Mencionar assunto ou Companion",

@@ -20,6 +20,7 @@ import {
   useStageSplitCapability,
 } from "./context.ts";
 import { dispatchNativeKeyboardEvent, keyboardVisible, useKeyboardStyles, useKeyboardValue } from "./keyboard.ts";
+import { isMobileCompanionTalk } from "./mobile-shell-meta.ts";
 import { chooseDestinationMenuItem } from "./navigation.test-support.ts";
 
 afterEach(() => cleanup());
@@ -286,6 +287,40 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("uses the active Talk key after restoring a desktop group and keeps detail tabs and splits distinct", () => {
+    const restored = { dest: "companion", mobileTab: "companion", mobileView: "detail" } as const;
+    expect(isMobileCompanionTalk(restored, "companion-talk:ramulus", false)).toBe(true);
+    expect(isMobileCompanionTalk(restored, "companion-talk:ramulus", true)).toBe(false);
+    expect(isMobileCompanionTalk(restored, "companion-settings:ramulus", false)).toBe(false);
+    expect(isMobileCompanionTalk({ ...restored, mobileTab: "more" }, "companion-talk:ramulus", false)).toBe(false);
+  });
+
+  it("returns from Companion Talk to the Workbench hub and its selected tab on Android Back", async () => {
+    await preloadCompanionSurfaces();
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    try {
+      setViewport(390, 844);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.click(await screen.findByRole("button", { name: "Companion" }));
+      await screen.findByRole("button", { name: "切换 Companion" });
+      const back = new CustomEvent("ramulus:back-navigation", { cancelable: true });
+      fireEvent(window, back);
+      expect(back.defaultPrevented).toBe(true);
+      const app = document.querySelector<HTMLElement>(".app")!;
+      expect(app.dataset.mobileTab).toBe("workbench");
+      expect(app.dataset.mobileView).toBe("hub");
+      expect(screen.getByRole("button", { name: "工作台" }).getAttribute("aria-current")).toBe("page");
+    } finally {
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("renders mobile-native Hub, Detail stack, Bottom Nav, Bottom Inspector Sheet, Open-Tabs Sheet and 1-tap Settings", async () => {
     // The destination shell and the nested Talk and Sanctuary views load independently.
     await preloadCompanionSurfaces();
@@ -366,6 +401,22 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(document.querySelector('[data-companion-coming-soon="true"]')).toBeNull();
       await waitFor(() => expect(document.querySelector(".companion-talk-stage, .companion-sanctuary")).toBeTruthy());
 
+      // A single Talk pane moves the same destinations into its left drawer.
+      if (document.querySelector(".companion-talk-stage")) {
+        expect(document.querySelector(".mob-bnav-wrap")).toBeNull();
+        const toggle = await screen.findByRole("button", { name: "切换 Companion" });
+        const inspector = screen.getByRole("button", { name: "工作区与详情" });
+        // Both header controls are visible. Closing the inspector should return
+        // focus to the right button even though navigation comes first in the DOM.
+        for (const button of [toggle, inspector]) {
+          Object.defineProperty(button, "getClientRects", { value: () => [button.getBoundingClientRect()] });
+        }
+        fireEvent.click(inspector);
+        fireEvent.click(await screen.findByRole("button", { name: "关闭右侧栏" }));
+        await waitFor(() => expect(document.activeElement).toBe(inspector));
+        fireEvent.click(toggle);
+        await waitFor(() => expect(document.querySelector(".mob-companion-drawer .mob-bnav")).toBeTruthy());
+      }
       // Centered (+) tab opens the standalone primary Create page with bottom nav intact
       fireEvent.click(screen.getByRole("button", { name: "新建" }));
       expect(app?.dataset.mobileTab).toBe("create");

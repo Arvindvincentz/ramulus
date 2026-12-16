@@ -1203,7 +1203,11 @@ export function applyEvent(state: HostState, e: HostEvent): HostState {
       const nextConv = curConv && projectCompanionMessage(curConv, e);
       const nextConvs = nextConv && nextConv !== curConv ? { ...prevConvs, [msg.companionId]: nextConv } : prevConvs;
       let nextPhases = s.companionPhases;
-      if (nextPhases?.[msg.companionId] && msg.role === "companion" && msg.intent !== "progress") {
+      if (
+        nextPhases?.[msg.companionId]?.turnId === msg.turnId &&
+        msg.role === "companion" &&
+        msg.intent !== "progress"
+      ) {
         nextPhases = omitKey(nextPhases, msg.companionId);
       }
       const companionIdx = s.companions.findIndex((p) => p.companionId === msg.companionId);
@@ -2620,7 +2624,25 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   const companionLoadingOlder = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const companionLoadingNewer = new Map<string, { controller: AbortController; done: Promise<void> }>();
   const companionDetailReads = new Map<string, { draftChanged: boolean }>();
+  // A Talk view, inspector and turn details can all mount on the same frame.
+  // Share overlapping reads and overlay the durable events observed while each GET is in flight.
+  const companionTurnReads = new Map<
+    string,
+    {
+      limit: number | undefined;
+      done: Promise<CompanionTurn[]>;
+      updates: Map<string, CompanionTurn>;
+    }
+  >();
+  const companionPermissionReads = new Map<
+    string,
+    {
+      done: Promise<CompanionPendingPermission[]>;
+      updates: Map<string, CompanionPendingPermission | null>;
+    }
+  >();
   const companionScrollAnchors = new Map<string, number>();
+  const awaitingCompanionEcho = new Map<string, ReturnType<typeof setTimeout>>();
   const dirtyCompanionConversations = new Set<string>();
   const convLastAccess = new Map<string, number>();
   const conversationReadAnchors = new Map<string, number>();
@@ -4266,6 +4288,10 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       return;
     }
     companionDetailReads.clear();
+    for (const timer of awaitingCompanionEcho.values()) clearTimeout(timer);
+    awaitingCompanionEcho.clear();
+    companionTurnReads.clear();
+    companionPermissionReads.clear();
     for (const r of companionLoading.values()) r.controller.abort();
     companionLoading.clear();
     for (const r of companionLoadingOlder.values()) r.controller.abort();
@@ -4383,6 +4409,9 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
       const nextDrafts = ev.draft ? { ...prevDrafts, [ev.companionId]: ev.draft } : omitKey(prevDrafts, ev.companionId);
       set({ ...state, companionDrafts: nextDrafts }, { companionIds: [ev.companionId], treeChanged: false });
     } else if (ev.kind === "outbox") {
+      // An accepted send is deleted from durable storage immediately. Its in-memory
+      // bubble survives that deletion until the matching message is projected.
+      if (!ev.item && awaitingCompanionEcho.has(ev.commandId)) return;
       const companionId =
         ev.item?.companionId ??
         Object.keys(state.companionOutbox ?? {}).find((id) =>
@@ -4729,7 +4758,31 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
   ) => {
     const prevOutbox = state.companionOutbox ?? {};
     const currentList = prevOutbox[companionId] ?? [];
-    if (nextItem?.status === "accepted") removeCommandId = nextItem.commandId;
+    if (nextItem?.status === "accepted") {
+      const conv = state.companionConversations?.[companionId];
+      const awaitingEcho =
+        nextItem.commandType === "companion.send" &&
+        conv?.status === "ready" &&
+        !conv.hasNewer &&
+        companionObserved(companionId) &&
+        currentList.some((row) => row.commandId === nextItem.commandId && row.status === "sending") &&
+        !conv.messages.some((m) => isCompanionOutboxSettledByMessage(nextItem, m));
+      if (!awaitingEcho) {
+        removeCommandId = nextItem.commandId;
+      } else {
+        const { commandId } = nextItem;
+        const timer = setTimeout(() => {
+          awaitingCompanionEcho.delete(commandId);
+          if (disposed || !state.companionOutbox?.[companionId]?.includes(nextItem)) return;
+          // A missed SSE event needs a read, never another send. Do not let a
+          // stale bubble survive a closed window or interrupted connection.
+          setCompanionOutboxInState(companionId, null, commandId);
+          dirtyCompanionConversations.add(companionId);
+          revalidateObservedCompanionMessages();
+        }, 1500);
+        awaitingCompanionEcho.set(commandId, timer);
+      }
+    }
     if (removeCommandId && !currentList.some((item) => item.commandId === removeCommandId)) return;
     const nextList = removeCommandId
       ? currentList.filter((i) => i.commandId !== removeCommandId)
@@ -5569,6 +5622,14 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               } else if (e.type === "companion.message.upserted" || e.type === "companion.message.removed") {
                 const companionId = e.type === "companion.message.upserted" ? e.message.companionId : e.companionId;
                 companionLoading.get(companionId)?.updates.push(e);
+              } else if (e.type === "companion.turn.upserted") {
+                companionTurnReads.get(e.turn.companionId)?.updates.set(e.turn.turnId, e.turn);
+              } else if (e.type === "companion.permission.upserted") {
+                companionPermissionReads
+                  .get(e.permission.companionId)
+                  ?.updates.set(e.permission.requestId, e.permission);
+              } else if (e.type === "companion.permission.resolved") {
+                companionPermissionReads.get(e.companionId)?.updates.set(e.requestId, null);
               }
               const prevState = state;
               const next = applyEvent(state, e);
@@ -5783,7 +5844,11 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
                 e.type === "companion.upserted" ||
                 e.type === "companion.removed"
               ) {
-                if (e.type === "companion.removed") cancelCompanionReads(e.companionId);
+                if (e.type === "companion.removed") {
+                  cancelCompanionReads(e.companionId);
+                  companionTurnReads.delete(e.companionId);
+                  companionPermissionReads.delete(e.companionId);
+                }
                 const scope = currentScope();
                 if (scope) {
                   void cache.putCompanionSummaries?.(scope, {
@@ -5805,6 +5870,20 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
               }
               applyEventInvalidations(e, next, prevState);
             } else if (e.type === "companion.phase") {
+              const turns = state.companionTurns?.[e.companionId];
+              const incoming = turns?.find((turn) => turn.turnId === e.turnId);
+              if (incoming && incoming.status !== "running" && incoming.status !== "queued") continue;
+              // A queued follow-up or a worker must not replace the active chat's
+              // last known tool / waiting phase in this per-Companion projection.
+              if (
+                turns?.some(
+                  (turn) =>
+                    (turn.sourceKind === "chat" || turn.sourceKind === "cli") &&
+                    turn.status === "running" &&
+                    (turn.turnId !== e.turnId || e.phase === "queued"),
+                )
+              )
+                continue;
               setBatched(
                 { ...state, companionPhases: { ...(state.companionPhases ?? {}), [e.companionId]: e } },
                 { convIds: [], companionIds: [e.companionId], treeChanged: false },
@@ -7591,12 +7670,33 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     },
     async loadCompanionTurns(companionId, limit) {
       if (!client.companion) return [];
-      const turns = await client.companion.turns(companionId, limit !== undefined ? { limit } : undefined);
-      set(
-        { ...state, companionTurns: { ...(state.companionTurns ?? {}), [companionId]: turns } },
-        { companionIds: [companionId], treeChanged: false },
-      );
-      return turns;
+      const pending = companionTurnReads.get(companionId);
+      if (pending && pending.limit === limit) return pending.done;
+      if (pending && pending.limit !== undefined && limit !== undefined && pending.limit > limit) {
+        return (await pending.done).slice(0, limit);
+      }
+      const updates = new Map<string, CompanionTurn>();
+      const done = client.companion
+        .turns(companionId, limit !== undefined ? { limit } : undefined)
+        .then((rows) => {
+          if (disposed || companionTurnReads.get(companionId)?.updates !== updates) return rows;
+          const turns =
+            updates.size === 0
+              ? rows
+              : [...updates.values(), ...rows.filter((row) => !updates.has(row.turnId))]
+                  .sort((a, b) => b.queuedAt - a.queuedAt || (b.turnId < a.turnId ? -1 : 1))
+                  .slice(0, 200);
+          set(
+            { ...state, companionTurns: { ...(state.companionTurns ?? {}), [companionId]: turns } },
+            { companionIds: [companionId], treeChanged: false },
+          );
+          return turns;
+        })
+        .finally(() => {
+          if (companionTurnReads.get(companionId)?.updates === updates) companionTurnReads.delete(companionId);
+        });
+      companionTurnReads.set(companionId, { limit, done, updates });
+      return done;
     },
     async loadCompanionArtifacts(companionId) {
       if (!client.companion) return [];
@@ -7609,12 +7709,31 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
     },
     async loadCompanionPermissions(companionId) {
       if (!client.companion) return [];
-      const permissions = await client.companion.permissions(companionId);
-      set(
-        { ...state, companionPermissions: { ...(state.companionPermissions ?? {}), [companionId]: permissions } },
-        { companionIds: [companionId], treeChanged: false },
-      );
-      return permissions;
+      const pending = companionPermissionReads.get(companionId);
+      if (pending) return pending.done;
+      const updates = new Map<string, CompanionPendingPermission | null>();
+      const done = client.companion
+        .permissions(companionId)
+        .then((rows) => {
+          if (disposed || companionPermissionReads.get(companionId)?.updates !== updates) return rows;
+          const byId = new Map(rows.map((p) => [p.requestId, p]));
+          for (const [id, permission] of updates) {
+            if (permission) byId.set(id, permission);
+            else byId.delete(id);
+          }
+          const permissions = [...byId.values()].sort((a, b) => a.createdAt - b.createdAt);
+          set(
+            { ...state, companionPermissions: { ...(state.companionPermissions ?? {}), [companionId]: permissions } },
+            { companionIds: [companionId], treeChanged: false },
+          );
+          return permissions;
+        })
+        .finally(() => {
+          if (companionPermissionReads.get(companionId)?.updates === updates)
+            companionPermissionReads.delete(companionId);
+        });
+      companionPermissionReads.set(companionId, { done, updates });
+      return done;
     },
     async loadCompanionTriggers(companionId) {
       if (!client.companion) return [];

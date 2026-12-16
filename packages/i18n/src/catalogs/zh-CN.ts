@@ -8386,6 +8386,7 @@ export const zhCN = {
   "set.companion.inheritHost": "继承 Host 默认",
 
   "companion.action.refresh": "刷新",
+  "companion.composer.mobilePlaceholder": "给 {name} 发消息",
   "companion.composer.placeholder": "给 {name} 发消息，或拖入文件…",
   "companion.composer.mentionTip": "提及事项、工作区或其他 Companion",
   "companion.composer.mentionShort": "提及事项或 Companion",

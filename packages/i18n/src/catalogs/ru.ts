@@ -8775,6 +8775,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "Для каждого Companion",
   "set.companion.inheritHost": "По умолчанию от Host",
   "companion.action.refresh": "Обновить",
+  "companion.composer.mobilePlaceholder": "Написать {name}",
   "companion.composer.placeholder": "Напишите {name} или перетащите файлы…",
   "companion.composer.mentionTip": "Упомяните дела, рабочие области или других Companion",
   "companion.composer.mentionShort": "Упомянуть дело или Companion",

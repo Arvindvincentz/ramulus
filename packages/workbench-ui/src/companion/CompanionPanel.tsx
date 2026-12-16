@@ -31,6 +31,7 @@ import { type Seats, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { SidebarCollapse } from "../shell/SidebarPrimitives.tsx";
 import { findExecutorByRawKey } from "../state/composer-memory.ts";
+import { useUi } from "../state/ui-store.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { KeepAlivePanels } from "../ui/KeepAlivePanels.tsx";
@@ -135,6 +136,9 @@ export const CompanionPanel = memo(function CompanionPanel({
 }) {
   const t = useT();
   const companion = useActiveCompanion();
+  const api = useShell();
+  const stored = useUi((s) => s.rtab.companion);
+  const backToOverview = () => api.setRtab("overview");
 
   if (!companion) {
     return (
@@ -150,13 +154,16 @@ export const CompanionPanel = memo(function CompanionPanel({
   const wsId = companionFsWorkspaceId(companion.companionId);
   const activeFilePath =
     activeKey && keyType(activeKey) === "file" && wsAndRest(activeKey).ws === wsId ? wsAndRest(activeKey).rest : null;
-  const activeTab = (
-    tab === "workspaces" || tab === "work" || tab === "memory" || tab === "files"
-      ? tab
-      : tab === "computer"
-        ? "files"
-        : "overview"
-  ) as (typeof COMPANION_RIGHT_TAB_ORDER)[number];
+  // The shell highlights Overview for these detail pages. Preserve saved tabs,
+  // command-palette links and shortcuts that address them directly.
+  const page =
+    tab === "overview" && (stored === "memory" || stored === "workspaces" || stored === "computer") ? stored : tab;
+  const activeTab =
+    page === "computer"
+      ? "files"
+      : page === "workspaces" || page === "work" || page === "memory" || page === "files"
+        ? page
+        : "overview";
 
   return (
     <div className="rb-wb companion-panel">
@@ -191,6 +198,7 @@ export const CompanionPanel = memo(function CompanionPanel({
               >
                 <CompanionWorkspacesPane
                   key={companion.companionId}
+                  listHeader={<PageBar title={t("companion.panel.workspaces")} onBack={backToOverview} />}
                   companion={companion}
                   activeKey={activeKey}
                   overlay={seat !== "dock"}
@@ -219,6 +227,7 @@ export const CompanionPanel = memo(function CompanionPanel({
                 title={t("companion.panel.errorTitle")}
                 retryLabel={t("common.retry")}
               >
+                <PageBar title={t("companion.panel.memoryTriggers")} onBack={backToOverview} />
                 <CompanionMemoryTriggersPane key={companion.companionId} companion={companion} />
               </PanelErrorBoundary>
             ),
@@ -239,7 +248,7 @@ export const CompanionPanel = memo(function CompanionPanel({
                   activeFilePath={activeFilePath}
                   overlay={seat !== "dock"}
                   visible={panelVisible}
-                  initialSubTab={tab === "computer" ? "computer" : "files"}
+                  initialSubTab={page === "computer" ? "computer" : "files"}
                 />
               </PanelErrorBoundary>
             ),
@@ -411,8 +420,10 @@ function CompanionActivity({ companion }: { companion: CompanionSummary }) {
   const { peekRun, setView, openMatter, openFile } = useCompanionActions();
   const [route, setRoute] = useState<ActivityRoute>({ kind: "overview" });
   const { questions, answerChoice } = useCompanionPendingQuestions(companion.companionId);
-  const { turns } = useCompanionTurns(companion.companionId, 40);
-  const { delegations, replyDelegation } = useCompanionDelegations(companion.companionId);
+  const turnState = useCompanionTurns(companion.companionId, 40);
+  const delegationState = useCompanionDelegations(companion.companionId);
+  const { turns } = turnState;
+  const { delegations, replyDelegation } = delegationState;
   const { matters, resolveMatter } = useCompanionMatters(companion.companionId);
 
   if (route.kind === "history") {
@@ -505,7 +516,8 @@ function CompanionActivity({ companion }: { companion: CompanionSummary }) {
   return (
     <ActivityOverview
       companion={companion}
-      turns={turns}
+      turnState={turnState}
+      delegationState={delegationState}
       questions={questions}
       onOpenHistory={() => setRoute({ kind: "history" })}
       onOpenQuestion={(messageId) => setRoute({ kind: "question", messageId })}
@@ -556,8 +568,7 @@ function CompanionHeroCard({
       <div className="companion-hero-top">
         <button
           type="button"
-          className={`companion-hero-face is-compact${status.live ? " is-live" : ""}`}
-          data-tone={status.tone}
+          className="companion-hero-face is-compact"
           aria-label={`${companion.name} · ${t("companion.pat")}`}
           data-tip={t("companion.pat")}
           {...pressHandlers}
@@ -628,8 +639,8 @@ function CompanionHeroCard({
             <button
               type="button"
               className="ibtn sm"
-              aria-label={t("companion.status.paused")}
-              data-tip={t("companion.status.paused")}
+              aria-label={t("companion.cfg.pauseAction")}
+              data-tip={t("companion.cfg.pauseAction")}
               onClick={() => void pauseCompanion(companion.companionId)}
             >
               <Icon name="pause" cls="xs" />
@@ -649,13 +660,15 @@ function CompanionHeroCard({
 
 function ActivityOverview({
   companion,
-  turns,
+  turnState,
+  delegationState,
   questions,
   onOpenHistory,
   onOpenQuestion,
 }: {
   companion: CompanionSummary;
-  turns: readonly CompanionTurn[];
+  turnState: ReturnType<typeof useCompanionTurns>;
+  delegationState: ReturnType<typeof useCompanionDelegations>;
   questions: readonly CompanionPublicMessage[];
   onOpenHistory: () => void;
   onOpenQuestion: (messageId: string) => void;
@@ -664,9 +677,9 @@ function ActivityOverview({
   const t = useT();
   const { setView, openPanel, peekRun, openFile } = useCompanionActions();
   const { hostGroups } = useCompanionsDirectory();
-  const { activeTurn, cancelTurn } = useCompanionTurns(companion.companionId, 40);
+  const { turns, activeTurn, cancelTurn } = turnState;
   const { workers, stopWorker, archiveWorker } = useCompanionWorkers(companion.companionId);
-  const { delegations, targets, replyDelegation, cancelDelegation } = useCompanionDelegations(companion.companionId);
+  const { delegations, targets, replyDelegation, cancelDelegation } = delegationState;
   const { runs: memoryRuns, resolveMemoryConflict } = useCompanionMemory(companion.companionId);
   const { permissions, answerPermission } = useCompanionPermissions(companion.companionId);
   const runtimeLabel = useCompanionEffectiveRuntimeLabel(companion);
@@ -694,7 +707,7 @@ function ActivityOverview({
   const progressCount = (activeTurn ? 1 : 0) + liveWorkers.length + liveDelegations.length;
 
   const openGraph = (coordinationId: string | null) => {
-    if (coordinationId) api.openTab(graphKey(coordinationId), { dest: "companion", beside: true });
+    if (coordinationId) api.openTab(graphKey(coordinationId), { dest: "companion" });
   };
 
   return (
@@ -709,6 +722,20 @@ function ActivityOverview({
           runtimeLabel={runtimeLabel}
         />
 
+        <div className="companion-overview-links">
+          <PanelRow
+            icon="branch"
+            title={t("companion.panel.workspaces")}
+            meta={<Icon name="chev" cls="xs" />}
+            onClick={() => openPanel("workspaces")}
+          />
+          <PanelRow
+            icon="read"
+            title={t("companion.panel.memoryTriggers")}
+            meta={pendingMemConflicts.length || <Icon name="chev" cls="xs" />}
+            onClick={() => openPanel("memory")}
+          />
+        </div>
         {needsCount > 0 ? (
           <section className="companion-panel-card is-attention" aria-label={t("companion.panel.needsYou")}>
             <div className="companion-panel-card-head">
@@ -1181,6 +1208,10 @@ function MatterDetailPane({
 function TurnRow({ turn, onOpen }: { turn: CompanionTurn; onOpen: () => void }) {
   const t = useT();
   const locale = useLocale();
+  const title =
+    turn.sourceKind === "internal_wake"
+      ? t("companion.trigger.channel.internal_wake")
+      : turn.inputPreview || turn.turnId;
   const dur = turn.startedAt && turn.endedAt ? formatShortDuration(Math.max(0, turn.endedAt - turn.startedAt)) : null;
   const tone =
     turn.status === "failed"
@@ -1199,9 +1230,9 @@ function TurnRow({ turn, onOpen }: { turn: CompanionTurn; onOpen: () => void }) 
       icon={turn.status === "failed" ? "info" : turn.status === "completed" ? "check" : "clock"}
       iconTone={tone}
       spinning={turn.status === "running"}
-      title={turn.inputPreview || turn.turnId}
+      title={title}
       subtitle={subParts.join(" · ")}
-      tooltip={[turn.inputPreview || turn.turnId, t(turnStatusKey(turn.status)), dur].filter(Boolean).join(" · ")}
+      tooltip={[title, t(turnStatusKey(turn.status)), dur].filter(Boolean).join(" · ")}
       meta={formatShortWhen(turn.endedAt ?? turn.startedAt ?? turn.queuedAt, locale)}
       onClick={onOpen}
     />
@@ -1967,7 +1998,7 @@ function CompanionComputerPane({ companion }: { companion: CompanionSummary }) {
   };
 
   const openSession = (sess: ComputerSession) => {
-    api.openTab(computerKey(sess.id), { dest: "companion", beside: true });
+    api.openTab(computerKey(sess.id), { dest: "companion" });
   };
 
   const takeOver = async (sess: ComputerSession) => {

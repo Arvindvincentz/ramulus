@@ -1109,9 +1109,13 @@ export function createShellApi(o: {
       const s = get();
       const to = s.nav.stack[s.nav.i + dir];
       if (!to) return;
+      // The hub and its bottom bar follow the destination together on Android Back.
+      const mobileTab =
+        s.dest !== to.dest && currentFormTier(undefined, api) === "mobile" ? mobileTabForDest(to.dest) : null;
       s.set((x) => ({
         nav: { ...x.nav, i: x.nav.i + dir },
         dest: to.dest,
+        ...(mobileTab ? { mobileTab, mobileReturnTab: null, mobileView: mobileTab === "more" ? "detail" : "hub" } : {}),
         settings: null,
         palette: null,
         palettePaneId: null,

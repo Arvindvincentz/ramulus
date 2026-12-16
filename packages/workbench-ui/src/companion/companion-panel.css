@@ -125,6 +125,15 @@
   flex-direction: column;
 }
 
+.companion-overview-links {
+  display: grid;
+  gap: 2px;
+}
+
+:root[data-pointer="coarse"] .companion-overview-links .companion-orow-main {
+  min-height: 44px;
+}
+
 .companion-activity-body {
   display: flex;
   flex-direction: column;
@@ -163,30 +172,10 @@
   flex: none;
   width: 50px;
   height: 50px;
-  border-radius: var(--radius-round);
   display: inline-grid;
   place-items: center;
   cursor: pointer;
-  background: radial-gradient(
-    circle at 46% 36%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 18%, var(--surface)) 0%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 7%, var(--inset)) 100%
-  );
-  border: 1px solid color-mix(in srgb, var(--companion-tint, var(--brand-accent)) 22%, var(--border));
-  transition:
-    transform var(--motion-feedback) var(--ease-spring),
-    border-color var(--motion-feedback) var(--ease-standard),
-    box-shadow var(--motion-surface) var(--ease-standard);
-}
-
-.companion-hero-face.is-live[data-tone="working"] {
-  border-color: color-mix(in oklab, var(--status-running) 42%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-running) 14%, transparent);
-}
-
-.companion-hero-face.is-live[data-tone="attention"] {
-  border-color: color-mix(in oklab, var(--status-attention) 46%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-attention) 15%, transparent);
+  transition: transform var(--motion-feedback) var(--ease-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -4,7 +4,9 @@ import type {
   CompanionMatter,
   CompanionMemoryTopicFile,
   CompanionPublicMessage,
+  CompanionStreamPhase,
   CompanionSummary,
+  CompanionTurn,
   HostCompanionDefaults,
   HostEvent,
   RemoteHostBinding,
@@ -1101,6 +1103,127 @@ describe("Gate 2 Regression: HostDirectory client_relay edge cases", () => {
 });
 
 describe("Companion outbox settlement pruning & live phase cleanup", () => {
+  it("shares detail requests and preserves the foreground chat across late HTTP, queue and worker events", async () => {
+    const hostId = "chat";
+    const companionId = "companion-chat";
+    const turn: CompanionTurn = {
+      companionId,
+      turnId: "running",
+      status: "running",
+      priority: "P0",
+      sourceKind: "chat",
+      triggerId: null,
+      triggerRunId: null,
+      grantCap: null,
+      untrustedSource: false,
+      executor: null,
+      model: null,
+      publicDelivery: null,
+      silenceReason: null,
+      nativeSessionId: null,
+      sessionResetReason: null,
+      runtimeRevision: null,
+      inputPreview: "one",
+      traceRelPath: null,
+      toolCount: 0,
+      error: null,
+      queuedAt: 1000,
+      startedAt: 1001,
+      endedAt: null,
+    };
+    const permission = { companionId, turnId: turn.turnId, requestId: "approved", action: "Review", createdAt: 1010 };
+    const worker: CompanionTurn = { ...turn, turnId: "worker", sourceKind: "internal_wake", priority: "P3" };
+    const follow: CompanionTurn = { ...turn, turnId: "follow", status: "queued", startedAt: null, queuedAt: 1020 };
+    const waiting: CompanionStreamPhase = {
+      type: "companion.phase",
+      companionId,
+      turnId: turn.turnId,
+      phase: "waiting",
+      startedAt: 1010,
+    };
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reads: string[] = [];
+    const fetchMock: typeof globalThis.fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/snapshot") return Response.json(makeSnapshot(hostId));
+      if (path === "/api/events")
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              stream = c;
+              c.enqueue(new TextEncoder().encode(": ping\n\n"));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      if (path.endsWith("/turns") || path.endsWith("/permissions")) {
+        reads.push(path);
+        await delayed;
+        return Response.json(path.endsWith("/turns") ? [{ ...turn, status: "queued", startedAt: null }] : [permission]);
+      }
+      return new Response("missing", { status: 404 });
+    };
+    const store = createHostStore(createHostClient({ baseUrl: "http://host.local", token: "tok", fetch: fetchMock }));
+    function emit(event: HostEvent | CompanionStreamPhase) {
+      const header = "seq" in event ? `id: ${event.seq}\nevent: host` : "event: companion";
+      stream.enqueue(new TextEncoder().encode(`${header}\ndata: ${JSON.stringify(event)}\n\n`));
+    }
+    try {
+      store.start();
+      await vi.waitFor(() => expect(store.getState().connection).toBe("live"));
+      const loads = Promise.all([
+        store.loadCompanionTurns!(companionId, 40),
+        store.loadCompanionTurns!(companionId, 20),
+        store.loadCompanionPermissions!(companionId),
+        store.loadCompanionPermissions!(companionId),
+      ]);
+      await vi.waitFor(() => expect(reads.length).toBe(2));
+      emit({ seq: 11, type: "companion.turn.upserted", turn });
+      emit(waiting);
+      emit({ seq: 12, type: "companion.turn.upserted", turn: follow });
+      emit({ ...waiting, turnId: "follow", phase: "queued" });
+      emit({ seq: 13, type: "companion.turn.upserted", turn: worker });
+      emit({ ...waiting, turnId: "worker", phase: "working" });
+      emit({
+        seq: 14,
+        type: "companion.message.upserted",
+        message: {
+          ...makeCompanionMessage(companionId, hostId, 1),
+          turnId: "worker",
+          role: "companion",
+          intent: "answer",
+        },
+      });
+      emit({
+        seq: 15,
+        type: "companion.permission.resolved",
+        companionId,
+        turnId: turn.turnId,
+        requestId: "approved",
+        decision: "allow",
+      });
+      await vi.waitFor(() => expect(store.getState().seq).toBe(15));
+      release();
+      await loads;
+      const state = store.getState();
+      expect(reads).toHaveLength(2);
+      expect(state.companionTurns?.[companionId]?.find((r) => r.turnId === turn.turnId)?.status).toBe("running");
+      expect(state.companionPhases?.[companionId]?.turnId).toBe("running");
+      expect(state.companionPermissions?.[companionId]).toEqual([]);
+      emit({ seq: 16, type: "companion.turn.upserted", turn: { ...turn, status: "completed", endedAt: 1100 } });
+      emit({ ...waiting, phase: "thinking" });
+      await vi.waitFor(() => expect(store.getState().seq).toBe(16));
+      expect(store.getState().companionPhases?.[companionId]).toBeUndefined();
+    } finally {
+      release();
+      store.dispose!();
+    }
+  });
+
   it("prunes settled outbox entries on SSE companion.message.upserted, SSE-before-HTTP race, and reload loadCompanionMessages, and clears stale companionPhases on turn completion", async () => {
     let sseCtrl!: ReadableStreamDefaultController<Uint8Array>;
     let seq = 10;
@@ -1180,8 +1303,14 @@ describe("Companion outbox settlement pruning & live phase cleanup", () => {
     expect(await cache.getCompanionOutboxItem!(scope, "cmd-stale-reload")).toBeNull();
 
     // 2. Normal send followed by SSE companion.message.upserted prunes accepted outbox entry immediately
+    const unobserve = store.subscribeCompanion!("companion-1", () => {});
     const sent = await store.sendCompanionOutbox!("companion-1", { text: "hello live", mode: "queue" }, "cmd-live-1");
     expect(sent.status).toBe("accepted");
+    // HTTP precedes the message event. Keep one visible copy, with no retryable entry on disk.
+    expect(store.getState().companionOutbox?.["companion-1"]).toMatchObject([
+      { commandId: "cmd-live-1", status: "accepted" },
+    ]);
+    expect(await cache.getCompanionOutboxItem!(scope, "cmd-live-1")).toBeNull();
     seq += 1;
     sseCtrl.enqueue(
       new TextEncoder().encode(
@@ -1243,6 +1372,7 @@ describe("Companion outbox settlement pruning & live phase cleanup", () => {
     ).toBeUndefined();
     expect(await cache.getCompanionOutboxItem!(scope, "cmd-race-1")).toBeNull();
 
+    unobserve();
     // 4. companion.turn.upserted reaching terminal status clears stale companionPhases[companionId]
     sseCtrl.enqueue(
       new TextEncoder().encode(

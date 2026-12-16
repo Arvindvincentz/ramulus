@@ -1,5 +1,27 @@
-// Pure helper for in-conversation Companion message search.
-import type { CompanionPublicMessage } from "@ramulus/core";
+// One presentation order for reading, searching, quoting and reading aloud.
+import { isCompanionProgressUpdate } from "@ramulus/companion";
+import { type CompanionPublicMessage, type CompanionStreamPhase, companionPreviewText } from "@ramulus/core";
+
+/** Only an explicitly published milestone from this turn can replace a busy label.
+ * Raw tool titles, traces and private reasoning are never used as progress text. */
+export function companionProgressLabel(
+  phase: CompanionStreamPhase | null,
+  latest: CompanionPublicMessage | undefined,
+): string {
+  if (!phase || !latest || phase.turnId !== latest.turnId || phase.companionId !== latest.companionId) return "";
+  if (phase.phase !== "thinking" && phase.phase !== "reading_memory" && phase.phase !== "working") return "";
+  return isCompanionProgressUpdate(latest) ? companionPreviewText(latest.text) : "";
+}
+
+/** Progress is reported in the name capsule. Keep explicit requests, files and
+ * urgent notices actionable even if a publisher attached them to a progress update. */
+export function filterVisibleStreamMessages(
+  messages: readonly CompanionPublicMessage[],
+): readonly CompanionPublicMessage[] {
+  const visible = messages.filter((msg) => !isCompanionProgressUpdate(msg));
+  if (visible.some((msg, i) => msg.seq < (visible[i - 1]?.seq ?? 0))) return visible.sort((a, b) => a.seq - b.seq);
+  return visible.length === messages.length ? messages : visible;
+}
 
 function messageSearchHaystack(msg: CompanionPublicMessage): string {
   const parts: string[] = [msg.text];

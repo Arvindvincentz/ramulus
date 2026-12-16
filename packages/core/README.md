@@ -36,6 +36,8 @@ An optional `pivots.portraitEyes` pair on a still Companion avatar or version-on
 
 Companion settings and Host dispatch share the executor selection rules in `companion.ts`. Worker execution applies the Companion’s main override to the Host worker defaults before applying the Companion’s worker override.
 
+The Companion executor defaults to Full access at first setup on a new Host. Saved Host modes and individual Companion overrides take precedence. Existing Hosts keep Ask when the permission field is missing or the defaults need to be rebuilt. Workspace grants stay independent. Untrusted trigger input and read-only triage always run with read-only permissions.
+
 Voice contracts cover Host models for local offline speech-to-text (`VoiceSttProvider`, `VoiceTranscribeResult`, `VoiceRoutes.transcribe`) and reply synthesis.
 
 `VoiceConfig` supplies defaults when loading settings. `VoiceConfigUpdate` carries only the fields being changed, so adjusting a playback preference preserves the active transcription model.

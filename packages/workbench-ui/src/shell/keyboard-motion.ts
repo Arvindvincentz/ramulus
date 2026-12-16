@@ -19,6 +19,7 @@ import {
   isKeyboardAnimating,
   subscribeDockMorphChange,
   subscribeKeyboardAnimating,
+  syncDismissal,
 } from "./keyboard-anim-state.ts";
 
 export { isKeyboardAnimating, subscribeKeyboardAnimating };
@@ -1912,7 +1913,10 @@ export function createKeyboardMotionController({
       { ...target.timing, duration: remDur },
       cur.animations,
     );
-    if (nextAnim) cur.scrollClipAnims.set(dock, nextAnim);
+    if (nextAnim) {
+      if (!progress && dock.closest("[data-phone-talk]")) syncDismissal([nextAnim], cur.pendingKb.dismissalStart);
+      cur.scrollClipAnims.set(dock, nextAnim);
+    }
   });
 
   return {
@@ -2543,7 +2547,9 @@ export function createKeyboardMotionController({
             return;
           }
           if (isShrinking) {
-            startDockClosingFromCommitted(kb, z, "waapi", effectiveDuration, surfaces);
+            const closing = startDockClosingFromCommitted(kb, z, "waapi", effectiveDuration, surfaces);
+            if (closing && appEl?.dataset.companionTalk === "true")
+              syncDismissal(closing.animations, kb.dismissalStart);
             return;
           }
         }

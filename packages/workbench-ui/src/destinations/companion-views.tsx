@@ -3,7 +3,9 @@
 // or @ramulus/companion (315 KB 10-language species/colorway/pat-line catalog).
 import { binaryFilePreview, type CompanionRef } from "@ramulus/core";
 import { useMemo } from "react";
+import { CompanionActivityLabel, turnActivityItems } from "../companion/CompanionActivityLabel.tsx";
 import { CompanionAvatar } from "../companion/CompanionAvatar.tsx";
+import { useCompanionPhase } from "../companion/companion-ref.ts";
 import { resolveCompanionDisplayStatus } from "../companion/display-status.ts";
 import {
   COMPANION_EMPTY_KEY,
@@ -24,7 +26,7 @@ import {
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { keyType, type ShellApi } from "../shell/api.ts";
-import { useShell } from "../shell/context.ts";
+import { useFormTier, useShell } from "../shell/context.ts";
 import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { deferredSurface } from "../ui/lazy-chunk.tsx";
@@ -243,33 +245,13 @@ export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
   const info = useCompanionTabInfo(tabKey ?? COMPANION_EMPTY_KEY);
   const { companion } = useActiveCompanion(tabCompanionId);
   const companionId = companion?.companionId ?? null;
-  const phase = useCompanionSlice(companionId, (s) =>
-    companionId ? (s.companionPhases?.[companionId] ?? null) : null,
-  );
-  const activeTurn = useCompanionSlice(companionId, (s) =>
-    companionId
-      ? ((s.companionTurns?.[companionId] ?? []).find(
-          (item) => item.status === "running" || item.status === "queued",
-        ) ?? null)
-      : null,
-  );
+  const effectivePhase = useCompanionPhase(companionId);
   const quiet = useCompanionSlice(companionId, (s) =>
     companionId ? Boolean(s.companionConfigs?.[companionId]?.quiet) : false,
   );
   const pendingPermissions = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionPermissions?.[companionId]?.length ?? 0) : 0,
   );
-  const effectivePhase =
-    phase ??
-    (companionId && activeTurn
-      ? {
-          type: "companion.phase" as const,
-          companionId,
-          turnId: activeTurn.turnId,
-          phase: (activeTurn.status === "queued" ? "queued" : "thinking") as "queued" | "thinking",
-          startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
-        }
-      : null);
   if (!companion) {
     return <span className="cur">{t("companion.space")}</span>;
   }
@@ -282,18 +264,22 @@ export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
       <button
         type="button"
         className="crumb-with-av companion-crumb-companion"
-        onClick={() => openCompanionViewTab(api, "talk", { companionId: companion.companionId })}
-        data-tip={t("companion.view.talk")}
+        data-companion-space={companion.companionId}
+        aria-haspopup={isTalkTab && effectivePhase ? "menu" : undefined}
+        onClick={(e) => {
+          if (isTalkTab && effectivePhase) api.overlays.menu(e.currentTarget, turnActivityItems(api, effectivePhase));
+          else openCompanionViewTab(api, "talk", { companionId: companion.companionId });
+        }}
+        data-tip={t(isTalkTab && effectivePhase ? "companion.turn.detail" : "companion.view.talk")}
       >
-        <CompanionAvatar appearance={companion.appearance} state={status.pose} size={20} />
-        <span>{companion.name}</span>
+        <CompanionAvatar
+          companionId={companion.companionId}
+          appearance={companion.appearance}
+          state={status.pose}
+          size={26}
+        />
+        <CompanionActivityLabel name={companion.name} status={status} phase={effectivePhase} />
       </button>
-      {status.announce ? (
-        <span className={`companion-crumb-status is-${status.tone}`} role="status">
-          <span className={`companion-crumb-dot is-${status.tone}`} aria-hidden="true" />
-          <span>{t(status.labelKey)}</span>
-        </span>
-      ) : null}
       {!isTalkTab ? (
         <>
           <span className="sep">/</span>
@@ -308,6 +294,7 @@ export function CompanionCrumb({ tabKey }: { tabKey: string | null }) {
 export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
   const api = useShell();
   const t = useT();
+  const phone = useFormTier() === "mobile";
   const tabCompanionId = tabKey ? companionIdOfTabKey(tabKey) : null;
   const { companion } = useActiveCompanion(tabCompanionId);
   const { pauseCompanion, resumeCompanion } = useCompanionActions();
@@ -319,6 +306,24 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
   const isBorrowed = Boolean(tabKey && isBorrowedWorkbenchTabKey(tabKey));
 
   const moreItems = (): MenuItem[] => [
+    ...(phone && !isStudio
+      ? [
+          {
+            label: t("companion.studio.title"),
+            icon: "palette" as const,
+            run: () => openCompanionViewTab(api, "studio", { companionId: companion.companionId }),
+          },
+        ]
+      : []),
+    ...(phone && !isSettings
+      ? [
+          {
+            label: t("companion.view.settings"),
+            icon: "sliders" as const,
+            run: () => openCompanionViewTab(api, "settings", { companionId: companion.companionId }),
+          },
+        ]
+      : []),
     {
       label: t("companion.view.matters"),
       icon: "goal",
@@ -390,7 +395,7 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
       : companion.status !== "archived"
         ? [
             {
-              label: t("companion.status.paused"),
+              label: t("companion.cfg.pauseAction"),
               icon: "pause" as const,
               run: () => void pauseCompanion(companion.companionId),
             },
@@ -418,34 +423,40 @@ export function CompanionTopActions({ tabKey }: { tabKey: string | null }) {
           <span className="companion-top-pill-lbl">{t("companion.ws.openInWorkbench")}</span>
         </button>
       ) : null}
-      <button
-        type="button"
-        className={`btn xs ghost companion-top-pill${isStudio ? " is-on" : ""}`}
-        aria-pressed={isStudio}
-        aria-label={t("companion.studio.title")}
-        data-tip={t("companion.studio.title")}
-        onPointerEnter={() => void LookStudio.preload()}
-        onFocus={() => void LookStudio.preload()}
-        onClick={() => openCompanionViewTab(api, isStudio ? "talk" : "studio", { companionId: companion.companionId })}
-      >
-        <Icon name="palette" cls="xs" />
-        <span className="companion-top-pill-lbl">{t("companion.studio.title")}</span>
-      </button>
-      <button
-        type="button"
-        className={`btn xs ghost companion-top-pill${isSettings ? " is-on" : ""}`}
-        aria-pressed={isSettings}
-        aria-label={t("companion.view.settings")}
-        data-tip={t("companion.view.settings")}
-        onPointerEnter={() => void CompanionSettingsView.preload()}
-        onFocus={() => void CompanionSettingsView.preload()}
-        onClick={() =>
-          openCompanionViewTab(api, isSettings ? "talk" : "settings", { companionId: companion.companionId })
-        }
-      >
-        <Icon name="sliders" cls="xs" />
-        <span className="companion-top-pill-lbl">{t("companion.settings")}</span>
-      </button>
+      {!phone ? (
+        <>
+          <button
+            type="button"
+            className={`btn xs ghost companion-top-pill${isStudio ? " is-on" : ""}`}
+            aria-pressed={isStudio}
+            aria-label={t("companion.studio.title")}
+            data-tip={t("companion.studio.title")}
+            onPointerEnter={() => void LookStudio.preload()}
+            onFocus={() => void LookStudio.preload()}
+            onClick={() =>
+              openCompanionViewTab(api, isStudio ? "talk" : "studio", { companionId: companion.companionId })
+            }
+          >
+            <Icon name="palette" cls="xs" />
+            <span className="companion-top-pill-lbl">{t("companion.studio.title")}</span>
+          </button>
+          <button
+            type="button"
+            className={`btn xs ghost companion-top-pill${isSettings ? " is-on" : ""}`}
+            aria-pressed={isSettings}
+            aria-label={t("companion.view.settings")}
+            data-tip={t("companion.view.settings")}
+            onPointerEnter={() => void CompanionSettingsView.preload()}
+            onFocus={() => void CompanionSettingsView.preload()}
+            onClick={() =>
+              openCompanionViewTab(api, isSettings ? "talk" : "settings", { companionId: companion.companionId })
+            }
+          >
+            <Icon name="sliders" cls="xs" />
+            <span className="companion-top-pill-lbl">{t("companion.settings")}</span>
+          </button>
+        </>
+      ) : null}
       <button
         type="button"
         className="ibtn sm"

@@ -16,80 +16,43 @@
   gap: 6px;
 }
 
-.companion-crumb-status {
-  --tone: var(--secondary);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 21px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--tone) 11%, transparent);
-  border: 1px solid color-mix(in oklab, var(--tone) 24%, transparent);
-  font-size: var(--text-micro);
-  font-weight: 600;
-  color: color-mix(in oklab, var(--tone) 84%, var(--text));
-  white-space: nowrap;
-  flex: none;
-  animation: companion-badge-in var(--motion-surface) var(--ease-spring);
+.companion-activity-label {
+  flex: 0 1 auto;
+  max-width: min(100%, 8em);
+  min-width: 0;
 }
-
-.companion-crumb-status.is-working {
-  --tone: var(--status-running);
+.companion-activity-word {
+  display: block;
+  text-align: center;
 }
-
-.companion-crumb-status.is-attention {
-  --tone: var(--status-attention);
+.companion-activity-word .shine {
+  margin-inline: auto;
+  color: color-mix(in oklab, var(--text) 78%, var(--secondary));
 }
-
-.companion-crumb-status.is-error,
-.companion-crumb-status.is-offline {
-  --tone: var(--status-error);
+@media (prefers-reduced-motion: no-preference) {
+  .companion-activity-word {
+    animation: companion-activity-in var(--motion-surface) var(--ease-standard);
+  }
 }
-
-.companion-crumb-status.is-ready {
-  --tone: var(--status-accepted);
+@keyframes companion-activity-in {
+  from {
+    opacity: 0.7;
+    transform: translateY(2px);
+  }
 }
-
-.companion-crumb-status.is-muted {
-  --tone: var(--tertiary);
-  color: var(--secondary);
+.companion-activity-label[data-tone="attention"] .companion-activity-word {
+  color: var(--status-attention);
 }
-
-.companion-crumb-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-round);
-  background: var(--tone);
-  flex: none;
+.companion-activity-label[data-tone="error"] .companion-activity-word {
+  color: var(--status-error);
 }
-
-.companion-crumb-dot.is-working {
-  animation: companion-dot-pulse 1.5s ease-in-out infinite;
-  will-change: transform, opacity;
+.companion-crumb-companion .companion-work-dots,
+.companion-crumb-companion .companion-wait-badge {
+  display: none;
 }
 
 .companion-crumb-host {
   flex: none;
-}
-
-@keyframes companion-dot-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.18);
-  }
-}
-
-@keyframes companion-badge-in {
-  from {
-    opacity: 0;
-    transform: scale(0.88);
-  }
 }
 
 .companion-pat-bubble {
@@ -335,39 +298,18 @@
 
 .companion-pin-face {
   position: relative;
+  display: inline-grid;
+  place-items: center;
   flex: none;
   width: 58px;
   height: 58px;
-  border-radius: var(--radius-round);
-  display: inline-grid;
-  place-items: center;
-  background: radial-gradient(
-    circle at 46% 36%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 20%, var(--surface)) 0%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 8%, var(--inset)) 100%
-  );
-  border: 1px solid color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 24%, transparent);
-  box-shadow: 0 2px 8px -4px color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 28%, transparent);
-  transition:
-    box-shadow var(--motion-surface) var(--ease-standard),
-    border-color var(--motion-surface) var(--ease-standard),
-    transform var(--motion-surface) var(--ease-spring);
+  transition: transform var(--motion-surface) var(--ease-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .companion-pin-tile:hover .companion-pin-face {
     transform: translateY(-1px) scale(1.03);
   }
-}
-
-.companion-pin-face.is-live[data-tone="working"] {
-  border-color: color-mix(in oklab, var(--status-running) 46%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-running) 16%, transparent);
-}
-
-.companion-pin-face.is-live[data-tone="attention"] {
-  border-color: color-mix(in oklab, var(--status-attention) 50%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--status-attention) 18%, transparent);
 }
 
 .companion-pin-corner-star {
@@ -614,28 +556,8 @@
   flex: none;
   width: 38px;
   height: 38px;
-  border-radius: var(--radius-round);
   display: inline-grid;
   place-items: center;
-  background: radial-gradient(
-    circle at 46% 36%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 14%, var(--surface)) 0%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 6%, var(--inset)) 100%
-  );
-  border: 1px solid color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 16%, transparent);
-  transition:
-    box-shadow var(--motion-surface) var(--ease-standard),
-    border-color var(--motion-surface) var(--ease-standard);
-}
-
-.companion-row-av.is-live[data-tone="working"] {
-  border-color: color-mix(in oklab, var(--status-running) 40%, transparent);
-  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--status-running) 14%, transparent);
-}
-
-.companion-row-av.is-live[data-tone="attention"] {
-  border-color: color-mix(in oklab, var(--status-attention) 46%, transparent);
-  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--status-attention) 16%, transparent);
 }
 
 /* Hover action overlay with gradient fade (keeps row text rock-steady like ramulbot) */
@@ -2766,16 +2688,9 @@
 .companion-cfg-hero-av {
   width: 60px;
   height: 60px;
-  border-radius: var(--radius-round);
   display: inline-grid;
   place-items: center;
   flex: none;
-  background: radial-gradient(
-    circle at 46% 36%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 18%, var(--surface)) 0%,
-    color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 6%, var(--inset)) 100%
-  );
-  border: 1px solid color-mix(in oklab, var(--companion-tint, var(--brand-accent)) 24%, transparent);
 }
 
 .companion-cfg-hero-copy {
@@ -3484,8 +3399,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .companion-crumb-status,
-  .companion-crumb-dot.is-working,
   .companion-pat-bubble,
   .companion-status-dot.is-live::after,
   .companion-pin-corner-star,

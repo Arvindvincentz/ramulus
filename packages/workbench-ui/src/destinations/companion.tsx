@@ -5,7 +5,12 @@ import { parseCompanionFsWorkspaceId } from "@ramulus/core";
 import { formatList, resolveLocalePreference } from "@ramulus/i18n/runtime";
 import { useMemo } from "react";
 import { attachRefToCompanionComposer } from "../companion/companion-composer-refs.ts";
-import { computeCompanionPose, useCompanionChromeSummary, useCompanionSlice } from "../companion/companion-ref.ts";
+import {
+  computeCompanionPose,
+  useCompanionChromeSummary,
+  useCompanionPhase,
+  useCompanionSlice,
+} from "../companion/companion-ref.ts";
 import { resolveCompanionWorkspaceAccess } from "../companion/companion-workspaces-model.ts";
 import { resolveCompanionDisplayStatus } from "../companion/display-status.ts";
 import {
@@ -24,7 +29,7 @@ import { agentStatusFilter } from "../model/tree.ts";
 import { keyType, type ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import type { DestDef, RightDef, TabInfo } from "../shell/types.ts";
-import type { CompanionViewId } from "../state/ui-store.ts";
+import { type CompanionViewId, useUi } from "../state/ui-store.ts";
 import { deferredSurface, lazyModule, SurfacePending } from "../ui/lazy-chunk.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { writeClipboardText } from "../workbench/actions.tsx";
@@ -56,14 +61,13 @@ export function preloadCompanionDestination(): Promise<void> {
 
 const COMPANION_PANEL_TABS: RightDef["tabs"] = [
   { id: "overview", icon: "inbox", title: "companion.panel.overview" },
-  { id: "workspaces", icon: "branch", title: "companion.panel.workspaces" },
   { id: "work", icon: "goal", title: "companion.panel.work" },
-  { id: "memory", icon: "read", title: "companion.panel.memoryTriggers" },
   { id: "files", icon: "folder", title: "companion.panel.filesComputer" },
 ];
 
 function useCompanionPanelCount(tab: string): number {
-  const { companion, primaryCompanion } = useCompanionChromeSummary();
+  const selected = useUi((s) => s.selectedCompanionRef);
+  const { companion, primaryCompanion } = useCompanionChromeSummary(selected);
   const activeCompanion = companion ?? primaryCompanion;
   const companionId = activeCompanion?.companionId ?? null;
   const companionHostId = activeCompanion?.hostId ?? null;
@@ -86,7 +90,7 @@ function useCompanionPanelCount(tab: string): number {
   );
   const defaultPolicy = useHostTree((s) => s.companionDefaults?.defaultWorkspacePolicy ?? "readonly_all");
   const workspaceAlertCount = useHostTree((s) => {
-    if (tab !== "workspaces" || !companionHostId) return 0;
+    if (tab !== "overview" || !companionHostId) return 0;
     const accessibleWsIds = new Set<string>();
     for (const w of s.workspaces) {
       if (w.archived || w.role === "companion") continue;
@@ -110,10 +114,8 @@ function useCompanionPanelCount(tab: string): number {
         .length,
   );
   if (tab === "overview" || tab === "activity")
-    return (activeCompanion?.blockingCount ?? 0) + pendingPermissions + pendingMemoryConflicts;
-  if (tab === "workspaces") return workspaceAlertCount;
+    return (activeCompanion?.blockingCount ?? 0) + pendingPermissions + pendingMemoryConflicts + workspaceAlertCount;
   if (tab === "work") return activeWorkCount;
-  if (tab === "memory") return pendingMemoryConflicts;
   if (tab === "files" || tab === "computer") return computerAlertCount;
   return 0;
 }
@@ -181,33 +183,13 @@ export function useCompanionTabInfo(key: string): TabInfo {
     return list.find((p) => p.companionId === s.primaryCompanionId) ?? list[0];
   });
   const companionId = companion?.companionId ?? null;
-  const phase = useCompanionSlice(companionId, (s) =>
-    companionId ? (s.companionPhases?.[companionId] ?? null) : null,
-  );
-  const activeTurn = useCompanionSlice(companionId, (s) =>
-    companionId
-      ? ((s.companionTurns?.[companionId] ?? []).find(
-          (item) => item.status === "running" || item.status === "queued",
-        ) ?? null)
-      : null,
-  );
+  const effectivePhase = useCompanionPhase(companionId);
   const quiet = useCompanionSlice(companionId, (s) =>
     companionId ? Boolean(s.companionConfigs?.[companionId]?.quiet) : false,
   );
   const pendingPermissions = useCompanionSlice(companionId, (s) =>
     companionId ? (s.companionPermissions?.[companionId]?.length ?? 0) : 0,
   );
-  const effectivePhase =
-    phase ??
-    (companionId && activeTurn
-      ? {
-          type: "companion.phase" as const,
-          companionId,
-          turnId: activeTurn.turnId,
-          phase: (activeTurn.status === "queued" ? "queued" : "thinking") as "queued" | "thinking",
-          startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
-        }
-      : null);
   const fileDirty = useFileDirty(type === "file" && !isBorrowed ? key : "");
 
   if (isBorrowed) {

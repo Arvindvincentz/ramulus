@@ -35,6 +35,8 @@ export interface KeyboardState {
   phase: KeyboardPhase;
   /** Platform-matched transition duration in ms (0 when native frame-by-frame animation drives height). */
   durationMs: number;
+  /** Document clock at the start of a timed native dismissal, before any listener measures layout. */
+  dismissalStart?: number;
   /** CSS timing curve matching the OS keyboard curve. */
   easing: string;
   /** iOS visualViewport.offsetTop drift for locking top bars in place. */
@@ -192,7 +194,7 @@ function refreshViewport() {
   computeNext();
 }
 
-function computeNext(): void {
+function computeNext(nativeStart?: number): void {
   if (typeof window === "undefined") return;
   const z = activeZoom > 0 ? activeZoom : 1;
   const { innerW, innerH, visualHeight, vvOffsetTop } = viewport;
@@ -347,6 +349,9 @@ function computeNext(): void {
     open,
     phase,
     durationMs,
+    ...(nativeStart !== undefined && phase === "closing" && targetHeight === 0 && durationMs > 0
+      ? { dismissalStart: nativeStart }
+      : {}),
     easing,
     viewportOffsetTop: vvOffsetTop,
     viewportHeight,
@@ -377,7 +382,8 @@ function computeNext(): void {
       nativeTargetRaw = null;
       const settled: KeyboardPhase = state.open ? "open" : "closed";
       if (state.phase !== settled || state.targetHeight !== null || state.viewportDurationMs !== 0) {
-        state = { ...state, phase: settled, targetHeight: null, viewportDurationMs: 0 };
+        const { dismissalStart: _, ...rest } = state;
+        state = { ...rest, phase: settled, targetHeight: null, viewportDurationMs: 0 };
         notifyListeners();
       }
     }, settleDelay);
@@ -427,7 +433,7 @@ function attach(): void {
     nativeDurationOverride = typeof d?.durationMs === "number" && Number.isFinite(d.durationMs) ? d.durationMs : null;
     nativeEasingOverride = typeof d?.easing === "string" && d.easing ? d.easing : null;
     nativePhaseOverride = d?.phase ?? null;
-    computeNext();
+    computeNext(performance.now());
   };
   const onFocusChange = () => {
     // Native IME bridges already stream authoritative geometry; skip forcing a visualViewport layout read mid-animation.

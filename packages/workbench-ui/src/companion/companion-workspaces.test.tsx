@@ -298,15 +298,9 @@ function mountCompanionWorkspaces(locale: "en" | "zh-CN" = "en", extra?: ReactNo
   return { ...utils, host, ui, openTab, setRtab, setRight, go, focusComposer };
 }
 
-describe("Companion right-sidebar Workspaces tab integration", () => {
-  it("registers the 4th workspaces tab on companionDestination.right", () => {
-    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual([
-      "overview",
-      "workspaces",
-      "work",
-      "memory",
-      "files",
-    ]);
+describe("Companion inspector workspace navigation", () => {
+  it("keeps workspace and memory detail pages out of the top-level tab bar", () => {
+    expect(companionDestination.right?.tabs.map((tab) => tab.id)).toEqual(["overview", "work", "files"]);
   });
 
   it("renders grouped workspaces, drills into Agents/Files/Changes, opens Agents in Companion Stage, and attaches refs", async () => {
@@ -357,6 +351,9 @@ describe("Companion right-sidebar Workspaces tab integration", () => {
     // Back button returns cleanly to Territory Overview
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await screen.findByText(/Ramulus['’]s workspace access/i);
+    expect(ctx.setRtab).not.toHaveBeenCalledWith("overview");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(ctx.setRtab).toHaveBeenCalledWith("overview");
   });
 
   it("keeps openRamulusUri navigation inside Companion Stage when currently in dest === 'companion'", async () => {

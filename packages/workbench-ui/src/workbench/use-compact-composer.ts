@@ -8,6 +8,7 @@ import {
   registerPendingMorphFinish,
   setActiveDockMorph,
   subscribeKeyboardAnimating,
+  syncDismissal,
 } from "../shell/keyboard-anim-state.ts";
 import { isShellResizing, subscribeShellResizing } from "../shell/resize-phase.ts";
 import { prefersReducedMotion } from "./use-smooth-stream.ts";
@@ -17,7 +18,17 @@ import { prefersReducedMotion } from "./use-smooth-stream.ts";
 const persistentControls =
   'textarea, .composer-editor-wrap, [data-composer-add], .cbar[data-mobile="true"] > .r, .voice-btn, .send, .send-split, .stopb';
 const toolbarControls = '.cbar > .l > *, .cbar:not([data-mobile="true"]) > .r > *';
-const openOverlay = '[aria-expanded="true"]';
+const openOverlay = '[aria-expanded="true"]:not([data-composer-rest-action])';
+
+// A shortcut exclusive to the folded row must keep its focus and its anchor
+// while the picker is open. Expanding here would hide the focused button.
+function wantsEditor(composer: HTMLElement) {
+  const active = document.activeElement;
+  return (
+    (active && composer.contains(active) && !active.closest("[data-composer-rest-action]")) ||
+    !!composer.querySelector(openOverlay)
+  );
+}
 const KB_BLUR_DEFER_MS = 170;
 
 function isDismissing(kb: KeyboardState) {
@@ -271,6 +282,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
   const [expanded, setExpanded] = useState(false);
   const wantsExpansion = useRef(false);
   const before = useRef<ReturnType<typeof measureShape> | null>(null);
+  const foldedRow = useRef<ReturnType<typeof measureShape> | null>(null);
   const prevResetKey = useRef(resetKey);
   const motion = useRef<Motion | null>(null);
 
@@ -278,6 +290,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     if (prevResetKey.current === resetKey) return;
     prevResetKey.current = resetKey;
     motion.current?.stop({ aborted: true });
+    foldedRow.current = null;
     wantsExpansion.current = false;
     before.current = null;
     setExpanded(false);
@@ -383,7 +396,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     };
     const reconcile = (sync = false) => {
       clearBlurTimer();
-      const next = composer.contains(document.activeElement) || !!composer.querySelector(openOverlay);
+      const next = wantsEditor(composer);
       // Blur often precedes the first keyboard callback. Join the dismissal
       // once confirmed, without collapsing on a switch to another input/menu.
       if (!next && wantsExpansion.current) {
@@ -403,7 +416,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
             kbBlurTimer = null;
             if (!deferredCollapse || isKeyboardAnimating()) return;
             deferredCollapse = false;
-            animate(composer.contains(document.activeElement) || !!composer.querySelector(openOverlay));
+            animate(wantsEditor(composer));
           }, KB_BLUR_DEFER_MS);
           return;
         }
@@ -477,6 +490,7 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       composer.removeEventListener("focusin", onFocusIn);
       composer.removeEventListener("focusout", onLeave);
       before.current = null;
+      foldedRow.current = null;
       motion.current?.stop({ aborted: true });
     };
   }, [compact]);
@@ -490,16 +504,43 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     if (!from || !composer || !compact || prefersReducedMotion()) return;
     const surface = composer.querySelector<HTMLElement>(".composer-surface");
     if (!surface || typeof surface.animate !== "function") return;
-    const to = measureShape(composer);
-    if (!to.height || !from.height || Math.abs(from.height - to.height) < 1) return;
+    const kb = getKeyboardState();
+    // A phone Talk capsule does not change width on focus. Retain its empty
+    // row geometry so the IME close needn't lay out a folded editor and then
+    // immediately lay out the expanded toolbar again for the animation.
+    const phoneRow =
+      composer.closest("[data-phone-talk]") &&
+      !composer.matches("[data-has-draft], [data-has-materials], [data-has-blocked], [data-voice-phase], .is-tall");
+    if (expanded && !previousRest) {
+      foldedRow.current = phoneRow ? from : null;
+    }
+    const saved = !expanded && !previousRest && phoneRow && kb.dismissalStart !== undefined ? foldedRow.current : null;
+    // The same bottom edge can differ by a few floating-point units on a
+    // fractional-DPR WebView. A strict comparison forces two extra layouts.
+    const reuseFold =
+      !!saved &&
+      Math.abs(saved.width - from.width) < 0.01 &&
+      Math.abs(saved.centerX - from.centerX) < 0.01 &&
+      Math.abs(saved.bottom - from.bottom) < 0.01 &&
+      saved.height > 0 &&
+      from.height > saved.height &&
+      [...saved.controls.keys()].every((node) => from.controls.has(node));
+    if (reuseFold) composer.dataset.morphing = "true";
+    const to = reuseFold ? saved : measureShape(composer);
+    if (!to.height || !from.height || Math.abs(from.height - to.height) < 1) {
+      if (reuseFold) delete composer.dataset.morphing;
+      return;
+    }
 
     const style = getComputedStyle(composer);
-    const kb = getKeyboardState();
     const withKeyboard = expanded ? kb.phase === "opening" : isDismissing(kb);
     const keyboardDuration = withKeyboard ? kb.viewportDurationMs || (kb.targetHeight !== null ? kb.durationMs : 0) : 0;
     const duration =
       keyboardDuration || milliseconds(style.getPropertyValue(expanded ? "--motion-sheet" : "--motion-sheet-exit"));
-    if (!(duration > 0)) return;
+    if (!(duration > 0)) {
+      if (reuseFold) delete composer.dataset.morphing;
+      return;
+    }
     const easing = withKeyboard ? kb.easing : style.getPropertyValue("--ease-standard").trim() || kb.easing;
     // offsetHeight rounds multiline drafts to whole pixels and shifts the rim on reversal.
     const zoom = Number(style.getPropertyValue("--css-zoom")) || 1;
@@ -529,14 +570,14 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
     const growth = (fullHeight - rest.height) / zoom;
     const gap =
       pinned && scrollInner && scroller
-        ? Math.max(0, scroller.clientHeight + (expanded ? growth : 0) - scrollInner.offsetHeight)
+        ? Math.max(0, scroller.clientHeight + (expanded || reuseFold ? growth : 0) - scrollInner.offsetHeight)
         : 0;
     const shift = Math.max(0, growth - gap);
     const layoutPreShift = Math.max(0, growth - shift);
     composer.dataset.morphing = "true";
     shiftTarget.style.marginTop = `${baseMarginTop - shift}px`;
     const scrollTopAfter = scroller?.scrollTop ?? 0;
-    const layout = expanded ? to : measureShape(composer);
+    const layout = expanded ? to : reuseFold ? from : measureShape(composer);
 
     // Sample the same path in both directions. On reversal only its remaining
     // segment plays, even if the toolbar hasn't appeared yet.
@@ -792,6 +833,9 @@ export function useCompactComposer(enabled: boolean, options?: UseCompactCompose
       releaseMorphCount();
     };
     motion.current = active;
+    if (!expanded && withKeyboard && dock?.closest("[data-phone-talk]")) {
+      syncDismissal(nextAnims, kb.dismissalStart);
+    }
     surfaceAnim.onfinish = () => {
       // A late IME can still be lifting or lowering the thread when the capsule finishes.
       // Register with `keyboard-motion.ts` so `finishDockSession` commits layout + clears

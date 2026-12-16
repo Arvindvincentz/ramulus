@@ -145,10 +145,7 @@ describe("workbench UI performance invariants", () => {
     expect(keyframeBlock(read("workbench/graph-view.css"), "graph-shimmer")).not.toContain("background-position");
     expect(keyframeBlock(read("styles/settings.css"), "kb-pulse")).not.toContain("background");
     const companionStreamCss = read("companion/companion-stream.css");
-    expect(companionStreamCss).toMatch(
-      /\.companion-phase-dot\[data-tone="working"\]\s*\{[^}]*animation: companion-phase-pulse/,
-    );
-    expect(companionStreamCss).not.toMatch(/\.companion-phase-(dot|text)\s*\{[^}]*animation:/);
+    expect(companionStreamCss).not.toMatch(/\.companion-(phase-row|typing-bubble|typing-dots)/);
     expect(companionStreamCss).not.toMatch(
       /\.companion-stream-wrap\.has-backdrop\s+\.companion-msg-bubble\s*\{[^}]*backdrop-filter/,
     );

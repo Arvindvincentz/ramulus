@@ -1,7 +1,7 @@
 // Lightweight MobileShell metadata and pure layout predicates kept separate from the 147 KB
 // MobileShell UI tree so desktop and tablet boots never parse or evaluate mobile chrome code.
 import type { MessageKey } from "@ramulus/i18n";
-import type { DestId, MobileTabId } from "../state/ui-store.ts";
+import type { DestId, MobileTabId, UiState } from "../state/ui-store.ts";
 
 export const PLAN_DESTS: { id: DestId; label: MessageKey; desc: MessageKey }[] = [
   { id: "plans", label: "rail.plans", desc: "mobile.destDesc.plans" },
@@ -9,6 +9,21 @@ export const PLAN_DESTS: { id: DestId; label: MessageKey; desc: MessageKey }[] =
 ];
 
 export const MOBILE_CREATE_TARGET = "mobile-create";
+
+/** A restored desktop layout may still say "detail". The selected pane,
+ * not the previous viewport's navigation mode, determines the Talk header. */
+export function isMobileCompanionTalk(
+  state: Pick<UiState, "dest" | "mobileTab">,
+  activeKey: string | null,
+  split: boolean,
+): boolean {
+  return (
+    state.dest === "companion" &&
+    state.mobileTab === "companion" &&
+    !split &&
+    !!activeKey?.startsWith("companion-talk:")
+  );
+}
 
 /** Whether the active mobile Hub owns the viewport (full overlay) vs embeds live <Stage> below a strip. */
 export function mobileHubCoversStage(mobileView: "hub" | "detail", mobileTab: MobileTabId): boolean {

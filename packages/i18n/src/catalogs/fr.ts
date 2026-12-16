@@ -8876,6 +8876,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "Par Companion",
   "set.companion.inheritHost": "Hériter du réglage par défaut du Host",
   "companion.action.refresh": "Actualiser",
+  "companion.composer.mobilePlaceholder": "Écrire à {name}",
   "companion.composer.placeholder": "Écrire à {name}, ou déposer des fichiers…",
   "companion.composer.mentionTip": "Mentionnez des sujets, des espaces de travail ou d’autres Companions",
   "companion.composer.mentionShort": "Mentionner un sujet ou un Companion",

@@ -5,27 +5,37 @@ import type {
   CompanionConfigurePatch,
   CompanionMessageRef,
   CompanionRef,
-  CompanionStreamPhase,
   ComputerSession,
   PermissionMode,
 } from "@ramulus/core";
-import { type CSSProperties, type DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_COMPANION_PERMISSION_MODE, splitHostScope } from "@ramulus/core";
+import {
+  type CSSProperties,
+  type DragEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
 import { useHostStore, useVisibleHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import { useShell } from "../shell/context.ts";
+import { MobileCompanionNavigation, useShell, useTabHidden } from "../shell/context.ts";
 import { panes } from "../state/layout.ts";
 import { useUi } from "../state/ui-store.ts";
 import { computerKey } from "../workbench/keys.ts";
 import { CompanionComposer } from "./CompanionComposer.tsx";
 import { CompanionOfflineBanner } from "./CompanionCreateWizard.tsx";
-import { CompanionStream, filterVisibleStreamMessages } from "./CompanionStream.tsx";
+import { CompanionStream } from "./CompanionStream.tsx";
 import { useCompanionBackdrop } from "./companion-backdrop.ts";
 import { deriveStageContextRef } from "./companion-composer-refs.ts";
 import type { CompanionReplyQuote } from "./companion-reply-quote.ts";
-import { findCompanionMessageMatches } from "./companion-transcript.ts";
+import { filterVisibleStreamMessages, findCompanionMessageMatches } from "./companion-transcript.ts";
 import { companionTalkKey, isBorrowedWorkbenchTabKey } from "./keys.ts";
+import { MobileCompanionHeader } from "./MobileCompanionHeader.tsx";
 
 const EMPTY_COMPUTER_SESSIONS: readonly ComputerSession[] = [];
 
@@ -72,7 +82,10 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   const dropIngestRef = useRef<((files: FileList | readonly File[]) => void) | null>(null);
   const jumpToLatestRef = useRef<(() => void) | null>(null);
 
-  const { allCompanions, primaryCompanion } = useCompanionsDirectory();
+  const openNavigation = useContext(MobileCompanionNavigation);
+  const hidden = useTabHidden();
+  const mobileHeader = !!openNavigation && !hidden;
+  const { allCompanions, primaryCompanion, connectionForHost } = useCompanionsDirectory();
   const summaryState = useCompanionSummary(companionRef);
   const { setView, resumeCompanion, openMatter, configure } = useCompanionActions();
 
@@ -140,7 +153,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   }, [activeMatters, companionActiveMatterSlug]);
 
   const stream = useCompanionStream(companionId, activeMatter?.matterId ?? null, { includeDraft: false });
-  const { turns, activeTurn } = useCompanionTurns(companionId, 40);
+  const { turns } = useCompanionTurns(companionId, 40);
   const { permissions, answerPermission } = useCompanionPermissions(companionId);
   const voice = useCompanionVoice(selectedConfig.config, selectedConfig.hostDefaults);
   const backdrop = useCompanionBackdrop(companionId ?? "", companion?.appearance.backdropPreset);
@@ -150,20 +163,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
   );
   const visibleMessages = useMemo(() => filterVisibleStreamMessages(stream.messages), [stream.messages]);
 
-  const effectivePhase: CompanionStreamPhase | null = useMemo(() => {
-    if (stream.phase) return stream.phase;
-    if (!companionId || !activeTurn) return null;
-    return {
-      type: "companion.phase",
-      companionId,
-      turnId: activeTurn.turnId,
-      phase: activeTurn.status === "queued" ? "queued" : "thinking",
-      startedAt: activeTurn.startedAt ?? activeTurn.queuedAt,
-      ...(activeTurn.activeTool ? { toolTitle: activeTurn.activeTool } : {}),
-      ...(activeTurn.plan?.length ? { plan: activeTurn.plan } : {}),
-      ...(activeTurn.lastEventAt ? { lastEventAt: activeTurn.lastEventAt } : {}),
-    };
-  }, [activeTurn, companionId, stream.phase]);
+  const effectivePhase = summaryState.phase;
 
   const historyPrompts = useMemo(() => {
     const out: string[] = [];
@@ -186,16 +186,22 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     !effectivePhase &&
     stream.status !== "loading";
 
-  // Live Computer Control session banner (prioritize handoff_waiting, then agent_acting)
+  // Never let an unrelated Agent's screen controls cover another Companion's chat.
   const liveComputerSession = useMemo(() => {
-    const active = computerSessions.filter((s) => s.state === "handoff_waiting" || s.state === "agent_acting");
-    return active.find((s) => s.state === "handoff_waiting") ?? active[0] ?? null;
-  }, [computerSessions]);
+    if (!companionId) return null;
+    const { scope, rawId } = splitHostScope(companionId);
+    const active = computerSessions.filter((session) => {
+      if (session.state !== "handoff_waiting" && session.state !== "agent_acting") return false;
+      const owner = splitHostScope(session.agentId ?? session.handoff?.agentId ?? "");
+      return owner.scope === scope && owner.rawId === `companion:${rawId}`;
+    });
+    return active.find((session) => session.state === "handoff_waiting") ?? active[0] ?? null;
+  }, [companionId, computerSessions]);
 
   // In-conversation search state
   const searchMatches = useMemo(
-    () => (searchOpen && searchQuery.trim() ? findCompanionMessageMatches(stream.messages, searchQuery) : []),
-    [searchOpen, searchQuery, stream.messages],
+    () => (searchOpen && searchQuery.trim() ? findCompanionMessageMatches(visibleMessages, searchQuery) : []),
+    [searchOpen, searchQuery, visibleMessages],
   );
   const clampedSearchIdx =
     searchMatches.length > 0
@@ -289,7 +295,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     async (sess: ComputerSession) => {
       try {
         await api.host.client.computer?.takeControl(sess.id);
-        api.openTab(computerKey(sess.id), { dest: "companion", beside: true });
+        api.openTab(computerKey(sess.id), { dest: "companion" });
       } catch (err) {
         api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
       }
@@ -309,14 +315,14 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     [api, t],
   );
 
-  const handleCancelTurn = useCallback(
-    (turnId?: string, opts?: { withdrawMessage?: boolean }) => stream.cancelTurn(turnId, opts),
-    [stream.cancelTurn],
-  );
-  const handleStop = useCallback(() => {
-    if (!activeTurnId) return Promise.resolve();
-    return stream.cancelTurn(activeTurnId);
-  }, [activeTurnId, stream.cancelTurn]);
+  const handleStop = useCallback(async () => {
+    if (!activeTurnId) return;
+    const res = await stream.cancelTurn(activeTurnId);
+    if (res.error) {
+      api.overlays.toast(res.error, { kind: "err" });
+      throw new Error(res.error);
+    }
+  }, [activeTurnId, api.overlays, stream.cancelTurn]);
   const handleRetryTurn = useCallback(
     async (turnId: string) => {
       const res = await stream.retryTurn(turnId);
@@ -382,7 +388,9 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     [configure, resolvedCompanionId],
   );
   const currentCompanionPerm: PermissionMode =
-    selectedConfig.config?.permissionMode ?? selectedConfig.hostDefaults?.permissionMode ?? "ask";
+    selectedConfig.config?.permissionMode ??
+    selectedConfig.hostDefaults?.permissionMode ??
+    DEFAULT_COMPANION_PERMISSION_MODE;
   const handleUpgradePermissionAndApprove = useCallback(
     async (turnId: string, requestId: string) => {
       if (!resolvedCompanionId) return;
@@ -473,6 +481,8 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
       ref={stageRef}
       className={`companion-talk-stage${stageDragging ? " is-stage-drag" : ""}${backdrop.preset !== "none" ? " has-backdrop" : ""}`}
       data-empty={isEmptyChat ? "true" : undefined}
+      data-phone-talk={mobileHeader || undefined}
+      data-has-banner={Boolean(liveComputerSession || activeMatter || searchOpen) || undefined}
       data-backdrop={backdrop.preset}
       data-companion-space={companion.companionId}
       aria-label={companion.name}
@@ -502,6 +512,21 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           }
         />
       ) : null}
+      {mobileHeader && openNavigation ? (
+        <MobileCompanionHeader
+          key={companion.companionId}
+          companion={companion}
+          turns={turns}
+          phase={effectivePhase}
+          online={connectionForHost(companion.hostId) === "live"}
+          pendingPermissions={permissions.length}
+          quiet={summaryState.quiet}
+          voice={voice}
+          messages={visibleMessages}
+          onOpenNavigation={openNavigation}
+          onSearch={openSearchBar}
+        />
+      ) : null}
       {liveComputerSession ? (
         <section
           className={`companion-computer-live-banner${liveComputerSession.state === "handoff_waiting" ? " is-handoff" : ""}`}
@@ -527,7 +552,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
             <button
               type="button"
               className="btn xs primary"
-              onClick={() => api.openTab(computerKey(liveComputerSession.id), { dest: "companion", beside: true })}
+              onClick={() => api.openTab(computerKey(liveComputerSession.id), { dest: "companion" })}
             >
               <Icon name="inspect" cls="xs" />
               <span>{t("companion.computer.watch")}</span>
@@ -646,7 +671,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           companion={companion}
           greeting={selectedConfig.config?.persona.greeting ?? null}
           tone={selectedConfig.config?.persona.tone ?? null}
-          messages={stream.messages}
+          messages={visibleMessages}
           turns={turns}
           permissions={permissions}
           status={stream.status}
@@ -660,8 +685,8 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           reload={stream.reload}
           scrollAnchorSeq={stream.scrollAnchorSeq}
           setScrollAnchorSeq={stream.setScrollAnchorSeq}
-          phase={effectivePhase}
-          phaseLive={conn.online && !isPaused && !isWorkspaceUnavailable}
+          running={Boolean(activeTurnId)}
+          mobileHeader={mobileHeader}
           outbox={stream.outbox}
           disconnectNoticeVisible={stream.disconnectNoticeVisible}
           voice={voice}
@@ -670,7 +695,6 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           onUpgradePermissionAndApprove={
             currentCompanionPerm !== "full" ? handleUpgradePermissionAndApprove : undefined
           }
-          onCancelTurn={activeTurnId ? handleCancelTurn : undefined}
           onRetryTurn={handleRetryTurn}
           onCheckTurn={handleCheckTurn}
           onWithdrawQueued={handleWithdrawQueued}
@@ -696,7 +720,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
         activeMatter={activeMatter}
         config={selectedConfig.config}
         hostDefaults={selectedConfig.hostDefaults}
-        running={Boolean(activeTurnId)}
+        runningTurnId={activeTurnId}
         pendingApprovals={permissions.length}
         isEmpty={isEmptyChat}
         onStop={activeTurnId ? handleStop : undefined}

@@ -6,11 +6,23 @@ function focusable(el: HTMLElement | null | undefined): el is HTMLElement {
   return !!el?.getClientRects().length && !el.closest("[inert]");
 }
 
+function focusFirst(root: HTMLElement, selectors: readonly string[]) {
+  for (const selector of selectors) {
+    const target = [...root.querySelectorAll<HTMLElement>(selector)].find(focusable);
+    if (!target) continue;
+    target.focus({ preventScroll: true });
+    return;
+  }
+}
+
 const leftToggleSelector =
   '.topbar [data-act="toggle-left"], .mob-top .mob-back, .mob-top .mob-scope-pill, .mob-top button:not(:disabled)';
-const rightToggleSelector =
-  '.topbar [data-act="toggle-right"], .mob-top [data-act="toggle-right"], .mob-top button:not(:disabled)';
+const rightToggleFocus = [
+  '.topbar [data-act="toggle-right"]:not(:disabled), .mob-top [data-act="toggle-right"]:not(:disabled)',
+  ".mob-top button:not(:disabled)",
+];
 const sheetFocus = [
+  ".mob-companion-drawer [data-act=close-companions]",
   '.sb .row[aria-current="true"]',
   ".sb .row",
   ".sb button:not(:disabled)",
@@ -26,7 +38,7 @@ const rightSheetFocus = [
   ".rb",
   ".mob-insp-sheet",
 ];
-const sheetControls = `${leftToggleSelector}, .rail button:not(:disabled), .sb input:not(:disabled), .sb button:not(:disabled), .sb [tabindex="0"]`;
+const sheetControls = `.mob-companion-drawer :is(button,input):not(:disabled), ${leftToggleSelector}, .rail button:not(:disabled), .sb input:not(:disabled), .sb button:not(:disabled), .sb [tabindex="0"]`;
 
 export function useNavigationSheet(
   sheet: boolean,
@@ -61,25 +73,9 @@ export function useNavigationSheet(
 
     const focus = requestAnimationFrame(() => {
       if (sheet) {
-        if (!was.sheet || was.browsing !== browsing) {
-          for (const selector of sheetFocus) {
-            const first = [...app.querySelectorAll<HTMLElement>(selector)].find(focusable);
-            if (first) {
-              first.focus({ preventScroll: true });
-              break;
-            }
-          }
-        }
+        if (!was.sheet || was.browsing !== browsing) focusFirst(app, sheetFocus);
       } else if (rightSheet) {
-        if (!was.rightSheet) {
-          for (const selector of rightSheetFocus) {
-            const first = [...app.querySelectorAll<HTMLElement>(selector)].find(focusable);
-            if (first) {
-              first.focus({ preventScroll: true });
-              break;
-            }
-          }
-        }
+        if (!was.rightSheet) focusFirst(app, rightSheetFocus);
       } else {
         const returning = opener.current;
         opener.current = null;
@@ -95,10 +91,8 @@ export function useNavigationSheet(
         ].find(focusable);
         const changed = was.dest !== dest || was.key !== key;
         const preferred = changed ? selected : returning;
-        const fallback = [
-          ...app.querySelectorAll<HTMLElement>(was.rightSheet ? rightToggleSelector : leftToggleSelector),
-        ].find(focusable);
-        (focusable(preferred) ? preferred : fallback)?.focus({ preventScroll: true });
+        if (focusable(preferred)) preferred.focus({ preventScroll: true });
+        else focusFirst(app, was.rightSheet ? rightToggleFocus : [leftToggleSelector]);
       }
     });
 

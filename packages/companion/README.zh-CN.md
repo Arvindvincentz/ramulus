@@ -10,6 +10,7 @@
 - **自定义形象包（`src/avatar-pack.ts`）**：`.rmcompanion` 角色包清单辅助函数、严格 SVG 净化器、姿态回退解析、旧版 `8×11` 精灵表预设以及 Agent 共创提示词构建器。
 - **工作区文件（`src/workspace-files.ts`）**：非破坏性的 `AGENTS.md` 托管区块辅助函数（`<!-- RAMULUS COMPANION MANAGED BEGIN/END -->`）、`SOUL.md` 序列化与解析（更新 `# Name`、`Tone`、`Greeting`、`Rules` 同时原样保留用户自写章节）、`MATTER.md` frontmatter 与正文序列化、目录冲突与包含边界检查，以及指令字节预算统计。
 - **触发器（`src/triggers.ts`）**：纯 `triggers/<slug>.yaml` 解析/序列化器、明文密钥防护、结构化过滤谓词以及白名单字段提取。
+- **公开进度（`src/messages.ts`）** 供 Host 投递和工作台显示共同判定普通进度。需要选择的请求、委派交接、文件和紧急提醒仍留在对话里。
 - **失败分类（`src/failure.ts`）**：纯函数 `classifyCompanionFailure()`，将原始执行器与运行时错误映射为结构化 `CompanionFailureCode` 及解析出的重试延迟。
 - **记忆（`src/memory.ts`）**：**严格单 Companion 私有的三层 Markdown 记忆**纯规则模块（`MEMORY.md` `<= 4 KiB`、`memory/<topic>.md` `<= 16 KiB`、`memory/.archive/YYYY-MM.md`）：YAML frontmatter 解析与序列化（`title`、`updated`、`pinned`、`expires`）、安全相对路径与符号链接越界校验、密钥扫描及字节预算约束。记忆严格归属单个 Companion 实例私有——绝不跨 Companion 或与 Workbench Agent 共享，也不写入内联 HTML 注释或后端子串索引（由 L0 `MEMORY.md` 注入 + 原生 Agentic Search 自主检索）。
 - **入口**：`src/index.ts`

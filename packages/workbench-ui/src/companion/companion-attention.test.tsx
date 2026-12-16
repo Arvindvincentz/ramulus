@@ -73,10 +73,10 @@ describe("visible Companion attention", () => {
     const ui = (pose: CompanionPoseState, still = false) => (
       <>
         <div data-companion-space="other">
-          <div className="companion-phase-tool" />
+          <div className="companion-activity-label" data-phase="working" />
         </div>
         <div data-companion-space="my-id">
-          <div className="companion-phase-tool" />
+          <div className="companion-activity-label" data-phase="working" />
           <div className="approval-head" />
         </div>
         <CompanionAvatar
@@ -142,7 +142,7 @@ describe("visible Companion attention", () => {
     vi.stubGlobal("cancelAnimationFrame", (key: number) => queue.delete(key));
     const { container, unmount } = render(
       <div data-companion-space="shared">
-        <div className="companion-phase-tool" />
+        <div className="companion-activity-label" data-phase="working" />
         {[52, 40].map((size) => (
           <CompanionAvatar
             key={size}
@@ -158,7 +158,7 @@ describe("visible Companion attention", () => {
     );
     if (typeof document.elementFromPoint === "function") vi.spyOn(document, "elementFromPoint").mockReturnValue(null);
     const measure = vi.fn(() => new DOMRect(230, 90, 20, 20));
-    container.querySelector<HTMLElement>(".companion-phase-tool")!.getBoundingClientRect = measure;
+    container.querySelector<HTMLElement>(".companion-activity-label")!.getBoundingClientRect = measure;
     for (const a of container.querySelectorAll<HTMLElement>(".companion-avatar"))
       a.getBoundingClientRect = () => new DOMRect(50, 50, 100, 100);
     for (let i = 0; i < 10; i++) fireEvent.pointerMove(document, { clientX: i, clientY: 90 });
@@ -188,7 +188,9 @@ describe("visible Companion attention", () => {
     vi.useFakeTimers();
     let turn: Pick<CompanionTurn, "turnId" | "status"> = { turnId: "now", status: "completed" };
     let pose: CompanionPoseState = "idle";
-    const { result, rerender } = renderHook(() => useLiveCompanionPose("one", pose, [turn]));
+    const { result, rerender } = renderHook(() =>
+      useLiveCompanionPose("one", pose, [{ ...turn, sourceKind: "chat", publicDelivery: "published" }]),
+    );
     expect(result.current).toBe("idle");
     turn = { ...turn, status: "running" };
     pose = "thinking";
@@ -201,11 +203,40 @@ describe("visible Companion attention", () => {
     expect(result.current).toBe("idle");
   });
 
+  it.each([
+    ["chat", "silenced"],
+    ["cli", "missing"],
+    ["schedule", "published"],
+    ["internal_wake", "published"],
+  ] as const)("does not celebrate %s turns with %s delivery", (sourceKind, publicDelivery) => {
+    const { result, rerender } = renderHook(
+      (active: boolean) =>
+        useLiveCompanionPose("one", active ? "running" : "idle", [
+          {
+            turnId: "t",
+            sourceKind,
+            publicDelivery: active ? null : publicDelivery,
+            status: active ? "running" : "completed",
+          },
+        ]),
+      { initialProps: true },
+    );
+    rerender(false);
+    expect(result.current).toBe("idle");
+  });
+
   it("does not celebrate a different turn or an interruption by a new task", () => {
     let id = "first";
     let pose: CompanionPoseState = "running";
     const { result, rerender } = renderHook(() =>
-      useLiveCompanionPose("one", pose, [{ turnId: id, status: pose === "running" ? "running" : "completed" }]),
+      useLiveCompanionPose("one", pose, [
+        {
+          turnId: id,
+          sourceKind: "cli",
+          publicDelivery: "fallback_published",
+          status: pose === "running" ? "running" : "completed",
+        },
+      ]),
     );
     id = "second";
     pose = "idle";

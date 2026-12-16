@@ -36,6 +36,8 @@ Host 正在复核、探测失败、返回空列表或等待确认缩减时，`Re
 
 Companion 设置与 Host 调度共享 `companion.ts` 中的执行器选择规则。Worker 执行会先将 Companion 的主覆盖应用到 Host Worker 默认值上，再应用 Companion 自身的 Worker 覆盖。
 
+新 Host 首次初始化时，Companion 执行器默认使用「完全访问」。已保存的 Host 权限模式和单个伙伴的独立设置优先。旧 Host 缺少权限字段或需要重建默认设置时，仍使用「询问」模式。工作区授权单独管理。不可信触发器及标记为 `readonly_triage` 的任务始终使用只读权限。
+
 语音契约涵盖 Host 本地离线语音转文字模型（`VoiceSttProvider`、`VoiceTranscribeResult`、`VoiceRoutes.transcribe`）以及回复语音合成。
 
 加载配置时由 `VoiceConfig` 提供默认值。`VoiceConfigUpdate` 仅携带发生变更的字段，因此调整播放偏好不会覆盖当前启用的转写模型。

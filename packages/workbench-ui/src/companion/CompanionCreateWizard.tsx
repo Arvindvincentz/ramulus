@@ -8,9 +8,11 @@ import type {
   ExecutorInfo,
   PermissionMode,
 } from "@ramulus/core";
+import { DEFAULT_COMPANION_PERMISSION_MODE } from "@ramulus/core";
 import { useId, useState } from "react";
 import { useConnectionOverview } from "../host/use-connection-state.ts";
 import { useLocalHostControl } from "../host/use-local-host.ts";
+import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { openPairRemoteHostDialog } from "../settings/host/HostConnections.tsx";
@@ -58,7 +60,6 @@ interface CompanionStarterTemplate {
     | "companion.template.watcher.desc"
     | "companion.template.researcher.desc"
     | "companion.template.custom.desc";
-  permissionMode?: PermissionMode;
   paceOverride?: CompanionAlertPace | null;
   ruleKeys?: readonly [
     "companion.template.reviewer.rule1" | "companion.template.watcher.rule1" | "companion.template.researcher.rule1",
@@ -72,7 +73,6 @@ const COMPANION_STARTER_TEMPLATES: readonly CompanionStarterTemplate[] = [
     speciesId: "ramulus",
     titleKey: "companion.template.ramulus.title",
     descKey: "companion.template.ramulus.desc",
-    permissionMode: "ask",
     paceOverride: null,
   },
   {
@@ -81,7 +81,6 @@ const COMPANION_STARTER_TEMPLATES: readonly CompanionStarterTemplate[] = [
     accessoryId: "glasses",
     titleKey: "companion.template.reviewer.title",
     descKey: "companion.template.reviewer.desc",
-    permissionMode: "read-only",
     paceOverride: "urgent",
     ruleKeys: ["companion.template.reviewer.rule1", "companion.template.reviewer.rule2"],
   },
@@ -90,7 +89,6 @@ const COMPANION_STARTER_TEMPLATES: readonly CompanionStarterTemplate[] = [
     speciesId: "otter",
     titleKey: "companion.template.watcher.title",
     descKey: "companion.template.watcher.desc",
-    permissionMode: "read-only",
     paceOverride: "normal",
     ruleKeys: ["companion.template.watcher.rule1", "companion.template.watcher.rule2"],
   },
@@ -99,7 +97,6 @@ const COMPANION_STARTER_TEMPLATES: readonly CompanionStarterTemplate[] = [
     speciesId: "fox",
     titleKey: "companion.template.researcher.title",
     descKey: "companion.template.researcher.desc",
-    permissionMode: "ask",
     paceOverride: "normal",
     ruleKeys: ["companion.template.researcher.rule1", "companion.template.researcher.rule2"],
   },
@@ -211,7 +208,7 @@ function CompanionCreateWizard({
   const [mainExecutor, setMainExecutor] = useState<string>(
     defaults?.mainExecutor ?? defaultExecutor?.id ?? readyExecutors[0]?.id ?? "",
   );
-  const [permissionMode, setPermissionMode] = useState<PermissionMode>(defaults?.permissionMode ?? "ask");
+  const [permissionOverride, setPermissionOverride] = useState<PermissionMode | null>(null);
   const [paceOverride, setPaceOverride] = useState<CompanionAlertPace | null>(null);
   const [makePrimary, setMakePrimary] = useState(false);
   const [pinCompanion, setPinCompanion] = useState(false);
@@ -230,6 +227,12 @@ function CompanionCreateWizard({
   };
   const { patted, patTier, squished, bubble, pat, pressHandlers } = usePatReaction(selectedSpecies.id, locale);
   const targetHostGroup = hostGroups.find((g) => g.hostId === hostId) ?? hostGroups[0] ?? null;
+  const targetDefaults = useHostTree((s) =>
+    targetHostGroup && api.host.directory?.hostState
+      ? api.host.directory.hostState(targetHostGroup.hostKey)?.companionDefaults
+      : s.companionDefaults,
+  );
+  const permissionMode = permissionOverride ?? targetDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
   const targetHostLive = targetHostGroup ? targetHostGroup.connection === "live" : false;
   const hasActiveCompanionsOnHost = (targetHostGroup?.companions ?? []).some((p) => p.status !== "archived");
   const willBePrimary = !hasActiveCompanionsOnHost || makePrimary;
@@ -291,7 +294,7 @@ function CompanionCreateWizard({
                   model: null,
                   effort: null,
                 },
-                permissionMode,
+                ...(permissionOverride ? { permissionMode: permissionOverride } : {}),
               }
             : {}),
           ...(paceOverride ? { paceOverride } : {}),
@@ -389,7 +392,6 @@ function CompanionCreateWizard({
                           setColorwayId(tpl.colorwayId ?? sp.defaultColorwayId);
                           setAccessoryId(tpl.accessoryId ?? sp.defaultAccessoryId);
                           if (!initialName) setName(sp.defaultPersona[locale].name);
-                          if (tpl.permissionMode) setPermissionMode(tpl.permissionMode);
                           if (tpl.paceOverride !== undefined) setPaceOverride(tpl.paceOverride);
                         }
                       }}
@@ -535,7 +537,10 @@ function CompanionCreateWizard({
                       title={hg.hostName}
                       badge={hg.route ? t(`companion.route.${hg.route}`) : undefined}
                       meta={hg.companions.length > 0 ? `${hg.companions.length} Companions` : undefined}
-                      onSelect={() => setHostId(hg.hostId)}
+                      onSelect={() => {
+                        if (hostId !== hg.hostId) setPermissionOverride(null);
+                        setHostId(hg.hostId);
+                      }}
                     />
                   ))}
                 </WizardOptionGroup>
@@ -608,7 +613,7 @@ function CompanionCreateWizard({
                 icon="sparkles"
                 selected={execMode === "inherit"}
                 title={t("set.companion.inheritHost")}
-                description={defaults?.mainExecutor ?? defaultExecutor?.name ?? t("companion.cfg.autoExec")}
+                description={targetDefaults?.mainExecutor ?? defaultExecutor?.name ?? t("companion.cfg.autoExec")}
                 onSelect={() => setExecMode("inherit")}
               />
               <WizardOptionCard
@@ -645,7 +650,7 @@ function CompanionCreateWizard({
                         key={mode}
                         type="button"
                         aria-pressed={permissionMode === mode}
-                        onClick={() => setPermissionMode(mode)}
+                        onClick={() => setPermissionOverride(mode)}
                       >
                         {t(`perm.${mode}`)}
                       </button>

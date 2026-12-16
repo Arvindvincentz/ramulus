@@ -8247,6 +8247,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "set.companion.scopePerCompanion": "個別 Companion 獨立",
   "set.companion.inheritHost": "繼承 Host 預設",
   "companion.action.refresh": "重新整理",
+  "companion.composer.mobilePlaceholder": "傳訊給 {name}",
   "companion.composer.placeholder": "傳訊給 {name}，或拖入檔案…",
   "companion.composer.mentionTip": "提及事項、工作區或其他 Companion",
   "companion.composer.mentionShort": "提及事項或 Companion",

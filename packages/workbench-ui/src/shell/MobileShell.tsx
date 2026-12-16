@@ -83,11 +83,13 @@ import { EmptyState } from "../ui/EmptyState.tsx";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
 import { ErrorBoundary } from "../ui/errors.tsx";
 import { LanguageBottomSheet } from "../ui/LanguagePicker.tsx";
+import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { foldSubmenu, MenuBody, type MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { type SwipeAction, SwipeableRow } from "../ui/SwipeableRow.tsx";
 import { TranslucencySlider } from "../ui/TranslucencySlider.tsx";
 import { useLongPress } from "../ui/use-long-press.ts";
+import { usePresence } from "../ui/use-presence.ts";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import {
   agentMenuItems,
@@ -680,7 +682,92 @@ function openMobileScopeSheet(api: ShellApi, anchor: HTMLElement, mode: "scope" 
   });
 }
 
+const DrawerCompanions = deferredSurface(() =>
+  import("../companion/CompanionList.tsx").then((m) => ({ default: m.CompanionList })),
+);
+
+function MobileDemoBadge({ synthetic }: { synthetic?: boolean | undefined }) {
+  const api = useShell();
+  const t = useT();
+  return api.platform.demoMode?.active ? (
+    <button
+      type="button"
+      className="btn xs primary mob-syn"
+      data-act="demo-exit"
+      onClick={() => {
+        triggerHaptic(api.platform, api.ui, "selection");
+        api.platform.demoMode?.exit();
+      }}
+    >
+      <Icon name="sparkles" cls="xs" />
+      <span>{t("remoteStart.demoExit")}</span>
+    </button>
+  ) : synthetic ? (
+    <span className="tag syn mob-syn">{t("shell.synthetic")}</span>
+  ) : null;
+}
+
+function MobileCompanionDrawer({
+  synthetic,
+  updateSlot,
+}: {
+  synthetic?: boolean | undefined;
+  updateSlot?: Ref<HTMLSpanElement> | undefined;
+}) {
+  const api = useShell();
+  const t = useT();
+  const open = useUi((s) => s.sheet);
+  const presence = usePresence(open, 220);
+  useEffect(() => {
+    // Resolve the list while reading Talk so the first opening frame has rows.
+    void DrawerCompanions.preload();
+  }, []);
+  const close = useCallback(() => {
+    api.ui.getState().set(() => ({ sheet: false, browsing: null }));
+  }, [api.ui]);
+  if (!presence.mounted) return null;
+
+  return (
+    <div className="mob-companion-overlay" data-state={presence.state} inert={!open}>
+      <button
+        type="button"
+        tabIndex={-1}
+        className="mob-companion-scrim"
+        aria-label={t("shell.closeNav")}
+        onClick={close}
+      />
+      <aside
+        id="companion-navigation"
+        className="mob-companion-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("companion.switcher.label")}
+      >
+        <div className="mob-companion-drawer-head">
+          <h2>{t("rail.companion")}</h2>
+          <MobileDemoBadge synthetic={synthetic} />
+          <span className="update-slot" ref={updateSlot} />
+          <button
+            type="button"
+            className="ibtn"
+            data-act="close-companions"
+            aria-label={t("shell.closeNav")}
+            onClick={close}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="mob-companion-list">
+          <DrawerCompanions onNavigate={close} drawer />
+        </div>
+        <MobileNavActions selectedTab="companion" drawer />
+      </aside>
+    </div>
+  );
+}
+
 export function MobileTopBar({
+  companionTalk,
   updateSlot,
   dest,
   activeKey,
@@ -692,10 +779,12 @@ export function MobileTopBar({
   dest: DestDef;
   activeKey: string | null;
   rightShown: boolean;
+  companionTalk?: boolean;
   synthetic?: boolean | undefined;
   floating?: boolean | undefined;
 }) {
   const mobileView = useUi((s) => s.mobileView);
+  if (companionTalk) return <MobileCompanionDrawer updateSlot={updateSlot} synthetic={synthetic} />;
   if (mobileView === "hub") {
     return (
       <MobileHubTopBar
@@ -841,22 +930,7 @@ function MobileHubTopBar({
                 : t("mobile.moreTitle")}
         </h1>
       )}
-      {api.platform.demoMode?.active ? (
-        <button
-          type="button"
-          className="btn xs primary mob-syn"
-          data-act="demo-exit"
-          onClick={() => {
-            triggerHaptic(api.platform, api.ui, "selection");
-            api.platform.demoMode?.exit();
-          }}
-        >
-          <Icon name="sparkles" cls="xs" />
-          <span>{t("remoteStart.demoExit")}</span>
-        </button>
-      ) : synthetic ? (
-        <span className="tag syn mob-syn">{t("shell.synthetic")}</span>
-      ) : null}
+      <MobileDemoBadge synthetic={synthetic} />
       <span className="mob-top-sp" />
       <span className="update-slot" ref={updateSlot} />
       <div className="mob-gcluster">
@@ -1149,23 +1223,6 @@ function MobileDetailTitle({
         .join(" · ");
   const showDetailHostChip = Boolean(!isCompanionDest && wsSource && !wsSource.local && hostSourceCount >= 2);
   const titleBtnRef = useRef<HTMLButtonElement>(null);
-  const showTabs = (anchor: HTMLElement, scrollTop = 0) => {
-    api.overlays.popover(
-      anchor,
-      (close) => (
-        <MobileTabsSheet
-          tabs={tabs}
-          close={close}
-          scrollTop={scrollTop}
-          restore={(top) => {
-            if (anchor.isConnected && api.activeKey() === tabKey && !api.overlays.hasOverlay()) showTabs(anchor, top);
-          }}
-        />
-      ),
-      { role: "menu", cls: "mob-tabs-sheet" },
-    );
-  };
-
   const openTitleMenu = useCallback(
     (anchor: HTMLElement, point?: { x: number; y: number }) => {
       const st = api.ui.getState();
@@ -1226,7 +1283,7 @@ function MobileDetailTitle({
         e.preventDefault();
         openTitleMenu(e.currentTarget, { x: e.clientX, y: e.clientY });
       }}
-      onClick={(e) => showTabs(e.currentTarget)}
+      onClick={(e) => openMobileTabs(api, tabs, tabKey, e.currentTarget)}
     >
       {tabKey && (info.mark ?? (info.icon ? <Icon name={info.icon} cls="xs" /> : null))}
       <span className="mob-title-copy">
@@ -1245,6 +1302,24 @@ function MobileDetailTitle({
       ) : null}
       <Icon name="down" cls="sm" />
     </button>
+  );
+}
+
+export function openMobileTabs(api: ShellApi, tabs: TabsDef, tabKey: string, anchor: HTMLElement, scrollTop = 0) {
+  api.overlays.popover(
+    anchor,
+    (close) => (
+      <MobileTabsSheet
+        tabs={tabs}
+        close={close}
+        scrollTop={scrollTop}
+        restore={(top) => {
+          if (anchor.isConnected && api.activeKey() === tabKey && !api.overlays.hasOverlay())
+            openMobileTabs(api, tabs, tabKey, anchor, top);
+        }}
+      />
+    ),
+    { role: "menu", cls: "mob-tabs-sheet" },
   );
 }
 
@@ -1285,10 +1360,11 @@ function MobileTabsSheet({
   const currentEntry = flatTabs.find((e) => e.current) ?? flatTabs[0];
   const create = focused ? (tabs.newTabItems?.(api, focused.id) ?? []) : [];
 
-  // Auto-dismiss cleanly once closing/archiving the last tab transitions mobile back to Hub.
+  // A phone Talk pane can open the switcher directly from its name capsule.
+  const openedFromHub = useRef(mobileView === "hub");
   useEffect(() => {
-    if (mobileView !== "detail") close();
-  }, [mobileView, close]);
+    if (mobileView === "hub" && (!openedFromHub.current || flatTabs.length < 2)) close();
+  }, [mobileView, flatTabs.length, close]);
 
   return (
     <div className="mob-tabs-list" data-scope={currentScope}>
@@ -1344,7 +1420,8 @@ function MobileTabsSheet({
               onSelect={() => {
                 triggerHaptic(api.platform, api.ui, "selection");
                 close();
-                api.updateGroup((g) => selectTab(g, entry.paneId, entry.key));
+                if (destId === "companion") api.openTab(entry.key, { dest: destId, paneId: entry.paneId });
+                else api.updateGroup((g) => selectTab(g, entry.paneId, entry.key));
               }}
               onClose={() => {
                 triggerHaptic(api.platform, api.ui, "light");
@@ -3649,8 +3726,6 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
 }
 
 export function MobileBottomNav({ hidden }: { hidden: boolean }) {
-  const api = useShell();
-  const t = useT();
   const env = useDeviceEnvironment();
   const cssZoom = useCssZoom();
   // Subscribe only while bottom nav could actually be visible (Mobile Hub, not Detail/Settings),
@@ -3675,6 +3750,19 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
       delete docEl.dataset.mobileBnav;
     };
   }, [effectiveHidden]);
+
+  return (
+    <div className={`mob-bnav-wrap${effectiveHidden ? " is-hidden" : ""}`} inert={effectiveHidden ? true : undefined}>
+      <div className="mob-bnav-dock">
+        <MobileNavActions selectedTab={selectedTab} />
+      </div>
+    </div>
+  );
+}
+
+function MobileNavActions({ selectedTab, drawer = false }: { selectedTab: MobileTabId; drawer?: boolean }) {
+  const api = useShell();
+  const t = useT();
   const destId = useUi((s) => s.dest);
   const hasCreateDraft = useUi(
     (s) =>
@@ -3737,89 +3825,79 @@ export function MobileBottomNav({ hidden }: { hidden: boolean }) {
   };
 
   return (
-    <div className={`mob-bnav-wrap${effectiveHidden ? " is-hidden" : ""}`} inert={effectiveHidden ? true : undefined}>
-      <div className="mob-bnav-dock">
-        <nav className="mob-bnav" aria-label={t("mobile.nav")}>
-          <button
-            type="button"
-            className="mob-btab"
-            aria-current={selectedTab === "workbench" ? "page" : undefined}
-            onClick={() => selectTab("workbench")}
-          >
-            <span className="mob-btab-ic">
-              <Icon name="panels" cls="sm" />
-              {wbHasAttention ? <span className="mob-btab-dot" data-tone="att" aria-hidden="true" /> : null}
-            </span>
-            <span>{t("mobile.tab.workbench")}</span>
-          </button>
+    <nav className="mob-bnav" aria-label={t("mobile.nav")}>
+      <button
+        type="button"
+        className="mob-btab"
+        aria-current={selectedTab === "workbench" ? "page" : undefined}
+        onClick={() => selectTab("workbench")}
+      >
+        <span className="mob-btab-ic">
+          <Icon name="panels" cls="sm" />
+          {wbHasAttention ? <span className="mob-btab-dot" data-tone="att" aria-hidden="true" /> : null}
+        </span>
+        <span>{t("mobile.tab.workbench")}</span>
+      </button>
 
-          <button
-            type="button"
-            className="mob-btab"
-            aria-current={selectedTab === "companion" ? "page" : undefined}
-            onClick={() => selectTab("companion")}
-          >
-            <span className="mob-btab-ic mob-btab-companion">
-              {companionSummary.configured ? (
-                <CompanionAvatar appearance={companionSummary.appearance} state={companionPose} size={22} />
-              ) : (
-                <Icon name="companion" cls="sm" />
-              )}
-              {companionDotTone ? (
-                <span className="mob-btab-dot" data-tone={companionDotTone} aria-hidden="true" />
-              ) : null}
-            </span>
-            <span>{t("mobile.tab.companion")}</span>
-          </button>
+      <button
+        type="button"
+        className="mob-btab"
+        aria-current={selectedTab === "companion" ? "page" : undefined}
+        onClick={() => selectTab("companion")}
+      >
+        <span className="mob-btab-ic mob-btab-companion">
+          {companionSummary.configured && !drawer ? (
+            <CompanionAvatar appearance={companionSummary.appearance} state={companionPose} size={22} />
+          ) : (
+            <Icon name="companion" cls="sm" />
+          )}
+          {companionDotTone ? <span className="mob-btab-dot" data-tone={companionDotTone} aria-hidden="true" /> : null}
+        </span>
+        <span>{t(drawer ? "rail.companion" : "mobile.tab.companion")}</span>
+      </button>
 
-          <button
-            type="button"
-            className="mob-btab mob-btab-create"
-            data-act="mobile-create-tab"
-            aria-label={t("mobile.tab.create")}
-            aria-current={selectedTab === "create" ? "page" : undefined}
-            onClick={() => selectTab("create")}
-          >
-            <span className="mob-create-orb" aria-hidden="true">
-              <Icon name="plus" />
-              {hasCreateDraft ? <span className="mob-btab-dot" data-tone="companion" aria-hidden="true" /> : null}
-            </span>
-          </button>
+      <button
+        type="button"
+        className="mob-btab mob-btab-create"
+        data-act="mobile-create-tab"
+        aria-label={t("mobile.tab.create")}
+        aria-current={selectedTab === "create" ? "page" : undefined}
+        onClick={() => selectTab("create")}
+      >
+        <span className="mob-create-orb" aria-hidden="true">
+          <Icon name="plus" />
+          {hasCreateDraft ? <span className="mob-btab-dot" data-tone="companion" aria-hidden="true" /> : null}
+        </span>
+      </button>
 
-          <button
-            type="button"
-            className="mob-btab"
-            aria-current={selectedTab === "computer" ? "page" : undefined}
-            onClick={() => selectTab("computer")}
-          >
-            <span className="mob-btab-ic">
-              <Icon name="monitor" cls="sm" />
-              {computerDot ? (
-                <span
-                  className="mob-btab-dot"
-                  data-tone={computerDot === "handoff" ? "att" : "live"}
-                  aria-hidden="true"
-                />
-              ) : null}
-            </span>
-            <span>{t("mobile.tab.computer")}</span>
-          </button>
+      <button
+        type="button"
+        className="mob-btab"
+        aria-current={selectedTab === "computer" ? "page" : undefined}
+        onClick={() => selectTab("computer")}
+      >
+        <span className="mob-btab-ic">
+          <Icon name="monitor" cls="sm" />
+          {computerDot ? (
+            <span className="mob-btab-dot" data-tone={computerDot === "handoff" ? "att" : "live"} aria-hidden="true" />
+          ) : null}
+        </span>
+        <span>{t("mobile.tab.computer")}</span>
+      </button>
 
-          <button
-            type="button"
-            className="mob-btab"
-            aria-current={selectedTab === "more" ? "page" : undefined}
-            onClick={() => selectTab("more")}
-          >
-            <span className="mob-btab-ic">
-              <Icon name="more" cls="sm" />
-              {moreHasAttention ? <span className="mob-btab-dot" data-tone="att" aria-hidden="true" /> : null}
-            </span>
-            <span>{t("mobile.tab.more")}</span>
-          </button>
-        </nav>
-      </div>
-    </div>
+      <button
+        type="button"
+        className="mob-btab"
+        aria-current={selectedTab === "more" ? "page" : undefined}
+        onClick={() => selectTab("more")}
+      >
+        <span className="mob-btab-ic">
+          <Icon name="more" cls="sm" />
+          {moreHasAttention ? <span className="mob-btab-dot" data-tone="att" aria-hidden="true" /> : null}
+        </span>
+        <span>{t("mobile.tab.more")}</span>
+      </button>
+    </nav>
   );
 }
 

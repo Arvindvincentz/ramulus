@@ -13,7 +13,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { parseMatterMd, renderMatterMd, sanitizeCompanionSlug } from "@ramulus/companion";
+import { isCompanionProgressUpdate, parseMatterMd, renderMatterMd, sanitizeCompanionSlug } from "@ramulus/companion";
 import type {
   CommandOf,
   CompanionArtifact,
@@ -170,13 +170,15 @@ export class CompanionPublicationService {
     }
 
     const ts = this.now();
-    this.repo.delta({
-      type: "companion.phase",
-      companionId,
-      turnId,
-      phase: "publishing",
-      startedAt: ts,
-    });
+    if (cmd.intent !== "progress") {
+      this.repo.delta({
+        type: "companion.phase",
+        companionId,
+        turnId,
+        phase: "publishing",
+        startedAt: ts,
+      });
+    }
 
     const messageId = newId("cmsg");
     const artifacts: CompanionArtifact[] = [];
@@ -318,7 +320,9 @@ export class CompanionPublicationService {
       for (const art of artifacts) {
         this.repo.saveCompanionArtifact(art);
       }
-      if (turn) {
+      // A milestone has a durable ID for replay, but the user still needs a
+      // reply. Keep the normal post-tool fallback available for chat and CLI.
+      if (turn && !((turn.sourceKind === "chat" || turn.sourceKind === "cli") && isCompanionProgressUpdate(message))) {
         this.repo.saveCompanionTurn({
           ...turn,
           publicDelivery: "published",

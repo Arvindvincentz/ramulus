@@ -17,6 +17,7 @@ import {
   type CompanionNotificationRule,
   type CompanionSummary,
   createDefaultCompanionInstanceConfig,
+  DEFAULT_COMPANION_PERMISSION_MODE,
   type HostCompanionDefaults,
 } from "@ramulus/core";
 import { newId } from "../../util/ids.ts";
@@ -204,7 +205,8 @@ export class CompanionRegistryService {
       return null;
     }
 
-    const defaults = this.repo.write(() => this.defaults.ensureInitialized());
+    // Only the first bootstrap chooses the new mode. Reconstructing missing settings must preserve Ask.
+    const defaults = this.repo.write(() => this.defaults.ensureInitialized(DEFAULT_COMPANION_PERMISSION_MODE));
     const managedDir = resolve(this.companionsDir, "ramulus");
     let canonicalDir = managedDir;
     let status: CompanionInstanceConfig["status"] = "active";

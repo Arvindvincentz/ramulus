@@ -8678,6 +8678,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "set.companion.inheritHost": "Inherit Host default",
 
   "companion.action.refresh": "Refresh",
+  "companion.composer.mobilePlaceholder": "Message {name}",
   "companion.composer.placeholder": "Message {name}, or drop files…",
   "companion.composer.mentionTip": "Mention matters, workspaces, or other Companions",
   "companion.composer.mentionShort": "Mention matter or Companion",

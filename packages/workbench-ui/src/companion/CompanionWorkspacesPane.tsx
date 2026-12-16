@@ -11,7 +11,7 @@ import {
   unscopeIdentifier,
   type Workspace,
 } from "@ramulus/core";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
 import { useHostStore, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
@@ -74,6 +74,7 @@ function policyShortLabelKey(policy: CompanionDefaultWorkspacePolicy) {
 }
 
 export interface CompanionWorkspacesPaneProps {
+  listHeader?: ReactNode;
   companion: CompanionSummary;
   activeKey?: string | null | undefined;
   overlay: boolean;
@@ -81,6 +82,7 @@ export interface CompanionWorkspacesPaneProps {
 }
 
 export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
+  listHeader,
   companion,
   activeKey,
   overlay,
@@ -735,6 +737,7 @@ export const CompanionWorkspacesPane = memo(function CompanionWorkspacesPane({
 
   return (
     <div className="companion-activity companion-ws-pane">
+      {listHeader}
       <div className="companion-activity-body">
         <section className="companion-panel-card companion-ws-policy-card" aria-label={t("companion.panel.workspaces")}>
           <div className="companion-ws-policy-head">

@@ -4,3 +4,4 @@ import "./companion-panel.css";
 import "./companion-shell.css";
 import "./companion-stream.css";
 import "./companion-workspace.css";
+import "./companion-mobile.css";

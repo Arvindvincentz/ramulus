@@ -63,10 +63,26 @@ describe("Stage 1 Companion Core (M1A)", () => {
     return { dir, host, app, agentApp, adapter, cmd, http, operatorHeaders };
   }
 
+  it("keeps Ask when a legacy Host has no permission field or needs to recover its defaults", async () => {
+    const { host } = await setup();
+    const { repo } = host;
+    repo.write(() => {
+      repo.db.stmt("UPDATE companion_defaults SET data = json_remove(data, '$.permissionMode') WHERE slot = 1").run();
+    });
+    expect(host.snapshot().companionDefaults?.permissionMode).toBe("ask");
+    repo.write(() => {
+      repo.db.stmt("DELETE FROM companion_defaults WHERE slot = 1").run();
+    });
+    host.companion.bootstrapPrimaryCompanion();
+    expect(repo.companionDefaults()?.permissionMode).toBe("ask");
+  });
+
   it("auto-bootstraps Default Companion once on first startup, supports direct deletion with auto-succession, and preserves 0 Companions across restart", async () => {
     const { dir, host, adapter, cmd } = await setup();
     const snap = host.snapshot();
     expect(snap.primaryCompanionId).toBeTruthy();
+    expect(snap.companionDefaults?.permissionMode).toBe("full");
+    expect(snap.companionDefaults?.defaultWorkspacePolicy).toBe("readonly_all");
     expect(snap.companions).toHaveLength(1);
     const primary = snap.companions![0]!;
     expect(primary.slug).toBe("ramulus");
@@ -90,6 +106,7 @@ describe("Stage 1 Companion Core (M1A)", () => {
     });
     expect(created.status).toBe("accepted");
     const secondId = created.result!.companionId!;
+    expect(host.companion.getCompanion(secondId)?.permissionMode).toBeNull();
     expect(existsSync(join(dir, "companions", "research-fox", "AGENTS.md"))).toBe(true);
 
     const pinnedCreated = await cmd("companion.create", {
@@ -138,6 +155,7 @@ describe("Stage 1 Companion Core (M1A)", () => {
     expect(host.snapshot().primaryCompanionId).toBeNull();
 
     // Restart Host against the exact same dataDir: MUST remain at 0 Companions (no forced re-bootstrap)
+    expect((await cmd("companion.defaults.update", { patch: { permissionMode: "ask" } })).status).toBe("accepted");
     await host.close();
     const restarted = createHost(
       {
@@ -158,6 +176,7 @@ describe("Stage 1 Companion Core (M1A)", () => {
     await restarted.executors.refresh();
     expect(restarted.snapshot().companions).toEqual([]);
     expect(restarted.snapshot().primaryCompanionId).toBeNull();
+    expect(restarted.snapshot().companionDefaults?.permissionMode).toBe("ask");
 
     // Creating a fresh Companion from 0 Companions automatically makes it the Default Companion even without isPrimary: true
     const reborn = await executeCommand(restarted, {
@@ -292,6 +311,7 @@ describe("Stage 1 Companion Core (M1A)", () => {
     const turn1Id = send1.result!.turnId!;
 
     const session1 = await adapter.waitForSend(1, 1);
+    expect(session1.options.permissionMode).toBe("full");
     expect(session1.sent[0]!.text).toBe(rawUserText);
     expect(session1.options.env?.RAMULUS_COMPANION_ID).toBe(companionId);
     expect(session1.options.env?.RAMULUS_COMPANION_TURN_ID).toBeUndefined();
@@ -418,6 +438,21 @@ describe("Stage 1 Companion Core (M1A)", () => {
     const turn2Id = send2.result!.turnId!;
     const reused = await adapter.waitForSend(1, 3);
     expect(adapter.sessions).toHaveLength(1); // Reused warm session!
+    const milestone = await agentApp.request(Routes.commands, {
+      method: "POST",
+      headers: { authorization: `Ramulus-Agent ${turnToken}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        type: "companion.publish",
+        commandId: "cmd-milestone",
+        companionId,
+        turnId: turn2Id,
+        opId: "op-milestone-123456",
+        intent: "progress",
+        text: "Checking the last detail",
+      }),
+    });
+    expect(((await milestone.json()) as Receipt).status).toBe("accepted");
+    expect(host.repo.companionTurn(turn2Id)?.publicDelivery).toBeNull();
     reused.emit({ type: "reasoning.delta", key: "r2", delta: "SECRET_REASONING_DO_NOT_EXPOSE" });
     reused.emit({ type: "text.done", key: "m2", text: "Clean plain-text fallback answer" });
     reused.emit({ type: "turn.done", status: "completed", message: null });
@@ -425,6 +460,9 @@ describe("Stage 1 Companion Core (M1A)", () => {
     await viWaitFor(() => host.repo.companionTurn(turn2Id)?.status === "completed");
     expect(host.repo.companionTurn(turn2Id)?.publicDelivery).toBe("fallback_published");
     const msgsAfterFallback = host.repo.companionMessages(companionId).messages;
+    expect(
+      msgsAfterFallback.filter((m) => m.turnId === turn2Id && m.role === "companion").map((m) => m.intent),
+    ).toEqual(["progress", "answer"]);
     expect(msgsAfterFallback.some((m) => m.text === "Clean plain-text fallback answer" && m.role === "companion")).toBe(
       true,
     );

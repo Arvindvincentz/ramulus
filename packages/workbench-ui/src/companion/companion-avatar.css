@@ -1142,8 +1142,7 @@
   .ritem.companion[data-state="idle"]:hover .companion-avatar.is-svg .companion-svg,
   .wb-mode-switch button:hover .companion-avatar.is-svg[data-state="idle"] .companion-svg,
   .tb-mode-btn:hover .companion-avatar.is-svg[data-state="idle"] .companion-svg,
-  .dest-mi-companion:hover .companion-avatar.is-svg[data-state="idle"] .companion-svg,
-  .companion-msg.is-companion:hover .companion-msg-av-ring .companion-avatar.is-svg[data-state="idle"] .companion-svg {
+  .dest-mi-companion:hover .companion-avatar.is-svg[data-state="idle"] .companion-svg {
     animation: companion-happy-hop 0.68s var(--ease-spring) 1;
   }
 

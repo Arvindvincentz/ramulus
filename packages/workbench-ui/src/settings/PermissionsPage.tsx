@@ -4,6 +4,7 @@ import type { HostSourceSummary } from "@ramulus/client";
 import {
   applyPermissionPreset,
   clearPermissionMemory,
+  DEFAULT_COMPANION_PERMISSION_MODE,
   defaultPermissionPrefs,
   detectPermissionPreset,
   type ExecutorInfo,
@@ -156,7 +157,7 @@ function HostPermissions({
     return [...byKey.entries()];
   }, [executors]);
 
-  const companionPerm: PermissionMode = companionDefaults?.permissionMode ?? "ask";
+  const companionPerm: PermissionMode = companionDefaults?.permissionMode ?? DEFAULT_COMPANION_PERMISSION_MODE;
   const activePreset: PermissionPresetId | null = useMemo(
     () => detectPermissionPreset(permPrefs, companionDefaults),
     [permPrefs, companionDefaults],

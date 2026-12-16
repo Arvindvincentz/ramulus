@@ -1,0 +1,545 @@
+/* A single phone conversation has one floating identity. The two side controls
+   stay at the safe edges as the name capsule grows to fit live activity. */
+.app[data-companion-talk] {
+  --talk-face: 86px;
+  --talk-overlap: 20px;
+  --talk-top: calc(var(--mob-top-pad-t) + var(--talk-face) - var(--talk-overlap) + 44px);
+  --talk-glass: color-mix(in oklab, var(--raised) 87%, var(--glass-pop));
+  --talk-shadow: var(--elevation-raised), inset 0 0 0 1px var(--glass-rim);
+}
+
+.app[data-companion-talk] .stage > .conn-tag {
+  top: var(--talk-top);
+}
+
+.companion-talk-stage[data-phone-talk] {
+  --talk-clearance: var(--talk-top);
+  background: color-mix(in oklab, var(--surface) 76%, var(--inset));
+  --talk-fade: calc(var(--talk-clearance) + 14px);
+}
+
+.companion-talk-stage[data-phone-talk] > .companion-mobile-header {
+  position: absolute;
+  z-index: var(--z-chrome);
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: start;
+  gap: 8px;
+  height: var(--talk-top);
+  padding-bottom: 0;
+  background: none;
+  pointer-events: none;
+}
+.app:not([data-keyboard-viewport]) .companion-mobile-header {
+  translate: 0 calc(var(--vv-offset-top, 0px) / var(--css-zoom, 1));
+}
+
+.companion-mobile-control,
+.companion-mobile-portrait,
+.companion-mobile-identity {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--text);
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform var(--motion-feedback) var(--ease-spring);
+}
+
+.companion-mobile-control,
+.companion-mobile-identity::before {
+  border-radius: var(--radius-pill);
+  background: var(--talk-glass);
+  box-shadow: var(--talk-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+.companion-mobile-control {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-round);
+}
+.companion-mobile-control svg {
+  width: 23px;
+  height: 23px;
+}
+.companion-mobile-control[data-act="toggle-right"][aria-pressed="true"] {
+  --ic-wash: 1;
+}
+.companion-mobile-control:active,
+.companion-mobile-portrait:active {
+  transform: scale(var(--press-scale-icon));
+}
+
+.companion-mobile-header[data-floating="true"] > .companion-mobile-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  margin-top: -4px;
+  pointer-events: none;
+}
+.companion-mobile-portrait {
+  position: relative;
+  z-index: 1;
+  width: var(--talk-face);
+  height: var(--talk-face);
+  background: transparent;
+  border-radius: var(--radius-control);
+}
+.companion-mobile-portrait .companion-avatar {
+  width: 100%;
+  height: 100%;
+}
+.companion-mobile-portrait .companion-wait-badge,
+.companion-mobile-portrait .companion-layer-shadow,
+.companion-mobile-portrait .companion-work-dots {
+  display: none;
+}
+.companion-mobile-identity {
+  isolation: isolate;
+  position: relative;
+  max-width: min(100%, 9em);
+  height: 44px;
+  margin-top: calc(-1 * var(--talk-overlap));
+  padding: 1px 14px 0;
+  font-size: var(--text-title);
+  line-height: var(--leading-control);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-pill);
+}
+.companion-mobile-identity::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  z-index: -1;
+}
+.companion-mobile-identity:active {
+  transform: scale(var(--press-scale-pill));
+}
+/* Keep long replies under the translucent top fade while reserving the full
+   first line for the reader. Operational banners must remain actionable. */
+.app[data-companion-talk] .companion-talk-stage[data-phone-talk] .companion-stream-scroll {
+  padding: var(--talk-clearance) calc(16px + var(--sar)) 18px calc(16px + var(--sal));
+  scroll-padding-top: var(--talk-clearance);
+  scrollbar-gutter: auto;
+  --talk-mask: linear-gradient(
+    to bottom,
+    transparent,
+    rgb(0 0 0 / 0.12) calc(var(--talk-clearance) * 0.78),
+    black var(--talk-fade),
+    black calc(100% - 12px),
+    transparent
+  );
+  -webkit-mask-image: var(--talk-mask);
+  mask-image: var(--talk-mask);
+}
+.companion-talk-stage[data-phone-talk] .companion-stream-wrap::before,
+.companion-talk-stage[data-phone-talk] .companion-stream-wrap::after {
+  display: none;
+}
+.companion-talk-stage[data-phone-talk]:not(.has-backdrop) .companion-stream-wrap {
+  --companion-reply-bg: color-mix(in oklab, var(--text) 6%, var(--surface));
+}
+:root[data-appearance="dark"] .companion-talk-stage[data-phone-talk]:not(.has-backdrop) .companion-stream-wrap {
+  --companion-reply-bg: color-mix(in oklab, var(--text) 8%, var(--surface));
+}
+.app[data-companion-talk] .companion-msg-bubble:not([data-has-genui="true"]) {
+  max-width: 86%;
+  padding: 11px 15px;
+  border-radius: var(--radius-message);
+}
+.app[data-companion-talk] .companion-vrow[data-group-prev="true"] {
+  padding-top: 2px;
+}
+.app[data-companion-talk] .companion-vrow[data-group-next="true"] {
+  padding-bottom: 2px;
+}
+
+.companion-talk-stage[data-phone-talk][data-has-banner] {
+  padding-top: var(--talk-top);
+  --talk-clearance: 8px;
+}
+.app[data-companion-talk] .companion-matter-banner {
+  margin-top: 0;
+}
+.app[data-companion-talk] .companion-computer-live-banner {
+  margin-top: 0;
+}
+.app[data-companion-talk] .companion-search-bar {
+  margin-top: 0;
+}
+
+/* Move the welcome portrait and greeting together without reflowing the
+   message list. The two navigation controls stay at the safe edges. */
+.companion-talk-stage[data-phone-talk][data-empty]:not([data-has-banner]) {
+  --welcome-y: max(0px, calc(var(--vp-h) * 0.48 - var(--talk-top)));
+  --welcome-zoom: 1.4;
+}
+.app[data-kb-open] .companion-talk-stage[data-phone-talk][data-empty]:not([data-has-banner]),
+.companion-talk-stage[data-phone-talk][data-empty]:not([data-has-banner]):has(.composer[data-expanded]) {
+  --welcome-y: max(0px, calc(var(--vp-h) * 0.27 - var(--talk-top)));
+  --welcome-zoom: 1.1;
+}
+.companion-talk-stage[data-phone-talk] :is(.companion-mobile-person, .companion-empty-chat) {
+  translate: 0 var(--welcome-y, 0px);
+}
+.companion-mobile-portrait {
+  transform-origin: 50% 80%;
+  scale: var(--welcome-zoom, 1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-talk-stage[data-phone-talk] :is(.companion-mobile-person, .companion-empty-chat) {
+    transition: translate var(--motion-sheet) var(--ease-standard);
+  }
+  .companion-mobile-portrait {
+    transition:
+      scale var(--motion-sheet) var(--ease-standard),
+      transform var(--motion-feedback) var(--ease-spring);
+  }
+}
+.companion-talk-stage[data-phone-talk] .companion-stream-inner.is-empty {
+  justify-content: start;
+}
+.companion-talk-stage[data-phone-talk] .companion-empty-chat {
+  padding-top: 0;
+}
+.companion-talk-stage[data-phone-talk] .companion-empty-greeting {
+  text-wrap: balance;
+}
+.companion-talk-stage[data-phone-talk] .companion-empty-tone {
+  display: none;
+}
+
+/* Keep the portrait and the transcript's top inset stationary on tall phones
+   when the keyboard moves. Short screens and search need a single row. */
+.app[data-companion-talk][data-vh-band="compact"][data-kb-open="true"],
+.app[data-companion-talk][data-vh-band="tight"],
+.app[data-companion-talk]:has(.companion-talk-stage[data-phone-talk][data-has-banner]) {
+  --talk-face: 48px;
+  --talk-top: calc(var(--mob-top-pad-t) + 54px);
+}
+@media (max-height: 500px) {
+  .app[data-companion-talk] {
+    --talk-face: 48px;
+    --talk-top: calc(var(--mob-top-pad-t) + 54px);
+  }
+}
+.companion-mobile-header {
+  container-name: companion-top;
+  container-type: size;
+}
+@container companion-top (max-height: 64px) {
+  .companion-mobile-header[data-floating="true"] > .companion-mobile-person {
+    flex-direction: row;
+    justify-content: center;
+    margin-top: 0;
+  }
+  .companion-mobile-person .companion-mobile-portrait {
+    width: 48px;
+    height: 44px;
+    flex: none;
+  }
+  .companion-mobile-person .companion-mobile-identity {
+    margin: 0 0 0 -4px;
+    padding-inline: 11px;
+    font-size: var(--text-nav);
+    min-width: 0;
+  }
+  .companion-mobile-person .companion-mobile-identity::before {
+    inset-block: 5px;
+  }
+}
+
+.app[data-companion-talk] .dock.companion-composer-dock {
+  padding-inline: calc(var(--sal) + max(16px, var(--corner-bl-x))) calc(var(--sar) + max(16px, var(--corner-br-x)));
+}
+
+/* Use the same editor, toolbar strip, and folding animation as Workbench.
+   The resting row has its own quiet model shortcut. Keep the right-hand
+   action pinned to the same edge throughout the transition. */
+.companion-model-pick {
+  display: none;
+}
+
+.app[data-companion-talk] .companion-composer[data-compact="auto"] {
+  & .cbar .r:has(.voice-btn) > .send.morph:disabled:not(:has(.spin)),
+  &:has(.send:not(:disabled), .stopb) .voice-btn:not(.on, .is-transcribing) {
+    display: none;
+  }
+  & .cbar-strip .chip.model {
+    max-width: min(192px, calc(100cqw - 158px));
+  }
+  & .composer-editor {
+    font-size: max(16px, var(--text-title));
+  }
+  & .composer-editor[data-empty="true"]::before {
+    font-size: inherit;
+    color: var(--text-dim);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+.app[data-companion-talk][data-kb-open] .composer.companion-composer {
+  --composer-reserved: calc(var(--talk-top) + 116px);
+}
+
+.app[data-companion-talk]
+  .companion-composer[data-compact="auto"]:not(
+    [data-expanded],
+    [data-morphing],
+    [data-has-blocked],
+    [data-has-materials]
+  ) {
+  --composer-rest-control: 44px;
+  min-height: 52px;
+  margin-inline: 0;
+  padding: 3px 5px;
+  & > .composer-surface {
+    border-radius: var(--radius-pill);
+  }
+  &:has(> .companion-model-pick) {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    @container pane (max-width: 344px) {
+      column-gap: 0;
+    }
+  }
+  & > .companion-model-pick {
+    grid-area: 1 / 3;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    color: var(--secondary);
+    cursor: pointer;
+    border-radius: var(--radius-pill);
+    background: transparent;
+  }
+  & > .companion-model-pick::before {
+    content: "";
+    position: absolute;
+    inset: 7px 0;
+    border-radius: inherit;
+    background: transparent;
+    transition: background var(--motion-feedback) var(--ease-standard);
+  }
+  & > .companion-model-pick:is(:active, [aria-expanded="true"])::before {
+    background: var(--chrome-selection);
+  }
+  & > .companion-model-pick + .cbar > .r {
+    grid-column: 4;
+  }
+  & .cbar :is([data-composer-add], .voice-btn) .i {
+    width: 23px;
+    height: 23px;
+  }
+  & .cbar [data-composer-add] {
+    color: var(--text);
+  }
+}
+
+@container composer (max-width: 310px) {
+  .companion-composer .cbar-strip .chip.prof {
+    display: none;
+  }
+  .app[data-companion-talk] .companion-composer[data-compact="auto"] .cbar-strip .chip.model {
+    max-width: calc(100cqw - 115px);
+  }
+}
+
+/* The phone drawer shares the main destination switcher and the Companion list.
+   It is a peer of the stage so it never moves the transcript or the keyboard. */
+.mob-companion-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-drawer);
+  display: flex;
+  isolation: isolate;
+  --drawer-travel: calc(-100% - 28px);
+}
+.mob-companion-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--overlay-backdrop);
+  transition: opacity var(--motion-overlay) var(--ease-standard);
+}
+.mob-companion-drawer {
+  position: relative;
+  touch-action: pan-y pinch-zoom;
+  width: min(calc(100% - 44px), calc(344px + var(--sal)));
+  min-width: 0;
+  padding: var(--mob-top-pad-t) 12px max(10px, var(--sab-eff)) calc(12px + var(--sal));
+  display: flex;
+  flex-direction: column;
+  border-radius: 0 var(--radius-dialog) var(--radius-dialog) 0;
+  background: var(--glass-sheen-sheet), var(--glass-sheet);
+  -webkit-backdrop-filter: var(--glass-blur-sheet);
+  backdrop-filter: var(--glass-blur-sheet);
+  box-shadow: var(--elevation-overlay);
+  transition: transform var(--motion-overlay) var(--ease-expo);
+}
+.mob-companion-overlay[data-state="closing"] .mob-companion-scrim {
+  opacity: 0;
+}
+.mob-companion-overlay[data-state="closing"] .mob-companion-drawer {
+  transform: translateX(var(--drawer-travel));
+}
+@starting-style {
+  .mob-companion-scrim {
+    opacity: 0;
+  }
+  .mob-companion-drawer {
+    transform: translateX(var(--drawer-travel));
+  }
+}
+.mob-companion-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0 10px 10px;
+}
+.mob-companion-drawer-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+}
+.mob-companion-drawer .ibtn {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.mob-companion-list {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden auto;
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.mob-companion-list .sb-filter {
+  min-height: 44px;
+  margin-inline: 4px;
+  padding-inline: 12px;
+  border-radius: var(--radius-pill);
+}
+.mob-companion-list .sh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 0 10px;
+  color: var(--secondary);
+  font-size: var(--text-meta);
+}
+.mob-companion-list .row.companion-row {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 44px 8px 3px;
+  min-height: 72px;
+  min-width: 0;
+  text-align: left;
+  border-radius: var(--radius-card);
+}
+.mob-companion-list .companion-row-av {
+  width: 56px;
+  height: 56px;
+}
+.mob-companion-list .companion-row-acts {
+  display: none;
+}
+.mob-companion-list .companion-row-touch-more {
+  display: inline-flex;
+  color: var(--secondary);
+  right: 0;
+  top: auto;
+  transform: none;
+}
+.mob-companion-list .companion-row[aria-current="page"] {
+  background: var(--chrome-selection);
+  color: var(--selection-text);
+}
+.mob-companion-list .companion-list-add-btn {
+  min-height: 48px;
+  font-size: var(--text-nav);
+  color: var(--brand-accent);
+}
+.mob-companion-list .companion-row-touch-more .i {
+  width: 18px;
+  height: 18px;
+}
+/* This button is already 44px. The shared small-button hit extension would
+   create horizontal overflow and cause the list to claim the close swipe. */
+.mob-companion-list .companion-row-touch-more.ibtn.sm::after {
+  inset: 0;
+}
+.mob-companion-list .companion-row-name {
+  flex: 0 1 auto;
+  font-size: var(--text-title);
+}
+.mob-companion-list .companion-row-top > :is(.companion-row-time, .companion-status, .companion-selected) {
+  margin-inline-start: auto;
+}
+.mob-companion-list .companion-row-preview {
+  font-size: var(--text-meta);
+}
+.mob-companion-list .companion-selected {
+  color: var(--brand-accent);
+}
+.app[data-companion-talk] .mob-companion-drawer .mob-bnav {
+  flex: none;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  grid-template-columns: repeat(2, minmax(44px, 1fr)) 44px repeat(2, minmax(44px, 1fr));
+  min-height: 54px;
+  border: none;
+  border-top: 1px solid var(--hairline);
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+  backdrop-filter: none;
+  padding: 6px 0 0;
+}
+.mob-companion-drawer .mob-btab > span:last-child {
+  padding-inline: 0;
+}
+/* The drawer stays phone-width in landscape, even when the main navigation
+   has enough width to place its icons next to the text. */
+.app[data-companion-talk] .mob-companion-drawer .mob-btab {
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-micro);
+}
+@media (max-height: 500px) {
+  .mob-companion-drawer-head {
+    padding-block: 0;
+  }
+  .mob-companion-list .row.companion-row {
+    min-height: 60px;
+    padding-block: 2px;
+  }
+}
+.mob-companion-drawer .mob-btab[aria-current] {
+  background: none;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mob-companion-drawer,
+  .mob-companion-scrim,
+  .companion-mobile-portrait,
+  .companion-mobile-control,
+  .companion-mobile-identity {
+    transition: none;
+  }
+}

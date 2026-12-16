@@ -35,6 +35,45 @@ export interface CompanionStatusInput {
   celebrating?: boolean;
 }
 
+/** A new queue entry must not steal Stop from a running conversation.
+ * Background workers and scheduled turns have their own controls in Work. */
+export function foregroundCompanionTurn(
+  turns: readonly CompanionTurn[],
+  answeredTurnId?: string | null,
+): CompanionTurn | null {
+  let oldestQueued: CompanionTurn | null = null;
+  for (const turn of turns) {
+    if (turn.turnId === answeredTurnId) continue;
+    if (turn.sourceKind !== "chat" && turn.sourceKind !== "cli") continue;
+    if (turn.status === "running") return turn;
+    if (turn.status === "queued" && (!oldestQueued || turn.queuedAt < oldestQueued.queuedAt)) oldestQueued = turn;
+  }
+  return oldestQueued;
+}
+
+export function resolveForegroundPhase(
+  turn: CompanionTurn | null,
+  phase: CompanionStreamPhase | null,
+): CompanionStreamPhase | null {
+  if (!turn) return null;
+  if (
+    phase?.turnId === turn.turnId &&
+    phase.companionId === turn.companionId &&
+    !(phase.phase === "queued" && turn.status === "running")
+  )
+    return phase;
+  return {
+    type: "companion.phase",
+    companionId: turn.companionId,
+    turnId: turn.turnId,
+    phase: turn.status === "queued" ? "queued" : turn.activeTool ? "working" : "thinking",
+    startedAt: turn.startedAt ?? turn.queuedAt,
+    ...(turn.activeTool ? { toolTitle: turn.activeTool } : {}),
+    ...(turn.plan?.length ? { plan: turn.plan } : {}),
+    ...(turn.lastEventAt ? { lastEventAt: turn.lastEventAt } : {}),
+  };
+}
+
 function status(
   tone: CompanionStatusTone,
   labelKey: MessageKey,
@@ -70,7 +109,7 @@ export function resolveCompanionDisplayStatus(
     default:
       break;
   }
-  if (companion.blockingCount > 0 || pendingPermissions > 0 || phase?.phase === "waiting") {
+  if ((!phase && companion.blockingCount > 0) || pendingPermissions > 0 || phase?.phase === "waiting") {
     return status("attention", "companion.displayStatus.needsYou", "waiting", { live: true });
   }
   const activeWork = companion.activeWorkerCount + companion.activeDelegationCount + (phase ? 1 : 0);
