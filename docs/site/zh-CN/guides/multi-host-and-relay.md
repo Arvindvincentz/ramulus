@@ -9,7 +9,7 @@ order: 6
 
 [English](../../en/guides/multi-host-and-relay.md)
 
-从第一天起，Ramulus 就围绕 **M:N 多端多主机拓扑**设计：用**一套统一的多端适配 UI** 与**一套权威 Host 逻辑**，把你的**桌面端、平板、手机（iOS/Android）、H5/Web/PWA 与 CLI**，和多台运行着 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 18+ Agent** 的主机（笔记本、工作室电脑、自有云主机 / Linux GPU 服务器，以及后续规划的官方托管主机）高效安全地连在一起。
+从第一天起，Ramulus 就围绕 **M:N 多端多主机拓扑**设计：用**一套统一的多端适配 UI** 与**一套权威 Host 逻辑**，把你的**桌面端、平板、手机（iOS/Android）、H5/Web/PWA 与 CLI**，和多台运行着 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 21+ Agent** 的主机（笔记本、工作室电脑、自有云主机 / Linux GPU 服务器，以及后续规划的官方托管主机）高效安全地连在一起。
 
 **在同一台电脑上使用网页或 PWA**。先按 [npm 快速开始](../getting-started/quickstart.md#npm) 启动本机工作台。若想继续使用已安装的 ramulus.app，选择「连接 ramulus.app」（如果有），核对电脑和授权范围后确认配对。仅含回环地址的邀请只适用于这台电脑。手机和平板需要能从该设备访问的地址或中继。
 

@@ -34,10 +34,8 @@ Ramulus treats external coding Agents as first-class citizens. Every adapter lau
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | Isolated `--config-dir` discovery, per-model efforts, native `fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | `DSH_PERMISSION_MODE` mapping, inline effort discovery, skill router support |
 | `kilo` | **Kilo** | ACP v1 | `kilo acp` | Read-tool allowlist and native forks |
-| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | A Factory account is required even with Magpie |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Factory sign-in or `FACTORY_API_KEY` required |
 | `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | Regional sign-in, steering and goal state when advertised |
-
-To use the local Magpie catalog, select Magpie in the Agent's sign-in wizard or run `pnpm ramulus agents login <executor> --method magpie_gateway`. Kilo supports a gateway key. Factory Droid and MiniMax Code require a keyless gateway on the Host.
 
 ## Unified Controls Across Different Protocols
 

@@ -34,10 +34,8 @@ Ramulus 將外部程式開發 Agent 視為一等公民。每個轉接器都會�
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | 隔離式 `--config-dir` 探索、依模型區分的思考深度、原生 `fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | `DSH_PERMISSION_MODE` 對應、即時思考深度探索、Skill 路由器支援 |
 | `kilo` | **Kilo** | ACP v1 | `kilo acp` | 唯讀工具允許清單與原生分支 |
-| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | 使用 Magpie 時仍需 Factory 帳號 |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | 需登入 Factory 或提供 `FACTORY_API_KEY` |
 | `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | 分區登入，依執行環境提供回合中引導與目標狀態 |
-
-若要使用本機 Magpie 模型目錄，請在 Agent 登入精靈中選擇 Magpie，或執行 `pnpm ramulus agents login <executor> --method magpie_gateway`。Kilo 支援閘道金鑰。Factory Droid 和 MiniMax Code 需要 Host 上免金鑰的本機閘道。
 
 ## 跨協定的統一控制項
 

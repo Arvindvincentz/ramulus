@@ -9,7 +9,7 @@ order: 6
 
 [English](../../en/guides/multi-host-and-relay.md)
 
-從第一天起，Ramulus 即以 **M:N 多端多主機拓樸**為核心：用**一套統一的多端適配 UI** 與**一套權威 Host 邏輯**，連接你的**桌面版、平板、手機（iOS/Android）、H5/Web/PWA 與 CLI** 以及多台執行 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 18+ Agent** 的電腦與雲端主機。
+從第一天起，Ramulus 即以 **M:N 多端多主機拓樸**為核心：用**一套統一的多端適配 UI** 與**一套權威 Host 邏輯**，連接你的**桌面版、平板、手機（iOS/Android）、H5/Web/PWA 與 CLI** 以及多台執行 **Codex、Claude Code、Antigravity、Pi、Oh My Pi（omp）等 21+ Agent** 的電腦與雲端主機。
 
 ## 在手機、平板與 `ramulus.app` 上你能做什麼
 

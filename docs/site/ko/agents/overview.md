@@ -34,10 +34,8 @@ Ramulus는 외부 코딩 Agent를 퍼스트클래스 구성원으로 다룹니�
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | 격리된 `--config-dir` 탐색, 모델별 사고 강도, 네이티브 `fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | `DSH_PERMISSION_MODE` 매핑, 인라인 사고 강도 탐색, Skill 라우터 지원 |
 | `kilo` | **Kilo** | ACP v1 | `kilo acp` | 읽기 도구 허용 목록과 네이티브 분기 |
-| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Magpie를 사용해도 Factory 계정 필요 |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Factory 로그인 또는 `FACTORY_API_KEY` 필요 |
 | `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | 지역별 로그인 및 런타임이 지원하는 경우 턴 중 지시와 목표 상태 제공 |
-
-로컬 Magpie 모델 목록을 사용하려면 로그인 마법사에서 Magpie를 선택하거나 `pnpm ramulus agents login <executor> --method magpie_gateway` 명령을 실행하세요. Kilo는 게이트웨이 키를 지원합니다. Factory Droid와 MiniMax Code에는 Host에서 키 없이 사용할 수 있는 로컬 게이트웨이가 필요합니다.
 
 ## 서로 다른 프로토콜을 아우르는 통합 제어
 

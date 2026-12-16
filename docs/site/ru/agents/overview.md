@@ -34,10 +34,8 @@ Ramulus относится к внешним агентам программир
 | `qoder` | **Qoder** | ACP v1 | `qodercli --acp` | Изолированное обнаружение через `--config-dir`, effort по моделям, нативный `fork` |
 | `deepseek-harness` | **DeepSeek Harness** | ACP v1 | `dsh --profile acp` | Маппинг `DSH_PERMISSION_MODE`, встроенное определение effort, поддержка роутера Skill |
 | `kilo` | **Kilo** | ACP v1 | `kilo acp` | Список разрешённых инструментов чтения и нативное ветвление |
-| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Даже с Magpie нужна учётная запись Factory |
+| `factory-droid` | **Factory Droid** | ACP v1 | `droid exec --output-format acp-daemon` | Требуется вход в Factory или `FACTORY_API_KEY` |
 | `minimax-code` | **MiniMax Code** | ACP v1 | `mcode acp` | Вход по регионам, уточнения во время хода и статус цели при поддержке среды |
-
-Для локального каталога Magpie выберите Magpie в мастере входа или выполните `pnpm ramulus agents login <executor> --method magpie_gateway`. Kilo поддерживает ключ шлюза. Для Factory Droid и MiniMax Code нужен локальный шлюз без ключа на Host.
 
 ## Единые элементы управления поверх разных протоколов
 
