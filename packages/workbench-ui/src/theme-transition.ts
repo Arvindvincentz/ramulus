@@ -285,7 +285,7 @@ function finishInFlightEntranceAnimations(): void {
 }
 
 export type ThemeTransitionPatch = Partial<
-  Pick<Prefs, "theme" | "darkTheme" | "customThemeId" | "darkCustomThemeId" | "appearance">
+  Pick<Prefs, "theme" | "darkTheme" | "customThemes" | "customThemeId" | "darkCustomThemeId" | "appearance">
 >;
 
 let transitionSeq = 0;
@@ -305,6 +305,26 @@ export function resolveEffectivePalette(
   resolved: ResolvedAppearance,
 ): Palette {
   return resolved === "dark" && darkTheme ? darkTheme : theme;
+}
+
+export function resolveThemeSelection(prefs: Prefs, appearance: ResolvedAppearance) {
+  const dual = prefs.darkTheme !== null;
+  const darkSlot = dual && appearance === "dark";
+  const palette = resolveEffectivePalette(prefs.theme, prefs.darkTheme, appearance);
+  const custom = resolveActiveCustomThemePreset(
+    prefs.customThemes,
+    prefs.customThemeId,
+    prefs.darkCustomThemeId,
+    dual,
+    appearance,
+  );
+  return {
+    palette,
+    custom,
+    selectPalette: (value: Palette) =>
+      darkSlot ? { darkTheme: value, darkCustomThemeId: null } : { theme: value, customThemeId: null },
+    selectCustom: (id: string) => (darkSlot ? { darkCustomThemeId: id } : { customThemeId: id }),
+  };
 }
 
 let customThemeCssSeq = 0;

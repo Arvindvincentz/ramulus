@@ -1845,6 +1845,59 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
+  it("saves a custom color once and keeps the active theme in sync between the avatar and More", async () => {
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const store = createHostStore(client);
+    const key = "ramulus.test.quick-color";
+    localStorage.setItem(
+      key,
+      JSON.stringify({ state: { prefs: { darkTheme: "slate", appearance: "dark" } }, version: 1 }),
+    );
+    try {
+      setViewport(1440, 900);
+      render(<Workbench store={store} platform={webPlatform()} storageKey={key} synthetic />);
+      await waitFor(() => expect(store.getState().connection).toBe("live"));
+      fireEvent.click(document.querySelector(".sb-dock .avatar") as HTMLElement);
+      const open = () => fireEvent.click(screen.getByRole("button", { name: "自定义色" }));
+      const hex = () => screen.getByRole("textbox", { name: "自定义色 十六进制色值" });
+      const save = () => screen.getByRole("button", { name: "保存" }) as HTMLButtonElement;
+      open();
+      fireEvent.change(hex(), { target: { value: "#zz" } });
+      expect(save().disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      expect(document.querySelector(".dot-custom")).toBeNull();
+      open();
+      fireEvent.change(screen.getByLabelText("自定义色", { selector: "input" }), { target: { value: "#11aabb" } });
+      expect((hex() as HTMLInputElement).value).toBe("#11aabb");
+      fireEvent.click(save());
+      const active = () => document.querySelector('.dots [aria-pressed="true"]');
+      expect(active()?.getAttribute("aria-label")).toBe("#11AABB");
+      expect(document.documentElement.dataset.customTheme).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name: "浅色" }));
+      await waitFor(() => expect(active()?.getAttribute("data-tv")).toBe("neutral"));
+      fireEvent.click(screen.getByRole("button", { name: "深色" }));
+      fireEvent.keyDown(window, { key: "Escape" });
+      await act(async () => setViewport(390, 844));
+      fireEvent.click(await screen.findByRole("button", { name: "更多" }));
+      expect(active()?.getAttribute("aria-label")).toBe("#11AABB");
+      open();
+      fireEvent.change(hex(), { target: { value: "1aB" } });
+      fireEvent.click(save());
+      expect(document.querySelectorAll(".dot-custom")).toHaveLength(1);
+      fireEvent.click(document.querySelector('.dots [data-tv="rose"]') as HTMLElement);
+      expect(document.documentElement.dataset.theme).toBe("rose");
+      expect(document.documentElement.dataset.customTheme).toBeUndefined();
+    } finally {
+      cleanup();
+      localStorage.removeItem(key);
+      setViewport(prevW, prevH);
+      store.stop();
+      client.dispose();
+    }
+  });
+
   it("keeps landscape tablet bottom-left AvatarMenu compact, drills Language and Display in-place, toggles on re-click, and stays open when toggling rail", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
@@ -1868,10 +1921,21 @@ describe("responsive shell transitions and mobile-native UX", () => {
       expect(pop).toBeTruthy();
       expect(dockAvatar?.getAttribute("aria-expanded")).toBe("true");
 
-      // In-place drill-in: Display & scale lives in the same popover instead of bloating the root menu
+      const menu = within(pop as HTMLElement);
+      const glass = () => menu.getByRole("slider", { name: "透明度" });
+      fireEvent.change(glass(), { target: { value: "0" } });
+      expect(glass().getAttribute("aria-valuetext")).toBe("0%");
+      fireEvent.click(menu.getByRole("button", { name: "深色" }));
+      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("30%"));
+      fireEvent.change(glass(), { target: { value: "75" } });
+      fireEvent.click(menu.getByRole("button", { name: "浅色" }));
+      await waitFor(() => expect(glass().getAttribute("aria-valuetext")).toBe("0%"));
+
       expect(pop?.querySelector(".display-zoom")).toBeNull();
-      const displayTrigger = within(pop as HTMLElement).getByRole("menuitem", { name: "显示与缩放" });
+      const displayTrigger = menu.getByRole("menuitem", { name: "显示与缩放" });
+      expect(displayTrigger.querySelector(".num")?.textContent).toBe("100%");
       fireEvent.click(displayTrigger);
+      expect(menu.queryByRole("slider", { name: "透明度" })).toBeNull();
       expect(pop?.querySelector(".display-zoom")).toBeTruthy();
       expect(pop?.querySelector(".stage-scale-ctl")).toBeTruthy();
 

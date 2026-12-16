@@ -4829,16 +4829,14 @@ fieldset {
   padding: 8px;
   gap: 8px;
 }
-.avm-nav-card,
-.avm-prefs-card {
-  padding: 6px;
+.avm-nav-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .avm-appearance-head {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  padding: 4px 5px 5px;
+  gap: 10px;
+  padding: 10px 12px 7px;
 }
 .avm-display-card {
   padding: 10px 12px 7px;
@@ -4913,22 +4911,14 @@ fieldset {
   color: var(--status-error);
 }
 .avm-ic {
-  width: 26px;
-  height: 26px;
   flex: none;
+  width: 22px;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-mark);
-  background: var(--raised);
-  border: 1px solid color-mix(in oklab, var(--border) 68%, transparent);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
   color: var(--secondary);
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    border-color var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
+  transition: color var(--motion-feedback) var(--ease-standard);
 }
-.avm-ic .i {
+.avatar-menu .avm-ic .i {
   color: inherit;
 }
 .avatar-menu .avm-nav-row {
@@ -4942,7 +4932,6 @@ fieldset {
 @media (hover: hover) and (pointer: fine) {
   .avatar-menu .avm-nav-row:hover .avm-ic {
     color: var(--text);
-    border-color: color-mix(in oklab, var(--text) 16%, var(--border));
   }
 }
 .avm-att-pill {
@@ -4988,23 +4977,18 @@ fieldset {
   margin-left: auto;
   flex: none;
 }
-.avm-drill-pill {
+.avm-drill-value {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: 132px;
-  padding: 2px 6px 2px 9px;
-  border-radius: var(--radius-pill);
-  background: var(--raised);
-  border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
+  gap: 6px;
+  max-width: 45%;
   color: var(--secondary);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   flex: none;
 }
-.avm-drill-pill > span {
+.avm-drill-value > span {
   min-width: 0;
 }
 .avatar-web-acts {
@@ -5012,7 +4996,7 @@ fieldset {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 2px 2px 1px;
+  padding: 3px 4px 1px;
 }
 .avatar-quick-pill {
   flex: 1 1 auto;
@@ -5280,16 +5264,16 @@ fieldset {
   font-size: calc(var(--text-title) * 1.1);
 }
 .avatar-menu .avm-glass-row {
-  padding: 2px 0 0;
-  min-height: 30px;
-  gap: 10px;
-}
-.avatar-menu .avm-glass-row > span:first-child {
-  flex: none;
-  white-space: nowrap;
+  padding: 0;
+  gap: 12px;
 }
 .avatar-menu .avm-glass-row .sl {
   margin-left: 0;
+  gap: 8px;
+}
+.avm-glass-row .sl-value {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
 }
 .avm-display-sep {
   margin: 2px 0 0;
@@ -5331,7 +5315,7 @@ fieldset {
   min-width: 0;
   max-width: 100%;
   min-height: 30px;
-  padding: 0 9px;
+  padding: 0 3px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -5539,20 +5523,18 @@ fieldset {
   padding: 8px;
 }
 :root[data-vh-band="tight"] .avm {
-  gap: 6px;
+  gap: 4px;
 }
 :root[data-vh-band="tight"] .avm-id-card {
   padding: 6px;
   gap: 5px;
 }
-:root[data-vh-band="tight"] .avm-nav-card,
-:root[data-vh-band="tight"] .avm-prefs-card {
-  padding: 4px 5px;
-  gap: 1px;
+:root[data-vh-band="tight"] .avm-nav-card {
+  gap: 0;
 }
 :root[data-vh-band="tight"] .avm-appearance-head {
-  padding: 3px 4px 4px;
-  gap: 6px;
+  padding: 6px 9px 4px;
+  gap: 5px;
 }
 :root[data-vh-band="tight"] .avm-display-card {
   padding: 8px 10px 6px;
@@ -5565,15 +5547,28 @@ fieldset {
   width: 32px;
   height: 32px;
 }
-:root[data-vh-band="tight"] .avm-ic {
-  width: 24px;
-  height: 24px;
-}
 :root[data-vh-band="tight"] .avm-sep {
   margin: 3px 5px;
 }
 :root[data-vh-band="tight"] .avm-theme-block {
   gap: 4px;
+}
+/* Keep the footer visible when saved colors need a second row on short tablets. */
+:root[data-vh-band="tight"] .avm-theme-block:has(.dot-custom) {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+:root[data-vh-band="tight"] .avm-theme-block:has(.dot-custom) .avm-sub-head {
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+:root[data-vh-band="tight"] .avatar-menu .avm-dots:has(.dot-custom) {
+  max-width: 208px;
+  justify-content: flex-end;
+  row-gap: 8px;
 }
 :root[data-vh-band="tight"] .avm-footer {
   gap: 2px;
@@ -5651,6 +5646,81 @@ fieldset {
   box-shadow:
     inset 0 0 0 1px color-mix(in oklab, var(--text) 12%, transparent),
     0 0 0 2px var(--focus);
+}
+.theme-custom-dots {
+  display: flex;
+  gap: inherit;
+}
+.dots button.dot-add {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--text);
+  background:
+    radial-gradient(circle closest-side, var(--raised) 68%, transparent 75%),
+    conic-gradient(
+      var(--status-error),
+      var(--status-attention),
+      var(--status-accepted),
+      var(--status-running),
+      var(--status-error)
+    );
+}
+.theme-color-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+.theme-color-form .input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+.theme-color-pick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-round);
+  border: 2px solid var(--raised);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.theme-color-pick:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.theme-color-pick input {
+  flex: none;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+:root:is([data-pointer="coarse"], [data-tier="mobile"]) .theme-color-form :is(.input, .btn) {
+  min-height: 44px;
+}
+:root:is([data-pointer="coarse"], [data-tier="mobile"]) .theme-color-pick input {
+  width: 44px;
+  height: 44px;
+}
+@media (max-height: 840px) {
+  .avm-theme-block:has(.theme-color-form) {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .avm-theme-block:has(.theme-color-form) :is(.avm-sub-head, .dots button:not(.dot-add)) {
+    display: none;
+  }
+  .avm-theme-block .theme-color-form {
+    order: -1;
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+  }
 }
 /* Swatches match the visual polarity of the active appearance: airy light tones in light mode, rich deep tones in dark mode. */
 .dots button[data-tv="ramulus"] {

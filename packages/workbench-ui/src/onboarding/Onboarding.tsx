@@ -91,7 +91,7 @@ import {
   useShortcutChord,
   useUi,
 } from "../state/ui-store.ts";
-import { transitionThemePrefs } from "../theme-transition.ts";
+import { resolveThemeSelection, type ThemeTransitionPatch, transitionThemePrefs } from "../theme-transition.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { buildLanguageMenuItems, LanguagePickerTrigger } from "../ui/LanguagePicker.tsx";
 import { canUseBrowserCameraQrScanner, decodeQrFromVideoFrame } from "../ui/qr-decode.ts";
@@ -165,6 +165,7 @@ export function Onboarding() {
   const fallbackEnv = useDeviceEnvironment();
   const tier = useFormTier();
   const prefs = useUi((s) => s.prefs);
+  const selection = resolveThemeSelection(prefs, useResolvedTheme().appearance);
   const host = useHostTree((s) => s.host);
   const hostStore = useHostStore();
   const librarySettings = useHostTree((s) => s.librarySettings);
@@ -877,7 +878,7 @@ export function Onboarding() {
       : t("ob.welcome.aiReady", { n: readyExecutorsCount }),
     connect: isHostConnected ? t("ob.connect.connected", { name: hostDisplayName }) : t("ob.connect.skip"),
     look: t("ob.look.sum", {
-      palette: t(`appearance.palette.${prefs.theme}`),
+      palette: selection.custom?.name ?? t(`appearance.palette.${selection.palette}`),
       mode: t(`appearance.${prefs.appearance}`),
       companion: companionSummaryLabel,
     }),
@@ -1726,10 +1727,7 @@ function LookAndCompanionStep({
   bubble: string | null;
   compact: boolean;
   onHapticSelect: () => void;
-  onThemeChange: (
-    patch: Partial<Pick<Prefs, "theme" | "customThemeId" | "darkCustomThemeId" | "appearance">>,
-    origin?: { x: number; y: number } | HTMLElement | null,
-  ) => void;
+  onThemeChange: (patch: ThemeTransitionPatch, origin?: { x: number; y: number } | HTMLElement | null) => void;
   onPat: () => void;
   onToggleShowAll: () => void;
   onSelectSpecies: (id: string) => void;
@@ -1744,6 +1742,7 @@ function LookAndCompanionStep({
   const systemLocale = useSystemLocale();
   const { appearance: resolvedAppearance } = useResolvedTheme();
   const previewGlass = resolvedAppearance === "dark" ? prefs.darkGlass : prefs.glass;
+  const selection = resolveThemeSelection(prefs, resolvedAppearance);
   const paletteGroup = useId();
   const nameId = useId();
   const cardPointer = useRef<{ palette: Palette; x: number; y: number } | null>(null);
@@ -1837,12 +1836,12 @@ function LookAndCompanionStep({
                 <input
                   type="radio"
                   name={paletteGroup}
-                  checked={prefs.theme === v}
+                  checked={!selection.custom && selection.palette === v}
                   onChange={(e) => {
                     const pt = cardPointer.current?.palette === v ? cardPointer.current : null;
                     cardPointer.current = null;
                     onThemeChange(
-                      { theme: v, customThemeId: null, darkCustomThemeId: null },
+                      selection.selectPalette(v),
                       pt ? { x: pt.x, y: pt.y } : e.currentTarget.closest("label"),
                     );
                   }}

@@ -27,6 +27,7 @@ import {
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
 import { activeCloudUser, useCloudAccountState } from "../model/use-cloud-account.ts";
 import { runWorkbenchCloudE2eeSync } from "../model/use-cloud-e2ee-sync.ts";
+import { useResolvedTheme } from "../model/use-resolved-theme.ts";
 import { useWorkspaceFiles } from "../model/workspace-files.ts";
 import { isRemoteOnlyPlatform } from "../platform.ts";
 import { openCloudSignInDialog } from "../settings/host/CloudSignInDialog.tsx";
@@ -41,7 +42,7 @@ import {
   type UiState,
   useUi,
 } from "../state/ui-store.ts";
-import { transitionThemePrefs } from "../theme-transition.ts";
+import { resolveThemeSelection, transitionThemePrefs } from "../theme-transition.ts";
 import { agentKey } from "../workbench/keys.ts";
 import { requestConversationJump, requestHistoryFocus } from "../workbench/model/conversation-jump.ts";
 import {
@@ -64,6 +65,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
   const api = useShell();
   const t = useT();
   const activeLocale = useLocale();
+  const { appearance } = useResolvedTheme();
   const tier = useFormTier();
   const mobile = tier === "mobile";
   const env = useDeviceEnvironment();
@@ -576,7 +578,8 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
         label: t("palette.switchTheme", { name: t(`appearance.palette.${pal}`) }),
         sub: `${t("appearance.theme")} · ${pal}`,
         icon: "palette" as const,
-        run: () => transitionThemePrefs(api.ui, { theme: pal }),
+        run: () =>
+          transitionThemePrefs(api.ui, resolveThemeSelection(api.ui.getState().prefs, appearance).selectPalette(pal)),
       })),
       ...TYPOGRAPHY_PRESETS.map((preset) => ({
         group: "palette.groupAppearance" as const,
@@ -655,6 +658,7 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
     api,
     t,
     activeLocale,
+    appearance,
     ws,
     destCommands,
     shortcuts,

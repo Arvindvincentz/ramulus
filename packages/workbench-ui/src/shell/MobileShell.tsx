@@ -68,7 +68,6 @@ import {
   type DestId,
   type MobileTabId,
   mobileTabForDest,
-  PALETTES,
   type StatusFilter,
   type TextScale,
   useUi,
@@ -174,6 +173,7 @@ function resolveFleetSummary(
 
 import { resolveDefaultCreateWorkspace } from "../workbench/model/inspector-workspace.ts";
 import { MOBILE_CREATE_TARGET, mobileHubCoversStage, mobileTopBarFloats, PLAN_DESTS } from "./mobile-shell-meta.ts";
+import { ThemeSwatches } from "./ThemeSwatches.tsx";
 
 export { MOBILE_CREATE_TARGET, mobileHubCoversStage, mobileTopBarFloats, PLAN_DESTS };
 
@@ -3154,8 +3154,6 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
   const moreCloudUser = activeCloudUser(moreCloudAcct);
   const moreCloudDisabled = Boolean(moreCloudAcct.hostStatus && !moreCloudAcct.hostStatus.enabled);
 
-  const activeCustomTheme = prefs.customThemeId ? prefs.customThemes.find((ct) => ct.id === prefs.customThemeId) : null;
-  const activeThemeLabel = activeCustomTheme?.name ?? t(`appearance.palette.${prefs.theme}`);
   const activeBackdropMeta = AMBIENT_BACKDROP_META.find((m) => m.id === prefs.backdrop) ?? AMBIENT_BACKDROP_META[0];
   const settingsSummary = [t("set.agents"), t("set.providers"), t("set.voice"), t("set.notifications")].join(" · ");
   const activeMobileTextScale = MOBILE_TEXT_SCALES.some((s) => s.id === prefs.textScale) ? prefs.textScale : null;
@@ -3463,50 +3461,7 @@ function MobileMoreHub({ peeking = false }: { peeking?: boolean }) {
               ))}
             </fieldset>
           </div>
-          <div className="mob-pref-row mob-pref-stack">
-            <div className="mob-pref-head">
-              <span className="mob-pref-lbl">
-                <Icon name="palette" cls="xs" />
-                <span>{t("appearance.theme")}</span>
-              </span>
-              <span className="mob-pref-val ell">{activeThemeLabel}</span>
-            </div>
-            <div className="dots mob-swatch-strip">
-              {PALETTES.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  data-tv={v}
-                  aria-pressed={!prefs.customThemeId && prefs.theme === v}
-                  aria-label={t(`appearance.palette.${v}`)}
-                  onClick={(e) => {
-                    triggerHaptic(api.platform, api.ui, "selection");
-                    transitionThemePrefs(api.ui, { theme: v, customThemeId: null, darkCustomThemeId: null }, e);
-                  }}
-                />
-              ))}
-              {prefs.customThemes.slice(0, 4).map((ct) => (
-                <button
-                  key={ct.id}
-                  type="button"
-                  className="dot-custom"
-                  aria-pressed={prefs.customThemeId === ct.id}
-                  aria-label={ct.name}
-                  style={{
-                    background: `linear-gradient(135deg, ${ct.light.base} 0 46%, ${ct.dark.accent} 46% 100%)`,
-                  }}
-                  onClick={(e) => {
-                    triggerHaptic(api.platform, api.ui, "selection");
-                    transitionThemePrefs(
-                      api.ui,
-                      { customThemeId: ct.id, ...(prefs.darkTheme !== null ? { darkCustomThemeId: ct.id } : {}) },
-                      e,
-                    );
-                  }}
-                />
-              ))}
-            </div>
-          </div>
+          <ThemeSwatches mobile />
           <div className="mob-pref-row mob-pref-stack glrow">
             <div className="mob-pref-head">
               <span className="mob-pref-lbl">

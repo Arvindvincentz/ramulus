@@ -291,10 +291,10 @@ describe("Landscape & Portrait Tablet H5/PWA contract audit", () => {
 
         const pop = document.querySelector<HTMLElement>(".pop.avatar-menu");
         expect(pop).toBeTruthy();
-        // Scale steppers, text scale, and glass slider must stay inside the Display drill-in subview, never bloating root
+        // Keep translucency with the palette and reserve the Display subview for sizing.
         expect(pop?.querySelector(".display-zoom")).toBeNull();
         expect(pop?.querySelector(".stage-scale-ctl")).toBeNull();
-        expect(pop?.querySelector(".glrow")).toBeNull();
+        expect(within(pop as HTMLElement).getByRole("slider", { name: "透明度" })).toBeTruthy();
         expect(pop?.querySelector(".avatar-text-scale")).toBeNull();
         // Root must keep compact drill-in triggers for Language and Display & scale
         expect(within(pop as HTMLElement).getByRole("menuitem", { name: "语言" })).toBeTruthy();

@@ -3149,8 +3149,10 @@
 
 .mob-pref-card .dots.mob-swatch-strip {
   flex: none;
+  flex-wrap: wrap;
+  overflow: visible;
   justify-content: flex-start;
-  gap: 11px;
+  gap: 18px;
 }
 
 .mob-pref-card .dots.mob-swatch-strip button,
