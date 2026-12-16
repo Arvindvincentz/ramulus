@@ -11,7 +11,13 @@ import {
   parseIgnoredAdvisories,
 } from "./audit-cargo.mjs";
 import { formatNpmAuditSummary, summarizeNpmAudit } from "./audit-npm.mjs";
-import { formatBundleSizeSummary, formatBytes, measureDirectory } from "./bundle-sizes.mjs";
+import {
+  BUNDLE_BUDGETS,
+  evaluateBudget,
+  formatBundleSizeSummary,
+  formatBytes,
+  measureDirectory,
+} from "./bundle-sizes.mjs";
 import { verifyGate } from "./gate.mjs";
 import { classifyFailedJobs, verifyNightlyGate } from "./nightly-gate.mjs";
 import { findLastSuccessfulNightlySha, formatNightlyPlanSummary, selectNightlyPlan } from "./nightly-plan.mjs";
@@ -100,6 +106,9 @@ test("affected consumers drive the build, sharding and smoke selections", () => 
   assert.deepEqual(web.builds, ["web"]);
   assert.equal(web.base, sha);
   assert.equal(web.smoke, true);
+  assert.equal(web.tabletAudit, true);
+  assert.equal(web.multiHostSmoke, false);
+  assert.equal(web.electronSmoke, false);
   assert.deepEqual(web.shards, []);
   assert.deepEqual(web.testShards, []);
   assert.equal(web.platformWindows || web.platformMacos, false);
@@ -108,11 +117,20 @@ test("affected consumers drive the build, sharding and smoke selections", () => 
   assert.equal(shared.testShards.length, 4);
   assert.deepEqual(shared.testShards[0], { package: "workbench-ui", shard: 1, total: 4 });
   assert.deepEqual(shared.builds, ["desktop", "web", "mobile"]);
+  assert.equal(shared.tabletAudit, true);
+  assert.equal(shared.electronSmoke, true);
   assert.equal(shared.ios || shared.android || shared.platformWindows || shared.platformMacos, false);
   const hostOnly = scope("apps/host/src/index.ts", "host");
   assert.deepEqual(hostOnly.shards, ["host"]);
   assert.equal(hostOnly.testShards.length, 3);
   assert.deepEqual(hostOnly.testShards[2], { package: "host", shard: 3, total: 3 });
+  assert.equal(hostOnly.tabletAudit, false);
+  const relayOnly = scope("packages/relay-transport/src/mux.ts", "relay-transport", "relay");
+  assert.equal(relayOnly.smoke, true);
+  assert.equal(relayOnly.multiHostSmoke, true);
+  const electronSmokeEdit = scope("scripts/ci/smoke-electron.mjs");
+  assert.equal(electronSmokeEdit.electronSmoke, true);
+  assert.deepEqual(electronSmokeEdit.builds, ["desktop"]);
 });
 
 test("PR Windows guard selects windows-latest on platform-sensitive paths and both OSes on opt-in labels or workflow edits", () => {
@@ -473,7 +491,17 @@ test("audit-cargo, audit-npm, bundle-sizes and timings produce clean summaries",
   assert.equal(stats.jsBytes, 2048);
   assert.equal(stats.cssBytes, 512);
   assert.equal(formatBytes(2048), "2.0 KiB");
+  assert.equal(evaluateBudget("web", stats).ok, true);
+  const overBudget = evaluateBudget("web", {
+    ...stats,
+    totalBytes: BUNDLE_BUDGETS.web.maxTotalBytes + 1,
+  });
+  assert.equal(overBudget.ok, false);
   assert.match(formatBundleSizeSummary("web", stats), /assets\/app\.js/);
+  assert.match(
+    formatBundleSizeSummary("web", { ...stats, totalBytes: BUNDLE_BUDGETS.web.maxTotalBytes + 1 }),
+    /Budget exceeded/,
+  );
 
   const timingMd = formatTimingsSummary(
     [
@@ -606,6 +634,11 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(ci, /GITLEAKS_LOG_OPTS:/);
   assert.match(ci, /install-ffmpeg\.sh/);
   assert.match(ci, /--browser-smoke/);
+  assert.match(ci, /--tablet-cdp/);
+  assert.match(ci, /--multi-host/);
+  assert.match(ci, /--enforce-budget/);
+  assert.match(ci, /scripts\/ci\/smoke-electron\.mjs/);
+  assert.match(ci, /--reporter=github-actions/);
   assert.match(ci, /uses: \.\/\.github\/workflows\/ci-platform\.yml/);
   assert.match(
     ci,
@@ -619,6 +652,9 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   assert.match(nightly, /node scripts\/ci\/audit-npm\.mjs/);
   assert.match(nightly, /node scripts\/ci\/audit-cargo\.mjs/);
   assert.match(nightly, /node scripts\/ci\/bundle-sizes\.mjs/);
+  assert.match(nightly, /--prod-h5 --build --multi-host/);
+  assert.match(nightly, /scripts\/bench-media-pipeline\.ts/);
+  assert.match(nightly, /scripts\/ci\/smoke-electron\.mjs/);
   assert.match(nightly, /platform_macos:\s+needs: \[plan, rust\]/);
   assert.match(nightly, /ios:\s+needs: \[plan, build, rust, platform_macos\]/);
   assert.match(nightly, /CI_WORKFLOW_FILE: nightly\.yml/);
@@ -627,13 +663,13 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   // Reusable platform workflow covers Windows and macOS native addons, migrations, and optional staging.
   const platform = read("ci-platform");
   assert.match(platform, /runs-on: windows-latest/);
-  assert.match(platform, /runs-on: macos-15/);
+  assert.match(platform, /macos-runner:\s+if: inputs\.macos/);
   assert.match(platform, /pnpm install --frozen-lockfile --ignore-scripts/);
   assert.match(platform, /node scripts\/ci\/smoke-platform\.mjs/);
   assert.match(platform, /src\/storage\/migrations\.test\.ts/);
   assert.match(platform, /prepare-bundle\.ts --skip-computer/);
 
-  // Rust CI enforces fmt and clippy as blocking checks across Linux, macOS, and Windows.
+  // Rust CI enforces fmt, clippy, and auto-discovered nextest coverage across all 15 workspace crates on Linux/macOS/Windows.
   const rust = read("ci-rust");
   assert.doesNotMatch(rust, /continue-on-error:\s*true/);
   assert.match(rust, /cargo fmt --manifest-path native\/computer\/Cargo\.toml --all -- --check/);
@@ -641,6 +677,8 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
     rust,
     /cargo clippy --locked --manifest-path native\/computer\/Cargo\.toml -p ramulus-computer --all-targets -- -D warnings/,
   );
+  assert.match(rust, /taiki-e\/install-action@v2/);
+  assert.match(rust, /node scripts\/computer-test\.mjs --ci --locked --runner nextest --profile ci/);
   assert.match(rust, /rust-macos:/);
   assert.match(rust, /rust-windows:/);
 

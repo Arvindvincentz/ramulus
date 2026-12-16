@@ -32,14 +32,15 @@ pnpm dev:web      # Launch Web/H5 dev server (run `pnpm host` in another termina
 
 ## Verification Before Opening a PR
 
-Follow the [daily workflow](docs/en/engineering/verification.md#daily-workflow). For a typical change, run the following checks before opening a PR.
+Follow the [tiered local vs. online CI workflow](docs/en/engineering/verification.md#local-focused-vs-online-formal-verification). Locally, keep checks focused on what changed and let GitHub Actions run full cross-package and cross-platform verification:
 
 ```sh
-pnpm verify:changed   # Includes pnpm check, plus affected package type checks and tests
-pnpm check:licenses   # Verify workspace dependency licenses
+pnpm doctor:dev       # Optional first-time local toolchain check
+pnpm verify:fast      # L1 edit loop: changed-file fast Biome, direct typecheck, vitest --related
+pnpm verify:changed   # L1.5 pre-push: incremental checks, affected Turbo, and auto side-checks (add --direct on wide core edits)
 ```
 
-For `native/computer/`, use the [Rust checks for the affected crates](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer). Include the [relevant acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
+For `native/computer/`, run `pnpm computer:test --changed` (see the [Rust crate matrix](docs/en/engineering/verification.md#rust-computer-driver-nativecomputer)). Include the [relevant local acceptance results](docs/en/engineering/verification.md#acceptance-tiers) and any untested paths in the PR.
 
 Attach scrubbed visual evidence in the PR whenever it helps verify or explain the change: preferably a short video or screen recording for animations, complex interactions, multi-step interaction flows, or dynamic visual effects; relevant screenshots (and before/after comparisons when fixing visual defects) for frontend, layout, theme, or styling changes; and supporting images whenever they help reviewers understand the context, reproduction, or design faster.
 

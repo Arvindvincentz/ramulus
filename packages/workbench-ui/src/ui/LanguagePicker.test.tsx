@@ -1,7 +1,7 @@
 import { createHostStore } from "@ramulus/client";
 import { LOCALE_META, LOCALES } from "@ramulus/i18n/runtime";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { Workbench } from "../Workbench.tsx";
@@ -129,7 +129,8 @@ describe("Language Picker UI/UX & multilingual switching", () => {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
 
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-      const palette = await screen.findByRole("dialog");
+      await vi.dynamicImportSettled();
+      const palette = await screen.findByRole("dialog", {}, { timeout: 5_000 });
       const input = within(palette).getByRole("combobox");
       fireEvent.change(input, { target: { value: "Deutsch" } });
 

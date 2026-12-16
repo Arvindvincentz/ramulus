@@ -126,13 +126,13 @@ jobs:
           fi
           pnpm --filter "@ramulus/$CLIENT" build
 
-      - name: Report client bundle size
+      - name: Report client bundle size and enforce budget
         env:
           CLIENT: ${{ matrix.client }}
         run: |
           dir="apps/$CLIENT/dist"
           if [[ "$CLIENT" == desktop ]]; then dir="apps/desktop/out"; fi
-          node scripts/ci/bundle-sizes.mjs "$CLIENT" "$dir"
+          node scripts/ci/bundle-sizes.mjs "$CLIENT" "$dir" --enforce-budget
 
       - name: Share the mobile bundle with the selected native jobs
         if: matrix.client == 'mobile' && (fromJSON(needs.plan.outputs.plan).ios || fromJSON(needs.plan.outputs.plan).android)
@@ -162,6 +162,23 @@ jobs:
         if: matrix.client == 'desktop'
         run: node -e 'import("./apps/desktop/scripts/verify-packaged-host.mjs").then((m) => m.verifySelfContainedElectronEntries("./apps/desktop/out"))'
 
+      - name: Verify Electron Desktop boot and preload bridge (headless Xvfb)
+        if: matrix.client == 'desktop' && fromJSON(needs.plan.outputs.plan).electronSmoke
+        run: |
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+          fi
+          xvfb-run -a node scripts/ci/smoke-electron.mjs --root "$RUNNER_TEMP/electron-smoke" --json
+
+      - name: Upload Electron smoke logs on failure
+        if: failure() && matrix.client == 'desktop'
+        uses: actions/upload-artifact@v7
+        with:
+          name: electron-smoke-logs
+          path: ${{ runner.temp }}/electron-smoke/
+          if-no-files-found: ignore
+          retention-days: 7
+
   tests:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).testShards[0] != null
@@ -186,20 +203,51 @@ jobs:
       - name: Install Linux thumbnail backend
         if: matrix.target.package == 'host'
         run: FFMPEG_CACHE_DIR="$HOME/.cache/ramulus-ci/ffmpeg-apt" bash scripts/ci/install-ffmpeg.sh
-      - run: pnpm --filter @ramulus/${{ matrix.target.package }} test --shard=${{ matrix.target.shard }}/${{ matrix.target.total }}
+      - name: Run sharded package tests with GitHub annotations and JUnit
+        run: |
+          pnpm --filter @ramulus/${{ matrix.target.package }} test \
+            --shard=${{ matrix.target.shard }}/${{ matrix.target.total }} \
+            --reporter=default --reporter=github-actions --reporter=junit \
+            --outputFile.junit="$RUNNER_TEMP/junit-${{ matrix.target.package }}-${{ matrix.target.shard }}.xml"
+
+      - name: Upload shard JUnit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vitest-junit-${{ matrix.target.package }}-${{ matrix.target.shard }}
+          path: ${{ runner.temp }}/junit-${{ matrix.target.package }}-${{ matrix.target.shard }}.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   smoke:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).smoke
-    name: Host and H5 recovery
+    name: Host, H5, tablet and multi-Host smoke
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: pnpm accept:env smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json
+      - name: Run isolated Host/H5 recovery, headless browser, tablet CDP, and multi-Host smoke
+        env:
+          TABLET_AUDIT: ${{ fromJSON(needs.plan.outputs.plan).tabletAudit }}
+          MULTI_HOST_SMOKE: ${{ fromJSON(needs.plan.outputs.plan).multiHostSmoke }}
+        run: |
+          args=(smoke --root "$RUNNER_TEMP/accept" --skip-screenshots --browser-smoke --json)
+          if [[ "$TABLET_AUDIT" == "true" ]]; then args+=(--tablet-cdp); fi
+          if [[ "$MULTI_HOST_SMOKE" == "true" ]]; then args+=(--multi-host); fi
+          pnpm accept:env "${args[@]}"
+
+      - name: Upload smoke logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: accept-smoke-logs
+          path: ${{ runner.temp }}/accept/
+          if-no-files-found: ignore
+          retention-days: 7
 
   rust:
     needs: plan

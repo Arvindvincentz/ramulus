@@ -36,14 +36,16 @@ Every external dependency across root and workspace manifests must reference `"c
 
 | Script | Runs |
 | --- | --- |
+| `pnpm doctor:dev` | Local environment & optional toolchain readiness check (Node, pnpm, Git, Rust/nextest, Chrome, Android SDK, Xcode simctl) |
 | `pnpm build` | `turbo run build` (Desktop, Mobile, and Web/H5) |
 | `pnpm typecheck` | `turbo run typecheck` (each package: `tsrs -p tsconfig.json --noEmit`) |
-| `pnpm test` | `turbo run test` (packages with suites: `vitest run`) |
+| `pnpm test` | `turbo run test` (packages with suites: `vitest run`; `@ramulus/host` and `@ramulus/workbench-ui` also expose `test:unit`, `test:integration` / `test:heavy`, and `test:related`) |
 | `pnpm lint` / `format` / `format:check` | Biome lint and formatting |
-| `pnpm check` / `check:ci` / `check:changed` / `check:staged` | Zero-warning Biome check (`--error-on-warnings`), workspace architecture audit (`lint:arch`), and Knip dead-code/dependency audit (`lint:deadcode`) |
+| `pnpm check:fast` | Fast changed-file Biome (`biome.fast.json`, ~0.3s) + workspace architecture audit (`lint:arch`) |
+| `pnpm check` / `check:ci` / `check:changed` / `check:staged` | Full zero-warning type-aware Biome (`--error-on-warnings`), workspace architecture audit (`lint:arch`), and Knip dead-code/dependency audit (`lint:deadcode`) |
 | `pnpm lint:arch` / `lint:deadcode` | Architecture & catalog boundary check and Knip cross-file dead-code / unused-dependency audit |
-| `pnpm computer:build` / `computer:check-licenses` | Build the `ramulus-computer` Rust binary and audit crate licenses |
-| `pnpm verify` / `verify:changed` | Full or incremental [verification](verification.md) |
+| `pnpm computer:build` / `computer:test` / `computer:check-licenses` | Build the `ramulus-computer` Rust binary, run scoped (`--changed` / `-p`) or full-OS (`--ci`) Rust tests via `cargo metadata` + `cargo-nextest`, and audit crate licenses |
+| `pnpm verify:fast` / `verify:changed` / `verify` | Tiered local [verification](verification.md) (L1 edit loop, L1.5 pre-push focused, or rare full fallback) |
 
 ## Type checking and builds
 

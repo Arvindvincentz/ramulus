@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createHostStore } from "@ramulus/client";
 import type { BrowserSession, TerminalInfo, Workspace } from "@ramulus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -393,5 +395,91 @@ describe("Agent session mounting, Worktree ownership marks, and terminal close d
       expect(freshRow?.querySelector('.sb-sess-mark[data-kind="browser"][data-tone="acting"]')).toBeTruthy();
       expect(freshRow?.querySelector(".sb-sess-live-pill.is-acting")).toBeTruthy();
     });
+  });
+
+  it("marks favicon-backed browser sessions cleanly and clears data-has-favicon on image error", async () => {
+    const { emitBrowserSession, baseWs, baseAgent } = await mountWithOwnedSessionsAndWorktrees();
+    const sidebar = document.querySelector(".sb-wb-tree") as HTMLElement;
+
+    const faviconSession: BrowserSession = {
+      id: "br-live-fav",
+      workspaceId: baseWs.id,
+      agentId: baseAgent.id,
+      ownerKind: "agent",
+      name: "ramulus-sketch15",
+      customTitle: null,
+      lifecycle: "task",
+      url: "http://127.0.0.1:5173",
+      title: "ramulus-sketch15",
+      favicon: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>",
+      profileId: "default",
+      viewport: "responsive",
+      customViewport: null,
+      rotated: false,
+      zoom: 1,
+      appearance: "system",
+      state: "agent_acting",
+      backend: "headless_cdp",
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      audible: false,
+      muted: false,
+      consoleErrorCount: 0,
+      networkErrorCount: 0,
+      lastError: null,
+      controller: { kind: "agent", actorId: baseAgent.id, leaseId: "lease-fav", expiresAt: Date.now() + 60_000 },
+      handoff: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      lastActivityAt: Date.now(),
+    };
+
+    act(() => {
+      emitBrowserSession(faviconSession);
+    });
+
+    await waitFor(() => {
+      const mark = sidebar.querySelector(
+        '[data-node="asessitem:browser:br-live-fav"] .sb-sess-mark',
+      ) as HTMLElement | null;
+      expect(mark?.getAttribute("data-has-favicon")).toBe("true");
+      expect(mark?.querySelector("img.sb-sess-fav")).toBeTruthy();
+    });
+
+    const favImg = sidebar.querySelector(
+      '[data-node="asessitem:browser:br-live-fav"] img.sb-sess-fav',
+    ) as HTMLImageElement;
+    fireEvent.error(favImg);
+
+    await waitFor(() => {
+      const mark = sidebar.querySelector(
+        '[data-node="asessitem:browser:br-live-fav"] .sb-sess-mark',
+      ) as HTMLElement | null;
+      expect(mark?.getAttribute("data-has-favicon")).toBeNull();
+      expect(mark?.querySelector("img.sb-sess-fav")).toBeNull();
+      expect(mark?.querySelector(".i")).toBeTruthy();
+    });
+  });
+
+  it("keeps file-tree icons unfiltered, frame-0 git status pills in shell.css, and chromatic live session tokens", () => {
+    const stylesDir = resolve(import.meta.dirname, "../styles");
+    const baseCss = readFileSync(resolve(stylesDir, "base.css"), "utf8");
+    const palettesCss = readFileSync(resolve(stylesDir, "palettes.css"), "utf8");
+    const shellCss = readFileSync(resolve(stylesDir, "shell.css"), "utf8");
+    const sidebarCss = readFileSync(resolve(stylesDir, "sidebar.css"), "utf8");
+
+    expect(baseCss).toContain("--status-live: var(--brand-accent);");
+    expect(palettesCss).toMatch(/:root\[data-theme="neutral"\]\s*\{[^}]*--status-live:\s*var\(--status-running\);/);
+
+    expect(shellCss).not.toMatch(/\.ftree\s+\.fi\s+img\s*\{[^}]*filter:/);
+    expect(shellCss).not.toMatch(/:root\[data-appearance="light"\]\s+\.ftree\s+\.fi\s+img\s*\{[^}]*filter:/);
+    expect(shellCss).toContain(".fs:is(.M, .T, .U)");
+
+    expect(sidebarCss).toMatch(/\.sb-sess-mark\s*\{[^}]*isolation:\s*isolate;/);
+    expect(sidebarCss).toMatch(/\.sb-sess-mark\[data-tone="acting"\]::before\s*\{[^}]*z-index:\s*0;/);
+    expect(sidebarCss).toMatch(/\.sb-sess-fav\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*1;/);
+    expect(sidebarCss).toMatch(/\.sb-sess-mark\[data-tone="acting"\]\s+\.sb-sess-dot\s*\{[^}]*var\(--status-live\)/);
+    expect(sidebarCss).toMatch(/\.meta\.sb-sess-live-pill\.is-acting\s*\{[^}]*var\(--status-live\)/);
   });
 });

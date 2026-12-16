@@ -29,6 +29,7 @@ import {
   enhanceRenderedHtml,
   escapeHtmlAttr,
   type FileOpenTargetOptions,
+  handleRenderedMarkdownCopy,
   type InlineFileContext,
   openEntityChipContextMenu,
   sanitizeInlineMarkdownHtml,
@@ -331,8 +332,17 @@ export function protectMentionsOutsideCode(
   const slots: ProtectedMentionSlot[] = [];
   const lines = text.split("\n");
   const outLines: string[] = [];
+  let plainBlock: string[] = [];
   let fenceChar: "`" | "~" | null = null;
   let fenceLen = 0;
+
+  const flushPlainBlock = () => {
+    if (plainBlock.length === 0) return;
+    // CommonMark inline code spans may cross single line breaks inside a paragraph,
+    // so scan the full contiguous paragraph block at once.
+    outLines.push(protectInlineLineOutsideCode(plainBlock.join("\n"), candidates, slots));
+    plainBlock = [];
+  };
 
   for (const line of lines) {
     const trimmed = line.replace(/^[ \t]{0,3}/, "");
@@ -351,15 +361,22 @@ export function protectMentionsOutsideCode(
       const ch = openMatch[1][0] as "`" | "~";
       const info = openMatch[2] ?? "";
       if (ch === "~" || !info.includes("`")) {
+        flushPlainBlock();
         fenceChar = ch;
         fenceLen = openMatch[1].length;
         outLines.push(line);
         continue;
       }
     }
-    outLines.push(protectInlineLineOutsideCode(line, candidates, slots));
+    if (trimmed.length === 0) {
+      flushPlainBlock();
+      outLines.push(line);
+      continue;
+    }
+    plainBlock.push(line);
   }
 
+  flushPlainBlock();
   return { text: outLines.join("\n"), slots };
 }
 
@@ -389,12 +406,13 @@ function buildMentionChipHtml(slot: ProtectedMentionSlot, slotIdx: number, leadi
   const iconHtml = `<span class="im-ico" aria-hidden="true">${renderInlineTokenSvgHtml(tokenIconKind(m.kind, m.ref))}${gitDotHtml}</span>`;
   const cls = `inline-material is-${escapeHtmlAttr(m.kind)} has-ico${m.gitStatus ? " has-git" : ""}${leading ? " is-leading" : ""}`;
   const title = escapeHtmlAttr(m.kind === "file" ? m.ref : m.label);
+  const rawTokenAttr = ` data-mention-token="${escapeHtmlAttr(slot.rawToken)}"`;
   const inner = `${iconHtml}<span class="im-lbl">${escapeHtmlText(m.label)}</span>`;
 
   if (clickable) {
-    return `<button type="button" class="${cls}" data-mention-idx="${slotIdx}" title="${title}">${inner}</button>`;
+    return `<button type="button" class="${cls}" data-mention-idx="${slotIdx}"${rawTokenAttr} title="${title}">${inner}</button>`;
   }
-  return `<span class="${cls}" title="${title}">${inner}</span>`;
+  return `<span class="${cls}"${rawTokenAttr} title="${title}">${inner}</span>`;
 }
 
 function hydrateMentionHtml(html: string, slots: readonly ProtectedMentionSlot[]): string {
@@ -911,6 +929,7 @@ export const UserMessageContent = memo(function UserMessageContent({
           <div
             className={`md prose-u${modeChanged ? " user-mode-in" : ""}`}
             onClick={handleDelegatedClick}
+            onCopy={handleRenderedMarkdownCopy}
             onContextMenu={(e) => {
               openEntityChipContextMenu(e, shell, workspaceId, t);
             }}
@@ -1007,8 +1026,31 @@ export const UserMessageContent = memo(function UserMessageContent({
                   const envOffset = cursor;
                   cursor += seg.envelope.raw.length + 1;
                   if (seg.envelope.policy !== "hide") {
+                    const cleanEnvelope = {
+                      ...seg.envelope,
+                      label: restoreMentionSentinelsAsRaw(seg.envelope.label, slots),
+                      body: restoreMentionSentinelsAsRaw(seg.envelope.body, slots),
+                      raw: restoreMentionSentinelsAsRaw(seg.envelope.raw, slots),
+                    };
+                    const renderedBodyHtml =
+                      seg.envelope.policy === "callout" && seg.envelope.body
+                        ? hydrateMentionHtml(
+                            enhanceRenderedHtml(
+                              sanitizeMarkdownHtml(userMarkdown.parse(seg.envelope.body) as string),
+                              allowFileLinks,
+                              knownFiles,
+                              fileCtx,
+                              entityIndex,
+                            ),
+                            slots,
+                          )
+                        : undefined;
                     nodes.push(
-                      <ProtocolEnvelopeBlock key={`uenv-${seg.envelope.tag}-${envOffset}`} envelope={seg.envelope} />,
+                      <ProtocolEnvelopeBlock
+                        key={`uenv-${seg.envelope.tag}-${envOffset}`}
+                        envelope={cleanEnvelope}
+                        renderedBodyHtml={renderedBodyHtml}
+                      />,
                     );
                   }
                   continue;

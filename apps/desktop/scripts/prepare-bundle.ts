@@ -4,6 +4,7 @@
 // and brand icons into apps/desktop/resources/ by delegating to bundle-computer.ts.
 import { existsSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { buildMacPermissionGuide } from "./build-permission-guide.ts";
 import {
   bundleHostRuntime,
   runPnpm,
@@ -71,6 +72,13 @@ export function prepareDesktopBundle(options: PrepareBundleOptions = {}): Prepar
     },
   });
   const brandIcons = stageBrandIcons(resourcesDir);
+  if ((options.platform ?? process.platform) === "darwin") {
+    buildMacPermissionGuide({
+      resourcesDir,
+      arch: options.managedRuntimes?.arch ?? process.arch,
+      platform: options.platform ?? process.platform,
+    });
+  }
   verifyPackagedResources(resourcesDir, {
     platform: options.platform ?? process.platform,
     arch: options.managedRuntimes?.arch ?? process.arch,

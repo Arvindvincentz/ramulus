@@ -360,23 +360,30 @@ describe("actions helpers, DraftMaterial persistence, and honest fork labeling",
     expect(collabSub?.some((m) => m.label === "agent.handOffToAgent")).toBe(true);
     expect(collabSub?.some((m) => m.label === "agent.delegate")).toBe(true);
 
-    // Inspect full context, Copy Context, and Copy Agent ID sit directly on the outer layer;
-    // the 4 export formats and Copy Native Session ID remain inside Export & copy.
+    // Inspect full context and Copy Context sit directly on the outer layer; Export chat stays strictly pure
+    // (4 formats only), while developer IDs & ramulus:// links converge inside topbar/inspector.
     expect(gemItems.some((m) => m.label === "context.inspectAction")).toBe(true);
     expect(gemItems.some((m) => m.label === "agent.copyContext")).toBe(true);
-    expect(gemItems.some((m) => m.label === "agent.copyAgentId")).toBe(true);
+    expect(gemItems.some((m) => m.label === "agent.copyAgentId")).toBe(false);
     expect(gemItems.some((m) => m.label === "agent.copyNativeSessionId")).toBe(false);
 
-    const exportCopy = gemItems.find((m) => m.label === "agent.menu.exportCopy");
-    const exportSub = typeof exportCopy?.submenu === "function" ? exportCopy.submenu() : exportCopy?.submenu;
+    const exportChat = gemItems.find((m) => m.label === "chat.export");
+    const exportSub = typeof exportChat?.submenu === "function" ? exportChat.submenu() : exportChat?.submenu;
     expect(exportSub?.some((m) => m.label === "chat.export.md")).toBe(true);
     expect(exportSub?.some((m) => m.label === "chat.export.html")).toBe(true);
     expect(exportSub?.some((m) => m.label === "chat.export.pdf")).toBe(true);
     expect(exportSub?.some((m) => m.label === "chat.export.json")).toBe(true);
-    expect(exportSub?.some((m) => m.label === "agent.copyNativeSessionId")).toBe(true);
+    expect(exportSub?.some((m) => m.label === "agent.copyNativeSessionId")).toBe(false);
     expect(exportSub?.some((m) => m.label === "context.inspectAction")).toBe(false);
     expect(exportSub?.some((m) => m.label === "agent.copyContext")).toBe(false);
     expect(exportSub?.some((m) => m.label === "agent.copyAgentId")).toBe(false);
+
+    const topbarItems = agentMenuItems(fakeApi, geminiAgent, { surface: "topbar" });
+    const copyIdLink = topbarItems.find((m) => m.label === "agent.menu.copyIdLink");
+    const copyIdSub = typeof copyIdLink?.submenu === "function" ? copyIdLink.submenu() : copyIdLink?.submenu;
+    expect(copyIdSub?.some((m) => m.label === "agent.copyAgentId")).toBe(true);
+    expect(copyIdSub?.some((m) => m.label === "agent.copyNativeSessionId")).toBe(true);
+    expect(copyIdSub?.some((m) => m.label === "entityChip.copyLink")).toBe(true);
 
     const cdxItems = agentMenuItems(fakeApi, codexAgent);
     const cdxFork = cdxItems.find((m) => !("sep" in m) && m.label === "agent.fork");
@@ -447,16 +454,17 @@ describe("Conversation end-to-end: 5-group context menu, Find-in-chat, pre-send 
 
     expect(within(blankMenu).getByText("查看详细上下文")).toBeTruthy();
     expect(within(blankMenu).getByText("复制上下文")).toBeTruthy();
-    expect(within(blankMenu).getByText("复制 Agent ID")).toBeTruthy();
+    expect(within(blankMenu).queryByText("复制 Agent ID")).toBeNull();
     expect(within(blankMenu).queryByText("复制原生会话 ID")).toBeNull();
 
-    // Drill into Export & copy submenu -> 4 export formats + Copy Native Session ID, then return via back button
-    fireEvent.click(within(blankMenu).getByRole("menuitem", { name: "导出与复制" }));
+    // Drill into Export submenu -> 4 pure export formats, then step back cleanly with Escape
+    fireEvent.click(within(blankMenu).getByRole("menuitem", { name: "导出对话" }));
     expect(within(blankMenu).getByText("Markdown (.md)")).toBeTruthy();
-    expect(within(blankMenu).getByText("复制原生会话 ID")).toBeTruthy();
+    expect(within(blankMenu).queryByText("复制原生会话 ID")).toBeNull();
     expect(within(blankMenu).queryByText("复制上下文")).toBeNull();
     expect(within(blankMenu).queryByText("复制 Agent ID")).toBeNull();
-    fireEvent.click(within(blankMenu).getByRole("button", { name: "返回" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(blankMenu).getByRole("menuitem", { name: "导出对话" })).toBeTruthy();
 
     // Drill into Split submenu -> Split right & Split down, then return via back button
     fireEvent.click(within(blankMenu).getByRole("menuitem", { name: "分屏" }));

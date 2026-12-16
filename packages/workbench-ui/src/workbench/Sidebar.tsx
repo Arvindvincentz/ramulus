@@ -37,10 +37,10 @@ import {
   agentForList,
   agentStatusFilter,
   descendantAttention,
-  flatAgents,
   formatWorkspacePath,
   indexAgents,
   isRemote,
+  isTopLevelAgent,
   orderWorkspacesAsFamilies,
   sortProjects,
   visibleKids,
@@ -71,6 +71,7 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { ProjectAvatar, WorkspaceAvatar } from "../ui/EntityAvatar.tsx";
+import { hoverCard } from "../ui/HoverCard.tsx";
 import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
@@ -89,6 +90,7 @@ import {
   toggleArchive,
   workspaceMenuItems,
 } from "./actions.tsx";
+import { AgentSidebarHoverPeek } from "./HoverPeeks.tsx";
 import { agentKey, graphKey, keyArg, keyType, termKey } from "./keys.ts";
 import { useAgentLabel } from "./labels.ts";
 import {
@@ -245,10 +247,12 @@ export const WorkbenchSidebarTop = memo(function WorkbenchSidebarTop() {
   const hasNeeds = useMemo(() => {
     const projectsById = new Map(projects.map((project) => [project.id, project]));
     const workspacesById = new Map(workspaces.map((ws) => [ws.id, ws]));
-    const displayWorktrees = query ? sidebarAgentWorktrees(agents, workspaces) : null;
+    const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
+    const displayWorktrees = sidebarAgentWorktrees(agents, workspaces);
     const agentNeeds = agents.some((agent) => {
+      if (!isTopLevelAgent(agent, agentsById)) return false;
       if ((!showArchived && agent.archived) || agentStatusFilter(agent) !== "needs") return false;
-      const ws = workspacesById.get(displayWorktrees?.get(agent.id) ?? agent.workspaceId);
+      const ws = workspacesById.get(displayWorktrees.get(agent.id) ?? agent.workspaceId);
       const project = ws && projectsById.get(ws.projectId);
       return Boolean(ws && !ws.archived && project && matchesWorkbenchQuery(agent, ws, project, filterText));
     });
@@ -354,16 +358,24 @@ const SidebarSessionMark = memo(function SidebarSessionMark({ sess }: { sess: Ru
   const favicon = sess.kind === "browser" ? (sess.browser?.favicon ?? null) : null;
   const [failedFavicon, setFailedFavicon] = useState<string | null>(null);
   const favErr = favicon !== null && failedFavicon === favicon;
+  const hasFavicon = Boolean(favicon && !favErr);
   return (
     <span
       ref={sess.tone === "acting" ? trackMotionVisibility : undefined}
       className="sb-sess-mark"
       data-kind={sess.kind}
       data-tone={sess.tone}
+      data-has-favicon={hasFavicon ? "true" : undefined}
       aria-hidden="true"
     >
-      {favicon && !favErr ? (
-        <img src={favicon} alt="" className="sb-sess-fav" onError={() => setFailedFavicon(favicon)} />
+      {hasFavicon ? (
+        <img
+          src={favicon ?? undefined}
+          alt=""
+          className="sb-sess-fav"
+          draggable={false}
+          onError={() => setFailedFavicon(favicon)}
+        />
       ) : (
         <Icon name={sess.icon} cls="xs" />
       )}
@@ -1108,7 +1120,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         isFamilyChild: boolean;
         depth: number;
         parentBranch: string | null;
-        filteredRows: { agent: Agent; path: string[] }[] | null;
+        filteredRows: Agent[] | null;
         roots: Agent[];
       }[];
       wsFamilyEntries: WorkspaceFamilyEntry[];
@@ -1131,10 +1143,10 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
         const { ws, depth, parentBranch } = entry;
         const parentDepth = visibleDepthAt[depth - 1] ?? -1;
         const roots = (idx.roots.get(ws.id) ?? []).filter((a) => showArchived || !a.archived);
-        let filteredRows = null;
+        let filteredRows: Agent[] | null = null;
         if (filtering) {
-          filteredRows = flatAgents(idx, ws.id, showArchived).filter(
-            ({ agent }) =>
+          filteredRows = roots.filter(
+            (agent) =>
               (status === "all" || agentStatusFilter(agent) === status) &&
               matchesWorkbenchQuery(agent, ws, project, filterText),
           );
@@ -1216,7 +1228,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     for (const entry of visibleProjects) {
       for (const wEntry of entry.workspaces) {
         if (wEntry.filteredRows) {
-          for (const row of wEntry.filteredRows) visitAgent(row.agent, false);
+          for (const agent of wEntry.filteredRows) visitAgent(agent, false);
         } else {
           for (const root of wEntry.roots) visitAgent(root, true);
         }
@@ -1346,7 +1358,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     isSelfOnPath,
     isAboveActiveSibling,
     ancestors,
-    path,
     flat,
   }: {
     agent: Agent;
@@ -1358,7 +1369,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
     isSelfOnPath: boolean;
     isAboveActiveSibling: boolean;
     ancestors: readonly AncestorGuide[];
-    path: string[];
     flat: boolean;
   }) => {
     const kids = flat ? [] : visibleKids(idx, agent.id, showArchived);
@@ -1486,7 +1496,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
 
     const sub = (
       <>
-        {path.length ? <span className="apath">← {path.join(" ← ")}</span> : null}
         {d > 5 && agent.parentId && idx.byId.get(agent.parentId) ? (
           <span className="apath">← {idx.byId.get(agent.parentId)?.title}</span>
         ) : null}
@@ -1618,12 +1627,30 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
           if (e.pointerType === "mouse" && agentCluster && worktreeLinkedClusters.has(agentCluster)) {
             activateClusters(new Set([agentCluster]));
           }
+          if (e.pointerType !== "touch") {
+            const anchor = e.currentTarget;
+            hoverCard.schedule({
+              key: `sb-agent-peek:${agent.id}`,
+              anchor,
+              side: "right",
+              size: "compact",
+              ariaLabel: agent.title,
+              openDelayMs: 440,
+              render: (ctx) => (
+                <AgentSidebarHoverPeek agent={agent} onOpen={() => api.openTab(key, { dest: "workbench" })} ctx={ctx} />
+              ),
+            });
+          }
         }}
         onPointerLeave={(e) => {
           if (!isSelfActive) cancelAgentPrefetch();
           if (e.pointerType === "mouse") clearConstellation();
+          if (e.pointerType !== "touch") hoverCard.scheduleClose(`sb-agent-peek:${agent.id}`);
         }}
-        onPointerDown={isSelfActive ? undefined : () => scheduleAgentPrefetch(agent.id, true)}
+        onPointerDown={(e) => {
+          if (!isSelfActive) scheduleAgentPrefetch(agent.id, true);
+          if (e.pointerType !== "touch") hoverCard.close(`sb-agent-peek:${agent.id}`);
+        }}
         onDragOver={(e) => {
           const active = dragRef.current;
           if (
@@ -1815,7 +1842,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                       isAboveActiveSibling:
                         (activeChildIdx >= 0 && ki < activeChildIdx) || activeMountedIdx >= 0 || activeInHiddenMounted,
                       ancestors: childAncestors,
-                      path: [],
                       flat: false,
                     }),
                   )}
@@ -2117,7 +2143,7 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                     const wtTreeMeta = wsEntries.map((entry, wi) => {
                       const d0 = entry.depth;
                       const wsD = 1 + d0;
-                      const entryItems = entry.filteredRows ? entry.filteredRows.map((r) => r.agent) : entry.roots;
+                      const entryItems = entry.filteredRows ?? entry.roots;
                       const entryExpanded = isOpen(`w:${entry.ws.id}`);
                       const allWsSessions = filterSessionList(runtimeSessionsByWs.get(entry.ws.id) ?? []);
                       const entrySessions = allWsSessions.filter((s) => !mountedWorkspaceByTab.has(s.tabKey));
@@ -2590,10 +2616,10 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                                     />
                                   ) : null}
                                   {filteredRows ? (
-                                    <FlipList orderKey={filteredRows.map((r) => r.agent.id).join("|")}>
-                                      {filteredRows.map((r, ri) =>
+                                    <FlipList orderKey={filteredRows.map((a) => a.id).join("|")}>
+                                      {filteredRows.map((agent, ri) =>
                                         renderAgentBranch({
-                                          agent: r.agent,
+                                          agent,
                                           siblings: items,
                                           containerKey: agentContainerKey(ws.id, null, false),
                                           d: childDepth,
@@ -2608,7 +2634,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                                             ownSessionActive ||
                                             descendantWtActive,
                                           ancestors: childAncestors,
-                                          path: r.path,
                                           flat: true,
                                         }),
                                       )}
@@ -2660,7 +2685,6 @@ export const WorkbenchSidebarBody = memo(function WorkbenchSidebarBody() {
                                               ownSessionActive ||
                                               descendantWtActive,
                                             ancestors: childAncestors,
-                                            path: [],
                                             flat: false,
                                           }),
                                         )}

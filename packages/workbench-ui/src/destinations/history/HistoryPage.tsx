@@ -210,15 +210,15 @@ export function HistoryPage() {
         api.openTab(agentKey(session.agentId), { dest: "workbench" });
       },
 
-      async forkSession(session: HistorySessionSummary, fromTurnId?: string | null) {
-        if (!session.agentId) return;
+      async forkSession(session: HistorySessionSummary, fromTurnId?: string | null): Promise<string | null> {
+        if (!session.agentId) return null;
         const resolved = await resolveAgent(session.agentId);
         if (resolved) {
-          await forkAgentWithFeedback(api, resolved, {
+          const res = await forkAgentWithFeedback(api, resolved, {
             ...(fromTurnId ? { fromTurnId, isHead: false } : { isHead: true }),
             toastError: true,
           });
-          return;
+          return res.agentId;
         }
         const res = await runCommand(host, "agent.fork", {
           agentId: session.agentId,
@@ -226,12 +226,13 @@ export function HistoryPage() {
         });
         if (res.error) {
           api.overlays.toast(res.error, { kind: "err" });
-          return;
+          return null;
         }
-        const newAgentId = res.receipt?.result?.agentId;
+        const newAgentId = res.receipt?.result?.agentId ?? null;
         if (newAgentId) {
           api.openTab(agentKey(newAgentId), { dest: "workbench" });
         }
+        return newAgentId;
       },
 
       async copyContext(session: HistorySessionSummary, upToTurnId?: string | null) {

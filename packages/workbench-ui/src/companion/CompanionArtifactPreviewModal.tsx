@@ -9,7 +9,7 @@ import { formatUserError } from "../errors.ts";
 import { useHostStore } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
-import { saveClientFile } from "../platform-io.ts";
+import type { SaveClientFileMode } from "../platform.ts";
 import { ShellContext } from "../shell/context.ts";
 import { type MenuItem, useOverlays } from "../ui/overlays.tsx";
 import { PreviewStatus } from "../workbench/preview/Controls.tsx";
@@ -26,6 +26,13 @@ import {
 } from "../workbench/preview/lazy-previews.ts";
 import { parseMarkdownDocument } from "../workbench/preview/markdown-doc.ts";
 import { formatImageBytes } from "../workbench/rich/image-format.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  resolveDownloadFilename,
+  saveMediaFile,
+} from "../workbench/rich/media-actions.ts";
 
 export type CompanionArtifactPreviewKind =
   | "image"
@@ -291,68 +298,94 @@ export function CompanionArtifactPreviewModal({
 
   const wsId = companionFsWorkspaceId(companionId);
   const path = artifact.sourceRelPath || artifact.name;
-  const canDownload = Boolean(blob || blobUrl || rangePdfSize !== null);
-
-  const handleDownload = () => {
-    const platform = shell?.platform;
-    if (blob) {
-      void saveClientFile(
-        { filename: artifact.name, blob, ...(artifact.mime ? { mimeType: artifact.mime } : {}) },
-        platform,
-      );
-      return;
-    }
-    if (blobUrl) {
-      void saveClientFile(
-        { filename: artifact.name, url: blobUrl, ...(artifact.mime ? { mimeType: artifact.mime } : {}) },
-        platform,
-      );
-      return;
-    }
+  const canDownload = Boolean(blob || blobUrl || rangePdfSize !== null || host.client.companion);
+  const downloadFilename = resolveDownloadFilename({
+    fileName: artifact.name,
+    sourcePath: artifact.sourceRelPath,
+    mime: artifact.mime,
+    fallbackBase: "artifact",
+  });
+  const loadFullArtifactBlob = async (): Promise<Blob | null> => {
+    if (blob) return blob;
     if (host.client.companion) {
-      void host.client.companion
-        .artifact(companionId, artifact.artifactId, { variant: "full" })
-        .then((loaded) =>
-          saveClientFile(
-            { filename: artifact.name, blob: loaded, ...(artifact.mime ? { mimeType: artifact.mime } : {}) },
-            platform,
-          ),
-        )
-        .catch((err: unknown) => overlays.toast(formatUserError(err, t), { kind: "err" }));
+      return host.client.companion.artifact(companionId, artifact.artifactId, { variant: "full" });
     }
+    return null;
   };
+
+  const handleDownload = (mode: SaveClientFileMode = "downloads") => {
+    void saveMediaFile({
+      filename: downloadFilename,
+      mimeType: artifact.mime,
+      mode,
+      blob,
+      loadBlob: loadFullArtifactBlob,
+      url: !blob ? blobUrl : null,
+      platform: shell?.platform,
+      overlays,
+      t,
+    });
+  };
+
+  const handleCopyFile = () => {
+    void copyMediaFile({
+      filename: downloadFilename,
+      mimeType: artifact.mime,
+      blob,
+      loadBlob: loadFullArtifactBlob,
+      platform: shell?.platform,
+      overlays,
+      t,
+    });
+  };
+
+  const canCopyFile = canCopyFileNatively(shell?.platform);
+  const canSaveAs = canSaveAsNatively(shell?.platform);
 
   const openMoreMenu = () => {
     if (!moreRef.current) return;
     const extra = headerHost.getMenuItems();
+    const extraActions: MenuItem[] = [];
+    if (artifact.messageId && onJumpToMessage) {
+      extraActions.push({
+        label: t("companion.artifact.jumpMessage"),
+        icon: "comment" as const,
+        run: () => {
+          onClose();
+          onJumpToMessage(artifact.messageId);
+        },
+      });
+    }
+    if (canDownload) {
+      if (canCopyFile) {
+        extraActions.push({
+          label: t("media.copyFile"),
+          icon: "copy" as const,
+          run: handleCopyFile,
+        });
+      }
+      extraActions.push({
+        label: t("media.downloadAttachment"),
+        icon: "download" as const,
+        run: () => handleDownload("downloads"),
+      });
+      if (canSaveAs) {
+        extraActions.push({
+          label: t("media.saveAs"),
+          icon: "download" as const,
+          run: () => handleDownload("save-as"),
+        });
+      }
+    }
     const items: MenuItem[] = [
       ...extra,
-      ...(extra.length > 0 && ((artifact.messageId && onJumpToMessage) || canDownload) ? [{ sep: true as const }] : []),
-      ...(artifact.messageId && onJumpToMessage
-        ? [
-            {
-              label: t("companion.artifact.jumpMessage"),
-              icon: "comment" as const,
-              run: () => {
-                onClose();
-                onJumpToMessage(artifact.messageId);
-              },
-            },
-          ]
-        : []),
-      ...(canDownload
-        ? [
-            {
-              label: t("common.download"),
-              icon: "download" as const,
-              run: handleDownload,
-            },
-          ]
-        : []),
+      ...(extra.length > 0 && extraActions.length > 0 ? [{ sep: true as const }] : []),
+      ...extraActions,
     ];
     if (items.length > 0) overlays.menu(moreRef.current, items, { align: "end" });
   };
-  const showMore = headerHost.hasMenuItems || Boolean(artifact.messageId && onJumpToMessage) || canDownload;
+  const showMore =
+    headerHost.hasMenuItems || Boolean(artifact.messageId && onJumpToMessage) || canCopyFile || canSaveAs;
 
   return createPortal(
     <PreviewHeaderProvider value={headerHost.contextValue}>
@@ -382,6 +415,17 @@ export function CompanionArtifactPreviewModal({
             </span>
             <span className="preview-tools-spacer" />
             <div className="fv-slot" ref={headerHost.slotRef} />
+            {canDownload ? (
+              <button
+                type="button"
+                className="ibtn sm"
+                aria-label={t("media.downloadAttachment")}
+                data-tip={t("media.downloadAttachment")}
+                onClick={(ev) => handleDownload(ev.altKey && canSaveAs ? "save-as" : "downloads")}
+              >
+                <Icon name="download" cls="sm" />
+              </button>
+            ) : null}
             {showMore ? (
               <button
                 ref={moreRef}
@@ -417,7 +461,7 @@ export function CompanionArtifactPreviewModal({
                   readRange={readPdfRange}
                   name={artifact.name}
                   retry={retry}
-                  onDownload={handleDownload}
+                  onDownload={() => handleDownload("downloads")}
                 />
               </Suspense>
             ) : !blob ? (
@@ -445,7 +489,11 @@ export function CompanionArtifactPreviewModal({
                 <p className="companion-art-modal-binary-meta">
                   {artifact.mime} · {formatImageBytes(artifact.sizeBytes)}
                 </p>
-                <button type="button" className="btn sm primary" onClick={handleDownload}>
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  onClick={(ev) => handleDownload(ev.altKey && canSaveAs ? "save-as" : "downloads")}
+                >
                   <Icon name="download" cls="xs" />
                   <span>{t("common.download")}</span>
                 </button>
@@ -453,7 +501,12 @@ export function CompanionArtifactPreviewModal({
             ) : (
               <Suspense fallback={<PreviewStatus />}>
                 {kind === "pdf" ? (
-                  <PdfPreview file={blob} name={artifact.name} retry={retry} onDownload={handleDownload} />
+                  <PdfPreview
+                    file={blob}
+                    name={artifact.name}
+                    retry={retry}
+                    onDownload={() => handleDownload("downloads")}
+                  />
                 ) : kind === "video" || kind === "audio" ? (
                   <MediaPreview
                     blob={blob}

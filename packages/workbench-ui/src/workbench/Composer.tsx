@@ -75,6 +75,7 @@ import {
   useUi,
 } from "../state/ui-store.ts";
 import { formDialog } from "../ui/form-dialog.tsx";
+import { hoverCard } from "../ui/HoverCard.tsx";
 import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { ExecChip } from "./AgentPicker.tsx";
@@ -93,6 +94,7 @@ import {
   shouldConfirmGoalStop,
   useGoalActions,
 } from "./GoalDock.tsx";
+import { SnippetHoverPeek } from "./HoverPeeks.tsx";
 import { agentKey, contextKey, keyType, wsAndRest } from "./keys.ts";
 import {
   LazyComposerEditor as ComposerEditor,
@@ -1511,9 +1513,11 @@ export const Composer = memo(function Composer(p: ComposerProps) {
       return;
     }
     if (!canSend || !execId) return;
-    if (voiceDictation.phase === "listening" || voiceDictation.phase === "starting") {
-      voiceDictation.cancel();
+    if (voiceDictation.phase === "listening") {
+      voiceDictation.finish();
+      return;
     }
+    if (voiceDictation.phase === "starting" || voiceDictation.phase === "transcribing") return;
 
     const trimmedSlash = draft.trim();
     // Native command-only runtimes accept different stop verbs. Staging never sends
@@ -2297,6 +2301,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           data-start={p.startLabel ? "label" : undefined}
           data-compact={compact && !goalMode && voiceDictation.phase === "idle" ? "auto" : "off"}
           data-expanded={compact && expanded ? "true" : undefined}
+          data-voice-phase={voiceDictation.phase !== "idle" ? voiceDictation.phase : undefined}
           data-has-draft={draft.trim().length > 0 ? "true" : undefined}
           data-has-materials={imageMaterials.length > 0 || chipMaterials.length > 0 ? "true" : undefined}
           data-has-blocked={hasBlockedBanner ? "true" : undefined}
@@ -2439,6 +2444,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                           openable.map((x) => ({
                             id: x.id,
                             name: x.name,
+                            fileName: x.name,
+                            mime: x.mime || x.ref?.mime || null,
                             previewUrl: x.localUrl,
                             width: x.width,
                             height: x.height,
@@ -2449,6 +2456,8 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                               return refId && readAttachment
                                 ? {
                                     loadFull: (signal: AbortSignal) =>
+                                      readAttachment(refId, { variant: "full", signal }),
+                                    loadRawFull: (signal: AbortSignal) =>
                                       readAttachment(refId, { variant: "full", signal }),
                                   }
                                 : {};
@@ -2505,6 +2514,10 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                   );
                 }
                 const isFileSnippet = mat.kind === "snippet" && Boolean(mat.sourcePath);
+                const isQuoteSnippet =
+                  mat.kind === "snippet" && !isFileSnippet && Boolean(mat.sourceKind && mat.sourceKind !== "file");
+                const snippetNote = mat.kind === "snippet" ? (mat.note?.trim() ?? "") : "";
+                const hasSnippetNote = Boolean(snippetNote);
                 const snippetBaseName = isFileSnippet ? (mat.sourcePath?.split(/[\\/]/).at(-1) ?? mat.name) : mat.name;
                 const snippetLoc =
                   mat.kind === "snippet"
@@ -2512,14 +2525,20 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       ? mat.lineEnd != null && mat.lineEnd !== mat.lineStart
                         ? `L${mat.lineStart}–${mat.lineEnd}`
                         : `L${mat.lineStart}`
-                      : (mat.locationLabel ?? "")
+                      : mat.sourceTurnIndex != null && mat.sourceTurnIndex > 0
+                        ? `#T${mat.sourceTurnIndex}`
+                        : (mat.locationLabel ?? "")
                     : "";
                 const pulsed = isDraftMaterialPulsed(p.target, mat.id);
                 const iconName: IconName =
                   mat.kind === "snippet"
-                    ? mat.pasteMode === "text" && mat.collapsiblePaste
-                      ? "file"
-                      : "code"
+                    ? hasSnippetNote
+                      ? "annotate"
+                      : isQuoteSnippet
+                        ? "quote"
+                        : mat.pasteMode === "text" && mat.collapsiblePaste
+                          ? "file"
+                          : "code"
                     : mat.kind === "capture"
                       ? "globe"
                       : "clip";
@@ -2528,7 +2547,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                 return (
                   <div
                     key={mat.id}
-                    className={`draft-material${isFileSnippet ? " is-file-snippet" : ""}`}
+                    className={`draft-material${isFileSnippet ? " is-file-snippet" : ""}${isQuoteSnippet ? " is-quote-snippet" : ""}${hasSnippetNote ? " is-annotated" : ""}`}
                     data-status={status}
                     data-pulsed={pulsed ? "true" : undefined}
                   >
@@ -2538,16 +2557,37 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                       aria-haspopup={mat.kind === "snippet" ? "dialog" : undefined}
                       title={
                         mat.kind === "snippet"
-                          ? isFileSnippet
-                            ? `${mat.sourcePath}${snippetLoc ? ` · ${snippetLoc}` : ""}${mat.sourceBranch ? ` (${mat.sourceBranch})` : ""} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
-                            : `${mat.name} · ${t("composer.pasteLinesChars", { lines: mat.lineCount, chars: mat.content.length })}`
+                          ? undefined
                           : (mat.kind === "file" || mat.kind === "capture") && mat.error
                             ? mat.error
                             : mat.name
                       }
+                      onPointerEnter={(ev) => {
+                        if (ev.pointerType === "touch" || mat.kind !== "snippet") return;
+                        const anchor = ev.currentTarget;
+                        hoverCard.schedule({
+                          key: `snippet-peek:${mat.id}`,
+                          anchor,
+                          side: "top",
+                          size: "default",
+                          ariaLabel: mat.name,
+                          openDelayMs: 320,
+                          render: (ctx) => (
+                            <SnippetHoverPeek snippet={mat} onOpenEditor={() => anchor.click()} ctx={ctx} />
+                          ),
+                        });
+                      }}
+                      onPointerLeave={(ev) => {
+                        if (ev.pointerType === "touch" || mat.kind !== "snippet") return;
+                        hoverCard.scheduleClose(`snippet-peek:${mat.id}`);
+                      }}
+                      onPointerDown={() => {
+                        if (mat.kind === "snippet") hoverCard.close(`snippet-peek:${mat.id}`);
+                      }}
                       onClick={(ev) => {
                         if (mat.kind === "snippet") {
                           const targetSnippet = mat;
+                          const hostConvEl = ev.currentTarget.closest(".conv");
                           api.overlays.popover(
                             ev.currentTarget,
                             (close) => (
@@ -2573,7 +2613,26 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                                           paneId: p.paneId,
                                         });
                                       }
-                                    : undefined
+                                    : targetSnippet.sourceKind === "conversation" && targetSnippet.sourceTurnId
+                                      ? (current) => {
+                                          if (!current.sourceTurnId) return;
+                                          if (current.sourceAgentId && current.sourceAgentId !== p.agentId) {
+                                            api.openTab(agentKey(current.sourceAgentId), {
+                                              dest: "workbench",
+                                              beside: p.paneId ? { paneId: p.paneId } : true,
+                                            });
+                                            return;
+                                          }
+                                          const esc =
+                                            typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                                              ? CSS.escape(current.sourceTurnId)
+                                              : current.sourceTurnId.replace(/"/g, '\\"');
+                                          const turnEl = hostConvEl?.querySelector<HTMLElement>(
+                                            `[data-msg-turn-id="${esc}"]`,
+                                          );
+                                          turnEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                                        }
+                                      : undefined
                                 }
                                 close={close}
                               />
@@ -2617,6 +2676,12 @@ export const Composer = memo(function Composer(p: ComposerProps) {
                         <span className="material-loc num">
                           {snippetLoc}
                           {mat.kind === "snippet" && mat.referenceOnly ? ` · ${t("sel.snippet.refShort")}` : ""}
+                        </span>
+                      ) : null}
+                      {hasSnippetNote ? (
+                        <span className="material-note" title={snippetNote}>
+                          {isFileSnippet ? <Icon name="annotate" cls="xs" /> : null}
+                          <span className="ell">{snippetNote}</span>
                         </span>
                       ) : null}
                       {mat.kind === "snippet" && mat.sourceBranch ? (

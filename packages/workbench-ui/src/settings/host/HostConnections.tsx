@@ -2600,29 +2600,31 @@ function HostDetailSheet({
                   ))}
                 </fieldset>
                 {source.mode === "auto" && source.allowNatTraversal !== undefined && setNatTraversal ? (
-                  <Row
-                    title={t("remoteAccess.natTraversal")}
-                    sub={t("host.path.directHint")}
-                    extra={
-                      source.directState && source.directState !== "active" ? (
-                        <span className="set-sub" role="status">
-                          {t(`host.direct.${source.directState}`)}
-                        </span>
-                      ) : null
-                    }
-                  >
-                    <button
-                      className="switch"
-                      type="button"
-                      role="switch"
-                      aria-label={t("remoteAccess.natTraversal")}
-                      aria-checked={source.allowNatTraversal}
-                      disabled={working}
-                      onClick={() =>
-                        runForHost(source.key, () => setNatTraversal(source.key, !source.allowNatTraversal))
+                  <div className="set-group" style={{ marginTop: 10 }}>
+                    <Row
+                      title={t("remoteAccess.natTraversal")}
+                      sub={t("host.path.directHint")}
+                      extra={
+                        source.directState && source.directState !== "active" ? (
+                          <span className="set-sub" role="status">
+                            {t(`host.direct.${source.directState}`)}
+                          </span>
+                        ) : null
                       }
-                    />
-                  </Row>
+                    >
+                      <button
+                        className="switch"
+                        type="button"
+                        role="switch"
+                        aria-label={t("remoteAccess.natTraversal")}
+                        aria-checked={source.allowNatTraversal}
+                        disabled={working}
+                        onClick={() =>
+                          runForHost(source.key, () => setNatTraversal(source.key, !source.allowNatTraversal))
+                        }
+                      />
+                    </Row>
+                  </div>
                 ) : null}
               </div>
             ) : null}

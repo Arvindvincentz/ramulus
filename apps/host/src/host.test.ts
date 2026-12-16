@@ -1862,7 +1862,7 @@ exit 7
     const dl = await app.request(`/api/attachments/${ref.id}`, { headers: auth });
     expect(dl.status).toBe(200);
     expect(dl.headers.get("content-type")).toBe("application/octet-stream");
-    expect(dl.headers.get("content-disposition")).toBe("attachment");
+    expect(dl.headers.get("content-disposition")).toBe(`attachment; filename="evil.html"; filename*=UTF-8''evil.html`);
     expect(dl.headers.get("content-security-policy")).toContain("sandbox");
 
     // Emit malformed usage (contextWindow: 0) and confirm /api/snapshot still validates cleanly

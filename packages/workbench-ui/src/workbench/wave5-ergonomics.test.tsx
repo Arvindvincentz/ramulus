@@ -1001,7 +1001,8 @@ describe("Composer local-first Voice Dictation", () => {
       await waitFor(() => expect(screen.getByText("Recording…")).toBeTruthy());
       expect(micBtn.getAttribute("aria-label")).toBe("Stop dictation");
       expect(micBtn.getAttribute("aria-pressed")).toBe("true");
-      fireEvent.click(micBtn);
+      // The mic ignores rapid double taps. The recording dock can finish immediately.
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
       await waitFor(() => expect(transcribeSpy).toHaveBeenCalledTimes(1));
       await waitFor(() => expect(ui.getState().drafts["agent:a1"]).toContain("Hello from offline SenseVoice"));
@@ -1071,9 +1072,10 @@ describe("Composer local-first Voice Dictation", () => {
         });
       });
       await waitFor(() => expect(ui.getState().drafts["agent:a2"]).toContain("Native OS dictation"));
-      act(() => {
-        activeRec?.stop();
-      });
+      // A native end event resumes dictation after a pause. Finish through the UI instead.
+      const done = document.querySelector<HTMLButtonElement>(".voice-dock-done");
+      expect(done).not.toBeNull();
+      fireEvent.click(done!);
 
       // Now remove OS SpeechRecognition -> unavailable toast offers Settings › Voice action!
       vi.stubGlobal("webkitSpeechRecognition", undefined);
@@ -1207,19 +1209,19 @@ describe("Conversation export and HTML artifacts", () => {
       expect(screen.queryByRole("button", { name: "Export chat" })).toBeNull();
       expect(document.querySelector(".conv-export-btn")).toBeNull();
 
-      // Conversation context menu exposes Export & copy drill-in submenu with all four formats.
+      // Conversation context menu exposes pure Export chat drill-in submenu with all four formats.
       const convEl = document.querySelector<HTMLElement>(".conv")!;
       fireEvent.contextMenu(convEl, { clientX: 120, clientY: 120 });
       await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
       const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-      fireEvent.click(within(menu).getByRole("menuitem", { name: translate(i18n, "agent.menu.exportCopy") }));
+      fireEvent.click(within(menu).getByRole("menuitem", { name: translate(i18n, "chat.export") }));
       expect(within(menu).getByText(translate(i18n, "chat.export.md"))).toBeTruthy();
       expect(within(menu).getByText(translate(i18n, "chat.export.html"))).toBeTruthy();
       expect(within(menu).getByText(translate(i18n, "chat.export.pdf"))).toBeTruthy();
       expect(within(menu).getByText(translate(i18n, "chat.export.json"))).toBeTruthy();
       // Back button returns to the parent menu in place.
       fireEvent.click(within(menu).getByRole("button", { name: translate(i18n, "browser.backMenu") }));
-      expect(within(menu).getByRole("menuitem", { name: translate(i18n, "agent.menu.exportCopy") })).toBeTruthy();
+      expect(within(menu).getByRole("menuitem", { name: translate(i18n, "chat.export") })).toBeTruthy();
       fireEvent.keyDown(document, { key: "Escape" });
 
       expect(screen.queryByRole("button", { name: /Open in Design/i })).toBeNull();
@@ -1292,13 +1294,14 @@ describe("Conversation export and HTML artifacts", () => {
       expect(container.querySelector(".conv-top-acts")).toBeNull();
       expect(container.querySelector(".conv-export-btn")).toBeNull();
 
-      // Topbar "···" menu drills into Export & copy -> Markdown (.md) and exports cleanly.
+      // Topbar "···" menu exposes Export chat + Copy link & ID, and drills into Markdown (.md) cleanly.
       const topActions = container.querySelector<HTMLElement>(".top-actions")!;
       const moreBtn = within(topActions).getByRole("button", { name: "Agent 操作" });
       fireEvent.click(moreBtn);
       await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
       const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
-      const exportItem = within(menu).getByRole("menuitem", { name: "导出与复制" });
+      expect(within(menu).getByRole("menuitem", { name: "复制链接与 ID" })).toBeTruthy();
+      const exportItem = within(menu).getByRole("menuitem", { name: "导出对话" });
       fireEvent.click(exportItem);
       expect(within(menu).getByText("Markdown (.md)")).toBeTruthy();
       expect(within(menu).getByText("独立网页")).toBeTruthy();
@@ -1318,7 +1321,8 @@ describe("Conversation export and HTML artifacts", () => {
       fireEvent.contextMenu(sidebarRow!, { clientX: 80, clientY: 140 });
       await waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull());
       const sbMenu = document.querySelector<HTMLElement>('[role="menu"]')!;
-      fireEvent.click(within(sbMenu).getByRole("menuitem", { name: "导出与复制" }));
+      expect(within(sbMenu).queryByRole("menuitem", { name: "复制链接与 ID" })).toBeNull();
+      fireEvent.click(within(sbMenu).getByRole("menuitem", { name: "导出对话" }));
       fireEvent.click(within(sbMenu).getByRole("menuitem", { name: "JSON (.json)" }));
       await waitFor(() => expect(loadSpy).toHaveBeenCalledWith(unloadedAgent!.id));
       await waitFor(() => expect(savedFiles.length).toBe(2));

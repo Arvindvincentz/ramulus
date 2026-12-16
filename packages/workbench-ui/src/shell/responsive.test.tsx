@@ -157,7 +157,7 @@ describe("responsive shell transitions and mobile-native UX", () => {
     }
   });
 
-  it("counts and lists matching child Agents in the phone status filters", async () => {
+  it("counts and lists only top-level Agents across phone status filters without surfacing level-2+ child Agents", async () => {
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -168,20 +168,45 @@ describe("responsive shell transitions and mobile-native UX", () => {
       await waitFor(() => expect(store.getState().connection).toBe("live"));
       const cards = () => [...document.querySelectorAll(".mob-agent-main")];
 
-      for (const [filter, title] of [
-        ["需要你", "源码引用校验"],
-        ["进行中", "检查清理路径"],
-        ["已完成", "双语链接对齐"],
-      ] as const) {
-        const tab = screen.getByRole("tab", { name: new RegExp(`^${filter}`) });
-        fireEvent.click(tab);
-        expect(tab.getAttribute("aria-selected")).toBe("true");
-        expect(cards().some((card) => card.textContent?.includes(title))).toBe(true);
-        expect(tab.querySelector(".num")?.textContent).toBe(String(cards().length));
-        expect(document.querySelector(".mob-subagent-row")).toBeNull();
-      }
+      const allTab = screen.getByRole("tab", { name: /^全部/ });
+      expect(allTab.querySelector(".num")?.textContent).toBe(String(cards().length));
+      expect(cards().some((card) => card.textContent?.includes("完善仓库 Wiki 工作台"))).toBe(true);
+      expect(cards().some((card) => card.textContent?.includes("源码引用校验"))).toBe(false);
+      expect(cards().some((card) => card.textContent?.includes("检查清理路径"))).toBe(false);
+      expect(cards().some((card) => card.textContent?.includes("双语链接对齐"))).toBe(false);
+      expect(cards().some((card) => card.textContent?.includes("核对 StrictMode 双挂载"))).toBe(false);
+
+      // Needs you: includes level-1 waiting/failed Agents, excludes level-2 child ("源码引用校验")
+      const needsTab = screen.getByRole("tab", { name: /^需要你/ });
+      fireEvent.click(needsTab);
+      expect(needsTab.getAttribute("aria-selected")).toBe("true");
+      expect(needsTab.querySelector(".num")?.textContent).toBe(String(cards().length));
+      expect(cards().some((card) => card.textContent?.includes("完善仓库 Wiki 工作台"))).toBe(true);
+      expect(cards().some((card) => card.textContent?.includes("审阅渲染器订阅清理"))).toBe(true);
+      expect(cards().some((card) => card.textContent?.includes("源码引用校验"))).toBe(false);
+      expect(document.querySelector(".mob-subagent-row")).toBeNull();
+
+      // In progress: level-2 running child ("检查清理路径") must not be listed
+      const progressTab = screen.getByRole("tab", { name: /^进行中/ });
+      fireEvent.click(progressTab);
+      expect(progressTab.getAttribute("aria-selected")).toBe("true");
+      expect(cards().some((card) => card.textContent?.includes("检查清理路径"))).toBe(false);
+      expect(progressTab.querySelector(".num")).toBeNull();
+      expect(cards()).toHaveLength(0);
+
+      // Done: includes level-1 done Agents, excludes level-2 ("双语链接对齐", "审计事件退订测试"), level-3 ("核对 StrictMode 双挂载"), and archived
+      const doneTab = screen.getByRole("tab", { name: /^已完成/ });
+      fireEvent.click(doneTab);
+      expect(doneTab.getAttribute("aria-selected")).toBe("true");
+      expect(doneTab.querySelector(".num")?.textContent).toBe(String(cards().length));
+      expect(cards().some((card) => card.textContent?.includes("复核主题预设对比度"))).toBe(true);
+      expect(cards().some((card) => card.textContent?.includes("双语链接对齐"))).toBe(false);
+      expect(cards().some((card) => card.textContent?.includes("审计事件退订测试"))).toBe(false);
+      expect(cards().some((card) => card.textContent?.includes("核对 StrictMode 双挂载"))).toBe(false);
       expect(cards().some((card) => card.textContent?.includes("旧 Run 契约清理"))).toBe(false);
-      fireEvent.click(screen.getByRole("tab", { name: /^全部/ }));
+      expect(document.querySelector(".mob-subagent-row")).toBeNull();
+
+      fireEvent.click(allTab);
       expect(cards().some((card) => card.textContent?.includes("完善仓库 Wiki 工作台"))).toBe(true);
       expect(cards().some((card) => card.textContent?.includes("双语链接对齐"))).toBe(false);
     } finally {

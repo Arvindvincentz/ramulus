@@ -56,12 +56,14 @@ import {
   agentContextAndExportMenuItems,
   archiveBlockReason,
   copyAgentContext,
+  focusComposerForTarget,
   forkAgentWithFeedback,
   forkLineageLabel,
   forkStrategyLabel,
   handOffAgentContext,
   toggleArchive,
   toggleWorkspaceArchive,
+  willUseNativeFork,
   writeClipboardText,
 } from "./actions.tsx";
 import { Composer, configureOutcomeFromCommand, type SendRequest } from "./Composer.tsx";
@@ -84,6 +86,7 @@ import {
   EMPTY_VAULT_CREDENTIALS,
   resolveAgentAuth,
 } from "./model/agent-auth.ts";
+import { formatSnippetForPrompt } from "./model/composer-snippet.ts";
 import {
   type ConversationJumpRequest,
   consumeConversationJump,
@@ -104,6 +107,7 @@ import {
   recordOptimisticTurnStart,
 } from "./model/entries.ts";
 import { openWorkspaceFile, openWorkspaceFileLink, toWorkspaceCandidates } from "./model/file-navigation.ts";
+import { fileMentions } from "./model/mentions.ts";
 import { usePendingForks } from "./model/pending-forks.ts";
 import { PlanDock } from "./PlanDock.tsx";
 import { copyRichMarkdown } from "./rich-copy.ts";
@@ -117,6 +121,12 @@ import {
   type TurnBranchInfo,
 } from "./Thread.tsx";
 import { ThreadLoading } from "./ThreadLoading.tsx";
+import {
+  attachQuoteToTarget,
+  buildQuoteSnippetMaterial,
+  ThreadSelectionBar,
+  type ThreadSelectionQuote,
+} from "./ThreadSelectionBar.tsx";
 import { originalInput, TurnRecord } from "./TurnRecord.tsx";
 import { hasRichUserMarkdown } from "./UserMessageContent.tsx";
 import { useAuthorizedSubmission } from "./use-draft-submission.ts";
@@ -3999,7 +4009,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         run: () => openFind(),
       };
 
-      const buildConversationItems = (includeFind: boolean): MenuItem[] => [
+      const buildConversationItems = (includeFind: boolean, inSubmenu = false): MenuItem[] => [
         ...(includeFind ? [findItem] : []),
         ...(isSub && cur.parentId
           ? (() => {
@@ -4013,7 +4023,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
               ];
             })()
           : []),
-        ...(!isSub
+        ...(!isSub && !inSubmenu
           ? [
               {
                 label: t("agent.quickCommands"),
@@ -4035,7 +4045,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           : []),
         {
           label: isSub ? t("orch.subagent.continueNew") : t("agent.fork"),
-          icon: "branch",
+          icon: "fork",
           sub: forkStrategyLabel(t, exec, cur, { isHead: true }),
           run: () => {
             void onFork().then((err) => {
@@ -4049,8 +4059,10 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           run: () => void handOffAgentContext(api, cur, { paneId }),
         },
         { sep: true },
-        ...agentContextAndExportMenuItems(api, cur, { paneId }),
-        ...(splitEntry.length ? [{ sep: true as const }, ...splitEntry] : []),
+        ...(inSubmenu
+          ? agentContextAndExportMenuItems(api, cur, { paneId }).filter((it) => !it.submenu)
+          : agentContextAndExportMenuItems(api, cur, { paneId })),
+        ...(!inSubmenu && splitEntry.length ? [{ sep: true as const }, ...splitEntry] : []),
         { sep: true },
         {
           label: cur.archived ? t("agent.restore") : t("agent.archive"),
@@ -4074,15 +4086,50 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       const items: MenuItem[] = [];
       if (msgTurnId) {
         if (msgText) {
-          items.push({
-            label: t("msg.copyMessage"),
-            icon: "copy",
-            run: () => {
-              void writeClipboardText(msgText).then((ok) => {
-                if (ok) api.overlays.toast(t("msg.copied"));
-              });
+          const turnIdx = (() => {
+            const convTurns = api.host.getState().conversations[agentId]?.turns ?? [];
+            const i = convTurns.findIndex((x) => x.id === msgTurnId);
+            return i >= 0 ? i + 1 : undefined;
+          })();
+          const msgRole: "user" | "assistant" = msgEl?.dataset.msgRole === "user" ? "user" : "assistant";
+          items.push(
+            {
+              label: t("msg.copyMessage"),
+              icon: "copy",
+              run: () => {
+                void writeClipboardText(msgText).then((ok) => {
+                  if (ok) api.overlays.toast(t("msg.copied"));
+                });
+              },
             },
-          });
+            {
+              label: t("msg.quoteReply"),
+              icon: "quote",
+              disabled: cur.archived,
+              run: () => {
+                const trimmed = msgText.trim();
+                if (!trimmed) return;
+                const excerpt = trimmed.length > 4000 ? `${trimmed.slice(0, 4000)}…` : trimmed;
+                const target = agentKey(cur.id);
+                const mat = buildQuoteSnippetMaterial({
+                  surface: "conversation",
+                  quote: {
+                    text: excerpt,
+                    turnId: msgTurnId,
+                    turnIndex: turnIdx,
+                    role: msgRole === "user" ? "user" : "assistant",
+                    messageId: msgEntryId,
+                  },
+                  agentId: cur.id,
+                  agentTitle: cur.title,
+                  fallbackName: turnIdx ? t("sel.snippet.quoteSource", { turn: turnIdx }) : cur.title,
+                });
+                attachQuoteToTarget(api, target, mat);
+                api.overlays.toast(t("sel.quoteAddedToast"), { kind: "ok", ms: 1800 });
+                focusComposerForTarget(api, target);
+              },
+            },
+          );
           if (isCloudShareSignedIn()) {
             items.push({
               label: t("cloudSync.quickShareMessage"),
@@ -4118,13 +4165,13 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         items.push(
           {
             label: t("msg.forkHere"),
-            icon: "branch",
+            icon: "fork",
             sub: forkSubtitleForTurn(msgTurnId),
             run: () => void forkFromTurn(msgTurnId),
           },
           {
             label: t("agent.copyContextUpToHere"),
-            icon: "context",
+            icon: "copyContext",
             run: () => void copyContextUpToTurn(msgTurnId),
           },
           { sep: true },
@@ -4132,11 +4179,11 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
           {
             label: t("chat.menu.conversationActions"),
             icon: "more",
-            submenu: () => buildConversationItems(false),
+            submenu: () => buildConversationItems(false, true),
           },
         );
       } else {
-        items.push(...buildConversationItems(true));
+        items.push(...buildConversationItems(true, false));
       }
 
       api.overlays.menu(anchor, items, { point });
@@ -4461,6 +4508,118 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         </div>
       </div>
     ) : null;
+
+  const resolveSelectionTurnIndex = useCallback(
+    (turnId: string): number | null => {
+      const turnList = api.host.getState().conversations[agentId]?.turns;
+      if (!turnList) return null;
+      const found = turnList.find((turn) => turn.id === turnId);
+      if (found) return found.index;
+      return null;
+    },
+    [agentId, api.host],
+  );
+
+  const resolveSelectionForkBadge = useCallback(
+    (quote: ThreadSelectionQuote): string | null => {
+      const cur = agentRef.current;
+      if (!cur) return null;
+      const turnList = api.host.getState().conversations[agentId]?.turns;
+      const latestTurnId = turnList?.at(-1)?.id ?? null;
+      const isHead = !quote.turnId || quote.turnId === latestTurnId;
+      const native = willUseNativeFork(execRef.current, cur, { isHead });
+      return native ? t("sel.forkNativeBadge") : t("sel.forkCarryBadge");
+    },
+    [agentId, api.host, t],
+  );
+
+  const handleSelectionAddToChat = useCallback(
+    (quote: ThreadSelectionQuote, note?: string) => {
+      const cur = agentRef.current;
+      if (!cur || cur.archived) return;
+      const mat = buildQuoteSnippetMaterial({
+        surface: "conversation",
+        quote,
+        note,
+        agentId: cur.id,
+        agentTitle: cur.title,
+        fallbackName:
+          quote.turnIndex != null && quote.turnIndex > 0
+            ? t("sel.snippet.quoteSource", { turn: quote.turnIndex })
+            : cur.title,
+      });
+      const res = attachQuoteToTarget(api, target, mat);
+      const loc =
+        quote.turnIndex != null && quote.turnIndex > 0
+          ? t("sel.snippet.quoteSource", { turn: quote.turnIndex })
+          : cur.title;
+      api.overlays.toast(
+        res.updatedNote
+          ? t("sel.annotateUpdatedToast", { loc })
+          : note?.trim()
+            ? t("sel.annotateAddedChatToast")
+            : t("sel.quoteAddedToast"),
+        { kind: "ok", ms: 2200 },
+      );
+    },
+    [api, t, target],
+  );
+
+  const handleSelectionAskInFork = useCallback(
+    async (quote: ThreadSelectionQuote, question: string) => {
+      const cur = agentRef.current;
+      if (!cur || cur.archived || cur.nativeSubagent) return;
+      const turnList = api.host.getState().conversations[agentId]?.turns;
+      const latestTurnId = turnList?.at(-1)?.id ?? null;
+      const isHead = !quote.turnId || quote.turnId === latestTurnId;
+      const forkRes = await forkAgentWithFeedback(api, cur, {
+        ...(quote.turnId ? { fromTurnId: quote.turnId } : {}),
+        ...(quote.turnIndex != null ? { fromTurnIndex: quote.turnIndex } : {}),
+        isHead,
+        beside: { paneId },
+        toastError: true,
+      });
+      if (!forkRes.agentId) return;
+
+      const newAgentId = forkRes.agentId;
+      const newTargetKey = agentKey(newAgentId);
+      const quoteMat = buildQuoteSnippetMaterial({
+        surface: "conversation",
+        quote,
+        agentId: cur.id,
+        agentTitle: cur.title,
+        fallbackName:
+          quote.turnIndex != null && quote.turnIndex > 0
+            ? t("sel.snippet.quoteSource", { turn: quote.turnIndex })
+            : cur.title,
+      });
+      const trimmedQ = question.trim();
+      if (trimmedQ) {
+        const composedText = [trimmedQ, formatSnippetForPrompt(quoteMat)].filter(Boolean).join("\n\n");
+        const hostState = api.host.getState();
+        const mentions = fileMentions(composedText, null, hostState.agents, hostState.workspaces);
+        const sendRes = await runCommand(api.host, "agent.send", {
+          agentId: newAgentId,
+          text: composedText,
+          mentions,
+          mode: "queue",
+        });
+        if (!sendRes.error) {
+          api.overlays.toast(t("sel.askInForkSentToast"), { kind: "ok", ms: 2600 });
+          return;
+        }
+        api.overlays.toast(sendRes.error, { kind: "err" });
+        // Fallback: preserve the user's question + quote chip in the new fork's Composer.
+        api.ui.getState().set((s) => ({
+          drafts: { ...s.drafts, [newTargetKey]: trimmedQ },
+        }));
+      }
+      attachQuoteToTarget(api, newTargetKey, quoteMat);
+      focusComposerForTarget(api, newTargetKey);
+      api.overlays.toast(t("sel.askInForkOpenedToast"), { kind: "ok", ms: 2400 });
+    },
+    [agentId, api, paneId, t],
+  );
 
   if (!hasSnapshot)
     return (
@@ -5040,6 +5199,16 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             <span>{jumpLabel}</span>
           </button>
         </div>
+        <ThreadSelectionBar
+          containerRef={stageRef}
+          scrollRef={scrollRef}
+          surface="conversation"
+          disabled={agentArchived || isNativeSubagent}
+          onAddToChat={handleSelectionAddToChat}
+          onAskInFork={!agentArchived && !isNativeSubagent ? handleSelectionAskInFork : undefined}
+          resolveTurnIndex={resolveSelectionTurnIndex}
+          resolveForkStrategyBadge={resolveSelectionForkBadge}
+        />
       </div>
       {isNativeSubagent ? (
         <section

@@ -2324,6 +2324,7 @@
 .sb-sess-mark {
   --sess-accent: var(--secondary);
   position: relative;
+  isolation: isolate;
   display: inline-grid;
   place-items: center;
   width: 19px;
@@ -2340,16 +2341,27 @@
 }
 
 .sb-sess-mark > .i {
+  position: relative;
+  z-index: 1;
   width: 12px;
   height: 12px;
   stroke-width: 1.75;
 }
 
 .sb-sess-fav {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
+  position: relative;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  border-radius: calc(var(--radius-mark) / 2);
   object-fit: contain;
+}
+
+.sb-sess-mark[data-has-favicon="true"] {
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1px var(--chrome-border),
+    0 1px 2px color-mix(in oklab, var(--text) 6%, transparent);
 }
 
 .sb-sess-mark[data-kind="browser"][data-tone="running"] {
@@ -2361,21 +2373,28 @@
 }
 
 .sb-sess-mark[data-kind="computer"][data-tone="running"] {
-  --sess-accent: var(--brand-accent);
+  --sess-accent: var(--status-live);
 }
 
 .sb-sess-mark[data-tone="acting"] {
-  --sess-accent: var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 13%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 26%, transparent);
+  --sess-accent: var(--status-live);
+  background: color-mix(in oklab, var(--status-live) 13%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-live) 26%, transparent);
+}
+.sb-sess-mark[data-has-favicon="true"][data-tone="acting"] {
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1.25px color-mix(in oklab, var(--status-live) 48%, transparent),
+    0 1px 2px color-mix(in oklab, var(--status-live) 14%, transparent);
 }
 @media (prefers-reduced-motion: no-preference) {
   .sb-sess-mark[data-tone="acting"]::before {
     content: "";
     position: absolute;
     inset: 0;
+    z-index: 0;
     border-radius: inherit;
-    background: color-mix(in oklab, var(--brand-accent) 14%, transparent);
+    background: color-mix(in oklab, var(--status-live) 14%, transparent);
     pointer-events: none;
     animation: sb-sess-breathe 2.2s ease-in-out infinite;
   }
@@ -2386,11 +2405,19 @@
   background: color-mix(in oklab, var(--status-attention) 15%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-attention) 26%, transparent);
 }
+.sb-sess-mark[data-has-favicon="true"][data-tone="attention"] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--status-attention) 48%, transparent);
+}
 
 .sb-sess-mark[data-tone="error"] {
   --sess-accent: var(--danger);
   background: color-mix(in oklab, var(--danger) 13%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 24%, transparent);
+}
+.sb-sess-mark[data-has-favicon="true"][data-tone="error"] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1.25px color-mix(in oklab, var(--danger) 46%, transparent);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -2398,16 +2425,29 @@
     transform: scale(1.06);
     background: color-mix(in oklab, var(--sess-accent) 16%, transparent);
   }
+  .sbb[data-tree] .row.sb-sess-row:hover .sb-sess-mark[data-has-favicon="true"] {
+    background: var(--raised);
+  }
 }
 
-.sbb[data-tree] .row.sb-sess-row[aria-current="true"] .sb-sess-mark {
-  background: color-mix(in oklab, var(--brand-accent) 18%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 30%, transparent);
-  color: var(--brand-accent);
+.sbb[data-tree] .row.sb-sess-row[aria-current="true"] .sb-sess-mark:not([data-tone="attention"], [data-tone="error"]) {
+  background: color-mix(in oklab, var(--status-live) 18%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-live) 30%, transparent);
+  color: var(--status-live);
+}
+
+.sbb[data-tree]
+  .row.sb-sess-row[aria-current="true"]
+  .sb-sess-mark[data-has-favicon="true"]:not([data-tone="attention"], [data-tone="error"]) {
+  background: var(--raised);
+  box-shadow:
+    inset 0 0 0 1.25px color-mix(in oklab, var(--status-live) 52%, transparent),
+    0 1px 2px color-mix(in oklab, var(--status-live) 14%, transparent);
 }
 
 .sb-sess-dot {
   position: absolute;
+  z-index: 2;
   right: -1.5px;
   bottom: -1.5px;
   width: 5.5px;
@@ -2422,7 +2462,7 @@
 }
 
 .sb-sess-mark[data-tone="acting"] .sb-sess-dot {
-  background: var(--brand-accent);
+  background: var(--status-live);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -2477,8 +2517,8 @@
 }
 
 .sbb[data-tree] .row .meta.sb-sess-live-pill.is-acting {
-  color: var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 13%, transparent);
+  color: var(--status-live);
+  background: color-mix(in oklab, var(--status-live) 13%, transparent);
 }
 
 .sbb[data-tree] .row .meta.sb-sess-live-pill.is-att {
@@ -2502,7 +2542,7 @@
 }
 
 .sbb[data-tree] .row.sb-sess-row.is-mounted.is-acting > .elbow {
-  --rail-c: color-mix(in oklab, var(--brand-accent) 52%, transparent);
+  --rail-c: color-mix(in oklab, var(--status-live) 52%, transparent);
 }
 
 @media (hover: hover) and (pointer: fine) {

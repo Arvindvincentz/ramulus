@@ -419,7 +419,15 @@
   flex-direction: column;
   gap: 8px;
   margin-top: -4px;
-  padding: 0 18px 14px;
+  padding: 0 16px 14px;
+}
+.wt-disc-set-banner + .set-row {
+  border-top: 1px solid var(--hairline, var(--border));
+}
+@container settings (max-width: 520px) {
+  .wt-disc-set-banner {
+    padding: 0 14px 12px;
+  }
 }
 
 .wt-disc-set-pats {

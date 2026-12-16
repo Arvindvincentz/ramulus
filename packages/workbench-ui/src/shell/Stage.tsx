@@ -3056,7 +3056,7 @@ const TabView = memo(function TabView(p: {
         ? [
             {
               label: t("shell.moveTabRight"),
-              icon: "arrowR" as const,
+              icon: "chev" as const,
               run: () => {
                 const beforeKey = p.paneTabs[idx + 2];
                 api.updateGroup((g) => moveTab(g, p.tabKey, p.paneId, p.paneId, beforeKey));
@@ -3079,7 +3079,7 @@ const TabView = memo(function TabView(p: {
         ? [
             {
               label: t("shell.closeOtherTabs"),
-              icon: "x" as const,
+              icon: "closeOthers" as const,
               run: () => {
                 api.updateGroup((g) => selectTab(g, p.paneId, p.tabKey));
                 api.closeOtherTabs(p.paneId);

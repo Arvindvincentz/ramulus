@@ -712,18 +712,11 @@ export function SuiteDetailSheet({
     if (entry) {
       items.push({
         label: t("library.suite.detail.forkEdit"),
-        icon: "branch",
+        icon: "fork",
         disabled: mutation.locked,
         run: () => onFork(suite),
       });
     }
-    items.push({
-      label: t("common.copy"),
-      icon: "copy",
-      run: () => {
-        void copyClientText(suite.name, api.platform);
-      },
-    });
     if (entry && onDelete) {
       items.push(
         { sep: true },

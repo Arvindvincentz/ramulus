@@ -14,6 +14,7 @@ import {
   type CrossAgentQuestion,
   classifyPrefixedEntityId,
   ENTITY_ID_PREFIXES,
+  extractHostIdFromScopeKey,
   formatNativeSessionUri,
   formatRamulusSessionUri,
   formatRamulusUri,
@@ -27,13 +28,14 @@ import {
   type Schedule,
   type Spec,
   shortenIdentifier,
+  splitHostScope,
   type TerminalInfo,
   unscopeIdentifier,
   type WorkRun,
   type Workspace,
   type WorktreeOperation,
 } from "@ramulus/core";
-import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { agentLogo } from "../assets.ts";
 import { useHistoryUi } from "../destinations/history/store.ts";
 import { HostContext } from "../host.tsx";
@@ -182,13 +184,16 @@ const UNDERSCORE_ENTITY_PREFIXES = ENTITY_ID_PREFIXES.filter((p) => p.endsWith("
   .map((p) => escapeRegexLiteral(p.slice(0, -1)))
   .join("|");
 
+const CJK_STOP_PUNCT = "。，；：！？）】》」』、";
+
 /** Shared prose regex matching Ramulus URIs, explicit session keys, prefixed entity IDs, and native session IDs. */
 export const PROSE_RAMULUS_TOKEN_RE = new RegExp(
   [
-    "ramulus:\\/\\/[^\\s<>\\)\\]\"'`,;。，；：]+",
+    `ramulus:\\/\\/[^\\s<>\\)\\]"'\`,;${CJK_STOP_PUNCT}]+`,
+    `artifact:[^\\s<>\\)\\]"'\`,;${CJK_STOP_PUNCT}]+`,
     "(?:native|ramulus):[A-Za-z0-9._~:%\\/-]+",
     `(?:custom:[A-Za-z0-9._-]+|(?:${KNOWN_EXEC_PATTERN})):[A-Za-z0-9._:\\/-]+`,
-    "@?[A-Za-z0-9_-]+~[A-Za-z0-9._%-]+",
+    "@?[A-Za-z0-9_%-]+~[A-Za-z0-9._%-]+",
     `@?(?:${DASH_ENTITY_PREFIXES})-[A-Za-z0-9._-]+`,
     `@?(?:${UNDERSCORE_ENTITY_PREFIXES})_[A-Za-z0-9._-]+`,
     "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
@@ -197,11 +202,11 @@ export const PROSE_RAMULUS_TOKEN_RE = new RegExp(
   "gi",
 );
 
-const ARTIFACT_URI_RE = /artifact:[^\s<>)\]"'`,;。，；：]+/gi;
-const INLINE_BACKTICK_TOKEN_RE = /`([^`\r\n\t\s]{3,320})`/g;
-const INLINE_HTML_CODE_TOKEN_RE = /<code>([^<\r\n\t\s]{3,320})<\/code>/gi;
+const ARTIFACT_URI_RE = new RegExp(`artifact:[^\\s<>\\)\\]"'\`,;${CJK_STOP_PUNCT}]+`, "gi");
+const INLINE_BACKTICK_TOKEN_RE = /`[ \t]*([^`\r\n\t\s]{3,320})[ \t]*`/g;
+const INLINE_HTML_CODE_TOKEN_RE = /<code>[ \t]*([^<\r\n\t\s]{3,320})[ \t]*<\/code>/gi;
 const EMPTY_CANDIDATES: readonly string[] = Object.freeze([]);
-const TRAILING_PUNCT_RE = /[.,;:!?)\]'"。，；：）]+$/;
+const TRAILING_PUNCT_RE = /[.,;:!?)\]'"。，；：！？）】》」』、]+$/;
 
 function decodeSimpleEntities(raw: string): string {
   if (!raw.includes("&")) return raw;
@@ -794,6 +799,22 @@ export function useScopedRamulusEntityIndex(
     return fresh;
   }, [explicitEntityIndex, textOrCandidates]);
   const active = explicitEntityIndex === undefined && candidates.length > 0;
+  const needsDeferredSlice = useMemo(() => {
+    if (!active) return false;
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i] as string;
+      if (/^ramulus:\/\/(?:report|runs?)\//i.test(c)) return true;
+      const bare = unscopeIdentifier(c.startsWith("@") ? c.slice(1) : c);
+      if (bare.startsWith("rep-") || bare.startsWith("r-")) return true;
+    }
+    return false;
+  }, [active, candidates]);
+
+  useEffect(() => {
+    if (!active || hidden || !needsDeferredSlice || !store?.ensureDeferredSnapshot) return;
+    void store.ensureDeferredSnapshot().catch(() => {});
+  }, [active, hidden, needsDeferredSlice, store]);
+
   const cacheRef = useRef<{
     store: typeof store;
     candidates: readonly string[];
@@ -870,8 +891,10 @@ const DEFAULT_EXECUTOR_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   opencode: "OpenCode",
   cursor: "Cursor",
   antigravity: "Antigravity",
+  agy: "Antigravity",
   pi: "Pi",
   builtin: "Ramulus",
+  ramulus: "Ramulus",
 };
 
 function executorDisplayName(index: RamulusEntityIndex, executor: string): string {
@@ -889,18 +912,19 @@ function executorDisplayName(index: RamulusEntityIndex, executor: string): strin
 }
 
 function pickLabel(explicitLabel: string | undefined, resolvedTitle: string | undefined, fallbackId: string): string {
+  const unscopedFallback = unscopeIdentifier(fallbackId);
   const cleanExplicit = explicitLabel?.trim();
   if (
     cleanExplicit &&
     cleanExplicit !== fallbackId &&
-    cleanExplicit !== unscopeIdentifier(fallbackId) &&
+    cleanExplicit !== unscopedFallback &&
     !/^ramulus:\/\//i.test(cleanExplicit) &&
     !/^(?:native|ramulus):/i.test(cleanExplicit)
   ) {
     return cleanExplicit;
   }
   if (resolvedTitle?.trim()) return resolvedTitle.trim();
-  return shortenIdentifier(fallbackId);
+  return shortenIdentifier(unscopedFallback);
 }
 
 /** Resolves any typed `RamulusUriTarget` into rich display metadata using the live `HostStore` index. */
@@ -913,10 +937,23 @@ export function resolveRamulusUriTarget(
 
   switch (target.kind) {
     case "agent": {
-      const agent =
-        (target.hostId ? index.agents.get(`${target.hostId}~${encodeURIComponent(target.agentId)}`) : undefined) ??
-        index.agents.get(target.agentId) ??
-        index.agents.get(unscopeIdentifier(target.agentId));
+      const rawTargetId = unscopeIdentifier(target.agentId);
+      let agent = index.agents.get(target.agentId);
+      if (!agent && target.hostId) {
+        const cleanHost = extractHostIdFromScopeKey(target.hostId) ?? target.hostId;
+        for (const candidate of index.agents.values()) {
+          if (unscopeIdentifier(candidate.id) !== rawTargetId) continue;
+          const cws = index.workspaces.get(candidate.workspaceId);
+          const scopeHost = extractHostIdFromScopeKey(splitHostScope(candidate.id).sourceKey);
+          if (cws?.hostId === cleanHost || scopeHost === cleanHost) {
+            agent = candidate;
+            break;
+          }
+        }
+      }
+      if (!agent) {
+        agent = index.agents.get(rawTargetId);
+      }
       const ws = agent ? index.workspaces.get(agent.workspaceId) : undefined;
       const exec = agent ? executorDisplayName(index, agent.executor) : undefined;
       const label = pickLabel(explicitLabel, agent?.title, target.agentId);
@@ -933,11 +970,19 @@ export function resolveRamulusUriTarget(
         label,
         ...(exec ? { badge: exec } : {}),
         tooltip: tooltipParts.join(" · "),
-        uri: agent ? formatRamulusUri({ kind: "agent", agentId: agent.id }) : canonicalUri,
+        uri: agent
+          ? formatRamulusUri({
+              kind: "agent",
+              agentId: unscopeIdentifier(agent.id),
+              ...(target.turn !== undefined ? { turn: target.turn } : {}),
+            })
+          : canonicalUri,
         rawId,
         ...(agent ? { statusTone: agentTone(agent), executor: agent.executor } : {}),
         found: Boolean(agent),
-        target: agent ? { kind: "agent", agentId: agent.id, ...(target.turn ? { turn: target.turn } : {}) } : target,
+        target: agent
+          ? { kind: "agent", agentId: agent.id, ...(target.turn !== undefined ? { turn: target.turn } : {}) }
+          : target,
       };
     }
 
@@ -980,7 +1025,7 @@ export function resolveRamulusUriTarget(
           label,
           badge,
           tooltip,
-          uri: formatRamulusUri({ kind: "agent", agentId: agent.id }),
+          uri: formatRamulusUri({ kind: "agent", agentId: unscopeIdentifier(agent.id) }),
           rawId: sess.nativeId,
           statusTone: agentTone(agent),
           executor: sess.executor,
@@ -999,7 +1044,11 @@ export function resolveRamulusUriTarget(
           label,
           badge: execName,
           tooltip: `${companion.name} · ${execName} native session (${sess.nativeId})`,
-          uri: formatRamulusUri({ kind: "companion", hostId: companion.hostId, companionId: companion.companionId }),
+          uri: formatRamulusUri({
+            kind: "companion",
+            hostId: companion.hostId,
+            companionId: unscopeIdentifier(companion.companionId),
+          }),
           rawId: sess.nativeId,
           executor: sess.executor,
           found: true,
@@ -1037,7 +1086,7 @@ export function resolveRamulusUriTarget(
         label,
         ...(ws?.branch && !label.includes(ws.branch) ? { badge: ws.branch } : {}),
         tooltip: [wsLabel ?? label, ws?.path, rawId].filter(Boolean).join(" · "),
-        uri: ws ? formatRamulusUri({ kind: "workspace", workspaceId: ws.id }) : canonicalUri,
+        uri: ws ? formatRamulusUri({ kind: "workspace", workspaceId: unscopeIdentifier(ws.id) }) : canonicalUri,
         rawId,
         found: Boolean(ws),
         target: ws ? { kind: "workspace", workspaceId: ws.id } : target,
@@ -1053,7 +1102,7 @@ export function resolveRamulusUriTarget(
         icon: "project",
         label,
         tooltip: [proj?.name ?? label, rawId].filter(Boolean).join(" · "),
-        uri: proj ? formatRamulusUri({ kind: "project", projectId: proj.id }) : canonicalUri,
+        uri: proj ? formatRamulusUri({ kind: "project", projectId: unscopeIdentifier(proj.id) }) : canonicalUri,
         rawId,
         found: Boolean(proj),
         target: proj ? { kind: "project", projectId: proj.id } : target,
@@ -1072,7 +1121,9 @@ export function resolveRamulusUriTarget(
         label,
         ...(coord ? { badge: `${coord.count}`, statusTone: coord.running > 0 ? "run" : "ok" } : {}),
         tooltip: [coord?.title ?? label, `Coordination ${rawId}`].join(" · "),
-        uri: coord ? formatRamulusUri({ kind: "coordination", coordinationId: coord.coordinationId }) : canonicalUri,
+        uri: coord
+          ? formatRamulusUri({ kind: "coordination", coordinationId: unscopeIdentifier(coord.coordinationId) })
+          : canonicalUri,
         rawId,
         found: Boolean(coord),
         target: coord ? { kind: "coordination", coordinationId: coord.coordinationId } : target,
@@ -1091,7 +1142,11 @@ export function resolveRamulusUriTarget(
         ...(asgn?.profile ? { badge: asgn.profile } : {}),
         tooltip: [asgn?.title ?? label, asgn?.status, rawId].filter(Boolean).join(" · "),
         uri: asgn
-          ? formatRamulusUri({ kind: "assignment", assignmentId: asgn.id, coordinationId: asgn.coordinationId })
+          ? formatRamulusUri({
+              kind: "assignment",
+              assignmentId: unscopeIdentifier(asgn.id),
+              coordinationId: unscopeIdentifier(asgn.coordinationId),
+            })
           : canonicalUri,
         rawId,
         ...(asgn ? { statusTone: assignmentTone(asgn.status), executor: asgn.executor } : {}),
@@ -1169,7 +1224,11 @@ export function resolveRamulusUriTarget(
         label,
         tooltip: [companion?.name ?? label, rawId].filter(Boolean).join(" · "),
         uri: companion
-          ? formatRamulusUri({ kind: "companion", hostId: companion.hostId, companionId: companion.companionId })
+          ? formatRamulusUri({
+              kind: "companion",
+              hostId: companion.hostId,
+              companionId: unscopeIdentifier(companion.companionId),
+            })
           : canonicalUri,
         rawId,
         found: Boolean(companion),

@@ -21,6 +21,7 @@ import { triggerHaptic } from "../shell/environment.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { PageHead, SetSection } from "./controls.tsx";
+import { PermissionGuideLiveStrip, useNativePermissionGuide } from "./PermissionGuideBanner.tsx";
 import { reconcileSystemPermissions } from "./permission-reconcile.ts";
 
 const PRIVACY_IDS: readonly SystemPermissionId[] = [
@@ -126,6 +127,8 @@ export function SystemPermissionsPage({
   const [guidedIdx, setGuidedIdx] = useState(0);
   const [guidedPhase, setGuidedPhase] = useState<"idle" | "prompting" | "waiting" | "done">("idle");
 
+  const nativeGuide = useNativePermissionGuide(adapter);
+
   const mountedRef = useRef(true);
   const lastRefreshAtRef = useRef(0);
   const refreshInFlightRef = useRef(false);
@@ -223,7 +226,8 @@ export function SystemPermissionsPage({
     };
   }, [onConsumeTarget, snapshot, target]);
 
-  // Auto-refresh immediately when returning from macOS System Settings.
+  // Auto-refresh immediately when returning from macOS System Settings, and apply live TCC pushes
+  // streamed while the native floating drag guide is open.
   useEffect(() => {
     if (!adapter) return;
     const onReturn = () => {
@@ -233,9 +237,25 @@ export function SystemPermissionsPage({
     };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
+    const unsubPush =
+      typeof adapter.onPermissionsChanged === "function"
+        ? adapter.onPermissionsChanged((nextSnap) => {
+            if (!mountedRef.current) return;
+            setSnapshot((prev) => {
+              const prevTest = prev?.lastLocalNetworkTest ?? null;
+              const nextTest = nextSnap.lastLocalNetworkTest ?? null;
+              const mergedTest =
+                prevTest && (!nextTest || prevTest.checkedAt > nextTest.checkedAt) ? prevTest : nextTest;
+              const merged: SystemPermissionsSnapshot = { ...nextSnap, lastLocalNetworkTest: mergedTest };
+              SNAPSHOT_CACHE.set(adapter, merged);
+              return merged;
+            });
+          })
+        : undefined;
     return () => {
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onReturn);
+      unsubPush?.();
     };
   }, [adapter, loadAll]);
 
@@ -246,6 +266,20 @@ export function SystemPermissionsPage({
     [computerStatus, isLocalManagedHost, snapshot],
   );
   const entriesById = reconciled.entriesById;
+  const dragTarget = isMac ? (snapshot?.dragTarget ?? null) : null;
+  const dragSupportedSet = useMemo(
+    () => new Set<SystemPermissionId>(dragTarget?.supportedPermissions ?? []),
+    [dragTarget],
+  );
+  const canLaunchNativeGuide = Boolean(dragTarget && typeof adapter?.openDragGuide === "function");
+  const missingDragPanes = useMemo(
+    () =>
+      (dragTarget?.supportedPermissions ?? []).filter((id) => {
+        const st = entriesById.get(id)?.status;
+        return st !== undefined && st !== "granted" && st !== "unsupported";
+      }),
+    [dragTarget, entriesById],
+  );
 
   const privacyEntries = useMemo(
     () => PRIVACY_IDS.map((id) => entriesById.get(id)).filter((item): item is SystemPermissionEntry => Boolean(item)),
@@ -322,12 +356,63 @@ export function SystemPermissionsPage({
   const activeGuidedEntry = activeGuidedId ? (entriesById.get(activeGuidedId) ?? null) : null;
   const activeGuidedGranted = activeGuidedEntry?.status === "granted";
 
+  const prevGuideActiveRef = useRef(false);
+
   // Keep guided target highlighted & scrolled into view when advancing steps.
   useEffect(() => {
     if (!activeGuidedId) return;
     const el = document.querySelector<HTMLElement>(`[data-setting="sysPerm.${activeGuidedId}"]`);
     el?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [activeGuidedId]);
+
+  // Keep guided step synchronized with pane switches inside the native floating panel, and clear
+  // the guided sequence when the user closes the floating panel after completing drag steps.
+  useEffect(() => {
+    const active = nativeGuide.guideState.active;
+    const prevActive = prevGuideActiveRef.current;
+    prevGuideActiveRef.current = active;
+    if (active && nativeGuide.guideState.pane && guidedQueue.length > 0) {
+      const idx = guidedQueue.indexOf(nativeGuide.guideState.pane);
+      if (idx >= 0 && idx !== guidedIdx) {
+        setGuidedIdx(idx);
+      }
+      return;
+    }
+    if (prevActive && !active && activeGuidedId && dragSupportedSet.has(activeGuidedId)) {
+      setGuidedQueue([]);
+      setGuidedIdx(0);
+      setGuidedPhase("idle");
+      if (verifiableStats.missing.length === 0) {
+        api.overlays.toast(t("sysPerm.guideDone"), { kind: "ok" });
+      }
+    }
+  }, [
+    activeGuidedId,
+    api.overlays,
+    dragSupportedSet,
+    guidedIdx,
+    guidedQueue,
+    nativeGuide.guideState.active,
+    nativeGuide.guideState.pane,
+    t,
+    verifiableStats.missing.length,
+  ]);
+
+  const launchDragGuideForPane = useCallback(
+    async (paneId: SystemPermissionId, explicitQueue?: readonly SystemPermissionId[]) => {
+      if (paneId === "full_disk_access" || paneId === "screen_recording") {
+        setRelaunchSuggested(true);
+      }
+      const queue =
+        explicitQueue && explicitQueue.length > 0
+          ? explicitQueue
+          : missingDragPanes.includes(paneId)
+            ? missingDragPanes
+            : (dragTarget?.supportedPermissions ?? [paneId]);
+      return nativeGuide.launchGuide(paneId, queue);
+    },
+    [dragTarget?.supportedPermissions, missingDragPanes, nativeGuide],
+  );
 
   const runPermissionAction = useCallback(
     async (id: SystemPermissionId, mode: "request" | "open_settings") => {
@@ -398,6 +483,12 @@ export function SystemPermissionsPage({
       const entry = entriesById.get(targetId);
       const willPromptDirectly = (targetId === "microphone" || targetId === "camera") && entry?.canRequest === true;
       setGuidedPhase(willPromptDirectly ? "prompting" : "waiting");
+      if (!willPromptDirectly && canLaunchNativeGuide && dragSupportedSet.has(targetId)) {
+        const remainingDrag = queue.slice(idx).filter((item) => dragSupportedSet.has(item));
+        await launchDragGuideForPane(targetId, remainingDrag);
+        if (mountedRef.current) setGuidedPhase("waiting");
+        return;
+      }
       const mode: "request" | "open_settings" = targetId === "full_disk_access" ? "open_settings" : "request";
       const res = await runPermissionAction(targetId, mode);
       if (!mountedRef.current) return;
@@ -413,7 +504,7 @@ export function SystemPermissionsPage({
         setGuidedPhase("waiting");
       }
     },
-    [api.overlays, entriesById, runPermissionAction, t],
+    [api.overlays, canLaunchNativeGuide, dragSupportedSet, entriesById, launchDragGuideForPane, runPermissionAction, t],
   );
 
   const startGuidedSetup = () => {
@@ -429,6 +520,9 @@ export function SystemPermissionsPage({
       setGuidedQueue([]);
       setGuidedIdx(0);
       setGuidedPhase("idle");
+      if (nativeGuide.guideState.active) {
+        void nativeGuide.closeGuide();
+      }
       api.overlays.toast(t("sysPerm.guideDone"), { kind: "ok" });
       return;
     }
@@ -577,7 +671,9 @@ export function SystemPermissionsPage({
     return (
       <>
         <PageHead title={t("set.sysPerms")} lead={t("sysPerm.leadGeneric")} />
-        <div className="set-empty-card">{t("sysPerm.status.unsupported")}</div>
+        <div className="set-group">
+          <div className="set-empty-card">{t("sysPerm.status.unsupported")}</div>
+        </div>
       </>
     );
   }
@@ -623,7 +719,7 @@ export function SystemPermissionsPage({
           <div className="ctl sysperm-ctl">
             <button
               type="button"
-              className={`btn sm${entry.status !== "granted" ? " primary" : ""}`}
+              className="btn sm"
               disabled={busyId !== null || resettingBatch}
               aria-busy={isBusy || undefined}
               onClick={() => void runPermissionAction("local_network", "request")}
@@ -704,18 +800,25 @@ export function SystemPermissionsPage({
       }
 
       if (entry.id === "full_disk_access") {
+        const useGuide = canLaunchNativeGuide && dragSupportedSet.has("full_disk_access") && entry.status !== "granted";
+        const busyRow = isBusy || nativeGuide.launchingPane === "full_disk_access";
         return (
           <div className="ctl sysperm-ctl">
             {entry.canOpenSettings ? (
               <button
                 type="button"
-                className={`btn sm${entry.status !== "granted" ? " primary" : " ghost"}`}
-                disabled={busyId !== null || resettingBatch}
-                aria-busy={isBusy || undefined}
-                onClick={() => void runPermissionAction("full_disk_access", "open_settings")}
+                className={`btn sm${entry.status === "granted" ? " ghost" : ""}`}
+                disabled={busyId !== null || resettingBatch || nativeGuide.launchingPane !== null}
+                aria-busy={busyRow || undefined}
+                data-tip={useGuide && dragTarget ? t("sysPerm.drag.rowTip", { app: dragTarget.bundleName }) : undefined}
+                onClick={() =>
+                  void (useGuide
+                    ? launchDragGuideForPane("full_disk_access")
+                    : runPermissionAction("full_disk_access", "open_settings"))
+                }
               >
-                {isBusy ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
-                <span>{t("sysPerm.act.openSettings")}</span>
+                {busyRow ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
+                <span>{t(useGuide ? "sysPerm.act.request" : "sysPerm.act.openSettings")}</span>
               </button>
             ) : null}
             {renderResetBtn()}
@@ -724,19 +827,24 @@ export function SystemPermissionsPage({
       }
 
       if (entry.id === "screen_recording") {
+        const useGuide = canLaunchNativeGuide && dragSupportedSet.has("screen_recording") && entry.status !== "granted";
+        const busyRow = isBusy || nativeGuide.launchingPane === "screen_recording";
         return (
           <div className="ctl sysperm-ctl">
             <button
               type="button"
-              className={`btn sm${entry.status !== "granted" ? " primary" : " ghost"}`}
-              disabled={busyId !== null || resettingBatch}
-              aria-busy={isBusy || undefined}
+              className={`btn sm${entry.status === "granted" ? " ghost" : ""}`}
+              disabled={busyId !== null || resettingBatch || nativeGuide.launchingPane !== null}
+              aria-busy={busyRow || undefined}
+              data-tip={useGuide && dragTarget ? t("sysPerm.drag.rowTip", { app: dragTarget.bundleName }) : undefined}
               onClick={() =>
-                void runPermissionAction("screen_recording", entry.status === "granted" ? "open_settings" : "request")
+                void (useGuide
+                  ? launchDragGuideForPane("screen_recording")
+                  : runPermissionAction("screen_recording", entry.status === "granted" ? "open_settings" : "request"))
               }
             >
-              {isBusy ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
-              <span>{t("sysPerm.act.openSettings")}</span>
+              {busyRow ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
+              <span>{t(useGuide ? "sysPerm.act.request" : "sysPerm.act.openSettings")}</span>
             </button>
             {renderResetBtn()}
           </div>
@@ -745,11 +853,18 @@ export function SystemPermissionsPage({
 
       // Microphone, Camera, Accessibility
       const isDirectRequest = entry.status !== "granted" && entry.canRequest;
-      const showPrimary = entry.status !== "granted";
-      const label =
-        entry.status === "denied" || entry.status === "restricted"
+      const isGranted = entry.status === "granted";
+      const useAccessibilityGuide =
+        entry.id === "accessibility" &&
+        canLaunchNativeGuide &&
+        dragSupportedSet.has("accessibility") &&
+        entry.status !== "granted";
+      const busyRow = isBusy || nativeGuide.launchingPane === entry.id;
+      const label = useAccessibilityGuide
+        ? t("sysPerm.act.request")
+        : entry.status === "denied" || entry.status === "restricted"
           ? t("sysPerm.act.openSettings")
-          : entry.status === "granted" && isMac && !entry.canRequest
+          : isGranted && isMac && !entry.canRequest
             ? t("sysPerm.act.openSettings")
             : isDirectRequest || entry.id === "accessibility"
               ? t("sysPerm.act.request")
@@ -760,12 +875,21 @@ export function SystemPermissionsPage({
           {entry.canRequest || entry.canOpenSettings ? (
             <button
               type="button"
-              className={`btn sm${showPrimary ? " primary" : " ghost"}`}
-              disabled={busyId !== null || resettingBatch}
-              aria-busy={isBusy || undefined}
-              onClick={() => void runPermissionAction(entry.id, isDirectRequest ? "request" : "open_settings")}
+              className={`btn sm${isGranted ? " ghost" : ""}`}
+              disabled={busyId !== null || resettingBatch || nativeGuide.launchingPane !== null}
+              aria-busy={busyRow || undefined}
+              data-tip={
+                useAccessibilityGuide && dragTarget
+                  ? t("sysPerm.drag.rowTip", { app: dragTarget.bundleName })
+                  : undefined
+              }
+              onClick={() =>
+                void (useAccessibilityGuide
+                  ? launchDragGuideForPane("accessibility")
+                  : runPermissionAction(entry.id, isDirectRequest ? "request" : "open_settings"))
+              }
             >
-              {isBusy ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
+              {busyRow ? <span className="spin" aria-hidden="true" /> : <Icon name="externalLink" cls="xs" />}
               <span>{label}</span>
             </button>
           ) : null}
@@ -886,17 +1010,6 @@ export function SystemPermissionsPage({
         lead={t(isMac ? "sysPerm.lead" : "sysPerm.leadGeneric")}
         actions={
           <div className="sysperm-head-acts">
-            {verifiableStats.missing.length > 0 && guidedPhase === "idle" ? (
-              <button
-                type="button"
-                className="btn sm primary"
-                disabled={loading || busyId !== null}
-                onClick={startGuidedSetup}
-              >
-                <Icon name="sparkles" cls="xs" />
-                <span>{t("sysPerm.setupRemaining", { count: verifiableStats.missing.length })}</span>
-              </button>
-            ) : null}
             <button
               type="button"
               className="btn sm"
@@ -918,7 +1031,7 @@ export function SystemPermissionsPage({
         </div>
       ) : null}
 
-      {/* Privacy Envelope & Readiness Summary Card */}
+      {/* Unified Privacy Envelope & Readiness Card — single primary CTA + inline live guide strip */}
       {snapshot ? (
         <div className="set-group sysperm-envelope">
           <div className="sysperm-env-head">
@@ -930,21 +1043,41 @@ export function SystemPermissionsPage({
               <Icon name="checks" cls="sm" />
             </span>
             <div className="sysperm-env-copy">
-              <b>{t("sysPerm.envelopeTitle")}</b>
+              <div className="sysperm-env-title-row">
+                <b>{t("sysPerm.envelopeTitle")}</b>
+                {verifiableStats.total > 0 ? (
+                  <span
+                    className={`set-status num ${verifiableStats.missing.length === 0 ? "ok" : "att"}`}
+                    aria-live="polite"
+                  >
+                    {verifiableStats.missing.length === 0
+                      ? t("sysPerm.allCoreReady")
+                      : t("sysPerm.progressSummary", {
+                          granted: verifiableStats.granted,
+                          total: verifiableStats.total,
+                        })}
+                  </span>
+                ) : null}
+              </div>
               <span>{t("sysPerm.envelopeDesc")}</span>
             </div>
-            {verifiableStats.total > 0 ? (
-              <span
-                className={`set-status num ${verifiableStats.missing.length === 0 ? "ok" : "att"}`}
-                aria-live="polite"
-              >
-                {verifiableStats.missing.length === 0
-                  ? t("sysPerm.allCoreReady")
-                  : t("sysPerm.progressSummary", {
-                      granted: verifiableStats.granted,
-                      total: verifiableStats.total,
-                    })}
-              </span>
+            {verifiableStats.missing.length > 0 && guidedPhase === "idle" && !nativeGuide.guideState.active ? (
+              <div className="sysperm-env-cta">
+                <button
+                  type="button"
+                  className="btn sm primary"
+                  disabled={loading || busyId !== null || nativeGuide.launchingPane !== null}
+                  aria-busy={nativeGuide.launchingPane !== null || undefined}
+                  onClick={startGuidedSetup}
+                >
+                  {nativeGuide.launchingPane !== null ? (
+                    <span className="spin" aria-hidden="true" />
+                  ) : (
+                    <Icon name="sparkles" cls="xs" />
+                  )}
+                  <span>{t("sysPerm.setupRemaining", { count: verifiableStats.missing.length })}</span>
+                </button>
+              </div>
             ) : null}
           </div>
 
@@ -958,7 +1091,27 @@ export function SystemPermissionsPage({
             </div>
           ) : null}
 
-          {activeGuidedId ? (
+          {nativeGuide.guideState.active && dragTarget ? (
+            <PermissionGuideLiveStrip
+              adapter={adapter}
+              dragTarget={dragTarget}
+              guide={nativeGuide}
+              eyebrow={
+                activeGuidedId ? t("sysPerm.guideTitle", { step: guidedIdx + 1, total: guidedQueue.length }) : null
+              }
+              phaseOverride={activeGuidedId && activeGuidedGranted ? "granted" : null}
+              advanceLabel={
+                activeGuidedId && activeGuidedGranted
+                  ? guidedIdx + 1 >= guidedQueue.length
+                    ? t("sysPerm.guideFinish")
+                    : t("sysPerm.guideNext")
+                  : null
+              }
+              onAdvance={activeGuidedId && activeGuidedGranted ? advanceGuidedStep : undefined}
+              disabled={busyId !== null}
+              onDismiss={closeGuided}
+            />
+          ) : activeGuidedId ? (
             <div className="sysperm-guide-bar" role="status" aria-live="polite">
               <div className="sysperm-guide-copy">
                 <span className="sysperm-guide-eyebrow num">
@@ -991,6 +1144,26 @@ export function SystemPermissionsPage({
                   <Icon name="x" cls="xs" />
                 </button>
               </div>
+            </div>
+          ) : null}
+
+          {canLaunchNativeGuide && dragTarget && missingDragPanes.length === 0 && !nativeGuide.guideState.active ? (
+            <div className="sysperm-reauth-foot">
+              <span>{t("sysPerm.drag.reauthorizeHint", { app: dragTarget.bundleName })}</span>
+              <button
+                type="button"
+                className="btn xs ghost"
+                disabled={nativeGuide.launchingPane !== null}
+                onClick={() =>
+                  void launchDragGuideForPane(
+                    dragTarget.supportedPermissions[0] ?? "accessibility",
+                    dragTarget.supportedPermissions,
+                  )
+                }
+              >
+                <Icon name="externalLink" cls="xs" />
+                <span>{t("sysPerm.drag.reauthorizeAction")}</span>
+              </button>
             </div>
           ) : null}
         </div>

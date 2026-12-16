@@ -8,7 +8,8 @@ import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { formatUserError } from "../errors.ts";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
-import type { SystemPrivacyPane } from "../platform.ts";
+import type { SystemPermissionDragTarget, SystemPrivacyPane } from "../platform.ts";
+import { PermissionGuideLiveStrip, useNativePermissionGuide } from "../settings/PermissionGuideBanner.tsx";
 import { resolveCreationTargetPaneId, type ShellApi } from "../shell/api.ts";
 import { useShell } from "../shell/context.ts";
 import { detectClientOS } from "../shell/environment.ts";
@@ -172,6 +173,7 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
   const [rechecking, setRechecking] = useState(false);
   const [refreshingRuntime, setRefreshingRuntime] = useState(false);
   const [openingPane, setOpeningPane] = useState<SystemPrivacyPane | null>(null);
+  const [dragTarget, setDragTarget] = useState<SystemPermissionDragTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -260,7 +262,28 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
   }, [refreshAll]);
 
   const canOpenSystemSettings = !isRemoteHost && typeof api.platform.openSystemPrivacySettings === "function";
+  const sysPermAdapter = !isRemoteHost ? api.platform.systemPermissions : undefined;
+  const nativeGuide = useNativePermissionGuide(sysPermAdapter);
   const canRefreshRuntime = !isRemoteHost && typeof api.platform.refreshComputerRuntime === "function";
+
+  useEffect(() => {
+    if (!sysPermAdapter) {
+      setDragTarget(null);
+      return;
+    }
+    let alive = true;
+    void sysPermAdapter
+      .inspect()
+      .then((snap) => {
+        if (alive && snap.platform === "darwin") {
+          setDragTarget(snap.dragTarget ?? null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [sysPermAdapter]);
 
   const refreshRuntimeAndRecheck = useCallback(async (): Promise<ComputerStatus | null> => {
     const refreshRuntime = api.platform.refreshComputerRuntime;
@@ -374,14 +397,25 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
 
   const openSystemPrivacy = async (pane: SystemPrivacyPane) => {
     if (openingPane) return;
-    const opener = api.platform.openSystemPrivacySettings;
-    if (!opener) {
-      setError(t(osCopy.openSettingsManual));
-      return;
-    }
     setError("");
     setOpeningPane(pane);
     try {
+      if (
+        hostOs === "darwin" &&
+        sysPermAdapter &&
+        typeof sysPermAdapter.openDragGuide === "function" &&
+        (pane === "accessibility" || pane === "screen_recording")
+      ) {
+        const opened = await nativeGuide.launchGuide(pane, ["accessibility", "screen_recording"]);
+        if (!mountedRef.current) return;
+        if (!opened) setError(t("computer.wizard.openSettingsFailed"));
+        return;
+      }
+      const opener = api.platform.openSystemPrivacySettings;
+      if (!opener) {
+        setError(t(osCopy.openSettingsManual));
+        return;
+      }
       const opened = await opener(pane);
       if (!mountedRef.current) return;
       if (!opened) {
@@ -590,6 +624,14 @@ export function ComputerWizard({ close, onOpened, initialStep, workspaceId, host
               ) : null}
             </div>
           </div>
+          {hostOs === "darwin" && sysPermAdapter && dragTarget && nativeGuide.guideState.active ? (
+            <PermissionGuideLiveStrip
+              adapter={sysPermAdapter}
+              dragTarget={dragTarget}
+              paneIds={["accessibility", "screen_recording"]}
+              guide={nativeGuide}
+            />
+          ) : null}
           {step0Notice ? (
             <div className="notice">
               <Icon name="info" cls="sm" />

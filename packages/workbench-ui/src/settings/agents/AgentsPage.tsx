@@ -1148,24 +1148,30 @@ export function AgentsPage({
                 </Disclosure>
               </div>
             ) : e.readiness.status === "ready" || e.readiness.status === "partial" ? (
-              <div className="set-section">
-                <div className="set-row">
-                  <span className="set-sub" role="status">
-                    {t(
-                      !e.capabilities.modelCatalog
-                        ? "set.agents.noCatalog"
-                        : catalog.loading
-                          ? "agents.store.probing"
-                          : catalog.failed || e.readiness.probeFailure
-                            ? "changes.refreshFailed"
-                            : "model.emptyDefault",
-                    )}
-                  </span>
-                  {e.capabilities.modelCatalog && connected && !catalog.loading ? (
-                    <button type="button" className="btn xs ghost" onClick={() => refreshOne(e)}>
-                      {t("common.retry")}
-                    </button>
-                  ) : null}
+              <div className="set-section" style={{ marginTop: 14 }}>
+                <div className="set-group">
+                  <div className="set-row">
+                    <div className="rt">
+                      <span className="set-sub" role="status">
+                        {t(
+                          !e.capabilities.modelCatalog
+                            ? "set.agents.noCatalog"
+                            : catalog.loading
+                              ? "agents.store.probing"
+                              : catalog.failed || e.readiness.probeFailure
+                                ? "changes.refreshFailed"
+                                : "model.emptyDefault",
+                        )}
+                      </span>
+                    </div>
+                    {e.capabilities.modelCatalog && connected && !catalog.loading ? (
+                      <div className="ctl">
+                        <button type="button" className="btn xs ghost" onClick={() => refreshOne(e)}>
+                          {t("common.retry")}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </div>
             ) : null}
@@ -1263,8 +1269,10 @@ export function AgentsPage({
 
             {e.readiness.loginCommand && (local || env.formFactor === "desktop") ? (
               <div className="set-section" style={{ marginTop: 14 }}>
-                <div className="sec-h">{t("set.agents.loginWith")}</div>
-                {!local ? <p className="sec-tipline">{t("set.remoteOnlyCliHint")}</p> : null}
+                <div className="sec-h">
+                  <span className="sec-h-title">{t("set.agents.loginWith")}</span>
+                </div>
+                {!local ? <p className="set-sub">{t("set.remoteOnlyCliHint")}</p> : null}
                 <CommandLine
                   command={e.readiness.loginCommand}
                   ariaLabel={t("set.agents.copyCmd")}
@@ -1581,7 +1589,7 @@ export function AgentsPage({
               <section className="set-section ag-list-section" aria-label={t("agents.store.sectionInstalled")}>
                 {availableVisible.length > 0 ? (
                   <div className="sec-h">
-                    <span>{t("agents.store.sectionInstalled")}</span>
+                    <span className="sec-h-title">{t("agents.store.sectionInstalled")}</span>
                     <span className="ag-sec-count">{installedVisible.length}</span>
                   </div>
                 ) : null}
@@ -1592,7 +1600,7 @@ export function AgentsPage({
             {availableVisible.length > 0 ? (
               <section className="set-section ag-list-section" aria-label={t("agents.store.sectionAvailable")}>
                 <div className="sec-h">
-                  <span>{t("agents.store.sectionAvailable")}</span>
+                  <span className="sec-h-title">{t("agents.store.sectionAvailable")}</span>
                   <span className="ag-sec-count">{availableVisible.length}</span>
                 </div>
                 <div className="set-group">{availableVisible.map((e) => renderAgentRow(e, { installed: false }))}</div>
@@ -1619,7 +1627,9 @@ export function AgentsPage({
       {/* Calm More Agents section (Official ACP Registry + Custom ACP) */}
       {!needle && (hasRegistry || hasCustom) ? (
         <section className="set-section ag-more-section" aria-label={t("agents.store.sectionMore")}>
-          <div className="sec-h">{t("agents.store.sectionMore")}</div>
+          <div className="sec-h">
+            <span className="sec-h-title">{t("agents.store.sectionMore")}</span>
+          </div>
           <div className="set-group">
             {hasRegistry ? (
               <div className="set-ent ag-row ag-more-row">

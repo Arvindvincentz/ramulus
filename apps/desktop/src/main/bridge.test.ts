@@ -16,6 +16,10 @@ const native = vi.hoisted(() => {
     string,
     (event: { sender: object; senderFrame: TestFrame | null }, ...args: unknown[]) => unknown
   >();
+  const onHandlers = new Map<
+    string,
+    (event: { sender: object; senderFrame: TestFrame | null }, ...args: unknown[]) => void
+  >();
   const events = new Map<string, NavigationHandler>();
   const mainFrame = { url: "" };
   const webContents = {
@@ -24,6 +28,7 @@ const native = vi.hoisted(() => {
     isDestroyed: vi.fn(() => false),
     on: vi.fn((event: string, handler: NavigationHandler) => events.set(event, handler)),
     send: vi.fn(),
+    startDrag: vi.fn(),
     setWindowOpenHandler: vi.fn<(handler: (details: { url: string }) => unknown) => void>(),
     session: { setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn() },
   };
@@ -85,6 +90,10 @@ const native = vi.hoisted(() => {
     const handler = handlers.get(channel);
     if (!handler) throw new Error("unexpected channel");
     return handler(event, ...args);
+  });
+  const sendIpc = vi.fn((channel: string, ...args: unknown[]) => {
+    const handler = onHandlers.get(channel);
+    handler?.(event, ...args);
   });
   const expose = vi.fn<(key: string, bridge: RamulusDesktopBridge) => void>();
   const setName = vi.fn();
@@ -153,12 +162,14 @@ const native = vi.hoisted(() => {
   };
   return {
     handlers,
+    onHandlers,
     events,
     win,
     quickEntryWin,
     effects,
     event,
     invoke,
+    sendIpc,
     expose,
     setName,
     setPath,
@@ -219,9 +230,11 @@ vi.mock("electron", () => ({
   ipcMain: {
     handle: (channel: string, handler: Parameters<typeof native.handlers.set>[1]) =>
       native.handlers.set(channel, handler),
+    on: (channel: string, handler: Parameters<typeof native.onHandlers.set>[1]) =>
+      native.onHandlers.set(channel, handler),
     removeHandler: (channel: string) => native.handlers.delete(channel),
   },
-  ipcRenderer: { invoke: native.invoke, on: vi.fn(), removeListener: vi.fn() },
+  ipcRenderer: { invoke: native.invoke, send: native.sendIpc, on: vi.fn(), removeListener: vi.fn() },
   webFrame: { setZoomFactor: native.effects.setZoomFactor },
   contextBridge: { exposeInMainWorld: native.expose },
   crashReporter: { start: native.effects.crashReporterStart },
@@ -399,6 +412,8 @@ describe("Desktop renderer bridge", () => {
       "browser",
       "cancelDeferredRestartLocalHost",
       "consumePendingDeepLinks",
+      "copyFile",
+      "copyImage",
       "deferRestartLocalHost",
       "desktop",
       "diagnoseLocalHost",
@@ -432,6 +447,7 @@ describe("Desktop renderer bridge", () => {
       "revealPath",
       "reviewLocalHost",
       "sandboxFrame",
+      "saveFile",
       "saveHostBindings",
       "setWindowAppearance",
       "setWindowTranslucency",
@@ -498,6 +514,17 @@ describe("Desktop renderer bridge", () => {
       const badLan = await bridge.systemPermissions.testLocalNetwork("example.com:80");
       expect(badLan.ok).toBe(false);
       expect(badLan.message).toBe("non_lan_target");
+      expect(typeof bridge.systemPermissions.openDragGuide).toBe("function");
+      expect(typeof bridge.systemPermissions.closeDragGuide).toBe("function");
+      expect(typeof bridge.systemPermissions.getDragGuideState).toBe("function");
+      expect(typeof bridge.systemPermissions.onDragGuideChange).toBe("function");
+      expect(typeof bridge.systemPermissions.onPermissionsChanged).toBe("function");
+      expect(typeof bridge.systemPermissions.revealAppBundle).toBe("function");
+      const guideState = await bridge.systemPermissions.getDragGuideState?.();
+      expect(guideState).toEqual({ active: false, pane: null, phase: "idle", queue: [] });
+      await expect(native.invoke("ramulus:system-permissions-guide-open", "invalid")).rejects.toThrow(
+        "Invalid permission guide options",
+      );
     } else {
       await expect(bridge.openSystemPrivacySettings("accessibility")).resolves.toBe(false);
     }
@@ -734,8 +761,19 @@ describe("Desktop renderer bridge", () => {
       await expect(bridge.systemPermissions.testLocalNetwork("192.168.1.1:80")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.resetPermission?.("screen_recording")).rejects.toThrow("untrusted sender");
       await expect(bridge.systemPermissions.relaunchApp?.()).rejects.toThrow("untrusted sender");
+      if (process.platform === "darwin") {
+        await expect(bridge.systemPermissions.openDragGuide?.({ pane: "accessibility" })).rejects.toThrow(
+          "untrusted sender",
+        );
+        await expect(bridge.systemPermissions.closeDragGuide?.()).rejects.toThrow("untrusted sender");
+        await expect(bridge.systemPermissions.getDragGuideState?.()).rejects.toThrow("untrusted sender");
+        await expect(bridge.systemPermissions.revealAppBundle?.()).rejects.toThrow("untrusted sender");
+      }
       await expect(bridge.refreshComputerRuntime()).rejects.toThrow("untrusted sender");
       await expect(bridge.revealPath(workspace)).rejects.toThrow("untrusted sender");
+      await expect(bridge.saveFile({ filename: "x.txt", text: "nope" })).rejects.toThrow("untrusted sender");
+      await expect(bridge.copyFile({ filename: "x.txt", text: "nope" })).rejects.toThrow("untrusted sender");
+      await expect(bridge.copyImage({ mode: "image", filename: "x.png" })).rejects.toThrow("untrusted sender");
       await expect(bridge.setWindowAppearance("dark")).rejects.toThrow("untrusted sender");
       await expect(bridge.getWindowFullscreen()).rejects.toThrow("untrusted sender");
       await expect(bridge.toggleWindowFullscreen()).rejects.toThrow("untrusted sender");
@@ -1115,9 +1153,13 @@ describe("Desktop renderer bridge", () => {
     redirHandler?.({ url: reg.url, isMainFrame: false, preventDefault: redirPrevent });
     expect(redirPrevent).toHaveBeenCalledTimes(1);
 
-    // Permissions remain denied for ramulus-sandbox subframes
+    // Permissions remain denied for ramulus-sandbox subframes (including fullscreen),
+    // while trusted main renderer fullscreen requests (e.g. MediaPreview) are granted.
     const reqHandler = native.win.webContents.session.setPermissionRequestHandler.mock.calls[0]?.[0] as
       | ((wc: unknown, permission: string, cb: (allowed: boolean) => void, details?: unknown) => void)
+      | undefined;
+    const checkHandler = native.win.webContents.session.setPermissionCheckHandler.mock.calls[0]?.[0] as
+      | ((wc: unknown, permission: string, origin: string, details?: unknown) => boolean)
       | undefined;
     let granted: boolean | undefined;
     reqHandler?.(
@@ -1129,6 +1171,37 @@ describe("Desktop renderer bridge", () => {
       { isMainFrame: false, requestingUrl: reg.url },
     );
     expect(granted).toBe(false);
+
+    let subframeFullscreen: boolean | undefined;
+    reqHandler?.(
+      native.win.webContents,
+      "fullscreen",
+      (allowed) => {
+        subframeFullscreen = allowed;
+      },
+      { isMainFrame: false, requestingUrl: reg.url },
+    );
+    expect(subframeFullscreen).toBe(false);
+    expect(
+      checkHandler?.(native.win.webContents, "fullscreen", reg.url, { isMainFrame: false, requestingUrl: reg.url }),
+    ).toBe(false);
+
+    let mainFullscreen: boolean | undefined;
+    reqHandler?.(
+      native.win.webContents,
+      "fullscreen",
+      (allowed) => {
+        mainFullscreen = allowed;
+      },
+      { isMainFrame: true, requestingUrl: native.win.webContents.mainFrame.url },
+    );
+    expect(mainFullscreen).toBe(true);
+    expect(
+      checkHandler?.(native.win.webContents, "fullscreen", native.win.webContents.mainFrame.url, {
+        isMainFrame: true,
+        requestingUrl: native.win.webContents.mainFrame.url,
+      }),
+    ).toBe(true);
 
     // Subframe / foreign senders cannot call sandboxFrame IPC handlers
     native.event.senderFrame = { url: reg.url };

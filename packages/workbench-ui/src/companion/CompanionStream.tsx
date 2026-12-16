@@ -38,7 +38,8 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
-import { openExternalUrl, saveClientFile } from "../platform-io.ts";
+import type { SaveClientFileMode } from "../platform.ts";
+import { openExternalUrl } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
@@ -49,9 +50,25 @@ import { trackMotionVisibility } from "../ui/motion-visibility.ts";
 import type { MenuItem } from "../ui/overlays.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
 import { writeClipboardText } from "../workbench/actions.tsx";
-import { useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
-import { copyImageBlobToClipboard } from "../workbench/rich/image-clipboard.ts";
+import { type LightboxImageItem, useImageLightbox } from "../workbench/rich/ImageLightbox.tsx";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  copyMediaFileText,
+  copyMediaImage,
+  isSvgMedia,
+  isTextLikeAttachment,
+  resolveDownloadFilename,
+  saveMediaFile,
+} from "../workbench/rich/media-actions.ts";
 import { stripMarkdownForSpeech } from "../workbench/rich-copy.ts";
+import {
+  attachQuoteToTarget,
+  buildQuoteSnippetMaterial,
+  ThreadSelectionBar,
+  type ThreadSelectionQuote,
+} from "../workbench/ThreadSelectionBar.tsx";
 import { hasRichUserMarkdown, UserMessageContent } from "../workbench/UserMessageContent.tsx";
 import { useMessageTap } from "../workbench/use-message-tap.ts";
 import { useNow } from "../workbench/use-now.ts";
@@ -223,7 +240,7 @@ function CompanionArtifactCard({
 }: {
   companionId: string;
   artifact: CompanionArtifact;
-  onOpenImage: (url: string, label: string) => void;
+  onOpenImage: (item: LightboxImageItem) => void;
   onPreviewArtifact: (artifact: CompanionArtifact) => void;
 }) {
   const api = useShell();
@@ -242,6 +259,45 @@ function CompanionArtifactCard({
       ? artifact.lqip
       : null;
   const imgBroken = Boolean(error) || (url !== null && failedUrl === url);
+  const downloadFilename = resolveDownloadFilename({
+    fileName: artifact.name,
+    sourcePath: artifact.sourceRelPath,
+    mime: artifact.mime,
+    fallbackBase: isImage ? "image" : "artifact",
+  });
+  const loadFullArtifactBlob = async (signal?: AbortSignal): Promise<Blob | null> => {
+    if (artifact.artifactId && api.host.client.companion) {
+      return api.host.client.companion.artifact(companionId, artifact.artifactId, {
+        variant: "full",
+        ...(signal ? { signal } : {}),
+      });
+    }
+    if (url) {
+      const res = await fetch(url, signal ? { signal } : undefined);
+      if (res.ok) return res.blob();
+    }
+    return null;
+  };
+  const buildLightboxItem = (): LightboxImageItem => {
+    const companionClient = api.host.client.companion;
+    return {
+      id: `companion-art:${companionId}:${artifact.artifactId}`,
+      name: artifact.name,
+      fileName: downloadFilename,
+      mime: artifact.mime,
+      previewUrl: url ?? safeLqip ?? null,
+      size: artifact.sizeBytes,
+      sourcePath: artifact.sourceRelPath ?? null,
+      ...(artifact.artifactId && companionClient
+        ? {
+            loadFull: (signal: AbortSignal) =>
+              companionClient.artifact(companionId, artifact.artifactId, { variant: "full", signal }),
+            loadRawFull: (signal: AbortSignal) =>
+              companionClient.artifact(companionId, artifact.artifactId, { variant: "full", signal }),
+          }
+        : {}),
+    };
+  };
 
   if (isImage) {
     const handleImageContextMenu = (e: ReactMouseEvent<HTMLButtonElement>) => {
@@ -253,37 +309,88 @@ function CompanionArtifactCard({
         {
           label: t("media.lightbox.copy"),
           icon: "copy",
-          run: () => {
-            const blobPromise = fetch(url).then((res) => {
-              if (!res.ok) throw new Error("Failed to read image");
-              return res.blob();
-            });
-            void copyImageBlobToClipboard(blobPromise, api.platform)
-              .then(() => api.overlays.toast(t("media.lightbox.copied"), { kind: "ok" }))
-              .catch(() => api.overlays.toast(t("media.lightbox.copyFail"), { kind: "err" }));
-          },
+          run: () =>
+            void copyMediaImage({
+              mode: "image",
+              filename: downloadFilename,
+              mimeType: artifact.mime,
+              loadBlob: () => loadFullArtifactBlob(),
+              platform: api.platform,
+              overlays: api.overlays,
+              t,
+            }),
         },
-        {
-          label: t("media.lightbox.download"),
+      ];
+      if (canCopyFileNatively(api.platform)) {
+        items.push({
+          label: t("media.copyOriginalImage"),
+          icon: "file",
+          run: () =>
+            void copyMediaImage({
+              mode: "file",
+              filename: downloadFilename,
+              mimeType: artifact.mime,
+              loadBlob: () => loadFullArtifactBlob(),
+              platform: api.platform,
+              overlays: api.overlays,
+              t,
+            }),
+        });
+      }
+      if (isSvgMedia(artifact.mime, downloadFilename)) {
+        items.push({
+          label: t("media.copySvgSource"),
+          icon: "code",
+          run: () =>
+            void copyMediaImage({
+              mode: "svg-source",
+              filename: downloadFilename,
+              mimeType: artifact.mime,
+              loadBlob: () => loadFullArtifactBlob(),
+              platform: api.platform,
+              overlays: api.overlays,
+              t,
+            }),
+        });
+      }
+      items.push({
+        label: t("media.lightbox.download"),
+        icon: "download",
+        run: () =>
+          void saveMediaFile({
+            filename: downloadFilename,
+            mimeType: artifact.mime,
+            mode: "downloads",
+            loadBlob: () => loadFullArtifactBlob(),
+            platform: api.platform,
+            overlays: api.overlays,
+            t,
+          }),
+      });
+      if (canSaveAsNatively(api.platform)) {
+        items.push({
+          label: t("media.saveAs"),
           icon: "download",
-          run: () => {
-            void saveClientFile(
-              {
-                filename: artifact.name,
-                url,
-                ...(artifact.mime ? { mimeType: artifact.mime } : {}),
-              },
-              api.platform,
-            );
-          },
-        },
+          run: () =>
+            void saveMediaFile({
+              filename: downloadFilename,
+              mimeType: artifact.mime,
+              mode: "save-as",
+              loadBlob: () => loadFullArtifactBlob(),
+              platform: api.platform,
+              overlays: api.overlays,
+              t,
+            }),
+        });
+      }
+      items.push(
         { sep: true },
         {
           label: t("media.previewAttachment"),
           icon: "read",
-          run: () => onOpenImage(url, artifact.name),
+          run: () => onOpenImage(buildLightboxItem()),
         },
-      ];
+      );
       api.overlays.menu(anchor, items, { point: { x: e.clientX, y: e.clientY } });
     };
     return (
@@ -293,7 +400,7 @@ function CompanionArtifactCard({
             type="button"
             className="companion-artifact-thumb-btn"
             aria-label={artifact.name}
-            onClick={() => onOpenImage(url, artifact.name)}
+            onClick={() => onOpenImage(buildLightboxItem())}
             onContextMenu={handleImageContextMenu}
           >
             <img
@@ -334,6 +441,77 @@ function CompanionArtifactCard({
     );
   }
 
+  const runFileDownload = (mode: SaveClientFileMode = "downloads") => {
+    if (!artifact.artifactId || !api.host.client.companion || downloading) return;
+    setDownloading(true);
+    void saveMediaFile({
+      filename: downloadFilename,
+      mimeType: artifact.mime,
+      mode,
+      loadBlob: () => loadFullArtifactBlob(),
+      platform: api.platform,
+      overlays: api.overlays,
+      t,
+    }).finally(() => {
+      setDownloading(false);
+    });
+  };
+
+  const handleFileContextMenu = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (!artifact.artifactId || !api.host.client.companion) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const items: MenuItem[] = [
+      {
+        label: t("companion.artifact.preview"),
+        icon: "read",
+        run: () => onPreviewArtifact(artifact),
+      },
+      { sep: true },
+    ];
+    if (canCopyFileNatively(api.platform)) {
+      items.push({
+        label: t("media.copyFile"),
+        icon: "copy",
+        run: () =>
+          void copyMediaFile({
+            filename: downloadFilename,
+            mimeType: artifact.mime,
+            loadBlob: () => loadFullArtifactBlob(),
+            platform: api.platform,
+            overlays: api.overlays,
+            t,
+          }),
+      });
+    }
+    if (isTextLikeAttachment(artifact.mime, downloadFilename)) {
+      items.push({
+        label: t("media.copyFileText"),
+        icon: "copy",
+        run: () =>
+          void copyMediaFileText({
+            loadBlob: () => loadFullArtifactBlob(),
+            platform: api.platform,
+            overlays: api.overlays,
+            t,
+          }),
+      });
+    }
+    items.push({
+      label: t("media.downloadAttachment"),
+      icon: "download",
+      run: () => runFileDownload("downloads"),
+    });
+    if (canSaveAsNatively(api.platform)) {
+      items.push({
+        label: t("media.saveAs"),
+        icon: "download",
+        run: () => runFileDownload("save-as"),
+      });
+    }
+    api.overlays.menu(e.currentTarget, items, { point: { x: e.clientX, y: e.clientY } });
+  };
+
   return (
     <div className="companion-artifact-file" data-kind={previewKind}>
       <button
@@ -341,6 +519,7 @@ function CompanionArtifactCard({
         className="companion-artifact-file-main"
         aria-label={`${t("companion.artifact.preview")}: ${artifact.name}`}
         onClick={() => onPreviewArtifact(artifact)}
+        onContextMenu={handleFileContextMenu}
       >
         <span className="companion-artifact-file-ic" data-kind={previewKind} aria-hidden="true">
           <Icon name={companionArtifactIcon(previewKind)} cls="sm" />
@@ -363,26 +542,7 @@ function CompanionArtifactCard({
           disabled={downloading}
           onClick={(e) => {
             e.stopPropagation();
-            if (!artifact.artifactId || !api.host.client.companion || downloading) return;
-            setDownloading(true);
-            void api.host.client.companion
-              .artifact(companionId, artifact.artifactId, { variant: "full" })
-              .then((blob) =>
-                saveClientFile(
-                  {
-                    filename: artifact.name,
-                    blob,
-                    ...(artifact.mime ? { mimeType: artifact.mime } : {}),
-                  },
-                  api.platform,
-                ),
-              )
-              .catch(() => {
-                api.overlays.toast(t("error.generic"), { kind: "err" });
-              })
-              .finally(() => {
-                setDownloading(false);
-              });
+            runFileDownload(e.altKey && canSaveAsNatively(api.platform) ? "save-as" : "downloads");
           }}
         >
           <Icon name="download" cls="xs" />
@@ -1663,8 +1823,8 @@ export const CompanionStream = memo(function CompanionStream({
   const measureEl = virtualizer.measureElement;
 
   const handleOpenImage = useCallback(
-    (url: string, label: string) => {
-      lightbox?.open([{ id: url, name: label, previewUrl: url }], 0);
+    (item: LightboxImageItem) => {
+      lightbox?.open([item], 0);
     },
     [lightbox],
   );
@@ -1889,6 +2049,28 @@ export const CompanionStream = memo(function CompanionStream({
       syncScrollEdges(scrollRef.current);
     }
   }, [isEmpty, syncScrollEdges]);
+
+  const handleCompanionSelectionAddToChat = useCallback(
+    (quote: ThreadSelectionQuote, note?: string) => {
+      const targetKey = `companion-main:${companion.companionId}`;
+      const mat = buildQuoteSnippetMaterial({
+        surface: "companion",
+        quote,
+        note,
+        fallbackName: t("sel.snippet.companionQuote"),
+      });
+      const res = attachQuoteToTarget(api, targetKey, mat);
+      api.overlays.toast(
+        res.updatedNote
+          ? t("sel.annotateUpdatedToast", { loc: t("sel.snippet.companionQuote") })
+          : note?.trim()
+            ? t("sel.annotateAddedChatToast")
+            : t("sel.quoteAddedToast"),
+        { kind: "ok", ms: 2200 },
+      );
+    },
+    [api, companion.companionId, t],
+  );
 
   return (
     <div
@@ -2330,6 +2512,14 @@ export const CompanionStream = memo(function CompanionStream({
         </button>
       ) : null}
 
+      <ThreadSelectionBar
+        containerRef={wrapRef}
+        scrollRef={scrollRef}
+        surface="companion"
+        disabled={isEmpty}
+        onAddToChat={handleCompanionSelectionAddToChat}
+      />
+
       <CompanionArtifactPreviewModal
         companionId={companion.companionId}
         artifact={previewArtifact}
@@ -2383,7 +2573,7 @@ interface CompanionMessageRowProps {
     msg: CompanionPublicMessage,
     linkedTurn: CompanionTurn | null,
   ) => void;
-  onOpenImage: (url: string, label: string) => void;
+  onOpenImage: (item: LightboxImageItem) => void;
   onPreviewArtifact: (art: CompanionArtifact) => void;
   onJumpToMessage: (messageId: string) => void;
   onMarkdownLink: (href: string, artifacts: readonly CompanionArtifact[]) => void;
@@ -2581,6 +2771,8 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
       {msg.role === "user" ? (
         <article
           className="companion-msg is-user"
+          data-companion-msg-id={msg.messageId}
+          data-companion-role="user"
           data-revealed={isRevealed ? "true" : undefined}
           onPointerDown={tap.onPointerDown}
           onPointerUp={onPointerUp}
@@ -2794,6 +2986,8 @@ const CompanionMessageRow = memo(function CompanionMessageRow({
       ) : (
         <article
           className="companion-msg is-companion"
+          data-companion-msg-id={msg.messageId}
+          data-companion-role="companion"
           data-revealed={isRevealed ? "true" : undefined}
           onPointerDown={tap.onPointerDown}
           onPointerUp={onPointerUp}

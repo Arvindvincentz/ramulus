@@ -61,10 +61,17 @@ jobs:
           node apps/desktop/scripts/prepare-bundle.ts --skip-computer --resources-dir "$RUNNER_TEMP/desktop-resources"
           node scripts/ci/smoke-platform.mjs --resources "$RUNNER_TEMP/desktop-resources"
 
-  macos:
-    name: macOS runtime & migrations
+  macos-runner:
     if: inputs.macos
-    runs-on: macos-15
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-macos-runner.yml
+
+  macos:
+    needs: macos-runner
+    name: macOS runtime & migrations
+    runs-on: ${{ needs.macos-runner.outputs.intel == 'true' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 25
     defaults:
       run:
@@ -85,8 +92,9 @@ jobs:
         run: node scripts/ci/smoke-platform.mjs
       - name: Run launcher tests on macOS
         run: node --test scripts/npm/launcher/*.test.mjs
+      # The supervisor and recovery suites both launch real Host processes. Serialize files on shared Macs.
       - name: Run host-service tests on macOS
-        run: pnpm --filter @ramulus/host-service test
+        run: pnpm --filter @ramulus/host-service test --maxWorkers=1
       - name: Run CLI tests on macOS
         run: pnpm --filter @ramulus/cli test
       - name: Run Host SQLite migration and startup tests on macOS

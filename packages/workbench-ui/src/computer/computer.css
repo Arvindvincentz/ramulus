@@ -2019,6 +2019,33 @@ button.comp-hud-stop {
   gap: 10px;
   border-bottom: 1px solid var(--hairline);
 }
+.comp-set-block:last-child {
+  border-bottom: 0;
+}
+.set-empty-card + .comp-set-block {
+  border-top: 1px solid var(--hairline, var(--border));
+}
+.comp-set-block:has(> .rm-disc.set-disc-in-group:only-child) {
+  padding: 0;
+  gap: 0;
+}
+.comp-set-block > .rm-disc.set-disc-in-group:first-child {
+  border-top: 0;
+}
+.comp-set-block > .set-row,
+.comp-adv-body > .set-row {
+  padding: 8px 0;
+  min-height: 44px;
+}
+.comp-set-block > .set-row + .set-row,
+.comp-adv-body > .set-row + .set-row {
+  padding-top: 12px;
+}
+.comp-set-block .wiz-rows {
+  background: color-mix(in oklab, var(--text) 2.2%, transparent);
+  border-color: var(--hairline, var(--border));
+  box-shadow: none;
+}
 
 @container settings (max-width: 460px) {
   .comp-set-block .set-row:has(.ctl > .seg) .seg.comp-stream-scope > button {
@@ -2066,13 +2093,20 @@ button.comp-hud-stop {
 
 .comp-blocklist-add {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 
 .comp-blocklist-add .input {
+  flex: 1 1 160px;
+  min-width: 0;
   height: 30px;
   font-size: var(--text-caption);
+}
+
+.comp-blocklist-add > .btn {
+  flex: none;
 }
 
 .comp-cursor-preview {
@@ -2135,10 +2169,10 @@ button.comp-hud-stop {
 }
 
 .comp-adv-body {
-  padding-top: 10px;
+  padding: 12px 16px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
 }
 
 .comp-telemetry-card {
@@ -2228,6 +2262,193 @@ button.comp-hud-stop {
   text-align: right;
   color: var(--text);
   white-space: nowrap;
+}
+@container settings (max-width: 420px) {
+  .comp-diag-row {
+    grid-template-columns: 68px minmax(0, 1fr) 56px;
+    gap: 6px;
+  }
+}
+
+/* ── Computer OS Permissions Readiness Card (Shared Progressive Setup) ─────── */
+.companion-comp-perm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 30%, var(--border));
+  background: var(--raised);
+  box-shadow: var(--elevation-raised);
+}
+.companion-comp-perm-card.is-compact {
+  gap: 8px;
+  padding: 11px 12px;
+}
+.companion-comp-perm-card.is-ready {
+  border-color: color-mix(in oklab, var(--status-accepted) 32%, var(--border));
+}
+.companion-comp-perm-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.companion-comp-perm-title-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.companion-comp-perm-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-round);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.companion-comp-perm-badge.is-ok {
+  background: color-mix(in oklab, var(--status-accepted) 16%, transparent);
+  color: var(--status-accepted);
+}
+.companion-comp-perm-badge.is-att {
+  background: color-mix(in oklab, var(--status-attention) 16%, transparent);
+  color: var(--status-attention);
+}
+.companion-comp-perm-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.companion-comp-perm-titles b {
+  font-size: var(--text-meta);
+  color: var(--text);
+}
+.companion-comp-perm-sub {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+}
+.companion-comp-perm-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.companion-comp-perm-segments {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.companion-comp-perm-seg {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--inset);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+.companion-comp-perm-seg[data-filled="true"] {
+  background: var(--brand-accent);
+}
+.companion-comp-perm-seg[data-done="true"] {
+  background: var(--status-accepted);
+}
+.companion-comp-perm-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.companion-comp-perm-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 9px;
+  padding: 9px 10px;
+  border-radius: var(--radius-nav);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--text) 2.5%, transparent);
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    background var(--motion-feedback) var(--ease-standard);
+}
+.companion-comp-perm-row[data-state="current"] {
+  border-color: color-mix(in oklab, var(--brand-accent) 34%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 5%, transparent);
+}
+.companion-comp-perm-row[data-granted="true"] {
+  border-color: color-mix(in oklab, var(--status-accepted) 26%, var(--hairline));
+}
+.companion-comp-perm-step-node {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-round);
+  background: var(--inset);
+  color: var(--secondary);
+  font-size: var(--text-micro);
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.companion-comp-perm-row[data-state="current"] .companion-comp-perm-step-node {
+  background: var(--brand-accent);
+  color: var(--button-text);
+}
+.companion-comp-perm-row[data-granted="true"] .companion-comp-perm-step-node {
+  background: color-mix(in oklab, var(--status-accepted) 16%, transparent);
+  color: var(--status-accepted);
+}
+.companion-comp-perm-row-copy {
+  flex: 1 1 150px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.companion-comp-perm-row-copy b {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--text);
+}
+.companion-comp-perm-row-copy span {
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  line-height: 1.4;
+}
+.companion-comp-perm-row-act {
+  flex: none;
+  margin-inline-start: auto;
+}
+.companion-comp-perm-note {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-nav);
+  font-size: var(--text-caption);
+  color: var(--secondary);
+  background: color-mix(in oklab, var(--status-attention) 10%, transparent);
+  border: 1px solid color-mix(in oklab, var(--status-attention) 26%, var(--border));
+}
+.companion-comp-perm-note > span {
+  flex: 1 1 140px;
+}
+.companion-comp-perm-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+@media (prefers-reduced-motion: reduce) {
+  .companion-comp-perm-seg,
+  .companion-comp-perm-row {
+    transition: none;
+  }
 }
 
 .comp-diag-bar {

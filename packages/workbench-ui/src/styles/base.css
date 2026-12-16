@@ -238,6 +238,7 @@
   --muted: var(--secondary);
   --tertiary: color-mix(in oklab, var(--secondary) 78%, transparent);
   --status-ok: var(--status-accepted);
+  --status-live: var(--brand-accent);
   --elevation-pop: var(--elevation-overlay);
   --elevation-sheet: 0 -2px 8px #16232b0e, 0 -14px 38px -6px #16232b24;
   --elevation-peek-left: 1px 0 3px #16232b0e, 8px 6px 26px -6px #16232b1c, 22px 14px 50px -14px #16232b18;
@@ -906,6 +907,16 @@
 [hidden] {
   display: none !important;
 }
+/* Universal theme switch for dual-asset FileIcon (`*.toml`, `pnpm*`) across all surfaces */
+img.rm-ficon.lt {
+  display: none;
+}
+:root[data-appearance="light"] img.rm-ficon.lt {
+  display: block;
+}
+:root[data-appearance="light"] img.rm-ficon.dk {
+  display: none;
+}
 html,
 body {
   height: 100%;
@@ -1526,6 +1537,11 @@ code {
   height: var(--ibtn-sm, 26px);
   border-radius: 50%;
 }
+.ibtn.xs {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
 .ibtn:disabled {
   opacity: 0.45;
 }
@@ -1713,6 +1729,21 @@ code {
     border-color var(--motion-feedback) var(--ease-standard),
     color var(--motion-feedback) var(--ease-standard),
     transform var(--motion-feedback) var(--ease-standard);
+}
+.pill.ok {
+  color: var(--status-accepted);
+  background: color-mix(in oklab, var(--status-accepted) 12%, transparent);
+  border-color: color-mix(in oklab, var(--status-accepted) 28%, var(--border));
+}
+.pill.att {
+  color: var(--status-attention);
+  background: color-mix(in oklab, var(--status-attention) 12%, transparent);
+  border-color: color-mix(in oklab, var(--status-attention) 28%, var(--border));
+}
+.pill.brand {
+  color: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 12%, transparent);
+  border-color: color-mix(in oklab, var(--brand-accent) 28%, var(--border));
 }
 @media (hover: hover) and (pointer: fine) {
   button.pill:hover:not(:disabled) {
@@ -3191,6 +3222,13 @@ button.li {
 .notice.info .i {
   color: var(--brand-accent);
 }
+.notice.ok {
+  background: color-mix(in oklab, var(--status-accepted) 9%, var(--raised));
+  border-color: color-mix(in oklab, var(--status-accepted) 28%, var(--border));
+}
+.notice.ok .i {
+  color: var(--status-accepted);
+}
 .notice .acts {
   margin-left: auto;
   display: flex;
@@ -4351,10 +4389,39 @@ fieldset {
   box-shadow: var(--elevation-overlay), var(--glass-highlight);
   padding: 6px;
   contain: layout style;
-  animation: pop-in var(--motion-feedback) var(--ease-standard);
+  --pop-enter-x: 0px;
+  --pop-enter-y: -4px;
+  transform-origin: top left;
+  animation: pop-in var(--motion-feedback) var(--ease-expo);
   max-height: min(calc(var(--vp-h) * 0.7), 520px);
   overflow: auto;
   scrollbar-width: thin;
+}
+.pop[data-side="bottom"][data-align="end"] {
+  transform-origin: top right;
+}
+.pop[data-side="bottom"][data-align="center"] {
+  transform-origin: top center;
+}
+.pop[data-side="top"] {
+  --pop-enter-y: 4px;
+  transform-origin: bottom left;
+}
+.pop[data-side="top"][data-align="end"] {
+  transform-origin: bottom right;
+}
+.pop[data-side="top"][data-align="center"] {
+  transform-origin: bottom center;
+}
+.pop[data-side="right"] {
+  --pop-enter-x: -4px;
+  --pop-enter-y: 0px;
+  transform-origin: left center;
+}
+.pop[data-side="left"] {
+  --pop-enter-x: 4px;
+  --pop-enter-y: 0px;
+  transform-origin: right center;
 }
 :root[data-page-hidden="true"] .pop {
   animation: none;
@@ -4362,7 +4429,7 @@ fieldset {
 @keyframes pop-in {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.985);
+    transform: translate3d(var(--pop-enter-x, 0px), var(--pop-enter-y, -4px), 0) scale(0.975);
   }
   to {
     opacity: 1;
@@ -4461,6 +4528,16 @@ fieldset {
 .mi .i {
   color: var(--secondary);
 }
+@media (hover: hover) and (pointer: fine) {
+  .mi:hover:not([aria-disabled="true"]) .i {
+    color: var(--text);
+    --ic-wash: 0.12;
+  }
+  .mi.danger:hover:not([aria-disabled="true"]) .i {
+    color: var(--status-error);
+    --ic-wash: 0.15;
+  }
+}
 .mi .kbd {
   margin-left: auto;
 }
@@ -4519,12 +4596,25 @@ fieldset {
   flex-direction: column;
 }
 .m-body.is-sub {
-  animation: m-sub-in var(--motion-feedback) var(--ease-standard);
+  animation: m-sub-in var(--motion-feedback) var(--ease-expo);
+}
+.m-body.is-back {
+  animation: m-sub-back var(--motion-feedback) var(--ease-expo);
 }
 @keyframes m-sub-in {
   from {
     opacity: 0;
-    transform: translateX(6px);
+    transform: translateX(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes m-sub-back {
+  from {
+    opacity: 0;
+    transform: translateX(-7px);
   }
   to {
     opacity: 1;
@@ -5950,6 +6040,90 @@ fieldset {
     opacity: 1;
     transform: none;
   }
+}
+.tip-file {
+  gap: 8px;
+  width: max-content;
+  max-width: min(
+    var(--tip-file-width, 372px),
+    var(--tip-space, 100vw),
+    calc(var(--vp-w) - 16px - var(--sal) - var(--sar))
+  );
+  padding: 7px 12px 7px 8px;
+  background: var(--glass-sheen-pop), var(--glass-pop);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  box-shadow: var(--elevation-overlay), var(--glass-highlight);
+  color: var(--secondary);
+}
+.tip-file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-mark);
+  background: var(--inset);
+}
+.tip-file-icon img {
+  width: 22px;
+  height: 22px;
+}
+:root[data-appearance="light"] .tip-file-icon .dk,
+:root:not([data-appearance="light"]) .tip-file-icon .lt {
+  display: none;
+}
+.tip-file-info {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tip-file-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--text);
+  font-size: var(--text-control);
+  font-weight: var(--weight-semibold);
+}
+.tip-file-location {
+  padding: 1px 7px;
+  background: var(--inset);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+.tip-file-dir,
+.tip-file-name bdi,
+.tip-file-location {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+:root[data-tier="mobile"] .tip-file {
+  --tip-file-width: 240px;
+  gap: 6px;
+  padding: 5px 9px 5px 5px;
+  border-radius: var(--radius-nav);
+  line-height: 1.25;
+}
+:root[data-tier="mobile"] .tip-file-icon {
+  width: 24px;
+  height: 24px;
+}
+:root[data-tier="mobile"] .tip-file-icon img {
+  width: 18px;
+  height: 18px;
+}
+:root[data-tier="mobile"] .tip-file-name {
+  gap: 2px 5px;
+  font-size: var(--text-meta);
+}
+:root[data-tier="mobile"] .tip-file-location {
+  padding: 0 5px;
 }
 .tip .kbd {
   color: inherit;

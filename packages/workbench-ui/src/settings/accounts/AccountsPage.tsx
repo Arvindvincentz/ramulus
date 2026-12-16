@@ -1506,7 +1506,7 @@ export function AccountsPage({
                   </div>
                 ) : null}
               </div>
-              <div className="ctl" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <div className="ctl">
                 {canAuth && accounts.length > 1 && e.auth?.canSwitchAccount && targetClient.agentAuth ? (
                   <button
                     type="button"
@@ -1845,34 +1845,31 @@ export function AccountsPage({
                 items.push({
                   label: t("accounts.profileScopeAssign"),
                   icon: "plus",
-                  run: () => {
-                    const scopeItems: MenuItem[] = [
-                      ...projects.map((p) => ({
-                        label: p.name,
-                        sub: t("accounts.scopeProject"),
-                        icon: "folder" as const,
-                        run: () =>
-                          void addScopedProfileBinding(prof, {
-                            kind: "project",
-                            projectId: p.id,
-                            label: p.name,
-                          }),
-                      })),
-                      ...(projects.length && workspaces.length ? [{ sep: true as const }] : []),
-                      ...workspaces.slice(0, 12).map((w) => ({
-                        label: w.name,
-                        sub: t("accounts.scopeWorkspace"),
-                        icon: "branch" as const,
-                        run: () =>
-                          void addScopedProfileBinding(prof, {
-                            kind: "workspace",
-                            workspaceId: w.id,
-                            label: w.name,
-                          }),
-                      })),
-                    ];
-                    api.overlays.menu(anchor, scopeItems, { align: "end" });
-                  },
+                  submenu: () => [
+                    ...projects.map((p) => ({
+                      label: p.name,
+                      sub: t("accounts.scopeProject"),
+                      icon: "folder" as const,
+                      run: () =>
+                        void addScopedProfileBinding(prof, {
+                          kind: "project",
+                          projectId: p.id,
+                          label: p.name,
+                        }),
+                    })),
+                    ...(projects.length && workspaces.length ? [{ sep: true as const }] : []),
+                    ...workspaces.slice(0, 12).map((w) => ({
+                      label: w.name,
+                      sub: t("accounts.scopeWorkspace"),
+                      icon: "branch" as const,
+                      run: () =>
+                        void addScopedProfileBinding(prof, {
+                          kind: "workspace",
+                          workspaceId: w.id,
+                          label: w.name,
+                        }),
+                    })),
+                  ],
                 });
               }
               if (targetClient.profiles) {
@@ -1988,7 +1985,7 @@ export function AccountsPage({
                   ) : null}
                 </div>
                 {canAuth ? (
-                  <div className="ctl" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <div className="ctl">
                     {exec && execInstalled ? (
                       <button
                         type="button"
@@ -2028,10 +2025,12 @@ export function AccountsPage({
                 <span className="set-sub">{t("accounts.profilesSubtitle")}</span>
               </div>
               {canAuth && targetClient.profiles ? (
-                <button type="button" className="btn xs" onClick={openAddProfileWizard}>
-                  <Icon name="plus" cls="xs" />
-                  {t("accounts.profilesAdd")}
-                </button>
+                <div className="ctl">
+                  <button type="button" className="btn xs" onClick={openAddProfileWizard}>
+                    <Icon name="plus" cls="xs" />
+                    {t("accounts.profilesAdd")}
+                  </button>
+                </div>
               ) : null}
             </div>
           </Disclosure>
@@ -2064,7 +2063,7 @@ export function AccountsPage({
             </div>
           ) : null}
           {quotas.error ? (
-            <div className="notice err voice-error-row" role="alert">
+            <div className="set-note err voice-error-row" role="alert">
               <span>{quotas.error}</span>
               <button
                 type="button"

@@ -642,4 +642,85 @@ describe("Ramulus unified entity & Native Session rendering", () => {
     expect(entityCommits).toBe(2);
     expect(container.querySelector('a[data-ramulus-id="a-wiki"] .im-status-dot')?.getAttribute("data-tone")).toBe("ok");
   });
+
+  it("handles HostDirectory JSON-tuple IDs, CJK boundaries, colon prefixes, spaced inline code, and clean chip copy", () => {
+    const scopeKey = encodeURIComponent(JSON.stringify(["h-local", "ep-1", "g-phone"]));
+    const scopedAgentId = `${scopeKey}~a-wiki`;
+    const scopedState = {
+      ...sampleState,
+      agents: [{ ...sampleState!.agents![0]!, id: scopedAgentId }],
+    } as unknown as Parameters<typeof buildRamulusEntityIndex>[0];
+    const idx = buildRamulusEntityIndex(scopedState);
+
+    const md = [
+      `请查看 ${scopedAgentId}！另外 Agent:a-wiki、\` a-wiki \` 和 [报表](artifact:q4.pdf) 都应该渲染。`,
+    ].join("\n");
+    const { container } = render(wrap(<Markdown text={md} entityIndex={idx} />));
+
+    // Must never leave raw `%5B%22...` leaked next to an entity chip
+    expect(container.textContent).not.toContain("%5B");
+    expect(container.textContent).not.toContain("%22");
+
+    const chips = Array.from(container.querySelectorAll<HTMLAnchorElement>("a.inline-material.is-entity"));
+    expect(chips.length).toBe(4);
+    expect(chips[0]?.getAttribute("data-ramulus-href")).toBe("ramulus://agent/a-wiki");
+    expect(chips[1]?.getAttribute("data-ramulus-href")).toBe("ramulus://agent/a-wiki");
+    expect(chips[2]?.getAttribute("data-ramulus-href")).toBe("ramulus://agent/a-wiki");
+    expect(chips[3]?.getAttribute("data-ramulus-href")).toBe("artifact:q4.pdf");
+
+    // Delegated copy serializes entity chips without `TitleBadge` mashup or `href="#"`
+    const mdRoot = container.querySelector<HTMLElement>(".md")!;
+    const range = document.createRange();
+    range.selectNodeContents(mdRoot);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    const setData = vi.fn();
+    fireEvent.copy(mdRoot, { clipboardData: { setData } });
+    expect(setData).toHaveBeenCalledWith(
+      "text/plain",
+      expect.stringContaining("[Auth Architecture Audit](ramulus://agent/a-wiki)"),
+    );
+    const plainArg = setData.mock.calls.find((c) => c[0] === "text/plain")?.[1] as string;
+    const htmlArg = setData.mock.calls.find((c) => c[0] === "text/html")?.[1] as string;
+    expect(plainArg).not.toContain("AuditClaude Code");
+    expect(htmlArg).toContain('href="ramulus://agent/a-wiki"');
+    expect(htmlArg).not.toContain('href="#"');
+    expect(htmlArg).not.toContain("<img");
+    sel?.removeAllRanges();
+  });
+
+  it("never leaks PUA mention sentinels inside UserMessageContent protocol envelopes or multi-line inline code", () => {
+    const text = [
+      "Check @a-wiki and multi-line code `@a-wiki",
+      "still code`.",
+      "",
+      "<system-reminder>",
+      "Do not leak @a-wiki here.",
+      "</system-reminder>",
+      "",
+      "<!-- ramulus:human:start:review -->",
+      "Human note referencing @a-wiki.",
+      "<!-- ramulus:human:end -->",
+    ].join("\n");
+    const mentions = [{ kind: "agent" as const, ref: "a-wiki", label: "Auth Architecture Audit" }];
+    const { container } = render(wrap(<UserMessageContent text={text} mentions={mentions} />));
+
+    // Zero Private-Use-Area sentinel leaks (`\uE010` / `\uE011`) anywhere in DOM
+    expect(container.innerHTML).not.toContain("\uE010");
+    expect(container.innerHTML).not.toContain("\uE011");
+
+    // Multi-line inline code stays literal <code>
+    const inlineCode = container.querySelector("code");
+    expect(inlineCode?.textContent).toContain("@a-wiki");
+    expect(inlineCode?.querySelector(".inline-material")).toBeNull();
+
+    // Collapsed envelope preserves literal `@a-wiki` instead of PUA tofu
+    const envPre = container.querySelector(".rm-envelope-body");
+    expect(envPre?.textContent).toContain("@a-wiki");
+
+    // Human callout hydrates `@a-wiki` into a real mention chip
+    const calloutChip = container.querySelector(".rm-envelope-callout-body [data-mention-token='@a-wiki']");
+    expect(calloutChip).not.toBeNull();
+  });
 });

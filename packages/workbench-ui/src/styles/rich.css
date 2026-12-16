@@ -1121,26 +1121,106 @@
   color: var(--text);
 }
 .md .md-file-ref code {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34em;
+  padding: 0.08em 0.56em 0.08em 0.46em;
+  border-radius: var(--radius-pill);
+  font-size: 0.86em;
+  font-weight: var(--weight-medium);
+  line-height: 1.42;
   color: var(--link);
-  background: color-mix(in oklab, var(--link) 9%, var(--inset));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 24%, transparent);
+  background: color-mix(in oklab, var(--link) 8%, var(--inset));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 13%, transparent);
+  vertical-align: 0.02em;
   transition:
     background var(--motion-feedback) var(--ease-standard),
-    box-shadow var(--motion-feedback) var(--ease-standard);
+    box-shadow var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+.md .md-file-ref code::before {
+  content: "";
+  display: inline-block;
+  width: 0.86em;
+  height: 0.86em;
+  flex: none;
+  opacity: 0.72;
+  background-color: currentColor;
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2.5h5l3 3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z'/%3E%3Cpath d='M9 2.5v3h3'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2.5h5l3 3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z'/%3E%3Cpath d='M9 2.5v3h3'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+:root[data-appearance="dark"] .md .md-file-ref code {
+  background: color-mix(in oklab, var(--link) 13.5%, var(--inset));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 18%, transparent);
 }
 .md .md-file-ref.is-cross-ws code {
   color: var(--brand-accent);
-  background: color-mix(in oklab, var(--brand-accent) 10%, var(--inset));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 26%, transparent);
+  background: color-mix(in oklab, var(--brand-accent) 9%, var(--inset));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 15%, transparent);
+}
+:root[data-appearance="dark"] .md .md-file-ref.is-cross-ws code {
+  background: color-mix(in oklab, var(--brand-accent) 14%, var(--inset));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 22%, transparent);
+}
+/* Markdown [label](file://...) citation pills — calm ChatGPT/Codex-inspired inline source reference */
+.md a[data-file-href]:not(.md-file-ref):not(.inline-material) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28em;
+  padding: 0.06em 0.52em 0.06em 0.44em;
+  margin-inline: 0.06em;
+  border-radius: var(--radius-pill);
+  font-size: 0.91em;
+  font-weight: var(--weight-medium);
+  line-height: 1.42;
+  color: var(--link);
+  background: color-mix(in oklab, var(--link) 8%, transparent);
+  text-decoration: none;
+  vertical-align: 0.01em;
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+.md a[data-file-href]:not(.md-file-ref):not(.inline-material)::before {
+  content: "";
+  display: inline-block;
+  width: 0.88em;
+  height: 0.88em;
+  flex: none;
+  opacity: 0.72;
+  background-color: currentColor;
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2.5h5l3 3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z'/%3E%3Cpath d='M9 2.5v3h3'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2.5h5l3 3v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z'/%3E%3Cpath d='M9 2.5v3h3'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+:root[data-appearance="dark"] .md a[data-file-href]:not(.md-file-ref):not(.inline-material) {
+  background: color-mix(in oklab, var(--link) 14%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
   .md .md-file-ref:hover code {
-    background: color-mix(in oklab, var(--link) 16%, var(--inset));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 42%, transparent);
+    background: color-mix(in oklab, var(--link) 15%, var(--inset));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 30%, transparent);
+  }
+  .md .md-file-ref:hover code::before {
+    opacity: 0.96;
   }
   .md .md-file-ref.is-cross-ws:hover code {
-    background: color-mix(in oklab, var(--brand-accent) 17%, var(--inset));
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 44%, transparent);
+    background: color-mix(in oklab, var(--brand-accent) 16%, var(--inset));
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-accent) 32%, transparent);
+  }
+  .md a[data-file-href]:not(.md-file-ref):not(.inline-material):hover {
+    background: color-mix(in oklab, var(--link) 16%, transparent);
+    text-decoration: none;
+  }
+  .md a[data-file-href]:not(.md-file-ref):not(.inline-material):hover::before {
+    opacity: 0.96;
   }
 }
 
@@ -2566,23 +2646,51 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   text-decoration: none;
 }
 .prose-u a.md-file-ref > code {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.06em 0.52em;
+  border-radius: var(--radius-pill);
+  font-size: 0.88em;
+  font-weight: var(--weight-medium);
   color: var(--link);
-  background: color-mix(in oklab, var(--link) 11%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 18%, transparent);
-  transition: background var(--motion-feedback) var(--ease-standard);
+  background: color-mix(in oklab, var(--link) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 16%, transparent);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
 }
 @media (hover: hover) and (pointer: fine) {
   .prose-u a.md-file-ref:hover > code {
-    background: color-mix(in oklab, var(--link) 17%, transparent);
+    background: color-mix(in oklab, var(--link) 16%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--link) 28%, transparent);
   }
 }
 .prose-u blockquote {
-  margin: 0;
-  padding: 5px 11px 5px 12px;
-  border-left: 2.5px solid color-mix(in oklab, var(--brand-accent) 44%, var(--border));
-  border-radius: 0 var(--radius-mark) var(--radius-mark) 0;
-  background: color-mix(in oklab, var(--text) 4.5%, transparent);
+  position: relative;
+  margin: 2px 0 4px;
+  padding: 6px 12px 6px 16px;
+  border-left: 0;
+  border-radius: var(--radius-nav);
+  background: color-mix(in oklab, var(--text) 3.8%, transparent);
   color: var(--secondary);
+  line-height: 1.56;
+}
+.prose-u blockquote::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-accent) 48%, var(--border));
+}
+.prose-u blockquote > :first-child {
+  margin-top: 0;
+}
+.prose-u blockquote > :last-child {
+  margin-bottom: 0;
 }
 .prose-u hr {
   border: 0;
@@ -3123,6 +3231,45 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   color: var(--secondary);
   flex: none;
 }
+.snippet-note-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--inset) 72%, var(--surface));
+  transition:
+    border-color var(--motion-feedback) var(--ease-standard),
+    box-shadow var(--motion-feedback) var(--ease-standard);
+}
+.snippet-note-field:focus-within {
+  border-color: var(--focus);
+  box-shadow: var(--focus-glow);
+}
+.snippet-note-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  color: var(--brand-accent);
+  white-space: nowrap;
+  flex: none;
+}
+.snippet-note-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-caption);
+  outline: none;
+}
+.snippet-note-input::placeholder {
+  color: var(--tertiary);
+}
 .snippet-panel-bar {
   display: flex;
   align-items: center;
@@ -3484,6 +3631,17 @@ body[data-img-lightbox="gallery"] .toast-host:not([data-placement="top"]) {
   .img-lb-zoom-pill {
     min-width: 44px;
     padding: 0 7px;
+  }
+}
+
+@media (pointer: coarse) {
+  .snippet-note-field {
+    min-height: 44px;
+    padding: 4px 12px;
+  }
+  .snippet-note-input {
+    height: 36px;
+    font-size: max(var(--text-control), var(--ios-input-min, 0px));
   }
 }
 

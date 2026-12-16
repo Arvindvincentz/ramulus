@@ -376,4 +376,43 @@ describe("@ramulus/core unified identifiers, sessions, URIs, and envelopes", () 
     });
     expect(parseRamulusUri("ramulus://invite")).toBeNull();
   });
+
+  it("unscopes HostDirectory JSON-tuple IDs and legacy double-encoded ramulus:// URIs cleanly", () => {
+    const scopeKey = encodeURIComponent(JSON.stringify(["h-mac-1", "ep-1", "g-device-a"]));
+    const scopedAgent = `${scopeKey}~a-k6jpms0ccypm`;
+    const scopedTerm = `${scopeKey}~term-42`;
+    const scopedBrowser = `${scopeKey}~br-9`;
+    const scopedComputer = `${scopeKey}~cs-7`;
+
+    expect(unscopeIdentifier(scopedAgent)).toBe("a-k6jpms0ccypm");
+    expect(classifyPrefixedEntityId(scopedAgent)).toEqual({
+      kind: "agent",
+      rawId: "a-k6jpms0ccypm",
+      sourceScope: scopeKey,
+    });
+
+    // formatRamulusUri never double-encodes HostDirectory scopes into URIs
+    expect(formatRamulusUri({ kind: "agent", agentId: scopedAgent })).toBe("ramulus://agent/a-k6jpms0ccypm");
+    expect(formatRamulusUri({ kind: "terminal", terminalId: scopedTerm })).toBe("ramulus://terminal/term-42");
+    expect(formatRamulusUri({ kind: "browser", sessionId: scopedBrowser })).toBe("ramulus://browser/br-9");
+    expect(formatRamulusUri({ kind: "computer", sessionId: scopedComputer })).toBe("ramulus://computer/cs-7");
+    expect(formatNativeSessionUri(`${scopeKey}~codex`, "thread_7")).toBe(
+      "ramulus://session/native/codex/thread_7?host=h-mac-1",
+    );
+
+    // parseRamulusUri rescues legacy double-encoded links produced by older clients
+    const legacyDoubleEncoded = `ramulus://agent/${encodeURIComponent(scopedAgent)}`;
+    expect(legacyDoubleEncoded).toContain("%255B");
+    expect(parseRamulusUri(legacyDoubleEncoded)).toEqual({
+      kind: "agent",
+      hostId: "h-mac-1",
+      agentId: "a-k6jpms0ccypm",
+    });
+
+    // Fallback degradation never emits raw `%5B%22...` fragments
+    const degraded = degradeRamulusMarkup(`See ${legacyDoubleEncoded}`, "plain");
+    expect(degraded).toContain("a-k6jpms0ccypm");
+    expect(degraded).not.toContain("%5B");
+    expect(degraded).not.toContain("%255B");
+  });
 });

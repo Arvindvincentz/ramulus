@@ -244,7 +244,11 @@ function usage(): string {
     "`smoke` options:",
     "  --skip-screenshots         Skip outer Ramulus Browser multi-viewport screenshot capture",
     "  --browser-smoke            Verify Dev H5 mounts in system headless Chrome/Chromium with zero page/console errors",
-    "  --keep-artifacts           Keep logs/ and artifacts/ after teardown (auto-kept when screenshots captured)",
+    "  --tablet-cdp               Run standalone headless CDP tablet geometry sweep (`accept:tablet --driver cdp`)",
+    "  --prod-h5                  Also verify built Web bundle: unpaired 401 guard, `/pair#<code>` cookie auth, reload survival",
+    "  --multi-host               Also verify isolated multi-Host + loopback Relay pairing and restart recovery",
+    "  --build                    Build `@ramulus/web` before `--prod-h5` smoke if needed",
+    "  --keep-artifacts           Keep logs/ and artifacts/ after teardown (auto-kept on failure or screenshots)",
     "",
     "`multi-host` options (escalate ONLY for T5 multi-Host / Relay / cross-Host workflows):",
     "  --peers <1-4>              Number of isolated Peer Hosts alongside primary (default: 1)",
@@ -1719,12 +1723,12 @@ async function cmdFault(parsed: ParsedFlags): Promise<void> {
   }
 }
 
-function runSelfJson<T>(args: readonly string[]): T {
+function runSelfJson<T>(args: readonly string[], timeoutMs = 120_000): T {
   const stdout = execFileSync(process.execPath, [thisScript, ...args, "--json"], {
     cwd: repoRoot,
     env: process.env,
     encoding: "utf8",
-    timeout: 60_000,
+    timeout: timeoutMs,
   });
   return JSON.parse(stdout) as T;
 }
@@ -1734,6 +1738,7 @@ interface BrowserSmokeResult {
   ok: boolean;
   browserBin: string | null;
   mounted: boolean;
+  reloadedMounted?: boolean;
   elapsedMs: number;
   exceptionCount: number;
   consoleErrorCount: number;
@@ -1797,6 +1802,7 @@ async function runHeadlessBrowserSmoke(
   targetUrl: string,
   expectedText: string,
   profileDir: string,
+  options: { verifyReload?: boolean; verifyPairedApiWorkspaceId?: string | null } = {},
 ): Promise<BrowserSmokeResult> {
   const startedAt = Date.now();
   const browserBin = findSystemChromeExecutable();
@@ -1933,28 +1939,67 @@ async function runHeadlessBrowserSmoke(
     await cdp("Log.enable");
     await cdp("Page.navigate", { url: targetUrl });
 
-    let mounted = false;
-    const deadline = Date.now() + 75_000;
-    while (Date.now() < deadline) {
-      const evalRes = await cdp("Runtime.evaluate", {
-        expression:
-          "(() => ({ rootLen: document.getElementById('root')?.innerHTML.length ?? 0, text: document.body?.innerText ?? '' }))()",
-        returnByValue: true,
-      });
-      const val = (evalRes.result as { value?: { rootLen?: number; text?: string } } | undefined)?.value;
-      if ((val?.rootLen ?? 0) > 0 && typeof val?.text === "string" && val.text.includes(expectedText)) {
-        mounted = true;
-        break;
+    const waitForMount = async (timeoutMs: number): Promise<boolean> => {
+      const deadline = Date.now() + timeoutMs;
+      const expectedWsId = options.verifyPairedApiWorkspaceId ?? null;
+      while (Date.now() < deadline) {
+        const evalRes = await cdp("Runtime.evaluate", {
+          expression: expectedWsId
+            ? `(async () => {
+                if (location.pathname.startsWith('/pair')) return { ok: false };
+                const rootLen = document.getElementById('root')?.innerHTML.length ?? 0;
+                if (rootLen <= 0) return { ok: false };
+                try {
+                  const res = await fetch('/api/snapshot', { credentials: 'include' });
+                  if (!res.ok) return { ok: false, status: res.status };
+                  const body = await res.json();
+                  const ws = Array.isArray(body?.workspaces) ? body.workspaces : [];
+                  return { ok: ws.some((w) => w && w.id === ${JSON.stringify(expectedWsId)}) };
+                } catch {
+                  return { ok: false };
+                }
+              })()`
+            : `(() => {
+                const rootLen = document.getElementById('root')?.innerHTML.length ?? 0;
+                const text = document.body?.innerText ?? '';
+                return { ok: rootLen > 0 && text.includes(${JSON.stringify(expectedText)}) };
+              })()`,
+          returnByValue: true,
+          awaitPromise: true,
+        });
+        const val = (evalRes.result as { value?: { ok?: boolean } } | undefined)?.value;
+        if (val?.ok) {
+          return true;
+        }
+        await delay(250);
       }
-      await delay(250);
-    }
+      return false;
+    };
+
+    const mounted = await waitForMount(75_000);
     if (mounted) await delay(500);
+
+    let reloadedMounted: boolean | undefined;
+    if (options.verifyReload && mounted) {
+      // Navigate to the bare origin (clearing any `/pair#<code>` fragment) and reload to prove cookie auth persists.
+      const bareOrigin = `${new URL(targetUrl).origin}/`;
+      await cdp("Page.navigate", { url: bareOrigin });
+      await delay(300);
+      await cdp("Page.reload", { ignoreCache: false });
+      reloadedMounted = await waitForMount(30_000);
+      if (reloadedMounted) await delay(300);
+    }
 
     return {
       status: "passed",
-      ok: mounted && exceptions.length === 0 && consoleErrors.length === 0,
+      ok:
+        mounted &&
+        (options.verifyReload ? Boolean(reloadedMounted) : true) &&
+        exceptions.length === 0 &&
+        consoleErrors.length === 0,
       browserBin,
       mounted,
+      ...(options.verifyReload ? { reloadedMounted: Boolean(reloadedMounted) } : {}),
       elapsedMs: Date.now() - startedAt,
       exceptionCount: exceptions.length,
       consoleErrorCount: consoleErrors.length,
@@ -1979,12 +2024,178 @@ async function runHeadlessBrowserSmoke(
   }
 }
 
+async function runProdH5Smoke(
+  baseRoot: string,
+  name: string,
+  autoBuild: boolean,
+): Promise<{
+  status: "passed" | "skipped";
+  ok: boolean;
+  unpairedStatus: number;
+  browser: BrowserSmokeResult;
+  logsDir: string | null;
+}> {
+  const prodName = sanitizeName(`${name}-prod`);
+  const started = runSelfJson<AcceptEnvState & { ok: boolean }>(
+    [
+      "up",
+      "--name",
+      prodName,
+      "--root",
+      baseRoot,
+      "--mode",
+      "prod-h5",
+      "--seed",
+      "workspace",
+      "--ttl",
+      "10m",
+      ...(autoBuild ? ["--build"] : []),
+    ],
+    autoBuild ? 240_000 : 120_000,
+  );
+  let keep = false;
+  try {
+    if (!started.ok || !started.pairUrl) {
+      throw new Error("Prod H5 smoke failed to start isolated prod-h5 Host or issue pairUrl");
+    }
+    const unpairedStatus = await probeHttpStatus(`${started.hostUrl}/api/snapshot`);
+    const browser = await runHeadlessBrowserSmoke(
+      started.pairUrl,
+      `accept-${prodName}`,
+      join(started.tmpDir, "chrome-prod-smoke"),
+      { verifyReload: true, verifyPairedApiWorkspaceId: started.workspaceId },
+    );
+    const ok = unpairedStatus === 401 && browser.ok;
+    if (!ok) keep = true;
+    runSelfJson(["down", "--name", prodName, "--root", baseRoot, ...(keep ? ["--keep-artifacts"] : [])]);
+    return { status: "passed", ok, unpairedStatus, browser, logsDir: keep ? started.logsDir : null };
+  } catch (err) {
+    spawnSync(
+      process.execPath,
+      [thisScript, "down", "--name", prodName, "--root", baseRoot, "--keep-artifacts", "--json"],
+      {
+        cwd: repoRoot,
+        stdio: "ignore",
+      },
+    );
+    throw err;
+  }
+}
+
+async function runMultiHostSmoke(
+  baseRoot: string,
+  name: string,
+): Promise<{
+  status: "passed" | "skipped";
+  ok: boolean;
+  peerCount: number;
+  peerWorkspaceOk: boolean;
+  relayRestartOk: boolean;
+  peerRestartOk: boolean;
+  logsDir: string | null;
+}> {
+  const mhName = sanitizeName(`${name}-mh`);
+  const started = runSelfJson<AcceptEnvState & { ok: boolean }>([
+    "up",
+    "--name",
+    mhName,
+    "--root",
+    baseRoot,
+    "--mode",
+    "multi-host",
+    "--peers",
+    "1",
+    "--relay",
+    "--no-web",
+    "--seed",
+    "workspace",
+    "--ttl",
+    "10m",
+  ]);
+  let keep = false;
+  try {
+    if (!started.ok || !started.relay || started.peers.length === 0) {
+      throw new Error("Multi-host smoke failed to boot isolated primary + peer-1 + relay");
+    }
+    const peer = started.peers[0];
+    if (!peer) throw new Error("Missing peer-1 state in multi-host smoke");
+
+    const peersRes = runInnerCliJson<{ ok: boolean; data?: Array<{ hostId?: string; id?: string }> }>(
+      { homeDir: started.homeDir, hostUrl: started.hostUrl, tmpDir: started.tmpDir },
+      ["host", "peer", "list"],
+    );
+    const peerList = Array.isArray(peersRes.data) ? peersRes.data : [];
+    const peerWsBefore = runInnerCliJson<{ ok: boolean; data?: Array<{ id: string }> }>(
+      { homeDir: peer.homeDir, hostUrl: peer.hostUrl, tmpDir: started.tmpDir },
+      ["workspace", "list"],
+    );
+    const peerWorkspaceBeforeOk =
+      peerWsBefore.ok && Array.isArray(peerWsBefore.data) && peerWsBefore.data.some((w) => w.id === peer.workspaceId);
+
+    const relayRestart = runSelfJson<{ ok: boolean; previousPid: number; pid: number }>([
+      "restart-host",
+      "--name",
+      mhName,
+      "--root",
+      baseRoot,
+      "--target",
+      "relay",
+    ]);
+    const peerRestart = runSelfJson<{ ok: boolean; previousPid: number; pid: number }>([
+      "restart-host",
+      "--name",
+      mhName,
+      "--root",
+      baseRoot,
+      "--target",
+      "peer-1",
+    ]);
+
+    const peerWsAfter = runInnerCliJson<{ ok: boolean; data?: Array<{ id: string }> }>(
+      { homeDir: peer.homeDir, hostUrl: peer.hostUrl, tmpDir: started.tmpDir },
+      ["workspace", "list"],
+    );
+    const peerWorkspaceAfterOk =
+      peerWsAfter.ok && Array.isArray(peerWsAfter.data) && peerWsAfter.data.some((w) => w.id === peer.workspaceId);
+
+    const relayRestartOk = relayRestart.ok && relayRestart.pid !== relayRestart.previousPid;
+    const peerRestartOk = peerRestart.ok && peerRestart.pid !== peerRestart.previousPid && peerWorkspaceAfterOk;
+    const ok = peerList.length >= 1 && peerWorkspaceBeforeOk && relayRestartOk && peerRestartOk;
+    if (!ok) keep = true;
+
+    runSelfJson(["down", "--name", mhName, "--root", baseRoot, ...(keep ? ["--keep-artifacts"] : [])]);
+    return {
+      status: "passed",
+      ok,
+      peerCount: peerList.length,
+      peerWorkspaceOk: peerWorkspaceBeforeOk && peerWorkspaceAfterOk,
+      relayRestartOk,
+      peerRestartOk,
+      logsDir: keep ? started.logsDir : null,
+    };
+  } catch (err) {
+    spawnSync(
+      process.execPath,
+      [thisScript, "down", "--name", mhName, "--root", baseRoot, "--keep-artifacts", "--json"],
+      {
+        cwd: repoRoot,
+        stdio: "ignore",
+      },
+    );
+    throw err;
+  }
+}
+
 async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
   const json = boolFlag(parsed.flags, "json");
   const baseRoot = resolveBaseRoot(strFlag(parsed.flags, "root"));
   const name = sanitizeName(strFlag(parsed.flags, "name") ?? `smoke-${Date.now().toString(36)}`);
   const skipScreenshots = boolFlag(parsed.flags, "skip-screenshots");
   const browserSmokeEnabled = boolFlag(parsed.flags, "browser-smoke");
+  const tabletCdpEnabled = boolFlag(parsed.flags, "tablet-cdp");
+  const prodH5Enabled = boolFlag(parsed.flags, "prod-h5");
+  const multiHostEnabled = boolFlag(parsed.flags, "multi-host");
+  const autoBuild = boolFlag(parsed.flags, "build");
   const explicitKeep = boolFlag(parsed.flags, "keep-artifacts");
   const outerCliBin = process.env.RAMULUS_CLI_BIN?.trim() || null;
 
@@ -2062,6 +2273,56 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
         `accept-${name}`,
         join(started.tmpDir, "chrome-smoke-profile"),
       );
+    }
+
+    // 5b. Optional standalone headless CDP tablet geometry sweep against the live Dev H5
+    let tabletCdp: {
+      status: "passed" | "skipped";
+      ok: boolean;
+      passedCount: number;
+      failedCount: number;
+      error?: string;
+    } = { status: "skipped", ok: true, passedCount: 0, failedCount: 0 };
+    if (tabletCdpEnabled) {
+      const tabletArgs = [
+        resolve(repoRoot, "scripts/accept-tablet.ts"),
+        "--url",
+        started.webUrl,
+        "--out",
+        join(started.artifactsDir, "tablet-shots"),
+        "--driver",
+        "cdp",
+        "--json",
+        ...(skipScreenshots ? ["--skip-screenshots"] : []),
+      ];
+      const tabletRes = spawnSync(process.execPath, tabletArgs, {
+        cwd: repoRoot,
+        env: process.env,
+        encoding: "utf8",
+        timeout: 120_000,
+      });
+      try {
+        const parsedTablet = JSON.parse(tabletRes.stdout || "{}") as {
+          ok?: boolean;
+          passedCount?: number;
+          failedCount?: number;
+        };
+        tabletCdp = {
+          status: "passed",
+          ok: tabletRes.status === 0 && Boolean(parsedTablet.ok),
+          passedCount: parsedTablet.passedCount ?? 0,
+          failedCount: parsedTablet.failedCount ?? 0,
+          ...(tabletRes.status !== 0 ? { error: (tabletRes.stderr || tabletRes.stdout).trim().slice(-600) } : {}),
+        };
+      } catch {
+        tabletCdp = {
+          status: "passed",
+          ok: false,
+          passedCount: 0,
+          failedCount: 1,
+          error: (tabletRes.stderr || tabletRes.stdout || `exit=${tabletRes.status}`).trim().slice(-600),
+        };
+      }
     }
 
     // 6. Optional outer Ramulus Browser multi-viewport visual sweep
@@ -2178,27 +2439,41 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
         pid: restarted.pid,
       },
       browserSmoke,
+      tabletCdp,
       visualMatrix: {
         status: visualStatus,
         ok: visualStatus === "skipped" || consoleErrorCount === 0,
         consoleErrorCount,
         screenshotCount: screenshots.length,
       },
+      prodH5: { status: "skipped" as "passed" | "skipped", ok: true } as Record<string, unknown>,
+      multiHost: { status: "skipped" as "passed" | "skipped", ok: true } as Record<string, unknown>,
     };
-    const allOk =
+
+    const devOk =
       checks.innerCli.ok &&
       checks.wsProxy.ok &&
       checks.faultInjection.ok &&
       checks.restartPersistence.ok &&
       checks.browserSmoke.ok &&
+      checks.tabletCdp.ok &&
       checks.visualMatrix.ok;
 
-    const keepArtifacts = explicitKeep || screenshots.length > 0;
+    const keepArtifacts = explicitKeep || screenshots.length > 0 || !devOk;
     if (browserSessionName && outerCliBin) {
       spawnSync(outerCliBin, ["browser", "close", browserSessionName, "--json"], { stdio: "ignore", timeout: 10_000 });
       browserSessionName = null;
     }
     runSelfJson(["down", "--name", name, "--root", baseRoot, ...(keepArtifacts ? ["--keep-artifacts"] : [])]);
+
+    if (prodH5Enabled) {
+      checks.prodH5 = await runProdH5Smoke(baseRoot, name, autoBuild);
+    }
+    if (multiHostEnabled) {
+      checks.multiHost = await runMultiHostSmoke(baseRoot, name);
+    }
+
+    const allOk = devOk && Boolean(checks.prodH5.ok) && Boolean(checks.multiHost.ok);
 
     const summary = {
       ok: allOk,
@@ -2207,6 +2482,7 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
       checks,
       screenshots,
       artifactsDir: keepArtifacts ? started.artifactsDir : null,
+      logsDir: keepArtifacts ? started.logsDir : null,
     };
     if (json) {
       process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
@@ -2224,18 +2500,30 @@ async function cmdSmoke(parsed: ParsedFlags): Promise<void> {
         `  browserSmoke:       ${browserSmoke.status} (mounted=${browserSmoke.mounted}, exceptions=${browserSmoke.exceptionCount}, consoleErrors=${browserSmoke.consoleErrorCount}, ${browserSmoke.elapsedMs}ms)`,
       );
       console.log(
+        `  tabletCdp:          ${tabletCdp.status} (${tabletCdp.passedCount} passed, ${tabletCdp.failedCount} failed)`,
+      );
+      console.log(
         `  visualMatrix:       ${visualStatus} (${screenshots.length} shots, consoleErrors=${consoleErrorCount})`,
       );
+      console.log(`  prodH5:             ${String(checks.prodH5.status)} (ok=${String(checks.prodH5.ok)})`);
+      console.log(`  multiHost:          ${String(checks.multiHost.status)} (ok=${String(checks.multiHost.ok)})`);
+      if (!allOk && summary.logsDir) {
+        console.log(`  logsDir:            ${summary.logsDir}`);
+      }
     }
     if (!allOk) process.exit(1);
   } catch (error) {
     if (browserSessionName && outerCliBin) {
       spawnSync(outerCliBin, ["browser", "close", browserSessionName, "--json"], { stdio: "ignore", timeout: 10_000 });
     }
-    spawnSync(process.execPath, [thisScript, "down", "--name", name, "--root", baseRoot, "--json"], {
-      cwd: repoRoot,
-      stdio: "ignore",
-    });
+    spawnSync(
+      process.execPath,
+      [thisScript, "down", "--name", name, "--root", baseRoot, "--keep-artifacts", "--json"],
+      {
+        cwd: repoRoot,
+        stdio: "ignore",
+      },
+    );
     throw error;
   }
 }

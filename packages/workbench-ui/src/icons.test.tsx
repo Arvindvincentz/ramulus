@@ -4,7 +4,8 @@ import type { AgentState } from "@ramulus/core";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ICON_PATHS, type IconName } from "./icon-paths.ts";
-import { Glyph, Icon, SafeFavicon } from "./icons.tsx";
+import { FileIcon, Glyph, Icon, SafeFavicon } from "./icons.tsx";
+import { InlineTokenIcon } from "./workbench/inline-token-icons.tsx";
 
 afterEach(cleanup);
 
@@ -192,5 +193,44 @@ describe("Icon system & semantic anatomy", () => {
     rerender(<SafeFavicon src="https://working.example/favicon.ico" size={14} />);
     const img2 = container.querySelector("img");
     expect(img2?.getAttribute("src")).toBe("https://working.example/favicon.ico");
+  });
+
+  it("preserves circle stroke attributes on InlineTokenIcon and tags FileIcon assets for universal dark/light switching", () => {
+    for (const kind of ["goal", "question", "plan"] as const) {
+      const { container, unmount } = render(<InlineTokenIcon kind={kind} />);
+      const strokedCircle = container.querySelector("circle[stroke='currentColor']");
+      expect(strokedCircle, `missing stroked circle on InlineTokenIcon(${kind})`).not.toBeNull();
+      expect(strokedCircle?.getAttribute("stroke-width")).toBeTruthy();
+      unmount();
+    }
+
+    const { container: tomlBox, unmount: unmountToml } = render(<FileIcon name="Cargo.toml" />);
+    expect(tomlBox.querySelector("img.rm-ficon.dk")).not.toBeNull();
+    expect(tomlBox.querySelector("img.rm-ficon.lt")).not.toBeNull();
+    unmountToml();
+
+    for (const name of [
+      "copyPath",
+      "copyFullPath",
+      "copyContext",
+      "copyId",
+      "duplicate",
+      "paste",
+      "quote",
+      "annotate",
+      "fork",
+      "newChat",
+      "revealFolder",
+      "redo",
+      "rotateCcw",
+      "closeOthers",
+      "formatCode",
+      "minifyCode",
+      "zoom",
+    ] as const) {
+      const { container, unmount } = render(<Icon name={name} cls="sm" />);
+      expect(container.querySelector(`svg[data-ic="${name}"]`), `missing icon ${name}`).not.toBeNull();
+      unmount();
+    }
   });
 });

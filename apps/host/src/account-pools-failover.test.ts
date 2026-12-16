@@ -80,7 +80,16 @@ async function startPoolFixture(opts: { executor?: string; home?: string } = {})
   };
   const wsId = host.repo.workspaces()[0]?.id;
   if (!wsId) throw new Error("Missing workspace");
-  return { home, host, adapter, origin, client: opClient, wsId, closeHost, closeServer };
+  async function bindDefaultPool(poolId: string) {
+    await opClient.bindings.upsert({
+      executor,
+      scope: { kind: "executor_default" },
+      target: { kind: "account_pool", poolId },
+    });
+    // A default binding change invalidates readiness and starts a background probe.
+    await waitUntil(() => host.executors.info(executor)?.readiness.status === "ready", 4000, "pool executor ready");
+  }
+  return { home, host, adapter, origin, client: opClient, wsId, closeHost, closeServer, bindDefaultPool };
 }
 
 function finishTurn(session: ReturnType<typeof createControlledAdapter>["sessions"][number], text: string) {
@@ -198,11 +207,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
         { target: { kind: "isolated_profile", profileId: profB.id }, enabled: true, priority: 1, label: "Codex B" },
       ],
     });
-    await h.client.bindings.upsert({
-      executor: "codex",
-      scope: { kind: "executor_default" },
-      target: { kind: "account_pool", poolId: pool.id },
-    });
+    await h.bindDefaultPool(pool.id);
 
     // Turn 1 pins sticky lease to Codex A
     const created = await h.client.command("agent.create", {
@@ -215,6 +220,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
       text: "Hello first turn",
       mentions: [],
     });
+    expect(created.status, created.error?.message).toBe("accepted");
     const agentId = created.result?.agentId;
     if (!agentId) throw new Error("Missing agentId");
     const s1 = await h.adapter.waitForSend(1, 1);
@@ -304,11 +310,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
         },
       ],
     });
-    await h.client.bindings.upsert({
-      executor: "codex",
-      scope: { kind: "executor_default" },
-      target: { kind: "account_pool", poolId: pool.id },
-    });
+    await h.bindDefaultPool(pool.id);
 
     const created = await h.client.command("agent.create", {
       workspaceId: h.wsId,
@@ -320,6 +322,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
       text: "Refactor config and run tests",
       mentions: [],
     });
+    expect(created.status, created.error?.message).toBe("accepted");
     const agentId = created.result?.agentId ?? "";
     const s1 = await h.adapter.waitForSend(1, 1);
 
@@ -618,11 +621,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
         { target: { kind: "isolated_profile", profileId: prof.id }, enabled: true, priority: 0, label: "Claude Main" },
       ],
     });
-    await h.client.bindings.upsert({
-      executor: "claude",
-      scope: { kind: "executor_default" },
-      target: { kind: "account_pool", poolId: pool.id },
-    });
+    await h.bindDefaultPool(pool.id);
 
     const created = await h.client.command("agent.create", {
       workspaceId: h.wsId,
@@ -634,6 +633,7 @@ describe("Account Pools, Sticky Leases, Auto-Failover, Context Handoff, and Secu
       text: "Run Claude turn",
       mentions: [],
     });
+    expect(created.status, created.error?.message).toBe("accepted");
     const agentId = created.result?.agentId ?? "";
     const s1 = await h.adapter.waitForSend(1, 1);
     s1.emit({

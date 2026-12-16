@@ -4952,6 +4952,67 @@
   min-height: 36px;
 }
 
+/* Mobile active voice dictation: transform the composer cleanly into a calm, dedicated
+   single-capsule acoustic surface without the redundant bottom toolbar or competing Stop button. */
+.app[data-tier="mobile"]
+  .composer:is([data-voice-phase="starting"], [data-voice-phase="listening"], [data-voice-phase="transcribing"]):not(
+    [data-has-draft="true"],
+    [data-has-materials="true"]
+  ) {
+  margin-inline: 8px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+}
+
+.app[data-tier="mobile"]
+  .composer:is([data-voice-phase="starting"], [data-voice-phase="listening"], [data-voice-phase="transcribing"]):is(
+    [data-has-draft="true"],
+    [data-has-materials="true"],
+    :has(.voice-dock-caption)
+  ) {
+  margin-inline: 4px;
+  padding: 10px 9px 8px;
+  border-radius: var(--radius-composer);
+}
+
+.app[data-tier="mobile"]
+  .composer:is([data-voice-phase="starting"], [data-voice-phase="listening"], [data-voice-phase="transcribing"])
+  > .cbar {
+  display: none;
+}
+
+.app[data-tier="mobile"]
+  .composer:is([data-voice-phase="starting"], [data-voice-phase="listening"], [data-voice-phase="transcribing"]):not(
+    [data-has-draft="true"]
+  )
+  > :is(.composer-editor-wrap, textarea) {
+  display: none;
+}
+
+.app[data-tier="mobile"]
+  .composer:is([data-voice-phase="listening"], [data-voice-phase="transcribing"])[data-has-draft="true"]
+  > .composer-editor-wrap {
+  margin-bottom: 8px;
+  padding-inline: 4px;
+  max-height: 76px;
+  overflow: auto;
+  opacity: 0.84;
+}
+
+.app[data-tier="mobile"] .composer[data-voice-phase] > .composer-voice-status.voice-dock {
+  margin: 0;
+}
+
+.app[data-tier="mobile"]
+  .composer:is([data-voice-phase="starting"], [data-voice-phase="listening"], [data-voice-phase="transcribing"]):not(
+    [data-has-draft="true"],
+    [data-has-materials="true"],
+    :has(.voice-dock-caption)
+  )
+  > .composer-voice-status.voice-dock.is-mobile-stage {
+  border-color: transparent;
+}
+
 .app[data-tier="mobile"] .composer .cbar > .l {
   padding-right: 16px;
   -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 22px), transparent 100%);
@@ -5677,7 +5738,7 @@
 }
 
 .mob-sess-dot[data-tone="acting"] {
-  background: var(--brand-accent);
+  background: var(--status-live);
 }
 
 .mob-sess-dot[data-tone="attention"] {

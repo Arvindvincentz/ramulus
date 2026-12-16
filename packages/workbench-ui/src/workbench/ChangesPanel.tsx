@@ -35,11 +35,13 @@ import { useTouchDragLongPress } from "../shell/touch-drag.ts";
 import { useUi } from "../state/ui-store.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { EmptyState } from "../ui/EmptyState.tsx";
-import { foldSubmenu, type MenuItem } from "../ui/overlays.tsx";
+import { hoverCard, useHoverCard } from "../ui/HoverCard.tsx";
+import type { MenuItem } from "../ui/overlays.tsx";
 import { PullToRefresh } from "../ui/PullToRefresh.tsx";
 import { ReloadButton, useReloadFeedback } from "../ui/ReloadButton.tsx";
 import { useSlidingThumb } from "../ui/use-sliding-thumb.ts";
 import { openAgentDraftWithContext, writeClipboardText } from "./actions.tsx";
+import { ChangeFileHoverPeek, CommitHoverPeek } from "./HoverPeeks.tsx";
 import { InspectorLoading } from "./InspectorLoading.tsx";
 import { commitDiffKey, diffKey, diffTarget, fileKey } from "./keys.ts";
 import {
@@ -50,6 +52,13 @@ import {
 } from "./model/file-preload.ts";
 import { notifyWorkspaceFilesChanged } from "./model/file-sessions.ts";
 import { fileMentionToken } from "./model/mentions.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaFile,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./rich/media-actions.ts";
 
 const panelTabs = ["changes", "commits"] as const;
 type PanelTab = (typeof panelTabs)[number];
@@ -840,26 +849,15 @@ export const ChangesPanel = memo(function ChangesPanel({
           icon: "compare",
           run: () => openDiff(key),
         },
-        ...foldSubmenu(t("shell.menu.splitOpen"), "splitR", [
-          ...(splitCap.allowRow
-            ? [
-                {
-                  label: t("shell.openRight"),
-                  icon: "splitR" as const,
-                  run: () => openDiff(key, "right"),
-                },
-              ]
-            : []),
-          ...(splitCap.allowCol
-            ? [
-                {
-                  label: t("shell.openBelow"),
-                  icon: "splitD" as const,
-                  run: () => openDiff(key, "down"),
-                },
-              ]
-            : []),
-        ]),
+        ...(splitCap.mode !== "single"
+          ? [
+              {
+                label: splitCap.allowRow ? t("agent.openBeside") : t("shell.openBelow"),
+                icon: (splitCap.allowRow ? "splitR" : "splitD") as "splitR" | "splitD",
+                run: () => openDiff(key, splitCap.allowRow ? "right" : "down"),
+              },
+            ]
+          : []),
         {
           label: t("changes.openFile"),
           icon: "file",
@@ -904,39 +902,106 @@ export const ChangesPanel = memo(function ChangesPanel({
       }
       items.push(
         { sep: true },
-        ...foldSubmenu(t("file.menu.copyPath"), "copy", [
-          {
-            label: t("file.copyPath"),
-            icon: "copy",
-            run: () =>
-              void writeClipboardText(file.path).then((ok) => {
-                if (ok) {
-                  triggerHaptic(api.platform, api.ui, "light");
-                  api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-                } else {
-                  api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-                }
-              }),
-          },
-          {
-            label: t("file.copyFullPath"),
-            icon: "copy",
-            run: () =>
-              void writeClipboardText(fullPath).then((ok) => {
-                if (ok) {
-                  triggerHaptic(api.platform, api.ui, "light");
-                  api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
-                } else {
-                  api.overlays.toast(t("common.copyFailed"), { kind: "err" });
-                }
-              }),
-          },
-        ]),
+        {
+          label: t("file.copyPath"),
+          icon: "copyPath",
+          run: () =>
+            void writeClipboardText(file.path).then((ok) => {
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
+              } else {
+                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
+              }
+            }),
+        },
+        {
+          label: t("file.copyFullPath"),
+          icon: "copyFullPath",
+          run: () =>
+            void writeClipboardText(fullPath).then((ok) => {
+              if (ok) {
+                triggerHaptic(api.platform, api.ui, "light");
+                api.overlays.toast(t("ws.pathCopied"), { kind: "ok" });
+              } else {
+                api.overlays.toast(t("common.copyFailed"), { kind: "err" });
+              }
+            }),
+        },
       );
+      if (file.status !== "D") {
+        const fileName = file.path.split("/").pop() || file.path;
+        const localFilePath = resolveLocalWorkspaceFilePath(host, ws, file.path);
+        const createTicket = host.client.createFileStreamTicket;
+        const loadStreamUrl =
+          typeof createTicket === "function"
+            ? () =>
+                createTicket(ws, file.path, { download: true })
+                  .then((ticket) => ticket?.url ?? null)
+                  .catch(() => null)
+            : undefined;
+        const loadBlob = async (): Promise<Blob | null> => {
+          try {
+            return await host.client.readFilePreview(ws, file.path, undefined, undefined, { allowLarge: true });
+          } catch {
+            const content = await host.client.readFile(ws, file.path);
+            if (content.text !== null) return new Blob([content.text], { type: "text/plain;charset=utf-8" });
+            return null;
+          }
+        };
+        if (canCopyFileNatively(api.platform)) {
+          items.push({
+            label: t("media.copyFile"),
+            icon: "copy",
+            run: () =>
+              void copyMediaFile({
+                filename: fileName,
+                localPath: localFilePath,
+                loadStreamUrl,
+                loadBlob,
+                platform: api.platform,
+                overlays: api.overlays,
+                t,
+              }),
+          });
+        }
+        items.push({
+          label: t("preview.download"),
+          icon: "download",
+          run: () =>
+            void saveMediaFile({
+              filename: fileName,
+              mode: "downloads",
+              localPath: localFilePath,
+              loadStreamUrl,
+              loadBlob,
+              platform: api.platform,
+              overlays: api.overlays,
+              t,
+            }),
+        });
+        if (canSaveAsNatively(api.platform)) {
+          items.push({
+            label: t("media.saveAs"),
+            icon: "download",
+            run: () =>
+              void saveMediaFile({
+                filename: fileName,
+                mode: "save-as",
+                localPath: localFilePath,
+                loadStreamUrl,
+                loadBlob,
+                platform: api.platform,
+                overlays: api.overlays,
+                t,
+              }),
+          });
+        }
+      }
       if (reveal) {
         items.push({
           label: t("ws.reveal"),
-          icon: "folder",
+          icon: "revealFolder",
           disabled: file.status === "D",
           run: () => reveal(fullPath),
         });
@@ -950,16 +1015,18 @@ export const ChangesPanel = memo(function ChangesPanel({
       canWrite,
       confirmDiscardFile,
       giveFileToAgent,
+      host,
       openCurrentFile,
       openDiff,
       reveal,
-      splitCap.allowCol,
       splitCap.allowRow,
+      splitCap.mode,
       stagePaths,
       t,
       unstagePaths,
       workspace.archived,
       workspace.path,
+      ws,
     ],
   );
 
@@ -1828,7 +1895,6 @@ const ChangeFileRow = memo(function ChangeFileRow({
       className={`row frow cfile is-file${menuOpen ? " menu-open" : ""}${busy ? " is-busy" : ""}`}
       aria-selected={selected}
       aria-label={description}
-      data-tip={description}
       draggable
       onDragStart={(event) => {
         event.dataTransfer.setData(TAB_DRAG_TYPE, rowKey);
@@ -1841,10 +1907,37 @@ const ChangeFileRow = memo(function ChangeFileRow({
           hoverTimerRef.current = null;
           prefetchWorkspaceDiff(api.host, rowWsId, file.primary.area, file.path, { priority: "hover" });
         }, HOVER_PREFETCH_DELAY_MS);
+        const anchor = event.currentTarget;
+        hoverCard.schedule({
+          key: `chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`,
+          anchor,
+          side: "left",
+          size: "wide",
+          ariaLabel: file.path,
+          openDelayMs: 380,
+          render: (ctx) => (
+            <ChangeFileHoverPeek
+              wsId={rowWsId}
+              path={file.path}
+              area={file.primary.area}
+              statusLabel={statusLabel}
+              additions={file.additions}
+              deletions={file.deletions}
+              onOpenDiff={() => onOpen(rowKey)}
+              ctx={ctx}
+            />
+          ),
+        });
       }}
-      onPointerLeave={cancelHoverPrefetch}
+      onPointerLeave={(event) => {
+        cancelHoverPrefetch();
+        if (event.pointerType !== "touch") {
+          hoverCard.scheduleClose(`chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`);
+        }
+      }}
       onPointerDown={(event) => {
         if ((event.target as Element | null)?.closest(".frow-acts, .cfile-sel")) return;
+        hoverCard.close(`chg-file-peek:${rowWsId}:${file.primary.area}:${file.path}`);
         if (event.button === 0) {
           cancelHoverPrefetch();
           prefetchWorkspaceDiff(api.host, rowWsId, file.primary.area, file.path, { priority: "commit" });
@@ -2178,6 +2271,24 @@ const CommitListRow = memo(function CommitListRow({
     });
   }, [api.overlays, api.platform, api.ui, commit.hash, t]);
 
+  const { triggerProps: commitHoverProps } = useHoverCard({
+    key: `commit-peek:${ws}:${commit.hash}`,
+    disabled: expanded,
+    side: "left",
+    size: "default",
+    ariaLabel: commit.subject,
+    openDelayMs: 380,
+    render: (ctx) => (
+      <CommitHoverPeek
+        wsId={ws}
+        commit={commit}
+        onOpenFileDiff={(filePath) => onOpenFileDiff(commitDiffKey(ws, commit.hash, filePath))}
+        onCopyHash={copyHash}
+        ctx={ctx}
+      />
+    ),
+  });
+
   return (
     <li className={`ccomm-item${expanded ? " is-open" : ""}`}>
       <button
@@ -2188,6 +2299,7 @@ const CommitListRow = memo(function CommitListRow({
           triggerHaptic(api.platform, api.ui, "selection");
           onToggle(commit.hash);
         }}
+        {...commitHoverProps}
       >
         <span className="tw" data-open={String(expanded)} aria-hidden="true">
           <Icon name="chev" />

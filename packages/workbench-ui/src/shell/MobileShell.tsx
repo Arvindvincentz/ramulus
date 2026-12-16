@@ -2628,21 +2628,12 @@ function MobileWorkbenchHub({ peeking = false }: { peeking?: boolean }) {
 
   const { allCount, byStatus } = useMemo(() => {
     const byStatus: Record<Exclude<StatusFilter, "all">, Agent[]> = { needs: [], progress: [], done: [] };
-    let allCount = 0;
-    const visit = (agent: Agent) => {
-      allCount++;
+    for (const agent of displayRootAgents) {
       const filter = agentStatusFilter(agent);
       if (filter) byStatus[filter].push(agent);
-      for (const child of visibleKids(idx, agent.id, showArchived)) visit(child);
-    };
-    for (const agent of rootAgents) visit(agent);
-    if (sort !== "manual") {
-      for (const list of Object.values(byStatus)) {
-        list.sort((a, b) => compareAgents(a, b, sort, undefined, recentTimestamps));
-      }
     }
-    return { allCount, byStatus };
-  }, [idx, rootAgents, showArchived, sort, recentTimestamps]);
+    return { allCount: displayRootAgents.length, byStatus };
+  }, [displayRootAgents]);
 
   const visible = status === "all" ? displayRootAgents : byStatus[status];
 

@@ -814,6 +814,18 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
     }
   };
 
+  let guideState: {
+    active: boolean;
+    pane: SystemPermissionId | null;
+    phase: "idle" | "waiting_settings" | "ready" | "dragging" | "dropped" | "granted";
+    queue: SystemPermissionId[];
+  } = { active: false, pane: null, phase: "idle", queue: [] };
+  const guideListeners = new Set<(state: typeof guideState) => void>();
+  const emitGuide = () => {
+    const snap = { ...guideState, queue: [...guideState.queue] };
+    for (const fn of guideListeners) fn(snap);
+  };
+
   return {
     async inspect() {
       return {
@@ -838,11 +850,21 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
           currentAppVersion: "0.1.1",
           lostAfterUpdate: [...lostAfterUpdate],
         },
+        dragTarget: {
+          bundleName: "Ramulus.app",
+          isPackaged: true,
+          hasNativeGuide: true,
+          supportedPermissions: ["accessibility", "screen_recording", "full_disk_access"],
+        },
       };
     },
     async request(id) {
       if (id === "microphone" || id === "camera" || id === "accessibility" || id === "screen_recording") {
         setStatus(id, "granted", id === "screen_recording" ? "restart_required" : null);
+        return { id, action: "request", triggered: true, status: "granted", message: null };
+      }
+      if (id === "full_disk_access") {
+        setStatus(id, "granted", "app_granted");
         return { id, action: "request", triggered: true, status: "granted", message: null };
       }
       if (id === "automation") {
@@ -863,6 +885,28 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
     async openSettings() {
       return true;
     },
+    async openDragGuide(opts) {
+      guideState = {
+        active: true,
+        pane: opts.pane,
+        phase: "ready",
+        queue: [...(opts.queue ?? [opts.pane])],
+      };
+      emitGuide();
+      return true;
+    },
+    async closeDragGuide() {
+      guideState = { active: false, pane: null, phase: "idle", queue: [] };
+      emitGuide();
+      return true;
+    },
+    async getDragGuideState() {
+      return { ...guideState, queue: [...guideState.queue] };
+    },
+    onDragGuideChange(listener) {
+      guideListeners.add(listener);
+      return () => guideListeners.delete(listener);
+    },
     async testLocalNetwork(target) {
       const clean = target?.trim() || "mDNS (224.0.0.251:5353)";
       if (clean.includes("127.0.0.1") || clean.includes("localhost")) {
@@ -882,6 +926,9 @@ const createFixtureSystemPermissions = (): WorkbenchSystemPermissionsAdapter => 
       return res;
     },
     async relaunchApp() {
+      return true;
+    },
+    async revealAppBundle() {
       return true;
     },
   };

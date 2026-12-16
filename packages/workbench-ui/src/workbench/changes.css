@@ -447,38 +447,6 @@
   padding: 8px 4px 4px;
 }
 
-/* Status pills */
-.fs {
-  display: grid;
-  place-items: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  font: 600 var(--text-micro) / 1 var(--font-mono);
-  flex: none;
-}
-
-.fs:is(.M, .T, .U) {
-  color: var(--status-attention);
-  background: color-mix(in oklab, var(--status-attention) 14%, transparent);
-}
-
-.fs.A {
-  color: var(--status-accepted);
-  background: color-mix(in oklab, var(--status-accepted) 16%, transparent);
-}
-
-.fs.A.is-untracked {
-  background: color-mix(in oklab, var(--status-accepted) 10%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--status-accepted) 36%, transparent);
-}
-
-.fs.D {
-  color: var(--status-error);
-  background: color-mix(in oklab, var(--status-error) 15%, transparent);
-}
-
 /* ── Concentric Smart Commit Dock & Read-only Footer ──────────────────────── */
 .ccommit {
   flex: none;

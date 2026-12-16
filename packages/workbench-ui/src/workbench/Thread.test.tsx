@@ -2660,4 +2660,152 @@ describe("Conversation stream surface", () => {
     store.stop();
     client.dispose();
   });
+
+  it("opens attachment action menu on click and contextmenu for non-image attachment chips without leaking to thread menu", async () => {
+    const i18n = createI18n("en");
+    const ui = createUiStore(null);
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    const saveFile = vi.fn(async (input: { filename: string }) => ({
+      saved: true,
+      path: `/Users/tester/Downloads/${input.filename}`,
+      filename: input.filename,
+    }));
+    const copyFile = vi.fn(async () => true);
+    const readAttachment = vi.fn(async () => new Blob(["hello spec notes"], { type: "text/plain" }));
+    client.readAttachment = readAttachment;
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const agent: Agent = {
+      id: "a-att-chip",
+      workspaceId: "w-1",
+      title: "Attachment Chip Test",
+      executor: "agy",
+      model: null,
+      effort: null,
+      permissionMode: "auto",
+      state: "idle",
+      parentId: null,
+      forkOf: null,
+      attention: null,
+      unread: false,
+      archived: false,
+      pinned: false,
+      nativeRef: null,
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    const turns: Turn[] = [
+      {
+        id: "turn-att-1",
+        agentId: agent.id,
+        index: 1,
+        status: "completed",
+        startedAt: 1000,
+        endedAt: 2000,
+        message: null,
+      },
+    ];
+    const items: Item[] = [
+      {
+        id: "item-att-1",
+        turnId: "turn-att-1",
+        agentId: agent.id,
+        order: 0,
+        createdAt: 1100,
+        kind: "user_message",
+        text: "Please check this document",
+        mentions: [],
+        attachments: [
+          {
+            id: "att-txt-1",
+            kind: "file",
+            name: "requirements.txt",
+            mime: "text/plain",
+            size: 16,
+            sha256: "a".repeat(64),
+          },
+        ],
+      },
+    ];
+    const onParentContext = vi.fn();
+    const actions: ThreadActions = {
+      agent,
+      openFile: vi.fn(),
+      openDiff: vi.fn(),
+      answerPermission: vi.fn(),
+      focusQuestion: vi.fn(),
+      stop: vi.fn(),
+      canStop: false,
+      inspectTurn: vi.fn(),
+      checkTurn: vi.fn(),
+      restoreInput: vi.fn(),
+      copy: vi.fn(),
+      onLink: vi.fn(),
+    };
+    const meta: ThreadMeta = {
+      unresolvedTurnId: null,
+      checkingTurn: null,
+      restorableTurnId: null,
+      requestErrors: {},
+      pendingRequests: new Set(),
+    };
+
+    function Wrapper() {
+      const overlays = useOverlays();
+      const api = createShellApi({
+        ui,
+        host: store,
+        overlays,
+        platform: {
+          ...webPlatform(),
+          kind: "desktop",
+          revealPath: vi.fn(),
+          device: { saveFile, copyFile },
+        },
+        dests: { workbench: workbenchDest() } as ShellApi["dests"],
+        t: (k, values) => translate(i18n, k, values),
+        actions: createWorkbenchActions,
+      });
+      return (
+        <ShellContext.Provider value={api}>
+          <section aria-label="thread" onContextMenu={onParentContext}>
+            <ThreadView entries={buildEntries(turns, items)} actions={actions} meta={meta} freshIds={new Set()} />
+          </section>
+          <OverlayLayer />
+        </ShellContext.Provider>
+      );
+    }
+
+    render(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <OverlayProvider>
+            <Wrapper />
+          </OverlayProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+
+    const chipBtn = screen.getByRole("button", { name: /requirements\.txt/i });
+    fireEvent.contextMenu(chipBtn, { clientX: 80, clientY: 90 });
+    expect(onParentContext).not.toHaveBeenCalled();
+
+    const copyFileItem = await screen.findByRole("menuitem", { name: translate(i18n, "media.copyFile") });
+    expect(screen.getByRole("menuitem", { name: translate(i18n, "media.copyFileText") })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: translate(i18n, "media.downloadAttachment") })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: translate(i18n, "media.saveAs") })).toBeTruthy();
+
+    fireEvent.click(copyFileItem);
+    await waitFor(() => expect(copyFile).toHaveBeenCalledTimes(1));
+
+    // Clicking a non-previewable attachment chip also opens the action menu (no dead click).
+    fireEvent.click(chipBtn);
+    const saveAsItem = await screen.findByRole("menuitem", { name: translate(i18n, "media.saveAs") });
+    fireEvent.click(saveAsItem);
+    await waitFor(() => expect(saveFile).toHaveBeenCalledTimes(1));
+    expect(saveFile.mock.calls[0]?.[0]).toMatchObject({ filename: "requirements.txt", mode: "save-as" });
+
+    store.stop();
+    client.dispose();
+  });
 });

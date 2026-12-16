@@ -80,6 +80,8 @@ describe("agent-errors", () => {
     expect(classifyNativeErrorCode("content_policy_violation")).toBe("content_filtered");
     expect(classifyNativeErrorCode("AGY_REBUILD_FAILED")).toBe("start_failed");
     expect(classifyNativeErrorCode("rate_limit_exceeded")).toBe("rate_limited");
+    expect(classifyNativeErrorCode("ECONNRESET")).toBe("network_error");
+    expect(classifyNativeErrorCode("UND_ERR_SOCKET")).toBe("network_error");
   });
 
   it("classifies diverse real-world provider failures and preserves transport_lost fallback", () => {
@@ -91,6 +93,8 @@ describe("agent-errors", () => {
     expect(classifyAgentFailure("prompt is too long: 215000 tokens > 200000 maximum")).toBe("context_overflow");
     expect(classifyAgentFailure("Response blocked by safety filter (PROHIBITED_CONTENT)")).toBe("content_filtered");
     expect(classifyAgentFailure("fetch failed: ECONNRESET")).toBe("network_error");
+    expect(classifyAgentFailure("Connection error.: other side closed (UND_ERR_SOCKET)")).toBe("network_error");
+    expect(classifyAgentFailure("other side closed (UND_ERR_SOCKET)", "transport_lost")).toBe("transport_lost");
     expect(classifyAgentFailure("dial tcp: lookup daily-cloudcode-pa.googleapis.com: no such host")).toBe(
       "network_error",
     );

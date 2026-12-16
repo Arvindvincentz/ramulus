@@ -2642,6 +2642,17 @@ mod tests {
         drop(first_session);
         drop(second_session);
         drop(second);
+        // The Windows overlay thread drops each cursor and its scoped hook when it processes
+        // the queued Remove message. Runtime shutdown does not join that shared thread.
+        #[cfg(target_os = "windows")]
+        {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while ramulus_computer_core::session::session_end_hook_count() > hook_baseline
+                && std::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
         assert_eq!(ramulus_computer_core::session::session_end_hook_count(), hook_baseline);
     }
 

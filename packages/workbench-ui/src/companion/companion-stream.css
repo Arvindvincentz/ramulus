@@ -1216,7 +1216,9 @@
 .companion-msg-user-bubble .prose-u blockquote {
   color: color-mix(in oklab, var(--companion-user-ink) 84%, transparent);
   background: color-mix(in oklab, var(--companion-user-ink) 5%, transparent);
-  border-left-color: color-mix(in oklab, var(--companion-user-accent) 56%, transparent);
+}
+.companion-msg-user-bubble .prose-u blockquote::before {
+  background: color-mix(in oklab, var(--companion-user-accent) 56%, transparent);
 }
 
 .companion-msg-user-bubble .prose-u hr {
@@ -2268,10 +2270,10 @@
   align-items: stretch;
   gap: 8px;
   max-width: min(68%, 500px);
-  padding: 8px 13px 8px 10px;
-  border-radius: var(--radius-menu);
-  border: 1px solid color-mix(in srgb, var(--border) 64%, transparent);
-  background: color-mix(in srgb, var(--inset) 74%, var(--surface));
+  padding: 7px 12px 7px 9px;
+  border-radius: var(--radius-control);
+  border: 1px solid color-mix(in srgb, var(--hairline) 85%, transparent);
+  background: color-mix(in oklab, var(--text) 3.4%, var(--surface));
   text-align: left;
   cursor: pointer;
   transition:
@@ -2284,7 +2286,7 @@
 }
 
 .companion-msg-quote-chip.is-user .companion-msg-quote-bar {
-  background: var(--companion-user-accent);
+  background: color-mix(in oklab, var(--companion-user-accent) 64%, var(--border));
 }
 
 .companion-msg-quote-chip.is-user .companion-msg-quote-copy b {
@@ -2298,15 +2300,15 @@
 
 @media (hover: hover) and (pointer: fine) {
   .companion-msg-quote-chip:hover {
-    border-color: color-mix(in oklab, var(--brand-accent) 38%, var(--border));
-    background: var(--raised);
+    border-color: color-mix(in oklab, var(--text) 14%, var(--hairline));
+    background: color-mix(in oklab, var(--text) 5.5%, var(--surface));
   }
 }
 
 .companion-msg-quote-bar {
-  width: 3px;
+  width: 2.5px;
   border-radius: var(--radius-pill);
-  background: var(--brand-accent);
+  background: color-mix(in oklab, var(--text) 24%, var(--border));
   flex: none;
 }
 
@@ -2320,7 +2322,7 @@
 .companion-msg-quote-copy b {
   font-size: var(--text-micro);
   font-weight: 600;
-  color: var(--brand-accent);
+  color: var(--secondary);
 }
 
 .companion-msg-quote-copy span {
@@ -2331,21 +2333,22 @@
 .companion-quote-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px 8px 12px;
+  gap: 9px;
+  padding: 7px 9px 7px 11px;
   margin-bottom: 6px;
   border-radius: var(--radius-control);
-  border: 1px solid color-mix(in oklab, var(--brand-accent) 26%, var(--border));
-  background: color-mix(in oklab, var(--brand-accent) 6%, var(--raised));
-  box-shadow: var(--elevation-raised);
+  border: 1px solid var(--hairline);
+  background: color-mix(in oklab, var(--text) 3.6%, var(--raised));
+  box-shadow: none;
   animation: rise var(--motion-surface) var(--ease-spring);
 }
 
 .companion-quote-bar-accent {
-  width: 3px;
+  width: 2.5px;
   align-self: stretch;
+  margin-block: 2px;
   border-radius: var(--radius-pill);
-  background: var(--brand-accent);
+  background: color-mix(in oklab, var(--brand-accent) 62%, var(--border));
   flex: none;
 }
 
@@ -2354,18 +2357,18 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .companion-quote-bar-copy b {
   font-size: var(--text-micro);
   font-weight: 600;
-  color: var(--brand-accent);
+  color: var(--secondary);
 }
 
 .companion-quote-bar-copy span {
   font-size: var(--text-caption);
-  color: var(--secondary);
+  color: var(--text);
 }
 
 .companion-composer-cap-warn {

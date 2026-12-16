@@ -4953,7 +4953,8 @@ mod ipc_v2_serve_tests {
             assert!(seen.iter().any(|m| {
                 m["id"] == 10
                     && m["result"]["protocolVersion"] == 2
-                    && m["result"]["capabilities"]["pointerShape"] == true
+                    && m["result"]["capabilities"]["pointerShape"].as_bool()
+                        == Some(ramulus_computer_core::pointer_shape::pointer_shape_backend().is_some())
                     && (!cfg!(target_os = "macos")
                         || m["result"]["encoders"]
                             .as_array()

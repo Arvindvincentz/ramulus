@@ -198,16 +198,40 @@ export function startWavRecorder(stream: MediaStream, options: StartWavRecorderO
       }
     };
 
+    const resumeIfInterrupted = () => {
+      if (closed || !ctx) return;
+      const st = ctx.state as string;
+      if ((st === "suspended" || st === "interrupted") && typeof ctx.resume === "function") {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    const onStateChange = () => resumeIfInterrupted();
+    const onVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        resumeIfInterrupted();
+      }
+    };
+    ctx.addEventListener?.("statechange", onStateChange);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+
     source.connect(processor);
     processor.connect(muteGain);
     muteGain.connect(ctx.destination);
-    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-      void ctx.resume().catch(() => {});
-    }
+    resumeIfInterrupted();
 
     const teardown = () => {
       if (closed) return;
       closed = true;
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+      try {
+        ctx?.removeEventListener?.("statechange", onStateChange);
+      } catch {
+        // ignore
+      }
       try {
         if (processor) processor.onaudioprocess = null;
         processor?.disconnect();
@@ -292,10 +316,26 @@ export function startStreamLevelMeter(
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 256;
     analyser.smoothingTimeConstant = 0.65;
-    source.connect(analyser);
-    if (ctx.state === "suspended" && typeof ctx.resume === "function") {
-      void ctx.resume().catch(() => {});
+    const resumeMeterCtx = () => {
+      if (stopped || !ctx) return;
+      const st = ctx.state as string;
+      if ((st === "suspended" || st === "interrupted") && typeof ctx.resume === "function") {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    let stopped = false;
+    const onMeterStateChange = () => resumeMeterCtx();
+    const onMeterVisibility = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        resumeMeterCtx();
+      }
+    };
+    ctx.addEventListener?.("statechange", onMeterStateChange);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onMeterVisibility);
     }
+    source.connect(analyser);
+    resumeMeterCtx();
     const buf = new Uint8Array(analyser.fftSize);
     const timer = window.setInterval(() => {
       analyser.getByteTimeDomainData(buf);
@@ -307,11 +347,18 @@ export function startStreamLevelMeter(
       const rms = Math.sqrt(sumSq / buf.length);
       onLevel(Math.min(1, (rms * 5.2) ** 0.72));
     }, LEVEL_EMIT_INTERVAL_MS);
-    let stopped = false;
     return () => {
       if (stopped) return;
       stopped = true;
       window.clearInterval(timer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onMeterVisibility);
+      }
+      try {
+        ctx?.removeEventListener?.("statechange", onMeterStateChange);
+      } catch {
+        // ignore
+      }
       try {
         source.disconnect();
         analyser.disconnect();

@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { DESKTOP_HOST_PROTOCOL } from "@ramulus/host-service";
 import { distributionNotices, toolVersions } from "../../../scripts/distribution-notices.mjs";
+import { buildMacPermissionGuide } from "./build-permission-guide.ts";
 import {
   DEFAULT_LOCAL_MAC_SIGNING_IDENTITY,
   inspectBundleSigningRequirement,
@@ -153,7 +154,7 @@ const REQUIRED_BRAND_ICONS = [
   "ramulus-tray-light-running.png",
   "ramulus-tray-light-offline.png",
 ] as const;
-const OPTIONAL_BRAND_ICONS = ["ramulus-mark-light.png"] as const;
+const OPTIONAL_BRAND_ICONS = ["ramulus-mark-light.png", "ramulus-app-obsidian.png"] as const;
 
 export function stageBrandIcons(resourcesDir: string): string[] {
   const brandDir = resolve(repoRoot, "design/assets/brand");
@@ -987,6 +988,7 @@ export function assembleLocalMacApp(
   writeFileSync(join(appResourcesDir, "package.json"), `${JSON.stringify(appPkg, null, 2)}\n`);
   copyFileSync(stagedBinaryPath, join(binDir, exe));
   chmodSync(join(binDir, exe), 0o755);
+  buildMacPermissionGuide({ resourcesDir, arch: process.arch, platform: "darwin" });
   bundleHostRuntime(resourcesDir);
   stageBrandIcons(resourcesDir);
   verifyPackagedResources(resourcesDir, {

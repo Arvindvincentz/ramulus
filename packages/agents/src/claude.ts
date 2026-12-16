@@ -55,6 +55,7 @@ import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, probeCli } from "./internal/probe.ts";
 import { AgentProcess, resolveAgentLaunch, resolveSafeTempDir, runCommand, withTimeout } from "./internal/process.ts";
 import { SessionCore } from "./internal/session.ts";
+import { sessionEnv } from "./internal/session-env.ts";
 import { cleanupClaudeCommandStubs, isBuiltinSystemSkill } from "./internal/skill-router.ts";
 import { mergeClaudeSkillEntries, parseClaudeCommandsWithSkills, stripScopeSuffix } from "./internal/slash-commands.ts";
 import { compactSubagentSummary, detectSubagentToolCall } from "./internal/subagent-detect.ts";
@@ -2791,8 +2792,7 @@ export function createClaudeAdapter(options: AdapterOptions): AgentAdapter {
     ]);
     if (!launch) throw new AgentError("unsupported", "Claude Code (claude) was not found");
     const env: NodeJS.ProcessEnv = {
-      ...launch.env,
-      ...(opts.env ?? {}),
+      ...sessionEnv(launch.env, opts.env),
       ...(opts.library?.skills.length ? { RAMULUS_SKILLS_DIR: join(opts.library.directory, ".claude", "skills") } : {}),
     };
     const session = new ClaudeSession(launch.binary, opts, env, resumeId, libraryArgs, forkOpts);

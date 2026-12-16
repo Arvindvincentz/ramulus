@@ -26,7 +26,6 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { formatWorkspacePath } from "../model/tree.ts";
-import { saveClientFile } from "../platform-io.ts";
 import { keyType } from "../shell/api.ts";
 import { type Seats, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -42,6 +41,7 @@ import { computerKey, graphKey, wsAndRest } from "../workbench/keys.ts";
 import { resolveModel } from "../workbench/model/composer.ts";
 import { FilesPanel } from "../workbench/Right.tsx";
 import { formatImageBytes } from "../workbench/rich/image-format.ts";
+import { resolveDownloadFilename, saveMediaFile } from "../workbench/rich/media-actions.ts";
 import {
   CompanionArtifactPreviewModal,
   classifyCompanionArtifactPreview,
@@ -1710,14 +1710,21 @@ function CompanionFilesView({
   };
 
   const downloadArtifact = async (art: CompanionArtifact) => {
-    try {
-      if (!api.host.client.companion) return;
-      const blob = await api.host.client.companion.artifact(companion.companionId, art.artifactId, { variant: "full" });
-      await saveClientFile({ blob, filename: art.name, mimeType: art.mime }, api.platform);
-      api.overlays.toast(t("companion.artifact.saved", { name: art.name }), { kind: "ok" });
-    } catch (err) {
-      api.overlays.toast(err instanceof Error ? err.message : String(err), { kind: "err" });
-    }
+    const companionClient = api.host.client.companion;
+    if (!companionClient) return;
+    await saveMediaFile({
+      filename: resolveDownloadFilename({
+        fileName: art.name,
+        sourcePath: art.sourceRelPath,
+        mime: art.mime,
+        fallbackBase: "artifact",
+      }),
+      mimeType: art.mime,
+      loadBlob: () => companionClient.artifact(companion.companionId, art.artifactId, { variant: "full" }),
+      platform: api.platform,
+      overlays: api.overlays,
+      t,
+    });
   };
 
   return (

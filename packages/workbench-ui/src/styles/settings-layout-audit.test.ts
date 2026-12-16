@@ -1,0 +1,107 @@
+// Regression audit for Settings layout spacing, concentric alignment, disclosures,
+// slide-over sheets, and responsive surface parity across all Settings pages.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const SRC_ROOT = resolve(import.meta.dirname, "..");
+
+function readSrc(relPath: string): string {
+  return readFileSync(resolve(SRC_ROOT, relPath), "utf8");
+}
+
+describe("Settings layout, spacing & visual craft invariants", () => {
+  const baseCss = readSrc("styles/base.css");
+  const settingsCss = readSrc("styles/settings.css");
+  const settingsPagesCss = readSrc("styles/settings-pages.css");
+  const typographyCss = readSrc("settings/typography.css");
+  const languagePickerCss = readSrc("ui/language-picker.css");
+  const agentStoreCss = readSrc("settings/agents/agent-store.css");
+  const hostConnectionsCss = readSrc("settings/host/host-connections.css");
+  const ramulusAccountCss = readSrc("settings/host/ramulus-account.css");
+  const cloudSyncCss = readSrc("settings/cloud-sync.css");
+  const computerCss = readSrc("computer/computer.css");
+
+  it("enforces vertical breathing room between consecutive .set-group cards and page heads", () => {
+    expect(settingsCss).toMatch(
+      /\.set-group\s*\+\s*\.set-group,\s*\.set-page-head\s*\+\s*\.set-group\s*\{\s*margin-top:/,
+    );
+    expect(settingsCss).toMatch(/\.set-note\s*\+\s*\.set-group\s*\{\s*margin-top:/);
+    expect(settingsCss).toMatch(/\.set-section:empty\s*\{\s*display:\s*none;\s*\}/);
+    expect(settingsCss).toMatch(/\.set-page-actions:empty\s*\{\s*display:\s*none;\s*\}/);
+  });
+
+  it("keeps page-level .set-note flush inside KeepAlivePanels while preserving card-internal inset", () => {
+    expect(settingsCss).toMatch(
+      /:where\(\.set-page,\s*\.set-root-results\)\s+\.set-note\s*\{\s*margin:\s*14px 0 0;\s*\}/,
+    );
+    expect(settingsCss).toMatch(/:where\(\.set-group,\s*\.svc\)\s+\.set-note\s*\{\s*margin:\s*10px 16px;\s*\}/);
+    expect(settingsCss).not.toMatch(/\.set-page\s*>\s*\.set-note/);
+    expect(settingsPagesCss).toMatch(/\.sysperm-action-note\s*\{[\s\S]*?margin:\s*12px 0 0;/);
+    expect(settingsPagesCss).toMatch(/\.voice-runtime-err\s*>\s*\.set-note\s*\{\s*margin:\s*0;\s*\}/);
+  });
+
+  it("neutralizes base .rm-disc.is-section offsets inside Settings disclosures and pads nested .set-facts", () => {
+    expect(settingsCss).toMatch(/\.rm-disc\.set-disc-in-group\s*\{[\s\S]*?margin-top:\s*0;/);
+    expect(settingsCss).toMatch(
+      /\.set-group\s*>\s*\.rm-disc\.set-disc-in-group:first-child,\s*\.svc\s*>\s*\.rm-disc\.set-disc-in-group:first-child,\s*\.set-group\s*>\s*div:first-child\s*>\s*\.rm-disc\.set-disc-in-group\s*\{\s*border-top:\s*0;\s*\}/,
+    );
+    expect(computerCss).toMatch(
+      /\.comp-set-block\s*>\s*\.rm-disc\.set-disc-in-group:first-child\s*\{\s*border-top:\s*0;\s*\}/,
+    );
+    expect(settingsCss).toMatch(
+      /\.rm-disc\.set-disc-in-group\s*>\s*\.rm-disc-sum\s*\{[\s\S]*?margin-inline-start:\s*0;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.rm-disc\.set-disc-standalone\s*>\s*\.rm-disc-sum\s*\{[\s\S]*?margin-inline-start:\s*0;/,
+    );
+    expect(settingsCss).toMatch(
+      /\.rm-disc\.set-disc-standalone\s*>\s*\.rm-disc-body\s*>\s*\.set-facts[\s\S]*?padding:\s*6px 18px;/,
+    );
+  });
+
+  it("prevents narrow-container 180px height collision and preserves sheet width tokens & mobile safe areas", () => {
+    expect(settingsCss).toMatch(
+      /\.set-row:not\(\.sysperm-row\):has\(\.ctl > :not\(\.set-save\) ~ :not\(\.set-save\)\)[\s\S]*?:not\(:has\(\.ctl > button\[aria-haspopup="menu"\]:not\(\.ibtn\)\)\)/,
+    );
+    expect(settingsCss).toMatch(
+      /\.set-veil\[data-seat="push"\]\s+\.set-stage\s*>\s*\.set-sheet\s*\{[\s\S]*?var\(--set-sheet-w/,
+    );
+    expect(settingsCss).toMatch(/\.sheet-b\s*>\s*\.set-group\s*\{\s*margin-top:\s*14px;\s*\}/);
+    expect(settingsCss).not.toMatch(/\.sheet-b\s+\.set-group\s*\{\s*margin-top:\s*14px;\s*\}/);
+    expect(typographyCss).toMatch(/:root\[data-tier="mobile"\][\s\S]*?\.typo-sheet-hd\s*\{[\s\S]*?var\(--sat-eff\)/);
+    expect(languagePickerCss).toMatch(
+      /:root\[data-tier="mobile"\][\s\S]*?\.lang-sheet-hd\s*\{[\s\S]*?var\(--sat-eff\)/,
+    );
+    expect(agentStoreCss).toMatch(/\.sheet-h\.ag-sheet-h\s+\.ag-sheet-close\s*\{[\s\S]*?var\(--sat-eff\)/);
+  });
+
+  it("keeps Typography Studio dark/light preview contrast valid and avoids guaranteed-invalid initial tokens", () => {
+    expect(typographyCss).not.toMatch(/--surface:\s*initial\s*;/);
+    expect(typographyCss).not.toMatch(/--surface:\s*color-mix\([^)]*var\(--text\)/);
+    expect(typographyCss).toMatch(
+      /:root:not\(\[data-appearance="dark"\]\)\s+\.typo-studio\[data-studio-surface="dark"\]\s+\.typo-studio-stage/,
+    );
+    expect(typographyCss).toMatch(/\.typo-page\s*\{\s*display:\s*block;\s*\}/);
+  });
+
+  it("guards shared primitives, non-zero control gaps, card elevation, and mobile backdrop surface parity", () => {
+    expect(baseCss).toMatch(/\.ibtn\.xs\s*\{/);
+    expect(baseCss).toMatch(/\.pill\.ok\s*\{/);
+    expect(baseCss).toMatch(/\.pill\.att\s*\{/);
+    expect(baseCss).toMatch(/\.notice\.ok\s*\{/);
+    expect(hostConnectionsCss).toMatch(/\.peer-dev-acts\s*\{[\s\S]*?gap:\s*6px;/);
+    expect(ramulusAccountCss).toMatch(/\.rm-bill-tier\s*>\s*\.rm-acct-badge\s*\{\s*align-self:\s*flex-start;\s*\}/);
+    expect(cloudSyncCss).toMatch(/\.rm-sync-ns-row\s*\{[\s\S]*?flex-wrap:\s*wrap;/);
+    expect(settingsPagesCss).toMatch(/\.usage-page\s*\{\s*display:\s*block;\s*\}/);
+    expect(settingsPagesCss).toMatch(/\.usage-alert-banner\s*\{[\s\S]*?margin:\s*16px 0 0;/);
+    expect(settingsPagesCss).toMatch(/\.stepup-pending-code\s*\{/);
+    expect(computerCss).toMatch(/\.comp-set-block:last-child\s*\{\s*border-bottom:\s*0;\s*\}/);
+    expect(computerCss).toMatch(/\.companion-comp-perm-card\s*\{[\s\S]*?box-shadow:\s*var\(--elevation-raised\);/);
+    expect(readSrc("computer/ComputerPermissionsCard.tsx")).toContain('import "./computer.css";');
+    expect(readSrc("settings/AboutPage.tsx")).not.toContain("desk-upd-ctl");
+    expect(settingsCss).toMatch(
+      /:root\[data-tier="mobile"\]\[data-backdrop-active="true"\][\s\S]*?\.rm-acct-card[\s\S]*?\.rm-sync-card[\s\S]*?\.typo-studio[\s\S]*?\.about-release[\s\S]*?\.usage-kpi-card/,
+    );
+  });
+});

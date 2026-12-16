@@ -108,6 +108,7 @@ import { workbenchDest } from "./workbench/index.tsx";
 import { openWorkspaceFile } from "./workbench/model/file-navigation.ts";
 import { clearFileSessions } from "./workbench/model/file-sessions.ts";
 import { ImageLightboxProvider } from "./workbench/rich/ImageLightbox.tsx";
+import { MediaPreviewProvider } from "./workbench/rich/MediaPreviewOverlay.tsx";
 import { mediaUrlPool } from "./workbench/rich/media-pool.ts";
 import { isWindowInactive, subscribeWindowInactive } from "./workbench/use-now.ts";
 
@@ -2066,10 +2067,12 @@ export function Workbench({
         <HostProvider store={store}>
           <OverlayProvider>
             <ImageLightboxProvider platform={platform}>
-              <LocaleSync i18n={inst} />
-              <OutboxAnswerDrainer />
-              <ThemeSync platform={platform} persistBootCache={Boolean(storageKey) && !synthetic} />
-              <Root synthetic={synthetic} platform={platform} autoOnboard={autoOnboard} />
+              <MediaPreviewProvider platform={platform}>
+                <LocaleSync i18n={inst} />
+                <OutboxAnswerDrainer />
+                <ThemeSync platform={platform} persistBootCache={Boolean(storageKey) && !synthetic} />
+                <Root synthetic={synthetic} platform={platform} autoOnboard={autoOnboard} />
+              </MediaPreviewProvider>
             </ImageLightboxProvider>
           </OverlayProvider>
         </HostProvider>

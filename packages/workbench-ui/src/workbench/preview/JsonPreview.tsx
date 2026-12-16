@@ -460,6 +460,7 @@ export default function JsonPreview({
   const buildJsonMenu = (): MenuItem[] => [
     {
       label: t("preview.expandAll"),
+      icon: "plus",
       run: () => {
         startTransition(() => {
           setExpandDepth(MAX_TREE_DEPTH);
@@ -469,6 +470,7 @@ export default function JsonPreview({
     },
     {
       label: t("preview.collapseAll"),
+      icon: "collapseAll",
       run: () => {
         startTransition(() => {
           setExpandDepth(1);
@@ -482,12 +484,12 @@ export default function JsonPreview({
           {
             label: t("preview.copyKeyPath"),
             sub: selectedRow.path,
-            icon: "copy" as const,
+            icon: "copyPath" as const,
             run: () => handleCopyPath(selectedRow.path),
           },
           {
             label: t("common.copy"),
-            icon: "clip" as const,
+            icon: "copy" as const,
             run: () =>
               handleCopyValue(
                 typeof selectedRow.value === "string" ? selectedRow.value : JSON.stringify(selectedRow.value, null, 2),

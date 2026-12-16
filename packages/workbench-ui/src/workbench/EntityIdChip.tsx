@@ -110,11 +110,19 @@ export function SessionIdBadge({
       <button
         type="button"
         className={`rm-session-badge-copy${copied ? " is-copied" : ""}`}
+        data-copied={copied ? "true" : undefined}
         aria-label={copied ? t("agent.copiedSessionId") : t("common.copy")}
         title={copied ? t("agent.copiedSessionId") : `${t("common.copy")}: ${nativeId}`}
         onClick={() => void copyId()}
       >
-        <Icon name={copied ? "check" : "copy"} cls="xs" />
+        <span className="copy-morph" aria-hidden="true">
+          <span className="copy-ic is-copy">
+            <Icon name="copy" cls="xs" />
+          </span>
+          <span className="copy-ic is-check">
+            <Icon name="check" cls="xs" />
+          </span>
+        </span>
       </button>
     </span>
   );
@@ -149,6 +157,7 @@ export function EntityIdChip({
   className = "",
 }: EntityIdChipProps) {
   const [copied, setCopied] = useState(false);
+  const cleanRawId = rawId && icon !== "file" && icon !== "diff" ? unscopeIdentifier(rawId) : rawId;
   const cls = `inline-material is-entity is-${icon} has-ico${className ? ` ${className}` : ""}`;
   const inner = (
     <>
@@ -158,13 +167,28 @@ export function EntityIdChip({
       </span>
       <span className="im-lbl">{label}</span>
       {badge ? <span className="im-badge">{badge}</span> : null}
-      {copyable && !onClick ? <Icon name={copied ? "check" : "copy"} cls="xs" /> : null}
+      {copyable && !onClick ? (
+        <span className="copy-morph" aria-hidden="true">
+          <span className="copy-ic is-copy">
+            <Icon name="copy" cls="xs" />
+          </span>
+          <span className="copy-ic is-check">
+            <Icon name="check" cls="xs" />
+          </span>
+        </span>
+      ) : null}
     </>
   );
 
   if (onClick) {
     return (
-      <button type="button" className={cls} title={tooltip ?? rawId ?? label} data-ramulus-id={rawId} onClick={onClick}>
+      <button
+        type="button"
+        className={cls}
+        title={tooltip ?? cleanRawId ?? label}
+        data-ramulus-id={cleanRawId}
+        onClick={onClick}
+      >
         {inner}
       </button>
     );
@@ -173,11 +197,12 @@ export function EntityIdChip({
     return (
       <button
         type="button"
-        className={cls}
-        title={tooltip ?? rawId ?? label}
-        data-ramulus-id={rawId}
+        className={`${cls}${copied ? " is-copied" : ""}`}
+        data-copied={copied ? "true" : undefined}
+        title={tooltip ?? cleanRawId ?? label}
+        data-ramulus-id={cleanRawId}
         onClick={() => {
-          void writeClipboardText(rawId ?? label).then((ok) => {
+          void writeClipboardText(cleanRawId ?? label).then((ok) => {
             if (!ok) return;
             setCopied(true);
             setTimeout(() => setCopied(false), 1400);
@@ -189,7 +214,7 @@ export function EntityIdChip({
     );
   }
   return (
-    <span className={cls} title={tooltip ?? rawId ?? label} data-ramulus-id={rawId}>
+    <span className={cls} title={tooltip ?? cleanRawId ?? label} data-ramulus-id={cleanRawId}>
       {inner}
     </span>
   );

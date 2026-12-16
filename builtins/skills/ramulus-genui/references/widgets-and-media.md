@@ -50,7 +50,7 @@ GenUI runs in `sandbox="allow-scripts allow-forms"` (`img-src`/`media-src: data:
   <div data-rm-video="/abs/recording.mp4" data-title="Computer replay" data-caption="End-to-end (12s)" data-poster="/abs/thumb.png"></div>
   <div data-rm-audio="/abs/sample.mp3" data-title="Voice check"></div>
   ```
-  Zero-copy `loadMedia` blob player with speed pills (`0.75x/1x/1.5x/2x`). Pass exact absolute path in `data-rm-video`/`data-rm-audio`.
+  Use absolute paths. The zero-copy `loadMedia` player supports scrubbing, frame stepping, looping, silent-track detection, speed changes and fullscreen handoff via `ramulus.openMedia`.
 
 ## Persistent state, workspace data & media RPCs
 - `window.ramulus.state`: `{ get(key, fallback?), set(key, value), remove(key), all(), clear(), onChange(fn) }` — persisted in Workbench storage (120 surfaces × 32 KiB LRU), live-synced inline ↔ Fullscreen. `localStorage` delegates here transparently.

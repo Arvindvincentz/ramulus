@@ -1,7 +1,7 @@
 // Electron main process: window, navigation lockdown, narrow IPC capabilities, local Host,
 // system tray residency, Quick Entry companion, deep links, screen snap, updater, and diagnostics.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { lstat, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { rename, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createDesktopHostClient } from "@ramulus/client/desktop-main";
@@ -19,6 +19,9 @@ import type {
   DesktopQuickEntryPayload,
   DesktopTrayAction,
   DesktopTrayState,
+  SystemPermissionGuideOpenOptions,
+  SystemPermissionGuideState,
+  SystemPermissionsSnapshot,
 } from "@ramulus/workbench-ui";
 import {
   app,
@@ -44,11 +47,13 @@ import { type DesktopBrowserBridgeHandle, startDesktopBrowserBridge } from "./br
 import { configureBrowserWebAuthn } from "./browser-webauthn.ts";
 import { createEmbeddedComputerController } from "./computer.ts";
 import { createDesktopDeepLinkManager, extractDeepLinksAndFilesFromArgv } from "./deep-links.ts";
+import { createDesktopFileIoController, type LocalHostFileContext } from "./file-io.ts";
 import { loadHostBindings, saveHostBindings } from "./host-bindings.ts";
 import { resolveBundledBuiltinsDir, resolveBundledRuntimesDir, resolveLocalHostEntry } from "./host-entry.ts";
 import { DESKTOP_MISC_COPY, normalizeDesktopLocale } from "./i18n.ts";
 import { attachRendererLifecycle } from "./lifecycle.ts";
 import { buildDesktopMenuTemplate } from "./menu.ts";
+import { createMacPermissionGuideController, resolvePermissionGuideBinaryPath } from "./permission-guide.ts";
 import {
   loadDesktopShellPreferences,
   loadDesktopUpdateHistory,
@@ -178,16 +183,19 @@ const RENDERER_FILE = join(import.meta.dirname, "../renderer/index.html");
 const RENDERER_URL = DEV_URL ?? pathToFileURL(RENDERER_FILE);
 const PRELOAD_PATH = join(import.meta.dirname, "../preload/index.cjs");
 
-function resolveAppIconPath(): string | undefined {
+function resolveBrandAppIconPath(
+  filename: "ramulus-app-alabaster.png" | "ramulus-app-obsidian.png",
+): string | undefined {
   const candidates = [
-    ...(process.resourcesPath ? [join(process.resourcesPath, "ramulus-app-alabaster.png")] : []),
-    resolve(app.getAppPath(), "../../design/assets/brand/ramulus-app-alabaster.png"),
-    resolve(import.meta.dirname, "../../../../design/assets/brand/ramulus-app-alabaster.png"),
+    ...(process.resourcesPath ? [join(process.resourcesPath, filename)] : []),
+    resolve(app.getAppPath(), `../../design/assets/brand/${filename}`),
+    resolve(import.meta.dirname, `../../../../design/assets/brand/${filename}`),
   ];
   return candidates.find((candidate) => existsSync(candidate));
 }
 
-const APP_ICON_PATH = resolveAppIconPath();
+const APP_ICON_PATH = resolveBrandAppIconPath("ramulus-app-alabaster.png");
+const APP_DARK_ICON_PATH = resolveBrandAppIconPath("ramulus-app-obsidian.png") ?? APP_ICON_PATH;
 const renderers = new WeakSet<WebContents>();
 const shutdown = new AbortController();
 const embeddedComputer = createEmbeddedComputerController({
@@ -449,7 +457,9 @@ type WorkbenchEvent =
   | ["ramulus:menu-action", DesktopMenuAction]
   | ["ramulus:tray-action", DesktopTrayAction]
   | ["ramulus:notification-click", DesktopNotificationClickPayload]
-  | ["ramulus:quick-entry-submit", DesktopQuickEntryPayload];
+  | ["ramulus:quick-entry-submit", DesktopQuickEntryPayload]
+  | ["ramulus:system-permissions-guide-state", SystemPermissionGuideState]
+  | ["ramulus:system-permissions-updated", SystemPermissionsSnapshot];
 
 // Tray and notification actions can open a new renderer. Drain them with the deep-link bootstrap handshake.
 const pendingWorkbenchEvents: WorkbenchEvent[] = [];
@@ -655,6 +665,13 @@ const systemPermissionsController = createSystemPermissionsController({
   ...(process.platform === "darwin" && app.isPackaged
     ? { probeLiveFullDiskAccess: createSubprocessFullDiskAccessProbe({ execPath: process.execPath }) }
     : {}),
+  hasNativeGuide: () =>
+    Boolean(
+      resolvePermissionGuideBinaryPath({
+        resourcesPath: process.resourcesPath,
+        mainDir: import.meta.dirname,
+      }),
+    ),
   systemPreferences,
   desktopCapturer,
   shell,
@@ -677,19 +694,55 @@ const systemPermissionsController = createSystemPermissionsController({
   },
 });
 
+const permissionGuideController = createMacPermissionGuideController({
+  resourcesPath: process.resourcesPath,
+  mainDir: import.meta.dirname,
+  isPackaged: app.isPackaged,
+  systemPermissions: systemPermissionsController,
+  resolveIconPath: (appearance) => (appearance === "dark" ? (APP_DARK_ICON_PATH ?? APP_ICON_PATH) : APP_ICON_PATH),
+  shouldUseDarkColors: () => nativeTheme.shouldUseDarkColors,
+  focusMainWindow: () => {
+    focusMainWindow();
+  },
+  relaunchApp: () => {
+    if (typeof app.relaunch !== "function") return;
+    app.relaunch();
+    app.quit?.();
+  },
+  onStateChange: (state: SystemPermissionGuideState) => {
+    const win = getMainWindow();
+    if (win) sendWorkbenchEvent(win, "ramulus:system-permissions-guide-state", state);
+  },
+  onPermissionsChanged: (snapshot: SystemPermissionsSnapshot) => {
+    const win = getMainWindow();
+    if (win) sendWorkbenchEvent(win, "ramulus:system-permissions-updated", snapshot);
+  },
+});
+
+function trustedRendererWindow(e: {
+  sender: WebContents;
+  senderFrame: WebContents["mainFrame"] | null;
+}): BrowserWindow | null {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const frame = e.senderFrame;
+  if (
+    quitting ||
+    !win ||
+    win.isDestroyed() ||
+    !renderers.has(e.sender) ||
+    !frame ||
+    frame !== e.sender.mainFrame ||
+    !matchesRenderer(frame.url, RENDERER_URL)
+  ) {
+    return null;
+  }
+  return win;
+}
+
 function handle<A extends unknown[], R>(channel: string, fn: (win: BrowserWindow, ...args: A) => R) {
   ipcMain.handle(channel, (e, ...args) => {
-    const win = BrowserWindow.fromWebContents(e.sender);
-    const frame = e.senderFrame;
-    if (
-      quitting ||
-      !win ||
-      win.isDestroyed() ||
-      !renderers.has(e.sender) ||
-      !frame ||
-      frame !== e.sender.mainFrame ||
-      !matchesRenderer(frame.url, RENDERER_URL)
-    ) {
+    const win = trustedRendererWindow(e);
+    if (!win) {
       throw new Error("untrusted sender");
     }
     return fn(win, ...(args as A));
@@ -889,6 +942,15 @@ handle("ramulus:system-permissions-reset", (_win, id: unknown) => {
   }
   return systemPermissionsController.resetPermission(id);
 });
+handle("ramulus:system-permissions-reveal-app", () => systemPermissionsController.revealAppBundle());
+handle("ramulus:system-permissions-guide-open", (_win, rawOpts: unknown) => {
+  if (!rawOpts || typeof rawOpts !== "object" || Array.isArray(rawOpts)) {
+    throw new Error("Invalid permission guide options");
+  }
+  return permissionGuideController.open(rawOpts as SystemPermissionGuideOpenOptions);
+});
+handle("ramulus:system-permissions-guide-close", () => permissionGuideController.close());
+handle("ramulus:system-permissions-guide-state", () => permissionGuideController.getState());
 handle("ramulus:desktop-relaunch", () => {
   if (typeof app.relaunch !== "function") return false;
   app.relaunch();
@@ -901,35 +963,96 @@ handle("ramulus:refresh-computer-runtime", async () => {
   return embeddedComputer.restart();
 });
 
-handle("ramulus:reveal-path", async (win, path: unknown) => {
-  if (typeof path !== "string" || !isAbsolute(path)) return;
-  const [connection, status] = await Promise.all([localHost.connection(), localHost.status()]);
-  if (!connection.token) return;
-  if (status.connection !== "connected" || !status.instance) return;
-  const client = createDesktopHostClient(connection);
-  const snapshot = await client.snapshot(AbortSignal.any([shutdown.signal, AbortSignal.timeout(3000)]));
-  if (snapshot.host.id !== status.instance.hostId || snapshot.host.instanceId !== status.instance.id) return;
-
-  const isWorkspace = (snapshot.workspaces ?? []).some(
-    (workspace) => workspace.hostId === snapshot.host.id && workspace.path === path,
-  );
-  const isProfileDir = (snapshot.agentProfiles ?? []).some((profile) => profile.directory === path);
-  const isAgentConfigPath = (snapshot.executors ?? []).some((exec) =>
-    (exec.environment?.configFiles ?? []).some((cfg) => cfg.path === path),
-  );
-  if (!isWorkspace && !isProfileDir && !isAgentConfigPath) return;
-
-  const canonical = await realpath(path).catch(() => null);
-  const info = canonical ? await lstat(canonical).catch(() => null) : null;
-  if (!canonical || !info || canonical !== path) return;
-  if (isWorkspace || isProfileDir) {
-    if (!info.isDirectory()) return;
-  } else if (!info.isDirectory() && !info.isFile()) {
-    return;
-  }
-  if (quitting || win.isDestroyed() || !matchesRenderer(win.webContents.mainFrame.url, RENDERER_URL)) return;
-  shell.showItemInFolder(canonical);
+const fileIo = createDesktopFileIoController({
+  desktopData,
+  getDownloadsDir: () => app.getPath("downloads"),
+  getLocalHostContext: async (): Promise<LocalHostFileContext | null> => {
+    const [connection, status] = await Promise.all([localHost.connection(), localHost.status()]);
+    if (!connection.token) return null;
+    if (status.connection !== "connected" || !status.instance) return null;
+    const client = createDesktopHostClient(connection);
+    const snapshot = await client.snapshot(AbortSignal.any([shutdown.signal, AbortSignal.timeout(3000)]));
+    if (snapshot.host.id !== status.instance.hostId || snapshot.host.instanceId !== status.instance.id) return null;
+    const workspacePaths = (snapshot.workspaces ?? [])
+      .filter((workspace) => workspace.hostId === snapshot.host.id && typeof workspace.path === "string")
+      .map((workspace) => workspace.path);
+    const companionWorkspacePaths = (snapshot.companions ?? [])
+      .filter(
+        (companion) =>
+          (!companion.hostId || companion.hostId === snapshot.host.id) &&
+          typeof companion.workspacePath === "string" &&
+          companion.workspacePath.length > 0,
+      )
+      .map((companion) => companion.workspacePath as string);
+    const profileDirs = (snapshot.agentProfiles ?? [])
+      .map((profile) => profile.directory)
+      .filter((dir): dir is string => typeof dir === "string" && dir.length > 0);
+    const agentConfigPaths = (snapshot.executors ?? []).flatMap((exec) =>
+      (exec.environment?.configFiles ?? [])
+        .map((cfg) => cfg.path)
+        .filter((p): p is string => typeof p === "string" && p.length > 0),
+    );
+    return {
+      hostId: snapshot.host.id,
+      baseUrl: connection.baseUrl,
+      workspacePaths,
+      companionWorkspacePaths,
+      profileDirs,
+      agentConfigPaths,
+    };
+  },
+  getAllowedStreamOrigins: async (): Promise<Set<string>> => {
+    const origins = new Set<string>();
+    const addOrigin = (raw: unknown) => {
+      if (typeof raw !== "string" || !raw.trim()) return;
+      const parsed = URL.parse(raw.trim());
+      if (parsed && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
+        origins.add(parsed.origin);
+      }
+    };
+    const [connection, status] = await Promise.all([
+      localHost.connection().catch(() => null),
+      localHost.status().catch(() => null),
+    ]);
+    if (connection?.baseUrl) addOrigin(connection.baseUrl);
+    if (connection?.token && status?.connection === "connected" && status.instance) {
+      const client = createDesktopHostClient(connection);
+      const sig = AbortSignal.any([shutdown.signal, AbortSignal.timeout(3000)]);
+      const connectionsDoc = await (client.readHostConnections?.(sig).catch(() => null) ?? Promise.resolve(null));
+      for (const row of connectionsDoc?.hosts ?? []) {
+        for (const r of row.binding.routes ?? []) {
+          if ("origin" in r) addOrigin(r.origin);
+        }
+      }
+    }
+    const legacyJson = await loadHostBindings(desktopData).catch(() => null);
+    if (legacyJson) {
+      try {
+        const parsed = JSON.parse(legacyJson) as {
+          hosts?: Array<{ binding?: { routes?: Array<{ origin?: unknown }> } }>;
+        };
+        for (const row of parsed.hosts ?? []) {
+          for (const r of row.binding?.routes ?? []) addOrigin(r.origin);
+        }
+      } catch {
+        // Ignore malformed legacy bindings
+      }
+    }
+    return origins;
+  },
+  isWindowValid: (win) =>
+    !quitting && !win.isDestroyed() && matchesRenderer(win.webContents.mainFrame.url, RENDERER_URL),
 });
+
+handle("ramulus:reveal-path", async (win, path: unknown) => {
+  await fileIo.revealPath(win, path);
+});
+
+handle("ramulus:save-file", async (win, payload: unknown) => fileIo.saveFile(win, payload));
+
+handle("ramulus:copy-file", async (_win, payload: unknown) => fileIo.copyFileToClipboard(payload));
+
+handle("ramulus:copy-image", async (_win, payload: unknown) => fileIo.copyImageToClipboard(payload));
 
 const WINDOW_CHROME_FILE = join(desktopData, "window-chrome.json");
 // Let macOS frost the desktop once. The renderer controls the frame and reading tints.
@@ -1770,12 +1893,17 @@ function createWindow(): BrowserWindow {
   };
   const isClipboardWritePermission = (permission: string): boolean => permission === "clipboard-sanitized-write";
   const isLocalFontsPermission = (permission: string): boolean => permission === "local-fonts";
+  const isFullscreenPermission = (permission: string): boolean => permission === "fullscreen";
   win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
     if (!isTrustedMainRendererFrame(wc, details)) {
       cb(false);
       return;
     }
-    if (isClipboardWritePermission(permission) || isLocalFontsPermission(permission)) {
+    if (
+      isClipboardWritePermission(permission) ||
+      isLocalFontsPermission(permission) ||
+      isFullscreenPermission(permission)
+    ) {
       cb(true);
       return;
     }
@@ -1819,7 +1947,10 @@ function createWindow(): BrowserWindow {
   win.webContents.session.setPermissionCheckHandler(
     (wc, permission, _requestingOrigin, details) =>
       isTrustedMainRendererFrame(wc, details) &&
-      (isMediaPermission(permission) || isClipboardWritePermission(permission) || isLocalFontsPermission(permission)),
+      (isMediaPermission(permission) ||
+        isClipboardWritePermission(permission) ||
+        isLocalFontsPermission(permission) ||
+        isFullscreenPermission(permission)),
   );
   lifecycle.load();
   return win;
@@ -2209,6 +2340,7 @@ if (gotSingleInstanceLock) {
     void desktopHangWatchdog?.stop();
     shutdown.abort();
     updaterController.stop();
+    permissionGuideController.dispose();
     quickEntryController.dispose();
     stopDeferredUpgradeWatch();
     runtimePower.dispose();

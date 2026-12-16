@@ -46,6 +46,15 @@ import {
   isSaveDataEnabled,
   shouldLoadFullWorkspaceImage,
 } from "../rich/image-policy.ts";
+import {
+  canCopyFileNatively,
+  canSaveAsNatively,
+  copyMediaImage,
+  isSvgMedia,
+  resolveDownloadFilename,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "../rich/media-actions.ts";
 import { mediaUrlPool } from "../rich/media-pool.ts";
 import { ensureSvgStandaloneMarkup, isSvgBlob, prepareImageBlobForImg } from "../rich/svg-utils.ts";
 import { isSafeLocalFileHref, resolveFileTarget } from "../rich/workspace-href.ts";
@@ -396,6 +405,7 @@ export default function DocumentPreview({
     rect: SelectionAnchorRect | null;
   } | null>(null);
   const [quickAskSeq, setQuickAskSeq] = useState(0);
+  const [annotateSeq, setAnnotateSeq] = useState(0);
   const fileName = useMemo(() => path.split("/").at(-1) ?? path, [path]);
 
   const syncDocumentSelection = useCallback(() => {
@@ -449,6 +459,7 @@ export default function DocumentPreview({
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
+        if (rootRef.current?.querySelector(".sel-ask-card")) return;
         const container = docRef.current;
         const sel = window.getSelection();
         if (!container || !sel || sel.isCollapsed) {
@@ -950,9 +961,9 @@ export default function DocumentPreview({
       const imgName = img.alt || rel.split("/").pop() || rel;
 
       const isRelay = (host.routeKindForResource?.(targetWs) ?? host.client.getRouteKind?.()) === "relay";
-      const readFullWorkspaceImg = async (sig: AbortSignal, allowLarge: boolean) => {
+      const readRawWorkspaceImg = (sig: AbortSignal, allowLarge: boolean): Promise<Blob> => {
         const previewOpts = allowLarge ? { allowLarge: true } : undefined;
-        const readFull = host.resources
+        return host.resources
           ? host.resources.read(
               fullKey,
               (s) => {
@@ -969,15 +980,32 @@ export default function DocumentPreview({
               },
             )
           : host.client.readFilePreview(targetWs, rel, sig, undefined, previewOpts);
-        return prepareImageBlobForImg(await readFull);
       };
+      const readFullWorkspaceImg = async (sig: AbortSignal, allowLarge: boolean) =>
+        prepareImageBlobForImg(await readRawWorkspaceImg(sig, allowLarge));
+      const realFileName = rel.split("/").pop() || imgName;
+      const localPath = resolveLocalWorkspaceFilePath(host, targetWs, rel);
+      const createTicket = host.client.createFileStreamTicket;
+      const loadStreamUrl =
+        typeof createTicket === "function"
+          ? () =>
+              createTicket(targetWs, rel, { download: true })
+                .then((ticket) => ticket?.url ?? null)
+                .catch(() => null)
+          : undefined;
 
       const entryItem: LightboxImageItem = {
         id: `doc-ws:${targetWs}:${rel}`,
         name: imgName,
+        fileName: realFileName,
+        mime: binaryFilePreview(rel)?.mime ?? null,
         sourcePath: rel,
+        ...(localPath ? { localPath } : {}),
+        ...(localPath && api.platform.revealPath ? { onReveal: () => api.platform.revealPath?.(localPath) } : {}),
         previewUrl: mediaUrlPool.peek(scopeKey, fullKey) ?? mediaUrlPool.peek(scopeKey, thumbKey),
         loadFull: (sig) => readFullWorkspaceImg(sig, true),
+        loadRawFull: (sig) => readRawWorkspaceImg(sig, true),
+        ...(loadStreamUrl ? { loadStreamUrl } : {}),
         ...(!isRelay ? { prefetch: (sig) => readFullWorkspaceImg(sig, false) } : {}),
         onLocate: () =>
           openWorkspaceFileLink(api, {
@@ -1454,6 +1482,147 @@ export default function DocumentPreview({
               onMouseUp={syncDocumentSelection}
               onContextMenu={(event) => {
                 if (openEntityChipContextMenu(event, api, ws, t)) return;
+                const targetEl = event.target instanceof Element ? event.target : null;
+                const imgEl = targetEl?.closest<HTMLImageElement>('img[data-lightbox-ready="true"]');
+                if (imgEl && !docSelection?.payload) {
+                  const list = docImagesRef.current;
+                  const idx = list.findIndex((entry) => entry.el === imgEl);
+                  const entry = idx >= 0 ? list[idx] : null;
+                  if (entry) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const item = entry.item;
+                    const filename = resolveDownloadFilename({
+                      fileName: item.fileName,
+                      name: item.name,
+                      sourcePath: item.sourcePath,
+                      mime: item.mime,
+                      url: item.previewUrl,
+                      fallbackBase: "image",
+                    });
+                    const loadRaw = async (): Promise<Blob | null> => {
+                      if (item.rawBlob) return item.rawBlob;
+                      if (item.loadRawFull) return item.loadRawFull(new AbortController().signal);
+                      if (item.blob) return item.blob;
+                      if (item.loadFull) return item.loadFull(new AbortController().signal);
+                      if (item.previewUrl) {
+                        const res = await fetch(item.previewUrl);
+                        if (res.ok) return res.blob();
+                      }
+                      return null;
+                    };
+                    const imgItems: MenuItem[] = [
+                      {
+                        label: t("media.lightbox.copy"),
+                        icon: "copy",
+                        run: () =>
+                          void copyMediaImage({
+                            mode: "image",
+                            filename,
+                            mimeType: item.mime,
+                            localPath: item.localPath,
+                            loadStreamUrl: item.loadStreamUrl,
+                            loadBlob: loadRaw,
+                            platform: api.platform,
+                            overlays: api.overlays,
+                            t,
+                          }),
+                      },
+                    ];
+                    if (canCopyFileNatively(api.platform)) {
+                      imgItems.push({
+                        label: t("media.copyOriginalImage"),
+                        icon: "file",
+                        run: () =>
+                          void copyMediaImage({
+                            mode: "file",
+                            filename,
+                            mimeType: item.mime,
+                            localPath: item.localPath,
+                            loadStreamUrl: item.loadStreamUrl,
+                            loadBlob: loadRaw,
+                            platform: api.platform,
+                            overlays: api.overlays,
+                            t,
+                          }),
+                      });
+                    }
+                    if (isSvgMedia(item.mime, filename)) {
+                      imgItems.push({
+                        label: t("media.copySvgSource"),
+                        icon: "code",
+                        run: () =>
+                          void copyMediaImage({
+                            mode: "svg-source",
+                            filename,
+                            mimeType: item.mime,
+                            loadBlob: loadRaw,
+                            platform: api.platform,
+                            overlays: api.overlays,
+                            t,
+                          }),
+                      });
+                    }
+                    imgItems.push({
+                      label: t("media.lightbox.download"),
+                      icon: "download",
+                      run: () =>
+                        void saveMediaFile({
+                          filename,
+                          mimeType: item.mime,
+                          mode: "downloads",
+                          localPath: item.localPath,
+                          loadStreamUrl: item.loadStreamUrl,
+                          loadBlob: loadRaw,
+                          platform: api.platform,
+                          overlays: api.overlays,
+                          t,
+                        }),
+                    });
+                    if (canSaveAsNatively(api.platform)) {
+                      imgItems.push({
+                        label: t("media.saveAs"),
+                        icon: "download",
+                        run: () =>
+                          void saveMediaFile({
+                            filename,
+                            mimeType: item.mime,
+                            mode: "save-as",
+                            localPath: item.localPath,
+                            loadStreamUrl: item.loadStreamUrl,
+                            loadBlob: loadRaw,
+                            platform: api.platform,
+                            overlays: api.overlays,
+                            t,
+                          }),
+                      });
+                    }
+                    if (item.onReveal) {
+                      const onReveal = item.onReveal;
+                      imgItems.push({ label: t("ws.reveal"), icon: "folder", run: () => onReveal() });
+                    }
+                    if (item.onLocate) {
+                      const onLocate = item.onLocate;
+                      imgItems.push({ label: t("media.lightbox.locate"), icon: "file", run: () => onLocate() });
+                    }
+                    if (lightboxRef.current) {
+                      imgItems.push(
+                        { sep: true },
+                        {
+                          label: t("preview.openLightbox"),
+                          icon: "fullscreen",
+                          run: () =>
+                            lightboxRef.current?.open(
+                              list.map((e) => e.item),
+                              idx,
+                            ),
+                        },
+                      );
+                    }
+                    api.overlays.menu(event.currentTarget, imgItems, { point: { x: event.clientX, y: event.clientY } });
+                    return;
+                  }
+                }
                 if (!docSelection?.payload) return;
                 const resolved = resolveHandoffTargets(api, docSelection.payload.sourceWorkspaceId, paneId);
                 if (!resolved.defaultTarget) return;
@@ -1472,6 +1641,7 @@ export default function DocumentPreview({
                       adjacentTabKey: resolved.adjacentTabKey,
                     });
                   },
+                  onOpenAnnotate: () => setAnnotateSeq((n) => n + 1),
                   onOpenQuickAsk: () => setQuickAskSeq((n) => n + 1),
                   onCopyRef: () => {
                     void writeClipboardText(copyRef).then((ok) => {
@@ -1491,6 +1661,16 @@ export default function DocumentPreview({
                       });
                     },
                   },
+                  {
+                    label: t("sel.copyRef"),
+                    sub: copyRef,
+                    icon: "copyPath",
+                    run: () => {
+                      void writeClipboardText(copyRef).then((ok) => {
+                        if (ok) api.overlays.toast(t("sel.refCopied", { ref: copyRef }), { kind: "ok", ms: 2000 });
+                      });
+                    },
+                  },
                   { sep: true },
                   {
                     label: t("sel.addTo", { target: shortTargetLabel(defTarget, t) }),
@@ -1502,6 +1682,11 @@ export default function DocumentPreview({
                         adjacentTabKey: resolved.adjacentTabKey,
                       });
                     },
+                  },
+                  {
+                    label: t("sel.annotate"),
+                    icon: "annotate",
+                    run: () => setAnnotateSeq((n) => n + 1),
                   },
                   ...foldSubmenu(t("sel.pickTarget"), "target", targetItems),
                 ];
@@ -1564,7 +1749,12 @@ export default function DocumentPreview({
           containerRef={rootRef}
           paneId={paneId}
           quickAskSeq={quickAskSeq}
+          annotateSeq={annotateSeq}
           onDelivered={() => {
+            setDocSelection(null);
+            window.getSelection()?.removeAllRanges();
+          }}
+          onDismiss={() => {
             setDocSelection(null);
             window.getSelection()?.removeAllRanges();
           }}

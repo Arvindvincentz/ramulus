@@ -28,6 +28,8 @@ import type {
   BrowserInspectionTarget,
   BrowserLocalImportRequest,
   BrowserLocalImportResult,
+  CopyClientFileInput,
+  CopyClientImageInput,
   DesktopDeepLinkPayload,
   DesktopMenuAction,
   DesktopNotificationClickPayload,
@@ -41,7 +43,11 @@ import type {
   ForwardedShortcutEvent,
   LocalNetworkTestResult,
   ResolvedWindowAppearance,
+  SaveClientFileMode,
+  SaveClientFileResult,
   SystemPermissionActionResult,
+  SystemPermissionGuideOpenOptions,
+  SystemPermissionGuideState,
   SystemPermissionId,
   SystemPermissionResetResult,
   SystemPermissionsSnapshot,
@@ -134,6 +140,17 @@ export interface RamulusDesktopBridge {
   systemPermissions: WorkbenchSystemPermissionsAdapter;
   refreshComputerRuntime(): Promise<boolean>;
   revealPath(path: string): Promise<void>;
+  saveFile(payload: {
+    filename: string;
+    mimeType?: string;
+    mode?: SaveClientFileMode;
+    bytes?: Uint8Array;
+    text?: string;
+    url?: string;
+    localPath?: string;
+  }): Promise<SaveClientFileResult>;
+  copyFile(payload: CopyClientFileInput): Promise<boolean>;
+  copyImage(payload: CopyClientImageInput): Promise<boolean>;
   setWindowAppearance(appearance: WindowAppearance, bgColor?: string): Promise<ResolvedWindowAppearance>;
   setWindowTranslucency(enabled: boolean, bgColor?: string): Promise<boolean>;
   setWindowZoomFactor(factor: number, headerHeight?: number): void;
@@ -241,9 +258,36 @@ const bridge: RamulusDesktopBridge = {
     resetPermission: (id: SystemPermissionId): Promise<SystemPermissionResetResult> =>
       ipcRenderer.invoke("ramulus:system-permissions-reset", id),
     relaunchApp: (): Promise<boolean> => ipcRenderer.invoke("ramulus:desktop-relaunch"),
+    ...(process.platform === "darwin"
+      ? {
+          openDragGuide: (opts: SystemPermissionGuideOpenOptions): Promise<boolean> =>
+            ipcRenderer.invoke("ramulus:system-permissions-guide-open", opts),
+          closeDragGuide: (): Promise<boolean> => ipcRenderer.invoke("ramulus:system-permissions-guide-close"),
+          getDragGuideState: (): Promise<SystemPermissionGuideState> =>
+            ipcRenderer.invoke("ramulus:system-permissions-guide-state"),
+          onDragGuideChange: (listener: (state: SystemPermissionGuideState) => void) => {
+            const handler = (_event: Electron.IpcRendererEvent, state: unknown) => {
+              if (state && typeof state === "object") listener(state as SystemPermissionGuideState);
+            };
+            ipcRenderer.on("ramulus:system-permissions-guide-state", handler);
+            return () => ipcRenderer.removeListener("ramulus:system-permissions-guide-state", handler);
+          },
+          onPermissionsChanged: (listener: (snapshot: SystemPermissionsSnapshot) => void) => {
+            const handler = (_event: Electron.IpcRendererEvent, snap: unknown) => {
+              if (snap && typeof snap === "object") listener(snap as SystemPermissionsSnapshot);
+            };
+            ipcRenderer.on("ramulus:system-permissions-updated", handler);
+            return () => ipcRenderer.removeListener("ramulus:system-permissions-updated", handler);
+          },
+          revealAppBundle: (): Promise<boolean> => ipcRenderer.invoke("ramulus:system-permissions-reveal-app"),
+        }
+      : {}),
   },
   refreshComputerRuntime: () => ipcRenderer.invoke("ramulus:refresh-computer-runtime"),
   revealPath: (path) => ipcRenderer.invoke("ramulus:reveal-path", path),
+  saveFile: (payload) => ipcRenderer.invoke("ramulus:save-file", payload),
+  copyFile: (payload) => ipcRenderer.invoke("ramulus:copy-file", payload),
+  copyImage: (payload) => ipcRenderer.invoke("ramulus:copy-image", payload),
   setWindowAppearance: (appearance, bgColor) => ipcRenderer.invoke("ramulus:set-appearance", appearance, bgColor),
   getWindowFullscreen: () => ipcRenderer.invoke("ramulus:window-fullscreen"),
   toggleWindowFullscreen: () => ipcRenderer.invoke("ramulus:toggle-window-fullscreen"),

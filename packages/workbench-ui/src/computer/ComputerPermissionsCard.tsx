@@ -1,12 +1,14 @@
 // Shared OS Computer Permissions readiness card & hook (reused by Companion sidebar, Computer Hub, etc.).
 // Inspects macOS Accessibility + Screen Recording grants and Host Computer runtime status,
 // auto-rechecks on window focus, hides quietly when healthy (`hideWhenReady`), and guides setup step-by-step.
+import "./computer.css";
 import type { ComputerStatus } from "@ramulus/client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import type { SystemPermissionEntry, SystemPermissionId, SystemPermissionsSnapshot } from "../platform.ts";
+import { useNativePermissionGuide } from "../settings/PermissionGuideBanner.tsx";
 import { reconcileSystemPermissions } from "../settings/permission-reconcile.ts";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
@@ -146,6 +148,7 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
   const api = useShell();
   const t = useT();
   const sysPerm = api.platform.systemPermissions;
+  const nativeGuide = useNativePermissionGuide(sysPerm);
   const state = useComputerReadiness();
 
   const [pendingId, setPendingId] = useState<SystemPermissionId | null>(null);
@@ -165,6 +168,15 @@ export function ComputerPermissionsCard({ compact = false, hideWhenReady = false
     triggerHaptic(api.platform, api.ui, "selection");
     setPendingId(id);
     try {
+      if (
+        typeof sysPerm.openDragGuide === "function" &&
+        state.snapshot?.platform === "darwin" &&
+        (id === "accessibility" || id === "screen_recording")
+      ) {
+        await nativeGuide.launchGuide(id, ["accessibility", "screen_recording"]);
+        await state.recheck();
+        return;
+      }
       const entry = state.entryFor(id);
       if (entry?.canRequest) {
         await sysPerm.request(id);

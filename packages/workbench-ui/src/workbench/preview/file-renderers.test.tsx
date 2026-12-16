@@ -21,6 +21,7 @@ import {
   useFileSession,
 } from "../model/file-sessions.ts";
 import { attachmentPreviewKind } from "../rich/AttachmentPreviewModal.tsx";
+import { MediaPreviewProvider, preloadMediaPreviewModal, useMediaPreview } from "../rich/MediaPreviewOverlay.tsx";
 import { PreviewSplit } from "./Controls.tsx";
 import { buildSplitRows, parseUnifiedDiff } from "./diff.ts";
 import JsonPreview from "./JsonPreview.tsx";
@@ -359,7 +360,8 @@ describe("integrated FileView, Table, JSON, HTML & FilesPanel experience", () =>
 
       const openCopyPath = async () => {
         openFileMenu();
-        fireEvent.click(await screen.findByRole("menuitem", { name: "复制" }));
+        expect(await screen.findByRole("menuitem", { name: "复制完整路径" })).toBeTruthy();
+        expect(screen.queryByRole("menuitem", { name: "复制文件名" })).toBeNull();
         fireEvent.click(await screen.findByRole("menuitem", { name: "复制路径" }));
       };
 
@@ -926,5 +928,107 @@ describe("performance & virtualization regressions", () => {
     } finally {
       clickSpy.mockRestore();
     }
+  });
+
+  it("hides unused mute/volume controls on silent videos, honors playback handoff props, and opens the global MediaPreviewProvider modal", async () => {
+    const i18n = createI18n("en");
+    const shell = createMinimalShellApi();
+
+    // 1. Silent video (`hasAudioHint={false}`) cleanly omits mute button & volume slider while honoring rate/loop/time handoff.
+    const { rerender } = render(
+      <I18nProvider i18n={i18n}>
+        <ShellContext.Provider value={shell}>
+          <MediaPreview
+            streamUrl="http://127.0.0.1:4312/media-stream/silent"
+            mime="video/mp4"
+            kind="video"
+            name="silent-demo.mp4"
+            hasAudioHint={false}
+            initialTime={9}
+            initialRate={1.5}
+            defaultLoop
+          />
+        </ShellContext.Provider>
+      </I18nProvider>,
+    );
+    const video = document.querySelector<HTMLVideoElement>("video.preview-video-el")!;
+    expect(document.querySelector('button[aria-label="Mute"]')).toBeNull();
+    expect(document.querySelector("input.preview-vol-slider")).toBeNull();
+    expect(document.querySelector(".preview-hud-pill")?.textContent).toBe("1.5×");
+    expect(document.querySelector('button[aria-label="Loop playback"]')?.getAttribute("aria-pressed")).toBe("true");
+    Object.defineProperty(video, "duration", { value: 20, configurable: true });
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(9);
+
+    // 2. Video with audio (`hasAudioHint={true}`) shows mute button & volume slider.
+    rerender(
+      <I18nProvider i18n={i18n}>
+        <ShellContext.Provider value={shell}>
+          <MediaPreview
+            streamUrl="http://127.0.0.1:4312/media-stream/with-audio"
+            mime="video/mp4"
+            kind="video"
+            name="audio-demo.mp4"
+            hasAudioHint
+          />
+        </ShellContext.Provider>
+      </I18nProvider>,
+    );
+    expect(document.querySelector('button[aria-label="Mute"]')).toBeTruthy();
+    expect(document.querySelector("input.preview-vol-slider")).toBeTruthy();
+
+    // 3. Global MediaPreviewProvider renders a Tier-4 frosted modal with MediaPreview and closes on Escape / View file.
+    cleanup();
+    await preloadMediaPreviewModal();
+    const onOpenFile = vi.fn();
+    function Trigger() {
+      const media = useMediaPreview();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            media?.open({
+              id: "test-global-video",
+              kind: "video",
+              title: "Recorded Flow",
+              subtitle: "1440×900 · 30fps",
+              streamUrl: "http://127.0.0.1:4312/media-stream/global-demo",
+              mime: "video/mp4",
+              size: 2_097_152,
+              hasAudioHint: false,
+              initialRate: 2,
+              onOpenFile,
+            })
+          }
+        >
+          Open Global Video
+        </button>
+      );
+    }
+    render(
+      <I18nProvider i18n={i18n}>
+        <MediaPreviewProvider>
+          <Trigger />
+        </MediaPreviewProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Global Video" }));
+    await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeTruthy());
+    expect(document.querySelector(".att-preview-title")?.textContent).toBe("Recorded Flow");
+    expect(document.querySelector(".att-preview-sub")?.textContent).toContain("1440×900 · 30fps");
+    await waitFor(() => expect(document.querySelector("video.preview-video-el")).toBeTruthy());
+    expect(document.querySelector('button[aria-label="Mute"]')).toBeNull();
+    expect(document.querySelector(".preview-hud-pill")?.textContent).toBe("2×");
+
+    // Clicking Open closes modal and triggers callback.
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(onOpenFile).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeNull());
+
+    // Reopen and close via Escape.
+    fireEvent.click(screen.getByRole("button", { name: "Open Global Video" }));
+    await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeTruthy());
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeNull());
   });
 });

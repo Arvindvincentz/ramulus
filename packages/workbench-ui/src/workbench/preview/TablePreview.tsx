@@ -689,7 +689,7 @@ function SheetGrid({
     },
     {
       label: t("preview.downloadCsv"),
-      icon: "importData",
+      icon: "download",
       run: exportCsv,
     },
   ];

@@ -562,11 +562,14 @@ export function previewEtagMatches(ifNoneMatch: string | null | undefined, etag:
   return trimmed.split(",").some((tag) => tag.trim().replace(/^W\//i, "") === target);
 }
 
+export const MAX_WORKSPACE_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
 export interface OpenPreviewRangeOptions {
   rangeHeader?: string | null;
   ifNoneMatch?: string | null;
   headOnly?: boolean;
   maxBytesOverride?: number;
+  allowAnyFormat?: boolean;
 }
 
 export type PreviewRangeResult =
@@ -610,14 +613,17 @@ export async function openPreviewRange(
   options: OpenPreviewRangeOptions = {},
 ): Promise<PreviewRangeResult> {
   const format = binaryFilePreview(rel);
-  if (!format) throw new FileAccessError(400, "No dedicated preview is available for this file format");
+  if (!format && !options.allowAnyFormat) {
+    throw new FileAccessError(400, "No dedicated preview is available for this file format");
+  }
+  const effectiveMime = format?.mime ?? "application/octet-stream";
   const { fh } = await openWorkspaceFile(root, rel);
   let handoff = false;
   try {
     signal.throwIfAborted();
     const st = await fh.stat({ bigint: true });
     if (!st.isFile()) throw new FileAccessError(400, "Not a file");
-    const maxBytes = options.maxBytesOverride ?? format.maxBytes;
+    const maxBytes = options.maxBytesOverride ?? format?.maxBytes ?? MAX_WORKSPACE_DOWNLOAD_BYTES;
     if (st.size > BigInt(maxBytes)) throw new FileAccessError(413, "File exceeds preview size limit");
     const size = Number(st.size);
     // Use the opened file's identity and timestamps, including for same-size replacements.
@@ -625,34 +631,34 @@ export async function openPreviewRange(
     const etag = `W/"preview-${createHash("sha256").update(version).digest("base64url")}"`;
 
     if (options.ifNoneMatch && previewEtagMatches(options.ifNoneMatch, etag)) {
-      return { status: 304, size, etag, mime: format.mime, body: null };
+      return { status: 304, size, etag, mime: effectiveMime, body: null };
     }
 
     if (options.rangeHeader) {
       const parsed = parseByteRange(options.rangeHeader, size);
       if (!parsed.ok) {
-        return { status: 416, size, etag, mime: format.mime, body: null };
+        return { status: 416, size, etag, mime: effectiveMime, body: null };
       }
       const { start, end } = parsed;
       const length = end - start + 1;
       if (options.headOnly) {
-        return { status: 206, size, start, end, length, etag, mime: format.mime, body: null };
+        return { status: 206, size, start, end, length, etag, mime: effectiveMime, body: null };
       }
       signal.throwIfAborted();
       const stream = fh.createReadStream({ start, end, signal, autoClose: true });
       const body = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
       handoff = true;
-      return { status: 206, size, start, end, length, etag, mime: format.mime, body };
+      return { status: 206, size, start, end, length, etag, mime: effectiveMime, body };
     }
 
     if (options.headOnly || size === 0) {
-      return { status: 200, size, length: size, etag, mime: format.mime, body: null };
+      return { status: 200, size, length: size, etag, mime: effectiveMime, body: null };
     }
     signal.throwIfAborted();
     const stream = fh.createReadStream({ start: 0, end: size - 1, signal, autoClose: true });
     const body = Readable.toWeb(stream) as ReadableStream<Uint8Array>;
     handoff = true;
-    return { status: 200, size, length: size, etag, mime: format.mime, body };
+    return { status: 200, size, length: size, etag, mime: effectiveMime, body };
   } finally {
     if (!handoff) await fh.close().catch(() => {});
   }

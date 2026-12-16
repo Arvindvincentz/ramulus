@@ -23,7 +23,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../../i18n.tsx";
 import { Icon } from "../../icons.tsx";
 import { openRamulusUri } from "../../model/ramulus-navigation.ts";
-import { copyClientText, openExternalUrl, saveClientFile } from "../../platform-io.ts";
+import { copyClientText, openExternalUrl } from "../../platform-io.ts";
 import { ShellContext, useTabHidden } from "../../shell/context.ts";
 import { popSystemChromeOverride, pushSystemChromeOverride } from "../../theme-transition.ts";
 import { observeMotionVisibility } from "../../ui/motion-visibility.ts";
@@ -48,6 +48,13 @@ import { type GenuiStatePatch, patchGenuiSurfaceState, readGenuiSurfaceState } f
 import { type LightboxImageItem, useImageLightbox } from "./ImageLightbox.tsx";
 import { sanitizeUntrustedSvg } from "./InlineHtmlCard.tsx";
 import { prewarmMermaid, renderMermaidSvgForGenui } from "./InlineMermaid.tsx";
+import { type LoadedMediaPreviewSource, useMediaPreview } from "./MediaPreviewOverlay.tsx";
+import {
+  copyMediaImage,
+  resolveDownloadFilename,
+  resolveLocalWorkspaceFilePath,
+  saveMediaFile,
+} from "./media-actions.ts";
 import { useSandboxedFrameSrc } from "./use-sandbox-frame.ts";
 import { resolveFileTarget, type WorkspacePathCandidate } from "./workspace-href.ts";
 
@@ -399,6 +406,7 @@ export const InlineGenui = memo(function InlineGenui({
   const t = useT();
   const api = useContext(ShellContext);
   const lightbox = useImageLightbox();
+  const mediaPreview = useMediaPreview();
   const frameId = useId();
   const nonce = useMemo(() => `rmg-${Math.random().toString(36).slice(2)}`, []);
   const streamNonce = useMemo(() => `rmgs-${Math.random().toString(36).slice(2)}`, []);
@@ -1211,6 +1219,8 @@ export const InlineGenui = memo(function InlineGenui({
       before: t("genui.kit.before"),
       after: t("genui.kit.after"),
       wipe: t("genui.kit.wipe"),
+      copyImage: t("media.lightbox.copy"),
+      downloadImage: t("media.lightbox.download"),
       sideBySide: t("genui.kit.sideBySide"),
       zoom: t("genui.kit.zoom"),
       dragCompare: t("genui.kit.dragCompare"),
@@ -1228,6 +1238,16 @@ export const InlineGenui = memo(function InlineGenui({
       open: t("genui.kit.open"),
       mediaUnavailable: t("genui.kit.mediaUnavailable"),
       openMediaWorkbench: t("genui.kit.openMediaWorkbench"),
+      play: t("preview.play"),
+      pause: t("preview.pause"),
+      mute: t("preview.mute"),
+      unmute: t("preview.unmute"),
+      seek: t("preview.seek"),
+      prevFrame: t("preview.prevFrame"),
+      nextFrame: t("preview.nextFrame"),
+      loop: t("preview.loop"),
+      fullscreen: t("preview.fullscreen"),
+      openLightbox: t("preview.openLightbox"),
       details: t("genui.kit.details"),
       copy: t("genui.kit.copy"),
       loadingSnippet: t("genui.kit.loadingSnippet"),
@@ -1473,7 +1493,14 @@ export const InlineGenui = memo(function InlineGenui({
     });
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
-        if (ev.defaultPrevented || api?.overlays.hasOverlay() || document.querySelector(".img-lightbox")) return;
+        if (
+          ev.defaultPrevented ||
+          api?.overlays.hasOverlay() ||
+          document.querySelector(".img-lightbox") ||
+          document.querySelector(".att-preview-backdrop")
+        ) {
+          return;
+        }
         ev.preventDefault();
         setFullscreen(false);
       }
@@ -1665,17 +1692,42 @@ export const InlineGenui = memo(function InlineGenui({
           ): LightboxImageItem | null => {
             const ref = resolveGenuiImageRef(rawPath);
             if (!ref) return null;
+            const realFileName = resolveDownloadFilename({
+              fileName: ref.path.split("/").pop() || ref.name,
+              sourcePath: ref.displayPath,
+              fallbackBase: "image",
+            });
             const label =
-              typeof rawName === "string" && rawName.trim() ? rawName.trim().slice(0, 80) : ref.name || fallbackTitle;
+              typeof rawName === "string" && rawName.trim()
+                ? rawName.trim().slice(0, 80)
+                : realFileName || fallbackTitle;
             const warmPreview =
               resolvedImagesRef.current.get(rawPath.trim())?.url ??
               (previewSrc.toLowerCase().startsWith("data:image/") ? previewSrc : null);
             const isRelay = isResourceRelayRoute(ref.workspaceId);
+            const localPath = !ref.assetKey
+              ? resolveLocalWorkspaceFilePath(api?.host, ref.workspaceId, ref.path)
+              : null;
+            const createTicket = api?.host.client.createFileStreamTicket;
+            const loadStreamUrl =
+              !ref.assetKey && typeof createTicket === "function"
+                ? () =>
+                    createTicket(ref.workspaceId, ref.path, { download: true })
+                      .then((ticket) => ticket?.url ?? null)
+                      .catch(() => null)
+                : undefined;
             return {
               id: `genui-path:${ref.workspaceId}:${ref.path}:${idx}:${stamp}`,
               name: label,
+              fileName: realFileName,
               previewUrl: warmPreview,
+              ...(localPath ? { localPath } : {}),
+              ...(localPath && api?.platform.revealPath
+                ? { onReveal: () => api.platform.revealPath?.(localPath) }
+                : {}),
               loadFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
+              loadRawFull: (sig) => readFullGenuiImageBlob(ref, sig, { allowLarge: true }),
+              ...(loadStreamUrl ? { loadStreamUrl } : {}),
               ...(!isRelay ? { prefetch: (sig) => readFullGenuiImageBlob(ref, sig) } : {}),
               sourcePath: ref.displayPath,
               ...(!ref.assetKey && onOpenFile
@@ -1768,15 +1820,278 @@ export const InlineGenui = memo(function InlineGenui({
           }
           return;
         }
+        case "openMedia": {
+          const rawPath = typeof payload.path === "string" ? payload.path.trim() : "";
+          const rawSrc = typeof payload.src === "string" ? payload.src.trim() : "";
+          const primaryInput = rawPath || rawSrc;
+          if (!primaryInput || primaryInput.length > 1024 || /[\r\n\0]/.test(primaryInput)) {
+            if (!rawSrc.toLowerCase().startsWith("data:video/") && !rawSrc.toLowerCase().startsWith("data:audio/")) {
+              return;
+            }
+          }
+          const requestedKind: "video" | "audio" = payload.kind === "audio" ? "audio" : "video";
+          const initialTime =
+            typeof payload.currentTime === "number" && Number.isFinite(payload.currentTime) && payload.currentTime > 0
+              ? payload.currentTime
+              : undefined;
+          const initialRate =
+            typeof payload.playbackRate === "number" &&
+            Number.isFinite(payload.playbackRate) &&
+            payload.playbackRate >= 0.25 &&
+            payload.playbackRate <= 4
+              ? payload.playbackRate
+              : undefined;
+          const autoPlay = payload.autoPlay === true;
+          const loop = payload.loop === true;
+          const hasAudioHint = typeof payload.hasAudio === "boolean" ? payload.hasAudio : undefined;
+          const rawPoster = typeof payload.poster === "string" ? payload.poster.trim() : "";
+          const posterUrl = rawPoster ? resolvedImagesRef.current.get(rawPoster)?.url : undefined;
+          const subtitle =
+            typeof payload.caption === "string" && payload.caption.trim()
+              ? payload.caption.trim().slice(0, 160)
+              : undefined;
+          const stamp = Date.now();
+
+          const dataUriInput =
+            primaryInput.toLowerCase().startsWith("data:video/") || primaryInput.toLowerCase().startsWith("data:audio/")
+              ? primaryInput
+              : rawSrc.toLowerCase().startsWith("data:video/") || rawSrc.toLowerCase().startsWith("data:audio/")
+                ? rawSrc
+                : null;
+          if (dataUriInput) {
+            if (!mediaPreview || dataUriInput.length > 36_000_000) return;
+            const match = /^data:(video|audio)\/([a-z0-9.+-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+              dataUriInput,
+            );
+            if (!match) return;
+            const kind = match[1]?.toLowerCase() === "audio" ? "audio" : "video";
+            const mime = `${kind}/${match[2]?.toLowerCase() ?? (kind === "audio" ? "mpeg" : "mp4")}`;
+            let blob: Blob;
+            try {
+              const bin = atob((match[3] ?? "").replace(/\s+/g, ""));
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              blob = new Blob([bytes], { type: mime });
+            } catch {
+              return;
+            }
+            const title =
+              typeof payload.title === "string" && payload.title.trim()
+                ? payload.title.trim().slice(0, 120)
+                : doc?.title || (kind === "audio" ? t("genui.kit.audio") : t("genui.kit.video"));
+            haptics?.impact("light");
+            mediaPreview.open({
+              id: `genui-media-data:${doc?.id ?? frameId}:${stamp}`,
+              kind,
+              title,
+              subtitle,
+              mime,
+              size: blob.size,
+              blob,
+              initialTime,
+              initialRate,
+              autoPlay,
+              loop,
+              posterUrl,
+              hasAudioHint,
+            });
+            return;
+          }
+
+          const assetKey = parseGenuiAssetKey(primaryInput);
+          if (assetKey) {
+            const inferred = inferMediaMimeAndKind(assetKey);
+            if (!inferred || !mediaPreview) return;
+            const title =
+              typeof payload.title === "string" && payload.title.trim() ? payload.title.trim().slice(0, 120) : assetKey;
+            haptics?.impact("light");
+            mediaPreview.open({
+              id: `genui-media-asset:${doc?.id ?? frameId}:${assetKey}:${stamp}`,
+              kind: inferred.kind,
+              title,
+              subtitle,
+              mime: inferred.mime,
+              load: async () => {
+                const blob = await fetchGenuiArchivedAsset(assetKey);
+                return { kind: "blob", blob, mime: blob.type || inferred.mime };
+              },
+              initialTime,
+              initialRate,
+              autoPlay,
+              loop,
+              posterUrl,
+              hasAudioHint,
+            });
+            return;
+          }
+
+          if (/^(?:https?|data|blob|javascript|vbscript|file):/i.test(primaryInput)) return;
+          const resolved = resolveFileTarget({
+            href: primaryInput,
+            activeWorkspaceId: workspaceId,
+            activeWorkspacePath: workspacePath,
+            workspaces,
+          });
+          let targetWsId: string;
+          let targetPath: string;
+          let displayPath: string;
+          let fileName: string;
+          let crossWs = false;
+          if (
+            resolved.kind === "workspace" &&
+            (GENUI_VIDEO_EXT_RE.test(resolved.path) || GENUI_AUDIO_EXT_RE.test(resolved.path))
+          ) {
+            targetWsId = resolved.workspaceId;
+            targetPath = resolved.path;
+            displayPath = resolved.path;
+            fileName = resolved.path.split("/").pop() || resolved.path;
+            crossWs = Boolean(resolved.crossWorkspace);
+          } else if (
+            resolved.kind === "external-local" &&
+            (GENUI_VIDEO_EXT_RE.test(resolved.absPath) || GENUI_AUDIO_EXT_RE.test(resolved.absPath))
+          ) {
+            const hostFs = hostFsLocation(resolved.absPath, hostScope);
+            if (!hostFs) return;
+            targetWsId = hostFs.workspaceId;
+            targetPath = hostFs.path;
+            displayPath = resolved.absPath;
+            fileName = resolved.absPath.split(/[\\/]/).pop() || resolved.absPath;
+            crossWs = true;
+          } else {
+            return;
+          }
+
+          const inferred = inferMediaMimeAndKind(fileName) ?? {
+            kind: requestedKind,
+            mime: requestedKind === "audio" ? "audio/mpeg" : "video/mp4",
+          };
+          const openTargetFile = onOpenFile
+            ? () => onOpenFile(targetPath, undefined, crossWs ? { workspaceId: targetWsId } : undefined)
+            : undefined;
+          if (!mediaPreview) {
+            openTargetFile?.();
+            return;
+          }
+
+          const client = api?.host.client;
+          const title =
+            typeof payload.title === "string" && payload.title.trim() ? payload.title.trim().slice(0, 120) : fileName;
+          haptics?.impact("light");
+          mediaPreview.open({
+            id: `genui-media-file:${targetWsId}:${targetPath}:${stamp}`,
+            kind: inferred.kind,
+            title,
+            subtitle,
+            mime: inferred.mime,
+            sourcePath: displayPath,
+            onOpenFile: openTargetFile,
+            load: async (signal: AbortSignal): Promise<LoadedMediaPreviewSource> => {
+              if (typeof client?.createFileStreamTicket === "function") {
+                const ticket = await client.createFileStreamTicket(targetWsId, targetPath, signal).catch(() => null);
+                if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+                if (ticket?.url) {
+                  return {
+                    kind: "stream",
+                    url: ticket.url,
+                    size: ticket.size,
+                    mime: ticket.mime || inferred.mime,
+                  };
+                }
+              }
+              if (!client?.readFilePreview) throw new Error("Host media preview unavailable");
+              const mediaResKey = `filePreview:${targetWsId}:${targetPath}`;
+              const cached = api?.host.resources?.peek<Blob>(mediaResKey)?.data;
+              if (cached instanceof Blob) {
+                return { kind: "blob", blob: cached, mime: cached.type || inferred.mime };
+              }
+              const blob = await client.readFilePreview(targetWsId, targetPath, signal, undefined, {
+                allowLarge: true,
+              });
+              return { kind: "blob", blob, mime: blob.type || inferred.mime };
+            },
+            initialTime,
+            initialRate,
+            autoPlay,
+            loop,
+            posterUrl,
+            hasAudioHint,
+          });
+          return;
+        }
+        case "copyImage":
+        case "downloadImage": {
+          const rawPath = typeof payload.path === "string" ? payload.path.trim() : "";
+          const rawSrc = typeof payload.src === "string" ? payload.src.trim() : "";
+          const rawName = typeof payload.name === "string" ? payload.name.trim() : "";
+          const ref = rawPath ? resolveGenuiImageRef(rawPath) : null;
+          const decoded = !ref && rawSrc ? decodeLightboxSource(rawSrc, rawName, doc?.title ?? "visual") : null;
+          if (!ref && !decoded) return;
+          const filename = ref
+            ? resolveDownloadFilename({
+                fileName: ref.path.split("/").pop() || ref.name,
+                sourcePath: ref.displayPath,
+                fallbackBase: "image",
+              })
+            : decoded
+              ? resolveDownloadFilename({
+                  fileName: decoded.name,
+                  mime: decoded.blob.type,
+                  fallbackBase: "image",
+                })
+              : "image.png";
+          const localPath =
+            ref && !ref.assetKey ? resolveLocalWorkspaceFilePath(api?.host, ref.workspaceId, ref.path) : null;
+          const createTicket = api?.host.client.createFileStreamTicket;
+          const loadStreamUrl =
+            ref && !ref.assetKey && typeof createTicket === "function"
+              ? () =>
+                  createTicket(ref.workspaceId, ref.path, { download: true })
+                    .then((ticket) => ticket?.url ?? null)
+                    .catch(() => null)
+              : undefined;
+          const loadBlob = ref
+            ? () => readFullGenuiImageBlob(ref, new AbortController().signal, { allowLarge: true })
+            : undefined;
+          if (action === "copyImage") {
+            void copyMediaImage({
+              mode: "auto",
+              filename,
+              mimeType: decoded?.blob.type,
+              localPath,
+              loadStreamUrl,
+              blob: decoded?.blob ?? null,
+              loadBlob,
+              platform: api?.platform,
+              overlays: api?.overlays,
+              t,
+            });
+          } else {
+            void saveMediaFile({
+              filename,
+              mimeType: decoded?.blob.type,
+              mode: payload.saveAs === true ? "save-as" : "downloads",
+              localPath,
+              loadStreamUrl,
+              blob: decoded?.blob ?? null,
+              loadBlob,
+              platform: api?.platform,
+              overlays: api?.overlays,
+              t,
+            });
+          }
+          return;
+        }
       }
     },
     [
       api,
       doc,
+      fetchGenuiArchivedAsset,
       frameId,
       hostScope,
       isResourceRelayRoute,
       lightbox,
+      mediaPreview,
       onCopy,
       onFillComposer,
       onOpenDiff,
@@ -2106,17 +2421,16 @@ export const InlineGenui = memo(function InlineGenui({
         labels: kitLabels,
       },
     );
-    void saveClientFile(
-      {
-        filename: `${sanitizeExportBaseName(doc.title)}.html`,
-        mimeType: "text/html;charset=utf-8",
-        text: standalone,
-      },
-      api?.platform,
-    ).then((ok) => {
-      if (ok) {
+    void saveMediaFile({
+      filename: `${sanitizeExportBaseName(doc.title)}.html`,
+      mimeType: "text/html;charset=utf-8",
+      text: standalone,
+      platform: api?.platform,
+      overlays: api?.overlays,
+      t,
+    }).then((res) => {
+      if (res.saved) {
         api?.platform.haptics?.notify("success");
-        api?.overlays.toast(t("genui.downloaded"), { kind: "ok" });
       }
     });
   };

@@ -149,11 +149,21 @@ export function buildSelectionTargetMenuItems(opts: {
   resolved: ResolvedHandoffTargets;
   paneId?: string | undefined;
   onSelectTarget: (target: HandoffTarget, extra?: { stayInFile?: boolean }) => void;
+  onOpenAnnotate?: (() => void) | undefined;
   onOpenQuickAsk?: (() => void) | undefined;
   onCopyRef?: (() => void) | undefined;
   includeAuxiliary?: boolean | undefined;
 }): MenuItem[] {
-  const { api, selection, resolved, onSelectTarget, onOpenQuickAsk, onCopyRef, includeAuxiliary = true } = opts;
+  const {
+    api,
+    selection,
+    resolved,
+    onSelectTarget,
+    onOpenAnnotate,
+    onOpenQuickAsk,
+    onCopyRef,
+    includeAuxiliary = true,
+  } = opts;
   const t = api.t;
   const items: MenuItem[] = [];
   const defaultId = resolved.defaultTarget?.id;
@@ -202,6 +212,13 @@ export function buildSelectionTargetMenuItems(opts: {
         run: () => onSelectTarget(defTarget, { stayInFile: true }),
       });
     }
+    if (onOpenAnnotate && resolved.defaultTarget) {
+      items.push({
+        label: t("sel.annotate"),
+        icon: "annotate",
+        run: onOpenAnnotate,
+      });
+    }
     if (onOpenQuickAsk && resolved.defaultTarget) {
       items.push({
         label: t("sel.askInline"),
@@ -214,7 +231,7 @@ export function buildSelectionTargetMenuItems(opts: {
       items.push({
         label: t("sel.copyRef"),
         sub: refStr,
-        icon: "copy",
+        icon: "copyPath",
         run: onCopyRef,
       });
     }
@@ -233,6 +250,7 @@ export function SelectionHandoffBar({
   containerRef,
   paneId,
   quickAskSeq = 0,
+  annotateSeq = 0,
   onDelivered,
   onDismiss,
 }: {
@@ -244,6 +262,8 @@ export function SelectionHandoffBar({
   paneId?: string | undefined;
   /** Incrementing signal from keyboard shortcut (`file-quick-ask`) to open inline Quick Ask. */
   quickAskSeq?: number | undefined;
+  /** Incrementing signal from context menu to open inline Annotate card. */
+  annotateSeq?: number | undefined;
   onDelivered?: (() => void) | undefined;
   onDismiss?: (() => void) | undefined;
 }) {
@@ -260,38 +280,50 @@ export function SelectionHandoffBar({
   const resolved = useSelectionTargets(api, sourceWsId, paneId);
   const activeTarget = resolved.defaultTarget;
 
-  const [askOpen, setAskOpen] = useState(false);
+  const [cardMode, setCardMode] = useState<"none" | "ask" | "annotate">("none");
+  const cardOpen = cardMode !== "none";
   const [askText, setAskText] = useState("");
   const [askSending, setAskSending] = useState(false);
   const [copied, setCopied] = useState(false);
   const askInputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAskSeqRef = useRef(quickAskSeq);
+  const lastAnnotateSeqRef = useRef(annotateSeq);
 
-  // Close Quick Ask cleanly when selection disappears.
+  // Close Quick Ask / Annotate cleanly when selection disappears.
   useEffect(() => {
     if (!selection) {
-      setAskOpen(false);
+      setCardMode("none");
       setAskText("");
       setAskSending(false);
     }
   }, [selection]);
 
-  // Open Quick Ask when triggered via keyboard shortcut.
+  // Open Quick Ask when triggered via keyboard shortcut or menu.
   useEffect(() => {
     if (quickAskSeq > lastAskSeqRef.current && selection && activeTarget) {
       lastAskSeqRef.current = quickAskSeq;
-      setAskOpen(true);
+      setCardMode("ask");
     } else {
       lastAskSeqRef.current = quickAskSeq;
     }
   }, [activeTarget, quickAskSeq, selection]);
 
+  // Open Annotate when triggered via context menu.
   useEffect(() => {
-    if (!askOpen) return;
+    if (annotateSeq > lastAnnotateSeqRef.current && selection && activeTarget) {
+      lastAnnotateSeqRef.current = annotateSeq;
+      setCardMode("annotate");
+    } else {
+      lastAnnotateSeqRef.current = annotateSeq;
+    }
+  }, [activeTarget, annotateSeq, selection]);
+
+  useEffect(() => {
+    if (cardMode === "none") return;
     const raf = requestAnimationFrame(() => askInputRef.current?.focus());
     return () => cancelAnimationFrame(raf);
-  }, [askOpen]);
+  }, [cardMode]);
 
   useEffect(
     () => () => {
@@ -317,14 +349,16 @@ export function SelectionHandoffBar({
   }, [api.overlays, api.platform, api.ui, selection, t]);
 
   const handleDeliver = useCallback(
-    (target: HandoffTarget, extra?: { stayInFile?: boolean }) => {
+    (target: HandoffTarget, extra?: { stayInFile?: boolean; note?: string }) => {
       if (!selection) return;
       deliverSelectionToTarget(api, selection, target, {
         paneId,
         stayInFile: extra?.stayInFile,
         adjacentTabKey: resolved.adjacentTabKey,
+        note: extra?.note,
       });
-      setAskOpen(false);
+      setCardMode("none");
+      setAskText("");
       onDelivered?.();
     },
     [api, onDelivered, paneId, resolved.adjacentTabKey, selection],
@@ -339,27 +373,33 @@ export function SelectionHandoffBar({
         resolved,
         paneId,
         onSelectTarget: (target, extra) => {
-          if (askOpen) {
+          if (cardOpen) {
             rememberHandoffTarget(selection.sourceWorkspaceId, resolved.adjacentTabKey, target);
           } else {
             handleDeliver(target, extra);
           }
         },
-        onOpenQuickAsk: askOpen ? undefined : () => setAskOpen(true),
+        onOpenAnnotate: cardOpen ? undefined : () => setCardMode("annotate"),
+        onOpenQuickAsk: cardOpen ? undefined : () => setCardMode("ask"),
         onCopyRef: handleCopyRef,
-        includeAuxiliary: !askOpen,
+        includeAuxiliary: !cardOpen,
       });
       if (items.length > 0) {
         api.overlays.menu(anchorEl, items, { align: "start", side: isTouchDock ? "top" : "bottom" });
       }
     },
-    [api, askOpen, handleCopyRef, handleDeliver, isTouchDock, paneId, resolved, selection],
+    [api, cardOpen, handleCopyRef, handleDeliver, isTouchDock, paneId, resolved, selection],
   );
 
-  const handleQuickAskSubmit = useCallback(
+  const handleCardSubmit = useCallback(
     async (e?: React.FormEvent) => {
       e?.preventDefault();
       if (!selection || !activeTarget || askSending) return;
+      if (cardMode === "annotate") {
+        const trimmed = askText.trim();
+        handleDeliver(activeTarget, { stayInFile: true, ...(trimmed ? { note: trimmed } : {}) });
+        return;
+      }
       setAskSending(true);
       try {
         await quickAskWithSelection(api, selection, activeTarget, askText, {
@@ -367,13 +407,24 @@ export function SelectionHandoffBar({
           adjacentTabKey: resolved.adjacentTabKey,
         });
         setAskText("");
-        setAskOpen(false);
+        setCardMode("none");
         onDelivered?.();
       } finally {
         setAskSending(false);
       }
     },
-    [activeTarget, api, askSending, askText, onDelivered, paneId, resolved.adjacentTabKey, selection],
+    [
+      activeTarget,
+      api,
+      askSending,
+      askText,
+      cardMode,
+      handleDeliver,
+      onDelivered,
+      paneId,
+      resolved.adjacentTabKey,
+      selection,
+    ],
   );
 
   // Compute clamped container-relative coordinates on desktop.
@@ -384,12 +435,15 @@ export function SelectionHandoffBar({
     const box = container.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) return undefined;
 
-    const estW = askOpen ? Math.min(420, Math.max(280, box.width - 24)) : Math.min(340, Math.max(220, box.width - 24));
-    const estH = askOpen ? 92 : 36;
-    const pad = 10;
+    const pad = 8;
+    const availW = Math.max(0, box.width - pad * 2);
+    const estW = Math.min(cardOpen ? 420 : 410, availW);
+    const estH = cardOpen ? 96 : 36;
 
     const rawCenterX = (anchorRect.left + anchorRect.right) / 2 - box.left;
-    const clampedX = clamp(rawCenterX, estW / 2 + pad, Math.max(estW / 2 + pad, box.width - estW / 2 - pad));
+    const minCenter = estW / 2 + pad;
+    const maxCenter = box.width - estW / 2 - pad;
+    const clampedX = minCenter >= maxCenter ? box.width / 2 : clamp(rawCenterX, minCenter, maxCenter);
 
     const spaceAbove = anchorRect.top - box.top;
     const preferBelow = spaceAbove < estH + 14;
@@ -400,7 +454,7 @@ export function SelectionHandoffBar({
       left: `${Math.round(clampedX)}px`,
       top: `${Math.round(clampedTop)}px`,
     };
-  }, [anchorRect, askOpen, containerRef, isTouchDock]);
+  }, [anchorRect, cardOpen, containerRef, isTouchDock]);
 
   if (!selection || !activeTarget) return null;
 
@@ -412,32 +466,44 @@ export function SelectionHandoffBar({
   const isLiveAgent =
     activeTarget.kind === "agent" &&
     (api.host.connectionForWorkspace?.(activeTarget.workspaceId) ?? api.host.getState().connection) === "live";
-  const askSubmitLabel = isLiveAgent
-    ? isActiveAgentState(activeTarget.state)
-      ? t("sel.askQueue")
-      : t("sel.askSend")
-    : t("sel.askOpenDraft");
+  const isAnnotateMode = cardMode === "annotate";
+  const cardSubmitLabel = isAnnotateMode
+    ? askText.trim()
+      ? t("sel.annotateSave")
+      : t("sel.addToChat")
+    : isLiveAgent
+      ? isActiveAgentState(activeTarget.state)
+        ? t("sel.askQueue")
+        : t("sel.askSend")
+      : t("sel.askOpenDraft");
+  const cardPlaceholder = isAnnotateMode
+    ? t("sel.annotatePlaceholder")
+    : t("sel.askPlaceholder", { target: targetLabel });
 
   const surfaceCls = isTouchDock || !floatingStyle ? "sel-handoff-dock" : "sel-handoff-float";
 
   return (
     <div
-      className={`${surfaceCls}${askOpen ? " is-asking" : ""}`}
+      className={`${surfaceCls}${cardOpen ? " is-asking" : ""}`}
       style={floatingStyle}
       role="toolbar"
       aria-label={t("sel.sendSelectionToAgent")}
       onMouseDown={(e) => {
         // Keep CodeMirror / DOM text selection alive while clicking toolbar controls.
-        if (!askOpen) e.preventDefault();
+        if (!cardOpen) e.preventDefault();
       }}
     >
-      {askOpen ? (
-        <form className="sel-ask-card" onSubmit={(e) => void handleQuickAskSubmit(e)}>
+      {cardOpen ? (
+        <form className="sel-ask-card" onSubmit={(e) => void handleCardSubmit(e)}>
           <div className="sel-ask-head">
             <span className="sel-ask-source">
-              <span className="sel-ask-file-ic" aria-hidden="true">
-                <FileIcon name={selection.name} />
-              </span>
+              {isAnnotateMode ? (
+                <Icon name="annotate" cls="xs sel-ask-mode-ic" />
+              ) : (
+                <span className="sel-ask-file-ic" aria-hidden="true">
+                  <FileIcon name={selection.name} />
+                </span>
+              )}
               <span className="ell">{selection.name}</span>
               {rangeLabel ? <span className="sel-handoff-loc num">{rangeLabel}</span> : null}
             </span>
@@ -457,7 +523,7 @@ export function SelectionHandoffBar({
               className="ibtn xs"
               aria-label={t("common.close")}
               onClick={() => {
-                setAskOpen(false);
+                setCardMode("none");
                 onDismiss?.();
               }}
             >
@@ -470,14 +536,14 @@ export function SelectionHandoffBar({
               className="sel-ask-input"
               value={askText}
               disabled={askSending}
-              placeholder={t("sel.askPlaceholder", { target: targetLabel })}
-              aria-label={t("sel.askPlaceholder", { target: targetLabel })}
+              placeholder={cardPlaceholder}
+              aria-label={cardPlaceholder}
               onChange={(e) => setAskText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
-                  setAskOpen(false);
+                  setCardMode("none");
                   onDismiss?.();
                 }
               }}
@@ -485,10 +551,14 @@ export function SelectionHandoffBar({
             <button
               type="submit"
               className="btn xs primary sel-ask-submit"
-              disabled={askSending || (isLiveAgent && !askText.trim())}
+              disabled={askSending || (!isAnnotateMode && isLiveAgent && !askText.trim())}
             >
-              {askSending ? <span className="spin" /> : <Icon name="up" cls="xs" />}
-              <span>{askSubmitLabel}</span>
+              {askSending ? (
+                <span className="spin" />
+              ) : (
+                <Icon name={isAnnotateMode ? (askText.trim() ? "annotate" : "quote") : "up"} cls="xs" />
+              )}
+              <span>{cardSubmitLabel}</span>
             </button>
           </div>
         </form>
@@ -533,10 +603,21 @@ export function SelectionHandoffBar({
           <button
             type="button"
             className="sel-handoff-act"
+            aria-label={t("sel.annotate")}
+            data-tip={isTouchDock ? undefined : t("sel.annotate")}
+            onClick={() => setCardMode("annotate")}
+          >
+            <Icon name="annotate" cls="xs" />
+            {!isTouchDock ? <span className="sel-handoff-act-lbl">{t("sel.annotate")}</span> : null}
+          </button>
+
+          <button
+            type="button"
+            className="sel-handoff-act"
             aria-label={t("sel.askInline")}
             data-tip={isTouchDock ? undefined : t("sel.askInline")}
             data-kbd={isTouchDock ? undefined : askKbd}
-            onClick={() => setAskOpen(true)}
+            onClick={() => setCardMode("ask")}
           >
             <Icon name="comment" cls="xs" />
             {!isTouchDock ? <span className="sel-handoff-act-lbl">{t("sel.askInline")}</span> : null}
@@ -550,7 +631,14 @@ export function SelectionHandoffBar({
             data-tip={isTouchDock ? undefined : t("sel.copyRefWithLoc", { ref: copyRef })}
             onClick={handleCopyRef}
           >
-            <Icon name={copied ? "check" : "copy"} cls="xs" />
+            <span className="copy-morph" data-copied={copied ? "true" : undefined} aria-hidden="true">
+              <span className="copy-ic is-copy">
+                <Icon name="copy" cls="xs" />
+              </span>
+              <span className="copy-ic is-check">
+                <Icon name="check" cls="xs" />
+              </span>
+            </span>
           </button>
         </div>
       )}

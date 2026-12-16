@@ -762,28 +762,36 @@
 .inline-material.is-agent {
   --im-accent: var(--token-agent);
 }
-.inline-material.is-worktree {
+.inline-material.is-worktree,
+.inline-material.is-diff,
+.inline-material.is-question {
   --im-accent: var(--status-attention);
 }
 .inline-material.is-session,
+.inline-material.is-terminal,
 .inline-material.is-computer {
   --im-accent: var(--token-command);
 }
+.inline-material.is-goal,
 .inline-material.is-coordination,
-.inline-material.is-assignment,
-.inline-material.is-report,
-.inline-material.is-question {
+.inline-material.is-assignment {
   --im-accent: var(--brand-accent);
 }
-.inline-material.is-companion,
-.inline-material.is-matter {
-  --im-accent: var(--token-skill);
+.inline-material.is-browser,
+.inline-material.is-plan {
+  --im-accent: var(--status-running);
 }
 .inline-material.is-spec,
-.inline-material.is-plan,
+.inline-material.is-report {
+  --im-accent: var(--status-accepted);
+}
+.inline-material.is-companion,
+.inline-material.is-matter,
+.inline-material.is-design {
+  --im-accent: var(--token-skill);
+}
 .inline-material.is-project,
 .inline-material.is-artifact,
-.inline-material.is-diff,
 .inline-material.is-host {
   --im-accent: var(--token-mention);
 }
@@ -1317,29 +1325,72 @@ button.inline-material:active {
 .draft-material:not(.is-image) {
   height: 28px;
   padding-right: 4px;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in oklab, var(--border) 74%, transparent);
   border-radius: var(--radius-pill);
-  background: var(--raised);
+  background: color-mix(in oklab, var(--inset) 52%, var(--raised));
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     box-shadow var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard);
 }
+@keyframes draft-chip-pulse {
+  0% {
+    transform: scale(0.95);
+  }
+  55% {
+    transform: scale(1.03);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
 .draft-material[data-pulsed="true"] {
   border-color: var(--brand-accent);
   box-shadow: var(--focus-glow);
   background: color-mix(in oklab, var(--brand-accent) 8%, var(--raised));
+  animation: draft-chip-pulse 320ms var(--ease-spring) both;
+}
+.draft-material.is-annotated {
+  border-color: color-mix(in oklab, var(--brand-accent) 36%, var(--border));
+  background: color-mix(in oklab, var(--brand-accent) 5%, var(--raised));
+}
+.draft-material.is-quote-snippet .material-symbol,
+.draft-material.is-annotated .material-symbol {
+  color: var(--brand-accent);
 }
 .draft-material-open {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   min-width: 0;
-  max-width: 240px;
+  max-width: 288px;
   height: 26px;
   padding: 0 2px 0 8px;
   border-radius: var(--radius-pill);
   color: var(--text);
+}
+.material-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--brand-accent) 11%, transparent);
+  color: var(--brand-accent);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-medium);
+  max-width: 112px;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.material-note > .i {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .draft-material[data-pulsed="true"] {
+    animation: none;
+  }
 }
 .material-symbol.is-file-icon {
   display: grid;
@@ -1838,14 +1889,37 @@ button.inline-material:active {
   margin: 14px 0 6px;
 }
 .prose-a blockquote {
-  padding: 5px 12px 5px 14px;
-  border-left: 2.5px solid color-mix(in oklab, var(--brand-accent) 32%, var(--border));
-  border-radius: 0 var(--radius-nav) var(--radius-nav) 0;
+  position: relative;
+  margin: 8px 0;
+  padding: 6px 14px 6px 18px;
+  border-left: 0;
+  border-radius: var(--radius-nav);
   background: color-mix(in oklab, var(--text) 2.2%, transparent);
   color: var(--secondary);
+  line-height: 1.62;
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+.prose-a blockquote::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 22%, var(--border));
+}
+.prose-a blockquote > :first-child {
+  margin-top: 0;
+}
+.prose-a blockquote > :last-child {
+  margin-bottom: 0;
+}
+.prose-a blockquote blockquote {
+  margin-top: 6px;
+  background: color-mix(in oklab, var(--text) 2.4%, transparent);
 }
 .prose-a hr {
   border: 0;
@@ -11289,20 +11363,35 @@ button.fv-wt-pill:active {
   }
 }
 
-/* a sent message that replied to or quoted an earlier one: the excerpt sits above the bubble and jumps back */
+/* a sent message that replied to or quoted an earlier one: calm ChatGPT-inspired excerpt above the bubble */
 .msg-quote {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   max-width: min(78%, 520px);
-  margin: 0 0 4px;
-  padding: 3px 10px 3px 9px;
-  border-left: 2px solid color-mix(in oklab, var(--brand-accent) 55%, var(--border));
+  margin: 0 0 6px;
+  padding: 6px 12px 6px 16px;
+  border-left: 0;
   text-align: left;
   font-size: var(--text-caption);
   line-height: 1.5;
   color: var(--secondary);
-  border-radius: 0 6px 6px 0;
+  background: color-mix(in oklab, var(--text) 3.4%, transparent);
+  border-radius: var(--radius-nav);
+  transition:
+    background var(--motion-feedback) var(--ease-standard),
+    color var(--motion-feedback) var(--ease-standard);
+}
+.msg-quote::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--text) 24%, var(--border));
 }
 @media (hover: hover) and (pointer: fine) {
   .msg-quote:hover {

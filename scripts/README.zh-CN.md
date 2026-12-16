@@ -8,9 +8,15 @@
 
 [发版指南](../docs/zh-CN/engineering/releases.md) · `pnpm release plan beta|stable [--scope full|host-npm]` 只读预览版本与变更；`pnpm release prepare <频道或标签> [摘要] [--scope full|host-npm]` 触发统一的 `.github/workflows/release.yml` 构建 GitHub Draft Release。`runtime-pins.json` 统一钉死 5 平台 `uv` 与 `ripgrep` 版本及 SHA-256，供 `stage-release-runtimes.sh` 与 `distribution-notices.mjs` 共用。`release-signing.mjs` 在 `beta` 与 `stable` 的 `full` 发布中均要求 Mac 签名与公证，并在配置齐全时启用 Windows 签名。`release-channels.mjs` 生成并校验 `channels.json` 与 `SHA256SUMS`；人工公开 Draft Release 后，`.github/workflows/post-release.yml` 在不可变标签上调用 `release-publish-npm.mjs` 与 `release-cloudflare.mjs` 经 OIDC 批量打包发布 5 个 npm 包并同步 `releases.ramulus.dev`（边缘路由见 [infra/releases-worker](../infra/releases-worker/README.md)）。
 
-[CI 脚本](ci/)无需 `pnpm install` 即可计算 PR/主干验证范围（`plan.mjs`）与变更感知的 Nightly 范围（`nightly-plan.mjs`）、执行集成与 Nightly 门禁（`gate.mjs`、`nightly-gate.mjs`）、冒烟验证跨平台 SQLite WAL/`VACUUM INTO` 与 `node-pty`（`smoke-platform.mjs`）、汇总客户端产物体积（`bundle-sizes.mjs`）与耗时（`timings.mjs`）、缓存 Linux `ffmpeg` 安装包（`install-ffmpeg.sh`）、输出带摘要的 npm（`audit-npm.mjs`）与 Cargo RustSec/OSV（`audit-cargo.mjs`）漏洞审计并校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
+[CI 脚本](ci/)无需 `pnpm install` 即可计算 PR/主干验证范围（`plan.mjs`，含 `tabletAudit`、`multiHostSmoke`、`electronSmoke`）、本地分层验证计划（`verify-plan.mjs`）与变更感知的 Nightly 范围（`nightly-plan.mjs`）、执行集成与 Nightly 门禁（`gate.mjs`、`nightly-gate.mjs`）、冒烟验证跨平台 SQLite WAL/`VACUUM INTO` 与 `node-pty`（`smoke-platform.mjs`）、在无头 Xvfb 下冒烟验证构建态 Electron 桌面端与 preload 桥（`smoke-electron.mjs`）、汇总并按预算守门客户端产物体积（`bundle-sizes.mjs --enforce-budget`）与耗时（`timings.mjs`）、缓存 Linux `ffmpeg` 安装包（`install-ffmpeg.sh`）、输出带摘要的 npm（`audit-npm.mjs`）与 Cargo RustSec/OSV（`audit-cargo.mjs`）漏洞审计并校验发布提交。[验证指南](../docs/zh-CN/engineering/verification.md#ci-覆盖范围)说明各事件对应的检查与主干规则的首次配置。用 `pnpm exec node --test scripts/ci/*.test.mjs` 测试规则，过程不更改 GitHub 配置。
 
-`verify.ts` 通过 Turbo 执行根目录检查（`biome check --error-on-warnings`、架构边界校验与 Knip 死代码/依赖审计）及工作区验证任务；在变更模式（`--changed`）下自动解析 Git merge-base，仅将受影响包及其依赖方传给 Turbo。
+[运行器选择脚本](ci/macos-runner.mjs)只读查询 GitHub Actions 的历史记录，为 CI 和 Nightly 的 macOS 检查选择 Apple 芯片或 Intel 托管运行器。
+
+`verify.ts`（`pnpm verify:fast`、`pnpm verify:changed`、`pnpm verify`）驱动本地分层验证：`--fast`（L1 编码快检）仅对改动文件跑 `biome.fast.json`（约 0.3s）、直接改动包 `typecheck`、文件级 `vitest --related` 及命中的专项检查；`--changed`（L1.5 提交前聚焦）运行增量 Biome + `lint:arch`（清单/删除改动或 `--with-deadcode` 时加跑 Knip）、受影响 Turbo `typecheck` + `test`（可加 `--direct` 把宽扩散回归留给 PR CI）并自动补跑 `docs-i18n`、CI 契约、许可证与 Rust 增量测试；不带参数的 `pnpm verify` 保留给罕用的本地全量兜底。
+
+`computer-test.mjs`（`pnpm computer:test`）基于 `cargo metadata` 在本地执行定向 Rust 测试（`--changed` / `-p <crate>`，并附带 `cargo check -p ramulus-computer`），在 CI（`--ci`）中自动发现全部 15 个工作区 crate 内与当前 OS 兼容的 crate 并优先通过 `cargo-nextest`（配合 `native/computer/.config/nextest.toml`）执行。
+
+`doctor-dev.mjs`（`pnpm doctor:dev`）检查钉死的 Node/pnpm/Git 版本及可选工具链（Rust/nextest、Chrome/Chromium、Android SDK、Xcode simctl）。
 
 `check-architecture.ts`（`pnpm lint:arch`）校验 pnpm catalog 与 `workspace:*` 依赖规范、保证工作区依赖图无环、强制执行跨包分层规则（[分层架构](../docs/zh-CN/architecture/layering.md)），并对 Host `application/` 层向基础设施模块的运行时导入执行棘轮管控。
 
@@ -24,9 +30,9 @@
 
 `dev.ts`（`pnpm dev:all`）联动启动两级热重载 Host 与 Desktop（加 `--web` 同时启动 Web/H5），支持可选的 `--defer-busy` 与 `--takeover` 参数。
 
-`accept-env.ts`（`pnpm accept:env up|status|cli|restart-host|fault|smoke|down`）一键拉起、巡检并清理隔离的测试端口验收环境（默认 `dev-h5` 热更新开发态 H5 + 隔离测试端口 Host，按需支持 `prod-h5`、`host-only`，以及仅在触及 T3/T5 边界时才启用的 `desktop` 与 `multi-host` 多 Host / `--peers` / 本地隔离 `--relay`），内置仓库外 `RAMULUS_HOME`、外层 Ramulus 会话令牌剥离、`inner-ramulus` CLI 封装、临时 Git 工作区预置、开发态 H5 代理实时弱网/断流故障注入（`fault`）、一键端到端巡检（`smoke`）、定向重启 Host/Peer/Relay 校验以及空闲 TTL 自动回收看门狗。
+`accept-env.ts`（`pnpm accept:env up|status|cli|restart-host|fault|smoke|down`）一键拉起、巡检并清理隔离的测试端口验收环境（默认 `dev-h5` 热更新开发态 H5 + 隔离测试端口 Host，按需支持 `prod-h5`、`host-only`，以及仅在触及 T3/T5 边界时才启用的 `desktop` 与 `multi-host` 多 Host / `--peers` / 本地隔离 `--relay`），内置仓库外 `RAMULUS_HOME`、外层 Ramulus 会话令牌剥离、`inner-ramulus` CLI 封装、临时 Git 工作区预置、开发态 H5 代理实时弱网/断流故障注入（`fault`）、一键端到端巡检（`smoke`，支持 `--browser-smoke`、`--tablet-cdp`、`--prod-h5`、`--multi-host` 且失败自动保留日志）、定向重启 Host/Peer/Relay 校验以及空闲 TTL 自动回收看门狗。
 
-`accept-tablet.ts`（`pnpm accept:tablet --env <name> | --url <webUrl> --out <dir> [--json]`）通过外层 `ramulus browser` 对隔离 `accept:env` Web/H5 实例执行标准横屏与竖屏平板矩阵巡检（`860 × 640`、`1024 × 640`、`1180 × 820`、`820 × 1180`），覆盖粗指针触控、浅色/深色、玉绿色板与 `zh-CN`/`en` 双语，自动硬断言左下角菜单零纵向溢出、不撞顶栏、英文底栏零截断、语言/显示原地钻取、切换左侧导航栏无感重锚、再点关闭、`medium-sheet` 顶栏 `inert` 与零控制台报错，并输出 PNG 截图供人工看图复核。
+`accept-tablet.ts`（`pnpm accept:tablet --env <name> | --url <webUrl> --out <dir> [--driver auto|ramulus|cdp] [--skip-screenshots] [--json]`）通过外层 `ramulus browser`（Ramulus 会话内）或独立无头 Chrome CDP（`--driver cdp`，支持 CI 与独立终端）对隔离 `accept:env` Web/H5 实例执行标准横屏与竖屏平板矩阵巡检（`860 × 640`、`1024 × 640`、`1180 × 820`、`820 × 1180`），覆盖粗指针触控、浅色/深色、玉绿色板与 `zh-CN`/`en` 双语，自动硬断言左下角菜单零纵向溢出、不撞顶栏、英文底栏零截断、语言/显示原地钻取、切换左侧导航栏无感重锚、再点关闭、`medium-sheet` 顶栏 `inert` 与零控制台报错，并输出 PNG 截图供人工看图复核。
 
 `accept-mobile.ts`（`pnpm accept:mobile doctor|devices|boot|build|install|launch|connect|open-url|screenshot|ui-tree|tap|swipe|type|key|webview-eval|webview-console|appearance|font-scale|logs|shutdown`）直接基于系统 Android SDK（`adb` / `emulator` + `adb forward` 调试 WebView CDP）与 Xcode（`xcrun simctl` / `xcodebuild`，打开 Simulator.app 时通过外层 `ramulus computer` 桥接 `ui-tree`/`tap`/`swipe`/`type`/`key`）驱动原生移动端模拟器，零外部编排依赖；通过 `adb reverse`（Android）或共享回环（iOS）配合一次性 `ramulus://invite#...` 深链直连 `pnpm accept:env` 隔离 Host。仅在触及 T3 `@ramulus/mobile` 原生桥/系统栏/输入法/深链边界时使用。
 

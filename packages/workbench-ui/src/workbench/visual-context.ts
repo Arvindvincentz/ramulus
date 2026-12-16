@@ -2,7 +2,7 @@
 // BrowserCoPilotDrawer, and ComputerCoPilotDrawer.
 // Guarantees awaited attachment uploads (no dropped screenshots), canonical `ramulus://` entity links,
 // and consistent delivery to either an active Agent draft or a newly bound Agent draft.
-import type { GuidanceScenario } from "@ramulus/core";
+import { formatRamulusUri, type GuidanceScenario, unscopeIdentifier } from "@ramulus/core";
 import type { ShellApi } from "../shell/api.ts";
 import type { DraftMaterial } from "../state/draft-store.ts";
 import { newId } from "../state/ui-store.ts";
@@ -28,20 +28,21 @@ export interface VisualContextPacket {
 
 export function buildVisualContextMarkdown(packet: VisualContextPacket): string {
   const lines: string[] = [];
-  const label = packet.title || packet.url || packet.targetId || packet.sessionId || packet.kind;
-  const link = packet.sessionId
-    ? `[${label}](ramulus://${packet.kind}/${encodeURIComponent(packet.sessionId)})`
+  const cleanSessionId = packet.sessionId ? unscopeIdentifier(packet.sessionId) : null;
+  const label = packet.title || packet.url || packet.targetId || cleanSessionId || packet.kind;
+  const link = cleanSessionId
+    ? `[${label}](${formatRamulusUri({ kind: packet.kind, sessionId: cleanSessionId })})`
     : label;
 
   if (packet.kind === "browser") {
     lines.push(`### Browser Context · ${link}`);
-    if (packet.sessionId) lines.push(`- Session: \`${packet.sessionId}\``);
+    if (cleanSessionId) lines.push(`- Session: \`${cleanSessionId}\``);
     if (packet.url) lines.push(`- URL: ${packet.url}`);
     if (packet.viewport) lines.push(`- Viewport: ${packet.viewport}`);
     if (packet.selector) lines.push(`- Element: \`${packet.selector}\``);
   } else {
     lines.push(`### Computer Context · ${link}`);
-    if (packet.sessionId) lines.push(`- Session: \`${packet.sessionId}\``);
+    if (cleanSessionId) lines.push(`- Session: \`${cleanSessionId}\``);
     if (packet.targetId) {
       lines.push(
         `- Target: \`${packet.targetId}\`${packet.geometryEpoch != null ? ` (epoch ${packet.geometryEpoch})` : ""}`,

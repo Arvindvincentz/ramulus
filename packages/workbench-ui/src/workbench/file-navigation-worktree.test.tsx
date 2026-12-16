@@ -14,6 +14,7 @@ import type { ShellApi } from "../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
 import type { TabInfo } from "../shell/types.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
+import { OverlayLayer, OverlayProvider } from "../ui/overlays.tsx";
 import { FileView } from "./FileView.tsx";
 import { workbenchDest } from "./index.tsx";
 import { openWorkspaceFileLink, resolveToolPathTarget, toWorkspaceCandidates } from "./model/file-navigation.ts";
@@ -239,6 +240,52 @@ describe("workspace-href & cross-worktree path resolution", () => {
 });
 
 describe("Markdown file links, DOMPurify preservation & cross-worktree inline refs", () => {
+  it("shows the decoded file destination on hover without following the link", async () => {
+    const onLink = vi.fn();
+    const { container } = render(
+      <I18nProvider i18n={createI18n("zh-CN")}>
+        <OverlayProvider>
+          <OverlayLayer />
+          <Markdown
+            text={
+              "`file:///tmp/my%20scripts/draw.cjs:17:3` `scripts/arch.cjs#L32-L48` [site](https://example.com/test.js) [bad](javascript:alert(1))"
+            }
+            knownFiles={new Set(["scripts/arch.cjs"])}
+            onOpenFile={vi.fn()}
+            onLink={onLink}
+          />
+        </OverlayProvider>
+      </I18nProvider>,
+    );
+    const draw = screen.getByText("file:///tmp/my%20scripts/draw.cjs:17:3");
+    const arch = screen.getByText("scripts/arch.cjs#L32-L48");
+    expect(container.querySelectorAll("[data-tip-file]")).toHaveLength(2);
+    vi.spyOn(arch.closest("a")!, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 200, 160, 20));
+    vi.spyOn(draw.closest("a")!, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 4, 230, 20));
+    fireEvent.mouseOver(draw);
+    fireEvent.mouseOver(arch);
+    const tip = await screen.findByRole("tooltip");
+    expect(tip.style.left).toBe("80px");
+    expect(tip.style.top).toBe(`${200 - tip.offsetHeight - 8}px`);
+    expect(tip.textContent).toContain("arch.cjs");
+    expect(tip.textContent).toContain("scripts/");
+    expect(tip.textContent).toContain("L32–48");
+    expect(arch.closest("a")?.hasAttribute("title")).toBe(false);
+    fireEvent.scroll(container);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.mouseOver(draw);
+    const next = await screen.findByRole("tooltip");
+    expect(next.style.left).toBe("80px");
+    expect(next.style.top).toBe("32px");
+    expect(next.textContent).toContain("/tmp/my scripts/");
+    expect(next.textContent).toContain("L17:3");
+    expect(onLink).not.toHaveBeenCalled();
+    fireEvent.keyDown(draw, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(draw);
+    expect(onLink).toHaveBeenCalledWith("file:///tmp/my%20scripts/draw.cjs:17:3");
+  });
+
   it("preserves file:///...:line and README.md:41 Markdown links through DOMPurify and linkifies top-level + cross-worktree inline refs", () => {
     const onLink = vi.fn();
     const onOpenFile = vi.fn();
@@ -291,6 +338,7 @@ describe("Markdown file links, DOMPurify preservation & cross-worktree inline re
     fireEvent.click(refs[2]!);
     expect(onOpenFile).toHaveBeenCalledWith("src/new.ts", 9, { workspaceId: "w-feat" });
     expect(refs[2]!.classList.contains("is-cross-ws")).toBe(true);
+    expect(refs[2]!.dataset.tip).toBe("feat/cross-tree");
   });
 });
 

@@ -51,6 +51,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
@@ -83,16 +88,29 @@ jobs:
             --config 'patch.crates-io.wayland-protocols-plasma.path="./wayland-protocols-plasma-0.3.12"' \
             --bin ramulus-computer
 
-      - name: Run portable Computer regression tests
-        run: |
-          cargo test --locked --manifest-path native/computer/Cargo.toml \
-            -p ramulus-computer-contract -p ramulus-computer-core \
-            -p ramulus-computer-motion -p ramulus-computer-overlay
+      - name: Run all Linux-compatible Rust workspace tests (auto-discovered via cargo metadata)
+        run: node scripts/computer-test.mjs --ci --locked --runner nextest --profile ci
+
+      - name: Upload Linux Rust JUnit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-junit-linux
+          path: native/computer/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  macos-runner:
+    if: ${{ github.event_name == 'workflow_dispatch' || inputs.macos }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/ci-macos-runner.yml
 
   rust-macos:
+    needs: macos-runner
     name: macOS compile, clippy, and crate tests
-    if: ${{ github.event_name == 'workflow_dispatch' || inputs.macos }}
-    runs-on: macos-15
+    runs-on: ${{ needs.macos-runner.outputs.intel == 'true' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 25
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -112,24 +130,41 @@ jobs:
           xcodebuild -version
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: native/computer
-          key: macos
+          key: macos-${{ runner.arch }}
 
       - name: Run Clippy (macOS)
         run: cargo clippy --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer --all-targets -- -D warnings
 
-      - name: Run macOS and runtime unit tests
-        run: |
-          cargo test --locked --manifest-path native/computer/Cargo.toml \
-            -p ramulus-computer-macos -p ramulus-computer-runtime
+      - name: Run all macOS-compatible Rust workspace tests (auto-discovered via cargo metadata)
+        run: node scripts/computer-test.mjs --ci --locked --runner nextest --profile ci
+
+      - name: Upload macOS Rust JUnit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-junit-macos
+          path: native/computer/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
   rust-windows:
     name: Windows compile, clippy, and crate tests
@@ -142,10 +177,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -157,10 +202,15 @@ jobs:
         shell: bash
         run: cargo clippy --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer -p ramulus-computer-uia --all-targets -- -D warnings
 
-      - name: Run Windows and UIA unit tests
+      - name: Run all Windows-compatible Rust workspace tests (auto-discovered via cargo metadata)
         shell: bash
-        run: |
-          cargo test --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer-windows
-          # `ramulus-computer-uia` embeds a UIAccess manifest requiring elevation (os error 740) to execute its bin;
-          # run its library unit tests while clippy above already compile-checks `--all-targets`.
-          cargo test --locked --manifest-path native/computer/Cargo.toml -p ramulus-computer-uia --lib
+        run: node scripts/computer-test.mjs --ci --locked --runner nextest --profile ci
+
+      - name: Upload Windows Rust JUnit report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-junit-windows
+          path: native/computer/target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7

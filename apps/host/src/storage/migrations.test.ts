@@ -982,6 +982,7 @@ describe("SQLite automatic forward migrations", () => {
     );
   });
 
+  // Include a full Host startup, shutdown and a second database open on slower hosted disks.
   it("boots a full Host instance cleanly after migrating an existing v17 host.db", async () => {
     const dir = makeTempDir("ramulus-mig-host-boot-");
     const dataDir = join(dir, "host");
@@ -1029,7 +1030,7 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       verifyDb.close();
     }
-  });
+  }, 15_000);
 
   it("migrates v19 databases to v20 by dropping goals and scrubbing legacy goal events while preserving seq", () => {
     const dir = makeTempDir("ramulus-mig-v19-v20-");
@@ -2110,6 +2111,7 @@ describe("SQLite automatic forward migrations", () => {
     }
   });
 
+  // This fixture opens the database at v24, v25 and the current schema, including both backups.
   it("migrates v24 -> v25 by retiring design_works, design events, recent tabs, scopeFence, refs, adoptions, and user preferences", () => {
     const dir = mkdtempSync(join(tmpdir(), "ramulus-mig-v25-"));
     tempDirs.push(dir);
@@ -2285,8 +2287,9 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       dbLatest.close();
     }
-  });
+  }, 15_000);
 
+  // This case writes and backs up about 48 MiB before checking both migration boundaries.
   it("migrates v25 to v26: upgrades to slim contentless FTS5 split, adds agents.modified_files & doc_fts_map, sets history_reindex_needed, and prunes bloated events", () => {
     const dir = makeTempDir("ramulus-mig-v25-v26-");
     const dbPath = join(dir, "host.db");
@@ -2426,7 +2429,7 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       finalDb.close();
     }
-  });
+  }, 30_000);
 
   it("migrates a v26 database to v27 adding workspaces.created_by_agent_id while preserving existing rows", () => {
     const dir = makeTempDir("ramulus-mig-v26-v27-");
