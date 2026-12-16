@@ -37,31 +37,69 @@
   justify-content: center;
 }
 
-.sp-sb-create {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--radius-nav);
-  background: transparent;
+.sp-no-match {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px 12px;
   color: var(--secondary);
+  text-align: center;
   font-size: var(--text-nav);
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background var(--t-fast) var(--ease),
-    color var(--t-fast) var(--ease);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .sp-sb-create:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
+:root .sb.sp-mobile-list .sp-sb-search-row .sb-filter {
+  margin: 0;
+  height: 44px;
+}
+
+.sp-mobile-list .sp-sb-search-row .ibtn {
+  width: 44px;
+  height: 44px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+
+.sp-mobile-list .sp-no-match .btn,
+.sp-mobile-list .sp-sb-top .act {
+  min-height: 44px;
+}
+
+.sp-mobile-list .sbb[data-tree] .row .lbl .t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--text-control);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+:root .sp-mobile-list .sbb[data-tree] .row > .row-pill {
+  min-height: 48px;
+  padding-block: 6px;
+}
+
+:root .sp-mobile-list .sbb[data-tree] .row .hov .ibtn::after {
+  inset: -9px;
+}
+
+.pane-body > .sp-mobile-list {
+  padding: 10px 12px var(--sab-eff);
+}
+
+.sp-title .sp-switch {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  gap: 6px;
+  font: inherit;
+}
+
+.sp-switch .i {
+  color: var(--secondary);
+  flex: none;
 }
 
 .sp-sb-dot {
@@ -273,6 +311,13 @@ button.sp-pill {
   min-height: 0;
 }
 
+.sp-file-host > .es-destination {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  justify-content: safe center;
+}
+
 /* Right Inspector */
 .sp-inspector {
   display: flex;
@@ -390,7 +435,7 @@ button.sp-pill {
 
 @media (max-width: 719px) {
   .sp-header {
-    padding: 10px 12px;
+    padding: 4px 12px;
     gap: 8px;
   }
   .sp-header-meta {
@@ -410,9 +455,6 @@ button.sp-pill {
     width: 32px;
     height: 32px;
   }
-  .sp-sb-create {
-    min-height: 38px;
-  }
 }
 
 :root[data-pointer="coarse"] .sp-file-chip,
@@ -422,7 +464,4 @@ button.sp-pill {
 :root[data-pointer="coarse"] .sp-file-add {
   width: 32px;
   height: 32px;
-}
-:root[data-pointer="coarse"] .sp-sb-create {
-  min-height: 38px;
 }

@@ -16,11 +16,10 @@ import {
   type Workspace,
 } from "@ramulus/core";
 
-export interface FixtureSpecFile {
-  path: string;
-  kind?: "file" | "dir";
-  text: string | null;
-  version?: string;
+import type { FixtureFile } from "./fixture-data.ts";
+
+function markdownFile({ path, text }: Pick<FixtureFile, "path" | "text">): FixtureFile {
+  return { path, text, size: new TextEncoder().encode(text ?? "").byteLength };
 }
 
 interface SpecHostStateRef {
@@ -81,7 +80,7 @@ export function createFixtureSpecs(
   const now = Date.now();
   const primaryWs = state.workspaces[0] ?? null;
 
-  const specFiles = new Map<string, FixtureSpecFile[]>([
+  const specFiles = new Map<string, FixtureFile[]>([
     [
       "spc-auth-refresh",
       [
@@ -142,7 +141,7 @@ flowchart LR
 - [ ] [#T3] Add integration test for concurrent refresh
 `,
         },
-      ],
+      ].map(markdownFile),
     ],
     [
       "spc-design-system",
@@ -166,7 +165,7 @@ Keep pill controls, round icon buttons, and concentric container radii consisten
 - [x] [#T2] Verify landscape tablet touch targets meet coarse-pointer minimums
 `,
         },
-      ],
+      ].map(markdownFile),
     ],
   ]);
 
@@ -230,7 +229,7 @@ Keep pill controls, round icon buttons, and concentric container radii consisten
     spec.updatedAt = Date.now();
   };
 
-  const getFilesForSpecId = (specId: string): FixtureSpecFile[] => {
+  const getFilesForSpecId = (specId: string): FixtureFile[] => {
     let list = specFiles.get(specId);
     if (!list) {
       list = [];
@@ -239,7 +238,7 @@ Keep pill controls, round icon buttons, and concentric container radii consisten
     return list;
   };
 
-  const setFilesForSpecId = (specId: string, next: FixtureSpecFile[]) => {
+  const setFilesForSpecId = (specId: string, next: FixtureFile[]) => {
     specFiles.set(specId, next);
     const sp = specs.find((s) => s.id === specId);
     if (sp) {
@@ -273,7 +272,7 @@ Keep pill controls, round icon buttons, and concentric container radii consisten
             relPath: f.path,
             role: classifyRole(f.path),
             title: extractTitle(text, f.path),
-            sizeBytes: text.length,
+            sizeBytes: f.size,
             taskTotal: c.total,
             taskDone: c.done,
           };
@@ -362,7 +361,7 @@ Keep pill controls, round icon buttons, and concentric container radii consisten
       case "spec.create": {
         const id = uid("spc");
         const slug = slugify(cmd.slug || cmd.title);
-        const files: FixtureSpecFile[] =
+        const files =
           cmd.template === "single"
             ? [
                 {
@@ -384,7 +383,7 @@ Keep pill controls, round icon buttons, and concentric container radii consisten
                 },
                 { path: "tasks.md", text: `# Tasks: ${cmd.title}\n\n- [ ] [#T1] Implement & verify\n` },
               ];
-        specFiles.set(id, files);
+        specFiles.set(id, files.map(markdownFile));
         const ws = cmd.workspaceId ? state.workspaces.find((w) => w.id === cmd.workspaceId) : null;
         const spec: Spec = {
           id,

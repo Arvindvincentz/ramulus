@@ -2,6 +2,7 @@
 import { useEnsureDeferredSnapshot, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import type { DestDef, TabInfo } from "../shell/types.ts";
+import { useUi } from "../state/ui-store.ts";
 import { lazyModule, SurfacePending } from "../ui/lazy-chunk.tsx";
 import { keyArg, keyType } from "../workbench/keys.ts";
 import { DestFilter } from "./common.tsx";
@@ -13,6 +14,12 @@ const PlansHeaderAction = plansViews.pick("PlansHeaderAction", null);
 const PlansRender = plansViews.pick("PlansRender", <SurfacePending />);
 const PlansRightRender = plansViews.pick("PlansRightRender", null);
 const PlansCrumb = plansViews.pick("PlansCrumb", null);
+
+function PlansTop() {
+  const hasSchedules = useHostTree((s) => s.schedules.length > 0);
+  const hasFilter = useUi((s) => Boolean(s.filter.plans));
+  return hasSchedules || hasFilter ? <DestFilter dest="plans" label="plans.filter" /> : null;
+}
 
 function usePlansTabInfo(key: string): TabInfo {
   useEnsureDeferredSnapshot(true);
@@ -31,7 +38,7 @@ export const plansDestination: DestDef = {
   railLabel: "rail.plans.short",
   icon: "calendarClock",
   tree: "folder",
-  SidebarTop: () => <DestFilter dest="plans" label="plans.filter" />,
+  SidebarTop: PlansTop,
   SidebarBody: PlansBody,
   HeaderAction: PlansHeaderAction,
   tabs: { seed: () => [overviewKey], fill: () => overviewKey, useInfo: usePlansTabInfo, Render: PlansRender },

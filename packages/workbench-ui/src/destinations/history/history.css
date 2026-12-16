@@ -30,6 +30,7 @@
 }
 
 .hist-syntax-btn {
+  position: relative;
   width: 22px;
   height: 22px;
   border-radius: var(--radius-round);
@@ -345,6 +346,8 @@
 
 .hist-bar-acts {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
   flex: none;
@@ -840,8 +843,26 @@
   padding: 6px 0 12px;
 }
 
+.hist-scroll > .ptr-content:has(.hist-empty-wrap) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.hist-main .hist-scroll .hist-container:has(> .hist-empty-wrap) {
+  flex: 1 0 auto;
+  width: 100%;
+  padding-block: 16px max(12px, var(--sab, 0px));
+}
+
 .hist-empty-wrap {
-  padding: 12px 0;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.hist-empty-wrap > .es-destination {
+  min-height: 0;
 }
 
 .hist-skeleton {
@@ -1439,13 +1460,41 @@
 }
 
 /* ── Responsive: Narrow Panes, Tablet, Mobile & Touch Targets ─────────────── */
+.hist-main .mob-sb-sheet {
+  --row-sidebar: 44px;
+}
+.hist-main .mob-sb-sheet .sb-top:empty {
+  display: none;
+}
+
 .hist-mob-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 8px 12px 2px;
   flex: none;
 }
 
-.hist-mob-search {
-  height: 38px;
+.hist-mob-search-bar .hist-search-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.hist-mob-search-bar .hist-mob-filter {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-round);
+  border: 1px solid var(--border);
+  background: var(--raised);
+}
+
+:root .hist-mob-search-bar .hist-mob-search .hist-syntax-btn::after {
+  inset: -6px;
+}
+
+.hist-mob-search-bar .hist-mob-search {
+  height: 44px;
+  margin-top: 0;
   padding: 0 8px 0 12px;
   gap: 8px;
   border-radius: var(--radius-pill);

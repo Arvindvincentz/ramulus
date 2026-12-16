@@ -24,14 +24,13 @@ import {
   requestConversationJump,
   subscribeHistoryFocus,
 } from "../../workbench/model/conversation-jump.ts";
-import { MobileDestToolbar } from "../common.tsx";
 import { HistoryFilterBar } from "./HistoryFilterBar.tsx";
 import { HistoryList, type HistorySessionActions } from "./HistoryList.tsx";
 import { HistoryPreview } from "./HistoryPreview.tsx";
-import { HistoryBody, HistorySearchBox } from "./HistorySidebar.tsx";
+import { HistoryBody, HistoryGroupBy, HistorySearchBox } from "./HistorySidebar.tsx";
 import {
   type HistoryPreviewJump,
-  type HistorySeg,
+  hasHistoryFilters,
   sameHistoryNativeSession,
   triggerTextDownload,
   useHistoryUi,
@@ -47,7 +46,7 @@ export function HistoryPage() {
 
   const agents = useHostTree((s) => s.agents);
 
-  const seg = useHistoryUi((s) => s.seg);
+  const hasAnyFilter = useHistoryUi(hasHistoryFilters);
   const submittedQuery = useHistoryUi((s) => s.submittedQuery);
   const bucket = useHistoryUi((s) => s.bucket);
   const projectId = useHistoryUi((s) => s.projectId);
@@ -63,7 +62,6 @@ export function HistoryPage() {
   const previewExpanded = useHistoryUi((s) => s.previewExpanded);
   const refreshNonce = useHistoryUi((s) => s.refreshNonce);
 
-  const setSeg = useHistoryUi((s) => s.setSeg);
   const setFacetsAndHostStates = useHistoryUi((s) => s.setFacetsAndHostStates);
   const selectPreview = useHistoryUi((s) => s.selectPreview);
   const syncSelectedSession = useHistoryUi((s) => s.syncSelectedSession);
@@ -281,15 +279,7 @@ export function HistoryPage() {
     [api, bumpRefresh, host, resolveAgent, t],
   );
 
-  const hasAnyFilter =
-    submittedQuery.trim().length > 0 ||
-    bucket !== "all" ||
-    projectId !== null ||
-    workspaceId !== null ||
-    executor !== null ||
-    hostId !== "all" ||
-    lifecycle !== "all" ||
-    flags.length > 0;
+  const hasResults = isSearchMode ? hits.length > 0 : items.length > 0;
 
   // Resolve active preview session from either store cache or loaded list/hits
   const activePreviewSession = useMemo(() => {
@@ -304,24 +294,6 @@ export function HistoryPage() {
 
   const showMobileDetail = tier === "mobile" && activePreviewSession !== null;
 
-  const mobileSegPills = useMemo(
-    () =>
-      (
-        [
-          ["time", t("history.seg.time")],
-          ["project", t("history.seg.project")],
-          ["workspace", t("history.seg.workspace")],
-          ["agent", t("history.seg.agent")],
-        ] as [HistorySeg, string][]
-      ).map(([id, label]) => ({
-        id,
-        label,
-        active: seg === id,
-        onSelect: () => setSeg(id),
-      })),
-    [seg, setSeg, t],
-  );
-
   const showMobDetail = Boolean(showMobileDetail && activePreviewSession);
 
   return (
@@ -333,27 +305,23 @@ export function HistoryPage() {
           <>
             <div className="hist-mob-search-bar">
               <HistorySearchBox cls="hist-mob-search" />
+              <button
+                type="button"
+                className="ibtn hist-mob-filter"
+                aria-label={t("dest.filter")}
+                aria-haspopup="dialog"
+                aria-expanded={sheetOpen}
+                onClick={() => {
+                  triggerHaptic(api.platform, api.ui, "selection");
+                  setSheetOpen(true);
+                }}
+              >
+                <Icon name="sliders" />
+              </button>
             </div>
-            <MobileDestToolbar
-              ariaLabel={t("history.groupBy")}
-              pills={mobileSegPills}
-              trailing={
-                <button
-                  type="button"
-                  className="mob-dest-pill"
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    triggerHaptic(api.platform, api.ui, "selection");
-                    setSheetOpen(true);
-                  }}
-                >
-                  <Icon name="sliders" cls="xs" />
-                  <span>{t("dest.filter")}</span>
-                </button>
-              }
-            />
             <BottomSheet
               open={sheetOpen}
+              autoHeight={!hasAnyFilter && first?.facets.total === 0}
               onClose={() => setSheetOpen(false)}
               ariaLabel={t("dest.filter")}
               closeLabel={t("common.close")}
@@ -373,6 +341,9 @@ export function HistoryPage() {
               onHaptic={(cue) => triggerHaptic(api.platform, api.ui, cue)}
             >
               <div className="sb mob-sb-sheet">
+                <div className="sb-top">
+                  <HistoryGroupBy />
+                </div>
                 <div className="sbb" data-tree="true">
                   <HistoryBody onSelectMobileFilter={() => setSheetOpen(false)} />
                 </div>
@@ -391,6 +362,7 @@ export function HistoryPage() {
         >
           <div className="hist-container">
             <HistoryFilterBar
+              hasResults={hasResults}
               totalCount={totalCount}
               totalMatches={totalMatches}
               isSearchMode={isSearchMode}

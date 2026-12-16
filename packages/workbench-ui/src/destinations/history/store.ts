@@ -140,6 +140,19 @@ export interface HistoryUiState {
   resetForTest: () => void;
 }
 
+export function hasHistoryFilters(s: HistoryUiState) {
+  return (
+    s.submittedQuery.trim().length > 0 ||
+    s.bucket !== "all" ||
+    s.projectId !== null ||
+    s.workspaceId !== null ||
+    s.executor !== null ||
+    s.hostId !== "all" ||
+    s.lifecycle !== "all" ||
+    s.flags.length > 0
+  );
+}
+
 const DEFAULT_DATA = {
   query: "",
   submittedQuery: "",

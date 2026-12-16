@@ -15,7 +15,13 @@ import { EntityAvatar, ProjectAvatar, WorkspaceAvatar } from "../../ui/EntityAva
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { Section, StaticRow } from "../common.tsx";
 import { openLocalSessionImportDialog } from "./QuickHistoryImport.tsx";
-import { HISTORY_BUCKET_LABELS, type HistorySeg, useHistoryUi } from "./store.ts";
+import {
+  HISTORY_BUCKET_LABELS,
+  type HistorySeg,
+  type HistoryUiState,
+  hasHistoryFilters,
+  useHistoryUi,
+} from "./store.ts";
 
 const TIME_ROWS: readonly [HistoryTimeBucket, IconName][] = [
   ["all", "history"],
@@ -239,7 +245,12 @@ export function HistorySearchBox({
   );
 }
 
-export function HistoryTop() {
+function hasEmptyHistory(s: HistoryUiState) {
+  return s.facets?.total === 0 && !hasHistoryFilters(s);
+}
+
+export function HistoryGroupBy() {
+  const empty = useHistoryUi(hasEmptyHistory);
   const t = useT();
   const seg = useHistoryUi((s) => s.seg);
   const setSeg = useHistoryUi((s) => s.setSeg);
@@ -254,10 +265,15 @@ export function HistoryTop() {
     [t],
   );
 
+  if (empty) return null;
+  return <SidebarSegment ariaLabel={t("history.groupBy")} value={seg} options={options} onChange={setSeg} />;
+}
+
+export function HistoryTop() {
   return (
     <>
       <HistorySearchBox cls="lead" />
-      <SidebarSegment ariaLabel={t("history.groupBy")} value={seg} options={options} onChange={setSeg} />
+      <HistoryGroupBy />
     </>
   );
 }
@@ -280,6 +296,7 @@ export function HistoryBody({ onSelectMobileFilter }: { onSelectMobileFilter?: (
   const executor = useHistoryUi((s) => s.executor);
   const hostId = useHistoryUi((s) => s.hostId);
   const facets = useHistoryUi((s) => s.facets);
+  const empty = useHistoryUi(hasEmptyHistory);
   const hostStates = useHistoryUi((s) => s.hostStates);
   const reindexing = useHistoryUi((s) => s.reindexing);
 
@@ -398,7 +415,7 @@ export function HistoryBody({ onSelectMobileFilter }: { onSelectMobileFilter?: (
 
   return (
     <>
-      <div className="sb-section">
+      <div className="sb-section" hidden={empty}>
         {seg === "time" ? (
           TIME_ROWS.map(([b, ic]) => {
             const count = facets?.byTime[b];

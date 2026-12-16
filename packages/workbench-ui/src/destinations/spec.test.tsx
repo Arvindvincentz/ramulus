@@ -40,7 +40,7 @@ async function mountSpecDestination(
     host.stop();
     fixture.dispose();
   });
-  await waitFor(() => expect((host.getState().specs ?? []).length).toBeGreaterThan(0));
+  await waitFor(() => expect(host.getState().connection).toBe("live"));
   const ui = createUiStore(null);
   const openTab = vi.fn();
   const setRtab = vi.fn();
@@ -122,6 +122,50 @@ async function mountSpecDestination(
 }
 
 describe("Spec destination (Plan B minimal model + FileView)", () => {
+  it("shows one illustrated empty state and opens the creation wizard from the stage", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const snapshot = await fixture.snapshot();
+    vi.spyOn(fixture, "snapshot").mockResolvedValue({ ...snapshot, specs: [] });
+    await mountSpecDestination(null, fixture);
+    const stage = within(screen.getByTestId("stage"));
+    expect(screen.getAllByText(translate(i18n, "spec.none"))).toHaveLength(1);
+    expect(screen.getAllByText(translate(i18n, "spec.noneHint"))).toHaveLength(1);
+    fireEvent.click(stage.getByRole("button", { name: "New Spec" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+  });
+
+  it("recovers from a failed file list and offers to add the first Markdown file", async () => {
+    const fixture = createFixtureClient({ script: false, latencyMs: 0 });
+    const specs = fixture.specs!;
+    const empty = await specs.files("spc-auth-refresh");
+    vi.spyOn(specs, "files")
+      .mockRejectedValueOnce(new Error("Cannot load files"))
+      .mockResolvedValueOnce({ ...empty, files: [] });
+    await mountSpecDestination(null, fixture);
+    const stage = within(screen.getByTestId("stage"));
+    fireEvent.click(await stage.findByRole("button", { name: translate(i18n, "common.retry") }));
+    expect(await stage.findByText(translate(i18n, "spec.noFiles"))).toBeTruthy();
+    fireEvent.click(stage.getByRole("button", { name: "Add Markdown file" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox"), { target: { value: "notes" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Add Markdown file" }));
+    expect(await stage.findByRole("tab", { name: "notes.md" })).toBeTruthy();
+  });
+
+  it("provides a phone list when nothing is selected, with filter recovery and switching from the title", async () => {
+    await mountSpecDestination(null, undefined, true);
+    const stage = within(screen.getByTestId("stage"));
+    fireEvent.click(stage.getByRole("button", { name: "Archived" }));
+    fireEvent.click(stage.getByRole("button", { name: translate(i18n, "sidebar.clearFilter") }));
+    fireEvent.click(stage.getByRole("treeitem", { name: /Unified Token Refresh/ }));
+    await stage.findByText("Problem & Motivation");
+    fireEvent.click(stage.getByRole("button", { name: "Choose a Spec" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Choose a Spec" }));
+    fireEvent.click(picker.getByRole("treeitem", { name: /Workbench Generous-Radius/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await stage.findByText("Objective")).toBeTruthy();
+  });
+
   it("lists Project & Global Specs, mounts Markdown files inside FileView, and switches files cleanly", async () => {
     const view = await mountSpecDestination("checks");
     const sidebar = within(screen.getByTestId("sidebar"));

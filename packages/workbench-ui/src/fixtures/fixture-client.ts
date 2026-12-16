@@ -5134,7 +5134,7 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
     }
     const specId = parseSpecFsWorkspaceId(workspaceId);
     if (specId) {
-      return fixtureSpecs.getFilesForSpecId(specId) as FixtureFile[];
+      return fixtureSpecs.getFilesForSpecId(specId);
     }
     const w = state.workspaces.find((x) => x.id === workspaceId);
     if (!w) throw new HostRequestError(404, "not_found", "找不到这个工作区");

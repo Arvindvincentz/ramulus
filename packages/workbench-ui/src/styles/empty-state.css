@@ -293,6 +293,96 @@
   max-width: 40ch;
 }
 
+/* Full-page destinations share a single illustration and primary action. */
+.es-destination {
+  flex: 1 0 auto;
+  width: 100%;
+  min-height: 100%;
+  padding: 24px 20px clamp(36px, 8dvh, 88px);
+}
+
+.es-destination .es-inner {
+  max-width: 440px;
+}
+
+.es-destination .es-art {
+  width: min(176px, 100%);
+  height: auto;
+  aspect-ratio: 4 / 3;
+  margin-bottom: 8px;
+}
+
+.es-destination .es-title {
+  font-size: var(--text-heading);
+  overflow-wrap: anywhere;
+}
+
+.es-destination .es-body {
+  max-width: 24em;
+  font-size: var(--text-nav);
+  line-height: 1.55;
+  text-wrap: balance;
+}
+
+.es-destination .es-acts {
+  max-width: 100%;
+  margin-top: 20px;
+}
+
+.es-destination .es-acts .btn {
+  min-height: 38px;
+  height: auto;
+  max-width: 100%;
+  padding: 8px 18px;
+  border-radius: var(--radius-pill);
+  line-height: 1.4;
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+:root:is([data-tier="mobile"], [data-pointer="coarse"]) .es-destination .btn {
+  min-height: 44px;
+  padding-inline: 20px;
+}
+
+@container pane (max-width: 520px) {
+  .es-destination .es-art {
+    width: min(144px, 100%);
+  }
+}
+
+@media (max-height: 500px) {
+  .es-destination {
+    padding-block: 12px;
+  }
+
+  .es-destination .es-art {
+    width: 96px;
+    margin-bottom: 0;
+  }
+
+  .es-destination .es-acts {
+    margin-top: 12px;
+  }
+
+  @container pane (min-width: 500px) {
+    .es-destination .es-inner {
+      flex-direction: row;
+      gap: 20px;
+      text-align: left;
+    }
+
+    .es-destination .es-art {
+      width: 124px;
+    }
+
+    .es-destination .es-copy {
+      align-items: flex-start;
+    }
+  }
+}
+
 /* Empty conversation sits optically centered above the composer dock */
 .scroll > .col[data-empty-conv="true"] {
   min-height: 100%;

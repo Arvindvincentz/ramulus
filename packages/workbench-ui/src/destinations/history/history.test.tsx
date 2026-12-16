@@ -140,6 +140,28 @@ async function mountHistory() {
 }
 
 describe("History Destination UI & Fixture Client (M5)", () => {
+  it("keeps one import action in an empty History and restores the toolbar on refresh", async () => {
+    const { fixture } = await mountHistory();
+    const history = fixture.history!;
+    const response = await history.sessions({});
+    vi.spyOn(history, "sessions").mockResolvedValueOnce({
+      ...response,
+      items: [],
+      nextCursor: null,
+      facets: { ...response.facets, total: 0 },
+    });
+    act(() => useHistoryUi.getState().bumpRefresh());
+    const stage = within(screen.getByTestId("stage"));
+    await stage.findByText(translate(i18n, "history.emptyTitle"));
+    expect(stage.getAllByRole("button", { name: "Import local" })).toHaveLength(1);
+    expect(stage.queryByRole("button", { name: translate(i18n, "history.select") })).toBeNull();
+    expect(stage.queryByRole("button", { name: /Sort:/ })).toBeNull();
+    expect(screen.queryByText(translate(i18n, "history.sources"))).toBeTruthy();
+    act(() => useHistoryUi.getState().bumpRefresh());
+    expect(await stage.findByRole("button", { name: translate(i18n, "history.select") })).toBeTruthy();
+    expect(stage.queryByText(translate(i18n, "history.emptyTitle"))).toBeNull();
+  });
+
   it("never flashes an empty result while switching between sessions and search", async () => {
     const { fixture } = await mountHistory();
     const history = fixture.history!;
@@ -169,6 +191,8 @@ describe("History Destination UI & Fixture Client (M5)", () => {
     expectPending();
     await act(async () => finishSearch());
     expect(within(stage).getByText(translate(i18n, "history.noMatchesTitle"))).toBeTruthy();
+    expect(within(stage).getAllByRole("button", { name: translate(i18n, "history.clearFilters") })).toHaveLength(1);
+    expect(within(stage).queryByRole("button", { name: translate(i18n, "history.select") })).toBeNull();
     const emptyState = within(stage.querySelector<HTMLElement>(".hist-empty-wrap")!);
     fireEvent.click(emptyState.getByRole("button", { name: translate(i18n, "history.clearFilters") }));
     expectPending();

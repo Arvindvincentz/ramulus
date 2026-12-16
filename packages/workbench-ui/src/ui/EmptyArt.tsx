@@ -703,18 +703,15 @@ function SpecScene({ uid }: SceneProps) {
         <rect x="95" y="91.2" width="28" height="3.4" rx="1.7" fill="var(--secondary)" opacity="0.34" />
       </g>
       <g className="es-art-float">
-        <rect
-          x="126"
-          y="87"
-          width="34"
-          height="19"
-          rx="9.5"
-          fill={`url(#${uid}-card)`}
-          stroke="var(--es-accent)"
-          strokeOpacity="0.5"
-          strokeWidth="1.2"
+        <circle cx="142" cy="100" r="13" fill={`url(#${uid}-accent)`} stroke="var(--raised)" strokeWidth="2" />
+        <path
+          d="M136.5 100L140.5 104L147.5 96.5"
+          fill="none"
+          stroke="var(--button-text)"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
-        <rect x="134" y="94.8" width="18" height="3.6" rx="1.8" fill="var(--es-accent)" opacity="0.75" />
       </g>
     </>
   );

@@ -24,7 +24,7 @@ export function preloadEmptyArt(): Promise<EmptyArtComponent> {
   return emptyArtPromise;
 }
 
-type EmptySurface = "stage" | "doc" | "rail" | "section";
+type EmptySurface = "stage" | "destination" | "doc" | "rail" | "section";
 
 export interface EmptyStateProps {
   scene: EmptyScene;

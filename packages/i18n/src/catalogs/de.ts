@@ -399,8 +399,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "library.group.bundles": "Pakete",
   "library.group.ecosystem": "Ökosystem & Markt",
   "companion.space": "Begleiter",
-  "spec.noneHint": "Binde ein Specs-Verzeichnis ein, um Entwürfe auszuarbeiten und an Agents zu übergeben.",
-  "plans.noneHint": "Wecke einen Agent nach Zeitplan, um wiederkehrende Aufgaben automatisch zu erledigen.",
+  "spec.noneHint": "Beschreibe deinen Plan in Markdown und lass ihn von einem Agent umsetzen und prüfen.",
+  "plans.noneHint": "Plane wiederkehrende Aufgaben für einen Agent, etwa einen täglichen Änderungsbericht.",
   "agent.actions": "Agent-Aktionen",
   "agent.openBeside": "In der Gruppe daneben öffnen",
   "agent.delegate": "Sub-Agent beauftragen…",
@@ -2465,11 +2465,9 @@ export const de: Record<keyof typeof zhCN, string> = {
   "history.lead":
     "Aktive und archivierte Ramulus-Gespräche aus deinen Projekten und Arbeitsbereichen. Nur lesend; es wird kein Agent gestartet und nichts gesendet.",
   "history.emptyTitle": "Noch kein Verlauf",
-  "history.emptyBody":
-    "Starte ein Gespräch in der Workbench, und es erscheint hier zum sofortigen Durchsuchen und Nachschlagen.",
-  "history.noMatchesTitle": "Keine passenden Verlaufssitzungen",
-  "history.noMatchesBody":
-    "Versuche es mit weniger Suchbegriffen, entferne einige Filter oder beziehe Denkprozesse und Tool-Logs mit ein.",
+  "history.emptyBody": "Unterhaltungen aus der Workbench erscheinen hier automatisch und können durchsucht werden.",
+  "history.noMatchesTitle": "Keine passenden Unterhaltungen",
+  "history.noMatchesBody": "Versuche andere Suchbegriffe oder weniger Filter.",
   "history.clearFilters": "Filter zurücksetzen",
   "history.reindex": "Suchindex neu aufbauen",
   "history.reindexing": "Suchindex wird neu aufgebaut…",
@@ -2583,7 +2581,7 @@ export const de: Record<keyof typeof zhCN, string> = {
     "Diese externe native Sitzung liegt in einem nicht registrierten Verzeichnis ({cwd}). Wähle einen Arbeitsbereich, in den sie importiert und fortgesetzt werden soll:",
   "history.importNoWorkspace": "Noch kein Arbeitsbereich verfügbar. Öffne zuerst einen lokalen Ordner.",
   "plans.filter": "Pläne und Automatisierungen filtern",
-  "plans.none": "Noch keine Pläne oder geplanten Automatisierungen",
+  "plans.none": "Noch keine Pläne",
   "plans.title": "Pläne",
   "plans.lead": "Agents nach Zeitplan starten und ihre Ausführungen verfolgen.",
   "plans.automations": "Geplante Automatisierungen",
@@ -2737,6 +2735,8 @@ export const de: Record<keyof typeof zhCN, string> = {
   "spec.seg.changes": "Änderungen",
   "spec.seg.specs": "Specs",
   "spec.seg.archive": "Archiv",
+  "spec.noFiles": "Noch keine Markdown-Dateien",
+  "spec.noMatch": "Keine Specs für diese Filter",
   "spec.none": "Noch keine Spec-Quellen eingebunden",
   "spec.mount": "Spec-Quelle hinzufügen…",
   "spec.lead":

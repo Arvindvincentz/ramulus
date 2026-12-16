@@ -311,8 +311,9 @@ export function HistoryList({
     return (
       <div className="hist-empty-wrap" role="alert">
         <EmptyState
-          surface="doc"
+          surface="destination"
           scene="error"
+          tone="error"
           title={error}
           actions={
             <button type="button" className="btn primary" onClick={bumpRefresh}>
@@ -351,27 +352,31 @@ export function HistoryList({
       <div className="hist-empty-wrap">
         {hasAnyFilter ? (
           <EmptyState
-            surface="doc"
-            scene="history"
+            surface="destination"
+            scene="search"
             title={t("history.noMatchesTitle")}
             {...(hasSearchHint ? {} : { body: t("history.noMatchesBody") })}
             actions={
-              <button type="button" className="btn primary" onClick={() => clearFilters()}>
-                <Icon name="x" cls="xs" />
+              <button type="button" className="btn" onClick={clearFilters}>
                 <span>{t("history.clearFilters")}</span>
               </button>
             }
           />
         ) : (
           <EmptyState
-            surface="doc"
+            surface="destination"
             scene="history"
             title={t("history.emptyTitle")}
             body={t("history.emptyBody")}
             actions={
               api.host.client.listNativeSessions ? (
-                <button type="button" className="btn" onClick={() => openLocalSessionImportDialog(api)}>
-                  <Icon name="importData" cls="xs" />
+                <button
+                  type="button"
+                  className="btn primary"
+                  aria-haspopup="dialog"
+                  onClick={() => openLocalSessionImportDialog(api)}
+                >
+                  <Icon name="importData" cls="sm" />
                   <span>{t("history.importLocal.button")}</span>
                 </button>
               ) : undefined

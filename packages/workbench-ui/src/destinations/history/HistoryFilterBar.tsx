@@ -14,7 +14,13 @@ import { Icon } from "../../icons.tsx";
 import { useShell } from "../../shell/context.ts";
 import { type MenuItem, useOverlays } from "../../ui/overlays.tsx";
 import { openLocalSessionImportDialog } from "./QuickHistoryImport.tsx";
-import { HISTORY_BUCKET_LABELS, HISTORY_FLAG_LABELS, HISTORY_SORT_LABELS, useHistoryUi } from "./store.ts";
+import {
+  HISTORY_BUCKET_LABELS,
+  HISTORY_FLAG_LABELS,
+  HISTORY_SORT_LABELS,
+  hasHistoryFilters,
+  useHistoryUi,
+} from "./store.ts";
 
 interface ActiveChip {
   id: string;
@@ -23,6 +29,7 @@ interface ActiveChip {
 }
 
 export function HistoryFilterBar({
+  hasResults,
   totalCount,
   totalMatches,
   isSearchMode,
@@ -30,6 +37,7 @@ export function HistoryFilterBar({
   hostStates,
   onRetryHosts,
 }: {
+  hasResults: boolean;
   totalCount: number;
   totalMatches: number;
   isSearchMode: boolean;
@@ -265,15 +273,10 @@ export function HistoryFilterBar({
     workspaces,
   ]);
 
-  const hasAnyFilter =
-    submittedQuery.length > 0 ||
-    bucket !== "all" ||
-    projectId !== null ||
-    workspaceId !== null ||
-    executor !== null ||
-    hostId !== "all" ||
-    lifecycle !== "all" ||
-    flags.length > 0;
+  const hasAnyFilter = useHistoryUi(hasHistoryFilters);
+  const showClear = hasResults && hasAnyFilter;
+  const showQuickFilters =
+    hasResults || isSearchMode || lifecycle === "archived" || flags.includes("diff") || flags.includes("error");
 
   const sortOptions: readonly HistorySortBy[] = isSearchMode
     ? ["relevance", "updated", "created", "turns", "cost"]
@@ -301,9 +304,11 @@ export function HistoryFilterBar({
     return null;
   }, [projectId, workspaceId, workspaces]);
 
+  if (!hasResults && !hasAnyFilter && !selectMode && offlineHosts.length === 0) return null;
+
   return (
     <header className="hist-bar">
-      <div className="hist-bar-top">
+      <div className="hist-bar-top" hidden={!hasResults && !selectMode}>
         <div className="hist-summary">
           {isSearchMode ? (
             <h1 className="hist-summary-title">
@@ -361,11 +366,12 @@ export function HistoryFilterBar({
         </div>
       </div>
 
-      <div className="hist-bar-filters">
-        <fieldset className="hist-quick-pills" aria-label={t("dest.filter")}>
+      <div className="hist-bar-filters" hidden={!hasResults && !hasAnyFilter}>
+        <fieldset className="hist-quick-pills" hidden={!showQuickFilters} aria-label={t("dest.filter")}>
           <button
             type="button"
             className="pill hist-qpill"
+            hidden={!hasResults && lifecycle !== "archived"}
             aria-pressed={lifecycle === "archived"}
             onClick={() => setLifecycle(lifecycle === "archived" ? "all" : "archived")}
           >
@@ -375,6 +381,7 @@ export function HistoryFilterBar({
           <button
             type="button"
             className="pill hist-qpill"
+            hidden={!hasResults && !flags.includes("diff")}
             aria-pressed={flags.includes("diff")}
             onClick={() => quickToggleFlag("diff")}
           >
@@ -384,6 +391,7 @@ export function HistoryFilterBar({
           <button
             type="button"
             className="pill hist-qpill"
+            hidden={!hasResults && !flags.includes("error")}
             aria-pressed={flags.includes("error")}
             onClick={() => quickToggleFlag("error")}
           >
@@ -401,7 +409,7 @@ export function HistoryFilterBar({
               <span>{t("history.includeAux")}</span>
             </button>
           ) : null}
-          {activeChips.length === 0 && hasAnyFilter ? (
+          {activeChips.length === 0 && showClear ? (
             <button type="button" className="link-btn hist-clear-all" onClick={() => clearFilters()}>
               {t("history.clearFilters")}
             </button>
@@ -423,7 +431,7 @@ export function HistoryFilterBar({
                 </button>
               </span>
             ))}
-            {hasAnyFilter ? (
+            {showClear ? (
               <button type="button" className="link-btn hist-clear-all" onClick={() => clearFilters()}>
                 {t("history.clearFilters")}
               </button>

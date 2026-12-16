@@ -17,7 +17,7 @@ import { sortProjects, workspacesOf } from "../model/tree.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
-import { SidebarEmptyCard } from "../shell/SidebarPrimitives.tsx";
+import { SidebarInlineEmpty } from "../shell/SidebarPrimitives.tsx";
 import { TreeRow } from "../shell/TreeRow.tsx";
 import type { TabInfo } from "../shell/types.ts";
 import { type PlanSubmission, type PlansSourceFilter, useUi } from "../state/ui-store.ts";
@@ -240,27 +240,30 @@ function useNewPlan() {
 function NewPlan({
   workspaceId,
   iconOnly = false,
+  compactLabel = false,
   size,
 }: {
   workspaceId?: string;
   iconOnly?: boolean;
+  compactLabel?: boolean;
   size?: "xs" | "sm";
 }) {
   const t = useT();
   const open = useNewPlan();
   const enabled = usePlanManagement(workspaceId);
+  const label = t(compactLabel ? "dest.newPlan" : "plans.create");
   const cls = iconOnly ? `ibtn${size ? ` ${size}` : ""}` : `btn primary${size ? ` ${size}` : ""}`;
   return (
     <button
       type="button"
       className={cls}
       disabled={!enabled}
-      aria-label={t("plans.create")}
-      data-tip={t(enabled ? "plans.create" : "plans.createOnly")}
+      aria-label={label}
+      data-tip={enabled ? (iconOnly ? label : undefined) : t("plans.createOnly")}
       onClick={() => open(workspaceId ? { workspaceId } : {})}
     >
       <Icon name="plus" cls={size === "xs" ? "xs" : "sm"} />
-      {iconOnly ? null : <span>{t("plans.create")}</span>}
+      {iconOnly ? null : <span>{label}</span>}
     </button>
   );
 }
@@ -269,8 +272,6 @@ function PlansBody() {
   const t = useT();
   const locale = useLocale();
   const api = useShell();
-  const openEditor = useNewPlan();
-  const canCreate = usePlanManagement();
   const projects = useHostTree((s) => s.projects);
   const workspaces = useHostTree((s) => s.workspaces);
   const host = useHostStore();
@@ -373,30 +374,8 @@ function PlansBody() {
     );
   };
 
-  if (!rows.length && !companionEntries.length) {
-    return (
-      <SidebarEmptyCard
-        art={q ? "search" : "plans"}
-        title={t(q ? "plans.noMatch" : "plans.none")}
-        {...(!q ? { hint: t("plans.noneHint") } : {})}
-        action={
-          q
-            ? {
-                label: t("sidebar.clearFilter"),
-                icon: "x",
-                onClick: () => api.ui.getState().set((s) => ({ filter: { ...s.filter, plans: "" } })),
-              }
-            : {
-                label: t("plans.create"),
-                icon: "plus",
-                primary: true,
-                disabled: !canCreate,
-                title: canCreate ? undefined : t("plans.createOnly"),
-                onClick: () => openEditor(),
-              }
-        }
-      />
-    );
+  if (q && !rows.length && !companionEntries.length) {
+    return <SidebarInlineEmpty d={0} text={t("plans.noMatch")} />;
   }
   return (
     <div style={{ paddingBottom: 16 }}>
@@ -677,13 +656,44 @@ function formatShortDateTime(locale: string, ts: number): string {
   return fmt.format(ts);
 }
 
+function EmptyPlans() {
+  const api = useShell();
+  const t = useT();
+  const canCreate = usePlanManagement();
+  const hasWorkspace = useHostTree((s) => s.workspaces.some((w) => !w.archived));
+
+  if (!hasWorkspace) {
+    return (
+      <EmptyState
+        surface="destination"
+        scene="plans"
+        title={t("plans.none")}
+        body={t("draft.noWorkspaceBody")}
+        actions={
+          <button type="button" className="btn primary" onClick={() => api.actions.addWorkspace()}>
+            <Icon name="folderPlus" cls="sm" />
+            <span>{t("create.addWorkspace")}</span>
+          </button>
+        }
+      />
+    );
+  }
+  return (
+    <EmptyState
+      surface="destination"
+      scene="plans"
+      title={t("plans.none")}
+      body={t(canCreate ? "plans.noneHint" : "plans.createOnly")}
+      actions={canCreate ? <NewPlan compactLabel /> : null}
+    />
+  );
+}
+
 function Overview() {
   const api = useShell();
   const tier = useFormTier();
   const t = useT();
   const host = useHostStore();
-  const openEditor = useNewPlan();
-  const canCreate = usePlanManagement();
   const currentHost = useHostTree((s) => s.host);
   const peerHosts = useHostTree((s) => s.peerHosts);
   const hostSources = useHostTree((s) => s.hostSources);
@@ -906,19 +916,15 @@ function Overview() {
         }}
         onHaptic={(cue) => triggerHaptic(api.platform, api.ui, cue)}
       >
-        <div className="stage-empty plans-empty-stage">
+        {activeConnection === "live" ? (
+          <EmptyPlans />
+        ) : (
           <EmptyState
-            surface="stage"
-            scene="plans"
-            title={t("plans.none")}
-            body={
-              activeConnection !== "live"
-                ? t(activeConnection === "connecting" ? "plans.loading" : "plans.unavailable")
-                : t("plans.noneHint")
-            }
-            actions={<NewPlan />}
+            surface="destination"
+            scene="offline"
+            title={t(activeConnection === "connecting" ? "plans.loading" : "plans.unavailable")}
           />
-        </div>
+        )}
       </PullToRefresh>
     );
   }
@@ -963,18 +969,7 @@ function Overview() {
               onSelect: () => setStatusFilter("failed"),
             },
           ]}
-          trailing={
-            <button
-              type="button"
-              className="btn primary sm"
-              disabled={!canCreate}
-              aria-label={t("dest.newPlan")}
-              onClick={() => openEditor()}
-            >
-              <Icon name="plus" cls="xs" />
-              <span>{t("dest.newPlan")}</span>
-            </button>
-          }
+          trailing={<NewPlan size="sm" compactLabel />}
         />
       ) : null}
       <div className="doc dpage plans-page" data-mob-overview="true">
@@ -1051,7 +1046,15 @@ function Overview() {
             })}
           </div>
         ) : (
-          <EmptyState surface="section" scene="plans" title={t("plans.noAutomations")} />
+          <EmptyState
+            surface="section"
+            scene="plans"
+            title={t(
+              statusFilter === "all" && hostFilter === null && sourceFilter === "all"
+                ? "plans.noAutomations"
+                : "plans.noMatch",
+            )}
+          />
         )}
         {queue.length ? (
           <>

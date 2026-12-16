@@ -51,6 +51,7 @@ async function mountPlans(
     locale?: "zh-CN" | "en";
     remoteCapabilities?: HostSourceSummary["capabilities"] | null;
     extraRuns?: WorkRun[];
+    empty?: boolean;
     commandOverride?: HostClient["command"];
   } = {},
 ) {
@@ -67,6 +68,7 @@ async function mountPlans(
     ...fixture,
     snapshot: async (signal) => {
       const snap = await origSnapshot(signal);
+      if (opts.empty) return { ...snap, schedules: [], runs: [] };
       return opts.extraRuns?.length ? { ...snap, runs: [...opts.extraRuns, ...(snap.runs ?? [])] } : snap;
     },
     command: commandSpy,
@@ -134,6 +136,19 @@ async function mountPlans(
 }
 
 describe("Plans Workbench queue & RunDetail unknown-run controls", () => {
+  it("offers a single compact action in an empty overview and opens the existing editor", async () => {
+    await mountPlans({ empty: true });
+    expect(screen.getByText(translate(createI18n("en"), "plans.none"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New Plan" }));
+    expect(await screen.findByRole("dialog", { name: "New scheduled automation" })).toBeTruthy();
+  });
+
+  it("explains missing operate access instead of offering a disabled empty-state action", async () => {
+    await mountPlans({ empty: true, remoteCapabilities: [] });
+    expect(screen.getByText(translate(createI18n("en"), "plans.createOnly"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New Plan" })).toBeNull();
+  });
+
   it("enables + New Plan and Close & release on paired remote devices with operate access, clearing the unknown run cleanly", async () => {
     const { commandSpy } = await mountPlans({
       locale: "en",

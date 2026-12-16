@@ -8,11 +8,11 @@ import { useT } from "../i18n.tsx";
 import { ExecLogo, FileIcon, Icon } from "../icons.tsx";
 import { useHostResource } from "../model/use-host-resource.ts";
 import { useFormTier, useShell } from "../shell/context.ts";
-import { SidebarEmptyCard } from "../shell/SidebarPrimitives.tsx";
 import { SidebarFilter, TreeRow } from "../shell/TreeRow.tsx";
 import { useUi } from "../state/ui-store.ts";
 import { EmptyState } from "../ui/EmptyState.tsx";
 import { formDialog } from "../ui/form-dialog.tsx";
+import { SurfacePending } from "../ui/lazy-chunk.tsx";
 import { type MenuItem, useOverlays } from "../ui/overlays.tsx";
 import { FileView } from "../workbench/FileView.tsx";
 import { agentKey } from "../workbench/keys.ts";
@@ -35,21 +35,48 @@ function useActiveSpec(): Spec | null {
   return useMemo(() => specs.find((s) => s.id === specId) ?? null, [specId, specs]);
 }
 
-export function SpecTop() {
-  useEnsureDeferredSnapshot();
+function NewSpec({ sidebar, onOpen }: { sidebar?: boolean; onOpen?: (() => void) | undefined }) {
   const t = useT();
   const hostStore = useHostStore();
   const overlays = useOverlays();
   const workspaces = useHostTree((s) => s.workspaces);
   const activeWs = useUi((s) => s.ws);
+
+  const create = () => {
+    onOpen?.();
+    openNewSpecWizard({
+      defaultWorkspaceId: activeWs,
+      workspaces,
+      hostStore,
+      overlays,
+      t,
+      onCreated: (id, primary) => {
+        useSpecUi.setState({ statusFilter: "active", scopeFilter: "all", query: "" });
+        useSpecUi.getState().selectSpec(id, primary ?? null);
+      },
+    });
+  };
+
+  return (
+    <button type="button" className={sidebar ? "act act-primary" : "btn primary"} onClick={create}>
+      <Icon name="plus" cls="sm" />
+      <span>{t("spec.newSpec")}</span>
+    </button>
+  );
+}
+
+export function SpecTop({ onPick }: { onPick?: (() => void) | undefined } = {}) {
+  useEnsureDeferredSnapshot();
+  const t = useT();
+  const overlays = useOverlays();
   const specs = useHostTree((s) => s.specs ?? EMPTY_SPECS);
-  const { scopeFilter, statusFilter, query, setScopeFilter, setStatusFilter, setQuery, selectSpec } = useSpecUi();
+  const { scopeFilter, statusFilter, query, setScopeFilter, setStatusFilter, setQuery } = useSpecUi();
 
   const hasProject = specs.some((s) => s.scope === "project");
   const hasGlobal = specs.some((s) => s.scope === "global");
   const hasBothScopes = hasProject && hasGlobal;
 
-  if (specs.length === 0) return null;
+  if (specs.length === 0) return <NewSpec sidebar onOpen={onPick} />;
 
   const openScopeMenu = (anchor: HTMLElement) => {
     const scopes: Array<{ id: SpecScopeFilter; label: string; icon?: "globe" | "folder" }> = [
@@ -96,41 +123,21 @@ export function SpecTop() {
         </button>
       </fieldset>
 
-      <button
-        type="button"
-        className="sp-sb-create"
-        onClick={() =>
-          openNewSpecWizard({
-            defaultWorkspaceId: activeWs,
-            workspaces,
-            hostStore,
-            overlays,
-            t,
-            onCreated: (id, primary) => {
-              setStatusFilter("active");
-              selectSpec(id, primary ?? null);
-            },
-          })
-        }
-      >
-        <Icon name="folderPlus" cls="sm" />
-        <span>{t("spec.newSpec")}</span>
-      </button>
+      <NewSpec sidebar onOpen={onPick} />
     </div>
   );
 }
 
-export function SpecBody() {
+export function SpecBody({ onPick }: { onPick?: (() => void) | undefined } = {}) {
+  const tier = useFormTier();
   useEnsureDeferredSnapshot();
   const api = useShell();
   const t = useT();
   const hostStore = useHostStore();
   const overlays = useOverlays();
   const specs = useHostTree((s) => s.specs ?? EMPTY_SPECS);
-  const workspaces = useHostTree((s) => s.workspaces);
   const executors = useHostTree((s) => s.executors);
-  const activeWs = useUi((s) => s.ws);
-  const { specId, scopeFilter, statusFilter, query, selectSpec, setStatusFilter } = useSpecUi();
+  const { specId, scopeFilter, statusFilter, query, selectSpec } = useSpecUi();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -147,36 +154,12 @@ export function SpecBody() {
 
   // Auto-select the newest visible Spec only when nothing is selected yet (avoid clobbering a freshly created ID before SSE arrives).
   useEffect(() => {
-    if (specId) return;
+    if (specId || tier === "mobile" || onPick) return;
     const first = filtered[0] ?? specs[0];
     if (first) selectSpec(first.id);
-  }, [filtered, selectSpec, specId, specs]);
+  }, [filtered, onPick, selectSpec, specId, specs, tier]);
 
-  if (specs.length === 0) {
-    return (
-      <SidebarEmptyCard
-        art="spec"
-        title={t("spec.none")}
-        hint={t("spec.noneHint")}
-        action={{
-          label: t("spec.newSpec"),
-          primary: true,
-          onClick: () =>
-            openNewSpecWizard({
-              defaultWorkspaceId: activeWs,
-              workspaces,
-              hostStore,
-              overlays,
-              t,
-              onCreated: (id, primary) => {
-                setStatusFilter("active");
-                selectSpec(id, primary ?? null);
-              },
-            }),
-        }}
-      />
-    );
-  }
+  if (specs.length === 0) return null;
 
   const openAgent = (agentId: string) => {
     api.go("workbench");
@@ -249,7 +232,10 @@ export function SpecBody() {
         id={<span className={specDotClass(spec)} aria-hidden="true" />}
         title={spec.title}
         meta={meta}
-        onOpen={() => selectSpec(spec.id)}
+        onOpen={() => {
+          selectSpec(spec.id);
+          onPick?.();
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           overlays.menu(e.currentTarget, menu);
@@ -274,8 +260,21 @@ export function SpecBody() {
 
   if (filtered.length === 0) {
     return (
-      <div className="sp-inspector">
-        <div className="sp-muted">{t("spec.emptyTitle")}</div>
+      <div className="sp-no-match">
+        <span>{t("spec.noMatch")}</span>
+        <button
+          className="btn"
+          type="button"
+          onClick={() =>
+            useSpecUi.setState({
+              query: "",
+              scopeFilter: "all",
+              statusFilter: specs.some((s) => s.status === "active") ? "active" : "archived",
+            })
+          }
+        >
+          {t("sidebar.clearFilter")}
+        </button>
       </div>
     );
   }
@@ -296,6 +295,19 @@ export function SpecBody() {
   );
 }
 
+function MobileSpecList({ onPick }: { onPick?: () => void }) {
+  return (
+    <div className="sb mob-sb-sheet sp-mobile-list">
+      <div className="sb-top">
+        <SpecTop onPick={onPick} />
+      </div>
+      <div className="sbb" data-tree="true">
+        <SpecBody onPick={onPick} />
+      </div>
+    </div>
+  );
+}
+
 export function SpecStage() {
   useEnsureDeferredSnapshot();
   const api = useShell();
@@ -304,11 +316,9 @@ export function SpecStage() {
   const hostStore = useHostStore();
   const overlays = useOverlays();
   const specs = useHostTree((s) => s.specs ?? EMPTY_SPECS);
-  const workspaces = useHostTree((s) => s.workspaces);
   const executors = useHostTree((s) => s.executors);
-  const activeWs = useUi((s) => s.ws);
   const activeSpec = useActiveSpec();
-  const { fileRelPath, workingCopyWorkspaceId, selectFile, setWorkingCopy, selectSpec, setStatusFilter } = useSpecUi();
+  const { fileRelPath, workingCopyWorkspaceId, selectFile, setWorkingCopy, selectSpec } = useSpecUi();
 
   const filesRes = useHostResource<SpecFilesResponse>(
     hostStore,
@@ -320,7 +330,6 @@ export function SpecStage() {
     {
       tags: activeSpec ? [`spec:${activeSpec.id}`, "spec:"] : [],
       staleTimeMs: 15_000,
-      keepPreviousData: true,
     },
   );
 
@@ -343,37 +352,15 @@ export function SpecStage() {
 
   if (!activeSpec) {
     const empty = specs.length === 0;
+    if (!empty && tier === "mobile") return <MobileSpecList />;
     return (
-      <div className="stage-empty">
-        <EmptyState
-          surface="stage"
-          scene="spec"
-          title={empty ? t("spec.none") : t("spec.emptyTitle")}
-          body={empty ? t("spec.noneHint") : t("spec.emptyBody")}
-          actions={
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() =>
-                openNewSpecWizard({
-                  defaultWorkspaceId: activeWs,
-                  workspaces,
-                  hostStore,
-                  overlays,
-                  t,
-                  onCreated: (id, primary) => {
-                    setStatusFilter("active");
-                    selectSpec(id, primary ?? null);
-                  },
-                })
-              }
-            >
-              <Icon name="plus" cls="sm" />
-              <span>{t("spec.newSpec")}</span>
-            </button>
-          }
-        />
-      </div>
+      <EmptyState
+        surface="destination"
+        scene="spec"
+        title={empty ? t("spec.none") : t("spec.emptyTitle")}
+        body={empty ? t("spec.noneHint") : t("spec.emptyBody")}
+        actions={<NewSpec />}
+      />
     );
   }
 
@@ -545,7 +532,24 @@ export function SpecStage() {
     <div className="sp-stage">
       <header className="sp-header">
         <div className="sp-header-lead">
-          <h1 className="sp-title">{activeSpec.title}</h1>
+          <h1 className="sp-title">
+            {tier === "mobile" ? (
+              <button
+                type="button"
+                className="sp-switch"
+                aria-label={t("spec.emptyTitle")}
+                aria-haspopup="dialog"
+                onClick={() =>
+                  overlays.dialog((close) => <MobileSpecList onPick={close} />, { title: t("spec.emptyTitle") })
+                }
+              >
+                <span className="ell">{activeSpec.title}</span>
+                <Icon name="down" cls="sm" />
+              </button>
+            ) : (
+              activeSpec.title
+            )}
+          </h1>
           <button
             type="button"
             className="sp-pill sp-header-meta"
@@ -634,6 +638,7 @@ export function SpecStage() {
       <div className="sp-file-host">
         {fileWorkspaceId && effectiveFilePath ? (
           <FileView
+            key={activeSpec.id}
             ws={fileWorkspaceId}
             path={effectiveFilePath}
             embedded={{
@@ -642,21 +647,36 @@ export function SpecStage() {
               onSaved: handleRefreshFiles,
             }}
           />
+        ) : filesRes.loading ? (
+          <SurfacePending />
         ) : filesRes.error ? (
-          <div className="stage-empty">
-            <EmptyState
-              surface="stage"
-              scene="spec-files"
-              title={t("spec.emptyTitle")}
-              body={filesRes.error}
-              actions={
-                <button type="button" className="btn" onClick={handleRefreshFiles}>
-                  {t("common.retry")}
+          <EmptyState
+            surface="destination"
+            scene="error"
+            tone="error"
+            role="alert"
+            title={filesRes.error}
+            actions={
+              <button type="button" className="btn" onClick={handleRefreshFiles}>
+                {t("common.retry")}
+              </button>
+            }
+          />
+        ) : (
+          <EmptyState
+            surface="destination"
+            scene="spec-files"
+            title={t("spec.noFiles")}
+            actions={
+              filesRes.data && !filesRes.data.singleFile ? (
+                <button type="button" className="btn primary" onClick={handleAddFile}>
+                  <Icon name="plus" cls="sm" />
+                  <span>{t("spec.addFile")}</span>
                 </button>
-              }
-            />
-          </div>
-        ) : null}
+              ) : null
+            }
+          />
+        )}
       </div>
     </div>
   );
@@ -683,7 +703,6 @@ export function SpecRight({ tab, visible }: { tab: string; visible: boolean }) {
       tags: activeSpec ? [`spec:${activeSpec.id}`, "spec:"] : [],
       enabled: visible && tab === "checks" && Boolean(activeSpec),
       staleTimeMs: 10_000,
-      keepPreviousData: true,
     },
   );
 

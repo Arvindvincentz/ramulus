@@ -16,10 +16,6 @@
   flex-direction: column;
   min-height: 100%;
 }
-.plans-empty-stage {
-  flex: 1;
-  min-height: 0;
-}
 
 .plans-sb-overview {
   padding: 2px 0 4px;

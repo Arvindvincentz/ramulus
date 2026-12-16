@@ -104,7 +104,8 @@ Pure checks in `@ramulus/spec` (`validateSpec`) run on demand directly over disk
 
 All surfaces follow [DESIGN.md](../../../DESIGN.md) and align empty states visually with Plans:
 
-- **Left sidebar:** Filter input, `All / Project / Global` scope pills, `Active / Archived` status tabs, `+ New Spec` primary action, and grouped Global / Project trees showing compact `done/total` task badges and last verification dots.
+- With no Specs, the stage offers **New Spec**. The sidebar keeps a compact shortcut. Once Specs exist, the sidebar groups them by project or global scope, with search, scope and status filters, task counts and verification dots. An empty filter result offers **Clear filter**. A Spec directory without Markdown files offers **Add Markdown file**.
+- On phones, the list opens in the stage when no Spec is selected. Tap a title to read the Spec, then tap the title above the document to switch Specs.
 - **Center stage:** Single compact Spec header (title, `Active`/`Archived` status badge, Working Copy Switcher for in-repo Worktrees, primary **Implement**, secondary **Verify**, and `⋯` menu for Revise, Archive/Restore, and Delete) directly above embedded `<FileView>` (`embedded.headerLeading` renders the Spec file tabs `proposal.md · design.md · spec.md · tasks.md` + `+` new file inline in the preview/source bar with no duplicate path bar). Selecting any passage opens `SelectionHandoffBar` with linked Spec Agents pinned first.
 - **Right inspector:** Two focused tabs — **Checks** (4-rule static validation list + last independent verification verdict + one-click Verify / Run Checks) and **Agents** (linked Revise, Implement, and Verify Agents with direct jump).
 - **Responsive across Desktop (`1440×900`), Landscape Tablet (`1024×640` / `860×640`), Portrait Tablet (`820×1180`), and Phone (`390×844`):** Secondary actions fold smoothly into `⋯` on narrow widths while keeping reading, editing, validation, and dispatch reachable.

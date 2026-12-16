@@ -278,6 +278,7 @@ sequenceDiagram
 1. **History 目的地（`packages/workbench-ui/src/destinations/history/`）与新建对话历史弹窗**：
    - 拆分为 `HistorySidebar`（胶囊搜索框与语法提示气泡、本地最近搜索、时间/项目/工作区/执行器四维实时分面、Host 来源、刷新与本机重建搜索索引 / 导入本地会话操作）、`HistoryFilterBar`（双向筛选胶囊、已归档/含 Diff/含错误/包含工具输出与思考开关、**导入本地会话**入口、排序与批量模式切换）、`HistoryList`（带 `<mark>` 命中片段跳转的会话卡片流、离线与重建提示横幅、批量归档/恢复工具条）、`HistoryPreview`（无 Composer、零唤醒的只读预览面板）、`WorkspaceHistoryDialog`（新建对话栏直接复用 `history.sessions` / `history.search` 的毫秒级工作区/项目历史选择器，支持当前工作区/整个项目与活跃/已归档筛选、键盘导航及一键前往完整历史页）以及 `QuickHistoryImport`（支持单工作区/本机全部目录发现、执行器筛选与手动输入 Session ID 的本地会话导入器）。
    - 三端响应式适配：桌面端（`wide >= 1040`）双栏列表 + 预览；平板端（`720–1039`）侧滑预览面板；手机端（`< 720`）底部 `BottomSheet` 筛选 + Master–Detail 详情页。
+   - 还没有会话时，支持导入的设备会在主区显示 **导入本地会话**。搜索无结果时可以 **清除筛选**。手机上点搜索框旁的筛选按钮，即可在底部面板中选择分组和 Host 来源。
    - 完整复用闭环：在工作台打开并跳到命中轮次、恢复归档、分叉、复制上下文与导出 Markdown/JSON。
 2. **会话内全量查找（`⌘F`，`Conversation.tsx` + `Thread.tsx`）**：
    - 在 `packages/workbench-ui/src/state/shortcuts.ts` 正式注册为 `conversation-find`。
