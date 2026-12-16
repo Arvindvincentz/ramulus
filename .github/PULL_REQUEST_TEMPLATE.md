@@ -23,6 +23,22 @@ Recommended visual media (scrubbed of private data):
 - Frontend, layout, theme, or styling changes (static visuals): attach relevant screenshots across affected states/viewports/themes (and before/after views when fixing visual issues).
 - Any change where visuals aid understanding: attach diagrams, annotated captures, or screenshots when they help reviewers grasp the context faster. -->
 
+## AI disclosure
+
+<!-- Best-effort summary of AI assistance involved across this PR (write `None` and remove the table if no AI tools were used).
+Because a PR may span orchestration graphs, workflows, subagents, or mid-task switches rather than a single session, capture each known agent/runtime, model, and thinking effort involved across planning, implementation, review, verification, or docs.
+
+Preferred format (not a hard requirement):
+1. Flow diagram (`mermaid` `flowchart LR`) — best for orchestration graphs, multi-step workflows, subagents, or switches (pair with the table below, or put `agent / model / effort` directly on each node; see https://github.com/ramulus-ai/ramulus/blob/main/CONTRIBUTING.md#ai-disclosure for a copyable example).
+2. Table — concise default, and enough on its own for simple or single-agent PRs.
+3. Brief note or omitted — allowed when impractical, though discouraged when AI meaningfully assisted.
+
+Exhaustive tracking of every minor or transient invocation is not required — aim for accurate, practical coverage. Use `default`, `n/a`, or `unknown` when a setting does not apply or is unavailable, and omit secrets, private endpoints, or personal machine paths. -->
+
+| Agent / runtime | Model | Thinking effort | Role / stage (optional) |
+| --- | --- | --- | --- |
+| <!-- e.g. Codex, Claude Code, Antigravity, built-in --> | <!-- e.g. model name --> | <!-- e.g. low, medium, high, xhigh, default, n/a, unknown --> | <!-- e.g. primary, coordinator graph, subagent, review, verification --> |
+
 ## Licensing
 
 - [ ] I have authority to contribute this work and have identified third-party sources, licenses and required notices.

@@ -37,7 +37,7 @@ Ramulus 严格区分**本地快速聚焦验证**与**线上正式全量 CI**。�
 2. **在 L0/L1 聚焦迭代。** 改代码期间优先跑单文件测试（`pnpm --filter @ramulus/host test src/host.test.ts`）或 `pnpm verify:fast`，不要每次修改都跑全仓验证。
 3. **推送前执行 L1.5 + 对应 L2 验收。** 运行 `pnpm verify:changed`（改宽影响共享契约时加 `--direct` 让 PR CI 跑全量传递消费方；确需本地跑全仓 Knip + 类型感知 Biome 时再加 `--full-check`），并按改动边界完成[对应验收](#验收分级)。本地全量 `pnpm verify` 仅保留给跨层大重构或离线无 CI 兜底场景。
 4. **检查提交内容。** 先看 `git status --short`，只暂存本次改动，再运行 `git diff --cached` 和 `git diff --cached --check`。不要提交本地会话、日志和凭据。
-5. **推送短期任务分支，向 `main`（热修向 `release/*`）提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接、待验收项，并在适用时附带脱敏的视觉证据（见 [UI 验证](#ui-验证)：涉及动画、复杂交互、多步交互流程或动态视觉效果时最好附短视频；涉及前端或样式改动时最好附截图或前后对比；图片有助于理解时也建议配图）。合并后，确认目标提交已通过 `CI gate`，再按[发版指南](releases.md)操作。
+5. **推送短期任务分支，向 `main`（热修向 `release/*`）提交 PR。** 创建或更新 PR 时会启动 [CI](https://github.com/ramulus-ai/ramulus/actions/workflows/ci.yml)。记录运行链接、待验收项，并在适用时附带脱敏的视觉证据（见 [UI 验证](#ui-验证)：涉及动画、复杂交互、多步交互流程或动态视觉效果时最好附短视频；涉及前端或样式改动时最好附截图或前后对比；图片有助于理解时也建议配图）。同时按尽力而为原则填写 `AI disclosure` 小节，列出本次 PR 涉及的已知 Agent/运行时、模型与思考强度（`thinking effort`）——包括可能用到的编排图（graph）、工作流（workflow）、子 Agent 或中途切换（涉及多 Agent 编排时优先附 Mermaid 流程图，其次用表格；简写或省略也可，但若 AI 有实质参与则不建议，且无需穷尽每一次细小或临时调用；见 [CONTRIBUTING.md](../../../CONTRIBUTING.md#ai-disclosure)）。合并后，确认目标提交已通过 `CI gate`，再按[发版指南](releases.md)操作。
 
 ### CI 覆盖范围
 

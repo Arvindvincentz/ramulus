@@ -27,6 +27,8 @@ Use a task branch and PR targeting `main` or a `release/*` hotfix branch. Read [
 
 When opening or updating a PR, include the tested revision, acceptance summary, and scrubbed visual media where helpful: prefer a short video for animations, complex interactions, multi-step interaction flows, or dynamic visual effects; attach relevant screenshots (or before/after views) for frontend and styling changes; and include supporting images whenever they make the change or review context easier to understand.
 
+Also complete the PR template's `## AI disclosure` section on a best-effort basis with the known agents/runtimes, models, and thinking efforts involved across the PR (write `None` if no AI tools were used). Include distinct combinations from orchestration graphs, workflows, subagents, and runtime/model switches when applicable (with a brief role/stage note where helpful), using `default`, `n/a`, or `unknown` if a setting does not apply or is unavailable. Prefer a compact Mermaid `flowchart LR` (paired with the table, or putting `agent / model / effort` on each node) when multiple agents, graphs, workflows, or switches were involved, falling back to the table for simple or single-agent PRs (a brief note or omitting it is allowed, though discouraged when AI meaningfully assisted). An exhaustive log of every minor or transient call is not required; keep secrets, private endpoints, and personal machine paths out.
+
 ```sh
 repo=ramulus-ai/ramulus
 gh run list --repo "$repo" --workflow ci.yml --commit "$sha" --event pull_request \

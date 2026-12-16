@@ -54,6 +54,28 @@ Use a short-lived branch per task. Open a PR to start CI and link the acceptance
 4. **Keep dependencies license-clean:** Do not add GPL/AGPL/SSPL/proprietary runtime dependencies to workspace packages.
 5. **Never commit secrets or personal machine paths:** Keep tests, fixtures, and docs free of real tokens, personal usernames, private IPs, or local machine paths.
 
+## AI Disclosure
+
+When opening or updating a PR, include a best-effort **AI disclosure** section (following [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md)) listing the agents/runtimes, models, and thinking efforts used across the PR. Write `None` if no AI tools were used.
+
+Because a contribution may involve orchestration graphs, multi-step workflows, subagents, or mid-task switches rather than a single agent, model, and effort setting, include each distinct combination that contributed across planning, implementation, review, verification, or documentation, with a brief role or stage note when helpful. Exhaustive logging of every minor or transient invocation is not required; use `default`, `n/a`, or `unknown` when a setting does not apply or is unavailable, and omit secrets, private endpoints, and personal machine paths. Contributors remain responsible for reviewing, testing, and standing behind the submitted changes.
+
+Preferred presentation order (not strictly enforced):
+
+1. **Flow diagram (`mermaid`)** — preferred when a PR involves orchestration graphs, multi-step workflows, subagents, or runtime/model switches. Pair it with the summary table (or put `agent / model / effort` directly on each node).
+2. **Table** — concise default, and sufficient on its own for straightforward or single-agent PRs.
+3. **Brief note or omitted** — allowed when impractical, though discouraged if AI meaningfully assisted with the PR.
+
+Example Mermaid flow diagram for a multi-agent PR:
+
+```mermaid
+flowchart LR
+  plan["Primary · Agent / model / high"] --> impl["Subagent: impl · Agent / model / high"]
+  plan --> review["Subagent: review · Agent / model / medium"]
+  impl --> verify["Verify & PR · Agent / model / medium"]
+  review --> verify
+```
+
 ## Licensing of Contributions
 
 By submitting a pull request or other contribution to this repository, you agree that your contribution is licensed under the [Apache License 2.0](LICENSE) (Section 5 — Submission of Contributions), or under the MIT License for contributions to `native/computer/`. You retain your rights in your work. No separate CLA or copyright assignment is required.
