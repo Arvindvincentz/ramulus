@@ -1700,8 +1700,10 @@ export class AgentRuntime {
       binaryOverride: null,
     };
     const mergedEnv = { ...authLaunch.env, ...agentEnv };
+    const turnOrigin = this.runs.get(agent.id)?.turn?.turn.origin;
     return {
       cwd: ws.path,
+      ...(turnOrigin ? { turnOrigin } : {}),
       model: agent.model,
       effort: agent.effort,
       ...(agent.fast !== undefined ? { fast: agent.fast } : {}),
@@ -1728,6 +1730,7 @@ export class AgentRuntime {
       (run.sessionExecutor !== null && run.sessionExecutor !== agent.executor) ||
       (run.sessionAuthFingerprint !== null && run.sessionAuthFingerprint !== this.computeAuthFingerprint(agent)) ||
       adoptionDirty ||
+      run.session?.needsResumeForTurn?.(run.turn?.turn.origin ?? "user", agent.permissionMode) ||
       run.permissionModeDirty ||
       (run.sessionPermissionMode !== null && run.sessionPermissionMode !== agent.permissionMode) ||
       run.modelSelection.model !== agent.model ||
@@ -2138,6 +2141,7 @@ export class AgentRuntime {
         if (
           !forceFresh &&
           !sessionOpts?.forGoal &&
+          !previous.needsResumeForTurn?.(r.turn?.turn.origin ?? "user", agent.permissionMode) &&
           authCurrent &&
           adoptionCurrent &&
           !r.permissionModeDirty &&

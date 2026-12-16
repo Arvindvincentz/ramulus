@@ -361,7 +361,9 @@ export function dispatchWork(
       mentions: command.mentions,
       ...(command.attachments?.length ? { attachments: command.attachments } : {}),
     },
-    initialGoal ? { initialGoal: { action: { kind: "set", objective: initialGoal }, nativeId: null } } : undefined,
+    initialGoal
+      ? { ...turnMeta, initialGoal: { action: { kind: "set", objective: initialGoal }, nativeId: null } }
+      : turnMeta,
   );
   return { agentId: agent.id, turnId: turn.id };
 }

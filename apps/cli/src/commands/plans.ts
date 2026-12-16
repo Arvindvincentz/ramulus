@@ -1,5 +1,5 @@
 // Plan & WorkRun CLI commands.
-import { PermissionMode, ScheduleCadence, ScheduleSpec } from "@ramulus/core";
+import { permissionModeAvailable, ScheduleCadence, ScheduleSpec } from "@ramulus/core";
 import { flagBool, flagInt, flagStr, readTextOption } from "../framework/args.ts";
 import { requireHostMethod, resolveSingleTarget } from "../framework/client.ts";
 import { assertReceiptAccepted, CliError, EXIT_NOT_FOUND, EXIT_USAGE } from "../framework/envelope.ts";
@@ -97,7 +97,8 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
         name: "permission-mode",
         aliases: ["permission"],
         type: "string",
-        description: "Permission mode for new-agent target: ask | auto | full",
+        description:
+          "Permission mode for new-agent target: read-only | ask | auto | full (default: auto, then ask or read-only)",
       },
       { name: "disabled", type: "boolean", description: "Create the Plan initially disabled" },
     ],
@@ -118,6 +119,7 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
       const timeZone = flagStr(parsed, "timezone") ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
       const missedPolicy = flagStr(parsed, "missed", "missed-policy") ?? "skip";
       const existingAgentId = flagStr(parsed, "agent");
+      const requestedMode = flagStr(parsed, "permission-mode", "permission");
       const targetSpec = existingAgentId
         ? { kind: "agent" as const, agentId: existingAgentId, text }
         : {
@@ -125,7 +127,7 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
             executor: flagStr(parsed, "executor") ?? "codex",
             model: flagStr(parsed, "model") ?? null,
             effort: flagStr(parsed, "effort") ?? null,
-            permissionMode: PermissionMode.parse(flagStr(parsed, "permission-mode", "permission") ?? "auto"),
+            permissionMode: requestedMode ?? "auto",
             text,
           };
       const specChecked = ScheduleSpec.safeParse({
@@ -145,6 +147,23 @@ export function registerPlanRunCommands(registry: CommandRegistry): void {
       const enabled = !flagBool(parsed, "disabled");
       const target = await resolveSingleTarget(parsed, env);
       try {
+        const planTarget = specChecked.data.target;
+        if (planTarget.kind === "new" && requestedMode === undefined) {
+          const { executors } = await target.client.snapshot();
+          const caps = executors.find((entry) => entry.id === planTarget.executor)?.capabilities;
+          if (caps) {
+            // Only an explicit request can grant full access.
+            const mode = (["auto", "ask", "read-only"] as const).find((m) => permissionModeAvailable(caps, m));
+            if (!mode) {
+              throw new CliError({
+                exitCode: EXIT_USAGE,
+                code: "invalid_plan_spec",
+                message: `No safe default permission mode for ${planTarget.executor}. Specify --permission-mode.`,
+              });
+            }
+            planTarget.permissionMode = mode;
+          }
+        }
         const receipt = assertReceiptAccepted(
           await target.client.command(
             "schedule.create",

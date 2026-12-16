@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getRequestListener } from "@hono/node-server";
 import {
-  type AgentAdapter,
   BrowserRoutes,
   ComputerRoutes,
   cloudClaimProofPayload,
@@ -21,6 +20,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { createHost } from "../host.ts";
 import { createApp } from "../server.ts";
+import { createControlledAdapter, fullCaps } from "../testing/controlled-adapter.ts";
 import { createStaticPolicyProvider, exportManagedIdentity, loadManagedBootstrapFile } from "./managed-bootstrap.ts";
 
 const tempDirs: string[] = [];
@@ -360,27 +360,7 @@ describe("Host enterprise SPI hooks, extended idle observation, and managed boot
 
   it("reports extended observeLocalActivity fields (activeTerminals, activeBrowsers, activeComputers, nextScheduleAt)", async () => {
     const dataDir = makeTempDir("ramulus-idle-obs-");
-    const stubAdapter = {
-      id: "claude",
-      name: "Claude",
-      availability: async () => ({ status: "ready", version: "1.0.0", binary: "/bin/true", models: [] }),
-      capabilities: () => ({
-        streaming: true,
-        approvals: true,
-        questions: true,
-        goals: false,
-        review: false,
-        compaction: false,
-        steer: false,
-        fork: false,
-        images: false,
-        effort: false,
-        fastMode: false,
-      }),
-      start: async () => {
-        throw new Error("not used in unit test");
-      },
-    } as unknown as AgentAdapter;
+    const stubAdapter = createControlledAdapter("claude", { ...fullCaps, permissionModes: ["read-only"] });
 
     const host = createHost(
       {

@@ -42,6 +42,8 @@ Host 在 `LocalVoiceStatus.ttsModels` 中声明支持的离线 TTS 模型。Qwen
 
 定时调度契约描述绑定到 Workspace 的自动化任务、运行记录及其变更操作。日历模块针对给定周期、参考时刻与 IANA 时区确定性地计算触发时间。
 
+手动和自动触发计划时，轮次来源均为 `schedule`。如果定时轮次需要不同的启动参数，适配器可通过 `StartOptions.turnOrigin` 和 `AgentSession.needsResumeForTurn` 在原生会话中恢复工作。
+
 `McpHealthReport` 的账号摘要限于该服务器的 MCP OAuth 账号和已配置的请求头账号。
 
 `ProfileProbeResult` 通过 Host API 承载隔离 Agent Profile 的认证状态与账号摘要。

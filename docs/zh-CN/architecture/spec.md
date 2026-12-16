@@ -27,7 +27,7 @@ flowchart LR
 | **Library › Instructions** | 必须遵守的行为规则与工程约束（如 `AGENTS.md`） | Library 配置 / 采用快照 | 注入给运行中的 Agent |
 | **Companion Memory** | 关于用户个人偏好、习惯与跨项目杂记的轻量私人记忆 | Companion 工作区 `memory/*.md` | Companion 与用户 |
 | **Spec** | 具体需求/重构的提案、设计、验收标准与任务清单 | 磁盘 Markdown（`specs/<slug>/` 或 `<dataDir>/specs/...`） | 人类编辑 + Agent 规划、实施与独立验收 |
-| **Plans** | 定时周期与单次自动化任务调度 | Host SQLite | 运行态调度 |
+| **Plans** | 周期性自动化任务与手动运行 | Host SQLite | 运行态调度 |
 
 ---
 

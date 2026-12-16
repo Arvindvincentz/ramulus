@@ -27,7 +27,7 @@ To avoid overlap with existing Ramulus capabilities, boundaries remain explicit:
 | **Library › Instructions** | Mandatory behavioral rules and engineering constraints (e.g., `AGENTS.md`) | Library entries / adoption snapshots | Injected into running Agents |
 | **Companion Memory** | Personal memory of user preferences, habits, and cross-project notes | Companion workspace `memory/*.md` | Companion and user |
 | **Spec** | Concrete engineering proposals, designs, acceptance criteria, and task checklists | Disk Markdown (`specs/<slug>/` or `<dataDir>/specs/...`) | Human editing + Agent planning, implementation, and verification |
-| **Plans** | Scheduled recurring and one-shot automations | Host SQLite | Runtime scheduling |
+| **Plans** | Recurring automations and manual runs | Host SQLite | Runtime scheduling |
 
 ---
 

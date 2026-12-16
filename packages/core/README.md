@@ -42,6 +42,8 @@ Pure domain rules, contract schemas (zod), identity and ownership model.
 
 Scheduling contracts describe Workspace-bound automations, run records and their mutations. The calendar module computes deterministic occurrences for a cadence, reference instant and IANA time zone.
 
+Manual and automatic Plan runs carry the turn origin `schedule`. An adapter can use `StartOptions.turnOrigin` and `AgentSession.needsResumeForTurn` when an existing native thread needs different launch options for a scheduled turn.
+
 Account summaries in `McpHealthReport` cover the server’s MCP OAuth accounts and configured header accounts.
 
 `ProfileProbeResult` carries an isolated Agent profile's authentication state and account summary over the Host API.

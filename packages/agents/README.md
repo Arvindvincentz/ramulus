@@ -58,6 +58,8 @@ The registrations below use installed CLIs and share ACP session, cancellation, 
 | `codebuddy`        | CodeBuddy          | `codebuddy --acp`             | `read-only`, `ask`, `auto`, `full` (ACP `session/set_mode` `plan`/`default`/`acceptEdits` + launch `--dangerously-skip-permissions` with live fallback `bypassPermissions`/`bypass_permissions`/`fullAccess`/`yolo`; `--plugin-dir` + `--append-system-prompt` + `--add-dir` native skills/subagents; in-memory `models.json` API-key hydration for ACP custom gateways) |
 | `hermes`           | Hermes Agent       | `hermes acp`                  | `ask`, `auto`, `full` (ACP `session/set_mode` `default` / `accept_edits` / `dont_ask`; `/compress`; session-level `thought_level` + native `fork` when advertised) |
 
+For scheduled read-only turns, Oh My Pi uses its native tool allowlist (`read`, `grep`, `glob`, `ask`) with `always-ask`. This lets a report finish without a plan proposal. These turns exclude MCP and extension tools. Interactive read-only turns keep native plan mode. The Host resumes the same native thread when switching between these launch settings.
+
 ### Custom ACP Agents & Official ACP Registry
 
 - `src/custom-acp.ts` builds dynamic `AcpAgentConfig`, `AgentManifestEntry`, and `AgentAdapter` instances from user-registered `CustomAcpAgent` records (local binary, `npx`, `uvx`, or verified binary), and provides `testCustomAcpConnection()` for prompt-free ACP `initialize` handshake verification (`shell: false`).

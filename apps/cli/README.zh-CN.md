@@ -20,6 +20,12 @@ Ramulus CLI 通过 Client SDK 执行全部 Host 操作。
 
 若本机 Host 使用自定义端口，请将 `RAMULUS_HOST_URL` 设为对应的回环 HTTP 或 HTTPS 源地址；将 `RAMULUS_HOME`（默认为 `~/.ramulus`）设为与 Host 一致的主目录，以便 CLI 读取本机令牌。
 
+## 定时计划
+
+使用 `ramulus plan forecast --workspace <id> --cadence daily --hour 9 --timezone Asia/Singapore` 预览未来三次运行。支持的周期有每小时（`hourly`）、每天（`daily`）、工作日（`weekdays`）和每周（`weekly`）。使用 `ramulus plan run <id>` 可立即触发已启用的计划。
+
+计划每次新建 Agent 时，`ramulus plan create` 按 `auto`、`ask`、`read-only` 的顺序选择执行器支持的第一个权限模式。可用 `--permission-mode` 明确指定模式。完全访问必须显式选择。唤醒已有 Agent 的计划沿用该 Agent 的设置。
+
 ## 连接到其他 Host
 
 Desktop 与操作者 CLI 共用本机 Host 服务持有的已配对连接记录。在 Desktop 中配对好的 Host 会直接出现在 `ramulus host list` 中，可通过别名或 Host ID 配合 `--host` 指定。

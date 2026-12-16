@@ -19,7 +19,7 @@ import { ContextBundle } from "@ramulus/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHost } from "./host.ts";
 import { createApp } from "./server.ts";
-import { createControlledAdapter } from "./testing/controlled-adapter.ts";
+import { createControlledAdapter, fullCaps } from "./testing/controlled-adapter.ts";
 
 const execFileAsync = promisify(execFile);
 const CLI_ENTRY = resolve(new URL("../../../apps/cli/src/main.ts", import.meta.url).pathname);
@@ -442,7 +442,13 @@ describe("Live CLI-to-Host E2E & anti-abuse invariants", () => {
         personalDir,
         webDist: null,
       },
-      { adapters: [adapter], probeOnStart: false },
+      {
+        adapters: [
+          adapter,
+          createControlledAdapter("cline", { ...fullCaps, permissionModes: ["read-only", "ask", "full"] }),
+        ],
+        probeOnStart: false,
+      },
     );
     await host.executors.refresh();
     const app = createApp(host);
@@ -730,12 +736,12 @@ describe("Live CLI-to-Host E2E & anti-abuse invariants", () => {
           "--minute",
           "30",
           "--executor",
-          adapter.id,
+          "cline",
           "--json",
         ],
         opEnv,
       ),
-      runCliBinary(["plan", "forecast", "--workspace", wsId, "--cadence", "daily", "--json"], opEnv),
+      runCliBinary(["plan", "forecast", "--workspace", wsId, "--cadence", "daily", "--json"], roEnv),
       runCliBinary(["graph", "impact", "--workspace", wtId, "--json"], opEnv),
       runCliBinary(["extensions", "--json"], opEnv),
     ]);
@@ -746,6 +752,7 @@ describe("Live CLI-to-Host E2E & anti-abuse invariants", () => {
     expect(planCreate.exitCode, `${planCreate.stdout}\n${planCreate.stderr}`).toBe(0);
     const planId = (JSON.parse(planCreate.stdout) as { data: { scheduleId: string } }).data.scheduleId;
     expect(planId).toBeTruthy();
+    expect(host.scheduler.schedule(planId)?.target).toMatchObject({ executor: "cline", permissionMode: "ask" });
 
     expect(forecast.exitCode, `${forecast.stdout}\n${forecast.stderr}`).toBe(0);
     expect((JSON.parse(forecast.stdout) as { data: { upcoming: number[] } }).data.upcoming).toHaveLength(3);

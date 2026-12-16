@@ -95,6 +95,48 @@ describe("ACP adapter", () => {
     expect(fx.inbound().at(-1)?.params).toEqual({ sessionId: "sess-1" });
   });
 
+  it("keeps Gemini mode acknowledgements out of replies without removing matching user-requested text", async () => {
+    const { session, events } = await open(geminiConfig, "read-only", {
+      FAKE_ACP_MODE_ECHO: "1",
+      FAKE_ACP_MODES_JSON: JSON.stringify({
+        currentModeId: "default",
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "plan", name: "Plan" },
+        ],
+      }),
+      FAKE_ACP_MESSAGE: "[MODE_UPDATE] plan",
+    });
+    expect(events.of("text.delta")).toHaveLength(0);
+    await session.send(text("Repeat the marker"));
+    await events.waitFor("turn.done");
+    expect(events.of("text.delta").map((e) => e.delta)).toEqual(["[MODE_UPDATE] plan"]);
+  });
+
+  it("restricts scheduled read-only OMP to native read and question tools without entering plan mode", async () => {
+    const fx = fixtureEnv("omp", "fake-acp.mjs", {
+      FAKE_ACP_MODES_JSON: JSON.stringify({
+        currentModeId: "default",
+        availableModes: [
+          { id: "default", name: "Default" },
+          { id: "plan", name: "Plan" },
+        ],
+      }),
+      FAKE_ACP_MESSAGE: "Done",
+    });
+    const adapter = createAcpAdapter(requireAcpAgent("omp"), { env: fx.env });
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "read-only", turnOrigin: "schedule" }));
+    sessions.push(session);
+    const events = new EventLog(session);
+    expect(fx.argv()).toEqual(["acp", "--approval-mode=always-ask", "--no-tools", "--tools=read,grep,glob,ask"]);
+    expect(fx.inbound().some((f) => f.method === "session/set_mode")).toBe(false);
+    await session.send(text("Read status"));
+    expect(await events.waitFor("turn.done")).toMatchObject({ status: "completed" });
+    expect(session.needsResumeForTurn?.("schedule", "read-only")).toBe(false);
+    expect(session.needsResumeForTurn?.("user", "read-only")).toBe(true);
+    expect(await session.setPermissionMode?.("ask")).toBe(false);
+  });
+
   it("uses Gemini's native list, retains its current model and reports native auth required", async () => {
     const fx = fixtureEnv("gemini", "fake-acp.mjs", {
       FAKE_ACP_CURRENT_MODEL: "gateway/current",
@@ -5782,6 +5824,8 @@ rl.on("line", (line) => {
       });
       const ompRo = await open(requireAcpAgent("omp"), "read-only", { FAKE_ACP_MODES_JSON: ompModes });
       expect(ompRo.fx.argv()).toEqual(["acp", "--approval-mode=always-ask"]);
+      expect(ompRo.session.needsResumeForTurn?.("schedule", "read-only")).toBe(true);
+      expect(ompRo.session.needsResumeForTurn?.("schedule", "ask")).toBe(false);
       expect(await ompRo.session.setPermissionMode?.("ask")).toBe(true);
       expect(await ompRo.session.setPermissionMode?.("read-only")).toBe(true);
       expect(await ompRo.session.setPermissionMode?.("auto")).toBe(false);

@@ -58,6 +58,8 @@ const fake = createFakeAdapter({ turns: [fakeText("t1", "hello")] });
 | `codebuddy`        | CodeBuddy          | `codebuddy --acp`              | `read-only`、`ask`、`auto`、`full`（ACP `session/set_mode` `plan`/`default`/`acceptEdits` + 启动参数 `--dangerously-skip-permissions`，支持在线回退 `bypassPermissions`/`bypass_permissions`/`fullAccess`/`yolo`；`--plugin-dir` + `--append-system-prompt` + `--add-dir` 原生 Skill 与子代理；ACP 自定义网关启动时在内存中回填 `models.json` 的 API Key） |
 | `hermes`           | Hermes Agent       | `hermes acp`                   | `ask`、`auto`、`full`（ACP `session/set_mode` `default` / `accept_edits` / `dont_ask`；`/compress`；会话级 `thought_level` 及声明时启用原生 `fork`） |
 
+定时只读轮次使用 Oh My Pi 原生工具白名单（`read`、`grep`、`glob`、`ask`）及 `always-ask` 策略，生成报告后可直接结束，无须提交计划。这些轮次不加载 MCP 和扩展工具。交互式只读轮次保留原生规划模式。切换启动设置时，Host 会恢复同一原生会话。
+
 ### Custom ACP Agent 与官方 ACP Registry
 
 - `src/custom-acp.ts` 根据用户注册的 `CustomAcpAgent` 记录（本地二进制、`npx`、`uvx` 或经校验的二进制文件）动态构建 `AcpAgentConfig`、`AgentManifestEntry` 与 `AgentAdapter` 实例，并提供 `testCustomAcpConnection()` 用于无提示词的 ACP `initialize` 握手校验（`shell: false`）。

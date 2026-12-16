@@ -155,6 +155,8 @@ An accepted follow-up receipt identifies a persisted queue entry with its origin
 
 ## Scheduling
 
+Agents can preview the next three occurrences in visible Workspaces, including in read-only mode. Spec-scoped sessions remain excluded. The Host validates a new Agent's permission mode against the executor capabilities when saving or enabling a Plan and checks again at dispatch. An incompatible saved Plan can still be paused, edited or removed.
+
 The Host imposes no Host, executor or Workspace concurrency limits: interactive tasks and non-overlapping scheduled runs dispatch immediately, while per-Agent single-flight and unresolved-run guards prevent conflicting work on the same Agent. Queued post-turn follow-up continuations require explicit continuation if interrupted before dispatch by a Host restart.
 
 A scheduled automation belongs to one Workspace. The Host operator owns plan definitions and execution grants. Each automation uses its configured IANA time zone for its hourly, daily, weekday or weekly cadence. The Host publishes the next occurrence and computes the three-run forecast for the editor. It uses the first instant of a repeated local time and skips nonexistent local times. A persisted watermark prevents replay; a catch-up policy may run the most recent missed occurrence within 24 hours. An occurrence over one minute late uses the missed-run policy.

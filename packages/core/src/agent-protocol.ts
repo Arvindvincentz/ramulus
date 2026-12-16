@@ -5,6 +5,7 @@ import { type AccountSummary, ExecutorAuthInfo, type RateLimitSummary } from "./
 import { AgentManifestSummary, InstallProvenance, NativeEnvironmentInfo } from "./agent-manifest.ts";
 import { AgentSoftwareStatus } from "./agent-software.ts";
 import { ApprovalRiskView } from "./approval.ts";
+import { TurnOrigin } from "./auto-resume.ts";
 import { LibraryAdoption, type LibraryLaunch } from "./library.ts";
 import { ExecutorId, Id, NativeGoal, type NativeGoalAction, NativeRef, PermissionMode } from "./model.ts";
 import { SkillInjectionMode } from "./skills.ts";
@@ -368,6 +369,8 @@ export type TurnInput = z.infer<typeof TurnInput>;
 
 export const StartOptions = z.object({
   cwd: z.string(),
+  /** Origin of the turn opening or resuming this native session. */
+  turnOrigin: TurnOrigin.optional(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
   fast: z.boolean().optional(),
@@ -779,6 +782,8 @@ export interface AgentSession {
   shouldAutoApprovePending?(requestId: string, mode: PermissionMode): boolean;
   /** Prepare the next turn in this session. Return false if it requires a native resume. */
   configureModel?(selection: ModelSelection, previous: ModelSelection): Promise<boolean>;
+  /** A launch-only policy may require reopening the same native thread for a different kind of turn. */
+  needsResumeForTurn?(origin: TurnOrigin, mode: PermissionMode): boolean;
   /** Trigger native context compaction when capabilities.compact is true. */
   compact?(instructions?: string): Promise<void>;
   updateGoal?(action: NativeGoalAction): Promise<NativeGoal | null>;

@@ -232,6 +232,38 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     return { root, repoDir, host, appFetch, codex, claude, send, workspaceId };
   }
 
+  it("allows schedule forecasts for visible workspaces, including read-only agents", async () => {
+    const { host, appFetch, send, workspaceId } = await bootFixture();
+    const other = host.repo.workspaces().find((w) => w.role === "home")!;
+    for (const permissionMode of ["read-only", "ask", "auto", "full"] as const) {
+      const result = await send({
+        type: "agent.create",
+        commandId: `forecast-${permissionMode}`,
+        workspaceId,
+        executor: "codex",
+        model: null,
+        effort: null,
+        permissionMode,
+        parentId: null,
+        text: "Preview schedule",
+        mentions: [],
+      });
+      const token = host.agentAccess.issueSessionToken(result.result!.agentId!);
+      const forecast = (id: string, method = "POST") =>
+        appFetch(`/api/workspaces/${id}/schedule-forecast`, {
+          method,
+          headers: { Authorization: `Ramulus-Agent ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ timeZone: "UTC", cadence: { kind: "hourly", minute: 15 } }),
+        });
+      const response = await forecast(workspaceId);
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { upcoming: number[] }).upcoming).toHaveLength(3);
+      expect((await forecast(other.id)).status).toBe(404);
+      expect((await forecast(workspaceId, "PUT")).status).toBe(403);
+    }
+    expect(host.scheduler.schedules()).toHaveLength(0);
+  });
+
   it("mounts default guidanceScenario, live envContext & ramulus-env builtins on plain workers, allows everyday APIs, and enforces hard redlines + readonly writes", async () => {
     const { root, host, appFetch, codex, send, workspaceId } = await bootFixture();
 
@@ -591,6 +623,9 @@ describe("Guidance-First Environment Injection & Minimal Hard-Redline Intercepti
     const singlePrincipal = host.agentAccess.principalForAgent(singleAgentId)!;
     expect(host.agentAccess.canMutateWorkspace(singlePrincipal)).toBe(true);
     expect(singlePrincipal.scopeFence?.kind === "spec" && singlePrincipal.scopeFence.allowCodeWrite).toBe(true);
+    expect(
+      host.agentAccess.allowsRoute(singlePrincipal, "POST", `/api/workspaces/${workspaceId}/schedule-forecast`),
+    ).toBe(false);
     const singleAdoption = host.repo.libraryAdoption(singleAgentId);
     expect(singleAdoption?.guidanceScenario).toBe("orchestration");
     expect(singleAdoption?.l0Bootstrap).toContain("Host Studio Host");

@@ -1308,6 +1308,10 @@ export class AgentAccessService {
     if (path === Routes.schedulingRecommend) {
       return fence === null;
     }
+    // This POST only reads the calendar. workspaceRoot checks the caller's workspace visibility.
+    if (method === "POST" && /^\/api\/workspaces\/[^/]+\/schedule-forecast$/.test(path)) {
+      return fence === null;
+    }
     if (/^\/api\/agents\/([^/]+)\/genui$/.test(path)) {
       const m = /^\/api\/agents\/([^/]+)\/genui$/.exec(path);
       const targetId = m?.[1] ? decodeURIComponent(m[1]) : "";

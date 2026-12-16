@@ -8,7 +8,7 @@ import type { SchedulerOptions } from "./application/scheduling/scheduler.ts";
 import type { HostConfig } from "./config.ts";
 import { allowsCommand } from "./connections/scope.ts";
 import { createHost } from "./host.ts";
-import { createControlledAdapter } from "./testing/controlled-adapter.ts";
+import { createControlledAdapter, fullCaps } from "./testing/controlled-adapter.ts";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -85,6 +85,37 @@ function recorded<T>(record: T | undefined | null): T {
   if (record == null) throw new Error("Expected a persisted scheduling record");
   return record;
 }
+
+it("rejects unsupported schedule permissions before saving or replacing a plan", async () => {
+  const { host, createSchedule } = await open(config());
+  const restricted = createControlledAdapter("limited", { ...fullCaps, permissionModes: ["read-only", "ask"] });
+  host.executors.registerAdapterSync(restricted);
+  const target = createSchedule.spec.target;
+  if (target.kind !== "new") throw new Error("Expected a new Agent");
+  const invalid: ScheduleSpec = {
+    ...createSchedule.spec,
+    target: { ...target, executor: restricted.id, permissionMode: "auto" },
+  };
+  const rejected = await executeCommand(host, {
+    ...createSchedule,
+    commandId: "invalid-permissions",
+    enabled: false,
+    spec: invalid,
+  });
+  expect(rejected.error?.code).toBe("invalid_schedule_target");
+  expect(host.scheduler.schedules()).toHaveLength(0);
+  const scheduleId = resultId(await executeCommand(host, createSchedule), "scheduleId");
+  const original = host.scheduler.schedule(scheduleId);
+  const update = await executeCommand(host, {
+    type: "schedule.update",
+    commandId: "invalid-update",
+    scheduleId,
+    revision: 1,
+    spec: invalid,
+  });
+  expect(update.error?.code).toBe("invalid_schedule_target");
+  expect(host.scheduler.schedule(scheduleId)).toEqual(original);
+});
 
 it("dispatches unlimited concurrent interactive runs across the same and multiple Workspaces synchronously with idempotent receipts", async () => {
   const cfg = config();
@@ -208,6 +239,46 @@ it("reopens the SQLite queue with held and unknown states and never replays a se
   });
 });
 
+it("resumes the same Agent when switching between scheduled and interactive launch requirements", async () => {
+  const { host, adapter, create, createSchedule } = await open(config());
+  const first = await executeCommand(host, create);
+  const agentId = resultId(first, "agentId");
+  const interactive = await adapter.waitForSend(1);
+  const ref = interactive.nativeRef();
+  interactive.needsResumeForTurn = (origin) => origin === "schedule";
+  interactive.configureModel = vi.fn(async () => true);
+  interactive.emit({ type: "turn.done", status: "completed", message: null });
+  await expect.poll(() => host.scheduler.getRun(resultId(first, "runId"))?.status).toBe("completed");
+  const scheduleId = resultId(
+    await executeCommand(host, {
+      ...createSchedule,
+      spec: { ...createSchedule.spec, target: { kind: "agent", agentId, text: "Scheduled" } },
+    }),
+    "scheduleId",
+  );
+  const scheduled = await executeCommand(host, { type: "schedule.run", scheduleId, revision: 1, commandId: "manual" });
+  const triggered = await adapter.waitForSend(2);
+  expect(interactive.configureModel).not.toHaveBeenCalled();
+  expect(triggered.resumedFrom).toEqual(ref);
+  expect(triggered.options.turnOrigin).toBe("schedule");
+  expect(host.repo.turn(resultId(scheduled, "turnId"))?.origin).toBe("schedule");
+  triggered.needsResumeForTurn = (origin) => origin !== "schedule";
+  triggered.emit({ type: "turn.done", status: "completed", message: null });
+  await expect.poll(() => host.scheduler.getRun(resultId(scheduled, "runId"))?.status).toBe("completed");
+  await executeCommand(host, {
+    type: "agent.send",
+    agentId,
+    text: "Interactive",
+    mode: "queue",
+    mentions: [],
+    commandId: "again",
+  });
+  const resumed = await adapter.waitForSend(3);
+  expect(resumed.resumedFrom).toEqual(ref);
+  expect(resumed.options.turnOrigin).not.toBe("schedule");
+  resumed.emit({ type: "turn.done", status: "completed", message: null });
+});
+
 it("uses the durable calendar watermark to compact missed time and dispatches at most one catch-up", async () => {
   const cfg = config();
   let time = Date.UTC(2026, 10, 30, 8, 1);
@@ -223,6 +294,7 @@ it("uses the durable calendar watermark to compact missed time and dispatches at
   time = Date.UTC(2026, 10, 30, 12, 8);
   const { host, adapter } = await open(cfg, options);
   const session = await adapter.waitForSend(1);
+  expect(session.options.turnOrigin).toBe("schedule");
   host.scheduler.tick();
   expect(await executeCommand(host, command)).toEqual(original);
   const runs = () => host.scheduler.recentRuns().filter((run) => run.scheduleId === id);

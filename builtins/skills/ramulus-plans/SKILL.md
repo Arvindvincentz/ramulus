@@ -1,13 +1,13 @@
 ---
 name: ramulus-plans
 version: "1.0.0"
-description: "Inspect, trigger, and review Ramulus Plans (recurring/one-shot schedules) and Run logs."
+description: "Inspect recurring Ramulus Plans, preview upcoming runs, trigger a run now, and review Run logs."
 domain: plans
 ---
 
 # Ramulus Plans & Scheduled Runs
 
-Use this Skill to inspect recurring or one-shot Plans, trigger manual runs, inspect Run history, or propose schedule changes.
+Plans support hourly, daily, weekday and weekly schedules. An enabled Plan can also be run immediately. There is no one-time future cadence.
 
 ## Decision Flow
 1. List active plans for your workspace: `ramulus plan list --workspace <wsId> --json`.

@@ -1231,6 +1231,12 @@ onFrames((frame) => {
       if (process.env.FAKE_ACP_CLOSE_ERROR) return error(id, -32603, "Close failed");
       return result(id, {});
     case "session/set_mode":
+      if (process.env.FAKE_ACP_MODE_ECHO) {
+        update({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: `[MODE_UPDATE] ${params.modeId}` },
+        });
+      }
       return result(id, {});
     case "session/set_config_option":
       if (params.configId !== process.env.FAKE_ACP_IGNORE_CONFIG) {
