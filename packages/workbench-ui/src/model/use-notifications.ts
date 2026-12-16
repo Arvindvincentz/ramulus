@@ -1,7 +1,7 @@
 // Unified client notification engine:
 // - Consumes authoritative Host `notifications` stream (`agent.*`, `companion.*`, `plan.*`, handoffs, gates)
 // - Synthesizes client-side Host connectivity alerts (`host.alert`) when a Host drops offline/unauthorized
-// - Enforces DND, Quiet Hours, smart active-view & foreground suppression, and leading-edge burst coalescing
+// - Enforces DND, Quiet Hours, active-target suppression, foreground non-urgent host.alert quietness, and leading-edge burst coalescing
 // - Guarantees single-sound playback (never double chime + OS beep, never chimes when suppressed)
 // - Syncs per-device push preferences (`mutedKinds`, `mutedEvents`, `locale`, `dndUntil`, `quietHours`)
 // - Auto-dismisses OS banners and auto-marks notifications read when viewing the target in foreground
@@ -20,6 +20,7 @@ import { useResolvedLocale, useT } from "../i18n.tsx";
 import type { WorkbenchNotificationPayload, WorkbenchPlatform } from "../platform.ts";
 import { activeKey as groupActiveKey } from "../state/layout.ts";
 import { type NotificationPrefs, type UiState, type UiStore, useUi } from "../state/ui-store.ts";
+import { isWindowInForeground } from "./window-foreground.ts";
 
 let sharedAudioCtx: AudioContext | null = null;
 
@@ -162,11 +163,6 @@ export async function deliverAlertWithSingleSound(
   return ok;
 }
 
-function isWindowInForeground(): boolean {
-  if (typeof document === "undefined") return false;
-  return document.visibilityState === "visible" && (typeof document.hasFocus !== "function" || document.hasFocus());
-}
-
 /** Reads the currently focused tab key for a destination from UiState without needing ShellApi. */
 function resolveActiveDestTabKey(uiState: UiState, dest: "workbench" | "plans"): string | null {
   if (uiState.dest !== dest) return null;
@@ -276,7 +272,7 @@ const HOST_OFFLINE_GRACE_MS = 12_000;
  * Unified notification engine:
  * - Watches authoritative Host `notifications` stream (`agent.*`, `companion.*`, `plan.*`, handoffs, gates)
  * - Watches client-observed Host disconnect / unauthorized transitions (`host.alert`)
- * - Enforces DND, Quiet Hours, smart active-view & foreground suppression, and leading-edge burst coalescing
+ * - Enforces DND, Quiet Hours, active-target suppression, foreground non-urgent host.alert quietness, and leading-edge burst coalescing
  * - Auto-dismisses OS banners and marks unread notifications read when focusing the target in foreground
  * - Syncs device push preferences (`locale`, `mutedKinds`, `mutedEvents`, `dndUntil`, `quietHours`) to connected Hosts
  */
@@ -450,13 +446,7 @@ export function useAgentNotifications(
   ]);
 
   const emitOrCoalesce = useCallback(
-    (item: QueuedBurstItem, urgent: boolean, prefs: NotificationPrefs, inForeground: boolean) => {
-      // Smart foreground quiet rule: when user is actively looking at Ramulus,
-      // never pop OS banners OR play chimes for non-urgent completion/update events.
-      if (inForeground && !urgent) {
-        return;
-      }
-
+    (item: QueuedBurstItem, urgent: boolean, prefs: NotificationPrefs) => {
       if (!urgent) {
         const now = Date.now();
         // Leading-edge burst coalescing: deliver the first non-urgent alert immediately with zero lag,
@@ -574,7 +564,6 @@ export function useAgentNotifications(
         },
         urgent,
         notifPrefs,
-        inForeground,
       );
     }
   }, [connection, emitOrCoalesce, notifPrefs, notifications, openTarget, primaryCompanionId, ui]);

@@ -1,21 +1,30 @@
-import { createHostStore } from "@ramulus/client";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createHostStore, type HostState, type HostStore } from "@ramulus/client";
+import type { NotificationRecord } from "@ramulus/core";
+import { createI18n } from "@ramulus/i18n";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "./fixtures/fixture-client.ts";
+import { HostProvider } from "./host.tsx";
+import { I18nProvider } from "./i18n.tsx";
 import {
   deliverAlertWithSingleSound,
   deriveMutedNotificationKinds,
   deriveMutedPushEvents,
   isNotificationKindEnabled,
   shouldSuppressActiveTarget,
+  useAgentNotifications,
 } from "./model/use-notifications.ts";
-import { webPlatform } from "./platform.ts";
-import { createUiStore, defaultNotificationPrefs, sanitizeNotificationPrefs } from "./state/ui-store.ts";
+import { isWindowInForeground, useWindowForeground } from "./model/window-foreground.ts";
+import { type WorkbenchPlatform, webPlatform } from "./platform.ts";
+import { createUiStore, defaultNotificationPrefs, sanitizeNotificationPrefs, UiContext } from "./state/ui-store.ts";
 import { normalizeDeepLink, preloadSettings, Workbench } from "./Workbench.tsx";
 
 describe("Notifications & multi-platform deep-link / routing upgrades", () => {
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   it("parses host-scoped Agent, Companion, and Plans deep links accurately", () => {
@@ -247,5 +256,384 @@ describe("Notifications & multi-platform deep-link / routing upgrades", () => {
 
     unmount();
     store.stop();
+  });
+});
+
+interface MockNotificationHostStore {
+  store: HostStore;
+  update(patch: Partial<HostState>): void;
+}
+
+function createMockNotificationHostStore(initial?: Partial<HostState>): MockNotificationHostStore {
+  const listeners = new Set<() => void>();
+  let state: HostState = {
+    connection: "live",
+    host: { id: "h-1", name: "Local Host" },
+    hostSources: [{ key: "h-1", name: "Local Host", connection: "live", enabled: true }],
+    primaryCompanionId: "companion-1",
+    notifications: [],
+    ...initial,
+  } as unknown as HostState;
+
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+
+  const store = {
+    getState: () => state,
+    subscribe,
+    subscribeTree: subscribe,
+    client: {
+      markAllNotificationsRead: vi.fn(async () => ({ ok: true, updated: 0 })),
+    },
+  } as unknown as HostStore;
+
+  return {
+    store,
+    update(patch: Partial<HostState>) {
+      state = { ...state, ...patch };
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+function makeNotification(overrides: Partial<NotificationRecord> & { id: string }): NotificationRecord {
+  const now = Date.now();
+  return {
+    kind: "agent.completed",
+    priority: "normal",
+    title: "Agent finished",
+    body: "Completed task",
+    hostId: "h-1",
+    workspaceId: "w-1",
+    agentId: "a-2",
+    companionId: null,
+    scheduleId: null,
+    runId: null,
+    deepLink: null,
+    groupKey: null,
+    createdAt: now,
+    updatedAt: now,
+    readAt: null,
+    dismissedAt: null,
+    ...overrides,
+  };
+}
+
+const mockOscillatorStart = vi.fn();
+
+function installMockAudioContext(): void {
+  if (typeof globalThis.AudioContext !== "undefined") return;
+  class FakeAudioContext {
+    state = "running";
+    currentTime = 0;
+    destination = {};
+    resume = vi.fn(async () => {});
+    createOscillator = () => ({
+      type: "sine",
+      frequency: { setValueAtTime: vi.fn() },
+      connect: vi.fn(),
+      start: mockOscillatorStart,
+      stop: vi.fn(),
+    });
+    createGain = () => ({
+      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: vi.fn(),
+    });
+  }
+  Object.defineProperty(globalThis, "AudioContext", {
+    configurable: true,
+    writable: true,
+    value: FakeAudioContext,
+  });
+}
+
+describe("window-foreground reactive store", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("tracks window focus/blur and document visibilitychange reactively", () => {
+    let focused = true;
+    let visibility: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+
+    const { result } = renderHook(() => useWindowForeground());
+    expect(isWindowInForeground()).toBe(true);
+    expect(result.current).toBe(true);
+
+    act(() => {
+      focused = false;
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(isWindowInForeground()).toBe(false);
+    expect(result.current).toBe(false);
+
+    act(() => {
+      focused = true;
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current).toBe(true);
+
+    act(() => {
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(isWindowInForeground()).toBe(false);
+    expect(result.current).toBe(false);
+
+    act(() => {
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(result.current).toBe(true);
+  });
+});
+
+describe("useAgentNotifications foreground routing, coalescing & host.alert quietness", () => {
+  afterEach(() => {
+    cleanup();
+    mockOscillatorStart.mockClear();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  function mountNotificationHarness(opts: { platformKind: "desktop" | "mobile"; sound?: boolean }) {
+    installMockAudioContext();
+    mockOscillatorStart.mockClear();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    const notify = vi.fn(async () => true);
+    const dismissByTag = vi.fn(async () => {});
+    const platform: WorkbenchPlatform = {
+      ...webPlatform(),
+      kind: opts.platformKind,
+      notifications: { notify, dismissByTag },
+    };
+    const ui = createUiStore(null);
+    ui.getState().set((s) => ({
+      dest: "workbench",
+      ws: "w-1",
+      groups: {
+        "workbench@w-1": {
+          root: { kind: "pane", id: "p1", tabs: ["agent:a-1", "agent:a-2"], act: 0 },
+          focus: "p1",
+        },
+      },
+      prefs: {
+        ...s.prefs,
+        locale: "en",
+        notifications: {
+          ...s.prefs.notifications,
+          enabled: true,
+          onCompleted: true,
+          onCompanion: true,
+          onHostAlert: true,
+          sound: opts.sound ?? true,
+        },
+      },
+    }));
+    const mockHost = createMockNotificationHostStore();
+    const i18n = createI18n("en");
+    const onOpenAgent = vi.fn();
+
+    function Wrapper({ children }: { children: ReactNode }) {
+      return (
+        <I18nProvider i18n={i18n}>
+          <HostProvider store={mockHost.store}>
+            <UiContext.Provider value={ui}>{children}</UiContext.Provider>
+          </HostProvider>
+        </I18nProvider>
+      );
+    }
+
+    const hook = renderHook(() => useAgentNotifications(platform, ui, onOpenAgent), { wrapper: Wrapper });
+    return { ...hook, notify, dismissByTag, mockHost, ui };
+  }
+
+  it("fires foreground notification with single-sound semantics when viewing Agent A and Agent B completes (desktop & mobile)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+
+    // Desktop: silent OS banner + gentle Web Audio chime
+    const desktop = mountNotificationHarness({ platformKind: "desktop", sound: true });
+    await act(async () => {
+      desktop.mockHost.update({
+        notifications: [
+          makeNotification({ id: "n-b", agentId: "a-2", title: "Agent B completed", body: "Ready for review" }),
+        ],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(desktop.notify).toHaveBeenCalledTimes(1);
+    expect(desktop.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-b",
+        agentId: "a-2",
+        title: "Agent B completed",
+        silent: true,
+      }),
+    );
+    expect(mockOscillatorStart).toHaveBeenCalledTimes(2);
+    // Non-active Companion message while viewing Agent A in foreground also fires notify
+    await act(async () => {
+      vi.advanceTimersByTime(2_000);
+      desktop.mockHost.update({
+        notifications: [
+          makeNotification({
+            id: "n-comp-2",
+            kind: "companion.message",
+            agentId: null,
+            companionId: "companion-2",
+            title: "Companion reply",
+            body: "Morning summary ready",
+            updatedAt: Date.now(),
+          }),
+        ],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(desktop.notify).toHaveBeenCalledTimes(2);
+    expect(desktop.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "n-comp-2",
+        companionId: "companion-2",
+        silent: true,
+      }),
+    );
+    expect(mockOscillatorStart).toHaveBeenCalledTimes(4);
+    desktop.unmount();
+
+    // Mobile: native OS notification sound (`silent: false`) and no Web Audio chime
+    const mobile = mountNotificationHarness({ platformKind: "mobile", sound: true });
+    await act(async () => {
+      mobile.mockHost.update({
+        notifications: [
+          makeNotification({ id: "n-b-mob", agentId: "a-2", title: "Agent B completed", body: "Ready for review" }),
+        ],
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mobile.notify).toHaveBeenCalledTimes(1);
+    expect(mobile.notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "n-b-mob",
+        agentId: "a-2",
+        silent: false,
+      }),
+    );
+    expect(mockOscillatorStart).not.toHaveBeenCalled();
+    mobile.unmount();
+  });
+
+  it("stays silent in foreground when the actively viewed Agent A itself completes", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+
+    const ctx = mountNotificationHarness({ platformKind: "desktop", sound: true });
+    act(() => {
+      ctx.mockHost.update({
+        notifications: [makeNotification({ id: "n-a", agentId: "a-1", title: "Agent A completed" })],
+      });
+    });
+    expect(ctx.notify).not.toHaveBeenCalled();
+    expect(mockOscillatorStart).not.toHaveBeenCalled();
+    ctx.unmount();
+  });
+
+  it("coalesces rapid completions from Agents B, C, and D within 1.5s while viewing Agent A", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+
+    const ctx = mountNotificationHarness({ platformKind: "desktop", sound: true });
+    const notifB = makeNotification({ id: "n-b", agentId: "a-2", title: "Agent B completed", updatedAt: 100_000 });
+    const notifC = makeNotification({ id: "n-c", agentId: "a-3", title: "Agent C completed", updatedAt: 100_200 });
+    const notifD = makeNotification({ id: "n-d", agentId: "a-4", title: "Agent D completed", updatedAt: 100_400 });
+
+    // B arrives -> leading edge delivers immediately
+    act(() => {
+      ctx.mockHost.update({ notifications: [notifB] });
+    });
+    expect(ctx.notify).toHaveBeenCalledTimes(1);
+    expect(ctx.notify).toHaveBeenLastCalledWith(expect.objectContaining({ id: "n-b", agentId: "a-2" }));
+
+    // C arrives 200ms later -> queued inside burst window
+    act(() => {
+      vi.advanceTimersByTime(200);
+      ctx.mockHost.update({ notifications: [notifB, notifC] });
+    });
+    expect(ctx.notify).toHaveBeenCalledTimes(1);
+
+    // D arrives 200ms later -> also queued inside the same burst window
+    act(() => {
+      vi.advanceTimersByTime(200);
+      ctx.mockHost.update({ notifications: [notifB, notifC, notifD] });
+    });
+    expect(ctx.notify).toHaveBeenCalledTimes(1);
+
+    // After the 1.5s burst window settles, C and D fire as one coalesced summary banner
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(ctx.notify).toHaveBeenCalledTimes(2);
+    expect(ctx.notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        tag: "ramulus:burst",
+        title: expect.stringContaining("2"),
+        silent: true,
+      }),
+    );
+    ctx.unmount();
+  });
+
+  it("keeps foreground non-urgent host.alert suppressed while still alerting on urgent unauthorized transitions", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+
+    const ctx = mountNotificationHarness({ platformKind: "desktop", sound: true });
+
+    // Non-urgent offline/reconnecting transition while window is in foreground stays quiet past grace period
+    act(() => {
+      ctx.mockHost.update({
+        connection: "reconnecting",
+        hostSources: [{ key: "h-1", name: "Local Host", connection: "reconnecting", enabled: true }] as NonNullable<
+          HostState["hostSources"]
+        >,
+      });
+    });
+    act(() => {
+      vi.advanceTimersByTime(15_000);
+    });
+    expect(ctx.notify).not.toHaveBeenCalled();
+
+    // Recover to live, then drop to urgent unauthorized -> fires immediately even in foreground
+    act(() => {
+      ctx.mockHost.update({
+        connection: "live",
+        hostSources: [{ key: "h-1", name: "Local Host", connection: "live", enabled: true }] as NonNullable<
+          HostState["hostSources"]
+        >,
+      });
+    });
+    act(() => {
+      ctx.mockHost.update({
+        connection: "unauthorized",
+        hostSources: [{ key: "h-1", name: "Local Host", connection: "unauthorized", enabled: true }] as NonNullable<
+          HostState["hostSources"]
+        >,
+      });
+    });
+    expect(ctx.notify).toHaveBeenCalledTimes(1);
+    expect(ctx.notify).toHaveBeenCalledWith(expect.objectContaining({ priority: "urgent", hostId: "h-1" }));
+    ctx.unmount();
   });
 });

@@ -13,10 +13,11 @@ import { WorkspaceFileLookupContext } from "../model/workspace-files.ts";
 import { webPlatform } from "../platform.ts";
 import { createShellApi, type ShellApi } from "../shell/api.ts";
 import { ShellContext, TabVisibilityContext } from "../shell/context.ts";
+import { createGroup } from "../state/layout.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
 import { OverlayLayer, OverlayProvider, useOverlays } from "../ui/overlays.tsx";
-import { Workbench } from "../Workbench.tsx";
+import { preloadOnboarding, preloadSettings, Workbench } from "../Workbench.tsx";
 import { createWorkbenchActions } from "./actions.tsx";
 import { buildInlineDiffRows } from "./InlineDiff.tsx";
 import { workbenchDest } from "./index.tsx";
@@ -2867,5 +2868,334 @@ describe("Conversation stream surface", () => {
 
     store.stop();
     client.dispose();
+  });
+});
+
+function createObservableReadSyncFixture() {
+  const client = createFixtureClient({ script: false, latencyMs: 0 });
+  const baseObserve = client.observe.bind(client);
+  type Observed = typeof baseObserve extends (...args: never[]) => AsyncIterable<infer E> ? E : never;
+  let seq = 10_000;
+  let pushEvent: ((ev: Observed) => void) | null = null;
+  client.observe = (since, signal, onOpen) =>
+    (async function* () {
+      const base = baseObserve(since, signal, onOpen);
+      const queue: Observed[] = [];
+      let wake: (() => void) | null = null;
+      let done = false;
+      const notify = () => {
+        const w = wake;
+        wake = null;
+        w?.();
+      };
+      pushEvent = (ev) => {
+        queue.push(ev);
+        notify();
+      };
+      void (async () => {
+        try {
+          for await (const ev of base) {
+            if ("seq" in ev && typeof ev.seq === "number") {
+              seq = Math.max(seq + 1, ev.seq);
+              queue.push({ ...ev, seq } as Observed);
+            } else {
+              queue.push(ev);
+            }
+            notify();
+          }
+        } finally {
+          done = true;
+          notify();
+        }
+      })();
+      while (!done && !signal?.aborted) {
+        if (queue.length === 0) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        }
+        while (queue.length > 0) {
+          const next = queue.shift();
+          if (next) yield next;
+        }
+      }
+    })();
+
+  const emitAgentUpserted = (agent: Agent) => {
+    seq += 1;
+    pushEvent?.({ seq, type: "agent.upserted", agent } as Observed);
+  };
+
+  return { client, emitAgentUpserted };
+}
+
+describe("Conversation auto markRead gating", () => {
+  const origWidth = window.innerWidth;
+  const origHeight = window.innerHeight;
+
+  afterEach(() => {
+    cleanup();
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: origWidth });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: origHeight });
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("suppresses agent.markRead when window is unfocused or hidden and fires immediately on focus/visibilitychange", async () => {
+    // 1. Unfocused window (document.hasFocus() === false)
+    {
+      let focused = false;
+      vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const snap = await client.snapshot();
+      vi.spyOn(client, "snapshot").mockResolvedValue({
+        ...snap,
+        agents: snap.agents.map((a) => (a.id === "a-wiki" ? { ...a, unread: true } : a)),
+      });
+      const baseCommand = client.command.bind(client);
+      const markReadCalls: string[] = [];
+      vi.spyOn(client, "command").mockImplementation(async (type, input, ...rest) => {
+        if (type === "agent.markRead" && input && "agentId" in input) {
+          markReadCalls.push(String(input.agentId));
+        }
+        return baseCommand(type, input, ...rest);
+      });
+
+      const store = createHostStore(client);
+      try {
+        render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+        fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+        await waitFor(() => expect(store.getState().conversations["a-wiki"]?.status).toBe("ready"));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(markReadCalls).toEqual([]);
+        expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true);
+
+        // Regain window focus -> agent.markRead fires immediately
+        act(() => {
+          focused = true;
+          window.dispatchEvent(new Event("focus"));
+        });
+        await waitFor(() => expect(markReadCalls).toEqual(["a-wiki"]));
+        await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(false));
+      } finally {
+        cleanup();
+        store.stop();
+        client.dispose();
+        vi.restoreAllMocks();
+      }
+    }
+
+    // 2. Hidden window (document.visibilityState === "hidden")
+    {
+      let visibility: DocumentVisibilityState = "hidden";
+      vi.spyOn(document, "hasFocus").mockReturnValue(true);
+      vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const snap = await client.snapshot();
+      vi.spyOn(client, "snapshot").mockResolvedValue({
+        ...snap,
+        agents: snap.agents.map((a) => (a.id === "a-wiki" ? { ...a, unread: true } : a)),
+      });
+      const baseCommand = client.command.bind(client);
+      const markReadCalls: string[] = [];
+      vi.spyOn(client, "command").mockImplementation(async (type, input, ...rest) => {
+        if (type === "agent.markRead" && input && "agentId" in input) {
+          markReadCalls.push(String(input.agentId));
+        }
+        return baseCommand(type, input, ...rest);
+      });
+
+      const store = createHostStore(client);
+      try {
+        render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+        fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+        await waitFor(() => expect(store.getState().conversations["a-wiki"]?.status).toBe("ready"));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(markReadCalls).toEqual([]);
+        expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true);
+
+        // Become visible -> agent.markRead fires immediately
+        act(() => {
+          visibility = "visible";
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await waitFor(() => expect(markReadCalls).toEqual(["a-wiki"]));
+        await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(false));
+      } finally {
+        store.stop();
+        client.dispose();
+      }
+    }
+  });
+
+  it("suppresses agent.markRead in an unfocused split pane and fires immediately when that pane focuses", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 900 });
+    window.dispatchEvent(new Event("resize"));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    const { client, emitAgentUpserted } = createObservableReadSyncFixture();
+    const baseCommand = client.command.bind(client);
+    const markReadCalls: string[] = [];
+    vi.spyOn(client, "command").mockImplementation(async (type, input, ...rest) => {
+      if (type === "agent.markRead" && input && "agentId" in input) {
+        markReadCalls.push(String(input.agentId));
+      }
+      return baseCommand(type, input, ...rest);
+    });
+
+    const store = createHostStore(client);
+    try {
+      render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+      fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+      await waitFor(() => expect(store.getState().conversations["a-wiki"]?.status).toBe("ready"));
+
+      const wikiPanel = document.querySelector<HTMLElement>('.stage [data-tab-panel="agent:a-wiki"]')!;
+      const pane1 = wikiPanel.closest<HTMLElement>(".pane")!;
+      expect(pane1.getAttribute("data-focus")).toBe("true");
+
+      // Split right so the new pane gets focus and pane 1 becomes unfocused while still visible
+      const controls = pane1.querySelector<HTMLElement>(".tacts")!;
+      fireEvent.click(within(controls).getByRole("button", { name: "向右分屏" }));
+      await waitFor(() => expect(pane1.getAttribute("data-focus")).toBe("false"));
+      markReadCalls.length = 0;
+
+      // Agent becomes unread while its split pane is unfocused -> must NOT auto-markRead
+      const wikiAgent = store.getState().agents.find((a) => a.id === "a-wiki")!;
+      act(() => {
+        emitAgentUpserted({ ...wikiAgent, unread: true, updatedAt: wikiAgent.updatedAt + 1_000 });
+      });
+      await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(markReadCalls).toEqual([]);
+      expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true);
+
+      // Focus pane 1 -> agent.markRead fires immediately
+      fireEvent.pointerDown(pane1);
+      await waitFor(() => expect(pane1.getAttribute("data-focus")).toBe("true"));
+      await waitFor(() => expect(markReadCalls).toEqual(["a-wiki"]));
+      await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(false));
+    } finally {
+      store.stop();
+      client.dispose();
+    }
+  });
+
+  it("suppresses agent.markRead while Settings or Onboarding overlay is open and fires immediately on close", async () => {
+    await Promise.all([preloadSettings(), preloadOnboarding()]);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    // 1. Settings overlay
+    {
+      const { client, emitAgentUpserted } = createObservableReadSyncFixture();
+      const baseCommand = client.command.bind(client);
+      const markReadCalls: string[] = [];
+      vi.spyOn(client, "command").mockImplementation(async (type, input, ...rest) => {
+        if (type === "agent.markRead" && input && "agentId" in input) {
+          markReadCalls.push(String(input.agentId));
+        }
+        return baseCommand(type, input, ...rest);
+      });
+
+      const store = createHostStore(client);
+      try {
+        render(<Workbench store={store} platform={webPlatform()} storageKey={null} synthetic />);
+        fireEvent.click(await screen.findByRole("treeitem", { name: /完善仓库 Wiki 工作台，Codex/ }));
+        await waitFor(() => expect(store.getState().conversations["a-wiki"]?.status).toBe("ready"));
+        markReadCalls.length = 0;
+
+        // Open Settings overlay
+        await act(async () => {
+          fireEvent.keyDown(window, { key: ",", metaKey: true });
+        });
+        await screen.findByRole("dialog", { name: /Settings|设置/ }, { timeout: 5_000 });
+
+        // Agent becomes unread while Settings covers the Stage -> must NOT auto-markRead
+        const wikiAgent = store.getState().agents.find((a) => a.id === "a-wiki")!;
+        act(() => {
+          emitAgentUpserted({ ...wikiAgent, unread: true, updatedAt: wikiAgent.updatedAt + 1_000 });
+        });
+        await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(markReadCalls).toEqual([]);
+
+        // Close Settings -> agent.markRead fires immediately
+        fireEvent.keyDown(window, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: /Settings|设置/ })).toBeNull());
+        await waitFor(() => expect(markReadCalls).toEqual(["a-wiki"]));
+        await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(false));
+      } finally {
+        cleanup();
+        store.stop();
+        client.dispose();
+      }
+    }
+
+    // 2. Onboarding overlay
+    {
+      const storageKey = "ramulus.test.read-sync.onboarding";
+      localStorage.removeItem(storageKey);
+      const client = createFixtureClient({ script: false, latencyMs: 0 });
+      const snap = await client.snapshot();
+      const wikiAgent = snap.agents.find((a) => a.id === "a-wiki")!;
+      vi.spyOn(client, "snapshot").mockResolvedValue({
+        ...snap,
+        agents: snap.agents.map((a) => (a.id === "a-wiki" ? { ...a, unread: true } : a)),
+      });
+      const baseCommand = client.command.bind(client);
+      const markReadCalls: string[] = [];
+      vi.spyOn(client, "command").mockImplementation(async (type, input, ...rest) => {
+        if (type === "agent.markRead" && input && "agentId" in input) {
+          markReadCalls.push(String(input.agentId));
+        }
+        return baseCommand(type, input, ...rest);
+      });
+
+      const seed = createUiStore(storageKey);
+      seed.getState().set(() => ({
+        dest: "workbench",
+        ws: wikiAgent.workspaceId,
+        onboarded: false,
+        groups: {
+          [`workbench@${wikiAgent.workspaceId}`]: createGroup(["agent:a-wiki"]),
+        },
+      }));
+      seed.dispose();
+
+      const store = createHostStore(client);
+      try {
+        render(<Workbench store={store} platform={webPlatform()} storageKey={storageKey} synthetic autoOnboard />);
+        await screen.findByRole("dialog", { name: /Ramulus 新手引导|Welcome/ }, { timeout: 5_000 });
+        await waitFor(() => expect(store.getState().conversations["a-wiki"]?.status).toBe("ready"));
+        await act(async () => {
+          await Promise.resolve();
+        });
+        expect(markReadCalls).toEqual([]);
+        expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(true);
+
+        // Dismiss Onboarding -> agent.markRead fires immediately
+        fireEvent.keyDown(window, { key: "Escape" });
+        await waitFor(() => expect(screen.queryByRole("dialog", { name: /Ramulus 新手引导|Welcome/ })).toBeNull());
+        await waitFor(() => expect(markReadCalls).toEqual(["a-wiki"]));
+        await waitFor(() => expect(store.getState().agents.find((a) => a.id === "a-wiki")?.unread).toBe(false));
+      } finally {
+        store.stop();
+        client.dispose();
+        localStorage.removeItem(storageKey);
+      }
+    }
   });
 });

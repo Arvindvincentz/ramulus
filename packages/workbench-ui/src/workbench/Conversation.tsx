@@ -38,6 +38,7 @@ import { useT } from "../i18n.tsx";
 import { ExecMark, Icon, ProviderLogo } from "../icons.tsx";
 import { permissionHostKey, rememberHostPermission } from "../model/host-permission-settings.ts";
 import { useHostResource } from "../model/use-host-resource.ts";
+import { useWindowForeground } from "../model/window-foreground.ts";
 import { useWorkspaceFiles, WorkspaceFileLookupContext, workspaceReferencePaths } from "../model/workspace-files.ts";
 import { createQuickEncryptedShare, isCloudShareSignedIn } from "../settings/quick-encrypted-share.ts";
 import { useFormTier, useShell, useStageSplitCapability, useTabHidden } from "../shell/context.ts";
@@ -671,6 +672,16 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   const [findQuery, setFindQuery] = useState("");
   const trimmedFindQuery = findQuery.trim();
   const hidden = useTabHidden();
+  const windowForeground = useWindowForeground();
+  const overlayCovered = useUi((s) => s.settings !== null || s.onboarding);
+  const paneFocused = useUi((s) => {
+    if (hidden) return false;
+    const group = api.group?.(s);
+    if (!group) return true;
+    const allPanes = panes(group.root);
+    if (!allPanes.some((p) => p.id === paneId)) return true;
+    return group.focus === paneId;
+  });
   const conv = useConversation(agentId, hidden || !findOpen || !trimmedFindQuery);
   const presented = useRef({ agentId, conv });
   if (!hidden || presented.current.agentId !== agentId || conv?.status !== "ready") {
@@ -1426,7 +1437,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     };
   }, [agentId, api.host.client, conv?.cached, hidden, live, readTurnId, scrollRef]);
   useEffect(() => {
-    if (hidden || !live || !readingTail || conv?.cached) {
+    if (hidden || !windowForeground || !paneFocused || overlayCovered || !live || !readingTail || conv?.cached) {
       readAttemptRef.current = null;
       return;
     }
@@ -1437,7 +1448,19 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     if (last?.agentId === agentId && last.updatedAt === agent.updatedAt) return;
     readAttemptRef.current = { agentId, updatedAt: agent.updatedAt };
     void runCommand(api.host, "agent.markRead", { agentId });
-  }, [agent?.unread, agent?.updatedAt, agentId, api.host, conv?.cached, hidden, live, readingTail]);
+  }, [
+    agent?.unread,
+    agent?.updatedAt,
+    agentId,
+    api.host,
+    conv?.cached,
+    hidden,
+    live,
+    overlayCovered,
+    paneFocused,
+    readingTail,
+    windowForeground,
+  ]);
 
   // Immediately pin to bottom as soon as an optimistic send begins.
   const activeOptId = activeOptimistic?.commandId ?? null;

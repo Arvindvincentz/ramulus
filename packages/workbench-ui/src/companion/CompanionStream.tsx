@@ -37,11 +37,13 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon, type IconName } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { openRamulusUri } from "../model/ramulus-navigation.ts";
+import { useWindowForeground } from "../model/window-foreground.ts";
 import type { SaveClientFileMode } from "../platform.ts";
 import { openExternalUrl } from "../platform-io.ts";
 import { useCssZoom, useShell, useTabHidden } from "../shell/context.ts";
 import { isTouchContextMenu, triggerHaptic } from "../shell/environment.ts";
 import { isComposerMorphing, isKeyboardAnimating, subscribeKeyboardAnimating } from "../shell/keyboard-anim-state.ts";
+import { useOptionalUi } from "../state/ui-store.ts";
 import { ComposioConnectCards } from "../ui/ComposioConnectCard.tsx";
 import { Disclosure } from "../ui/Disclosure.tsx";
 import type { MenuItem } from "../ui/overlays.tsx";
@@ -1027,6 +1029,8 @@ export const CompanionStream = memo(function CompanionStream({
   }, [messages]);
 
   const tabHidden = useTabHidden();
+  const windowForeground = useWindowForeground();
+  const overlayCovered = useOptionalUi((s) => s.settings !== null || s.onboarding, false);
   const getRowCacheKey = useCallback(
     (rowKey: string) => `${hostId ?? "local"}::${companion.companionId}::${viewportBucket}::${rowKey}`,
     [hostId, companion.companionId, viewportBucket],
@@ -1397,7 +1401,13 @@ export const CompanionStream = memo(function CompanionStream({
     if (atBottom && !hasNewer) {
       setUnseenCount(0);
       lastSeenTailSeqRef.current = Math.max(lastSeenTailSeqRef.current, tailSeq);
-      if (onMarkRead && !tabHidden && tailSeq > Math.max(lastMarkedReadSeqRef.current, companion.lastReadSeq ?? 0)) {
+      if (
+        onMarkRead &&
+        !tabHidden &&
+        windowForeground &&
+        !overlayCovered &&
+        tailSeq > Math.max(lastMarkedReadSeqRef.current, companion.lastReadSeq ?? 0)
+      ) {
         lastMarkedReadSeqRef.current = tailSeq;
         void onMarkRead(tailSeq);
       }
@@ -1408,7 +1418,7 @@ export const CompanionStream = memo(function CompanionStream({
       }
       lastSeenTailSeqRef.current = tailSeq;
     }
-  }, [atBottom, hasNewer, onMarkRead, companion.lastReadSeq, tabHidden, messages]);
+  }, [atBottom, hasNewer, onMarkRead, overlayCovered, companion.lastReadSeq, tabHidden, messages, windowForeground]);
 
   const jumpToMessageById = useCallback(
     (messageId: string) => {

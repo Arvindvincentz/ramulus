@@ -1840,3 +1840,206 @@ describe("Companion mode UX overhaul regressions", () => {
     expect(extTools[0]?.title).toBe("cat .agents/skills/ramulus-companion-main/SKILL.md && cat SOUL.md");
   });
 });
+
+describe("CompanionStream auto markRead gating", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function makeCompanionMessage(seq: number, text: string): CompanionPublicMessage {
+    return {
+      messageId: `cmsg-${seq}`,
+      companionId: "companion-ramulus",
+      hostId: "local",
+      seq,
+      role: "companion",
+      intent: "answer",
+      urgency: "normal",
+      matterId: null,
+      turnId: `cturn-${seq}`,
+      clientCommandId: null,
+      sourceKind: "chat",
+      sourceLabel: null,
+      text,
+      choices: [],
+      artifacts: [],
+      refs: [],
+      execSummary: null,
+      createdAt: 1_700_000_000_000 + seq * 1_000,
+    };
+  }
+
+  it("suppresses onMarkRead while window is unfocused or hidden and fires immediately upon focus/visibility recovery", async () => {
+    let focused = false;
+    let visibility: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+
+    const onMarkRead = vi.fn(async () => {});
+    let pushNextMessage: ((msg: CompanionPublicMessage) => void) | null = null;
+
+    function Harness() {
+      const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
+      const stream = useCompanionStream("companion-ramulus");
+      const voice = useCompanionVoice();
+      const [msgs, setMsgs] = useState<CompanionPublicMessage[]>(() => [
+        makeCompanionMessage(1, "First reply"),
+        makeCompanionMessage(2, "Second unread reply"),
+      ]);
+      pushNextMessage = (msg) => setMsgs((prev) => [...prev, msg]);
+      if (!summary) return null;
+      return (
+        <CompanionStream
+          hostId="local"
+          companion={{ ...summary, lastReadSeq: 1 }}
+          messages={msgs}
+          status="ready"
+          error={null}
+          hasOlder={false}
+          hasNewer={false}
+          loadingOlder={false}
+          loadingNewer={false}
+          loadOlder={stream.loadOlder}
+          loadNewer={stream.loadNewer}
+          reload={stream.reload}
+          scrollAnchorSeq={null}
+          setScrollAnchorSeq={stream.setScrollAnchorSeq}
+          outbox={[]}
+          disconnectNoticeVisible={false}
+          voice={voice}
+          onAnswerChoice={stream.answerChoice}
+          onMarkRead={onMarkRead}
+          onReconcileOutbox={stream.reconcileOutbox}
+          onRetryOutbox={stream.retryOutbox}
+          onDismissOutbox={stream.dismissOutbox}
+          onUsePrompt={() => {}}
+        />
+      );
+    }
+
+    const ctx = mountWithShell(() => <Harness />, "en");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+    await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThan(0));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Unfocused window suppresses onMarkRead
+    expect(onMarkRead).not.toHaveBeenCalled();
+
+    // Regaining window focus fires onMarkRead(2) immediately
+    act(() => {
+      focused = true;
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(onMarkRead).toHaveBeenCalledTimes(1));
+    expect(onMarkRead).toHaveBeenLastCalledWith(2);
+
+    // Hiding document suppresses onMarkRead for new messages until visible again
+    act(() => {
+      visibility = "hidden";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    act(() => {
+      pushNextMessage?.(makeCompanionMessage(3, "Arrived while hidden"));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(onMarkRead).toHaveBeenCalledTimes(2));
+    expect(onMarkRead).toHaveBeenLastCalledWith(3);
+  });
+
+  it("suppresses onMarkRead while Settings or Onboarding overlay is open and fires immediately on close", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+
+    const onMarkRead = vi.fn(async () => {});
+    let pushNextMessage: ((msg: CompanionPublicMessage) => void) | null = null;
+
+    function Harness() {
+      const summary = useHostTree((s) => s.companions.find((p) => p.companionId === "companion-ramulus") ?? null);
+      const stream = useCompanionStream("companion-ramulus");
+      const voice = useCompanionVoice();
+      const [msgs, setMsgs] = useState<CompanionPublicMessage[]>(() => [
+        makeCompanionMessage(1, "Already read"),
+        makeCompanionMessage(2, "Unread while settings open"),
+      ]);
+      pushNextMessage = (msg) => setMsgs((prev) => [...prev, msg]);
+      if (!summary) return null;
+      return (
+        <CompanionStream
+          hostId="local"
+          companion={{ ...summary, lastReadSeq: 1 }}
+          messages={msgs}
+          status="ready"
+          error={null}
+          hasOlder={false}
+          hasNewer={false}
+          loadingOlder={false}
+          loadingNewer={false}
+          loadOlder={stream.loadOlder}
+          loadNewer={stream.loadNewer}
+          reload={stream.reload}
+          scrollAnchorSeq={null}
+          setScrollAnchorSeq={stream.setScrollAnchorSeq}
+          outbox={[]}
+          disconnectNoticeVisible={false}
+          voice={voice}
+          onAnswerChoice={stream.answerChoice}
+          onMarkRead={onMarkRead}
+          onReconcileOutbox={stream.reconcileOutbox}
+          onRetryOutbox={stream.retryOutbox}
+          onDismissOutbox={stream.dismissOutbox}
+          onUsePrompt={() => {}}
+        />
+      );
+    }
+
+    let seededSettings = false;
+    const ctx = mountWithShell(({ ui }) => {
+      if (!seededSettings) {
+        seededSettings = true;
+        ui.getState().set(() => ({ settings: "general" }));
+      }
+      return <Harness />;
+    }, "en");
+    await waitFor(() => expect(ctx.host.getState().connection).toBe("live"));
+    await waitFor(() => expect(ctx.host.getState().companions.length).toBeGreaterThan(0));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onMarkRead).not.toHaveBeenCalled();
+
+    // Close Settings -> onMarkRead(2) fires immediately
+    act(() => {
+      ctx.ui.getState().set(() => ({ settings: null }));
+    });
+    await waitFor(() => expect(onMarkRead).toHaveBeenCalledTimes(1));
+    expect(onMarkRead).toHaveBeenLastCalledWith(2);
+
+    // Open Onboarding -> new message does NOT auto-markRead until Onboarding closes
+    act(() => {
+      ctx.ui.getState().set(() => ({ onboarding: true }));
+    });
+    act(() => {
+      pushNextMessage?.(makeCompanionMessage(3, "Unread during onboarding"));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      ctx.ui.getState().set(() => ({ onboarding: false }));
+    });
+    await waitFor(() => expect(onMarkRead).toHaveBeenCalledTimes(2));
+    expect(onMarkRead).toHaveBeenLastCalledWith(3);
+  });
+});
