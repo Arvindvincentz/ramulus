@@ -1913,8 +1913,19 @@ async function runHeadlessBrowserSmoke(
       }
     });
 
+    socket.addEventListener("close", () => {
+      for (const [id, entry] of pending) {
+        pending.delete(id);
+        entry.reject(new Error("Chrome CDP WebSocket closed"));
+      }
+    });
+
     const cdp = (method: string, params: Record<string, unknown> = {}) =>
       new Promise<Record<string, unknown>>((resolveCmd, rejectCmd) => {
+        if (socket.readyState !== WebSocket.OPEN) {
+          rejectCmd(new Error(`CDP ${method} failed: Chrome CDP WebSocket is not open`));
+          return;
+        }
         const id = nextCmdId;
         nextCmdId += 1;
         const timer = setTimeout(() => {
@@ -1939,13 +1950,21 @@ async function runHeadlessBrowserSmoke(
     await cdp("Log.enable");
     await cdp("Page.navigate", { url: targetUrl });
 
+    const isTransientNavigationError = (err: unknown): boolean =>
+      err instanceof Error &&
+      /Inspected target navigated or closed|Execution context was destroyed|Cannot find context with specified id|No execution context/i.test(
+        err.message,
+      );
+
     const waitForMount = async (timeoutMs: number): Promise<boolean> => {
       const deadline = Date.now() + timeoutMs;
       const expectedWsId = options.verifyPairedApiWorkspaceId ?? null;
       while (Date.now() < deadline) {
-        const evalRes = await cdp("Runtime.evaluate", {
-          expression: expectedWsId
-            ? `(async () => {
+        let evalRes: Record<string, unknown>;
+        try {
+          evalRes = await cdp("Runtime.evaluate", {
+            expression: expectedWsId
+              ? `(async () => {
                 if (location.pathname.startsWith('/pair')) return { ok: false };
                 const rootLen = document.getElementById('root')?.innerHTML.length ?? 0;
                 if (rootLen <= 0) return { ok: false };
@@ -1959,14 +1978,25 @@ async function runHeadlessBrowserSmoke(
                   return { ok: false };
                 }
               })()`
-            : `(() => {
+              : `(() => {
                 const rootLen = document.getElementById('root')?.innerHTML.length ?? 0;
                 const text = document.body?.innerText ?? '';
                 return { ok: rootLen > 0 && text.includes(${JSON.stringify(expectedText)}) };
               })()`,
-          returnByValue: true,
-          awaitPromise: true,
-        });
+            returnByValue: true,
+            awaitPromise: true,
+          });
+        } catch (err) {
+          // Navigating `/pair#<code>` -> `/` or running `Page.reload` destroys the active
+          // execution context mid-poll; retry while Chrome and the CDP socket stay open.
+          const targetAlive = () =>
+            socket.readyState === WebSocket.OPEN && chrome.exitCode === null && chrome.signalCode === null;
+          if (isTransientNavigationError(err) && targetAlive()) {
+            await delay(250);
+            if (targetAlive()) continue;
+          }
+          throw err;
+        }
         const val = (evalRes.result as { value?: { ok?: boolean } } | undefined)?.value;
         if (val?.ok) {
           return true;

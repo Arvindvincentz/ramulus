@@ -10,7 +10,7 @@ import {
   parseCargoLock,
   parseIgnoredAdvisories,
 } from "./audit-cargo.mjs";
-import { formatNpmAuditSummary, summarizeNpmAudit } from "./audit-npm.mjs";
+import { formatNpmAuditSummary, shouldFailNpmAudit, summarizeNpmAudit } from "./audit-npm.mjs";
 import {
   BUNDLE_BUDGETS,
   evaluateBudget,
@@ -468,7 +468,7 @@ test("audit-cargo, audit-npm, bundle-sizes and timings produce clean summaries",
   assert.match(formatCargoAuditSummary(report), /RUSTSEC-2026-0001/);
   assert.match(formatCargoAuditSummary(report), /Informational notices \(1\)/);
 
-  const npmSummary = summarizeNpmAudit({
+  const npmPayload = {
     metadata: { vulnerabilities: { critical: 0, high: 1, moderate: 2, low: 0, info: 0 } },
     advisories: {
       1001: {
@@ -479,9 +479,35 @@ test("audit-cargo, audit-npm, bundle-sizes and timings produce clean summaries",
         url: "https://github.com/advisories/GHSA-xxxx",
       },
     },
-  });
+  };
+  const npmSummary = summarizeNpmAudit(npmPayload);
   assert.equal(npmSummary.blockingCount, 1);
+  assert.equal(shouldFailNpmAudit(npmPayload, npmSummary, 1), true);
   assert.match(formatNpmAuditSummary(npmSummary), /GHSA-xxxx/);
+
+  const moderateOnlyPayload = {
+    metadata: { vulnerabilities: { critical: 0, high: 0, moderate: 1, low: 0, info: 0 } },
+    advisories: {
+      1002: {
+        github_advisory_id: "GHSA-mod",
+        module_name: "semver",
+        severity: "moderate",
+        title: "Demo moderate issue",
+      },
+    },
+  };
+  const moderateOnlySummary = summarizeNpmAudit(moderateOnlyPayload);
+  assert.equal(moderateOnlySummary.blockingCount, 0);
+  // pnpm audit --json exits 1 even for below-threshold advisories.
+  assert.equal(shouldFailNpmAudit(moderateOnlyPayload, moderateOnlySummary, 1), false);
+  assert.equal(shouldFailNpmAudit(moderateOnlyPayload, moderateOnlySummary, 2), true);
+
+  const cleanPayload = { metadata: { vulnerabilities: { critical: 0, high: 0, moderate: 0, low: 0, info: 0 } } };
+  const cleanSummary = summarizeNpmAudit(cleanPayload);
+  assert.equal(shouldFailNpmAudit(cleanPayload, cleanSummary, 0), false);
+  assert.equal(shouldFailNpmAudit(cleanPayload, cleanSummary, 1), true);
+  assert.equal(shouldFailNpmAudit({ error: { summary: "registry unavailable" } }, cleanSummary, 1), true);
+  assert.equal(shouldFailNpmAudit({}, cleanSummary, 0), true);
 
   const distDir = join(dir, "dist");
   mkdirSync(join(distDir, "assets"), { recursive: true });

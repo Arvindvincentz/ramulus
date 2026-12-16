@@ -28,6 +28,29 @@ export function summarizeNpmAudit(payload) {
   return { counts, advisories, blocking, blockingCount };
 }
 
+export function hasNpmAuditReport(payload) {
+  return Boolean(
+    payload &&
+      typeof payload === "object" &&
+      !payload.error &&
+      payload.metadata &&
+      typeof payload.metadata === "object" &&
+      payload.metadata.vulnerabilities &&
+      typeof payload.metadata.vulnerabilities === "object",
+  );
+}
+
+export function shouldFailNpmAudit(payload, summary, exitStatus) {
+  if (!hasNpmAuditReport(payload)) return true;
+  if (summary.blockingCount > 0) return true;
+  if (exitStatus === 0) return false;
+  // pnpm audit --json exits 1 on any vulnerability regardless of --audit-level.
+  // Allow exit 1 only when the parsed report contains solely non-blocking advisories.
+  const nonBlockingCount =
+    summary.counts.moderate + summary.counts.low + summary.counts.info + summary.advisories.length;
+  return !(exitStatus === 1 && nonBlockingCount > 0);
+}
+
 export function formatNpmAuditSummary(summary) {
   const lines = [
     "### npm Dependency Audit (`--audit-level=high`)",
@@ -54,12 +77,23 @@ if (import.meta.main) {
     maxBuffer: 32 * 1024 * 1024,
     shell: process.platform === "win32",
   });
+  if (res.error) throw res.error;
   const raw = (res.stdout || "").trim();
   if (!raw) {
     if (res.stderr) console.error(res.stderr.trim());
     throw new Error(`pnpm audit returned no JSON output (exit ${res.status ?? "unknown"})`);
   }
   const payload = JSON.parse(raw);
+  if (!hasNpmAuditReport(payload)) {
+    const detail =
+      typeof payload?.error?.summary === "string"
+        ? payload.error.summary
+        : typeof payload?.message === "string"
+          ? payload.message
+          : "missing metadata.vulnerabilities";
+    if (res.stderr) console.error(res.stderr.trim());
+    throw new Error(`pnpm audit returned an invalid report (exit ${res.status ?? "unknown"}): ${detail}`);
+  }
   const summary = summarizeNpmAudit(payload);
   console.log(
     `npm audit: critical=${summary.counts.critical} high=${summary.counts.high} moderate=${summary.counts.moderate} low=${summary.counts.low}`,
@@ -67,10 +101,18 @@ if (import.meta.main) {
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, formatNpmAuditSummary(summary));
   }
-  if (summary.blockingCount > 0 || (res.status ?? 0) !== 0) {
+  if (shouldFailNpmAudit(payload, summary, res.status ?? null)) {
     for (const item of summary.blocking) {
       console.error(`  - [${item.severity}] ${item.module} (${item.id}): ${item.title}`);
     }
+    if (summary.blockingCount === 0) {
+      if (res.stderr) console.error(res.stderr.trim());
+      console.error(`pnpm audit exited with unexpected status ${res.status ?? "unknown"}`);
+    }
     process.exitCode = 1;
+  } else if (summary.advisories.length > 0) {
+    for (const item of summary.advisories) {
+      console.log(`  - [non-blocking:${item.severity}] ${item.module} (${item.id}): ${item.title}`);
+    }
   }
 }
