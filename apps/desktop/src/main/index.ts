@@ -62,7 +62,7 @@ import {
   saveDesktopUpdateHistory,
   validateQuickEntryShortcut,
 } from "./preferences.ts";
-import type { QuickEntryController } from "./quick-entry.ts";
+import type { QuickEntryController, QuickEntryThemeState, QuickEntryVoiceResult } from "./quick-entry.ts";
 import { developmentRendererUrl, matchesRenderer, webLink } from "./renderer-url.ts";
 import { createDesktopRuntimePowerController } from "./runtime-power.ts";
 import { createSandboxFrameStore, SANDBOX_FRAME_SCHEME } from "./sandbox-frame.ts";
@@ -142,6 +142,15 @@ if (typeof protocol?.registerSchemesAsPrivileged === "function") {
     protocol.registerSchemesAsPrivileged([
       {
         scheme: SANDBOX_FRAME_SCHEME,
+        privileges: {
+          standard: true,
+          secure: true,
+          supportFetchAPI: false,
+          corsEnabled: false,
+        },
+      },
+      {
+        scheme: "ramulus-quick-entry",
         privileges: {
           standard: true,
           secure: true,
@@ -311,6 +320,63 @@ async function ensureTrayPanel(): Promise<TrayPanelController | null> {
   return trayPanelLoading;
 }
 
+function quickEntryThemePatchFromTray(state: DesktopTrayState): Partial<QuickEntryThemeState> {
+  return {
+    locale: state.locale,
+    ...(state.theme !== undefined ? { theme: state.theme } : {}),
+    ...(state.darkTheme !== undefined ? { darkTheme: state.darkTheme } : {}),
+    ...(state.customPalette !== undefined ? { customPalette: state.customPalette } : {}),
+    ...(state.glass !== undefined ? { glass: state.glass } : {}),
+    ...(state.darkGlass !== undefined ? { darkGlass: state.darkGlass } : {}),
+    ...(state.voiceDictateShortcut !== undefined ? { voiceDictateShortcut: state.voiceDictateShortcut } : {}),
+  };
+}
+
+async function transcribeQuickEntryAudio(input: {
+  audio: Uint8Array;
+  mime: string;
+  fileName: string;
+}): Promise<QuickEntryVoiceResult> {
+  try {
+    const [connection, status] = await Promise.all([localHost.connection(true), localHost.status()]);
+    if (!connection.token || status.connection !== "connected") {
+      return { ok: false, code: "host_offline" };
+    }
+    const client = createDesktopHostClient(connection);
+    if (!client.getVoiceStatus || !client.transcribeVoiceAudio) {
+      return { ok: false, code: "host_offline" };
+    }
+    const voiceStatus = await client.getVoiceStatus(AbortSignal.any([shutdown.signal, AbortSignal.timeout(5_000)]));
+    if (!voiceStatus.sherpaRuntime?.installed) {
+      return { ok: false, code: "no_engine" };
+    }
+    const activeModel =
+      voiceStatus.models.find((m) => m.installed && (m.active || m.id === voiceStatus.config.activeModelId)) ??
+      voiceStatus.models.find((m) => m.installed);
+    if (!activeModel) {
+      return { ok: false, code: "no_model" };
+    }
+    const result = await client.transcribeVoiceAudio(
+      {
+        audio: input.audio,
+        mime: input.mime,
+        fileName: input.fileName,
+        language: voiceStatus.config.language || "auto",
+      },
+      AbortSignal.any([shutdown.signal, AbortSignal.timeout(90_000)]),
+    );
+    const text = typeof result.text === "string" ? result.text.trim() : "";
+    if (!text) return { ok: false, code: "empty_transcript" };
+    return { ok: true, text, modelLabel: activeModel.id };
+  } catch (err) {
+    return {
+      ok: false,
+      code: "transcribe_failed",
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 async function ensureQuickEntry(): Promise<QuickEntryController | null> {
   if (quitting) return null;
   if (quickEntryImpl) return quickEntryImpl;
@@ -322,10 +388,19 @@ async function ensureQuickEntry(): Promise<QuickEntryController | null> {
         initialLocale: currentLocale,
         isQuitting: () => quitting,
         captureScreen: () => captureDesktopScreen("screen", { probeScreenRecordingGranted }),
+        transcribeAudio: transcribeQuickEntryAudio,
+        onOpenSettings: (target) => {
+          if (target === "systemPermissions") {
+            void systemPermissionsController.openSettings("microphone");
+            return;
+          }
+          sendWorkbenchEvent(focusMainWindow(), "ramulus:menu-action", "open-voice");
+        },
         onSubmit: (payload: DesktopQuickEntryPayload) => {
           sendWorkbenchEvent(focusMainWindow(), "ramulus:quick-entry-submit", payload);
         },
       });
+      ctrl.updateState(quickEntryThemePatchFromTray(lastTrayState));
       ctrl.setLocale(currentLocale);
       quickEntryImpl = ctrl;
       return ctrl;
@@ -385,6 +460,9 @@ const quickEntryController = {
   unregisterShortcut: unregisterQuickEntryShortcut,
   setLocale(locale: Locale) {
     quickEntryImpl?.setLocale(locale);
+  },
+  updateState(state: Partial<QuickEntryThemeState>) {
+    quickEntryImpl?.updateState(state);
   },
   open() {
     return ensureQuickEntry().then((ctrl) => {
@@ -1531,6 +1609,11 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
     dndUntil: typeof rec.dndUntil === "number" && Number.isFinite(rec.dndUntil) ? Math.trunc(rec.dndUntil) : null,
     dndActive: Boolean(rec.dndActive),
     quickEntryShortcut: shellPrefs.quickEntryShortcut,
+    ...(typeof rec.voiceDictateShortcut === "string"
+      ? { voiceDictateShortcut: rec.voiceDictateShortcut.trim().slice(0, 24) }
+      : lastTrayState.voiceDictateShortcut !== undefined
+        ? { voiceDictateShortcut: lastTrayState.voiceDictateShortcut }
+        : {}),
     ...(theme ? { theme } : {}),
     ...(darkTheme ? { darkTheme } : {}),
     ...(customPalette ? { customPalette } : {}),
@@ -1540,6 +1623,7 @@ handle("ramulus:desktop-tray-state", (_win, raw: unknown) => {
   };
   trayController?.updateState(lastTrayState);
   trayPanelController?.updateState(lastTrayState, updaterController.status());
+  quickEntryController.updateState(quickEntryThemePatchFromTray(lastTrayState));
 });
 
 handle("ramulus:desktop-set-locale", (_win, locale: unknown) => {

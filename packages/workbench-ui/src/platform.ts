@@ -34,6 +34,7 @@ export type DesktopMenuAction =
   | "open-settings"
   | "open-updates"
   | "open-keys"
+  | "open-voice"
   | "zoom-in"
   | "zoom-out"
   | "zoom-reset";
@@ -137,6 +138,8 @@ export interface DesktopTrayState {
   dndUntil: number | null;
   dndActive: boolean;
   quickEntryShortcut?: string;
+  /** Canonical voice dictation shortcut chord synced from Workbench Shortcuts settings (e.g. `⌥⌘V`). */
+  voiceDictateShortcut?: string;
   theme?: DesktopTrayPalette;
   darkTheme?: DesktopTrayPalette;
   /** Optional derived token sets when a user-created custom theme is active. */

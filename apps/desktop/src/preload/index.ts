@@ -102,10 +102,26 @@ export interface RamulusDesktopBrowserBridge {
   onMediaChanged(listener: (payload: { guestId: number; audible: boolean }) => void): () => void;
 }
 
+export interface QuickEntryVoiceTranscribeResult {
+  ok: boolean;
+  text?: string;
+  modelLabel?: string | null;
+  code?: "host_offline" | "no_model" | "no_engine" | "empty_audio" | "empty_transcript" | "transcribe_failed";
+  message?: string;
+}
+
 export interface RamulusQuickEntryBridge {
   submit(payload: DesktopQuickEntryPayload): Promise<boolean>;
   close(): Promise<void>;
   snapScreen(): Promise<DesktopScreenCaptureResult | null>;
+  transcribeAudio(input: {
+    audio: Uint8Array;
+    mime: string;
+    fileName: string;
+  }): Promise<QuickEntryVoiceTranscribeResult>;
+  openSettings(target: "voice" | "systemPermissions"): Promise<void>;
+  getState(): Promise<unknown>;
+  onState(listener: (payload: unknown) => void): () => void;
   onThemeChange(listener: (dark: boolean) => void): () => void;
   onLocaleChange(listener: (locale: Locale) => void): () => void;
   onShow(listener: () => void): () => void;
@@ -188,6 +204,16 @@ const quickEntryBridge: RamulusQuickEntryBridge = {
   submit: (payload) => ipcRenderer.invoke("ramulus:quick-entry-submit", payload),
   close: () => ipcRenderer.invoke("ramulus:quick-entry-close"),
   snapScreen: () => ipcRenderer.invoke("ramulus:quick-entry-snap"),
+  transcribeAudio: (input) => ipcRenderer.invoke("ramulus:quick-entry-voice-transcribe", input),
+  openSettings: (target) => ipcRenderer.invoke("ramulus:quick-entry-open-settings", target),
+  getState: () => ipcRenderer.invoke("ramulus:quick-entry-get-state"),
+  onState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+      if (payload && typeof payload === "object") listener(payload);
+    };
+    ipcRenderer.on("ramulus:quick-entry-state", handler);
+    return () => ipcRenderer.removeListener("ramulus:quick-entry-state", handler);
+  },
   onThemeChange: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, dark: unknown) => {
       if (typeof dark === "boolean") listener(dark);

@@ -504,4 +504,30 @@ describe("Remote & Multi-Host Voice Dictation", () => {
       client.dispose();
     }
   });
+
+  it("exposes the voice-dictate shortcut chord on the mic button and reflects custom bindings", () => {
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
+    invalidateCachedVoiceStatus(client);
+    vi.spyOn(client, "getVoiceStatus").mockResolvedValue(makeVoiceStatus());
+
+    const { ui, dispose } = renderComposer(client, { locale: "zh-CN" });
+    try {
+      const btn = screen.getByRole("button", { name: "语音输入" });
+      expect(btn.getAttribute("data-kbd")).toBe("⌥⌘V");
+      expect(btn.getAttribute("aria-keyshortcuts")).toBeTruthy();
+
+      act(() => {
+        ui.getState().set((s) => ({
+          prefs: {
+            ...s.prefs,
+            shortcuts: { ...s.prefs.shortcuts, bindings: { ...s.prefs.shortcuts.bindings, "voice-dictate": ["⇧⌘M"] } },
+          },
+        }));
+      });
+      expect(btn.getAttribute("data-kbd")).toBe("⇧⌘M");
+    } finally {
+      dispose();
+      client.dispose();
+    }
+  });
 });

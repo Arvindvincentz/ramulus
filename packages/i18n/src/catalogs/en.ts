@@ -5990,6 +5990,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "keys.nextTab": "Next tab",
   "keys.prevTab": "Previous tab",
   "keys.focusComposer": "Focus message composer",
+  "keys.voiceDictate": "Voice input",
   "keys.stopAgent": "Stop running Agent",
   "keys.archiveAgent": "Archive current conversation",
   "keys.nextAttention": "Jump to next Agent needing attention",
@@ -6509,6 +6510,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "palette.openEffectiveLibrary": "Inspect effective Library config",
   "palette.nextAttention": "Jump to next Agent needing attention",
   "palette.focusComposer": "Focus message composer",
+  "palette.voiceDictate": "Start / stop voice input",
 
   // Project & Workspace / Worktree Identity Studio (GitHub avatar, 2-char monogram, icon, emoji, custom image)
   "avatar.customize": "Customize icon & avatar…",

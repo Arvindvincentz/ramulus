@@ -98,6 +98,7 @@ export interface ShellApi {
   openPalette(mode: NonNullable<UiState["palette"]>, opts?: { paneId?: string }): void;
   openCheatsheet(): void;
   focusComposer(): boolean;
+  toggleVoiceDictation(): boolean;
   stopActiveAgent(): boolean;
   jumpNextAttention(): boolean;
   openOnboarding(step?: "welcome" | "connect"): void;
@@ -1235,6 +1236,49 @@ export function createShellApi(o: {
       const target = focused ?? fallback;
       if (!target) return false;
       target.focus({ preventScroll: true });
+      return true;
+    },
+    toggleVoiceDictation() {
+      if (typeof document === "undefined") return false;
+      const isUsableVoiceBtn = (el: HTMLButtonElement | null): el is HTMLButtonElement =>
+        Boolean(el && !el.disabled && !el.closest('[aria-hidden="true"]'));
+      // 1. Always prioritize an actively listening/starting voice button so re-pressing finishes recording.
+      const activeRec = document.querySelector<HTMLButtonElement>(
+        '.voice-btn[data-voice-state="listening"]:not(:disabled), .voice-btn[data-voice-state="starting"]:not(:disabled)',
+      );
+      if (isUsableVoiceBtn(activeRec)) {
+        activeRec.click();
+        return true;
+      }
+      // 2. Mobile Create tab takes precedence when visible.
+      const createHub = document.querySelector<HTMLElement>(".mob-create:not([aria-hidden='true'])");
+      if (createHub) {
+        const createBtn = createHub.querySelector<HTMLButtonElement>(".voice-btn:not(:disabled)");
+        if (isUsableVoiceBtn(createBtn)) {
+          createBtn.click();
+          return true;
+        }
+      }
+      // 3. Respect the currently focused composer or pane if it owns a voice button.
+      const activeEl = document.activeElement instanceof Element ? document.activeElement : null;
+      const focusedScope = activeEl?.closest<HTMLElement>(".composer, .pane, .comp-composer, .set-body");
+      if (focusedScope) {
+        const scopedBtn = focusedScope.querySelector<HTMLButtonElement>(".voice-btn:not(:disabled)");
+        if (isUsableVoiceBtn(scopedBtn)) {
+          scopedBtn.click();
+          return true;
+        }
+      }
+      // 4. Fall back to the focused pane or first visible voice button on the active stage.
+      const activeStage = document.querySelector<HTMLElement>('[data-stage-active="true"]') ?? document.body;
+      const focusedPaneBtn = activeStage.querySelector<HTMLButtonElement>(
+        '.pane[data-focus="true"] .voice-btn:not(:disabled)',
+      );
+      const targetBtn =
+        (isUsableVoiceBtn(focusedPaneBtn) ? focusedPaneBtn : null) ??
+        activeStage.querySelector<HTMLButtonElement>(".voice-btn:not(:disabled)");
+      if (!isUsableVoiceBtn(targetBtn)) return false;
+      targetBtn.click();
       return true;
     },
     stopActiveAgent() {

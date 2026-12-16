@@ -933,6 +933,9 @@ export const Shell = memo(function Shell({ synthetic, settings }: ShellProps) {
         case "open-keys":
           api.openSettings("keys");
           return;
+        case "open-voice":
+          api.openSettings("voice", "voice.sttSection");
+          return;
         case "command-palette":
           api.openPalette("command");
           return;
@@ -3848,6 +3851,10 @@ function useShortcuts(seats: Seats, rightShown: boolean, rememberOpener: () => v
         case "focus-composer":
           handled();
           api.focusComposer();
+          return;
+        case "voice-dictate":
+          if (!isMacPlatform() && e.getModifierState("AltGraph")) return;
+          if (!e.repeat && api.toggleVoiceDictation()) handled();
           return;
         case "stop-agent":
           if (api.stopActiveAgent()) handled();

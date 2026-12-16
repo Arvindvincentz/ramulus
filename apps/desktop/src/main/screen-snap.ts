@@ -1,6 +1,13 @@
 // Instant screen / window capture ("Snap to Composer") via Electron desktopCapturer.
 import type { DesktopScreenCaptureResult } from "@ramulus/workbench-ui";
-import { BrowserWindow, desktopCapturer, screen, systemPreferences } from "electron";
+import {
+  BrowserWindow,
+  clipboard,
+  desktopCapturer,
+  ClipboardItem as ElectronClipboardItem,
+  screen,
+  systemPreferences,
+} from "electron";
 
 export type ScreenSnapMode = "screen" | "window";
 
@@ -57,6 +64,8 @@ export interface CaptureDesktopScreenOptions {
    * Avoids reading Electron's stale per-process `getMediaAccessStatus("screen")` cache.
    */
   probeScreenRecordingGranted?: () => Promise<boolean | null>;
+  /** Also copy the captured image into the OS clipboard (defaults to `true`). */
+  copyToClipboard?: boolean;
 }
 
 interface CapturerSourceLike {
@@ -104,7 +113,7 @@ function isOwnRamulusWindowSource(
 
 function extractThumbnailDataUrl(
   source: CapturerSourceLike,
-): { dataUrl: string; width: number; height: number } | null {
+): { dataUrl: string; png: Buffer | null; width: number; height: number } | null {
   const thumb = source.thumbnail;
   if (!thumb) return null;
   if (typeof thumb.isEmpty === "function" && thumb.isEmpty()) return null;
@@ -113,17 +122,34 @@ function extractThumbnailDataUrl(
   if (size.width <= 0 || size.height <= 0) return null;
 
   let dataUrl = "";
+  let png: Buffer | null = null;
   if (typeof thumb.toPNG === "function") {
-    const png = thumb.toPNG();
-    if (png && png.length > 0) {
-      dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+    const encodedPng = thumb.toPNG();
+    if (encodedPng && encodedPng.length > 0) {
+      png = encodedPng;
+      dataUrl = `data:image/png;base64,${encodedPng.toString("base64")}`;
     }
   } else if (typeof thumb.toDataURL === "function") {
     dataUrl = thumb.toDataURL();
   }
 
   if (!dataUrl?.startsWith("data:image/")) return null;
-  return { dataUrl, width: size.width, height: size.height };
+  return { dataUrl, png, width: size.width, height: size.height };
+}
+
+async function copyCapturedImageToClipboard(encoded: { dataUrl: string; png: Buffer | null }): Promise<void> {
+  if (typeof clipboard?.write !== "function" || typeof ElectronClipboardItem !== "function") return;
+  try {
+    let png = encoded.png;
+    if (!png && encoded.dataUrl.startsWith("data:image/png;base64,")) {
+      png = Buffer.from(encoded.dataUrl.slice("data:image/png;base64,".length), "base64");
+    }
+    if (!png || png.length === 0) return;
+    const bytes = new Uint8Array(png.buffer, png.byteOffset, png.byteLength).slice();
+    await clipboard.write([new ElectronClipboardItem({ "image/png": new Blob([bytes], { type: "image/png" }) })]);
+  } catch {
+    // Best-effort clipboard copy: never fail screen capture if the OS clipboard is busy or unavailable.
+  }
 }
 
 /**
@@ -194,6 +220,9 @@ export async function captureDesktopScreen(
       const encoded = extractThumbnailDataUrl(source);
       if (!encoded) continue;
       if (encoded.width < MIN_CAPTURE_DIMENSION || encoded.height < MIN_CAPTURE_DIMENSION) continue;
+      if (options.copyToClipboard !== false) {
+        await copyCapturedImageToClipboard(encoded);
+      }
       return {
         dataUrl: encoded.dataUrl,
         width: encoded.width,
@@ -226,6 +255,9 @@ export async function captureDesktopScreen(
   if (!chosen) return null;
   const encoded = extractThumbnailDataUrl(chosen);
   if (!encoded) return null;
+  if (options.copyToClipboard !== false) {
+    await copyCapturedImageToClipboard(encoded);
+  }
   return {
     dataUrl: encoded.dataUrl,
     width: encoded.width,

@@ -613,19 +613,20 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
         setState({ text: settledMd, streaming: false });
       });
 
+      // The chrome can settle before the effect posts the final content to the iframe.
       await waitFor(() => {
         expect(view.container.querySelector('[data-genui-streaming="true"]')).toBeNull();
+        expect(postSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            __ramulusGenuiStreamPatch: true,
+            nonce: streamNonce,
+            final: true,
+            bodyHtml: expect.stringContaining("Redis vs SQLite"),
+          }),
+          "*",
+        );
       });
-      const settledFrame = view.container.querySelector("iframe.genui-frame") as HTMLIFrameElement;
-      expect(settledFrame).toBe(streamFrame);
-      expect(postSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          __ramulusGenuiStreamPatch: true,
-          nonce: streamNonce,
-          final: true,
-        }),
-        "*",
-      );
+      expect(view.container.querySelector("iframe.genui-frame")).toBe(streamFrame);
       const shell = view.container.querySelector(".genui-shell") as HTMLElement;
       expect(shell.dataset.genuiKind).toBe("card");
       expect(view.container.querySelector('[data-genui-incomplete="true"]')).toBeNull();

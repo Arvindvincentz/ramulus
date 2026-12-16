@@ -1090,6 +1090,7 @@ describe("Desktop renderer bridge", () => {
       height: 800,
       name: "Terminal",
     });
+    expect(native.effects.writeImage).toHaveBeenCalled();
 
     const updaterCheck = await bridge.desktop.updater.check();
     expect(updaterCheck.channel).toBe("beta");
@@ -1119,6 +1120,10 @@ describe("Desktop renderer bridge", () => {
     expect(native.registerSchemesAsPrivileged).toHaveBeenCalledWith([
       {
         scheme: "ramulus-sandbox",
+        privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false },
+      },
+      {
+        scheme: "ramulus-quick-entry",
         privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false },
       },
     ]);

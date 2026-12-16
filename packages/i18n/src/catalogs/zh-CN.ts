@@ -5791,6 +5791,7 @@ export const zhCN = {
   "keys.nextTab": "下一个标签页",
   "keys.prevTab": "上一个标签页",
   "keys.focusComposer": "聚焦对话输入框",
+  "keys.voiceDictate": "语音输入",
   "keys.stopAgent": "停止当前 Agent",
   "keys.archiveAgent": "归档当前对话",
   "keys.nextAttention": "跳至下一个待处理 Agent",
@@ -6291,6 +6292,7 @@ export const zhCN = {
   "palette.openEffectiveLibrary": "查看 Library 生效配置透视",
   "palette.nextAttention": "跳至下一个待处理 Agent",
   "palette.focusComposer": "聚焦对话输入框",
+  "palette.voiceDictate": "开始 / 停止语音输入",
 
   // Project & Workspace / Worktree Identity Studio (GitHub avatar, 2-char monogram, icon, emoji, custom image)
   "avatar.customize": "设置图标与头像…",

@@ -39,6 +39,7 @@ export type ShortcutId =
   | "shortcuts-cheatsheet"
   // Conversation & Agents
   | "focus-composer"
+  | "voice-dictate"
   | "stop-agent"
   | "archive-agent"
   | "next-attention"
@@ -172,6 +173,7 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
 
   // Conversation & Agents
   { id: "focus-composer", group: "conversation", scope: "global", label: "keys.focusComposer", defaults: ["⇧⌘L"] },
+  { id: "voice-dictate", group: "conversation", scope: "global", label: "keys.voiceDictate", defaults: ["⌥⌘V"] },
   { id: "stop-agent", group: "conversation", scope: "global", label: "keys.stopAgent", defaults: ["⌘."] },
   { id: "archive-agent", group: "conversation", scope: "tabs", label: "keys.archiveAgent", defaults: ["⌥⌘A"] },
   { id: "next-attention", group: "conversation", scope: "global", label: "keys.nextAttention", defaults: ["⇧⌘A"] },
@@ -387,6 +389,7 @@ export const TERMINAL_ALLOWLIST_CANDIDATES: readonly ShortcutId[] = [
   "toggle-left",
   "toggle-right",
   "focus-composer",
+  "voice-dictate",
   "next-attention",
   "open-settings",
   "shortcuts-cheatsheet",

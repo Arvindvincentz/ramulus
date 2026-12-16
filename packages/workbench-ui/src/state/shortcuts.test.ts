@@ -274,4 +274,36 @@ describe("shortcuts model", () => {
     expect(prefs.terminalAllowIds).toBeUndefined();
     expect(shouldAppHandleInTerminal(cmdD, prefs, true)).toBe(false);
   });
+
+  it("registers voice-dictate with conflict-free cross-platform default ⌥⌘V and supports customization", () => {
+    const base = defaultShortcutPrefs();
+    expect(primaryChord("voice-dictate", base)).toBe("⌥⌘V");
+    expect(formatChordText("⌥⌘V", true)).toBe("⌥⌘V");
+    expect(formatChordText("⌥⌘V", false)).toBe("Ctrl+Alt+V");
+    expect(findShortcutConflicts(base).size).toBe(0);
+    expect(findShortcutConflicts(applyShortcutPreset(base, "web-safe")).size).toBe(0);
+    expect(findShortcutConflicts(applyShortcutPreset(base, "vscode")).size).toBe(0);
+
+    // Matches Option+Cmd+V on macOS (e.key is "√" while e.code is "KeyV") and Ctrl+Alt+V on Windows/Linux
+    expect(
+      resolveShortcutEvent(
+        { key: "√", code: "KeyV", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false },
+        base,
+        { mac: true, scopes: ["global", "tabs"] },
+      ),
+    ).toBe("voice-dictate");
+    expect(
+      resolveShortcutEvent(
+        { key: "v", code: "KeyV", metaKey: false, ctrlKey: true, altKey: true, shiftKey: false },
+        base,
+        { mac: false, scopes: ["global", "tabs"] },
+      ),
+    ).toBe("voice-dictate");
+
+    // Rebinding updates primary chord cleanly
+    const rebound = setShortcutChords(base, "voice-dictate", ["⇧⌘V"]);
+    expect(primaryChord("voice-dictate", rebound)).toBe("⇧⌘V");
+    expect(isShortcutModified("voice-dictate", rebound)).toBe(true);
+    expect(isShortcutCleared("voice-dictate", setShortcutChords(base, "voice-dictate", []))).toBe(true);
+  });
 });

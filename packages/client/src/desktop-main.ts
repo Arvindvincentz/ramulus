@@ -1,6 +1,12 @@
 // Lightweight local Host client for Electron main process (zero Zod / zero Workbench projections).
 // Keeps main-process bundle lean while honoring ARCHITECTURE.md (all clients reach Host via @ramulus/client).
-import type { HostConnections, Snapshot, SystemDoctorReport } from "@ramulus/core";
+import type {
+  HostConnections,
+  LocalVoiceStatus,
+  Snapshot,
+  SystemDoctorReport,
+  VoiceTranscribeResult,
+} from "@ramulus/core";
 
 export interface DesktopLocalHostClientOptions {
   baseUrl: string;
@@ -13,6 +19,11 @@ export interface DesktopLocalHostClient {
   getSystemDoctor(options?: AbortSignal | { fresh?: boolean; signal?: AbortSignal }): Promise<SystemDoctorReport>;
   notifyPowerResume(signal?: AbortSignal): Promise<{ ok: boolean; woken: number; scheduled: number }>;
   notifyPowerSuspend?(signal?: AbortSignal): Promise<{ ok: boolean }>;
+  getVoiceStatus?(signal?: AbortSignal): Promise<LocalVoiceStatus>;
+  transcribeVoiceAudio?(
+    input: { audio: Uint8Array; mime?: string; fileName?: string; language?: string },
+    signal?: AbortSignal,
+  ): Promise<VoiceTranscribeResult>;
   computer: {
     emergencyStop(sessionId?: string | "all", reason?: string, signal?: AbortSignal): Promise<{ stoppedCount: number }>;
     closeSession(sessionId: string | "all", signal?: AbortSignal): Promise<void>;
@@ -75,6 +86,41 @@ export function createDesktopHostClient(options: DesktopLocalHostClientOptions):
         body: "{}",
         signal,
       }),
+    getVoiceStatus: (signal) => requestJson<LocalVoiceStatus>("/api/voice/status", { operator: true, signal }),
+    async transcribeVoiceAudio(input, signal) {
+      const headers: Record<string, string> = { accept: "application/json" };
+      if (token) headers.authorization = `Ramulus-Host ${token}`;
+      const mime = input.mime || "audio/wav";
+      const fileName = input.fileName || "dictation.wav";
+      const form = new FormData();
+      const bytes = new Uint8Array(input.audio.byteLength);
+      bytes.set(input.audio);
+      form.append("file", new Blob([bytes], { type: mime }), fileName);
+      if (input.language) form.append("language", input.language);
+      const res = await fetch(`${base}/api/voice/transcribe`, {
+        method: "POST",
+        headers,
+        body: form,
+        ...(signal ? { signal } : {}),
+      });
+      if (!res.ok) {
+        let message = `Host request failed (${res.status} /api/voice/transcribe)`;
+        try {
+          const errBody = (await res.json()) as { error?: unknown; message?: unknown };
+          const text =
+            typeof errBody?.error === "string"
+              ? errBody.error
+              : typeof errBody?.message === "string"
+                ? errBody.message
+                : "";
+          if (text) message = text;
+        } catch {
+          // keep status message
+        }
+        throw new Error(message);
+      }
+      return (await res.json()) as VoiceTranscribeResult;
+    },
     computer: {
       emergencyStop: (sessionId = "all", reason, signal) =>
         requestJson<{ stoppedCount: number }>(

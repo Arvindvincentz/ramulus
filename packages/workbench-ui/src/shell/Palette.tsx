@@ -367,6 +367,13 @@ export function Palette({ mode }: { mode: NonNullable<UiState["palette"]> }) {
       },
       {
         group: "palette.groupCommands",
+        label: t("palette.voiceDictate"),
+        icon: "mic",
+        kbd: primaryChord("voice-dictate", shortcuts),
+        run: () => api.toggleVoiceDictation(),
+      },
+      {
+        group: "palette.groupCommands",
         label: t("palette.openCheatsheet"),
         icon: "keyboard",
         kbd: primaryChord("shortcuts-cheatsheet", shortcuts),

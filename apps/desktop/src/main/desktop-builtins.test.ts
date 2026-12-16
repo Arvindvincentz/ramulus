@@ -174,17 +174,44 @@ describe("Desktop tray menu, glass panel, multi-platform icons, Quick Entry HTML
     const zhAppMenu = buildDesktopMenuTemplate({ platform: "darwin", locale: "zh-CN", onAction: vi.fn() });
     expect(zhAppMenu.find((m) => m.label === "文件")).toBeTruthy();
 
-    const html = buildQuickEntryHtml({ dark: true, nonce: "testNonce123", transparent: true, locale: "zh-CN" });
+    const html = buildQuickEntryHtml({
+      dark: true,
+      nonce: "testNonce123",
+      transparent: true,
+      locale: "zh-CN",
+      platform: "darwin",
+      voiceDictateShortcut: "⌥⌘V",
+    });
     expect(html).toContain('data-appearance="dark"');
     expect(html).toContain("default-src 'none'");
     expect(html).toContain("script-src 'nonce-testNonce123'");
     expect(html).toContain("connect-src 'none'");
     expect(html).toContain("--radius-dialog: 28px");
     expect(html).toContain("随时问 Ramulus 任何事…");
+    expect(html).toContain('class="brand-mark"');
+    expect(html).not.toContain('class="brand-dot"');
+    expect(html).toContain('id="seg-kbd" class="kbd-chip">⇥</kbd>');
+    expect(html).toContain('id="voice-kbd" class="kbd-chip" aria-hidden="true">⌥⌘V</kbd>');
+    expect(html).toContain('id="voice-bar"');
     expect(html).not.toMatch(/https?:\/\//i);
     const qeScript = /<script nonce="testNonce123">([\s\S]*?)<\/script>/.exec(html);
     expect(qeScript?.[1]).toBeTruthy();
     expect(() => new Function(qeScript?.[1] ?? "")).not.toThrow();
+
+    const winVibrancyHtml = buildQuickEntryHtml({
+      dark: false,
+      nonce: "winNonce",
+      transparent: false,
+      nativeVibrancy: true,
+      theme: "ramulus",
+      locale: "en",
+      platform: "win32",
+      voiceDictateShortcut: "⌥⌘V",
+    });
+    expect(winVibrancyHtml).toContain('data-native-vibrancy="true"');
+    expect(winVibrancyHtml).toContain('data-theme="ramulus"');
+    expect(winVibrancyHtml).toContain('id="seg-kbd" class="kbd-chip">Tab</kbd>');
+    expect(winVibrancyHtml).toContain('id="voice-kbd" class="kbd-chip" aria-hidden="true">Ctrl+Alt+V</kbd>');
 
     expect(parseDesktopDeepLink("ramulus://companion/host-1/companion-9")).toEqual({
       url: "ramulus://companion/host-1/companion-9",

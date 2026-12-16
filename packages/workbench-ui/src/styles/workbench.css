@@ -2200,6 +2200,18 @@
   font-size: var(--text-caption);
   flex: none;
 }
+.voice-dock-done .kbd {
+  margin-left: 3px;
+}
+.voice-dock-done .kbd-k {
+  background: color-mix(in srgb, var(--button-text) 16%, transparent);
+  border-color: color-mix(in srgb, var(--button-text) 24%, transparent);
+  color: var(--button-text);
+  box-shadow: none;
+  min-width: 16px;
+  height: 16px;
+  font-size: var(--text-micro);
+}
 .composer-voice-status.voice-dock.is-compact {
   margin: 0 0 6px;
   padding: 8px 10px;
