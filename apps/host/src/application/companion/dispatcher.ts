@@ -2346,6 +2346,16 @@ export class CompanionDispatcher {
           continue;
         }
         if (ev.type === "question.requested") {
+          if (ev.mode === "message") {
+            // These are assistant messages. There is no native request to answer or redirect.
+            setFallbackDone(
+              ev.requestId,
+              ev.questions
+                .map((q) => [q.prompt, ...q.options.map((option) => `- ${option.label}`)].join("\n"))
+                .join("\n\n"),
+            );
+            continue;
+          }
           // Companion Mode never blocks on native interactive questions; redirect to `ramulus companion publish --intent question`.
           const answers: Record<string, string[]> = {};
           for (const q of ev.questions) {

@@ -162,10 +162,10 @@ const ComposerOrchChip = deferredSurface(() =>
 const BuiltinSkillsPopover = deferredSurface(() =>
   import("./BuiltinSkillsPicker.tsx").then((m) => ({ default: m.BuiltinSkillsPopover })),
 );
-const QuestionDock = deferredSurface(() => import("./QuestionDock.tsx").then((m) => ({ default: m.QuestionDock })));
+const QuestionQueue = deferredSurface(() => import("./QuestionDock.tsx").then((m) => ({ default: m.QuestionQueue })));
 
 /** Preloads lazy QuestionDock surface so queued/question dock renders synchronously on frame 0. */
-export const preloadQuestionDock = (): Promise<void> => QuestionDock.preload();
+export const preloadQuestionDock = (): Promise<void> => QuestionQueue.preload();
 
 export interface SendRequest {
   startAsGoal?: boolean;
@@ -293,7 +293,7 @@ export interface ComposerProps {
         fast?: boolean;
       }) => Promise<string | null | ConfigureOutcome>)
     | undefined;
-  onAnswer?: (item: ItemOf<"question">, answers: Record<string, string[]>) => Promise<string | null>;
+  onAnswer?: (item: ItemOf<"question">, answers: Record<string, string[]> | null) => Promise<string | null>;
   onEditorFocus?: () => void;
   /** Fired when a resting compact composer capsule expands so the thread can lock to the latest message. */
   onCompactExpand?: () => void;
@@ -2368,12 +2368,10 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     <div className="dock" data-target={p.target}>
       <div className="dock-in">
         {p.questions?.length && p.onAnswer ? (
-          <QuestionDock
-            key={(p.questions[0] as ItemOf<"question">).requestId}
+          <QuestionQueue
             target={p.target}
-            item={p.questions[0] as ItemOf<"question">}
-            queueCount={p.questions.length}
-            canAnswer={!p.blocked}
+            items={p.questions}
+            canAnswer={submission.live && !p.blocked}
             onAnswer={p.onAnswer}
           />
         ) : null}

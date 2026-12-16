@@ -9,6 +9,8 @@ import {
   NestedToolCall,
   PermissionOption,
   PlanEntry,
+  QuestionMode,
+  QuestionSkipPolicy,
   QuestionSpec,
   ToolKind,
 } from "./agent-protocol.ts";
@@ -23,6 +25,7 @@ import {
   ForkFallbackReason,
   ForkMode,
   Id,
+  NativeRef,
   TurnUsage,
 } from "./model.ts";
 import { AssignmentStatus, ReportArtifact, ReportFinding, WorktreeDeliverable } from "./orchestration.ts";
@@ -201,6 +204,14 @@ export const Item = z.discriminatedUnion("kind", [
     kind: z.literal("question"),
     requestId: z.string(),
     questions: z.array(QuestionSpec),
+    mode: QuestionMode.optional(),
+    skipPolicy: QuestionSkipPolicy.optional(),
+    /** User-initiated skip, distinguished from a native withdrawal on the existing cancelled status. */
+    skipped: z.literal(true).optional(),
+    /** Message replies must stay in the native session that asked the question. */
+    replyTo: NativeRef.optional(),
+    /** A steer is reserved until its native acknowledgement. Never replay an unconfirmed delivery. */
+    replyPending: z.boolean().optional(),
     status: RequestStatus,
     answers: z.record(z.string(), z.array(z.string())).nullable(),
   }),

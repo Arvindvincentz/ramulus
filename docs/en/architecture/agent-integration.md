@@ -102,10 +102,10 @@ interface AgentSession {
 1. **Discover.** Find the CLI on PATH, read its version and native login state, and report one of `ready`, `needs-login`, `not-installed`, `unsupported`, `error`. Login state is reported by the Agent and never verified independently.
 2. **Start or resume.** A new Agent starts a native session. Reopening an Agent resumes its native session by its native id.
 3. **Turn.** The Host sends the user's input; the adapter maps native events to `AgentEvent`s; the Host persists them and streams them to clients over SSE.
-4. **Requests.** Permission requests and questions pause in the Host until the user answers. [Native capabilities](native-capabilities.md)
+4. **Requests.** Permissions and blocking questions put the Agent in the waiting state. Other [native questions](native-capabilities.md#questions) remain actionable while work continues.
 5. **Cancel.** The Stop button sends the Agent's native interrupt. If the Agent does not confirm with `turn.done` within 15 seconds, the Host closes the session and marks the turn `unknown`. Queued follow-ups are dropped on stop.
 6. **Exit and disconnect.** If the process exits mid-turn, the turn is marked `unknown` (an `unknownTurn` entry) instead of failed. The next send resumes the native session by its id. Phase 1 does not inspect the native history to settle an unknown turn automatically.
-7. **Host restart.** On start the Host marks turns that were running as `unknown`, expires open permission requests and questions, and resumes native sessions on the next send. Follow-ups that were still waiting in memory are cleared.
+7. **Host restart.** On start the Host marks turns that were running as `unknown`, expires native requests, and resumes native sessions on the next send. Message questions from a completed turn can still accept a reply on the same native thread. Follow-ups that were still waiting in memory are cleared.
 8. **Close.** Resumable sessions are closed after 10 idle minutes and on Host shutdown; process groups are terminated, not orphaned.
 
 ### Turn contract

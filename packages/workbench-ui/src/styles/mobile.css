@@ -1967,6 +1967,32 @@
   background: var(--brand-accent);
 }
 
+.mob-quick-question-skip {
+  margin-inline-start: auto;
+  margin-block: -6px;
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding-inline: 8px;
+  border-radius: var(--radius-pill);
+  color: var(--secondary);
+  font-weight: var(--weight-medium);
+  transition: background var(--motion-feedback) var(--ease-standard);
+}
+.mob-quick-question-skip:active:not(:disabled) {
+  background: var(--hover-strong);
+}
+.mob-quick-question-skip:disabled {
+  opacity: 0.5;
+}
+.mob-quick-approval[data-risk="question"] .mob-quick-approval-btn {
+  min-height: 44px;
+}
+
 .mob-quick-approval-acts {
   display: flex;
   align-items: center;

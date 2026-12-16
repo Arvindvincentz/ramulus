@@ -602,6 +602,7 @@ export class Scheduler implements TurnScheduling {
     command: DispatchCommand,
     authorityId: string | null,
     callerPrincipal: AgentPrincipal | null = null,
+    turnMeta?: TurnStartMeta,
   ): Record<string, string> {
     this.requireOpen();
     const work = prepareWork(this.ctx, command);
@@ -617,7 +618,7 @@ export class Scheduler implements TurnScheduling {
       throw new CommandError("run_conflict", "This Agent already has a queued, running, or unreconciled task");
     }
     const record = this.newRun(work, authorityId, null, null, command.commandId, this.now());
-    return this.claim(record, callerPrincipal, undefined, true);
+    return this.claim(record, callerPrincipal, turnMeta, true);
   }
 
   rememberFollowUp(itemId: string, authorityId: string | null): void {

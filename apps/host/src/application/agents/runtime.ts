@@ -32,6 +32,7 @@ import {
   type Item,
   type ItemOf,
   isActiveAgentState,
+  isBlockingQuestion,
   isNativeSubagent,
   isRetryableAgentErrorCode,
   type LibraryAdoption,
@@ -98,6 +99,7 @@ import {
 import type { Executors } from "./executors.ts";
 import { type ExecuteAgentForkResult, executeAgentFork, type ForkRequest } from "./fork.ts";
 import { formatInterruptedPriorTurnsEnvelope, selectPriorInterruptedTurns } from "./interrupted-carry.ts";
+import { expireMessageQuestions, resolveQuestion, sameQuestionSession } from "./questions.ts";
 
 function settleRunningNestedCalls(
   nestedCalls: readonly NestedToolCall[] | undefined,
@@ -250,6 +252,7 @@ interface PendingRequest {
   itemId: string;
   targetAgentId: string;
   kind: "approval" | "question";
+  blocking?: boolean;
   answering: boolean;
 }
 
@@ -299,6 +302,8 @@ interface Run {
 }
 
 export interface TurnStartMeta {
+  /** Answering one message does not dismiss the other questions on the same thread. */
+  messageReply?: boolean;
   initialGoal?: { action: Extract<CommandOf<"agent.goal">["action"], { kind: "set" }>; nativeId: string | null };
   origin?: TurnOrigin;
   autoResumeOfTurnId?: string | null;
@@ -736,13 +741,13 @@ export class AgentRuntime {
   openRequestKind(agentId: string): "approval" | "question" | null {
     const r = this.runs.get(agentId);
     if (r?.requests.size) {
-      const kinds = [...r.requests.values()].map((p) => p.kind);
+      const kinds = [...r.requests.values()].filter((p) => p.blocking !== false).map((p) => p.kind);
       if (kinds.includes("approval")) return "approval";
       if (kinds.includes("question")) return "question";
     }
     const open = this.repo.openRequests(agentId);
     if (open.some((i) => i.kind === "permission_request")) return "approval";
-    if (open.some((i) => i.kind === "question")) return "question";
+    if (open.some((i) => i.kind === "question" && isBlockingQuestion(i))) return "question";
     return null;
   }
 
@@ -1620,7 +1625,9 @@ export class AgentRuntime {
         const waitingForHuman =
           turnAgent?.state === "waiting" ||
           turnItems.some(
-            (item) => (item.kind === "permission_request" || item.kind === "question") && item.status === "pending",
+            (item) =>
+              (item.kind === "permission_request" || (item.kind === "question" && isBlockingQuestion(item))) &&
+              item.status === "pending",
           );
         const status = subagentTurn ? "interrupted" : (this.scheduling?.recoveryStatus(t) ?? "unknown");
         const recovered: Turn = {
@@ -1644,7 +1651,23 @@ export class AgentRuntime {
         if (i.kind === "follow_up" && i.status === "pending" && i.afterTurnId !== null) {
           this.saveFollowUp(i, { afterTurnId: null });
         } else if ((i.kind === "permission_request" || i.kind === "question") && i.status === "pending") {
-          this.repo.saveItem({ ...i, status: "expired" });
+          if (i.kind === "question" && i.mode === "message") {
+            const agent = this.repo.agent(i.agentId);
+            const latest = this.repo.latestTurn(i.agentId);
+            if (
+              !i.replyPending &&
+              agent &&
+              !agent.archived &&
+              sameQuestionSession(agent, i) &&
+              latest?.status === "completed"
+            )
+              continue;
+          }
+          this.repo.saveItem(
+            i.kind === "question" && i.replyPending
+              ? { ...i, status: "expired", replyPending: false }
+              : { ...i, status: "expired" },
+          );
         } else if ((i.kind === "agent_message" || i.kind === "reasoning") && i.streaming) {
           this.repo.saveItem({ ...i, streaming: false });
         } else if (i.kind === "tool_call" && i.status === "running") {
@@ -2716,6 +2739,7 @@ export class AgentRuntime {
       input,
     };
     this.repo.write(() => {
+      if (latestTurn && !meta?.messageReply) expireMessageQuestions(this.repo, agentId);
       this.repo.saveTurn(turn);
       this.repo.saveItem({
         id: newId("i"),
@@ -4096,6 +4120,7 @@ export class AgentRuntime {
       checkpoint: this.beginTurnCheckpoint(agentId, agent.workspaceId, turn.id),
     };
     this.repo.write(() => {
+      expireMessageQuestions(this.repo, agentId);
       this.repo.saveTurn(turn);
       this.updateAgent(agentId, { state: "running", attention: null });
       this.repo.afterCommit(() => {
@@ -4150,6 +4175,7 @@ export class AgentRuntime {
             ? `/review commit ${target.sha}`
             : `/review ${target.instructions}`;
     this.repo.write(() => {
+      expireMessageQuestions(this.repo, agentId);
       this.repo.saveTurn(turn);
       this.repo.saveItem({
         id: newId("i"),
@@ -4232,6 +4258,7 @@ export class AgentRuntime {
     const currentAgent = this.agent(agentId);
     const nowTs = this.now();
     this.repo.write(() => {
+      expireMessageQuestions(this.repo, agentId);
       if (currentAgent.pendingExecutorSwitch) {
         this.repo.deleteItem(agentId, currentAgent.pendingExecutorSwitch.itemId);
       }
@@ -4704,6 +4731,70 @@ export class AgentRuntime {
     return null;
   }
 
+  /** Reserve steering alongside the command receipt. An idle thread needs an ordinary scheduled turn. */
+  prepareMessageReply(
+    item: ItemOf<"question">,
+    resolved: ItemOf<"question">,
+    text: string,
+  ): (() => Promise<void>) | null {
+    this.assertOpen();
+    const agent = this.agent(item.agentId);
+    const latest = this.repo.latestTurn(item.agentId);
+    if (
+      item.replyPending ||
+      item.status !== "pending" ||
+      item.mode !== "message" ||
+      !sameQuestionSession(agent, item) ||
+      (latest?.status !== "completed" && latest?.status !== "running")
+    )
+      throw new RuntimeError("request_closed", "This question no longer belongs to the current session");
+    if (latest.status === "completed") return null;
+
+    const run = this.runs.get(item.agentId);
+    const turn = run?.turn;
+    const session = run?.session;
+    if (
+      !run ||
+      !turn?.dispatched ||
+      turn.turn.id !== latest.id ||
+      turn.stopping ||
+      turn.stopTimer ||
+      !session?.steer ||
+      session.nativeRef()?.nativeId !== item.replyTo?.nativeId
+    ) {
+      throw new RuntimeError("not_running", "The turn is no longer accepting replies");
+    }
+    const steer = session.steer.bind(session);
+    this.saveItem({ ...item, replyPending: true });
+
+    // A turn/completed notification may arrive before the steer acknowledgement. A later
+    // cancellation or session change still wins over an in-flight answer.
+    const settle = (next: ItemOf<"question">) =>
+      this.repo.write(() => {
+        const current = this.item(item.agentId, item.id);
+        if (current?.kind === "question" && current.status === "pending" && current.replyPending) this.saveItem(next);
+      });
+    return async () => {
+      try {
+        if (run.turn !== turn || run.session !== session || turn.stopping || turn.stopTimer)
+          throw new RuntimeError("not_running", "The turn is no longer accepting replies");
+        await steer({ text, mentions: [] });
+      } catch (err) {
+        if (
+          err instanceof RuntimeError ||
+          (err instanceof AgentFailure &&
+            (err.nativeCode !== null || err.code === "unsupported" || err.code === "invalid_request"))
+        ) {
+          settle({ ...item, replyPending: false });
+          throw err;
+        }
+        settle({ ...item, status: "expired" });
+        throw new RuntimeError("outcome_unknown", "Unable to confirm whether the Agent received this reply");
+      }
+      settle(resolved);
+    };
+  }
+
   async answer(agentId: string, requestId: string, answer: RequestAnswer) {
     const resolvedOwner = this.resolveRequestOwner(agentId, requestId);
     const ownerAgentId = resolvedOwner?.ownerAgentId ?? agentId;
@@ -4727,31 +4818,7 @@ export class AgentRuntime {
         decidedAt: this.now(),
       };
     } else if (item.kind === "question" && answer.kind === "question") {
-      // Validate against the exact questions offered before any adapter can consume its request.
-      // Some native prompts use an empty answer map to skip a question. Explicitly required
-      // fields still need an answer, and an all-optional form may be submitted empty.
-      const ids = Object.keys(answer.answers);
-      const offered = new Set(item.questions.map((question) => question.id));
-      if (ids.some((id) => !offered.has(id))) throw new RuntimeError("invalid", "Unknown question ID");
-      for (const question of item.questions) {
-        const values = Object.hasOwn(answer.answers, question.id) ? (answer.answers[question.id] ?? []) : [];
-        if ((question.required ?? ids.length > 0) && values.length === 0)
-          throw new RuntimeError("invalid", "A required answer is missing");
-        if (!question.multiSelect && values.length > 1)
-          throw new RuntimeError("invalid", "This question accepts one answer");
-        for (const value of values) {
-          if (!value.trim()) throw new RuntimeError("invalid", "An answer cannot be blank");
-          if (question.fieldKind === "number" && !Number.isFinite(Number(value)))
-            throw new RuntimeError("invalid", "This question requires a number");
-          if (
-            !question.allowOther &&
-            question.options.length > 0 &&
-            !question.options.some((option) => option.label === value)
-          )
-            throw new RuntimeError("invalid", "Option was not offered by the Agent");
-        }
-      }
-      resolved = { ...item, status: "answered", answers: answer.answers };
+      resolved = resolveQuestion(item, answer);
     } else {
       throw new RuntimeError("invalid", "Answer type mismatch");
     }
@@ -6708,11 +6775,16 @@ export class AgentRuntime {
         if (r.requests.has(ev.requestId)) return;
         const reqTarget = this.resolveRequestTarget(agentId, ev.subagentId);
         if (!reqTarget) return;
+        const replyTo = ev.mode === "message" ? r.session?.nativeRef() : null;
+        if (ev.mode === "message" && (!t || ev.subagentId || !replyTo)) return;
         this.repo.write(() => {
           const body = {
             kind: "question" as const,
             requestId: ev.requestId,
             questions: ev.questions,
+            ...(ev.mode ? { mode: ev.mode } : {}),
+            ...(ev.skipPolicy ? { skipPolicy: ev.skipPolicy } : {}),
+            ...(replyTo ? { replyTo } : {}),
             status: "pending" as const,
             answers: null,
           };
@@ -6721,11 +6793,12 @@ export class AgentRuntime {
             : reqTarget.fallbackTurnId
               ? this.appendItemToTurn(reqTarget.targetAgentId, reqTarget.fallbackTurnId, body)
               : null;
-          if (!item) return;
+          if (!item || ev.mode === "message") return;
           r.requests.set(ev.requestId, {
             itemId: item.id,
             targetAgentId: reqTarget.targetAgentId,
             kind: "question",
+            blocking: isBlockingQuestion(ev),
             answering: false,
           });
           this.refreshAttention(agentId, undefined, reqTarget.targetAgentId);
@@ -6950,7 +7023,7 @@ export class AgentRuntime {
   private refreshAttention(agentId: string, closedRequestId?: string, targetAgentId: string = agentId) {
     const r = this.run(agentId);
     const kinds = [...r.requests]
-      .filter(([id, p]) => id !== closedRequestId && p.targetAgentId === targetAgentId)
+      .filter(([id, p]) => id !== closedRequestId && p.targetAgentId === targetAgentId && p.blocking !== false)
       .map(([, p]) => p.kind);
     const attention: AttentionKind | null = kinds.includes("approval") ? "approval" : (kinds[0] ?? null);
     const a = this.repo.agent(targetAgentId);
@@ -7005,6 +7078,8 @@ export class AgentRuntime {
     }
     const currentBeforeEnd = this.repo.agent(agentId);
     const turnItems = this.repo.itemsForTurns(agentId, [t.turn.id], false);
+    // An interrupted reply also closes questions still pending from an earlier message in this thread.
+    if (status !== "completed") expireMessageQuestions(this.repo, agentId);
     const openToolNames: string[] = [];
     let waitingForHuman = currentBeforeEnd?.state === "waiting";
     for (const i of turnItems) {
@@ -7032,7 +7107,9 @@ export class AgentRuntime {
         this.saveItem({ ...i, status: status === "completed" ? "completed" : "interrupted" });
       }
       if ((i.kind === "permission_request" || i.kind === "question") && i.status === "pending") {
-        if (status !== "completed") waitingForHuman = true;
+        if (i.kind === "question" && i.mode === "message") continue;
+        if (status !== "completed" && (i.kind === "permission_request" || isBlockingQuestion(i)))
+          waitingForHuman = true;
         this.saveItem({ ...i, status: "expired" });
       }
     }

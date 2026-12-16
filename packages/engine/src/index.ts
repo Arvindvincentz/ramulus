@@ -1689,6 +1689,7 @@ class EngineSession implements AgentSession {
       this.#queue.push({
         type: "question.requested",
         requestId,
+        skipPolicy: "individual",
         questions,
       });
     });
@@ -1703,8 +1704,12 @@ class EngineSession implements AgentSession {
       };
     }
 
+    const answers = answer.answers;
+    if (answers === null) {
+      return { output: "The user skipped this request.", isError: false, exitCode: null, diffs: null, locations: [] };
+    }
     const lines = questions.map((q) => {
-      const vals = answer.answers[q.id] ?? [];
+      const vals = answers[q.id] ?? [];
       return `${q.header ?? q.id} (${q.prompt}): ${vals.length > 0 ? vals.join(", ") : "(no answer)"}`;
     });
     return {

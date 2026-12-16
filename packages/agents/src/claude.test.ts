@@ -341,6 +341,45 @@ describe("claude adapter", () => {
     ]);
   });
 
+  it.each([
+    ["question", { behavior: "deny", message: "The user skipped this question." }],
+    ["optional-form", { action: "cancel" }],
+  ] as const)("sends the native skip result for %s", async (prompt, response) => {
+    const { fx, session, events } = await open();
+    await session.send(text(prompt));
+    const q = await events.waitFor("question.requested");
+    expect(q.skipPolicy).toBe("request");
+    await session.answer(q.requestId, { kind: "question", answers: null });
+    await events.waitFor("turn.done");
+    expect(fx.inbound().filter((frame) => frame.type === "control_response")).toMatchObject([
+      { response: { request_id: q.requestId, response } },
+    ]);
+  });
+
+  it("treats only the skipped AskUserQuestion call as handled and keeps other denials", async () => {
+    const { session, events } = await open();
+    await session.send(text("question with denial"));
+    const q = await events.waitFor("question.requested");
+    await session.answer(q.requestId, { kind: "question", answers: null });
+    expect(await events.waitFor("turn.done")).toMatchObject({ status: "completed" });
+    expect(events.of("tool.done")).toMatchObject([
+      { callId: "tu_ask", status: "completed", output: "The user skipped this question." },
+    ]);
+    expect(events.of("status.notice")).toMatchObject([
+      { title: "Permission denied", message: "Claude Code was blocked from running Edit." },
+    ]);
+    // Reuse the same call ID in a new turn. A real denial must still be surfaced.
+    await session.send(text("question rejected"));
+    await EventLog.until(() => events.of("question.requested").length === 2);
+    await session.answer(events.of("question.requested")[1]!.requestId, {
+      kind: "question",
+      answers: { q0: ["SQLite"] },
+    });
+    await EventLog.until(() => events.of("turn.done").length === 2);
+    expect(events.of("tool.done").at(-1)).toMatchObject({ callId: "tu_ask", status: "failed" });
+    expect(events.of("status.notice").at(-1)?.message).toBe("Claude Code was blocked from running AskUserQuestion.");
+  });
+
   it("maps AskUserQuestion to a question and answers through updatedInput", async () => {
     const { fx, session, events } = await open();
     await session.send(text("question"));

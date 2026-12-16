@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+The optional `QuestionMode` on `question.requested` and conversation questions distinguishes blocking native requests (the default), `non_blocking` requests and `message` replies. The latter carry a Host-bound `replyTo` native reference. All three use the same human-only `agent.answer` command.
+
+`skipPolicy` on a question or blocking preview advertises whole-request skipping (`request`) or whole and per-question skipping (`individual`). Omission preserves the original behavior. A question answer with `answers: null` explicitly skips the request. An empty map still submits an empty form. In a partial answer, `[]` marks an explicitly skipped ID. History uses `status: "cancelled"` with `skipped: true` for a user skip and keeps partial skips in the answer map.
+
 `RemoteAccessConfig.allowNatTraversal` and `RemoteHostBinding.allowNatTraversal` control the Host and device ends of the automatic application path. Each defaults to on when unset. `PendingRedemption` stores the local choice during registration. `RedeemInvite` stays unchanged on the wire. A device needs an affirmative `HostProof.natTraversal` inside its verified Relay session before sending a data-only `DirectOffer` to `HostAccessRoutes.directOffer`.
 
 On Relay, an identity request can specify `Routes.snapshot` or `Routes.events` in `RELAY_INITIAL_READ`. The response carries the UTF-8 JSON of `HostProof` as unpadded base64url in `RELAY_INITIAL_PROOF`. Older Hosts send a standalone proof. Older clients omit the request header.

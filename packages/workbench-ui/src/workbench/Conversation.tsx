@@ -3226,7 +3226,9 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
             upgradeApprovalTarget,
             upgradeAndApprovePermission,
             focusQuestion: () => {
-              api.ui.getState().set((s) => ({ open: { ...s.open, [`qdock:${target}`]: false } }));
+              const requestId = questions[0]?.requestId;
+              if (!requestId) return;
+              api.ui.getState().set((s) => ({ open: { ...s.open, [`qdock:${target}:${requestId}`]: false } }));
               requestAnimationFrame(() => {
                 const dock = document.querySelector(`.dock[data-target="${CSS.escape(target)}"] .qdock`);
                 const el =
@@ -3478,6 +3480,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
       authBillingUrl,
       openRunReview,
       paneId,
+      questions,
       reauthAndRetry,
       reconcileUnknown,
       resendTurn,
@@ -3672,7 +3675,7 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
     [agentEffort, agentExecutor, agentFast, agentModel, agentPerm],
   );
 
-  const composerQuestions = canAnswer ? questions : EMPTY_QUESTIONS;
+  const composerQuestions = canQueueAnswer ? questions : EMPTY_QUESTIONS;
 
   const blocked = useMemo(
     () =>
@@ -4572,15 +4575,19 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   );
 
   const onAnswer = useCallback(
-    async (item: ItemOf<"question">, answers: Record<string, string[]>) =>
-      (
-        await runCommand(api.host, "agent.answer", {
-          agentId,
-          requestId: item.requestId,
-          answer: { kind: "question", answers },
-        })
-      ).error,
-    [agentId, api.host],
+    async (item: ItemOf<"question">, answers: Record<string, string[]> | null) => {
+      const result = await runCommand(api.host, "agent.answer", {
+        agentId,
+        requestId: item.requestId,
+        answer: { kind: "question", answers },
+      });
+      // An unconfirmed delivery closes its dock, so the error must survive unmount.
+      if (result.error && (result.transportUnknown || result.receipt?.error?.code === "outcome_unknown")) {
+        api.overlays.toast(result.error, { kind: "err" });
+      }
+      return result.error;
+    },
+    [agentId, api.host, api.overlays],
   );
 
   const historyNotice = convReady

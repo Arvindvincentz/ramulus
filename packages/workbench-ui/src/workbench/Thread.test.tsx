@@ -33,6 +33,66 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("native question history", () => {
+  it("shows skipped prompts, partial answers and native withdrawals separately", () => {
+    const ui = createUiStore(null);
+    const base = {
+      kind: "question" as const,
+      agentId: "agent",
+      turnId: "turn",
+      order: 1,
+      createdAt: 1,
+      skipPolicy: "individual" as const,
+      status: "cancelled" as const,
+      answers: null,
+      questions: ["Color?", "Title?"].map((prompt, index) => ({
+        id: String(index),
+        prompt,
+        options: [],
+        header: null,
+        allowOther: true,
+        multiSelect: false,
+      })),
+    };
+    const items = [
+      { ...base, id: "q1", requestId: "one", skipped: true as const },
+      { ...base, id: "q2", requestId: "two", status: "answered" as const, answers: { "0": [], "1": ["Robin"] } },
+      { ...base, id: "q3", requestId: "three" },
+    ];
+    const actions = { agent: { id: "agent" } } as ThreadActions;
+    const meta: ThreadMeta = {
+      unresolvedTurnId: null,
+      checkingTurn: null,
+      restorableTurnId: null,
+      requestErrors: {},
+      pendingRequests: new Set(),
+    };
+    const { container } = render(
+      <I18nProvider i18n={createI18n("en")}>
+        <UiContext.Provider value={ui}>
+          <ShellContext.Provider value={{ ui } as ShellApi}>
+            <ThreadView
+              actions={actions}
+              meta={meta}
+              freshIds={new Set()}
+              entries={items.map((item) => ({ k: "question", id: item.id, item }))}
+            />
+          </ShellContext.Provider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Skipped · 2 questions/ }));
+    fireEvent.click(screen.getByRole("button", { name: /1\/2 answered/ }));
+    expect(Array.from(container.querySelectorAll(".q-answered-a"), (el) => el.textContent)).toEqual([
+      "Skipped",
+      "Skipped",
+      "Skipped",
+      "Robin",
+    ]);
+    expect(screen.getByText(/Question withdrawn/)).toBeTruthy();
+  });
+});
+
 describe("streaming markdown and morphing", () => {
   it("passes parsed markdown through DOMPurify with the strict HTML profile", () => {
     const spy = vi.spyOn(DOMPurify, "sanitize");

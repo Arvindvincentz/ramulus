@@ -463,11 +463,24 @@ export const QuestionSpec = z.object({
 });
 export type QuestionSpec = z.infer<typeof QuestionSpec>;
 
+/** Omitted means a blocking native request. A message is answered with ordinary user input, never an RPC result. */
+export const QuestionMode = z.enum(["blocking", "non_blocking", "message"]);
+export type QuestionMode = z.infer<typeof QuestionMode>;
+
+/** Omitted on prompts that cannot be skipped. "individual" also allows an explicit [] per skipped question. */
+export const QuestionSkipPolicy = z.enum(["request", "individual"]);
+export type QuestionSkipPolicy = z.infer<typeof QuestionSkipPolicy>;
+
+export function isBlockingQuestion(question: { mode?: QuestionMode | undefined }): boolean {
+  return question.mode === undefined || question.mode === "blocking";
+}
+
 export const PermissionAnswer = z.object({ kind: z.literal("permission"), optionId: z.string() });
 export const QuestionAnswer = z.object({
   kind: z.literal("question"),
-  /** Question id → selected labels or free text. */
-  answers: z.record(z.string(), z.array(z.string())),
+  /** Question IDs map to answers, or [] for an individually skipped question. Null explicitly skips
+   * the request. An empty map remains a valid form submission and legacy Hosts reject null. */
+  answers: z.record(z.string(), z.array(z.string())).nullable(),
 });
 export const RequestAnswer = z.discriminatedUnion("kind", [PermissionAnswer, QuestionAnswer]);
 export type RequestAnswer = z.infer<typeof RequestAnswer>;
@@ -654,6 +667,8 @@ export const AgentEvent = z.discriminatedUnion("type", [
     type: z.literal("question.requested"),
     requestId: z.string(),
     questions: z.array(QuestionSpec),
+    mode: QuestionMode.optional(),
+    skipPolicy: QuestionSkipPolicy.optional(),
     subagentId: z.string().nullable().optional(),
   }),
   /** The Agent withdrew a pending permission request or question. */

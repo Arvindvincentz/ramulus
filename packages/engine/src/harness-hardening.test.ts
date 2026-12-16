@@ -69,7 +69,7 @@ async function collectUntil(
 }
 
 describe("@ramulus/engine deep harness hardening", () => {
-  it("implements real ask_user tool with question.requested / answer relay and cancellation", async () => {
+  it.each([false, true])("handles ask_user replies and explicit skip (skip=%s)", async (skip) => {
     const dataDir = await makeTempDir("ramulus-ask-data-");
     const workspace = await makeTempDir("ramulus-ask-ws-");
 
@@ -168,9 +168,13 @@ describe("@ramulus/engine deep harness hardening", () => {
     expect(qReq.questions[0]?.id).toBe("db");
     expect(qReq.questions[0]?.options.map((o) => o.label)).toEqual(["SQLite", "PostgreSQL"]);
 
-    await session.answer(qReq.requestId, { kind: "question", answers: { db: ["SQLite"] } });
+    expect(qReq.skipPolicy).toBe("individual");
+    await session.answer(
+      qReq.requestId,
+      skip ? { kind: "question", answers: null } : { kind: "question", answers: { db: ["SQLite"] } },
+    );
     const rest = await collectUntil(iter, (e) => e.type === "turn.done");
-    expect(rest.some((e) => e.type === "text.done" && e.text.includes("SQLite"))).toBe(true);
+    expect(rest.some((e) => e.type === "text.done" && e.text.includes(skip ? "skipped" : "SQLite"))).toBe(true);
   });
 
   it("closes dangling toolCalls on deny_stop / cancel so subsequent turns never send corrupt tool history", async () => {

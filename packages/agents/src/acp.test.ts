@@ -1240,6 +1240,32 @@ describe("ACP adapter", () => {
     }
   });
 
+  it.each([
+    ["agy-interaction", { outcome: { outcome: "cancelled" } }],
+    ["agy-elicitation", { action: "cancel" }],
+  ] as const)("closes %s with the matching ACP cancellation on skip", async (prompt, response) => {
+    const config = additionalAcpAgents.find(({ id }) => id === "agy")!;
+    const fx = fixtureEnv("agy", "fake-acp.mjs", { FAKE_ACP_AGY_STYLE: "1" });
+    const adapter = createAcpAdapter(config, { env: { ...fx.env, HOME: fx.dir, ANTIGRAVITY_APP_DATA_DIR: undefined } });
+    const session = await adapter.start(startOptions(fx.dir, { permissionMode: "ask" }));
+    const log = new EventLog(session);
+    try {
+      await session.send({ text: prompt, mentions: [] });
+      const q = await log.waitFor("question.requested");
+      expect(q.skipPolicy).toBe("request");
+      await session.answer(q.requestId, { kind: "question", answers: null });
+      await log.waitFor("turn.done");
+      expect(
+        fx
+          .inbound()
+          .filter((frame) => !frame.method)
+          .map((frame) => frame.result),
+      ).toContainEqual(response);
+    } finally {
+      await session.close();
+    }
+  });
+
   it("handles agy interaction questions, security warnings, command fields, and failure notices", async () => {
     const agyConfig = additionalAcpAgents.find(({ id }) => id === "agy");
     if (!agyConfig) throw new Error("Missing agy config");

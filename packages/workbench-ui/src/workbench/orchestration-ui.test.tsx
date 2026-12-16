@@ -1416,6 +1416,7 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
             order: 1,
             createdAt: Date.now(),
             requestId: "req-q-1",
+            skipPolicy: "request" as const,
             questions: [
               {
                 id: "q1",
@@ -1519,6 +1520,8 @@ describe("M4 Workbench UI rendering & live interactions over FixtureClient", () 
       await waitFor(() => {
         expect(answerChildQuestion).toHaveBeenCalledWith("a-q-child", "req-q-1", { q1: ["Vitest"] });
       });
+      fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+      await waitFor(() => expect(answerChildQuestion).toHaveBeenLastCalledWith("a-q-child", "req-q-1", null));
       const confirmBtn = screen.getByRole("button", { name: /Mark done/i });
       fireEvent.click(confirmBtn);
       await waitFor(() => expect(reconcileAssignment).toHaveBeenCalledWith("asgn-q"));

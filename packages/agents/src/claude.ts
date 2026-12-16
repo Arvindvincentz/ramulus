@@ -962,9 +962,11 @@ function claudeTodoPlan(input: JsonObject): PlanEntry[] | null {
 
 type ClaudeElicitationField = ElicitationFieldMeta & { required: boolean };
 
+const SKIPPED_QUESTION = "The user skipped this question.";
+
 type Pending =
   | { kind: "permission"; input: JsonObject; suggestions: unknown[] }
-  | { kind: "question"; input: JsonObject; questionIds: Map<string, string> }
+  | { kind: "question"; input: JsonObject; questionIds: Map<string, string>; toolUseId: string }
   | {
       kind: "elicitation_form";
       elicitationId: string | null;
@@ -1020,6 +1022,8 @@ class ClaudeSession implements AgentSession {
     }
   >();
   #completedTools = new Set<string>();
+  // Claude echoes an intentional AskUserQuestion skip as both a tool error and a permission denial.
+  #skippedQuestions = new Set<string>();
   #taskPlans = new Map<string | null, ClaudeTaskPlan>();
   #activeSubagents = new Set<string>();
   #backgroundSubagents = new Set<string>();
@@ -1154,6 +1158,7 @@ class ClaudeSession implements AgentSession {
     this.#lastRateLimitNoticeKey = null;
     this.#lastAuthError = null;
     this.#completedTools.clear();
+    this.#skippedQuestions.clear();
     try {
       const content: JsonObject[] = [];
       const attachments = input.attachments ?? [];
@@ -1403,15 +1408,17 @@ class ClaudeSession implements AgentSession {
     if (pending.kind === "question") {
       if (answer.kind !== "question") throw new AgentError("protocol_error", "This request requires a question answer");
       const answers: JsonObject = Object.create(null);
-      for (const [id, values] of Object.entries(answer.answers)) {
+      for (const [id, values] of Object.entries(answer.answers ?? {})) {
         const question = pending.questionIds.get(id);
         if (question === undefined) throw new AgentError("protocol_error", "Unknown Claude Code question");
         answers[question] = values.join(", ");
       }
-      response =
-        Object.keys(answers).length > 0
-          ? { behavior: "allow", updatedInput: { ...pending.input, answers } }
-          : { behavior: "deny", message: "The user skipped this question." };
+      if (Object.keys(answers).length > 0) {
+        response = { behavior: "allow", updatedInput: { ...pending.input, answers } };
+      } else {
+        if (pending.toolUseId) this.#skippedQuestions.add(pending.toolUseId);
+        response = { behavior: "deny", message: SKIPPED_QUESTION };
+      }
     } else if (pending.kind === "elicitation_form") {
       if (answer.kind === "permission") {
         if (answer.optionId === "decline" || answer.optionId === "cancel") {
@@ -1419,6 +1426,8 @@ class ClaudeSession implements AgentSession {
         } else {
           throw new AgentError("protocol_error", "This MCP form request requires filling fields or declining");
         }
+      } else if (answer.answers === null) {
+        response = { action: "cancel" };
       } else {
         const content = buildElicitationContent(pending.fields, answer.answers);
         const missingRequired = pending.fields.some(
@@ -1842,7 +1851,7 @@ class ClaudeSession implements AgentSession {
             serverName,
             fields: fieldsWithRequired,
           });
-          this.#core.emit({ type: "question.requested", requestId, questions, ...subProp });
+          this.#core.emit({ type: "question.requested", requestId, questions, skipPolicy: "request", ...subProp });
           return;
         }
       }
@@ -1920,8 +1929,8 @@ class ClaudeSession implements AgentSession {
           .catch(() => {});
         return;
       }
-      this.#core.pending.set(requestId, { kind: "question", input, questionIds });
-      this.#core.emit({ type: "question.requested", requestId, questions, ...subProp });
+      this.#core.pending.set(requestId, { kind: "question", input, questionIds, toolUseId: str(request.tool_use_id) });
+      this.#core.emit({ type: "question.requested", requestId, questions, skipPolicy: "request", ...subProp });
       return;
     }
     const suggestions = arr(request.permission_suggestions);
@@ -2261,8 +2270,13 @@ class ClaudeSession implements AgentSession {
       const idx = toolResultIdx++;
       const callId = str(block.tool_use_id);
       const tool = this.#tools.get(callId);
-      const failed = block.is_error === true;
       let output = contentText(block.content) || null;
+      const skipped =
+        sessionMatches &&
+        tool?.name === "AskUserQuestion" &&
+        this.#skippedQuestions.has(callId) &&
+        output === SKIPPED_QUESTION;
+      const failed = block.is_error === true && !skipped;
       if (!failed && tool?.name === "ExitPlanMode") {
         const planText = str(tool.input.plan).trim();
         if (planText) {
@@ -2480,7 +2494,10 @@ class ClaudeSession implements AgentSession {
     }
     if (succeeded) {
       this.#lastRateLimitNoticeKey = null;
-      const rawDenials = arr(frame.permission_denials);
+      const rawDenials = arr(frame.permission_denials).filter((entry) => {
+        const denial = obj(entry);
+        return str(denial.tool_name) !== "AskUserQuestion" || !this.#skippedQuestions.has(str(denial.tool_use_id));
+      });
       if (rawDenials.length > 0) {
         const deniedOrder: string[] = [];
         const deniedCounts = new Map<string, number>();

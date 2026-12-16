@@ -68,7 +68,7 @@ const approval = (t: string, status: ItemOf<"permission_request">["status"]): It
   decision: status === "answered" ? "ok" : null,
   decidedAt: null,
 });
-const question = (t: string): Item => ({
+const question = (t: string): ItemOf<"question"> => ({
   ...base(t),
   kind: "question",
   requestId: `q${order}`,
@@ -295,6 +295,15 @@ describe("item → entry mapping", () => {
     const live = e[e.length - 1];
     expect(live?.k === "live" && live.activity.kind).toBe("question");
     expect(pendingQuestions(items)).toHaveLength(1);
+  });
+
+  it("keeps message and non-blocking questions in the dock without hiding live activity or blocking requests", () => {
+    const message = { ...question("t1"), mode: "message" as const };
+    const rpc = { ...question("t1"), mode: "non_blocking" as const };
+    const blocking = question("t1");
+    expect(activityOf([message, rpc, prose("t1", true)]).kind).toBe("replying");
+    expect(activityOf([approval("t1", "pending"), message, rpc]).kind).toBe("approval");
+    expect(pendingQuestions([message, rpc, blocking])).toEqual([blocking, rpc, message]);
   });
 
   it("omits resolved permission requests from thread entries and folds without splitting process runs", () => {

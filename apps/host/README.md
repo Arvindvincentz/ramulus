@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+For [native questions](../../docs/en/architecture/native-capabilities.md#questions), the Host validates each answer and masks secret fields in conversation history. A non-blocking prompt raises a notification while the Agent keeps its running state. A message reply steers the active turn or enters the interactive scheduler after completion. Late admission, the question update and the original answer receipt commit together.
+
+The Host checks `skipPolicy` before consuming a request. Skipping a message closes only that item and its notification in the original session. It never steers or schedules work. A partial message reply quotes only the answered questions. Native RPC skips go through the same single-use relay as answers. The Host rejects a skip once delivery is in progress.
+
 The local operator can turn off **Allow direct connections through NAT** in Remote access. It defaults to on, including for existing settings without a saved choice. Only paired devices on an authenticated Relay session can request a WebRTC application channel. Candidate exchange uses Cloudflare STUN and can reveal IP addresses to the peer. The Host pins the signaling peer’s Noise key and checks the original device grant on each request. Turning the setting off, changing a grant or rotating a token closes the affected channels. This setting leaves Computer video and managed TURN permissions unchanged.
 
 A paired device can combine its first snapshot or event subscription with Relay identity verification. The Host requires an authenticated Relay Noise peer, the matching Host ID and data epoch and a live device credential. The original read handlers enforce scope, validators and cursor recovery. Writes remain separate.

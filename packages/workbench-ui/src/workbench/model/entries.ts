@@ -10,6 +10,7 @@ import {
   type Item,
   type ItemOf,
   inferTurnInterruptionKind,
+  isBlockingQuestion,
   type Mention,
   type ToolKind,
   type Turn,
@@ -417,7 +418,7 @@ export function activityOf(items: readonly Item[], turn?: Pick<Turn, "retryNotic
     if (it.kind === "permission_request" && it.status === "pending") {
       return { kind: "approval", title: it.title };
     }
-    if (it.kind === "question" && it.status === "pending") {
+    if (it.kind === "question" && it.status === "pending" && isBlockingQuestion(it)) {
       return { kind: "question", prompt: it.questions[0]?.prompt ?? null };
     }
   }
@@ -1156,9 +1157,12 @@ export function buildEntries(turns: readonly Turn[], items: readonly Item[], opt
   return out;
 }
 
-/** Pending questions answered in the dock above the composer, oldest first. */
+/** Blocking prompts first, then live native requests, then messages that also accept a later reply. */
 export function pendingQuestions(items: readonly Item[]): ItemOf<"question">[] {
-  return items.filter((i): i is ItemOf<"question"> => i.kind === "question" && i.status === "pending");
+  const priority = (q: ItemOf<"question">) => (isBlockingQuestion(q) ? 0 : q.mode === "message" ? 2 : 1);
+  return items
+    .filter((i): i is ItemOf<"question"> => i.kind === "question" && i.status === "pending")
+    .sort((a, b) => priority(a) - priority(b));
 }
 
 export interface PlanProgress {

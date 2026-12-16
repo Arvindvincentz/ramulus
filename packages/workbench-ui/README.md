@@ -2,6 +2,10 @@
 
 [简体中文](README.zh-CN.md)
 
+`QuestionDock` prioritizes blocking prompts, then non-blocking native requests, then questions sent as messages. Each pending prompt keeps its draft in memory across a higher-priority prompt or a temporary disconnect. Message questions open together for review. With several suggestions, the first is preselected. The user can replace it with free text and must explicitly send the reply. The Host decides whether the reply continues the current turn or starts the next one.
+
+On supported prompts, **Skip** closes the current request. For an individual question, the minus button sets it aside and **Undo skip** restores its draft before submission. Skipped fields never send their drafts. Collapsing the dock keeps the request open. The mobile Hub and inline delegation controls read skip support from the blocking preview. History distinguishes user skips from requests withdrawn by the Agent.
+
 In the device pairing review and in **My Hosts → Routes & Diagnostics → Automatic**, you can disable NAT traversal for one Host. The local operator controls the Host end in Remote access. Both switches default to on. **Direct** and its latency appear only after a verified application handoff. The Relay row still reports the fallback address and its own measurement. See [Relay routing](../../docs/en/architecture/relay-modernization.md). After authorization expires, the sidebar opens the pairing wizard for that Host.
 
 `preloadSavedConversation(store, storageKey)` lets Web and Mobile start a single conversation read before the Workbench mounts. It follows the focused pane in the selected workspace (`workbench@…`) or Companion (`companion@…`), including split layouts and legacy unscoped tabs. Other destinations and non-conversation tabs skip the read.

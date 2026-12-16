@@ -2,7 +2,15 @@
 import { z } from "zod";
 import { AccountPool, AgentProfile, ExecutorBinding, HostCredential } from "./accounts.ts";
 import { HostCapacitySnapshot, PeerHostSummary } from "./agent-access.ts";
-import { ExecutorInfo, ModelOption, PermissionOption, QuestionSpec, SlashCommand } from "./agent-protocol.ts";
+import {
+  ExecutorInfo,
+  isBlockingQuestion,
+  ModelOption,
+  PermissionOption,
+  QuestionSkipPolicy,
+  QuestionSpec,
+  SlashCommand,
+} from "./agent-protocol.ts";
 import { AgentSoftwareStatus } from "./agent-software.ts";
 import { ApprovalRiskView } from "./approval.ts";
 import { AutoResumeSettings } from "./auto-resume.ts";
@@ -82,6 +90,7 @@ export const AgentPendingPreview = z.discriminatedUnion("kind", [
     kind: z.literal("question"),
     requestId: z.string(),
     questions: z.array(QuestionSpec),
+    skipPolicy: QuestionSkipPolicy.optional(),
   }),
 ]);
 export type AgentPendingPreview = z.infer<typeof AgentPendingPreview>;
@@ -100,11 +109,12 @@ export function projectAgentPendingPreview(item: Item): AgentPendingPreview | nu
       options: item.options,
     };
   }
-  if (item.kind === "question" && item.status === "pending") {
+  if (item.kind === "question" && item.status === "pending" && isBlockingQuestion(item)) {
     return {
       kind: "question",
       requestId: item.requestId,
       questions: item.questions,
+      ...(item.skipPolicy ? { skipPolicy: item.skipPolicy } : {}),
     };
   }
   return null;

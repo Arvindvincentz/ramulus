@@ -267,7 +267,68 @@ function scenario(text, turnId) {
         );
       },
     );
-  } else if (text === "question") {
+  } else if (text === "async questions" || text === "async questions and finish") {
+    const item = {
+      type: "agentMessage",
+      id: "call_async",
+      phase: "final_answer",
+      delivery: "async",
+      text: "Which environment?\n- Staging\n- Production\n\nWhat should the release be called?",
+      questions: [
+        { title: "Which environment?", options: ["Staging", "Production"] },
+        { title: "What should the release be called?", options: null },
+      ],
+    };
+    notify("item/started", { ...base, item });
+    notify("item/completed", { ...base, item });
+    notify("item/completed", { ...base, item });
+    notify("item/completed", {
+      ...base,
+      item: { type: "agentMessage", id: "progress", delivery: "async", text: "Still working.", questions: null },
+    });
+    if (text === "async questions and finish") complete(turnId, "completed");
+  } else if (text === "malformed questions") {
+    const repeated = { id: "same", question: "Which?", options: null };
+    request("item/tool/requestUserInput", { ...base, itemId: "malformed", questions: [repeated, repeated] }, () =>
+      complete(turnId, "completed"),
+    );
+  } else if (text === "legacy question") {
+    const id = request(
+      "item/tool/requestUserInput",
+      {
+        ...base,
+        itemId: "q-legacy",
+        autoResolutionMs: 30_000,
+        questions: [{ id: "answer", question: "Anything else?", options: null }],
+      },
+      () => {},
+    );
+    waiting.delete(id);
+    notify("serverRequest/resolved", { threadId, requestId: id });
+    complete(turnId, "completed");
+  } else if (text === "nonblocking question") {
+    notify("warning", {
+      threadId,
+      message: "Under-development features enabled: default_mode_request_user_input. Test path",
+    });
+    notify("warning", {
+      threadId,
+      message: "Under-development features enabled: default_mode_request_user_input, another_feature.",
+    });
+    request(
+      "item/tool/requestUserInput",
+      {
+        ...base,
+        itemId: "q2",
+        isBlocking: false,
+        autoResolutionMs: null,
+        questions: [
+          { id: "code", header: "Code", question: "Enter code", isSecret: true, isOther: false, options: null },
+        ],
+      },
+      () => complete(turnId, "completed"),
+    );
+  } else if (text === "question" || text === "multi question") {
     request(
       "item/tool/requestUserInput",
       {
@@ -287,6 +348,7 @@ function scenario(text, turnId) {
               { label: "Blue", description: "cool" },
             ],
           },
+          ...(text === "multi question" ? [{ id: "notes", question: "Any notes?", options: null }] : []),
         ],
       },
       () => complete(turnId, "completed"),
@@ -307,7 +369,7 @@ function scenario(text, turnId) {
     );
     waiting.delete(numericId);
     notify("serverRequest/resolved", { threadId, requestId: numericId });
-  } else if (text === "required-form") {
+  } else if (text === "required-form" || text === "optional-form") {
     request(
       "mcpServer/elicitation/request",
       {
@@ -316,7 +378,11 @@ function scenario(text, turnId) {
         mode: "form",
         serverName: "fixture",
         message: "Enter a label",
-        requestedSchema: { type: "object", properties: { label: { type: "string" } }, required: ["label"] },
+        requestedSchema: {
+          type: "object",
+          properties: { label: { type: "string" } },
+          required: text === "required-form" ? ["label"] : [],
+        },
         _meta: null,
       },
       () => complete(turnId, "completed"),
@@ -600,6 +666,14 @@ onFrames((frame) => {
   switch (method) {
     case "initialize":
       return reply({ userAgent: "fake/0.172.0", codexHome: "/tmp/codex", platformFamily: "unix", platformOs: "macos" });
+    case "config/read":
+      if (process.env.FAKE_CODEX_USER_INPUT === "unsupported")
+        return send({ id, error: { code: -32601, message: "unknown config/read" } });
+      return reply({
+        config: {
+          features: process.env.FAKE_CODEX_USER_INPUT === "off" ? { default_mode_request_user_input: false } : {},
+        },
+      });
     case "account/read": {
       if (process.env.FAKE_PROFILE_ACCOUNT) {
         return reply({ account: { type: "chatgpt", email: process.env.FAKE_PROFILE_ACCOUNT, planType: "pro" } });

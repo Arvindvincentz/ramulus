@@ -3206,7 +3206,12 @@ export function createFixtureClient(options: FixtureClientOptions = {}): Fixture
           if (!req.options.some((o) => o.id === optionId)) reject("invalid_option", "Agent 没有提供这个选项");
           putItem({ ...req, status: "answered", decision: optionId, decidedAt: now });
         } else if (req.kind === "question" && cmd.answer.kind === "question") {
-          putItem({ ...req, status: "answered", answers: cmd.answer.answers });
+          if (cmd.answer.answers === null && !req.skipPolicy) return reject("invalid", "Question cannot be skipped");
+          putItem(
+            cmd.answer.answers === null
+              ? { ...req, status: "cancelled", skipped: true, answers: null }
+              : { ...req, status: "answered", answers: cmd.answer.answers },
+          );
         }
         const left = pendingIn(a.id);
         const attention = left.some((i) => i.kind === "permission_request")

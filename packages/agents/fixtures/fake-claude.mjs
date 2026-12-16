@@ -274,7 +274,25 @@ function scenario(text) {
       controlRequest(item.requestId, item.request, () => nextCase(index + 1));
     };
     nextCase(0);
-  } else if (text === "question") {
+  } else if (text === "optional-form") {
+    controlRequest(
+      "form-1",
+      {
+        subtype: "elicitation",
+        mode: "form",
+        mcp_server_name: "fixture",
+        message: "Configure label",
+        requested_schema: { type: "object", properties: { label: { type: "string" } } },
+      },
+      () => result(),
+    );
+  } else if (text === "question" || text === "question with denial" || text === "question rejected") {
+    send({
+      type: "assistant",
+      parent_tool_use_id: null,
+      session_id: sessionId,
+      message: { id: "msg_ask", content: [{ type: "tool_use", id: "tu_ask", name: "AskUserQuestion", input: {} }] },
+    });
     controlRequest(
       "ask-1",
       {
@@ -295,7 +313,28 @@ function scenario(text) {
         },
         tool_use_id: "tu_ask",
       },
-      () => result(),
+      (response) => {
+        const denied = response.behavior === "deny" || text === "question rejected";
+        send({
+          type: "user",
+          parent_tool_use_id: null,
+          session_id: sessionId,
+          message: {
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: "tu_ask",
+                is_error: denied,
+                content: denied ? (response.message ?? "Permission denied by policy") : "Answered",
+              },
+            ],
+          },
+        });
+        const denials = denied ? [{ tool_name: "AskUserQuestion", tool_use_id: "tu_ask" }] : [];
+        if (text === "question with denial") denials.push({ tool_name: "Edit", tool_use_id: "tu_edit" });
+        result("success", { permission_denials: denials });
+      },
     );
   } else if (text === "hang") {
     controlRequest(

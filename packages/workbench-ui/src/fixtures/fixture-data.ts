@@ -2055,6 +2055,7 @@ function wikiConversation(now: number): FixtureConversation {
       {
         kind: "question",
         requestId: "req-wiki-legacy",
+        skipPolicy: "individual",
         questions: [
           {
             id: "legacy-refs",
@@ -2166,6 +2167,7 @@ function conversations(now: number, list: Agent[]): Record<string, FixtureConver
       {
         kind: "question",
         requestId: "req-review-policy",
+        skipPolicy: "request",
         questions: [
           {
             id: "policy",

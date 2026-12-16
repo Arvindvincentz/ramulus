@@ -341,7 +341,7 @@ rl.on("line", (line) => {
       approvalPolicy: "on-request",
       sandbox: "read-only",
       model: "m-a",
-      config: { model_reasoning_effort: "low" },
+      config: { model_reasoning_effort: "low", "features.default_mode_request_user_input": true },
     });
     await session.send(text("hello"));
     const done = await events.waitFor("turn.done");
@@ -491,6 +491,15 @@ rl.on("line", (line) => {
     });
   });
 
+  it.each(["off", "unsupported"])("leaves native Default-mode questions alone when config is %s", async (flag) => {
+    const { fx } = await open({ FAKE_CODEX_USER_INPUT: flag });
+    const start = fx.inbound().find((f) => f.method === "thread/start");
+    expect(start?.params).toMatchObject({ config: { model_reasoning_effort: "low" } });
+    expect(start?.params).not.toMatchObject({
+      config: { "features.default_mode_request_user_input": expect.anything() },
+    });
+  });
+
   it("maps requestUserInput to a question and sends the native answer", async () => {
     const { fx, session, events } = await open();
     await session.send(text("question"));
@@ -514,6 +523,117 @@ rl.on("line", (line) => {
       id: 100,
       result: { answers: { color: { answers: ["Blue"] } } },
     });
+  });
+
+  it.each([
+    ["multi question", ["color", "notes"]],
+    ["nonblocking question", ["code"]],
+  ] as const)("skips %s by returning every question id with an explicit empty list", async (prompt, ids) => {
+    const { session, events, fx } = await open();
+    await session.send(text(prompt));
+    const q = await events.waitFor("question.requested");
+    expect(q.skipPolicy).toBe("individual");
+    await session.answer(q.requestId, { kind: "question", answers: null });
+    await events.waitFor("turn.done");
+    expect(fx.inbound().filter((f) => !f.method)).toEqual([
+      { id: 100, result: { answers: Object.fromEntries(ids.map((id) => [id, { answers: [] }])) } },
+    ]);
+    expect(fx.inbound().some((f) => f.method === "turn/steer" || f.method === "turn/interrupt")).toBe(false);
+    expect(events.of("request.cancelled")).toHaveLength(0);
+  });
+
+  it("keeps skipped fields beside real answers on the original request", async () => {
+    const { session, events, fx } = await open();
+    await session.send(text("multi question"));
+    const q = await events.waitFor("question.requested");
+    await session.answer(q.requestId, { kind: "question", answers: { color: [], notes: ["Later"] } });
+    await events.waitFor("turn.done");
+    expect(fx.inbound().filter((f) => !f.method)).toEqual([
+      { id: 100, result: { answers: { color: { answers: [] }, notes: { answers: ["Later"] } } } },
+    ]);
+  });
+
+  it("rejects ambiguous native question ids instead of opening a prompt that cannot be answered", async () => {
+    const { session, events, fx } = await open();
+    await session.send(text("malformed questions"));
+    await events.waitFor("turn.done");
+    expect(events.of("question.requested")).toHaveLength(0);
+    expect(fx.inbound().find((f) => f.id === 100)).toMatchObject({ error: { code: -32602 } });
+  });
+
+  it("honors legacy timed requests and withdraws them only on native resolution", async () => {
+    const { session, events, fx } = await open();
+    await session.send(text("legacy question"));
+    await events.waitFor("turn.done");
+    const question = events.of("question.requested")[0]!;
+    expect(question.mode).toBe("non_blocking");
+    expect(events.of("request.cancelled")).toEqual([{ type: "request.cancelled", requestId: question.requestId }]);
+    expect(fx.inbound().some((f) => f.id === 100)).toBe(false);
+  });
+
+  it("keeps non-blocking input on its original RPC and marks secret fields", async () => {
+    const { session, events, fx } = await open();
+    await session.send(text("nonblocking question"));
+    const request = await events.waitFor("question.requested");
+    expect(request).toMatchObject({
+      mode: "non_blocking",
+      questions: [{ id: "code", fieldKind: "secret", allowOther: true }],
+    });
+    expect(events.of("status.notice").map((e) => e.message)).toEqual([
+      "Under-development features enabled: default_mode_request_user_input, another_feature.",
+    ]);
+    await session.answer(request.requestId, { kind: "question", answers: { code: ["sample"] } });
+    await events.waitFor("turn.done");
+    expect(fx.inbound()).toContainEqual({ id: 100, result: { answers: { code: { answers: ["sample"] } } } });
+    expect(fx.inbound().some((f) => f.method === "turn/steer")).toBe(false);
+  });
+
+  it("emits one structured prompt per async message without fabricating a pending RPC or repeating its fallback text", async () => {
+    const { session, events, fx } = await open();
+    await session.send(text("async questions"));
+    const request = await events.waitFor("question.requested");
+    expect(request.mode).toBe("message");
+    expect(request.skipPolicy).toBe("individual");
+    expect(request.questions).toEqual([
+      {
+        id: "q1",
+        header: null,
+        prompt: "Which environment?",
+        multiSelect: false,
+        allowOther: true,
+        required: true,
+        options: [
+          { label: "Staging", description: null },
+          { label: "Production", description: null },
+        ],
+      },
+      {
+        id: "q2",
+        header: null,
+        prompt: "What should the release be called?",
+        multiSelect: false,
+        allowOther: true,
+        required: true,
+        options: [],
+      },
+    ]);
+    expect(await events.waitFor("text.done")).toMatchObject({ text: "Still working." });
+    expect(events.of("question.requested")).toHaveLength(1);
+    expect(events.of("text.done")).toHaveLength(1);
+    await expect(session.answer(request.requestId, { kind: "question", answers: {} })).rejects.toThrow(/No pending/);
+    await session.steer!(text("Staging, release A"));
+    expect(fx.inbound().find((f) => f.method === "turn/steer")?.params).toMatchObject({
+      threadId: session.nativeRef()?.nativeId,
+      expectedTurnId: events.of("turn.nativeAnchor")[0]?.nativeTurnId,
+      input: [{ type: "text", text: "Staging, release A" }],
+    });
+    await session.cancel();
+    await events.waitFor("turn.done");
+    expect(events.of("request.cancelled")).toHaveLength(0);
+    await session.send(text("async questions and finish"));
+    await EventLog.until(() => events.of("turn.done").length === 2);
+    expect(events.of("question.requested")).toHaveLength(2);
+    expect(events.of("question.requested")[1]?.requestId).not.toBe(request.requestId);
   });
 
   it("cancels with turn/interrupt and withdraws the pending approval", async () => {
@@ -544,6 +664,18 @@ rl.on("line", (line) => {
     await session.answer(stringRequest.requestId, { kind: "permission", optionId: "decline" });
     await events.waitFor("turn.done");
     expect(fx.inbound().filter((f) => !f.method)).toEqual([{ id: "100", result: { decision: "decline" } }]);
+  });
+
+  it.each(["required-form", "optional-form"])("cancels %s on skip without accepting empty content", async (prompt) => {
+    const { fx, session, events } = await open();
+    await session.send(text(prompt));
+    const request = await events.waitFor("question.requested");
+    expect(request.skipPolicy).toBe("request");
+    await session.answer(request.requestId, { kind: "question", answers: null });
+    await events.waitFor("turn.done");
+    expect(fx.inbound().filter((f) => !f.method)).toEqual([
+      { id: 100, result: { action: "cancel", content: null, _meta: null } },
+    ]);
   });
 
   it("maps MCP form elicitation to a structured question and submits typed content", async () => {
@@ -717,7 +849,7 @@ rl.on("line", (line) => {
     sessions.push(fullSession);
     const fullStart = fullFx.inbound().find((f) => f.method === "thread/start")?.params as Record<string, unknown>;
     expect(fullStart.sandbox).toBe("danger-full-access");
-    expect(fullStart.config).toBeUndefined();
+    expect(fullStart.config).toEqual({ "features.default_mode_request_user_input": true });
     expect(await fullSession.setPermissionMode?.("auto")).toBe(false);
   });
 
@@ -2291,7 +2423,7 @@ rl.on("line", (line) => {
         },
       });
 
-      // 8. agentMessage with AsyncUserInputQuestion[] (missing appended, empty-text rendered, already-present not duplicated)
+      // 8. Older agentMessage frames can omit delivery and include accompanying prose.
       send({
         method: "item/completed",
         params: {
@@ -2334,6 +2466,9 @@ rl.on("line", (line) => {
 
       // 9. Child subagent streaming plan delta, summaryPartAdded, mcp progress, and fileChange outputDelta
       send({ method: "thread/started", params: { thread: { id: childId, parentThreadId: rootId, agentNickname: "Sub" } } });
+      send({ method: "item/completed", params: { threadId: childId, turnId: "ct-1", item: {
+        type: "agentMessage", id: "child-q", delivery: "async", text: "", questions: [{ title: "Child only?", options: ["Yes", "No"] }],
+      } } });
       send({ method: "item/reasoning/summaryPartAdded", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 0 } });
       send({ method: "item/reasoning/summaryTextDelta", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 0, delta: "Child A" } });
       send({ method: "item/reasoning/summaryPartAdded", params: { threadId: childId, turnId: "ct-1", itemId: "cr-1", summaryIndex: 1 } });
@@ -2509,11 +2644,17 @@ rl.on("line", (line) => {
       { text: "Sub step", status: "pending" },
     ]);
 
-    // 8. agentMessage AsyncUserInputQuestion[] formatting & deduplication
-    expect(events.of("text.done").find((e) => e.key === "msg-q1")?.text).toBe(
-      "Ready to proceed.\n\n1. Target environment? (staging / prod)\n2. Run migrations?",
-    );
-    expect(events.of("text.done").find((e) => e.key === "msg-q2")?.text).toBe("- Confirm deploy? (Yes / No)");
+    expect(events.of("question.requested").map((q) => q.questions.map((f) => f.prompt))).toEqual([
+      ["Target environment?", "Run migrations?"],
+      ["Confirm deploy?"],
+      ["Confirm deploy?"],
+    ]);
+    expect(events.of("text.done").find((e) => e.key === "msg-q1")?.text).toBe("Ready to proceed.");
+    expect(events.of("text.done").some((e) => e.key === "msg-q2")).toBe(false);
+    expect(events.of("text.done").find((e) => e.key === "child-q")).toMatchObject({
+      subagentId: childId,
+      text: "Child only?\n- Yes\n- No",
+    });
     expect(events.of("text.done").find((e) => e.key === "msg-q3")?.text).toBe("Confirm deploy? Please reply.");
 
     // Turn 2: availableDecisions & proposedNetworkPolicyAmendments

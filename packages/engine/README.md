@@ -9,6 +9,8 @@ Built-in direct-provider Agent executor (`id: "ramulus"`).
 
 Implements the shared `AgentAdapter` / `AgentSession` contract with zero external CLI dependency. When wired, it executes inside the Host using credentials resolved from the Host `SecretVault` (honoring per-workspace/project/agent `authBindingOverride` priority) or local gateways (such as Magpie, Ollama and LM Studio); does not own authorization.
 
+The retained `ask_user` tool supports individual and whole-request skips. A skipped request returns a non-error tool result. A cancelled turn still follows the normal interruption path.
+
 ## Capabilities
 
 - **Dual-mode assistant, progressive skills, hooks & multimodal attachments (`src/index.ts`, `src/hooks.ts`)**: Auto-detects `"coding"` (Git repositories, auto-loading bounded `AGENTS.md`) vs `"general"` (everyday knowledge work) or honors explicit `StartOptions.assistantMode`. Supports `imageInput: true`, `fileAttachment: true`, `questions: true` (`ask_user`), `nativeSubagents: true` (parallel `spawn_subagent` with read-only scoping and usage rollups), and `skillInjectionMode: "builtin"` (always-on compact L0 Environment Guidance from `library.instructions` plus progressive-disclosure `load_skill` + `references/*.md`, where `source === "builtin"` Ramulus skills always stay in a compact 1-line-per-skill `load_skill` catalog and are never dumped inline into the system prompt, while user Library skills retain inline-when-small / progressive-when-large behavior). Executes operator-approved Workspace Library Hooks (`session-start`, `on-prompt`, `before-tool`, `after-tool`, `turn-end`). Persists lightweight media path references in JSONL and lazily rehydrates recent media for providers.

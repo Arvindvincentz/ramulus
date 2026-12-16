@@ -21,6 +21,7 @@ import {
   isEditableUnlaunchedNode,
   type UpdateGraphNodeInput,
 } from "./GraphEditorControls.tsx";
+import { InlineAgentQuestion, type InlineQuestionHandler } from "./InlineAgentQuestion.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import { localizePermissionOption } from "./model/approval-guidance.ts";
 import type { DisplayGraphStatus, EnrichedGraph, EnrichedGraphNode } from "./model/delegation-graph.ts";
@@ -125,9 +126,7 @@ export interface GraphInspectorActions {
   onStartConnect?: ((sourceNodeId: string) => void) | undefined;
   onReplyQuestion: (questionId: string, reply: string) => Promise<boolean | void>;
   onAnswerPermission?: ((agentId: string, requestId: string, optionId: string) => Promise<void>) | undefined;
-  onAnswerQuestion?:
-    | ((agentId: string, requestId: string, answers: Record<string, string[]>) => Promise<void>)
-    | undefined;
+  onAnswerQuestion?: InlineQuestionHandler | undefined;
   onReconnectPeer?: ((hostId: string) => Promise<void>) | undefined;
 }
 
@@ -545,118 +544,6 @@ function GraphInlineApproval({
   );
 }
 
-function GraphInlineQuestion({
-  agentId,
-  blockerSummary,
-  isCrossHost,
-  live,
-  onAnswerQuestion,
-}: {
-  agentId: string;
-  blockerSummary: string | null;
-  isCrossHost: boolean;
-  live: boolean;
-  onAnswerQuestion?:
-    | ((agentId: string, requestId: string, answers: Record<string, string[]>) => Promise<void>)
-    | undefined;
-}) {
-  const api = useShell();
-  const host = useHostStore();
-  const t = useT();
-  const hasLocalAgent = useVisibleHostTree((s) => s.agents.some((a) => a.id === agentId));
-  const unpairedRemote = isCrossHost && !hasLocalAgent;
-  const pendingPreview = useVisibleHostTree((s) => (unpairedRemote ? undefined : s.pendingPreviews?.[agentId]));
-  const hasSnapshotPreviewSupport = useVisibleHostTree((s) => s.pendingPreviews !== undefined);
-  const conv = useConversation(unpairedRemote ? null : agentId);
-  useObserveAgent(host, !unpairedRemote && conv ? agentId : null);
-  const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState("");
-  const requestedRef = useRef(false);
-
-  useEffect(() => {
-    if (unpairedRemote || pendingPreview || conv || hasSnapshotPreviewSupport || !live || requestedRef.current) return;
-    requestedRef.current = true;
-    void api.host.loadConversation(agentId, { silent: true });
-  }, [agentId, api.host, conv, hasSnapshotPreviewSupport, live, pendingPreview, unpairedRemote]);
-
-  const pendingQ = useMemo(() => {
-    if (pendingPreview?.kind === "question") return pendingPreview;
-    const items = conv?.items;
-    if (!items?.length) return null;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i];
-      if (it?.kind === "question" && it.status === "pending") return it;
-    }
-    return null;
-  }, [conv?.items, pendingPreview]);
-
-  if (unpairedRemote || !pendingQ || !onAnswerQuestion || pendingQ.questions.length !== 1) return null;
-  const spec = pendingQ.questions[0];
-  if (!spec || spec.multiSelect) return null;
-
-  const submitAnswer = async (value: string) => {
-    const clean = value.trim();
-    if (!clean || busy || !live) return;
-    setBusy(true);
-    try {
-      await onAnswerQuestion(agentId, pendingQ.requestId, { [spec.id]: [clean] });
-      setDraft("");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const promptText = spec.prompt || blockerSummary || t("attn.question");
-  const showOptions = spec.options.length > 0 && spec.options.length <= 4;
-  const showText = spec.options.length === 0 || spec.allowOther !== false;
-
-  return (
-    <div className="orch-inline-approval is-question">
-      <span className="orch-inline-approval-copy ell" title={promptText}>
-        <Icon name="comment" cls="xs" />
-        <span>{promptText}</span>
-      </span>
-      <span className="orch-inline-approval-btns">
-        {showOptions
-          ? spec.options.map((opt, idx) => (
-              <button
-                key={opt.label}
-                type="button"
-                className={`btn xs${idx === 0 ? " primary" : ""}`}
-                disabled={busy || !live}
-                onClick={() => void submitAnswer(opt.label)}
-              >
-                {opt.label}
-              </button>
-            ))
-          : null}
-        {showText ? (
-          <form
-            className="orch-inline-q-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submitAnswer(draft);
-            }}
-          >
-            <input
-              type="text"
-              className="input orch-inline-q-input"
-              placeholder={t("orch.replyPlaceholder")}
-              value={draft}
-              disabled={busy || !live}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button type="submit" className="btn xs primary" disabled={busy || !live || !draft.trim()}>
-              {busy ? <span className="spin" /> : <Icon name="reply" cls="xs" />}
-              <span>{t("orch.replySend")}</span>
-            </button>
-          </form>
-        ) : null}
-      </span>
-    </div>
-  );
-}
-
 /** Rich body sections shared between floating Inspector, bottom drawer, and expandable Task List rows. */
 export function GraphInspectorBody({
   item,
@@ -752,7 +639,7 @@ export function GraphInspectorBody({
 
       {/* Inline native worker question directly inside the Graph Inspector */}
       {node.agentId && item.displayStatus === "awaiting_question" ? (
-        <GraphInlineQuestion
+        <InlineAgentQuestion
           agentId={node.agentId}
           blockerSummary={assignment?.blockerDetail?.summary ?? node.blockerDetail?.summary ?? reason ?? null}
           isCrossHost={node.scope === "cross-host"}

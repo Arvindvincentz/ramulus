@@ -33,6 +33,7 @@ import {
   resolveSuitePreview,
 } from "./execution-defaults.ts";
 import type { Executors } from "./executors.ts";
+import { expireMessageQuestions } from "./questions.ts";
 
 export interface SwitchExecutorRequest {
   agentId: string;
@@ -774,6 +775,7 @@ export function executeAgentSwitchExecutor(
     if (nextFast !== undefined) next.fast = nextFast;
     else delete next.fast;
 
+    expireMessageQuestions(repo, a.id);
     repo.saveAgent(next);
     syncDelegatedAssignmentOnSwitch(repo, next, nowTs);
     resolveAndSaveAdoption(deps, next, nowTs);
@@ -956,6 +958,7 @@ export function executeAgentSwitchAccount(deps: SwitchAccountDeps, req: SwitchAc
       usage: null,
       updatedAt: nowTs,
     };
+    expireMessageQuestions(repo, a.id);
     repo.saveAgent(next);
     repo.afterCommit(() => runtime.closeIdle(a.id));
   });

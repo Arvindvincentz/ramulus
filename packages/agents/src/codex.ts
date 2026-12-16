@@ -743,7 +743,7 @@ type Pending =
   | { kind: "command"; rpcId: RpcId; decisions: Map<string, unknown> }
   | { kind: "file"; rpcId: RpcId }
   | { kind: "permissions"; rpcId: RpcId; permissions: JsonObject }
-  | { kind: "question"; rpcId: RpcId }
+  | { kind: "question"; rpcId: RpcId; ids: string[] }
   | { kind: "elicitation"; rpcId: RpcId; canAccept: boolean }
   | { kind: "elicitation_form"; rpcId: RpcId; fields: CodexElicitationField[] };
 
@@ -1029,26 +1029,39 @@ function parseMarkdownChecklist(text: string): PlanEntry[] {
   return entries;
 }
 
-function formatAsyncQuestions(rawQuestions: unknown, existingText: string): string {
-  const existingLower = existingText.toLowerCase();
-  const missing: { title: string; options: string[] }[] = [];
+/** AsyncUserInputQuestion has titles and suggested strings, but no native question ids or RPC to resolve. */
+function asyncQuestions(rawQuestions: unknown): QuestionSpec[] {
+  const questions: QuestionSpec[] = [];
   for (const entry of arr(rawQuestions)) {
     const q = obj(entry);
     const title = str(q.title).trim() || str(q.question).trim();
     if (!title) continue;
-    if (existingLower.includes(title.toLowerCase())) continue;
     const options = arr(q.options)
       .map((o) => (typeof o === "string" ? o.trim() : str(obj(o).label).trim()))
       .filter(Boolean);
-    missing.push({ title, options });
+    questions.push({
+      id: `q${questions.length + 1}`,
+      header: null,
+      prompt: title,
+      options: [...new Set(options)].map((label) => ({ label, description: null })),
+      multiSelect: false,
+      allowOther: true,
+      required: true,
+    });
   }
-  if (missing.length === 0) return "";
-  return missing
-    .map((q, idx) => {
-      const prefix = missing.length > 1 ? `${idx + 1}. ` : "- ";
-      return q.options.length > 0 ? `${prefix}${q.title} (${q.options.join(" / ")})` : `${prefix}${q.title}`;
-    })
-    .join("\n");
+  return questions;
+}
+
+/** Codex also renders the same questions into agentMessage.text for text-only clients. */
+function questionText(questions: QuestionSpec[]): string {
+  return questions.map((q) => [q.prompt, ...q.options.map((o) => `- ${o.label}`)].join("\n")).join("\n\n");
+}
+
+function readOnlyMessage(text: string, questions: QuestionSpec[]): string {
+  if (!questions.length) return text;
+  const existing = text.toLowerCase();
+  const missing = questions.filter((q) => !existing.includes(q.prompt.toLowerCase()));
+  return missing.length ? [text.trimEnd(), questionText(missing)].filter(Boolean).join("\n\n") : text;
 }
 
 function describeGuardianAction(action: JsonObject, cwd = ""): string {
@@ -1350,6 +1363,8 @@ class CodexSession implements AgentSession {
   #planStreamed = new Set<string>();
   /** Review-mode items already announced via status.notice in the active turn. */
   #seenReviewItems = new Set<string>();
+  #seenQuestionMessages = new Set<string>();
+  #defaultInputEnabledByClient = false;
   /** Tool call IDs already emitted as `tool.started` in the active turn. */
   #startedTools = new Set<string>();
   #suppressedWaitTools = new Set<string>();
@@ -1471,7 +1486,7 @@ class CodexSession implements AgentSession {
       ]);
       const config: JsonObject = {};
       const cachedCatalog = this.#options.model ? (this.#catalogCache?.get() ?? null) : null;
-      const [hookStates, , probedCatalog] = await Promise.all([
+      const [hookStates, , probedCatalog, nativeConfig] = await Promise.all([
         library?.hooks.length ? codexHookStates(this.#rpc, this.#options.cwd, library.hooks) : Promise.resolve(null),
         initState.experimentalApi && skillsDir && library?.skills.length
           ? this.#rpc.request("skills/extraRoots/set", { extraRoots: [skillsDir] }).catch((error: unknown) => {
@@ -1482,10 +1497,20 @@ class CodexSession implements AgentSession {
         this.#options.model && cachedCatalog === null
           ? listModelsWithRpc(this.#rpc, 4_000).catch(() => [])
           : Promise.resolve(cachedCatalog),
+        // Default mode otherwise rejects request_user_input before the app-server can ask us.
+        // Respect explicit profile/project choices and leave older servers alone.
+        this.#rpc
+          .request("config/read", { cwd: this.#options.cwd, includeLayers: false }, 1_000)
+          .then((result) => (result.config ? obj(result.config) : null))
+          .catch(() => null),
       ]);
       if (probedCatalog !== null) {
         this.#catalogModels = probedCatalog;
         if (cachedCatalog === null && probedCatalog.length > 0) this.#catalogCache?.set(probedCatalog);
+      }
+      if (nativeConfig && obj(nativeConfig.features).default_mode_request_user_input === undefined) {
+        config["features.default_mode_request_user_input"] = true;
+        this.#defaultInputEnabledByClient = true;
       }
       if (hookStates !== null) {
         config["hooks.state"] = hookStates;
@@ -1807,6 +1832,7 @@ class CodexSession implements AgentSession {
     this.#reasoningKeys.clear();
     this.#planStreamed.clear();
     this.#seenReviewItems.clear();
+    this.#seenQuestionMessages.clear();
     this.#startedTools.clear();
     this.#fileChanges.clear();
   }
@@ -2111,9 +2137,11 @@ class CodexSession implements AgentSession {
   #answerResult(pending: Pending, answer: RequestAnswer): JsonObject {
     if (pending.kind === "question") {
       if (answer.kind !== "question") throw new AgentError("protocol_error", "This request requires a question answer");
-      const answers: JsonObject = {};
-      for (const [id, values] of Object.entries(answer.answers)) answers[id] = { answers: values };
-      return { answers };
+      if (answer.answers === null)
+        return { answers: Object.fromEntries(pending.ids.map((id) => [id, { answers: [] }])) };
+      return {
+        answers: Object.fromEntries(Object.entries(answer.answers).map(([id, values]) => [id, { answers: values }])),
+      };
     }
     if (pending.kind === "elicitation_form") {
       if (answer.kind === "permission") {
@@ -2122,6 +2150,7 @@ class CodexSession implements AgentSession {
         }
         throw new AgentError("protocol_error", "This MCP form request requires filling fields or declining");
       }
+      if (answer.answers === null) return { action: "cancel", content: null, _meta: null };
       const content = buildElicitationContent(pending.fields, answer.answers);
       const missingRequired = pending.fields.some(
         (f) => f.required && !(f.key in content) && !(f.otherKey && f.otherKey in content),
@@ -2341,10 +2370,28 @@ class CodexSession implements AgentSession {
             })),
             multiSelect: false,
             allowOther: question.isOther === true || arr(question.options).length === 0,
+            ...(question.isSecret === true ? { fieldKind: "secret" as const } : {}),
           };
         });
-        this.#core.pending.set(requestId, { kind: "question", rpcId });
-        this.#core.emit({ type: "question.requested", requestId, questions, ...subProp });
+        if (
+          !questions.length ||
+          questions.some((q) => !q.id.trim() || !q.prompt.trim()) ||
+          new Set(questions.map((q) => q.id)).size !== questions.length
+        ) {
+          void this.#rpc.respondError(rpcId, -32602, "Expected prompts with distinct question IDs").catch(() => {});
+          return;
+        }
+        this.#core.pending.set(requestId, { kind: "question", rpcId, ids: questions.map((q) => q.id) });
+        const nonBlocking =
+          params.isBlocking === false || (params.isBlocking == null && num(params.autoResolutionMs) !== null);
+        this.#core.emit({
+          type: "question.requested",
+          requestId,
+          questions,
+          skipPolicy: "individual",
+          ...(nonBlocking ? { mode: "non_blocking" as const } : {}),
+          ...subProp,
+        });
         return;
       }
       case "mcpServer/elicitation/request": {
@@ -2361,7 +2408,7 @@ class CodexSession implements AgentSession {
               required: questions[idx]?.required ?? requiredKeys.has(field.key),
             }));
             this.#core.pending.set(requestId, { kind: "elicitation_form", rpcId, fields: fieldsWithRequired });
-            this.#core.emit({ type: "question.requested", requestId, questions, ...subProp });
+            this.#core.emit({ type: "question.requested", requestId, questions, skipPolicy: "request", ...subProp });
             return;
           }
         }
@@ -2683,12 +2730,7 @@ class CodexSession implements AgentSession {
           }
         } else if (type === "agentMessage") {
           const rawText = str(item.text) || contentText(item.content);
-          const questionsBlock = formatAsyncQuestions(item.questions, rawText);
-          const text = questionsBlock
-            ? rawText.trim()
-              ? `${rawText.trimEnd()}\n\n${questionsBlock}`
-              : questionsBlock
-            : rawText;
+          const text = readOnlyMessage(rawText, asyncQuestions(item.questions));
           if (text) {
             entry.lastAssistantText = text;
             const prevLen = entry.hydratedTextLen.get(id) ?? 0;
@@ -3274,6 +3316,13 @@ class CodexSession implements AgentSession {
       }
       case "warning": {
         const msg = str(params.message).trim();
+        // This startup notice describes our own thread override and embeds the user's config path.
+        // Keep warnings about any user-selected features, including combined notices.
+        if (
+          this.#defaultInputEnabledByClient &&
+          msg.startsWith("Under-development features enabled: default_mode_request_user_input.")
+        )
+          return;
         if (msg) {
           core.emit({ type: "status.notice", level: "warning", message: msg });
         }
@@ -3555,12 +3604,26 @@ class CodexSession implements AgentSession {
     }
     if (type === "agentMessage") {
       const rawMsgText = str(item.text) || contentText(item.content);
-      const questionsBlock = formatAsyncQuestions(item.questions, rawMsgText);
-      const msgText = questionsBlock
-        ? rawMsgText.trim()
-          ? `${rawMsgText.trimEnd()}\n\n${questionsBlock}`
-          : questionsBlock
-        : rawMsgText;
+      const questions = asyncQuestions(item.questions);
+      if (!subagentId && id && questions.length && this.#core.turnActive) {
+        if (this.#seenQuestionMessages.has(id)) return;
+        this.#seenQuestionMessages.add(id);
+        this.#turnProducedActivity = true;
+        const context = rawMsgText.trim().replace(/\r\n/g, "\n");
+        const rendered = questionText(questions);
+        const extra = context.endsWith(rendered) ? context.slice(0, -rendered.length).trimEnd() : context;
+        if (extra) this.#core.emit({ type: "text.done", key: id, text: extra });
+        // A notification has no pending server request. Host delivers replies as user input.
+        this.#core.emit({
+          type: "question.requested",
+          requestId: `${this.#tag}.message.${randomUUID()}`,
+          mode: "message",
+          skipPolicy: "individual",
+          questions,
+        });
+        return;
+      }
+      const msgText = readOnlyMessage(rawMsgText, questions);
       if (subagentId) {
         const entry = this.#subagents.get(subagentId);
         if (entry && msgText.trim()) entry.lastAssistantText = msgText;

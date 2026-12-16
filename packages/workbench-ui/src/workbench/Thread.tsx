@@ -215,7 +215,11 @@ export interface ThreadActions {
   compareWorktree?: (baseWorkspaceId: string, targetWorkspaceId: string) => void;
   openWorktreeDelivery?: (workspaceId: string) => void;
   answerChildPermission?: (agentId: string, requestId: string, optionId: string) => Promise<void> | void;
-  answerChildQuestion?: (agentId: string, requestId: string, answers: Record<string, string[]>) => Promise<void> | void;
+  answerChildQuestion?: (
+    agentId: string,
+    requestId: string,
+    answers: Record<string, string[]> | null,
+  ) => Promise<void> | void;
   trustBootstrap?: (workspaceId: string, setupCommand: string, checksum: string) => Promise<void> | void;
   approveGate?: (assignmentId: string) => void | Promise<void>;
   launchGraph?: (coordinationId: string) => void | Promise<void>;
@@ -2572,7 +2576,13 @@ function QuestionEntry({
         data-find-hit={findState}
         data-fresh={fresh ? "true" : undefined}
       >
-        <button type="button" className="q-placeholder" onClick={actions.focusQuestion}>
+        <button
+          type="button"
+          className="q-placeholder"
+          onClick={actions.focusQuestion}
+          aria-description={t("question.answerBelow")}
+          data-tip={t("question.answerBelow")}
+        >
           <span className="q-placeholder-ic" aria-hidden="true">
             <Icon name="comment" cls="xs" />
           </span>
@@ -2580,31 +2590,36 @@ function QuestionEntry({
           {item.questions.length > 1 ? (
             <span className="q-count num">{t("question.count", { n: item.questions.length })}</span>
           ) : null}
-          <span className="q-wait">
-            <span>{t("question.answerBelow")}</span>
-          </span>
+          <Icon name="arrowDown" cls="xs q-wait" />
         </button>
       </div>
     );
   }
   const answers = item.answers ?? {};
+  const skipped = (q: ItemOf<"question">["questions"][number]) =>
+    item.skipPolicy === "individual" && answers[q.id]?.length === 0;
   const formatAnswerList = (q: ItemOf<"question">["questions"][number]) =>
     formatList(
       (answers[q.id] ?? []).map((v) => formatQuestionAnswerValue(q, v, t)),
       locale,
     );
-  if (item.status === "answered" && item.questions.length > 1) {
+  if ((item.status === "answered" || item.skipped) && item.questions.length > 1) {
+    const summary = item.skipped
+      ? `${t("question.skipped")} · ${t("question.count", { n: item.questions.length })}`
+      : null;
     const pairs = item.questions
       .map((q) => ({
         id: q.id,
         prompt: q.prompt,
-        value: formatAnswerList(q),
+        value: item.skipped || skipped(q) ? t("question.skipped") : formatAnswerList(q),
       }))
       .filter((p) => p.value.length > 0);
-    const preview = pairs.map((p) => p.value).join(" · ");
+    const answeredCount = item.questions.filter((q) => answers[q.id]?.length).length;
+    const preview = pairs.map((p) => (item.skipped ? p.prompt : p.value)).join(" · ");
     return (
       <div
         className="m tight q-answered"
+        data-skipped={item.skipped}
         data-open={open ? "true" : undefined}
         data-find-entry={item.id}
         data-find-hit={findState}
@@ -2612,9 +2627,14 @@ function QuestionEntry({
       >
         <button type="button" className="q-answered-sum" aria-expanded={open} onClick={toggle}>
           <span className="q-answered-ic" aria-hidden="true">
-            <Icon name="check" cls="xs" />
+            <Icon name={item.skipped ? "minus" : "check"} cls="xs" />
           </span>
-          <span className="q-answered-title">{t("question.answeredMulti", { n: item.questions.length })}</span>
+          <span className="q-answered-title">
+            {summary ??
+              (answeredCount < item.questions.length
+                ? t("question.answeredProgress", { done: answeredCount, total: item.questions.length })
+                : t("question.answeredMulti", { n: item.questions.length }))}
+          </span>
           {preview ? <span className="q-answered-preview ell">{preview}</span> : null}
           <span className="act-trail">
             <Icon name="chev" cls="chv xs" />
@@ -2646,13 +2666,15 @@ function QuestionEntry({
       data-outcome={item.status === "answered" ? "allow" : "other"}
       data-fresh={fresh ? "true" : undefined}
     >
-      <Icon name={item.status === "answered" ? "check" : "info"} />
+      <Icon name={item.skipped ? "minus" : item.status === "answered" ? "check" : "info"} />
       <span>
-        {item.status === "answered"
-          ? t("question.answered", { q: first?.prompt ?? "", a: text })
-          : item.status === "cancelled"
-            ? t("question.cancelled", { q: first?.prompt ?? "" })
-            : t("question.expired", { q: first?.prompt ?? "" })}
+        {item.skipped
+          ? `${t("question.skipped")} · ${first?.prompt ?? t("question.title")}`
+          : item.status === "answered"
+            ? t("question.answered", { q: first?.prompt ?? "", a: text })
+            : item.status === "cancelled"
+              ? t("question.cancelled", { q: first?.prompt ?? "" })
+              : t("question.expired", { q: first?.prompt ?? "" })}
       </span>
     </div>
   );

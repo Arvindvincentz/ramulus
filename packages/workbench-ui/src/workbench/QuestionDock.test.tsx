@@ -6,7 +6,7 @@ import { I18nProvider } from "../i18n.tsx";
 import type { ShellApi } from "../shell/api.ts";
 import { ShellContext } from "../shell/context.ts";
 import { createUiStore, UiContext } from "../state/ui-store.ts";
-import { QuestionDock, type QuestionDockProps } from "./QuestionDock.tsx";
+import { QuestionDock, type QuestionDockProps, QuestionQueue } from "./QuestionDock.tsx";
 
 function ShellHarness({ children, locale = "zh-CN" }: { children: React.ReactNode; locale?: "zh-CN" | "en" }) {
   const i18n = createI18n(locale);
@@ -56,6 +56,317 @@ afterEach(() => {
 });
 
 describe("QuestionDock", () => {
+  const choice = {
+    id: "target",
+    header: null,
+    prompt: "Where?",
+    multiSelect: false,
+    allowOther: true,
+    required: true,
+    options: [
+      { label: "Staging", description: null },
+      { label: "Local", description: null },
+    ],
+  };
+  const input = { ...choice, id: "notes", prompt: "Notes?", options: [] };
+
+  it("distinguishes collapse from an explicit skip and never sends a preselected option", async () => {
+    const item = makeQuestionItem([choice]);
+    item.mode = "message";
+    item.skipPolicy = "individual";
+    const { onAnswer } = renderDock({ item }, "en");
+    expect(screen.getByRole("radio", { name: /Staging/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse question" }));
+    expect(onAnswer).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Show question/ }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(item, null);
+  });
+
+  it("shows one short skip label and keeps individual skips scoped to their prompt", async () => {
+    const item = makeQuestionItem([choice, input]);
+    item.mode = "message";
+    item.skipPolicy = "individual";
+    const { container, onAnswer } = renderDock({ item });
+    expect(screen.getAllByText("跳过")).toHaveLength(1);
+    expect(screen.queryByText("跳过此题")).toBeNull();
+    expect(screen.queryByText("全部跳过")).toBeNull();
+    const skipGroup = screen.getByRole("button", { name: "跳过" });
+    expect(skipGroup.getAttribute("aria-description")).toBe("全部跳过");
+    const where = screen.getByRole("button", { name: "跳过此题", description: "Where?" });
+    expect(where.textContent).toBe("");
+    fireEvent.click(where);
+    expect(screen.getByRole("button", { name: "恢复", description: "Where?" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "收起问题卡" }));
+    fireEvent.click(screen.getByRole("button", { name: /Notes\?.*展开回答/ }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Notes?" }));
+    expect(container.querySelector('[data-qdock-focus="true"]')).toBe(screen.getByRole("textbox", { name: "Notes?" }));
+    expect(onAnswer).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "跳过" })));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(item, null);
+  });
+
+  it("keeps a short stand-alone prompt in the header and one actionable skip", () => {
+    const item = makeQuestionItem([input]);
+    item.skipPolicy = "request";
+    const { container } = renderDock({ item });
+    expect(screen.getAllByText("Notes?")).toHaveLength(1);
+    expect(container.querySelector(".qdock-top .qdock-prompt")?.textContent).toBe("Notes?");
+    expect(screen.getAllByText("跳过")).toHaveLength(1);
+    expect(screen.queryByText("Agent 的问题")).toBeNull();
+    expect(screen.getByRole("button", { name: "收起问题卡" })).toBeTruthy();
+  });
+
+  it("keeps the active step and queue count distinct without repeating the question count", () => {
+    const item = makeQuestionItem([choice, input]);
+    item.skipPolicy = "individual";
+    const { container } = renderDock({ item, queueCount: 3 });
+    const top = container.querySelector(".qdock-top")!;
+    expect(top.textContent).toContain("1 / 2");
+    expect(top.textContent).toContain("+2 待回答");
+    expect(top.querySelector(".qdock-eyebrow")).toBeNull();
+    expect(screen.getAllByText("跳过")).toHaveLength(1);
+  });
+
+  it("allows skipping and restoring individual drafts, and sends only explicit answers on Ctrl+Enter", async () => {
+    const item = makeQuestionItem([choice, input]);
+    item.mode = "message";
+    item.skipPolicy = "individual";
+    const { onAnswer } = renderDock({ item }, "en");
+    const skipNotes = () => screen.getByRole("button", { name: "Skip this question", description: "Notes?" });
+    const notes = () => screen.getByRole("textbox", { name: "Notes?" }) as HTMLInputElement;
+    fireEvent.change(notes(), { target: { value: "Keep this draft" } });
+    fireEvent.click(skipNotes());
+    expect(screen.queryByRole("textbox", { name: "Notes?" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo skip" }));
+    expect(notes().value).toBe("Keep this draft");
+    fireEvent.click(screen.getByRole("button", { name: "Skip this question", description: "Where?" }));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(onAnswer).not.toHaveBeenCalled();
+    await act(async () => fireEvent.keyDown(notes(), { key: "Enter", ctrlKey: true }));
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(item, { target: [], notes: ["Keep this draft"] });
+  });
+
+  it("advances past a skipped step, guards keyboard selection, and never submits before confirmation", async () => {
+    const item = makeQuestionItem([choice, input]);
+    item.skipPolicy = "individual";
+    const { onAnswer } = renderDock({ item }, "en");
+    fireEvent.click(screen.getByRole("button", { name: "Skip this question" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Notes?" }));
+    fireEvent.click(screen.getByRole("button", { name: /Where\?.*Skipped/ }));
+    const undo = screen.getByRole("button", { name: "Undo skip" });
+    fireEvent.keyDown(undo, { key: "1" });
+    expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.keyDown(undo, { key: "ArrowRight" });
+    fireEvent.click(screen.getByRole("button", { name: "Skip this question" }));
+    expect(onAnswer).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
+    expect(onAnswer).toHaveBeenCalledWith(item, null);
+  });
+
+  it("keeps all-optional skipped prompts submittable and does not send hidden drafts", async () => {
+    const item = makeQuestionItem([
+      { ...input, required: false },
+      { ...input, id: "extra", prompt: "Extra?", required: false },
+    ]);
+    item.skipPolicy = "individual";
+    const { onAnswer } = renderDock({ item });
+    fireEvent.change(screen.getByRole("textbox", { name: "Notes?" }), { target: { value: "omitted" } });
+    for (const button of screen.getAllByRole("button", { name: "跳过此题" })) fireEvent.click(button);
+    const skipAll = screen.getByRole("button", { name: "跳过" });
+    expect(skipAll.getAttribute("aria-description")).toBe("全部跳过");
+    expect(screen.queryByText("已跳过")).toBeNull();
+    await act(async () => fireEvent.click(skipAll));
+    expect(onAnswer).toHaveBeenCalledWith(item, null);
+  });
+
+  it("only offers whole-request skip on forms, disables duplicate sends and recovers on failure", async () => {
+    const item = makeQuestionItem([input, { ...input, id: "extra", prompt: "Extra?" }]);
+    item.skipPolicy = "request";
+    let reject!: (err: Error) => void;
+    const onAnswer = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+      )
+      .mockResolvedValue(null);
+    renderDock({ item, onAnswer }, "en");
+    const notes = screen.getByRole("textbox", { name: "Notes?" }) as HTMLInputElement;
+    fireEvent.change(notes, { target: { value: "private draft" } });
+    expect(screen.queryByRole("button", { name: "Skip this question" })).toBeNull();
+    const skip = screen.getByRole("button", { name: "Skip" }) as HTMLButtonElement;
+    expect(skip.getAttribute("aria-description")).toBe("Skip all");
+    fireEvent.click(skip);
+    fireEvent.click(skip);
+    expect(skip.disabled).toBe(true);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(item, null);
+    await act(async () => reject(new Error("Unavailable")));
+    expect(notes.value).toBe("private draft");
+    expect(skip.disabled).toBe(false);
+    await act(async () => fireEvent.click(skip));
+    expect(onAnswer).toHaveBeenCalledTimes(2);
+  });
+
+  it("disables skipping as soon as the browser goes offline, before the Host connection changes", () => {
+    const item = makeQuestionItem([choice, input]);
+    item.mode = "message";
+    item.skipPolicy = "individual";
+    const initial = Object.getOwnPropertyDescriptor(navigator, "onLine");
+    const network = (online: boolean) =>
+      act(() => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+        window.dispatchEvent(new Event(online ? "online" : "offline"));
+      });
+    try {
+      network(true);
+      const { onAnswer } = renderDock({ item }, "en");
+      const skip = screen.getByRole("button", { name: "Skip" }) as HTMLButtonElement;
+      const send = screen.getByRole("button", { name: /Send/ }) as HTMLButtonElement;
+      const field = screen.getByRole("textbox", { name: "Notes?" }) as HTMLInputElement;
+      fireEvent.change(field, { target: { value: "Draft" } });
+      fireEvent.click(screen.getByRole("button", { name: "Skip this question", description: "Where?" }));
+      network(false);
+      expect(skip.disabled && send.disabled).toBe(true);
+      fireEvent.click(skip);
+      network(true);
+      expect(skip.disabled || send.disabled).toBe(false);
+      expect(field.value).toBe("Draft");
+      expect(screen.getByRole("button", { name: "Undo skip" })).toBeTruthy();
+      expect(onAnswer).not.toHaveBeenCalled();
+    } finally {
+      if (initial) Object.defineProperty(navigator, "onLine", initial);
+      else Reflect.deleteProperty(navigator, "onLine");
+      act(() => {
+        window.dispatchEvent(new Event(navigator.onLine === false ? "offline" : "online"));
+      });
+    }
+  });
+
+  it("never offers an unsupported skip or skips an offline or already sending request", () => {
+    const item = makeQuestionItem([input]);
+    const onAnswer = vi.fn(async () => null);
+    const dock = (next: typeof item, enabled: boolean) => (
+      <ShellHarness locale="en">
+        <QuestionDock item={next} onAnswer={onAnswer} canAnswer={enabled} />
+      </ShellHarness>
+    );
+    const view = render(dock(item, true));
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+    for (const live of [false, true]) {
+      view.rerender(dock({ ...item, skipPolicy: "request", replyPending: live }, live));
+      const skip = screen.getByRole("button", { name: "Skip" }) as HTMLButtonElement;
+      expect(skip.disabled).toBe(true);
+      fireEvent.click(skip);
+    }
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("keeps drafts separate during blocking prompts and reconnects without submitting them", () => {
+    const field = { id: "q1", header: null, prompt: "Which name?", multiSelect: false, allowOther: true, options: [] };
+    const item = makeQuestionItem([field], "message");
+    item.mode = "message";
+    const block = makeQuestionItem([{ ...field, prompt: "Which folder?" }], "rpc");
+    const onAnswer = vi.fn(async () => null);
+    const queue = (items: ItemOf<"question">[], live = true) => (
+      <ShellHarness locale="en">
+        <QuestionQueue target="a-test" items={items} onAnswer={onAnswer} canAnswer={live} />
+      </ShellHarness>
+    );
+    const view = render(queue([item]));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Aurora" } });
+    view.rerender(queue([block, item]));
+    expect(screen.queryByText("Which name?")).toBeNull();
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "reports" } });
+    view.rerender(queue([item], false));
+    expect((screen.getByRole("textbox") as HTMLInputElement).disabled).toBe(true);
+    view.rerender(queue([item]));
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("Aurora");
+    expect(onAnswer).not.toHaveBeenCalled();
+  });
+
+  it("lets a user review or replace a message suggestion and never sends a preselection implicitly", async () => {
+    const item = makeQuestionItem([
+      {
+        id: "q1",
+        header: null,
+        prompt: "Choose a color",
+        multiSelect: false,
+        allowOther: true,
+        options: [
+          { label: "Blue", description: null },
+          { label: "Red", description: null },
+        ],
+      },
+    ]);
+    item.mode = "message";
+    const { onAnswer } = renderDock({ item }, "en");
+    expect(screen.getByRole("radio", { name: /Blue/ }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: /Red/ }));
+    expect(screen.getByRole("radio", { name: /Red/ }).getAttribute("aria-checked")).toBe("true");
+    const other = screen.getByRole("textbox");
+    fireEvent.change(other, { target: { value: "Turquoise" } });
+    expect(screen.getByRole("radio", { name: /Red/ }).getAttribute("aria-checked")).toBe("false");
+    expect(onAnswer).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.keyDown(other, { key: "Enter", ctrlKey: true });
+    });
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith(item, { q1: ["Turquoise"] });
+  });
+
+  it("shows message questions together and requires a free-text answer before sending", async () => {
+    const item = makeQuestionItem([
+      {
+        id: "q1",
+        header: null,
+        prompt: "Target?",
+        multiSelect: false,
+        allowOther: true,
+        options: [
+          { label: "Staging", description: null },
+          { label: "Dev", description: null },
+        ],
+      },
+      { id: "q2", header: null, prompt: "Name?", multiSelect: false, allowOther: true, options: [] },
+    ]);
+    item.mode = "message";
+    const { onAnswer } = renderDock({ item }, "en");
+    const button = screen.getByRole("button", { name: /Send/ }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /1 left/ }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name?" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name?" }), { target: { value: "Robin" } });
+    expect(button.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(onAnswer).toHaveBeenCalledWith(item, { q1: ["Staging"], q2: ["Robin"] });
+  });
+
+  it("does not treat a lone message suggestion as an answer", () => {
+    const item = makeQuestionItem([
+      {
+        id: "q1",
+        header: null,
+        prompt: "Release name?",
+        multiSelect: false,
+        allowOther: true,
+        options: [{ label: "Enter a name", description: null }],
+      },
+    ]);
+    item.mode = "message";
+    renderDock({ item }, "en");
+    expect(screen.getByRole("radio").getAttribute("aria-checked")).toBe("false");
+    expect((screen.getByRole("button", { name: /Send/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("renders option descriptions visibly, extracts (Recommended) badge, and submits exact wire label", async () => {
     const onAnswer = vi.fn(async () => null);
     const item = makeQuestionItem([
@@ -134,10 +445,10 @@ describe("QuestionDock", () => {
     // Shared header hoisted ONCE into eyebrow (not prefixed onto every prompt).
     expect(screen.getAllByText("Antigravity")).toHaveLength(1);
     expect(screen.getByText("1 / 3")).toBeTruthy();
-    expect(document.querySelector(".qdock-progress-fill")).not.toBeNull();
+    expect(document.querySelector(".qdock-rail [aria-current=step]")).toBeTruthy();
     expect(document.querySelector('.qdock-mark .i[data-ic="comment"]')).not.toBeNull();
 
-    const submitBtn = screen.getByRole("button", { name: /提交回答/ }) as HTMLButtonElement;
+    const submitBtn = screen.getByRole("button", { name: /提交/ }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(true);
 
     // Step 1: click option -> selects and glides to step 2.
@@ -237,7 +548,7 @@ describe("QuestionDock", () => {
     fireEvent.change(secretInput, { target: { value: "sk_live_123" } });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /提交回答/ }));
+      fireEvent.click(screen.getByRole("button", { name: /提交/ }));
     });
     expect(onAnswer).toHaveBeenCalledWith(item, {
       confirmUrl: ["accept"],

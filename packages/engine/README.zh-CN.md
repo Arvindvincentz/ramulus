@@ -9,6 +9,8 @@
 
 实现共享的 `AgentAdapter` / `AgentSession` 契约，零外部 CLI 依赖。接入后在 Host 内部运行，使用从 Host `SecretVault` 解析的凭据（遵循按 Workspace/Project/Agent 优先级的 `authBindingOverride`）或本地网关（如 Magpie、Ollama、LM Studio）；本包本身不拥有授权决策权。
 
+保留的 `ask_user` 工具支持逐题和整组跳过。跳过整组时返回非错误的工具结果。取消回合仍沿用原有中断流程。
+
 ## 能力
 
 - **双模式助手、渐进式 Skill、Hook 与多模态附件（`src/index.ts`、`src/hooks.ts`）**：自动识别 `"coding"`（Git 仓库，自动加载有界的 `AGENTS.md`）与 `"general"`（日常知识工作），或遵循显式传入的 `StartOptions.assistantMode`。支持 `imageInput: true`、`fileAttachment: true`、`questions: true`（`ask_user`）、`nativeSubagents: true`（带只读隔离与用量汇总的并行 `spawn_subagent`），以及 `skillInjectionMode: "builtin"`（始终注入来自 `library.instructions` 的精简 L0 环境引导，并配合渐进式披露的 `load_skill` + `references/*.md`；其中 `source === "builtin"` 的 Ramulus 内置 Skill 始终保持在每项一行的紧凑 `load_skill` 目录中，绝不整段内联塞入系统提示词，而用户 Library Skill 沿用小体量内联、大体量渐进加载策略）。执行经操作者批准的 Workspace Library Hook（`session-start`、`on-prompt`、`before-tool`、`after-tool`、`turn-end`）。在 JSONL 中持久化轻量的媒体路径引用，并在调用 Provider 时按需水合近期媒体。

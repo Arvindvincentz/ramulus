@@ -2,9 +2,9 @@
 /* Concentric palette-native Ask User QuestionDock above the Composer (and shared inline in DesignChatPane) */
 .qdock {
   --qdock-accent: var(--brand-accent);
-  --qdock-bg: color-mix(in oklab, var(--sidebar) 44%, var(--raised));
+  --qdock-bg: color-mix(in oklab, var(--sidebar) 26%, var(--raised));
   --qdock-card: var(--raised);
-  --qdock-border: color-mix(in oklab, var(--qdock-accent) 16%, var(--border));
+  --qdock-border: color-mix(in oklab, var(--qdock-accent) 8%, var(--border));
   container-type: inline-size;
   container-name: qdock;
   position: relative;
@@ -12,19 +12,16 @@
   border: 1px solid var(--qdock-border);
   border-radius: var(--radius-composer);
   background: var(--qdock-bg);
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--raised) 92%, transparent),
-    0 2px 10px -4px color-mix(in oklab, var(--text) 7%, transparent),
-    0 10px 26px -14px color-mix(in oklab, var(--qdock-accent) 14%, transparent);
+  box-shadow: var(--elevation-raised);
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 8px;
   overflow: hidden;
   transition:
     border-color var(--motion-surface) var(--ease-standard),
     box-shadow var(--motion-surface) var(--ease-standard);
-  animation: dock-rise-in 240ms var(--ease-expo) both;
+  animation: dock-rise-in var(--motion-surface) var(--ease-expo) both;
 }
 :root[data-appearance="dark"] .qdock {
   --qdock-bg: color-mix(in oklab, var(--raised) 94%, var(--qdock-accent) 3.5%);
@@ -34,9 +31,6 @@
     inset 0 1px 0 color-mix(in oklab, var(--text) 7%, transparent),
     0 4px 16px -6px color-mix(in srgb, var(--overlay-backdrop) 72%, transparent),
     var(--elevation-raised);
-}
-.qdock[data-ready="true"] {
-  border-color: color-mix(in oklab, var(--status-accepted) 32%, var(--border));
 }
 .qdock[data-variant="inline"] {
   margin: 0 12px 8px;
@@ -55,28 +49,6 @@
 }
 :root[data-appearance="dark"] .qdock[data-collapsed="true"] {
   background: var(--qdock-bg);
-}
-.qdock-progress {
-  position: relative;
-  flex: none;
-  height: 2.5px;
-  width: calc(100% - 36px);
-  margin: -5px auto -1px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--text) 7%, transparent);
-  overflow: hidden;
-}
-.qdock-progress-fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--qdock-accent);
-  transition:
-    width 280ms var(--ease-expo),
-    background var(--motion-surface) var(--ease-standard);
-}
-.qdock-progress-fill[data-ready="true"] {
-  background: var(--status-accepted);
 }
 @keyframes qdock-step-fwd {
   from {
@@ -122,28 +94,9 @@
   font-weight: var(--weight-medium);
 }
 .qdock-expand {
-  margin-inline-start: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
   flex: none;
-  height: 28px;
-  padding: 0 10px 0 11px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-  background: var(--raised);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  color: var(--text);
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    border-color var(--motion-feedback) var(--ease-standard);
-}
-@media (hover: hover) and (pointer: fine) {
-  .qdock-bar:hover .qdock-expand {
-    border-color: color-mix(in oklab, var(--qdock-accent) 34%, var(--border));
-    background: color-mix(in oklab, var(--qdock-accent) 7%, var(--raised));
-  }
+  color: var(--secondary);
+  transform: rotate(180deg);
 }
 .qdock-top {
   flex: none;
@@ -154,25 +107,24 @@
   padding: 0 2px;
 }
 .qdock-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--radius-round);
-  background: color-mix(in oklab, var(--qdock-accent) 11%, transparent);
-  color: var(--qdock-accent);
-  display: grid;
-  place-items: center;
+  color: var(--secondary);
+  display: inline-flex;
+  align-items: center;
   flex: none;
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--qdock-accent) 16%, transparent);
 }
-:root[data-appearance="dark"] .qdock-mark {
-  background: color-mix(in oklab, var(--qdock-accent) 15%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--qdock-accent) 24%, transparent);
+.qdock-mark .i {
+  width: 15px;
+  height: 15px;
 }
-.qdock-eyebrow {
+.qdock-eyebrow,
+.qdock-position {
   font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
-  color: var(--text);
+  font-weight: var(--weight-medium);
+  color: var(--secondary);
   min-width: 0;
+}
+.qdock-position {
+  flex: none;
 }
 .qdock-pill {
   flex: none;
@@ -186,63 +138,103 @@
   color: var(--secondary);
   background: color-mix(in oklab, var(--text) 6%, transparent);
 }
-.qdock-pill[data-ready="true"] {
-  color: var(--status-accepted);
-  background: color-mix(in oklab, var(--status-accepted) 13%, transparent);
-}
 .qdock-pill.is-queue {
   color: var(--qdock-accent);
   background: color-mix(in oklab, var(--qdock-accent) 11%, transparent);
 }
-.qdock-top-acts {
+.qdock-top .qdock-controls,
+.qdock-actions {
   margin-inline-start: auto;
+}
+.qdock-controls,
+.qdock-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: none;
 }
-.qdock-mode-btn {
+.qdock-controls .ibtn .i {
+  width: 15px;
+  height: 15px;
+}
+.qdock-skip,
+.qdock-skip-one {
   display: inline-flex;
+  position: relative;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  flex: none;
+  padding: 0 12px;
+  min-height: 32px;
   border-radius: var(--radius-pill);
-  border: 1px solid transparent;
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
   color: var(--secondary);
-  background: transparent;
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
   transition:
     background var(--motion-feedback) var(--ease-standard),
-    border-color var(--motion-feedback) var(--ease-standard),
-    color var(--motion-feedback) var(--ease-standard);
+    color var(--motion-feedback) var(--ease-standard),
+    transform var(--motion-feedback) var(--ease-standard);
 }
-@media (hover: hover) and (pointer: fine) {
-  .qdock-mode-btn:hover {
+.qdock-skip-one {
+  margin-inline-start: auto;
+  max-width: 50%;
+  padding-inline: 8px;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-caption);
+}
+.qdock-section:not([data-skipped]) .qdock-skip-one {
+  height: 28px;
+  width: 28px;
+  padding: 0;
+  border-radius: var(--radius-round);
+}
+.qdock-section:not([data-skipped]) .qdock-skip-one .i {
+  width: 17px;
+  height: 17px;
+  padding: 1px;
+  border-radius: var(--radius-round);
+  border: 1px solid color-mix(in oklab, var(--secondary) 56%, transparent);
+}
+.qdock-section[data-skipped] .qdock-prompt {
+  color: var(--secondary);
+  font-weight: var(--weight-regular);
+}
+.qdock-section[data-skipped] .qdock-skip-one {
+  color: var(--qdock-accent);
+}
+@media (hover: hover) {
+  .qdock :is(.qdock-skip, .qdock-skip-one, .qdock-status):hover:not(:disabled) {
+    background: var(--hover);
     color: var(--text);
-    background: color-mix(in oklab, var(--text) 6%, transparent);
   }
 }
-.qdock-mode-btn[aria-pressed="true"] {
-  color: var(--qdock-accent);
-  border-color: color-mix(in oklab, var(--qdock-accent) 26%, var(--border));
-  background: color-mix(in oklab, var(--qdock-accent) 10%, var(--raised));
+.qdock :is(.qdock-skip, .qdock-skip-one):active:not(:disabled) {
+  transform: scale(0.96);
 }
-.qdock-collapse-btn {
-  color: var(--secondary);
+.qdock :is(.qdock-skip, .qdock-skip-one):disabled {
+  opacity: 0.52;
 }
 
-/* Concentric segmented step pill track for multi-question flows (outer = inner + inset) */
-.qdock-rail {
+.qdock-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: none;
+  min-width: 0;
+}
+
+.qdock-rail {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: stretch;
   gap: 4px;
   list-style: none;
   margin: 0;
   padding: 3px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--text) 4.5%, transparent);
   border: 1px solid color-mix(in oklab, var(--border) 72%, transparent);
   overflow-x: auto;
@@ -256,17 +248,19 @@
   display: none;
 }
 .qdock-rail li {
-  flex: 1 1 0;
+  flex: 1 0 auto;
   min-width: 72px;
+  max-width: max(50%, 110px);
 }
 .qdock-rail button {
   width: 100%;
   min-height: 30px;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 4px 10px 4px 7px;
-  border-radius: var(--radius-nav);
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   color: var(--secondary);
   text-align: left;
@@ -343,26 +337,35 @@
 }
 :root:is([data-vh-band="tight"], [data-kb-open="true"]):not([data-tier="mobile"]) .qdock:not([data-collapsed="true"]) {
   max-height: min(calc(var(--vp-h) * 0.62), calc(var(--vp-h) - var(--sat-eff) - var(--kb-inset, 0px) - 120px));
+  .qdock-stage {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .qdock-opts {
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 .qdock-all-scroll {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   flex: 1 1 auto;
   min-height: 0;
   max-height: min(calc(var(--vp-h) * 0.44), 380px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 4px 8px 2px;
+  padding: 2px 4px 3px 2px;
 }
 .qdock-all-scroll .qdock-section + .qdock-section {
-  padding-top: 14px;
+  padding-top: 10px;
   border-top: 1px solid var(--hairline);
 }
 .qdock-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   min-width: 0;
 }
 .qdock-qhead {
@@ -377,10 +380,28 @@
   gap: 8px;
   min-width: 0;
 }
+.qdock-qtitle-row:has(.qdock-skip-one) {
+  align-items: center;
+}
+.qdock :is(.qdock-stage, .qdock-all-scroll):has(.qdock-skip-one) {
+  padding-block-start: 4px;
+}
+.qdock-answer {
+  min-width: 0;
+}
+.qdock-section:has(.qdock-answer) {
+  row-gap: 0;
+}
+.qdock-answer .collapsible-inner {
+  padding-block-start: 7px;
+}
+.qdock-stage:has(.qdock-skip-one) {
+  padding-inline: 2px;
+}
 .qdock-qnum {
   width: 20px;
   height: 20px;
-  margin-top: 2px;
+  margin-top: 1px;
   border-radius: var(--radius-round);
   display: grid;
   place-items: center;
@@ -390,17 +411,9 @@
   color: var(--secondary);
   background: color-mix(in oklab, var(--text) 7%, transparent);
 }
-.qdock-qnum[data-done="true"] {
-  color: var(--status-accepted);
-  background: color-mix(in oklab, var(--status-accepted) 14%, transparent);
-}
-.qdock-qnum .i {
-  width: 11px;
-  height: 11px;
-}
 .qdock-prompt {
   margin: 0;
-  font-size: calc(14.5px * var(--text-scale, 1));
+  font-size: var(--text-body);
   font-weight: var(--weight-semibold);
   line-height: 1.44;
   letter-spacing: -0.01em;
@@ -499,6 +512,77 @@
   max-height: none;
   overflow-y: visible;
 }
+@container qdock (min-width: 250px) {
+  .qdock-opts[data-compact] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .qdock-opts[data-compact] .qdock-other {
+    grid-column: 1 / -1;
+  }
+}
+@container qdock (min-width: 440px) {
+  .qdock-opts[data-paired="true"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .qdock-opts[data-paired="true"] .qdock-other {
+    grid-column: 1 / -1;
+  }
+  .qdock-opts[data-compact]:has(.qdock-other),
+  :root[data-vh-band="tight"] .qdock-opts[data-paired="true"]:has(.qdock-other) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.3fr);
+    .qdock-other {
+      grid-column: auto;
+    }
+    .qdock-opt-trail:empty {
+      display: none;
+    }
+  }
+}
+/* Keep the footer visible and the question body scrollable on short screens. */
+:root[data-vh-band="tight"] .qdock {
+  gap: 7px;
+  .qdock-all-scroll {
+    gap: 8px;
+  }
+  .qdock-all-scroll .qdock-section + .qdock-section {
+    padding-top: 8px;
+  }
+  .qdock-section {
+    gap: 6px;
+  }
+  .qdock-foot {
+    padding-top: 6px;
+  }
+}
+@media (max-height: 500px) {
+  /* Leave room for the mobile header and composer when the phone is held sideways. */
+  .app[data-tier="mobile"] .qdock[data-multi="true"]:not([data-collapsed="true"]) {
+    max-height: min(calc(var(--vp-h) * 0.72), calc(var(--vp-h) - var(--sat-eff) - var(--sab) - 124px));
+  }
+  @container qdock (min-width: 660px) {
+    :root[data-vh-band="tight"] .qdock[data-multi="true"] :is(.qdock-all-scroll, .qdock-stage) {
+      .qdock-answer .collapsible-inner {
+        padding-block-start: 0;
+      }
+      gap: 6px;
+      padding-block-end: 4px;
+      .qdock-section {
+        display: grid;
+        grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+        align-items: center;
+      }
+      .qdock-section + .qdock-section {
+        padding-top: 6px;
+      }
+      .qdock-section[data-skipped] .qdock-qhead,
+      .qdock-section .qdock-url {
+        grid-column: 1 / -1;
+      }
+    }
+  }
+}
 .qdock-opt {
   width: 100%;
   display: flex;
@@ -511,7 +595,7 @@
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 4%, transparent);
+  box-shadow: none;
   transition:
     border-color var(--motion-feedback) var(--ease-standard),
     background var(--motion-feedback) var(--ease-standard),
@@ -789,12 +873,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--hairline);
+  padding-top: 4px;
 }
 .qdock-foot-l {
+  container: qdock-meta / inline-size;
   display: flex;
   align-items: center;
+  flex: 1;
   gap: 8px;
   min-width: 0;
 }
@@ -830,45 +915,31 @@
 .qdock-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
   color: var(--secondary);
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.qdock-status.is-ready {
-  padding: 3px 10px 3px 8px;
-  border-radius: var(--radius-pill);
+.qdock-status.is-ready .i {
   color: var(--status-accepted);
-  background: color-mix(in oklab, var(--status-accepted) 12%, transparent);
-  font-weight: var(--weight-semibold);
+}
+.qdock-status-short {
+  display: none;
 }
 button.qdock-status.is-pending {
-  height: 26px;
-  padding: 0 9px 0 10px;
+  min-height: 30px;
+  padding-inline: 7px 3px;
   border-radius: var(--radius-pill);
-  border: 1px solid color-mix(in oklab, var(--qdock-accent) 20%, var(--border));
-  color: var(--text);
-  background: color-mix(in oklab, var(--qdock-accent) 7%, var(--qdock-card));
-  transition:
-    background var(--motion-feedback) var(--ease-standard),
-    border-color var(--motion-feedback) var(--ease-standard);
-}
-button.qdock-status.is-pending .i {
-  color: var(--secondary);
-}
-@media (hover: hover) and (pointer: fine) {
-  button.qdock-status.is-pending:hover:not(:disabled) {
-    border-color: color-mix(in oklab, var(--qdock-accent) 38%, var(--border));
-    background: color-mix(in oklab, var(--qdock-accent) 12%, var(--qdock-card));
-  }
+  transition: background var(--motion-feedback) var(--ease-standard);
 }
 .qdock .btn.primary.qdock-submit {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding-inline: 14px;
+  height: 34px;
+  padding-inline: 16px;
   flex: none;
 }
 .qdock .btn.primary.qdock-submit:disabled {
@@ -923,9 +994,9 @@ button.qdock-status.is-pending .i {
     position: absolute;
     inset: -2px;
   }
-  .qdock-submit {
+  .qdock .btn.primary.qdock-submit {
     position: relative;
-    min-height: 40px;
+    min-height: 44px;
     height: auto;
   }
   .qdock-submit::after {
@@ -967,9 +1038,9 @@ button.qdock-status.is-pending .i {
     position: absolute;
     inset: -2px;
   }
-  .qdock-submit {
+  .qdock .btn.primary.qdock-submit {
     position: relative;
-    min-height: 40px;
+    min-height: 44px;
     height: auto;
   }
   .qdock-submit::after {
@@ -980,22 +1051,10 @@ button.qdock-status.is-pending .i {
 }
 
 @container qdock (max-width: 420px) {
-  .qdock {
-    padding: 10px;
-    gap: 8px;
-    border-radius: var(--radius-card);
-  }
   .qdock-key,
-  .qdock-kbd {
+  .qdock-kbd,
+  .qdock-opt-trail:empty {
     display: none;
-  }
-  .qdock-mode-btn span {
-    display: none;
-  }
-  .qdock-mode-btn {
-    width: 28px;
-    padding: 0;
-    justify-content: center;
   }
   .qdock-opt {
     padding: 10px 11px;
@@ -1003,5 +1062,65 @@ button.qdock-status.is-pending .i {
   }
   .qdock-foot {
     gap: 6px;
+  }
+  .qdock-top:has(.is-queue) {
+    flex-wrap: wrap;
+  }
+  .qdock-top .qdock-position {
+    display: none;
+  }
+  .qdock-skip {
+    padding-inline: 9px;
+  }
+  .qdock .btn.primary.qdock-submit {
+    padding-inline: 13px;
+  }
+}
+/* Keep the footer in one row. The controls, prompt, and answer state remain visible. */
+@container qdock-meta (max-width: 214px) {
+  .qdock-controls + .qdock-status .qdock-status-detail {
+    display: none;
+  }
+  .qdock-controls + .qdock-status .qdock-status-short {
+    display: inline;
+  }
+}
+@container qdock-meta (max-width: 148px) {
+  .qdock-controls + .qdock-status {
+    display: none;
+  }
+}
+/* Reserve full touch targets for the quiet question actions without adding another row. */
+:root[data-pointer="coarse"] .qdock {
+  .qdock-controls {
+    gap: 14px;
+    margin-inline: 7px;
+  }
+  .qdock-top .qdock-controls {
+    margin-inline-start: auto;
+  }
+  .qdock-rail button {
+    min-height: 36px;
+  }
+  .qdock-skip,
+  button.qdock-status.is-pending {
+    min-height: 44px;
+  }
+  .qdock-skip {
+    min-width: 44px;
+  }
+  .qdock-skip-one {
+    min-width: 44px;
+    min-height: 32px;
+  }
+  .qdock-skip-one::after {
+    position: absolute;
+    content: "";
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+  :is(.qdock-stage, .qdock-all-scroll):has(.qdock-skip-one) {
+    padding-block-start: 7px;
   }
 }

@@ -9,6 +9,7 @@ import { type ConnectionStatus, type HostSourceSummary, newCommandId } from "@ra
 import {
   type Agent,
   classifyApprovalRisk,
+  isBlockingQuestion,
   resolveProjectGitHub,
   unscopeIdentifier,
   type Workspace,
@@ -36,6 +37,7 @@ import {
   connectionPath,
   routeLabelKey,
   useConnectionOverview,
+  useOnlineStatus,
 } from "../host/use-connection-state.ts";
 import { runCommand, useConversation, useHostTree } from "../host.tsx";
 import { useLocale, useT } from "../i18n.tsx";
@@ -1942,7 +1944,8 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
   const tree = useHostTree();
   const conv = useConversation(agentId);
   const queuedAnswers = useOutboxAnswersForAgent(agentId);
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [busyChoice, setBusyChoice] = useState<{ label: string | null } | null>(null);
+  const connected = useOnlineStatus() && wsConn === "live";
   const requestedRef = useRef(false);
 
   const preview = tree.pendingPreviews?.[agentId];
@@ -1960,7 +1963,7 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
     if (!items?.length) return null;
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
-      if (it?.kind === "question" && it.status === "pending") return it;
+      if (it?.kind === "question" && it.status === "pending" && isBlockingQuestion(it)) return it;
     }
     return null;
   }, [conv?.items, preview]);
@@ -1979,11 +1982,11 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
 
   const queuedAnswer = queuedAnswers.find((a) => a.requestId === pending.requestId);
 
-  const answerChoice = (label: string) => {
-    if (busyLabel !== null) return;
+  const answerChoice = (label: string | null) => {
+    if (busyChoice || (label === null && (!pending.skipPolicy || !connected))) return;
     triggerHaptic(api.platform, api.ui, "medium");
-    const payload = { kind: "question" as const, answers: { [spec.id]: [label] } };
-    if (wsConn !== "live" || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+    const payload = { kind: "question" as const, answers: label === null ? null : { [spec.id]: [label] } };
+    if (label !== null && !connected) {
       outboxStore.getState().enqueueAnswer({
         agentId,
         requestId: pending.requestId,
@@ -1994,7 +1997,7 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
       return;
     }
     const commandId = newCommandId();
-    setBusyLabel(label);
+    setBusyChoice({ label });
     void runCommand(
       api.host,
       "agent.answer",
@@ -2006,7 +2009,7 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
       commandId,
     )
       .then((res) => {
-        if (res.receipt === null && res.error) {
+        if (label !== null && res.receipt === null && res.error) {
           outboxStore.getState().enqueueAnswer({
             id: commandId,
             agentId,
@@ -2020,7 +2023,7 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
         if (res.error) api.overlays.toast(res.error, { kind: "err" });
       })
       .finally(() => {
-        setBusyLabel((cur) => (cur === label ? null : cur));
+        setBusyChoice(null);
       });
   };
 
@@ -2028,10 +2031,25 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
 
   return (
     <div className="mob-quick-approval" data-risk="question">
-      {summary ? (
+      {summary || pending.skipPolicy ? (
         <div className="mob-quick-approval-summary">
           <span className="mob-quick-approval-dot" aria-hidden="true" />
           <span className="ell">{summary}</span>
+          {pending.skipPolicy && !queuedAnswer ? (
+            <button
+              type="button"
+              className="mob-quick-question-skip"
+              disabled={!!busyChoice || !connected}
+              aria-busy={busyChoice?.label === null || undefined}
+              onClick={(e) => {
+                e.stopPropagation();
+                answerChoice(null);
+              }}
+            >
+              {busyChoice?.label === null ? <span className="spin" /> : null}
+              {t("question.skip")}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {queuedAnswer ? (
@@ -2053,13 +2071,13 @@ const MobileQuickQuestionBar = memo(function MobileQuickQuestionBar({
       ) : (
         <div className={`mob-quick-approval-acts${spec.options.length > 2 ? " is-wrap" : ""}`}>
           {spec.options.map((opt, idx) => {
-            const busy = busyLabel === opt.label;
+            const busy = busyChoice?.label === opt.label;
             return (
               <button
                 key={opt.label}
                 type="button"
                 className={`mob-quick-approval-btn${idx === 0 ? " is-primary" : ""}`}
-                disabled={busyLabel !== null}
+                disabled={!!busyChoice}
                 aria-busy={busy || undefined}
                 onClick={(e) => {
                   e.stopPropagation();

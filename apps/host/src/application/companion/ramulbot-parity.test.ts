@@ -203,6 +203,14 @@ describe("Companion Mode Ramulbot parity & experience overhaul (Host E2E)", () =
       ],
     });
     await waitFor(() => s1.answers.some((a) => a.requestId === "q-native-1"), 2000, "question auto-answered");
+    s1.emit({
+      type: "question.requested",
+      mode: "message",
+      requestId: "q-message",
+      questions: [
+        { id: "q1", header: null, prompt: "Any preferences?", options: [], multiSelect: false, allowOther: true },
+      ],
+    });
 
     // Native permission.requested should pause and expose pending permission via HTTP & snapshot
     s1.emit({
@@ -230,6 +238,7 @@ describe("Companion Mode Ramulbot parity & experience overhaul (Host E2E)", () =
     }
     expect(perms).toHaveLength(1);
     expect(perms[0]!.requestId).toBe("perm-1");
+    expect(s1.answers.some((a) => a.requestId === "q-message")).toBe(false);
 
     // Companion-scoped token MUST be rejected when trying to self-approve companion.permission.answer
     const companionToken = s1.options.env?.RAMULUS_AGENT_TOKEN;

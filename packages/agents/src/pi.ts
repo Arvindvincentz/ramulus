@@ -1630,10 +1630,11 @@ class PiSession implements AgentSession {
       response = { confirmed: answer.optionId === "confirm" };
     } else {
       if (answer.kind !== "question") throw new AgentError("protocol_error", "This request requires a question answer");
-      const value = answer.answers.value?.[0];
+      const values = answer.answers ?? {};
+      const value = values.value?.[0];
       if (
-        Object.keys(answer.answers).some((key) => key !== "value") ||
-        (answer.answers.value?.length ?? 0) > 1 ||
+        Object.keys(values).some((key) => key !== "value") ||
+        (values.value?.length ?? 0) > 1 ||
         (value !== undefined && pending.options && !pending.options.includes(value))
       )
         throw new AgentError("protocol_error", "Invalid Pi question answer");
@@ -2654,6 +2655,7 @@ class PiSession implements AgentSession {
     this.#core.emit({
       type: "question.requested",
       requestId,
+      skipPolicy: "request",
       questions: [
         {
           id: "value",

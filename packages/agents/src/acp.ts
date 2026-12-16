@@ -3810,6 +3810,11 @@ class AcpSession implements AgentSession {
     if (!pending) throw new AgentError("protocol_error", `No pending request ${requestId}`);
     if (pending.kind === "elicitation") {
       if (answer.kind !== "question") throw new AgentError("protocol_error", "This request requires a question answer");
+      if (answer.answers === null) {
+        this.#core.pending.delete(requestId);
+        pending.resolve({ action: "cancel" });
+        return;
+      }
       if (pending.mode === "url" || pending.fields.length === 0) {
         const confirmed = answer.answers.confirm?.[0];
         if (confirmed !== "accept" && confirmed !== "decline") {
@@ -3843,6 +3848,11 @@ class AcpSession implements AgentSession {
     }
     if (pending.kind === "interaction") {
       if (answer.kind !== "question") throw new AgentError("protocol_error", "This request requires a question answer");
+      if (answer.answers === null) {
+        this.#core.pending.delete(requestId);
+        pending.resolve(cancelledPermission);
+        return;
+      }
       const picked = answer.answers[pending.questionId]?.[0];
       const chosenId = picked === undefined ? undefined : (pending.labelToOptionId.get(picked) ?? picked);
       if (!chosenId || !pending.optionIds.has(chosenId)) {
@@ -3972,6 +3982,7 @@ class AcpSession implements AgentSession {
         this.#core.emit({
           type: "question.requested",
           requestId,
+          skipPolicy: "request",
           ...(subagentId ? { subagentId } : {}),
           questions: [
             {
@@ -4142,6 +4153,7 @@ class AcpSession implements AgentSession {
       this.#core.emit({
         type: "question.requested",
         requestId,
+        skipPolicy: "request",
         questions,
         ...(subagentId ? { subagentId } : {}),
       });

@@ -20,6 +20,7 @@ import { gunzipSync } from "node:zlib";
 import { getRequestListener } from "@hono/node-server";
 import { createHostClient, createHostStore } from "@ramulus/client";
 import {
+  AgentFailure,
   type Command,
   type CommandInput,
   type CommandType,
@@ -96,6 +97,337 @@ const until = async (cond: () => boolean, ms = 2000) => {
 };
 
 const items = (host: HostInstance, agentId: string): Item[] => host.runtime.items(agentId);
+
+describe("native user input", () => {
+  const prompt = {
+    id: "target",
+    header: null,
+    prompt: "Which environment?",
+    multiSelect: false,
+    allowOther: true,
+    required: true,
+    options: [{ label: "Staging", description: null }],
+  };
+  const name = { ...prompt, id: "name", prompt: "Release name?", options: [] };
+  const request = {
+    type: "question.requested" as const,
+    requestId: "msg-a",
+    questions: [prompt, name],
+    mode: "message" as const,
+    skipPolicy: "individual" as const,
+  };
+  const skip = { kind: "question" as const, answers: null };
+  const answers = { name: ["Robin"], target: ["Preview"] };
+  const text = "> Which environment?\n\nPreview\n\n> Release name?\n\nRobin";
+
+  async function start() {
+    const h = setup();
+    const { workspaceId } = await ready(h);
+    const created = await h.cmd("agent.create", {
+      workspaceId,
+      executor: "fake",
+      model: null,
+      effort: null,
+      permissionMode: "full",
+      parentId: null,
+      text: "ask",
+      mentions: [],
+    });
+    const agentId = created.result!.agentId!;
+    const session = await h.adapter.waitForSend(1);
+    const question = (id = request.requestId) =>
+      items(h.host, agentId)
+        .filter((i) => i.kind === "question")
+        .find((i) => i.requestId === id);
+    const reply = { agentId, requestId: request.requestId, answer: { kind: "question" as const, answers } };
+    session.emit(request);
+    await until(() => question()?.status === "pending");
+    return { h, agentId, session, question, reply };
+  }
+
+  it.each(["running", "completed"])(
+    "dismisses just the selected async request on a %s turn without sending input",
+    async (state) => {
+      const { h, agentId, session, question, reply } = await start();
+      session.emit({ ...request, requestId: "msg-b", questions: [name] });
+      await until(() => question("msg-b")?.status === "pending");
+      if (state === "completed") {
+        session.emit({ type: "turn.done", status: "completed", message: null });
+        await until(() => !h.host.runtime.isActive(agentId));
+      }
+      const input = { ...reply, answer: skip };
+      const receipt = await h.cmd("agent.answer", input, "skip-message");
+      expect(receipt.status).toBe("accepted");
+      expect(await h.cmd("agent.answer", input, "skip-message")).toEqual(receipt);
+      expect((await h.cmd("agent.answer", reply)).error?.code).toBe("request_closed");
+      expect(question()).toMatchObject({ status: "cancelled", skipped: true, answers: null });
+      expect(question("msg-b")?.status).toBe("pending");
+      expect(
+        h.host.repo
+          .notifications({ unreadOnly: true })
+          .filter((n) => n.kind === "agent.question")
+          .map((n) => n.groupKey),
+      ).toEqual([`agent.question:${question("msg-b")?.id}`]);
+      expect(session.steered).toEqual([]);
+      expect(session.answers).toEqual([]);
+      expect(session.sent).toHaveLength(1);
+      expect(h.host.repo.turns(agentId)).toHaveLength(1);
+      if (state === "running") {
+        session.emit({ type: "turn.done", status: "completed", message: null });
+        await until(() => !h.host.runtime.isActive(agentId));
+      }
+    },
+  );
+
+  it.each(["running", "completed"])("sends only answered prompts when skipping part of a %s message", async (state) => {
+    const { h, agentId, session, question, reply } = await start();
+    if (state === "completed") {
+      session.emit({ type: "turn.done", status: "completed", message: null });
+      await until(() => !h.host.runtime.isActive(agentId));
+    }
+    const partial = { target: [], name: ["Robin"] };
+    const result = await h.cmd("agent.answer", { ...reply, answer: { kind: "question", answers: partial } });
+    expect(result.status).toBe("accepted");
+    if (state === "completed") await h.adapter.waitForSend(1, 2);
+    const delivered = state === "completed" ? session.sent.slice(1) : session.steered;
+    expect(delivered).toEqual([{ text: "> Release name?\n\nRobin", mentions: [] }]);
+    expect(question()).toMatchObject({ status: "answered", answers: partial });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+  });
+
+  it("relays RPC skips once, resumes the agent and leaves unrelated question notifications unread", async () => {
+    const { h, agentId, session, question } = await start();
+    session.emit({ ...request, requestId: "rpc", mode: "blocking" });
+    session.emit({ ...request, requestId: "background", mode: "non_blocking", skipPolicy: "request" });
+    await until(() => question("background")?.status === "pending");
+    expect(h.host.repo.openPendingPreviews()[agentId]).toMatchObject({ requestId: "rpc", skipPolicy: "individual" });
+    for (const requestId of ["background", "rpc"]) {
+      const input = { agentId, requestId, answer: skip };
+      const receipt = await h.cmd("agent.answer", input, `skip-${requestId}`);
+      expect(receipt.status).toBe("accepted");
+      expect(await h.cmd("agent.answer", input, `skip-${requestId}`)).toEqual(receipt);
+      expect((await h.cmd("agent.answer", input)).error?.code).toBe("request_closed");
+      expect(question(requestId)).toMatchObject({ status: "cancelled", skipped: true, answers: null });
+      expect(h.host.repo.agent(agentId)?.state).toBe(requestId === "rpc" ? "running" : "waiting");
+    }
+    expect(session.answers).toEqual(["background", "rpc"].map((requestId) => ({ requestId, answer: skip })));
+    expect(
+      h.host.repo
+        .notifications({ unreadOnly: true })
+        .filter((n) => n.kind === "agent.question")
+        .map((n) => n.groupKey),
+    ).toEqual([`agent.question:${question()?.id}`]);
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+  });
+
+  it("rejects unsupported and implicit skips before consuming the native request", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    session.emit({ type: "question.requested", requestId: "legacy", questions: [prompt] });
+    session.emit({
+      ...request,
+      mode: "blocking",
+      requestId: "form",
+      skipPolicy: "request",
+      questions: [{ ...prompt, required: false }, name],
+    });
+    session.emit({ ...request, mode: "blocking", requestId: "rpc" });
+    await until(() => question("rpc")?.status === "pending");
+    const partial = { target: [], name: ["Robin"] };
+    const invalid: Omit<CommandInput<"agent.answer">, "agentId">[] = [
+      { requestId: "legacy", answer: skip },
+      { requestId: "form", answer: { kind: "question", answers: partial } },
+      { requestId: reply.requestId, answer: { kind: "question", answers: { target: [] } } },
+      { requestId: "rpc", answer: { kind: "question", answers: { target: [], name: [] } } },
+      { requestId: "rpc", answer: { kind: "question", answers: { name: ["Robin"] } } },
+    ];
+    for (const { requestId, answer } of invalid) {
+      expect((await h.cmd("agent.answer", { agentId, requestId, answer })).error?.code).toBe("invalid");
+      expect(question(requestId)?.status).toBe("pending");
+    }
+    expect(session.answers).toEqual([]);
+    expect(session.steered).toEqual([]);
+    const answer = { kind: "question" as const, answers: partial };
+    expect((await h.cmd("agent.answer", { agentId, requestId: "rpc", answer })).status).toBe("accepted");
+    expect(session.answers).toEqual([{ requestId: "rpc", answer }]);
+    expect(question("rpc")).toMatchObject({ status: "answered", answers: partial });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+  });
+
+  it("handles message and nonblocking questions without pausing progress or displacing a blocking RPC", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    expect(h.host.repo.agent(agentId)).toMatchObject({ state: "running", attention: null });
+    expect(h.host.repo.notifications({ unreadOnly: true })).toContainEqual(
+      expect.objectContaining({ kind: "agent.question", agentId, body: prompt.prompt, priority: "normal" }),
+    );
+    expect(h.host.runtime.openRequestKind(agentId)).toBeNull();
+    session.emit({
+      type: "question.requested",
+      requestId: "secret",
+      mode: "non_blocking",
+      questions: [{ ...name, fieldKind: "secret" }],
+    });
+    session.emit({ type: "text.done", key: "progress", text: "Working" });
+    await until(() => items(h.host, agentId).some((i) => i.kind === "agent_message" && i.text === "Working"));
+    expect(h.host.repo.agent(agentId)).toMatchObject({ state: "running", attention: null });
+    expect(h.host.repo.openPendingPreviews()[agentId]).toBeUndefined();
+    session.emit({ type: "question.requested", requestId: "blocking", questions: [prompt] });
+    await until(() => h.host.repo.agent(agentId)?.state === "waiting");
+    expect(h.host.repo.openPendingPreviews()[agentId]?.requestId).toBe("blocking");
+    expect(
+      (await h.cmd("agent.answer", { ...reply, answer: { kind: "question", answers: { target: ["Staging"] } } })).error
+        ?.code,
+    ).toBe("invalid");
+    expect(session.steered).toHaveLength(0);
+    expect(question()?.status).toBe("pending");
+    const ack = await h.cmd("agent.answer", reply, "message-answer");
+    expect(ack.status).toBe("accepted");
+    expect(await h.cmd("agent.answer", reply, "message-answer")).toEqual(ack);
+    expect((await h.cmd("agent.answer", reply)).error?.code).toBe("request_closed");
+    expect(session.steered).toEqual([{ text, mentions: [] }]);
+    expect(session.answers).toHaveLength(0);
+    expect(question()).toMatchObject({ status: "answered", answers });
+    expect(
+      h.host.repo.notifications({ unreadOnly: true }).some((n) => n.groupKey === `agent.question:${question()?.id}`),
+    ).toBe(false);
+    const secret = { kind: "question" as const, answers: { name: ["private-example"] } };
+    expect((await h.cmd("agent.answer", { agentId, requestId: "secret", answer: secret })).status).toBe("accepted");
+    expect(session.answers).toEqual([{ requestId: "secret", answer: secret }]);
+    expect(JSON.stringify(h.host.repo.items(agentId))).not.toContain("private-example");
+    expect(question("secret")?.status).toBe("answered");
+    expect(h.host.repo.agent(agentId)).toMatchObject({ state: "waiting", attention: "question" });
+    session.emit({ type: "request.cancelled", requestId: "blocking" });
+    await until(() => h.host.repo.agent(agentId)?.state === "running");
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    expect(h.host.repo.turns(agentId)).toHaveLength(1);
+  });
+
+  it("accepts a late reply through the scheduler in the same native thread after restart, once", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    expect(question()?.status).toBe("pending");
+    expect(h.host.runtime.openRequestKind(agentId)).toBeNull();
+    await h.host.close();
+    const next = setup(h.dir);
+    await next.host.executors.refresh();
+    const ack = await next.cmd("agent.answer", reply, "late-reply");
+    expect(ack.status).toBe("accepted");
+    expect(ack.result?.turnId).toBeTruthy();
+    expect(await next.cmd("agent.answer", reply, "late-reply")).toEqual(ack);
+    expect((await next.cmd("agent.answer", reply, "second-reply")).error?.code).toBe("request_closed");
+    const resumed = await next.adapter.waitForSend(1);
+    expect(resumed.resumedFrom).toEqual(session.nativeRef());
+    expect(resumed.sent).toEqual([{ text, mentions: [] }]);
+    expect(resumed.steered).toEqual([]);
+    expect(next.host.repo.turns(agentId)).toHaveLength(2);
+    expect(next.host.repo.items(agentId).find((i) => i.kind === "question")).toMatchObject({
+      status: "answered",
+      answers,
+    });
+    resumed.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !next.host.runtime.isActive(agentId));
+  });
+
+  it("does not send twice if the turn finishes while steer is being acknowledged", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    let acknowledge!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      acknowledge = resolve;
+    });
+    const steer = vi.fn(() => gate);
+    session.steer = steer;
+    const first = h.cmd("agent.answer", reply);
+    await until(() => steer.mock.calls.length === 1);
+    expect(question()?.replyPending).toBe(true);
+    expect((await h.cmd("agent.answer", { ...reply, answer: skip })).error?.code).toBe("request_closed");
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    expect((await h.cmd("agent.answer", reply)).error?.code).toBe("request_closed");
+    acknowledge();
+    expect((await first).status).toBe("accepted");
+    expect(question()).toMatchObject({ status: "answered", answers });
+    expect(h.host.repo.turns(agentId)).toHaveLength(1);
+    expect(steer).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows a corrected submission following an explicit rejection, but closes uncertain deliveries", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    const steer = vi
+      .spyOn(session, "steer")
+      .mockRejectedValueOnce(new AgentFailure("invalid_request", "Rejected"))
+      .mockRejectedValueOnce(new AgentFailure("transport_lost", "Connection closed"));
+    expect((await h.cmd("agent.answer", reply)).error?.code).toBe("invalid_request");
+    expect(question()).toMatchObject({ status: "pending", replyPending: false, answers: null });
+    const unknown = await h.cmd("agent.answer", reply, "no-ack");
+    expect(unknown.error?.code).toBe("outcome_unknown");
+    expect(await h.cmd("agent.answer", reply, "no-ack")).toEqual(unknown);
+    expect(question()).toMatchObject({ status: "expired", answers: null });
+    expect((await h.cmd("agent.answer", reply)).error?.code).toBe("request_closed");
+    expect(steer).toHaveBeenCalledTimes(2);
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+  });
+
+  it("never reopens a reply reserved before a restart even when the turn completed", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    h.host.repo.write(() => h.host.repo.saveItem({ ...question()!, replyPending: true }));
+    await h.host.close();
+    const restarted = setup(h.dir);
+    expect(restarted.host.repo.openRequests(agentId)).toEqual([]);
+    expect((await restarted.cmd("agent.answer", reply, "after-loss")).error?.code).toBe("request_closed");
+    expect(restarted.adapter.sessions).toHaveLength(0);
+  });
+
+  it("keeps independent message questions open across a late reply and steers the second one into that continuation", async () => {
+    const { h, agentId, session, question, reply } = await start();
+    session.emit({ ...request, requestId: "msg-b", questions: [name] });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    expect((await h.cmd("agent.answer", reply)).status).toBe("accepted");
+    await h.adapter.waitForSend(1, 2);
+    expect(question("msg-b")?.status).toBe("pending");
+    expect(
+      (
+        await h.cmd("agent.answer", {
+          agentId,
+          requestId: "msg-b",
+          answer: { kind: "question", answers: { name: ["Renamed"] } },
+        })
+      ).status,
+    ).toBe("accepted");
+    expect(session.steered).toEqual([{ text: "> Release name?\n\nRenamed", mentions: [] }]);
+    expect(question("msg-b")?.status).toBe("answered");
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+  });
+
+  it.each(["interrupted", "failed", "reset", "next"] as const)("closes stale messages on %s", async (end) => {
+    const { h, agentId, session, question, reply } = await start();
+    session.emit({ type: "turn.done", status: end === "reset" || end === "next" ? "completed" : end, message: null });
+    await until(() => !h.host.runtime.isActive(agentId));
+    if (end === "reset") expect((await h.cmd("agent.resetNativeSession", { agentId })).status).toBe("accepted");
+    if (end === "next") {
+      expect((await h.cmd("agent.send", { agentId, text: "New task", mentions: [], mode: "queue" })).status).toBe(
+        "accepted",
+      );
+      await h.adapter.waitForSend(1, 2);
+    }
+    expect(question()?.status).toBe("expired");
+    expect((await h.cmd("agent.answer", reply)).error?.code).toBe("request_closed");
+    expect(session.steered).toHaveLength(0);
+    expect(h.host.repo.turns(agentId)[0]?.interruptedWaitingForHuman).not.toBe(true);
+    if (end === "next") {
+      session.emit({ type: "turn.done", status: "completed", message: null });
+      await until(() => !h.host.runtime.isActive(agentId));
+    }
+  });
+});
 
 describe("native session goals", () => {
   const input = {
@@ -798,6 +1130,10 @@ describe("agent runtime", () => {
     expect(h.host.repo.agent(agentId)?.state).toBe("waiting");
     await new Promise((r) => setTimeout(r, 30));
     expect(s.answers).toEqual([]); // nothing answered automatically
+    expect(
+      (await h.cmd("agent.answer", { agentId, requestId: "req-1", answer: { kind: "question", answers: null } })).error
+        ?.code,
+    ).toBe("invalid");
     const bad = await h.cmd("agent.answer", {
       agentId,
       requestId: "req-1",

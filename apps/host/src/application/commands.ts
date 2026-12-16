@@ -42,6 +42,7 @@ import { executeAgentSwitchAccount, executeAgentSwitchExecutor } from "./agents/
 import type { Executors } from "./agents/executors.ts";
 import { executeAgentFork } from "./agents/fork.ts";
 import type { OrchestrationService } from "./agents/orchestration.ts";
+import { expireMessageQuestions, messageReplyText, resolveQuestion, sameQuestionSession } from "./agents/questions.ts";
 import { type AgentRuntime, RuntimeError } from "./agents/runtime.ts";
 import { CommandError } from "./command-error.ts";
 import type { LibraryCatalogService } from "./library/catalog.ts";
@@ -909,13 +910,44 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
       }
       return () => runtime.stop(cmd.agentId);
     }
-    case "agent.answer":
-      need(repo.agent(cmd.agentId), "Agent");
-      return async () => {
-        const res = await runtime.answer(cmd.agentId, cmd.requestId, cmd.answer);
-        ctx.notifications?.markAllRead({ agentId: cmd.agentId });
-        return res;
-      };
+    case "agent.answer": {
+      const a = need(repo.agent(cmd.agentId), "Agent");
+      const item =
+        cmd.answer.kind === "question"
+          ? repo.openRequests(a.id).find((entry) => entry.requestId === cmd.requestId)
+          : null;
+      if (item?.kind === "question" && item.mode === "message") {
+        assertInteractiveAgent(a, "Replying to messages");
+        if (a.archived) throw new CommandError("archived", "Agent is archived");
+        const resolved = resolveQuestion(item, cmd.answer);
+        if (resolved.skipped) {
+          if (item.replyPending || !sameQuestionSession(a, item))
+            throw new CommandError("request_closed", "This question is no longer available");
+          // There is no server request to settle. Close just this card, even on a completed turn.
+          repo.saveItem(resolved);
+          return null;
+        }
+        const text = messageReplyText(resolved);
+        const steer = runtime.prepareMessageReply(item, resolved, text);
+        ctx.autoResume?.onManualActivity(a.id);
+        if (steer) return steer;
+        // A completed turn has no request or steer target. Admit the reply and update the
+        // original question in the same transaction as this human's agent.answer receipt.
+        repo.saveItem(resolved);
+        const send: CommandOf<"agent.send"> = {
+          type: "agent.send",
+          commandId: cmd.commandId,
+          agentId: a.id,
+          text,
+          mentions: [],
+          mode: "steer",
+        };
+        const meta = { messageReply: true };
+        return scheduler?.admitInteractive(send, authorityId, null, meta) ?? dispatchWork(ctx, send, now(), null, meta);
+      }
+      // The item and attention listeners resolve only the notification that actually closed.
+      return () => runtime.answer(cmd.agentId, cmd.requestId, cmd.answer);
+    }
     case "agent.rename": {
       const a = need(repo.agent(cmd.agentId), "Agent");
       const cleanTitle = cmd.title.trim();
@@ -1016,6 +1048,7 @@ function apply(ctx: CommandContext, cmd: Command, now: () => number): Result | N
         repo.write(() => {
           const latest = need(repo.agent(a.id), "Agent");
           const next: Agent = { ...latest, ...nextPatch };
+          if (switchingAuth || switchingExecutor) expireMessageQuestions(repo, a.id);
           repo.saveAgent(next);
           const prevAdoption = repo.libraryAdoption(next.id);
           if (
@@ -1536,6 +1569,7 @@ function commitArchivedTargets(ctx: CommandContext, targets: readonly Agent[], a
   const { repo, runtime } = ctx;
   const archivedIds = new Set(targets.map((target) => target.id));
   for (const target of targets) {
+    expireMessageQuestions(repo, target.id);
     const nextState = isActiveAgentState(target.state) ? "interrupted" : target.state;
     repo.saveAgent({
       ...target,

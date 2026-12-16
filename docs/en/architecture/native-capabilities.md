@@ -64,9 +64,21 @@ While a structured goal is active, paused or limited, a concentric tucked Goal s
 
 The Host admits the initial objective once, binds later changes to the native thread, stamps `completedTurnId` on completion and tracks authorized native continuations without echoing duplicate prompts. Adapters refresh on resume and ignore stale reads or notifications for a different thread. Command-only integrations highlight and preserve their exact wire spelling and never infer completion from assistant prose.
 
+## Questions
+
+The Workbench shows **Skip** only when the adapter declares `skipPolicy`. A whole skip uses `agent.answer` with `kind: "question"` and `answers: null`. An older Host rejects this payload and never advertises the control. Empty optional forms still use `{}`. Codex and the retained built-in tool also support individual skips using `[]` for the chosen IDs. The Host rejects omitted required questions. Codes for permissions and withdrawals are unchanged.
+
+The Host validates question IDs, selection counts, required values and choice membership before delivery. Invalid input leaves the question open. Each concurrent request resolves independently.
+
+Codex sends `item/tool/requestUserInput` with a JSON-RPC ID. Even when `isBlocking` is false the reply uses that ID and the native question IDs. The Host never chooses an answer on timeout. Codex can withdraw the request through `serverRequest/resolved`.
+
+Models that offer `request_user_input_async` send `agentMessage.questions` without an RPC ID. The Workbench shows the ordered suggestions and accepts free text. A reply quotes each prompt beside its answer and goes to the same native thread through `turn/steer` or, after normal completion, `turn/start`. A new unrelated turn, cancellation, failure, archive, session reset or executor switch closes stale questions. Replayed child messages are read-only. Older clients can continue using `agent.answer`. Older Hosts display these questions as prose.
+
+The Codex RPC response includes every skipped ID with an empty answer list. A message reply includes only the answered prompts. Skipping an entire message closes the card without sending input or starting a turn. The [adapter mapping](../../../packages/agents/README.md#native-request-mapping) documents the cancellation responses for Claude Code, Pi, MCP and ACP.
+
 ## Plans
 
-The Host validates native question IDs, selection cardinality, required values and choice membership before delivery. Invalid input leaves the question open. Each concurrent request resolves independently. ACP compaction progress and explicit cancellation or failure produce no success event.
+ACP compaction progress and explicit cancellation or failure produce no success event.
 
 Plan updates from the Agent render as a `plan` entry. Ramulus does not write plans back into an Agent unless the Agent's protocol supports it.
 

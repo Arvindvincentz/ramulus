@@ -412,6 +412,18 @@ describe("pi adapter", () => {
     });
   });
 
+  it("skips a select without choosing the first value or aborting the turn", async () => {
+    const { fx, session, events } = await open();
+    await session.send(text("question"));
+    const q = await events.waitFor("question.requested");
+    expect(q.skipPolicy).toBe("request");
+    await session.answer(q.requestId, { kind: "question", answers: null });
+    expect(await events.waitFor("turn.done")).toMatchObject({ status: "completed" });
+    expect(fx.inbound().filter((f) => f.type === "extension_ui_response")).toEqual([
+      { type: "extension_ui_response", id: "ui-2", cancelled: true },
+    ]);
+  });
+
   it("aborts a turn waiting on an extension dialog", async () => {
     const { fx, session, events } = await open();
     await session.send(text("hang"));

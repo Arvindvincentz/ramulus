@@ -1,20 +1,24 @@
 // Shared Agent Question Dock & inline question surface (single- and multi-question stepped Q&A).
 import "./question-dock.css";
 import type { ItemOf, QuestionSpec } from "@ramulus/core";
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatUserError } from "../errors.ts";
+import { useOnlineStatus } from "../host/use-connection-state.ts";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { openExternalUrl } from "../platform-io.ts";
 import { useShell } from "../shell/context.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
 import { useUi } from "../state/ui-store.ts";
+import { Collapsible } from "../ui/Collapsible.tsx";
 import { parseOptionPresentation } from "./model/question-format.ts";
 
 export interface QuestionDockProps {
   /** Persistence key for collapse state; omit when non-collapsible. */
   target?: string | undefined;
   item: ItemOf<"question">;
+  /** Queued prompts keep their unsent input in memory while another request has priority. */
+  active?: boolean;
   /** Total pending question requests for this conversation (shows +N badge when > 1). */
   queueCount?: number | undefined;
   /** False when offline or read-only. */
@@ -23,7 +27,17 @@ export interface QuestionDockProps {
   variant?: "dock" | "inline" | undefined;
   /** Optional shell link handler for URL-type question links (falls back to openExternalUrl). */
   onLink?: ((url: string) => void) | undefined;
-  onAnswer: (item: ItemOf<"question">, answers: Record<string, string[]>) => Promise<string | null>;
+  /** Null skips the whole request. An empty object can be a valid form submission. */
+  onAnswer: (item: ItemOf<"question">, answers: Record<string, string[]> | null) => Promise<string | null>;
+}
+
+export function QuestionQueue({
+  items,
+  ...props
+}: Pick<QuestionDockProps, "target" | "canAnswer" | "onAnswer"> & { items: ItemOf<"question">[] }) {
+  return items.map((item, index) => (
+    <QuestionDock key={item.id} item={item} active={index === 0} queueCount={items.length} {...props} />
+  ));
 }
 
 function prefersReducedMotion(): boolean {
@@ -32,6 +46,17 @@ function prefersReducedMotion(): boolean {
 
 function isQuestionRequired(q: QuestionSpec): boolean {
   return q.required !== false;
+}
+
+function suggestedAnswers(item: ItemOf<"question">): Record<string, string[]> {
+  if (item.mode !== "message") return {};
+  return Object.fromEntries(
+    item.questions.flatMap((q) => {
+      const first = q.options[0];
+      // A lone suggestion may simply ask the user to fill in the field.
+      return first && q.options.length > 1 && !q.multiSelect ? [[q.id, [first.label]]] : [];
+    }),
+  );
 }
 
 function fieldPlaceholderKey(
@@ -53,30 +78,37 @@ function shortHeaderLabel(header: string | null | undefined): string | null {
 export function QuestionDock({
   target,
   item,
+  active = true,
   queueCount = 1,
-  canAnswer = true,
+  canAnswer: enabled = true,
   variant = "dock",
   onLink,
   onAnswer,
 }: QuestionDockProps) {
   const t = useT();
   const api = useShell();
+  const promptId = useId();
+  const online = useOnlineStatus();
+  const canAnswer = enabled && online && !item.replyPending;
   const collapsible = Boolean(target) && variant === "dock";
   const collapseKey = collapsible && target ? `qdock:${target}:${item.requestId}` : null;
   const collapsed = useUi((s) => (collapseKey ? !!s.open[collapseKey] : false));
 
   const questions = item.questions;
   const first = questions[0] as QuestionSpec | undefined;
+  const isMessage = item.mode === "message";
   const isMultiQuestion = questions.length > 1;
-  const isCompactPureForm = isMultiQuestion && questions.length <= 3 && questions.every((q) => q.options.length === 0);
+  const showAll =
+    isMultiQuestion && (isMessage || (questions.length <= 3 && questions.every((q) => q.options.length === 0)));
 
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [picked, setPicked] = useState(() => suggestedAnswers(item));
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set());
   const [other, setOther] = useState<Record<string, string>>({});
   const [otherActive, setOtherActive] = useState<Record<string, boolean>>({});
   const [revealedSecrets, setRevealedSecrets] = useState<Record<string, boolean>>({});
   const [stepIndex, setStepIndex] = useState(0);
   const [stepDir, setStepDir] = useState<"fwd" | "back">("fwd");
-  const [viewMode, setViewMode] = useState<"step" | "all">(() => (isCompactPureForm ? "all" : "step"));
+  const [viewMode, setViewMode] = useState<"step" | "all">(() => (showAll ? "all" : "step"));
   const [busy, setBusy] = useState(false);
   const [pendingChoice, setPendingChoice] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -84,6 +116,10 @@ export function QuestionDock({
   const autoAdvanceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const otherInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
+  const focusAfterSkip = useRef<string | null>(null);
+  const railRef = useRef<HTMLOListElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const wasCollapsed = useRef(collapsed);
 
   const cancelAutoAdvance = useCallback(() => {
     if (autoAdvanceRef.current !== null) {
@@ -98,25 +134,21 @@ export function QuestionDock({
     if (prevRequestIdRef.current !== item.requestId) {
       prevRequestIdRef.current = item.requestId;
       cancelAutoAdvance();
-      setPicked({});
+      setPicked(suggestedAnswers(item));
+      setSkipped(new Set());
       setOther({});
       setOtherActive({});
       setRevealedSecrets({});
       setStepIndex(0);
       setStepDir("fwd");
-      setViewMode(isCompactPureForm ? "all" : "step");
+      setViewMode(showAll ? "all" : "step");
       setBusy(false);
       setPendingChoice(null);
       setErr(null);
     }
-  }, [cancelAutoAdvance, isCompactPureForm, item.requestId]);
+  }, [cancelAutoAdvance, showAll, item]);
 
   useEffect(() => cancelAutoAdvance, [cancelAutoAdvance]);
-
-  const toggleCollapse = () => {
-    if (!collapseKey) return;
-    api.ui.getState().set((s) => ({ open: { ...s.open, [collapseKey]: !collapsed } }));
-  };
 
   // Hoist identical repeated headers (e.g. legacy "Antigravity" or shared MCP server name) once into the top eyebrow.
   const { sharedHeader, singleHeader } = useMemo(() => {
@@ -149,29 +181,31 @@ export function QuestionDock({
       otherState: Record<string, string> = other,
       otherActiveState: Record<string, boolean> = otherActive,
     ): boolean => {
+      if (skipped.has(q.id)) return false;
       const txt = otherState[q.id]?.trim() ?? "";
       if (q.options.length === 0) return txt.length > 0;
       const sel = pickedState[q.id] ?? [];
       if (q.multiSelect) return sel.length > 0 || txt.length > 0;
       return sel.length > 0 || (Boolean(otherActiveState[q.id]) && txt.length > 0);
     },
-    [other, otherActive, picked],
+    [other, otherActive, picked, skipped],
   );
 
   const answeredFlags = useMemo(() => questions.map((q) => isAnswered(q)), [isAnswered, questions]);
   const answeredCount = answeredFlags.filter(Boolean).length;
-  const requiredQuestions = useMemo(() => questions.filter(isQuestionRequired), [questions]);
+  const allSkipped = skipped.size > 0 && skipped.size === questions.length;
   const missingRequiredIndex = useMemo(
-    () => questions.findIndex((q, i) => isQuestionRequired(q) && !answeredFlags[i]),
-    [answeredFlags, questions],
+    () => questions.findIndex((q, i) => isQuestionRequired(q) && !answeredFlags[i] && !skipped.has(q.id)),
+    [answeredFlags, questions, skipped],
   );
   const missingRequiredCount = useMemo(
-    () => questions.filter((q, i) => isQuestionRequired(q) && !answeredFlags[i]).length,
-    [answeredFlags, questions],
+    () => questions.filter((q, i) => isQuestionRequired(q) && !answeredFlags[i] && !skipped.has(q.id)).length,
+    [answeredFlags, questions, skipped],
   );
-  const complete = requiredQuestions.length > 0 ? missingRequiredCount === 0 : answeredCount > 0;
+  const complete = allSkipped || (missingRequiredCount === 0 && answeredCount > 0);
 
-  const single = questions.length === 1 && !first?.multiSelect;
+  // A preselected suggestion is a draft. Only an explicit submission may send it.
+  const single = questions.length === 1 && !first?.multiSelect && !(isMessage && first?.options.length);
   const safeStepIndex = Math.min(stepIndex, Math.max(0, questions.length - 1));
   const activeQuestion = questions[safeStepIndex];
 
@@ -194,19 +228,44 @@ export function QuestionDock({
     ): number => {
       for (let i = fromIdx + 1; i < questions.length; i++) {
         const q = questions[i];
-        if (q && !isAnswered(q, nextPicked, nextOther, nextOtherActive)) return i;
+        if (q && !skipped.has(q.id) && !isAnswered(q, nextPicked, nextOther, nextOtherActive)) return i;
       }
       for (let i = 0; i < fromIdx; i++) {
         const q = questions[i];
-        if (q && !isAnswered(q, nextPicked, nextOther, nextOtherActive)) return i;
+        if (q && !skipped.has(q.id) && !isAnswered(q, nextPicked, nextOther, nextOtherActive)) return i;
       }
       return -1;
     },
-    [isAnswered, questions],
+    [isAnswered, questions, skipped],
   );
 
+  useEffect(() => {
+    const id = focusAfterSkip.current;
+    focusAfterSkip.current = null;
+    if (active && id && id === activeQuestion?.id) {
+      sectionRefs.current[id]?.querySelector<HTMLElement>("[data-qdock-focus]")?.focus({ preventScroll: true });
+    }
+  }, [active, activeQuestion]);
+
+  const toggleSkipped = (q: QuestionSpec, index: number, byKeyboard: boolean) => {
+    cancelAutoAdvance();
+    setErr(null);
+    const next = new Set(skipped);
+    if (!next.delete(q.id)) {
+      next.add(q.id);
+      if (viewMode === "step") {
+        const nextIndex = findNextUnanswered(index, picked, other, otherActive);
+        if (nextIndex !== -1) {
+          if (byKeyboard) focusAfterSkip.current = questions[nextIndex]?.id ?? null;
+          jumpToStep(nextIndex);
+        }
+      }
+    }
+    setSkipped(next);
+  };
+
   const submit = useCallback(
-    async (answers: Record<string, string[]>, choiceKey = "__submit__") => {
+    async (answers: Record<string, string[]> | null, choiceKey = "__submit__") => {
       if (busy || !canAnswer) return;
       cancelAutoAdvance();
       setBusy(true);
@@ -225,9 +284,14 @@ export function QuestionDock({
     [busy, canAnswer, cancelAutoAdvance, item, onAnswer, t],
   );
 
-  const collect = useCallback((): Record<string, string[]> => {
+  const collect = useCallback((): Record<string, string[]> | null => {
+    if (allSkipped) return null;
     const out: Record<string, string[]> = {};
     for (const q of questions) {
+      if (skipped.has(q.id)) {
+        out[q.id] = [];
+        continue;
+      }
       const txt = other[q.id]?.trim() ?? "";
       if (q.options.length === 0) {
         if (txt) out[q.id] = [txt];
@@ -249,7 +313,7 @@ export function QuestionDock({
       }
     }
     return out;
-  }, [other, otherActive, picked, questions]);
+  }, [allSkipped, other, otherActive, picked, questions, skipped]);
 
   const handleSelectOption = useCallback(
     (q: QuestionSpec, qIndex: number, optLabel: string) => {
@@ -323,7 +387,7 @@ export function QuestionDock({
 
   const handleDockKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
-      if (busy || !canAnswer) return;
+      if (e.defaultPrevented || busy || !canAnswer) return;
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       // Cmd/Ctrl + Enter submits from anywhere inside the dock when ready.
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !single && complete) {
@@ -338,7 +402,7 @@ export function QuestionDock({
       // Number keys 1–9 pick an option on the active visible question in single or stepped mode.
       const focusedQ = !isMultiQuestion ? first : viewMode === "step" ? activeQuestion : undefined;
       const focusedQIdx = !isMultiQuestion ? 0 : safeStepIndex;
-      if (focusedQ && !e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+      if (focusedQ && !skipped.has(focusedQ.id) && !e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         const opt = focusedQ.options[idx];
         if (opt) {
@@ -370,12 +434,58 @@ export function QuestionDock({
       questions.length,
       safeStepIndex,
       single,
+      skipped,
       submit,
       viewMode,
     ],
   );
 
-  if (!first) return null;
+  // Moving by keyboard or automatic advance should keep the active step in a narrow rail.
+  useEffect(() => {
+    const rail = railRef.current;
+    const current = rail?.children[safeStepIndex] as HTMLElement | undefined;
+    if (!active || collapsed || viewMode !== "step" || !rail || !current || rail.scrollWidth <= rail.clientWidth)
+      return;
+    const bounds = rail.getBoundingClientRect();
+    const step = current.getBoundingClientRect();
+    if (step.left < bounds.left || step.right > bounds.right) {
+      current.scrollIntoView?.({
+        block: "nearest",
+        inline: "nearest",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      });
+    }
+  }, [active, collapsed, safeStepIndex, viewMode]);
+
+  useEffect(() => {
+    const reopening = wasCollapsed.current && !collapsed;
+    wasCollapsed.current = collapsed;
+    if (active && reopening) dockRef.current?.querySelector<HTMLElement>("[data-qdock-focus]")?.focus();
+  }, [active, collapsed]);
+
+  if (!active || !first) return null;
+
+  const stepped = isMultiQuestion && viewMode === "step";
+  const focusIndex = stepped
+    ? safeStepIndex
+    : missingRequiredIndex >= 0
+      ? missingRequiredIndex
+      : questions.findIndex((q) => !skipped.has(q.id));
+
+  const toggleCollapse = () => {
+    if (!collapseKey) return;
+    cancelAutoAdvance();
+    if (
+      !collapsed &&
+      stepped &&
+      activeQuestion &&
+      missingRequiredIndex >= 0 &&
+      (answeredFlags[safeStepIndex] || skipped.has(activeQuestion.id))
+    ) {
+      jumpToStep(missingRequiredIndex);
+    }
+    api.ui.getState().set((s) => ({ open: { ...s.open, [collapseKey]: !collapsed } }));
+  };
 
   if (collapsed) {
     return (
@@ -384,27 +494,48 @@ export function QuestionDock({
           <span className="qdock-mark" aria-hidden="true">
             <Icon name="comment" cls="xs" />
           </span>
-          <span className="qdock-bar-prompt ell">{first.prompt}</span>
+          <span className="qdock-bar-prompt ell">{questions[focusIndex]?.prompt ?? first.prompt}</span>
           {isMultiQuestion ? (
-            <span className="qdock-pill num" data-ready={complete ? "true" : undefined}>
-              {answeredCount > 0
+            <span className="qdock-position num">
+              {answeredCount > 0 && (!isMessage || skipped.size > 0)
                 ? t("question.answeredProgress", { done: answeredCount, total: questions.length })
                 : t("question.count", { n: questions.length })}
             </span>
           ) : null}
-          <span className="qdock-expand">
-            <span>{t("question.expand")}</span>
-            <Icon name="chev" cls="xs" />
-          </span>
+          <span className="sr-only">{t("question.expand")}</span>
+          <Icon name="down" cls="xs qdock-expand" />
         </button>
       </div>
     );
   }
 
-  const eyebrowText = sharedHeader ?? singleHeader ?? t("question.title");
+  const compactTitle =
+    !isMultiQuestion &&
+    queueCount === 1 &&
+    first.prompt.length <= 48 &&
+    (!singleHeader || singleHeader === first.prompt);
+  const header = sharedHeader ?? singleHeader ?? (queueCount === 1 ? t("question.title") : null);
+  const canSkipOne = isMultiQuestion && item.skipPolicy === "individual";
+  const skipRequest =
+    item.skipPolicy && !allSkipped ? (
+      <button
+        type="button"
+        className="qdock-skip"
+        disabled={busy || !canAnswer}
+        aria-label={t("question.skip")}
+        aria-description={isMultiQuestion ? t("question.skipAll") : undefined}
+        aria-busy={(busy && pendingChoice === "__skip__") || undefined}
+        onClick={() => void submit(null, "__skip__")}
+      >
+        {busy && pendingChoice === "__skip__" ? <span className="spin" /> : null}
+        {t("question.skip")}
+      </button>
+    ) : null;
+  const viewToggleLabel = viewMode === "step" ? t("question.viewAll") : t("question.viewStep");
   const submitShortcut = isMacPlatform() ? "⌘↵" : "Ctrl↵";
 
   const renderQuestionBlock = (q: QuestionSpec, qIndex: number, showNumberBadge: boolean, showKeyHints: boolean) => {
+    const isSkipped = skipped.has(q.id);
     const qPicked = picked[q.id] ?? [];
     const qOther = other[q.id] ?? "";
     const qOtherTrimmed = qOther.trim();
@@ -449,36 +580,276 @@ export function QuestionDock({
       }
     };
 
+    const answerField =
+      q.options.length > 0 ? (
+        (() => {
+          const optionCards = q.options.map((o, oi) => {
+            const selected = qPicked.includes(o.label);
+            const choiceKey = `${q.id}:${o.label}`;
+            const isPendingThis = busy && pendingChoice === choiceKey;
+            const presented = parseOptionPresentation(q, o, t);
+            const isFocusTarget = qIndex === focusIndex && oi === 0;
+            const checked = selected || isPendingThis;
+            const inner = (
+              <>
+                <span className={`qdock-ind ${q.multiSelect ? "check" : "radio"}`} aria-hidden="true">
+                  {q.multiSelect && checked ? <Icon name="check" cls="xs" /> : null}
+                </span>
+                <span className="qdock-opt-body">
+                  <span className="qdock-opt-title">
+                    <span className="qdock-opt-label">{presented.label}</span>
+                    {presented.recommended ? <span className="qdock-rec">{t("question.recommended")}</span> : null}
+                  </span>
+                  {presented.description ? <span className="qdock-opt-desc">{presented.description}</span> : null}
+                </span>
+                <span className="qdock-opt-trail" aria-hidden="true">
+                  {isPendingThis ? (
+                    <span className="spin" />
+                  ) : showKeyHints && oi < 9 ? (
+                    <span className="qdock-key num">{oi + 1}</span>
+                  ) : null}
+                </span>
+              </>
+            );
+            if (q.multiSelect) {
+              return (
+                // biome-ignore lint/a11y/useSemanticElements: concentric visual multi-select choice card with description and key hint
+                <button
+                  key={o.label}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  aria-busy={isPendingThis || undefined}
+                  data-selected={checked ? "true" : undefined}
+                  data-qdock-focus={isFocusTarget ? "true" : undefined}
+                  className="qdock-opt"
+                  disabled={busy || !canAnswer}
+                  onClick={() => handleSelectOption(q, qIndex, o.label)}
+                >
+                  {inner}
+                </button>
+              );
+            }
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: concentric visual single-select choice card with description and key hint
+              <button
+                key={o.label}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                aria-busy={isPendingThis || undefined}
+                data-selected={checked ? "true" : undefined}
+                data-instant={single ? "true" : undefined}
+                data-qdock-focus={isFocusTarget ? "true" : undefined}
+                className="qdock-opt"
+                disabled={busy || !canAnswer}
+                onClick={() => handleSelectOption(q, qIndex, o.label)}
+              >
+                {inner}
+              </button>
+            );
+          });
+          const otherRow = q.allowOther ? (
+            <div
+              className="qdock-other"
+              data-selected={qOtherSelected ? "true" : undefined}
+              data-disabled={busy || !canAnswer ? "true" : undefined}
+            >
+              <button
+                type="button"
+                className="qdock-other-lead"
+                tabIndex={-1}
+                aria-hidden="true"
+                disabled={busy || !canAnswer}
+                onClick={() => otherInputRefs.current[q.id]?.focus()}
+              >
+                <span className={`qdock-ind ${q.multiSelect ? "check" : "radio"}`}>
+                  {q.multiSelect && qOtherSelected ? <Icon name="check" cls="xs" /> : null}
+                </span>
+              </button>
+              <input
+                ref={(el) => {
+                  otherInputRefs.current[q.id] = el;
+                }}
+                type={inputType}
+                inputMode={isNumber ? "decimal" : undefined}
+                className="qdock-other-input"
+                placeholder={placeholder}
+                aria-label={placeholder}
+                value={qOther}
+                disabled={busy || !canAnswer}
+                onFocus={() => handleOtherFocus(q)}
+                onChange={(e) => handleOtherChange(q, e.target.value)}
+                onKeyDown={handleInputKeyDown}
+              />
+              {qOther.length > 0 && !busy ? (
+                <button
+                  type="button"
+                  className="ibtn xs qdock-clear"
+                  aria-label={t("question.clear")}
+                  onClick={() => handleOtherChange(q, "")}
+                >
+                  <Icon name="x" cls="xs" />
+                </button>
+              ) : null}
+              {single ? (
+                <button
+                  type="button"
+                  className={`qdock-inline-send${qOtherTrimmed ? " is-ready" : ""}`}
+                  disabled={busy || !canAnswer || !qOtherTrimmed}
+                  aria-busy={(busy && pendingChoice === `other:${q.id}`) || undefined}
+                  aria-label={t("question.answer")}
+                  onClick={() => void submit({ [q.id]: [qOtherTrimmed] }, `other:${q.id}`)}
+                >
+                  {busy && pendingChoice === `other:${q.id}` ? <span className="spin" /> : <Icon name="up" cls="xs" />}
+                </button>
+              ) : null}
+            </div>
+          ) : null;
+
+          if (q.multiSelect) {
+            return (
+              <fieldset className="qdock-opts" aria-label={q.prompt}>
+                {optionCards}
+                {otherRow}
+              </fieldset>
+            );
+          }
+          return (
+            <div
+              className="qdock-opts"
+              role="radiogroup"
+              aria-label={q.prompt}
+              data-compact={
+                (q.options.length === 2 && q.options.every((o) => !o.description && o.label.length <= 12)) || undefined
+              }
+              data-paired={
+                q.options.length === 2 &&
+                q.options.every((o) => o.label.length <= 32) &&
+                (isMessage ||
+                  (isMultiQuestion &&
+                    item.skipPolicy === "individual" &&
+                    q.options.every((o) => (o.description?.length ?? 0) <= 48)))
+                  ? "true"
+                  : undefined
+              }
+            >
+              {optionCards}
+              {otherRow}
+            </div>
+          );
+        })()
+      ) : (
+        <div className="qdock-field" data-disabled={busy || !canAnswer ? "true" : undefined}>
+          <input
+            ref={(el) => {
+              otherInputRefs.current[q.id] = el;
+            }}
+            type={inputType}
+            inputMode={isNumber ? "decimal" : undefined}
+            className="qdock-field-input"
+            placeholder={placeholder}
+            aria-label={q.prompt}
+            data-qdock-focus={qIndex === focusIndex ? "true" : undefined}
+            value={qOther}
+            disabled={busy || !canAnswer}
+            onChange={(e) => handleOtherChange(q, e.target.value)}
+            onKeyDown={handleInputKeyDown}
+          />
+          {isSecret ? (
+            <button
+              type="button"
+              className="ibtn xs qdock-secret-toggle"
+              aria-label={secretRevealed ? t("question.hideSecret") : t("question.showSecret")}
+              data-tip={secretRevealed ? t("question.hideSecret") : t("question.showSecret")}
+              onClick={() => setRevealedSecrets((prev) => ({ ...prev, [q.id]: !secretRevealed }))}
+            >
+              <Icon name={secretRevealed ? "unlock" : "lock"} cls="xs" />
+            </button>
+          ) : null}
+          {qOther.length > 0 && !busy ? (
+            <button
+              type="button"
+              className="ibtn xs qdock-clear"
+              aria-label={t("question.clear")}
+              onClick={() => handleOtherChange(q, "")}
+            >
+              <Icon name="x" cls="xs" />
+            </button>
+          ) : null}
+          {single ? (
+            <button
+              type="button"
+              className={`qdock-inline-send${qOtherTrimmed ? " is-ready" : ""}`}
+              disabled={busy || !canAnswer || !qOtherTrimmed}
+              aria-busy={(busy && pendingChoice === `other:${q.id}`) || undefined}
+              aria-label={t("question.answer")}
+              onClick={() => void submit({ [q.id]: [qOtherTrimmed] }, `other:${q.id}`)}
+            >
+              {busy && pendingChoice === `other:${q.id}` ? <span className="spin" /> : <Icon name="up" cls="xs" />}
+            </button>
+          ) : null}
+        </div>
+      );
+
     return (
       <section
         className="qdock-section"
         key={q.id}
+        data-skipped={isSkipped || undefined}
         ref={(el) => {
           sectionRefs.current[q.id] = el;
         }}
       >
-        <div className="qdock-qhead">
-          <div className="qdock-qtitle-row">
-            {showNumberBadge ? (
-              <span className="qdock-qnum num" data-done={answeredFlags[qIndex] ? "true" : undefined}>
-                {answeredFlags[qIndex] ? <Icon name="check" cls="xs" /> : qIndex + 1}
-              </span>
+        {!compactTitle || q.multiSelect || q.description ? (
+          <div className="qdock-qhead">
+            {!compactTitle ? (
+              <div className="qdock-qtitle-row">
+                {showNumberBadge ? (
+                  <span className="qdock-qnum num" aria-hidden="true">
+                    {qIndex + 1}
+                  </span>
+                ) : null}
+                <h4 className="qdock-prompt" id={`${promptId}-${qIndex}`}>
+                  {q.prompt}
+                </h4>
+                {canSkipOne ? (
+                  <button
+                    type="button"
+                    className="qdock-skip-one"
+                    disabled={busy || !canAnswer}
+                    aria-label={isSkipped ? t("question.undoSkip") : t("question.skipOne")}
+                    aria-describedby={`${promptId}-${qIndex}`}
+                    data-qdock-focus={isSkipped && (stepped || (allSkipped && qIndex === 0)) ? "true" : undefined}
+                    data-tip={isSkipped ? undefined : t("question.skip")}
+                    onClick={(event) => toggleSkipped(q, qIndex, event.detail === 0)}
+                  >
+                    {isSkipped ? (
+                      <>
+                        <Icon name="undo" cls="xs" />
+                        {t("question.undoSkip")}
+                      </>
+                    ) : (
+                      <Icon name="minus" cls="xs" />
+                    )}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
-            <h4 className="qdock-prompt">{q.prompt}</h4>
+            {!isSkipped && (perQuestionHeader || q.multiSelect || (hasMixedRequired && q.required === false)) ? (
+              <div className="qdock-tags">
+                {perQuestionHeader ? <span className="qdock-tag">{perQuestionHeader}</span> : null}
+                {q.multiSelect ? <span className="qdock-tag is-accent">{t("question.multiSelect")}</span> : null}
+                {hasMixedRequired && q.required === false ? (
+                  <span className="qdock-tag">{t("question.optional")}</span>
+                ) : null}
+              </div>
+            ) : null}
+            {!isSkipped && q.description ? <p className="qdock-desc">{q.description}</p> : null}
           </div>
-          {perQuestionHeader || q.multiSelect || (hasMixedRequired && q.required === false) ? (
-            <div className="qdock-tags">
-              {perQuestionHeader ? <span className="qdock-tag">{perQuestionHeader}</span> : null}
-              {q.multiSelect ? <span className="qdock-tag is-accent">{t("question.multiSelect")}</span> : null}
-              {hasMixedRequired && q.required === false ? (
-                <span className="qdock-tag">{t("question.optional")}</span>
-              ) : null}
-            </div>
-          ) : null}
-          {q.description ? <p className="qdock-desc">{q.description}</p> : null}
-        </div>
+        ) : null}
 
-        {q.fieldKind === "url" && q.url ? (
+        {!isSkipped && q.fieldKind === "url" && q.url ? (
           <a
             className="qdock-url"
             href={q.url}
@@ -500,299 +871,140 @@ export function QuestionDock({
           </a>
         ) : null}
 
-        {q.options.length > 0 ? (
-          (() => {
-            const optionCards = q.options.map((o, oi) => {
-              const selected = qPicked.includes(o.label);
-              const choiceKey = `${q.id}:${o.label}`;
-              const isPendingThis = busy && pendingChoice === choiceKey;
-              const presented = parseOptionPresentation(q, o, t);
-              const isFocusTarget = qIndex === (viewMode === "step" ? safeStepIndex : 0) && oi === 0;
-              const checked = selected || isPendingThis;
-              const inner = (
-                <>
-                  <span className={`qdock-ind ${q.multiSelect ? "check" : "radio"}`} aria-hidden="true">
-                    {q.multiSelect && checked ? <Icon name="check" cls="xs" /> : null}
-                  </span>
-                  <span className="qdock-opt-body">
-                    <span className="qdock-opt-title">
-                      <span className="qdock-opt-label">{presented.label}</span>
-                      {presented.recommended ? <span className="qdock-rec">{t("question.recommended")}</span> : null}
-                    </span>
-                    {presented.description ? <span className="qdock-opt-desc">{presented.description}</span> : null}
-                  </span>
-                  <span className="qdock-opt-trail" aria-hidden="true">
-                    {isPendingThis ? (
-                      <span className="spin" />
-                    ) : showKeyHints && oi < 9 ? (
-                      <span className="qdock-key num">{oi + 1}</span>
-                    ) : null}
-                  </span>
-                </>
-              );
-              if (q.multiSelect) {
-                return (
-                  // biome-ignore lint/a11y/useSemanticElements: concentric visual multi-select choice card with description and key hint
-                  <button
-                    key={o.label}
-                    type="button"
-                    role="checkbox"
-                    aria-checked={checked}
-                    aria-busy={isPendingThis || undefined}
-                    data-selected={checked ? "true" : undefined}
-                    data-qdock-focus={isFocusTarget ? "true" : undefined}
-                    className="qdock-opt"
-                    disabled={busy || !canAnswer}
-                    onClick={() => handleSelectOption(q, qIndex, o.label)}
-                  >
-                    {inner}
-                  </button>
-                );
-              }
-              return (
-                // biome-ignore lint/a11y/useSemanticElements: concentric visual single-select choice card with description and key hint
-                <button
-                  key={o.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={checked}
-                  aria-busy={isPendingThis || undefined}
-                  data-selected={checked ? "true" : undefined}
-                  data-instant={single ? "true" : undefined}
-                  data-qdock-focus={isFocusTarget ? "true" : undefined}
-                  className="qdock-opt"
-                  disabled={busy || !canAnswer}
-                  onClick={() => handleSelectOption(q, qIndex, o.label)}
-                >
-                  {inner}
-                </button>
-              );
-            });
-            const otherRow = q.allowOther ? (
-              <div
-                className="qdock-other"
-                data-selected={qOtherSelected ? "true" : undefined}
-                data-disabled={busy || !canAnswer ? "true" : undefined}
-              >
-                <button
-                  type="button"
-                  className="qdock-other-lead"
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  disabled={busy || !canAnswer}
-                  onClick={() => otherInputRefs.current[q.id]?.focus()}
-                >
-                  <span className={`qdock-ind ${q.multiSelect ? "check" : "radio"}`}>
-                    {q.multiSelect && qOtherSelected ? <Icon name="check" cls="xs" /> : null}
-                  </span>
-                </button>
-                <input
-                  ref={(el) => {
-                    otherInputRefs.current[q.id] = el;
-                  }}
-                  type={inputType}
-                  inputMode={isNumber ? "decimal" : undefined}
-                  className="qdock-other-input"
-                  placeholder={placeholder}
-                  aria-label={placeholder}
-                  value={qOther}
-                  disabled={busy || !canAnswer}
-                  onFocus={() => handleOtherFocus(q)}
-                  onChange={(e) => handleOtherChange(q, e.target.value)}
-                  onKeyDown={handleInputKeyDown}
-                />
-                {qOther.length > 0 && !busy ? (
-                  <button
-                    type="button"
-                    className="ibtn xs qdock-clear"
-                    aria-label={t("question.clear")}
-                    onClick={() => handleOtherChange(q, "")}
-                  >
-                    <Icon name="x" cls="xs" />
-                  </button>
-                ) : null}
-                {single ? (
-                  <button
-                    type="button"
-                    className={`qdock-inline-send${qOtherTrimmed ? " is-ready" : ""}`}
-                    disabled={busy || !canAnswer || !qOtherTrimmed}
-                    aria-busy={(busy && pendingChoice === `other:${q.id}`) || undefined}
-                    aria-label={t("question.answer")}
-                    onClick={() => void submit({ [q.id]: [qOtherTrimmed] }, `other:${q.id}`)}
-                  >
-                    {busy && pendingChoice === `other:${q.id}` ? (
-                      <span className="spin" />
-                    ) : (
-                      <Icon name="up" cls="xs" />
-                    )}
-                  </button>
-                ) : null}
-              </div>
-            ) : null;
-
-            if (q.multiSelect) {
-              return (
-                <fieldset className="qdock-opts" aria-label={q.prompt}>
-                  {optionCards}
-                  {otherRow}
-                </fieldset>
-              );
-            }
-            return (
-              <div className="qdock-opts" role="radiogroup" aria-label={q.prompt}>
-                {optionCards}
-                {otherRow}
-              </div>
-            );
-          })()
-        ) : (
-          <div className="qdock-field" data-disabled={busy || !canAnswer ? "true" : undefined}>
-            <input
-              ref={(el) => {
-                otherInputRefs.current[q.id] = el;
-              }}
-              type={inputType}
-              inputMode={isNumber ? "decimal" : undefined}
-              className="qdock-field-input"
-              placeholder={placeholder}
-              aria-label={q.prompt}
-              data-qdock-focus={qIndex === (viewMode === "step" ? safeStepIndex : 0) ? "true" : undefined}
-              value={qOther}
-              disabled={busy || !canAnswer}
-              onChange={(e) => handleOtherChange(q, e.target.value)}
-              onKeyDown={handleInputKeyDown}
-            />
-            {isSecret ? (
-              <button
-                type="button"
-                className="ibtn xs qdock-secret-toggle"
-                aria-label={secretRevealed ? t("question.hideSecret") : t("question.showSecret")}
-                data-tip={secretRevealed ? t("question.hideSecret") : t("question.showSecret")}
-                onClick={() => setRevealedSecrets((prev) => ({ ...prev, [q.id]: !secretRevealed }))}
-              >
-                <Icon name={secretRevealed ? "unlock" : "lock"} cls="xs" />
-              </button>
-            ) : null}
-            {qOther.length > 0 && !busy ? (
-              <button
-                type="button"
-                className="ibtn xs qdock-clear"
-                aria-label={t("question.clear")}
-                onClick={() => handleOtherChange(q, "")}
-              >
-                <Icon name="x" cls="xs" />
-              </button>
-            ) : null}
-            {single ? (
-              <button
-                type="button"
-                className={`qdock-inline-send${qOtherTrimmed ? " is-ready" : ""}`}
-                disabled={busy || !canAnswer || !qOtherTrimmed}
-                aria-busy={(busy && pendingChoice === `other:${q.id}`) || undefined}
-                aria-label={t("question.answer")}
-                onClick={() => void submit({ [q.id]: [qOtherTrimmed] }, `other:${q.id}`)}
-              >
-                {busy && pendingChoice === `other:${q.id}` ? <span className="spin" /> : <Icon name="up" cls="xs" />}
-              </button>
-            ) : null}
-          </div>
+        {canSkipOne && viewMode === "all" ? (
+          <Collapsible open={!isSkipped} className="qdock-answer">
+            {answerField}
+          </Collapsible>
+        ) : isSkipped ? null : (
+          answerField
         )}
       </section>
     );
   };
 
-  const progressPct = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0;
+  const controls = (
+    <div className="qdock-controls">
+      {single ? skipRequest : null}
+      {isMultiQuestion ? (
+        <button
+          type="button"
+          className="ibtn sm qdock-mode-btn"
+          data-tip={viewToggleLabel}
+          aria-label={viewToggleLabel}
+          onClick={() => {
+            cancelAutoAdvance();
+            setViewMode((m) => (m === "step" ? "all" : "step"));
+          }}
+        >
+          <Icon name={stepped ? "list" : "panels"} cls="sm" />
+        </button>
+      ) : null}
+      {collapsible ? (
+        <button
+          type="button"
+          className="ibtn sm qdock-collapse-btn"
+          data-tip={t("question.collapse")}
+          aria-label={t("question.collapse")}
+          onClick={toggleCollapse}
+        >
+          <Icon name="down" cls="xs" />
+        </button>
+      ) : null}
+    </div>
+  );
+
+  const rail = stepped ? (
+    <ol ref={railRef} className="qdock-rail" aria-label={t("question.title")}>
+      {questions.map((q, idx) => {
+        const active = idx === safeStepIndex;
+        const done = answeredFlags[idx];
+        const topic = q.header?.trim() && q.header.trim() !== sharedHeader ? shortHeaderLabel(q.header) : null;
+        return (
+          <li key={q.id} data-active={active ? "true" : undefined} data-done={done ? "true" : undefined}>
+            <button
+              type="button"
+              aria-current={active ? "step" : undefined}
+              aria-label={`${t("question.stepLabel", { n: idx + 1 })}: ${q.prompt}${skipped.has(q.id) ? ` · ${t("question.skipped")}` : ""}`}
+              title={q.prompt}
+              disabled={busy}
+              onClick={() => jumpToStep(idx)}
+            >
+              {topic || skipped.has(q.id) || done ? (
+                <span className="qdock-rail-num num" aria-hidden="true">
+                  {skipped.has(q.id) ? <Icon name="minus" cls="xs" /> : done ? <Icon name="check" cls="xs" /> : idx + 1}
+                </span>
+              ) : null}
+              <span className="qdock-rail-lbl ell">{topic ?? t("question.stepLabel", { n: idx + 1 })}</span>
+            </button>
+          </li>
+        );
+      })}
+    </ol>
+  ) : null;
 
   return (
     /* biome-ignore lint/a11y/noStaticElementInteractions: scoped keyboard navigation (1-9, arrow step, Cmd/Ctrl+Enter submit) within QuestionDock */
     <div
       key="expanded"
+      ref={dockRef}
       className="qdock"
       data-variant={variant}
+      data-mode={item.mode}
       data-multi={isMultiQuestion ? "true" : undefined}
-      data-ready={isMultiQuestion && complete ? "true" : undefined}
       onKeyDown={handleDockKeyDown}
     >
-      {isMultiQuestion ? (
-        <div className="qdock-progress" aria-hidden="true">
-          <span
-            className="qdock-progress-fill"
-            data-ready={complete ? "true" : undefined}
-            style={{ width: `${Math.max(answeredCount > 0 ? 8 : 0, progressPct)}%` }}
-          />
+      {!isMultiQuestion || sharedHeader || queueCount > 1 ? (
+        <div className="qdock-top">
+          {compactTitle ? (
+            <h4 className="qdock-prompt">{first.prompt}</h4>
+          ) : (
+            <>
+              <span className="qdock-mark" aria-hidden="true">
+                <Icon name="comment" cls="xs" />
+              </span>
+              {header ? <span className="qdock-eyebrow ell">{header}</span> : null}
+              {stepped ? (
+                <span className="qdock-position num">
+                  {safeStepIndex + 1} / {questions.length}
+                </span>
+              ) : null}
+            </>
+          )}
+          {queueCount > 1 ? (
+            <span className="qdock-pill is-queue num">{t("question.queuedMore", { n: queueCount - 1 })}</span>
+          ) : null}
+          {!isMultiQuestion ? controls : null}
         </div>
       ) : null}
 
-      <div className="qdock-top">
-        <span className="qdock-mark" aria-hidden="true">
-          <Icon name="comment" cls="xs" />
-        </span>
-        <span className="qdock-eyebrow ell">{eyebrowText}</span>
-        {isMultiQuestion ? (
-          <span className="qdock-pill num" data-ready={complete ? "true" : undefined}>
-            {viewMode === "step"
-              ? `${safeStepIndex + 1} / ${questions.length}`
-              : t("question.answeredProgress", { done: answeredCount, total: questions.length })}
-          </span>
-        ) : null}
-        {queueCount > 1 ? (
-          <span className="qdock-pill is-queue num">{t("question.queuedMore", { n: queueCount - 1 })}</span>
-        ) : null}
-        <div className="qdock-top-acts">
-          {isMultiQuestion ? (
-            <button
-              type="button"
-              className="qdock-mode-btn"
-              aria-pressed={viewMode === "all"}
-              data-tip={viewMode === "step" ? t("question.viewAll") : t("question.viewStep")}
-              onClick={() => {
-                cancelAutoAdvance();
-                setViewMode((m) => (m === "step" ? "all" : "step"));
-              }}
-            >
-              <Icon name={viewMode === "step" ? "panels" : "frame"} cls="xs" />
-              <span>{viewMode === "step" ? t("question.viewAll") : t("question.viewStep")}</span>
-            </button>
-          ) : null}
-          {collapsible ? (
-            <button
-              type="button"
-              className="ibtn xs qdock-collapse-btn"
-              data-tip={t("question.collapse")}
-              aria-label={t("question.collapse")}
-              onClick={toggleCollapse}
-            >
-              <Icon name="down" cls="xs" />
-            </button>
+      {stepped ? (
+        <div className="qdock-navigation">
+          {rail}
+          {questions.length > 3 ? (
+            <div className="qdock-stepper">
+              <button
+                type="button"
+                className="qdock-step-btn"
+                disabled={busy || safeStepIndex === 0}
+                aria-label={t("question.prev")}
+                data-tip={t("question.prev")}
+                onClick={() => jumpToStep(safeStepIndex - 1)}
+              >
+                <Icon name="left" cls="xs" />
+              </button>
+              <button
+                type="button"
+                className="qdock-step-btn"
+                disabled={busy || safeStepIndex >= questions.length - 1}
+                aria-label={t("question.next")}
+                data-tip={t("question.next")}
+                onClick={() => jumpToStep(safeStepIndex + 1)}
+              >
+                <Icon name="chev" cls="xs" />
+              </button>
+            </div>
           ) : null}
         </div>
-      </div>
-
-      {isMultiQuestion && viewMode === "step" ? (
-        <ol className="qdock-rail" aria-label={t("question.title")}>
-          {questions.map((q, idx) => {
-            const active = idx === safeStepIndex;
-            const done = answeredFlags[idx];
-            const topic = q.header?.trim() && q.header.trim() !== sharedHeader ? shortHeaderLabel(q.header) : null;
-            return (
-              <li key={q.id} data-active={active ? "true" : undefined} data-done={done ? "true" : undefined}>
-                <button
-                  type="button"
-                  aria-current={active ? "step" : undefined}
-                  aria-label={`${t("question.stepLabel", { n: idx + 1 })}: ${q.prompt}`}
-                  title={q.prompt}
-                  disabled={busy}
-                  onClick={() => jumpToStep(idx)}
-                >
-                  <span className="qdock-rail-num num" aria-hidden="true">
-                    {done ? <Icon name="check" cls="xs" /> : idx + 1}
-                  </span>
-                  <span className="qdock-rail-lbl ell">{topic ?? t("question.stepLabel", { n: idx + 1 })}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
       ) : null}
 
       {isMultiQuestion && viewMode === "all" ? (
@@ -806,45 +1018,25 @@ export function QuestionDock({
       {!single ? (
         <div className="qdock-foot">
           <div className="qdock-foot-l">
-            {isMultiQuestion && viewMode === "step" ? (
-              <div className="qdock-stepper">
-                <button
-                  type="button"
-                  className="qdock-step-btn"
-                  disabled={busy || safeStepIndex === 0}
-                  aria-label={t("question.prev")}
-                  data-tip={t("question.prev")}
-                  onClick={() => jumpToStep(safeStepIndex - 1)}
-                >
-                  <Icon name="left" cls="xs" />
-                </button>
-                <button
-                  type="button"
-                  className="qdock-step-btn"
-                  disabled={busy || safeStepIndex >= questions.length - 1}
-                  aria-label={t("question.next")}
-                  data-tip={t("question.next")}
-                  onClick={() => jumpToStep(safeStepIndex + 1)}
-                >
-                  <Icon name="chev" cls="xs" />
-                </button>
-              </div>
-            ) : null}
-
-            {isMultiQuestion ? (
+            {isMultiQuestion ? controls : null}
+            {allSkipped ? null : isMultiQuestion ? (
               complete ? (
                 <span className="qdock-status is-ready">
                   <Icon name="check" cls="xs" />
-                  <span>
+                  <span className="qdock-status-detail">
                     {answeredCount === questions.length
                       ? t("question.allAnswered")
                       : t("question.answeredProgress", { done: answeredCount, total: questions.length })}
+                  </span>
+                  <span className="qdock-status-short num">
+                    {answeredCount}/{questions.length}
                   </span>
                 </span>
               ) : missingRequiredCount > 0 && missingRequiredIndex !== -1 ? (
                 <button
                   type="button"
                   className="qdock-status is-pending"
+                  aria-label={t("question.remaining", { n: missingRequiredCount })}
                   disabled={busy}
                   onClick={() => {
                     if (viewMode === "step") {
@@ -856,38 +1048,51 @@ export function QuestionDock({
                         behavior: prefersReducedMotion() ? "auto" : "smooth",
                         block: "nearest",
                       });
+                      if (missingQ) otherInputRefs.current[missingQ.id]?.focus({ preventScroll: true });
                     }
                   }}
                 >
-                  <span>{t("question.remaining", { n: missingRequiredCount })}</span>
+                  <span className="qdock-status-detail">{t("question.remaining", { n: missingRequiredCount })}</span>
+                  <span className="qdock-status-short num" aria-hidden="true">
+                    {answeredCount}/{questions.length}
+                  </span>
                   <Icon name="chev" cls="xs" />
                 </button>
               ) : (
                 <span className="qdock-status">
-                  {t("question.answeredProgress", { done: answeredCount, total: questions.length })}
+                  <span className="qdock-status-detail">
+                    {t("question.answeredProgress", { done: answeredCount, total: questions.length })}
+                  </span>
+                  <span className="qdock-status-short num">
+                    {answeredCount}/{questions.length}
+                  </span>
                 </span>
               )
-            ) : (
+            ) : first.multiSelect ? (
               <span className="qdock-status num">
                 {(() => {
                   const n = (picked[first.id]?.length ?? 0) + (other[first.id]?.trim() ? 1 : 0);
                   return n > 0 ? t("question.selectedCount", { n }) : t("question.multiSelect");
                 })()}
               </span>
-            )}
+            ) : null}
           </div>
 
-          <button
-            type="button"
-            className="btn sm primary qdock-submit"
-            disabled={busy || !canAnswer || !complete}
-            aria-busy={(busy && pendingChoice === "__submit__") || undefined}
-            onClick={() => void submit(collect(), "__submit__")}
-          >
-            {busy && pendingChoice === "__submit__" ? <span className="spin" /> : null}
-            <span>{t("question.submit")}</span>
-            {complete && !busy ? <kbd className="qdock-kbd">{submitShortcut}</kbd> : null}
-          </button>
+          <div className="qdock-actions">
+            {skipRequest}
+            <button
+              type="button"
+              className="btn sm primary qdock-submit"
+              disabled={busy || !canAnswer || !complete}
+              aria-description={allSkipped ? t("question.skipAll") : undefined}
+              aria-busy={(busy && pendingChoice === "__submit__") || undefined}
+              onClick={() => void submit(collect(), "__submit__")}
+            >
+              {busy && pendingChoice === "__submit__" ? <span className="spin" /> : null}
+              <span>{allSkipped ? t("question.skip") : isMessage ? t("common.send") : t("question.submit")}</span>
+              {complete && !busy && !allSkipped ? <kbd className="qdock-kbd">{submitShortcut}</kbd> : null}
+            </button>
+          </div>
         </div>
       ) : null}
 

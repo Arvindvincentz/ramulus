@@ -498,7 +498,21 @@ export function allowsCommand(host: HostInstance, grant: DeviceGrant, cmd: Comma
   }
   if (!("agentId" in cmd) || typeof cmd.agentId !== "string" || !visibleAgent(host, grant, cmd.agentId)) return false;
   if (cmd.type === "agent.markRead") return has("read");
-  if (cmd.type === "agent.answer" || cmd.type === "agent.stop") return has("operate");
+  if (cmd.type === "agent.stop") return has("operate");
+  if (cmd.type === "agent.answer") {
+    if (!has("operate")) return false;
+    // A message reply can start work. Apply the same workspace check as agent.send.
+    if (
+      cmd.answer.kind === "question" &&
+      host.repo
+        .openRequests(cmd.agentId)
+        .some((item) => item.kind === "question" && item.mode === "message" && item.requestId === cmd.requestId)
+    ) {
+      const agent = host.repo.agent(cmd.agentId);
+      return !!agent && usableWorkspace(host, grant, agent.workspaceId);
+    }
+    return true;
+  }
   if (
     cmd.type === "agent.carriedContext.update" ||
     cmd.type === "agent.switchExecutor" ||

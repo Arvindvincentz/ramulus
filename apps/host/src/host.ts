@@ -26,6 +26,7 @@ import {
   type HostRoute,
   type Item,
   isAllBuiltinSkillsEnabled,
+  isBlockingQuestion,
   type LibraryMcp,
   type NativeSessionSummary,
   normalizePersistedHostConnections,
@@ -2124,8 +2125,8 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
       }
       lastAgentAttention.set(agentId, agent.attention);
       if (agent.attention !== prevAttention) {
-        if (prevAttention !== null && agent.attention === null) {
-          notifications.markAllRead({ agentId, kinds: ["agent.approval", "agent.question"] });
+        if (prevAttention === "approval" || prevAttention === "question") {
+          notifications.markAllRead({ agentId, groupKey: `agent.${prevAttention}:${agentId}` });
         }
         const blockerSummary = orchestration.describeAgentBlocker(agentId);
         if (agent.attention === "approval") {
@@ -2170,6 +2171,31 @@ export function createHost(rawConfig: HostConfig, options: HostOptions): HostIns
   const unsubscribeNotificationFeed = repo.subscribe((ev) => {
     if (ev.type === "executors.updated") {
       autoResume.onExecutorsUpdated();
+      return;
+    }
+    // Non-blocking questions never change Agent.attention. Surface them independently
+    // so a reader in another conversation still hears about the request.
+    if (ev.type === "item.upserted" && ev.item.kind === "question" && !isBlockingQuestion(ev.item)) {
+      const item = ev.item;
+      const groupKey = `agent.question:${item.id}`;
+      if (item.status !== "pending") {
+        notifications.markAllRead({ groupKey });
+        return;
+      }
+      if (item.replyPending !== undefined) return;
+      const agent = repo.agent(item.agentId);
+      if (agent && !agent.archived) {
+        publishNotification({
+          kind: "agent.question",
+          priority: "normal",
+          title: agent.title || "Ramulus",
+          body: item.questions[0]?.prompt.slice(0, 260) ?? "",
+          workspaceId: agent.workspaceId,
+          agentId: agent.id,
+          deepLink: `ramulus://agent/${encodeURIComponent(hostId)}/${encodeURIComponent(agent.id)}`,
+          groupKey,
+        });
+      }
       return;
     }
     if (ev.type === "computer.handoff.requested") {

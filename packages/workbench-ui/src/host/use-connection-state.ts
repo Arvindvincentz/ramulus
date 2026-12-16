@@ -78,7 +78,7 @@ function subscribeOnline(listener: () => void): () => void {
   };
 }
 
-function useOnlineStatus(): boolean {
+export function useOnlineStatus(): boolean {
   return useSyncExternalStore(
     subscribeOnline,
     () => {
