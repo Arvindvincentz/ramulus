@@ -175,11 +175,19 @@ export function stringFromFrontmatter(data: Record<string, unknown>, key: string
   return typeof val === "string" && val.trim() ? val.trim() : null;
 }
 
+function stripSimpleTags(input: string): string {
+  let out = input;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(/<[^<>]+>/g, "");
+  } while (out !== prev);
+  return out;
+}
+
 function slugifyHeading(text: string, seen: Map<string, number>): string {
   const base =
-    text
-      .toLowerCase()
-      .replace(/<[^>]+>/g, "")
+    stripSimpleTags(text.toLowerCase())
       .replace(/`([^`]+)`/g, "$1")
       .trim()
       .replace(/[^\p{L}\p{N}\s_-]+/gu, "")
@@ -297,15 +305,17 @@ export function parseSpecMarkdown(src: string, fallbackTitle = "Untitled"): Pars
       continue;
     }
 
-    const headingMatch = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(raw);
+    const headingMatch = /^(#{1,6})[ \t]+(\S.*)$/.exec(raw);
     if (headingMatch) {
       const level = (headingMatch[1] ?? "#").length;
-      const text = (headingMatch[2] ?? "").trim();
+      let text = (headingMatch[2] ?? "").trim();
+      while (text.endsWith("#")) text = text.slice(0, -1);
+      text = text.trim();
       headings.push({ id: slugifyHeading(text, seenSlugs), level, text, line: lineNum });
       continue;
     }
 
-    const taskMatch = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.+)$/.exec(raw);
+    const taskMatch = /^([ \t]*)[-*+][ \t]+\[([ xX])\][ \t]+(\S.*)$/.exec(raw);
     if (taskMatch) {
       const indent = (taskMatch[1] ?? "").length;
       const checked = (taskMatch[2] ?? " ").toLowerCase() === "x";

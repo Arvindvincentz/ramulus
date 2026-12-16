@@ -76,7 +76,24 @@ const CANONICAL_EFFORT_ALIASES: Record<string, CanonicalEffortLevel> = {
   extreme: "ultra",
 };
 
-const FAST_EFFORT_SUFFIX_RE = /^(.+?)[-_ ]+(?:fast|priority|lightning|highspeed|ultrafast)$/i;
+const FAST_EFFORT_SUFFIX_WORDS = ["ultrafast", "highspeed", "lightning", "priority", "fast"] as const;
+
+function extractFastEffortBase(trimmed: string): string | null {
+  const lower = trimmed.toLowerCase();
+  for (const word of FAST_EFFORT_SUFFIX_WORDS) {
+    if (!lower.endsWith(word) || trimmed.length <= word.length) continue;
+    let cut = trimmed.length - word.length;
+    const sep = trimmed.charAt(cut - 1);
+    if (sep !== "-" && sep !== "_" && sep !== " ") continue;
+    while (cut > 0) {
+      const ch = trimmed.charAt(cut - 1);
+      if (ch === "-" || ch === "_" || ch === " ") cut--;
+      else break;
+    }
+    return cut > 0 ? trimmed.slice(0, cut) : null;
+  }
+  return null;
+}
 
 function normalizeAliasKey(raw: string): string {
   return raw
@@ -104,9 +121,9 @@ export function canonicalizeEffort(raw: string): string {
 export function splitFastEffortToken(raw: string): { effort: string; fast: boolean } {
   const trimmed = raw.trim();
   if (!trimmed) return { effort: "", fast: false };
-  const match = FAST_EFFORT_SUFFIX_RE.exec(trimmed);
-  if (match?.[1]) {
-    const baseAlias = CANONICAL_EFFORT_ALIASES[normalizeAliasKey(match[1])];
+  const baseCandidate = extractFastEffortBase(trimmed);
+  if (baseCandidate) {
+    const baseAlias = CANONICAL_EFFORT_ALIASES[normalizeAliasKey(baseCandidate)];
     if (baseAlias) return { effort: baseAlias, fast: true };
   }
   return { effort: canonicalizeEffort(trimmed), fast: false };

@@ -31,7 +31,8 @@ export interface DesktopLocalHostClient {
 }
 
 export function createDesktopHostClient(options: DesktopLocalHostClientOptions): DesktopLocalHostClient {
-  const base = options.baseUrl.replace(/\/+$/, "");
+  let base = options.baseUrl;
+  while (base.endsWith("/")) base = base.slice(0, -1);
   const token = options.token ?? "";
 
   async function requestJson<T>(

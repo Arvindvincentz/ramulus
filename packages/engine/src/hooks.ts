@@ -39,7 +39,7 @@ export function hookMatchesTool(matcher: string, toolName: string): boolean {
   if (!trimmed || trimmed === "*") return true;
   const aliases = new Set<string>([toolName, ...(TOOL_MATCHER_ALIASES[toolName] ?? [])]);
   const tokens = trimmed
-    .split(/\s*[,|]\s*/)
+    .split(/[,|]/)
     .map((t) => t.trim())
     .filter(Boolean);
   for (const tok of tokens) {
@@ -56,7 +56,7 @@ export function hookMatchesSessionStart(matcher: string, sessionSource: string):
   const normalizedSource = sessionSource.trim().toLowerCase();
   if (!normalizedSource) return false;
   const tokens = trimmed
-    .split(/\s*[,|]\s*/)
+    .split(/[,|]/)
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
   for (const tok of tokens) {

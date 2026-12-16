@@ -112,6 +112,7 @@ async function readOffice(kind: OfficeKind, file: Blob): Promise<OfficeResult> {
 }
 
 self.onmessage = async (event: MessageEvent<OfficeWorkerRequest>) => {
+  if (event.origin && event.origin !== self.location?.origin) return;
   const { id, kind, file } = event.data;
   const result = await readOffice(kind, file).catch(
     (error: unknown): OfficeResult => ({

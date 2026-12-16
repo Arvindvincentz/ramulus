@@ -1570,6 +1570,15 @@ function escapeInlineScript(js: string): string {
   return js.replace(/<\/(script)/gi, "<\\/$1");
 }
 
+function serializeInlineScriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 function escapeHtmlText(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => {
     switch (ch) {
@@ -1610,7 +1619,7 @@ export function buildReactSandboxDoc(source: string, opts: ReactSandboxDocOption
   const errFg = dark ? "#f3a8a8" : "#9c3333";
   const scheme = dark ? "dark" : "light";
 
-  const heightBridge = `<script>(function(){var n=${JSON.stringify(nonce)},last=0,raf=0,ratchet=0,prevVh=window.innerHeight;document.addEventListener("submit",function(ev){ev.preventDefault();});window.addEventListener("message",function(ev){if(ev.source!==parent)return;var d=ev.data;if(d&&d.__ramulusHtmlMeasure&&d.nonce===n){last=0;sched();}});function measure(){var b=document.body;if(!b)return 0;var h=b.scrollHeight;var vh=window.innerHeight;if(vh>prevVh&&h>last&&h-vh>0&&h-vh<=48){ratchet++;if(ratchet>=3)return last;}else if(h<=vh){ratchet=0;}prevVh=vh;return Math.min(Math.max(Math.ceil(h),80),2800);}function post(){raf=0;var h=measure();if(!h||Math.abs(h-last)<=2)return;last=h;parent.postMessage({__ramulusHtmlHeight:true,nonce:n,height:h},"*");}function sched(){if(!raf)raf=requestAnimationFrame(post);}window.addEventListener("load",sched);if(typeof ResizeObserver!=="undefined"&&document.body){new ResizeObserver(sched).observe(document.body);}setTimeout(sched,60);})();</script>`;
+  const heightBridge = `<script>(function(){var n=${serializeInlineScriptJson(nonce)},last=0,raf=0,ratchet=0,prevVh=window.innerHeight;document.addEventListener("submit",function(ev){ev.preventDefault();});window.addEventListener("message",function(ev){if(ev.source!==parent)return;var d=ev.data;if(d&&d.__ramulusHtmlMeasure&&d.nonce===n){last=0;sched();}});function measure(){var b=document.body;if(!b)return 0;var h=b.scrollHeight;var vh=window.innerHeight;if(vh>prevVh&&h>last&&h-vh>0&&h-vh<=48){ratchet++;if(ratchet>=3)return last;}else if(h<=vh){ratchet=0;}prevVh=vh;return Math.min(Math.max(Math.ceil(h),80),2800);}function post(){raf=0;var h=measure();if(!h||Math.abs(h-last)<=2)return;last=h;parent.postMessage({__ramulusHtmlHeight:true,nonce:n,height:h},"*");}function sched(){if(!raf)raf=requestAnimationFrame(post);}window.addEventListener("load",sched);if(typeof ResizeObserver!=="undefined"&&document.body){new ResizeObserver(sched).observe(document.body);}setTimeout(sched,60);})();</script>`;
 
   const fontSans =
     (typeof document !== "undefined"
@@ -1629,7 +1638,7 @@ export function buildReactSandboxDoc(source: string, opts: ReactSandboxDocOption
 
   const runner = `(function(){
 var rootEl = document.getElementById("root");
-var errTpl = ${JSON.stringify(errorTemplate)};
+var errTpl = ${serializeInlineScriptJson(errorTemplate)};
 function showError(err) {
   var msg = err && err.message ? err.message : String(err);
   var box = document.createElement("div");

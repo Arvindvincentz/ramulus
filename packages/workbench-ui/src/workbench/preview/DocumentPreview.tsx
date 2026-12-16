@@ -625,8 +625,11 @@ export default function DocumentPreview({
       const labelText = labelKey
         ? translate(labelKey as Parameters<typeof translate>[0])
         : (titleEl.textContent ?? kind);
-      const iconMarkup = ALERT_ICONS[kind] ?? ALERT_ICONS.note;
-      titleEl.innerHTML = `${iconMarkup}<span>${labelText}</span>`;
+      const iconMarkup = ALERT_ICONS[kind] ?? ALERT_ICONS.note ?? "";
+      titleEl.innerHTML = iconMarkup;
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = labelText;
+      titleEl.appendChild(labelSpan);
     }
 
     // 4. Frame-budgeted lazy syntax highlighting queue (at most 2 blocks per animation frame).

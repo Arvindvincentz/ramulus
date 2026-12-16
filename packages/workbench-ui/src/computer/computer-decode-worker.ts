@@ -52,6 +52,7 @@ function bootstrapWorkerScope(): void {
   const scope = globalThis as unknown as {
     postMessage?: (msg: DecodeWorkerOutbound) => void;
     onmessage?: ((ev: MessageEvent<DecodeWorkerInbound>) => void) | null;
+    location?: { origin?: string };
     document?: unknown;
   };
   // Guard so importing types/helpers on the main thread never attaches worker handlers.
@@ -240,6 +241,7 @@ function bootstrapWorkerScope(): void {
   let initPromise: Promise<VideoDecoder | null> | null = null;
 
   scope.onmessage = (ev: MessageEvent<DecodeWorkerInbound>) => {
+    if (ev.origin && ev.origin !== scope.location?.origin) return;
     const msg = ev.data;
     if (msg.type === "init") {
       canvas = msg.canvas;

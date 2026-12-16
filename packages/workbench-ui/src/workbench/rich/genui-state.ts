@@ -7,6 +7,15 @@ const STORAGE_KEY = "ramulus:genui:state:v1";
 const MAX_SURFACES = 120;
 const MAX_SURFACE_BYTES = 32 * 1024;
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+const FORBIDDEN_STATE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isSafeStateKey(key: unknown): key is string {
+  return typeof key === "string" && key.length > 0 && key.length <= 256 && !FORBIDDEN_STATE_KEYS.has(key);
+}
+
+function createEmptyRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
 
 interface StoredSurfaceEntry {
   updatedAt: number;
@@ -22,7 +31,7 @@ let memoryBag: PersistedStateBag | null = null;
 
 function readStorageBag(): PersistedStateBag {
   if (memoryBag) return memoryBag;
-  const empty: PersistedStateBag = { v: 1, surfaces: {} };
+  const empty: PersistedStateBag = { v: 1, surfaces: createEmptyRecord() };
   if (typeof window === "undefined") {
     memoryBag = empty;
     return empty;
@@ -38,12 +47,12 @@ function readStorageBag(): PersistedStateBag {
       memoryBag = empty;
       return empty;
     }
-    const clean: Record<string, StoredSurfaceEntry> = {};
+    const clean = createEmptyRecord<StoredSurfaceEntry>();
     for (const [k, v] of Object.entries(parsed.surfaces)) {
-      if (!v || typeof v !== "object" || !v.entries || typeof v.entries !== "object") continue;
-      const entries: Record<string, string> = {};
+      if (!isSafeStateKey(k) || !v || typeof v !== "object" || !v.entries || typeof v.entries !== "object") continue;
+      const entries = createEmptyRecord<string>();
       for (const [ek, ev] of Object.entries(v.entries)) {
-        if (typeof ev === "string") entries[ek] = ev;
+        if (isSafeStateKey(ek) && typeof ev === "string") entries[ek] = ev;
       }
       clean[k] = {
         updatedAt: typeof v.updatedAt === "number" && Number.isFinite(v.updatedAt) ? v.updatedAt : Date.now(),
@@ -141,7 +150,7 @@ export interface GenuiStatePatch {
 
 /** Reads a shallow copy of the persisted string state map for `surfaceKey`. */
 export function readGenuiSurfaceState(surfaceKey: string): Record<string, string> {
-  if (!surfaceKey) return {};
+  if (!isSafeStateKey(surfaceKey)) return {};
   const bag = readStorageBag();
   const hit = bag.surfaces[surfaceKey];
   if (!hit) return {};
@@ -150,21 +159,27 @@ export function readGenuiSurfaceState(surfaceKey: string): Record<string, string
 
 /** Applies an atomic patch to `surfaceKey` (enforcing per-surface byte cap) and returns the resulting snapshot. */
 export function patchGenuiSurfaceState(surfaceKey: string, patch: GenuiStatePatch): Record<string, string> {
-  if (!surfaceKey) return {};
+  if (!isSafeStateKey(surfaceKey)) return {};
   const bag = readStorageBag();
-  const prev = bag.surfaces[surfaceKey]?.entries ?? {};
-  const next: Record<string, string> = patch.clear ? {} : { ...prev };
+  const prev = bag.surfaces[surfaceKey]?.entries;
+  const next = createEmptyRecord<string>();
+  if (!patch.clear && prev) {
+    for (const [k, v] of Object.entries(prev)) {
+      if (isSafeStateKey(k) && typeof v === "string") next[k] = v;
+    }
+  }
 
   if (patch.remove) {
     for (const k of patch.remove) {
-      if (typeof k === "string") delete next[k];
+      if (isSafeStateKey(k)) delete next[k];
     }
   }
   if (patch.set) {
     for (const [k, v] of Object.entries(patch.set)) {
-      if (typeof k !== "string" || !k || k.length > 256) continue;
+      if (!isSafeStateKey(k)) continue;
       if (typeof v !== "string") continue;
-      const candidate = { ...next, [k]: v };
+      const candidate = Object.assign(createEmptyRecord<string>(), next);
+      candidate[k] = v;
       if (estimateEntriesBytes(candidate) <= MAX_SURFACE_BYTES) {
         next[k] = v;
       }

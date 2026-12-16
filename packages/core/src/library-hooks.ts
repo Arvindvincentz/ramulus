@@ -141,7 +141,10 @@ const PORTABLE_TOOL_ALIASES: Readonly<Record<string, Readonly<Record<"shell" | "
 export function translateLibraryHookMatcher(executor: string, event: LibraryHookEvent, matcher: string): string {
   const trimmed = matcher.trim();
   if (!trimmed) return "";
-  const tokens = trimmed.split(/\s*[,|]\s*/).filter(Boolean);
+  const tokens = trimmed
+    .split(/[,|]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
   if (tokens.length === 0) return "";
   if (event === "session-start") {
     return tokens.map((t) => t.replaceAll(".", "\\.")).join("|");

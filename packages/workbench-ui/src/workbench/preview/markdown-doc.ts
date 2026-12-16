@@ -147,11 +147,19 @@ function createDocMarked(): Marked {
 
 const sharedMarked = createDocMarked();
 
+function stripSimpleTags(input: string): string {
+  let out = input;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(/<[^<>]+>/g, "");
+  } while (out !== prev);
+  return out;
+}
+
 function slugifyHeading(text: string, seen: Map<string, number>): string {
   const base =
-    text
-      .toLowerCase()
-      .replace(/<[^>]+>/g, "")
+    stripSimpleTags(text.toLowerCase())
       .trim()
       .replace(/[^\p{L}\p{N}\s_-]+/gu, "")
       .replace(/\s+/g, "-")
@@ -215,13 +223,21 @@ function escapeHtml(value: string): string {
 }
 
 function stripTags(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+  return stripSimpleTags(html)
+    .replace(/&(?:amp|lt|gt|quot|#39);/g, (match) => {
+      switch (match) {
+        case "&amp;":
+          return "&";
+        case "&lt;":
+          return "<";
+        case "&gt;":
+          return ">";
+        case "&quot;":
+          return '"';
+        default:
+          return "'";
+      }
+    })
     .trim();
 }
 

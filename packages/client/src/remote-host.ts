@@ -222,8 +222,19 @@ const INVITE_PREFIX = "ramulus-invite:";
 const INVITE_PAYLOAD_RE = /^[A-Za-z0-9_-]{1,12000}$/;
 const INVITE_TOKEN_RE = /^ramulus-invite:[A-Za-z0-9_-]{1,12000}$/;
 const EMBEDDED_INVITE_TOKEN_RE = /ramulus-invite:([A-Za-z0-9_-]{1,12000})/g;
-const EMBEDDED_INVITE_LINK_RE =
-  /(?:ramulus:\/\/invite|https?:\/\/[^\s#?]+\/invite)\/?(?:#|[?&](?:invite|token)=)([^\s&#]+)/gi;
+const EMBEDDED_URL_RE = /(?:ramulus|https?):\/\/[^\s"'<>()]+/gi;
+
+function trimLeadingSlashes(value: string): string {
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) === 47) start++;
+  return start === 0 ? value : value.slice(start);
+}
+
+function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
 
 function decodeUriStrict(value: string): string | null {
   try {
@@ -264,7 +275,7 @@ export function encodeHostInvitationWebLink(invitation: HostInvitation, webInvit
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new TypeError("Web invitation base URL must use http:// or https://");
   }
-  const cleanPath = parsed.pathname.replace(/\/+$/, "");
+  const cleanPath = trimTrailingSlashes(parsed.pathname);
   parsed.pathname = /\/invite$/i.test(cleanPath) ? cleanPath : `${cleanPath}/invite`;
   parsed.search = "";
   parsed.hash = encodeHostInvitation(invitation).slice(INVITE_PREFIX.length);
@@ -299,7 +310,7 @@ export function parseHostInviteInput(raw: string): ParsedHostInviteInput {
 
       if (protocol === "ramulus:") {
         const hostAction = parsed.hostname.toLowerCase();
-        const pathParts = parsed.pathname.replace(/^\/+/, "").split("/").filter(Boolean);
+        const pathParts = trimLeadingSlashes(parsed.pathname).split("/").filter(Boolean);
         const action = hostAction || (pathParts[0]?.toLowerCase() ?? "");
         const restParts = hostAction ? pathParts : pathParts.slice(1);
 
@@ -376,8 +387,22 @@ export function parseHostInviteInput(raw: string): ParsedHostInviteInput {
     const invitation = decodeInvitationPayload(payload);
     if (invitation) return { kind: "invitation", invitation, source: "embedded" };
   }
-  for (const match of text.matchAll(EMBEDDED_INVITE_LINK_RE)) {
-    const rawCandidate = match[1];
+  for (const match of text.matchAll(EMBEDDED_URL_RE)) {
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(match[0]);
+    } catch {
+      continue;
+    }
+    const isInviteLink =
+      parsedUrl.protocol === "ramulus:"
+        ? parsedUrl.hostname.toLowerCase() === "invite"
+        : trimTrailingSlashes(parsedUrl.pathname).toLowerCase().endsWith("/invite");
+    if (!isInviteLink) continue;
+    const rawCandidate =
+      (parsedUrl.hash ? parsedUrl.hash.slice(1).split(/[&#]/, 1)[0] : "") ||
+      parsedUrl.searchParams.get("invite") ||
+      parsedUrl.searchParams.get("token");
     if (!rawCandidate) continue;
     const decoded = decodeUriStrict(rawCandidate)?.trim();
     if (!decoded) continue;
@@ -977,7 +1002,9 @@ export function resolveCandidateHostOrigins(addressInput: string): string[] {
       return [];
     }
   }
-  const hostPort = trimmed.replace(/^\/+/, "").replace(/\/.*$/, "");
+  const withoutLeadingSlash = trimLeadingSlashes(trimmed);
+  const slashIdx = withoutLeadingSlash.indexOf("/");
+  const hostPort = slashIdx >= 0 ? withoutLeadingSlash.slice(0, slashIdx) : withoutLeadingSlash;
   if (!hostPort) return [];
   let parsed: URL;
   try {

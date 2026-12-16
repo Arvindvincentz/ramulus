@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { type Plugin, transformWithEsbuild } from "vite";
 
 const KATEX_LEGACY_FONT_FALLBACK_RE =
-  /,\s*url\([^)]+\.(?:woff|ttf)(?:\?[^)]*)?\)\s*format\(["'](?:woff|truetype)["']\)/g;
+  /,\s*url\([^()\r\n]+\.(?:woff|ttf)(?:\?[^()\r\n]*)?\)\s*format\(["'](?:woff|truetype)["']\)/g;
 
 const THREE_RAW_RE = /\/three\/build\/three\.(?:core|module)\.js\?raw$/;
 
@@ -46,10 +46,11 @@ export function ramulusAssetPerfPlugin(): Plugin {
       }
       if (THREE_RAW_RE.test(id)) {
         // Unwrap Vite's `export default "..."` or raw source before minifying.
-        const match = /^export default ([\s\S]+);?\s*$/.exec(code.trim());
-        if (match?.[1]) {
+        const trimmed = code.trim();
+        if (trimmed.startsWith("export default ")) {
+          const literal = trimmed.slice("export default ".length).replace(/;$/, "").trim();
           try {
-            const rawJs = JSON.parse(match[1]) as string;
+            const rawJs = JSON.parse(literal) as string;
             const minified = await transformWithEsbuild(rawJs, id.replace(/\?raw$/, ""), {
               loader: "js",
               minify: true,

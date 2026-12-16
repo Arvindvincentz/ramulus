@@ -52,7 +52,7 @@ export type RemoteOsKind = "macos" | "windows" | "linux";
 export function resolveRemoteOsKind(remoteOs?: string | null): RemoteOsKind {
   if (!remoteOs) return "macos";
   if (/darwin|mac/i.test(remoteOs)) return "macos";
-  if (/^win|win32|win64|windows/i.test(remoteOs)) return "windows";
+  if (/^(?:win|windows)/i.test(remoteOs) || /\b(?:win32|win64|windows)\b/i.test(remoteOs)) return "windows";
   if (/linux|unix|freebsd|x11|wayland/i.test(remoteOs)) return "linux";
   return "macos";
 }

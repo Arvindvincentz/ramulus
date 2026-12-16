@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFixtureClient } from "../../fixtures/fixture-client.ts";
+import { HostProvider } from "../../host.tsx";
 import { I18nProvider } from "../../i18n.tsx";
 import type { WorkbenchPlatform } from "../../platform.ts";
 import type { ShellApi } from "../../shell/api.ts";
@@ -23,6 +24,7 @@ import {
 import { attachmentPreviewKind } from "../rich/AttachmentPreviewModal.tsx";
 import { MediaPreviewProvider, preloadMediaPreviewModal, useMediaPreview } from "../rich/MediaPreviewOverlay.tsx";
 import { PreviewSplit } from "./Controls.tsx";
+import DocumentPreview from "./DocumentPreview.tsx";
 import { buildSplitRows, parseUnifiedDiff } from "./diff.ts";
 import JsonPreview from "./JsonPreview.tsx";
 import { formatParsedJson, validateJson } from "./json-model.ts";
@@ -1030,5 +1032,39 @@ describe("performance & virtualization regressions", () => {
     await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeTruthy());
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(document.querySelector('[data-media-preview-modal="true"]')).toBeNull());
+  });
+
+  it("renders unknown DocumentPreview alert titles as plain text without HTML injection", async () => {
+    const client = createFixtureClient({ latencyMs: 0, script: false });
+    const store = createHostStore(client, { reconnectDelayMs: 50 });
+    const ui = createUiStore(null);
+    const shell = { ...createMinimalShellApi(), host: store, ui };
+    const i18n = createI18n("en");
+    const maliciousHtml =
+      '<p>Intro</p><div class="md-alert" data-alert="custom"><div class="md-alert-title">&lt;img src=x onerror=alert(1)&gt;</div><p>Body</p></div>';
+    const { container, unmount } = render(
+      <I18nProvider i18n={i18n}>
+        <UiContext.Provider value={ui}>
+          <HostProvider store={store}>
+            <ShellContext.Provider value={shell}>
+              <DocumentPreview html={maliciousHtml} ws="w-main" path="README.md" canSendSelection={false} />
+            </ShellContext.Provider>
+          </HostProvider>
+        </UiContext.Provider>
+      </I18nProvider>,
+    );
+    try {
+      await waitFor(() => {
+        const titleEl = container.querySelector<HTMLElement>(".md-alert-title");
+        expect(titleEl?.dataset.enhanced).toBe("true");
+      });
+      const titleEl = container.querySelector<HTMLElement>(".md-alert-title");
+      expect(titleEl?.querySelector("img")).toBeNull();
+      expect(titleEl?.querySelector("span")?.textContent).toBe("<img src=x onerror=alert(1)>");
+    } finally {
+      unmount();
+      store.stop();
+      client.dispose();
+    }
   });
 });

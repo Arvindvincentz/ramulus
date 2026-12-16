@@ -601,7 +601,7 @@ function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
 
 function jsonWithEtag(c: Context, data: unknown): Response {
   const body = JSON.stringify(data);
-  const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+  const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
   if (etagMatches(c.req.header("if-none-match"), etag)) {
     return c.body(null, 304, { etag, "cache-control": "private, no-cache", vary: "Accept-Encoding" });
   }
@@ -2943,7 +2943,7 @@ export function createApp(
           const commaIdx = body.indexOf(0x2c);
           const bodyRest =
             commaIdx > 7 && body.subarray(0, 7).toString("utf8") === '{"seq":' ? body.subarray(commaIdx) : null;
-          const baseHash = createHash("sha1")
+          const baseHash = createHash("sha256")
             .update(bodyRest ?? body)
             .digest("base64url")
             .slice(0, 20);
@@ -3043,7 +3043,7 @@ export function createApp(
             notifications: scoped.notifications ?? [],
           };
           const body = Buffer.from(JSON.stringify(deferredPayload), "utf8");
-          const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+          const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
           const built: DeferredSlicesCacheEntry = {
             seq: snapshot.seq,
             contentVersion,
@@ -3090,7 +3090,7 @@ export function createApp(
         if (exec.readiness.modelRevision) revisions[exec.id] = exec.readiness.modelRevision;
       }
       const body = Buffer.from(JSON.stringify({ executors, revisions }), "utf8");
-      const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+      const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
       cached = {
         contentVersion: stamp,
         seq: repo.lastSeq(),
@@ -5489,7 +5489,7 @@ export function createApp(
         limit ?? "",
         maxBytes ?? "",
       ].join("|");
-      convEtag = `W/"conv-${createHash("sha1").update(etagBasis).digest("base64url").slice(0, 16)}"`;
+      convEtag = `W/"conv-${createHash("sha256").update(etagBasis).digest("base64url").slice(0, 16)}"`;
       if (etagMatches(c.req.header("if-none-match"), convEtag)) {
         return c.body(null, 304, {
           etag: convEtag,
@@ -6861,7 +6861,7 @@ export function createApp(
     let encoded = changesResponseCache.get(changes);
     if (!encoded) {
       const body = JSON.stringify(changes);
-      const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+      const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
       encoded = { body, etag };
       changesResponseCache.set(changes, encoded);
     }
@@ -6931,7 +6931,7 @@ export function createApp(
     host.workspaceWatcher.touchWorkspace(wsId);
     const data = await readCommits(root, { limit, skip }, c.req.raw.signal, host.runtimeManager.resolveEnv());
     const body = JSON.stringify(data);
-    const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+    const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
     if (etagMatches(c.req.header("if-none-match"), etag)) {
       return c.body(null, 304, { etag, "cache-control": "private, no-cache" });
     }
@@ -6950,7 +6950,7 @@ export function createApp(
       host.runtimeManager.resolveEnv(),
     );
     const body = JSON.stringify(detail);
-    const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+    const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
     if (etagMatches(c.req.header("if-none-match"), etag)) {
       return c.body(null, 304, { etag, "cache-control": "private, max-age=300" });
     }
@@ -6970,7 +6970,7 @@ export function createApp(
       host.runtimeManager.resolveEnv(),
     );
     const body = JSON.stringify(diff);
-    const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+    const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
     if (etagMatches(c.req.header("if-none-match"), etag)) {
       return c.body(null, 304, { etag, "cache-control": "private, max-age=300" });
     }
@@ -6994,7 +6994,7 @@ export function createApp(
       host.runtimeManager.resolveEnv(),
     );
     const body = JSON.stringify(diff);
-    const etag = `W/"${createHash("sha1").update(body).digest("base64url").slice(0, 20)}"`;
+    const etag = `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 20)}"`;
     if (etagMatches(c.req.header("if-none-match"), etag)) {
       return c.body(null, 304, { etag, "cache-control": "private, no-cache" });
     }

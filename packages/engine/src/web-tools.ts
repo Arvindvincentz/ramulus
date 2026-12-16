@@ -299,13 +299,39 @@ function resolveHref(href: string, baseUrl?: string): string | null {
  * `<noscript>`, `<svg>`, `<nav>`, and comments while preserving headings, links,
  * lists, code blocks, and paragraphs.
  */
+function stripHtmlComments(input: string): string {
+  let out = input;
+  let searchFrom = 0;
+  while (true) {
+    const idx = out.indexOf("<!--", searchFrom);
+    if (idx === -1) break;
+    const end = out.indexOf("-->", idx + 4);
+    if (end === -1) break;
+    out = out.slice(0, idx) + out.slice(end + 3);
+    searchFrom = Math.max(0, idx - 3);
+  }
+  return out;
+}
+
+function stripRepeated(input: string, pattern: RegExp, replacement = ""): string {
+  let out = input;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(pattern, replacement);
+  } while (out !== prev);
+  return out;
+}
+
 export function htmlToReadableMarkdown(html: string, baseUrl?: string): { title?: string | undefined; text: string } {
   const titleMatch = html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch?.[1] ? stripTags(titleMatch[1]) : undefined;
 
-  let body = html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|noscript|svg|nav|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "\n");
+  let body = stripRepeated(
+    stripHtmlComments(html),
+    /<(script|style|noscript|svg|nav|template)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi,
+    "\n",
+  );
 
   const mainMatch = body.match(/<(main|article)\b[^>]*>([\s\S]*?)<\/\1>/i);
   if (mainMatch?.[2] && stripTags(mainMatch[2]).length >= 80) {
@@ -317,7 +343,7 @@ export function htmlToReadableMarkdown(html: string, baseUrl?: string): { title?
 
   // Code blocks first so inner spacing is preserved cleanly.
   body = body.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_m, inner: string) => {
-    const code = decodeHtmlEntities(inner.replace(/<[^>]+>/g, "")).trim();
+    const code = decodeHtmlEntities(stripRepeated(inner, /<[^<>]+>/g)).trim();
     return code ? `\n\n\`\`\`\n${code}\n\`\`\`\n\n` : "\n";
   });
 
@@ -353,13 +379,15 @@ export function htmlToReadableMarkdown(html: string, baseUrl?: string): { title?
     return item ? `\n- ${item}` : "";
   });
 
-  body = body
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<hr\s*\/?>/gi, "\n\n---\n\n")
-    .replace(/<\/(p|div|section|header|blockquote|tr|ul|ol|table|dl|dt|dd)>/gi, "\n\n")
-    .replace(/<(p|div|section|blockquote|tr|ul|ol|table)\b[^>]*>/gi, "\n")
-    .replace(/<\/(td|th)>/gi, " | ")
-    .replace(/<[^>]+>/g, "");
+  body = stripRepeated(
+    body
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<hr\s*\/?>/gi, "\n\n---\n\n")
+      .replace(/<\/(p|div|section|header|blockquote|tr|ul|ol|table|dl|dt|dd)>/gi, "\n\n")
+      .replace(/<(p|div|section|blockquote|tr|ul|ol|table)\b[^>]*>/gi, "\n")
+      .replace(/<\/(td|th)>/gi, " | "),
+    /<[^<>]+>/g,
+  );
 
   const decoded = decodeHtmlEntities(body);
   const lines = decoded.split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, " ").trimEnd());
@@ -522,10 +550,12 @@ function unwrapDuckDuckGoUrl(rawHref: string): string | null {
   } catch {
     return null;
   }
-  if (resolved.hostname.endsWith("duckduckgo.com") && resolved.pathname.startsWith("/y.js")) {
+  const host = resolved.hostname.toLowerCase();
+  const isDuckDuckGo = host === "duckduckgo.com" || host.endsWith(".duckduckgo.com");
+  if (isDuckDuckGo && resolved.pathname.startsWith("/y.js")) {
     return null;
   }
-  if (resolved.hostname.endsWith("duckduckgo.com") && resolved.pathname.startsWith("/l/")) {
+  if (isDuckDuckGo && resolved.pathname.startsWith("/l/")) {
     const target = resolved.searchParams.get("uddg");
     if (!target) return null;
     try {

@@ -279,13 +279,20 @@ function sniffImageMime(bytes: Buffer, declaredMime: string): boolean {
     return brands.includes("avif") || brands.includes("avis") || brands.includes("mif1");
   }
   if (declaredMime === "image/svg+xml") {
-    const rawHead = bytes
+    let head = bytes
       .subarray(0, Math.min(bytes.length, 1024))
       .toString("utf8")
-      .replace(/^\uFEFF/, "")
-      .replace(/<!--[\s\S]*?-->/g, "")
-      .trimStart()
-      .toLowerCase();
+      .replace(/^\uFEFF/, "");
+    let searchFrom = 0;
+    while (true) {
+      const idx = head.indexOf("<!--", searchFrom);
+      if (idx === -1) break;
+      const end = head.indexOf("-->", idx + 4);
+      if (end === -1) break;
+      head = head.slice(0, idx) + head.slice(end + 3);
+      searchFrom = Math.max(0, idx - 3);
+    }
+    const rawHead = head.trimStart().toLowerCase();
     return rawHead.startsWith("<svg") || (rawHead.startsWith("<?xml") && rawHead.includes("<svg"));
   }
   return false;

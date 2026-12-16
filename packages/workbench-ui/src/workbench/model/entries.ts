@@ -549,7 +549,7 @@ function isLiveDetailVisibleAbove(prev: Entry | undefined, activity: Activity): 
 }
 
 const RAMULUS_CLI_PREFIX =
-  /^(?:(?:env\s+\S+=\S+\s+)*)?(?:["']?\$RAMULUS_CLI_BIN["']?|(?:[^\s"'`]+\/)?ramulus(?:\.js)?["']?)\s+/i;
+  /^(?:env\s+[^\s=]+=\S+\s+)*(?:["']?\$RAMULUS_CLI_BIN["']?|(?:[^\s"'`]+\/)?ramulus(?:\.js)?["']?)\s+/i;
 const SHELL_CHAIN_RE = /&&|\|\||[;\n|]/;
 
 function extractExecutedCommand(item: ItemOf<"tool_call">): string | null {

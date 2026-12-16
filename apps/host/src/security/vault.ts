@@ -923,9 +923,15 @@ export class SecretVault {
           };
         }
       } else if (cred.provider === "github") {
-        const base = (cred.baseUrl || "https://api.github.com").replace(/\/+$/, "");
-        const url =
-          base.includes("api.github.com") || base.endsWith("/api/v3") ? `${base}/user` : `${base}/api/v3/user`;
+        let base = (cred.baseUrl || "https://api.github.com").trim();
+        while (base.endsWith("/")) base = base.slice(0, -1);
+        let isPublicGitHubApi = false;
+        try {
+          isPublicGitHubApi = new URL(base).hostname.toLowerCase() === "api.github.com";
+        } catch {
+          isPublicGitHubApi = false;
+        }
+        const url = isPublicGitHubApi || base.endsWith("/api/v3") ? `${base}/user` : `${base}/api/v3/user`;
         const res = await fetch(url, {
           headers: {
             Authorization: `Bearer ${apiKey}`,

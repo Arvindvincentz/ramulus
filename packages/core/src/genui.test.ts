@@ -355,4 +355,11 @@ describe("ramulus-genui core contracts & directive parser", () => {
     const good = `<div class="rm-card"><i id="x"></i></div><script>const svg = window.ramulus.icon("check", { size: 14 }); el.innerHTML = svg; box.innerHTML = '<span>' + ramulus.icon("spark") + '</span>';</script>`;
     expect(lintGenuiHtml(good).warnings.map((w) => w.code)).not.toContain("icon_string_as_dom_node");
   });
+
+  it("avoids double-unescaping entities, strips nested comments, and handles spaced script end tags", () => {
+    expect(inferGenuiTitleFromHtml("<title>A &amp;lt; B</title>")).toBe("A &lt; B");
+    expect(stripGenuiHtmlToText("<!<!-- inner -->--><div>Visible &amp;gt; text</div>")).toBe("Visible &gt; text");
+    const spacedEnd = `<div class="rm-card"><i id="x"></i></div><script>el.textContent = ramulus.icon("spark");</script foo>`;
+    expect(lintGenuiHtml(spacedEnd).warnings.map((w) => w.code)).toContain("icon_string_as_dom_node");
+  });
 });

@@ -95,4 +95,15 @@ describe("history-query parser", () => {
       expect(["outcome_unknown", "receipt"]).toContain(part);
     }
   });
+
+  it("escapes and round-trips backslashes and quotes in quoted qualifiers", () => {
+    const formatted = formatHistoryQuery({
+      filters: {
+        host: ['C:\\My "Host"\\'],
+      },
+    });
+    expect(formatted).toBe('host:"C:\\\\My \\"Host\\"\\\\"');
+    const reparsed = parseHistoryQuery(formatted);
+    expect(reparsed.filters.host).toEqual(['C:\\My "Host"\\']);
+  });
 });

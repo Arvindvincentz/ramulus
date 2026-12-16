@@ -572,6 +572,10 @@ it("runs checkAll with concurrency 8 and updateAll with concurrency 4 while seri
 
   let activeChecks = 0;
   let peakChecks = 0;
+  let releaseChecks!: () => void;
+  const checksGate = new Promise<void>((resolve) => {
+    releaseChecks = resolve;
+  });
   let activeUpdates = 0;
   let peakUpdates = 0;
   let activeHomebrew = 0;
@@ -588,7 +592,7 @@ it("runs checkAll with concurrency 8 and updateAll with concurrency 4 while seri
         checkLatest: async () => {
           activeChecks += 1;
           peakChecks = Math.max(peakChecks, activeChecks);
-          await new Promise((resolve) => setTimeout(resolve, 25));
+          await checksGate;
           activeChecks -= 1;
           return "2.0.0";
         },
@@ -619,8 +623,14 @@ it("runs checkAll with concurrency 8 and updateAll with concurrency 4 while seri
   );
   disposers.push(() => sw.close());
 
-  // 1. checkAll reaches concurrency 8 across all 18 external executors
-  await sw.checkAll();
+  // Hold the first wave until all slots are occupied, independent of filesystem latency.
+  const checking = sw.checkAll();
+  try {
+    await vi.waitFor(() => expect(activeChecks).toBe(8), { timeout: 5_000 });
+  } finally {
+    releaseChecks();
+    await checking;
+  }
   expect(peakChecks).toBe(8);
 
   // 2. updateAll launches 4 initial jobs (`codex` + 3 non-Homebrew), skipping `claude` until `codex` finishes
@@ -666,7 +676,7 @@ it("runs checkAll with concurrency 8 and updateAll with concurrency 4 while seri
   expect(updateOrder).toHaveLength(6);
   expect(peakUpdates).toBe(4);
   expect(peakHomebrew).toBe(1);
-});
+}, 20_000);
 
 it("automatically falls back across install strategies when primary fails without escalating to unconfirmed remote scripts", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ramulus-sw-fallback-"));

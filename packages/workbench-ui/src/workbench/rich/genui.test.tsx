@@ -39,6 +39,7 @@ import { ImageLightboxProvider } from "./ImageLightbox.tsx";
 import { bytesToBase64, InlineGenui } from "./InlineGenui.tsx";
 import * as InlineMermaidMod from "./InlineMermaid.tsx";
 import { MediaPreviewProvider, preloadMediaPreviewModal } from "./MediaPreviewOverlay.tsx";
+import { buildReactSandboxDoc } from "./react-sandbox.ts";
 
 afterEach(() => {
   cleanup();
@@ -2388,5 +2389,37 @@ describe("ramulus-genui Workbench rendering, live theme kit, security invariants
     } finally {
       view.dispose();
     }
+  });
+
+  it("blocks prototype-polluting keys in GenUI surface state and escapes inline script JSON safely", () => {
+    resetGenuiSurfaceStateStoreForTests();
+    const evilPatch = JSON.parse('{"set":{"__proto__":"polluted","constructor":"bad","prototype":"bad","tab":"ok"}}');
+    const state = patchGenuiSurfaceState("safe-surface", evilPatch);
+    expect(state).toEqual({ tab: "ok" });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(patchGenuiSurfaceState("__proto__", { set: { x: "1" } })).toEqual({});
+    expect(readGenuiSurfaceState("__proto__")).toEqual({});
+
+    const exported = buildStandaloneGenuiExportHtml(
+      {
+        title: "Escape Test",
+        libs: [],
+        html: "<div>ok</div>",
+      },
+      readRamulusVisualSnapshot(),
+      undefined,
+      {
+        labels: { close: "</script><!--\u2028\u2029" },
+      },
+    );
+    expect(exported).toContain("\\u003c/script\\u003e\\u003c!--\\u2028\\u2029");
+
+    const reactDoc = buildReactSandboxDoc("export default function App(){ return <div/>; }", {
+      nonce: "</script><script>alert(1)</script>",
+      dark: false,
+      errorTemplate: "</script>__MESSAGE__",
+    });
+    expect(reactDoc).not.toContain('"</script><script>alert(1)</script>"');
+    expect(reactDoc).toContain("\\u003c/script\\u003e");
   });
 });

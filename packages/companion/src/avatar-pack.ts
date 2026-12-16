@@ -90,12 +90,14 @@ export function isAllowedAvatarSlot(slot: string): boolean {
 export type SanitizeSvgResult = { ok: true; svg: string } | { ok: false; error: string };
 
 const FORBIDDEN_SVG_TAG_RE =
-  /<\s*(script|foreignObject|iframe|object|embed|applet|link|meta|base|audio|video|canvas|form|input|textarea|button|animate|set)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>|<\s*(script|foreignObject|iframe|object|embed|applet|link|meta|base|audio|video|canvas|form|input|textarea|button|animate|set)\b[^>]*\/?>/gi;
+  /<\s*(script|foreignObject|iframe|object|embed|applet|link|meta|base|audio|video|canvas|form|input|textarea|button|animate|set)\b[^>]*>[\s\S]*?<\s*\/\s*\1[^>]*>|<\s*(script|foreignObject|iframe|object|embed|applet|link|meta|base|audio|video|canvas|form|input|textarea|button|animate|set)\b[^>]*\/?>/gi;
 const EVENT_HANDLER_ATTR_RE = /\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
 const DANGEROUS_URI_RE =
   /(href|xlink:href|src)\s*=\s*(?:"\s*(?:javascript:|vbscript:|data:(?!image\/(?:png|webp|jpeg|gif);base64,)|https?:|\/\/)[^"]*"|'\s*(?:javascript:|vbscript:|data:(?!image\/(?:png|webp|jpeg|gif);base64,)|https?:|\/\/)[^']*')/gi;
 const REMOTE_CSS_URL_RE = /(@import\b[^;"]*;?|url\(\s*['"]?\s*(?:https?:|\/\/|javascript:|data:text)[^)]*\))/gi;
 const XML_ENTITY_RE = /<!DOCTYPE[\s\S]*?>|<!ENTITY[\s\S]*?>/gi;
+const RESIDUAL_FORBIDDEN_SVG_RE =
+  /<\s*(?:script|foreignObject|iframe|object|embed|applet|link|meta|base|audio|video|canvas|form|input|textarea|button|animate|set)\b|\s+on[a-z0-9_-]+\s*=|javascript\s*:|vbscript\s*:|<!(?:DOCTYPE|ENTITY)\b/i;
 
 /**
  * Strict pure SVG sanitizer for user-uploaded or Agent-generated Companion avatars.
@@ -108,17 +110,24 @@ export function sanitizeAvatarSvg(raw: string): SanitizeSvgResult {
   if (trimmed.length > MAX_AVATAR_FILE_BYTES) {
     return { ok: false, error: "SVG exceeds maximum size limit (2 MiB)" };
   }
-  let cleaned = trimmed
-    .replace(XML_ENTITY_RE, "")
-    .replace(FORBIDDEN_SVG_TAG_RE, "")
-    .replace(EVENT_HANDLER_ATTR_RE, "")
-    .replace(DANGEROUS_URI_RE, "")
-    .replace(REMOTE_CSS_URL_RE, "");
+  let cleaned = trimmed;
+  // Iterate to a fixed point so nested or reconstructed markup (e.g. `<scr<script></script>ipt>` or `on<animate/>load=`)
+  // cannot survive a single sanitization pass.
+  for (let pass = 0; pass < 10; pass++) {
+    const next = cleaned
+      .replace(XML_ENTITY_RE, "")
+      .replace(FORBIDDEN_SVG_TAG_RE, "")
+      .replace(EVENT_HANDLER_ATTR_RE, "")
+      .replace(DANGEROUS_URI_RE, "")
+      .replace(REMOTE_CSS_URL_RE, "");
+    if (next === cleaned) break;
+    cleaned = next;
+  }
 
   if (!/<svg\b/i.test(cleaned) || !/<\/svg\s*>/i.test(cleaned)) {
     return { ok: false, error: "Invalid SVG document: missing <svg> root element" };
   }
-  if (/<\s*script\b/i.test(cleaned) || /javascript\s*:/i.test(cleaned)) {
+  if (RESIDUAL_FORBIDDEN_SVG_RE.test(cleaned)) {
     return { ok: false, error: "SVG contains disallowed executable markup" };
   }
   // Ensure SVG namespace is present so standalone `<img>` rendering always succeeds.

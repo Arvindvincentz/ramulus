@@ -383,7 +383,16 @@ export function ExecLogo({ executor, icon }: { executor: string; icon?: string |
     );
   }
   if (resolvedIcon && /^https:\/\//i.test(resolvedIcon) && failedSrc !== resolvedIcon) {
-    const isRegistrySvg = resolvedIcon.includes("cdn.agentclientprotocol.com/") && resolvedIcon.endsWith(".svg");
+    let isRegistrySvg = false;
+    try {
+      const parsedIconUrl = new URL(resolvedIcon);
+      isRegistrySvg =
+        parsedIconUrl.protocol === "https:" &&
+        parsedIconUrl.hostname.toLowerCase() === "cdn.agentclientprotocol.com" &&
+        parsedIconUrl.pathname.endsWith(".svg");
+    } catch {
+      isRegistrySvg = false;
+    }
     return (
       <span className={`logo ext${isRegistrySvg ? " mono" : ""}`}>
         <img src={resolvedIcon} alt="" draggable={false} onError={() => setFailedSrc(resolvedIcon)} />

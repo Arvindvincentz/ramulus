@@ -5,7 +5,7 @@ import { isPiGoalCommand } from "./pi-goal.ts";
 
 const HIDDEN_INTERNAL_COMMANDS = new Set(["workflow-launch-exec", "color", "focus", "heapdump"]);
 
-const SCOPE_SUFFIX_RE = /\s*\((user|project|global|repo|system|workspace|plugin|bundled)\)\s*$/i;
+const SCOPE_SUFFIX_RE = /\((user|project|global|repo|system|workspace|plugin|bundled)\)$/i;
 
 export function normalizeSlashName(raw: string): string {
   const cleaned = raw.trim().replace(/^\/+/, "");

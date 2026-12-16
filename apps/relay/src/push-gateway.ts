@@ -663,9 +663,14 @@ export class PushGateway {
         return true;
       }
       if (this.gatewayToken) {
-        const header = req.headers.authorization;
-        const match = typeof header === "string" ? /^Bearer\s+(.+)$/i.exec(header) : null;
-        if (!match?.[1] || !safeEqual(match[1], this.gatewayToken)) {
+        const header = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+        const token =
+          header.length > 7 &&
+          header.slice(0, 6).toLowerCase() === "bearer" &&
+          (header.charAt(6) === " " || header.charAt(6) === "\t")
+            ? header.slice(7).trimStart()
+            : "";
+        if (!token || !safeEqual(token, this.gatewayToken)) {
           sendJson(res, 401, {
             error: { code: "unauthorized", message: "Invalid or missing push gateway bearer token" },
           });

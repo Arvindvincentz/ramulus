@@ -57,6 +57,7 @@ function handleParseCsv(text: string, path: string, isTsv: boolean): ParsedCsvRe
 }
 
 self.onmessage = (event: MessageEvent<ParseWorkerRequest>) => {
+  if (event.origin && event.origin !== self.location?.origin) return;
   const req = event.data;
   try {
     if (req.op === "parseCsv") {

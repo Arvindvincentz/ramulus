@@ -180,8 +180,8 @@ function tokenizeQuery(input: string): RawToken[] {
       i += 1;
       let buf = "";
       while (i < len && input[i] !== '"') {
-        if (input[i] === "\\" && i + 1 < len && input[i + 1] === '"') {
-          buf += '"';
+        if (input[i] === "\\" && i + 1 < len && (input[i + 1] === '"' || input[i + 1] === "\\")) {
+          buf += input.charAt(i + 1);
           i += 2;
         } else {
           buf += input.charAt(i);
@@ -205,8 +205,8 @@ function tokenizeQuery(input: string): RawToken[] {
           i += 2; // skip `:"`
           let buf = "";
           while (i < len && input[i] !== '"') {
-            if (input[i] === "\\" && i + 1 < len && input[i + 1] === '"') {
-              buf += '"';
+            if (input[i] === "\\" && i + 1 < len && (input[i + 1] === '"' || input[i + 1] === "\\")) {
+              buf += input.charAt(i + 1);
               i += 2;
             } else {
               buf += input.charAt(i);
@@ -371,7 +371,7 @@ export function parseHistoryQuery(raw: string, now = Date.now(), tzOffsetMin = 0
 }
 
 function quoteIfSpaces(v: string): string {
-  return /\s/.test(v) ? `"${v.replace(/"/g, '\\"')}"` : v;
+  return /\s/.test(v) ? `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : v;
 }
 
 /** Formats structured query parts back into canonical search box text. */

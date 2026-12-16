@@ -608,6 +608,24 @@ exec sleep 30
     expect(winCmd.args[3]).toContain('"C:\\My Tools"');
     expect(winCmd.windowsVerbatimArguments).toBe(true);
 
+    // Reject cmd.exe metacharacters that cannot be safely quoted inside `cmd.exe /d /s /c`.
+    expect(() =>
+      resolveStreamingSpawn("C:\\Program Files\\nodejs\\npm.cmd", ['install", "& calc.exe'], {}, "win32"),
+    ).toThrow(/Unsafe character/);
+    expect(() =>
+      resolveStreamingSpawn("C:\\Program Files\\nodejs\\npm.cmd", ["install", "%COMSPEC%"], {}, "win32"),
+    ).toThrow(/Unsafe character/);
+    expect(() => resolveStreamingSpawn("C:\\Program Files\\nodejs\\npm.cmd", ["install\ncalc"], {}, "win32")).toThrow(
+      /Unsafe character/,
+    );
+    await expect(
+      runNativeInstall("codex", "npm_global", {
+        version: "1.0.0 & calc.exe",
+        env: {},
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/Invalid npm version specifier/);
+
     const winExe = resolveStreamingSpawn("C:\\bin\\codex.exe", ["update"], {}, "win32");
     expect(winExe).toEqual({ binary: "C:\\bin\\codex.exe", args: ["update"], windowsVerbatimArguments: false });
 

@@ -467,6 +467,27 @@ describe("@ramulus/companion multi-slot accessories, share codes & custom avatar
     expect(clean.svg).not.toContain("https://evil.example");
     expect(clean.svg).toContain('<circle cx="96" cy="96" r="40"');
 
+    // Nested / multi-pass reconstruction attempts must not survive sanitization.
+    const nestedScript = sanitizeAvatarSvg(
+      '<svg viewBox="0 0 10 10"><scr<script></script>ipt>alert(1)</scr<script></script>ipt><circle r="4"/></svg>',
+    );
+    expect(nestedScript.ok).toBe(true);
+    if (nestedScript.ok) {
+      expect(nestedScript.svg).not.toMatch(/<script/i);
+    }
+    const nestedEvent = sanitizeAvatarSvg('<svg viewBox="0 0 10 10" on<animate/>load="alert(1)"><circle r="4"/></svg>');
+    expect(nestedEvent.ok).toBe(true);
+    if (nestedEvent.ok) {
+      expect(nestedEvent.svg).not.toMatch(/\bonload\s*=/i);
+    }
+    const spacedScriptEnd = sanitizeAvatarSvg(
+      '<svg viewBox="0 0 10 10"><script>evil()</script foo><circle r="4"/></svg>',
+    );
+    expect(spacedScriptEnd.ok).toBe(true);
+    if (spacedScriptEnd.ok) {
+      expect(spacedScriptEnd.svg).not.toMatch(/<script|evil/i);
+    }
+
     expect(resolveCustomPoseSlot("celebrate", ["idle", "wave"])).toBe("wave");
     expect(resolveCustomPoseSlot("thinking", ["idle", "running"])).toBe("running");
     expect(resolveCustomPoseSlot("sleeping", ["idle"])).toBe("idle");

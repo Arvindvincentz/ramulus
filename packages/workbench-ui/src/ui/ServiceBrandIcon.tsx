@@ -460,7 +460,12 @@ function extractUrlBrandInput(rawUrl: string): string | null {
     if (GENERIC_HOST_PLATFORMS.has(host)) {
       // Do not match github.com / npmjs.com / pypi.org as brands merely from hosting URLs.
       const path = parsed.pathname.replace(/\.git$/i, "");
-      if (host.endsWith("github.com") || host.endsWith("gitlab.com")) {
+      if (
+        host === "github.com" ||
+        host.endsWith(".github.com") ||
+        host === "gitlab.com" ||
+        host.endsWith(".gitlab.com")
+      ) {
         const parts = path.split("/").filter(Boolean);
         return parts[1] ?? null;
       }

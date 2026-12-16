@@ -178,6 +178,7 @@ test("policy and platform checks do not force unrelated workspace or Rust jobs",
   const policy = diff(
     "scripts/ci/ci.test.mjs",
     ".github/rulesets/main-ci.json",
+    ".github/codeql/codeql-config.yml",
     ".github/dependabot.yml",
     "scripts/ci/protect-main.mjs",
     "scripts/ci/audit-cargo.mjs",
@@ -701,6 +702,11 @@ test("CI, standalone Nightly, cross-platform runtime, alert, Dependabot, and Cod
   const codeql = read("codeql");
   assert.match(codeql, /github\.repository == 'ramulus-ai\/ramulus'/);
   assert.match(codeql, /languages: javascript-typescript/);
+  assert.match(codeql, /config-file: \.\/\.github\/codeql\/codeql-config\.yml/);
+  const codeqlConfig = readFileSync(new URL("../../.github/codeql/codeql-config.yml", import.meta.url), "utf8");
+  assert.match(codeqlConfig, /uses: security-extended/);
+  assert.match(codeqlConfig, /paths-ignore:/);
+  assert.match(codeqlConfig, /query-filters:/);
 
   assert.equal(existsSync(new URL("../../.github/workflows/branch.yml", import.meta.url)), false);
   // Release and mobile workflows verify CI gate before signed distribution.

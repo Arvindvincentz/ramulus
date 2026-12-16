@@ -15,6 +15,7 @@ import { Workbench } from "../Workbench.tsx";
 import { ContextInspector } from "./ContextInspector.tsx";
 import { ContextRing } from "./ContextRing.tsx";
 import { agentKey, contextKey, fileKey } from "./keys.ts";
+import { ContextInspector as ContextInspectorSurface } from "./lazy-surfaces.ts";
 import { consumeConversationJump } from "./model/conversation-jump.ts";
 
 afterEach(() => {
@@ -300,7 +301,8 @@ describe("L1 + L2 Split-pane ContextInspector & one-click entry points", () => {
   });
 
   it("opens split-pane ContextInspector beside the active Conversation from the Right Inspector", async () => {
-    const client = createFixtureClient({ script: false });
+    await ContextInspectorSurface.preload();
+    const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client);
     try {
       render(<Workbench store={store} platform={webPlatform()} storageKey={null} />);
@@ -326,14 +328,20 @@ describe("L1 + L2 Split-pane ContextInspector & one-click entry points", () => {
       fireEvent.click(structTab);
 
       const inspectHeroBtn = await waitFor(() => {
-        const el = document.querySelector<HTMLButtonElement>(".struct-hero-acts button[aria-label]");
+        const el = document.querySelector<HTMLButtonElement>(".struct-hero-acts .struct-inspect-btn");
         expect(el).not.toBeNull();
         return el as HTMLButtonElement;
       });
       fireEvent.click(inspectHeroBtn);
 
-      await waitFor(() => expect(document.querySelector(".ctxi-hero")).not.toBeNull());
-      expect(document.querySelector(".ctxi-seg-bar")).not.toBeNull();
+      await waitFor(() => expect(document.querySelectorAll(".stage .pane")).toHaveLength(2));
+      await waitFor(() => {
+        const detail = document.querySelector(".ctxi-hero")?.closest(".pane");
+        const conversation = document.querySelector(".composer button.ring")?.closest(".pane");
+        expect(detail?.querySelector(".ctxi-seg-bar")).toBeTruthy();
+        expect(conversation).toBeTruthy();
+        expect(detail).not.toBe(conversation);
+      });
     } finally {
       store.stop();
     }

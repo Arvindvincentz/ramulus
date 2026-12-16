@@ -315,4 +315,12 @@ describe("dev-server discovery rules", () => {
       projectName: "my-docs",
     });
   });
+
+  it("decodes HTML entities in a single pass and strips nested comments in extractHtmlHeadMeta", () => {
+    const meta = extractHtmlHeadMeta(
+      "<!<!-- nested -->--><head><title>A &amp;lt; B &amp; C</title></head>",
+      "http://127.0.0.1:5173",
+    );
+    expect(meta.title).toBe("A &lt; B & C");
+  });
 });

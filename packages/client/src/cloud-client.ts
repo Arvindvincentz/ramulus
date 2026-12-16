@@ -163,7 +163,8 @@ async function sha256Base64Url(value: string): Promise<string> {
 }
 
 function normalizeOrigin(raw?: string): string {
-  const input = (raw?.trim() || DEFAULT_CLOUD_CONTROL_PLANE_URL).replace(/\/+$/, "");
+  let input = raw?.trim() || DEFAULT_CLOUD_CONTROL_PLANE_URL;
+  while (input.endsWith("/")) input = input.slice(0, -1);
   const parsed = new URL(input);
   if (
     parsed.protocol !== "https:" &&

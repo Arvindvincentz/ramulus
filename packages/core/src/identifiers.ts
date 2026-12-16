@@ -1215,7 +1215,8 @@ export interface RamulusDirective {
 }
 
 const GENERIC_DIRECTIVE_LINE_RE = /^[ \t]*::([a-z][a-z0-9_-]{1,31})\{([^{}\r\n]{1,512})\}[ \t]*$/i;
-const DIRECTIVE_ATTR_RE = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s"'{}]+))/g;
+const DIRECTIVE_ATTR_RE =
+  /(?<![a-zA-Z0-9_-])([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s"'{}]+))/g;
 
 function unescapeAttr(raw: string): string {
   return raw.replace(/\\(["'\\])/g, "$1");
@@ -1307,7 +1308,7 @@ const HUMAN_START_LINE_RE = /^[ \t]*<!--\s*ramulus:human:start(?::([a-zA-Z0-9_-]
 const HUMAN_END_LINE_RE = /^[ \t]*<!--\s*ramulus:human:end\s*-->[ \t]*$/i;
 
 const OPEN_XML_ENVELOPE_RE =
-  /^[ \t]*<(ramulus-library-context|ramulus-env-reminder|environment_context|permissions instructions|INSTRUCTIONS|user_instructions|collaboration_mode|local-command-caveat|turn-context|carried_context|interrupted_prior_turns|system-reminder|task-notification|teammate-message|turn_aborted|command-name|command-message|command-args|local-command-stdout)(\s+[^>\r\n]*)?>/i;
+  /^[ \t]*<(ramulus-library-context|ramulus-env-reminder|environment_context|permissions instructions|INSTRUCTIONS|user_instructions|collaboration_mode|local-command-caveat|turn-context|carried_context|interrupted_prior_turns|system-reminder|task-notification|teammate-message|turn_aborted|command-name|command-message|command-args|local-command-stdout)([ \t][^>\r\n]*)?>/i;
 
 function parseXmlTagAttrs(rawAttrs: string): Record<string, string> {
   const attrs: Record<string, string> = {};

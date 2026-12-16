@@ -2,6 +2,7 @@ import { createHostStore, type HostSourceSummary, type HostStore } from "@ramulu
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { preloadCompanionSurfaces } from "../destinations/companion-views.tsx";
 import { createFixtureClient } from "../fixtures/index.ts";
 import { webPlatform } from "../platform.ts";
 import { isMacPlatform } from "../state/shortcuts.ts";
@@ -286,6 +287,8 @@ describe("responsive shell transitions and mobile-native UX", () => {
   });
 
   it("renders mobile-native Hub, Detail stack, Bottom Nav, Bottom Inspector Sheet, Open-Tabs Sheet and 1-tap Settings", async () => {
+    // The destination shell and the nested Talk and Sanctuary views load independently.
+    await preloadCompanionSurfaces();
     const prevW = window.innerWidth;
     const prevH = window.innerHeight;
     const client = createFixtureClient({ script: false, latencyMs: 0 });

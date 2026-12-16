@@ -210,12 +210,20 @@ const TRAILING_PUNCT_RE = /[.,;:!?)\]'"。，；：！？）】》」』、]+$/;
 
 function decodeSimpleEntities(raw: string): string {
   if (!raw.includes("&")) return raw;
-  return raw
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+  return raw.replace(/&(?:amp|lt|gt|quot|#39);/g, (match) => {
+    switch (match) {
+      case "&amp;":
+        return "&";
+      case "&lt;":
+        return "<";
+      case "&gt;":
+        return ">";
+      case "&quot;":
+        return '"';
+      default:
+        return "'";
+    }
+  });
 }
 
 /**

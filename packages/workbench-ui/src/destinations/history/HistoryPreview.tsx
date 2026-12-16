@@ -870,7 +870,9 @@ export function HistoryPreview({
     const scroller = scrollRef.current;
     if (!scroller || scroller.dataset.histSession !== session.key) return;
     const esc = (v: string) =>
-      typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(v) : v.replace(/"/g, '\\"');
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(v)
+        : v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     let target: HTMLElement | null = null;
     if (focusedItemId) {
       target = scroller.querySelector<HTMLElement>(`[data-hist-item="${esc(focusedItemId)}"]`);

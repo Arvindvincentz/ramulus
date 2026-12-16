@@ -601,6 +601,7 @@ function convertTableElement(table: Element): string {
       .map((c) =>
         convertInlineChildren(c, 0)
           .replace(/\s*\n\s*/g, " ")
+          .replace(/\\/g, "\\\\")
           .replace(/\|/g, "\\|")
           .trim(),
       );

@@ -282,10 +282,13 @@ export function parseBookmarksHtml(html: string, now = Date.now()): BrowserBookm
     if (seen.has(parsed.href)) continue;
     seen.add(parsed.href);
     const iconMatch = /\bicon\s*=\s*["'](data:image\/[^"']+)["']/i.exec(attrs);
-    const rawTitle = (match[2] ?? "")
-      .replace(/<[^>]+>/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    let strippedTitle = match[2] ?? "";
+    let prevTitle: string;
+    do {
+      prevTitle = strippedTitle;
+      strippedTitle = strippedTitle.replace(/<[^<>]+>/g, "");
+    } while (strippedTitle !== prevTitle);
+    const rawTitle = strippedTitle.replace(/\s+/g, " ").trim();
     results.push({
       url: parsed.href,
       title: rawTitle || displayHost(parsed.href),

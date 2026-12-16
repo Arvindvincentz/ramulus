@@ -22,7 +22,7 @@ export function buildSpecScaffold(input: {
   const slug = slugifySpecName(input.slug || input.title);
   const template = input.template ?? "standard";
   const summary = input.summary?.trim() || "Describe the goal, scope, and expected outcome.";
-  const safeTitle = input.title.replace(/"/g, '\\"');
+  const safeTitle = input.title.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r?\n/g, " ");
 
   if (template === "single" || input.initialContent !== undefined) {
     const content =

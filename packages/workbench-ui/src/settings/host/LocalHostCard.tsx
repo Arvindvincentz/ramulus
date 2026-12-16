@@ -1000,10 +1000,11 @@ export function LocalHostCard({ manager, maintenance }: { manager: Manager; main
                   <Icon name="info" cls="sm" />
                   <span>
                     {t("host.autoUpgradeFailed", {
-                      reason: formatUserError(
-                        status.autoUpgrade.failedMessage || t("host.err.restartFailed"),
-                        t,
-                      ).replace(/[.。]+$/u, ""),
+                      reason: (() => {
+                        let msg = formatUserError(status.autoUpgrade.failedMessage || t("host.err.restartFailed"), t);
+                        while (msg.endsWith(".") || msg.endsWith("。")) msg = msg.slice(0, -1);
+                        return msg;
+                      })(),
                     })}
                   </span>
                 </div>

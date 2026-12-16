@@ -397,7 +397,9 @@ function normalizeRelayUrl(raw: string | null): string | null {
       "Relay URL must be a clean wss:// endpoint (or loopback ws://) with path / or /v1/relay",
     );
   }
-  return trimmed.replace(/\/+$/, "");
+  let out = trimmed;
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
 }
 
 function normalizePushGatewayUrl(raw: string | null): string | null {
@@ -413,7 +415,9 @@ function normalizePushGatewayUrl(raw: string | null): string | null {
   if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) {
     throw new RemoteAccessError("invalid_push_gateway_url", "Push gateway URL must use http:// or https://");
   }
-  return trimmed.replace(/\/+$/, "");
+  let out = trimmed;
+  while (out.endsWith("/")) out = out.slice(0, -1);
+  return out;
 }
 
 function relayTokensPath(dataDir: string): string {

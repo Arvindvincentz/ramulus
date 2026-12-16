@@ -42,8 +42,30 @@ const PERMISSION_ERROR_RE = /\b(EACCES|EPERM|EROFS)\b|permission denied|access i
 const BREW_INDEX_OR_TYPE_ERROR_RE =
   /no available formula|no cask with this name|is not installed|use --cask|is a cask/i;
 
+const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+const NPM_VERSION_SPEC_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/;
+const UNSAFE_WINDOWS_CMD_CHARS_RE = /[\r\n\0"%]/;
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+
+function formatNpmPackageSpec(packageName: string, version?: string | null): string {
+  const pkg = packageName.trim();
+  if (!NPM_PACKAGE_NAME_RE.test(pkg) || pkg.includes("..")) {
+    throw new Error(`Invalid npm package name: ${packageName}`);
+  }
+  const ver = version?.trim();
+  if (ver && !NPM_VERSION_SPEC_RE.test(ver)) {
+    throw new Error(`Invalid npm version specifier: ${version}`);
+  }
+  return ver ? `${pkg}@${ver}` : `${pkg}@latest`;
+}
+
 function hasCustomNpmRegistry(env: NodeJS.ProcessEnv): boolean {
-  const raw = (env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY ?? "").trim().replace(/\/+$/, "");
+  const raw = stripTrailingSlashes((env.npm_config_registry ?? env.NPM_CONFIG_REGISTRY ?? "").trim());
   return Boolean(raw && raw !== npmRegistry);
 }
 
@@ -76,8 +98,12 @@ function resetTransferProgress(callbacks: SoftwareRunCallbacks, stepLabel: strin
 
 function quoteWindowsCmdToken(token: string): string {
   if (!token) return '""';
-  if (!/[\s"&|<>^()!]/.test(token)) return token;
-  return `"${token.replaceAll('"', '\\"')}"`;
+  // cmd.exe /d /s /c treats `"` and `%` (plus CR/LF/NUL) specially even inside quotes; reject them explicitly.
+  if (UNSAFE_WINDOWS_CMD_CHARS_RE.test(token)) {
+    throw new Error("Unsafe character in Windows command argument");
+  }
+  if (!/[\s&|<>^()!]/.test(token)) return token;
+  return `"${token}"`;
 }
 
 /**
@@ -91,8 +117,11 @@ export function resolveStreamingSpawn(
   platform: NodeJS.Platform = process.platform,
 ): { binary: string; args: readonly string[]; windowsVerbatimArguments: boolean } {
   if (platform === "win32" && /\.(cmd|bat)$/i.test(binary)) {
+    if (UNSAFE_WINDOWS_CMD_CHARS_RE.test(binary)) {
+      throw new Error("Unsafe character in Windows batch binary path");
+    }
     const comspec = env.ComSpec || env.COMSPEC || process.env.ComSpec || "cmd.exe";
-    const quotedBinary = `"${binary.replaceAll('"', '\\"')}"`;
+    const quotedBinary = `"${binary}"`;
     const commandLine = [quotedBinary, ...args.map(quoteWindowsCmdToken)].join(" ");
     return {
       binary: comspec,
@@ -477,7 +506,7 @@ async function runNpmWithByteProgress(
     callbacks: SoftwareRunCallbacks;
   },
 ): Promise<StreamedCommandResult> {
-  const spec = version ? `${packageName}@${version}` : `${packageName}@latest`;
+  const spec = formatNpmPackageSpec(packageName, version);
   const cacheDir = join(resolveSafeTempDir(options.env), `ramulus-npm-cache-${randomUUID()}`);
   await mkdir(cacheDir, { recursive: true, mode: 0o700 });
   let monitor: { stop: () => void } | null = null;
@@ -699,7 +728,7 @@ export async function runNativeInstall(
 
   if (strategy === "npm_global") {
     if (!inst.npmPackage) throw new Error(`${manifest.name} does not configure an npm package name`);
-    const spec = options.version ? `${inst.npmPackage}@${options.version}` : `${inst.npmPackage}@latest`;
+    const spec = formatNpmPackageSpec(inst.npmPackage, options.version);
     // Try available Node global package managers in deterministic order (`npm` → `pnpm` → `bun`).
     const orderedManagers: Array<"npm" | "pnpm" | "bun"> = [];
     const primary = preferredGlobalNodeManager(toolchains);
@@ -844,7 +873,7 @@ export async function runNativeUpdate(
     ) {
       const pkg = provenance.packageName || inst.npmPackage;
       if (!pkg) throw new Error(`Unknown package name; cannot update via ${provenance.manager}`);
-      const spec = options.version ? `${pkg}@${options.version}` : `${pkg}@latest`;
+      const spec = formatNpmPackageSpec(pkg, options.version);
       let pmError: string | null = null;
       if (provenance.manager === "npm" && toolchains.npm) {
         const isLocal = provenance.scope === "local" && Boolean(provenance.prefix);

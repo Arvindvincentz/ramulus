@@ -95,7 +95,7 @@ function detectHeaderRow(rows: TableCell[][]): boolean {
 }
 
 function serializeMarkdownTable(headers: string[], rows: TableCell[][], colCount: number): string {
-  const esc = (s: string) => s.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  const esc = (s: string) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
   const cols = Array.from({ length: colCount }, (_, i) => esc(headers[i] ?? columnName(i)));
   const sep = cols.map(() => "---");
   const lines = [`| ${cols.join(" | ")} |`, `| ${sep.join(" | ")} |`];

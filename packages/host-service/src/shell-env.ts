@@ -142,7 +142,11 @@ export function fallbackToolchainPaths(
     for (const raw of paths) {
       const p = raw.trim();
       if (!p) continue;
-      const key = platform === "win32" ? p.replace(/[\\/]+$/, "").toLowerCase() : p;
+      let winKey = p;
+      if (platform === "win32") {
+        while (winKey.endsWith("/") || winKey.endsWith("\\")) winKey = winKey.slice(0, -1);
+      }
+      const key = platform === "win32" ? winKey.toLowerCase() : p;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(p);
@@ -238,7 +242,11 @@ export function mergePathLists(
     for (const part of list.split(sep)) {
       const trimmed = part.trim();
       if (!trimmed) continue;
-      const key = caseInsensitive ? trimmed.replace(/[\\/]+$/, "").toLowerCase() : trimmed;
+      let normTrimmed = trimmed;
+      if (caseInsensitive) {
+        while (normTrimmed.endsWith("/") || normTrimmed.endsWith("\\")) normTrimmed = normTrimmed.slice(0, -1);
+      }
+      const key = caseInsensitive ? normTrimmed.toLowerCase() : trimmed;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(trimmed);

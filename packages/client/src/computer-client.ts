@@ -605,8 +605,13 @@ class ChunkQueueReader {
 }
 
 export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
-  const initialBaseUrl = deps.baseUrl.replace(/\/+$/, "");
-  const currentBaseUrl = () => (deps.getBaseUrl ? deps.getBaseUrl().replace(/\/+$/, "") : initialBaseUrl);
+  const stripSlashes = (value: string) => {
+    let end = value.length;
+    while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+    return end === value.length ? value : value.slice(0, end);
+  };
+  const initialBaseUrl = stripSlashes(deps.baseUrl);
+  const currentBaseUrl = () => (deps.getBaseUrl ? stripSlashes(deps.getBaseUrl()) : initialBaseUrl);
 
   async function json<S extends z.ZodType>(
     schema: S,
@@ -2280,7 +2285,8 @@ export function createComputerClient(deps: ComputerClientDeps): ComputerClient {
           if (directRecovery === "pending" && routeKind !== "relay") {
             setMediaUpgrade("direct", false);
           }
-          const directBase = deps.getDirectBaseUrl?.()?.replace(/\/+$/, "") || null;
+          const rawDirectBase = deps.getDirectBaseUrl?.();
+          const directBase = rawDirectBase ? stripSlashes(rawDirectBase) || null : null;
           const origin = directBase ?? currentBaseUrl();
           const relayOnly = routeKind === "relay" || (routeKind === null && isRelayBaseUrl(origin));
           if (lock === "relay_abr" || relayOnly) {

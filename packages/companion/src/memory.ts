@@ -29,10 +29,9 @@ export function normalizeMemoryPath(input: string): string | null {
   if (!withoutPrefix || withoutPrefix.includes("/")) return null;
   const stem = withoutPrefix.replace(/\.md$/i, "").trim();
   if (!stem || stem === "." || stem === ".." || stem.startsWith(".")) return null;
-  const clean = stem
-    .replace(/\s+/g, "-")
-    .replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+  let clean = stem.replace(/\s+/g, "-").replace(/[^a-zA-Z0-9_\-\u4e00-\u9fff]+/g, "-");
+  while (clean.startsWith("-")) clean = clean.slice(1);
+  while (clean.endsWith("-")) clean = clean.slice(0, -1);
   if (!clean) return null;
   return `memory/${clean}.md`;
 }

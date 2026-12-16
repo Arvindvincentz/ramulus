@@ -29,12 +29,13 @@ export function utf8ByteLength(text: string): number {
 }
 
 export function sanitizeCompanionSlug(input: string, fallback = "companion"): string {
-  const normalized = input
+  let normalized = input
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
     .replace(/-{2,}/g, "-");
+  while (normalized.startsWith("-")) normalized = normalized.slice(1);
+  while (normalized.endsWith("-")) normalized = normalized.slice(0, -1);
   return (normalized || fallback).slice(0, 64);
 }
 
@@ -323,7 +324,8 @@ export const DEFAULT_SYSTEM_CRITICAL_PATHS = [
 
 export function normalizeCanonicalPath(raw: string, caseInsensitive = false): string {
   const unified = raw.replace(/\\/g, "/").replace(/\/+/g, "/");
-  const trimmed = unified.length > 1 ? unified.replace(/\/+$/, "") : unified;
+  let trimmed = unified;
+  while (trimmed.length > 1 && trimmed.endsWith("/")) trimmed = trimmed.slice(0, -1);
   return caseInsensitive ? trimmed.toLowerCase() : trimmed;
 }
 

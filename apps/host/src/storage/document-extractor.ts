@@ -218,15 +218,38 @@ function unescapeXmlEntities(raw: string): string {
   });
 }
 
+function stripHtmlComments(input: string): string {
+  let out = input;
+  let searchFrom = 0;
+  while (true) {
+    const idx = out.indexOf("<!--", searchFrom);
+    if (idx === -1) break;
+    const end = out.indexOf("-->", idx + 4);
+    if (end === -1) break;
+    out = out.slice(0, idx) + out.slice(end + 3);
+    searchFrom = Math.max(0, idx - 3);
+  }
+  return out;
+}
+
+function stripRepeated(input: string, pattern: RegExp, replacement = ""): string {
+  let out = input;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(pattern, replacement);
+  } while (out !== prev);
+  return out;
+}
+
 function stripHtml(html: string): string {
-  const withoutBlocks = html
-    .replace(/^\uFEFF/, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+  const noComments = stripHtmlComments(html.replace(/^\uFEFF/, ""));
+  const noBlocks = stripRepeated(noComments, /<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1[^>]*>/gi);
+  const withBreaks = noBlocks
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(?:p|div|section|article|header|footer|aside|main|nav|h[1-6]|li|tr|blockquote|pre|dt|dd)>/gi, "\n")
-    .replace(/<\/(?:td|th)>/gi, "\t")
-    .replace(/<[^>]+>/g, "");
+    .replace(/<\/(?:td|th)>/gi, "\t");
+  const withoutBlocks = stripRepeated(withBreaks, /<[^<>]+>/g);
   return unescapeXmlEntities(withoutBlocks)
     .replace(/\r\n?/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
@@ -237,7 +260,7 @@ function stripHtml(html: string): string {
 function formatTableCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   const raw = value instanceof Date ? value.toISOString() : String(value);
-  return raw.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim();
+  return raw.replace(/\r?\n/g, " ").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").trim();
 }
 
 function formatRowsAsMarkdownTable(

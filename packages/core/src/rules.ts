@@ -564,7 +564,10 @@ export function permissionModeAvailable(caps: AgentCapabilities, mode: Permissio
 
 /** Derive a Workspace display name from its directory. */
 export function workspaceNameFromPath(path: string): string {
-  const parts = path.replace(/[\\/]+$/, "").split(/[\\/]/);
+  let end = path.length;
+  while (end > 0 && (path.charCodeAt(end - 1) === 47 || path.charCodeAt(end - 1) === 92)) end--;
+  const trimmed = end === path.length ? path : path.slice(0, end);
+  const parts = trimmed.split(/[\\/]/);
   return parts.at(-1) || path;
 }
 

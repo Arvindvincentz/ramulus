@@ -230,15 +230,18 @@ export class RelayProvisioning {
       }
 
       if (this.enrollmentKey !== null) {
-        const authHeader = req.headers.authorization;
-        const bearerMatch = typeof authHeader === "string" ? /^Bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+        const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+        const bearerToken =
+          authHeader.length > 7 && authHeader.slice(0, 6).toLowerCase() === "bearer" && /\s/.test(authHeader.charAt(6))
+            ? authHeader.slice(7).trim()
+            : "";
         const bodyKey =
           read.data && typeof read.data === "object" && !Array.isArray(read.data)
             ? typeof (read.data as Record<string, unknown>).enrollmentKey === "string"
               ? ((read.data as Record<string, unknown>).enrollmentKey as string).trim()
               : ""
             : "";
-        const supplied = bearerMatch?.[1]?.trim() || bodyKey;
+        const supplied = bearerToken || bodyKey;
         if (!supplied) {
           sendJson(res, 401, {
             error: { code: "enrollment_key_required", message: "This Relay requires an enrollment key" },

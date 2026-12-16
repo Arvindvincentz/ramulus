@@ -2,6 +2,7 @@
 import { createHostStore } from "@ramulus/client";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { preloadCompanionSurfaces } from "./destinations/companion-views.tsx";
 import { createFixtureClient } from "./fixtures/index.ts";
 import {
   type DesktopDeepLinkPayload,
@@ -404,6 +405,7 @@ describe("Desktop Shell UI: Preferences, Updater, Badge Sync, Deep Links, Open F
   });
 
   it("handles Desktop deep links (agent, host, pair), open-file/folder, and Quick Entry submit (new + companion)", async () => {
+    await preloadCompanionSurfaces();
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const store = createHostStore(client, { reconnectDelayMs: 50, treeCacheKey: null });
     const harness = createMockDesktopHarness({ withRemoteHosts: true });

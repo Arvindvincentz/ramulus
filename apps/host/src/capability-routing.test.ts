@@ -167,6 +167,8 @@ async function setupIsolatedHost(
   const repoDir = join(root, "repo");
 
   if (!options.existingRoot) {
+    // Cleanup runs in reverse order. The creator removes the root after every reopened Host has closed.
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(personalDir, { recursive: true });
     mkdirSync(repoDir, { recursive: true });
@@ -230,7 +232,9 @@ async function setupIsolatedHost(
         },
       });
 
-  cleanups.push(async () => {
+  let closed = false;
+  const closeServerAndHost = async () => {
+    if (closed) return;
     await host.close();
     if (server) {
       await new Promise<void>((done) => {
@@ -238,10 +242,9 @@ async function setupIsolatedHost(
         if ("closeAllConnections" in server!) server!.closeAllConnections();
       });
     }
-    if (!options.existingRoot) {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    closed = true;
+  };
+  cleanups.push(closeServerAndHost);
 
   let workspaceId: string;
   if (!options.existingRoot) {
@@ -273,15 +276,7 @@ async function setupIsolatedHost(
     workspaceId,
     adapters,
     req,
-    closeServerAndHost: async () => {
-      await host.close();
-      if (server) {
-        await new Promise<void>((done) => {
-          server!.close(() => done());
-          if ("closeAllConnections" in server!) server!.closeAllConnections();
-        });
-      }
-    },
+    closeServerAndHost,
   };
 }
 
@@ -1047,8 +1042,6 @@ describe("Capability Routing E2E (Isolated Host + SQLite + Real CLI)", () => {
       ],
     });
     expect(reopened.host.repo.librarySettings().capabilityRouting).toEqual(persistedRouting);
-    // Clean up original root at end (reopened has existingRoot so won't rmSync)
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   }, 30_000);
 
   it("executes real ramulus CLI commands (suite preview, library routing get/set/recommend --apply) over TCP loopback and rejects Pinned Agent Mode with exit code 3", async () => {

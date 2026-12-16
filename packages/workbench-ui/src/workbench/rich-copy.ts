@@ -17,7 +17,7 @@ export function markdownToRichHtml(markdown: string): string {
 /** Converts Markdown into clean readable plain text (preserving structure without raw markdown noise). */
 export function markdownToPlainText(markdown: string): string {
   if (!markdown) return "";
-  return degradeRamulusMarkup(markdown, "plain")
+  let plain = degradeRamulusMarkup(markdown, "plain")
     .replace(/\r\n?/g, "\n")
     .replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, code: string) => `\n${code.trimEnd()}\n`)
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
@@ -30,10 +30,13 @@ export function markdownToPlainText(markdown: string): string {
     .replace(/(\*\*|__)(.*?)\1/g, "$2")
     .replace(/~~(.*?)~~/g, "$1")
     .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1$2")
-    .replace(/(^|[^_])_([^_\n]+)_(?!_)/g, "$1$2")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/(^|[^_])_([^_\n]+)_(?!_)/g, "$1$2");
+  let prev: string;
+  do {
+    prev = plain;
+    plain = plain.replace(/<\/?[a-z][^<>]*>/gi, "");
+  } while (plain !== prev);
+  return plain.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Strips Markdown syntax into natural spoken prose (preserving sentence pauses, dropping code blocks & raw URLs). */

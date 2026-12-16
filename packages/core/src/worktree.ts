@@ -377,10 +377,10 @@ function tokenizeCloneCommand(raw: string): string[] {
  * - HTTPS, SSH (`git@host:org/repo.git`, `ssh://...`), `file://`, and local bare repo paths
  */
 export function normalizeGitCloneInput(raw: string): NormalizedGitCloneInput {
-  let trimmed = raw
-    .trim()
-    .replace(/^`+|`+$/g, "")
-    .trim();
+  let trimmed = raw.trim();
+  while (trimmed.startsWith("`")) trimmed = trimmed.slice(1);
+  while (trimmed.endsWith("`")) trimmed = trimmed.slice(0, -1);
+  trimmed = trimmed.trim();
   if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
     trimmed = trimmed.slice(1, -1).trim();
   }

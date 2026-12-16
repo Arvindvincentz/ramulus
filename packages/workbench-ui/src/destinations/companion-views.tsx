@@ -69,11 +69,13 @@ const LookStudio = deferredSurface(() =>
   import("../companion/LookStudio.tsx").then((m) => ({ default: m.LookStudio })),
 );
 
-export function preloadCompanionSurfaces(): void {
-  void CompanionTalkView.preload();
-  void CompanionList.preload();
-  void CompanionPanel.preload();
-  void CompanionEmptySanctuary.preload();
+export async function preloadCompanionSurfaces(): Promise<void> {
+  await Promise.all([
+    CompanionTalkView.preload(),
+    CompanionList.preload(),
+    CompanionPanel.preload(),
+    CompanionEmptySanctuary.preload(),
+  ]);
 }
 
 function openCompanionCreateWizardLazy(api: ShellApi, opts?: { onCreated?: () => void }) {

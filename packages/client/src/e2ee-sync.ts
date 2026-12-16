@@ -314,10 +314,10 @@ export function normalizeCloudSyncId(
   }
 
   const hash = syncIdHashHex(candidate);
-  const safeHead = candidate
-    .replace(/[^A-Za-z0-9_.:-]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .slice(0, 100);
+  let safeHead = candidate.replace(/[^A-Za-z0-9_.:-]+/g, "_");
+  while (safeHead.startsWith("_")) safeHead = safeHead.slice(1);
+  while (safeHead.endsWith("_")) safeHead = safeHead.slice(0, -1);
+  safeHead = safeHead.slice(0, 100);
   return `${safeHead ? `${safeHead}_` : "id_"}${hash}`;
 }
 

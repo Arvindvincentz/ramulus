@@ -213,7 +213,7 @@ const MISSING_RUNTIME_PATTERNS: readonly RegExp[] = [
   // exec: `exec: "rg": executable file not found`
   /\bexec:\s*(?:"([^"]+)"|'([^']+)'|([^\s:,;]+)):\s*executable file not found\b/i,
   // Windows cmd: `'uvx' is not recognized as an internal or external command`
-  /(?:"([^"]+)"|'([^']+)'|([^\s:,;]+))\s+is not recognized as an internal or external command\b/i,
+  /(?:^|\s)(?:"([^"]+)"|'([^']+)'|([^\s:,;]+))\s+is not recognized as an internal or external command\b/i,
 ];
 
 /** Extracts a missing managed runtime hint from ENOENT / command-not-found error messages. */

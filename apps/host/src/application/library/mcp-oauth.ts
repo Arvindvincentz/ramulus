@@ -828,6 +828,10 @@ export class McpOAuthService {
         const code = reqUrl.searchParams.get("code");
         const error = reqUrl.searchParams.get("error");
         const errorDesc = reqUrl.searchParams.get("error_description");
+        if (gotState !== state) {
+          res.writeHead(400).end("Invalid state");
+          return;
+        }
         if (error) {
           const errMsg = errorDesc ? `${error}: ${errorDesc}` : error;
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" }).end(
@@ -839,12 +843,13 @@ export class McpOAuthService {
               detail: errMsg,
             }),
           );
+          clearTimeout(expireTimer);
           this.#flows.delete(state);
           httpServer.close();
           this.#emitAuthUpdate({ entryId: entry.id, name: entry.resource.name, status: "error", error: errMsg });
           return;
         }
-        if (gotState !== state || !code) {
+        if (!code) {
           res.writeHead(400).end("Invalid state or code");
           return;
         }

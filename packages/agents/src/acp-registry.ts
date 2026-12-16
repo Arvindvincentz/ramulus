@@ -106,17 +106,26 @@ export function preferredAcpChannel(
   return channels[0] ?? null;
 }
 
+function trimHyphens(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 45) start++;
+  while (end > start && value.charCodeAt(end - 1) === 45) end--;
+  return value.slice(start, end);
+}
+
 /** Converts an arbitrary name or registry ID into a valid `CustomAcpAgentId` without colliding with `taken`. */
 export function slugifyCustomAcpId(raw: string, taken: ReadonlySet<string>): string {
-  let base = raw
-    .trim()
-    .toLowerCase()
-    .replaceAll(/[^a-z0-9-]+/g, "-")
-    .replaceAll(/-+/g, "-")
-    .replaceAll(/^-+|-+$/g, "");
+  let base = trimHyphens(
+    raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(/[^a-z0-9-]+/g, "-")
+      .replaceAll(/-+/g, "-"),
+  );
   if (!base || !/^[a-z]/.test(base)) base = `acp-${base || "agent"}`;
   if (base.length < 2) base = `${base}-acp`;
-  base = base.slice(0, 44).replaceAll(/-+$/g, "");
+  base = trimHyphens(base.slice(0, 44));
   if (!taken.has(base)) return base;
   for (let i = 2; i < 100; i++) {
     const suffix = `-${i}`;

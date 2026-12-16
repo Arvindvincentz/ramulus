@@ -4141,7 +4141,8 @@ export function createHostStore(client: HostClient, options: HostStoreOptions = 
             let affectedPaths: string[] | undefined;
             if (e.item.toolKind !== "execute") {
               const ws = next.workspaces.find((w) => w.id === agent.workspaceId);
-              const root = ws?.path ? ws.path.replace(/[\\/]+$/, "") : "";
+              let root = ws?.path ?? "";
+              while (root.endsWith("/") || root.endsWith("\\")) root = root.slice(0, -1);
               const rawPaths = [...e.item.diffs.map((d) => d.path), ...e.item.locations.map((loc) => loc.path)];
               if (rawPaths.length > 0) {
                 const rel = new Set<string>();

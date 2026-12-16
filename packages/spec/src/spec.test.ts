@@ -105,6 +105,9 @@ Inline \`[Fake](./fake.md)\` should be ignored.
     );
     expect(sorted.map((f) => f.relPath)).toEqual(["proposal.md", "design.md", "spec.md", "tasks.md", "notes.md"]);
     expect(slugifySpecName("  Hello / World! ")).toBe("hello-world");
+
+    const escaped = buildSpecScaffold({ title: 'Path C:\\tmp "quoted"\ninjected: true', template: "single" });
+    expect(escaped.files[0]?.content).toContain('title: "Path C:\\\\tmp \\"quoted\\" injected: true"');
   });
 
   it("validates Specs with the 4 practical rules (non-empty, Mermaid, links/code anchors, acceptance)", () => {

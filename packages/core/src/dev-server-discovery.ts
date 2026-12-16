@@ -416,7 +416,7 @@ export function parseLsofCwd(output: string): Map<number, string> {
 export function parsePsProcessTable(output: string): Map<number, ProcessMeta> {
   const map = new Map<number, ProcessMeta>();
   for (const rawLine of output.split(/\r?\n/u)) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.+)$/u.exec(rawLine);
+    const m = /^[ \t]*(\d+)[ \t]+(\d+)[ \t]+(\S.*)$/u.exec(rawLine);
     if (!m) continue;
     const pid = Number.parseInt(m[1] ?? "", 10);
     const ppid = Number.parseInt(m[2] ?? "", 10);
@@ -521,26 +521,58 @@ export function parseWindowsTasklistCsv(stdout: string): Map<number, string> {
 
 function decodeHtmlEntities(input: string): string {
   return input
-    .replace(/&amp;/giu, "&")
-    .replace(/&lt;/giu, "<")
-    .replace(/&gt;/giu, ">")
-    .replace(/&quot;/giu, '"')
-    .replace(/&#39;|&apos;/giu, "'")
-    .replace(/&nbsp;/giu, " ")
-    .replace(/&#x([0-9a-f]+);/giu, (_m, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-    })
-    .replace(/&#(\d+);/gu, (_m, dec) => {
-      const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+    .replace(/&(?:amp|lt|gt|quot|#39|apos|nbsp|#x([0-9a-f]+)|#(\d+));/giu, (match, hex?: string, dec?: string) => {
+      if (hex !== undefined) {
+        const code = Number.parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      }
+      if (dec !== undefined) {
+        const code = Number.parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      }
+      switch (match.toLowerCase()) {
+        case "&amp;":
+          return "&";
+        case "&lt;":
+          return "<";
+        case "&gt;":
+          return ">";
+        case "&quot;":
+          return '"';
+        case "&#39;":
+        case "&apos;":
+          return "'";
+        case "&nbsp;":
+          return " ";
+        default:
+          return match;
+      }
     })
     .trim();
 }
 
+function stripHtmlComments(input: string): string {
+  let out = input;
+  let searchFrom = 0;
+  while (true) {
+    const idx = out.indexOf("<!--", searchFrom);
+    if (idx === -1) break;
+    const end = out.indexOf("-->", idx + 4);
+    if (end === -1) break;
+    out = out.slice(0, idx) + out.slice(end + 3);
+    searchFrom = Math.max(0, idx - 3);
+  }
+  return out;
+}
+
 export function extractHtmlHeadMeta(html: string, baseUrl: string): { title: string | null; favicon: string | null } {
-  const withoutComments = html.replace(/<!--[\s\S]*?-->/gu, "");
-  const forTitle = withoutComments.replace(/<(script|style|template|svg)\b[^>]*>[\s\S]*?<\/\1>/giu, "");
+  const withoutComments = stripHtmlComments(html);
+  let forTitle = withoutComments;
+  let prevTitle: string;
+  do {
+    prevTitle = forTitle;
+    forTitle = forTitle.replace(/<(script|style|template|svg)\b[^>]*>[\s\S]*?<\/\1[^>]*>/giu, "");
+  } while (forTitle !== prevTitle);
   const titleMatch = /<title\b[^>]*>([\s\S]{0,240}?)<\/title>/iu.exec(forTitle);
   const rawTitle = titleMatch?.[1] ? decodeHtmlEntities(titleMatch[1].replace(/\s+/gu, " ")) : "";
   const title =
@@ -572,7 +604,10 @@ export function extractHtmlHeadMeta(html: string, baseUrl: string): { title: str
 }
 
 function normalizePosixPath(p: string): string {
-  return p.replace(/\\/gu, "/").replace(/\/+$/u, "");
+  const unified = p.replace(/\\/gu, "/");
+  let end = unified.length;
+  while (end > 0 && unified.charCodeAt(end - 1) === 47) end--;
+  return end === unified.length ? unified : unified.slice(0, end);
 }
 
 function isUninformativeFolder(dirPath: string): boolean {

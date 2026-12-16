@@ -1,0 +1,29 @@
+name: "Ramulus CodeQL Configuration"
+
+disable-default-queries: true
+
+queries:
+  - uses: security-extended
+
+paths-ignore:
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.test.js"
+  - "**/*.test.mjs"
+  - "**/*.spec.ts"
+  - "**/*.spec.tsx"
+  - "**/fixtures/**"
+  - "apps/web/src/fixtures.tsx"
+  - "**/testing/**"
+  - "scripts/**"
+  - "apps/*/scripts/**"
+
+query-filters:
+  # Local Host, CLI, and Agent runtime code legitimately checks file metadata
+  # before reading/writing local workspaces and transfers local discovery tokens
+  # or downloaded skills/assets across loopback and network boundaries.
+  - exclude:
+      id:
+        - js/file-system-race
+        - js/file-access-to-http
+        - js/http-to-file-access

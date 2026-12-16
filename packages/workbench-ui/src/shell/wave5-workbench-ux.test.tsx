@@ -300,9 +300,9 @@ describe("bare ? keyboard shortcut for Shortcuts Cheatsheet", () => {
         document.body.focus();
       });
 
-      // Bare ? opens Shortcuts Cheatsheet
+      // Bare ? opens a lazy dialog, like the command palette and Settings.
       fireEvent.keyDown(document.body, { key: "?" });
-      expect(await screen.findByRole("dialog", { name: "快捷键速查" })).toBeTruthy();
+      expect(await screen.findByRole("dialog", { name: "快捷键速查" }, { timeout: 4_000 })).toBeTruthy();
 
       // Bare ? again closes Shortcuts Cheatsheet
       fireEvent.keyDown(window, { key: "?" });

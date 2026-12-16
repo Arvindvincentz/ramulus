@@ -20,7 +20,7 @@ const multiHostRuntimeInputs =
   /^(apps\/relay\/|packages\/relay-transport\/|apps\/host\/src\/(connections\/|relay)|packages\/client\/src\/relay)/;
 // These inputs have dedicated checks. Shared workflow and planner changes still exercise the workspace.
 const supporting =
-  /^(\.github\/(dependabot\.yml$|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly|codeql|release|post-release|release-mobile)\.yml$)|scripts\/(accept-mobile\.ts$|verify\.ts$|doctor-dev\.mjs$)|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-plan|nightly-gate|smoke-platform|smoke-electron|verify-plan)\.mjs$|infra\/releases-worker\/)/;
+  /^(\.github\/(dependabot\.yml$|codeql\/|rulesets\/|workflows\/(ci-(ios|android|rust|platform|nightly-alert)|nightly|codeql|release|post-release|release-mobile)\.yml$)|scripts\/(accept-mobile\.ts$|verify\.ts$|doctor-dev\.mjs$)|scripts\/ci\/(.+\.test|protect-main|release|timings|audit-cargo|audit-npm|bundle-sizes|nightly-plan|nightly-gate|smoke-platform|smoke-electron|verify-plan)\.mjs$|infra\/releases-worker\/)/;
 const sharedMobile =
   /^(apps\/mobile\/(scripts\/(?!build-android\.ts$)|capacitor\.config\.|package\.json$)|scripts\/accept-mobile\.ts$)/;
 const docs =

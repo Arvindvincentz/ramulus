@@ -428,6 +428,27 @@ describe("item → entry mapping", () => {
     expect(activityOf([user("t-retry"), approval("t-retry", "pending")], retryingTurn).kind).toBe("approval");
   });
 
+  it("handles adversarial repeated env prefixes in tool commands without catastrophic backtracking", () => {
+    const adversarial = `${"env\t!==!\t".repeat(40)}echo ok`;
+    const toolItem: Item = {
+      ...base("t-redos"),
+      kind: "tool_call",
+      callId: "c-redos",
+      toolKind: "execute",
+      title: "Run command",
+      status: "completed",
+      input: { command: adversarial },
+      output: "",
+      exitCode: 0,
+      diffs: [],
+      locations: [],
+    };
+    const start = performance.now();
+    const result = buildEntries([turn("t-redos", 1, "completed")], [user("t-redos"), toolItem]);
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(result.length).toBeGreaterThan(0);
+  });
+
   it("pins live running-turn plans to PlanDock without splitting live ProcessGroup and archives them on settle", () => {
     const planItem = (turnId: string, entries: ItemOf<"plan">["entries"], at = 2500): ItemOf<"plan"> => ({
       ...base(turnId, at),

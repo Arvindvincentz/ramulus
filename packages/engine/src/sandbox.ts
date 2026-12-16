@@ -67,7 +67,9 @@ function isCaseInsensitivePlatform(plat: NodeJS.Platform): boolean {
 }
 
 function normCompare(p: string, plat: NodeJS.Platform): string {
-  const cleaned = p.replace(/[\\/]+$/, "") || p;
+  let end = p.length;
+  while (end > 0 && (p.charCodeAt(end - 1) === 47 || p.charCodeAt(end - 1) === 92)) end--;
+  const cleaned = (end === p.length ? p : p.slice(0, end)) || p;
   return isCaseInsensitivePlatform(plat) ? cleaned.toLowerCase() : cleaned;
 }
 

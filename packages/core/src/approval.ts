@@ -221,7 +221,7 @@ function extractCommandFromText(title: string, detail: string | null): string | 
   const source = detail ?? title;
   const cmdMatch = source.match(/(?:^|\n)(?:command|cmd)\s*:\s*(.+)/i);
   if (cmdMatch?.[1]) return cmdMatch[1].trim();
-  const dollarMatch = source.match(/^\$\s+(.+)$/m);
+  const dollarMatch = source.match(/^\$[ \t]+(\S[^\r\n]*)$/m);
   if (dollarMatch?.[1]) return dollarMatch[1].trim();
   return null;
 }

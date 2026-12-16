@@ -237,12 +237,20 @@ export function escapeHtmlAttr(value: string): string {
 }
 
 function decodeBasicHtmlEntities(value: string): string {
-  return value
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+  return value.replace(/&(?:amp|lt|gt|quot|#39);/g, (match) => {
+    switch (match) {
+      case "&amp;":
+        return "&";
+      case "&lt;":
+        return "<";
+      case "&gt;":
+        return ">";
+      case "&quot;":
+        return '"';
+      default:
+        return "'";
+    }
+  });
 }
 
 const preservedMarkdownFileHrefs = new WeakMap<Element, string>();
@@ -1551,7 +1559,13 @@ export function enhanceRenderedHtml(
       const rawHref = decodeBasicHtmlEntities(encodedHref).trim();
       const target = parseRamulusUri(rawHref);
       if (!target) return full;
-      const plainLabel = decodeBasicHtmlEntities(inner.replace(/<[^>]+>/g, "")).trim();
+      let strippedInner = inner;
+      let prevInner: string;
+      do {
+        prevInner = strippedInner;
+        strippedInner = strippedInner.replace(/<[^<>]+>/g, "");
+      } while (strippedInner !== prevInner);
+      const plainLabel = decodeBasicHtmlEntities(strippedInner).trim();
       const resolved = resolveRamulusUriTarget(target, idx, plainLabel || undefined);
       return buildEntityChipHtml(resolved, renderInlineTokenSvgHtml(resolved.icon), { rawHref });
     });

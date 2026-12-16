@@ -48,7 +48,7 @@ export interface ProbeSpec extends AdapterOptions {
   models?: (binary: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) => Promise<ModelOption[]>;
 }
 
-const VERSION_PATTERN = /\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/;
+const VERSION_PATTERN = /(?<!\d)\d+\.\d+(?:\.\d+)?(?:[-+][\w.]+)?/;
 
 export function parseVersion(output: string): string | null {
   const line = output.trim().split(/\r?\n/)[0] ?? "";

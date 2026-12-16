@@ -102,7 +102,8 @@ export interface GenuiFenceMeta {
 
 const SAFE_GENUI_ID_RE = /^[A-Za-z0-9_~:-]{4,160}$/;
 const DIRECTIVE_LINE_RE = /^[ \t]*::genui\{([^{}\r\n]{1,512})\}[ \t]*$/;
-const DIRECTIVE_ATTR_RE = /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s"'{}]+))/g;
+const DIRECTIVE_ATTR_RE =
+  /(?<![a-zA-Z0-9_-])([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^\s"'{}]+))/g;
 const GENUI_FENCE_INFO_RE = /^(?:ramulus-genui|genui)(?::([a-zA-Z0-9_-]+))?(?:[\s]+([\s\S]*))?$/i;
 const SCRIPT_OR_STYLE_RE = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
 const HTML_TITLE_PATTERNS: readonly RegExp[] = [
@@ -189,23 +190,56 @@ export function parseGenuiFenceHeader(langRaw: string): GenuiFenceMeta | null {
 }
 
 function decodeHtmlTitleEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'");
+  return text.replace(/&(?:nbsp|amp|lt|gt|quot|#39|apos);/gi, (match) => {
+    switch (match.toLowerCase()) {
+      case "&nbsp;":
+        return " ";
+      case "&amp;":
+        return "&";
+      case "&lt;":
+        return "<";
+      case "&gt;":
+        return ">";
+      case "&quot;":
+        return '"';
+      default:
+        return "'";
+    }
+  });
+}
+
+function stripHtmlComments(input: string, replacement = ""): string {
+  let out = input;
+  let searchFrom = 0;
+  while (true) {
+    const idx = out.indexOf("<!--", searchFrom);
+    if (idx === -1) break;
+    const end = out.indexOf("-->", idx + 4);
+    if (end === -1) break;
+    out = out.slice(0, idx) + replacement + out.slice(end + 3);
+    searchFrom = Math.max(0, idx - 3);
+  }
+  return out;
+}
+
+function stripRepeated(input: string, pattern: RegExp, replacement: string): string {
+  let out = input;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(pattern, replacement);
+  } while (out !== prev);
+  return out;
 }
 
 /** Infers a concise human-readable title from GenUI HTML (`<title>`, `.rm-title`, `<h1>`, or `<h2>`). */
 export function inferGenuiTitleFromHtml(html: string): string | null {
   if (!html) return null;
-  const cleaned = html.replace(SCRIPT_OR_STYLE_RE, " ");
+  const cleaned = stripRepeated(html, SCRIPT_OR_STYLE_RE, " ");
   for (const pattern of HTML_TITLE_PATTERNS) {
     const m = pattern.exec(cleaned);
     if (!m?.[1]) continue;
-    const text = decodeHtmlTitleEntities(m[1].replace(/<[^>]+>/g, " "))
+    const text = decodeHtmlTitleEntities(stripRepeated(m[1], /<[^<>]+>/g, " "))
       .replace(/\s+/g, " ")
       .trim();
     if (text) return text.slice(0, MAX_GENUI_TITLE_CHARS);
@@ -340,8 +374,7 @@ export interface GenuiLintResult {
 }
 
 const WINDOWS_ABS_PATH_RE = /^[A-Za-z]:[\\/]/;
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
-const STYLE_TAG_RE = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
+const STYLE_TAG_RE = /<style\b[^>]*>[\s\S]*?<\/style[^>]*>/gi;
 const LINT_EXTERNAL_URL_RE =
   /<(?:script|link|img|iframe|video|audio|source)\b[^>]*?(?<![A-Za-z0-9_-])(?:src|href)\s*=\s*(?:"https?:\/\/[^"]+"|'https?:\/\/[^']+')/i;
 const LINT_RAW_MEDIA_TAG_RE = /<(img|video|audio|source)\b([^>]*)>/gi;
@@ -368,7 +401,7 @@ const LINT_LOAD_MEDIA_CALL_RE = /\bramulus\.(?:loadImage|loadMedia)\s*\(\s*(?:"(
 const LINT_WORKSPACE_PATH_ATTR_RE = /\b(?:data-path|data-file)\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/gi;
 const LINT_WORKSPACE_RPC_CALL_RE =
   /\bramulus\.(?:readFile|readDiff|readJson|openFile|openDiff)\s*\(\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/gi;
-const LINT_SCRIPT_BODY_RE = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+const LINT_SCRIPT_BODY_RE = /<script\b[^>]*>([\s\S]*?)<\/script[^>]*>/gi;
 const LINT_DIRECT_ICON_NODE_RE =
   /(?:\.(?:replaceWith|appendChild|append|prepend|before|after)\s*\([^;\n)]*|\.(?:textContent|innerText)\s*=\s*[^;\n]*)\bramulus\??\.icon\s*\(/;
 const LINT_ICON_BINDING_RE = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\bramulus\??\.icon\s*\(/g;
@@ -424,9 +457,9 @@ export function lintGenuiHtml(html: string): GenuiLintResult {
     });
   }
 
-  const noComments = html.replace(HTML_COMMENT_RE, "");
-  const noStyleOrComments = noComments.replace(STYLE_TAG_RE, "");
-  const markupOnly = noComments.replace(SCRIPT_OR_STYLE_RE, "");
+  const noComments = stripHtmlComments(html);
+  const noStyleOrComments = stripRepeated(noComments, STYLE_TAG_RE, "");
+  const markupOnly = stripRepeated(noComments, SCRIPT_OR_STYLE_RE, "");
 
   if (LINT_EXTERNAL_URL_RE.test(noStyleOrComments)) {
     errors.push({
@@ -660,12 +693,9 @@ export function lintGenuiHtml(html: string): GenuiLintResult {
 /** Strips `<script>`, `<style>`, and HTML tags to produce clean searchable visible text from a GenUI snippet. */
 export function stripGenuiHtmlToText(html: string, maxChars = 1200): string {
   if (!html) return "";
-  const cleaned = decodeHtmlTitleEntities(
-    html
-      .replace(SCRIPT_OR_STYLE_RE, " ")
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<[^>]+>/g, " "),
-  )
+  const noScripts = stripRepeated(html, SCRIPT_OR_STYLE_RE, " ");
+  const noComments = stripHtmlComments(noScripts, " ");
+  const cleaned = decodeHtmlTitleEntities(stripRepeated(noComments, /<[^<>]+>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
   return cleaned.length > maxChars ? cleaned.slice(0, maxChars) : cleaned;

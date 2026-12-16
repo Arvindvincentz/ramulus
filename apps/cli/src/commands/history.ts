@@ -52,7 +52,7 @@ function requireHistoryClient(client: HostClient): HistoryClient {
 
 export function formatSearchQualifier(key: string, value: string): string {
   const trimmed = value.trim();
-  const escaped = trimmed.replace(/"/g, '\\"');
+  const escaped = trimmed.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   return /\s/.test(trimmed) ? `${key}:"${escaped}"` : `${key}:${trimmed}`;
 }
 

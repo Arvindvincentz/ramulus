@@ -956,9 +956,10 @@ function hasTruncatedPlainJsScript(code: string): boolean {
   );
 }
 
-const SCRIPT_BLOCK_SCAN_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+const SCRIPT_BLOCK_SCAN_RE = /<script\b([^>]*)>([\s\S]*?)<\/script[^>]*>/gi;
 const SCRIPT_TYPE_ATTR_RE = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i;
-const JSX_LIKE_RE = /(?:\breturn\s*\(?|=>\s*\(?|\.render\s*\()\s*(?:<[A-Za-z][A-Za-z0-9._-]*[\s/>]|<>)/;
+const JSX_LIKE_RE =
+  /(?:\breturn(?:[ \t]*\([ \t]*|[ \t]+)|=>(?:[ \t]*\([ \t]*|[ \t]+)|\.render[ \t]*\([ \t]*)(?:<[A-Za-z][A-Za-z0-9._-]*[\s/>]|<>)/;
 
 /**
  * Pure structural completeness validator for settled GenUI, HTML, SVG, and React/JSX payloads.
