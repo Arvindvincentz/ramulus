@@ -639,6 +639,15 @@ describe("Host agent wiring parity regressions", () => {
   });
 
   it("companion dispatcher uses probed dynamic resume capability, passes explicit fast: false, and forwards writableRoots for linked Git worktree delegations", async () => {
+    // Adapter events arrive before the dispatcher commits the turn and releases its slot.
+    // Wait for both before restarting the Host or tearing down its database.
+    const waitForCompletion = (host: ReturnType<typeof createHost>, turnId: string) =>
+      until(
+        () =>
+          host.repo.companionTurn(turnId)?.status === "completed" &&
+          host.companion.dispatcher.getCapacityCounts().active === 0,
+      );
+
     // Phase 1: run a main companion turn to persist nativeRef + nativeSessionConfigHash
     const adapter1 = createControlledAdapter("codex", { ...fullCaps, resume: true });
     const dir = mkdtempSync(join(tmpdir(), "ramulus-companion-wiring-"));
@@ -661,7 +670,7 @@ describe("Host agent wiring parity regressions", () => {
     const primaryCompanionId = host1.snapshot().primaryCompanionId ?? "";
     expect(primaryCompanionId).toBeTruthy();
 
-    host1.companion.dispatcher.enqueueMainTurn({
+    const { turnId: turn1 } = host1.companion.dispatcher.enqueueMainTurn({
       companionId: primaryCompanionId,
       priority: "P0",
       sourceKind: "chat",
@@ -673,6 +682,7 @@ describe("Host agent wiring parity regressions", () => {
     expect(s1.options.fast).toBe(false);
     s1.emit({ type: "text.done", key: "m1", text: "Hi!" });
     s1.emit({ type: "turn.done", status: "completed", message: null });
+    await waitForCompletion(host1, turn1);
     await until(
       () =>
         host1.repo.companion(primaryCompanionId)?.nativeRef != null &&
@@ -706,7 +716,7 @@ describe("Host agent wiring parity regressions", () => {
     await host2.executors.refresh();
 
     // Main turn must respect probed resume: false (never calling adapter.resume even with matching configHash)
-    host2.companion.dispatcher.enqueueMainTurn({
+    const { turnId: turn2 } = host2.companion.dispatcher.enqueueMainTurn({
       companionId: primaryCompanionId,
       priority: "P0",
       sourceKind: "chat",
@@ -720,6 +730,7 @@ describe("Host agent wiring parity regressions", () => {
     expect(s2.options.fast).toBe(false);
     s2.emit({ type: "text.done", key: "m2", text: "Fresh session!" });
     s2.emit({ type: "turn.done", status: "completed", message: null });
+    await waitForCompletion(host2, turn2);
 
     // Phase 3: delegationDir pointing to a linked Git worktree must pass writableRoots: [gitCommonDir]
     const gitPrimary = join(dir, "git-primary");
@@ -735,7 +746,7 @@ describe("Host agent wiring parity regressions", () => {
     git(gitPrimary, ["worktree", "add", "-b", "feat/companion-wt", gitWt]);
     const expectedCommonDir = realpathSync(join(gitPrimary, ".git"));
 
-    host2.companion.dispatcher.enqueueDelegateTurn({
+    const { turnId: turn3 } = host2.companion.dispatcher.enqueueDelegateTurn({
       companionId: primaryCompanionId,
       delegationId: "del-wt-1",
       promptText: "Inspect linked worktree",
@@ -748,5 +759,6 @@ describe("Host agent wiring parity regressions", () => {
     expect(s3.options.writableRoots).toEqual([expectedCommonDir]);
     s3.emit({ type: "text.done", key: "m3", text: "Delegation done." });
     s3.emit({ type: "turn.done", status: "completed", message: null });
+    await waitForCompletion(host2, turn3);
   });
 });

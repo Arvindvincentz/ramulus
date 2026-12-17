@@ -41,7 +41,7 @@ it("leaves Host state untouched when the listen port is already in use", { timeo
 it("recovers reviewed operations against a real managed Host and verifies instance handover", {
   // Three operation polls, two identity checks in separate processes and supervisor teardown
   // have independent deadlines. Allow the full sequence to finish under cold-start load.
-  timeout: 75_000,
+  timeout: 140_000,
 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "ramulus-host-managed-"));
   const root = join(dir, "home");
@@ -68,8 +68,9 @@ it("recovers reviewed operations against a real managed Host and verifies instan
   const control = createLocalHostControl(entry, env);
   let supervisorPid: number | undefined;
   const journal = () => JSON.parse(readFileSync(join(root, "host-service", "journal.json"), "utf8")) as unknown;
-  const waitForOperation = async (id: string) => {
-    await expect.poll(async () => (await control.operation(id))?.outcome, { timeout: 10_000 }).toBe("complete");
+  // Allow the supervisor its 20s startup and 12s shutdown deadlines plus IPC.
+  const waitForOperation = async (id: string, timeout: number) => {
+    await expect.poll(async () => (await control.operation(id))?.outcome, { timeout }).toBe("complete");
     return await control.operation(id);
   };
   try {
@@ -83,7 +84,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
 
     const admitted = await control.apply(preview);
     expect(admitted.id).toBe(preview.id);
-    const started = await waitForOperation(admitted.id);
+    const started = await waitForOperation(admitted.id, 25_000);
     const first = await control.status();
     expect(started?.steps[0]?.instanceId).toBe(first.instance?.id);
     expect(first).toMatchObject({ state: "running", instance: { managed: true } });
@@ -102,7 +103,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
     const stale = await control.review("stop");
     const restart = await control.review("restart");
     await control.apply(restart);
-    const restarted = await waitForOperation(restart.id);
+    const restarted = await waitForOperation(restart.id, 40_000);
     const second = await control.status();
     expect(restarted?.steps.map((step) => step.state)).toEqual(["closed", "ready"]);
     expect(second.instance?.hostId).toBe(first.instance?.hostId);
@@ -112,7 +113,7 @@ it("recovers reviewed operations against a real managed Host and verifies instan
 
     const stop = await control.review("stop");
     await control.apply(stop);
-    await waitForOperation(stop.id);
+    await waitForOperation(stop.id, 15_000);
     const stopped = await control.status();
     expect(stopped).toMatchObject({ state: "closed", startup: "suppressed", instance: null });
     const saved = journal();

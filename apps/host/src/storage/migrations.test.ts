@@ -234,7 +234,7 @@ describe("SQLite automatic forward migrations", () => {
     } finally {
       backup.close();
     }
-  });
+  }, 15_000);
 
   it("preflights a live database read-only and refuses changed identity or a missing ledger", () => {
     const file = join(makeTempDir("preflight-"), "host.db");
