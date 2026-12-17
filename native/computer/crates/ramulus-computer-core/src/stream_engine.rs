@@ -553,6 +553,9 @@ impl StreamShared {
     }
 
     async fn fan_out_async(&self, packet: StreamFramePacket, media_frame: Option<MediaFrame>) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
         if !packet.meta.codec.is_audio() {
             let anchor = crate::ai_vision::FrameAnchor {
                 frame_seq: u64::from(packet.meta.frame_seq),
@@ -694,7 +697,37 @@ impl Drop for StreamSubscription {
 
 struct ManagedStream {
     shared: Arc<StreamShared>,
-    task: tokio::task::JoinHandle<()>,
+    // True only when the source confirmed shutdown.
+    task: tokio::task::JoinHandle<bool>,
+}
+
+impl ManagedStream {
+    fn close(&self) {
+        self.shared.closed.store(true, Ordering::Release);
+        // There is one run loop. Preserve a wake even if it has not yet
+        // parked after dropping an idle encoder.
+        self.shared.wake.notify_one();
+    }
+
+    async fn finish(mut self, timeout: Duration) -> bool {
+        match tokio::time::timeout(timeout, &mut self.task).await {
+            Ok(result) => result.unwrap_or(false),
+            Err(_) => {
+                self.task.abort();
+                false
+            }
+        }
+    }
+}
+
+async fn start_source(
+    factory: &Arc<dyn VideoSourceFactory>,
+    target_id: &str,
+    config: VideoSourceConfig,
+) -> Result<Box<dyn NativeVideoSource>> {
+    let mut source = factory.open_source(target_id).await?;
+    source.start(config).await?;
+    Ok(source)
 }
 
 /// Manages active V2 media streams, ref-counted subscribers, VFR pacing,
@@ -702,6 +735,7 @@ struct ManagedStream {
 pub struct StreamEngine {
     factory: Arc<dyn VideoSourceFactory>,
     streams: Mutex<HashMap<String, ManagedStream>>,
+    cancel_open: tokio::sync::watch::Sender<()>,
     events_tx: broadcast::Sender<StreamEngineEvent>,
     default_idle_release_s: AtomicU64,
     default_capture_exclusion: AtomicBool,
@@ -714,6 +748,7 @@ impl StreamEngine {
         Arc::new(Self {
             factory,
             streams: Mutex::new(HashMap::new()),
+            cancel_open: tokio::sync::watch::Sender::new(()),
             events_tx,
             default_idle_release_s: AtomicU64::new(DEFAULT_IDLE_ENCODER_RELEASE_S),
             default_capture_exclusion: AtomicBool::new(true),
@@ -745,7 +780,8 @@ impl StreamEngine {
     }
 
     pub async fn open_stream(&self, params: StreamOpenParams) -> Result<StreamOpenInfo> {
-        let mut source = self.factory.open_source(&params.target_id).await?;
+        // close_all must also retire sources that have no stream ID yet.
+        let mut cancelled = self.cancel_open.subscribe();
         let preferred_codec = params
             .codec
             .as_deref()
@@ -772,7 +808,17 @@ impl StreamEngine {
             dynamic_smooth_120: params.max_fps.unwrap_or(60) > 60,
             secondary_rendition: None,
         };
-        source.start(config.clone()).await?;
+        let source = tokio::select! {
+            biased;
+            _ = cancelled.changed() => bail!("stream closed during startup"),
+            opened = start_source(&self.factory, &params.target_id, config.clone()) => opened?,
+        };
+        // Serialize publication with close_all. Do not spawn a detached task
+        // before an interruptible lock acquisition (e.g. JSON-RPC cancellation).
+        let mut streams = self.streams.lock().await;
+        if cancelled.has_changed().unwrap_or(true) {
+            bail!("stream closed during startup");
+        }
         let initial_epoch = source
             .current_geometry_epoch()
             .max(self.base_geometry_epoch.load(Ordering::Acquire));
@@ -820,7 +866,7 @@ impl StreamEngine {
             self.events_tx.clone(),
         ));
 
-        self.streams.lock().await.insert(
+        streams.insert(
             stream_id.clone(),
             ManagedStream {
                 shared: Arc::clone(&shared),
@@ -1033,18 +1079,22 @@ impl StreamEngine {
         let Some(managed) = managed else {
             return Ok(false);
         };
-        managed.shared.closed.store(true, Ordering::Release);
-        managed.shared.wake.notify_waiters();
-        let _ = tokio::time::timeout(Duration::from_secs(2), managed.task).await;
-        Ok(true)
+        managed.close();
+        Ok(managed.finish(Duration::from_secs(2)).await)
     }
 
     pub async fn close_all(&self) {
-        let entries: Vec<ManagedStream> = self.streams.lock().await.drain().map(|(_, v)| v).collect();
-        for entry in entries {
-            entry.shared.closed.store(true, Ordering::Release);
-            entry.shared.wake.notify_waiters();
-            let _ = tokio::time::timeout(Duration::from_secs(1), entry.task).await;
+        let entries = {
+            let mut streams = self.streams.lock().await;
+            self.cancel_open.send_replace(());
+            std::mem::take(&mut *streams)
+        };
+        // Fence every stream before waiting for the first shutdown.
+        for stream in entries.values() {
+            stream.close();
+        }
+        for stream in entries.into_values() {
+            stream.finish(Duration::from_secs(1)).await;
         }
     }
 
@@ -1191,7 +1241,7 @@ async fn run_stream_loop(
     factory: Arc<dyn VideoSourceFactory>,
     initial_source: Box<dyn NativeVideoSource>,
     events_tx: broadcast::Sender<StreamEngineEvent>,
-) {
+) -> bool {
     struct LosslessRefresh {
         requested_for: Instant,
         geometry_epoch: u32,
@@ -1241,7 +1291,11 @@ async fn run_stream_loop(
                 }
                 if let Some(mut active) = source.take() {
                     *shared.window_reader.lock().unwrap_or_else(|p| p.into_inner()) = None;
-                    let _ = active.stop().await;
+                    if let Err(err) = active.stop().await {
+                        tracing::warn!(stream_id = %shared.stream_id, %err, "idle source stop not confirmed");
+                        shared.closed.store(true, Ordering::Release);
+                        return false;
+                    }
                 }
                 shared.idle_paused.store(true, Ordering::Release);
                 let _ = events_tx.send(StreamEngineEvent::Stats(StreamStatsEvent {
@@ -1280,12 +1334,24 @@ async fn run_stream_loop(
         // Re-create source if previously released after idle timeout.
         if source.is_none() {
             let cfg = shared.config.read().await.clone();
-            match factory.open_source(&shared.target_id).await {
+            let opening = start_source(&factory, &shared.target_id, cfg);
+            tokio::pin!(opening);
+            let result = loop {
+                if shared.closed.load(Ordering::Acquire) {
+                    // Cancellation fences publication, but a native worker
+                    // can still be unwinding outside the runtime.
+                    return false;
+                }
+                tokio::select! {
+                    biased;
+                    _ = shared.wake.notified() => continue,
+                    result = &mut opening => break result,
+                }
+            };
+            match result {
                 Ok(mut reopened) => {
-                    if let Err(err) = reopened.start(cfg).await {
-                        tracing::warn!(stream_id = %shared.stream_id, %err, "failed to restart video source");
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
+                    if shared.closed.load(Ordering::Acquire) {
+                        return reopened.stop().await.is_ok();
                     }
                     *shared.window_reader.lock().unwrap_or_else(|p| p.into_inner()) = reopened.window_frame_reader();
                     shared.idle_paused.store(false, Ordering::Release);
@@ -1579,8 +1645,9 @@ async fn run_stream_loop(
         refresh.task.abort();
     }
     if let Some(mut active) = source.take() {
-        let _ = active.stop().await;
+        return active.stop().await.is_ok();
     }
+    true
 }
 
 fn build_stream_packets(

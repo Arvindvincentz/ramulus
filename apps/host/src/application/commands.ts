@@ -35,7 +35,7 @@ import { newId } from "../util/ids.ts";
 import type { AgentAccessService, AgentPrincipal } from "./agents/access.ts";
 import type { AuthResolver } from "./agents/auth-resolver.ts";
 import type { AutoResumeCoordinator } from "./agents/auto-resume.ts";
-import { dispatchWork } from "./agents/dispatch.ts";
+import { assertExecutorReady, dispatchWork } from "./agents/dispatch.ts";
 import { collectWorkspaceEnvContext } from "./agents/env-context.ts";
 import { canonicalizeModelForExecutor, readComposerMemory, resolveSuitePreview } from "./agents/execution-defaults.ts";
 import { executeAgentSwitchAccount, executeAgentSwitchExecutor } from "./agents/executor-switch.ts";
@@ -164,6 +164,7 @@ export function executeCommand(ctx: CommandContext, cmd: Command): Promise<Recei
 }
 
 async function prepareLiveInput(ctx: CommandContext, cmd: CommandOf<"agent.create" | "agent.send">) {
+  const submitted = performance.now();
   const id = cmd.computerSessionId;
   const runId = cmd.computerLiveRunId;
   const computer = need(ctx.computer, "Computer");
@@ -218,7 +219,23 @@ async function prepareLiveInput(ctx: CommandContext, cmd: CommandOf<"agent.creat
     return current;
   };
   validate();
-  const capture = await computer.liveRunner.prepareAgentFrame(id, runId, actor.actorId);
+  const guideRunId =
+    source.liveSubMode === "guide" && info.capabilities.steer && !cmd.mentions.length ? runId : undefined;
+  let admission: { signal: AbortSignal; waitMs: number } | undefined;
+  let verifyTurn: (() => void) | undefined;
+  if (cmd.type === "agent.send" && cmd.mode === "steer" && ctx.runtime.hasActiveTurn(cmd.agentId)) {
+    const waitStarted = performance.now();
+    const signal = computer.beginStandardCorrection(id, runId, actor);
+    verifyTurn = await ctx.runtime.prepareLiveSteer(cmd.agentId, signal, guideRunId);
+    admission = { signal, waitMs: performance.now() - waitStarted };
+    verifyTurn();
+    validate();
+  } else {
+    // Dispatch repeats this check. An unavailable executor needs no pixels.
+    assertExecutorReady(info);
+  }
+  const capture = await computer.liveRunner.prepareAgentFrame(id, runId, actor.actorId, submitted);
+  verifyTurn?.();
   validate();
   const { frame } = capture;
   if (
@@ -227,6 +244,7 @@ async function prepareLiveInput(ctx: CommandContext, cmd: CommandOf<"agent.creat
   ) {
     throw new CommandError("stale_frame_nack", "The Live frame does not match this view.");
   }
+  const saveStarted = performance.now();
   const ref = await attachments.createAsync(workspaceId, {
     name: `live-${frame.anchor.frameSeq}.${frame.mimeType === "image/jpeg" ? "jpg" : frame.mimeType.slice(6)}`,
     kind: "image",
@@ -235,6 +253,7 @@ async function prepareLiveInput(ctx: CommandContext, cmd: CommandOf<"agent.creat
     height: frame.height,
     bytes: Buffer.from(frame.frameBase64, "base64"),
   });
+  capture.timing("attachmentSave", performance.now() - saveStarted);
   const context = [
     "Ramulus Live · ramulus-computer-live",
     ...(capture.instructions
@@ -250,10 +269,13 @@ async function prepareLiveInput(ctx: CommandContext, cmd: CommandOf<"agent.creat
   ].join("\n");
   const input = { ...cmd, text: cmd.text.trim(), attachments: [ref] };
   const check = () => {
+    verifyTurn?.();
     capture.assertCurrent();
     validate();
   };
   const protectedInput: NonNullable<TurnStartMeta["protectedInput"]> = {
+    ...(guideRunId ? { guideRunId } : {}),
+    ...(admission ? { admission } : {}),
     context,
     verify: () => {
       try {
@@ -266,7 +288,8 @@ async function prepareLiveInput(ctx: CommandContext, cmd: CommandOf<"agent.creat
         );
       }
     },
-    sent: capture.accepted,
+    timing: capture.timing,
+    sent: () => capture.accepted(admission?.signal),
     failed: capture.failed,
     responded: capture.responded,
   };

@@ -1,5 +1,6 @@
 import {
   type Agent,
+  type ExecutorInfo,
   isAllBuiltinSkillsEnabled,
   normalizeBuiltinSkillsPolicy,
   PERMISSION_MODE_RANK,
@@ -37,6 +38,15 @@ export interface DispatchContext {
   computer?: { capacityTags(): string[] };
 }
 
+export function assertExecutorReady(info: ExecutorInfo): void {
+  if (info.readiness.status !== "ready" && info.readiness.status !== "partial") {
+    throw new CommandError(
+      "executor_not_ready",
+      `${info.name} is currently unavailable: ${info.readiness.message ?? info.readiness.status}`,
+    );
+  }
+}
+
 /** Validate the concrete launch target both at submission and at dispatch. */
 export function prepareWork({ repo, executors, runtime }: DispatchContext, command: DispatchCommand): DispatchWork {
   const agent = command.type === "agent.create" ? null : repo.agent(command.agentId);
@@ -51,12 +61,7 @@ export function prepareWork({ repo, executors, runtime }: DispatchContext, comma
 
   const info = executors.info(executor);
   if (!info) throw new CommandError("not_found", "Executor not found");
-  if (info.readiness.status !== "ready" && info.readiness.status !== "partial") {
-    throw new CommandError(
-      "executor_not_ready",
-      `${info.name} is currently unavailable: ${info.readiness.message ?? info.readiness.status}`,
-    );
-  }
+  assertExecutorReady(info);
   if (command.type === "agent.goal") runtime.assertGoalAvailable(command);
   if (command.type === "agent.create" || command.type === "agent.send") {
     runtime.validateAttachments(workspaceId, executor, command.attachments);

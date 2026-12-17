@@ -1348,7 +1348,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "ライブを開始",
   "computer.liveEntry.resume": "ライブに戻る",
   "computer.liveEntry.choose": "ライブセッションを選択",
-  "computer.liveEntry.hint": "ウィンドウを選んでガイドモードで共有",
+  "computer.liveEntry.hint": "共有するウインドウとモードを選択",
   "composer.stop": "現在のターンを停止",
   "composer.imageUnsupported": "この Agent は画像添付に対応していません",
   "composer.dropHint": "ドロップしてメッセージに添付",
@@ -4539,7 +4539,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "ディスプレイ {id}",
   "computer.wizard.fgOnly": "前面のみ",
   "computer.wizard.currentSpace": "現在の操作スペース",
-  "computer.wizard.shareLive": "{mode}で共有",
+  "computer.wizard.shareLive": "共有",
   "computer.wizard.liveGuideHint":
     "リアルタイムでは選択画面をモデルに共有し、標準では質問ごとに画像を送ります。エージェントの案内に従い自分で操作します。",
   "computer.wizard.liveActHint":
@@ -12270,8 +12270,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.slow": "ゆっくり",
   "computer.livePrefs.normal": "標準",
   "computer.livePrefs.fast": "速い",
-  "computer.liveTask.switch":
-    "{host} の「{target}」をガイドモードで共有しますか？以前の共有を停止し、会話は維持します。",
+  "computer.liveTask.switch": "{host} の「{target}」を共有しますか？以前の共有を停止し、会話は維持します。",
   "computer.liveTask.deliveryFailed": "送信できませんでした。会話を確認してください。",
   "computer.liveTask.submitted": "エージェントの受信待ち…",
   "computer.liveTask.continue":

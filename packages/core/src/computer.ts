@@ -487,11 +487,44 @@ export const ComputerLiveInstruction = z.object({
 });
 export type ComputerLiveInstruction = z.infer<typeof ComputerLiveInstruction>;
 
+/** One successful pull. Host ipcUs contains the native stages, which use their own monotonic clock. */
+export const ComputerVisionCaptureMetrics = z.object({
+  source: z.enum(["window_stream", "stream_still", "fresh"]),
+  sourceWidth: z.number().int().positive(),
+  sourceHeight: z.number().int().positive(),
+  resolveUs: z.number().int().nonnegative(),
+  lookupUs: z.number().int().nonnegative(),
+  acquireUs: z.number().int().nonnegative(),
+  workerWaitUs: z.number().int().nonnegative(),
+  decodeUs: z.number().int().nonnegative(),
+  maskUs: z.number().int().nonnegative(),
+  resizeUs: z.number().int().nonnegative(),
+  encodeUs: z.number().int().nonnegative(),
+  permissionUs: z.number().int().nonnegative(),
+  privacyUs: z.number().int().nonnegative(),
+  ipcUs: z.number().int().nonnegative(),
+});
+export type ComputerVisionCaptureMetrics = z.infer<typeof ComputerVisionCaptureMetrics>;
+
 const LiveTiming = z.object({
   samples: z.number().int().positive(),
   p50Ms: z.number().nonnegative(),
   p95Ms: z.number().nonnegative(),
 });
+
+/** Host monotonic intervals. Session startup and attachment resolution
+ * overlap. First text and completion describe a turn, not a particular steer. */
+const standardTimingFields = {
+  steerWait: LiveTiming.optional(),
+  attachmentSave: LiveTiming.optional(),
+  attachmentResolve: LiveTiming.optional(),
+  sessionReady: LiveTiming.optional(),
+  nativeSend: LiveTiming.optional(),
+  nativeSteer: LiveTiming.optional(),
+  turnFirstText: LiveTiming.optional(),
+  turnElapsed: LiveTiming.optional(),
+};
+export type ComputerLiveStandardStage = keyof typeof standardTimingFields;
 
 export const ComputerLiveRunnerStatus = z.object({
   sessionId: Id,
@@ -516,6 +549,7 @@ export const ComputerLiveRunnerStatus = z.object({
   instructionsSent: z.number().int().nonnegative().optional(),
   responsesReceived: z.number().int().nonnegative().optional(),
   lastCaptureMs: z.number().nonnegative().optional(),
+  lastCaptureMetrics: ComputerVisionCaptureMetrics.optional(),
   firstFeedbackMs: z.number().nonnegative().optional(),
   /** Per-run input counts. Estimated serial matches are a subset of matched.
    * Missing includes ambiguous, expired and unanswered completed inputs. */
@@ -531,10 +565,13 @@ export const ComputerLiveRunnerStatus = z.object({
   /** Up to 64 recent samples per series. Missing series have no measurement. */
   timings: z
     .object({
+      ...standardTimingFields,
       capture: LiveTiming.optional(),
       feedback: LiveTiming.optional(),
       changedFrame: LiveTiming.optional(),
       interrupt: LiveTiming.optional(),
+      /** Elapsed time from an admitted realtime tool call being ready to its handler starting. */
+      readyToStart: LiveTiming.optional(),
       tool: LiveTiming.optional(),
     })
     .optional(),
@@ -1433,7 +1470,7 @@ export const ComputerCursorSettings = z
 export const ComputerLiveSettings = z
   .object({
     enabled: z.boolean().default(false),
-    defaultSubMode: ComputerLiveSubMode.default("guide"),
+    defaultSubMode: ComputerLiveSubMode.default("act"),
     clickPacing: ComputerClickPacing.default("instant"),
     /** Operator-selected spacing for consecutive automatic actions. Omitted by older Hosts. */
     actionSpeed: z.enum(["slow", "normal", "fast"]).optional(),

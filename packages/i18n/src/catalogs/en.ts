@@ -1355,7 +1355,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "Start Live",
   "computer.liveEntry.resume": "Return to Live",
   "computer.liveEntry.choose": "Choose a Live session",
-  "computer.liveEntry.hint": "Choose a window to share in Guide mode",
+  "computer.liveEntry.hint": "Choose a window and how to work together",
   "composer.stop": "Stop the current turn",
   "composer.imageUnsupported": "This Agent does not support image attachments",
   "composer.dropHint": "Drop to attach to message",
@@ -4522,7 +4522,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "Display {id}",
   "computer.wizard.fgOnly": "Foreground only",
   "computer.wizard.currentSpace": "Current space",
-  "computer.wizard.shareLive": "Share in {mode}",
+  "computer.wizard.shareLive": "Share",
   "computer.wizard.liveGuideHint":
     "Realtime shares this view with the model. Standard sends a screenshot per question. The Agent points and you control the computer.",
   "computer.wizard.liveActHint":
@@ -12315,7 +12315,7 @@ export const en: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.normal": "Normal",
   "computer.livePrefs.fast": "Fast",
   "computer.liveTask.switch":
-    "Share {target} on {host} in Guide? The previous window will stop sharing. Your conversation stays open.",
+    "Share {target} on {host}? The previous window will stop sharing. Your conversation stays open.",
   "computer.liveTask.deliveryFailed": "Delivery failed. Check the conversation.",
   "computer.liveTask.submitted": "Waiting for the Agent…",
   "computer.liveTask.continue":

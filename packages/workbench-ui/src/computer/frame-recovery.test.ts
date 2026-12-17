@@ -7,6 +7,27 @@ afterEach(() => {
 });
 
 describe("Computer first-frame recovery", () => {
+  it("requests an early Live preview once and never paints a late one after recovery", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    const showPreview = vi.fn((_signal: AbortSignal) => Promise.resolve());
+    const requestKeyframe = vi.fn();
+    const recovery = watchComputerFrames({ firstPreviewMs: 650, showPreview, requestKeyframe, onError: vi.fn() });
+    try {
+      recovery.wait();
+      await vi.advanceTimersByTimeAsync(649);
+      expect(showPreview).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(showPreview).toHaveBeenCalledOnce();
+      expect(requestKeyframe).toHaveBeenCalledOnce();
+      recovery.stop();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(showPreview).toHaveBeenCalledOnce();
+    } finally {
+      recovery.dispose();
+    }
+  });
+
   it("starts one preview at a time and cancels it when the stream paints", async () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);

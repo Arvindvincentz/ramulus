@@ -16,6 +16,7 @@ import {
   ComputerLiveRunnerStartRequest,
   type ComputerLiveRunnerState,
   type ComputerLiveRunnerStatus,
+  type ComputerLiveStandardStage,
   ComputerObserveAfterOptions,
   type ComputerSession,
   type ComputerSettings,
@@ -123,6 +124,8 @@ export interface LiveRealtimeSession {
   readonly provider: LiveRealtimeProviderKind;
   readonly model: string;
   readonly state: "connecting" | "open" | "closing" | "closed";
+  /** A slow socket must leave room for speech, cancellation and tool receipts. */
+  readonly videoBackpressured?: boolean;
   sendVideoFrame(frame: LiveRealtimeVideoFrame): Promise<void>;
   sendAudioChunk(chunk: LiveRealtimeAudioChunk): Promise<void>;
   sendText(text: string, opts?: { endOfTurn?: boolean; requestId?: string }): Promise<void>;
@@ -156,6 +159,7 @@ export interface ComputerLiveRunnerBridge {
     width: number;
     height: number;
     anchor: ComputerFrameAnchor;
+    captureMetrics?: ComputerLiveRunnerStatus["lastCaptureMetrics"];
   }>;
   upsertAnnotations(
     sessionId: string,
@@ -512,6 +516,10 @@ class WsRealtimeSession implements LiveRealtimeSession {
 
   get state(): LiveRealtimeSession["state"] {
     return this.#state;
+  }
+
+  get videoBackpressured(): boolean {
+    return this.#ws.bufferedAmount >= 64 * 1024;
   }
 
   async waitUntilReady(signal: AbortSignal): Promise<void> {
@@ -1216,10 +1224,22 @@ export function createDefaultLiveRealtimeAdapter(kind: LiveRealtimeProviderKind)
 
 // ── Live Runner Manager ───────────────────────────────────────────────────────
 
+interface QueuedRealtimeAction {
+  event: LiveRealtimeActionEvent & LiveFeedbackRef;
+  signal: AbortSignal;
+  queuedAt: number;
+  anchor: ComputerFrameAnchor | null;
+}
+
+interface InFlightAction {
+  overlay: boolean;
+  done: AbortController;
+}
+
 interface ActiveLiveLoop {
   readonly sessionId: string;
   readonly initiatorId: string;
-  audio?: { channelId: string; send: (value: ComputerControlEnvelope) => void; seq: number };
+  audio?: { channelId: string; send: (value: ComputerControlEnvelope) => void; seq: number; playbackPending: boolean };
   readonly instructions: Map<string, { digest: string; result: Promise<void> }>;
   readonly actor: ComputerActor;
   readonly req: ComputerLiveRunnerStartRequest;
@@ -1238,9 +1258,14 @@ interface ActiveLiveLoop {
   transcriptTurnBuf: string;
   actionChain: Promise<void>;
   turn: AbortController;
-  pendingCalls: Set<string>;
-  admittedCalls: Set<string>;
-  cancelledCalls: Set<string>;
+  // A Standard correction retires pending actions, but both protected
+  // messages must remain valid while the Agent is still starting.
+  standardActions?: AbortController;
+  /** Only the latest correction's native ACK (or a fresh turn) reopens automation. */
+  pendingCorrection?: AbortSignal;
+  // A null entry is a preview. A controller means ready, queued or running.
+  pendingCalls: Map<string, AbortController | null>;
+  seenCalls: Set<string>;
   lastAnchor: ComputerFrameAnchor | null;
   lastDigest?: string;
   lastSentAt?: number;
@@ -1295,6 +1320,8 @@ export class ComputerLiveRunnerManager {
   private readonly onStatusChange: ComputerLiveRunnerManagerOptions["onStatusChange"];
   private readonly onAudioOutput: ComputerLiveRunnerManagerOptions["onAudioOutput"];
   private readonly loops = new Map<string, ActiveLiveLoop>();
+  // A bridge may still be unwinding after a turn or even a run is retired.
+  private readonly actionsInFlight = new Map<string, Set<InFlightAction>>();
   // A paused or replaced run can still be unwinding a native capture or socket write.
   // Keep just the newest wake-up for this session, never a queue of frames.
   private readonly visionInFlight = new Map<string, { resume?: () => void }>();
@@ -1345,7 +1372,7 @@ export class ComputerLiveRunnerManager {
     if (loop.initiatorId !== operatorId || loop.realtimeSession?.state !== "open" || loop.audio) {
       throw this.makeError(403, "forbidden", "This Live audio channel is unavailable.");
     }
-    const channel = { channelId, send, seq: 0 };
+    const channel = { channelId, send, seq: 0, playbackPending: false };
     loop.audio = channel;
     return {
       push: (pcm16Base64: string) =>
@@ -1359,6 +1386,7 @@ export class ComputerLiveRunnerManager {
   private resetAudio(loop: ActiveLiveLoop, state: "clear" | "closed") {
     const audio = loop.audio;
     if (!audio || !loop.status.liveRunId) return;
+    audio.playbackPending = false;
     if (state === "closed") delete loop.audio;
     try {
       audio.send({ type: "live.audio.state", state, liveRunId: loop.status.liveRunId, channelId: audio.channelId });
@@ -1367,9 +1395,34 @@ export class ComputerLiveRunnerManager {
     }
   }
 
+  standardActionSignal(sessionId: string, caller?: AbortSignal): AbortSignal | undefined {
+    const loop = this.loops.get(sessionId);
+    if (!loop || loop.status.effectiveProvider !== "standard_agent") return caller;
+    if (loop.pendingCorrection)
+      throw this.makeError(409, "cancelled", "Wait for the corrected Live instruction before acting.");
+    loop.standardActions ??= new AbortController();
+    const signals = [loop.abort.signal, loop.turn.signal, loop.standardActions.signal];
+    if (caller) signals.push(caller);
+    return AbortSignal.any(signals);
+  }
+
+  beginStandardCorrection(sessionId: string, liveRunId: string, operatorId: string): AbortSignal {
+    const loop = this.activeRun(sessionId, liveRunId);
+    if (loop.initiatorId !== operatorId)
+      throw this.makeError(403, "forbidden", "This Live run belongs to a different operator.");
+    if (loop.status.effectiveProvider !== "standard_agent")
+      throw this.makeError(409, "live_provider_changed", "The selected session uses a realtime provider.");
+    const prior = loop.standardActions;
+    delete loop.standardActions;
+    const signal = AbortSignal.any([loop.abort.signal, loop.turn.signal]);
+    loop.pendingCorrection = signal;
+    prior?.abort(this.makeError(409, "cancelled", "The operator corrected the Live instruction."));
+    return signal;
+  }
+
   /** A standard turn carries precisely one bounded, masked still. Retain the
    * run and turn identity through attachment preparation and final admission. */
-  async prepareAgentFrame(sessionId: string, liveRunId: string, operatorId: string) {
+  async prepareAgentFrame(sessionId: string, liveRunId: string, operatorId: string, submitted = performance.now()) {
     const loop = this.activeRun(sessionId, liveRunId);
     if (loop.initiatorId !== operatorId)
       throw this.makeError(403, "forbidden", "This Live run belongs to a different operator.");
@@ -1377,6 +1430,7 @@ export class ComputerLiveRunnerManager {
       throw this.makeError(409, "live_provider_changed", "The selected session uses a realtime provider.");
     }
     const turn = loop.turn;
+    const pendingAtCapture = loop.pendingCorrection;
     const assertCurrent = () => {
       if (this.activeRun(sessionId, liveRunId) !== loop || turn.signal.aborted) {
         throw this.makeError(409, "live_input_cancelled", "The Live instruction was cancelled.");
@@ -1401,6 +1455,8 @@ export class ComputerLiveRunnerManager {
       throw this.makeError(503, "computer_unavailable", "No screen frame is available.");
     }
     loop.status.lastCaptureMs = Math.round(performance.now() - started);
+    if (frame.captureMetrics) loop.status.lastCaptureMetrics = frame.captureMetrics;
+    else delete loop.status.lastCaptureMetrics;
     loop.status.timings = loop.timings.record("capture", performance.now() - started);
     loop.status.framesCaptured = (loop.status.framesCaptured ?? 0) + 1;
     loop.lastFrame = frame;
@@ -1409,15 +1465,23 @@ export class ComputerLiveRunnerManager {
     let resultRecorded = false;
     let answered = false;
     let requestId: string | undefined;
-    const register = () => (requestId ??= loop.feedback.begin("standard", started));
+    const register = () => (requestId ??= loop.feedback.begin("standard", submitted));
     return {
       frame,
       assertCurrent,
       instructions: loop.req.instructions?.trim(),
-      accepted: () => {
+      timing: (stage: ComputerLiveStandardStage, elapsedMs: number) => {
+        if (this.isCurrent(loop) && !turn.signal.aborted) loop.status.timings = loop.timings.record(stage, elapsedMs);
+      },
+      accepted: (correction?: AbortSignal) => {
         if (!this.isCurrent(loop) || resultRecorded) return;
         resultRecorded = true;
-        if (!turn.signal.aborted) register();
+        if (!turn.signal.aborted) {
+          // A new turn can recover after a failed correction. A delayed
+          // acknowledgement from an earlier input cannot release a later one.
+          if (loop.pendingCorrection === (correction ?? pendingAtCapture)) delete loop.pendingCorrection;
+          register();
+        }
         loop.status.framesSent++;
         loop.status.instructionsSent = (loop.status.instructionsSent ?? 0) + 1;
         this.emitStatus(loop);
@@ -1465,6 +1529,7 @@ export class ComputerLiveRunnerManager {
       this.activeRun(sessionId, input.liveRunId);
       if (loop.status.state === "acting" || loop.status.state === "speaking")
         await this.interrupt(sessionId, "vad_speech_onset");
+      else if (loop.audio?.playbackPending) this.resetAudio(loop, "clear");
       if (this.activeRun(sessionId, input.liveRunId).realtimeSession !== rt)
         throw this.makeError(409, "live_provider_changed", "The connection changed.");
       const requestId = loop.feedback.begin(rt.provider === "openai_realtime" ? "tagged" : "text");
@@ -1493,7 +1558,13 @@ export class ComputerLiveRunnerManager {
 
   markSpeechStart(sessionId: string, runId: string) {
     const loop = this.loops.get(sessionId);
-    if (loop && loop.status.liveRunId === runId && this.canPump(loop)) loop.feedback.begin("speech");
+    if (!loop || loop.status.liveRunId !== runId || !this.canPump(loop)) return;
+    loop.feedback.begin("speech");
+    // The provider can complete well before a burst finishes playing.
+    // Flush that tail without cancelling the new utterance. Active turns
+    // are interrupted separately by the coordinator.
+    if (loop.status.state === "listening" && loop.audio?.playbackPending && this.bridge.getSettings().live.voiceBargeIn)
+      this.resetAudio(loop, "clear");
   }
 
   private emitStatus(loop: ActiveLiveLoop): void {
@@ -1614,9 +1685,8 @@ export class ComputerLiveRunnerManager {
       transcriptTurnBuf: "",
       actionChain: Promise.resolve(),
       turn: new AbortController(),
-      pendingCalls: new Set(),
-      admittedCalls: new Set(),
-      cancelledCalls: new Set(),
+      pendingCalls: new Map(),
+      seenCalls: new Set(),
       lastAnchor: null,
       lastFrame: null,
       consecutiveFailures: 0,
@@ -1752,6 +1822,7 @@ export class ComputerLiveRunnerManager {
           const channel = loop.audio;
           if (channel && loop.status.liveRunId && event.pcm16Base64) {
             try {
+              channel.playbackPending = true;
               for (let i = 0; i < bytes.length; i += 4096) {
                 channel.send({
                   type: "live.audio.output",
@@ -1799,37 +1870,49 @@ export class ComputerLiveRunnerManager {
           break;
         }
         case "action": {
-          if (loop.cancelledCalls.has(event.callId)) break;
-          if (event.phase === "begin" || event.phase === "ready") {
-            if (loop.admittedCalls.has(event.callId)) break;
-            if (loop.admittedCalls.size >= 4096 || loop.pendingCalls.size >= 32) {
+          if (event.phase !== "begin" && event.phase !== "ready" && event.phase !== "cancelled") break;
+          const { callId } = event;
+          const pending = loop.pendingCalls.get(callId);
+          if (pending === undefined) {
+            if (loop.seenCalls.has(callId)) break;
+            if (loop.seenCalls.size >= 4096 || (event.phase !== "cancelled" && loop.pendingCalls.size >= 32)) {
               this.failLoop(loop, "live_tool_limit");
               break;
             }
+            loop.seenCalls.add(callId);
           }
-          if (event.phase === "begin") {
-            loop.pendingCalls.add(event.callId);
-            loop.status.state = "acting";
-            this.emitStatus(loop);
-          } else if (event.phase === "ready") {
-            loop.admittedCalls.add(event.callId);
-            loop.pendingCalls.add(event.callId);
-            const turn = loop.turn;
-            loop.actionChain = loop.actionChain
-              .then(() => {
-                if (turn.signal.aborted || loop.cancelledCalls.has(event.callId)) return;
-                return this.handleRealtimeAction(loop, rtSession, event, turn);
-              })
-              .catch(() => {})
-              .finally(() => loop.pendingCalls.delete(event.callId));
-          } else if (event.phase === "cancelled") {
-            loop.pendingCalls.delete(event.callId);
-            this.ignoreCall(loop, event.callId);
-            if (loop.status.state === "acting") {
+          if (event.phase === "cancelled") {
+            if (pending === undefined) break;
+            loop.pendingCalls.delete(callId);
+            pending?.abort("live_call_cancelled");
+            if (!loop.pendingCalls.size) loop.actionChain = Promise.resolve();
+            if (loop.status.state === "acting" && !loop.pendingCalls.size) {
               loop.status.state = "listening";
               this.emitStatus(loop);
             }
+            break;
           }
+          if (pending || (event.phase === "begin" && pending === null)) break;
+          if (event.phase === "begin") {
+            loop.pendingCalls.set(callId, null);
+          } else {
+            const controller = new AbortController();
+            const action = {
+              event,
+              signal: AbortSignal.any([loop.abort.signal, loop.turn.signal, controller.signal]),
+              queuedAt: performance.now(),
+              anchor: loop.lastAnchor,
+            };
+            loop.pendingCalls.set(callId, controller);
+            loop.actionChain = loop.actionChain
+              .then(() => this.dispatchRealtimeAction(loop, rtSession, action))
+              .catch(() => {})
+              .finally(() => loop.pendingCalls.delete(callId));
+          }
+          // A ready-only provider can be interrupted even before the first
+          // microtask, including while a previous write is still settling.
+          loop.status.state = "acting";
+          this.emitStatus(loop);
           break;
         }
         case "interrupted": {
@@ -1853,7 +1936,7 @@ export class ComputerLiveRunnerManager {
           loop.status.responsesReceived = (loop.status.responsesReceived ?? 0) + 1;
           loop.transcriptTurnBuf = "";
           if (loop.status.state === "speaking" || loop.status.state === "acting") {
-            loop.status.state = "listening";
+            loop.status.state = loop.pendingCalls.size ? "acting" : "listening";
           }
           this.emitStatus(loop);
           break;
@@ -2031,6 +2114,8 @@ export class ComputerLiveRunnerManager {
     if (signal.aborted || !this.canPump(loop)) return;
 
     loop.status.lastCaptureMs = Math.round(performance.now() - started);
+    if (frame.captureMetrics) loop.status.lastCaptureMetrics = frame.captureMetrics;
+    else delete loop.status.lastCaptureMetrics;
     loop.status.timings = loop.timings.record("capture", performance.now() - started);
     loop.status.framesCaptured = (loop.status.framesCaptured ?? 0) + 1;
     if (!frame.frameBase64) throw this.makeError(503, "live_capture_failed", "The screen frame was empty.");
@@ -2056,6 +2141,12 @@ export class ComputerLiveRunnerManager {
     if (loop.status.effectiveProvider !== "standard_agent") {
       const rt = loop.realtimeSession;
       if (!rt || rt.state !== "open") return;
+      // Keep the last delivered anchor and digest. Do not queue images
+      // behind a slow write or replay a backlog when the socket recovers.
+      if (rt.videoBackpressured) {
+        loop.status.framesDropped = (loop.status.framesDropped ?? 0) + 1;
+        return;
+      }
       const mimeType: LiveRealtimeVideoFrame["mimeType"] =
         frame.mimeType === "image/png" || frame.mimeType === "image/webp" ? frame.mimeType : "image/jpeg";
       await rt
@@ -2083,15 +2174,43 @@ export class ComputerLiveRunnerManager {
     this.emitStatus(loop);
   }
 
+  private async dispatchRealtimeAction(
+    loop: ActiveLiveLoop,
+    rtSession: LiveRealtimeSession,
+    action: QueuedRealtimeAction,
+  ): Promise<void> {
+    const { event, signal, queuedAt } = action;
+    // Keep the normal per-turn order. Across an interruption allow one
+    // correcting overlay past a retired call. Never overlap two input or
+    // handoff operations. Repeated interruptions cannot grow the active set.
+    const overlay = event.toolName === "computer_annotate" || event.toolName === "computer_clear_annotations";
+    while (!signal.aborted && this.canPump(loop) && loop.realtimeSession === rtSession) {
+      const active = this.actionsInFlight.get(loop.sessionId) ?? new Set<InFlightAction>();
+      if (active.size >= 2 || (!overlay && [...active].some((call) => !call.overlay))) {
+        const wake = AbortSignal.any([signal, ...[...active].map((call) => call.done.signal)]);
+        await new Promise<void>((resolve) => wake.addEventListener("abort", () => resolve(), { once: true }));
+        continue;
+      }
+      const call = { overlay, done: new AbortController() };
+      active.add(call);
+      this.actionsInFlight.set(loop.sessionId, active);
+      try {
+        loop.status.timings = loop.timings.record("readyToStart", performance.now() - queuedAt);
+        await this.handleRealtimeAction(loop, rtSession, action);
+      } finally {
+        active.delete(call);
+        if (!active.size) this.actionsInFlight.delete(loop.sessionId);
+        call.done.abort();
+      }
+      return;
+    }
+  }
+
   private async handleRealtimeAction(
     loop: ActiveLiveLoop,
     rtSession: LiveRealtimeSession,
-    event: LiveRealtimeActionEvent & LiveFeedbackRef,
-    turn: AbortController,
+    { event, signal, anchor }: QueuedRealtimeAction,
   ): Promise<void> {
-    if (!this.canPump(loop) || loop.realtimeSession !== rtSession) {
-      return;
-    }
     this.recordFeedback(loop, loop.feedback.first(event));
     loop.status.state = "acting";
     this.emitStatus(loop);
@@ -2103,14 +2222,14 @@ export class ComputerLiveRunnerManager {
     let output: unknown;
     let isError = false;
     try {
-      output = await this.executeToolOnBridge(loop, event.toolName, args);
-      if (turn.signal.aborted) return;
+      output = await this.executeToolOnBridge(loop, event.toolName, args, signal, anchor);
+      if (signal.aborted) return;
       loop.status.actionsExecuted += 1;
       if (event.toolName === "computer_act" && before && previousEpoch !== undefined) {
         loop.pendingChange = { time: performance.now(), digest: before, epoch: previousEpoch };
       }
     } catch (err) {
-      if (turn.signal.aborted) return;
+      if (signal.aborted) return;
       loop.status.toolFailures = (loop.status.toolFailures ?? 0) + 1;
       isError = true;
       const rec = err as { code?: unknown; message?: unknown; detail?: unknown };
@@ -2128,12 +2247,7 @@ export class ComputerLiveRunnerManager {
     }
 
     loop.status.timings = loop.timings.record("tool", performance.now() - started);
-    if (
-      this.canPump(loop) &&
-      !loop.cancelledCalls.has(event.callId) &&
-      loop.realtimeSession === rtSession &&
-      rtSession.state === "open"
-    ) {
+    if (this.canPump(loop) && !signal.aborted && loop.realtimeSession === rtSession && rtSession.state === "open") {
       await rtSession
         .sendToolResult({
           callId: event.callId,
@@ -2142,16 +2256,14 @@ export class ComputerLiveRunnerManager {
           isError,
         })
         .catch(() => {
-          if (loop.realtimeSession === rtSession) loop.status.sendFailures = (loop.status.sendFailures ?? 0) + 1;
+          if (!signal.aborted && loop.realtimeSession === rtSession)
+            loop.status.sendFailures = (loop.status.sendFailures ?? 0) + 1;
         });
     }
 
-    if (!loop.stopping && loop.status.running && loop.status.state === "acting") {
-      loop.status.state = "listening";
-      this.emitStatus(loop);
-    } else {
-      this.emitStatus(loop);
-    }
+    if (signal.aborted || loop.realtimeSession !== rtSession) return;
+    if (loop.status.state === "acting" && loop.pendingCalls.size === 1) loop.status.state = "listening";
+    this.emitStatus(loop);
   }
 
   /** Executes a live tool call through `ComputerCoordinator` enforcing all Host security gates. */
@@ -2184,8 +2296,9 @@ export class ComputerLiveRunnerManager {
     loop: ActiveLiveLoop,
     toolName: string,
     args: Record<string, unknown>,
+    signal = AbortSignal.any([loop.abort.signal, loop.turn.signal]),
+    readyAnchor = loop.lastAnchor,
   ): Promise<unknown> {
-    const signal = AbortSignal.any([loop.abort.signal, loop.turn.signal]);
     signal.throwIfAborted();
     const sessionId = loop.sessionId;
     const actor = loop.actor;
@@ -2301,6 +2414,8 @@ export class ComputerLiveRunnerManager {
         const anchor = loop.lastAnchor;
         if (
           !anchor ||
+          // A queued call must never inherit a frame sent while it waited.
+          anchor !== readyAnchor ||
           loop.lastSentAt === undefined ||
           this.now() - loop.lastSentAt > 15_000 ||
           anchor.frameSeq !== observedFrameSeq ||
@@ -2411,19 +2526,11 @@ export class ComputerLiveRunnerManager {
     return true;
   }
 
-  private ignoreCall(loop: ActiveLiveLoop, id: string): void {
-    if (loop.cancelledCalls.size >= 256) {
-      const oldest = loop.cancelledCalls.values().next().value;
-      if (oldest !== undefined) loop.cancelledCalls.delete(oldest);
-    }
-    loop.cancelledCalls.add(id);
-  }
-
   private cancelTurn(loop: ActiveLiveLoop, keepSpeech = false, requestId?: string): void {
     loop.feedback.cancel(keepSpeech, requestId);
     this.resetAudio(loop, "clear");
     delete loop.pendingChange;
-    for (const callId of loop.pendingCalls) this.ignoreCall(loop, callId);
+    loop.actionChain = Promise.resolve();
     loop.pendingCalls.clear();
     loop.turn.abort("live_turn_cancelled");
     loop.turn = new AbortController();

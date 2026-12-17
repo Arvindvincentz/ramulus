@@ -3,7 +3,6 @@ import {
   type ComputerLiveCredentialsStatus,
   type ComputerLiveCredentialsUpdateRequest,
   type ComputerLiveRunnerProvider,
-  type ComputerLiveSubMode,
   type ComputerSettings,
   DEFAULT_COMPUTER_SETTINGS,
 } from "@ramulus/core";
@@ -328,8 +327,8 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
     });
   };
 
-  const quickLaunchLive = (liveSubMode: ComputerLiveSubMode) => {
-    if (connected) openComputerWizard(api, { liveSubMode, workspaceId: api.ui.getState().ws ?? null });
+  const quickLaunchLive = () => {
+    if (connected) openComputerWizard(api, { liveSubMode: "act", workspaceId: api.ui.getState().ws ?? null });
   };
 
   const handleSaveCredentials = async (e: FormEvent) => {
@@ -466,22 +465,9 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
             </div>
             <p className="comp-dual-desc">{t("computer.settings.mode.live.desc")}</p>
             <div className="comp-dual-foot">
-              <button
-                type="button"
-                className="btn sm primary"
-                disabled={!connected}
-                onClick={() => quickLaunchLive("guide")}
-              >
-                <Icon name="target" cls="xs" />
-                <span>
-                  {t(live.enabled ? "computer.settings.playbook.guideCta" : "computer.settings.playbook.guideSetupCta")}
-                </span>
-              </button>
-              <button type="button" className="btn sm" disabled={!connected} onClick={() => quickLaunchLive("act")}>
+              <button type="button" className="btn sm primary" disabled={!connected} onClick={quickLaunchLive}>
                 <Icon name="sparkles" cls="xs" />
-                <span>
-                  {t(live.enabled ? "computer.settings.playbook.actCta" : "computer.settings.playbook.actSetupCta")}
-                </span>
+                <span>{t("computer.liveBar.startLive")}</span>
               </button>
             </div>
           </div>
@@ -1232,17 +1218,6 @@ export function ComputerSettingsSection({ connected }: { connected: boolean }) {
               data-live-enabled={live.enabled ? "true" : "false"}
             >
               <h5 className="comp-adv-subhead">{t("computer.settings.live")}</h5>
-              <Row title={t("computer.settings.live.defaultSubMode")}>
-                <Seg
-                  label={t("computer.settings.live.defaultSubMode")}
-                  value={live.defaultSubMode}
-                  options={[
-                    ["guide", t("computer.settings.live.subMode.guide")],
-                    ["act", t("computer.settings.live.subMode.act")],
-                  ]}
-                  onChange={(defaultSubMode) => patchLive({ defaultSubMode })}
-                />
-              </Row>
               <Row title={t("computer.settings.live.blackoutMode")}>
                 <Seg
                   className="comp-stream-scope"

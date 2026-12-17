@@ -8,8 +8,8 @@ Choose the lightest mode that fits the user's request:
   2. The session is already launched in the `computer_live` scenario with a live-mode bound Computer session.
 - **Keep web/DOM tasks in `ramulus-browser`**: never drive an entire desktop just to inspect a webpage or dev server.
 
-## 2. Start in `guide` Sub-Mode First
-Start with the existing authorized session in Guide. When an operator's instruction includes a protected image and frame anchor, use that image directly. Request another frame only when the target changes or the evidence is stale.
+## 2. Check the shared target and permissions
+Read the existing session’s `liveSubMode`. A confirmed Workbench share can already allow actions. For guidance requests or a `guide` session, use only explanations and annotations. When an operator's instruction includes a protected image and frame anchor, use that image directly. Request another frame only when the target changes or the evidence is stale.
 1. Inspect the active live session via `ramulus computer session list --json` and `ramulus computer targets --json`.
 2. Orient the user visually with concise, bounded overlays (`overlay.annotations.upsert`):
    ```json
@@ -25,7 +25,7 @@ Start with the existing authorized session in Guide. When an operator's instruct
    ```
 3. Keep annotations sparse (1–3 items at a time) with explicit `ttlMs`, and clear stale pointers (`overlay.annotations.clear`) as soon as the UI advances.
 
-## 3. Escalate to `act` Only on Explicit User Intent
+## 3. Act on an explicit request
 When the user asks you to click, type, or operate the desktop directly:
 1. Confirm the session is in `liveSubMode: "act"` and not `preempted`.
 2. Ground every pointer or keyboard action with `observedFrameSeq` and `expectedGeometryEpoch` from the latest `ComputerFrameAnchor`.

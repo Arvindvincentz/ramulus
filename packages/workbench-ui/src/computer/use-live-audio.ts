@@ -12,6 +12,7 @@ type Microphone = {
   processor?: ScriptProcessorNode;
   stream?: MediaStream;
   outstanding: number;
+  opening: string[];
 };
 type Channel = {
   id: string;
@@ -41,6 +42,7 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
     const mic = current?.mic;
     if (!current || !mic) return;
     delete current.mic;
+    mic.opening.length = 0;
     if (mic.processor) {
       mic.processor.onaudioprocess = null;
       mic.processor.disconnect();
@@ -122,7 +124,7 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
       fail(current);
       return;
     }
-    const mic: Microphone = { context, outstanding: 0 };
+    const mic: Microphone = { context, outstanding: 0, opening: [] };
     current.mic = mic;
     setPhase("starting");
     const valid = () =>
@@ -151,10 +153,10 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
       if (context.state === "suspended") await context.resume();
       if (!valid()) return;
       mic.source = context.createMediaStreamSource(stream);
-      const processor = context.createScriptProcessor(1024, 1, 1);
+      const processor = context.createScriptProcessor(context.sampleRate >= 32000 ? 512 : 256, 1, 1);
       mic.processor = processor;
       processor.onaudioprocess = (event) => {
-        if (!valid() || !current.ready) return;
+        if (!valid()) return;
         const samples = downsampleTo16k(event.inputBuffer.getChannelData(0), context.sampleRate);
         const data = new DataView(new ArrayBuffer(samples.length * 2));
         let peak = 0;
@@ -163,23 +165,16 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
           data.setInt16(i * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
           peak = Math.max(peak, Math.abs(sample));
         }
-        if (current.nextInput % 3 === 0) setLevels([peak]);
-        if (mic.outstanding >= 8) {
-          fail(current);
+        const pcm16 = btoa(String.fromCharCode(...new Uint8Array(data.buffer)));
+        if (!current.ready) {
+          // Bound the opening syllable to this microphone and channel. Leave
+          // one send slot for the next live callback when the ACK arrives.
+          if (mic.opening.length >= 7) mic.opening.shift();
+          mic.opening.push(pcm16);
           return;
         }
-        const pcm16 = btoa(String.fromCharCode(...new Uint8Array(data.buffer)));
-        mic.outstanding++;
-        void current.connection
-          .sendControl({
-            type: "live.audio.input",
-            liveRunId: current.run,
-            channelId: current.id,
-            seq: current.nextInput++,
-            pcm16,
-          })
-          .catch(() => fail(current))
-          .finally(() => mic.outstanding--);
+        if (current.nextInput % 6 === 0) setLevels([peak]);
+        sendMic(current, mic, pcm16);
       };
       mic.source.connect(processor);
       processor.connect(context.destination);
@@ -187,6 +182,25 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
     } catch (err) {
       if (valid()) fail(current, err instanceof Error && err.name === "NotAllowedError");
     }
+  }
+
+  function sendMic(current: Channel, mic: Microphone, pcm16: string) {
+    if (current !== channel.current || current.mic !== mic || !current.ready) return;
+    if (mic.outstanding >= 8) {
+      fail(current);
+      return;
+    }
+    mic.outstanding++;
+    void current.connection
+      .sendControl({
+        type: "live.audio.input",
+        liveRunId: current.run,
+        channelId: current.id,
+        seq: current.nextInput++,
+        pcm16,
+      })
+      .catch(() => fail(current))
+      .finally(() => mic.outstanding--);
   }
 
   function receive(message: ComputerControlEnvelope) {
@@ -204,7 +218,11 @@ export function useLiveAudio(run: string | undefined, connection: RefObject<Comp
       if (message.state === "ready") {
         clearTimeout(current.timer);
         current.ready = true;
-        if (current.mic?.processor) setPhase("listening");
+        const mic = current.mic;
+        if (mic?.processor) {
+          for (const pcm16 of mic.opening.splice(0)) sendMic(current, mic, pcm16);
+          setPhase("listening");
+        }
       } else if (message.state === "clear") current.player.clear?.();
       else if (message.state === "denied") fail(current);
       else cancel();

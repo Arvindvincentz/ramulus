@@ -15,7 +15,7 @@ use ramulus_computer_contract::{
     BlackoutMode, BlackoutRect, FrameAnchor, LiveAnnotation, LiveAnnotationKind, ObserveAfterMode, ObserveAfterParams,
     ObserveAfterResult,
 };
-use ramulus_computer_core::ai_vision::{AiVisionFrame, AiVisionFramePayload, AiVisionHub};
+use ramulus_computer_core::ai_vision::{AiVisionFramePayload, AiVisionHub};
 use ramulus_computer_core::ax_prune::{diff_ax_trees, AxNode};
 #[cfg(target_os = "macos")]
 use ramulus_computer_core::ax_prune::{prune_ax_tree, AxBounds, AxPruneConfig};
@@ -3199,6 +3199,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
             "width": captured.width,
             "height": captured.height,
             "anchor": captured.anchor,
+            "captureMetrics": captured.metrics,
         }))
     }
 
@@ -3430,6 +3431,7 @@ impl IpcV2Backend for DaemonIpcV2Backend {
 }
 
 struct CapturedVisionFrame {
+    metrics: Value,
     frame_base64: String,
     mime_type: String,
     width: u32,
@@ -3561,6 +3563,7 @@ impl DaemonIpcV2Backend {
         max_edge: u32,
         encoding: ScreenshotEncoding,
     ) -> Result<CapturedVisionFrame, RpcError> {
+        #[cfg(not(target_os = "macos"))]
         use base64::Engine as _;
 
         let mime_type = match encoding {
@@ -3568,8 +3571,10 @@ impl DaemonIpcV2Backend {
             ScreenshotEncoding::Jpeg { .. } => "image/jpeg".to_owned(),
         };
 
+        let start = Instant::now();
         let target = self.resolve_target(target_id).await?.summary;
         check_window_owner(expected_pid, target.pid)?;
+        let resolved = Instant::now();
         let epoch = target.geometry_epoch.max(self.epoch.load(Ordering::Acquire));
         let display_id = target.display_id;
         let blackout = Arc::clone(&self.blackout_masker);
@@ -3607,15 +3612,20 @@ impl DaemonIpcV2Backend {
                 frame.anchor.capture_ts_us,
             ))
         });
+        let cache_checked = Instant::now();
         let mut captured_at = None;
+        let source;
 
         let captured_img: CapturedImage = if let Some(frame) = window_frame {
+            source = "window_stream";
             captured_at = Some(frame.capture_ts_us);
             CapturedImage::Rgba(frame.pixels)
         } else if let Some((image, ts)) = cached {
+            source = "stream_still";
             captured_at = Some(ts);
             image
         } else {
+            source = "fresh";
             #[cfg(target_os = "macos")]
             {
                 let wid = target
@@ -3660,63 +3670,17 @@ impl DaemonIpcV2Backend {
             }
         };
 
-        // Defense-in-depth pixel blackout check for custom rects on non-macOS or fallback paths.
-        let mut rgba_frame = match captured_img {
-            CapturedImage::Rgba(f) => f,
-            CapturedImage::Png(bytes) => {
-                let decoded = image::load_from_memory(&bytes)
-                    .map_err(|e| RpcError::internal(format!("ai.vision.frame image decode failed: {e}")))?
-                    .to_rgba8();
-                RgbaFrame {
-                    width: decoded.width(),
-                    height: decoded.height(),
-                    rgba: decoded.into_raw(),
-                }
-            }
-        };
-        blackout.mask_rgba(
-            &mut rgba_frame.rgba,
-            rgba_frame.width,
-            rgba_frame.height,
-            (rgba_frame.width as usize).saturating_mul(4),
-            &[],
-            display_id,
-        );
-
+        let acquired = Instant::now();
         let capture_ts_us = captured_at.unwrap_or_else(monotonic_now_us);
         let frame_seq = self.vision_frame_seq.fetch_add(1, Ordering::AcqRel);
-        let anchor = FrameAnchor {
-            frame_seq,
-            capture_ts_us,
-            geometry_epoch: epoch,
-            display_id,
-            cursor_nx: None,
-            cursor_ny: None,
-        };
 
-        // Model pulls use the target fence. Never inject an unrelated image
-        // sequence into the viewer's independent stream fence.
-        let target_hub = self.target_vision_hub(target_id, display_id, epoch);
-        let shared_pixels = Arc::new(rgba_frame.rgba);
-        let vision_frame = AiVisionFrame {
-            anchor: anchor.clone(),
-            payload: AiVisionFramePayload::Rgba {
-                width: rgba_frame.width,
-                height: rgba_frame.height,
-                pixels: Arc::clone(&shared_pixels),
-            },
-            digest: None,
-            is_heartbeat: false,
-        };
-        target_hub.push_frame(vision_frame, true);
-
-        let (encoded_bytes, width, height) = CapturedImage::Rgba(RgbaFrame {
-            width: rgba_frame.width,
-            height: rgba_frame.height,
-            rgba: Arc::try_unwrap(shared_pixels).unwrap_or_else(|arc| (*arc).clone()),
+        // Keep image processing off the control socket's executor. Publish
+        // the anchor only after the worker returned and the policy still matches.
+        let (frame_base64, width, height, mut metrics) = tokio::task::spawn_blocking(move || {
+            encode_vision_still(captured_img, &blackout, display_id, max_edge, encoding, acquired)
         })
-        .encode(max_edge, encoding)
-        .map_err(|e| RpcError::internal(format!("ai.vision.frame encode failed: {e}")))?;
+        .await
+        .map_err(|e| RpcError::internal(format!("vision worker failed: {e}")))??;
         if self.blackout_changed_us.load(Ordering::Acquire) != policy_since
             || self.epoch.load(Ordering::Acquire) > epoch
         {
@@ -3725,14 +3689,84 @@ impl DaemonIpcV2Backend {
             ));
         }
 
+        let anchor = FrameAnchor {
+            frame_seq,
+            capture_ts_us,
+            geometry_epoch: epoch,
+            display_id,
+            cursor_nx: None,
+            cursor_ny: None,
+        };
+        // This private hub only validates model action anchors. The viewer
+        // retains its own pictures. Do not retain or clone full RGBA frames here.
+        self.target_vision_hub(target_id, display_id, epoch)
+            .record_anchor_only(&anchor);
+        metrics["source"] = json!(source);
+        metrics["resolveUs"] = json!(resolved.duration_since(start).as_micros() as u64);
+        metrics["lookupUs"] = json!(cache_checked.duration_since(resolved).as_micros() as u64);
+        metrics["acquireUs"] = json!(acquired.duration_since(cache_checked).as_micros() as u64);
         Ok(CapturedVisionFrame {
-            frame_base64: base64::engine::general_purpose::STANDARD.encode(&encoded_bytes),
+            frame_base64,
             mime_type,
             width,
             height,
             anchor,
+            metrics,
         })
     }
+}
+
+fn encode_vision_still(
+    image: CapturedImage,
+    blackout: &BlackoutMasker,
+    display_id: Option<u32>,
+    max_edge: u32,
+    encoding: ScreenshotEncoding,
+    submitted: Instant,
+) -> Result<(String, u32, u32, Value), RpcError> {
+    use base64::Engine as _;
+    let begin = Instant::now();
+    let mut frame = match image {
+        CapturedImage::Rgba(f) => f,
+        CapturedImage::Png(bytes) => {
+            let decoded = image::load_from_memory(&bytes)
+                .map_err(|e| RpcError::internal(format!("ai.vision.frame image decode failed: {e}")))?
+                .into_rgba8();
+            RgbaFrame {
+                width: decoded.width(),
+                height: decoded.height(),
+                rgba: decoded.into_raw(),
+            }
+        }
+    };
+    let decoded = Instant::now();
+    let (source_width, source_height) = (frame.width, frame.height);
+    let _masked_regions = blackout.mask_rgba_frame(&mut frame, &[], display_id);
+    let masked = Instant::now();
+    // Preserve the established pixel path for masked images and lossless PNGs.
+    #[cfg(target_os = "macos")]
+    let scaled = if _masked_regions == 0 && matches!(encoding, ScreenshotEncoding::Jpeg { .. }) {
+        ramulus_computer_macos::capture::resize_vision_frame(frame, max_edge)
+    } else {
+        frame.resized(max_edge)
+    };
+    #[cfg(not(target_os = "macos"))]
+    let scaled = frame.resized(max_edge);
+    let scaled = scaled.map_err(|e| RpcError::internal(format!("ai.vision.frame resize failed: {e}")))?;
+    let resized = Instant::now();
+    let (bytes, width, height) = CapturedImage::Rgba(scaled)
+        .encode(0, encoding)
+        .map_err(|e| RpcError::internal(format!("ai.vision.frame encode failed: {e}")))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let metrics = json!({
+        "sourceWidth": source_width, "sourceHeight": source_height,
+        "workerWaitUs": begin.duration_since(submitted).as_micros() as u64,
+        "decodeUs": decoded.duration_since(begin).as_micros() as u64,
+        "maskUs": masked.duration_since(decoded).as_micros() as u64,
+        "resizeUs": resized.duration_since(masked).as_micros() as u64,
+        "encodeUs": resized.elapsed().as_micros() as u64,
+    });
+    Ok((encoded, width, height, metrics))
 }
 
 fn parse_display_id_value(v: &Value) -> Option<u32> {
@@ -4798,5 +4832,53 @@ mod permissions_status_tests {
         drop(cw);
         drop(cr);
         let _ = tokio::time::timeout(Duration::from_secs(1), conn_task).await;
+    }
+}
+
+#[cfg(test)]
+mod vision_still_tests {
+    use super::*;
+    use base64::Engine as _;
+
+    #[test]
+    fn vision_preserves_pixels_and_dimensions_after_masking() {
+        let masker = BlackoutMasker::new(BlackoutConfig {
+            mode: BlackoutMode::MaskOnly,
+            blocked_apps: vec![],
+            custom_rects: vec![BlackoutRect {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                display_id: Some(1),
+                normalized: true,
+                label: None,
+            }],
+        });
+        let raw = RgbaFrame {
+            width: 99,
+            height: 104,
+            rgba: [255, 64, 32, 255].repeat(99 * 104),
+        };
+        let mut reference = raw.clone();
+        assert!(masker.mask_rgba_frame(&mut reference, &[], Some(1)) > 0);
+        for edge in [64, 102, 104, 2048] {
+            for encoding in [ScreenshotEncoding::Jpeg { quality: 78 }, ScreenshotEncoding::Png] {
+                let (bytes, w, h) = CapturedImage::Rgba(reference.clone()).encode(edge, encoding).unwrap();
+                for input in [
+                    CapturedImage::Rgba(raw.clone()),
+                    CapturedImage::Png(CapturedImage::Rgba(raw.clone()).into_png().unwrap()),
+                ] {
+                    let (data, width, height, metrics) =
+                        encode_vision_still(input, &masker, Some(1), edge, encoding, Instant::now()).unwrap();
+                    assert_eq!((width, height), (w, h));
+                    assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(), bytes);
+                    assert_eq!(metrics["sourceHeight"], 104);
+                    for key in ["maskUs", "resizeUs", "encodeUs", "workerWaitUs", "decodeUs"] {
+                        assert!(metrics[key].is_u64());
+                    }
+                }
+            }
+        }
     }
 }

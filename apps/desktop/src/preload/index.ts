@@ -151,6 +151,7 @@ export interface RamulusLiveCapsuleBridge {
     action:
       | LiveCapsuleAction
       | { kind: "edit" | "dismiss"; sessionId: string; liveRunId: string }
+      | { kind: "dock"; edge: "top" | "bottom"; sessionId: string; liveRunId?: string | null }
       | { kind: "controls"; open: boolean; sessionId: string; liveRunId?: string | null },
   ): Promise<boolean | LiveCapsuleSubmission["status"]>;
   onState(listener: (payload: LiveCapsuleRenderPayload) => void): () => void;

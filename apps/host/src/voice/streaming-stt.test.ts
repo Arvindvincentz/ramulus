@@ -287,6 +287,116 @@ describe("StreamingSttSession & StreamingVoiceCoordinator", () => {
     return dir;
   }
 
+  it("waits through a mid-sentence hesitation and keeps listening after each Live final", async () => {
+    let text = "帮我把这个";
+    const events: StreamingVoiceEvent[] = [];
+    const session = new StreamingSttSession({
+      computerSessionId: "live",
+      onEvent: (e) => events.push(e),
+      recognizer: {
+        mode: "custom",
+        acceptSamples: () => ({ text, isFinal: false }),
+        finalize: () => ({ text, isFinal: true }),
+        reset: () => {},
+      },
+    });
+    session.pushAudio(makeSpeechTone(220));
+    await session.drain();
+    session.pushAudio(makeSilence(600));
+    await session.drain();
+    expect(events.some((e) => e.type === "final")).toBe(false);
+    text = "帮我把这个放到右边。";
+    session.pushAudio(makeSpeechTone(180));
+    await session.drain();
+    session.pushAudio(makeSilence(300));
+    await session.drain();
+    expect(events.filter((e) => e.type === "final")).toHaveLength(1);
+    text = "等等，改到左边。";
+    session.pushAudio(makeSpeechTone(180));
+    await session.drain();
+    session.pushAudio(makeSilence(300));
+    await session.drain();
+    expect(events.filter((e) => e.type === "final").map((e) => e.text)).toEqual(["帮我把这个放到右边。", text]);
+    expect(events.filter((e) => e.type === "barge_in")).toHaveLength(2);
+    expect(session.closed).toBe(false);
+    await session.close();
+  });
+
+  it("discards a just-completed preview at endpoint without killing the warmed recognizer", async () => {
+    const aborted = vi.fn();
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const recognizer = new SlidingWindowOfflineSttBackend({
+      transcriber: {
+        transcribeAudio: async (input) => {
+          const preview = input.fileName === "stream-interim.wav";
+          if (preview) {
+            input.signal?.addEventListener("abort", aborted);
+            await ready;
+          }
+          return {
+            text: preview ? "interim" : "final",
+            language: "en",
+            durationMs: 1,
+            engine: "sherpa_onnx",
+            modelId: "sensevoice-small-int8",
+          };
+        },
+      },
+    });
+    const preview = recognizer.acceptSamples(makeSpeechTone(400));
+    recognizer.prioritizeFinal();
+    release();
+    expect(await preview).toBeNull();
+    expect((await recognizer.finalize())?.text).toBe("final");
+    expect(aborted).not.toHaveBeenCalled();
+    recognizer.dispose();
+  });
+
+  it("abandons obsolete previews on endpoint without dropping queued speech", async () => {
+    let bytes = 0,
+      previews = 0;
+    const events: StreamingVoiceEvent[] = [];
+    const recognizer = new SlidingWindowOfflineSttBackend({
+      transcriber: {
+        transcribeAudio: async (input) => {
+          if (input.fileName === "stream-interim.wav") {
+            previews++;
+            await new Promise<void>((resolve) =>
+              input.signal!.addEventListener("abort", () => resolve(), { once: true }),
+            );
+          } else bytes = input.bytes.length;
+          return {
+            text: "final",
+            language: "zh",
+            durationMs: 1,
+            engine: "sherpa_onnx",
+            modelId: "sensevoice-small-int8",
+          };
+        },
+      },
+    });
+    const s = new StreamingSttSession({
+      computerSessionId: "live",
+      recognizer,
+      maxQueuedFrames: 8,
+      onEvent: (e) => events.push(e),
+    });
+    s.pushAudio(makeSpeechTone(400));
+    await vi.waitFor(() => expect(previews).toBe(1));
+    s.pushAudio(makeSpeechTone(260));
+    s.pushAudio(makeSilence(600));
+    await s.drain();
+    expect(s.getStats().droppedFrames).toBe(0);
+    expect(bytes).toBeGreaterThanOrEqual(660 * 32);
+    expect(previews).toBe(1);
+    expect(events.filter((e) => e.type === "interim")).toHaveLength(0);
+    expect(events.filter((e) => e.type === "final")).toHaveLength(1);
+    await s.close();
+  });
+
   it("fires barge_in immediately on speech_start when bound to a Live Computer session", async () => {
     const events: StreamingVoiceEvent[] = [];
     const bargeIns: StreamingBargeInEvent[] = [];

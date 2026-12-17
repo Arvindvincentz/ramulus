@@ -304,8 +304,8 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(win.focus).not.toHaveBeenCalled();
       expect(ctrl.isVisible()).toBe(true);
 
-      expect(LIVE_CAPSULE_WIDTH).toBe(344);
-      expect(LIVE_CAPSULE_HEIGHT).toBe(78);
+      expect(LIVE_CAPSULE_WIDTH).toBe(268);
+      expect(LIVE_CAPSULE_HEIGHT).toBe(58);
 
       // Bottom-center placement on primary display workArea (1440x875 starting at y=25, marginBottom=22).
       expect(win.setPosition).toHaveBeenCalledWith(
@@ -364,7 +364,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 548, y: 800 });
+      ).toEqual({ x: 586, y: 820 });
 
       // Secondary display workArea (1920x1080 starting at x=1440, y=0).
       expect(
@@ -373,7 +373,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 2228, y: 980 });
+      ).toEqual({ x: 2266, y: 1000 });
 
       // Narrow display clamps cleanly to left margin while staying bottom-anchored.
       expect(
@@ -382,7 +382,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 12, y: 300 });
+      ).toEqual({ x: 31, y: 320 });
 
       // Ultra-short display clamps top cleanly below menu bar instead of clipping negative.
       expect(
@@ -391,7 +391,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           width: LIVE_CAPSULE_WIDTH,
           height: LIVE_CAPSULE_HEIGHT,
         }),
-      ).toEqual({ x: 340, y: 35 });
+      ).toEqual({ x: 378, y: 45 });
 
       // Explicit marginBottom override.
       expect(
@@ -399,7 +399,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           workArea: { x: 0, y: 25, width: 1440, height: 875 },
           marginBottom: 30,
         }),
-      ).toEqual({ x: 548, y: 792 });
+      ).toEqual({ x: 586, y: 812 });
 
       // Legacy marginTop-only parameter remains compatible when passed explicitly.
       expect(
@@ -409,7 +409,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           height: LIVE_CAPSULE_HEIGHT,
           marginTop: 14,
         }),
-      ).toEqual({ x: 548, y: 39 });
+      ).toEqual({ x: 586, y: 39 });
     });
 
     it("follows separate light, dark and reduced-transparency settings even during editing", () => {
@@ -439,8 +439,8 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       const workArea = { x: 0, y: 0, width: 1440, height: 900 };
       expect(
         computeLiveCapsulePosition({ workArea, avoidBounds: { x: 400, y: 600, width: 600, height: 300 } }),
-      ).toEqual({ x: 1084, y: 800 });
-      expect(computeLiveCapsulePosition({ workArea, avoidBounds: workArea })).toEqual({ x: 548, y: 800 });
+      ).toEqual({ x: 1160, y: 820 });
+      expect(computeLiveCapsulePosition({ workArea, avoidBounds: workArea })).toEqual({ x: 586, y: 820 });
       expect(
         sanitizeLiveCapsuleStatePatch({ avoidBounds: { ...workArea, x: Number.NaN } }).avoidBounds,
       ).toBeUndefined();
@@ -479,21 +479,67 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
         expect(action(sender, { ...menu, open: 1 })).toBe(false);
         expect(action(sender, menu)).toBe(true);
         expect(bounds.y + bounds.height).toBe(bottom);
-        expect(bounds.height).toBe(202);
+        expect(bounds.height).toBe(146);
         expect(onAction).not.toHaveBeenCalled();
         expect(w.focus).not.toHaveBeenCalled();
         ctrl.updateState({ transcript: "A short caption" });
-        expect(bounds.height).toBe(238);
+        expect(bounds.height).toBe(182);
         expect(bounds.y + bounds.height).toBe(bottom);
         ctrl.updateState({ voiceLevel: 0.5, transcript: "More text" });
         expect(setBounds).toHaveBeenCalledTimes(2);
+        ctrl.updateState({ transcript: "A much longer caption with a continuously changing ending" });
+        expect(bounds.height).toBe(200);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        ctrl.updateState({ transcript: "Still streaming, with the latest words visible at the end" });
+        expect(setBounds).toHaveBeenCalledTimes(3);
         expect(action(sender, { ...menu, open: false })).toBe(true);
         ctrl.updateState({ transcript: null });
         expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
         expect(bounds.y + bounds.height).toBe(bottom);
+        expect(ctrl.focusInput()).toBe(true);
+        expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(action(sender, { ...scope, kind: "dismiss" })).toBe(true);
+        expect(bounds.height).toBe(LIVE_CAPSULE_HEIGHT);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        expect(action(sender, menu)).toBe(true);
+        expect(action(sender, { ...scope, kind: "dock", edge: "sideways" })).toBe(false);
+        expect(action(sender, { ...scope, kind: "dock", edge: "top" })).toBe(true);
+        expect(bounds.y).toBe(35);
+        ctrl.updateState({ transcript: "Hello" });
+        expect(bounds.y).toBe(35);
+        expect(w.webContents.send).toHaveBeenLastCalledWith(
+          LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
+          expect.objectContaining({ below: true }),
+        );
+        expect(action(sender, menu)).toBe(true);
+        expect(action(sender, { ...scope, kind: "dock", edge: "bottom" })).toBe(true);
+        expect(bounds.y + bounds.height).toBe(bottom);
+        ctrl.updateState({ transcript: null });
+        expect(bounds.y + bounds.height).toBe(bottom);
+        const moved = () =>
+          w._listeners.get(process.platform === "linux" ? "move" : "moved")?.forEach((fn) => {
+            fn();
+          });
+        bounds = { ...bounds, x: 53, y: 44 };
+        moved();
+        expect(w.webContents.send).toHaveBeenLastCalledWith(
+          LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
+          expect.objectContaining({ below: true, controlsOpen: false }),
+        );
+        ctrl.updateState({ transcript: "One line" });
+        expect(bounds.y).toBe(44);
+        bounds = { ...bounds, y: 650 };
+        moved();
+        expect(bounds.y + bounds.height).toBe(650 + LIVE_CAPSULE_HEIGHT);
+        expect(w.webContents.send).toHaveBeenLastCalledWith(
+          LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
+          expect.objectContaining({ below: false }),
+        );
+        ctrl.updateState({ transcript: null });
         bounds = { ...bounds, x: 53, y: 44 };
         expect(action(sender, menu)).toBe(true);
-        expect(bounds).toMatchObject({ x: 53, y: 44, height: 202 });
+        expect(bounds).toMatchObject({ x: 53, y: 44, height: 146 });
         expect(w.webContents.send).toHaveBeenLastCalledWith(
           LIVE_CAPSULE_INTERNAL_CHANNELS.statePush,
           expect.objectContaining({ controlsOpen: true, below: true }),
@@ -669,7 +715,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       });
       expect(win1.setPosition).toHaveBeenLastCalledWith(
         1440 + Math.round((1920 - LIVE_CAPSULE_WIDTH) / 2),
-        1080 - LIVE_CAPSULE_HEIGHT - 36 - 22,
+        1080 - LIVE_CAPSULE_HEIGHT - 54 - 22,
         false,
       );
       expect(win1.webContents.send).toHaveBeenLastCalledWith(
@@ -834,6 +880,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
           voiceLevel: Number.NaN,
           voiceActive: "yes",
           transcript: longTranscript,
+          progressLabel: "Processing   requests",
           providerLabel: longProvider,
           displayId: 1.5,
           locale: "xx-INVALID",
@@ -841,7 +888,8 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       ).toEqual({
         sessionId: "sess-9",
         subMode: "act",
-        transcript: "a".repeat(160),
+        transcript: `${"a".repeat(150)} next line`,
+        progressLabel: "Processing requests",
         providerLabel: "P".repeat(48),
       });
       expect(
@@ -866,7 +914,7 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
   });
 
   describe("buildLiveCapsuleHtml bilingual liquid-glass rendering, whisper pill, accessibility, and strict CSP", () => {
-    it("renders the localized single capsule with a persistent context row and labeled mode menu", () => {
+    it("renders the localized single capsule with a compact target menu and no mode switch", () => {
       const enHtml = buildLiveCapsuleHtml({
         dark: false,
         nonce: "capsuleNonceEn1",
@@ -886,6 +934,12 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(enHtml).toContain('id="label-handoff">Move to Background</span>');
       expect(enHtml).toContain('id="controls" class="glass" role="group" aria-label="Live mode" hidden');
       expect(enHtml).toContain('id="field"');
+      expect(enHtml).toContain('class="editor"');
+      expect(enHtml).not.toContain('id="btn-switch"');
+      expect(enHtml).toContain('aria-label="Turn on microphone"');
+      expect(
+        buildLiveCapsuleHtml({ dark: true, nonce: "mic", locale: "zh-CN", initialState: { micOpen: true } }),
+      ).toContain('aria-label="关闭麦克风"');
       expect(enHtml).toContain('aria-controls="controls"');
       expect(enHtml).toContain('data-theme="neutral"');
       expect(enHtml).toContain("prefers-reduced-motion: reduce");
@@ -901,8 +955,8 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(enHtml).toContain('id="caption"');
       expect(enHtml).toContain('data-visible="true"');
       expect(enHtml).toContain("Click the network tab to inspect requests");
-      expect(enHtml).toContain(">Guide<");
-      expect(enHtml).toContain(">Act<");
+      expect(enHtml).not.toContain("btn-mode-guide");
+      expect(enHtml).not.toContain("btn-mode-act");
       expect(enHtml).toContain('"providerLabel":"Gemini Live"');
       expect(enHtml).toContain('id="controls"');
       expect(enHtml).toContain('id="btn-handoff-bg"');
@@ -934,8 +988,8 @@ describe("Desktop Focusless Live Capsule (#T13) & Global Emergency Stop (#T5)", 
       expect(zhHtml).toContain('data-visible="false"');
       expect(zhHtml).toContain(">已让权<");
       expect(zhHtml).toContain(">当前会话<");
-      expect(zhHtml).toContain(">指路<");
-      expect(zhHtml).toContain(">动手<");
+      expect(zhHtml).not.toContain(">指路<");
+      expect(zhHtml).not.toContain(">动手<");
       expect(zhHtml).toContain(">转入后台<");
       expect(zhHtml).toContain("正在引导");
       expect(zhHtml).toContain("正在操作");

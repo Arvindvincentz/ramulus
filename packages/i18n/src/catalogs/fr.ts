@@ -1369,7 +1369,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "Démarrer le direct",
   "computer.liveEntry.resume": "Revenir au direct",
   "computer.liveEntry.choose": "Choisir une session en direct",
-  "computer.liveEntry.hint": "Choisissez une fenêtre à partager en mode Guide",
+  "computer.liveEntry.hint": "Choisir une fenêtre et un mode",
   "composer.stop": "Arrêter le tour en cours",
   "composer.imageUnsupported": "Cet Agent ne prend pas en charge les pièces jointes image",
   "composer.dropHint": "Déposer pour joindre au message",
@@ -4644,7 +4644,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "Écran {id}",
   "computer.wizard.fgOnly": "Premier plan requis",
   "computer.wizard.currentSpace": "Espace actuel",
-  "computer.wizard.shareLive": "Partager · {mode}",
+  "computer.wizard.shareLive": "Partager",
   "computer.wizard.liveGuideHint":
     "En temps réel, le modèle voit la vue partagée. En mode standard, il reçoit une capture par question. L’agent vous guide, vous gardez la main.",
   "computer.wizard.liveActHint":
@@ -12580,7 +12580,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.normal": "Normale",
   "computer.livePrefs.fast": "Rapide",
   "computer.liveTask.switch":
-    "Partager {target} sur {host} en mode guidé ? Le partage précédent sera arrêté. La conversation reste ouverte.",
+    "Partager {target} sur {host} ? Le partage précédent sera arrêté. La conversation reste ouverte.",
   "computer.liveTask.deliveryFailed": "Échec de l’envoi. Consultez la conversation.",
   "computer.liveTask.submitted": "En attente de l’agent…",
   "computer.liveTask.continue":

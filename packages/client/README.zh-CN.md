@@ -145,6 +145,8 @@ Companion 详情订阅跟踪每个 Companion 的消息、触发器运行、通�
 
 通过 Host 目录打开电脑控制或实时协同会话时，所选 Host 必须与工作区和 Agent 标识中的 Host 一致。只有未指定任何归属时才默认使用主 Host。重新配对后，请重新获取 `computerForHost(key)` 客户端并再次选择目标。
 
+支持分段计时的组合会在 `getAiVisionFrame` 结果中提供 `captureMetrics`，实时协同状态以 `lastCaptureMetrics` 给出最近一次取图的测量值。缺失的指标表示未知。查看者已连接并不能证明缓存命中。
+
 实时协同客户端保留归属 Host 范围内的 `sessionId`，并使用 `startLiveLoop` 返回的 `liveRunId`。标准模式通过带有 `computerSessionId` 和 `computerLiveRunId` 的 `agent.create` 或 `agent.send` 提交指令。实时模式通过 `sendLiveInstruction` 提交指令，重试时沿用原命令标识。文字和音频不会降级到其他 Host。旧 Host 缺少运行标识时，实时任务提交不可用。切换目标后需要新的串流票据。音频使用经过鉴权的电脑控制通道，连接中断时关闭。
 
 调用 `computer.emergencyStop` 时可通过第四个参数 `requestId` 将回执关联到本次操作。停止整台设备时使用该 Host 的客户端。旧 Host 可能只返回数量，此时保持未确认状态。再次发起急停需使用新的标识。

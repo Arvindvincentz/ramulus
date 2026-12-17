@@ -18,6 +18,8 @@
 //!   on static scenes and 250ms lossless static sharpen / ROI crops (`capture_lossless`) work
 //!   without opening a second stream or waiting for screen damage.
 
+mod startup;
+
 use std::ffi::c_void;
 use std::io::Cursor;
 use std::ptr::{self, NonNull};
@@ -1921,7 +1923,8 @@ fn update_window_geometry(
 
 pub struct MacVideoSource {
     target: ResolvedTarget,
-    stream: Option<SCStream>,
+    stream: Option<Arc<SCStream>>,
+    owner: Option<startup::Owner>,
     shared: Option<Arc<StreamSharedState>>,
     unit_rx: Option<mpsc::Receiver<EncodedUnit>>,
     observer_unit_rx: Option<mpsc::Receiver<EncodedUnit>>,
@@ -1933,9 +1936,13 @@ pub struct MacVideoSource {
 
 impl MacVideoSource {
     pub fn new(target_id: &str) -> Result<Self> {
-        let target = resolve_target(target_id)?;
-        Ok(Self {
+        Ok(Self::empty(resolve_target(target_id)?))
+    }
+
+    fn empty(target: ResolvedTarget) -> Self {
+        Self {
             target,
+            owner: None,
             stream: None,
             shared: None,
             unit_rx: None,
@@ -1944,7 +1951,7 @@ impl MacVideoSource {
             keyframe_deadline: None,
             capture_config_fps: 0,
             blackout_gen: 0,
-        })
+        }
     }
 
     fn capture_rate_for(max_fps: u32) -> u32 {
@@ -2006,9 +2013,54 @@ impl MacVideoSource {
         sc
     }
 
-    fn start_sync(&mut self, mut config: VideoSourceConfig) -> Result<()> {
+    async fn configure(&mut self, config: VideoSourceConfig) -> Result<()> {
         if self.stream.is_some() {
             return self.reconfigure_sync(config);
+        }
+        let target = self.target;
+        let (mut source, owner) = startup::open(
+            &startup::STARTS,
+            startup::START_TIMEOUT,
+            move |signal| Self::empty(target).start_sync(config, signal),
+            |source| {
+                if source.blackout_gen != blackout_generation() {
+                    return Err(anyhow!("screen privacy policy changed during stream startup"));
+                }
+                Ok(())
+            },
+        )
+        .await?;
+        source.owner = Some(owner);
+        let shared = source
+            .shared
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing started capture state"))?;
+        if let (Some((id, (x, y, width, height))), Some(signal)) = (shared.privacy.display_frame, &shared.damage_signal)
+        {
+            let cache = Arc::clone(&shared.latest_frame);
+            crate::damage_watch::register_external_stream(
+                id,
+                screencapturekit::cg::CGRect::new(x, y, width, height),
+                shared.config.lock().unwrap_or_else(|p| p.into_inner()).width,
+                Arc::clone(signal),
+                Arc::new(move || {
+                    let latest = cache.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    latest.and_then(|sample| pixel_buffer_digest(sample.buffer.as_ptr()))
+                }),
+            );
+        }
+
+        *self = source;
+        Ok(())
+    }
+
+    fn start_sync(
+        mut self,
+        mut config: VideoSourceConfig,
+        signal: Arc<startup::StartSignal>,
+    ) -> Result<(Self, impl FnOnce() -> Result<()>)> {
+        if signal.cancelled() {
+            return Err(anyhow!("stream startup cancelled"));
         }
         if !crate::permissions::status::screen_recording_granted() {
             return Err(anyhow!("Screen Recording permission not granted"));
@@ -2054,6 +2106,9 @@ impl MacVideoSource {
             }
         };
 
+        if signal.cancelled() {
+            return Err(anyhow!("stream startup cancelled"));
+        }
         let (unit_tx, unit_rx) = mpsc::channel(24);
         let (observer_unit_tx, observer_unit_rx) = mpsc::channel(12);
         let (audio_tx, audio_rx) = mpsc::channel(16);
@@ -2095,7 +2150,6 @@ impl MacVideoSource {
         });
 
         let sc_cfg = Self::build_sc_config(&config, capture_config_fps, self.target);
-        let capture_width = config.width;
         let shared = Arc::new(StreamSharedState {
             capture_pacer: Mutex::new(CapturePacer::new(config.max_fps)),
             deferred_frame: Mutex::new(None),
@@ -2135,10 +2189,12 @@ impl MacVideoSource {
         });
 
         let err_signal = shared.damage_signal.clone();
+        let interrupted = Arc::clone(&signal);
         let mut stream = SCStream::new_with_delegate(
             &filter,
             &sc_cfg,
             ErrorHandler::new(move |error| {
+                interrupted.interrupt();
                 tracing::warn!(%error, "macOS live SCStream error");
                 if let Some(sig) = &err_signal {
                     sig.fail();
@@ -2147,10 +2203,11 @@ impl MacVideoSource {
         );
 
         let cb_state = Arc::clone(&shared);
+        let screen_signal = Arc::clone(&signal);
         stream
             .add_output_handler(
                 move |sample: CMSampleBuffer, output_type: SCStreamOutputType| {
-                    if matches!(output_type, SCStreamOutputType::Screen) {
+                    if !screen_signal.cancelled() && matches!(output_type, SCStreamOutputType::Screen) {
                         handle_sc_sample(&cb_state, &sample);
                     }
                 },
@@ -2159,36 +2216,62 @@ impl MacVideoSource {
             .ok_or_else(|| anyhow!("SCStream did not accept screen output handler"))?;
 
         let cb_audio = Arc::clone(&shared);
+        let audio_signal = Arc::clone(&signal);
         let _ = stream.add_output_handler(
             move |sample: CMSampleBuffer, output_type: SCStreamOutputType| {
-                if matches!(output_type, SCStreamOutputType::Audio) {
+                if !audio_signal.cancelled() && matches!(output_type, SCStreamOutputType::Audio) {
                     handle_sc_audio_sample(&cb_audio, &sample);
                 }
             },
             SCStreamOutputType::Audio,
         );
 
-        if let (Some((id, frame)), Some(signal)) = (display_frame, &shared.damage_signal) {
-            let cache = Arc::clone(&shared.latest_frame);
-            crate::damage_watch::register_external_stream(
-                id,
-                frame,
-                capture_width,
-                Arc::clone(signal),
-                Arc::new(move || {
-                    let latest = cache.lock().unwrap_or_else(|p| p.into_inner()).clone();
-                    latest.and_then(|sample| pixel_buffer_digest(sample.buffer.as_ptr()))
-                }),
-            );
+        if signal.cancelled() || blackout_generation() != blackout_gen {
+            return Err(anyhow!("stream startup invalidated"));
         }
-        if let Err(err) = stream.start_capture() {
-            if let Some(signal) = &shared.damage_signal {
-                crate::damage_watch::unregister_external_stream(signal);
-                signal.fail();
+        // Retiring another SCK stream can itself block. Do this on the worker,
+        // then let only the accepted candidate register its watcher.
+        if let ResolvedTarget::Display { id } = self.target {
+            crate::damage_watch::stop_watcher_for_display(id);
+        }
+        if signal.cancelled() || blackout_gen != blackout_generation() {
+            return Err(anyhow!("stream startup invalidated"));
+        }
+        stream
+            .start_capture()
+            .map_err(|err| anyhow!("SCStream::start_capture failed: {err}"))?;
+        let stream = Arc::new(stream);
+        let retire_stream = Arc::clone(&stream);
+        let retire_shared = Arc::clone(&shared);
+        let cleanup = move || {
+            let stopped = retire_stream.stop_capture();
+            retire_shared.encoder.lock().unwrap_or_else(|p| p.into_inner()).flush();
+            if let Some(sec) = retire_shared
+                .secondary_encoder
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .take()
+            {
+                sec.encoder.flush();
             }
-            return Err(anyhow!("SCStream::start_capture failed: {err}"));
+            stopped.map_err(|error| anyhow!("SCStream::stop_capture failed: {error}"))
+        };
+        // While SCK awaited its completion the target could have closed or
+        // changed owners. Resolve on this worker, never on the executor.
+        let current_owner = match self.target {
+            ResolvedTarget::Window { id } => {
+                crate::windows::describe_window(id).is_some_and(|window| window_owner == Some(i64::from(window.pid)))
+            }
+            ResolvedTarget::Display { .. } => true,
+        };
+        if !current_owner
+            || signal.cancelled()
+            || blackout_generation() != blackout_gen
+            || !crate::permissions::status::screen_recording_granted()
+        {
+            let _ = cleanup();
+            return Err(anyhow!("stream startup invalidated"));
         }
-
         self.stream = Some(stream);
         self.capture_config_fps = capture_config_fps;
         self.blackout_gen = blackout_gen;
@@ -2196,15 +2279,12 @@ impl MacVideoSource {
         self.unit_rx = Some(unit_rx);
         self.observer_unit_rx = Some(observer_unit_rx);
         self.audio_rx = Some(audio_rx);
-        Ok(())
+        Ok((self, cleanup))
     }
 
     fn reconfigure_sync(&mut self, mut config: VideoSourceConfig) -> Result<()> {
-        let Some(shared) = &self.shared else {
-            return self.start_sync(config);
-        };
-        let Some(stream) = &self.stream else {
-            return self.start_sync(config);
+        let (Some(shared), Some(stream)) = (&self.shared, &self.stream) else {
+            return Err(anyhow!("missing active stream"));
         };
 
         let (eff_w, eff_h, eff_fps) = resolve_dynamic_smooth_dimensions(&config, self.target.refresh_hz());
@@ -2324,30 +2404,19 @@ impl MacVideoSource {
         Ok(())
     }
 
-    fn stop_sync(&mut self) {
+    fn detach(&mut self) -> Option<startup::Owner> {
         self.keyframe_deadline = None;
         if let Some(shared) = self.shared.take() {
             if let Some(sig) = &shared.damage_signal {
                 crate::damage_watch::unregister_external_stream(sig);
                 sig.fail();
             }
-            if let Some(stream) = self.stream.take() {
-                let _ = stream.stop_capture();
-            }
-            let enc = shared.encoder.lock().unwrap_or_else(|p| p.into_inner());
-            enc.flush();
-            if let Some(sec) = shared
-                .secondary_encoder
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .take()
-            {
-                sec.encoder.flush();
-            }
         }
+        self.stream = None;
         self.unit_rx = None;
         self.observer_unit_rx = None;
         self.audio_rx = None;
+        self.owner.take()
     }
 }
 
@@ -2810,11 +2879,11 @@ fn pixel_buffer_digest(raw_ptr: CVPixelBufferRef) -> Option<u64> {
 #[async_trait]
 impl NativeVideoSource for MacVideoSource {
     async fn start(&mut self, config: VideoSourceConfig) -> Result<()> {
-        self.start_sync(config)
+        self.configure(config).await
     }
 
     async fn reconfigure(&mut self, config: VideoSourceConfig) -> Result<()> {
-        self.reconfigure_sync(config)
+        self.configure(config).await
     }
 
     async fn next_unit(&mut self, timeout: Duration) -> Result<Option<EncodedUnit>> {
@@ -3086,7 +3155,9 @@ impl NativeVideoSource for MacVideoSource {
     }
 
     async fn stop(&mut self) -> Result<()> {
-        self.stop_sync();
+        if let Some(owner) = self.detach() {
+            owner.stop().await?;
+        }
         Ok(())
     }
 }
@@ -3228,7 +3299,7 @@ fn encode_cached_keyframe(shared: &StreamSharedState) {
 
 impl Drop for MacVideoSource {
     fn drop(&mut self) {
-        self.stop_sync();
+        drop(self.detach());
     }
 }
 

@@ -1354,7 +1354,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "Iniciar ao vivo",
   "computer.liveEntry.resume": "Voltar ao vivo",
   "computer.liveEntry.choose": "Escolher sessão ao vivo",
-  "computer.liveEntry.hint": "Escolha uma janela para compartilhar no modo Guia",
+  "computer.liveEntry.hint": "Escolha uma janela e um modo",
   "composer.stop": "Parar o turno atual",
   "composer.imageUnsupported": "Este Agente não oferece suporte a anexos de imagem",
   "composer.dropHint": "Solte para anexar à mensagem",
@@ -4593,7 +4593,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "Tela {id}",
   "computer.wizard.fgOnly": "Somente em primeiro plano",
   "computer.wizard.currentSpace": "Espaço atual",
-  "computer.wizard.shareLive": "Compartilhar · {mode}",
+  "computer.wizard.shareLive": "Compartilhar",
   "computer.wizard.liveGuideHint":
     "Em tempo real, o modelo vê a tela compartilhada. No modo padrão, recebe uma captura por pergunta. O agente indica e você controla.",
   "computer.wizard.liveActHint":
@@ -12398,7 +12398,7 @@ export const ptBR: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.normal": "Normal",
   "computer.livePrefs.fast": "Rápida",
   "computer.liveTask.switch":
-    "Compartilhar {target} em {host} no modo guia? O compartilhamento anterior será encerrado e a conversa será mantida.",
+    "Compartilhar {target} em {host}? O compartilhamento anterior será encerrado e a conversa será mantida.",
   "computer.liveTask.deliveryFailed": "Falha na entrega. Confira a conversa.",
   "computer.liveTask.submitted": "Aguardando o agente…",
   "computer.liveTask.continue":

@@ -57,6 +57,7 @@ import {
   ComputerTarget,
   ComputerTargetBounds,
   ComputerTurnCredentials,
+  ComputerVisionCaptureMetrics,
   type CursorPoseBinary,
   decodeComputerAudioFrame,
   decodeComputerFrameHeaderAny,
@@ -193,6 +194,7 @@ export const ComputerAiVisionFrameResult = z.object({
   width: z.number().int().nonnegative(),
   height: z.number().int().nonnegative(),
   anchor: ComputerFrameAnchor,
+  captureMetrics: ComputerVisionCaptureMetrics.optional(),
 });
 export type ComputerAiVisionFrameResult = z.infer<typeof ComputerAiVisionFrameResult>;
 
@@ -503,7 +505,7 @@ export interface ComputerClient {
     sessionId: string,
     opts?: { maxEdge?: number },
     signal?: AbortSignal,
-  ): Promise<{ frameBase64: string; mimeType: string; width: number; height: number; anchor: ComputerFrameAnchor }>;
+  ): Promise<ComputerAiVisionFrameResult>;
   startLiveLoop?(
     sessionId: string,
     req?: ComputerLiveRunnerStartRequest,

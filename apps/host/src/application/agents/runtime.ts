@@ -20,6 +20,7 @@ import {
   type AutoResumeState,
   type CarriedContextBundle,
   type CommandOf,
+  type ComputerLiveStandardStage,
   type ContextCarryPreset,
   ContextUsage,
   classifyAgentFailure,
@@ -174,7 +175,15 @@ interface ActiveTurn {
   initialGoal?: TurnStartMeta["initialGoal"];
   /** Immutable owner of the original send, independent of later steering. */
   readonly protectedInput?: TurnStartMeta["protectedInput"];
+  /** At most one correction can join the initial Guide send before it leaves the Host. */
+  guideCorrection?: { text: string; image: ResolvedAttachment; guard: NonNullable<TurnStartMeta["protectedInput"]> };
   liveSteers?: NonNullable<TurnStartMeta["protectedInput"]>[];
+  /** Wake only the Live corrections waiting for this exact turn's first send. */
+  liveAdmission?: AbortController;
+  liveSendStarted?: number;
+  liveFirstText?: boolean;
+  /** Only whitespace-only message starts need a pending owner. */
+  liveTextStarts?: Map<string, () => void>;
   /** A native goal was accepted, but no activity confirmed that its turn started. */
   goalStartTimer?: ReturnType<typeof setTimeout> | undefined;
   turn: Turn;
@@ -311,11 +320,14 @@ export interface TurnStartMeta {
   /** In-memory delivery guard. Never persist callbacks or replay a retired
    * visual input when resuming a native session. */
   protectedInput?: {
+    guideRunId?: string;
+    admission?: { signal: AbortSignal; waitMs: number };
     context: string;
     verify: () => void;
     sent: () => void;
     failed: () => void;
     responded: () => void;
+    timing?: (stage: ComputerLiveStandardStage, elapsedMs: number) => void;
   };
   initialGoal?: { action: Extract<CommandOf<"agent.goal">["action"], { kind: "set" }>; nativeId: string | null };
   origin?: TurnOrigin;
@@ -669,6 +681,48 @@ export class AgentRuntime {
       if (run.turn || run.starting || run.compacting || this.hasActiveSubagents(run)) return true;
     }
     return false;
+  }
+
+  private canJoinGuide(active: ActiveTurn, runId?: string) {
+    return (
+      !!runId &&
+      active.protectedInput?.guideRunId === runId &&
+      !active.dispatched &&
+      !active.nativeDelivered &&
+      !active.undeliveredFromAdapter &&
+      active.liveSendStarted === undefined &&
+      !active.guideCorrection
+    );
+  }
+
+  /** An undispatched Guide turn can still accept a correction in its first
+   * prompt. Otherwise wait outside the transaction for native steering. */
+  async prepareLiveSteer(agentId: string, signal: AbortSignal, guideRunId?: string): Promise<() => void> {
+    const run = this.runs.get(agentId);
+    const active = run?.turn;
+    if (!run || !active) throw new RuntimeError("not_running", "Agent is not currently running");
+    const verify = () => {
+      if (
+        this.closing ||
+        this.draining ||
+        run.turn !== active ||
+        active.stopping ||
+        active.stopTimer ||
+        signal.aborted
+      ) {
+        throw new RuntimeError("live_input_cancelled", "Live sharing or the original turn ended.");
+      }
+    };
+    verify();
+    if (active.protectedInput && !active.nativeDelivered && !this.canJoinGuide(active, guideRunId)) {
+      active.liveAdmission ??= new AbortController();
+      const done = AbortSignal.any([signal, active.liveAdmission.signal, AbortSignal.timeout(10_000)]);
+      if (!done.aborted)
+        await new Promise<void>((resolve) => done.addEventListener("abort", () => resolve(), { once: true }));
+      verify();
+      if (!active.nativeDelivered) throw new RuntimeError("not_running", "The original Live turn is not ready.");
+    }
+    return verify;
   }
 
   hasActiveTurn(agentId: string): boolean {
@@ -2826,7 +2880,14 @@ export class AgentRuntime {
       }
       if (this.scheduling) this.repo.write(() => this.scheduling?.dispatching(active.turn.id));
       // Overlap attachment extraction with native CLI boot & protocol handshake.
+      const timing = active.protectedInput?.timing;
+      const preparing = timing ? performance.now() : 0;
       const attachmentsPromise = this.resolveAttachmentsFor(agentId, input.attachments);
+      if (timing)
+        void attachmentsPromise.then(
+          () => timing("attachmentResolve", performance.now() - preparing),
+          () => {},
+        );
       attachmentsPromise.catch(() => {});
       const sessionOpts = options?.forceFreshSession
         ? { forceFreshSession: true, preserveNativeRefOnOpen: true }
@@ -2844,6 +2905,7 @@ export class AgentRuntime {
         session = await this.ensureSession(agentId, sessionOpts);
         if (this.closing || this.draining || r.turn !== active || r.session !== session) return;
       }
+      timing?.("sessionReady", performance.now() - preparing);
       const resolvedAttachments = await attachmentsPromise;
       if (!active.allowArchived && this.repo.agent(agentId)?.archived) {
         this.closeIdle(agentId);
@@ -2983,13 +3045,24 @@ export class AgentRuntime {
         }
       }
       active.committedPendingSwitch = latestAgentBeforeSend.pendingExecutorSwitch ?? null;
-      active.protectedInput?.verify();
+      const correction = active.guideCorrection;
+      if (active.protectedInput) {
+        active.protectedInput.verify();
+        turnInput.text += `\n\n${active.protectedInput.context}`;
+        if (correction) {
+          correction.guard.verify();
+          turnInput.text = [
+            turnInput.text,
+            "Operator update before dispatch. Follow the later instruction in case of conflict. The last image is the current view.",
+            correction.text,
+            correction.guard.context,
+          ].join("\n\n");
+          turnInput.attachments = [...combinedAttachments, correction.image];
+        }
+      }
+      if (timing) active.liveSendStarted = performance.now();
       active.dispatched = true;
-      await session.send(
-        active.protectedInput
-          ? { ...turnInput, text: `${turnInput.text}\n\n${active.protectedInput.context}` }
-          : turnInput,
-      );
+      await session.send(turnInput);
       if (this.closing) return;
       if (r.turn !== active) {
         const persisted = this.repo.turns(agentId).find((t) => t.id === active.turn.id);
@@ -3003,8 +3076,11 @@ export class AgentRuntime {
         }
       }
       if (!active.undeliveredFromAdapter) {
+        if (active.liveSendStarted !== undefined) timing?.("nativeSend", performance.now() - active.liveSendStarted);
         active.protectedInput?.sent();
+        correction?.guard.sent();
         active.nativeDelivered = true;
+        active.liveAdmission?.abort();
       }
       if (inlineAdoptionContext && r.session === session) {
         r.sessionAdoptionFingerprint = currentAdoptionFp;
@@ -3080,6 +3156,7 @@ export class AgentRuntime {
     } catch (err) {
       if (this.closing || r.turn !== active) return;
       active.protectedInput?.failed();
+      active.guideCorrection?.guard.failed();
       this.handleActiveTurnError(agentId, r, active, err);
     }
   }
@@ -3504,35 +3581,71 @@ export class AgentRuntime {
     const { protectedInput, verify } = options ?? {};
     const r = this.run(agentId);
     const active = r.turn;
-    const session = r.session;
-    if (!active?.dispatched || !session) throw new RuntimeError("not_running", "Agent is not currently running");
+    if (!active) throw new RuntimeError("not_running", "Agent is not currently running");
+    const initialSession = r.session;
+    const preparingGuide =
+      !!protectedInput?.guideRunId &&
+      active.protectedInput?.guideRunId === protectedInput.guideRunId &&
+      !active.dispatched;
+    if (!preparingGuide && (!active.dispatched || !initialSession))
+      throw new RuntimeError("not_running", "Agent is not currently running");
     if (options?.expectedTurnId && active.turn.id !== options.expectedTurnId)
       throw new RuntimeError("live_task_changed", "This task has moved to another turn.");
     if (active.stopTimer) throw new RuntimeError("busy", "Agent is stopping");
-    if (!session.steer) throw new RuntimeError("unsupported", "This Agent does not support mid-turn steering");
+    if (!preparingGuide && !initialSession?.steer)
+      throw new RuntimeError("unsupported", "This Agent does not support mid-turn steering");
     const agent = this.agent(agentId);
     const attachmentRefs = this.validateAttachments(agent.workspaceId, agent.executor, input.attachments);
+    const resolving = protectedInput ? performance.now() : 0;
     const resolvedAttachments = await this.resolveAttachmentsFor(agentId, attachmentRefs);
-    if (this.closing || r.turn !== active || r.session !== session || active.stopTimer) {
+    protectedInput?.timing?.("attachmentResolve", performance.now() - resolving);
+    const join = preparingGuide && this.canJoinGuide(active, protectedInput?.guideRunId);
+    // Native dispatch can win the race while the new frame is being
+    // prepared. Keep that frame and wait for the original native turn ID.
+    if (protectedInput?.admission) {
+      let { waitMs } = protectedInput.admission;
+      if (!join && active.protectedInput && !active.nativeDelivered) {
+        protectedInput.verify();
+        const start = performance.now();
+        await this.prepareLiveSteer(agentId, protectedInput.admission.signal);
+        waitMs += performance.now() - start;
+      }
+      protectedInput.timing?.("steerWait", waitMs);
+    }
+    const session = r.session;
+    if (this.closing || r.turn !== active || (!preparingGuide && session !== initialSession) || active.stopTimer) {
       throw new RuntimeError("not_running", "Agent is not currently running");
     }
     protectedInput?.verify();
     verify?.();
-    // Record user steer message BEFORE invoking steer() so fast native deltas appear strictly after it.
-    this.repo.write(() => {
-      if (attachmentRefs?.length) this.attachments?.bindToAgent(agent.workspaceId, agentId, attachmentRefs);
-      this.addItem(
-        agentId,
-        {
-          kind: "user_message",
-          ...(protectedInput ? { computerLiveInput: true } : {}),
-          text: input.text,
-          mentions: input.mentions,
-          ...(attachmentRefs?.length ? { attachments: attachmentRefs } : {}),
-        },
-        active,
-      );
-    });
+    // Commit each instruction separately, even if they share one native send.
+    const recordInput = () =>
+      this.repo.write(() => {
+        if (attachmentRefs?.length) this.attachments?.bindToAgent(agent.workspaceId, agentId, attachmentRefs);
+        this.addItem(
+          agentId,
+          {
+            kind: "user_message",
+            ...(protectedInput ? { computerLiveInput: true } : {}),
+            text: input.text,
+            mentions: input.mentions,
+            ...(attachmentRefs?.length ? { attachments: attachmentRefs } : {}),
+          },
+          active,
+        );
+      });
+    if (join && protectedInput) {
+      const image = resolvedAttachments?.[0];
+      if (!image || image.kind !== "image" || resolvedAttachments?.length !== 1)
+        throw new RuntimeError("invalid", "A Live correction requires one protected image");
+      active.protectedInput?.verify();
+      recordInput();
+      active.guideCorrection = { text: input.text, image, guard: protectedInput };
+      return { agentId, turnId: active.turn.id };
+    }
+    if (!active.dispatched || !session) throw new RuntimeError("not_running", "Agent is not currently running");
+    if (!session.steer) throw new RuntimeError("unsupported", "This Agent does not support mid-turn steering");
+    recordInput();
     // Register before steer(), as an adapter may emit output before its ACK.
     // Only the latest accepted steer and newer pending ones need to stay alive.
     if (protectedInput) {
@@ -3540,6 +3653,7 @@ export class AgentRuntime {
       active.liveSteers.push(protectedInput);
     }
     try {
+      const sentAt = protectedInput ? performance.now() : 0;
       await session.steer({
         text: protectedInput ? `${input.text}\n\n${protectedInput.context}` : input.text,
         mentions: input.mentions,
@@ -3548,6 +3662,7 @@ export class AgentRuntime {
       if (protectedInput && active.liveSteers) {
         const index = active.liveSteers.indexOf(protectedInput);
         if (index > 0) active.liveSteers.splice(0, index);
+        protectedInput.timing?.("nativeSteer", performance.now() - sentAt);
         protectedInput.sent();
         return { agentId, turnId: active.turn.id };
       }
@@ -3693,6 +3808,7 @@ export class AgentRuntime {
     }
     if (active.stopping || active.stopTimer) return;
     active.stopping = true;
+    active.liveAdmission?.abort();
     const session = r.session;
     if (!session || !active.dispatched) {
       this.repo.write(() => {
@@ -5410,6 +5526,24 @@ export class AgentRuntime {
     }
   }
 
+  private liveText(turn: ActiveTurn, key: string, text: string) {
+    const input = turn.liveSteers?.at(-1) ?? turn.guideCorrection?.guard ?? turn.protectedInput;
+    if (!input) return;
+    const prior = turn.liveTextStarts?.get(key);
+    if (!prior && turn.keys.has(`agent_message:${key}`)) return;
+    if (!text.trim()) {
+      turn.liveTextStarts ??= new Map();
+      if (!prior) turn.liveTextStarts.set(key, input.responded);
+      return;
+    }
+    turn.liveTextStarts?.delete(key);
+    if (turn.liveSendStarted !== undefined && !turn.liveFirstText) {
+      turn.liveFirstText = true;
+      turn.protectedInput?.timing?.("turnFirstText", performance.now() - turn.liveSendStarted);
+    }
+    (prior ?? input.responded)();
+  }
+
   private streamed(
     agentId: string,
     turn: ActiveTurn | null,
@@ -6603,8 +6737,7 @@ export class AgentRuntime {
           this.commitSpeculativeFreshSession(agentId, target.targetTurn);
         }
         const kind = ev.type === "text.delta" ? "agent_message" : "reasoning";
-        if (!target.sub && kind === "agent_message" && ev.delta.trim())
-          (target.targetTurn.liveSteers?.at(-1) ?? target.targetTurn.protectedInput)?.responded();
+        if (!target.sub && kind === "agent_message") this.liveText(target.targetTurn, ev.key, ev.delta);
         if (target.sub && kind === "agent_message" && ev.delta.trim().length > 0) {
           target.sub.producedMessage = true;
         }
@@ -6638,8 +6771,7 @@ export class AgentRuntime {
           this.commitSpeculativeFreshSession(agentId, target.targetTurn);
         }
         const kind = ev.type === "text.done" ? "agent_message" : "reasoning";
-        if (!target.sub && kind === "agent_message" && ev.text.trim())
-          (target.targetTurn.liveSteers?.at(-1) ?? target.targetTurn.protectedInput)?.responded();
+        if (!target.sub && kind === "agent_message") this.liveText(target.targetTurn, ev.key, ev.text);
         if (target.sub && kind === "agent_message" && ev.text.trim().length > 0) {
           target.sub.producedMessage = true;
         }
@@ -7354,6 +7486,9 @@ export class AgentRuntime {
         r.compactingTurnId = t.turn.id;
       }
       r.turn = null;
+      t.liveAdmission?.abort();
+      if (t.liveSendStarted !== undefined)
+        t.protectedInput?.timing?.("turnElapsed", performance.now() - t.liveSendStarted);
       r.autoApproveTurnId = null;
       this.resolveShutdownWaiters(agentId);
       this.resolveTurnSettledWaiters(agentId);

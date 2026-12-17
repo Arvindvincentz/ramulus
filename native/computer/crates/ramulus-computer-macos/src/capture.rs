@@ -376,7 +376,7 @@ const WINDOW_CAPTURE_NATIVE_TIMEOUT: Duration = Duration::from_secs(3);
 /// goes straight to the compatibility fallback instead of leaking more
 /// blocked threads. The refusal says whether the holder is a live capture or a
 /// worker its caller already gave up on.
-struct NativeCaptureGate {
+pub(crate) struct NativeCaptureGate {
     tickets: AtomicU64,
     state: Mutex<NativeCaptureState>,
 }
@@ -384,14 +384,14 @@ struct NativeCaptureGate {
 /// `ticket` identifies one permit, so a caller that times out after its worker
 /// released the gate cannot mark a newer caller's permit as stalled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NativeCaptureState {
+pub(crate) enum NativeCaptureState {
     Idle,
     InFlight { ticket: u64 },
     Stalled { ticket: u64, since: Instant },
 }
 
 impl NativeCaptureGate {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             tickets: AtomicU64::new(0),
             state: Mutex::new(NativeCaptureState::Idle),
@@ -403,7 +403,7 @@ impl NativeCaptureGate {
     }
 
     /// On refusal, returns the state that holds the gate.
-    fn try_acquire(&'static self) -> Result<NativeCapturePermit, NativeCaptureState> {
+    pub(crate) fn try_acquire(&'static self) -> Result<NativeCapturePermit, NativeCaptureState> {
         let mut state = self.lock();
         match *state {
             NativeCaptureState::Idle => {
@@ -426,7 +426,7 @@ impl NativeCaptureGate {
     }
 }
 
-struct NativeCapturePermit {
+pub(crate) struct NativeCapturePermit {
     gate: &'static NativeCaptureGate,
     ticket: u64,
 }
@@ -620,6 +620,13 @@ const KV_IMAGE_NO_ALLOCATE: u32 = 512;
 
 #[link(name = "Accelerate", kind = "framework")]
 extern "C" {
+    fn vImageScale_ARGB8888(
+        src: *const VImageBuffer,
+        dest: *const VImageBuffer,
+        temp_buffer: *mut std::ffi::c_void,
+        flags: u32,
+    ) -> isize;
+
     fn vImageBuffer_InitWithCGImage(
         buffer: *mut VImageBuffer,
         format: *mut VImageCgImageFormat,
@@ -627,6 +634,50 @@ extern "C" {
         image: *const std::ffi::c_void,
         flags: u32,
     ) -> isize;
+}
+
+/// Downsample the four interleaved channels of a Live JPEG on the capture
+/// worker. Scaling does not permute channels. Fall back to the portable
+/// resizer for degenerate shapes or an unavailable native operation.
+pub fn resize_vision_frame(mut frame: RgbaFrame, max_edge: u32) -> anyhow::Result<RgbaFrame> {
+    let Some((bound_w, bound_h)) = frame.resize_bounds(max_edge) else {
+        return Ok(frame);
+    };
+    let (w, h) = (frame.width, frame.height);
+    let expected = (w as usize).checked_mul(h as usize).and_then(|n| n.checked_mul(4));
+    if w == 0 || h == 0 || expected != Some(frame.rgba.len()) {
+        anyhow::bail!("invalid RGBA buffer for w={w} h={h}");
+    }
+    if bound_w == 0 || bound_h == 0 {
+        return frame.resized(max_edge);
+    }
+
+    // Match DynamicImage::resize, which fits the source inside the rounded
+    // bounds a second time. This matters for narrow windows.
+    let ratio = (f64::from(bound_w) / f64::from(w)).min(f64::from(bound_h) / f64::from(h));
+    let width = (f64::from(w) * ratio).round() as u32;
+    let height = (f64::from(h) * ratio).round() as u32;
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    let src = VImageBuffer {
+        data: frame.rgba.as_mut_ptr().cast(),
+        height: h.into(),
+        width: w.into(),
+        row_bytes: w as usize * 4,
+    };
+    let dest = VImageBuffer {
+        data: rgba.as_mut_ptr().cast(),
+        height: height.into(),
+        width: width.into(),
+        row_bytes: width as usize * 4,
+    };
+    // SAFETY: Both tightly packed buffers are live and disjoint for this
+    // synchronous call. The validated source bounds also bound the smaller
+    // destination. A null workspace lets vImage manage its temporary storage.
+    let status = unsafe { vImageScale_ARGB8888(&src, &dest, std::ptr::null_mut(), 0) };
+    if status != 0 {
+        return frame.resized(max_edge);
+    }
+    Ok(RgbaFrame { width, height, rgba })
 }
 
 /// Convert a `CGImageRef` of any pixel layout to tightly packed premultiplied
@@ -1437,6 +1488,77 @@ mod tests {
     use std::cell::Cell;
     use std::rc::Rc;
     use std::sync::Arc;
+
+    #[test]
+    fn vision_resize_matches_portable_geometry_and_preserves_channels() {
+        let color = [17u8, 82, 195, 211];
+        for (width, height, edge) in [
+            (990, 1034, 1024),
+            (1034, 990, 768),
+            (213, 301, 99),
+            (1, 300, 64),
+            (5, 7, 0),
+            (19, 17, 19),
+            (33, 24, 64),
+        ] {
+            let frame = RgbaFrame {
+                width,
+                height,
+                rgba: color.repeat((width * height) as usize),
+            };
+            let expected = frame.clone().resized(edge).unwrap();
+            let actual = resize_vision_frame(frame, edge).unwrap();
+            assert_eq!((actual.width, actual.height), (expected.width, expected.height));
+            assert_eq!(actual.rgba.len(), expected.rgba.len());
+            for pixel in actual.rgba.chunks_exact(4) {
+                assert!(pixel.iter().zip(color).all(|(&v, c)| v.abs_diff(c) <= 1), "{pixel:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn vision_resize_keeps_detail_and_orientation_in_a_pattern() {
+        let mut frame = RgbaFrame {
+            width: 201,
+            height: 101,
+            rgba: vec![255; 201 * 101 * 4],
+        };
+        for (i, p) in frame.rgba.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i % 201, i / 201);
+            if x < 90 && y < 40 {
+                p.copy_from_slice(&[255, 0, 32, 255]);
+            } else if y > 55 && x % 10 < 4 {
+                p.copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        let reference = frame.clone().resized(145).unwrap();
+        let scaled = resize_vision_frame(frame, 145).unwrap();
+        assert_eq!(scaled.rgba.len(), reference.rgba.len());
+        assert_eq!(&scaled.rgba[..4], &[255, 0, 32, 255]);
+        let error: u64 = scaled
+            .rgba
+            .iter()
+            .zip(&reference.rgba)
+            .map(|(&x, &y)| u64::from(x.abs_diff(y)))
+            .sum();
+        assert!(
+            error < 4 * scaled.rgba.len() as u64,
+            "mean error {}",
+            error as f64 / scaled.rgba.len() as f64
+        );
+    }
+
+    #[test]
+    fn vision_resize_rejects_truncated_or_overflowing_sources() {
+        for (width, height) in [(120, 72), (0, 120), (u32::MAX, u32::MAX)] {
+            let frame = RgbaFrame {
+                width,
+                height,
+                rgba: vec![0; 16],
+            };
+            assert!(resize_vision_frame(frame, 64).is_err());
+        }
+    }
 
     /// #5938: a person's `PATH` must not decide which program runs as `screencapture`.
     #[test]

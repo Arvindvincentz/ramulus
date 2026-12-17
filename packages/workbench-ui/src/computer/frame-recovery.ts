@@ -1,6 +1,7 @@
 // A connected media transport can still have no playable frames. Ask for a fresh
 // keyframe and keep the target visible through the authorized session inspect API.
 export function watchComputerFrames(options: {
+  firstPreviewMs?: number;
   requestKeyframe(): void;
   showPreview(signal: AbortSignal): Promise<void>;
   onError(error: unknown): boolean;
@@ -54,7 +55,7 @@ export function watchComputerFrames(options: {
   function schedule() {
     cancel();
     if (waiting && !document.hidden) {
-      timer = setTimeout(preview, 2_000);
+      timer = setTimeout(preview, options.firstPreviewMs ?? 2_000);
     }
   }
 

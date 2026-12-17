@@ -90,6 +90,12 @@ Computer 统计信封可连同守护进程的输出帧率一起携带采集与�
 
 可选的实时运行字段用于区分电脑会话和某一次模型连接。`ComputerLiveInstruction` 将文字绑定到运行标识和命令标识。`live.audio.*` 控制消息携带通道标识和运行标识。音频包独立于视频编号。实时耗时统计显示近期样本数、P50 和 P95，没有样本时省略对应序列。可选的操作速度只影响自动操作间隔，逐次点击确认单独控制。
 
+可选的 `timings.readyToStart` 记录实时工具调用就绪入队至处理函数开始之间的等待时间。执行前取消的调用不计入样本。原有 `tool` 单独统计执行耗时。两者都不能证明应用已经完成绘制。
+
+可选的 `ComputerVisionCaptureMetrics` 描述一次成功取图。来源包括近期窗口像素（`window_stream`）、完整编码静帧（`stream_still`）和重新采集（`fresh`）。各进程独立测量时长，单位为微秒。Host 的 IPC 往返已包含原生处理时间。
+
+标准档各计时序列可选，单位为毫秒。`steerWait` 统计纠正取图前等待原回合的时间。`attachmentSave` 统计创建附件的时间。`sessionReady` 与 `attachmentResolve` 可以重叠。`nativeSend` 与 `nativeSteer` 计至适配器确认。`turnFirstText` 和 `turnElapsed` 从原始派发计至回合首段有效文字及回合结束，改口不会重置。输入级 `feedback` 从取图前起算，包含受理等待。各重叠区间不能直接相加。
+
 可选的 `feedbackCoverage` 按本次运行统计输入。已匹配数 `matched` 减去估计数 `estimated` 即为准确关联数。其余输入分为待定、缺测和已取消。反馈耗时窗口保留最近 64 个匹配样本，包含估计值。查看分位数时应结合覆盖情况识别缺测。
 
 急停可以携带请求标识。只有 `ComputerEmergencyStopResult` 的请求、目标和确认状态都匹配时，才能确认停止。用户消息上的可选 `computerLiveInput` 标记用于阻止自动恢复重放受保护的回合。旧消息仍可读取。

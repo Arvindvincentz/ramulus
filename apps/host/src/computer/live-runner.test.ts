@@ -597,6 +597,115 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     return { coordinator, ipc, handles, enable, open };
   }
 
+  it.each(["cancel", "replace", "stop"])(
+    "rejects an annotation receipt after %s without resurrecting its overlay state",
+    async (operation) => {
+      const { coordinator, ipc, open } = liveHarness();
+      const { id } = await open();
+      const start = () => coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+      await start();
+      const gate = deferred<void>();
+      vi.spyOn(ipc, "overlayAnnotationsUpsert").mockImplementationOnce(async () => {
+        await gate.promise;
+        return { ok: true };
+      });
+      const controller = new AbortController();
+      const annotate = (key: string) =>
+        coordinator.upsertAnnotations(
+          id,
+          {
+            annotations: [{ id: key, kind: "circle", nx: 0.5, ny: 0.5 }],
+          },
+          HUMAN_ACTOR,
+          controller.signal,
+        );
+      const pending = annotate("old");
+      if (operation === "cancel") controller.abort();
+      else if (operation === "replace") await start();
+      else await coordinator.stopLiveLoop(id, HUMAN_ACTOR);
+      gate.resolve();
+      await expect(pending).rejects.toBeDefined();
+      expect((await coordinator.clearAnnotations(id, ["old"], HUMAN_ACTOR)).cleared).toBe(0);
+    },
+  );
+
+  it("reports only measured frame stages, replaces old data, and keeps legacy drivers compatible", async () => {
+    const { coordinator, ipc, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    const getFrame = () => coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+    const base = await ipc.aiVisionFrame({});
+    const metrics = {
+      source: "window_stream",
+      sourceWidth: 1280,
+      sourceHeight: 720,
+      resolveUs: 1,
+      lookupUs: 5,
+      acquireUs: 0,
+      workerWaitUs: 2,
+      decodeUs: 0,
+      maskUs: 4,
+      resizeUs: 15,
+      encodeUs: 130,
+    };
+    const pull = vi.spyOn(ipc, "aiVisionFrame");
+    pull.mockImplementationOnce(async () => ({
+      ...base,
+      captureMetrics: { ...metrics, privateText: "not allowed", ipcUs: -2 },
+    }));
+    const first = await getFrame();
+    const status = coordinator.getLiveLoopStatus(id, HUMAN_ACTOR);
+    expect(status.lastCaptureMetrics).toEqual({
+      ...metrics,
+      permissionUs: expect.any(Number),
+      privacyUs: expect.any(Number),
+      ipcUs: expect.any(Number),
+    });
+    expect(status.lastCaptureMetrics?.ipcUs).toBeGreaterThanOrEqual(0);
+    expect(status.lastCaptureMetrics).toEqual(first.frame.captureMetrics);
+    expect(JSON.stringify(status)).not.toContain("not allowed");
+    expect((await getFrame()).frame.captureMetrics).toBeUndefined();
+    expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).not.toHaveProperty("lastCaptureMetrics");
+    pull.mockImplementationOnce(async () => ({
+      ...base,
+      captureMetrics: { ...metrics, source: "unknown", resizeUs: -1 },
+    }));
+    expect((await getFrame()).frame.captureMetrics).toBeUndefined();
+  });
+
+  it("does not replace a newer action anchor when an older encode finishes late", async () => {
+    const { coordinator, ipc, open } = liveHarness();
+    const { id } = await open();
+    const first = await ipc.aiVisionFrame({});
+    const gate = deferred<typeof first>();
+    const capture = vi.spyOn(ipc, "aiVisionFrame").mockReturnValueOnce(gate.promise);
+    const late = coordinator.getAiVisionFrame(id, {}, HUMAN_ACTOR);
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+    const fresh = await coordinator.getAiVisionFrame(id, {}, HUMAN_ACTOR);
+    gate.resolve(first);
+    await expect(late).rejects.toMatchObject({ code: "stale_frame_nack" });
+    await expect(
+      coordinator.upsertAnnotations(id, { annotations: [], observedFrameSeq: fresh.anchor.frameSeq }, HUMAN_ACTOR),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("discards a delayed image across a privacy update without trying a second screenshot", async () => {
+    const { coordinator, ipc, open } = liveHarness();
+    const { id } = await open();
+    const base = await ipc.aiVisionFrame({});
+    const gate = deferred<typeof base>();
+    const capture = vi.spyOn(ipc, "aiVisionFrame").mockReturnValueOnce(gate.promise);
+    const inspect = vi.spyOn(coordinator, "inspect");
+    const result = coordinator.getAiVisionFrame(id, {}, HUMAN_ACTOR);
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+    const prefs = coordinator.getSettings();
+    coordinator.updateSettings({ ...prefs, live: { ...prefs.live, blackoutMode: "mask_only" } }, HUMAN_ACTOR);
+    gate.resolve(base);
+    await expect(result).rejects.toMatchObject({ code: "privacy_changed" });
+    expect(capture).toHaveBeenCalledOnce();
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
   it("opts into the stream cache only with a target-aware daemon and never for an explicit fresh observation", async () => {
     const { coordinator, ipc, open } = liveHarness();
     const { id } = await open();
@@ -677,6 +786,29 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       expect(capture).toHaveBeenCalledTimes(3);
       expect(handles.flatMap((handle) => handle.frames.map((frame) => frame.anchor?.frameSeq))).toEqual([102, 103]);
       expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({ framesCaptured: 2, captureFailures: 0 });
+    });
+
+    it("skips queued video under transport pressure, keeps microphone delivery and resumes on the latest frame", async () => {
+      vi.useFakeTimers();
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, { maxFps: 5 }, HUMAN_ACTOR);
+      await vi.advanceTimersByTimeAsync(0);
+      const rt = handles[0]!;
+      let congested = true;
+      Object.defineProperty(rt.session, "videoBackpressured", { get: () => congested });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(coordinator.pushLiveAudioChunk(id, { sampleRateHz: 16000, channels: 1, pcm16Base64: "AAA=" })).toBe(true);
+      expect(rt.audioChunks).toHaveLength(1);
+      expect(rt.frames.map((f) => f.anchor?.frameSeq)).toEqual([101]);
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR)).toMatchObject({
+        framesDropped: 2,
+        framesSent: 1,
+        lastFrameSeq: 101,
+      });
+      congested = false;
+      await vi.advanceTimersByTimeAsync(200);
+      expect(rt.frames.map((f) => f.anchor?.frameSeq)).toEqual([101, 104]);
     });
 
     it("ignores a retired socket error, preserves the static heartbeat and stays idle in standard mode", async () => {
@@ -872,6 +1004,215 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await vi.waitFor(() => expect(handles[1]!.frames.length).toBeGreaterThan(0));
   });
 
+  describe("realtime correction dispatch", () => {
+    const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
+    function annotate(rt: MockRealtimeHandle, callId: string) {
+      rt.emit({
+        type: "action",
+        phase: "ready",
+        toolName: "computer_annotate",
+        callId,
+        args: { id: callId, kind: "circle", nx: 0.5, ny: 0.5 },
+      });
+    }
+    function click(rt: MockRealtimeHandle, callId: string) {
+      rt.emit({
+        type: "action",
+        phase: "ready",
+        toolName: "computer_act",
+        callId,
+        args: { kind: "click", nx: 0.4, ny: 0.2 },
+      });
+    }
+
+    it("lets a correction pass a retired annotation and ignores its late completion", async () => {
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      const old = deferred<void>();
+      const annotations = vi.spyOn(coordinator, "upsertAnnotations").mockImplementationOnce(async () => {
+        await old.promise;
+        throw Object.assign(new Error("stale"), { code: "physical_preempt" });
+      });
+      const now = vi.spyOn(performance, "now").mockReturnValue(0);
+      annotate(rt, "old");
+      annotate(rt, "queued");
+      await drain();
+      expect(annotations).toHaveBeenCalledOnce();
+      now.mockReturnValue(100);
+      await coordinator.triggerBargeIn(id, "vad_speech_onset", HUMAN_ACTOR);
+      expect(annotations.mock.calls[0]?.[3]?.aborted).toBe(true);
+      annotate(rt, "correction");
+      annotate(rt, "correction");
+      await drain();
+      expect(rt.toolResults.map((x) => x.callId)).toEqual(["correction"]);
+      expect(annotations).toHaveBeenCalledTimes(2);
+      now.mockReturnValue(700);
+      old.resolve();
+      await drain();
+      expect(annotations).toHaveBeenCalledTimes(2);
+      expect(rt.toolResults).toHaveLength(1);
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({
+        state: "listening",
+        actionsExecuted: 1,
+        toolFailures: 0,
+        timings: { readyToStart: { samples: 2, p95Ms: 0 }, tool: { samples: 1 } },
+      });
+    });
+
+    it("keeps a single writer across corrections and measures queue time before the next dispatch", async () => {
+      const { coordinator, handles, open, ipc } = liveHarness();
+      const { id } = await open();
+      ipc.advanceFrameEachCall = false;
+      await coordinator.transferMode(id, { mode: "live", liveSubMode: "act" }, HUMAN_ACTOR);
+      await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      await vi.waitFor(() => expect(rt.frames).toHaveLength(1));
+      const previous = deferred<void>();
+      const current = deferred<void>();
+      const dispatch = vi
+        .spyOn(coordinator, "dispatchInput")
+        .mockImplementationOnce(async () => {
+          await previous.promise;
+          return { status: "sent" };
+        })
+        .mockImplementationOnce(async () => {
+          await current.promise;
+          return { status: "sent" };
+        });
+      const now = vi.spyOn(performance, "now").mockReturnValue(0);
+      click(rt, "first");
+      await drain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      await coordinator.liveRunner.interrupt(id, "vad_speech_onset");
+      expect(dispatch.mock.calls[0]?.[3]?.aborted).toBe(true);
+      annotate(rt, "guide");
+      await drain();
+      expect(rt.toolResults.map((x) => x.callId)).toEqual(["guide"]);
+      now.mockReturnValue(20);
+      click(rt, "second");
+      await drain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      now.mockReturnValue(620);
+      previous.resolve();
+      await drain();
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({
+        state: "acting",
+        actionsExecuted: 1,
+        timings: { readyToStart: { samples: 3, p95Ms: 600 }, tool: { samples: 1 } },
+      });
+      current.resolve();
+      await drain();
+      expect(rt.toolResults.map((x) => x.callId)).toEqual(["guide", "second"]);
+    });
+
+    it("binds a waiting click to its original frame and rejects it after a screen change", async () => {
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      await coordinator.transferMode(id, { mode: "live", liveSubMode: "act" }, HUMAN_ACTOR);
+      await coordinator.startLiveLoop(id, { maxFps: 15 }, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      await vi.waitFor(() => expect(rt.frames.length).toBeGreaterThan(0));
+      const previous = deferred<void>();
+      const dispatch = vi.spyOn(coordinator, "dispatchInput").mockImplementation(async () => {
+        await previous.promise;
+        return { status: "sent" };
+      });
+      click(rt, "first");
+      await drain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      await coordinator.liveRunner.interrupt(id, "vad_speech_onset");
+      const count = rt.frames.length;
+      click(rt, "stale");
+      await vi.waitFor(() => expect(rt.frames.length).toBeGreaterThan(count));
+      previous.resolve();
+      await drain();
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(rt.toolResults).toMatchObject([{ callId: "stale", isError: true, output: { code: "stale_frame_nack" } }]);
+    });
+
+    it("preserves cancellation across a burst of previews and admits a ready call at capacity", async () => {
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      const preview = (callId: string, phase: "begin" | "cancelled") =>
+        rt.emit({ type: "action", phase, callId, toolName: "computer_annotate" });
+      for (let i = 0; i < 258; i++) preview(`retired-${i}`, "cancelled");
+      annotate(rt, "retired-0");
+      for (let i = 0; i < 32; i++) preview(`call-${i}`, "begin");
+      annotate(rt, "call-0");
+      annotate(rt, "call-0");
+      await drain();
+      expect(rt.toolResults.map((x) => x.callId)).toEqual(["call-0"]);
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({ running: true, state: "acting" });
+      preview("last", "begin");
+      preview("overflow", "begin");
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({ running: false, lastError: "live_tool_limit" });
+    });
+
+    it("ignores an old send failure while the next call is still running", async () => {
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      const old = deferred<void>();
+      const current = deferred<void>();
+      const pending = vi.spyOn(rt.session, "sendToolResult").mockImplementationOnce(async () => {
+        await old.promise;
+        throw new Error("late failure");
+      });
+      annotate(rt, "sending");
+      await drain();
+      expect(pending).toHaveBeenCalledOnce();
+      await coordinator.liveRunner.interrupt(id, "vad_speech_onset");
+      const overlay = vi.spyOn(coordinator, "upsertAnnotations").mockImplementationOnce(async () => {
+        await current.promise;
+        return { ok: true, count: 1, geometryEpoch: 4 };
+      });
+      annotate(rt, "current");
+      await drain();
+      expect(overlay).toHaveBeenCalledOnce();
+      old.resolve();
+      await drain();
+      expect(coordinator.liveRunner.getStatus(id)).toMatchObject({ state: "acting", sendFailures: 0 });
+      current.resolve();
+      await drain();
+      expect(rt.toolResults.map((x) => x.callId)).toEqual(["current"]);
+    });
+
+    it("bounds retired overlay work and wakes only the latest turn after repeated interruptions", async () => {
+      const { coordinator, handles, open } = liveHarness();
+      const { id } = await open();
+      await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+      const rt = handles[0]!;
+      const gates = [deferred<void>(), deferred<void>()];
+      const called: string[] = [];
+      vi.spyOn(coordinator, "upsertAnnotations").mockImplementation(async (_id, body) => {
+        const gate = gates[called.length];
+        called.push(body.annotations[0]!.id);
+        if (gate) await gate.promise;
+        return { ok: true, count: 1, geometryEpoch: 4 };
+      });
+      for (let i = 0; i < 8; i++) {
+        annotate(rt, String(i));
+        await drain();
+        await coordinator.liveRunner.interrupt(id, "vad_speech_onset");
+      }
+      annotate(rt, "last");
+      await drain();
+      expect(called).toEqual(["0", "1"]);
+      gates[1]!.resolve();
+      await drain();
+      expect(called).toEqual(["0", "1", "last"]);
+      gates[0]!.resolve();
+      await drain();
+      expect(rt.toolResults.map((x) => x.callId)).toEqual(["last"]);
+    });
+  });
+
   it("forwards the first utterance, cancels only the old turn on speech and keeps physical takeover latched", async () => {
     const { coordinator, handles, ipc, open } = liveHarness();
     const { id } = await open();
@@ -920,6 +1261,35 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await expect(coordinator.liveRunner.executeAction(id, "computer_annotate", {})).rejects.toMatchObject({
       code: "live_loop_not_running",
     });
+  });
+
+  it("clears queued speech at the next utterance even after the provider has finished sending", async () => {
+    const { coordinator, handles, open } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+    const send = vi.fn();
+    const voice = coordinator.openLiveAudio(id, liveRunId!, "turn", HUMAN_ACTOR, send);
+    const rt = handles[0]!;
+    const speak = () => {
+      rt.emit({ type: "audio_delta", pcm16Base64: "AAA=", sampleRateHz: 24000 });
+      rt.emit({ type: "turn_complete" });
+      expect(coordinator.getLiveLoopStatus(id, HUMAN_ACTOR).state).toBe("listening");
+    };
+    speak();
+    const samples = Int16Array.from({ length: 640 }, (_, i) => Math.sin((i * Math.PI) / 20) * 18000);
+    voice.push(0, Buffer.from(samples.buffer).toString("base64"));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }));
+    expect(rt.audioChunks).toHaveLength(1);
+    expect(rt.interrupts).toHaveLength(0);
+    speak();
+    await coordinator.sendLiveInstruction(
+      id,
+      { liveRunId: liveRunId!, commandId: "subsequent-text", text: "Now the second one" },
+      HUMAN_ACTOR,
+    );
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ state: "clear" }));
+    expect(rt.interrupts).toHaveLength(0);
+    voice.close();
   });
 
   it("isolates the microphone and playback by operator and run, preserves a correction and clears playback immediately", async () => {
@@ -1035,6 +1405,213 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
     await expect(queued).rejects.toBeDefined();
     expect(ipc.rpcCalls.filter((x) => x.method === "input.pointer")).toHaveLength(1);
     expect(coordinator.getSession(id).preempted).toBe(true);
+  });
+
+  async function standardActions() {
+    const { coordinator, ipc } = liveHarness();
+    const actor: ComputerActor = {
+      kind: "agent",
+      actorId: "agent-1",
+      agentPrincipal: {
+        agentId: "agent-1",
+        rootAgentId: "agent-1",
+        workspaceId: "ws",
+        hostId: "host",
+        projectId: "project",
+        parentAgentId: null,
+        permissionMode: "auto",
+        readOnly: false,
+        depth: 0,
+        allowedPeerHostIds: [],
+        scopeFence: null,
+        suiteName: null,
+        profileName: null,
+      },
+    };
+    const { id } = await coordinator.openSession(
+      { targetId: SAMPLE_TARGET.id, mode: "live", liveSubMode: "act", agentId: actor.actorId },
+      HUMAN_ACTOR,
+    );
+    const { liveRunId } = await coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    const correct = (operator = HUMAN_ACTOR, run = liveRunId!) =>
+      coordinator.beginStandardCorrection(id, run, operator);
+    const click = () =>
+      coordinator.dispatchInput(
+        id,
+        { action: { kind: "click", nx: 0.5, ny: 0.5, geometryEpoch: SAMPLE_TARGET.geometryEpoch } },
+        actor,
+      );
+    const pointer = () => ipc.rpcCalls.filter((x) => x.method === "input.pointer");
+    const capture = () => coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+    return { coordinator, ipc, id, actor, correct, click, pointer, capture };
+  }
+
+  it("blocks Standard actions on speech onset before the final transcript", async () => {
+    const { coordinator, id, click, pointer, capture } = await standardActions();
+    await coordinator.triggerBargeIn(id, "vad_speech_onset", HUMAN_ACTOR);
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    expect(pointer()).toHaveLength(0);
+    (await capture()).accepted();
+    await click();
+    expect(pointer()).toHaveLength(1);
+  });
+
+  it("retires a Standard approval when the initiating operator corrects the instruction", async () => {
+    const { coordinator, id, click, correct, pointer } = await standardActions();
+    const settings = coordinator.getSettings();
+    coordinator.updateSettings({ ...settings, live: { ...settings.live, clickPacing: "confirm" } }, HUMAN_ACTOR);
+    const pending = click().catch((e) => e);
+    await vi.waitFor(() => expect(coordinator.getSession(id).pendingApproval).toBeTruthy());
+    const approvalId = coordinator.getSession(id).pendingApproval!.approvalId;
+    expect(() => correct({ ...HUMAN_ACTOR, actorId: "other" })).toThrow();
+    expect(() => correct(HUMAN_ACTOR, "retired")).toThrow();
+    expect(coordinator.getSession(id).pendingApproval?.approvalId).toBe(approvalId);
+    correct();
+    expect(coordinator.getSession(id).pendingApproval).toBeNull();
+    expect(() => coordinator.respondApproval(id, { approvalId, decision: "approve" }, HUMAN_ACTOR)).toThrow();
+    expect(await pending).toMatchObject({ code: "approval_denied" });
+    expect(pointer()).toHaveLength(0);
+  });
+
+  it("blocks a Standard click still in hit testing and admits fresh work after a correction", async () => {
+    const { ipc, click, correct, pointer, capture } = await standardActions();
+    const gate = deferred<void>();
+    const probe = vi.spyOn(ipc, "cursorHitTest").mockImplementationOnce(async () => {
+      await gate.promise;
+      return { role: "AXButton", isPassword: false, label: "Preview" };
+    });
+    const pending = click().catch((e) => e);
+    try {
+      await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
+      correct();
+    } finally {
+      gate.resolve();
+    }
+    expect(await pending).toMatchObject({ code: "cancelled" });
+    expect(pointer()).toHaveLength(0);
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    (await capture()).accepted();
+    await click();
+    expect(pointer()).toHaveLength(1);
+  });
+
+  it("keeps the driver's outcome for already dispatched input and cancels the next paced action", async () => {
+    const { coordinator, ipc, click, correct, pointer, id } = await standardActions();
+    const settings = coordinator.getSettings();
+    coordinator.updateSettings({ ...settings, live: { ...settings.live, actionSpeed: "slow" } }, HUMAN_ACTOR);
+    const gate = deferred<void>();
+    const dispatch = ipc.inputPointer.bind(ipc);
+    const sent = vi.spyOn(ipc, "inputPointer").mockImplementationOnce(async (params) => {
+      await gate.promise;
+      return dispatch(params);
+    });
+    const first = click();
+    try {
+      await vi.waitFor(() => expect(sent).toHaveBeenCalledOnce());
+      const queued = click().catch((e) => e);
+      correct();
+      expect(await queued).toMatchObject({ code: "cancelled" });
+    } finally {
+      gate.resolve();
+    }
+    expect(await first).toMatchObject({ status: "confirmed" });
+    expect(pointer()).toHaveLength(1);
+    expect(coordinator.getSession(id).preempted).toBeFalsy();
+  });
+
+  it("retires only automated drawings and ignores an old receipt even when the new drawing reuses its id", async () => {
+    const { id, coordinator, ipc, actor, correct, capture } = await standardActions();
+    const draw = (key: string, who = actor) =>
+      coordinator.upsertAnnotations(id, { annotations: [{ id: key, kind: "circle", nx: 0.5, ny: 0.5 }] }, who);
+    await draw("manual", HUMAN_ACTOR);
+    await draw("old");
+    const gate = deferred<void>();
+    vi.spyOn(ipc, "overlayAnnotationsUpsert").mockImplementationOnce(async () => {
+      await gate.promise;
+      return { ok: true };
+    });
+    const pending = draw("retiring").catch((e) => e);
+    try {
+      const correction = correct();
+      expect(ipc.overlayClears).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ ids: ["old"] }),
+          expect.objectContaining({ ids: ["retiring"] }),
+        ]),
+      );
+      await expect(draw("not-yet")).rejects.toMatchObject({ code: "cancelled" });
+      (await capture()).accepted(correction);
+      await draw("retiring");
+    } finally {
+      gate.resolve();
+    }
+    expect(await pending).toMatchObject({ code: "cancelled" });
+    expect(ipc.overlayClears).toHaveLength(2);
+    expect(await coordinator.clearAnnotations(id, ["old"], HUMAN_ACTOR)).toMatchObject({ cleared: 0 });
+    expect(await coordinator.clearAnnotations(id, ["manual", "retiring"], HUMAN_ACTOR)).toMatchObject({ cleared: 2 });
+  });
+
+  it("retires the old observation while keeping the Standard input and subsequent protected capture valid", async () => {
+    const { id, coordinator, actor, correct } = await standardActions();
+    const { liveRunId } = coordinator.getLiveLoopStatus(id, HUMAN_ACTOR);
+    const capture = () => coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId);
+    const mark = (observedFrameSeq: number) =>
+      coordinator.upsertAnnotations(id, { annotations: [], observedFrameSeq }, actor);
+    const old = await capture();
+    const turn = correct();
+    old.assertCurrent();
+    await expect(mark(old.frame.anchor.frameSeq)).rejects.toMatchObject({ code: "stale_frame_nack" });
+    const fresh = await capture();
+    fresh.accepted(turn);
+    expect(turn.aborted).toBe(false);
+    await expect(mark(fresh.frame.anchor.frameSeq)).resolves.toMatchObject({ ok: true });
+  });
+
+  it("keeps Standard automation blocked through out-of-order ACKs and failed corrections until a fresh send", async () => {
+    const { click, correct, capture, pointer } = await standardActions();
+    const original = await capture();
+    const first = correct();
+    const next = correct();
+    const late = await capture();
+    original.accepted();
+    late.accepted(first);
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    const failed = await capture();
+    failed.failed();
+    failed.accepted(next);
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    expect(pointer()).toHaveLength(0);
+    (await capture()).accepted();
+    await click();
+    expect(pointer()).toHaveLength(1);
+  });
+
+  it("leaves manual input available and does not give a blocked Agent control", async () => {
+    const { coordinator, correct, click, id, pointer, actor } = await standardActions();
+    correct();
+    await expect(click()).rejects.toMatchObject({ code: "cancelled" });
+    await expect(coordinator.act(id, { op: "click", token: "old" }, actor)).rejects.toMatchObject({
+      code: "cancelled",
+    });
+    expect(coordinator.getSession(id).controller.kind).toBe("none");
+    const lease = coordinator.takeControl(id, HUMAN_ACTOR);
+    await coordinator.dispatchInput(
+      id,
+      { leaseId: lease.id, action: { kind: "click", nx: 0.4, ny: 0.5, geometryEpoch: SAMPLE_TARGET.geometryEpoch } },
+      HUMAN_ACTOR,
+    );
+    expect(pointer()).toHaveLength(1);
+    expect(coordinator.getSession(id).controller.kind).toBe("human");
+  });
+
+  it("does not let a Standard correction interrupt a direct realtime session", async () => {
+    const { coordinator, open, handles } = liveHarness();
+    const { id } = await open();
+    const { liveRunId } = await coordinator.startLiveLoop(id, {}, HUMAN_ACTOR);
+    expect(() => coordinator.beginStandardCorrection(id, liveRunId!, HUMAN_ACTOR)).toThrow(
+      expect.objectContaining({ code: "live_provider_changed" }),
+    );
+    expect(handles[0]!.interrupts).toHaveLength(0);
   });
 
   async function feedbackRun(keyed = false) {
@@ -1199,6 +1776,27 @@ describe("ComputerLiveRunnerManager & Coordinator Integration", () => {
       feedbackCoverage: { matched: 0, pending: 0, missing: 0, cancelled: 0 },
     });
     expect(status().firstFeedbackMs).toBeUndefined();
+  });
+
+  it("includes the pre-capture wait in Standard feedback and retires timings with the run", async () => {
+    const { coordinator, open } = liveHarness();
+    const { id } = await open();
+    const start = () => coordinator.startLiveLoop(id, { provider: "standard_agent" }, HUMAN_ACTOR);
+    const { liveRunId } = await start();
+    const now = vi.spyOn(performance, "now").mockReturnValue(900);
+    const capture = await coordinator.liveRunner.prepareAgentFrame(id, liveRunId!, HUMAN_ACTOR.actorId, 50);
+    capture.timing("steerWait", 850);
+    capture.accepted();
+    now.mockReturnValue(1000);
+    capture.responded();
+    expect(coordinator.liveRunner.getStatus(id)).toMatchObject({
+      lastCaptureMs: 0,
+      firstFeedbackMs: 950,
+      timings: { steerWait: { samples: 1, p50Ms: 850 }, feedback: { samples: 1, p50Ms: 950 } },
+    });
+    await start();
+    capture.timing("turnElapsed", 1200);
+    expect(coordinator.liveRunner.getStatus(id).timings).toBeUndefined();
   });
 
   it("does not time a merged Standard steer against only the newest instruction", async () => {

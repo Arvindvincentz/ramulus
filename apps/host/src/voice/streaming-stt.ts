@@ -277,6 +277,7 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
   #interimInFlight = false;
   #interimDisabled = false;
   #interimAbort: AbortController | null = null;
+  #retirePreview: ReturnType<typeof setTimeout> | undefined;
   #finalAbort: AbortController | null = null;
   #disposed = false;
 
@@ -309,11 +310,28 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
     this.#language = language;
   }
 
-  async acceptSamples(samples: Int16Array): Promise<StreamingRecognitionResult | null> {
+  /** Interim text is disposable. Keep appending queued PCM until finalize
+   * drains the full utterance, but never make it wait for another preview. */
+  prioritizeFinal(): void {
+    this.#interimDisabled = true;
+    const current = this.#interimAbort;
+    if (!current || this.#retirePreview) return;
+    // Killing the resident recognizer also discards its loaded model. Give
+    // only an already-running preview a short chance to return and suppress
+    // its result immediately. Cancellation and disposal still abort at once.
+    this.#retirePreview = setTimeout(() => current.abort(), 100);
+    this.#retirePreview.unref?.();
+  }
+
+  async acceptSamples(
+    samples: Int16Array,
+    _sampleRate?: number,
+    preview = true,
+  ): Promise<StreamingRecognitionResult | null> {
     if (this.#disposed || samples.length === 0) return null;
     this.#appendPcm(int16ToPcm16Bytes(samples));
 
-    if (this.#interimDisabled || this.#interimInFlight || this.#bufferedBytes < this.#minInterimBytes) {
+    if (!preview || this.#interimDisabled || this.#interimInFlight || this.#bufferedBytes < this.#minInterimBytes) {
       return null;
     }
     const now = this.#now();
@@ -335,7 +353,7 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
         ...(this.#language ? { language: this.#language } : {}),
         signal: abort.signal,
       });
-      if (abort.signal.aborted || this.#disposed) return null;
+      if (abort.signal.aborted || this.#disposed || this.#interimDisabled) return null;
       const text = result.text.trim();
       if (!text || text === this.#lastInterimText) return null;
       this.#lastInterimText = text;
@@ -345,7 +363,7 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
         language: result.language,
       };
     } catch (err) {
-      if (abort.signal.aborted || this.#disposed) return null;
+      if (abort.signal.aborted || this.#disposed || this.#interimDisabled) return null;
       if (
         err instanceof VoiceError &&
         (err.code === "stt_model_not_installed" || err.code === "stt_binary_unavailable")
@@ -355,7 +373,11 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
       }
       throw err;
     } finally {
-      if (this.#interimAbort === abort) this.#interimAbort = null;
+      if (this.#interimAbort === abort) {
+        clearTimeout(this.#retirePreview);
+        this.#retirePreview = undefined;
+        this.#interimAbort = null;
+      }
       this.#interimInFlight = false;
     }
   }
@@ -396,6 +418,8 @@ export class SlidingWindowOfflineSttBackend implements StreamingRecognizerBacken
   }
 
   reset(): void {
+    clearTimeout(this.#retirePreview);
+    this.#retirePreview = undefined;
     this.#interimAbort?.abort();
     this.#interimAbort = null;
     this.#finalAbort?.abort();
@@ -531,6 +555,11 @@ export class StreamingSttSession {
   #framesProcessed = 0;
   #audioDurationMs = 0;
   #utteranceAudioMs = 0;
+  #utterance = 0;
+  readonly #adaptiveEndpoint: boolean;
+  // One bounded tail per utterance. Merge only samples that have not yet
+  // entered the offline recognizer. The first block never waits for a timer.
+  #offlineTail: { chunks: Int16Array[]; preview: boolean } | null = null;
   #queuedFrames = 0;
   #droppedFrames = 0;
   #interimCount = 0;
@@ -543,6 +572,7 @@ export class StreamingSttSession {
   constructor(options: StreamingSttSessionOptions = {}) {
     this.#sessionId = options.sessionId ?? randomUUID();
     this.#computerSessionId = options.computerSessionId;
+    this.#adaptiveEndpoint = options.vad?.minSilenceMs === undefined;
     this.#language = options.language;
     this.#sampleRate = options.sampleRate ?? options.vad?.sampleRate ?? VAD_DEFAULT_SAMPLE_RATE;
     this.#now = options.now ?? options.vad?.now ?? Date.now;
@@ -553,7 +583,7 @@ export class StreamingSttSession {
       now: this.#now,
     });
     this.#recognizer = options.recognizer ?? null;
-    const preRollMs = Math.max(0, options.maxPreRollMs ?? DEFAULT_MAX_PRE_ROLL_MS);
+    const preRollMs = Math.max(0, options.maxPreRollMs ?? (options.computerSessionId ? 240 : DEFAULT_MAX_PRE_ROLL_MS));
     this.#maxPreRollSamples = Math.round((this.#sampleRate * preRollMs) / 1000);
     this.#maxUtteranceMs = Math.max(1_000, options.maxUtteranceMs ?? DEFAULT_MAX_UTTERANCE_MS);
     this.#maxQueuedFrames = Math.max(8, options.maxQueuedFrames ?? DEFAULT_MAX_QUEUED_FRAMES);
@@ -706,6 +736,7 @@ export class StreamingSttSession {
   /** Resets VAD, pre-roll, and recognizer state for a clean restart without emitting a final transcript. */
   reset(): void {
     if (this.#closed) return;
+    this.#offlineTail = null;
     this.#vad.reset();
     this.#clearPreRoll();
     this.#utteranceAudioMs = 0;
@@ -737,6 +768,7 @@ export class StreamingSttSession {
   #handleVadFrame(frame: Int16Array, result: VadFrameResult): void {
     switch (result.transition) {
       case "speech_start": {
+        this.#utterance++;
         this.#utteranceAudioMs = result.speechDurationMs;
         this.#emit({
           type: "speech_start",
@@ -764,7 +796,7 @@ export class StreamingSttSession {
       }
       case "speech_continue": {
         this.#utteranceAudioMs += result.metrics.durationMs;
-        this.#scheduleAcceptSamples(frame, this.#now());
+        this.#scheduleAcceptSamples(frame, this.#now(), result.silenceDurationMs === 0);
         // Enforce strict per-utterance bound so continuous long speech never leaks memory.
         if (this.#utteranceAudioMs >= this.#maxUtteranceMs) {
           this.#scheduleFinalize(Math.round(this.#utteranceAudioMs), this.#now());
@@ -822,18 +854,45 @@ export class StreamingSttSession {
     this.#preRollSamples = 0;
   }
 
-  #scheduleAcceptSamples(samples: Int16Array, receivedAtMs: number): void {
+  #scheduleAcceptSamples(samples: Int16Array, receivedAtMs: number, preview = true): void {
     const recognizer = this.#recognizer;
     if (!recognizer || this.#closed) return;
+    const offline = this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend;
+    if (offline && this.#offlineTail && this.#offlineTail.chunks.length < 10) {
+      this.#offlineTail.chunks.push(samples);
+      this.#offlineTail.preview = preview;
+      return;
+    }
     if (this.#queuedFrames >= this.#maxQueuedFrames) {
       this.#droppedFrames += 1;
       return;
     }
+    const utterance = this.#utterance;
+    const tail = offline ? { chunks: [samples], preview } : null;
+    this.#offlineTail = tail;
     this.#queuedFrames += 1;
     this.#enqueueWork(async () => {
       try {
         if (this.#closed) return;
-        const result = await recognizer.acceptSamples(samples, this.#sampleRate);
+        if (this.#offlineTail === tail) this.#offlineTail = null;
+        if (tail && tail.chunks.length > 1) {
+          samples = new Int16Array(tail.chunks.reduce((n, c) => n + c.length, 0));
+          let offset = 0;
+          for (const chunk of tail.chunks) {
+            samples.set(chunk, offset);
+            offset += chunk.length;
+          }
+        }
+        // Keep trailing samples for the final decode without scheduling a
+        // speculative decode during the short Live endpoint window.
+        const result =
+          this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend
+            ? await recognizer.acceptSamples(
+                samples,
+                this.#sampleRate,
+                (tail?.preview ?? preview) && utterance === this.#utterance && this.#now() - receivedAtMs < 200,
+              )
+            : await recognizer.acceptSamples(samples, this.#sampleRate);
         if (this.#closed || !result) return;
         const text = result.text.trim();
         if (!text) return;
@@ -852,6 +911,13 @@ export class StreamingSttSession {
             mode: recognizer.mode,
           });
         } else {
+          if (this.#computerSessionId && this.#adaptiveEndpoint && utterance === this.#utterance) {
+            // A trailing connective is a reason to wait. Punctuation alone
+            // never executes a draft, and a native final needs no VAD timeout.
+            const unfinished =
+              /(?:[，,、:：…]|然后|还有|但是|如果|帮我把|把这个|把那个|\b(?:and|but|then|with|to|the))$/iu.test(text);
+            this.#vad.setEndpointHint(unfinished ? 900 : /[。！？!?]$/u.test(text) ? 260 : 360);
+          }
           this.#interimCount += 1;
           this.#emit({
             type: "interim",
@@ -869,6 +935,7 @@ export class StreamingSttSession {
   }
 
   #scheduleFinalize(durationMs: number, requestedAtMs: number): void {
+    this.#offlineTail = null;
     const recognizer = this.#recognizer;
     if (!recognizer) {
       if (!this.#reportedMissingModel) {
@@ -885,6 +952,9 @@ export class StreamingSttSession {
       return;
     }
 
+    if (this.#computerSessionId && recognizer instanceof SlidingWindowOfflineSttBackend) {
+      recognizer.prioritizeFinal();
+    }
     this.#enqueueWork(async () => {
       if (this.#closed) return;
       const result = await recognizer.finalize();
@@ -1074,12 +1144,15 @@ export class StreamingVoiceCoordinator {
     const recognizer =
       options.recognizer !== undefined
         ? options.recognizer
-        : await this.#resolveRecognizer({
-            sessionId,
-            sampleRate,
-            ...(language ? { language } : {}),
-            readiness,
-          });
+        : await this.#resolveRecognizer(
+            {
+              sessionId,
+              sampleRate,
+              ...(language ? { language } : {}),
+              readiness,
+            },
+            Boolean(options.computerSessionId),
+          );
 
     const mergedVad: VoiceActivityDetectorOptions = {
       ...this.#vadDefaults,
@@ -1175,7 +1248,7 @@ export class StreamingVoiceCoordinator {
     });
   }
 
-  async #resolveRecognizer(ctx: CreateRecognizerContext): Promise<StreamingRecognizerBackend | null> {
+  async #resolveRecognizer(ctx: CreateRecognizerContext, live: boolean): Promise<StreamingRecognizerBackend | null> {
     if (this.#createRecognizer) {
       return await this.#createRecognizer(ctx);
     }
@@ -1204,6 +1277,7 @@ export class StreamingVoiceCoordinator {
         transcriber: this.#voice,
         ...(ctx.language ? { language: ctx.language } : {}),
         sampleRate: ctx.sampleRate,
+        ...(live ? { interimIntervalMs: 320 } : {}),
         ...this.#offlineFallbackOptions,
         now: this.#now,
       });

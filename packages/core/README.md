@@ -90,6 +90,12 @@ Only the Host sends `live.status.changed` on the session’s control channel. It
 
 The optional Live generation fields distinguish a Computer session from a specific model connection. `ComputerLiveInstruction` binds text to a run and command ID. The `live.audio.*` control messages carry a channel ID and run ID. Audio packet sequences are independent of video. Measured Live timings report recent sample counts, P50 and P95. A missing series means there were no samples. The optional action speed controls automated pacing independently of per-click confirmation.
 
+The optional `timings.readyToStart` series measures time from a ready realtime tool call entering the Host queue until its handler starts. Calls cancelled before execution contribute no sample. The existing `tool` series measures execution separately. Neither series confirms that the application rendered the result.
+
+The optional `ComputerVisionCaptureMetrics` describes one successful image pull. The source distinguishes recent window pixels (`window_stream`), a complete encoded still (`stream_still`) and a new capture (`fresh`). Durations use microseconds and each process measures its own intervals. The Host IPC round trip includes the native stages.
+
+Standard Live timing series are optional and use milliseconds. `steerWait` covers waiting for the active turn before capture. `attachmentSave` covers attachment creation. `sessionReady` and `attachmentResolve` overlap. `nativeSend` and `nativeSteer` end at adapter acknowledgment. `turnFirstText` and `turnElapsed` start at the original send and describe the entire turn, even after a correction. The input-level `feedback` clock starts before capture and includes admission waits. Do not add overlapping intervals.
+
 Optional `feedbackCoverage` counts inputs over the current run. Subtract `estimated` from `matched` to count exact matches. The other inputs are pending, missing or cancelled. The feedback timing window contains the last 64 matches, including estimates. Read coverage alongside the percentiles to identify incomplete samples.
 
 A stop can include a request ID. Only a matching request, target and confirmed state in `ComputerEmergencyStopResult` establish success. The optional `computerLiveInput` marker on a user message prevents automatic recovery from replaying a protected turn. Older messages remain readable.

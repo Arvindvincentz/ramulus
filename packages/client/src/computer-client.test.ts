@@ -1747,6 +1747,22 @@ describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)",
             mimeType: "image/jpeg",
             width: 1024,
             height: 640,
+            captureMetrics: {
+              source: "fresh",
+              sourceWidth: 1440,
+              sourceHeight: 900,
+              permissionUs: 30,
+              privacyUs: 20,
+              ipcUs: 1000,
+              resolveUs: 10,
+              lookupUs: 0,
+              acquireUs: 100,
+              workerWaitUs: 1,
+              decodeUs: 0,
+              maskUs: 40,
+              resizeUs: 100,
+              encodeUs: 360,
+            },
             anchor: { frameSeq: 14, captureTsUs: 99_000, geometryEpoch: 3, displayId: 1 },
           });
         }
@@ -1816,6 +1832,7 @@ describe("Direct Rust WS candidate racing & Relay HTTP control-batch (T10/T11)",
 
     const frame = await client.getAiVisionFrame("cs-1", { maxEdge: 768 });
     expect(frame.width).toBe(1024);
+    expect(frame.captureMetrics).toMatchObject({ source: "fresh", ipcUs: 1000, resizeUs: 100 });
     expect(frame.anchor.frameSeq).toBe(14);
     expect(calls.some((c) => c.path === `${ComputerRoutes.aiVisionFrame("cs-1")}?maxEdge=768`)).toBe(true);
 

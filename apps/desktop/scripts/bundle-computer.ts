@@ -789,12 +789,16 @@ export function bundleHostRuntime(resourcesDir: string, options: BundleHostRunti
   for (const pkgName of NATIVE_HOST_PACKAGES) {
     copyHostNativePackage(pkgName, hostRequire, hostNodeModules);
   }
-  // Ship just the Node bridge. Voice models and shared libraries stay in the managed runtime.
+  // Hardened macOS builds cannot rely on DYLD_LIBRARY_PATH. Stage the
+  // matching libraries next to the bridge for @loader_path and sign them
+  // with the other native Host dependencies. Models stay in the managed runtime.
   const voicePackage = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
   if (JSON.parse(readFileSync(join(hostRoot, "package.json"), "utf8")).optionalDependencies?.[voicePackage]) {
     const target = join(hostNodeModules, voicePackage);
     mkdirSync(target, { recursive: true });
-    for (const file of ["package.json", "sherpa-onnx.node"]) {
+    const files = ["package.json", "sherpa-onnx.node"];
+    if (process.platform === "darwin") files.push("libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib");
+    for (const file of files) {
       copyFileSync(hostRequire.resolve(`${voicePackage}/${file}`), join(target, file));
     }
   }
@@ -1149,6 +1153,19 @@ export function assembleLocalMacApp(
   }
 
   // Post-signing smoke check: confirm every staged runtime executes cleanly after codesign.
+  const voiceDir = join(resourcesDir, "host", "node_modules", `sherpa-onnx-darwin-${process.arch}`);
+  if (existsSync(voiceDir)) {
+    execFileSync(
+      join(contentsDir, "MacOS", "Ramulus"),
+      [
+        "--input-type=commonjs",
+        "-e",
+        "if (typeof require(process.argv[1]).createOfflineRecognizer !== 'function') process.exit(1)",
+        join(voiceDir, "sherpa-onnx.node"),
+      ],
+      { env: { ELECTRON_RUN_AS_NODE: "1" }, timeout: 30000 },
+    );
+  }
   const stagedManifestPath = join(resourcesDir, "runtimes", "manifest.json");
   if (existsSync(stagedManifestPath)) {
     const stagedManifest = JSON.parse(readFileSync(stagedManifestPath, "utf8")) as StagedRuntimesManifest;

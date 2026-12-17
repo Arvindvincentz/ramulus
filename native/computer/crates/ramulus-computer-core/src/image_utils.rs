@@ -125,6 +125,37 @@ pub struct RgbaFrame {
     pub rgba: Vec<u8>,
 }
 
+impl RgbaFrame {
+    /// Aspect-preserving bounds shared by the portable and platform resizers.
+    /// An absent bound means the source pixels can be used unchanged.
+    pub fn resize_bounds(&self, max_dim: u32) -> Option<(u32, u32)> {
+        needs_resize(self.width, self.height, max_dim).then(|| resized_dimensions(self.width, self.height, max_dim))
+    }
+
+    /// Resize with the portable screenshot filter. The source allocation
+    /// moves into the image.
+    pub fn resized(self, max_dim: u32) -> Result<Self> {
+        let Some((new_w, new_h)) = self.resize_bounds(max_dim) else {
+            return Ok(self);
+        };
+        let Self {
+            width: w,
+            height: h,
+            rgba,
+        } = self;
+        let buffer: ImageBuffer<image::Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_raw(w, h, rgba).ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?;
+        let img = DynamicImage::ImageRgba8(buffer)
+            .resize(new_w, new_h, image::imageops::FilterType::Lanczos3)
+            .into_rgba8();
+        Ok(Self {
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        })
+    }
+}
+
 /// A capture as a backend produced it: raw pixels from an in-process
 /// capture, or PNG bytes from one that only writes files.
 ///
@@ -188,13 +219,16 @@ impl CapturedImage {
         if encoding == ScreenshotEncoding::Png && !needs_resize(w, h, max_dim) {
             return Ok((encode_rgba_to_png(&rgba, w, h)?, w, h));
         }
-        let buffer: ImageBuffer<image::Rgba<u8>, Vec<u8>> =
-            ImageBuffer::from_raw(w, h, rgba).ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?;
-        let mut img = DynamicImage::ImageRgba8(buffer);
-        if needs_resize(w, h, max_dim) {
-            let (new_w, new_h) = resized_dimensions(w, h, max_dim);
-            img = img.resize(new_w, new_h, image::imageops::FilterType::Lanczos3);
+        let frame = RgbaFrame {
+            width: w,
+            height: h,
+            rgba,
         }
+        .resized(max_dim)?;
+        let img = DynamicImage::ImageRgba8(
+            ImageBuffer::from_raw(frame.width, frame.height, frame.rgba)
+                .ok_or_else(|| anyhow!("invalid RGBA buffer for w={w} h={h}"))?,
+        );
         let (out_w, out_h) = (img.width(), img.height());
         let mut out = Vec::new();
         match encoding {

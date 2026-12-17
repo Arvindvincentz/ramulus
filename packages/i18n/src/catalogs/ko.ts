@@ -1340,7 +1340,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "라이브 시작",
   "computer.liveEntry.resume": "라이브로 돌아가기",
   "computer.liveEntry.choose": "라이브 세션 선택",
-  "computer.liveEntry.hint": "안내 모드로 공유할 창을 선택하세요",
+  "computer.liveEntry.hint": "공유할 창과 모드 선택",
   "composer.stop": "현재 턴 중지",
   "composer.imageUnsupported": "이 Agent는 이미지 첨부를 지원하지 않습니다",
   "composer.dropHint": "여기에 놓아 메시지에 첨부",
@@ -4493,7 +4493,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "디스플레이 {id}",
   "computer.wizard.fgOnly": "포그라운드 전용",
   "computer.wizard.currentSpace": "현재 스페이스",
-  "computer.wizard.shareLive": "{mode} 공유",
+  "computer.wizard.shareLive": "공유",
   "computer.wizard.liveGuideHint":
     "실시간 모드에서는 모델과 화면을 공유하고 표준 모드에서는 질문할 때만 스크린샷을 보냅니다. 에이전트가 안내하고 직접 조작합니다.",
   "computer.wizard.liveActHint":
@@ -12080,7 +12080,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.slow": "느림",
   "computer.livePrefs.normal": "보통",
   "computer.livePrefs.fast": "빠름",
-  "computer.liveTask.switch": "{host}의 {target}을 안내 모드로 공유할까요? 이전 창 공유는 중지되고 대화는 유지됩니다.",
+  "computer.liveTask.switch": "{host}의 {target}을 공유할까요? 이전 창 공유는 중지되고 대화는 유지됩니다.",
   "computer.liveTask.deliveryFailed": "전송 실패. 대화를 확인하세요.",
   "computer.liveTask.submitted": "에이전트 수신 대기 중…",
   "computer.liveTask.continue":

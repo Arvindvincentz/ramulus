@@ -1361,7 +1361,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "Iniciar en vivo",
   "computer.liveEntry.resume": "Volver al directo",
   "computer.liveEntry.choose": "Elegir sesión en vivo",
-  "computer.liveEntry.hint": "Elige una ventana para compartir en modo Guía",
+  "computer.liveEntry.hint": "Elige una ventana y un modo",
   "composer.stop": "Detener el turno actual",
   "composer.imageUnsupported": "Este Agente no admite adjuntos de imagen",
   "composer.dropHint": "Suelta para adjuntar al mensaje",
@@ -4617,7 +4617,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "Pantalla {id}",
   "computer.wizard.fgOnly": "Solo en primer plano",
   "computer.wizard.currentSpace": "Espacio actual",
-  "computer.wizard.shareLive": "Compartir · {mode}",
+  "computer.wizard.shareLive": "Compartir",
   "computer.wizard.liveGuideHint":
     "En tiempo real, el modelo ve la vista compartida. En modo estándar recibe una captura por pregunta. El agente señala y tú controlas.",
   "computer.wizard.liveActHint":
@@ -12500,7 +12500,7 @@ export const es: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.normal": "Normal",
   "computer.livePrefs.fast": "Rápida",
   "computer.liveTask.switch":
-    "¿Compartir {target} en {host} en modo guía? Dejarás de compartir la ventana anterior. Se conservará el chat.",
+    "¿Compartir {target} en {host}? Dejarás de compartir la ventana anterior. Se conservará el chat.",
   "computer.liveTask.deliveryFailed": "Error de entrega. Revisa el chat.",
   "computer.liveTask.submitted": "Esperando al agente…",
   "computer.liveTask.continue":

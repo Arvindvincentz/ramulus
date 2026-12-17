@@ -1377,7 +1377,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "Начать сеанс",
   "computer.liveEntry.resume": "Вернуться к сеансу",
   "computer.liveEntry.choose": "Выбрать сеанс",
-  "computer.liveEntry.hint": "Выберите окно для показа в режиме подсказок",
+  "computer.liveEntry.hint": "Выберите окно и режим",
   "composer.stop": "Остановить текущий ход",
   "composer.imageUnsupported": "Этот Агент не поддерживает вложение изображений",
   "composer.dropHint": "Отпустите, чтобы прикрепить к сообщению",
@@ -4624,7 +4624,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "Экран {id}",
   "computer.wizard.fgOnly": "Только на переднем плане",
   "computer.wizard.currentSpace": "Текущее пространство",
-  "computer.wizard.shareLive": "Поделиться · {mode}",
+  "computer.wizard.shareLive": "Поделиться",
   "computer.wizard.liveGuideHint":
     "В реальном времени модель видит выбранную область, в стандартном режиме получает снимок при каждом вопросе. Агент указывает, вы управляете.",
   "computer.wizard.liveActHint":
@@ -12465,7 +12465,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.normal": "Обычно",
   "computer.livePrefs.fast": "Быстро",
   "computer.liveTask.switch":
-    "Показать окно {target} на {host} в режиме подсказок? Показ предыдущего окна прекратится. Чат останется открытым.",
+    "Показать окно {target} на {host}? Показ предыдущего окна прекратится. Чат останется открытым.",
   "computer.liveTask.deliveryFailed": "Ошибка доставки. Проверьте чат.",
   "computer.liveTask.submitted": "Ожидание агента…",
   "computer.liveTask.continue":

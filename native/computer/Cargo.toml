@@ -54,6 +54,11 @@ fs2 = "0.4"
 hmac = "0.12"
 rusty-opus = "1.2"
 
+# Keep the screenshot resizer and codecs optimized when debugging the driver.
+# A Retina window can cross the resize threshold by just a few pixels.
+[profile.dev.package.image]
+opt-level = 3
+
 [profile.release]
 # Optimize control-plane/IPC/handshake crates for binary size ("s") while keeping
 # hot media, codec, audio, and packet-crypto crates at full -O3 below.

@@ -1,22 +1,37 @@
+import "./live-model.css";
 import { type ComputerClient, HostRequestError, newCommandId } from "@ramulus/client";
-import type { CommandOf, ComputerLiveRunnerStatus, ComputerSession } from "@ramulus/core";
-import { useLayoutEffect, useRef, useState } from "react";
+import {
+  type CommandInput,
+  type CommandOf,
+  type ComputerLiveRunnerStatus,
+  type ComputerSession,
+  type ExecutorInfo,
+  unscopeIdentifier,
+} from "@ramulus/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useComputerDestStore } from "../destinations/computer/store.ts";
 import { formatUserError } from "../errors.ts";
-import { useConversation, useHostTree } from "../host.tsx";
+import { runCommand, useConversation, useHostTree } from "../host.tsx";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
+import { useHostPermissionPrefs } from "../model/host-permission-settings.ts";
 import type { ComputerLiveCapsuleSubmission } from "../platform.ts";
 import { useShell } from "../shell/context.ts";
+import { resolvePreferredModelConfig } from "../state/composer-memory.ts";
+import { resolvePermission } from "../state/permissions.ts";
 import { Disclosure } from "../ui/Disclosure.tsx";
+import { openAgentPicker } from "../workbench/AgentPicker.tsx";
 import { agentKey, computerKey } from "../workbench/keys.ts";
+import { ModelChip, type ModelChipProps } from "../workbench/ModelPicker.tsx";
 import { openComputerWizard } from "./ComputerWizard.tsx";
+import { hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
 
 type Delivery = ComputerLiveCapsuleSubmission["status"];
 type Draft = { text: string; source: "field" | "voice" | "capsule" };
 type Instruction = {
   draft: Draft;
-  at: number;
+  previousInput?: { turnId: string; order: number };
+  steering: boolean;
   sentBefore: number;
   submissionId?: string;
   commandId: string;
@@ -30,12 +45,22 @@ type TaskContext = {
   loop: ComputerLiveRunnerStatus | null;
   enabled: boolean;
   compact: boolean;
+  allowDirect: boolean;
   onStatus(status: ComputerLiveRunnerStatus): void;
 };
 
 /** Draft and receipt recovery stay in memory and belong to one Live run.
  * Never feed a dictated instruction to the remote keyboard. */
-export function useLiveTask({ session, hostName, computer, loop, enabled, compact, onStatus }: TaskContext) {
+export function useLiveTask({
+  session,
+  hostName,
+  computer,
+  loop,
+  enabled,
+  compact,
+  allowDirect,
+  onStatus,
+}: TaskContext) {
   const api = useShell();
   const t = useT();
   const id = session?.id;
@@ -50,13 +75,21 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
       loop?.state !== "error" &&
       loop?.state !== "connecting",
   );
-  const standard = loop?.effectiveProvider === "standard_agent";
+  const setup = session?.mode === "live" && !loop?.running;
+  const standard = setup || loop?.effectiveProvider === "standard_agent";
   const draft = useComputerDestStore((s) => (id ? s.liveDrafts[id] : undefined));
   const template = draft && draft.workspaceId === workspaceId ? draft : null;
   const [picked, setPicked] = useState<string | null>(null);
-  const [accepted, setAccepted] = useState<{ agentId: string; turnId?: string; at: number; sentBefore: number } | null>(
-    null,
-  );
+  useLayoutEffect(() => {
+    if (id) setPicked(null);
+  }, [id]);
+  const [accepted, setAccepted] = useState<{
+    agentId: string;
+    turnId?: string;
+    previousInput?: Instruction["previousInput"];
+    steering: boolean;
+    sentBefore: number;
+  } | null>(null);
   // Each edit gets a new identity, even if its text matches the previous request.
   // Consecutive microphone finals can arrive before React renders a new field.
   const inbox = useRef<Draft[]>([]);
@@ -70,9 +103,15 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
   const pickButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState<boolean | null>(null);
+  const permissionPrefs = useHostPermissionPrefs(workspaceId);
+  const [configuring, setConfiguring] = useState(false);
+  const changes = useRef(Promise.resolve());
   const [busy, setBusy] = useState(false);
   const current = useRef({ run, id });
   const pending = useRef<string | null>(null);
+  // Only consecutive finals from one uninterrupted mic session can follow
+  // an acknowledged voice command. Typed edits and receipt recovery stay manual.
+  const voiceChain = useRef<"sending" | "accepted" | null>(null);
   const retry = useRef<Instruction | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const agents = useHostTree((s) => (standard ? s.agents : null));
@@ -94,30 +133,54 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
         .filter(Boolean)
         .join(" · ")
     : loop?.model;
-  const ready =
-    active && (standard ? Boolean((agent || (!selected && template)) && !unavailable) : !!computer.sendLiveInstruction);
+  const recipientReady = Boolean(
+    (agent || (!selected && template)) && liveModelSelected(executorInfo, agent ? agent.model : template?.model),
+  );
+  const [directFor, setDirectFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!setup || !enabled || !id || recipientReady || !allowDirect) return;
+    const ac = new AbortController();
+    void hasLiveProvider(computer, ac.signal).then((ok) => {
+      if (!ac.signal.aborted) setDirectFor(ok ? id : null);
+    });
+    return () => ac.abort();
+  }, [setup, enabled, id, recipientReady, allowDirect, computer]);
+  const canStart = !configuring && (recipientReady || (allowDirect && directFor === id));
+  const ready = active && !configuring && (standard ? recipientReady : !!computer.sendLiveInstruction);
   const conversation = useConversation(accepted && standard && active ? accepted.agentId : null);
+  const turn = accepted?.turnId ? conversation?.turns.find((item) => item.id === accepted.turnId) : undefined;
+  // Host order is stable across clock skew and updates to an existing message.
+  // A steer shares its turn with the previous response. Without a native
+  // response ID, keep the progress label until that turn has settled.
+  const input = turn && conversation?.items.findLast((item) => item.kind === "user_message" && item.turnId === turn.id);
   const message =
-    accepted &&
-    conversation?.items.findLast(
-      (item) =>
-        item.kind === "agent_message" &&
-        !item.subagentId &&
-        item.createdAt >= accepted.at &&
-        (!accepted.turnId || item.turnId === accepted.turnId),
-    );
+    input?.kind === "user_message" &&
+    input.computerLiveInput &&
+    (!accepted?.steering || input.order > 0) &&
+    (accepted?.previousInput?.turnId !== input.turnId || input.order > accepted.previousInput.order) &&
+    (input.order === 0 || turn?.status === "completed")
+      ? conversation?.items.findLast(
+          (item) =>
+            item.kind === "agent_message" &&
+            !item.subagentId &&
+            item.turnId === input.turnId &&
+            item.order > input.order &&
+            (input.order === 0 || !item.streaming),
+        )
+      : undefined;
   const reply = message?.kind === "agent_message" ? message.text.trim().slice(-2000) : null;
   useLayoutEffect(() => {
     current.current = { run, id };
+    voiceChain.current = null;
     pending.current = null;
     retry.current = null;
-    setPicked(null);
     setAccepted(null);
     inbox.current = [];
     setDrafts([]);
     submissions.current.clear();
     setError("");
     setBusy(false);
+    setConfiguring(false);
     setOpen(null);
     return () => {
       current.current = { run: undefined, id: undefined };
@@ -143,7 +206,12 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
     retry.current = null;
   }
 
-  const submit = async (raw: string, source: Draft["source"], submissionId?: string): Promise<Delivery> => {
+  const submit = async (
+    raw: string,
+    source: Draft["source"],
+    submissionId?: string,
+    nextVoice?: Draft,
+  ): Promise<Delivery> => {
     const instruction = raw.trim();
     if (!instruction || !run || !id || current.current.run !== run || current.current.id !== id || !active)
       return "rejected";
@@ -151,7 +219,7 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
     if (
       (!ready && !(original?.command && api.host.recoverReceipt)) ||
       pending.current ||
-      (source === "voice" && (original || error || inbox.current.length))
+      (source === "voice" && (original || error || (inbox.current.length && !nextVoice)))
     ) {
       if (source === "voice") {
         replaceDrafts([...inbox.current.filter((item) => item.text.trim()), { text: instruction, source }]);
@@ -164,22 +232,26 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
       (original.draft.text.trim() !== instruction || (source === "capsule" && original.draft.source !== "capsule"))
     )
       return "rejected";
-    const draft = original?.draft ?? (source === "field" ? inbox.current[0] : { text: instruction, source });
+    const draft =
+      nextVoice ?? original?.draft ?? (source === "field" ? inbox.current[0] : { text: instruction, source });
     if (!draft) return "rejected";
     const commandId = original?.commandId ?? newCommandId();
     const attempt: Instruction = original ?? {
       draft,
       commandId,
-      at: Date.now(),
+      ...(input ? { previousInput: { turnId: input.turnId, order: input.order } } : {}),
       ...(submissionId ? { submissionId } : {}),
+      steering: agent?.state === "running" || agent?.state === "waiting",
       sentBefore: loop?.instructionsSent ?? 0,
     };
     pending.current = commandId;
+    voiceChain.current = standard && source === "voice" && !original ? "sending" : null;
     setBusy(true);
     setError("");
     const valid = () => current.current.run === run && current.current.id === id && pending.current === commandId;
     const retain = (status: "unknown" | "rejected", reason: string): Delivery => {
       if (!valid()) return "unknown";
+      voiceChain.current = null;
       if (status === "rejected" && original?.submissionId) {
         // The capsule restores its rejected draft. Keep a later Workbench
         // edit in place rather than offering two copies for submission.
@@ -226,9 +298,11 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
         const agentId = receipt.result?.agentId ?? (command.type === "agent.send" ? command.agentId : undefined);
         if (agentId) {
           const turnId = receipt.result?.turnId;
+          if (voiceChain.current === "sending") voiceChain.current = turnId ? "accepted" : null;
           setAccepted((previous) => ({
             agentId,
-            at: attempt.at,
+            previousInput: attempt.previousInput,
+            steering: attempt.steering || (!!turnId && previous?.turnId === turnId),
             sentBefore: attempt.sentBefore,
             ...(turnId
               ? { turnId }
@@ -265,6 +339,23 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
     }
   };
 
+  function continueVoice(listening: boolean) {
+    if (listening && ready && standard && open === null && !inbox.current.length && !error) {
+      setOpen(false);
+    }
+    if (!listening || !active || !standard || retry.current || error) {
+      voiceChain.current = null;
+      return;
+    }
+    const next = inbox.current[0];
+    if (pending.current || busy || !next || voiceChain.current !== "accepted") return;
+    if (!ready || next.source !== "voice" || agent?.id !== accepted?.agentId || !accepted?.turnId) {
+      voiceChain.current = null;
+      return;
+    }
+    void submit(next.text, "voice", undefined, next);
+  }
+
   function submitCapsule(raw: string, submissionId?: string) {
     if (submissionId) {
       if (submissions.current.has(submissionId)) return;
@@ -282,55 +373,134 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
     });
   }
 
+  function currentRun() {
+    return (
+      (setup || !!run) && current.current.run === run && current.current.id === id && !pending.current && !retry.current
+    );
+  }
+
   function selectAgent(anchor: HTMLElement) {
-    const available = workspaceId
-      ? (api.host.executorsForWorkspace?.(workspaceId) ?? api.host.getState().executors)
-      : [];
+    if (!workspaceId || !id || !currentRun()) return;
+    const available = (api.host.executorsForWorkspace?.(workspaceId) ?? api.host.getState().executors).filter(
+      (e) => e.capabilities.imageInput === true,
+    );
     const choices = (agents ?? []).filter(
       (a) =>
-        a.workspaceId === workspaceId &&
-        !a.archived &&
-        !a.nativeSubagent &&
-        available.some((exec) => exec.id === a.executor && exec.capabilities.imageInput === true),
+        a.workspaceId === workspaceId && !a.archived && !a.nativeSubagent && available.some((e) => e.id === a.executor),
     );
+    function select(selection: { agentId: string } | { liveDraft: CommandInput<"agent.create"> }) {
+      if (!currentRun() || !id || !workspaceId) return;
+      if (bound) {
+        // Rebinding a shared task requires fresh consent. Cancellation leaves the original intact.
+        openComputerWizard(api, {
+          liveSubMode: "act",
+          workspaceId,
+          ...selection,
+          hostKey: api.host.directory?.sourceForWorkspace(workspaceId)?.key ?? null,
+          isLiveEntryCurrent: currentRun,
+          onOpened: (next) => {
+            if (currentRun())
+              void computer
+                .stopLiveLoop?.(id)
+                .catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }));
+            api.openTab(computerKey(next.id), { dest: "workbench" });
+          },
+        });
+        return;
+      }
+      if ("liveDraft" in selection) useComputerDestStore.getState().setLiveDraft(id, selection.liveDraft);
+      setPicked("agentId" in selection ? selection.agentId : null);
+      setError("");
+    }
+    const create = (exec: ExecutorInfo) => {
+      const prefs = api.ui.getState().prefs.composer;
+      const { model, effort, fast } = resolvePreferredModelConfig({ prefs, exec, workspaceId });
+      const permissionMode = resolvePermission({
+        prefs: permissionPrefs,
+        surface: "workbench",
+        workspaceId: unscopeIdentifier(workspaceId),
+        executor: exec,
+      }).effective;
+      select({
+        liveDraft: {
+          workspaceId,
+          executor: exec.id,
+          model: exec.capabilities.modelCatalog ? null : model,
+          effort,
+          fast,
+          permissionMode,
+          text: "",
+          mentions: [],
+          parentId: null,
+          guidanceScenario: "computer_live",
+        },
+      });
+    };
+    const chooseExecutor = () =>
+      openAgentPicker(
+        api.overlays,
+        anchor,
+        {
+          // The prefiltered catalog belongs to this workspace. A live inventory
+          // subscription would replace it with text-only executors as well.
+          executors: available,
+          execId: !selected ? (template?.executor ?? null) : null,
+          allowReselect: true,
+          onPick: create,
+        },
+        { align: "start" },
+      );
+    if (!choices.length && available.length && !bound) return chooseExecutor();
     api.overlays.menu(
       anchor,
       [
-        ...choices.map((a) => ({
-          label: a.title,
-          checked: a.id === selected,
-          run: () => {
-            if (bound && id && workspaceId) {
-              // Rebinding a previously authorized task requires fresh consent.
-              // Leave the previous conversation untouched if the picker is cancelled.
-              openComputerWizard(api, {
-                liveSubMode: "guide",
-                workspaceId,
-                agentId: a.id,
-                hostKey: api.host.directory?.sourceForWorkspace(workspaceId)?.key ?? null,
-                onOpened: (next) => {
-                  if (current.current.run === run && current.current.id === id)
-                    void computer
-                      .stopLiveLoop?.(id)
-                      .catch((err) => api.overlays.toast(formatUserError(err, t), { kind: "err" }));
-                  api.openTab(computerKey(next.id), { dest: "workbench" });
-                },
-              });
-              return;
-            }
-            setPicked(a.id);
-            setError("");
-          },
-        })),
         {
           label: t("computer.copilot.newAgent"),
-          icon: "edit" as const,
-          run: () => api.actions.newAgent(workspaceId ?? null),
+          icon: "edit",
+          run: () => {
+            chooseExecutor();
+          },
         },
+        ...choices.map((a) => ({ label: a.title, checked: selected === a.id, run: () => select({ agentId: a.id }) })),
       ],
       { align: "start" },
     );
   }
+
+  const pickModel: ModelChipProps["onPick"] = (change) => {
+    if (!id || !currentRun() || !executorInfo) return;
+    if (!agent && template && !selected) {
+      const store = useComputerDestStore.getState();
+      const latest = store.liveDrafts[id];
+      if (latest?.workspaceId === workspaceId && latest?.executor === executorInfo.id)
+        store.setLiveDraft(id, { ...latest, ...change });
+      return;
+    }
+    if (!agent || agent.state !== "idle") return;
+    const requested = agent.id;
+    setConfiguring(true);
+    const applying = changes.current.then(async () => {
+      if (!currentRun()) return;
+      const latest = api.host
+        .getState()
+        .agents.find((a) => a.id === requested && a.workspaceId === workspaceId && !a.archived && !a.nativeSubagent);
+      if (!latest || latest.state !== "idle" || latest.executor !== executorInfo.id) return;
+      const outcome = await runCommand(api.host, "agent.configure", {
+        agentId: requested,
+        model: latest.model,
+        effort: latest.effort,
+        fast: latest.fast,
+        ...change,
+        permissionMode: latest.permissionMode,
+      });
+      if (currentRun() && outcome.error) api.overlays.toast(outcome.error, { kind: "err" });
+    });
+    changes.current = applying;
+    void applying.finally(() => {
+      if (changes.current === applying && currentRun()) setConfiguring(false);
+    });
+  };
+
   function toggle() {
     if (!expanded) requestAnimationFrame(() => field.current?.focus());
     setOpen(!expanded);
@@ -367,6 +537,59 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
     !(uncertain && !standard && drafts.length > 1);
   const discardLabel = [t("draft.discardSaved"), text].filter(Boolean).join(" · ");
   const sendLabel = checkOnly ? t("queue.checkReceipt") : uncertain ? t("common.retry") : t("common.send");
+  const modelPicker = (
+    <div className="comp-live-task-head comp-live-model" title={scope}>
+      {standard ? (
+        <>
+          <button
+            type="button"
+            ref={pickButton}
+            className="pill"
+            disabled={busy || uncertain || configuring || !workspaceId}
+            onClick={(e) => {
+              if (bound && recipientReady) api.openTab(agentKey(bound), { dest: "workbench" });
+              else selectAgent(e.currentTarget);
+            }}
+            title={agent?.title ?? scope}
+          >
+            <span className="ell">
+              {unavailable || missing
+                ? t("computer.liveTask.pick")
+                : agent?.title || executorInfo?.name || t("computer.liveTask.pick")}
+            </span>
+            <Icon name={bound && recipientReady ? "arrowDiag" : "down"} cls="xs" />
+          </button>
+          {executorInfo &&
+          !unavailable &&
+          workspaceId &&
+          executorInfo.capabilities.modelCatalog &&
+          (!agent || agent.state === "idle") ? (
+            <fieldset className="comp-live-model-picker" disabled={busy || uncertain || configuring}>
+              <ModelChip
+                key={agent?.id ?? executorInfo.id}
+                exec={executorInfo}
+                workspaceId={workspaceId}
+                initialView="browse"
+                compactLabel={recipientReady ? undefined : t("model.selectTitle")}
+                align="end"
+                modelId={agent ? agent.model : (template?.model ?? null)}
+                effort={agent ? agent.effort : (template?.effort ?? null)}
+                fast={Boolean(agent ? agent.fast : template?.fast)}
+                onPick={pickModel}
+              />
+            </fieldset>
+          ) : recipientReady ? (
+            <span className="ell">{model}</span>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <span className="ell">{scope}</span>
+          <span className="ell">{model}</span>
+        </>
+      )}
+    </div>
+  );
   const panel =
     expanded && loop?.running && enabled && !session?.preempted && loop.state !== "paused" ? (
       <form
@@ -377,37 +600,14 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
           if (canSend) void submit(text, "field");
         }}
       >
-        <div className="comp-live-task-head">
-          <span className="ell" title={scope}>
-            {scope}
-          </span>
-          {standard ? (
-            <button
-              type="button"
-              ref={pickButton}
-              className="pill"
-              disabled={busy || uncertain}
-              onClick={(e) => {
-                if (bound && !unavailable && !missing) api.openTab(agentKey(bound), { dest: "workbench" });
-                else selectAgent(e.currentTarget);
-              }}
-              title={agent?.title ?? model ?? undefined}
-            >
-              <span className="ell">
-                {unavailable || missing
-                  ? t("computer.liveTask.pick")
-                  : model || agent?.title || t("computer.liveTask.pick")}
-              </span>
-              <Icon name={bound && !unavailable && !missing ? "arrowDiag" : "down"} cls="xs" />
-            </button>
-          ) : (
-            <span className="ell">{model}</span>
-          )}
-        </div>
+        {modelPicker}
         <div className="comp-live-task-field">
           <input
             ref={field}
-            onFocus={() => setOpen(true)}
+            onFocus={() => {
+              setOpen(true);
+              if (ready && !busy && !uncertain) warmLiveAgent(api.host, session, loop, accepted?.agentId);
+            }}
             value={text}
             maxLength={4000}
             disabled={!active}
@@ -416,6 +616,7 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
             aria-label={t("computer.liveTask.placeholder")}
             onChange={(e) => {
               if (uncertain) return;
+              voiceChain.current = null;
               setOpen(true);
               const value = e.currentTarget.value;
               replaceDrafts(
@@ -524,7 +725,6 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
       ? { agentId: agent.id, turnId: accepted.turnId }
       : null;
   // Never attribute a pre-existing running Agent or an earlier send counter to this request.
-  const turn = accepted?.turnId ? conversation?.turns.find((item) => item.id === accepted.turnId) : undefined;
   const failed = turn?.status === "failed" || turn?.status === "interrupted";
   function progress() {
     if (busy) return t(uncertain ? "recovery.checking" : "live.sending");
@@ -544,13 +744,16 @@ export function useLiveTask({ session, hostName, computer, loop, enabled, compac
   const progressLabel = progress();
   return {
     ready,
-    canSelectAgent: active && standard && !ready,
+    canStart,
+    modelPicker,
+    canSelectAgent: active && standard && !ready && !configuring,
     standard,
     expanded,
     toggle,
     panel,
     submit,
     submitCapsule,
+    continueVoice,
     openTask,
     progressLabel,
     agentId: bound,

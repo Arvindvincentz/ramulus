@@ -1,5 +1,5 @@
 // First-time Consumer-Grade 4-Step Live Co-Presence Guided Setup Wizard (.dlg.wiz):
-// Step 1: How Live fits your day (Guide me on screen vs Co-pilot hands-on Act + voice barge-in)
+// Step 1: How Live fits your day (voice barge-in)
 // Step 2: Privacy Shield (permissions readiness, protected sensitive apps, Exclude+Mask vs Mask only)
 // Step 3: Live Engine — Play Now Without Keys (Standard mode ready hero + optional collapsed Realtime API upgrade)
 // Step 4: 3-Second Kill-Switch Rehearsal (interactive Esc x 2 + concise summary + Enable Live Co-Presence CTA)
@@ -10,7 +10,6 @@ import {
   type ComputerLiveCredentialsStatus,
   type ComputerLiveCredentialsUpdateRequest,
   type ComputerLiveRunnerProvider,
-  type ComputerLiveSubMode,
   type ComputerSettings,
   DEFAULT_COMPUTER_SETTINGS,
 } from "@ramulus/core";
@@ -106,7 +105,6 @@ export function ComputerLiveWizard({ close, settings, onConfirm }: ComputerLiveW
   const [highest, setHighest] = useState(0);
   const [status, setStatus] = useState<ComputerStatus | null>(null);
   const [credentials, setCredentials] = useState<ComputerLiveCredentialsStatus>(DEFAULT_CREDENTIALS_STATUS);
-  const [defaultSubMode, setDefaultSubMode] = useState<ComputerLiveSubMode>(baseLive.defaultSubMode ?? "guide");
   const [voiceBargeIn, setVoiceBargeIn] = useState<boolean>(baseLive.voiceBargeIn ?? true);
   const [blackoutMode, setBlackoutMode] = useState<Extract<ComputerBlackoutMode, "exclude_and_mask" | "mask_only">>(
     baseLive.blackoutMode === "mask_only" ? "mask_only" : "exclude_and_mask",
@@ -250,7 +248,7 @@ export function ComputerLiveWizard({ close, settings, onConfirm }: ComputerLiveW
           ...baseLive,
           enabled: true,
           blackoutMode,
-          defaultSubMode,
+          defaultSubMode: "act",
           voiceBargeIn,
           doubleEscEmergencyStop: true,
         },
@@ -275,28 +273,6 @@ export function ComputerLiveWizard({ close, settings, onConfirm }: ComputerLiveW
       {step === 0 ? (
         <WizardStep stepKey="workflow">
           <WizardHead title={t("computer.liveWizard.workflowHead")} sub={t("computer.liveWizard.workflowSub")} />
-
-          <WizardOptionGroup mode="radio" layout="grid" label={t("computer.settings.live.defaultSubMode")}>
-            <WizardOptionCard
-              mode="radio"
-              compact
-              icon="read"
-              title={t("computer.settings.live.subMode.guide")}
-              badge={t("computer.liveWizard.recommended")}
-              description={t("computer.settings.live.subMode.guideDesc")}
-              selected={defaultSubMode === "guide"}
-              onSelect={() => setDefaultSubMode("guide")}
-            />
-            <WizardOptionCard
-              mode="radio"
-              compact
-              icon="cursor"
-              title={t("computer.settings.live.subMode.act")}
-              description={t("computer.settings.live.subMode.actDesc")}
-              selected={defaultSubMode === "act"}
-              onSelect={() => setDefaultSubMode("act")}
-            />
-          </WizardOptionGroup>
 
           <WizardToggleList>
             <WizardToggleRow
@@ -515,10 +491,6 @@ export function ComputerLiveWizard({ close, settings, onConfirm }: ComputerLiveW
 
           <WizardFacts
             items={[
-              {
-                label: t("computer.settings.live.defaultSubMode"),
-                value: t(`computer.settings.live.subMode.${defaultSubMode}`),
-              },
               {
                 label: t("computer.settings.live.blackoutMode"),
                 value: t(`computer.settings.live.blackout.${blackoutMode}`),

@@ -145,6 +145,8 @@ On Relay, `setPublicDirect` and `setManagedTurn` represent separate per-view con
 
 When opening a Computer or Live session through the Host directory, the selected Host and any scoped workspace and Agent IDs must agree. The primary Host is the default only when none is specified. After re-pairing, obtain a fresh `computerForHost(key)` client and select the target again.
 
+When supported, `getAiVisionFrame` includes `captureMetrics`. Live status exposes the most recent measured pull in `lastCaptureMetrics`. Omitted measurements are unknown. A connected viewer alone cannot establish a cache hit.
+
 Live clients keep `sessionId` scoped to the owning Host and use the opaque `liveRunId` returned by `startLiveLoop`. Standard instructions use `agent.create` or `agent.send` with `computerSessionId` and `computerLiveRunId`. Realtime instructions use `sendLiveInstruction` with the original command ID on retries. Text and audio never fall back to a different Host. A missing run ID on an older Host leaves Live task submission unavailable. After a target change, reconnect with a fresh stream ticket. Audio uses the authenticated Computer control channel and closes on interruption of the connection.
 
 Pass the optional fourth argument `requestId` to `computer.emergencyStop` to correlate a response with one gesture. Use the owning Host client for a Host-wide stop. Older Hosts may return only a count, so keep the result unconfirmed. Retry a new stop gesture with a new identifier.

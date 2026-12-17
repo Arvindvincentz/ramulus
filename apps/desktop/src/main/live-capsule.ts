@@ -17,11 +17,12 @@ import capsuleCss from "./live-capsule.css?raw";
 import capsuleScript from "./live-capsule-renderer.js?raw";
 import { liveTarget } from "./live-stop.ts";
 
-export const LIVE_CAPSULE_WIDTH = 344;
-export const LIVE_CAPSULE_HEIGHT = 78;
+export const LIVE_CAPSULE_WIDTH = 268;
+export const LIVE_CAPSULE_HEIGHT = 58;
 // Includes the space between the menu and the composer.
-const CONTROLS_HEIGHT = 124;
+const CONTROLS_HEIGHT = 88;
 const CAPTION_HEIGHT = 36;
+const SECOND_LINE_HEIGHT = 18;
 export const LIVE_CAPSULE_PRELOAD_ARG = "--ramulus-live-capsule";
 export const LIVE_CAPSULE_WINDOW_TITLE = "Ramulus Live";
 export const LIVE_CAPSULE_PARTITION = "ramulus-live-capsule";
@@ -195,7 +196,8 @@ export function sanitizeLiveCapsuleStatePatch(raw: unknown): LiveCapsuleStatePat
     const trimmed = rec.transcript
       .replace(/[\r\n\t]+/g, " ")
       .trim()
-      .slice(0, 160);
+      .slice(-160)
+      .replace(/^[\uDC00-\uDFFF]/u, "");
     patch.transcript = trimmed || null;
   }
 
@@ -207,7 +209,7 @@ export function sanitizeLiveCapsuleStatePatch(raw: unknown): LiveCapsuleStatePat
   }
   if (rec.progressLabel === null) patch.progressLabel = null;
   else if (typeof rec.progressLabel === "string")
-    patch.progressLabel = rec.progressLabel.replace(/s+/g, " ").trim().slice(0, 100) || null;
+    patch.progressLabel = rec.progressLabel.replace(/\s+/g, " ").trim().slice(0, 100) || null;
 
   if (rec.providerLabel === null) {
     patch.providerLabel = null;
@@ -395,19 +397,14 @@ ${capsuleCss}</style>
 <body>
   <div id="shell" role="region" aria-label="${escapeHtmlAttr(copy.regionAria)}">
     <div class="glass caption" id="caption" data-visible="${!!initTranscript}" role="status">
-      <span class="ell" id="caption-text">${escapeHtmlText(initTranscript)}</span>
+      <span id="caption-text">${escapeHtmlText(initTranscript)}</span>
     </div>
     <div id="controls" class="glass" role="group" aria-label="${escapeHtmlAttr(copy.modeGroupAria)}" hidden>
-      <button type="button" class="mode-option" id="btn-mode-guide" aria-pressed="${initSubMode === "guide"}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m16 8-2.4 5.6L8 16l2.4-5.6z"/></svg>
-        <span id="label-guide" class="ell">${escapeHtmlText(copy.modeGuide)}</span>
-        <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
-      </button>
-      <button type="button" class="mode-option" id="btn-mode-act" aria-pressed="${initSubMode === "act"}">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5 20 11l-7 2.2L10.5 20z"/><path d="m13 13 6 6"/></svg>
-        <span id="label-act" class="ell">${escapeHtmlText(copy.modeAct)}</span>
-        <svg class="check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg>
-      </button>
+      <div class="dock-row">
+        <span id="target" class="ell"></span>
+        <button type="button" id="dock-top" aria-label="${escapeHtmlAttr(copy.dockTop)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h14M5 11l5-5 5 5M10 6v11"/></svg></button>
+        <button type="button" id="dock-bottom" aria-label="${escapeHtmlAttr(copy.dockBottom)}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17h14M5 9l5 5 5-5M10 14V3"/></svg></button>
+      </div>
       <button type="button" id="btn-handoff-bg" data-action="handoff-bg" aria-label="${escapeHtmlAttr(copy.handoffBgTitle)}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="13.5" height="10.5" rx="2.5"/><path d="M7.5 19h10.5a3 3 0 0 0 3-3V8.5"/></svg>
         <span class="ell" id="label-handoff">${escapeHtmlText(copy.handoffBg)}</span>
@@ -416,30 +413,29 @@ ${capsuleCss}</style>
     <div class="glass capsule">
       <span class="grip" aria-hidden="true"><i></i><i></i></span>
       <div class="composer">
-        <button id="btn-write" type="button" aria-label="${escapeHtmlAttr(initialPrompt)}">
+        <button id="btn-write" type="button" aria-label="${escapeHtmlAttr(initialPrompt)}" aria-controls="field" aria-expanded="false">
           <span class="ell" id="prompt">${escapeHtmlText(initialPrompt)}</span>
         </button>
-        <input id="field" type="text" maxlength="4000" autocomplete="off" spellcheck="false" aria-label="${escapeHtmlAttr(copy.instruction)}" />
-        <button type="button" class="icon" id="btn-send" aria-label="${escapeHtmlAttr(copy.send)}">
-          <svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
-        </button>
-        <button id="summary" type="button" aria-controls="controls" aria-expanded="false">
-          <span class="mode"><span class="dot" aria-hidden="true"></span><span id="mode">${escapeHtmlText(initSubMode === "guide" ? copy.modeGuide : copy.modeAct)}</span>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
-          </span>
-          <span class="ell" id="target">${escapeHtmlText(initStatusText)}</span>
-        </button>
+    <div class="editor">
+      <input id="field" type="text" maxlength="4000" autocomplete="off" spellcheck="false" aria-label="${escapeHtmlAttr(copy.instruction)}" />
+      <button type="button" class="icon" id="btn-send" aria-label="${escapeHtmlAttr(copy.send)}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
+      </button>
+    </div>
       </div>
+      <button id="summary" type="button" class="icon" aria-controls="controls" aria-expanded="false">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
+      </button>
+      <button type="button" class="icon" id="btn-mic" aria-pressed="${Boolean(initialSanitized.micOpen)}" aria-label="${escapeHtmlAttr(initialSanitized.micOpen ? copy.mute : copy.unmute)}">
+        <svg viewBox="0 0 24 24">
+          <g class="mic-off"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M9 22h6"/></g>
+        </svg>
+        <span id="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      </button>
       <div id="receipt" role="status">
         <b class="ell" id="receipt-label">${escapeHtmlText(initStatusText)}</b>
         <span class="ell" id="receipt-detail">${escapeHtmlText(initialSanitized.label || copy.stopCaption)}</span>
       </div>
-      <button type="button" class="icon" id="btn-mic" aria-pressed="${Boolean(initialSanitized.micOpen)}" aria-label="${escapeHtmlAttr(copy.microphone)}">
-        <svg viewBox="0 0 24 24">
-          <g class="mic-off"><path d="M3 3l18 18M9 5a3 3 0 016 0v5M9 9v2a3 3 0 004.9 2.3M5 10a7 7 0 0011.9 5M19 10c0 .7-.1 1.3-.3 2M12 17v4M8 21h8"/></g>
-        </svg>
-        <span id="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
-      </button>
       <button type="button" class="icon stop" id="btn-emergency-stop" data-action="emergency-stop" aria-label="${escapeHtmlAttr(copy.emergencyStopTitle)}">
         <svg viewBox="0 0 20 20"><rect x="5" y="5" width="10" height="10" rx="2.6" fill="currentColor" stroke="none"/></svg>
       </button>
@@ -464,6 +460,7 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
   let editing = false;
   let controlsOpen = false;
   let below = false;
+  let edge: "top" | "bottom" | null = null;
   let returnFocus: BrowserWindow | null = null;
   let pending:
     | (Omit<LiveCapsuleSubmission, "status"> & { settle: (status: LiveCapsuleSubmission["status"]) => void })
@@ -520,6 +517,7 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
   function finishEditing(restore = false) {
     if (!editing) return;
     editing = false;
+    if (wantsVisible && capsuleWin && !capsuleWin.isDestroyed()) positionWindow(capsuleWin);
     const previous = returnFocus;
     returnFocus = null;
     if (capsuleWin && !capsuleWin.isDestroyed?.()) {
@@ -610,6 +608,7 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
       returnFocus = previous && previous !== win ? previous : null;
     }
     editing = true;
+    positionWindow(win);
     win.setFocusable?.(true);
     win.focus?.();
     pushState();
@@ -628,10 +627,16 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
       if (!isTrustedCapsuleSender(e)) {
         throw new Error("untrusted sender");
       }
-      const rec = rawAction as { kind?: unknown; sessionId?: unknown; liveRunId?: unknown; open?: unknown } | null;
-      if (rec?.kind === "controls") {
+      const rec = rawAction as {
+        kind?: unknown;
+        sessionId?: unknown;
+        liveRunId?: unknown;
+        open?: unknown;
+        edge?: unknown;
+      } | null;
+      if (rec?.kind === "controls" || rec?.kind === "dock") {
         if (
-          typeof rec.open !== "boolean" ||
+          (rec.kind === "controls" && typeof rec.open !== "boolean") ||
           !state.sessionId ||
           rec.sessionId !== state.sessionId ||
           (rec.liveRunId ?? null) !== (state.liveRunId ?? null) ||
@@ -640,7 +645,14 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
           (state.status !== "guide" && state.status !== "act")
         )
           return false;
-        setControlsOpen(rec.open);
+        if (rec.kind === "dock") {
+          if (!controlsOpen || (rec.edge !== "top" && rec.edge !== "bottom")) return false;
+          edge = rec.edge;
+          manualPosition = false;
+          setControlsOpen(false);
+        } else {
+          setControlsOpen(rec.open === true);
+        }
         return true;
       }
       if (rec?.kind === "edit" || rec?.kind === "dismiss") {
@@ -699,10 +711,13 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
 
   function windowHeight() {
     const active = state.status === "guide" || state.status === "act";
+    const caption = active && (state.transcript || state.progressLabel);
+    const wrapped = caption && caption.length > 20;
     return (
       LIVE_CAPSULE_HEIGHT +
       (controlsOpen ? CONTROLS_HEIGHT : 0) +
-      (active && (state.transcript || state.progressLabel) ? CAPTION_HEIGHT : 0)
+      (caption ? CAPTION_HEIGHT : 0) +
+      (wrapped ? SECOND_LINE_HEIGHT : 0)
     );
   }
 
@@ -713,22 +728,33 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
     const height = windowHeight();
     const current = win.getBounds?.();
     if (newTarget) manualPosition = false;
-    else if (placed && current && (Math.abs(placed.x - current.x) > 1 || Math.abs(placed.y - current.y) > 1))
+    else if (placed && current && (Math.abs(placed.x - current.x) > 1 || Math.abs(placed.y - current.y) > 1)) {
       manualPosition = true;
+      edge = null;
+    }
     const auto = computeLiveCapsulePosition({ workArea, width, height, avoidBounds: state.avoidBounds ?? null });
     // Keep the composer (especially its Stop button) pinned in screen space.
     // If dragged to the top edge, reveal tools below it instead.
     let x = auto.x;
     let y = auto.y;
     const extra = height - LIVE_CAPSULE_HEIGHT;
-    if (!newTarget && current && (manualPosition || (placed && current.height !== height))) {
+    if (edge) {
+      const area = !newTarget && current ? (screen.getDisplayMatching?.(current)?.workArea ?? workArea) : workArea;
+      below = edge === "top";
+      x = Math.round(area.x + (area.width - width) / 2);
+      y = below ? area.y + 10 : Math.max(area.y, area.y + area.height - height - 22);
+    } else if (!newTarget && current && (manualPosition || (placed && current.height !== height))) {
       const area = screen.getDisplayMatching?.(current)?.workArea ?? workArea;
       const anchorY = current.y + (below ? 0 : current.height - LIVE_CAPSULE_HEIGHT);
-      below = extra > 0 && anchorY - extra < area.y && anchorY + height <= area.y + area.height;
+      // Pick a stable direction from the bar itself. A growing transcript
+      // must not flip the menu each time it wraps to another line.
+      const offset = anchorY + LIVE_CAPSULE_HEIGHT / 2 - (area.y + area.height / 2);
+      // Keep a narrow dead band around the centre to avoid chattering during a drag.
+      if (Math.abs(offset) > 8) below = offset < 0;
       x = Math.max(area.x, Math.min(current.x, area.x + area.width - width));
       y = Math.max(area.y, Math.min(anchorY - (below ? 0 : extra), area.y + area.height - height));
     } else {
-      below = extra > 0 && y - workArea.y < extra;
+      below = y + height / 2 < workArea.y + workArea.height / 2;
     }
     placed = { x, y, width, height };
     if (current && (current.width !== width || current.height !== height)) win.setBounds(placed, false);
@@ -781,6 +807,18 @@ export function createLiveCapsuleController(options: LiveCapsuleControllerOption
     capsuleWin = win;
     screen.on?.("display-metrics-changed", onDisplayChanged);
     screen.on?.("display-removed", onDisplayChanged);
+    // A drag may end without a transcript or a resize. Ignore echoes of
+    // our own moves and reflow around the composer on its actual display.
+    const onMoved = () => {
+      if (capsuleWin !== win || !wantsVisible || !placed || win.isDestroyed()) return;
+      const bounds = win.getBounds();
+      if (Math.abs(bounds.x - placed.x) <= 1 && Math.abs(bounds.y - placed.y) <= 1) return;
+      const previousDirection = below;
+      positionWindow(win);
+      if (previousDirection !== below) pushState();
+    };
+    if (process.platform === "linux") win.on?.("move", onMoved);
+    else win.on?.("moved", onMoved);
     win.on?.("blur", () => {
       if (capsuleWin !== win) return;
       setControlsOpen(false);

@@ -174,6 +174,12 @@ export class VoiceActivityDetector {
   readonly #sileroThreshold: number;
   readonly #minSpeechFrames: number;
   readonly #minSilenceMs: number;
+  #endpointHintMs: number | undefined;
+
+  /** A recognition hint applies only to the current stretch of speech. */
+  setEndpointHint(ms: number): void {
+    if (this.#inSpeech && Number.isFinite(ms)) this.#endpointHintMs = clamp(ms, 240, 1000);
+  }
   readonly #initialNoiseFloor: number;
   readonly #noiseFloorMultiplier: number;
   readonly #minNoiseFloor: number;
@@ -298,6 +304,7 @@ export class VoiceActivityDetector {
         this.#pendingSpeechMs += base.durationMs;
         if (this.#consecutiveSpeechFrames >= this.#minSpeechFrames) {
           this.#inSpeech = true;
+          this.#endpointHintMs = undefined;
           this.#silenceAccumMs = 0;
           this.#speechDurationMs = this.#pendingSpeechMs;
           this.#pendingSpeechMs = 0;
@@ -325,7 +332,7 @@ export class VoiceActivityDetector {
     } else {
       this.#silenceAccumMs += base.durationMs;
       this.#speechDurationMs += base.durationMs;
-      if (this.#silenceAccumMs >= this.#minSilenceMs) {
+      if (this.#silenceAccumMs >= (this.#endpointHintMs ?? this.#minSilenceMs)) {
         const spokenDuration = Math.max(0, Math.round(this.#speechDurationMs - this.#silenceAccumMs));
         const endedSilence = Math.round(this.#silenceAccumMs);
         this.#inSpeech = false;

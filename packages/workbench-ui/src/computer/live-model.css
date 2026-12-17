@@ -1,0 +1,30 @@
+.comp-live-model-picker {
+  display: flex;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.comp-live-model-picker .chip.model {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+  padding: 4px 8px;
+  color: var(--text);
+  background: var(--inset);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+}
+.comp-live-model-picker .mn {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (hover: hover) and (pointer: fine) {
+  .comp-live-model-picker .chip.model:hover {
+    background: var(--hover);
+  }
+}

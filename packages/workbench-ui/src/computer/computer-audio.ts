@@ -288,7 +288,7 @@ export function createComputerAudioPlayer(mode: "system" | "speech" = "system"):
 
       if (resynced) {
         clearScheduled();
-        nextPlayAt = now + TARGET_LEAD_SEC;
+        nextPlayAt = now + (mode === "speech" ? 0.012 : TARGET_LEAD_SEC);
       }
 
       const src = ac.createBufferSource();

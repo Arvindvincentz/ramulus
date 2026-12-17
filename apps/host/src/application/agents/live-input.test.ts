@@ -169,10 +169,9 @@ describe("Live input isolation", () => {
     expect(recorded.map((i) => i.computerLiveInput)).toEqual([true, true, true]);
   });
 
-  it("returns the exact active turn in a replayable Live steer receipt without changing normal steer receipts", async () => {
-    const { host, agentId, workspaceId, session } = await fixture();
-    const turn = host.runtime.startTurn(agentId, { text: "Begin", mentions: [] });
-    await expect.poll(() => session.sent.length).toBe(2);
+  async function liveCommandFixture() {
+    const setup = await fixture();
+    const { host, workspaceId, agentId } = setup;
     const screen = ComputerSession.parse({
       id: "screen",
       targetId: "window",
@@ -205,6 +204,7 @@ describe("Live input isolation", () => {
       updatedAt: 1,
     });
     vi.spyOn(host.computer, "getSession").mockReturnValue(screen);
+    vi.spyOn(host.computer, "beginStandardCorrection").mockReturnValue(new AbortController().signal);
     const capture = vi.spyOn(host.computer.liveRunner, "prepareAgentFrame").mockResolvedValue({
       frame: {
         frameBase64: image.toString("base64"),
@@ -218,6 +218,7 @@ describe("Live input isolation", () => {
       accepted: vi.fn(),
       failed: vi.fn(),
       responded: vi.fn(),
+      timing: vi.fn(),
     });
     const cmd: CommandOf<"agent.send"> = {
       type: "agent.send",
@@ -229,9 +230,287 @@ describe("Live input isolation", () => {
       computerSessionId: screen.id,
       computerLiveRunId: "run",
     };
+    return { ...setup, capture, cmd };
+  }
+
+  it.each(["old text", " "])(
+    "does not count the old message tail as a steer response (first delta %j)",
+    async (delta) => {
+      const { host, agentId, session, request } = await fixture();
+      const first = guard("original");
+      const second = guard("correction");
+      host.runtime.startTurn(agentId, request, { protectedInput: first });
+      await expect.poll(() => first.sent.mock.calls.length).toBe(1);
+      session.emit({ type: "text.delta", key: "old", delta });
+      await expect
+        .poll(() => host.repo.items(agentId).some((i) => i.kind === "agent_message" && i.text === delta))
+        .toBe(true);
+      await host.runtime.steer(agentId, { text: "Change", mentions: [] }, { protectedInput: second });
+      session.emit({ type: "text.delta", key: "old", delta: " tail" });
+      session.emit({ type: "text.done", key: "old", text: "old text tail" });
+      await expect
+        .poll(() => host.repo.items(agentId).some((i) => i.kind === "agent_message" && i.text === "old text tail"))
+        .toBe(true);
+      expect(second.responded).not.toHaveBeenCalled();
+      expect(first.responded).toHaveBeenCalledOnce();
+      session.emit({ type: "text.done", key: "corrected", text: "new text" });
+      await expect.poll(() => second.responded.mock.calls.length).toBe(1);
+    },
+  );
+
+  it("reports send, startup, and turn lifetime independently of native steer output", async () => {
+    const { host, agentId, session, request } = await fixture();
+    const timing = vi.fn();
+    host.runtime.startTurn(agentId, request, { protectedInput: { ...guard("Initial"), timing } });
+    await expect.poll(() => timing.mock.calls.some(([s]) => s === "nativeSend")).toBe(true);
+    session.emit({ type: "text.delta", key: "a", delta: " " });
+    session.emit({ type: "reasoning.delta", key: "r", delta: "internal" });
+    await host.runtime.steer(
+      agentId,
+      { text: "Now", mentions: [] },
+      { protectedInput: { ...guard("Correction"), timing } },
+    );
+    expect(timing.mock.calls.some(([s]) => s === "turnFirstText")).toBe(false);
+    session.emit({ type: "text.done", key: "a", text: "A" });
+    session.emit({ type: "text.done", key: "b", text: "B" });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    await expect.poll(() => host.repo.agent(agentId)?.state).toBe("idle");
+    expect(timing.mock.calls.map(([s]) => s).sort()).toEqual([
+      "attachmentResolve",
+      "attachmentResolve",
+      "nativeSend",
+      "nativeSteer",
+      "sessionReady",
+      "turnElapsed",
+      "turnFirstText",
+    ]);
+    expect(timing.mock.calls.every(([, v]) => Number.isFinite(v) && v >= 0)).toBe(true);
+  });
+
+  it("declines unavailable Live launches before capturing or saving an image", async () => {
+    const { host, cmd, agentId, capture } = await liveCommandFixture();
+    const original = host.executors.info.bind(host.executors);
+    const lookup = vi.spyOn(host.executors, "info").mockImplementation((key) => {
+      const info = original(key);
+      return info ? { ...info, readiness: { ...info.readiness, status: "probing" as const } } : null;
+    });
+    const save = vi.spyOn(host.attachments, "createAsync");
+    try {
+      const receipt = await executeCommand(host, cmd);
+      expect(receipt).toMatchObject({ status: "rejected", error: { code: "executor_not_ready" } });
+      expect(capture).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      expect(host.runtime.hasActiveTurn(agentId)).toBe(false);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  function hold() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  async function pendingGuide() {
+    const setup = await liveCommandFixture();
+    const { host, agentId, request } = setup;
+    const gate = hold();
+    const resolve = host.attachments.resolveWithExtractionForWorkspace.bind(host.attachments);
+    vi.spyOn(host.attachments, "resolveWithExtractionForWorkspace").mockImplementationOnce(async (...args) => {
+      await gate.promise;
+      return resolve(...args);
+    });
+    const original = { ...guard("Original"), guideRunId: "run" };
+    const turn = host.runtime.startTurn(agentId, request, { protectedInput: original });
+    return { ...setup, gate, original, turn };
+  }
+
+  it("sends one Guide prompt with two protected inputs if the correction is ready before dispatch", async () => {
+    const { host, agentId, gate, cmd, turn, capture, session, original } = await pendingGuide();
+    const pending = executeCommand(host, cmd);
+    try {
+      await expect.poll(() => capture.mock.calls.length, { timeout: 1000 }).toBe(1);
+      const receipt = await pending;
+      expect(receipt).toMatchObject({ status: "accepted", result: { agentId, turnId: turn.id } });
+      expect(await executeCommand(host, cmd)).toEqual(receipt);
+      expect(session.sent).toHaveLength(1);
+      expect(capture).toHaveBeenCalledOnce();
+      expect(original.sent).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+    }
+    await expect.poll(() => original.sent.mock.calls.length).toBe(1);
+    expect(session.steered).toHaveLength(0);
+    expect(session.sent).toHaveLength(2);
+    expect(session.sent[1]?.attachments).toHaveLength(2);
+    expect(session.sent[1]?.text).toMatch(
+      /Review the first chart[\s\S]+Original[\s\S]+Review this chart[\s\S]+Ramulus Live/,
+    );
+    const saved = host.repo.itemsForTurns(agentId, [turn.id], false).filter((i) => i.kind === "user_message");
+    expect(saved.map((i) => [i.text, i.computerLiveInput, i.attachments?.length])).toEqual([
+      ["Review the first chart", true, 1],
+      ["Review this chart", true, 1],
+    ]);
+    const second = await capture.mock.results[0]!.value;
+    expect(second.accepted).toHaveBeenCalledOnce();
+    session.emit({ type: "text.done", key: "answer", text: "corrected" });
+    await expect.poll(() => second.responded.mock.calls.length).toBe(1);
+    expect(original.responded).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the second Guide frame before the combined send and never sends a superseded original alone", async () => {
+    const { host, agentId, gate, cmd, capture, session, original } = await pendingGuide();
+    try {
+      const pending = executeCommand(host, cmd);
+      await expect.poll(() => capture.mock.calls.length, { timeout: 1000 }).toBe(1);
+      expect((await pending).status).toBe("accepted");
+      const second = await capture.mock.results[0]!.value;
+      second.assertCurrent.mockImplementation(() => {
+        throw new Error("retired");
+      });
+    } finally {
+      gate.resolve();
+    }
+    await expect.poll(() => host.repo.latestTurn(agentId)?.status).toBe("failed");
+    expect(session.sent).toHaveLength(1);
+    expect(original.failed).toHaveBeenCalledOnce();
+    expect((await capture.mock.results[0]!.value).failed).toHaveBeenCalledOnce();
+  });
+
+  it("uses native steering exactly once when dispatch wins the race with the Guide capture", async () => {
+    const { host, gate, cmd, capture, session, turn } = await pendingGuide();
+    const getFrame = capture.getMockImplementation()!;
+    const pixels = hold(),
+      ack = hold();
+    capture.mockImplementationOnce(async (...args) => {
+      await pixels.promise;
+      return getFrame(...args);
+    });
+    const send = vi.spyOn(session, "send").mockImplementationOnce(() => ack.promise);
+    const pending = executeCommand(host, cmd);
+    try {
+      await expect.poll(() => capture.mock.calls.length).toBe(1);
+      gate.resolve();
+      await expect.poll(() => send.mock.calls.length).toBe(1);
+      expect(send.mock.calls[0]?.[0].attachments).toHaveLength(1);
+      pixels.resolve();
+      await expect.poll(() => host.repo.receipt(cmd.commandId)?.error?.code).toBe("outcome_unknown");
+      expect(session.steered).toHaveLength(0);
+    } finally {
+      gate.resolve();
+      pixels.resolve();
+      ack.resolve();
+    }
+    expect(await pending).toMatchObject({ status: "accepted", result: { turnId: turn.id } });
+    expect(capture).toHaveBeenCalledOnce();
+    expect(session.steered).toHaveLength(1);
+  });
+
+  it("limits the initial Guide send to one update and steers a third instruction after admission", async () => {
+    const { host, gate, cmd, session, capture } = await pendingGuide();
+    const second = executeCommand(host, cmd);
+    let third: ReturnType<typeof executeCommand>;
+    try {
+      expect((await second).status).toBe("accepted");
+      third = executeCommand(host, { ...cmd, text: "Third", commandId: "live-third" });
+      await vi.waitFor(() => expect(host.computer.beginStandardCorrection).toHaveBeenCalledTimes(2));
+      expect(capture).toHaveBeenCalledOnce();
+    } finally {
+      gate.resolve();
+    }
+    expect((await third).status).toBe("accepted");
+    expect(session.sent[1]?.attachments).toHaveLength(2);
+    expect(session.sent[1]?.text).not.toContain("Third");
+    expect(session.steered).toHaveLength(1);
+    expect(session.steered[0]?.text).toContain("Third");
+    expect(capture).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an Act correction on native steering even before dispatch", async () => {
+    const { host, cmd, capture, session, gate } = await pendingGuide();
+    const current = host.computer.getSession("screen");
+    vi.mocked(host.computer.getSession).mockReturnValue({ ...current, liveSubMode: "act" });
+    const pending = executeCommand(host, cmd);
+    try {
+      await vi.waitFor(() => expect(host.computer.beginStandardCorrection).toHaveBeenCalledOnce());
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      gate.resolve();
+    }
+    expect((await pending).status).toBe("accepted");
+    expect(session.steered).toHaveLength(1);
+  });
+
+  it("keeps an early Live correction on the original turn until native admission and does not duplicate its frame", async () => {
+    const { host, agentId, session, request, capture, cmd } = await liveCommandFixture();
+    let admit!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      admit = resolve;
+    });
+    const send = vi.spyOn(session, "send").mockImplementationOnce(() => gate);
+    const turn = host.runtime.startTurn(agentId, request, { protectedInput: guard("Original") });
+    const pending = executeCommand(host, cmd);
+    const repeat = executeCommand(host, cmd);
+    try {
+      await expect.poll(() => send.mock.calls.length).toBe(1);
+      expect(capture).not.toHaveBeenCalled();
+      expect(session.steered).toHaveLength(0);
+    } finally {
+      admit();
+    }
+    const receipt = await pending;
+    expect(receipt).toMatchObject({ status: "accepted", result: { turnId: turn.id, agentId } });
+    expect(await repeat).toEqual(receipt);
+    expect(capture).toHaveBeenCalledOnce();
+    expect(session.steered).toHaveLength(1);
+  });
+
+  it("never lets an early correction move to another turn after cancellation", async () => {
+    const { host, agentId, request, capture, cmd, session } = await liveCommandFixture();
+    const turn = host.runtime.startTurn(agentId, request, { protectedInput: guard("Original") });
+    const pending = executeCommand(host, cmd);
+    await Promise.resolve();
+    await host.runtime.stop(agentId, turn.id);
+    await expect(pending).resolves.toMatchObject({ status: "rejected" });
+    expect(capture).not.toHaveBeenCalled();
+    expect(session.steered).toHaveLength(0);
+  });
+
+  it("abandons an early correction when sharing ends during startup", async () => {
+    const { host, agentId, session, request, capture, cmd } = await liveCommandFixture();
+    const stop = new AbortController();
+    vi.mocked(host.computer.beginStandardCorrection).mockReturnValue(stop.signal);
+    let admit!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      admit = resolve;
+    });
+    const send = vi.spyOn(session, "send").mockImplementationOnce(() => gate);
+    host.runtime.startTurn(agentId, request, { protectedInput: guard("Original") });
+    const pending = executeCommand(host, cmd);
+    try {
+      await expect.poll(() => send.mock.calls.length).toBe(1);
+      stop.abort();
+      await expect(pending).resolves.toMatchObject({ status: "rejected", error: { code: "live_input_cancelled" } });
+      expect(capture).not.toHaveBeenCalled();
+      expect(session.steered).toHaveLength(0);
+    } finally {
+      admit();
+    }
+  });
+
+  it("returns the exact active turn in a replayable Live steer receipt without changing normal steer receipts", async () => {
+    const { host, agentId, session, capture, cmd } = await liveCommandFixture();
+    const turn = host.runtime.startTurn(agentId, { text: "Begin", mentions: [] });
+    await expect.poll(() => session.sent.length).toBe(2);
     const live = await executeCommand(host, cmd);
     expect(live).toMatchObject({ status: "accepted", result: { agentId, turnId: turn.id } });
     expect(await executeCommand(host, cmd)).toEqual(live);
+    expect(host.computer.beginStandardCorrection).toHaveBeenCalledOnce();
+    const correction = vi.mocked(host.computer.beginStandardCorrection).mock.results[0]!.value;
+    expect((await capture.mock.results[0]!.value).accepted).toHaveBeenCalledExactlyOnceWith(correction);
     expect(capture).toHaveBeenCalledOnce();
     expect(session.steered).toHaveLength(1);
     expect(

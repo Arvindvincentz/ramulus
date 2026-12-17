@@ -592,8 +592,28 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
   // Pre-warm Host voice status so clicking Mic starts synchronously inside user activation (critical for Safari/iOS/remote).
   useEffect(() => {
     if (!prewarm || disabled) return;
-    prewarmVoiceHosts({ hostStore, workspaceId, hostId, hostKey });
-  }, [disabled, hostId, hostKey, hostStore, prewarm, workspaceId]);
+    const scope = { hostStore, workspaceId, hostId, hostKey };
+    if (!streaming || !computerSessionId) {
+      prewarmVoiceHosts(scope);
+      return;
+    }
+    // Prepare the selected local worker during confirmed Live sharing.
+    // No microphone, audio data or transcription request is involved.
+    let retired = false;
+    void resolveVoiceDictationPlan({
+      ...scope,
+      hasBrowserSpeech: Boolean(getBrowserSpeechRecognitionCtor(api.platform.kind)),
+    })
+      .then((plan) => {
+        if (!retired && plan.kind === "host_model" && plan.candidate.local && plan.status.incrementalDictation) {
+          return plan.candidate.client.prepareVoiceDictation?.();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      retired = true;
+    };
+  }, [disabled, hostId, hostKey, hostStore, prewarm, workspaceId, streaming, computerSessionId, api.platform.kind]);
 
   // Clean up on unmount.
   useEffect(() => {
@@ -866,7 +886,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
               const trailing = osSession.lastInterim.trim();
               osSession.lastInterim = "";
               setInterimText("");
-              if (trailing) {
+              if (trailing && !computerSessionIdRef.current) {
                 hadVoiceActivityRef.current = true;
                 onCommitRef.current(trailing, { engine: "os_dictation" });
               }
@@ -978,6 +998,10 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         return;
       }
 
+      if (streaming && computerSessionIdRef.current && plan.status.incrementalDictation) {
+        // Start the same worker used by incremental dictation during mic setup.
+        void plan.candidate.client.prepareVoiceDictation?.().catch(() => {});
+      }
       const modelLabel = shortModelName(plan.readiness.activeModel?.id);
       const language = plan.readiness.language || "auto";
       setTargetHostName(plan.candidate.label || null);
@@ -1112,7 +1136,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
                 stopMediaStream(stoppedStream);
                 if (mountedRef.current && sessionSeqRef.current === sessionId) {
                   const fallbackInterim = interimTextRef.current.trim();
-                  if (handle.finishing && !handle.committedAny && fallbackInterim) {
+                  if (!computerSessionIdRef.current && handle.finishing && !handle.committedAny && fallbackInterim) {
                     onCommitRef.current(fallbackInterim, {
                       text: fallbackInterim,
                       language: handle.language !== "auto" ? handle.language : null,
@@ -1189,7 +1213,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
                 try {
                   const inputRate = audioCtx.sampleRate || 48_000;
                   sourceNode = audioCtx.createMediaStreamSource(stream);
-                  procNode = audioCtx.createScriptProcessor(2048, 1, 1);
+                  procNode = audioCtx.createScriptProcessor(computerSessionIdRef.current ? 512 : 2048, 1, 1);
                   gainNode = audioCtx.createGain();
                   gainNode.gain.value = 0;
                   procNode.onaudioprocess = (ev) => {
@@ -1671,7 +1695,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         }
         if (!mountedRef.current || sessionSeqRef.current !== sessionId) return;
         const pendingInterim = interimTextRef.current.trim();
-        if (!handle.committedAny && pendingInterim) {
+        if (!computerSessionIdRef.current && !handle.committedAny && pendingInterim) {
           onCommitRef.current(pendingInterim, {
             text: pendingInterim,
             language: handle.language !== "auto" ? handle.language : null,
@@ -1769,7 +1793,7 @@ export function useVoiceDictation(options: VoiceDictationOptions): VoiceDictatio
         }
         const trailing = osSess.lastInterim.trim();
         osSess.lastInterim = "";
-        if (trailing) {
+        if (trailing && !computerSessionIdRef.current) {
           onCommitRef.current(trailing, { engine: "os_dictation" });
         }
       }

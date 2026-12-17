@@ -28,6 +28,7 @@ import { computerKey } from "../workbench/keys.ts";
 import { computerReadError, getComputerClientForHost } from "./host-helpers.ts";
 import { useLivePickerFocus } from "./live-entry.ts";
 import { liveStartOptions } from "./live-notes.ts";
+import { hasLiveProvider, liveModelSelected, warmLiveAgent } from "./live-warm.ts";
 
 export interface ComputerWizardProps {
   close(): void;
@@ -179,12 +180,13 @@ export function ComputerWizard({
   workspaceId,
   hostKey: requestedHostKey,
   paneId,
-  liveSubMode,
+  liveSubMode: initialLiveMode,
   agentId,
   liveDraft,
 }: ComputerWizardProps) {
   const api = useShell();
   const t = useT();
+  const liveSubMode = initialLiveMode;
   const hostKey = useMemo(
     () => requestedHostKey ?? (workspaceId ? api.host.directory?.sourceForWorkspace(workspaceId)?.key : undefined),
     [api.host, requestedHostKey, workspaceId],
@@ -567,6 +569,7 @@ export function ComputerWizard({
     if (!canStart || !selection || submitting.current) return;
     submitting.current = true;
     let enabledHere = false;
+    let allowDirect = false;
     const stillCurrent = () => {
       if (!mountedRef.current) return false;
       if (!isLiveEntryCurrent || isLiveEntryCurrent()) return true;
@@ -606,6 +609,7 @@ export function ComputerWizard({
         if (!stillCurrent()) return;
         const settings = await computer.getSettings();
         if (!stillCurrent()) return;
+        allowDirect = settings.live.allowRealtimeModelDirect;
         if (!settings.live.enabled) {
           if (isRemoteHost) {
             setError(t("computer.liveEntry.remoteDisabled"));
@@ -613,6 +617,7 @@ export function ComputerWizard({
           }
           const updated = await computer.updateSettings({ ...settings, live: { ...settings.live, enabled: true } });
           enabledHere = updated.live.enabled;
+          allowDirect = updated.live.allowRealtimeModelDirect;
           if (!stillCurrent()) return;
           if (!enabledHere) {
             setError(t("computer.liveEntry.remoteDisabled"));
@@ -634,6 +639,18 @@ export function ComputerWizard({
       if (onOpened) onOpened(session);
       else api.openTab(computerKey(session.id), { dest: "workbench", ...(paneId ? { paneId } : { beside: true }) });
       if (liveSubMode) {
+        const host = api.host.getState();
+        const agent = host.agents.find(
+          (a) => a.id === session.agentId && a.workspaceId === session.workspaceId && !a.archived && !a.nativeSubagent,
+        );
+        const recipient = agent ?? (!session.agentId ? liveDraft : undefined);
+        const executors = session.workspaceId
+          ? (api.host.executorsForWorkspace?.(session.workspaceId) ?? host.executors)
+          : host.executors;
+        const executor = executors.find((item) => item.id === recipient?.executor);
+        // Leave the viewer in preview when no model has been selected.
+        if (!liveModelSelected(executor, recipient?.model) && !(allowDirect && (await hasLiveProvider(computer))))
+          return;
         // Keep the selected session available for a retry if the engine
         // cannot start. The visible stage owns the single Desktop capsule.
         try {
@@ -643,6 +660,8 @@ export function ComputerWizard({
             : computer.startLiveLoop?.(session.id));
           if (!loop?.running || loop.state === "error") {
             api.overlays.toast(t("computer.wizard.liveStartFailed"), { kind: "err" });
+          } else {
+            warmLiveAgent(api.host, session, loop);
           }
         } catch (err) {
           api.overlays.toast(formatUserError(err, t), { kind: "err" });
@@ -892,7 +911,7 @@ export function ComputerWizard({
                       .filter(Boolean)
                       .join(" · ")}
                     badge={
-                      liveSubMode === "guide" && target.kind === "window"
+                      liveSubMode && target.kind === "window"
                         ? undefined
                         : t(
                             target.kind === "display"
@@ -949,7 +968,7 @@ export function ComputerWizard({
             : needsTargets
               ? t("computer.wizard.refreshTargets")
               : liveSubMode
-                ? t("computer.wizard.shareLive", { mode: t(`computer.liveBar.${liveSubMode}`) })
+                ? t("computer.wizard.shareLive")
                 : t("computer.wizard.startSession")
         }
         primaryArrow={step === 0 && !rechecking && !refreshingRuntime}

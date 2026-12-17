@@ -248,11 +248,11 @@ describe("Desktop Live shortcut", () => {
       expect(live.start).not.toHaveBeenCalled();
       await live.press();
       fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }, { timeout: 5000 }));
-      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      fireEvent.click(screen.getByRole("button", { name: "共享" }));
       await waitFor(() => expect(live.start).toHaveBeenCalledTimes(1));
       expect(live.start).toHaveBeenCalledWith(
         "win:101",
-        expect.objectContaining({ mode: "live", liveSubMode: "guide", workspaceId: "w-book" }),
+        expect.objectContaining({ mode: "live", liveSubMode: "act", workspaceId: "w-book" }),
       );
       expect(live.start.mock.calls[0]?.[1]?.agentId).toBeUndefined();
     } finally {
@@ -321,7 +321,7 @@ describe("Desktop Live shortcut", () => {
     }
   });
 
-  it("hands the visible conversation to the new Guide session without sending the typed draft", async () => {
+  it("hands the visible conversation to the new Live session without sending the typed draft", async () => {
     const client = createFixtureClient({ script: false, latencyMs: 0 });
     const command = vi.spyOn(client, "command");
     const live = setup(client);
@@ -343,7 +343,7 @@ describe("Desktop Live shortcut", () => {
       expect(title).toBeTruthy();
       expect(screen.getByRole("dialog").textContent).toContain(title);
       expect(live.start).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      fireEvent.click(screen.getByRole("button", { name: "共享" }));
       await waitFor(() => expect(live.start).toHaveBeenCalledOnce(), { timeout: 5000 });
       expect(live.start).toHaveBeenCalledWith(
         "win:101",
@@ -351,7 +351,7 @@ describe("Desktop Live shortcut", () => {
           agentId: "a-wiki",
           workspaceId: "w-main",
           mode: "live",
-          liveSubMode: "guide",
+          liveSubMode: "act",
         }),
       );
       expect(JSON.stringify([command.mock.calls, live.start.mock.calls, live.loop.mock.calls])).not.toContain(
@@ -378,7 +378,7 @@ describe("Desktop Live shortcut", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       await live.press();
       fireEvent.click(await screen.findByRole("radio", { name: /Ramulus Preview/ }, { timeout: 5000 }));
-      fireEvent.click(screen.getByRole("button", { name: "共享并开始引导" }));
+      fireEvent.click(screen.getByRole("button", { name: "共享" }));
       await waitFor(() => expect(live.start).toHaveBeenCalledTimes(1));
       expect(live.start).toHaveBeenCalledWith(
         "win:101",

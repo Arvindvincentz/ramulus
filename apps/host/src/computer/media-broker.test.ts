@@ -125,7 +125,7 @@ class FakeIpc extends EventEmitter {
     this.openCalls.push(params);
     return { streamId: "stream-1", width: 1280, height: 800, codec: "h264_annexb", geometryEpoch: 1 };
   }
-  async closeStream() {
+  async closeStream(_params: { streamId: string }) {
     return { closed: true };
   }
   async reconfigureStream(params: Record<string, unknown>) {
@@ -370,6 +370,69 @@ describe("Emergency stop media revocation", () => {
       expect(coordinator.getSessionStreamId(session.id)).toBeNull();
     },
   );
+
+  it.each(["direct", "viewer"])(
+    "keeps a %s stop unconfirmed while a native open or its late close is outstanding",
+    async (route) => {
+      const ctx = await directViewer();
+      const { ipc, broker, session, coordinator, actor } = ctx;
+      let open!: () => void;
+      const opening = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const original = ipc.openStream.bind(ipc);
+      const started = vi.spyOn(ipc, "openStream").mockImplementationOnce(async (params) => {
+        await opening;
+        return original(params);
+      });
+      let finish!: () => void;
+      const closing = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const close = vi.spyOn(ipc, "closeStream").mockImplementationOnce(async () => {
+        await closing;
+        return { closed: true };
+      });
+      const ticket =
+        route === "direct" ? broker.issueStreamTicketWithDirect(session.id, actor).catch((e) => e.code) : undefined;
+      if (!ticket) await (await listenForViewers(ctx))();
+      await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+      const stop = (key: string) => coordinator.emergencyStop(session.id, "test", actor, key);
+      try {
+        await expect(stop("opening")).resolves.toMatchObject({ state: "unconfirmed" });
+        expect(coordinator.getSession(session.id).state).toBe("stopped");
+        open();
+        await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+        expect(close.mock.calls[0]?.[0]).toEqual({ streamId: "stream-1" });
+        expect(coordinator.getSessionStreamId(session.id)).toBeNull();
+        expect(ipc.ticketRegisterCalls).toHaveLength(0);
+        await expect(stop("closing")).resolves.toMatchObject({ state: "unconfirmed" });
+        finish();
+        if (ticket) expect(await ticket).toBe("session_stopped");
+        await new Promise((resolve) => setImmediate(resolve));
+        await expect(stop("closed")).resolves.toMatchObject({ state: "stopped" });
+        expect(close).toHaveBeenCalledOnce();
+      } finally {
+        open();
+        finish();
+      }
+    },
+  );
+
+  it("retries only the unconfirmed native stream and preserves the original stop receipt", async () => {
+    const ctx = await directViewer();
+    const { broker, session, actor, coordinator, ipc } = ctx;
+    await broker.issueStreamTicketWithDirect(session.id, actor);
+    const close = vi.spyOn(ipc, "closeStream").mockResolvedValueOnce({ closed: false });
+    const stop = (key: string) => coordinator.emergencyStop(session.id, "test", actor, key);
+    await expect(stop("first")).resolves.toMatchObject({ state: "unconfirmed" });
+    await expect(stop("first")).resolves.toMatchObject({ state: "unconfirmed" });
+    expect(close).toHaveBeenCalledOnce();
+    await expect(stop("verify")).resolves.toMatchObject({ state: "stopped" });
+    expect(close.mock.calls.map(([input]) => input.streamId)).toEqual(["stream-1", "stream-1"]);
+    await expect(stop("again")).resolves.toMatchObject({ state: "stopped" });
+    expect(close).toHaveBeenCalledTimes(2);
+  });
 
   it("does not publish a ticket that finished registering after stop", async () => {
     const { ipc, broker, coordinator, session, actor } = await directViewer();

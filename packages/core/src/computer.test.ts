@@ -528,7 +528,7 @@ describe("computer input, CJK/IME, schemas, and 3-tier settings", () => {
     expect(defaults.cursor.captureExclusion).toBe(true);
     expect(defaults.live).toEqual({
       enabled: false,
-      defaultSubMode: "guide",
+      defaultSubMode: "act",
       clickPacing: "instant",
       globalEmergencyShortcut: "CommandOrControl+Shift+.",
       doubleEscEmergencyStop: true,
@@ -905,6 +905,15 @@ describe("computer dual-mode live contracts", () => {
 });
 
 describe("Live first-feedback coverage", () => {
+  it("keeps queue delay separate from tool service and accepts older snapshots", () => {
+    const schema = ComputerLiveRunnerStatus.pick({ timings: true });
+    const tool = { samples: 1, p50Ms: 3, p95Ms: 3 };
+    const readyToStart = { samples: 1, p50Ms: 600, p95Ms: 600 };
+    expect(schema.parse({ timings: { tool } })).toEqual({ timings: { tool } });
+    expect(schema.parse({ timings: { tool, readyToStart } })).toEqual({ timings: { tool, readyToStart } });
+    expect(schema.safeParse({ timings: { readyToStart: { ...readyToStart, p95Ms: -1 } } }).success).toBe(false);
+  });
+
   it("keeps legacy status valid and excludes correlation IDs from the public aggregate", () => {
     const schema = ComputerLiveRunnerStatus.pick({ feedbackCoverage: true });
     expect(schema.parse({})).toEqual({});

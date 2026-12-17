@@ -433,7 +433,14 @@ export function launchLocalMacApp(options: LaunchLocalRunnerOptions = {}): Launc
   const runOpen =
     options.execOpen ??
     ((args: readonly string[]) => {
-      execFileSync("/usr/bin/open", [...args], { stdio: "inherit" });
+      // The build command may use an external driver. A signed local app
+      // must run its own bundled helper, just like a Finder launch.
+      const env = { ...process.env };
+      delete env.RAMULUS_COMPUTER_BIN;
+      delete env.RAMULUS_COMPUTER_SOCKET;
+      delete env.RAMULUS_COMPUTER_MEDIA_SOCKET;
+      delete env.RAMULUS_COMPUTER_OWNER_PID;
+      execFileSync("/usr/bin/open", [...args], { stdio: "inherit", env });
     });
 
   log(`[launch-local] launching ${config.appPath} (home=${config.home}, port=${config.port}, name=${config.hostName})`);

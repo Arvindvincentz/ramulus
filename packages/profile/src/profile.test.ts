@@ -1466,7 +1466,8 @@ describe("portable package security & export/import round-trip", () => {
     ]);
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("Bound computer cs-live-1 [live] (Xcode)");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("ramulus-computer-live");
-    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("guide");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("`guide` only annotates");
+    expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("`act` allows requested actions");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("physical_preempt");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).toContain("stale_frame_nack");
     expect(liveScenarioEnabled.adoption.l0Bootstrap).not.toContain("**Browser & Computer");

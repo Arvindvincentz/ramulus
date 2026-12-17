@@ -29,15 +29,15 @@ Site decisions live in private per-profile files under `browser-permissions/`. F
 
 ### Desktop integration
 
-Desktop attempts to register `CommandOrControl+Shift+Space` for Live. If available, this shortcut opens the Guide target picker or focuses the active capsule's text field. The shortcut never selects a screen or starts the microphone. Capsule presentation uses an inactive window. Explicit text entry temporarily enables focus. Submission, dismissal, blur and stop relinquish it. Typed instructions and microphone actions go only to the owning Workbench renderer for the current run. The emergency shortcut remains independent.
+Desktop attempts to register `CommandOrControl+Shift+Space` for Live. If available, this shortcut opens the Live target picker or focuses the active capsule's text field. The shortcut never selects a screen or starts the microphone. Capsule presentation uses an inactive window. Explicit text entry temporarily enables focus. Submission, dismissal, blur and stop relinquish it. Typed instructions and microphone actions go only to the owning Workbench renderer for the current run. The emergency shortcut remains independent.
 
-During sharing, click the prompt to type or the microphone to speak. If the session needs an Agent, click **Choose an Agent** to return to the matching Workbench pane. The context line under the prompt shows the mode and shared window. Click it for Guide, Act or Move to Background. The menu opens above the capsule, or below it near the top edge of the screen. The prompt, window name and Stop button stay in place. While typing, press Esc to close the menu and return to your draft. A confirmed stop briefly shows the result. If confirmation is missing, the retry action stays available.
+macOS Desktop packages the pinned Sherpa and ONNX Runtime libraries alongside the voice bridge. The local packaging check loads the bridge with the signed executable before launch. Speech models remain in the managed voice directory.
 
-The capsule starts near the bottom of the display and tries to avoid a local shared window. Drag its grip to move it. The capsule and its menu follow the active palette and the light or dark **Translucency** setting. Their tint keeps controls legible over other windows. Zero translucency and Reduce Transparency use solid fills.
+The capsule keeps the input, target menu, microphone and Stop button on one line. The microphone becomes a waveform while listening. Click the prompt to type, press Enter to send or Esc to dismiss. Use the menu to check the shared target or move to the background. Typing keeps Stop in place. Captions follow the newest lines and an unconfirmed stop retains a retry action.
+
+The capsule starts near the bottom of the display and tries to avoid a local shared window. Use the two arrows in the target menu to dock it at the top or bottom of the current display. Tools and captions expand toward the center. Drag the grip for free placement. On release, the bar uses its position on that display to choose the expansion direction. New captions keep the bar anchored. The capsule and its menu follow the active palette and the light or dark **Translucency** setting. Their tint keeps controls legible over other windows. Zero translucency and Reduce Transparency use solid fills.
 
 Submitting text waits for a matching receipt from the owning Workbench. A newer edit survives an earlier acknowledgement. If delivery is uncertain, return to Workbench to check it. The draft and pending receipt belong to the current Live run.
-
-![Live capsule showing a shared sample window in Guide mode with the microphone muted](docs/live-capsule.png)
 
 The capsule stops only its displayed session. The separate global emergency shortcut stops all open sessions on the local Host, including background sessions. The main process dispatches both actions even if the Workbench cannot respond. It checks the current device grant for paired sessions and never redirects a failed stop to another Host.
 

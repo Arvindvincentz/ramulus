@@ -1589,7 +1589,7 @@ export const Composer = memo(function Composer(p: ComposerProps) {
           ...(liveDraft ? { liveDraft } : {}),
           ...(source?.key ? { hostKey: source.key } : {}),
           ...(p.paneId ? { paneId: p.paneId } : {}),
-          beside: !isMobile,
+          beside: false,
         });
       } catch (err) {
         if (mountedRef.current) api.overlays.toast(formatUserError(err, t), { kind: "err" });
@@ -1600,7 +1600,6 @@ export const Composer = memo(function Composer(p: ComposerProps) {
     },
     [
       api,
-      isMobile,
       liveOrigin,
       p.paneId,
       p.workspaceId,

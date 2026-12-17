@@ -1586,6 +1586,34 @@ fn jsonrpc_notify_bytes(notification: &RpcNotification) -> Vec<u8> {
     .unwrap_or_default()
 }
 
+// An opener cannot issue stream.close until its reply reaches the control
+// socket. Carry cleanup ownership through both queue backpressure and writes.
+struct ControlReply {
+    bytes: Vec<u8>,
+    pending_open: Option<(Arc<StreamEngine>, String)>,
+}
+
+impl From<Vec<u8>> for ControlReply {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            pending_open: None,
+        }
+    }
+}
+
+impl Drop for ControlReply {
+    fn drop(&mut self) {
+        if let Some((engine, stream_id)) = self.pending_open.take() {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    let _ = engine.close_stream(&stream_id).await;
+                });
+            }
+        }
+    }
+}
+
 /// Serve one full-duplex Control JSON-RPC 2.0 connection.
 /// `initial_prefix` may hold already-peeked/read bytes from protocol auto-detection.
 pub async fn serve_control_connection<S>(server: Arc<IpcV2Server>, stream: S, initial_prefix: Vec<u8>) -> Result<()>
@@ -1595,17 +1623,18 @@ where
     let (raw_reader, mut writer) = tokio::io::split(stream);
     let mut reader = tokio::io::AsyncReadExt::chain(std::io::Cursor::new(initial_prefix), raw_reader);
 
-    let (out_tx, mut out_rx) = mpsc::channel::<Vec<u8>>(256);
+    let (out_tx, mut out_rx) = mpsc::channel::<ControlReply>(256);
     let targets_subscribed = Arc::new(AtomicBool::new(false));
     let in_flight: Arc<Mutex<HashMap<String, (Value, tokio::task::AbortHandle)>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
     // Writer task: serializes outgoing responses & server notifications cleanly.
     let writer_task = tokio::spawn(async move {
-        while let Some(frame) = out_rx.recv().await {
-            if write_control_frame(&mut writer, &frame).await.is_err() {
+        while let Some(mut reply) = out_rx.recv().await {
+            if write_control_frame(&mut writer, &reply.bytes).await.is_err() {
                 break;
             }
+            reply.pending_open = None;
         }
     });
 
@@ -1621,7 +1650,7 @@ where
                         continue;
                     }
                     let bytes = jsonrpc_notify_bytes(&notif);
-                    if notify_out.send(bytes).await.is_err() {
+                    if notify_out.send(bytes.into()).await.is_err() {
                         break;
                     }
                 }
@@ -1636,14 +1665,17 @@ where
             Ok(v) => v,
             Err(err) => {
                 let _ = out_tx
-                    .send(jsonrpc_err_bytes(
-                        Value::Null,
-                        RpcError {
-                            code: -32700,
-                            message: format!("Parse error: {err}"),
-                            data: None,
-                        },
-                    ))
+                    .send(
+                        jsonrpc_err_bytes(
+                            Value::Null,
+                            RpcError {
+                                code: -32700,
+                                message: format!("Parse error: {err}"),
+                                data: None,
+                            },
+                        )
+                        .into(),
+                    )
                     .await;
                 continue;
             }
@@ -1660,14 +1692,17 @@ where
                 if let Some((orig_id, handle)) = in_flight.lock().await.remove(&key) {
                     handle.abort();
                     let _ = out_tx
-                        .send(jsonrpc_err_bytes(
-                            orig_id,
-                            RpcError {
-                                code: -32800,
-                                message: "Request cancelled".into(),
-                                data: None,
-                            },
-                        ))
+                        .send(
+                            jsonrpc_err_bytes(
+                                orig_id,
+                                RpcError {
+                                    code: -32800,
+                                    message: "Request cancelled".into(),
+                                    data: None,
+                                },
+                            )
+                            .into(),
+                        )
                         .await;
                 }
             }
@@ -1675,6 +1710,10 @@ where
         }
 
         let Some(req_id) = id else {
+            // A notification cannot receive or later close its new stream.
+            if method == "stream.open" {
+                continue;
+            }
             // One-way notification from client; enqueue ordered input synchronously
             // so wire arrival order is preserved even under pipelining.
             if server.try_enqueue_ordered_input(method, &params).is_some() {
@@ -1714,13 +1753,29 @@ where
                     Some(Err(err)) => Err(err),
                     None => srv.dispatch_rpc(&m, params, &flag).await,
                 };
-                let removed = map.lock().await.remove(&key_for_task);
-                if removed.is_some() {
-                    let bytes = match outcome {
+                // Arm the guard before yielding to a concurrent cancel/disconnect.
+                let pending_open = if m == "stream.open" {
+                    outcome
+                        .as_ref()
+                        .ok()
+                        .and_then(|v| v["streamId"].as_str())
+                        .map(|id| (Arc::clone(&srv.stream_engine), id.to_owned()))
+                } else {
+                    None
+                };
+                let reply = ControlReply {
+                    bytes: match outcome {
                         Ok(res) => jsonrpc_ok_bytes(id_for_task, res),
                         Err(err) => jsonrpc_err_bytes(id_for_task, err),
-                    };
-                    let _ = tx.send(bytes).await;
+                    },
+                    pending_open,
+                };
+                // Keep the request cancellable while the writer queue is full.
+                let permit = tx.reserve().await;
+                if map.lock().await.remove(&key_for_task).is_some() {
+                    if let Ok(permit) = permit {
+                        permit.send(reply);
+                    }
                 }
             });
             guard.insert(key, (req_id, handle.abort_handle()));
@@ -1880,11 +1935,31 @@ mod tests {
         }
     }
 
-    struct MockVideoSource;
+    #[derive(Default)]
+    struct MockVideoSource {
+        fail_stop: bool,
+        gate: Option<mpsc::UnboundedSender<PendingStart>>,
+        dropped: Option<oneshot::Sender<()>>,
+    }
+
+    impl Drop for MockVideoSource {
+        fn drop(&mut self) {
+            if let Some(done) = self.dropped.take() {
+                let _ = done.send(());
+            }
+        }
+    }
 
     #[async_trait]
     impl NativeVideoSource for MockVideoSource {
         async fn start(&mut self, _config: VideoSourceConfig) -> Result<()> {
+            if let Some(tx) = &self.gate {
+                let (release, wait) = oneshot::channel();
+                let (done, dropped) = oneshot::channel();
+                self.dropped = Some(done);
+                tx.send(PendingStart { release, dropped }).unwrap();
+                wait.await?;
+            }
             Ok(())
         }
         async fn reconfigure(&mut self, _config: VideoSourceConfig) -> Result<()> {
@@ -1924,6 +1999,9 @@ mod tests {
             5
         }
         async fn stop(&mut self) -> Result<()> {
+            if self.fail_stop {
+                bail!("injected stop failure");
+            }
             Ok(())
         }
     }
@@ -1933,8 +2011,179 @@ mod tests {
     #[async_trait]
     impl VideoSourceFactory for MockVideoFactory {
         async fn open_source(&self, _target_id: &str) -> Result<Box<dyn NativeVideoSource>> {
-            Ok(Box::new(MockVideoSource))
+            Ok(Box::new(MockVideoSource::default()))
         }
+    }
+
+    struct GatedFactory(mpsc::UnboundedSender<PendingStart>);
+
+    struct PendingStart {
+        release: oneshot::Sender<()>,
+        dropped: oneshot::Receiver<()>,
+    }
+
+    #[async_trait]
+    impl VideoSourceFactory for GatedFactory {
+        async fn open_source(&self, _target_id: &str) -> Result<Box<dyn NativeVideoSource>> {
+            Ok(Box::new(MockVideoSource {
+                gate: Some(self.0.clone()),
+                dropped: None,
+                fail_stop: false,
+            }))
+        }
+    }
+
+    fn gated_engine() -> (Arc<StreamEngine>, mpsc::UnboundedReceiver<PendingStart>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (StreamEngine::new(Arc::new(GatedFactory(tx))), rx)
+    }
+
+    fn control(engine: &Arc<StreamEngine>, capacity: usize) -> tokio::io::DuplexStream {
+        let server = IpcV2Server::new(
+            Arc::new(MockBackend {
+                epoch: Arc::new(std::sync::atomic::AtomicU32::new(5)),
+            }),
+            Arc::clone(engine),
+        );
+        let (client, control) = tokio::io::duplex(capacity);
+        tokio::spawn(serve_control_connection(server, control, Vec::new()));
+        client
+    }
+
+    async fn request(client: &mut tokio::io::DuplexStream, id: u64, method: &str, params: Value) {
+        let req = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        write_control_frame(client, &serde_json::to_vec(&req).unwrap())
+            .await
+            .unwrap();
+    }
+
+    async fn reply(client: &mut tokio::io::DuplexStream, id: u64) -> Value {
+        loop {
+            let bytes = read_control_frame(client).await.unwrap().unwrap();
+            let msg: Value = serde_json::from_slice(&bytes).unwrap();
+            if msg.get("id").is_some() {
+                assert_eq!(msg["id"], id);
+                return msg;
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stream_start_allows_control_cancel_disconnect_and_retry() {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let (engine, mut starts) = gated_engine();
+            let mut client = control(&engine, 8192);
+            let params = json!({"targetId":"window:1"});
+            request(&mut client, 1, "stream.open", params.clone()).await;
+            let pending = starts.recv().await.unwrap();
+
+            request(&mut client, 2, "daemon.hello", json!({})).await;
+            assert_eq!(reply(&mut client, 2).await["result"]["protocolVersion"], 2);
+            request(&mut client, 3, "targets.list", json!({})).await;
+            assert_eq!(reply(&mut client, 3).await["result"]["targets"][0]["id"], "window:1");
+            request(&mut client, 4, "media.session.revoke", json!({"sessionId":"s"})).await;
+            assert_eq!(reply(&mut client, 4).await["result"]["closedPeers"], 0);
+
+            write_control_frame(
+                &mut client,
+                br#"{"jsonrpc":"2.0","method":"$/cancel","params":{"id":1}}"#,
+            )
+            .await
+            .unwrap();
+            assert_eq!(reply(&mut client, 1).await["error"]["code"], -32800);
+            pending.dropped.await.unwrap();
+            assert!(pending.release.send(()).is_err());
+
+            request(&mut client, 5, "stream.open", params.clone()).await;
+            let retired = starts.recv().await.unwrap();
+            engine.close_all().await;
+            retired.dropped.await.unwrap();
+            assert!(retired.release.send(()).is_err());
+            assert!(reply(&mut client, 5).await.get("error").is_some());
+
+            request(&mut client, 6, "stream.open", params.clone()).await;
+            let interrupted = starts.recv().await.unwrap();
+            drop(client);
+            interrupted.dropped.await.unwrap();
+            assert!(interrupted.release.send(()).is_err());
+
+            let mut next = control(&engine, 8192);
+            request(&mut next, 1, "stream.open", params).await;
+            let active = starts.recv().await.unwrap();
+            active.release.send(()).unwrap();
+            let opened = reply(&mut next, 1).await;
+            let id = opened["result"]["streamId"].as_str().unwrap();
+            assert_eq!(engine.current_geometry_epoch(id).await, Some(5));
+            request(&mut next, 2, "stream.close", json!({"streamId":id})).await;
+            assert_eq!(reply(&mut next, 2).await["result"]["closed"], true);
+            active.dropped.await.unwrap();
+            assert_eq!(engine.current_geometry_epoch(id).await, None);
+        })
+        .await
+        .expect("control must progress with a blocked asynchronous start on one worker");
+    }
+
+    #[tokio::test]
+    async fn stream_start_closes_unclaimed_stream_when_reply_cannot_be_delivered() {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let (engine, mut starts) = gated_engine();
+            // Backpressure the writer inside the success reply, then lose the peer.
+            let mut client = control(&engine, 8);
+            request(&mut client, 1, "stream.open", json!({"targetId":"window:1"})).await;
+            let pending = starts.recv().await.unwrap();
+            pending.release.send(()).unwrap();
+            assert!(client.read_u32().await.unwrap() > 8);
+            drop(client);
+            pending.dropped.await.unwrap();
+        })
+        .await
+        .expect("undelivered stream ID must not leave an unowned source");
+    }
+
+    #[tokio::test]
+    async fn stream_start_failed_native_stop_does_not_confirm_closure() {
+        struct FailedStopFactory;
+
+        #[async_trait]
+        impl VideoSourceFactory for FailedStopFactory {
+            async fn open_source(&self, _target_id: &str) -> Result<Box<dyn NativeVideoSource>> {
+                Ok(Box::new(MockVideoSource {
+                    fail_stop: true,
+                    gate: None,
+                    dropped: None,
+                }))
+            }
+        }
+
+        let engine = StreamEngine::new(Arc::new(FailedStopFactory));
+        let params = serde_json::from_value(json!({"targetId":"window:1"})).unwrap();
+        let id = engine.open_stream(params).await.unwrap().stream_id;
+        assert!(!engine.close_stream(&id).await.unwrap());
+        assert_eq!(engine.current_geometry_epoch(&id).await, None);
+    }
+
+    #[tokio::test]
+    async fn stream_start_reopen_is_cancelled_when_the_last_stream_is_closed() {
+        tokio::time::timeout(Duration::from_secs(6), async {
+            let (engine, mut starts) = gated_engine();
+            engine.set_default_idle_encoder_release_s(1);
+            let mut client = control(&engine, 8192);
+            request(&mut client, 1, "stream.open", json!({"targetId":"window:1"})).await;
+            let first = starts.recv().await.unwrap();
+            first.release.send(()).unwrap();
+            let opened = reply(&mut client, 1).await;
+            let id = opened["result"]["streamId"].as_str().unwrap();
+            first.dropped.await.unwrap();
+            let _sub = engine.subscribe(id).await.unwrap();
+            let pending = starts.recv().await.unwrap();
+            request(&mut client, 2, "stream.close", json!({"streamId":id})).await;
+            assert_eq!(reply(&mut client, 2).await["result"]["closed"], false);
+            pending.dropped.await.unwrap();
+            assert!(pending.release.send(()).is_err());
+            assert_eq!(engine.current_geometry_epoch(id).await, None);
+        })
+        .await
+        .expect("close must cancel idle restart without waiting for a frame");
     }
 
     #[tokio::test]

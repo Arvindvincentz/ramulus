@@ -270,6 +270,10 @@ export class MediaBroker {
 
   private readonly tickets = new Map<string, StreamTicketEntry>();
   private readonly fanouts = new Map<string, SessionFanout>();
+  // A viewer can disappear while stream.open still has no stream ID. Keep
+  // tracking it through late disposal, even after removing the fanout.
+  private readonly openingStreams = new Set<SessionFanout>();
+  private readonly unconfirmedStreams = new Map<string, Set<string>>();
   private readonly directTickets = new Map<
     string,
     {
@@ -780,6 +784,7 @@ export class MediaBroker {
           }
         }
         if (ev.type === "computer.session.removed") {
+          this.unconfirmedStreams.delete(ev.sessionId);
           void this.closeSession(ev.sessionId);
         } else if (ev.type === "computer.session.upserted") {
           const fanout = this.fanouts.get(ev.session.id);
@@ -802,6 +807,26 @@ export class MediaBroker {
     }
   }
 
+  private async closeNativeStream(sessionId: string, streamId: string): Promise<boolean> {
+    const result = this.ipc.isConnected()
+      ? await this.ipc.closeStream({ streamId }, AbortSignal.timeout(1_500)).catch(() => null)
+      : null;
+    const closed =
+      !!result &&
+      typeof result === "object" &&
+      (("closed" in result && result.closed === true) || ("ok" in result && result.ok === true));
+    const unconfirmed = this.unconfirmedStreams.get(sessionId);
+    if (closed) {
+      unconfirmed?.delete(streamId);
+      if (!unconfirmed?.size) this.unconfirmedStreams.delete(sessionId);
+    } else if (!this.closed && this.coordinator.getSessionFast(sessionId)?.state === "stopped") {
+      const ids = unconfirmed ?? new Set<string>();
+      ids.add(streamId);
+      this.unconfirmedStreams.set(sessionId, ids);
+    }
+    return closed;
+  }
+
   /** Tears down all viewers, WebRTC peers, media pipes, and stream tickets for a closed session. */
   closeSession(sessionId: string, reason = "session_closed"): Promise<boolean> {
     // Disconnect synchronous Host paths first. Detaching the last Rust peer
@@ -810,6 +835,11 @@ export class MediaBroker {
     this.fanouts.delete(sessionId);
     fanout?.stopLiveStatus?.();
     const checks: Promise<boolean>[] = [];
+    // Never make the stop wait for native startup. A new stop request can
+    // confirm once an abandoned open has returned and its stream is closed.
+    if ([...this.openingStreams].some((pending) => pending.sessionId === sessionId))
+      checks.push(Promise.resolve(false));
+    for (const id of this.unconfirmedStreams.get(sessionId) ?? []) checks.push(this.closeNativeStream(sessionId, id));
     const native = this.ipc.helloInfo()?.capabilities?.media;
     let nativeAccess = reason === "emergency_stop" && Boolean(native?.directWs || native?.rustWebrtc);
     for (const [id, entry] of this.directTicketActors) {
@@ -873,20 +903,7 @@ export class MediaBroker {
           checks.push(Promise.resolve(false));
         }
       }
-      if (streamId) {
-        checks.push(
-          this.ipc.isConnected()
-            ? this.ipc
-                .closeStream({ streamId }, AbortSignal.timeout(1_500))
-                .then(
-                  (r) =>
-                    !!r &&
-                    typeof r === "object" &&
-                    (("closed" in r && r.closed === true) || ("ok" in r && r.ok === true)),
-                )
-            : Promise.resolve(false),
-        );
-      }
+      if (streamId) checks.push(this.closeNativeStream(sessionId, streamId));
     }
     return Promise.allSettled(checks).then((rows) => rows.every((r) => r.status === "fulfilled" && r.value));
   }
@@ -1544,6 +1561,7 @@ export class MediaBroker {
         liveSession.target.pixelScale,
       );
       const needsH264 = Boolean(options?.forceH264) || this.fanoutNeedsH264(fanout);
+      this.openingStreams.add(fanout);
       const opened = await this.ipc.openStream(
         {
           targetId: liveSession.targetId,
@@ -1558,7 +1576,7 @@ export class MediaBroker {
         options?.signal,
       );
       if (this.fanouts.get(sessionId) !== fanout || liveSession.targetId !== fanout.targetId) {
-        void this.ipc.closeStream({ streamId: opened.streamId }).catch(() => {});
+        await this.closeNativeStream(sessionId, opened.streamId);
         throw new ComputerError(409, "live_target_changed", "The shared target changed during stream setup.");
       }
       fanout.streamId = opened.streamId;
@@ -1577,6 +1595,7 @@ export class MediaBroker {
     try {
       await openPromise;
     } finally {
+      this.openingStreams.delete(fanout);
       if (fanout.opening === openPromise) fanout.opening = null;
     }
     if (!fanout.streamId) {
@@ -2445,6 +2464,7 @@ export class MediaBroker {
         liveSession.target.pixelScale,
       );
       const needsH264 = this.fanoutNeedsH264(fanout);
+      this.openingStreams.add(fanout);
       const opened = await this.ipc.openStream({
         targetId: liveSession.targetId,
         codec: needsH264 ? "h264" : settings.streaming.encoderPreference,
@@ -2454,8 +2474,13 @@ export class MediaBroker {
         chromaMode: settings.streaming.sharpTextMode ? "444" : "420",
         audioEnabled: allRelayLite ? false : settings.streaming.audioEnabled,
       });
-      if (fanout.subscribers.size === 0 || this.closed) {
-        void this.ipc.closeStream({ streamId: opened.streamId }).catch(() => {});
+      if (
+        fanout.subscribers.size === 0 ||
+        this.closed ||
+        this.fanouts.get(fanout.sessionId) !== fanout ||
+        liveSession.targetId !== fanout.targetId
+      ) {
+        await this.closeNativeStream(fanout.sessionId, opened.streamId);
         return;
       }
       fanout.streamId = opened.streamId;
@@ -2480,6 +2505,7 @@ export class MediaBroker {
         }
       })
       .finally(() => {
+        this.openingStreams.delete(fanout);
         fanout.opening = null;
       });
   }
@@ -2547,6 +2573,7 @@ export class MediaBroker {
     this.ipc.off("media.direct.state", this.onRustDirectState);
     this.ipc.off("media.direct.control", this.onRustDirectControl);
     this.ipc.off("media.direct.pose", this.onRustDirectPose);
+    this.unconfirmedStreams.clear();
     this.ipc.off("disconnected", this.onIpcDisconnected);
     this.unsubscribeRepo?.();
     this.directTickets.clear();

@@ -110,7 +110,7 @@ export function openLiveEntry(api: ShellApi, entry: LiveEntry) {
     const key = computerKey(session.id);
     api.openTab(key, {
       dest: "workbench",
-      beside: entry.beside === false ? false : paneId ? { paneId } : true,
+      beside: entry.beside ? (paneId ? { paneId } : true) : false,
     });
     // The selected tab can be in a different pane. Move keyboard focus
     // with it, without opening a soft keyboard or taking focus from a user.
@@ -187,7 +187,7 @@ export function openLiveEntry(api: ShellApi, entry: LiveEntry) {
     if (!isCurrent()) return lost();
     openComputerWizard(api, {
       workspaceId: id,
-      liveSubMode: "guide",
+      liveSubMode: "act",
       isLiveEntryCurrent: isCurrent,
       hostKey: key,
       ...(agentId ? { agentId } : {}),

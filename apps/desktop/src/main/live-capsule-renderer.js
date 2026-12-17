@@ -77,7 +77,6 @@ function mountLiveCapsule(copy, initial, material) {
               : unavailable
                 ? c.chooseAgent
                 : field.value || c.instruction;
-    const mode = act ? c.modeAct : c.modeGuide;
     const status = state.providerLabel || (act ? c.statusAct : c.statusGuide);
     const transcript = state.transcript || state.progressLabel || "";
     root.lang = state.locale;
@@ -90,7 +89,9 @@ function mountLiveCapsule(copy, initial, material) {
     root.style.setProperty("--level", String(state.micOpen ? state.voiceLevel : 0));
     get("shell").setAttribute("aria-label", c.regionAria);
     setText("target", target);
-    setText("mode", mode);
+    label(get("dock-top"), c.dockTop);
+    label(get("dock-bottom"), c.dockBottom);
+    root.dataset.listening = String(!!state.micOpen && !locked);
     setText(
       "receipt-label",
       state.status === "stopped"
@@ -100,7 +101,8 @@ function mountLiveCapsule(copy, initial, material) {
           : c.statusUnconfirmed,
     );
     setText("receipt-detail", target);
-    setText("prompt", prompt);
+    setText("prompt", editing && !pending ? c.instruction : prompt);
+    write.setAttribute("aria-expanded", String(editing));
     get("caption").dataset.visible = String(!locked && !!transcript);
     setText("caption-text", transcript);
     get("caption").title = transcript;
@@ -113,22 +115,15 @@ function mountLiveCapsule(copy, initial, material) {
     label(send, pending ? c.sending : c.send);
     mic.disabled = locked || !state.canTalk;
     mic.setAttribute("aria-pressed", String(!!state.micOpen));
-    label(mic, c.microphone);
+    label(mic, state.micOpen ? c.mute : c.unmute);
     stop.disabled = state.status === "stopping" || state.status === "stopped";
     label(stop, state.status === "unconfirmed" ? c.retryStop : c.emergencyStopTitle);
     stop.dataset.retry = c.retryAction;
     summary.setAttribute("aria-expanded", String(expanded));
     summary.disabled = locked;
-    label(summary, [target, mode, status].join(" · "));
+    label(summary, [...new Set([target, status])].join(" · "));
     controls.hidden = !expanded;
-    controls.setAttribute("aria-label", c.modeGroupAria);
-    for (const sub of ["guide", "act"]) {
-      const button = get(`btn-mode-${sub}`);
-      button.disabled = locked;
-      button.setAttribute("aria-pressed", String(sub === state.subMode));
-      button.title = sub === "guide" ? c.switchToGuideTitle : c.switchToActTitle;
-      setText(`label-${sub}`, sub === "guide" ? c.modeGuide : c.modeAct);
-    }
+    controls.setAttribute("aria-label", c.regionAria);
     setText("label-handoff", c.handoffBg);
     label(get("btn-handoff-bg"), c.handoffBgTitle);
     get("btn-handoff-bg").disabled = locked;
@@ -172,7 +167,7 @@ function mountLiveCapsule(copy, initial, material) {
     root.dataset.below = String(Boolean(payload.below));
     render();
     if (expanded && !wasExpanded && focusSelected) {
-      get(`btn-mode-${state.subMode}`).focus({ preventScroll: true });
+      get("btn-handoff-bg").focus({ preventScroll: true });
       focusSelected = false;
     }
     // A level, palette or caption update must never move the caret or interrupt an IME.
@@ -227,6 +222,7 @@ function mountLiveCapsule(copy, initial, material) {
     else if (editing) void dispatch("dismiss");
   });
   write.addEventListener("click", () => {
+    if (editing) return void dispatch("dismiss");
     if (result === "unknown" || !state.canSubmit) void dispatch("open-task");
     else {
       result = null;
@@ -236,6 +232,8 @@ function mountLiveCapsule(copy, initial, material) {
   send.addEventListener("click", () => void submit());
   mic.addEventListener("click", () => void dispatch("microphone"));
   stop.addEventListener("click", () => void dispatch("emergency-stop"));
+  for (const edge of ["top", "bottom"])
+    get(`dock-${edge}`).addEventListener("click", () => void dispatch("dock", { edge }));
   summary.addEventListener("click", (e) => setOpen(!expanded, e.detail === 0));
   summary.addEventListener("keydown", (e) => {
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
@@ -259,12 +257,6 @@ function mountLiveCapsule(copy, initial, material) {
   document.addEventListener("click", (e) => {
     if (expanded && !controls.contains(e.target) && !e.target.closest("button")) setOpen(false);
   });
-  for (const sub of ["guide", "act"]) {
-    get(`btn-mode-${sub}`).addEventListener("click", (e) => {
-      if (state.subMode === sub) setOpen(false, e.detail === 0);
-      else void dispatch("toggle-submode", { targetSubMode: sub });
-    });
-  }
   get("btn-handoff-bg").addEventListener("click", () => void dispatch("handoff-bg"));
   applyMaterial(material);
   render();

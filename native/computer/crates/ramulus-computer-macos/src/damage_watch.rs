@@ -124,8 +124,13 @@ pub(crate) fn register_external_stream(
     signal: Arc<DamageSignal>,
     snapshot_digest: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
 ) {
-    stop_watcher_for_display(display_id);
     let mut watchers = watchers();
+    // The stream worker already retired the old watcher before starting SCK.
+    // A racing arm may have opened one since. Let the existing idle reaper
+    // stop it rather than waiting for a synchronous native callback here.
+    if let Some((_, watcher)) = watchers.running.iter().find(|(id, _)| *id == display_id) {
+        watcher.signal.fail();
+    }
     watchers.external.retain(|w| !Arc::ptr_eq(&w.signal, &signal));
     watchers.external.push(ExternalWatcher {
         display_id,

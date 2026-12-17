@@ -1364,7 +1364,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.liveEntry.start": "Live starten",
   "computer.liveEntry.resume": "Zurück zu Live",
   "computer.liveEntry.choose": "Live-Sitzung wählen",
-  "computer.liveEntry.hint": "Ein Fenster im Anleitungsmodus teilen",
+  "computer.liveEntry.hint": "Fenster und Modus auswählen",
   "composer.stop": "Aktuellen Durchgang stoppen",
   "composer.imageUnsupported": "Dieser Agent unterstützt keine Bildanhänge",
   "composer.dropHint": "Ablegen, um an die Nachricht anzuhängen",
@@ -4631,7 +4631,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.wizard.displayNumber": "Bildschirm {id}",
   "computer.wizard.fgOnly": "Nur im Vordergrund",
   "computer.wizard.currentSpace": "Aktueller Space",
-  "computer.wizard.shareLive": "Teilen · {mode}",
+  "computer.wizard.shareLive": "Teilen",
   "computer.wizard.liveGuideHint":
     "Im Echtzeitmodus sieht das Modell die Ansicht, im Standardmodus ein Bild pro Frage. Der Agent zeigt, du steuerst.",
   "computer.wizard.liveActHint":
@@ -12520,8 +12520,7 @@ export const de: Record<keyof typeof zhCN, string> = {
   "computer.livePrefs.slow": "Langsam",
   "computer.livePrefs.normal": "Normal",
   "computer.livePrefs.fast": "Schnell",
-  "computer.liveTask.switch":
-    "{target} auf {host} im Führungsmodus teilen? Die bisherige Freigabe endet. Der Chat bleibt offen.",
+  "computer.liveTask.switch": "{target} auf {host} teilen? Die bisherige Freigabe endet. Der Chat bleibt offen.",
   "computer.liveTask.deliveryFailed": "Übermittlung fehlgeschlagen. Chat prüfen.",
   "computer.liveTask.submitted": "Warten auf den Agenten…",
   "computer.liveTask.continue":

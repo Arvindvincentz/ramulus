@@ -1223,6 +1223,7 @@ export class PersistentIpcClient extends EventEmitter<PersistentIpcEvents> {
       mimeType?: string;
       width: number;
       height: number;
+      captureMetrics?: unknown;
       anchor: Omit<ComputerFrameAnchor, "displayId"> & { displayId?: number | null };
     }>("ai.vision.frame", params, signal);
     return { ...frame, anchor: { ...frame.anchor, displayId: frame.anchor.displayId ?? null } };
