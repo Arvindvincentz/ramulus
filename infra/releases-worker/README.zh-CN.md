@@ -18,6 +18,8 @@
 
 ## Nightly
 
+官网只将 `ramulus.dev/nightly` 和 `ramulus.dev/nightly/` 两个路径重定向到 Nightly 下载页。其余路径仍由原官网 Worker 处理。
+
 下载和 Web 服务都只读访问 [Nightly 发行仓库](https://github.com/ramulus-ai/nightly)。只在该仓库启用 Nightly 分发，无需 R2 或新的 Cloudflare 写入密钥。发布任务向草稿上传文件，读回核验 SHA-256，公开不可变预发行，再按文件版本有条件地更新主分支的 `nightly/index.json`。标签指向发行仓库，源码提交记录在清单与发行说明中。
 
 - `/nightly/` 提供中英文下载页。`manifest.json` 和三个更新源只读取当前已核验的版本。

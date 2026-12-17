@@ -8,9 +8,9 @@ export function githubDownloads(transport = fetch) {
     if (key === indexKey) {
       // Bound staleness of the mutable raw-file URL across GitHub edge caches.
       const url = `https://raw.githubusercontent.com/${repo}/main/${indexKey}?slot=${Math.floor(Date.now() / 15000)}`;
-      const res = await transport(url, { redirect: "error", cache: "no-store" });
+      const res = await transport(url, { redirect: "manual", cache: "no-store" });
       if (res.status === 404) return null;
-      if (!res.ok) throw Error("Nightly index unavailable");
+      if (res.status !== 200) throw Error("Nightly index unavailable");
       return res;
     }
     const [, , version, name] = key.split("/");

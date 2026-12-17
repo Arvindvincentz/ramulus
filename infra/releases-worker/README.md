@@ -18,6 +18,8 @@ Lightweight edge router serving Ramulus's canonical release manifest and stable 
 
 ## Nightly
 
+The two exact website paths `ramulus.dev/nightly` and `ramulus.dev/nightly/` redirect to the Nightly download page. Other website routes stay on the existing site Worker.
+
 Both Workers read the [Nightly distribution repository](https://github.com/ramulus-ai/nightly) without credentials. No R2 or additional Cloudflare write token is required. The publisher reads back each draft asset and checks SHA-256 before publishing an immutable prerelease. It then updates `nightly/index.json` on main using the previous blob SHA as a precondition. The tag belongs to the distribution repository. The manifest and release notes identify the source revision.
 
 - `/nightly/` serves the bilingual download page. The manifest and three update feeds resolve to the current verified build.

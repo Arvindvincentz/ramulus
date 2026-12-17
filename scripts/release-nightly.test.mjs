@@ -741,3 +741,22 @@ test("Nightly download proxy rejects foreign redirect targets and ignored ranges
   );
   await assert.rejects(githubDownloads(async () => new Response("abc")).get(key, args), /Incomplete/);
 });
+
+test("both Nightly Workers reject index redirects with the pinned workerd compatibility date", async () => {
+  const store = githubDownloads(async (_url, init) => {
+    // This workerd version supports manual and follow. Manual exposes the 3xx
+    // response without following it or throwing before the request is sent.
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.cache, "no-store");
+    return Response.redirect("https://example.org/index.json");
+  });
+  await assert.rejects(store.get(indexKey), /Nightly index unavailable/);
+});
+
+test("website Nightly links send users to the isolated downloads page", async () => {
+  for (const url of ["https://ramulus.dev/nightly", "https://ramulus.dev/nightly/"]) {
+    const response = await worker.fetch(new Request(url), {});
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), nightlyOrigin);
+  }
+});

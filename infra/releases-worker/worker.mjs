@@ -117,6 +117,8 @@ export default {
 
     const url = new URL(request.url);
     const path = url.pathname;
+    if (url.hostname === "ramulus.dev" && (path === "/nightly" || path === "/nightly/"))
+      return Response.redirect("https://releases.ramulus.dev/nightly/", 302);
     if (path === "/download/stable" || path === "/download/stable/") return Response.redirect("https://ramulus.dev/download/", 302);
     if (path === "/nightly" || path.startsWith("/nightly/")) return serveNightly(request, env.NIGHTLY_STORE ?? githubDownloads());
 
