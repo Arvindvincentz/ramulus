@@ -792,7 +792,7 @@ export interface CompanionStreamProps {
   reload: (forceTail?: boolean) => Promise<void>;
   scrollAnchorSeq: number | null;
   setScrollAnchorSeq: (seq: number | null) => void;
-  running?: boolean;
+  activity?: "replying" | "pending" | null;
   /** The phone header owns the portrait and progress for this Talk surface. */
   mobileHeader?: boolean;
   outbox: readonly CompanionOutboxItem[];
@@ -841,7 +841,7 @@ export const CompanionStream = memo(function CompanionStream({
   reload,
   scrollAnchorSeq,
   setScrollAnchorSeq,
-  running = false,
+  activity,
   mobileHeader = false,
   outbox,
   disconnectNoticeVisible,
@@ -1903,7 +1903,11 @@ export const CompanionStream = memo(function CompanionStream({
   const palette = resolveCompanionPalette(companion.appearance);
   const bubbleTone = useMemo(() => resolveCompanionBubbleTone(palette), [palette]);
   const isEmpty =
-    messages.length === 0 && visibleOutbox.length === 0 && status !== "loading" && !running && permissions.length === 0;
+    messages.length === 0 &&
+    visibleOutbox.length === 0 &&
+    status !== "loading" &&
+    !activity &&
+    permissions.length === 0;
 
   useLayoutEffect(() => {
     if (isEmpty) {
@@ -2283,7 +2287,8 @@ export const CompanionStream = memo(function CompanionStream({
 
       <JumpToLatest
         visible={!atBottom || hasNewer}
-        label={t("conv.jumpLatest")}
+        executing={!tabHidden && activity === "replying"}
+        attention={permissions.length > 0}
         unseen={unseenCount}
         onJump={() => jumpToLatest(true)}
       />

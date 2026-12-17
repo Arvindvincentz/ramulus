@@ -850,7 +850,7 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s recon
               reload={stream.reload}
               scrollAnchorSeq={null}
               setScrollAnchorSeq={stream.setScrollAnchorSeq}
-              running
+              activity="replying"
               outbox={outboxItems}
               disconnectNoticeVisible={showDisconnect}
               voice={voice}
@@ -869,6 +869,9 @@ describe("CompanionStream virtualizer, progress retirement & Outbox / 1.2s recon
 
       // Virtualized public rows render cleanly & superseded progress updates are retired without milestone pills
       await waitFor(() => expect(document.querySelectorAll(".companion-vrow").length).toBeGreaterThanOrEqual(2));
+      expect(document.querySelector(".companion-stream-wrap .jump.is-live")?.textContent).toBe(
+        "Replying · jump to latest",
+      );
       expect(document.querySelector(".companion-milestones")).toBeNull();
       expect(document.querySelector(".companion-milestones-toggle")).toBeNull();
       expect(document.querySelector('[data-row-key="pm-ram-2"]')).toBeNull();
@@ -1792,6 +1795,7 @@ describe("Companion mode UX overhaul regressions", () => {
     fireEvent.scroll(scroll);
     expect(scroll.dataset.pin).toBe("reading");
     expect(jump.disabled).toBe(false);
+    expect(jump.textContent).toBe("回到底部");
     act(() => editor.focus());
     fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Follow up about that earlier answer" }));
     await waitFor(() =>

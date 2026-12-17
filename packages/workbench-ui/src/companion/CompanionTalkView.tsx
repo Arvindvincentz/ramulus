@@ -458,6 +458,9 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
     return null;
   }
 
+  const online = connectionForHost(companion.hostId) === "live";
+  const replying = online && effectivePhase && effectivePhase.phase !== "queued" && effectivePhase.phase !== "waiting";
+
   return (
     <section
       ref={stageRef}
@@ -500,7 +503,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           companion={companion}
           turns={turns}
           phase={effectivePhase}
-          online={connectionForHost(companion.hostId) === "live"}
+          online={online}
           pendingPermissions={permissions.length}
           quiet={summaryState.quiet}
           voice={voice}
@@ -667,7 +670,7 @@ export function CompanionTalkView({ companionRef }: CompanionTalkViewProps) {
           reload={stream.reload}
           scrollAnchorSeq={stream.scrollAnchorSeq}
           setScrollAnchorSeq={stream.setScrollAnchorSeq}
-          running={Boolean(activeTurnId)}
+          activity={replying ? "replying" : activeTurnId ? "pending" : null}
           mobileHeader={mobileHeader}
           outbox={stream.outbox}
           disconnectNoticeVisible={stream.disconnectNoticeVisible}

@@ -4842,11 +4842,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
   // Only show continuous execution cues for confirmed, connected work.
   const executing = !hidden && live && agent.state === "running" && !needsAttentionJump;
   const jumpVisible = showJump && convReady && entries.length > 0 && !conv?.hasNewer;
-  const jumpLabel = needsAttentionJump
-    ? t("thread.jumpApproval")
-    : running
-      ? t("thread.jumpStreaming")
-      : t("conv.jumpLatest");
   const showThreadHost = !mobile && isSplitMultiHost && Boolean(wsSource);
   const readNoticeClass = findOpen ? "conv-findbar-status" : "thread-cache-banner";
   const readNotice = jumpRead ? (
@@ -5435,7 +5430,6 @@ export const Conversation = memo(function Conversation({ agentId, paneId }: { ag
         <JumpToLatest
           key={agentId}
           visible={jumpVisible}
-          label={jumpLabel}
           unseen={unseenReplies}
           executing={executing}
           attention={needsAttentionJump}

@@ -78,7 +78,7 @@ On touch devices, opening the Inspector or a New Agent tab leaves text entry to 
 
 On tablet Web/H5, the shell fits the visible browser viewport as the soft keyboard opens or closes. Conversation panes share that space and preserve the reader’s position. Overlays mounted on the document use the remaining keyboard inset directly. Native IME frames update CSS geometry directly, while React views subscribe to keyboard visibility or phase. In New Agent or conversation reading areas, swipe right for navigation or left for the Inspector. On phones, a right swipe goes back and a left swipe opens the bottom Inspector. Other eligible surfaces retain edge access. Swipe outward to dismiss a side panel. Opening navigation leaves the filter available for an explicit tap.
 
-In Chat and Companion, opening the composer keeps your place in earlier messages. The caret moves to the end of a folded draft. Sending a message or choosing Jump to latest resumes following the conversation. The arrow shows how many replies arrived while you were reading.
+In Chat and Companion, opening the composer keeps your place in earlier messages. The caret moves to the end of a folded draft. Sending a message or choosing Jump to latest resumes following the conversation. While you read earlier messages, the button shows the reply status or the number of new messages. A pulsing dot indicates an ongoing reply. Pending approvals take priority.
 
 The keyboard first takes up empty space beneath a short thread. When the latest message reaches the composer, both move together. In New Agent, the scroll area keeps the input and send controls in view as the draft grows. On a phone the compact composer folds back during keyboard dismissal.
 

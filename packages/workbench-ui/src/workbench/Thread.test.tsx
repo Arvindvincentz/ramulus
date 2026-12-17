@@ -21,6 +21,7 @@ import { preloadOnboarding, preloadSettings, Workbench } from "../Workbench.tsx"
 import { createWorkbenchActions } from "./actions.tsx";
 import { buildInlineDiffRows } from "./InlineDiff.tsx";
 import { workbenchDest } from "./index.tsx";
+import { JumpToLatest } from "./JumpToLatest.tsx";
 import { formatCompactDuration } from "./labels.ts";
 import { buildEntries, sameEntry, tailLines } from "./model/entries.ts";
 import { type ThreadActions, type ThreadMeta, ThreadView } from "./Thread.tsx";
@@ -616,7 +617,7 @@ describe("Conversation stream surface", () => {
     expect(document.querySelector(".athead")).toBeNull();
 
     // Floating jump dock sits outside `.scroll` inside `.scroll-stage` so it never perturbs scrollHeight.
-    const stage = document.querySelector(".scroll-stage");
+    const stage = document.querySelector(".jump.is-att")?.closest(".scroll-stage");
     const scroll = stage?.querySelector(".scroll");
     const jumpDock = stage?.querySelector(".jump-dock");
     expect(stage).toBeTruthy();
@@ -626,6 +627,7 @@ describe("Conversation stream surface", () => {
     // The wiki turn is still open, but it needs an answer before execution can resume.
     expect(jumpDock?.closest(".conv")?.getAttribute("data-executing")).toBe("false");
     expect(jumpDock?.querySelector(".jump.is-live")).toBeNull();
+    expect(jumpDock?.querySelector(".jump.is-att .jump-caption")?.textContent).toBe("待审批 · 前往处理");
 
     // Live execution row renders the living presence beacon / mark, elapsed timer and activity label.
     const liveRow = document.querySelector(".live");
@@ -673,10 +675,24 @@ describe("Conversation stream surface", () => {
     const executingRow = document.querySelector('[data-flip-key="a-scroll"] [role="treeitem"]');
     if (!executingRow) throw new Error("Expected the running virtual list task");
     fireEvent.click(executingRow);
-    await waitFor(() => expect(document.querySelector('.conv[data-executing="true"] .jump.is-live')).toBeTruthy());
+    await waitFor(() => {
+      const pill = document.querySelector('.conv[data-executing="true"] .jump.is-live');
+      expect(pill?.querySelector(".jump-caption")?.textContent).toBe("正在回复 · 回到底部");
+    });
 
     store.stop();
     client.dispose();
+  });
+
+  it("keeps the jump action short when new messages arrive during a reply", () => {
+    render(
+      <I18nProvider i18n={createI18n("en")}>
+        <JumpToLatest visible executing unseen={2} onJump={vi.fn()} />
+      </I18nProvider>,
+    );
+    const jump = screen.getByRole("button", { name: "2 new messages · Replying · jump to latest" });
+    expect(jump.textContent).toBe("2 new messages · Jump to latest");
+    expect(jump.querySelector(".jump.is-live .jump-pulse")).toBeTruthy();
   });
 
   it("keeps a detached Chat reader in place when the compact editor expands and follows on send", async () => {
@@ -706,6 +722,7 @@ describe("Conversation stream surface", () => {
       fireEvent.scroll(scroll);
       expect(scroll.dataset.pin).toBe("reading");
       expect(jump.disabled).toBe(false);
+      expect(jump.textContent).toBe("回到底部");
       act(() => editor.focus());
       await waitFor(() => expect(composer.dataset.expanded).toBe("true"));
       fireEvent(editor, new CustomEvent("ramulus:set-value", { detail: "Follow up" }));
@@ -719,7 +736,7 @@ describe("Conversation stream surface", () => {
       });
       await waitFor(() => expect(jump.textContent).toContain("1 条新消息"));
       await waitFor(() => expect(store.getState().conversations["a-theme"]?.turns.at(-1)?.status).toBe("completed"));
-      expect(jump.textContent).toContain("1 条新消息");
+      expect(jump.textContent).toBe("1 条新消息 · 回到底部");
       expect(scroll.scrollTop).toBe(445);
       expect(scroll.dataset.pin).toBe("reading");
       fireEvent.click(within(thread).getByRole("button", { name: "发送" }));
