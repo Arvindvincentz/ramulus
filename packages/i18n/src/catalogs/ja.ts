@@ -853,6 +853,7 @@ export const ja: Record<keyof typeof zhCN, string> = {
   "tool.codemode.copyOutput": "出力をコピー",
   "tool.codemode.cancelled": "キャンセル済み",
   "tool.codemode.savedAs": "{name} として保存しました",
+  "taskDock.title": "タスク",
   "plan.title": "プラン",
   "plan.summary": "プラン {done}/{total}",
   "plan.allDone": "すべてのステップが完了",

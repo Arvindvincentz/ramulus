@@ -295,6 +295,7 @@ interface Run {
   } | null;
   /** Projected native subagents keyed by runtime-native subagentId (persists across turns while session is open). */
   subagents: Map<string, ActiveSubagent>;
+  hasNativeTasks?: boolean;
   /** Pending request id → item id and kind. */
   requests: Map<string, PendingRequest>;
   /** Whether post-turn on-demand native title generation has already been triggered for this session. */
@@ -472,6 +473,13 @@ export class AgentRuntime {
   }
 
   private notifySessionClosed(agentId: string): void {
+    const run = this.runs.get(agentId);
+    if (run?.hasNativeTasks && !run.session) {
+      run.hasNativeTasks = false;
+      if (this.repo.agent(agentId)?.nativeTasks) {
+        this.repo.write(() => this.updateAgent(agentId, { nativeTasks: null }, { touchUpdatedAt: false }));
+      }
+    }
     try {
       this.agentHooks?.onSessionClosed?.(agentId);
     } catch (err) {
@@ -533,6 +541,7 @@ export class AgentRuntime {
       !r.starting &&
       !r.turn &&
       !r.compacting &&
+      !r.hasNativeTasks &&
       !this.hasActiveSubagents(r) &&
       r.requests.size === 0 &&
       !r.idleTimer
@@ -550,6 +559,7 @@ export class AgentRuntime {
         !r.starting &&
         !r.turn &&
         !r.compacting &&
+        !r.hasNativeTasks &&
         !this.hasActiveSubagents(r) &&
         r.requests.size === 0 &&
         !r.idleTimer
@@ -1691,12 +1701,13 @@ export class AgentRuntime {
       }
       for (const a of this.repo.agentsToRecover()) {
         const wasActive = a.state === "running" || a.state === "waiting" || a.state === "pending";
-        if (wasActive || a.compacting) {
+        if (wasActive || a.compacting || a.nativeTasks) {
           this.repo.saveAgent({
             ...a,
             ...(wasActive ? { state: isNativeSubagent(a) ? "interrupted" : "unknown", attention: null } : {}),
             ...(a.compacting ? { compacting: false } : {}),
-            updatedAt: this.now(),
+            ...(a.nativeTasks ? { nativeTasks: null } : {}),
+            updatedAt: wasActive || a.compacting ? this.now() : a.updatedAt,
           });
         }
       }
@@ -2071,6 +2082,7 @@ export class AgentRuntime {
         r.turn ||
         r.changingGoal ||
         r.compacting ||
+        r.hasNativeTasks ||
         this.hasActiveSubagents(r) ||
         r.requests.size > 0
       ) {
@@ -2100,6 +2112,7 @@ export class AgentRuntime {
         r.turn ||
         r.changingGoal ||
         r.compacting ||
+        r.hasNativeTasks ||
         this.hasActiveSubagents(r) ||
         r.requests.size > 0
       ) {
@@ -2586,7 +2599,15 @@ export class AgentRuntime {
     r.lastTouchedAt = this.now();
     if (r.idleTimer) clearTimeout(r.idleTimer);
     r.idleTimer = null;
-    if (r.turn || r.changingGoal || r.compacting || this.hasActiveSubagents(r) || r.requests.size > 0) return;
+    if (
+      r.turn ||
+      r.changingGoal ||
+      r.compacting ||
+      r.hasNativeTasks ||
+      this.hasActiveSubagents(r) ||
+      r.requests.size > 0
+    )
+      return;
     if (!r.session) {
       this.maybePruneRun(agentId);
       return;
@@ -2598,7 +2619,7 @@ export class AgentRuntime {
     r.idleTimer = setTimeout(() => {
       r.idleTimer = null;
       const s = r.session;
-      if (!s || r.turn || r.changingGoal || r.compacting || this.hasActiveSubagents(r)) {
+      if (!s || r.turn || r.changingGoal || r.compacting || r.hasNativeTasks || this.hasActiveSubagents(r)) {
         this.maybePruneRun(agentId);
         return;
       }
@@ -6165,6 +6186,23 @@ export class AgentRuntime {
         if (Object.keys(patch).length > 0) {
           this.repo.write(() => this.updateAgent(agentId, patch, { touchUpdatedAt: false }));
         }
+        return;
+      }
+      case "tasks.updated": {
+        const agent = this.repo.agent(agentId);
+        if (
+          !agent?.nativeRef ||
+          agent.archived ||
+          agent.executor !== r.sessionExecutor ||
+          agent.nativeRef.nativeId !== ev.nativeId ||
+          r.session?.nativeRef()?.nativeId !== ev.nativeId
+        )
+          return;
+        const nativeTasks = ev.tasks.length ? { nativeId: ev.nativeId, tasks: ev.tasks } : null;
+        if (JSON.stringify(agent.nativeTasks ?? null) === JSON.stringify(nativeTasks)) return;
+        this.repo.write(() => this.updateAgent(agentId, { nativeTasks }, { touchUpdatedAt: false }));
+        r.hasNativeTasks = nativeTasks !== null;
+        this.touchIdle(agentId);
         return;
       }
       case "goal.updated": {

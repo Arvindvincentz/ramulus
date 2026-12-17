@@ -830,6 +830,7 @@ export const zhTW: Record<keyof typeof zhCN, string> = {
   "tool.codemode.copyOutput": "複製輸出",
   "tool.codemode.cancelled": "已取消",
   "tool.codemode.savedAs": "已另存為 {name}",
+  "taskDock.title": "任務",
   "plan.title": "計畫",
   "plan.summary": "計畫 {done}/{total}",
   "plan.allDone": "全部步驟已完成",

@@ -13,7 +13,9 @@ import { useLocale, useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { formDialog } from "../ui/form-dialog.tsx";
+import { ActivitySection } from "./ActivitySection.tsx";
 import { goalKey } from "./keys.ts";
+import { formatCompactDuration } from "./labels.ts";
 import { useNow } from "./use-now.ts";
 import "./goal-dock.css";
 
@@ -364,7 +366,7 @@ export function GoalDock({
   const inlineOpen = !onOpenEditor && open;
 
   return (
-    <section
+    <ActivitySection
       className="goal-dock"
       data-state={goal.status}
       data-executing={active && executing ? "true" : undefined}
@@ -375,6 +377,7 @@ export function GoalDock({
         <button
           type="button"
           className="goal-summary"
+          title={onOpenEditor ? expandLabel : undefined}
           aria-expanded={onOpenEditor ? undefined : inlineOpen}
           onClick={() => (onOpenEditor ? onOpenEditor() : setOpen(!open))}
         >
@@ -382,7 +385,14 @@ export function GoalDock({
             <Icon name={completed ? "check" : "goal"} cls="sm" />
           </span>
           <span className="goal-status" role="status">
-            {statusLabel}
+            {active && onOpenEditor ? (
+              <>
+                <span className="sr-only">{statusLabel}</span>
+                <span aria-hidden="true">{t("goal.mode")}</span>
+              </>
+            ) : (
+              statusLabel
+            )}
           </span>
           <span className="goal-title" dir="auto">
             {inlineOpen ? null : goal.objective}
@@ -395,7 +405,9 @@ export function GoalDock({
               {usage}
             </span>
           ) : null}
-          <span className="goal-timer num">{elapsed}</span>
+          <span className="goal-timer num" title={elapsed}>
+            {formatCompactDuration(liveSeconds)}
+          </span>
           {busy ? (
             <span className="goal-busy-slot" aria-hidden="true">
               <span className="spin" />
@@ -426,7 +438,7 @@ export function GoalDock({
                   data-tip={toggleLabel}
                   onClick={() => (limited ? editBudget() : void run({ kind: active ? "pause" : "resume" }))}
                 >
-                  <Icon name={active ? "pause" : limited ? "edit" : "play"} cls="xs" />
+                  <Icon name={active ? "pause" : limited ? "edit" : "play"} cls="sm" />
                 </button>
               ) : null}
               {onOpenEditor ? (
@@ -496,6 +508,6 @@ export function GoalDock({
           </div>
         </div>
       ) : null}
-    </section>
+    </ActivitySection>
   );
 }

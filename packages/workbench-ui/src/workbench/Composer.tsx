@@ -80,6 +80,7 @@ import { formDialog } from "../ui/form-dialog.tsx";
 import { hoverCard } from "../ui/HoverCard.tsx";
 import { deferredSurface } from "../ui/lazy-chunk.tsx";
 import { useDelayedPending } from "../ui/use-delayed-pending.ts";
+import { ActivityDock } from "./ActivityDock.tsx";
 import { ExecChip } from "./AgentPicker.tsx";
 import { writeClipboardText } from "./actions.tsx";
 import { formatContextTokens } from "./CarriedContextCard.tsx";
@@ -118,6 +119,7 @@ import {
 import { formatSnippetForPrompt, type LongPasteClassification } from "./model/composer-snippet.ts";
 import { openWorkspaceFile } from "./model/file-navigation.ts";
 import { fileMentions } from "./model/mentions.ts";
+import type { Task } from "./model/native-tasks.ts";
 import { isDraftMaterialPulsed, useDraftMaterialPulseVersion } from "./model/selection-handoff.ts";
 import {
   matchEffortArg,
@@ -128,7 +130,6 @@ import {
   resolveLeadingSlashInvocation,
 } from "./model/slash-router.ts";
 import { PermChip } from "./PermPicker.tsx";
-import { PlanDock } from "./PlanDock.tsx";
 import { attachmentTransfers, reserveImageProcessing } from "./rich/attachment-queue.ts";
 import { dataUrlToFile } from "./rich/data-url.ts";
 import { useImageLightbox } from "./rich/ImageLightbox.tsx";
@@ -241,6 +242,7 @@ export interface ComposerProps {
   followUps?: ReactNode;
   /** Active running turn's live plan pinned as a collapsible shelf above the composer. */
   plan?: ItemOf<"plan"> | null;
+  nativeTasks?: readonly Task[] | undefined;
   savedDraft?: { restore: () => void; discard: () => void } | undefined;
   onRetryOutbox?: (itemId: string) => void;
   blocked: {
@@ -2462,18 +2464,26 @@ export const Composer = memo(function Composer(p: ComposerProps) {
             </div>
           </section>
         ) : null}
-        {activeGoalShelf && p.agentId && (exec?.capabilities.goals || exec?.capabilities.goalState) ? (
-          <GoalDock
-            goal={activeGoalShelf}
-            actions={goals}
-            disabled={!submission.live || Boolean(p.blocked)}
-            readOnly={!exec.capabilities.goals}
+        {p.agentId ? (
+          <ActivityDock
+            key={`activity:${p.agentId}`}
+            agentId={p.agentId}
+            live={submission.live}
             executing={Boolean(p.running && submission.live)}
-            onOpenEditor={goals.openEditor}
-          />
-        ) : null}
-        {p.plan && p.plan.entries.length > 0 ? (
-          <PlanDock item={p.plan} executing={Boolean(p.running && submission.live)} />
+            candidates={p.nativeTasks ?? []}
+            plan={p.plan ?? null}
+          >
+            {activeGoalShelf && p.agentId && (exec?.capabilities.goals || exec?.capabilities.goalState) ? (
+              <GoalDock
+                goal={activeGoalShelf}
+                actions={goals}
+                disabled={!submission.live || Boolean(p.blocked)}
+                readOnly={!exec.capabilities.goals}
+                executing={Boolean(p.running && submission.live)}
+                onOpenEditor={goals.openEditor}
+              />
+            ) : null}
+          </ActivityDock>
         ) : null}
         {goalDraft && (!activeGoalShelf || !goalDraft.args || goalToolsUnavailable) ? (
           <GoalCommandPreview

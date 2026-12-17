@@ -118,6 +118,14 @@ Gemini CLI's ACP path dispatches `AfterAgent` and uses its own tool execution pa
 
 ## Session behavior
 
+The adapter publishes active jobs as `tasks.updated` for the owning native session. Subagents have a separate lifecycle. A tool returning, a long command or a turn ending cannot establish a process outcome.
+
+- Codex reads `thread/backgroundTerminals/list` when a terminal may be active and reconciles the paged list across turns. Claude Code reconciles `background_tasks_changed` with `task_started`, `task_updated` and `task_notification` for root Bash jobs. It matches run IDs when present and excludes foreground and ambient work.
+- Grok Build follows native Bash task notifications across turns and reconciles resumed sessions and truncated snapshots with `_x.ai/task/list`. Antigravity correlates running root command records with native task IDs and system completion messages in the session transcript. Ambiguous command matches omit the source link.
+- Kimi Code matches detached process starts and terminations in the main agent’s native journal to live ACP calls. It checks the indexed session and workspace and ignores unpaired historical records.
+- On supported local Hermes gateways, the adapter checks the native running-process checkpoint for live host processes belonging to the gateway and root session. It checks process start times and the Linux PID namespace when Hermes supplies them. It rechecks while jobs are active and drops the projection if ownership can no longer be verified.
+- Oh My Pi consumes Bash and Eval job events and snapshots. OpenCode, Kilo and MiniMax Code consume structured background process results when their ACP versions expose them. OpenCode ignores late running results for a shell ID that has already ended. These results are prompt-scoped. The adapter clears them at prompt settlement without inferring success.
+
 Workspace-scoped session discovery reads metadata from Kilo, MiniMax Code and Cline SQLite stores and Gemini CLI and CodeBuddy transcripts. The native protocol handles replay and resume. On supported Cline versions, `history --json update` writes back explicit titles. Usage scanning also covers Kilo, MiniMax Code, Factory Droid and CodeBuddy. The Host deduplicates native records against tracked sessions.
 
 Codex manual and automatic compaction read the recomputed window from `thread/tokenUsage/updated` when `last.totalTokens` carries occupancy with zero input and output. The cumulative total can stay unchanged. The adapter keeps the summarizer’s request separate from the resulting window.

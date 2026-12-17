@@ -867,6 +867,7 @@ export const fr: Record<keyof typeof zhCN, string> = {
   "tool.codemode.copyOutput": "Copier la sortie",
   "tool.codemode.cancelled": "Annulé",
   "tool.codemode.savedAs": "Enregistré sous {name}",
+  "taskDock.title": "Tâches",
   "plan.title": "Plan",
   "plan.summary": "Plan {done}/{total}",
   "plan.allDone": "Toutes les étapes terminées",

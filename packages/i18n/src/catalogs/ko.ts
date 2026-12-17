@@ -845,6 +845,7 @@ export const ko: Record<keyof typeof zhCN, string> = {
   "tool.codemode.copyOutput": "출력 복사",
   "tool.codemode.cancelled": "취소됨",
   "tool.codemode.savedAs": "{name}(으)로 저장됨",
+  "taskDock.title": "작업",
   "plan.title": "계획",
   "plan.summary": "계획 {done}/{total}",
   "plan.allDone": "모든 단계 완료",

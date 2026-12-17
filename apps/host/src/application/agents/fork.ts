@@ -699,6 +699,7 @@ export async function executeAgentFork(
       pinned: false,
       nativeRef: finalPlan.strategy === "native_head" || finalPlan.strategy === "native_turn" ? forkedRef : null,
       nativeGoal: null,
+      nativeTasks: null,
       nativeSessions: [],
       pendingExecutorSwitch: null,
       autoResumeState: null,

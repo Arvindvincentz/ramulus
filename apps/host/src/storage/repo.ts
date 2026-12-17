@@ -2571,6 +2571,14 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
     ) {
       agent = { ...agent, nativeGoal: null };
     }
+    if (
+      agent.nativeTasks &&
+      (agent.archived ||
+        agent.nativeRef?.nativeId !== agent.nativeTasks.nativeId ||
+        agent.nativeRef.executor !== agent.executor)
+    ) {
+      agent = { ...agent, nativeTasks: null };
+    }
     if (typeof agent.pendingNativeTitle !== "string") return agent;
     const normalized = clampText(agent.pendingNativeTitle.trim(), 200) || null;
     return normalized === agent.pendingNativeTitle ? agent : { ...agent, pendingNativeTitle: normalized };
@@ -2593,7 +2601,7 @@ export class Repo implements CommandStore, AgentRuntimeStore, ExecutorEventStore
         .stmt<[], DataRow>(
           `SELECT data FROM agents WHERE archived = 0 AND (
            state IN ('running', 'waiting', 'pending') OR
-           CASE WHEN json_valid(data) THEN json_extract(data, '$.compacting') ELSE 0 END
+           CASE WHEN json_valid(data) THEN json_extract(data, '$.compacting') OR json_type(data, '$.nativeTasks') = 'object' ELSE 0 END
          ) ORDER BY created_at`,
         )
         .all(),

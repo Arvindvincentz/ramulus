@@ -1,7 +1,7 @@
 /* Concentric collapsible PlanDock shelf ("stacked cap") tucked seamlessly behind the Composer top edge.
    Default single-line progress bar; expands smoothly upward into a bounded scrollable checklist. */
 
-.plan-dock {
+:is(.plan-dock, .task-dock) {
   --plan-ink: var(--status-running);
   --plan-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
   position: relative;
@@ -17,31 +17,6 @@
   transition:
     background var(--motion-surface) var(--ease-standard),
     border-color var(--motion-surface) var(--ease-standard);
-  animation: plan-dock-in 180ms var(--ease-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
-}
-
-@keyframes plan-dock-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Tuck seamlessly behind the Composer top edge with concentric inset & zero gap. */
-.plan-dock:has(+ .composer) {
-  margin: 0 18px -14px;
-  padding-bottom: 14px;
-  border-bottom: 0;
-  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
-}
-
-.plan-dock:has(+ .composer[data-compact="auto"]) {
-  margin: 0 22px -18px;
-  padding-bottom: 18px;
 }
 
 /* Stack concentrically above another above-composer shelf (goal preview, auto-resume, etc.). */
@@ -60,19 +35,9 @@
   border-radius: var(--radius-menu) var(--radius-menu) 0 0;
 }
 
-:root[data-appearance="dark"] .plan-dock {
+:root[data-appearance="dark"] :is(.plan-dock, .task-dock) {
   --plan-bg: color-mix(in oklab, var(--text) 3.5%, var(--raised));
   border-color: color-mix(in oklab, var(--border) 92%, transparent);
-}
-
-:root[data-tier="mobile"] .plan-dock:has(+ .composer) {
-  margin: 0 12px -12px;
-  padding-bottom: 12px;
-}
-
-:root[data-tier="mobile"] .plan-dock:has(+ .composer[data-compact="auto"]) {
-  margin: 0 22px -18px;
-  padding-bottom: 18px;
 }
 
 :root[data-tier="mobile"]
@@ -92,9 +57,11 @@
   gap: 7px;
   width: 100%;
   min-width: 0;
-  min-height: 36px;
-  padding: 4px 10px 4px 8px;
+  min-height: var(--shelf-row, 36px);
+  padding: 0 6px 0 10px;
   border: 0;
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -119,9 +86,17 @@
   color: var(--plan-ink);
 }
 
+/* Keep the animated layers inside the icon's track even when smaller than
+   the shared 16px thread glyph. Otherwise the SVG drifts down and right. */
 .plan-dock-ico .ti {
-  width: 15px;
-  height: 15px;
+  grid-template: 100% / 100%;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+.plan-dock-ico .ti-layer,
+.plan-dock-ico .ti svg {
+  width: 100%;
+  height: 100%;
 }
 
 .plan-dock-label {
@@ -164,8 +139,8 @@
   background: var(--plan-ink);
   transform-origin: left center;
   transition:
-    transform 360ms var(--ease-expo),
-    background 240ms var(--ease-standard);
+    transform var(--motion-sheet) var(--ease-expo),
+    background var(--motion-overlay) var(--ease-standard);
 }
 
 .plan-dock-step {
@@ -189,8 +164,8 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: var(--shelf-action, 28px);
+  height: var(--shelf-row, 36px);
   border-radius: var(--radius-round);
   color: var(--secondary);
 }
@@ -202,7 +177,7 @@
     color var(--motion-feedback) var(--ease-standard);
 }
 
-.plan-dock[data-open="true"] .plan-dock-chev {
+:is(.plan-dock, .task-dock)[data-open="true"] .plan-dock-chev {
   transform: rotate(0deg);
   color: var(--text);
 }
@@ -239,20 +214,29 @@
   border-color: color-mix(in oklab, var(--secondary) 38%, var(--border));
 }
 
+/* With multiple Goal actions, span their extra columns with the progress
+   bar so step count still lines up with elapsed time. */
+@container plan-dock (width > 680px) {
+  .goal-dock:has(.goal-icon-btn:nth-child(2)) + .plan-dock .plan-dock-progress {
+    --action-pitch: calc(var(--shelf-action) + var(--shelf-action-gap));
+    order: 1;
+    width: calc(var(--action-pitch) - var(--shelf-gap));
+  }
+  .goal-dock:has(.goal-icon-btn:nth-child(3)) + .plan-dock .plan-dock-progress {
+    width: calc(2 * var(--action-pitch) - var(--shelf-gap));
+  }
+  .plan-dock-chev-slot {
+    order: 2;
+  }
+}
+
 /* ── Container queries, pointer craft & reduced motion ──────────────────────── */
 @container plan-dock (max-width: 460px) {
   .plan-dock-progress {
     display: none;
   }
   .plan-dock-head {
-    gap: 6px;
-    padding-inline: 6px 8px;
-  }
-}
-
-@container plan-dock (max-width: 320px) {
-  .plan-dock-label {
-    display: none;
+    gap: 5px;
   }
 }
 
@@ -266,13 +250,14 @@
 }
 
 @media (pointer: coarse) {
-  .plan-dock-head {
+  .plan-dock[data-embedded] .plan-dock-head {
     min-height: 44px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .plan-dock,
+  .task-dock,
   .plan-dock-head,
   .plan-dock-progress-fill,
   .plan-dock-chev {

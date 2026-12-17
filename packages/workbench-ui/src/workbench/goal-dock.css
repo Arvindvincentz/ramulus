@@ -4,7 +4,7 @@
 .goal-dock {
   --goal-ink: var(--status-running);
   --goal-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));
-  --goal-seam-bottom: 0px;
+  --shelf-overlap: 0px;
   position: relative;
   z-index: 0;
   container: goal / inline-size;
@@ -18,7 +18,9 @@
   transition:
     background var(--motion-surface) var(--ease-standard),
     border-color var(--motion-surface) var(--ease-standard);
-  animation: goal-dock-in 180ms var(--ease-expo, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+.goal-preview {
+  animation: goal-dock-in var(--motion-surface) var(--ease-expo) both;
 }
 
 @keyframes goal-dock-in {
@@ -32,24 +34,9 @@
   }
 }
 
-/* Tuck seamlessly behind the Composer top edge with concentric inset & zero gap. */
-.goal-dock:has(+ .composer) {
-  --goal-seam-bottom: 14px;
-  margin: 0 18px -14px;
-  padding-bottom: 14px;
-  border-bottom: 0;
-  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
-}
-
-.goal-dock:has(+ .composer[data-compact="auto"]) {
-  --goal-seam-bottom: 18px;
-  margin: 0 22px -18px;
-  padding-bottom: 18px;
-}
-
-/* Stack concentrically above another above-composer shelf (plan dock, queue strip, preview, auto-resume). */
-.goal-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .plan-dock, .auto-resume-bar)) {
-  --goal-seam-bottom: 10px;
+/* Command previews and recovery bars remain separate from the live summary. */
+.goal-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .auto-resume-bar)) {
+  --shelf-overlap: 10px;
   margin: 0 24px -10px;
   padding-bottom: 10px;
   border-bottom: 0;
@@ -69,15 +56,8 @@
   border-color: color-mix(in oklab, var(--border) 92%, transparent);
 }
 
-:root[data-tier="mobile"] .goal-dock:has(+ .composer) {
-  --goal-seam-bottom: 12px;
-  margin: 0 12px -12px;
-  padding-bottom: 12px;
-}
-
-:root[data-tier="mobile"]
-  .goal-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .plan-dock, .auto-resume-bar)) {
-  --goal-seam-bottom: 8px;
+:root[data-tier="mobile"] .goal-dock:has(+ :is(.goal-dock, .goal-shortcuts, .queue-strip, .auto-resume-bar)) {
+  --shelf-overlap: 8px;
   margin: 0 16px -8px;
   padding-bottom: 8px;
 }
@@ -108,7 +88,7 @@
     position: absolute;
     pointer-events: none;
     inset-inline-start: 0;
-    bottom: var(--goal-seam-bottom, 0px);
+    bottom: var(--shelf-overlap, 0px);
     width: 24%;
     height: 1.5px;
     background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--goal-ink) 58%, transparent), transparent);
@@ -126,7 +106,7 @@
     opacity: 0.72;
   }
   100% {
-    transform: translate3d(320%, 0, 0);
+    transform: translate3d(316%, 0, 0);
     opacity: 0;
   }
 }
@@ -145,17 +125,16 @@
 }
 
 .goal-row {
-  gap: 8px;
-  min-height: 38px;
-  padding: 4px 8px 4px 6px;
+  gap: 6px;
+  padding-inline: 6px;
 }
 
 .goal-summary {
   flex: 1 1 auto;
-  overflow: hidden;
   gap: 7px;
-  min-height: 30px;
-  padding: 2px 6px 2px 4px;
+  min-height: var(--shelf-row, 36px);
+  padding: 0;
+  padding-inline-start: 4px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -233,22 +212,26 @@
 }
 
 .goal-icon-acts {
-  gap: 2px;
+  gap: var(--shelf-action-gap, 2px);
 }
 
-.goal-busy-slot {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-}
-
+.goal-busy-slot,
 .goal-icon-btn {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: var(--shelf-button, 28px);
+  height: var(--shelf-button, 28px);
+  --button-inset: calc((var(--shelf-action, 28px) - var(--shelf-button, 28px)) / 2);
+  margin-inline: var(--button-inset);
+}
+
+.goal-icon-btn:last-child,
+.goal-busy-slot {
+  margin-inline-end: calc(var(--button-inset) - var(--shelf-end, 0px));
+}
+
+.goal-icon-btn {
   padding: 0;
   border: 0;
   border-radius: var(--radius-round);
@@ -526,44 +509,37 @@
 }
 
 /* ── Responsive container & pointer refinements ─────────────────────────────── */
-@container goal (max-width: 520px) {
-  .goal-count {
+/* The summary also opens the editor, where budget and clear remain available. */
+@container goal (max-width: 680px) {
+  .goal-toggle {
+    margin-inline-end: calc(var(--button-inset) - var(--shelf-end, 0px));
+  }
+  .goal-count,
+  .goal-icon-acts:has(.goal-expand-btn) [data-goal-action="clear"],
+  .goal-icon-acts:has(.goal-toggle) .goal-expand-btn {
     display: none;
   }
-  .goal-row {
-    gap: 4px;
-    padding-inline: 5px;
-  }
+}
+
+@container goal (max-width: 460px) {
   .goal-summary {
     gap: 5px;
   }
   .goal-status {
-    max-width: 42cqi;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-
-@container goal (max-width: 360px) {
-  .goal-title {
-    display: none;
-  }
-  .goal-status {
     flex: 0 1 auto;
-    max-width: none;
+    max-width: 40cqi;
   }
-}
-
-@container goal (max-width: 280px) {
-  .goal-timer {
-    display: none;
+  .goal-title {
+    flex: 1 1 0;
   }
   .goal-trail {
     gap: 2px;
   }
-  .goal-icon-btn {
-    width: 26px;
-    height: 26px;
+}
+
+@container goal (max-width: 310px) {
+  .goal-timer {
+    display: none;
   }
 }
 
@@ -588,14 +564,9 @@
 }
 
 @media (pointer: coarse) {
-  .goal-summary,
   .goal-shortcuts .btn,
   .goal-dock .btn {
     min-height: 44px;
-  }
-  .goal-icon-btn {
-    width: 44px;
-    height: 44px;
   }
   .goal-achieved-receipt {
     min-height: 36px;

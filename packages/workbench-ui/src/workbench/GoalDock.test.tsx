@@ -322,8 +322,14 @@ describe("native goal controls", () => {
     expect(ui.container.querySelector('[data-goal-action="expand"]')?.getAttribute("aria-label")).toBe("Inspect goal");
     fireEvent.click(ui.container.querySelector('[data-goal-action="pause"]')!);
     expect(actions.run).toHaveBeenCalledWith({ kind: "pause" });
-    fireEvent.click(ui.container.querySelector('[data-goal-action="expand"]')!);
+    // Compact panes rely on the summary itself to reach the full set of controls.
+    const summary = ui.container.querySelector<HTMLButtonElement>(".goal-summary")!;
+    expect(summary.title).toBe("Inspect goal");
+    expect(summary.querySelector(".goal-title")?.textContent).toBe(goal.objective);
+    fireEvent.click(summary);
     expect(onOpenEditor).toHaveBeenCalledOnce();
+    fireEvent.click(ui.container.querySelector('[data-goal-action="expand"]')!);
+    expect(onOpenEditor).toHaveBeenCalledTimes(2);
   });
 
   it("auto-dismisses the composer shelf when completed and renders an inline Goal achieved receipt", async () => {

@@ -9,6 +9,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentEvent, FileDiff, Location, PlanEntry, ToolKind } from "@ramulus/core";
 import { arr, type JsonObject, num, obj, parseLine, str } from "./json.ts";
+import { NativeTaskList } from "./native-tasks.ts";
 import { normalizeWorkspacePath } from "./paths.ts";
 import { compactSubagentSummary } from "./subagent-detect.ts";
 
@@ -120,6 +121,8 @@ interface TrackedChildState {
 }
 
 interface ParentToolExpectation {
+  command: string;
+  ambiguous?: boolean;
   name: string;
   role: string | null;
   prompt: string | null;
@@ -509,6 +512,11 @@ export class AgySubagentTracker {
   #parentSessionId: string | null = null;
   #parentTail: TranscriptTailState = createTailState();
   #parentToolQueue: ParentToolExpectation[] = [];
+  readonly #commands = new Map<string, string>();
+  readonly #tasks = new NativeTaskList(
+    () => this.#parentSessionId ?? undefined,
+    (event) => this.#cb.emit(event),
+  );
   #seedPromise: Promise<void> = Promise.resolve();
 
   /** Unbound ACP `invoke_subagent` calls waiting to be correlated with a real child `conversationId`. */
@@ -550,6 +558,8 @@ export class AgySubagentTracker {
   attachParent(sessionId: string, opts: { seedExisting: boolean }): Promise<void> {
     if (this.#disposed || !SAFE_AGY_CONVERSATION_ID.test(sessionId)) return Promise.resolve();
     if (this.#parentSessionId === sessionId) return this.#seedPromise;
+    this.#commands.clear();
+    this.#tasks.clear();
     this.#parentSessionId = sessionId;
     this.#parentTail = createTailState();
     this.#parentToolQueue = [];
@@ -571,6 +581,14 @@ export class AgySubagentTracker {
       this.#seedPromise = Promise.resolve();
     }
     return this.#seedPromise;
+  }
+
+  // Command identity only links the display to its ACP call. The transcript
+  // must independently confirm a RUNNING step and a session-scoped task ID.
+  observeRootCommand(callId: string, command: string) {
+    if (!this.#parentSessionId || !callId || !command || this.#commands.has(callId)) return;
+    this.#commands.set(callId, command);
+    this.nudge();
   }
 
   /** Registers or enriches an ACP `invoke_subagent` launch so it can be correlated to its child transcript. */
@@ -705,7 +723,7 @@ export class AgySubagentTracker {
 
   /** True if any tracked child is still active or any launch is still waiting for binding. */
   hasActiveWork(): boolean {
-    if (this.#pendingSpawns.size > 0) return true;
+    if (this.#pendingSpawns.size > 0 || this.#commands.size || this.#tasks.active) return true;
     for (const child of this.#childrenByConvId.values()) {
       if (child.active) return true;
     }
@@ -721,22 +739,21 @@ export class AgySubagentTracker {
     if (!this.hasActiveWork() && !this.#inFlight) return;
     const deadline = Date.now() + this.#turnEndFlushTimeoutMs;
     const runDrain = async () => {
-      await this.#seedPromise;
-      await this.#pollOnce();
-      // Give disk writes one brief settle window when a bound child already sent its report or
-      // when a pending spawn is still flushing its launch record.
+      // Serialize with background polling so two reads cannot advance the same tail twice.
+      await this.#runPollLoop();
+      // Allow a brief settle window for late root command, spawn and report records.
       if (
         !this.#disposed &&
         !this.#cb.isClosing() &&
         Date.now() + this.#turnEndRetryMs < deadline &&
-        (this.#pendingSpawns.size > 0 || this.#hasChildAwaitingFinalFlush())
+        (this.#commands.size > 0 || this.#pendingSpawns.size > 0 || this.#hasChildAwaitingFinalFlush())
       ) {
         await new Promise<void>((r) => {
           const timer = setTimeout(r, this.#turnEndRetryMs);
           timer.unref?.();
         });
         if (!this.#disposed && !this.#cb.isClosing()) {
-          await this.#pollOnce();
+          await this.#runPollLoop();
         }
       }
       if (this.#disposed || this.#cb.isClosing()) return;
@@ -771,6 +788,7 @@ export class AgySubagentTracker {
         timer.unref?.();
       }),
     ]);
+    this.#commands.clear();
     if (!this.#disposed && !this.#cb.isClosing() && this.hasActiveWork()) {
       this.#scheduleNextPoll();
     }
@@ -810,6 +828,7 @@ export class AgySubagentTracker {
     if (this.#disposed || this.#cb.isClosing()) return;
     if (this.#inFlight) {
       this.#dirty = true;
+      await this.#inFlight;
       return;
     }
     const task = (async (): Promise<boolean> => {
@@ -1017,17 +1036,28 @@ export class AgySubagentTracker {
 
     if (type === "PLANNER_RESPONSE") {
       this.#parentToolQueue = [];
+      const commands = new Map<string, ParentToolExpectation>();
       for (const rawTc of arr(rec.tool_calls)) {
         const tc = obj(rawTc);
         const name = normalizeAgyToolName(str(tc.name));
         const args = unwrapArgs(tc.args, isCompact);
-        this.#parentToolQueue.push({
+        const expected: ParentToolExpectation = {
           name,
+          command: rec.source === "MODEL" ? str(args.CommandLine) : "",
           role: str(args.Role).trim() || null,
           prompt: str(args.Prompt).trim() || null,
           typeName: str(args.TypeName).trim() || null,
           model: str(args.Model).trim() || null,
-        });
+        };
+        if (name === "run_command" && expected.command) {
+          const previous = commands.get(expected.command);
+          if (previous) {
+            previous.ambiguous = true;
+            expected.ambiguous = true;
+          }
+          commands.set(expected.command, expected);
+        }
+        this.#parentToolQueue.push(expected);
       }
       return;
     }
@@ -1035,6 +1065,21 @@ export class AgySubagentTracker {
     if (type === "GENERIC") {
       const expected = this.#parentToolQueue.shift() ?? null;
       const content = str(rec.content);
+      if (!seeding && expected?.name === "run_command" && expected.command && rec.source === "MODEL") {
+        // Parallel identical commands have no reliable one-to-one ACP mapping.
+        const matches = [...this.#commands].filter(([, cmd]) => cmd === expected.command);
+        for (const [key] of matches) this.#commands.delete(key);
+        const callId = !expected.ambiguous && matches.length === 1 ? (matches[0]?.[0] ?? null) : null;
+        const id = parseBackgroundTaskId(stripAgyStepHeader(content));
+        if (
+          rec.status === "RUNNING" &&
+          Number.isSafeInteger(rec.step_index) &&
+          id &&
+          id === `${this.#parentSessionId}/task-${rec.step_index}`
+        ) {
+          this.#tasks.start(id, callId);
+        }
+      }
       const spawn = parseAgySpawnOutput(content);
       if (spawn) {
         if (seeding) {
@@ -1059,9 +1104,18 @@ export class AgySubagentTracker {
       const parsed = parseAgySystemMessage(str(rec.content));
       if (!parsed) return;
       if (
+        rec.source === "SYSTEM" &&
+        parsed.sender.startsWith(`${this.#parentSessionId}/task-`) &&
+        parsed.content.startsWith(`Task id "${parsed.sender}" finished with result:`)
+      ) {
+        this.#tasks.finish(parsed.sender);
+        return;
+      }
+      if (
         parsed.sender === "system" &&
         /all your subagents and background tasks have been stopped/i.test(parsed.content)
       ) {
+        if (rec.source === "SYSTEM") this.#tasks.clear();
         for (const child of this.#childrenByConvId.values()) {
           if (child.active) {
             this.#completeChild(child, "interrupted", child.deliveredReport ?? child.lastAssistantText);

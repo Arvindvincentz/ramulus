@@ -848,6 +848,7 @@ export const zhCN = {
   "tool.codemode.copyOutput": "复制输出",
   "tool.codemode.cancelled": "已取消",
   "tool.codemode.savedAs": "保存为 {name}",
+  "taskDock.title": "任务",
   "plan.title": "计划",
   "plan.summary": "计划 {done}/{total}",
   "plan.allDone": "全部步骤已完成",

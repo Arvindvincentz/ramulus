@@ -798,6 +798,162 @@ function scenario(text, promptId) {
       content: [],
     });
     end("end_turn");
+  } else if (text === "process-handles") {
+    const result = (toolCallId, title, rawInput, rawOutput, status = "completed", extra = {}) => {
+      update({ sessionUpdate: "tool_call", toolCallId, title, rawInput, status: "in_progress", ...extra });
+      update({ sessionUpdate: "tool_call_update", toolCallId, rawOutput, status, ...extra });
+    };
+    const kilo = (id, action, status) =>
+      result(id, "background_process", { action }, { metadata: { processID: "bgp_1", status } });
+    kilo("foreign", "status", "ready");
+    kilo("start", "start", "running");
+    kilo("check", "status", "ready");
+    kilo("stop", "stop", "stopped");
+    kilo("next", "start", "ready");
+    const shell = { metadata: { shellID: "sh_1", status: "running" } };
+    result("failed", "shell", {}, shell, "failed");
+    result("child", "shell", {}, shell, "completed", { _meta: { "opencode/child-session": { id: "sub1" } } });
+    result("interrupted", "shell", {}, { metadata: { shellID: "sh_2", interrupted: true } }, "failed");
+    result("shell", "shell", {}, shell);
+    result("notice", "shell", {}, { metadata: { shellID: "sh_1", source: "shell", state: "completed" } });
+    result("late", "shell", {}, shell);
+    result("failed-child", "shell", {}, { metadata: { shellID: "sh_2", status: "running" } });
+    result("stale", "shell", {}, { metadata: { shellID: "sh_3", status: "running", exit: 0 } });
+    result("another", "shell", {}, { metadata: { shellID: "sh_4", status: "running" } });
+    const details = (status) => ({ details: { task_id: "bg_1", status } });
+    result("delegate", "agent", {}, details("started"));
+    result("bash", "bash", {}, details("auto_promoted"));
+    result("poll", "task_output", {}, details("running"));
+    result(
+      "query",
+      "task_query",
+      {},
+      {
+        details: {
+          next_cursor: "more",
+          tasks: [
+            { task_id: "bg_agent", kind: "subagent", status: "running" },
+            { task_id: "bg_child", parent_task_id: "bg_agent", kind: "bash", status: "running" },
+            { task_id: "bg_other", kind: "bash", status: "running" },
+          ],
+        },
+      },
+    );
+    result(
+      "query-one",
+      "task_query",
+      {},
+      { details: { task: { task_id: "bg_other", kind: "bash", status: "failed" } } },
+    );
+    result("done", "task_output", {}, details("succeeded"));
+    result("background", "bash", {}, details("started"));
+    end("end_turn");
+  } else if (text === "kimi-execute") {
+    update({ sessionUpdate: "tool_call", toolCallId: "2:call-a", title: "Bash", status: "pending" });
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "2:call-a",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { command: "sleep 16" },
+    });
+    end("end_turn");
+  } else if (text === "hermes-execute") {
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "terminal",
+      title: "Terminal",
+      kind: "execute",
+      status: "in_progress",
+    });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "terminal", status: "completed" });
+    end("end_turn");
+  } else if (text === "native-jobs") {
+    const job = (type, jobId, state) =>
+      update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: `tool-${jobId}`,
+        status: "completed",
+        rawOutput: { details: { async: { type, jobId, state } } },
+      });
+    job("bash", "b", "running");
+    job("task", "agent", "running");
+    job("bash", "b", "running");
+    job("eval", "e", "running");
+    job("bash", "b", "completed");
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "shell",
+      status: "completed",
+      rawOutput: { details: { backgroundJobs: [{ id: "child", token: 1, label: "sleep" }] } },
+    });
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "jobs",
+      status: "completed",
+      rawOutput: {
+        details: {
+          op: "jobs",
+          jobs: [
+            { type: "bash", id: "child", status: "failed" },
+            { type: "task", id: "agent", status: "running" },
+          ],
+        },
+      },
+    });
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "wait-1",
+      status: "completed",
+      rawOutput: { details: { op: "wait", jobs: [{ type: "eval", id: "e", status: "cancelled" }] } },
+    });
+    end("end_turn");
+  } else if (text === "agy-shell-job") {
+    const dir = join(process.env.ANTIGRAVITY_APP_DATA_DIR, "brain", sessionId, ".system_generated", "logs");
+    mkdirSync(dir, { recursive: true });
+    const write = (row) => appendFileSync(join(dir, "transcript_full.jsonl"), `${JSON.stringify(row)}\n`);
+    const args = { CommandLine: "sleep 10" };
+    const id = `${sessionId}/task-2`;
+    update({
+      sessionUpdate: "tool_call",
+      toolCallId: "command",
+      title: "Run run_command",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: args,
+    });
+    write({
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      tool_calls: [{ name: "run_command", args }],
+    });
+    write({
+      step_index: 2,
+      source: "MODEL",
+      type: "GENERIC",
+      status: "RUNNING",
+      content: `Tool is running as a background task with task id: ${id}`,
+    });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "command", status: "completed" });
+    end("end_turn");
+    setTimeout(
+      () =>
+        write({
+          step_index: 3,
+          source: "SYSTEM",
+          type: "SYSTEM_MESSAGE",
+          status: "DONE",
+          content:
+            "<SYSTEM_MESSAGE>\n[Message] sender=" +
+            id +
+            ' content=Task id "' +
+            id +
+            '" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>',
+        }),
+      300,
+    );
   } else if (text === "subagent-acp-all") {
     // 1. Standard ACP subagent_update + child sessionId stream (Devin / ACP v2)
     update({
@@ -909,6 +1065,28 @@ function scenario(text, promptId) {
   } else if (text === "list-title-turn") {
     sessionTitle = process.env.FAKE_ACP_LIST_TITLE || "OpenCode Generated Title";
     end("end_turn");
+  } else if (text === "grok-jobs") {
+    const notify = (method, update, owner = sessionId) =>
+      send({ jsonrpc: "2.0", method, params: { sessionId: owner, update } });
+    const start = { sessionUpdate: "task_backgrounded", task_id: "a", tool_call_id: "call-a" };
+    const snap = (tasks, truncated = false) =>
+      notify("_x.ai/session_notification", { sessionUpdate: "background_tasks", tasks, truncated });
+    const row = { kind: "bash", status: "running", task_id: "a" };
+    const complete = { sessionUpdate: "task_completed", task_snapshot: { task_id: "a", completed: true } };
+    notify("_x.ai/task_backgrounded", start, "child");
+    notify("_x.ai/task_backgrounded", { ...start, task_id: "m", monitor_description: "watch" });
+    notify("_x.ai/task_backgrounded", start);
+    notify("_x.ai/task_backgrounded", start);
+    snap([row, { ...row, task_id: "m", kind: "monitor" }]);
+    snap([{ ...row, task_id: "b" }], true);
+    snap([{}]);
+    notify("_x.ai/task_completed", complete, "other");
+    snap([row, { ...row, task_id: "b", status: "failed" }]);
+    end("end_turn");
+    setTimeout(() => {
+      notify("_x.ai/task_completed", complete);
+      snap([]);
+    }, 80);
   } else if (text === "usage-grok") {
     // Emulates Grok Build `_x.ai/session/update` `turn_completed` usage when `PromptResponse` omits `usage`.
     update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "grok ok" } });
@@ -1240,6 +1418,25 @@ onFrames((frame) => {
         modes: MODES,
         configOptions: configOptions(),
         ...(process.env.FAKE_ACP_NEW_TITLE ? { title: process.env.FAKE_ACP_NEW_TITLE } : {}),
+      });
+    }
+    case "_x.ai/task/list": {
+      const row = {
+        kind: "bash",
+        task_id: "restored",
+        is_backgrounded: true,
+        completed: false,
+        owner_session_id: sessionId,
+      };
+      return result(id, {
+        result: {
+          tasks: [
+            row,
+            { ...row, task_id: "other", owner_session_id: "other" },
+            { ...row, task_id: "fg", is_backgrounded: false },
+            { ...row, task_id: "done", completed: true },
+          ],
+        },
       });
     }
     case "session/load":

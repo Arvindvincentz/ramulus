@@ -44,6 +44,7 @@ if (args[0] === "logout") {
 const THREAD = "019a0000-0000-7000-8000-00000000000a";
 let threadId = THREAD;
 let goal = null;
+let terminalActive = false;
 let threadName = process.env.FAKE_CODEX_THREAD_NAME || null;
 let turnN = 0;
 let activeTurn = null;
@@ -81,6 +82,21 @@ function complete(turnId, status, error = null) {
 
 function scenario(text, turnId) {
   const base = { threadId, turnId };
+  if (text === "terminals" || text === "terminals-ended") {
+    terminalActive = text === "terminals";
+    const item = {
+      type: "commandExecution",
+      id: "cmd-1",
+      command: "pnpm test",
+      processId: "123",
+      source: "unifiedExecStartup",
+      status: "inProgress",
+    };
+    if (terminalActive) notify("item/started", { ...base, item });
+    else notify("item/completed", { ...base, turnId: "turn-1", item: { ...item, status: "completed" } });
+    complete(turnId, "completed");
+    return;
+  }
   if (text === "hello") {
     notify("item/started", {
       ...base,
@@ -772,6 +788,13 @@ onFrames((frame) => {
         model: params.model ?? "m-a",
         approvalPolicy: params.approvalPolicy,
       });
+    case "thread/backgroundTerminals/list":
+      if (!terminalActive) return reply({ data: [], nextCursor: null });
+      return reply(
+        params.cursor
+          ? { data: [{ itemId: "cmd-2", processId: "234" }], nextCursor: null }
+          : { data: [{ itemId: "cmd-1", processId: "123", command: "pnpm test" }], nextCursor: "page2" },
+      );
     case "thread/goal/get": {
       if (process.env.FAKE_GOAL_RACE) {
         const stale = { threadId, objective: "old", status: "paused", tokensUsed: 12, timeUsedSeconds: 1 };

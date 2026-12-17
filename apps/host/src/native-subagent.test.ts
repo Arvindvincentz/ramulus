@@ -76,6 +76,37 @@ async function createParentAgent(h: ReturnType<typeof setupHost>) {
 }
 
 describe("Host native subagent child-Agent projection", () => {
+  it("scopes live tasks to the current session and clears them after late completion and close", async () => {
+    const h = setupHost();
+    const { parentId, session } = await createParentAgent(h);
+    const nativeId = session.nativeRef()!.nativeId;
+    const tasks = [{ id: "term", callId: "call" }];
+    session.emit({ type: "tasks.updated", nativeId, tasks });
+    session.emit({ type: "tasks.updated", nativeId: "foreign", tasks: [] });
+    session.emit({ type: "turn.done", status: "completed", message: null });
+    const agent = () => h.host.repo.agent(parentId);
+    await until(() => agent()?.state !== "running");
+    expect(agent()?.nativeTasks).toEqual({ nativeId, tasks });
+    session.emit({ type: "tasks.updated", nativeId, tasks: [] });
+    await until(() => !agent()?.nativeTasks);
+    session.emit({ type: "tasks.updated", nativeId, tasks });
+    await until(() => !!agent()?.nativeTasks);
+    await session.close();
+    await until(() => !agent()?.nativeTasks);
+
+    // A crash can leave an idle Agent's last nonempty snapshot on disk.
+    const idle = agent()!;
+    h.host.repo.write(() => h.host.repo.saveAgent({ ...idle, nativeTasks: { nativeId, tasks } }));
+    await h.host.close();
+    const restarted = createHost(h.config, { adapters: [createControlledAdapter()], probeOnStart: false });
+    cleanup.push(() => restarted.close());
+    expect(restarted.repo.agent(parentId)).toMatchObject({
+      nativeTasks: null,
+      state: idle.state,
+      updatedAt: idle.updatedAt,
+    });
+  });
+
   it("projects multi-level native subagents into child Agents, isolates streaming, and enforces command guards + context-carry fork", async () => {
     const h = setupHost();
     const { parentId, session } = await createParentAgent(h);

@@ -1,0 +1,68 @@
+.task-dock .plan-dock-count {
+  text-align: center;
+  min-inline-size: 3.75em;
+  margin-inline-end: calc(-1 * var(--shelf-gap, 0px));
+}
+
+/* Leave the same space as the extra visible Goal controls on wider shelves. */
+@container plan-dock (width > 680px) {
+  .task-dock:has(+ .goal-dock .goal-icon-btn:nth-child(2)) .plan-dock-count {
+    --action-pitch: calc(var(--shelf-action) + var(--shelf-action-gap));
+    margin-inline-end: calc(var(--action-pitch) - var(--shelf-gap));
+  }
+  .task-dock:has(+ .goal-dock .goal-icon-btn:nth-child(3)) .plan-dock-count {
+    margin-inline-end: calc(2 * var(--action-pitch) - var(--shelf-gap));
+  }
+}
+
+.task-dock .task-dock-list {
+  padding-block: 3px;
+  max-height: min(22dvh, 152px);
+  border-bottom: 1px solid var(--hairline);
+}
+.task-dock-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 3px 0;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--radius-nav);
+  color: var(--secondary);
+  font: inherit;
+  text-align: start;
+  background: transparent;
+}
+.task-dock-row > .i:first-child {
+  width: 18px;
+  height: 14px;
+  margin-inline-end: calc(var(--shelf-label-gap, 8px) - 6px);
+}
+.task-dock-row > .i:last-child {
+  width: 18px;
+}
+button.task-dock-row {
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.task-dock-row:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+}
+button.task-dock-row:focus-visible {
+  background: var(--hover);
+  color: var(--text);
+}
+.task-dock-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.task-dock-kind {
+  font-size: var(--text-caption);
+  max-width: 35%;
+  overflow-wrap: anywhere;
+}

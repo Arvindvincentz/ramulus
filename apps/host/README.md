@@ -102,6 +102,8 @@ New Companion avatar uploads without explicit framing use subject isolation. The
 
 ## Streaming, paginated conversations, tool outputs and attachments
 
+The Host accepts `tasks.updated` only from the current native session. Active task IDs survive the end of a turn and prevent idle session eviction. Closing or replacing the session, forking the Agent or recovering the Host clears this projection without asserting the outcome of an external process.
+
 The [remote Browser](../../docs/en/architecture/browser.md) endpoint `GET /api/browser/sessions/:id/stream-http` requires a paired Relay device with read access to the session. On unmetered Relay, CDP subscribers share page capture and each retains at most one pending JPEG. Revoking the grant or moving the session to another workspace closes the stream. Metered routes and drivers without screencast support return `204` for screenshot fallback. Input still requires separate authorization.
 
 Local activity checks and telemetry count unarchived Agents awaiting approval or an answer through a partial SQLite index. It updates in the same transaction as the Agent. A malformed JSON row cannot hide other pending requests.

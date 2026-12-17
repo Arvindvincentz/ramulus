@@ -7,7 +7,7 @@ import { AgentSoftwareStatus } from "./agent-software.ts";
 import { ApprovalRiskView } from "./approval.ts";
 import { TurnOrigin } from "./auto-resume.ts";
 import { LibraryAdoption, type LibraryLaunch } from "./library.ts";
-import { ExecutorId, Id, NativeGoal, type NativeGoalAction, NativeRef, PermissionMode } from "./model.ts";
+import { ExecutorId, Id, NativeGoal, type NativeGoalAction, NativeRef, NativeTasks, PermissionMode } from "./model.ts";
 import { SkillInjectionMode } from "./skills.ts";
 
 export const ReadinessStatus = z.enum([
@@ -545,6 +545,7 @@ export type NativeHistoryTurn = z.infer<typeof NativeHistoryTurn>;
  */
 export const AgentEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("session.ref"), ref: NativeRef }),
+  NativeTasks.extend({ type: z.literal("tasks.updated") }),
   z.object({ type: z.literal("goal.updated"), nativeId: Id, goal: NativeGoal.nullable() }),
   /** Native session title observed from the Agent protocol, session metadata, or native title generation. */
   z.object({

@@ -46,6 +46,7 @@ import {
   normalizeApprovalToolKind,
 } from "./internal/approval.ts";
 import { composeTurnText, readImageBase64 } from "./internal/attachments.ts";
+import { ClaudeShells } from "./internal/claude-shells.ts";
 import { ClaudeTaskPlan } from "./internal/claude-tasks.ts";
 import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationForm } from "./internal/elicitation.ts";
 import { AgentError, buildAgentError, errorMessage, transportLost } from "./internal/errors.ts";
@@ -1029,6 +1030,7 @@ class ClaudeSession implements AgentSession {
   #activeSubagents = new Set<string>();
   #backgroundSubagents = new Set<string>();
   #taskToSubagent = new Map<string, string>();
+  #backgroundTasks = new ClaudeShells();
   #lastTitle: string | null = null;
   #titleEpoch = 0;
   #discoveredSkills: SkillDiscoveryEntry[] = [];
@@ -1507,6 +1509,7 @@ class ClaudeSession implements AgentSession {
             );
             return;
           }
+          if (this.#sessionId !== sid) this.#backgroundTasks.clear();
           this.#sessionId = sid;
           this.#core.setNativeId(sid);
           if (Array.isArray(frame.skills) && frame.skills.length > 0) {
@@ -1631,6 +1634,8 @@ class ClaudeSession implements AgentSession {
           return;
         }
         if (
+          frame.subtype === "background_tasks_changed" ||
+          frame.subtype === "task_updated" ||
           frame.subtype === "task_started" ||
           frame.subtype === "task_progress" ||
           frame.subtype === "task_notification"
@@ -2070,6 +2075,7 @@ class ClaudeSession implements AgentSession {
   }
 
   #onTaskSystemFrame(frame: JsonObject, subagentId: string | null) {
+    if (this.#forkIdentityRejected || (str(frame.session_id) && frame.session_id !== this.#sessionId)) return;
     if (frame.skip_transcript === true) return;
     const taskId = str(frame.task_id);
     const toolUseId = str(frame.tool_use_id);
@@ -2085,7 +2091,20 @@ class ClaudeSession implements AgentSession {
       taskType === "subagent" ||
       (taskId !== "" && this.#taskToSubagent.has(taskId)) ||
       (toolUseId !== "" && this.#activeSubagents.has(toolUseId));
-    if (!isAgentTask) return;
+    if (!isAgentTask) {
+      if (
+        subagentId ||
+        knownTool?.subagentId ||
+        frame.parent_task_id ||
+        frame.ambient ||
+        frame.subtype === "task_progress"
+      )
+        return;
+      const tasks = this.#backgroundTasks.apply(frame);
+      if (tasks) this.#core.emit({ type: "tasks.updated", nativeId: this.#sessionId, tasks });
+      return;
+    }
+    if (frame.subtype === "task_updated") return;
 
     const resolvedId = toolUseId || (taskId ? (this.#taskToSubagent.get(taskId) ?? taskId) : "");
     if (!resolvedId) return;
@@ -2356,6 +2375,7 @@ class ClaudeSession implements AgentSession {
   }
 
   #onResult(frame: JsonObject) {
+    this.#backgroundTasks.endTurn();
     const compacting = this.#compacting;
     if (compacting) {
       this.#compacting = null;

@@ -118,6 +118,14 @@ Gemini CLI 的 ACP 路径会派发 `AfterAgent` 并使用自身的工具执行�
 
 ## 会话行为
 
+适配器通过 `tasks.updated` 上报所属原生会话的活跃作业。子 Agent 保留独立生命周期。工具返回、命令耗时和回合结束都不能证明进程的执行结果。
+
+- Codex 在可能有终端活动时通过 `thread/backgroundTerminals/list` 分页核对跨回合运行的终端。Claude Code 结合 `background_tasks_changed`、`task_started`、`task_updated` 和 `task_notification` 跟踪根会话的 Bash 作业。存在运行 ID 时按运行 ID 匹配，排除前台命令与系统维护任务。
+- Grok Build 跨回合跟踪原生 Bash 任务通知，在恢复会话或收到截断快照时通过 `_x.ai/task/list` 核对任务。Antigravity 将会话记录中运行中的根命令与原生任务 ID 和系统结束消息关联。无法唯一匹配命令时省略来源链接。
+- Kimi Code 将主 Agent 原生日志中的后台进程启动与结束事件关联到当前连接的 ACP 调用。适配器核对索引中的会话和工作区，忽略未匹配的历史记录。
+- 对于支持的本地 Hermes 网关，适配器读取原生运行进程记录，核实宿主机上的活跃进程属于该网关和根会话。Hermes 提供进程启动时间和 Linux PID 命名空间时会一并核对。仅在有活跃作业时持续复核，无法验证归属时撤下任务。
+- Oh My Pi 使用 Bash 和 Eval 作业事件及快照。OpenCode、Kilo 和 MiniMax Code 在对应 ACP 版本提供结构化后台进程结果时接入。OpenCode 忽略同一 Shell ID 结束后迟到的运行状态。这些结果仅在当前回合内有效。适配器在回合结束时撤下任务，不推断执行成功。
+
 工作区会话发现从 Kilo、MiniMax Code、Cline 的 SQLite 数据库及 Gemini CLI、CodeBuddy 的会话文件读取元数据。回放和恢复仍由原生协议处理。支持改名的 Cline 版本通过 `history --json update` 回写显式标题。用量扫描新增 Kilo、MiniMax Code、Factory Droid 和 CodeBuddy，Host 根据已跟踪会话对原生记录去重。
 
 Codex 手动与自动压缩均从 `thread/tokenUsage/updated` 读取重新计算的窗口用量。输入和输出均为零时，`last.totalTokens` 给出窗口用量，累计值可能保持不变。适配器将生成摘要的请求消耗与压缩后的窗口用量分开处理。

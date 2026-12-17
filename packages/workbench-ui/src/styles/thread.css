@@ -4811,6 +4811,255 @@ button.compact-pill:active {
     transform: none;
   }
 }
+/* Goal and Plan share one outline above the composer. Keep a stable inset while
+   the compact capsule grows so both rows travel together during its morph. */
+.dock-in {
+  --shelf-inset: calc(var(--radius-composer) - var(--radius-menu));
+  --shelf-row: 36px;
+  --shelf-action: 28px;
+  --shelf-button: 28px;
+  --shelf-action-gap: 2px;
+  --shelf-gap: 7px;
+}
+.dock-in:has(> .composer[data-compact="auto"]) {
+  --shelf-inset: 16px;
+}
+/* Compact the two summaries together while keeping the editor and checklist
+   on their own reading scales. The shell tracks touch even on hybrid tablets. */
+:root:is([data-pointer="coarse"], [data-tier="mobile"], [data-form-factor="tablet"]) .dock-in {
+  --shelf-row: 28px;
+  --shelf-action: 44px;
+  --shelf-button: 24px;
+  --shelf-gap: 5px;
+  --shelf-font: calc((var(--text-meta) + var(--text-caption)) / 2);
+  --shelf-start: 8px;
+  --shelf-end: 3px;
+  --shelf-label-gap: 8px;
+  --shelf-inset: 16px;
+  &:has(> .composer[data-compact="auto"]) {
+    --shelf-inset: 20px;
+  }
+
+  /* Follow the composer toolbar as its horizontal padding contracts. */
+  @container pane (max-width: 760px) {
+    --shelf-start: 6px;
+    --shelf-end: 5px;
+  }
+  @container pane (max-width: 590px) {
+    --shelf-start: 4px;
+    --shelf-end: 6px;
+  }
+
+  & .goal-dock[data-state] .goal-row,
+  & .plan-dock-head {
+    padding-inline: var(--shelf-start) 0;
+  }
+  & .goal-summary {
+    padding-inline-start: 0;
+  }
+  & :is(.goal-summary, .goal-trail, .plan-dock-head) {
+    gap: var(--shelf-gap);
+  }
+  & :is(.goal-summary .goal-mark, .plan-dock-ico) {
+    width: 18px;
+    height: 18px;
+  }
+  & :is(.goal-summary .goal-mark .i, .goal-toggle .i, .plan-dock-chev) {
+    width: 1em;
+    height: 1em;
+  }
+  & :is(.goal-status, .plan-dock-label) {
+    min-inline-size: 2.25em;
+    margin-inline-start: calc(var(--shelf-label-gap) - var(--shelf-gap));
+  }
+  &:lang(en):has(> .task-dock) :is(.goal-status, .plan-dock-label) {
+    min-inline-size: 2.85em;
+  }
+  /* The list glyph sits slightly below the center of its viewBox. */
+  & .plan-dock .plan-dock-ico {
+    margin-block-end: 2px;
+  }
+  & .plan-dock-chev-slot {
+    height: auto;
+    width: calc(var(--shelf-action) - 2 * var(--shelf-end));
+    margin-inline-start: var(--shelf-end);
+  }
+  & :is(.goal-timer, .goal-count, .plan-dock-count) {
+    font-family: inherit;
+    line-height: 1.25;
+  }
+  & :is(.goal-timer, .plan-dock-count) {
+    margin-block-end: 1px;
+    padding-inline: 0;
+    text-align: center;
+    background: transparent;
+  }
+  /* Center the readings in one column. Let a lone row use its full
+     width, and keep the Plan hit area intact above the composer's rim. */
+  & .task-dock + .goal-dock .goal-timer,
+  & .goal-dock:has(+ .plan-dock) .goal-timer,
+  & :is(.goal-dock, .task-dock) + .plan-dock .plan-dock-count {
+    min-inline-size: 3.75em;
+    margin-inline-end: calc(-1 * var(--shelf-gap));
+  }
+  & .task-dock + .plan-dock .plan-dock-head,
+  & .goal-dock + .plan-dock .plan-dock-head {
+    padding-block-end: 4px;
+  }
+  & .plan-dock-scroll {
+    margin-inline: var(--shelf-start);
+    padding-inline: 0;
+  }
+  & .plan-dock-list li {
+    gap: var(--shelf-label-gap);
+  }
+  & .plan-dock-list .bx {
+    margin-inline: 1.5px;
+  }
+  & > .goal-dock + .plan-dock::before {
+    display: none;
+  }
+}
+/* Match the leading icon, placeholder and send control in the resting capsule. */
+:root[data-tier="mobile"] .dock-in {
+  --shelf-start: 8px;
+  --shelf-end: 6px;
+  --shelf-label-gap: 9px;
+}
+.dock-in > :is(.goal-dock[data-state], .plan-dock, .task-dock) {
+  font-size: var(--shelf-font, var(--text-nav));
+}
+/* Only the first row can extend into free space above the dock. Otherwise
+   clip the hit padding to protect the queue, questions or Goal above it. */
+.dock-in > :is(.goal-dock[data-state], .plan-dock, .task-dock):first-child {
+  overflow: visible;
+}
+.dock-in :is(.goal-summary, .goal-icon-btn, .plan-dock-head) {
+  position: relative;
+}
+.dock-in :is(.goal-summary, .goal-icon-btn, .plan-dock-head)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--shelf-action);
+}
+.dock-in .goal-icon-btn::after {
+  inset-inline: calc((var(--shelf-button) - var(--shelf-action)) / 2);
+  bottom: calc((var(--shelf-button) - var(--shelf-row)) / 2);
+}
+/* A resting capsule has 36px controls. Limit their upper hit padding to its
+   4px inset so tapping the bottom of the summary cannot stop a running turn. */
+.dock-in > :is(.goal-dock, .plan-dock, .task-dock) + .composer[data-compact="auto"]:not([data-expanded]) .cbar {
+  & :is(.send, .stopb)::after,
+  & .chip.icon[data-composer-add]::before {
+    top: -4px;
+  }
+}
+.dock-in > :is(.goal-dock, .plan-dock, .task-dock):has(+ .composer) {
+  --shelf-overlap: 14px;
+  margin: 0 var(--shelf-inset) calc(-1 * var(--shelf-overlap));
+  padding-bottom: var(--shelf-overlap);
+  border-bottom: 0;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+}
+.dock-in > .task-dock:has(+ :is(.goal-dock, .plan-dock)),
+.dock-in > .goal-dock:has(+ .plan-dock) {
+  margin: 0 var(--shelf-inset);
+  border-bottom: 0;
+  border-radius: var(--radius-menu) var(--radius-menu) 0 0;
+}
+.dock-in > .task-dock + :is(.goal-dock, .plan-dock),
+.dock-in > .goal-dock + .plan-dock {
+  margin-inline: var(--shelf-inset);
+  border-top: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.dock-in > .goal-dock + .plan-dock::before {
+  content: "";
+  position: absolute;
+  inset: 0 12px auto;
+  border-top: 1px solid var(--hairline);
+}
+
+/* Let incoming activity grow up from the editor and leave along the same
+   path. The actual editor, caret and touch targets stay anchored. */
+section[data-activity] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+}
+.activity-body {
+  min-height: 0;
+  /* Clip the moving lower edge without clipping the first row's touch padding. */
+  clip-path: inset(-20px -8px 0);
+  border-radius: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  section[data-activity] {
+    transition:
+      grid-template-rows var(--motion-overlay) var(--ease-standard),
+      opacity var(--motion-surface) var(--ease-standard),
+      border-radius var(--motion-overlay) var(--ease-standard),
+      background var(--motion-surface) var(--ease-standard),
+      border-color var(--motion-surface) var(--ease-standard);
+  }
+  /* Reveal the text after its row has cleared the edge of the next shelf. */
+  section[data-activity] > .activity-body {
+    transition: opacity var(--motion-feedback) var(--ease-standard) calc(var(--motion-overlay) - var(--motion-feedback));
+  }
+  section[data-activity="closing"] > .activity-body {
+    opacity: 0;
+    transition-delay: 0s;
+  }
+  section[data-activity="closing"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition-duration: var(--motion-surface);
+  }
+  @starting-style {
+    section[data-activity="open"] > .activity-body {
+      opacity: 0;
+    }
+    section[data-activity="open"] {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+  .activity-body > .plan-dock-collapse {
+    transition:
+      grid-template-rows var(--motion-overlay) var(--ease-standard),
+      opacity var(--motion-surface) var(--ease-standard);
+  }
+  /* Begin the new grid track on the same paint as its sibling's exit.
+     The shared disclosure still controls mounting and focus isolation. */
+  .activity-body > .plan-dock-collapse[inert] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  .activity-body > .plan-dock-collapse:not([inert]) {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    @starting-style {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+  .activity-body > .plan-dock-collapse > .collapsible-inner {
+    transition: transform var(--motion-overlay) var(--ease-standard);
+  }
+  .activity-body .plan-dock-chev {
+    transition:
+      transform var(--motion-overlay) var(--ease-standard),
+      color var(--motion-feedback) var(--ease-standard);
+  }
+  .activity-body .task-dock-row {
+    transition:
+      background var(--motion-feedback) var(--ease-standard),
+      color var(--motion-feedback) var(--ease-standard);
+  }
+}
+
 /* Concentric QueueDock cap tucked seamlessly behind the Composer top edge */
 .queue-strip {
   --queue-bg: color-mix(in oklab, var(--sidebar) 46%, var(--raised));

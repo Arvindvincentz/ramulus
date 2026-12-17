@@ -570,6 +570,30 @@ describe("claude adapter", () => {
     ]);
   });
 
+  it("reconciles Claude shell snapshots, promotions and per-run completion without counting children", async () => {
+    const { session, events } = await open();
+    await session.send(text("shell-snapshots"));
+    await events.waitFor("turn.done");
+    await EventLog.until(() => events.of("tasks.updated").length >= 5);
+    expect(events.of("tasks.updated").map((e) => e.tasks)).toEqual([
+      [{ id: "s", callId: null }],
+      [{ id: "s", callId: "one" }],
+      [],
+      [{ id: "s", callId: "two" }],
+      [],
+    ]);
+    expect(events.of("subagent.started")).toEqual([]);
+  });
+
+  it("tracks native background shell notifications outside turns without creating child agents", async () => {
+    const { session, events } = await open();
+    await session.send(text("background-shell"));
+    await events.waitFor("turn.done");
+    await EventLog.until(() => events.of("tasks.updated").length === 2);
+    expect(events.of("tasks.updated").map((e) => e.tasks)).toEqual([[{ id: "bg1", callId: "bash1" }], []]);
+    expect(events.of("subagent.started")).toEqual([]);
+  });
+
   it("streams enriched native subagent lifecycle (started, child text, task_progress, done)", async () => {
     const { session, events } = await open();
     await session.send(text("subagent-flow"));

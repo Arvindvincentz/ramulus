@@ -878,6 +878,7 @@ export const ru: Record<keyof typeof zhCN, string> = {
   "tool.codemode.copyOutput": "Копировать вывод",
   "tool.codemode.cancelled": "Отменено",
   "tool.codemode.savedAs": "Сохранено как {name}",
+  "taskDock.title": "Задачи",
   "plan.title": "План",
   "plan.summary": "План {done}/{total}",
   "plan.allDone": "Все шаги выполнены",

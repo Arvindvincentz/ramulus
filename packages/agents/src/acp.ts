@@ -87,6 +87,7 @@ import {
   MAGPIE_ACP_BINDING_ENV,
   MAGPIE_ACP_URL_ENV,
 } from "./internal/acp-magpie.ts";
+import { observeAcpProcess } from "./internal/acp-process-tasks.ts";
 import { listSqliteSessions } from "./internal/acp-session-db.ts";
 import { listTranscriptSessions } from "./internal/acp-session-files.ts";
 import {
@@ -110,7 +111,10 @@ import {
 import { composeTurnText, isImageAttachment, readImageBase64 } from "./internal/attachments.ts";
 import { buildElicitationContent, type ElicitationFieldMeta, parseElicitationForm } from "./internal/elicitation.ts";
 import { AgentError, buildAgentError, classifyFailure, errorMessage, transportLost } from "./internal/errors.ts";
+import { GrokTasks } from "./internal/grok-tasks.ts";
+import { hermesTasks } from "./internal/hermes-tasks.ts";
 import { arr, type JsonObject, num, obj, parseLine, redact, str } from "./internal/json.ts";
+import { kimiTasks } from "./internal/kimi-tasks.ts";
 import {
   buildGenericAcpCompactionReminder,
   buildGenericAcpPromptContext,
@@ -137,6 +141,7 @@ import {
   readCodebuddySharedAuthSessionSync,
   readGeminiDotEnvInfo,
 } from "./internal/native-gateways.ts";
+import { NativeTaskList } from "./internal/native-tasks.ts";
 import { normalizeWorkspacePath } from "./internal/paths.ts";
 import { type ProbeLoginReport, parseVersion, probeCli } from "./internal/probe.ts";
 import {
@@ -152,6 +157,7 @@ import { SessionCore } from "./internal/session.ts";
 import { sessionEnv } from "./internal/session-env.ts";
 import { type ParsedAcpCommands, parseAcpCommandsWithSkills } from "./internal/slash-commands.ts";
 import { compactSubagentSummary, detectSubagentToolCall, isNonSpawnToolName } from "./internal/subagent-detect.ts";
+import { TaskFiles } from "./internal/task-files.ts";
 import {
   discoverDiskNativeSessions,
   normalizeCwdKey,
@@ -1728,6 +1734,8 @@ class AcpSession implements AgentSession {
   #lastContextWindow: number | null = null;
   #turnContextUsed: number | null = null;
   #turnUsageCostUsd: number | null = null;
+  #taskFiles?: TaskFiles;
+  #grokTasks: GrokTasks | null = null;
   #grokTurnUsage: NormalizedAcpPromptUsage | null = null;
   readonly #env: NodeJS.ProcessEnv;
   #cancelling = false;
@@ -1768,6 +1776,10 @@ class AcpSession implements AgentSession {
   #toolCallSubagentOwner = new Map<string, string>();
   /** Incremental disk-transcript subagent hydrator for Antigravity (`agy`). */
   readonly #agySubagents: AgySubagentTracker | null;
+  readonly #turnTasks = new NativeTaskList(
+    () => this.#sessionId,
+    (event) => this.#core.emit(event),
+  );
   #modes: string[] = [];
   #currentModeId: string | null = null;
   #modeViaConfigOption = false;
@@ -1948,6 +1960,18 @@ class AcpSession implements AgentSession {
         if (sid && parsed !== undefined) this.#recordNativeGoal(sid, parsed);
         return;
       }
+      if (
+        msg.id === undefined &&
+        this.#grokTasks &&
+        !this.#core.closing &&
+        !this.#replaying &&
+        (msg.method === "_x.ai/task_backgrounded" ||
+          msg.method === "_x.ai/task_completed" ||
+          msg.method === "_x.ai/session_notification" ||
+          msg.method === "_x.ai/session/update")
+      ) {
+        this.#grokTasks.update(obj(msg.params));
+      }
       if (msg.method === "_x.ai/session/update" && msg.id === undefined) {
         const params = obj(msg.params);
         const upd = obj(params.update);
@@ -2015,6 +2039,7 @@ class AcpSession implements AgentSession {
     void this.#conn.closed.then(() => {
       this.#clearTitleSync();
       this.#agySubagents?.dispose();
+      this.#taskFiles?.dispose();
       this.#core.transportClosed(
         transportLost(config.name, this.#proc.stderrTail(300) || errorMessage(this.#conn.signal.reason)),
       );
@@ -2803,6 +2828,32 @@ class AcpSession implements AgentSession {
       this.#core.setNativeId(this.#sessionId);
       if (lightweightFork) {
         return;
+      }
+      if (this.#hermesGateway && this.#sessionId) {
+        const home =
+          this.#env.HERMES_HOME?.trim() || join(this.#env.HOME || this.#env.USERPROFILE || homedir(), ".hermes");
+        this.#taskFiles = new TaskFiles(hermesTasks(home, this.#sessionId), this.#sessionId, (event) =>
+          this.#core.emit(event),
+        );
+        if (resumeId) this.#taskFiles.refresh();
+      } else if (this.executor === "kimi" && /^session_[a-zA-Z0-9-]+$/.test(this.#sessionId)) {
+        const home =
+          this.#env.KIMI_CODE_HOME?.trim() || join(this.#env.HOME || this.#env.USERPROFILE || homedir(), ".kimi-code");
+        this.#taskFiles = new TaskFiles(kimiTasks(home, this.#sessionId, this.#options.cwd), this.#sessionId, (event) =>
+          this.#core.emit(event),
+        );
+      }
+      if (this.executor === "grok") {
+        const sessionId = this.#sessionId;
+        this.#grokTasks = new GrokTasks(
+          sessionId,
+          () => rawAgent.request("_x.ai/task/list", { sessionId }),
+          (snapshot) => {
+            if (!this.#core.closing && !this.#proc.hasExited && !this.#conn.signal.aborted)
+              this.#core.emit({ type: "tasks.updated", ...snapshot });
+          },
+        );
+        if (resumeId) void this.#grokTasks.refresh();
       }
       // Snapshot parent transcript seed ceilings synchronously inside `attachParent()`, then let the
       // historical JSONL seed pass complete asynchronously without blocking applyMode/applyModel/TTFT.
@@ -3676,6 +3727,9 @@ class AcpSession implements AgentSession {
         ...(costUsd !== null ? { costUsd } : {}),
       });
     }
+    // These native tool results are scoped to the prompt. Drop unobservable jobs
+    // without inferring success if the prompt closes before their final frame.
+    this.#turnTasks.clear();
     this.#finalizeActiveToolSubagents(fallbackStatus);
     const agyFailure = this.#agyTurnFailure;
     const noticeFailure = this.#lastNoticeFailure;
@@ -3837,6 +3891,7 @@ class AcpSession implements AgentSession {
       if (turn !== this.#turn || this.#proc.hasExited || this.#conn.signal.aborted || this.#core.closing) return;
     }
     this.#closeAllSegments();
+    this.#turnTasks.clear();
     this.#finalizeActiveToolSubagents(isCancelled ? "interrupted" : "failed");
     this.#agyTurnFailure = null;
     this.#lastNoticeFailure = null;
@@ -4075,6 +4130,7 @@ class AcpSession implements AgentSession {
   async close(graceMs = 2_000): Promise<void> {
     this.#clearTitleSync();
     this.#agySubagents?.dispose();
+    this.#taskFiles?.dispose();
     const shouldCloseSession =
       this.#supportsSessionClose &&
       Boolean(this.#sessionId) &&
@@ -5077,7 +5133,7 @@ class AcpSession implements AgentSession {
             });
           }
         } else if (this.executor === "agy" && !routeSubagentId) {
-          this.#observeAgySubagentControlTool(nextMeta.name, nextMeta.title, nextMeta.rawInput);
+          this.#observeAgyRootTool(tc.toolCallId, nextMeta, prev?.rawInput);
         }
         const resolvedKind = classifyAcpToolKind({
           kind: nextMeta.kind,
@@ -5086,7 +5142,7 @@ class AcpSession implements AgentSession {
           rawInput: nextMeta.rawInput,
           isSubagent: Boolean(detectedSub || this.#subagents.has(tc.toolCallId)),
         });
-        const resolvedTitle = nextMeta.title || nextMeta.name || "Tool";
+        const resolvedTitle = this.#toolTitle(nextMeta);
         if (!this.#startedTools.has(tc.toolCallId)) {
           this.#startedTools.add(tc.toolCallId);
           nextMeta.emittedToolKind = resolvedKind;
@@ -5161,7 +5217,7 @@ class AcpSession implements AgentSession {
             });
           }
         } else if (this.executor === "agy" && !routeSubagentId) {
-          this.#observeAgySubagentControlTool(nextMeta.name, nextMeta.title, nextMeta.rawInput);
+          this.#observeAgyRootTool(tc.toolCallId, nextMeta, prev?.rawInput);
         }
         const resolvedKind = classifyAcpToolKind({
           kind: nextMeta.kind,
@@ -5170,7 +5226,7 @@ class AcpSession implements AgentSession {
           rawInput: nextMeta.rawInput,
           isSubagent: Boolean(detectedSub || this.#subagents.has(tc.toolCallId)),
         });
-        const resolvedTitle = nextMeta.title || nextMeta.name || "Tool";
+        const resolvedTitle = this.#toolTitle(nextMeta);
         const alreadyStarted = this.#startedTools.has(tc.toolCallId);
         let refinedKind: ToolKind | undefined;
         let refinedInput: unknown;
@@ -5196,8 +5252,8 @@ class AcpSession implements AgentSession {
             nextMeta.emittedToolKind = resolvedKind;
             nextMeta.refined = true;
           }
-          if (tc.title && tc.title !== nextMeta.emittedTitle) {
-            nextMeta.emittedTitle = tc.title;
+          if (resolvedTitle !== nextMeta.emittedTitle) {
+            nextMeta.emittedTitle = resolvedTitle;
             nextMeta.refined = true;
           }
           if (tc.rawInput !== undefined) {
@@ -5214,7 +5270,7 @@ class AcpSession implements AgentSession {
         this.#toolProgress(
           tc.toolCallId,
           tc.status ?? null,
-          tc.title ?? null,
+          tc.title || (alreadyStarted && resolvedTitle !== prev?.emittedTitle) ? resolvedTitle : null,
           tc.content ?? null,
           tc.rawOutput,
           routeSubagentId,
@@ -5434,9 +5490,26 @@ class AcpSession implements AgentSession {
     }
   }
 
-  #observeAgySubagentControlTool(name: string | null, title: string | null, rawInput: unknown): void {
+  #toolTitle(meta: { title: string | null; name: string | null; rawInput: unknown }): string {
+    const title = meta.title || meta.name || "Tool";
+    if (this.executor !== "agy" || !/^(?:Run )?run_command$/i.test(title)) return title;
+    const args = obj(meta.rawInput);
+    return (str(args.toolSummary).trim() || str(args.CommandLine).trim()).split(/\r?\n/, 1)[0]?.slice(0, 120) || title;
+  }
+
+  #observeAgyRootTool(
+    callId: string,
+    { name, title, rawInput }: { name: string | null; title: string | null; rawInput: unknown },
+    previousInput: unknown,
+  ): void {
     if (!this.#agySubagents) return;
     const token = (name ?? title ?? "").trim().toLowerCase();
+    // Only the first input can establish a link. Later progress frames must
+    // never put a consumed call back in the queue for another command.
+    const command = str(obj(rawInput).CommandLine);
+    if (command && !str(obj(previousInput).CommandLine) && !this.#subagents.has(callId)) {
+      this.#agySubagents.observeRootCommand(callId, command);
+    }
     if (token.includes("send_message")) {
       const inp = obj(rawInput);
       const recipient = str(inp.Recipient).trim() || str(inp.recipient).trim();
@@ -5469,6 +5542,16 @@ class AcpSession implements AgentSession {
     const rawOutText = extractAcpRawOutput(rawOutput);
     const frameOutput = contentTextVal || rawOutText || "";
     const meta = this.#toolMeta.get(callId);
+    if (this.#core.turnActive && !this.#cancelling && !subagentId && !this.#subagents.has(callId)) {
+      if (
+        this.#taskFiles &&
+        meta?.kind === "execute" &&
+        (status === "completed" || status === "failed" || (this.executor === "kimi" && str(obj(meta.rawInput).command)))
+      )
+        this.#taskFiles.refresh(callId);
+      if (this.executor === "omp") this.#turnTasks.ompResult(callId, rawOutput);
+      else observeAcpProcess(this.#turnTasks, this.executor, callId, status, rawOutput, meta);
+    }
 
     if (status === "completed" || status === "failed") {
       const prevStreamed = this.#toolOutput.get(callId) ?? "";

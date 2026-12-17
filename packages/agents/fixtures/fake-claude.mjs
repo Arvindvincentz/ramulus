@@ -132,6 +132,44 @@ function scenario(text) {
       message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_todo", content: "Todos updated" }] },
     });
     result();
+  } else if (text === "shell-snapshots") {
+    const root = { task_id: "s", task_type: "local_bash", run_id: "run1" };
+    const system = (subtype, fields) => send({ type: "system", session_id: sessionId, subtype, ...fields });
+    const snapshot = (...tasks) => system("background_tasks_changed", { tasks });
+    const patch = (run_id, value) => system("task_updated", { task_id: "s", run_id, patch: value });
+    snapshot(
+      root,
+      { ...root, task_id: "child", parent_task_id: "agent" },
+      { ...root, task_id: "maint", ambient: true },
+      { ...root, task_id: "wf", task_type: "local_workflow" },
+    );
+    system("task_started", { ...root, tool_use_id: "one", is_backgrounded: true });
+    snapshot(root);
+    system("background_tasks_changed", { tasks: [], session_id: "foreign" });
+    snapshot({});
+    patch("run1", { status: "completed" });
+    system("task_started", { ...root, run_id: "run2", tool_use_id: "two", is_backgrounded: false });
+    system("task_started", { ...root, task_id: "skip", ambient: true });
+    snapshot();
+    patch("run2", { is_backgrounded: true });
+    system("task_notification", { ...root, status: "completed" });
+    patch("run1", { status: "failed" });
+    result();
+    snapshot();
+  } else if (text === "background-shell") {
+    const start = {
+      type: "system",
+      session_id: sessionId,
+      subtype: "task_started",
+      task_type: "local_bash",
+      tool_use_id: "bash1",
+      task_id: "bg1",
+    };
+    send({ ...start, session_id: "foreign" });
+    send({ ...start, skip_transcript: true });
+    send(start);
+    result();
+    send({ type: "system", session_id: sessionId, subtype: "task_notification", task_id: "bg1", status: "failed" });
   } else if (text === "tasks") {
     let sequence = 0;
     function task(name, input, value, opts = {}) {

@@ -1,4 +1,13 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSession, PermissionMode } from "@ramulus/core";
@@ -1700,6 +1709,212 @@ describe("ACP adapter", () => {
     } finally {
       await ocSession.close();
       await ocLog.waitEnd();
+    }
+  });
+
+  it("keeps Grok jobs across turns, merges truncated snapshots and ignores stale reads", async () => {
+    const { session, events, fx } = await open(requireAcpAgent("grok"), "auto");
+    await session.send(text("grok-jobs"));
+    await events.waitFor("turn.done");
+    await EventLog.until(() => events.of("tasks.updated").length >= 4);
+    const a = { id: "a", callId: "call-a" };
+    expect(events.of("tasks.updated").map((e) => e.tasks)).toEqual([[a], [a, { id: "b", callId: null }], [a], []]);
+    expect(events.events.indexOf(events.of("tasks.updated")[3]!)).toBeGreaterThan(
+      events.events.indexOf(events.of("turn.done")[0]!),
+    );
+    expect(fx.inbound().filter((m) => m.method === "_x.ai/task/list")).toHaveLength(1);
+    const other = await open(opencodeConfig, "auto");
+    await other.session.send(text("grok-jobs"));
+    await other.events.waitFor("turn.done");
+    expect(other.events.of("tasks.updated")).toHaveLength(0);
+  });
+
+  it("restores only active background commands from the resumed Grok session", async () => {
+    const fx = fixtureEnv("grok", "fake-acp.mjs");
+    const adapter = createAcpAdapter(requireAcpAgent("grok"), { env: fx.env });
+    const session = await adapter.resume(
+      { executor: "grok", nativeId: "old" },
+      startOptions(fx.dir, { permissionMode: "auto" }),
+    );
+    sessions.push(session);
+    const events = new EventLog(session);
+    expect(await events.waitFor("tasks.updated")).toEqual({
+      type: "tasks.updated",
+      nativeId: "old",
+      tasks: [{ id: "restored", callId: null }],
+    });
+    expect(fx.inbound().find((m) => m.method === "_x.ai/task/list")?.params).toEqual({ sessionId: "old" });
+  });
+
+  it.each([
+    ["kilo", [[["bgp_1", "start"]], [], [["bgp_1", "next"]], []]],
+    ["opencode", [[["sh_1", "shell"]], [], [["sh_4", "another"]], []]],
+    [
+      "minimax-code",
+      [
+        [["bg_1", "bash"]],
+        [
+          ["bg_1", "bash"],
+          ["bg_other", null],
+        ],
+        [["bg_1", "bash"]],
+        [],
+        [["bg_1", "background"]],
+        [],
+      ],
+    ],
+    ["gemini", []],
+  ] as const)("tracks only native root process handles during a %s prompt", async (id, expected) => {
+    const config = id === "opencode" ? opencodeConfig : id === "gemini" ? geminiConfig : requireAcpAgent(id);
+    const mode = id === "kilo" ? "code" : id === "minimax-code" ? "default" : null;
+    const { session, events } = await open(
+      config,
+      "auto",
+      mode
+        ? {
+            FAKE_ACP_MODES_JSON: JSON.stringify({ currentModeId: mode, availableModes: [{ id: mode, name: mode }] }),
+            ...(id === "minimax-code" ? { FAKE_MINIMAX: "1" } : {}),
+          }
+        : {},
+    );
+    await session.send(text("process-handles"));
+    await events.waitFor("turn.done");
+    expect(events.of("tasks.updated").map((event) => event.tasks)).toEqual(
+      expected.map((rows) => rows.map(([id, callId]) => ({ id, callId }))),
+    );
+  });
+
+  it("follows only Kimi detached root processes with a matching live call and handles split terminal records", async () => {
+    const nativeId = "session_kimi-1";
+    const home = mkdtempSync(join(tmpdir(), "kimi-jobs-"));
+    try {
+      const { session, events, fx } = await open(requireAcpAgent("kimi"), "ask", {
+        KIMI_CODE_HOME: home,
+        FAKE_ACP_SESSION_ID: nativeId,
+      });
+      const sessionDir = join(home, "sessions", "wd_example", nativeId);
+      const main = join(sessionDir, "agents", "main");
+      mkdirSync(main, { recursive: true });
+      writeFileSync(
+        join(home, "session_index.jsonl"),
+        `${JSON.stringify({ sessionId: nativeId, sessionDir, workDir: fx.dir })}\n`,
+      );
+      const file = join(main, "wire.jsonl");
+      const info = { kind: "process", status: "running", taskId: "bash-1", parentToolCallId: "call-a", detached: true };
+      const record = { type: "task.started", agentId: "main", info };
+      const terminal = JSON.stringify({ ...record, type: "task.terminated", info: { ...info, status: "failed" } });
+      const initial = `${[
+        { ...record, info: { ...info, taskId: "old", parentToolCallId: "past" } },
+        { ...record, info: { ...info, taskId: "child", kind: "agent" } },
+        { ...record, info: { ...info, taskId: "foreground", detached: false } },
+        { ...record, agentId: "child", info: { ...info, taskId: "nested" } },
+        record,
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n")}\n`;
+      writeFileSync(file, initial + terminal.slice(0, 10));
+      await session.send(text("kimi-execute"));
+      await events.waitFor("turn.done");
+      expect(await events.waitFor("tasks.updated")).toEqual({
+        type: "tasks.updated",
+        nativeId,
+        tasks: [{ id: "bash-1", callId: "2:call-a" }],
+      });
+      writeFileSync(file, `${terminal.slice(10)}\n`, { flag: "a" });
+      await EventLog.until(() => events.of("tasks.updated").length === 2);
+      expect(events.of("tasks.updated")[1]?.tasks).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 10000);
+
+  it("projects only live Hermes gateway processes owned by the root and observes exit after turn end", async () => {
+    const { session, fx, events } = await open(requireAcpAgent("hermes"), "auto", {
+      FAKE_ACP_NAME: "hermes-agent",
+      FAKE_VERSION: "1.0.4",
+      FAKE_ACP_SESSION_ID: "hermes-root",
+    });
+    const dir = join(fx.dir, ".hermes");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "gateway.pid"),
+      JSON.stringify({ kind: "hermes-gateway", pid: process.pid, hermes_home: realpathSync(dir) }),
+    );
+    const file = join(dir, "processes.json");
+    const row = {
+      pid: process.pid,
+      owner_pid: process.pid,
+      pid_scope: "host",
+      parent_session_id: "hermes-root",
+      owner_task_id: "hermes-root",
+      session_id: "proc_001122334455",
+      command: "private",
+    };
+    writeFileSync(
+      file,
+      JSON.stringify([
+        row,
+        row,
+        { ...row, session_id: "proc_000000000001", owner_task_id: "child" },
+        { ...row, session_id: "proc_000000000002", parent_session_id: "foreign" },
+        { ...row, session_id: "proc_000000000003", owner_pid: 1 },
+        { ...row, session_id: "proc_000000000004", pid_scope: "sandbox" },
+        { ...row, session_id: "proc_000000000005", pid: -1 },
+      ]),
+    );
+    await session.send(text("hermes-execute"));
+    await events.waitFor("turn.done");
+    expect(await events.waitFor("tasks.updated")).toEqual({
+      type: "tasks.updated",
+      nativeId: "hermes-root",
+      tasks: [{ id: row.session_id, callId: null }],
+    });
+    writeFileSync(file, "[]");
+    await EventLog.until(() => events.of("tasks.updated").length === 2);
+    expect(events.of("tasks.updated")[1]?.tasks).toEqual([]);
+  }, 10000);
+
+  it("reads OMP job states from rawOutput and excludes child tasks and unrelated ACP agents", async () => {
+    const { session, events } = await open(requireAcpAgent("omp"), "auto");
+    await session.send(text("native-jobs"));
+    await events.waitFor("turn.done");
+    expect(events.of("tasks.updated").map((event) => event.tasks.map((t) => t.id))).toEqual([
+      ["b"],
+      ["b", "e"],
+      ["e"],
+      ["e", "child"],
+      ["e"],
+      [],
+    ]);
+    expect(events.of("tasks.updated")[0]?.tasks).toEqual([{ id: "b", callId: "tool-b" }]);
+    const other = await open(opencodeConfig, "auto");
+    await other.session.send(text("native-jobs"));
+    await other.events.waitFor("turn.done");
+    expect(other.events.of("tasks.updated")).toEqual([]);
+  });
+
+  it("binds AGY root shell tasks to native RUNNING steps and receives completion after the turn", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agy-shell-"));
+    const nativeId = "agy-session-0001";
+    try {
+      const { session, events } = await open(requireAcpAgent("agy"), "auto", {
+        FAKE_ACP_AGY_STYLE: "1",
+        FAKE_ACP_SESSION_ID: nativeId,
+        ANTIGRAVITY_APP_DATA_DIR: home,
+      });
+      await session.send(text("agy-shell-job"));
+      await events.waitFor("turn.done");
+      expect(events.of("tool.started")).toContainEqual(
+        expect.objectContaining({ callId: "command", title: "sleep 10" }),
+      );
+      await EventLog.until(() => events.of("tasks.updated").length === 2);
+      expect(events.of("tasks.updated")).toMatchObject([
+        { nativeId, tasks: [{ id: `${nativeId}/task-2`, callId: "command" }] },
+        { nativeId, tasks: [] },
+      ]);
+      expect(events.of("subagent.started")).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
   });
 

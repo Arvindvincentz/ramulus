@@ -2,12 +2,13 @@
 // single-line live progress summary by default, expanding smoothly upward into a bounded
 // scrollable checklist on click; archives into `Worked for …` once the turn settles.
 import type { ItemOf } from "@ramulus/core";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useT } from "../i18n.tsx";
 import { Icon } from "../icons.tsx";
 import { useShell } from "../shell/context.ts";
 import { triggerHaptic } from "../shell/environment.ts";
 import { Collapsible } from "../ui/Collapsible.tsx";
+import { ActivitySection } from "./ActivitySection.tsx";
 import { planProgress } from "./model/entries.ts";
 import { ThreadIcon } from "./ThreadIcons.tsx";
 import "./plan-dock.css";
@@ -59,21 +60,21 @@ export function PlanDock({
   item,
   executing = false,
   embedded = false,
+  open,
+  setOpen,
 }: {
   item: ItemOf<"plan">;
   executing?: boolean;
   /** True when nested above a managed subagent footer card instead of `.composer`. */
   embedded?: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
 }) {
   const api = useShell();
   const t = useT();
   const panelId = useId();
-  // Preserve expand/collapse state across live updates of the same turn's plan,
-  // while starting fresh turns cleanly collapsed to the single-line summary.
-  const [expandedPlanId, setExpandedPlanId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const open = expandedPlanId === item.id;
   const { total, done, ratio, allDone, currentStep } = planProgress(item.entries);
   const activeStepIdx = item.entries.findIndex((entry) => entry.status === "in_progress");
 
@@ -94,11 +95,11 @@ export function PlanDock({
 
   const toggle = () => {
     triggerHaptic(api.platform, api.ui, "light");
-    setExpandedPlanId((prev) => (prev === item.id ? null : item.id));
+    setOpen(!open);
   };
 
   return (
-    <section
+    <ActivitySection
       className="plan-dock"
       aria-label={t("plan.title")}
       data-open={open ? "true" : "false"}
@@ -117,7 +118,7 @@ export function PlanDock({
         }
         e.preventDefault();
         e.stopPropagation();
-        setExpandedPlanId(null);
+        setOpen(false);
       }}
     >
       <button
@@ -132,12 +133,6 @@ export function PlanDock({
           <ThreadIcon kind="plan" live={executing && !allDone} done={allDone} />
         </span>
         <span className="plan-dock-label">{t("plan.title")}</span>
-        <span className="plan-dock-count num">
-          {done}/{total}
-        </span>
-        <span className="plan-dock-progress" aria-hidden="true">
-          <span className="plan-dock-progress-fill" style={{ transform: `scaleX(${ratio})` }} />
-        </span>
         {!open && summaryStep ? (
           <span className="plan-dock-step" dir="auto">
             {summaryStep}
@@ -145,8 +140,14 @@ export function PlanDock({
         ) : (
           <span className="plan-dock-spacer" aria-hidden="true" />
         )}
+        <span className="plan-dock-progress" aria-hidden="true">
+          <span className="plan-dock-progress-fill" style={{ transform: `scaleX(${ratio})` }} />
+        </span>
+        <span className="plan-dock-count num">
+          {done}/{total}
+        </span>
         <span className="plan-dock-chev-slot" aria-hidden="true">
-          <Icon name="down" cls="plan-dock-chev xs" />
+          <Icon name="down" cls="plan-dock-chev sm" />
         </span>
       </button>
       <Collapsible open={open} className="plan-dock-collapse">
@@ -154,6 +155,6 @@ export function PlanDock({
           <PlanChecklist entries={item.entries} className="todo plan-dock-list" />
         </div>
       </Collapsible>
-    </section>
+    </ActivitySection>
   );
 }

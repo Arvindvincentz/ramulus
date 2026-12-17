@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createHostStore } from "@ramulus/client";
-import type { ItemOf, Turn } from "@ramulus/core";
+import type { Agent, ItemOf, Turn } from "@ramulus/core";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFixtureClient } from "../fixtures/fixture-client.ts";
@@ -9,7 +9,10 @@ import { Workbench } from "../Workbench.tsx";
 
 afterEach(cleanup);
 
-type PlanTestEvent = { type: "item.upserted"; item: ItemOf<"plan"> } | { type: "turn.upserted"; turn: Turn };
+type PlanTestEvent =
+  | { type: "agent.upserted"; agent: Agent }
+  | { type: "item.upserted"; item: ItemOf<"plan"> }
+  | { type: "turn.upserted"; turn: Turn };
 
 function wrapObservableFixture() {
   const client = createFixtureClient({ script: false, latencyMs: 0 });
@@ -80,6 +83,7 @@ describe("PlanDock", () => {
             ? {
                 ...a,
                 nativeRef: { executor: a.executor, nativeId: "native-a-scroll" },
+                nativeTasks: { nativeId: "native-a-scroll", tasks: [{ id: "task-1", callId: "call-sc1" }] },
                 nativeGoal: {
                   nativeId: "native-a-scroll",
                   status: "active" as const,
@@ -132,11 +136,22 @@ describe("PlanDock", () => {
     expect(dock.querySelector(".plan-dock-step")?.textContent).toContain("运行 virtual-list 回归单测并核对测量时序");
     expect(dock.querySelector(".plan-dock-list")).toBeNull();
 
+    const tasks = dockIn.querySelector<HTMLElement>(".task-dock")!;
+    const taskHead = tasks.querySelector<HTMLButtonElement>("button")!;
+    expect(tasks.nextElementSibling).toBe(goal);
+    fireEvent.click(taskHead);
+    expect(tasks.querySelector(".task-dock-row")?.textContent).toContain("pnpm vitest");
+    fireEvent.keyDown(taskHead, { key: "Escape" });
+    expect(taskHead.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(taskHead);
+    expect(taskHead.getAttribute("aria-expanded")).toBe("true");
+
     // Clicking the header expands the full checklist and hides the duplicated single-line step preview.
     const head = dock.querySelector<HTMLButtonElement>(".plan-dock-head")!;
     expect(head.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(head);
 
+    expect(taskHead.getAttribute("aria-expanded")).toBe("false");
     expect(dock.getAttribute("data-open")).toBe("true");
     expect(head.getAttribute("aria-expanded")).toBe("true");
     expect(dock.querySelector(".plan-dock-step")).toBeNull();
@@ -179,6 +194,12 @@ describe("PlanDock", () => {
     });
 
     await waitFor(() => expect(document.querySelector(".plan-dock")).toBeNull(), { timeout: 5000 });
+    expect(dockIn.querySelector(".task-dock")).toBeTruthy();
+    const owner = store.getState().agents.find((a) => a.id === "a-scroll")!;
+    await act(async () => {
+      emit({ type: "agent.upserted", agent: { ...owner, nativeTasks: null } });
+    });
+    await waitFor(() => expect(dockIn.querySelector(".task-dock")).toBeNull());
     const foldBtn = await waitFor(
       () => {
         const btn = document.querySelector<HTMLButtonElement>(".turn-group > .work-head");

@@ -460,6 +460,13 @@ export function nativeGoalSupportsAction(
   return hasFullGoalsCapability;
 }
 
+/** Running tasks reported by one native session. Tool text stays in the conversation. */
+export const NativeTasks = z.object({
+  nativeId: Id,
+  tasks: z.array(z.object({ id: Id, callId: Id.nullable() })),
+});
+export type NativeTasks = z.infer<typeof NativeTasks>;
+
 export const Agent = z.object({
   id: Id,
   workspaceId: Id,
@@ -515,6 +522,7 @@ export const Agent = z.object({
   pinned: z.boolean(),
   nativeRef: NativeRef.nullable(),
   nativeGoal: NativeGoal.nullable().optional(),
+  nativeTasks: NativeTasks.nullable().optional(),
   /** Historical native sessions owned by this Agent across mid-conversation executor switches. */
   nativeSessions: z.array(AgentNativeSession).optional(),
   /** Staged mid-conversation executor switch waiting for the next turn (zero-cost undoable before send). */

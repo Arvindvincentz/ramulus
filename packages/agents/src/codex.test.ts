@@ -33,6 +33,22 @@ async function open(extra: NodeJS.ProcessEnv = {}, mode: "ask" | "auto" | "full"
 const text = (t: string) => ({ text: t, mentions: [] });
 
 describe("codex adapter", () => {
+  it("reads active PTYs across pages and reconciles a late exit after the turn", async () => {
+    const { session, events } = await open();
+    await session.send(text("terminals"));
+    await events.waitFor("turn.done");
+    expect(await events.waitFor("tasks.updated")).toEqual({
+      type: "tasks.updated",
+      nativeId: session.nativeRef()?.nativeId,
+      tasks: [
+        { id: "123", callId: "cmd-1" },
+        { id: "234", callId: "cmd-2" },
+      ],
+    });
+    await session.send(text("terminals-ended"));
+    await EventLog.until(() => events.of("tasks.updated").length === 2);
+    expect(events.of("tasks.updated")[1]?.tasks).toEqual([]);
+  });
   it("reports a managed preferences failure before dispatch as a retryable startup error", async () => {
     const fx = fixtureEnv("codex", "fake-codex.mjs", { FAKE_MANAGED_PREFERENCES: "1" });
     const adapter = createCodexAdapter({ env: fx.env });

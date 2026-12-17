@@ -119,6 +119,49 @@ describe("agy-subagents helpers", () => {
 });
 
 describe("AgySubagentTracker", () => {
+  it("keeps duplicate root commands separate and accepts stop notices only from the native system", async () => {
+    const dir = await makeTempAppData();
+    const sid = "parent-0001";
+    const { tracker, events } = createHarness(dir);
+    const command = { name: "run_command", args: { CommandLine: "sleep 5" } };
+    const write = (step_index: number, type: string, content: string, source: string) =>
+      writeTranscriptLine(dir, sid, {
+        step_index,
+        type,
+        source,
+        status: type === "GENERIC" ? "RUNNING" : "DONE",
+        content,
+      });
+    try {
+      await tracker.attachParent(sid, { seedExisting: false });
+      await writeTranscriptLine(dir, sid, {
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        tool_calls: [command, command],
+      });
+      for (const n of [2, 3]) {
+        await write(n, "GENERIC", `Tool is running as a background task with task id: ${sid}/task-${n}`, "MODEL");
+      }
+      const stopped = "[Message] sender=system content=All your subagents and background tasks have been stopped";
+      await write(4, "SYSTEM_MESSAGE", stopped, "MODEL");
+      tracker.observeRootCommand("call-1", "sleep 5");
+      tracker.observeRootCommand("call-2", "sleep 5");
+      await tracker.flushBeforeTurnEnd({ stopReason: "completed" });
+      expect(events.at(-1)).toMatchObject({
+        tasks: [
+          { id: `${sid}/task-2`, callId: null },
+          { id: `${sid}/task-3`, callId: null },
+        ],
+      });
+      await write(5, "SYSTEM_MESSAGE", stopped, "SYSTEM");
+      await waitFor(() => !tracker.hasActiveWork());
+      expect(events.at(-1)).toMatchObject({ tasks: [] });
+    } finally {
+      tracker.dispose();
+    }
+  });
+
   it("correlates parallel invoke_subagent calls, hydrates reasoning/tools/diffs/plans/bg-tasks, and promotes send_message report as final message", async () => {
     const appData = await makeTempAppData();
     const parentId = "parent-0001-aaaa-bbbb-ccccddddeeee";

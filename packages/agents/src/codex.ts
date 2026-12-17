@@ -1368,6 +1368,13 @@ class CodexSession implements AgentSession {
   #defaultInputEnabledByClient = false;
   /** Tool call IDs already emitted as `tool.started` in the active turn. */
   #startedTools = new Set<string>();
+  #terminalTimer: ReturnType<typeof setTimeout> | undefined;
+  #terminalReadDue = 0;
+  #terminalReading = false;
+  #terminalDirty = false;
+  #terminalUnsupported = false;
+  #terminalSnapshot = "[]";
+  #terminalCandidates = new Set<string>();
   #suppressedWaitTools = new Set<string>();
   #fileChanges = new Map<string, { paths: string[]; hasDelete: boolean }>();
   /** Native Codex subagents keyed by child threadId (or fallback collab tool call id). */
@@ -1625,6 +1632,7 @@ class CodexSession implements AgentSession {
       }
       this.#threadId = id;
       this.#core.setNativeId(id);
+      if (resumeId) this.#scheduleTerminalRead();
       // New threads have no goal. Refresh a resumed or forked thread without delaying first output.
       if (resumeId || forkOpts) void this.updateGoal({ kind: "refresh" }).catch(() => {});
       const bufferedTitle = this.#pendingTitles.get(id) ?? null;
@@ -2210,6 +2218,7 @@ class CodexSession implements AgentSession {
 
   async close(): Promise<void> {
     this.#core.closing = true;
+    clearTimeout(this.#terminalTimer);
     this.#rejectCompacting(transportLost(NAME, "Codex session closed"));
     this.#core.queue.releaseProducer();
     for (const sub of this.#subagents.values()) {
@@ -2835,6 +2844,68 @@ class CodexSession implements AgentSession {
     return entry.lastAssistantText;
   }
 
+  // A PTY id is only a hint. Publish membership from the thread's own live
+  // terminal list, including processes surviving their originating turn.
+  #scheduleTerminalRead(delay = 250) {
+    if (this.#terminalUnsupported || this.#core.closing || this.#proc.hasExited) return;
+    if (this.#terminalReading) {
+      this.#terminalDirty = true;
+      return;
+    }
+    const due = Date.now() + delay;
+    if (this.#terminalTimer && this.#terminalReadDue <= due) return;
+    this.#terminalReadDue = due;
+    clearTimeout(this.#terminalTimer);
+    this.#terminalTimer = setTimeout(() => {
+      this.#terminalTimer = undefined;
+      void this.#readTerminals();
+    }, delay);
+    this.#terminalTimer.unref();
+  }
+
+  async #readTerminals() {
+    this.#terminalReading = true;
+    const threadId = this.#threadId;
+    const tasks = new Map<string, { id: string; callId: string }>();
+    let cursor: string | null = null;
+    try {
+      for (let page = 0; page < 16; page++) {
+        const result: JsonObject = await this.#rpc.request(
+          "thread/backgroundTerminals/list",
+          { threadId, ...(cursor ? { cursor } : {}) },
+          3000,
+        );
+        if (this.#core.closing || this.#terminalDirty || this.#threadId !== threadId || !Array.isArray(result.data))
+          return;
+        for (const value of result.data) {
+          const id = str(obj(value).processId);
+          const callId = str(obj(value).itemId);
+          if (!id || !callId) return;
+          tasks.set(id, { id, callId });
+        }
+        cursor = str(result.nextCursor);
+        if (cursor) continue;
+        const snapshot = [...tasks.values()].sort((a, b) => a.id.localeCompare(b.id));
+        const key = JSON.stringify(snapshot);
+        if (this.#terminalSnapshot !== key) {
+          this.#terminalSnapshot = key;
+          this.#core.emit({ type: "tasks.updated", nativeId: threadId, tasks: snapshot });
+        }
+        return;
+      }
+    } catch (error) {
+      if (error instanceof RpcError && error.code === -32601) this.#terminalUnsupported = true;
+    } finally {
+      this.#terminalReading = false;
+      if (this.#terminalDirty) {
+        this.#terminalDirty = false;
+        this.#scheduleTerminalRead();
+      } else if (this.#terminalSnapshot !== "[]" || this.#terminalCandidates.size) {
+        this.#scheduleTerminalRead(3000);
+      }
+    }
+  }
+
   #onNotification(method: string, params: JsonObject) {
     if (method === "thread/started") {
       const thread = obj(params.thread);
@@ -3010,6 +3081,17 @@ class CodexSession implements AgentSession {
     }
 
     const core = this.#core;
+    // A completion can arrive after turn/completed. Refresh the list even
+    // when that late item must not be appended to the next conversation turn.
+    if (notifThreadId === this.#threadId && !this.#terminalUnsupported && method.startsWith("item/")) {
+      const item = obj(params.item);
+      if (method === "item/commandExecution/terminalInteraction") this.#scheduleTerminalRead();
+      if (item.type === "commandExecution" && (str(item.processId) || str(item.source).startsWith("unifiedExec"))) {
+        if (method === "item/started") this.#terminalCandidates.add(str(item.id));
+        if (method === "item/completed") this.#terminalCandidates.delete(str(item.id));
+        this.#scheduleTerminalRead();
+      }
+    }
     const eventTurnId = str(params.turnId);
     if (
       eventTurnId &&
@@ -3824,6 +3906,10 @@ class CodexSession implements AgentSession {
       return;
     }
     if (!this.#core.turnActive || (this.#turnId && turnId && turnId !== this.#turnId)) return;
+    if (this.#terminalCandidates.size) {
+      this.#terminalCandidates.clear();
+      this.#scheduleTerminalRead();
+    }
     const settled = turnId || this.#turnId;
     if (settled) {
       this.#settledTurns.add(settled);
